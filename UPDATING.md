@@ -24,6 +24,22 @@ assists people when migrating to a new version.
 
 ## Next
 
+- Import failures on the chart, dataset, database and saved-query
+  `/api/v1/*/import/` endpoints, and for annotation layers imported as part of
+  one of those bundles, are reported the way dashboard imports have been since
+  #46394. A failure Superset recognizes (an invalid asset, a missing driver, a
+  connection, credential or catalog problem) now returns 400 instead of 500,
+  and a permission failure returns 403. The message names the failing file or
+  import step (charts are imported together and reported as `chart bundle`),
+  says how to recover, and carries a reference to the server log entry.
+  Unexpected errors still return 500. The dataset endpoint still returns 422
+  for a catalog its connection does not allow; the same failure inside a chart
+  or database bundle returns 400. Code calling the import commands directly
+  gets `ImportAssetError` for these failures instead of `ChartImportError`,
+  `DatasetImportError`, `DatabaseImportError`, `SavedQueryImportError` or
+  `AnnotationLayerImportError`, and also instead of `ForbiddenError` for a
+  refused import (the status is still 403). All of them except `ForbiddenError`
+  subclass `ImportFailedError`.
 - Strict table-name matching (SQL Lab, alert/report SQL, MCP `execute_sql` and
   the Superset meta database) now considers only physical datasets. A role
   whose only grant on a table is `datasource_access` on a virtual (SQL-backed)

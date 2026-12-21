@@ -282,10 +282,9 @@ def _readable_template_params(value: Any) -> dict[str, Any] | None:
 
     A config's params arrive as a dict, which the import stores as
     ``json.dumps(value)`` (see ``JSON_KEYS``) and execution reads back with
-    ``json_to_dict``. That round trip can change values (``json_to_dict``
-    rewrites ``", }"`` even inside a string; ``NaN`` and dates serialize
-    differently), so a dict is put through the same round trip before it is
-    compared or rendered.
+    ``json_to_dict``. That round trip can change values (``NaN`` and dates
+    serialize differently), so a dict is put through the same round trip
+    before it is compared or rendered.
 
     ``None`` never equals readable params, so unreadable params always count
     as a change, and the binding check below refuses to render with them.

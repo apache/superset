@@ -1518,6 +1518,83 @@ def _strip_db_link(name: str) -> str:
     return name.split("@", 1)[0]
 
 
+# The arguments of a FROM item that is only a name with an optional alias.
+_NAME_ARGS: frozenset[str] = frozenset({"this", "alias"})
+
+
+def _is_snowflake_qualified_nextval(column: exp.Column) -> bool:
+    """Whether a column is a qualified, unquoted ``NEXTVAL``."""
+    return bool(
+        column.table
+        and column.name.upper() == "NEXTVAL"
+        and not column.this.args.get("quoted")
+    )
+
+
+def _is_snowflake_nextval_column(column: exp.Column, scope: Scope | None) -> bool:
+    """
+    Whether ``<qualifier>.nextval`` is a column of a subquery or CTE.
+
+    That holds when the qualifier is a single name that the column's own query
+    selects from, and that source is a plain subquery or CTE whose select list
+    returns a column named NEXTVAL. Anything else -- a longer qualifier, a
+    table, a source whose columns are renamed, pivoted, pattern-matched or
+    come from ``*``, a reference to an outer query -- is left as a sequence
+    reference.
+
+    Names are compared as written, so the statement's identifiers have to be
+    normalized the way Snowflake resolves them first.
+
+    :param column: An unquoted, qualified column named NEXTVAL
+    :param scope: The scope of the query the column is written in, if known
+    :return: True if the column is known to be an ordinary column
+    """
+    if (
+        scope is None
+        or len(column.parts) != 2
+        or scope.expression.args.get("match")
+        or column.table not in scope.selected_sources
+    ):
+        return False
+
+    # The node is the table reference for a CTE, and the inner query for a
+    # subquery, whose alias is on the parent.
+    node, source = scope.selected_sources[column.table]
+    holder = node if isinstance(node, exp.Table) else node.parent
+    if (
+        not isinstance(source, Scope)
+        or not isinstance(holder, (exp.Table, exp.Subquery))
+        # Only a name and an alias: `t(a)`, PIVOT, UNPIVOT, a sample or a
+        # longer name can change which columns the source returns.
+        or any(value for key, value in holder.args.items() if key not in _NAME_ARGS)
+        or holder.alias_column_names
+    ):
+        return False
+
+    definition = source.expression.parent
+    if isinstance(holder, exp.Subquery):
+        if definition is not holder:
+            return False
+    elif not (
+        # A CTE defined once, without a column list, that the reference names
+        # with a plain name; a recursive CTE's reference to itself is left
+        # alone.
+        isinstance(definition, exp.CTE)
+        and isinstance(holder.this, exp.Identifier)
+        and not definition.alias_column_names
+        and holder.name == definition.alias
+        and isinstance(definition.parent, exp.With)
+        and [cte.alias for cte in definition.parent.expressions].count(holder.name) == 1
+    ):
+        return False
+
+    return any(
+        isinstance(select, (exp.Alias, exp.Column))
+        and select.alias_or_name == "NEXTVAL"
+        for select in source.expression.selects
+    )
+
+
 def _is_dotted_call(function: exp.Expression) -> bool:
     """Whether ``function`` is the call at the right end of an ``exp.Dot`` chain."""
     parent = function.parent
@@ -1794,6 +1871,30 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
             # structured node), and neither has a read-only form.
             "REPLACE",
             "RENAME",
+            # Table-level writes that sqlglot only models for some of their
+            # forms; the rest fall back to an opaque exp.Command with these
+            # heads, e.g. Oracle `TRUNCATE TABLE t DROP STORAGE`, ClickHouse
+            # `TRUNCATE ALL TABLES FROM db`, `EXCHANGE TABLES a AND b`,
+            # `ATTACH TABLE t` and `OPTIMIZE TABLE t FINAL DEDUPLICATE`,
+            # MySQL `OPTIMIZE TABLE t` and Hive/Spark `MSCK REPAIR TABLE t`.
+            # DETACH, UNDROP and PURGE have no Command form in the pinned
+            # sqlglot: ClickHouse `DETACH TABLE t` is exp.Detach and Snowflake
+            # `UNDROP TABLE t` is exp.Undrop (both in the node-type tuple),
+            # while ClickHouse `UNDROP TABLE t` and Oracle `PURGE TABLE t`
+            # fail to parse. Their entries cover a release that falls back to
+            # a Command for them. None has a read-only form.
+            "TRUNCATE",
+            "EXCHANGE",
+            "ATTACH",
+            "DETACH",
+            "OPTIMIZE",
+            "UNDROP",
+            "PURGE",
+            "MSCK",
+            # MySQL `LOCK TABLES t WRITE` / `UNLOCK TABLES` take and release
+            # table locks that hold until released or the session ends.
+            "LOCK",
+            "UNLOCK",
             # NOTE: `SHOW` is intentionally NOT included. It is a read (mutates
             # nothing), so classifying it as mutating would be wrong for every
             # is_mutating()/has_mutation() consumer (the commit decision, the
@@ -1878,6 +1979,68 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
             Dialects.TSQL,
         }
     )
+
+    # Functions that take or release locks shared with other sessions, or
+    # cancel other sessions' queries, per dialect (the PostgreSQL ones are in
+    # _MUTATING_FUNCTION_NAMES). Names are uppercased for comparison.
+    _DIALECT_MUTATING_FUNCTION_NAMES: dict[Dialects, frozenset[str]] = {
+        Dialects.MYSQL: frozenset({"GET_LOCK", "RELEASE_LOCK", "RELEASE_ALL_LOCKS"}),
+        Dialects.SNOWFLAKE: frozenset(
+            {
+                "SYSTEM$CANCEL_QUERY",
+                "SYSTEM$ABORT_SESSION",
+                "SYSTEM$CANCEL_ALL_QUERIES",
+                # `TABLE(GETNEXTVAL(seq))` advances the sequence.
+                "GETNEXTVAL",
+            }
+        ),
+    }
+
+    # MySQL `START ...` modes that start replication rather than a transaction.
+    _REPLICATION_START_MODES: frozenset[str] = frozenset(
+        {"REPLICA", "SLAVE", "GROUP_REPLICATION"}
+    )
+
+    # `SET` scopes that change a system variable server-wide (and, for the
+    # PERSIST forms, in the persisted server configuration) rather than for
+    # the session.
+    _SERVER_SET_SCOPES: frozenset[str] = frozenset(
+        {"GLOBAL", "PERSIST", "PERSIST_ONLY"}
+    )
+
+    # Session variables whose change affects more than the session's own
+    # results: `sql_log_bin` turns binary logging of its writes off.
+    _MUTATING_SESSION_VARIABLES: frozenset[str] = frozenset({"SQL_LOG_BIN"})
+
+    @classmethod
+    def _is_server_scoped_set_item(cls, set_item: exp.Expression) -> bool:
+        """
+        Check whether one `SET` assignment changes server-wide state.
+
+        Covers `SET GLOBAL v = x`, `SET PERSIST v = x`, `SET PERSIST_ONLY v = x`,
+        their `@@global.v` / `@@persist.v` / `@@persist_only.v` spellings,
+        `SET GLOBAL TRANSACTION ...`, and assignments to `sql_log_bin` at any
+        scope.
+
+        :param set_item: An item of an `exp.Set`
+        :return: True if the assignment changes server-wide state
+        """
+        # `SET GLOBAL TRANSACTION ...` sets the default for every new session.
+        if set_item.args.get("global_"):
+            return True
+        assignment = set_item.this
+        if not isinstance(assignment, exp.EQ):
+            return False
+        target = assignment.this
+        scope = (
+            target.args.get("kind")
+            if isinstance(target, exp.SessionParameter)
+            else set_item.args.get("kind")
+        )
+        return str(scope or "").upper() in cls._SERVER_SET_SCOPES or (
+            isinstance(target, (exp.Column, exp.SessionParameter))
+            and target.name.upper() in cls._MUTATING_SESSION_VARIABLES
+        )
 
     def count_select_expressions(self) -> int:
         """
@@ -2516,6 +2679,46 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
             return None
         return tail.strip()
 
+    def _has_snowflake_sequence_advance(self) -> bool:
+        """
+        Check for a Snowflake ``seq.nextval``, which advances the sequence.
+
+        It parses as a qualified column reference named NEXTVAL (unquoted; a
+        quoted "nextval" is an ordinary column). The same text is an ordinary
+        column where the qualifier is a subquery or CTE that the query selects
+        from and that returns a column of that name, as in
+        ``SELECT t.nextval FROM (SELECT 1 AS nextval) t``.
+
+        :return: True if the statement advances a sequence
+        """
+        if self._dialect != Dialects.SNOWFLAKE or not any(
+            _is_snowflake_qualified_nextval(column)
+            for column in self._parsed.find_all(exp.Column)
+        ):
+            return False
+
+        try:
+            # Resolve names the way Snowflake does (unquoted names are
+            # upper-cased) so that they can be compared as written.
+            normalized = self._parsed.copy()
+            for identifier in normalized.find_all(exp.Identifier):
+                if not identifier.args.get("quoted"):
+                    identifier.set("this", identifier.name.upper())
+            # The query a column is written in is the first one the traversal
+            # reports it for; outer queries report it again when correlated.
+            scopes: dict[int, Scope] = {}
+            for scope in traverse_scope(normalized):
+                for column in scope.columns:
+                    scopes.setdefault(id(column), scope)
+            return not all(
+                _is_snowflake_nextval_column(column, scopes.get(id(column)))
+                for column in normalized.find_all(exp.Column)
+                if _is_snowflake_qualified_nextval(column)
+            )
+        except SqlglotError:
+            # Names sqlglot cannot resolve are left as sequence references.
+            return True
+
     def _classify_explain_analyze_body(
         self, classify: Callable[[SQLStatement], bool]
     ) -> bool | None:
@@ -2663,9 +2866,21 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
             # from a file. Structured as its own node, so the exp.Command
             # fallback below never sees it.
             exp.LoadData,
+            # Snowflake `UNDROP TABLE/SCHEMA/DATABASE` restores a dropped
+            # object. Structured on Snowflake, so the exp.Command fallback
+            # never sees it there.
+            exp.Undrop,
         )
 
         if self._parsed.find(*mutating_nodes):
+            return True
+
+        # sqlglot has no node for keyword-only commands such as ``CHECKPOINT``,
+        # ``SHUTDOWN``, ``FLUSH PRIVILEGES`` or ``LISTEN channel``, and parses
+        # them as a bare column or alias expression rather than falling back to
+        # ``exp.Command``. A statement whose top-level expression is a bare
+        # identifier or alias is a command, not a query, so treat it as mutating.
+        if isinstance(self._parsed, (exp.Column, exp.Alias, exp.Identifier, exp.Var)):
             return True
 
         if self._has_mutating_bigquery_script_body():
@@ -2715,6 +2930,37 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
         ):
             return True
 
+        if (
+            self._dialect == Dialects.MYSQL
+            and isinstance(self._parsed, exp.Set)
+            and any(
+                self._is_server_scoped_set_item(set_item)
+                for set_item in self._parsed.expressions
+            )
+        ):
+            return True
+
+        # MySQL `START REPLICA` / `START SLAVE` / `START GROUP_REPLICATION`
+        # parse as a transaction start with the replication keyword as its
+        # mode; they are the counterparts of the `STOP` commands.
+        if isinstance(self._parsed, exp.Transaction) and any(
+            str(mode).split(maxsplit=1)[0].upper() in self._REPLICATION_START_MODES
+            for mode in self._parsed.args.get("modes") or []
+            if str(mode).strip()
+        ):
+            return True
+
+        # Snowflake `USE ROLE r` / `USE SECONDARY ROLES ...` switch the
+        # session's roles, as `SET ROLE` does elsewhere.
+        if any(
+            str(use.args.get("kind") or "").upper() in {"ROLE", "SECONDARY ROLES"}
+            for use in self._parsed.find_all(exp.Use)
+        ):
+            return True
+
+        if self._has_snowflake_sequence_advance():
+            return True
+
         # Function calls that mutate server-side state without an enclosing
         # mutating AST node. Notable example: PostgreSQL large-object writers
         # (`lo_export` writes to the server filesystem, `lo_from_bytea`/
@@ -2732,6 +2978,18 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
         # misclassified as mutating.
         if self._dialect == Dialects.POSTGRES and any(
             function.name.upper() in self._MUTATING_FUNCTION_NAMES
+            for function in self._parsed.find_all(exp.Anonymous)
+        ):
+            return True
+
+        # The same walk for the MySQL and Snowflake functions that take locks
+        # or end other sessions' queries, gated on their own dialects.
+        if (
+            dialect_functions := self._DIALECT_MUTATING_FUNCTION_NAMES.get(
+                self._dialect
+            )
+        ) and any(
+            function.name.upper() in dialect_functions
             for function in self._parsed.find_all(exp.Anonymous)
         ):
             return True
@@ -4877,29 +5135,92 @@ def remove_quotes(val: T) -> T:
     return val
 
 
-def partition_macro_table(name: str) -> Table:
+def partition_macro_table(name: str, engine: str | None = None) -> Table:
     """
     The table a partition macro (e.g. ``latest_partition``) names.
 
-    The name is ``[[catalog.]schema.]table``; whitespace and quotes around each
-    part are removed. Unqualified parts are left unset for the caller to
-    resolve.
+    The name is ``[[catalog.]schema.]table``, parsed in the engine's dialect
+    so quoting follows that engine: a dot inside a quoted part
+    (double-quoted on Presto, backtick-quoted on Hive) stays in that part
+    instead of separating schema from table. Unqualified parts are left unset
+    for the caller to resolve.
 
     :param name: The table name passed to the macro
+    :param engine: The engine whose dialect parses ``name``
     :returns: The table, as named
-    :raises SupersetParseError: If the name has more than three parts or an
-        empty part
+    :raises SupersetParseError: If the name has more than three parts, an
+        empty part, or a comment that parsing would drop from the name
     """
-    parts = [remove_quotes(part.strip()) for part in str(name).split(".")]
-    if len(parts) > 3 or not all(parts):
-        raise SupersetParseError(
+
+    def invalid_name() -> SupersetParseError:
+        return SupersetParseError(
             str(name),
+            engine,
             message=(
                 f"Invalid table name {name!r} in a partition macro; expected "
                 "`[[catalog.]schema.]table`"
             ),
         )
-    return Table(*parts[::-1])
+
+    dialect = SQLGLOT_DIALECTS.get(engine) if engine else None
+    text = str(name).strip()
+    # sqlglot drops a leading dot rather than reporting an empty first part.
+    if not text or text.startswith("."):
+        raise invalid_name()
+    try:
+        sqlglot.parse_one(text, into=exp.Table, dialect=dialect)
+    except SqlglotError:
+        # ``exp.to_table`` falls back to splitting on dots for a name the
+        # dialect cannot parse as a table. That keeps names macros have
+        # accepted, such as a backtick-quoted part on Presto, working; the
+        # parts it returns still carry their quotes and whitespace.
+        fallback = True
+    else:
+        fallback = False
+    try:
+        parsed = exp.to_table(text, dialect=dialect)
+    except (SqlglotError, ValueError) as ex:
+        raise invalid_name() from ex
+    catalog = parsed.args.get("catalog")
+    schema = parsed.args.get("db")
+    if (
+        # More than three parts leave a ``Dot`` where the table belongs,
+        # and an empty part (``a..b``) leaves an empty string.
+        not isinstance(parsed.this, exp.Identifier)
+        or (catalog is not None and not isinstance(catalog, exp.Identifier))
+        or (schema is not None and not isinstance(schema, exp.Identifier))
+        # A comment (``orders--archive``) is dropped from the name, which
+        # would read a different table than named.
+        or parsed.comments
+        # The fallback split drops an empty part (``a..t-x``) instead of
+        # keeping it.
+        or (fallback and any(not part.strip() for part in text.split(".")))
+    ):
+        raise invalid_name()
+    parts: list[str | None] = [
+        catalog.name if catalog else None,
+        schema.name if schema else None,
+        parsed.name,
+    ]
+    if fallback:
+        parts = [
+            remove_quotes(part.strip()) if part and part.strip() else part
+            for part in parts
+        ]
+        # A part still opening or closing with a quote is a fragment of a
+        # quoted name the fallback split at its quoted dot, such as a
+        # backtick-quoted name on Presto, where a backtick does not quote
+        # identifiers. Reading it would read a different table than named.
+        if any(part and (part[0] in "\"'`[" or part[-1] in "\"'`]") for part in parts):
+            raise invalid_name()
+    table = parts[2]
+    if (
+        not table
+        or not table.strip()
+        or any(part is not None and not part.strip() for part in parts[:2])
+    ):
+        raise invalid_name()
+    return Table(table=table, schema=parts[1], catalog=parts[0])
 
 
 # Jinja macros that execute statements against the analytical database when
@@ -4943,6 +5264,7 @@ def _extract_partition_macro_tables(
     *,
     neutralize: bool,
     on_unresolvable: Callable[[], Any],
+    engine: str | None = None,
 ) -> set[Table]:
     """
     Collect tables statically named in partition macro calls from a parsed
@@ -4959,10 +5281,12 @@ def _extract_partition_macro_tables(
         ):
             # Extract the table referenced in the macro. The reference must
             # be statically evaluable; otherwise raise rather than render.
+            # A constant that is not a table name raises SupersetParseError
+            # from partition_macro_table, which callers already handle.
             try:
                 if len(node.args) != 1:
                     raise nodes.Impossible()
-                tables.add(partition_macro_table(node.args[0].as_const()))
+                tables.add(partition_macro_table(node.args[0].as_const(), engine))
             except nodes.Impossible:
                 on_unresolvable()
 
@@ -5042,6 +5366,7 @@ def process_jinja_sql(
         ast,
         neutralize=rendered_sql is None and not partition_macros_only,
         on_unresolvable=raise_for_unresolvable_macro,
+        engine=processor.engine,
     )
 
     if partition_macros_only:

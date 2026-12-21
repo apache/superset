@@ -197,6 +197,53 @@ def _sheet_layout(df: pd.DataFrame, kwargs: Mapping[str, Any]) -> tuple[int, int
     return first_data_column, first_data_row, last_data_row
 
 
+def _is_excel_date(value: Any) -> bool:
+    """True for a date or datetime pandas wrote with its own cell format."""
+    return (
+        isinstance(value, date) and not isinstance(value, bool) and value is not pd.NaT
+    )
+
+
+def _temporal_num_format(value: date, num_fmt: Optional[str]) -> str:
+    """Excel date format for one cell: the column format, else the pandas default."""
+    if num_fmt:
+        return num_fmt
+    if type(value) is date:
+        return "YYYY-MM-DD"
+    return "YYYY-MM-DD HH:MM:SS"
+
+
+def _rewrite_temporal_cells(
+    writer: Any,
+    worksheet: Any,
+    series: pd.Series,
+    column: int,
+    first_data_row: int,
+    num_fmt: Optional[str],
+    align: Optional[str],
+) -> None:
+    """Restamp date cells. Their cell format hides a column format from xlsxwriter."""
+    formats: dict[tuple[str, Optional[str]], Any] = {}
+    for row_offset, value in enumerate(series):
+        if not _is_excel_date(value):
+            continue
+        excel_value = (
+            value.to_pydatetime() if isinstance(value, pd.Timestamp) else value
+        )
+        chosen = _temporal_num_format(excel_value, num_fmt)
+        key = (chosen, align)
+        cell_format = formats.get(key)
+        if cell_format is None:
+            props: dict[str, str] = {"num_format": chosen}
+            if align:
+                props["align"] = align
+            cell_format = writer.book.add_format(props)
+            formats[key] = cell_format
+        worksheet.write_datetime(
+            first_data_row + row_offset, column, excel_value, cell_format
+        )
+
+
 def _apply_writer_formats(
     writer: Any,
     worksheet: Any,
@@ -229,6 +276,15 @@ def _apply_writer_formats(
             continue
         column = first_data_column + int(offset)
         worksheet.set_column(column, column, None, writer.book.add_format(props))
+        _rewrite_temporal_cells(
+            writer,
+            worksheet,
+            df.iloc[:, int(offset)],
+            column,
+            first_data_row,
+            chosen,
+            align if align else None,
+        )
     if data_bars and len(df):
         for offset, color in data_bars.items():
             column = first_data_column + int(offset)
