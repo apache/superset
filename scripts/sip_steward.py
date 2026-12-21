@@ -676,7 +676,9 @@ query($q: String!, $type: SearchType!, $after: String) {{
     {PAGE_INFO}
     nodes {{
       ... on Discussion {{ {DISCUSSION_FIELDS} }}
-      ... on Issue {{ number title url closed }}
+      ... on Issue {{
+        number title url closed labels(first: 20) {{ nodes {{ name }} }}
+      }}
     }}
   }}
 }}
@@ -695,7 +697,7 @@ query($owner: String!, $name: String!, $number: Int!, $after: String) {{
 REFRESH_QUERY = """
 query($owner: String!, $name: String!, $number: Int!) {
   repository(owner: $owner, name: $name) {
-    discussion(number: $number) { closed category { slug } }
+    discussion(number: $number) { closed category { slug } title }
   }
 }
 """
@@ -845,10 +847,14 @@ class Steward:
                 f"couldn't list SIP issues ({ex}), so no SIP was numbered"
             )
             return None
+        # Label only, as in report_strays(): SIP-titled issues without it are
+        # work items for an approved SIP, not proposals.
         self.legacy_issues = [
             LegacyIssue(int(raw["number"]), raw["title"], bool(raw.get("closed")))
             for raw in raws
             if parse_title(raw.get("title", ""))[0]
+            and SIP_LABEL
+            in {label["name"] for label in (raw.get("labels") or {}).get("nodes", [])}
         ]
         return [raw.get("title", "") for raw in raws]
 
@@ -898,22 +904,9 @@ class Steward:
                     f"Stage 02; number it by hand: {sip.title}"
                 )
                 continue
-            if reserved_titles is None:
-                continue  # SIP issue numbers unknown; reported in issue_titles()
-            title = numbered_title(sip.title, next_number)
-            self.report.actions.append(f"#{sip.number}: retitle to `{title}`")
-            self._write(UPDATE_MUTATION, {"discussionId": sip.id, "title": title})
-            self.comment(
-                sip,
-                "numbered",
-                {
-                    "number": str(next_number),
-                    "title": strip_title(sip.title),
-                    "discussion_url": sip.url,
-                },
-            )
-            sip.title = title
-            next_number += 1
+            # Unknown SIP issue numbers (None) are reported in issue_titles().
+            if reserved_titles is not None and self._number(sip, next_number):
+                next_number += 1
 
         everything: list[Discussion | LegacyIssue] = [
             *sips.values(),
@@ -924,6 +917,30 @@ class Steward:
             self.report.attention.append(
                 f"SIP-{key} is used by more than one SIP: {refs}"
             )
+
+    def _number(self, sip: Discussion, number: int) -> bool:
+        """Give an accepted Stage 02 draft its number, if it's still one."""
+        # A committer may have sent it back, closed or numbered it since.
+        closed, category, current_title = self.refresh(sip)
+        if closed or category != NUMBERED_CATEGORY or parse_title(current_title)[1]:
+            self.report.attention.append(
+                f"#{sip.number} changed during the run; not numbered"
+            )
+            return False
+        title = numbered_title(sip.title, number)
+        self.report.actions.append(f"#{sip.number}: retitle to `{title}`")
+        self._write(UPDATE_MUTATION, {"discussionId": sip.id, "title": title})
+        self.comment(
+            sip,
+            "numbered",
+            {
+                "number": str(number),
+                "title": strip_title(sip.title),
+                "discussion_url": sip.url,
+            },
+        )
+        sip.title = title
+        return True
 
     def search_or_report(self, query: str, kind: str) -> list[dict[str, Any]]:
         """A search for the report only: a failure is noted, not fatal."""
@@ -1028,17 +1045,18 @@ class Steward:
             # moved the SIP but failed before commenting.
             self.move(sip, target, stages, relocate=target > have)
 
-    def refresh(self, sip: Discussion) -> tuple[bool, str]:
-        """(closed, category slug) as GitHub has them now."""
+    def refresh(self, sip: Discussion) -> tuple[bool, str, str]:
+        """(closed, category slug, title) as GitHub has them now."""
         current = self.gh.graphql(
             REFRESH_QUERY, {**self._repo_vars(), "number": sip.number}
         )["repository"]["discussion"]
-        return bool(current["closed"]), (current.get("category") or {}).get("slug", "")
+        category = (current.get("category") or {}).get("slug", "")
+        return bool(current["closed"]), category, current.get("title") or ""
 
     def still_movable(self, sip: Discussion, target: int) -> bool:
         """Re-read a SIP right before moving it: a human may have moved it since
         the run started, and stages only move forward."""
-        closed, category = self.refresh(sip)
+        closed, category, _ = self.refresh(sip)
         if closed or category == sip.category:
             return not closed
         sip.category = category
@@ -1080,6 +1098,38 @@ class Steward:
                 if not stages:
                     del evidence[number]
 
+    def _links_legacy_sip(
+        self, email: Email, label: str, issues: dict[int, Discussion], legacy: set[int]
+    ) -> bool:
+        """Report a SIP thread that links a SIP still filed as an issue."""
+        conflict = legacy_link_match(email, issues, legacy)
+        if conflict and "SIP" in email.subject.upper():
+            cands = ", ".join(f"#{n}" for n in conflict.candidates)
+            self.report.attention.append(
+                f"{label}: not matched ({conflict.how}; candidates: {cands})"
+            )
+        return conflict is not None
+
+    def _stage_for(
+        self,
+        kind: Optional[str],
+        number: int,
+        email: Email,
+        label: str,
+        vote: Optional[tuple[Email, int]],
+    ) -> Optional[int]:
+        """The stage a matched email is evidence for, or None."""
+        if kind != "RESULT":
+            return STAGES.index("voting" if kind == "VOTE" else "in-discussion")
+        if vote is None:
+            self.report.attention.append(
+                f"#{number}: {label} has no matching VOTE thread; not approved"
+            )
+            return None
+        if not self._vote_passed(number, email, label, vote[0].id):
+            return None
+        return STAGES.index("approved")
+
     def _collect_evidence(
         self, issues: dict[int, Discussion], emails: list[Email]
     ) -> dict[int, dict[int, tuple[Email, Optional[Email]]]]:
@@ -1092,10 +1142,11 @@ class Steward:
         for email in emails:
             kind = classify_subject(email.subject)[0]
             label = f"`{email.subject}` ({email.url})"
+            # Checked before any fallback to a RESULT's vote thread.
+            if self._links_legacy_sip(email, label, issues, legacy):
+                continue
             vote = self._find_vote(email, vote_by_thread) if kind == "RESULT" else None
-            match = legacy_link_match(email, issues, legacy) or match_email(
-                email, issues, ask
-            )
+            match = match_email(email, issues, ask)
             if vote and match.issue not in (None, vote[1]):
                 self.report.attention.append(
                     f"{label}: result matched #{match.issue} but its vote matched "
@@ -1119,17 +1170,9 @@ class Steward:
                 vote_by_thread[email.id] = (email, number)
             if not issues[number].is_open:
                 continue  # nothing left to change on a closed SIP
-            if kind == "RESULT":
-                if vote is None:
-                    self.report.attention.append(
-                        f"#{number}: {label} has no matching VOTE thread; not approved"
-                    )
-                    continue
-                if not self._vote_passed(number, email, label, vote[0].id):
-                    continue
-                stage = STAGES.index("approved")
-            else:
-                stage = STAGES.index("voting" if kind == "VOTE" else "in-discussion")
+            stage = self._stage_for(kind, number, email, label, vote)
+            if stage is None:
+                continue
             evidence.setdefault(number, {})[stage] = (email, vote[0] if vote else None)
 
         self._drop_failed_approvals(evidence)
@@ -1170,7 +1213,7 @@ class Steward:
             if not sip.is_open or not reason:
                 continue
             # Someone may have moved it back since the run started.
-            closed, category = self.refresh(sip)
+            closed, category, _ = self.refresh(sip)
             if closed or category != sip.category:
                 continue
             self.report.actions.append(f"#{sip.number}: close as {reason.lower()}")
@@ -1180,9 +1223,17 @@ class Steward:
     def run(self) -> str:
         self.setup()
         sips = self.collect_sips()
-        self.number_and_label(sips, self.issue_titles())
+        issue_titles = self.issue_titles()
+        self.number_and_label(sips, issue_titles)
         self.report_strays(sips)
-        self.advance_stages(sips, fetch_archive())
+        if issue_titles is None:
+            # Without the unconverted SIP issues, a thread about one of them
+            # could be matched to a discussion it also links.
+            self.report.attention.append(
+                "couldn't list SIP issues, so no SIP was moved between stages"
+            )
+        else:
+            self.advance_stages(sips, fetch_archive())
         self.close_finished(sips)
         if not self.model:
             self.report.attention.append(

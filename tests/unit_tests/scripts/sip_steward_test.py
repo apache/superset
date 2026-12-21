@@ -330,7 +330,8 @@ class FakeGitHub:
 
     def __init__(self, comments: Any = None, current: Any = None) -> None:
         self.comments = comments or []
-        # discussion number -> (closed, category slug) as GitHub has it now
+        # discussion number -> (closed, category slug[, title]) as GitHub has it
+        # now; a missing title reads as an unnumbered one
         self.current = current or {}
         self.writes: list[tuple[str, dict[str, Any]]] = []
 
@@ -352,10 +353,14 @@ class FakeGitHub:
                 }
             }
         if "discussion(number: $number) { closed" in query:
-            closed, slug = self.current[variables["number"]]
+            closed, slug, *title = self.current[variables["number"]]
             return {
                 "repository": {
-                    "discussion": {"closed": closed, "category": {"slug": slug}}
+                    "discussion": {
+                        "closed": closed,
+                        "category": {"slug": slug},
+                        "title": title[0] if title else "[SIP] Unnumbered",
+                    }
                 }
             }
         raise AssertionError(f"unexpected query: {query}")
@@ -473,8 +478,71 @@ def test_duplicate_numbers_count_legacy_sip_issues() -> None:
     assert "SIP-240 is used by more than one SIP: #1, #77" in steward.report.attention
 
 
+def test_result_linking_a_legacy_sip_issue_is_not_approved_via_its_vote() -> None:
+    sips = {1: make_issue(1, SIP_TITLE, category=STAGE_04)}
+    steward = make_steward(FakeModel("passed"))
+    steward.legacy_issues = [legacy_issue(77, "[SIP-240] Max values for gauges")]
+    result = make_result(
+        "r" * 32,
+        "The vote passed with 3 binding +1 votes. "
+        "https://github.com/apache/superset/issues/77",
+    )
+    evidence = steward._collect_evidence(sips, [VOTE, result])
+    assert sip_steward.STAGES.index("approved") not in evidence.get(1, {})
+    assert any("#77" in line for line in steward.report.attention)
+
+
+def test_legacy_sip_inventory_is_labeled_proposals_only() -> None:
+    steward = make_steward()
+    raws = [
+        {"number": 77, "title": "[SIP-99C] A task", "closed": False, "labels": {}},
+        {
+            "number": 78,
+            "title": "[SIP-50] A proposal",
+            "closed": True,
+            "labels": {"nodes": [{"name": "sip"}]},
+        },
+    ]
+    steward.search = lambda query, kind: raws
+    # Every SIP-titled issue keeps its number reserved...
+    assert steward.issue_titles() == ["[SIP-99C] A task", "[SIP-50] A proposal"]
+    # ...but only proposals count as unconverted SIPs.
+    assert [i.number for i in steward.legacy_issues] == [78]
+
+
+def test_no_stage_moves_if_sip_issues_cannot_be_read(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    gh = FakeGitHub(current={1: (False, STAGE_03)})
+    steward = make_steward(gh=gh)
+    steward.now = 0
+    steward.setup = lambda: None
+    steward.collect_sips = lambda: {1: make_issue(1, SIP_TITLE, category=STAGE_03)}
+    steward.issue_titles = lambda: None
+    steward.report_strays = lambda sips: None
+    monkeypatch.setattr(sip_steward, "fetch_archive", lambda: [VOTE])
+    steward.run()
+    assert gh.writes == []
+    assert any("no SIP was moved" in line for line in steward.report.attention)
+
+
+@pytest.mark.parametrize(
+    "current",
+    [
+        (False, STAGE_01),  # sent back to draft
+        (True, STAGE_02),  # closed
+        (False, STAGE_02, "[SIP-300] X"),  # numbered by hand
+    ],
+)
+def test_draft_changed_meanwhile_is_not_numbered(current: tuple[Any, ...]) -> None:
+    gh = FakeGitHub(current={5: current})
+    steward = make_steward(gh=gh)
+    steward.number_and_label({5: make_issue(5, "[SIP] X", category=STAGE_02)})
+    assert gh.writes == []
+
+
 def test_accepted_draft_is_numbered_in_place_and_welcomed() -> None:
-    gh = FakeGitHub()
+    gh = FakeGitHub(current={5: (False, STAGE_02)})
     steward = make_steward(gh=gh)
     sips = {
         5: make_issue(5, "[SIP] Proposal for X", category=STAGE_02),
@@ -501,7 +569,7 @@ def test_stage_01_draft_waits_for_a_committer() -> None:
 
 
 def test_numbers_held_by_sip_issues_are_not_reused() -> None:
-    gh = FakeGitHub()
+    gh = FakeGitHub(current={5: (False, STAGE_02)})
     steward = make_steward(gh=gh)
     sips = {
         5: make_issue(5, "[SIP] X", category=STAGE_02),
@@ -544,7 +612,7 @@ def test_missing_sip_label_is_added() -> None:
 
 
 def test_dry_run_reports_but_writes_nothing() -> None:
-    gh = FakeGitHub()
+    gh = FakeGitHub(current={5: (False, STAGE_02)})
     steward = make_steward(gh=gh, live=False)
     steward.number_and_label({5: make_issue(5, "[SIP] X", category=STAGE_02)})
     assert gh.writes == []
