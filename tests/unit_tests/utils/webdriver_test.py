@@ -1169,7 +1169,7 @@ class TestWebDriverPlaywrightErrorHandling:
         mock_context.new_page.return_value = mock_page
         mock_page.locator.return_value = mock_element
 
-        timeout = PlaywrightTimeout()
+        timeout = PlaywrightTimeout("Timeout exceeded")
         mock_page.wait_for_function.side_effect = timeout
         mock_page.evaluate.return_value = [
             {"chartId": "42", "state": "nothing_mounted"}
@@ -1217,7 +1217,7 @@ class TestWebDriverPlaywrightErrorHandling:
         mock_context.new_page.return_value = mock_page
 
         # Keep a reference to the exact instance so we can verify identity below.
-        timeout = PlaywrightTimeout()
+        timeout = PlaywrightTimeout("Timeout exceeded")
         mock_page.locator.return_value = mock_element
         mock_element.wait_for.side_effect = timeout
 
@@ -1539,7 +1539,7 @@ class TestWebDriverPlaywrightErrorHandling:
         mock_browser.new_context.return_value = mock_context
         mock_context.new_page.return_value = mock_page
 
-        timeout = PlaywrightTimeout()
+        timeout = PlaywrightTimeout("Timeout exceeded")
         rendered_ok = MagicMock()
         rendered_ok.wait_for.return_value = None
         never_renders = MagicMock()
@@ -2597,7 +2597,7 @@ class TestWebDriverPlaywrightChartReadiness:
         from superset.utils.webdriver import PlaywrightTimeout
 
         page = MagicMock()
-        page.wait_for_function.side_effect = PlaywrightTimeout()
+        page.wait_for_function.side_effect = PlaywrightTimeout("Timeout exceeded")
         page.evaluate.side_effect = lambda script: (
             "loading" if script == CHART_CONTAINER_STATE_JS else []
         )
