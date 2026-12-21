@@ -603,7 +603,7 @@ test('unclearedHolds: a full window of removals without the hold\'s own is repor
   const full = Array.from({ length: 100 }, () => OTHER_REMOVAL);
   const lost = fakeUncleared({ events: full });
   assert.deepEqual(reasons(await lost.run()), [
-    ['hold:audit-config', 'its removal is not among the PR\'s latest 100 label removals'],
+    ['hold:audit-config', 'no removal among the PR\'s latest 100 label removals (an earlier clearance may be too old to see)'],
   ]);
   assert.equal(lost.calls.wiki, 1);
   // The latest removal is in the window: it decides.
@@ -612,11 +612,13 @@ test('unclearedHolds: a full window of removals without the hold\'s own is repor
   assert.deepEqual(await found.run(), []);
 });
 
-test('unclearedHolds: without a removed hold it reads neither the wiki nor the files', async () => {
+test('unclearedHolds: reads the wiki page itself unless it is handed the page', async () => {
+  // A status-only pass checks the same things a full pass does, so it
+  // can't pass while the page is unreadable, even with no removal on record.
   for (const options of [{}, { events: [OTHER_REMOVAL] }, { labels: ['hold:audit-config'], removals: [['hold:audit-config', 'stranger']] }]) {
     const { run, calls } = fakeUncleared({ ...options, fail: 'wiki' });
-    assert.deepEqual(await run(), []);
-    assert.deepEqual(calls, { files: 0, wiki: 0 });
+    await assert.rejects(run(), /Could not read/);
+    assert.equal(calls.files, 0);
   }
   // Handed the page, it never fetches it.
   const given = fakeUncleared({ removals: [['hold:audit-config', 'stranger']], fail: 'wiki' });
@@ -654,7 +656,7 @@ test('unclearedHolds: in a full pass, a cleared hold the pass did not keep off i
   assert.deepEqual(await fakeUncleared(cleared).run({ page: PARSED_PAGE, keptOff: ['hold:audit-config'] }), []);
   assert.deepEqual(
     reasons(await fakeUncleared(cleared).run({ page: PARSED_PAGE, keptOff: [] })),
-    [['hold:audit-config', 'its files changed since it was cleared']],
+    [['hold:audit-config', 'its files changed since it was cleared, or the clearance could not be confirmed']],
   );
 });
 
@@ -716,7 +718,7 @@ test('holdStatus: an uncleared hold fails, and the description keeps its marker 
 
 // A github-script stand-in for setHoldCheck: PR 47531 at NEW_HEAD, whose
 // labels start as `labels`; label removals as in fakeUncleared.
-function fakeHoldCheck({ labels = [], removals = [], files = ['superset/config.py'], head = NEW_HEAD, others = [], fail = null } = {}) {
+function fakeHoldCheck({ labels = [], removals = [], events = null, files = ['superset/config.py'], head = NEW_HEAD, others = [], fail = null } = {}) {
   const onPr = new Set(labels);
   const calls = { statuses: [], added: [], comments: [], failed: [], wiki: 0 };
   const github = {
@@ -726,7 +728,7 @@ function fakeHoldCheck({ labels = [], removals = [], files = ['superset/config.p
           author: { login: 'author' },
           labels: { nodes: [...onPr].map(name => ({ name })) },
           timelineItems: {
-            nodes: removals.map(([name, login, actor = 'User']) => ({
+            nodes: events ?? removals.map(([name, login, actor = 'User']) => ({
               createdAt: REMOVED_AT,
               label: { name },
               actor: { __typename: actor, login },
@@ -782,10 +784,10 @@ test('setHoldCheck: no hold, a hold on the PR, and a hold a listed reviewer clea
   const none = fakeHoldCheck({ files: ['docs/x.md'] });
   assert.deepEqual(await none.run(), { state: 'success', description: 'Wiki labels applied to #47531, no hold label' });
   assert.deepEqual(none.calls.statuses, [[NEW_HEAD, 'success', 'Wiki labels applied to #47531, no hold label']]);
-  const held = fakeHoldCheck({ labels: ['hold:audit-config', 'doc'] });
+  const held = fakeHoldCheck({ labels: ['hold:audit-config', 'On-Hold', 'doc'] });
   assert.deepEqual(await held.run(), {
     state: 'failure',
-    description: 'Wiki labels applied to #47531, hold label present (hold:audit-config), merge is blocked',
+    description: 'Wiki labels applied to #47531, hold label present (hold:audit-config, On-Hold), merge is blocked',
   });
   assert.deepEqual(held.calls.failed, []);
   const cleared = fakeHoldCheck({ removals: [['hold:audit-config', 'reviewer']] });
@@ -812,18 +814,8 @@ test('setHoldCheck: a hold the wrong person removed fails, goes back on the PR, 
   assert.equal(calls.comments.length, 1);
 });
 
-test('setHoldCheck: still fails when the label can\'t be put back', async () => {
-  const { run, calls } = fakeHoldCheck({ removals: [['hold:audit-config', 'author']], fail: 'addLabels' });
-  const status = await run();
-  assert.equal(status.state, 'failure');
-  assert.match(status.description, /removed by @author, the PR author; a listed reviewer must clear it$/);
-  assert.deepEqual(calls.comments, []);
-});
-
 test('setHoldCheck: a full pass applies a hold the labeler missed, from the page it was given', async () => {
   const { run, calls } = fakeHoldCheck({ files: ['.github/workflows/x.yml'] });
-  // A status-only pass with no removed hold checks nothing more.
-  assert.equal((await run()).state, 'success');
   const status = await run({ holds: HOLDS_OUTPUT([]) });
   assert.equal(status.description, 'Wiki labels applied to #47531, hold:audit-gha never applied; a listed reviewer must clear it');
   assert.deepEqual(calls.added, [[47531, ['hold:audit-gha']]]);
@@ -857,7 +849,7 @@ test('setHoldCheck: another open PR on the same commit holds it too', async () =
 });
 
 // writePathConfig in a full pass: what it hands the labeler and the hold step.
-async function pathConfigFor({ removals = [], files = ['superset/config.py'] } = {}) {
+async function pathConfigFor({ removals = [], files = ['superset/config.py'], page = HOLD_PAGE } = {}) {
   const { github } = fakeGitHub({ removals });
   github.paginate = async () => files.map(file => (typeof file === 'string' ? { filename: file } : file));
   github.rest.pulls = { listFiles: () => {} };
@@ -866,7 +858,7 @@ async function pathConfigFor({ removals = [], files = ['superset/config.py'] } =
   const savedTemp = process.env.RUNNER_TEMP;
   process.env.RUNNER_TEMP = require('node:fs').mkdtempSync(require('node:path').join(require('node:os').tmpdir(), 'wiki-labels-'));
   try {
-    await withWiki({}, () => wiki.writePathConfig({ github, context: CONTEXT, core }, { pull: { number: 47531, sha: OLD_HEAD } }));
+    await withWiki({ page }, () => wiki.writePathConfig({ github, context: CONTEXT, core }, { pull: { number: 47531, sha: OLD_HEAD } }));
     return {
       labeler: Object.keys(JSON.parse(require('node:fs').readFileSync(outputs.config, 'utf8'))),
       holds: JSON.parse(outputs.holds),
@@ -900,4 +892,163 @@ test('writePathConfig: leaves a hold the labeler can\'t decide out of its config
   // Past the files API's limit, the hold step applies every hold.
   const many = await pathConfigFor({ files: Array.from({ length: 3000 }, (_, index) => `docs/${index}.md`) });
   assert.deepEqual(many.labeler, []);
+});
+
+test('parse: reports and drops a pattern the hold check can\'t read like the labeler does', () => {
+  const { rules, problems } = wiki.parse(
+    'holds',
+    '## hold:audit-x\n- `superset/{config,app}.py`\n- `docs/[ab].md`\n- `!docs/**`\n- `a/+(b|c)/**`\n- `ok/**/*.py`\nReviewers:\n- @someone\n',
+  );
+  // Kept, such a pattern would match every PR in the hold check and only
+  // some in the labeler.
+  assert.deepEqual(rules.get('hold:audit-x'), ['ok/**/*.py']);
+  assert.deepEqual(problems.map(problem => problem.line), [2, 3, 4, 5]);
+  assert.match(problems[0].message, /only `\*`, `\?` and `\*\*`/);
+});
+
+test('parse: reports and ignores a label whose name could break out of a comment', () => {
+  const page = [
+    '## hold:audit-x` cc @example-org/example-team [click](http://example.com) `',
+    '- `a/**`',
+    'Reviewers:',
+    '- @someone',
+    '## hold:audit-ok',
+    '- `b/**`',
+    'Reviewers:',
+    '- @someone',
+  ].join('\n');
+  const { rules, problems } = wiki.parse('holds', page);
+  assert.deepEqual([...rules.keys()], ['hold:audit-ok']);
+  assert.deepEqual(problems.map(problem => problem.line), [1]);
+  // The labels the pages assign today are unaffected.
+  for (const label of ['utsc2026', 'Superset-Community-Partners', 'hold:audit-gha', 'hold:audit-asf-yaml']) {
+    const kind = label.startsWith('hold') ? 'holds' : 'rosters';
+    const body = kind === 'holds' ? '- `a/**`\nReviewers:\n- @someone\n' : '- someone\n';
+    assert.deepEqual(wiki.parse(kind, `## ${label}\n${body}`).problems, [], label);
+  }
+});
+
+test('unclearedHolds: a status-only pass reports a needed hold that was never applied', async () => {
+  // No removal on record, and fewer removals than the window holds.
+  const never = fakeUncleared({ files: ['.github/workflows/x.yml'] });
+  assert.deepEqual(reasons(await never.run()), [['hold:audit-gha', 'never applied']]);
+  assert.equal(never.calls.wiki, 1);
+  const withOthers = fakeUncleared({ files: ['.github/workflows/x.yml'], events: [OTHER_REMOVAL] });
+  assert.deepEqual(reasons(await withOthers.run()), [['hold:audit-gha', 'never applied']]);
+  // Nothing to report when the PR changes no held path.
+  assert.deepEqual(await fakeUncleared({ files: ['docs/x.md'] }).run(), []);
+});
+
+test('unclearedHolds: a status-only pass refuses a page with no hold rules, as a full pass does', async () => {
+  for (const page of ['', 'just prose', '---\n### hold:audit-config\n- `superset/config.py`\n']) {
+    const { run } = fakeUncleared({ removals: [['hold:audit-config', 'stranger']], page });
+    await assert.rejects(run(), /No rules found/, JSON.stringify(page));
+  }
+});
+
+test('unclearedHolds: says when a clearance may be too old to see, or could not be confirmed', async () => {
+  const full = Array.from({ length: 100 }, () => OTHER_REMOVAL);
+  const [aged] = await fakeUncleared({ events: full }).run();
+  assert.match(aged.reason, /no removal among the PR's latest 100 label removals \(an earlier clearance may be too old to see\)/);
+  const cleared = { removals: [['hold:audit-config', 'reviewer']] };
+  const [unconfirmed] = await fakeUncleared(cleared).run({ page: PARSED_PAGE, keptOff: [] });
+  assert.equal(unconfirmed.reason, 'its files changed since it was cleared, or the clearance could not be confirmed');
+});
+
+test('writePathConfig: refuses a required page that yields no rules', async () => {
+  // The labeler removes a label missing from its matches, so an empty rule
+  // set would lift every hold.
+  await assert.rejects(pathConfigFor({ page: '---\n### hold:audit-config\n- `superset/config.py`\n' }), /No rules found/);
+  await assert.rejects(pathConfigFor({ page: '' }), /No rules found/);
+});
+
+test('setHoldCheck: a status-only pass puts back a needed hold with no removal on record', async () => {
+  const { run, calls } = fakeHoldCheck({ files: ['.github/workflows/x.yml'] });
+  const status = await run();
+  assert.equal(status.description, 'Wiki labels applied to #47531, hold:audit-gha never applied; a listed reviewer must clear it');
+  assert.deepEqual(calls.added, [[47531, ['hold:audit-gha']]]);
+  assert.equal(calls.wiki, 1);
+});
+
+test('setHoldCheck: a hold that can\'t be put back fails without the marker, so the next event gets a full pass', async () => {
+  const { run, calls } = fakeHoldCheck({ removals: [['hold:audit-config', 'author']], fail: 'addLabels' });
+  const status = await run();
+  assert.deepEqual(status, {
+    state: 'failure',
+    description: 'Not evaluated: could not put hold:audit-config back on the PR; re-run the Wiki Labeler',
+  });
+  assert.deepEqual(calls.statuses, [[NEW_HEAD, 'failure', status.description]]);
+  assert.deepEqual(calls.comments, []);
+  assert.equal(calls.failed.length, 1);
+});
+
+test('setHoldCheck: the comment says when an earlier clearance may be too old to see', async () => {
+  const { run, calls } = fakeHoldCheck({
+    events: Array.from({ length: 100 }, () => OTHER_REMOVAL),
+  });
+  const status = await run();
+  assert.equal(status.state, 'failure');
+  assert.ok(status.description.startsWith('Wiki labels applied to #47531, '));
+  assert.match(calls.comments[0][1], /removing the label again/);
+  // Not said for a removal by the wrong person.
+  const wrong = fakeHoldCheck({ removals: [['hold:audit-config', 'stranger']] });
+  await wrong.run();
+  assert.doesNotMatch(wrong.calls.comments[0][1], /removing the label again/);
+});
+
+// Runs `body` with `fetch` answering with each of `answers` in turn (the
+// last one from then on), and records how long each retry waited.
+async function withAnswers(answers, body) {
+  const saved = [global.fetch, global.setTimeout];
+  const seen = { fetches: 0, waits: [] };
+  global.fetch = async () => {
+    const answer = answers[Math.min(seen.fetches, answers.length - 1)];
+    seen.fetches += 1;
+    if (answer instanceof Error) throw answer;
+    return {
+      ok: answer.status === 200,
+      status: answer.status,
+      headers: { get: name => (name.toLowerCase() === 'retry-after' ? answer.retryAfter ?? null : null) },
+      text: async () => HOLD_PAGE,
+    };
+  };
+  global.setTimeout = (callback, ms) => {
+    seen.waits.push(ms);
+    callback();
+  };
+  try {
+    await body();
+  } finally {
+    [global.fetch, global.setTimeout] = saved;
+  }
+  return seen;
+}
+const readHoldPage = () => wiki.readPage('holds', { context: CONTEXT, core: quietCore });
+
+test('readPage: tries again after a 429, a 5xx or a network error, and not after a 404', async () => {
+  const throttled = await withAnswers([{ status: 429 }, { status: 200 }], async () => {
+    assert.equal((await readHoldPage()).rules.size, 2);
+  });
+  assert.equal(throttled.fetches, 2);
+  const flaky = await withAnswers([new Error('reset'), { status: 503 }, { status: 200 }], async () => {
+    assert.equal((await readHoldPage()).rules.size, 2);
+  });
+  assert.equal(flaky.fetches, 3);
+  const missing = await withAnswers([{ status: 404 }], async () => {
+    await assert.rejects(readHoldPage(), /HTTP 404/);
+  });
+  assert.equal(missing.fetches, 1);
+  const down = await withAnswers([{ status: 429 }], async () => {
+    await assert.rejects(readHoldPage(), /HTTP 429/);
+  });
+  assert.equal(down.fetches, 3);
+});
+
+test('readPage: waits as long as Retry-After says, within a limit', async () => {
+  const asked = await withAnswers([{ status: 429, retryAfter: '2' }, { status: 200 }], readHoldPage);
+  assert.deepEqual(asked.waits, [2000]);
+  const tooLong = await withAnswers([{ status: 429, retryAfter: '3600' }, { status: 200 }], readHoldPage);
+  assert.deepEqual(tooLong.waits, [10000]);
+  const unreadable = await withAnswers([{ status: 503, retryAfter: 'soon' }, { status: 200 }], readHoldPage);
+  assert.deepEqual(unreadable.waits, [500]);
 });

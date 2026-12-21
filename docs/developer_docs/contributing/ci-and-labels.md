@@ -44,10 +44,10 @@ PRs are squash-merged; merge commits and rebase merges are turned off. The branc
 
 - It fails while the PR carries **any label whose name contains `hold`**, in any case. A new hold label is covered without editing any workflow.
 - It also fails while a `hold:audit-*` label the PR needs is off the PR and wasn't cleared by a reviewer listed for it (see [`hold:audit-*`](#holdaudit-) below). CI puts that label back and leaves one comment saying why.
-- It also fails, with a "Not evaluated" description, when the wiki hold labels could not be applied (for example, the wiki page could not be read). Re-running the Wiki Labeler fixes that once the cause is gone.
+- It also fails, with a "Not evaluated" description, when the wiki hold labels could not be applied (for example, the wiki page could not be read, or a hold could not be put back on the PR). Re-running the Wiki Labeler fixes that once the cause is gone.
 - It is set to pending once the labeler run starts, so a commit doesn't keep an old green status while labels are being applied.
 
-On every new commit the labeler does a full pass: roster labels, wiki path labels, review requests, the path labels from `.github/labeler.yml`, then the hold status. When a hold label is added or removed on a commit it has already labeled, it only recomputes the status, so removing a hold doesn't get undone by the same run.
+On every new commit the labeler does a full pass: roster labels, wiki path labels, review requests, the path labels from `.github/labeler.yml`, then the hold status. When a hold label is added or removed on a commit it has already labeled, it runs no labeler and only recomputes the status, so a listed reviewer removing a hold doesn't get undone by the same run. Both kinds of pass put back a `hold:audit-*` label the PR needs that nobody listed for it cleared, with one comment.
 
 A hold label added by hand only blocks the merge once that run starts and writes `pending`. While Actions is backed up, a commit that already had a green `check-hold-label` keeps it until then, so check the status, not just the label.
 
@@ -58,6 +58,8 @@ A hold label added by hand only blocks the merge once that run starts and writes
 These are applied automatically to PRs that change sensitive paths: GitHub Actions workflows, CI scripts, `.asf.yaml`, and other areas listed on the [Audit Hold Paths](https://github.com/apache/superset/wiki/Audit-Hold-Paths) wiki page. That page lists, for each label, the paths that trigger it, what a reviewer should check, and who gets asked to review.
 
 A reviewer listed for the label on that page removes it once they have checked the specific risk described on that page. Removing it means that risk was checked and is either absent or addressed, not that the rest of the review looks fine.
+
+CI judges a removal each time it sets the status, against the reviewer list as it is on the page then, and it reads only the PR's latest 100 label removals. So a clearance stops counting if its reviewer is taken off the list, or once 100 later label removals on the PR have pushed it out of view: the label comes back the next time CI sets the status, and a listed reviewer removing it again clears it.
 
 The label stays off after a later push, a merge of `master` or a re-run, as long as:
 

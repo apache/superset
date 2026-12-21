@@ -102,6 +102,14 @@ function mayAssign(kind, label) {
   return anyLabel && !isReserved(kind, label);
 }
 
+// Glob syntax beyond `*`, `?` and `**`: braces, classes, extglobs, negation.
+const UNREADABLE_GLOB = /[[\]{}()!+@\\]/;
+
+// Characters a label name can't have here. CI writes label names into PR
+// comments inside a code span, and these would end the span or start a
+// mention or a link.
+const UNSAFE_IN_LABEL = /[`@[\]()<>]/;
+
 /** "`text`" -> "text"; anything else comes back trimmed. */
 function unquote(text) {
   const trimmed = text.trim();
@@ -200,6 +208,14 @@ function parse(kind, text) {
           line: number,
           message: `"${value}" will never match. Patterns are relative to the repository root, with no leading "/" or "./", and use "/" between folders.`,
         });
+      } else if (entries === 'globs' && UNREADABLE_GLOB.test(value)) {
+        // Kept, `globMatches` would count it as matching every file while
+        // the labeler reads it as written, and the two would undo each
+        // other's work on every PR.
+        problems.push({
+          line: number,
+          message: `"${value}" uses glob syntax CI does not read: only \`*\`, \`?\` and \`**\` are wildcards here. Write one plain pattern per list item.`,
+        });
       } else if (value) {
         section.values.push(value);
       }
@@ -210,6 +226,13 @@ function parse(kind, text) {
   const reviewers = new Map();
   const firstLine = new Map();
   for (const { label, line, values, reviewers: people } of sections) {
+    if (UNSAFE_IN_LABEL.test(label)) {
+      problems.push({
+        line,
+        message: `"${label}" is not a label name CI accepts, so CI ignores this section. Put only the label on the heading line, with none of \` @ [ ] ( ) < >.`,
+      });
+      continue;
+    }
     if (!mayAssign(kind, label)) {
       problems.push({
         line,
@@ -281,10 +304,11 @@ function reviewersFor(reviewers, labels, skip = []) {
 /**
  * Whether `file` matches `glob`, as actions/labeler reads globs (minimatch
  * with `dot: true`) for `*`, `?` and `**`. Any other glob syntax counts as a
- * match, since a hold is the safe answer when unsure.
+ * match, since a hold is the safe answer when unsure. `parse` reports such a
+ * pattern and leaves it out of the rules, so none reaches this from a page.
  */
 function globMatches(glob, file) {
-  if (/[[\]{}()!+@\\]/.test(glob)) return true;
+  if (UNREADABLE_GLOB.test(glob)) return true;
   const segments = glob.split('/');
   let pattern = '^';
   let needSeparator = false;
@@ -544,9 +568,8 @@ function anyMatch(globs, files) {
   return files.some(file => globs.some(glob => globMatches(glob, file)));
 }
 
-function isAuditHold(label) {
-  return PAGES.holds.prefixes.some(prefix => label.startsWith(prefix));
-}
+// How the reason starts for a hold with no removal in a full window.
+const AGED_OUT = "no removal among the PR's latest";
 
 /**
  * The hold labels from the wiki that PR `number` needs and that nobody who
@@ -559,10 +582,9 @@ function isAuditHold(label) {
  * nothing shows that a reviewer cleared it.
  *
  * `page` is the parsed Audit-Hold-Paths page ({ rules, reviewers }) when the
- * caller has read it. Without it, this reads the PR's removals first and
- * fetches the page only if a `hold:audit-*` label was removed and is still
- * off, or the removals read may be incomplete: a pass with nothing to check
- * does not depend on the wiki being reachable.
+ * caller has read it (a full pass). Without it (a status-only pass) this
+ * fetches the page, and refuses one that yields no rules, as a full pass
+ * does. The check is the same in both passes.
  *
  * `keptOff` is `removedHolds`' answer in a full pass. A hold that a
  * reviewer cleared, but that is not in it, counts as well: the PR's change
@@ -581,12 +603,10 @@ async function unclearedHolds({ github, context, core }, { number, page = null, 
 
   let hold = page;
   if (!hold) {
-    const removed = events.some(event => {
-      const label = event?.label?.name;
-      return !!label && isAuditHold(label) && !onPr.has(label);
-    });
-    if (!removed && !windowFull) return [];
     hold = await readPage('holds', { context, core });
+    // As in `writePathConfig`: a page that yields no rules (blanked, or its
+    // headings changed) must not read as "this PR needs no hold".
+    if (!hold.rules.size) throw new Error(`No rules found on ${pageUrl(context.repo, 'holds')}`);
   }
   const off = [...hold.rules.keys()].filter(label => label.toLowerCase().includes('hold') && !onPr.has(label));
   if (!off.length) return [];
@@ -601,7 +621,7 @@ async function unclearedHolds({ github, context, core }, { number, page = null, 
     let reason;
     if (!removal) {
       reason = windowFull
-        ? `its removal is not among the PR's latest ${REMOVALS_WINDOW} label removals`
+        ? `${AGED_OUT} ${REMOVALS_WINDOW} label removals (an earlier clearance may be too old to see)`
         : 'never applied';
     } else if (!mayClear(hold.reviewers, label, removal.actor, author)) {
       const by = removal.actor?.login;
@@ -609,7 +629,9 @@ async function unclearedHolds({ github, context, core }, { number, page = null, 
       else if (by.toLowerCase() === author?.toLowerCase()) reason = `removed by @${by}, the PR author`;
       else reason = `removed by @${by}, not a listed reviewer`;
     } else if (keptOff && !keptOff.includes(label)) {
-      reason = 'its files changed since it was cleared';
+      // `removedHolds` also leaves a hold out when it could not look the
+      // clearance up (no trigger run found, too many files, an API error).
+      reason = 'its files changed since it was cleared, or the clearance could not be confirmed';
     } else {
       continue;
     }
@@ -682,11 +704,12 @@ function holdStatus({ number, labeled, held = [], uncleared = [] }) {
 /**
  * Put `uncleared` holds back on PR `number` and say why in one comment, so
  * the PR shows what blocks it and who can clear it. The workflow's token
- * adds the label, which starts no other workflow. Only warns on a failure:
- * the status fails for these holds either way.
+ * adds the label, which starts no other workflow. Returns false when the
+ * labels could not be added, so the caller leaves the commit unlabeled; a
+ * comment that could not be posted only warns.
  */
 async function putBackHolds({ github, context, core }, { number, uncleared }) {
-  if (!uncleared.length) return;
+  if (!uncleared.length) return true;
   const { owner, repo } = context.repo;
   try {
     await github.rest.issues.addLabels({
@@ -696,7 +719,7 @@ async function putBackHolds({ github, context, core }, { number, uncleared }) {
     });
   } catch (error) {
     core.warning(`Could not put ${uncleared.map(({ label }) => label).join(', ')} back on #${number}: ${error.message}`);
-    return;
+    return false;
   }
   const lines = uncleared.map(({ label, reason, reviewers }) => {
     const who = reviewers.length
@@ -710,12 +733,17 @@ async function putBackHolds({ github, context, core }, { number, uncleared }) {
     ...lines,
     '',
     `Only a reviewer listed for a label on the [${PAGES.holds.page}](https://github.com/${owner}/${repo}/wiki/${PAGES.holds.page}) wiki page, other than the PR's author, can clear it by removing the label.`,
+    // CI reads the latest REMOVALS_WINDOW label removals only.
+    ...(uncleared.some(({ reason }) => reason.startsWith(AGED_OUT))
+      ? ['', 'If a listed reviewer cleared it before, that removal is now too old for CI to see, and removing the label again clears it.']
+      : []),
   ].join('\n');
   try {
     await github.rest.issues.createComment({ ...context.repo, issue_number: number, body });
   } catch (error) {
     core.warning(`Could not comment on #${number} about its hold labels: ${error.message}`);
   }
+  return true;
 }
 
 /** Path rules in the shape actions/labeler reads as its configuration. */
@@ -733,17 +761,26 @@ function pageUrl({ owner, repo }, kind) {
 
 const FETCH_ATTEMPTS = 3;
 const FETCH_RETRY_MS = 500;
+const FETCH_RETRY_LIMIT_MS = 10000;
 
-/** The text at `url`, trying again after a network error or a 5xx answer. */
+/**
+ * The text at `url`, trying again after a network error, a 5xx answer or a
+ * 429 (raw.githubusercontent.com throttling). Waits as long as the answer's
+ * Retry-After header asks, up to FETCH_RETRY_LIMIT_MS.
+ */
 async function fetchText(url) {
   let failure;
+  let wait = 0;
   for (let attempt = 1; attempt <= FETCH_ATTEMPTS; attempt += 1) {
-    if (attempt > 1) await new Promise(resolve => setTimeout(resolve, FETCH_RETRY_MS * (attempt - 1)));
+    if (attempt > 1) await new Promise(resolve => setTimeout(resolve, wait));
+    wait = FETCH_RETRY_MS * attempt;
     try {
       const response = await fetch(url);
       if (response.ok) return await response.text();
       failure = new Error(`Could not read ${url} (HTTP ${response.status})`);
-      if (response.status < 500) break;
+      if (response.status < 500 && response.status !== 429) break;
+      const asked = Number(response.headers?.get('retry-after')) * 1000;
+      if (asked > 0) wait = Math.min(asked, FETCH_RETRY_LIMIT_MS);
     } catch (error) {
       failure = new Error(`Could not read ${url} (${error.message})`);
     }
@@ -896,6 +933,7 @@ async function setHoldCheck({ github, context, core }, { number, sha, labeled, h
     };
     const held = [];
     const uncleared = [];
+    const notPutBack = [];
     for (const each of [pr, ...others]) {
       const where = each.number === number ? '' : ` on #${each.number}`;
       // Not evaluated without the labels: nothing is put back then.
@@ -906,7 +944,8 @@ async function setHoldCheck({ github, context, core }, { number, sha, labeled, h
           // `keptOff` is about this PR at this pass only.
           keptOff: each.number === number ? passed?.keptOff ?? null : null,
         });
-        await putBackHolds({ github, context, core }, { number: each.number, uncleared: found });
+        const putBack = await putBackHolds({ github, context, core }, { number: each.number, uncleared: found });
+        if (!putBack) notPutBack.push(...found.map(({ label }) => `${label}${where}`));
         uncleared.push(...found.map(({ label, reason }) => ({ label: `${label}${where}`, reason })));
       }
       const labels = await github.paginate(github.rest.issues.listLabelsOnIssue, {
@@ -917,6 +956,17 @@ async function setHoldCheck({ github, context, core }, { number, sha, labeled, h
       for (const { name } of labels) {
         if (name.toLowerCase().includes('hold')) held.push(`${name}${where}`);
       }
+    }
+    if (notPutBack.length) {
+      // Without the marker, like a failed read: with it, the next label
+      // event would get a status-only pass on a commit whose hold is off.
+      const status = {
+        state: 'failure',
+        description: fitStatus('Not evaluated: could not put ', notPutBack, ' back on the PR; re-run the Wiki Labeler'),
+      };
+      await setStatus(status.state, status.description);
+      core.setFailed(status.description);
+      return status;
     }
     const status = holdStatus({ number, labeled, held, uncleared });
     await setStatus(status.state, status.description);
@@ -1065,6 +1115,7 @@ module.exports = {
   reviewersFor,
   withPayload,
   removedHolds,
+  readPage,
   rosterLabels,
   setHoldCheck,
   holdStatus,

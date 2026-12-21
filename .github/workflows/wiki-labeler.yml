@@ -16,9 +16,10 @@ name: "Wiki Labeler"
 #   requests, then the hold status) for a new commit, and for any event on a
 #   commit that has not been labeled successfully yet;
 # - a status-only pass for a label added or removed on a commit this
-#   workflow already labeled, which only recomputes the hold status. Running
-#   the labelers there would put back a `hold:audit-*` label a reviewer just
-#   removed.
+#   workflow already labeled, which runs no labeler and only recomputes the
+#   hold status (putting back a hold nobody listed for it cleared, see
+#   below). Running the labelers there would put back a `hold:audit-*` label
+#   a reviewer just removed.
 # A full pass also leaves off a hold label that a reviewer listed for it on
 # the wiki (other than the PR's author) removed, unless the PR's own change
 # to a file under that label's paths differs from what it was at the last
