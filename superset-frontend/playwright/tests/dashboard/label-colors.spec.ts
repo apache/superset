@@ -43,7 +43,7 @@
  */
 import { mkdirSync, writeFileSync } from 'fs';
 import { join } from 'path';
-import type { APIResponse, Page, Route, TestInfo } from '@playwright/test';
+import type { Page, Route, TestInfo } from '@playwright/test';
 import getEmptyLayout from '../../../src/dashboard/util/getEmptyLayout';
 import {
   BACKGROUND_TRANSPARENT,
