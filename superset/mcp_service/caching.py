@@ -272,7 +272,7 @@ def _build_caching_settings(cache_config: Dict[str, Any]) -> Dict[str, Any]:
         operation_settings: Dict[str, Any] = {}
         ttl_key = f"{operation}_ttl"
         enabled_key = f"{operation}_enabled"
-        if ttl_key in cache_config:
+        if cache_config.get(ttl_key) is not None:
             operation_settings["ttl"] = cache_config[ttl_key]
         if cache_config.get(enabled_key) is not None:
             operation_settings["enabled"] = bool(cache_config[enabled_key])

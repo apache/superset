@@ -240,6 +240,26 @@ def test_build_caching_settings_none_values_use_defaults() -> None:
     assert _build_caching_settings(config) == _build_caching_settings({})
 
 
+@pytest.mark.parametrize(
+    "operation",
+    [
+        "list_tools",
+        "list_resources",
+        "list_prompts",
+        "read_resource",
+        "get_prompt",
+        "call_tool",
+    ],
+)
+def test_build_caching_settings_none_ttl_uses_default(operation: str) -> None:
+    """A None TTL is left out, so FastMCP falls back to its own default."""
+    settings = _build_caching_settings(
+        {f"{operation}_ttl": None, f"{operation}_enabled": True}
+    )[f"{operation}_settings"]
+    assert "ttl" not in settings
+    assert settings["enabled"] is True
+
+
 def test_build_caching_settings_empty_included_tools() -> None:
     """An empty allowlist disables even explicitly enabled tool-call caching."""
     settings = _build_caching_settings(
