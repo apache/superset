@@ -76,6 +76,13 @@ class BaseRestoreVersionCommand(BaseCommand):
     forbidden_exc: ClassVar[type[Exception]]
     failed_exc: ClassVar[type[Exception]]
 
+    #: Optional subclass override — the domain error raised when the
+    #: reverted identity (a dataset's physical table, a dashboard's slug)
+    #: has been claimed by another active row since the snapshot. The API
+    #: handler maps it to HTTP 422 with the exception's own message, the
+    #: same answer the soft-delete restore gives for the same collision.
+    conflict_exc: ClassVar[type[Exception] | None] = None
+
     def __init__(
         self,
         entity_uuid: UUID,
@@ -196,6 +203,7 @@ class BaseRestoreVersionCommand(BaseCommand):
         if resolved is None:
             raise self.not_found_exc()
         version_number, transaction_id = resolved
+        self._validate_snapshot(entity, transaction_id)
 
         # Stamp the transaction so the change-record listener writes
         # ``action_kind='restore'`` and the ``__meta__`` headline — the
@@ -238,6 +246,18 @@ class BaseRestoreVersionCommand(BaseCommand):
             raise self.not_found_exc()
         self._after_revert(entity, live)
         return result
+
+    def _validate_snapshot(self, entity: Any, transaction_id: int) -> None:
+        """Refuse the restore based on the snapshot about to be applied.
+
+        Runs after the version resolves and before anything is written, so
+        a refusal leaves the live row untouched. Subclasses override to
+        re-check invariants the snapshot could break (a dataset's physical
+        table, a dashboard's slug); the default checks nothing. The check
+        belongs here rather than in ``_after_revert``: the revert flushes,
+        so a colliding identity would surface as an opaque IntegrityError
+        before any post-revert check could run.
+        """
 
     def _before_revert(self, entity: Any) -> Any:
         """What ``_after_revert`` needs from the live row, read under its lock.
