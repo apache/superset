@@ -9639,7 +9639,7 @@ msgstr ""
 msgid "Limit type"
 msgstr ""
 
-msgid "Limit which MCP resources and actions this key can access. These scopes do not restrict REST API requests and never grant permissions the user does not already have. Leave empty for legacy RBAC-only behavior."
+msgid "Limit which MCP resources and actions this key can access. These scopes do not restrict REST API requests and never grant permissions the user does not already have. MCP rejects keys without scopes when scopes are required. Otherwise, leave empty to use role permissions alone."
 msgstr ""
 
 msgid "Limits the number of cells that get retrieved. Not applied when non-additive metrics (e.g. ratios, COUNT_DISTINCT, AVG, percentiles) are present, since totals and subtotals are then computed via a database rollup query that must see every row to stay correct."
@@ -10949,6 +10949,9 @@ msgid "No saved metrics found"
 msgstr ""
 
 msgid "No saved version to preview"
+msgstr ""
+
+msgid "No scopes"
 msgstr ""
 
 msgid "No selection modes are available for this control."
@@ -12397,9 +12400,6 @@ msgid "Query was stopped."
 msgstr ""
 
 msgid "Queued"
-msgstr ""
-
-msgid "RBAC only"
 msgstr ""
 
 msgid "RGB Color"
