@@ -937,20 +937,22 @@ def test_update_command_keeps_description_when_none_is_sent(
 
 
 @pytest.mark.parametrize(("username", "is_admin"), [("owner", False), ("other", True)])
+@pytest.mark.parametrize("description", [None, ""])
 def test_update_command_creator_or_admin_can_clear_description(
     session_with_owned_tags: Session,
     mocker: MockerFixture,
     username: str,
     is_admin: bool,
+    description: str | None,
 ):
-    """An explicit null is a description that was sent, so it still clears."""
+    """An explicit null or empty string was sent, so it clears, stored as sent."""
     from superset.commands.tag.update import UpdateTagCommand
     from superset.daos.tag import TagDAO
 
     as_user(mocker, username, is_admin=is_admin)
     tag = TagDAO.find_by_name("owned_tag")
 
-    UpdateTagCommand(tag.id, {"name": "owned_tag", "description": None}).run()
+    UpdateTagCommand(tag.id, {"name": "owned_tag", "description": description}).run()
 
     db.session.expire_all()
-    assert TagDAO.find_by_name("owned_tag").description is None
+    assert TagDAO.find_by_name("owned_tag").description == description

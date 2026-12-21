@@ -224,3 +224,30 @@ def test_bulk_create_forwards_description_only_when_sent(
         {"name": "with_description", "description": "sent"},
         {"name": "null_description", "description": None},
     ]
+
+
+def test_put_passes_the_loaded_payload_to_the_command(
+    client: Any,
+    full_api_access: None,
+    mocker: MockerFixture,
+) -> None:
+    """``PUT /api/v1/tag/<pk>`` hands the command the schema-loaded payload, as
+    the create routes do. An object id sent as a string is an integer by then,
+    so it matches the association the tag already has."""
+    mock_command = mocker.patch("superset.tags.api.UpdateTagCommand")
+    mock_command.return_value.run.return_value.id = 1
+
+    response = client.put(
+        "/api/v1/tag/1",
+        json={"name": "renamed", "objects_to_tag": [["chart", "7"]]},
+    )
+
+    assert response.status_code == 200
+    assert mock_command.call_args.args[1] == {
+        "name": "renamed",
+        "objects_to_tag": [("chart", 7)],
+    }
+    assert response.json == {
+        "id": 1,
+        "result": {"name": "renamed", "objects_to_tag": [["chart", 7]]},
+    }

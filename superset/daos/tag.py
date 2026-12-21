@@ -151,13 +151,6 @@ class TagDAO(BaseDAO[Tag]):
         whether this call created it. A tag that already existed, or that a
         concurrent request created first, is not new.
         """
-        tag = (
-            db.session.query(Tag)
-            .filter(Tag.name == name, Tag.type == type_.name)
-            .first()
-        )
-        if tag:
-            return tag, False
         return get_or_create_tag(name, db.session, type_)
 
     @staticmethod

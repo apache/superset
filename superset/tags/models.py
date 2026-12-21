@@ -220,7 +220,11 @@ def get_tag(
     session: orm.Session,  # pylint: disable=disallowed-name
     type_: TagType,
 ) -> Tag:
-    """Get or create a tag, reusing the winner of a concurrent insert."""
+    """Get or create a tag, reusing the winner of a concurrent insert.
+
+    Kept for callers that don't need to know whether the tag is new; see
+    ``get_or_create_tag``.
+    """
     return get_or_create_tag(name, session, type_)[0]
 
 
