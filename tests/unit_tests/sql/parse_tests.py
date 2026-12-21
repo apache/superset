@@ -4716,6 +4716,55 @@ def test_set_limit_value_keeps_clickhouse_top_level_modifiers() -> None:
     assert SQLStatement(limited, "clickhouse").format() == limited
 
 
+@pytest.mark.parametrize("engine", ["db2", "hana"])
+@pytest.mark.parametrize(
+    ("sql", "expected"),
+    [
+        (
+            "WITH cte AS (SELECT 1 AS x) SELECT * FROM cte",
+            "WITH cte AS (\n  SELECT\n    1 AS x\n)\n"
+            "SELECT\n  *\nFROM (\n  SELECT\n    *\n  FROM cte\n)\nLIMIT 10",
+        ),
+        (
+            "WITH cte AS (SELECT 1 AS x) SELECT * FROM cte UNION ALL SELECT 2 AS x",
+            "WITH cte AS (\n  SELECT\n    1 AS x\n)\n"
+            "SELECT\n  *\nFROM (\n  SELECT\n    *\n  FROM cte\n"
+            "  UNION ALL\n  SELECT\n    2 AS x\n)\nLIMIT 10",
+        ),
+        (
+            "WITH RECURSIVE cte AS (SELECT 1 AS x) SELECT * FROM cte",
+            "WITH RECURSIVE cte AS (\n  SELECT\n    1 AS x\n)\n"
+            "SELECT\n  *\nFROM (\n  SELECT\n    *\n  FROM cte\n)\nLIMIT 10",
+        ),
+    ],
+)
+def test_set_limit_value_wrap_sql_hoists_cte(
+    sql: str, engine: str, expected: str
+) -> None:
+    """Keep CTEs at statement level rather than inside the wrapped derived table."""
+    statement = SQLStatement(sql, engine)
+    statement.set_limit_value(10, LimitMethod.WRAP_SQL)
+
+    assert statement.format() == expected
+
+
+def test_set_limit_value_clickhouse_limit_by_hoists_cte() -> None:
+    """Hoist CTEs alongside ClickHouse top-level modifiers when wrapping LIMIT BY."""
+    statement = SQLStatement(
+        "WITH cte AS (SELECT 1 AS id, 2 AS v) "
+        "SELECT id, v FROM cte ORDER BY id LIMIT 2 BY id "
+        "SETTINGS extremes = 1 FORMAT JSONCompact",
+        "clickhouse",
+    )
+    statement.set_limit_value(1001, LimitMethod.FORCE_LIMIT)
+    limited = statement.format()
+
+    assert limited.startswith("WITH cte AS (")
+    assert limited.endswith("LIMIT 1001\nSETTINGS extremes = 1\nFORMAT JSONCompact")
+    assert "LIMIT 2 BY id" in limited
+    assert SQLStatement(limited, "clickhouse").format() == limited
+
+
 @pytest.mark.parametrize(
     "engine", ["clickhouse", "clickhousedb", "postgresql", "mysql"]
 )
