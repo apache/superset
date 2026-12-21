@@ -7067,8 +7067,7 @@ class SupersetSecurityManager(  # pylint: disable=too-many-public-methods
                     # directly, so only a physical dataset describes the same
                     # object. A virtual (SQL-backed) dataset merely shares the
                     # name while wrapping its own stored query, so it is skipped
-                    # here, keeping this loop consistent with the physical-only
-                    # write-target lookup (``physical_datasets``).
+                    # here.
                     if force_dataset_match and datasource_.is_virtual:
                         continue
                     # ``datasource_access`` on a registered dataset is always

@@ -17,6 +17,7 @@
 
 from datetime import datetime
 from typing import Optional
+from unittest import mock
 
 import pytest
 import sqlalchemy as sa
@@ -141,3 +142,66 @@ def test_date_trunc_metric_matches_quarter_grouping_in_complete_query() -> None:
 
     assert "DATE_TRUNC('QUARTER'" not in sql
     assert sql.count("DATE_TRUNC('quarter'") >= 2
+
+
+# Top row of the EXPLAIN example in
+# https://docs.aws.amazon.com/redshift/latest/dg/r_EXPLAIN.html
+REDSHIFT_EXPLAIN_TOP_ROW = (
+    "XN Hash Join DS_DIST_OUTER  (cost=2.52..58653620.93 rows=8712 width=43)"
+)
+
+
+def test_estimate_statement_cost() -> None:
+    cursor = mock.MagicMock()
+    cursor.fetchone.return_value = (REDSHIFT_EXPLAIN_TOP_ROW,)
+
+    result = RedshiftEngineSpec.estimate_statement_cost(
+        mock.MagicMock(), "SELECT * FROM event JOIN venue USING (venueid)", cursor
+    )
+
+    cursor.execute.assert_called_once_with(
+        "EXPLAIN SELECT * FROM event JOIN venue USING (venueid)"
+    )
+    assert result == {
+        "startup_cost_units": 2.52,
+        "cost_units": 58653620.93,
+        "rows_output": 8712,
+    }
+
+
+@pytest.mark.parametrize("row", [None, ("QUERY PLAN",)])
+def test_estimate_statement_cost_unparseable(row: Optional[tuple[str]]) -> None:
+    cursor = mock.MagicMock()
+    cursor.fetchone.return_value = row
+
+    assert RedshiftEngineSpec.estimate_statement_cost(
+        mock.MagicMock(), "SELECT 1", cursor
+    ) == {"startup_cost_units": None, "cost_units": None, "rows_output": None}
+
+
+def test_query_cost_formatter() -> None:
+    assert RedshiftEngineSpec.query_cost_formatter(
+        [
+            {
+                "startup_cost_units": 2.52,
+                "cost_units": 58653620.93,
+                "rows_output": 8712,
+            },
+            {"startup_cost_units": None, "cost_units": None, "rows_output": None},
+        ]
+    ) == [
+        {
+            "Start-up cost": "2.52",
+            "Total cost": "58,653,620.93",
+            "Estimated output rows": "8,712",
+        },
+        {
+            "Start-up cost": "",
+            "Total cost": "",
+            "Estimated output rows": "",
+        },
+    ]
+
+
+def test_get_allow_cost_estimate() -> None:
+    assert RedshiftEngineSpec.get_allow_cost_estimate({}) is True
