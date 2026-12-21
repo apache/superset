@@ -24,6 +24,10 @@ assists people when migrating to a new version.
 
 ## Next
 
+- [47982](https://github.com/apache/superset/pull/47982): On BigQuery, `%%` in
+  SQL Superset executes is no longer collapsed to `%` by the driver. Saved
+  queries, datasets or charts that wrote `%%` to get a single `%` (for example
+  `FORMAT_DATE('%%Y', d)`) should change it to `%`.
 - Stored `params` and `template_params` must be valid JSON. `json_to_dict`,
   which reads `slices.params`, `tables.params`, `tables.template_params` and
   `dashboards.json_metadata` (through `params_dict` and
