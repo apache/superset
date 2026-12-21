@@ -57,6 +57,7 @@ from superset.connectors.sqla.models import Database, SqlaTable
 from superset.errors import SupersetErrorType
 from superset.exceptions import SupersetSecurityException
 from superset.extensions import appbuilder
+from superset.models.dashboard import Dashboard
 from superset.models.slice import Slice
 from superset.security import manager as security_manager_module
 from superset.security.manager import (
@@ -3247,28 +3248,57 @@ def _layer_chart_ctx(mocker: MockerFixture, query: SimpleNamespace) -> MagicMock
     """
     A deck.gl Multiple Layers layer request as ``Multi.tsx`` builds it: the
     layer chart's ``slice_id`` plus the container's ``parent_slice_id``, with
-    no stored chart resolved for the layer. The layer chart is saved with a
-    ``num > 0`` SQL filter.
+    no stored chart resolved for the layer. The container is on the guest's
+    dashboard and saved with a ``num > 0`` SQL filter.
     """
-    layer_chart = Slice(
-        id=42,
-        params=json.dumps(
-            {
-                "adhoc_filters": [
-                    {
-                        "expressionType": "SQL",
-                        "clause": "WHERE",
-                        "sqlExpression": "num > 0",
-                    }
-                ]
-            }
+    sql_filter = {
+        "expressionType": "SQL",
+        "clause": "WHERE",
+        "sqlExpression": "num > 0",
+    }
+    charts = {
+        41: Slice(
+            id=41,
+            params=json.dumps(
+                {
+                    "viz_type": "deck_multi",
+                    "deck_slices": [42],
+                    "adhoc_filters": [sql_filter],
+                }
+            ),
         ),
+        42: Slice(id=42, datasource_id=20, datasource_type="table", params="{}"),
+    }
+    dashboard = Dashboard(id=10, slices=[charts[41]])
+
+    def session_query(model: type) -> MagicMock:
+        def filtered(criterion: Any) -> MagicMock:
+            key: Any = criterion.right.value
+            row: Any = dashboard if key == 10 else None
+            return MagicMock(
+                one_or_none=MagicMock(
+                    return_value=row if model is Dashboard else charts.get(key)
+                )
+            )
+
+        return MagicMock(filter=MagicMock(side_effect=filtered))
+
+    mocker.patch("superset.db.session.query", side_effect=session_query)
+    security_manager = MagicMock()
+    security_manager.has_guest_access.return_value = True
+    security_manager._validate_child_in_parent_multilayer.side_effect = (
+        lambda child_slice_id, parent_slice: (
+            SupersetSecurityManager._validate_child_in_parent_multilayer(
+                security_manager, child_slice_id, parent_slice
+            )
+        )
     )
-    query_chain: MagicMock = mocker.patch("superset.db.session.query")
-    query_chain.return_value.filter.return_value.one_or_none.return_value = layer_chart
+    mocker.patch("superset.security_manager", new=security_manager)
     qc = mocker.MagicMock()
     qc.slice_ = None
     qc.result_type = None
+    qc.datasource.id = 20
+    qc.datasource.type = "table"
     qc.form_data = {
         "dashboardId": 10,
         "slice_id": 42,
