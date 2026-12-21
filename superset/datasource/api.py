@@ -1057,9 +1057,17 @@ class DatasourceRestApi(BaseSupersetApi):
                     advisory = datasource.advisory_dimension_names(
                         selected_dimensions, dimension_grains
                     )
-                result["compatible_metrics"] = datasource.get_compatible_metrics(
-                    selected_metrics, advisory, dimension_grains
-                )
+                # Unknown or already-spent evidence replaces the member lists
+                # below, so the metrics lookup would be discarded. The dimension
+                # lookup still runs because it feeds dimension_support.
+                if (
+                    evidence is None
+                    or evidence.quality != "unknown"
+                    and evidence.valid_for_ms > 0
+                ):
+                    result["compatible_metrics"] = datasource.get_compatible_metrics(
+                        selected_metrics, advisory, dimension_grains
+                    )
                 support: dict[str, DimensionSupport] = {
                     dimension.name: dimension_support(dimension)
                     for dimension in datasource.get_compatible_dimension_metadata(
