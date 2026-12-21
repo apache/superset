@@ -24,6 +24,10 @@ assists people when migrating to a new version.
 
 ## Next
 
+- [47982](https://github.com/apache/superset/pull/47982): On BigQuery, `%%` in
+  SQL Superset executes is no longer collapsed to `%` by the driver. Saved
+  queries, datasets or charts that wrote `%%` to get a single `%` (for example
+  `FORMAT_DATE('%%Y', d)`) should change it to `%`.
 - [47012](https://github.com/apache/superset/pull/47012): Custom dashboard CSS
   can no longer reference absolute or protocol-relative URLs (`url(https://...)`,
   `url(//...)`, or a string URL inside `image-set(...)`), matching the existing

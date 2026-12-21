@@ -10,7 +10,7 @@
     "supportsSubqueries": 81,
     "supportsDynamicSchema": 32,
     "supportsCatalog": 21,
-    "averageScore": 54,
+    "averageScore": 55,
     "maxScore": 201,
     "byCategory": {
       "Cloud - AWS": [
@@ -514,9 +514,9 @@
       "get_metrics": false,
       "where_latest_partition": false,
       "expand_data": false,
-      "query_cost_estimation": false,
+      "query_cost_estimation": true,
       "sql_validation": false,
-      "score": 44,
+      "score": 54,
       "max_score": 201,
       "documentation": {
         "description": "Amazon Redshift is a fully managed data warehouse service.",
