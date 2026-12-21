@@ -247,6 +247,10 @@ class RisonFilterParser:
                 if quoted_list is not None
                 else None
             )
+        if comp is None:
+            if op in ("==", "!="):
+                return f"{safe_column} IS {'NOT ' if op == '!=' else ''}NULL"
+            return None
         sql_op = "=" if op == "==" else op
         comp_str = _quote_sql_literal(comp)
         return f"{safe_column} {sql_op} {comp_str}" if comp_str is not None else None
@@ -268,6 +272,9 @@ class RisonFilterParser:
 
         if isinstance(value, dict):
             return self._build_operator_sql_condition(safe_column, value)
+
+        if value is None:
+            return f"{safe_column} IS NULL"
 
         if (val_str := _quote_sql_literal(value)) is None:
             return None

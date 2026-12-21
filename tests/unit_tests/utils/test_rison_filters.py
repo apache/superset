@@ -216,6 +216,34 @@ def test_or_branch_eq_uses_single_equals():
     assert result[0]["sqlExpression"] == "(country = 'USA' OR country = 'Canada')"
 
 
+def test_or_branch_null_equality_and_inequality():
+    parser = RisonFilterParser()
+
+    result = parser.parse("(OR:!((country:!n),(status:x)))")
+    assert len(result) == 1
+    assert result[0]["sqlExpression"] == "(country IS NULL OR status = 'x')"
+
+    result = parser.parse("(OR:!((country:(eq:!n)),(country:(ne:!n))))")
+    assert len(result) == 1
+    assert result[0]["sqlExpression"] == "(country IS NULL OR country IS NOT NULL)"
+
+
+@pytest.mark.parametrize(
+    "rison_str",
+    [
+        "(OR:!((sales:(gt:!n))))",
+        "(OR:!((sales:(gte:!n))))",
+        "(OR:!((sales:(lt:!n))))",
+        "(OR:!((sales:(lte:!n))))",
+        "(OR:!((name:(like:!n))))",
+        "(OR:!((name:(ilike:!n))))",
+    ],
+)
+def test_or_branch_drops_null_for_non_equality_operators(rison_str: str):
+    parser = RisonFilterParser()
+    assert parser.parse(rison_str) == []
+
+
 def test_or_branch_in_and_nin_operators():
     parser = RisonFilterParser()
     result = parser.parse(
