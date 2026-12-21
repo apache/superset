@@ -62,14 +62,17 @@ export function GridTable<RecordType extends object>({
   const theme = useTheme();
   const gridApi = useRef<GridApi>();
 
-  // The order the rows arrive in when nobody has sorted, limited to columns
-  // the grid actually shows, so its arrow can be drawn from the start.
+  // The order the rows arrive in when nobody has sorted, so its arrow can be
+  // drawn from the start. Only the leading columns the grid shows are kept:
+  // after a column it doesn't show, the rows aren't ordered by what follows.
   // Keyed on contents, so a new `columns` array alone doesn't re-seed and wipe
   // a sort the user has applied.
+  const seedOrder = defaultSort ?? [];
+  const firstHidden = seedOrder.findIndex(
+    ([col]) => !columns.some(({ label }) => label === col),
+  );
   const seededSortKey = JSON.stringify(
-    (defaultSort ?? []).filter(([col]) =>
-      columns.some(({ label }) => label === col),
-    ),
+    firstHidden === -1 ? seedOrder : seedOrder.slice(0, firstHidden),
   );
   const seededSort = useMemo<[string, boolean][]>(
     () => JSON.parse(seededSortKey),

@@ -22,7 +22,10 @@ import {
   waitFor,
   userEvent,
 } from 'spec/helpers/testing-library';
-import { setupAGGridModules } from '@superset-ui/core/components/ThemedAgGridReact';
+import {
+  setupAGGridModules,
+  type AgGridContainerElement,
+} from '@superset-ui/core/components/ThemedAgGridReact';
 import { getChartDataRequest } from 'src/components/Chart/chartAction';
 import { ResultsPaneOnDashboard } from '../components';
 import { createResultsPaneOnDashboardProps } from './fixture';
@@ -369,4 +372,14 @@ test('drops a server-side sort once the chart query changes', async () => {
 
   expect(await screen.findByText('Drama')).toBeInTheDocument();
   expect(mockedGetChartDataRequest).toHaveBeenCalledTimes(1);
+  // The dropped sort's arrow goes with it.
+  await waitFor(() => {
+    const api = container.querySelector<AgGridContainerElement>(
+      '[data-themed-ag-grid]',
+    )?._agGridApi;
+    expect(api).toBeDefined();
+    expect(
+      api!.getColumnState().find(state => state.colId === 'genre')?.sort,
+    ).toBeFalsy();
+  });
 });

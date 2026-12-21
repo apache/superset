@@ -180,3 +180,45 @@ test('a column carrying the default order only toggles between directions', asyn
   expect(api.getColumnDef('b')?.sortingOrder).toEqual(['desc', 'asc']);
   expect(api.getColumnDef('a')?.sortingOrder).toBeUndefined();
 });
+
+test('keeps only the leading run of shown columns from the default sort', async () => {
+  const { container } = render(
+    <GridTable
+      {...mockedProps}
+      defaultSort={[
+        ['b', false],
+        ['d', true],
+        ['a', true],
+      ]}
+    />,
+  );
+  const api = await getGridApi(container);
+
+  await waitFor(() => expect(sortedColumns(api)).toEqual([['b', 'desc']]));
+});
+
+test('shows no sort when the default order leads with a column the grid does not show', async () => {
+  const onServerSort = jest.fn();
+  const { container } = render(
+    <GridTable
+      {...mockedProps}
+      defaultSort={[
+        ['d', true],
+        ['b', true],
+      ]}
+      onServerSort={onServerSort}
+    />,
+  );
+  const api = await getGridApi(container);
+
+  expect(sortedColumns(api)).toEqual([]);
+
+  // With nothing seeded, an explicit sort on `b` is a real sort, not the default.
+  api.applyColumnState({
+    state: [{ colId: 'b', sort: 'asc' }],
+    defaultState: { sort: null },
+  });
+  await waitFor(() =>
+    expect(onServerSort).toHaveBeenLastCalledWith([['b', true]]),
+  );
+});

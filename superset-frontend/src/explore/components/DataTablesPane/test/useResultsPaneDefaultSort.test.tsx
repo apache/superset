@@ -17,6 +17,7 @@
  * under the License.
  */
 import { render, waitFor } from 'spec/helpers/testing-library';
+import { getChartDataRequest } from 'src/components/Chart/chartAction';
 import {
   setupAGGridModules,
   type AgGridContainerElement,
@@ -34,6 +35,7 @@ jest.mock('src/explore/exploreUtils', () => ({
 }));
 
 const mockedBuildPayload = buildV1ChartDataPayload as jest.Mock;
+const mockedGetChartDataRequest = getChartDataRequest as jest.Mock;
 
 const queriesResponse = [
   {
@@ -76,6 +78,7 @@ beforeAll(() => {
 
 beforeEach(() => {
   mockedBuildPayload.mockReset();
+  mockedGetChartDataRequest.mockReset();
 });
 
 test('shows the order the results query uses as the initial sort', async () => {
@@ -128,4 +131,63 @@ test('shows no initial sort when post-processing reorders the rows', async () =>
   // Let the resolved payload's state update land before checking.
   await new Promise(resolve => setTimeout(resolve, 0));
   expect(sortedColumns(api)).toEqual([]);
+});
+
+test('drawing the default sort on truncated rows does not fetch them again', async () => {
+  mockedBuildPayload.mockResolvedValue({
+    queries: [{ orderby: [['count', false]], post_processing: [] }],
+  });
+  mockedGetChartDataRequest.mockResolvedValue({
+    json: { result: queriesResponse },
+  });
+  // No reusable chart data and as many rows as the limit, so the pane fetches
+  // its own results and a sort would go to the server.
+  const { container } = render(
+    <ResultsPaneOnDashboard
+      {...createResultsPaneOnDashboardProps({ sliceId: 304, rowLimit: 2 })}
+    />,
+    { useRedux: true },
+  );
+  const api = await waitFor(() => {
+    const el = container.querySelector<AgGridContainerElement>(
+      '[data-themed-ag-grid]',
+    );
+    expect(el?._agGridApi).toBeDefined();
+    return el!._agGridApi!;
+  });
+
+  await waitFor(() => expect(sortedColumns(api)).toEqual([['count', 'desc']]));
+  await new Promise(resolve => setTimeout(resolve, 0));
+  expect(mockedGetChartDataRequest).toHaveBeenCalledTimes(1);
+});
+
+test('builds the default sort with the ownState the results request sends', async () => {
+  mockedBuildPayload.mockResolvedValue({
+    queries: [{ orderby: [['genre', true]], post_processing: [] }],
+  });
+  const props = createResultsPaneOnDashboardProps({
+    sliceId: 305,
+    queriesResponse,
+  });
+  const ownState = { sortBy: [{ key: 'genre', desc: false }] };
+
+  const { rerender } = render(
+    <ResultsPaneOnDashboard {...props} ownState={ownState} />,
+    { useRedux: true },
+  );
+
+  await waitFor(() =>
+    expect(mockedBuildPayload).toHaveBeenLastCalledWith(
+      expect.objectContaining({ ownState }),
+    ),
+  );
+
+  const nextOwnState = { sortBy: [{ key: 'count', desc: true }] };
+  rerender(<ResultsPaneOnDashboard {...props} ownState={nextOwnState} />);
+
+  await waitFor(() =>
+    expect(mockedBuildPayload).toHaveBeenLastCalledWith(
+      expect.objectContaining({ ownState: nextOwnState }),
+    ),
+  );
 });

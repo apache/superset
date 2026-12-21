@@ -115,6 +115,14 @@ export const useResultsPane = ({
     formData: ResultsPaneProps['queryFormData'];
     orderby: [string, boolean][];
   }>({ formData: queryFormData, orderby: NO_ORDERBY });
+  // Bumped when a sort is dropped, to remount the grid: it otherwise keeps the
+  // dropped sort's arrow (and sorts the new rows client-side under it) while
+  // the server returns them in the default order.
+  const [gridEpoch, setGridEpoch] = useState(0);
+  if (serverSort.formData !== queryFormData && serverSort.orderby.length > 0) {
+    setGridEpoch(epoch => epoch + 1);
+    setServerSort({ formData: queryFormData, orderby: NO_ORDERBY });
+  }
   const orderby =
     serverSort.formData === queryFormData ? serverSort.orderby : NO_ORDERBY;
   // Server-side sort is only valid when the displayed columns map directly to
@@ -175,7 +183,12 @@ export const useResultsPane = ({
 
   const handleServerSort = useCallback(
     (nextOrderby: [string, boolean][]) => {
-      setServerSort({ formData: queryFormData, orderby: nextOrderby });
+      // An empty sort keeps the shared `NO_ORDERBY`, so `cappedFormData`
+      // stays the same object and the cached result is reused.
+      setServerSort({
+        formData: queryFormData,
+        orderby: nextOrderby.length === 0 ? NO_ORDERBY : nextOrderby,
+      });
     },
     [queryFormData],
   );
@@ -283,6 +296,9 @@ export const useResultsPane = ({
       force: false,
       resultFormat: 'json',
       resultType: 'results',
+      // The results request sends `ownState`, which can set the orderby
+      // (e.g. a server-paginated table's own header sort).
+      ownState,
     })
       .then(payload => {
         if (!cancelled) {
@@ -306,7 +322,7 @@ export const useResultsPane = ({
     return () => {
       cancelled = true;
     };
-  }, [queryFormData]);
+  }, [queryFormData, ownState]);
 
   // Only replace the whole pane with a loader on the initial fetch. On a
   // re-sort/refetch we keep the existing pane mounted (with stale rows) so the
@@ -364,7 +380,7 @@ export const useResultsPane = ({
     : resultResp.slice(0, queryCount);
 
   return resultRespToDisplay.map((result, idx) => (
-    <StyledDiv key={idx}>
+    <StyledDiv key={`${idx}-${gridEpoch}`}>
       <SingleQueryResultPane
         data={result.data}
         colnames={result.colnames}
