@@ -1404,3 +1404,163 @@ def test_pivot_literal_null_string_without_null_is_unchanged() -> None:
     )
     assert sorted(result.index.tolist()) == [NULL_STRING, "r2"]
     assert result.loc[NULL_STRING, "sales"] == 100.0
+
+
+def test_pivot_two_aggregates_over_same_source_column() -> None:
+    """Two aggregates over one source column must both survive the pivot.
+
+    ``aggregates`` maps the output name to its config, so ``total_sales``
+    and ``avg_sales`` can both read ``sales`` (the chart-data schema's own
+    example does this with ``age_q1``/``age_mean`` over ``age``). Keying
+    the pivot's aggfunc by source column collapsed them into a single
+    ``sales`` column carrying only the last operator.
+    """
+    df = DataFrame(
+        {
+            "cat": ["a", "a", "b", "b"],
+            "sales": [10.0, 20.0, 30.0, 40.0],
+        }
+    )
+    result = pivot(
+        df=df,
+        index=["cat"],
+        aggregates={
+            "total_sales": {"column": "sales", "operator": "sum"},
+            "avg_sales": {"column": "sales", "operator": "mean"},
+        },
+    )
+    assert result.columns.tolist() == ["avg_sales", "total_sales"]
+    assert result.loc["a", "total_sales"] == 30.0
+    assert result.loc["a", "avg_sales"] == 15.0
+    assert result.loc["b", "total_sales"] == 70.0
+    assert result.loc["b", "avg_sales"] == 35.0
+
+
+def test_pivot_two_aggregates_over_same_source_column_with_columns() -> None:
+    """Same-source aggregates keep separate metric blocks with ``columns``."""
+    df = DataFrame(
+        {
+            "cat": ["a", "a", "b", "b"],
+            "region": ["x", "y", "x", "y"],
+            "sales": [10.0, 20.0, 30.0, 40.0],
+        }
+    )
+    result = pivot(
+        df=df,
+        index=["cat"],
+        columns=["region"],
+        aggregates={
+            "total_sales": {"column": "sales", "operator": "sum"},
+            "avg_sales": {"column": "sales", "operator": "mean"},
+        },
+    )
+    assert result.columns.tolist() == [
+        ("avg_sales", "x"),
+        ("avg_sales", "y"),
+        ("total_sales", "x"),
+        ("total_sales", "y"),
+    ]
+    assert result.loc["a", ("total_sales", "x")] == 10.0
+    assert result.loc["b", ("avg_sales", "y")] == 40.0
+
+
+def test_pivot_renamed_aggregate_keeps_output_name() -> None:
+    """A single aggregate whose name differs from its source column is
+    reported under the aggregate name, not the source column name."""
+    df = DataFrame({"cat": ["a", "a", "b"], "sales": [10.0, 20.0, 30.0]})
+    result = pivot(
+        df=df,
+        index=["cat"],
+        aggregates={"total_sales": {"column": "sales", "operator": "sum"}},
+    )
+    assert result.columns.tolist() == ["total_sales"]
+    assert result.loc["a", "total_sales"] == 30.0
+
+
+def test_pivot_same_source_aggregates_with_margins_and_combine() -> None:
+    """Margins and ``combine_value_with_metric`` see both same-source
+    aggregates under their own names."""
+    df = DataFrame(
+        {
+            "cat": ["a", "a", "b", "b"],
+            "region": ["x", "y", "x", "y"],
+            "sales": [10.0, 20.0, 30.0, 40.0],
+        }
+    )
+    aggregates = {
+        "total_sales": {"column": "sales", "operator": "sum"},
+        "avg_sales": {"column": "sales", "operator": "mean"},
+    }
+    margins = pivot(
+        df=df.copy(),
+        index=["cat"],
+        columns=["region"],
+        aggregates=aggregates,
+        marginal_distributions=True,
+        marginal_distribution_name="All",
+    )
+    assert set(margins.columns.get_level_values(0)) == {"total_sales", "avg_sales"}
+    assert margins.loc["All", ("total_sales", "All")] == 100.0
+
+    combined = pivot(
+        df=df.copy(),
+        index=["cat"],
+        columns=["region"],
+        aggregates=aggregates,
+        combine_value_with_metric=True,
+    )
+    assert set(combined.columns.get_level_values(1)) == {"total_sales", "avg_sales"}
+    assert combined.loc["a", ("x", "total_sales")] == 10.0
+
+
+def test_pivot_same_source_aggregates_drop_missing_columns_false() -> None:
+    """``drop_missing_columns=False`` keeps both same-source metrics and
+    does not resurrect Cartesian-product columns for either."""
+    df = DataFrame(
+        {
+            "cat": ["a", "b"],
+            "region": ["x", "y"],
+            "sales": [10.0, 30.0],
+        }
+    )
+    result = pivot(
+        df=df,
+        index=["cat"],
+        columns=["region"],
+        aggregates={
+            "total_sales": {"column": "sales", "operator": "sum"},
+            "avg_sales": {"column": "sales", "operator": "mean"},
+        },
+        drop_missing_columns=False,
+    )
+    assert result.columns.tolist() == [
+        ("avg_sales", "x"),
+        ("avg_sales", "y"),
+        ("total_sales", "x"),
+        ("total_sales", "y"),
+    ]
+
+
+def test_pivot_aggregate_name_taken_by_input_column() -> None:
+    """An aggregate named after an unrelated input column still pivots on
+    its source column (via a temporary name renamed back afterwards), and
+    the caller's frame does not gain the materialised columns."""
+    df = DataFrame(
+        {
+            "cat": ["a", "a", "b"],
+            "sales": [10.0, 20.0, 30.0],
+            "total_sales": [1.0, 2.0, 3.0],
+        }
+    )
+    result = pivot(
+        df=df,
+        index=["cat"],
+        aggregates={
+            "total_sales": {"column": "sales", "operator": "sum"},
+            "avg_sales": {"column": "sales", "operator": "mean"},
+        },
+    )
+    assert result.loc["a", "total_sales"] == 30.0
+    assert result.loc["a", "avg_sales"] == 15.0
+    assert df.columns.tolist() == ["cat", "sales", "total_sales"]
+    assert df["total_sales"].tolist() == [1.0, 2.0, 3.0]

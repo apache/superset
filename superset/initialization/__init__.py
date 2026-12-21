@@ -1197,6 +1197,13 @@ class SupersetAppInitializer:  # pylint: disable=too-many-public-methods
 
         self.init_views()
 
+        # The memoized bootstrap payload carries configuration -- feature
+        # flags among it -- and survives in a shared cache backend across a
+        # restart, so a process started with different configuration would
+        # serve its predecessor's for the life of the entry. Drop it here,
+        # after the views that define it are imported.
+        self.clear_cached_bootstrap_data()
+
         self.init_all_dependencies_and_extensions()
 
         # Must run after all versioned models are imported and mappers configured.
@@ -1209,6 +1216,21 @@ class SupersetAppInitializer:  # pylint: disable=too-many-public-methods
         from superset.time_range_limits.telemetry import log_global_policy
 
         log_global_policy()
+
+    @staticmethod
+    def clear_cached_bootstrap_data() -> None:
+        """Drop any bootstrap payload cached by an earlier process."""
+        from superset.views.base import cached_common_bootstrap_data
+
+        try:
+            cache_manager.cache.delete_memoized(cached_common_bootstrap_data)
+        except Exception as ex:  # pylint: disable=broad-except
+            # A cache backend that cannot be reached is not a reason to refuse
+            # to start; the entry expires on its own. The message is rendered
+            # here rather than handed to the logger as an exception, whose
+            # traceback would keep this app's frames -- and so the app --
+            # alive for as long as the log record is held.
+            logger.warning("Failed to clear the cached bootstrap data: %s", str(ex))
 
     @staticmethod
     def _log_config_warning(message: str) -> None:
