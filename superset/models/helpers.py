@@ -1074,13 +1074,15 @@ def template_params_equivalent(
 
 
 def template_params_for_access_check(params: dict[str, Any]) -> dict[str, Any]:
-    """Drop names the template processor consumes structurally.
+    """Drop names the template processor takes as its own keyword arguments.
 
     A define/repoint access check renders the SQL with the submitted
     ``template_params``; the names in ``RESERVED_TEMPLATE_PARAM_NAMES`` are
-    taken by the processor as constructor arguments rather than exposed as
-    Jinja variables, so execution never sees them in the render context.
+    taken by the processor as constructor keyword arguments rather than exposed
+    as Jinja variables, so execution never sees them in the render context.
     Dropping them here keeps the authorized render matching the executed one.
+    Every other name, including ``database``, ``query`` and ``table``, is
+    rendered at execution and so is kept here.
     """
     from superset.jinja_context import (  # pylint: disable=import-outside-toplevel
         RESERVED_TEMPLATE_PARAM_NAMES,

@@ -1209,16 +1209,16 @@ def _discovery_value(value: Any) -> Any:
     return _OpaqueValue()
 
 
-# Names taken by ``BaseTemplateProcessor.__init__`` as structural arguments
-# rather than passed through ``set_context``, so they are never exposed as
-# Jinja variables in the render context. A define/repoint access check renders
-# the SQL with the submitted ``template_params``; dropping these first keeps
-# that render matching execution (see ``template_params_for_access_check``).
+# Keyword arguments ``BaseTemplateProcessor.__init__`` takes for itself rather
+# than passing through ``set_context``, so a template param with one of these
+# names is never exposed as a Jinja variable in the render context. A
+# define/repoint access check renders the SQL with the submitted
+# ``template_params``; dropping these first keeps that render matching execution
+# (see ``template_params_for_access_check``). ``database``, ``query`` and
+# ``table`` are positional-only there, so params with those names are ordinary
+# template variables and are not listed.
 RESERVED_TEMPLATE_PARAM_NAMES: frozenset[str] = frozenset(
     {
-        "database",
-        "query",
-        "table",
         "extra_cache_keys",
         "removed_filters",
         "applied_filters",
@@ -1782,9 +1782,13 @@ def get_template_processor(
     """
     Build the template processor for a database.
 
-    ``database``, ``table`` and ``query`` are positional-only, so every keyword
-    argument is a template variable, whatever its name (a dataset's template
-    params can be named ``database`` or ``table``, for example).
+    ``database``, ``table`` and ``query`` are positional-only, so a keyword
+    argument with one of those names is a template variable (a dataset's
+    template params can be named ``database`` or ``table``, for example). The
+    exceptions are the names in ``RESERVED_TEMPLATE_PARAM_NAMES``, which the
+    processor takes as its own keyword arguments. The processor class is called
+    as ``template_processor(database, query, table, **kwargs)``; note that
+    ``query`` comes before ``table`` there, unlike in this function.
     """
     if feature_flag_manager.is_feature_enabled("ENABLE_TEMPLATE_PROCESSING"):
         template_processor = get_template_processors().get(
