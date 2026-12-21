@@ -215,7 +215,7 @@ def monkeypatch_dialect() -> None:
     Superset's ``Database.has_table()`` goes through the inspector, so adding a
     Vertica dataset failed. Those methods are replaced with versions that accept
     ``**kw`` and pass the names to the catalog queries as bound parameters;
-    ``has_table()`` and ``has_schema()`` report a name containing a quote or
+    ``has_table()`` and ``has_schema()`` report a name containing a single quote or
     backslash as missing, since the reflection methods refuse such names.
 
     The dialect's other reflection methods build their catalog queries with the
