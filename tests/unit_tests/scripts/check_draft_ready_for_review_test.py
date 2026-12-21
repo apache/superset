@@ -94,6 +94,14 @@ def test_passes(workflow: str) -> None:
             ),
             "step `Heavy step`",
         ),
+        # GitHub context names are case-insensitive.
+        (
+            "on: pull_request\n"
+            + JOB_GATE.replace(
+                "github.event.pull_request.draft", "github.event.Pull_Request.Draft"
+            ),
+            "job `test`",
+        ),
     ],
 )
 def test_fails(workflow: str, expected: str) -> None:
