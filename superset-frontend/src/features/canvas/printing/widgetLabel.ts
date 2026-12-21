@@ -32,9 +32,4 @@
 export const widgetLabel = (
   type: string,
   props?: Record<string, unknown>,
-): string =>
-  typeof props?.title === 'string'
-    ? props.title
-    : type === 'markdown'
-      ? ''
-      : type;
+): string => (typeof props?.title === "string" ? props.title : "");
