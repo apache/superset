@@ -1274,10 +1274,10 @@ def _drill_by_query_modified(query_context: "QueryContext") -> bool:
     ``granularity`` of a timeseries query, series-limit metrics and order-by
     terms. ``raise_for_access`` checks that the requested ``groupby`` is
     drillable; this checks the ``queries`` that are actually executed. SQL
-    extras, adhoc filters and annotation layers are not validated here, as on
-    every chartless path (see ``query_context_modified``). A request whose
-    source chart cannot be loaded or whose stored query context cannot be read
-    is rejected.
+    extras are validated against the requesting dashboard for every chartless
+    path (see ``_chartless_sql_extras_modified``); adhoc filters and annotation
+    layers are not validated here. A request whose source chart cannot be
+    loaded or whose stored query context cannot be read is rejected.
     """
     # pylint: disable=import-outside-toplevel
     from superset import db
@@ -1492,8 +1492,9 @@ def _native_filter_request_modified(query_context: "QueryContext") -> bool:
     the datasource-access checks in raise_for_access, so they are not treated as
     modified here beyond the result-type guards in
     ``_drill_by_row_expanding_result_type`` and
-    ``_unresolved_chart_row_expanding_result_type``; Drill By also has its
-    query check in ``_drill_by_query_modified``.
+    ``_unresolved_chart_row_expanding_result_type``, the SQL-extras check in
+    ``_chartless_sql_extras_modified``, and, for Drill By, the query check in
+    ``_drill_by_query_modified``.
 
     A native filter may only read the column(s) it targets on the dashboard it
     belongs to. The request is treated as modified (and therefore rejected for
@@ -1504,11 +1505,13 @@ def _native_filter_request_modified(query_context: "QueryContext") -> bool:
     series-limit metric, or order-by) references something other than a
     target column, a simple aggregate over a target column, or the filter's
     configured sort metric. Free-form SQL terms and saved metrics other than
-    the configured sort metric are rejected. Row-restricting clauses
-    (``filter``/``extras``) are not constrained here: cross-filters
-    legitimately reference other columns and they do not return column
-    values; that blind-inference surface is a separate concern shared with
-    the chart path.
+    the configured sort metric are rejected. Structured ``filter`` entries are
+    not constrained here: cross-filters legitimately reference other columns
+    and they do not return column values. The chart path does constrain a
+    structured filter's free-form column expression (``_sql_filters_modified``
+    checks it against the stored chart); no chartless path does yet, which is
+    a known gap rather than a decision taken here. ``extras`` SQL is checked
+    against the requesting dashboard (see ``_chartless_sql_extras_modified``).
     """
     form_data = query_context.form_data or {}
     if not (
@@ -2126,6 +2129,236 @@ def _sql_filters_modified(
     return False
 
 
+#: Result types answered from datasource metadata (column and time-grain
+#: options). They select no rows, so a row-restricting clause has no
+#: legitimate purpose on such a request.
+_DATASOURCE_METADATA_RESULT_TYPES = {
+    result_type.value for result_type in ChartDataResultType.datasource_metadata()
+}
+
+
+def _query_carries_extras_sql(query: Any) -> bool:
+    """Whether a query sends a non-empty ``extras.where``/``extras.having``."""
+    extras = getattr(query, "extras", None) or {}
+    return bool(extras.get("where") or extras.get("having"))
+
+
+def _coerce_dashboard_id(raw_dashboard_id: Any) -> Optional[int]:
+    """The ``dashboardId`` a request sends, as an id, or ``None``."""
+    if isinstance(raw_dashboard_id, bool):
+        return None
+    try:
+        return int(raw_dashboard_id)
+    except (TypeError, ValueError, OverflowError):
+        return None
+
+
+def _parsed_chart_query_context(chart: "Slice") -> Optional[dict[str, Any]]:
+    """The chart's stored query context, or ``None`` when it cannot be read."""
+    if not chart.query_context:
+        return None
+    try:
+        stored: Any = json.loads(chart.query_context)
+    except (json.JSONDecodeError, TypeError):
+        return None
+    return stored if isinstance(stored, dict) else None
+
+
+def _dashboard_layer_charts(dashboard: "Dashboard") -> list["Slice"]:
+    """
+    The deck.gl layer charts the dashboard renders through a Multiple Layers
+    container.
+
+    A layer chart is referenced only by its container's ``deck_slices`` and is
+    not placed on the dashboard itself, so it is absent from
+    ``dashboard.slices`` even though the dashboard renders its query (the same
+    relationship ``_validate_child_in_parent_multilayer`` authorizes).
+    """
+    # pylint: disable=import-outside-toplevel
+    from superset import db
+    from superset.models.slice import Slice
+
+    layer_ids: set[int] = set()
+    for chart in dashboard.slices:
+        try:
+            params = chart.params_dict
+        except (ValueError, TypeError):
+            continue
+        if not isinstance(params, dict) or params.get("viz_type") != "deck_multi":
+            continue
+        deck_slices = params.get("deck_slices")
+        if not isinstance(deck_slices, (list, tuple)):
+            continue
+        for layer_id in deck_slices:
+            # ``True`` equals 1, so a boolean would otherwise pull chart 1 in.
+            if isinstance(layer_id, int) and not isinstance(layer_id, bool):
+                layer_ids.add(layer_id)
+    layer_ids -= {chart.id for chart in dashboard.slices}
+    if not layer_ids:
+        return []
+    return db.session.query(Slice).filter(Slice.id.in_(layer_ids)).all()
+
+
+def _add_dashboard_filter_sql(allowed: set[str], dashboard: "Dashboard") -> None:
+    """
+    Add the Custom SQL saved on the dashboard's native filters ("Pre-filter
+    available values"), which a value request sends as ``extras.where``.
+
+    Only ``native_filter_configuration`` is read. A display control
+    (``chart_customization_config``) never sends its ``adhoc_filters`` - the
+    filter bar forces them to ``undefined`` for a customization - so reading
+    them would widen the allowed set without admitting any request.
+    """
+    # pylint: disable=import-outside-toplevel
+    from superset.dashboards.dataset_references import parse_dashboard_metadata
+
+    entries = parse_dashboard_metadata(dashboard.json_metadata).get(
+        "native_filter_configuration"
+    )
+    if not isinstance(entries, (list, tuple)):
+        return
+    for item in entries:
+        if not isinstance(item, dict):
+            continue
+        adhoc_filters = item.get("adhoc_filters")
+        if not isinstance(adhoc_filters, (list, tuple)):
+            continue
+        for flt in adhoc_filters:
+            if (
+                isinstance(flt, dict)
+                and flt.get("expressionType") == "SQL"
+                and isinstance(flt.get("sqlExpression"), str)
+                and flt["sqlExpression"]
+            ):
+                allowed.add(flt["sqlExpression"])
+
+
+def _dashboard_allowed_extras_sql(dashboard_id: Optional[int]) -> set[str]:
+    """
+    The ``extras.where``/``extras.having`` SQL a guest may send on a request
+    that carries no stored chart, taken from the dashboard it was made from.
+
+    A chartless request has no saved chart to compare against, but it is
+    always made from a dashboard, named by ``dashboardId`` in its form data.
+    The allowed set is the SQL an editor saved on that dashboard: every
+    chart's adhoc SQL filters, legacy ``where`` param and stored query-context
+    extras (``_collect_allowed_sql``), the Custom SQL on its native filters,
+    and the ``1 = 0`` empty-filter sentinel a required-but-empty Select filter
+    injects.
+
+    The dashboard is authorized via ``has_guest_access``, as in
+    ``_add_dashboard_column_expressions``. An unresolvable dashboard, or one
+    the guest token does not grant, allows only the sentinel, so the request
+    fails closed.
+    """
+    # pylint: disable=import-outside-toplevel
+    from superset import db, security_manager
+    from superset.models.dashboard import Dashboard
+
+    allowed: set[str] = {_EMPTY_FILTER_SENTINEL}
+    if dashboard_id is None:
+        return allowed
+    dashboard = (
+        db.session.query(Dashboard).filter(Dashboard.id == dashboard_id).one_or_none()
+    )
+    if dashboard is None or not security_manager.has_guest_access(dashboard):
+        return allowed
+
+    for chart in list(dashboard.slices) + _dashboard_layer_charts(dashboard):
+        try:
+            extras_allowed, _ = _collect_allowed_sql(
+                chart, _parsed_chart_query_context(chart)
+            )
+        except (ValueError, TypeError, AttributeError):
+            # One unreadable chart out of a dashboard's many contributes
+            # nothing, and the request keeps the narrower set. The chart path
+            # rejects such a chart outright instead (see
+            # ``query_context_modified``), because there it is the chart the
+            # request names.
+            continue
+        allowed |= extras_allowed
+
+    _add_dashboard_filter_sql(allowed, dashboard)
+    # A lone saved expression arrives wrapped in one layer of parentheses, and
+    # ``_split_extras_clauses`` only unwraps a clause it can split on
+    # ``) AND (``. An expression whose own text holds that separator, or a
+    # newline, therefore has to be recognizable in its wrapped form too.
+    return allowed | {"(%s)" % expression for expression in allowed}
+
+
+def _chartless_sql_extras_modified(query_context: "QueryContext") -> bool:
+    """
+    Whether a chartless request carries ``extras.where``/``extras.having`` SQL
+    that nobody saved on the dashboard it was made from.
+
+    Without a stored chart there is no chart-side value to compare a raw SQL
+    predicate against, so the dashboard named by ``dashboardId`` supplies the
+    allowed set (see ``_dashboard_allowed_extras_sql``) - mirroring how
+    ``_add_dashboard_column_expressions`` authorizes a cross-filter's borrowed
+    column expression. The legitimate chartless flows send only SQL an editor
+    saved: Drill to Detail forwards the source chart's own ``extras``
+    (``getDrillPayload``), a native filter sends its configured Custom SQL
+    pre-filter, Drill By re-runs the source chart's query, and a deck.gl
+    container renders each layer chart's own query.
+
+    Datasource-metadata requests (column and time-grain options) are answered
+    from the datasource and select no rows, so a row-restricting clause on one
+    is rejected outright rather than matched against the dashboard. The
+    ``1 = 0`` sentinel is inert and stays allowed everywhere, such a request
+    included.
+
+    The comparison is on the request's raw text, which is what reaches here:
+    the payload check runs before ``QueryObject.validate`` renders ``extras``
+    (see ``QueryContextProcessor.raise_for_access``), so an injected
+    expression is refused without its Jinja ever being evaluated, and a saved
+    expression that contains Jinja is forwarded unrendered and matches.
+
+    There is deliberately no cache-replay bypass here. ``_sql_filters_modified``
+    carries one, but nothing has set ``_from_cache_replay`` since the cache
+    endpoint it served was removed, and inheriting it would hand a future
+    replay endpoint an unchecked chartless path for free.
+    """
+    carrying = [
+        query for query in query_context.queries if _query_carries_extras_sql(query)
+    ]
+    if not carrying:
+        return False
+
+    # The commonest clause on an embedded dashboard is the sentinel an empty
+    # required Select filter injects. Recognizing it needs no dashboard, and it
+    # selects no rows, so it is allowed on every chartless request.
+    if not any(
+        _query_has_novel_extras(query, {_EMPTY_FILTER_SENTINEL}) for query in carrying
+    ):
+        return False
+
+    default_result_type = getattr(query_context, "result_type", None)
+    for query in carrying:
+        effective = _effective_result_type(
+            getattr(query, "result_type", None), default_result_type
+        )
+        if effective in _DATASOURCE_METADATA_RESULT_TYPES:
+            logger.warning(
+                "Guest chartless payload rejected: a %s request carries a "
+                "WHERE/HAVING clause",
+                effective,
+            )
+            return True
+
+    dashboard_id = _coerce_dashboard_id(
+        (query_context.form_data or {}).get("dashboardId")
+    )
+    allowed = _dashboard_allowed_extras_sql(dashboard_id)
+    if any(_query_has_novel_extras(query, allowed) for query in carrying):
+        logger.warning(
+            "Guest chartless payload rejected: SQL filter/extras not saved on "
+            "dashboard %s",
+            dashboard_id,
+        )
+        return True
+    return False
+
+
 #: Chart params keys that hold the metrics a chart renders. Different chart
 #: types store their metrics under control-specific keys (``metric`` for
 #: big number, ``x``/``y``/``size`` for bubble, and so on); a guest requesting
@@ -2473,18 +2706,18 @@ def query_context_modified(query_context: "QueryContext") -> bool:
     # likewise limited to non-row-expanding result types
     # (see _unresolved_chart_row_expanding_result_type).
     #
-    # SQL extras (extras.where/having) are NOT validated on chartless paths:
-    # without a stored chart there is nothing to validate against, and
-    # tightening this would break legitimate chartless flows (native-filter
-    # pre-filtering, drill-to-detail) that carry SQL extras.  These paths
-    # are still protected by datasource-access checks in raise_for_access.
-    # The _sql_filters_modified check below covers chart payloads only.
+    # SQL extras (extras.where/having) have no stored chart to be compared
+    # against on these paths, so they are compared against the dashboard the
+    # request was made from instead: only SQL a chart or filter editor saved
+    # on that dashboard may be sent (see _chartless_sql_extras_modified). The
+    # _sql_filters_modified check below covers chart payloads.
     if stored_chart is None:
         return (
             _native_filter_request_modified(query_context)
             or _drill_by_row_expanding_result_type(query_context)
             or _drill_by_query_modified(query_context)
             or _unresolved_chart_row_expanding_result_type(query_context)
+            or _chartless_sql_extras_modified(query_context)
         )
 
     if form_data is None:

@@ -300,12 +300,19 @@ def _count_star_query_context(
             }
         ]
     }
+    query = {**payload, **count_star_metric} if payload else dict(count_star_metric)
+    if extras := query.get("extras"):
+        # ``QueryObject`` keeps the mapping it is handed, and the samples query
+        # rewrites its own ``extras`` in place while it is validated (Jinja
+        # rendering, comment normalization) - before this query is
+        # access-checked. Its own copy keeps it reading what the request sent.
+        query["extras"] = dict(extras)
     return QueryContextFactory().create(
         datasource={
             "type": datasource.type,
             "id": datasource.id,
         },
-        queries=[{**payload, **count_star_metric} if payload else count_star_metric],
+        queries=[query],
         form_data=form_data,
         result_type=ChartDataResultType.FULL,
         force=force,

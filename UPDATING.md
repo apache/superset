@@ -24,6 +24,17 @@ assists people when migrating to a new version.
 
 ## Next
 
+- Guest (embedded) data requests that resolve no saved chart -- a native
+  filter's value lookup, Drill to Detail, Drill By and a deck.gl Multiple
+  Layers layer -- may send only `extras.where`/`extras.having` SQL that a chart
+  or filter on the requesting dashboard was saved with, plus the `1 = 0`
+  empty-filter predicate. A request that names no `dashboardId`, or names a
+  dashboard the guest token does not grant, may send only that predicate, and a
+  column or time-grain options request may send nothing but that predicate. An
+  embedded
+  integration that builds its own chart-data payloads and adds a clause of its
+  own gets a 403; save the SQL as a Custom SQL filter on the chart or native
+  filter instead.
 - [47982](https://github.com/apache/superset/pull/47982): On BigQuery, `%%` in
   SQL Superset executes is no longer collapsed to `%` by the driver. Saved
   queries, datasets or charts that wrote `%%` to get a single `%` (for example
