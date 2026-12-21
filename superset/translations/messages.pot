@@ -7596,6 +7596,9 @@ msgstr ""
 msgid "Estimate the cost before running a query"
 msgstr ""
 
+msgid "Estimated output rows"
+msgstr ""
+
 msgid "Event"
 msgstr ""
 
@@ -8433,7 +8436,7 @@ msgstr ""
 msgid "Font size for the smallest value in the list"
 msgstr ""
 
-msgid "For BigQuery, Presto, Trino, Postgres, Oracle and Snowflake, shows a button to compute cost before running a query."
+msgid "For BigQuery, Presto, Trino, Postgres, Oracle, Snowflake and Redshift, shows a button to compute cost before running a query."
 msgstr ""
 
 msgid "For Trino, describe full schemas of nested ROW types, expanding them with dotted paths"
@@ -15771,6 +15774,9 @@ msgstr ""
 msgid "Start-to-end duration."
 msgstr ""
 
+msgid "Start-up cost"
+msgstr ""
+
 msgid "Started"
 msgstr ""
 
@@ -18828,6 +18834,9 @@ msgid "Total angle covered by the chart, in degrees. 360° draws a full circle a
 msgstr ""
 
 msgid "Total color"
+msgstr ""
+
+msgid "Total cost"
 msgstr ""
 
 msgid "Total label"
