@@ -125,7 +125,14 @@ from superset.security.guest_token import (
     GuestUser,
     incr_security_metric,
 )
-from superset.sql.parse import JinjaSQLResult, process_jinja_sql, SQLScript, Table
+from superset.sql.parse import (
+    is_literal_values,
+    JinjaSQLResult,
+    process_jinja_sql,
+    SQLGLOT_DIALECTS,
+    SQLScript,
+    Table,
+)
 from superset.tasks.utils import get_current_user
 from superset.utils import json
 from superset.utils.core import (
@@ -2233,10 +2240,14 @@ def _add_dashboard_filter_sql(allowed: set[str], dashboard: "Dashboard") -> None
                 allowed.add(flt["sqlExpression"])
 
 
-def _dashboard_allowed_extras_sql(dashboard_id: Optional[int]) -> set[str]:
+def _dashboard_allowed_extras_sql(
+    dashboard_id: Optional[int],
+) -> tuple[set[str], set[str]]:
     """
     The ``extras.where``/``extras.having`` SQL a guest may send on a request
-    that carries no stored chart, taken from the dashboard it was made from.
+    that carries no stored chart, taken from the dashboard it was made from,
+    and the column expressions its charts saved (``col_allowed`` of
+    ``_collect_allowed_sql``).
 
     A chartless request has no saved chart to compare against, but it is
     always made from a dashboard, named by ``dashboardId`` in its form data.
@@ -2256,17 +2267,18 @@ def _dashboard_allowed_extras_sql(dashboard_id: Optional[int]) -> set[str]:
     from superset.models.dashboard import Dashboard
 
     allowed: set[str] = {_EMPTY_FILTER_SENTINEL}
+    columns: set[str] = set()
     if dashboard_id is None:
-        return allowed
+        return allowed, columns
     dashboard = (
         db.session.query(Dashboard).filter(Dashboard.id == dashboard_id).one_or_none()
     )
     if dashboard is None or not security_manager.has_guest_access(dashboard):
-        return allowed
+        return allowed, columns
 
     for chart in list(dashboard.slices) + _dashboard_layer_charts(dashboard):
         try:
-            extras_allowed, _ = _collect_allowed_sql(
+            extras_allowed, col_allowed = _collect_allowed_sql(
                 chart, _parsed_chart_query_context(chart)
             )
         except (ValueError, TypeError, AttributeError):
@@ -2277,13 +2289,14 @@ def _dashboard_allowed_extras_sql(dashboard_id: Optional[int]) -> set[str]:
             # request names.
             continue
         allowed |= extras_allowed
+        columns |= col_allowed
 
     _add_dashboard_filter_sql(allowed, dashboard)
     # A lone saved expression arrives wrapped in one layer of parentheses, and
     # ``_split_extras_clauses`` only unwraps a clause it can split on
     # ``) AND (``. An expression whose own text holds that separator, or a
     # newline, therefore has to be recognizable in its wrapped form too.
-    return allowed | {"(%s)" % expression for expression in allowed}
+    return allowed | {"(%s)" % expression for expression in allowed}, columns
 
 
 def _chartless_sql_extras_modified(query_context: "QueryContext") -> bool:
@@ -2318,19 +2331,15 @@ def _chartless_sql_extras_modified(query_context: "QueryContext") -> bool:
     endpoint it served was removed, and inheriting it would hand a future
     replay endpoint an unchecked chartless path for free.
     """
-    carrying = [
-        query for query in query_context.queries if _query_carries_extras_sql(query)
-    ]
-    if not carrying:
-        return False
-
     # The commonest clause on an embedded dashboard is the sentinel an empty
     # required Select filter injects. Recognizing it needs no dashboard, and it
     # selects no rows, so it is allowed on every chartless request.
-    if not any(
-        _query_has_novel_extras(query, {_EMPTY_FILTER_SENTINEL}) for query in carrying
-    ):
-        return False
+    carrying = [
+        query
+        for query in query_context.queries
+        if _query_carries_extras_sql(query)
+        and _query_has_novel_extras(query, {_EMPTY_FILTER_SENTINEL})
+    ]
 
     default_result_type = getattr(query_context, "result_type", None)
     for query in carrying:
@@ -2345,17 +2354,125 @@ def _chartless_sql_extras_modified(query_context: "QueryContext") -> bool:
             )
             return True
 
-    dashboard_id = _coerce_dashboard_id(
-        (query_context.form_data or {}).get("dashboardId")
+    return _chartless_sql_not_saved(query_context, carrying)
+
+
+def _chartless_sql_not_saved(
+    query_context: "QueryContext", carrying: list[Any]
+) -> bool:
+    """
+    Whether a chartless request's SQL goes beyond what its dashboard saved.
+
+    ``extras`` and form-data Custom SQL filters must be saved SQL, or, in a
+    WHERE clause, the filter Drill By builds on a saved column expression
+    (``_is_drill_by_predicate``). A structured filter's ``col.sqlExpression``
+    must be a saved expression, or name one of the datasource's own columns.
+    """
+    form_data = query_context.form_data or {}
+    form_sql = [
+        flt["sqlExpression"]
+        for flt in form_data.get("adhoc_filters") or []
+        if isinstance(flt, dict)
+        and flt.get("expressionType") == "SQL"
+        and isinstance(flt.get("sqlExpression"), str)
+    ]
+    filter_cols = [
+        flt["col"]
+        for query in query_context.queries
+        for flt in getattr(query, "filter", None) or []
+        if isinstance(flt, dict)
+        and isinstance(flt.get("col"), dict)
+        and flt["col"].get("sqlExpression")
+    ]
+    if not (carrying or filter_cols or form_sql):
+        return False
+
+    dashboard_id = _coerce_dashboard_id(form_data.get("dashboardId"))
+    allowed, columns = _dashboard_allowed_extras_sql(dashboard_id)
+    subjects = columns - allowed
+    backend = getattr(
+        getattr(query_context.datasource, "database", None), "backend", None
     )
-    allowed = _dashboard_allowed_extras_sql(dashboard_id)
-    if any(_query_has_novel_extras(query, allowed) for query in carrying):
+    dialect = SQLGLOT_DIALECTS.get(backend) if isinstance(backend, str) else None
+    column_names = set(getattr(query_context.datasource, "column_names", None) or [])
+
+    def predicate_allowed(expr: str) -> bool:
+        return expr in allowed or _is_drill_by_predicate(expr, subjects, dialect)
+
+    def where_allowed(clause: Any) -> bool:
+        return (
+            not clause
+            or clause in allowed
+            or all(predicate_allowed(e) for e in _split_extras_clauses(clause))
+        )
+
+    refused = (
+        any(
+            not where_allowed((query.extras or {}).get("where"))
+            or _query_has_novel_extras(
+                SimpleNamespace(extras={"having": (query.extras or {}).get("having")}),
+                allowed,
+            )
+            for query in carrying
+        )
+        or not all(predicate_allowed(expression) for expression in form_sql)
+        or any(
+            col["sqlExpression"] not in columns
+            and not (
+                col.get("isColumnReference") is True
+                and col["sqlExpression"] in column_names
+            )
+            for col in filter_cols
+        )
+    )
+    if refused:
         logger.warning(
             "Guest chartless payload rejected: SQL filter/extras not saved on "
             "dashboard %s",
             dashboard_id,
         )
-        return True
+    return refused
+
+
+#: The operators ``translateToSql`` writes into the filter Drill By builds on a
+#: Custom SQL dimension (``simpleFilterToAdhoc``), and those that take no value.
+_DRILL_BY_OPERATORS = ("=", "<>", "<", "<=", ">", ">=", "IN", "NOT IN", "LIKE", "ILIKE")
+_DRILL_BY_NULL_OPERATORS = ("IS NULL", "IS NOT NULL")
+
+
+def _is_drill_by_predicate(
+    expression: str, subjects: set[str], dialect: Optional[str]
+) -> bool:
+    """
+    Whether ``expression`` is the filter Drill By builds on a saved Custom SQL
+    dimension: ``(<subject>) <operator> <values>``, where the subject is
+    string-equal to one of ``subjects`` and the values are plain literals.
+
+    The values are parsed in the database's dialect, so the check reads a
+    string literal the way the database does. A value holding a backslash must
+    read as plain literals with and without backslash escapes as well, so it
+    cannot end its literal whatever the server's escaping mode. Jinja
+    delimiters are refused, since the clause is rendered as a template after
+    this check.
+    """
+    for subject in subjects:
+        prefix = f"({subject}) "
+        if not expression.startswith(prefix):
+            continue
+        rest = expression[len(prefix) :]
+        if rest in _DRILL_BY_NULL_OPERATORS:
+            return True
+        for operator in _DRILL_BY_OPERATORS:
+            if rest.startswith(f"{operator} "):
+                values = rest[len(operator) + 1 :]
+                many = operator.endswith("IN")
+                # A backslash ends a literal only where the database honours
+                # backslash escapes, so read the value both ways too.
+                dialects = [dialect, "mysql", None] if "\\" in values else [dialect]
+                if not any(token in values for token in ("{{", "{%", "{#")) and all(
+                    is_literal_values(values, read, many=many) for read in dialects
+                ):
+                    return True
     return False
 
 

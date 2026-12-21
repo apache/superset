@@ -5885,6 +5885,35 @@ def sanitize_clause(clause: str, engine: str) -> str:
         raise QueryClauseValidationException(f"Invalid SQL clause: {clause}") from ex
 
 
+def is_literal_values(text: str, dialect: DialectType, *, many: bool) -> bool:
+    """
+    Whether ``text`` parses in ``dialect`` as one literal (``many=False``) or a
+    parenthesised list of literals (``many=True``): strings, numbers, NULL,
+    TRUE or FALSE, and nothing else, comments included.
+    """
+    try:
+        statements = sqlglot.parse(text, read=dialect)
+    except SqlglotError:
+        return False
+    if len(statements) != 1 or statements[0] is None:
+        return False
+    root = statements[0]
+    if many != isinstance(root, (exp.Tuple, exp.Paren)):
+        return False
+    for node in root.walk():
+        if node.comments or not isinstance(
+            node, (exp.Literal, exp.Null, exp.Boolean, exp.Neg, exp.Tuple, exp.Paren)
+        ):
+            return False
+        if isinstance(node, (exp.Tuple, exp.Paren)) and node is not root:
+            return False
+        if isinstance(node, exp.Neg) and not (
+            isinstance(node.this, exp.Literal) and not node.this.is_string
+        ):
+            return False
+    return True
+
+
 def transpile_to_dialect(
     sql: str,
     target_engine: str,
