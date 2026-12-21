@@ -18,8 +18,9 @@
 
 The script is not installed as a package, so it is loaded via importlib from
 its filesystem path. These cover the decisions that must never go wrong:
-title parsing and numbering, subject classification, vote outcomes, and
-matching mailing list threads to the right SIP issue.
+title parsing and numbering, subject classification, vote outcomes, matching
+mailing list threads to the right SIP discussion, and the category moves and
+closes the steward makes (against a fake GraphQL client).
 """
 
 import importlib.util
@@ -38,21 +39,36 @@ sip_steward = importlib.util.module_from_spec(_spec)
 sys.modules["sip_steward"] = sip_steward
 _spec.loader.exec_module(sip_steward)
 
-Issue = sip_steward.Issue
+Discussion = sip_steward.Discussion
 Email = sip_steward.Email
+
+STAGE_01 = "stage-01-draft-sips"
+STAGE_02 = "stage-02-accepted-numbered-pre-discussion"
+STAGE_03 = "stage-03-in-discuss"
+STAGE_04 = "stage-04-in-vote"
+STAGE_05 = "stage-05-approved-and-in-progress"
+STAGE_06 = "stage-06-completed"
+STAGE_0X = "stage-0x-discarded"
 
 
 def make_issue(
-    number: int, title: str, state: str = "open", body: str = ""
-) -> Any:  # sip_steward.Issue, loaded at runtime
-    return Issue(
+    number: int,
+    title: str,
+    state: str = "open",
+    body: str = "",
+    category: str = STAGE_02,
+    labels: Optional[set[str]] = None,
+) -> Any:  # sip_steward.Discussion, loaded at runtime
+    return Discussion(
+        id=f"D_{number}",
         number=number,
         title=title,
-        state=state,
-        labels={"sip"},
+        closed=state != "open",
+        category=category,
+        labels={"sip"} if labels is None else labels,
         body=body,
         created_at="2026-01-01T00:00:00Z",
-        html_url=f"https://github.com/apache/superset/issues/{number}",
+        url=f"https://github.com/apache/superset/discussions/{number}",
     )
 
 
@@ -61,6 +77,7 @@ def make_issue(
     [
         ("[SIP-180] Implement a check", (True, "180")),
         ("[SIP-116v2] Calendar picker, revisited", (True, "116v2")),
+        ("[SIP-99C] Model and business validation", (True, "99c")),
         ("[sip 42] lower case", (True, "42")),
         ("[SIP] Proposal for something", (True, None)),
         ("[SIP-XXX] Placeholder number", (True, None)),
@@ -113,6 +130,7 @@ def test_duplicate_numbers_need_an_open_issue() -> None:
         ("[RESULT] SIP-182 Semantic Layer", "RESULT", False, "182"),
         ("Re: [VOTE] SIP-230: Download reason", "VOTE", True, "230"),
         ("[DISCUSS] SIP-116v2, revisiting", "DISCUSS", False, "116v2"),
+        ("[DISCUSS] SIP-99D: Command/DAO upserts", "DISCUSS", False, "99d"),
         ("Should the picker go in the filter?", None, False, None),
     ],
 )
@@ -153,9 +171,16 @@ def test_evidence_must_be_a_real_quote() -> None:
     assert not sip_steward.evidence_ok(None, source)
 
 
-def test_current_stage_takes_the_furthest_label() -> None:
-    assert sip_steward.current_stage({"sip"}) == -1
-    assert sip_steward.current_stage({"sip:in-discussion", "sip:voting"}) == 1
+def test_current_stage_comes_from_the_category() -> None:
+    assert sip_steward.current_stage(STAGE_01) == -1
+    assert sip_steward.current_stage(STAGE_02) == -1
+    assert sip_steward.current_stage(STAGE_03) == 0
+    assert sip_steward.current_stage(STAGE_04) == 1
+    assert sip_steward.current_stage(STAGE_05) == 2
+    # Completed and discarded SIPs are past every stage the steward sets.
+    assert sip_steward.current_stage(STAGE_06) > 2
+    assert sip_steward.current_stage(STAGE_0X) > 2
+    assert sip_steward.current_stage("ideas") == -1
 
 
 def test_parse_and_render_comments() -> None:
@@ -239,6 +264,17 @@ def test_several_links_with_one_strong_subject_match_is_trusted() -> None:
     assert (match.issue, match.how) == (11, "issue link+number+title")
 
 
+def test_match_by_discussion_link() -> None:
+    email = Email(
+        "h" * 32,
+        "[DISCUSS] SIP-180: Optional query estimate warnings",
+        0,
+        "SIP: https://github.com/apache/superset/discussions/34384",
+    )
+    match = sip_steward.match_email(email, ISSUES, None)
+    assert (match.issue, match.how) == (34384, "issue link")
+
+
 def test_numbered_title_is_capped_at_githubs_limit() -> None:
     assert len(sip_steward.numbered_title("x" * 256, 123)) == 256
 
@@ -281,19 +317,51 @@ def test_unrelated_email_matches_nothing() -> None:
     assert match.candidates == []
 
 
+CATEGORY_IDS = {
+    slug: f"DIC_{slug}"
+    for slug in (STAGE_01, STAGE_02, STAGE_03, STAGE_04, STAGE_05, STAGE_06, STAGE_0X)
+}
+
+
 class FakeGitHub:
+    """A GraphQL client that answers reads from canned data and records writes."""
+
     repo = "apache/superset"
 
-    def __init__(self, comments: Any = None, events: Any = None) -> None:
+    def __init__(self, comments: Any = None, current: Any = None) -> None:
         self.comments = comments or []
-        self.events = events or []
-        self.writes: list[tuple[str, str]] = []
+        # discussion number -> (closed, category slug) as GitHub has it now
+        self.current = current or {}
+        self.writes: list[tuple[str, dict[str, Any]]] = []
 
-    def paginate(self, path: str) -> list[Any]:
-        return self.events if "/events" in path else self.comments
+    def graphql(self, query: str, variables: Optional[dict[str, Any]] = None) -> Any:
+        variables = variables or {}
+        if query.lstrip().startswith("mutation"):
+            name = query.split("{", 2)[1].split("(")[0].strip()
+            self.writes.append((name, variables.get("input", variables)))
+            return {}
+        if "comments(" in query:
+            return {
+                "repository": {
+                    "discussion": {
+                        "comments": {
+                            "nodes": self.comments,
+                            "pageInfo": {"hasNextPage": False, "endCursor": None},
+                        }
+                    }
+                }
+            }
+        if "discussion(number: $number) { closed" in query:
+            closed, slug = self.current[variables["number"]]
+            return {
+                "repository": {
+                    "discussion": {"closed": closed, "category": {"slug": slug}}
+                }
+            }
+        raise AssertionError(f"unexpected query: {query}")
 
-    def call(self, method: str, path: str, data: Any = None) -> Any:
-        self.writes.append((method, path))
+    def names(self) -> list[str]:
+        return [name for name, _ in self.writes]
 
 
 class FakeModel:
@@ -322,73 +390,221 @@ def make_result(thread: str, body: str) -> Any:
     )
 
 
-def make_steward(model: Any = None, gh: Any = None) -> Any:
-    return sip_steward.Steward(gh or FakeGitHub(), model, True, {})
+def make_steward(model: Any = None, gh: Any = None, live: bool = True) -> Any:
+    steward = sip_steward.Steward(
+        gh or FakeGitHub(),
+        model,
+        live,
+        {"numbered": "SIP-{number} is numbered.", "voting": "Voting on it."},
+    )
+    steward.category_ids = dict(CATEGORY_IDS)
+    steward.sip_label_id = "LA_sip"
+    return steward
 
 
 def test_result_without_a_vote_thread_is_not_approved() -> None:
-    issues = {1: make_issue(1, SIP_TITLE)}
+    sips = {1: make_issue(1, SIP_TITLE)}
     steward = make_steward(FakeModel("passed"))
     result = make_result("r" * 32, "The vote passed with 3 binding +1 votes.")
-    assert steward._collect_evidence(issues, [result]) == {}
+    assert steward._collect_evidence(sips, [result]) == {}
 
 
 def test_passed_result_with_a_vote_is_approved() -> None:
-    issues = {1: make_issue(1, SIP_TITLE)}
+    sips = {1: make_issue(1, SIP_TITLE)}
     steward = make_steward(FakeModel("passed"))
     result = make_result("r" * 32, "The vote passed with 3 binding +1 votes.")
-    evidence = steward._collect_evidence(issues, [VOTE, result])
+    evidence = steward._collect_evidence(sips, [VOTE, result])
     assert sip_steward.STAGES.index("approved") in evidence[1]
 
 
 def test_result_needs_the_model_to_agree() -> None:
-    issues = {1: make_issue(1, SIP_TITLE)}
+    sips = {1: make_issue(1, SIP_TITLE)}
     steward = make_steward(FakeModel(None))
     result = make_result("r" * 32, "The vote passed with 3 binding +1 votes.")
-    evidence = steward._collect_evidence(issues, [VOTE, result])
+    evidence = steward._collect_evidence(sips, [VOTE, result])
     assert sip_steward.STAGES.index("approved") not in evidence.get(1, {})
 
 
 def test_failed_result_blocks_a_passed_result() -> None:
-    issues = {1: make_issue(1, SIP_TITLE)}
+    sips = {1: make_issue(1, SIP_TITLE)}
     steward = make_steward(FakeModel("passed"))
     failed = make_result("f" * 32, "The vote failed.")
     passed = make_result("p" * 32, "The vote passed with 3 binding +1 votes.")
-    evidence = steward._collect_evidence(issues, [VOTE, failed, passed])
+    evidence = steward._collect_evidence(sips, [VOTE, failed, passed])
     assert sip_steward.STAGES.index("approved") not in evidence.get(1, {})
 
 
 def test_non_sip_thread_is_ignored() -> None:
-    issues = {1: make_issue(1, SIP_TITLE)}
+    sips = {1: make_issue(1, SIP_TITLE)}
     steward = make_steward(FakeModel("passed"))
-    body = "Includes https://github.com/apache/superset/issues/1"
+    body = "Includes https://github.com/apache/superset/discussions/1"
     other = Email("o" * 32, "[VOTE] Release 5.0 candidate", 0, body)
-    assert steward._collect_evidence(issues, [other]) == {}
+    assert steward._collect_evidence(sips, [other]) == {}
 
 
-def _approved_issue() -> Any:
-    issue = make_issue(1, SIP_TITLE)
-    issue.labels = {"sip", "sip:approved"}
-    return issue
-
-
-def _approved_evidence(steward: Any) -> None:
-    result = make_result("r" * 32, "passed")
-    steward._collect_evidence = lambda issues, emails: {1: {2: (result, VOTE)}}
-
-
-def test_reopened_sip_closed_by_the_bot_is_not_closed_again() -> None:
-    event = {"event": "closed", "actor": {"login": "github-actions[bot]"}}
-    gh = FakeGitHub(events=[event])
+def test_accepted_draft_is_numbered_in_place_and_welcomed() -> None:
+    gh = FakeGitHub()
     steward = make_steward(gh=gh)
-    _approved_evidence(steward)
-    steward.advance_stages({1: _approved_issue()}, [])
+    sips = {
+        5: make_issue(5, "[SIP] Proposal for X", category=STAGE_02),
+        4: make_issue(4, "[SIP-240] Older", state="closed", category=STAGE_06),
+    }
+    steward.number_and_label(sips)
+    assert gh.writes[0] == (
+        "updateDiscussion",
+        {"discussionId": "D_5", "title": "[SIP-241] Proposal for X"},
+    )
+    assert gh.names() == ["updateDiscussion", "addDiscussionComment"]
+    body = gh.writes[1][1]["body"]
+    assert body.startswith("SIP-241 is numbered.")
+    assert "<!-- sip-steward:stage=numbered -->" in body
+    assert sips[5].title == "[SIP-241] Proposal for X"
+
+
+def test_stage_01_draft_waits_for_a_committer() -> None:
+    gh = FakeGitHub()
+    steward = make_steward(gh=gh)
+    steward.number_and_label({5: make_issue(5, "[SIP] X", category=STAGE_01)})
+    assert gh.writes == []
+    assert any("#5" in line for line in steward.report.attention)
+
+
+def test_numbers_held_by_sip_issues_are_not_reused() -> None:
+    gh = FakeGitHub()
+    steward = make_steward(gh=gh)
+    sips = {
+        5: make_issue(5, "[SIP] X", category=STAGE_02),
+        4: make_issue(4, "[SIP-240] Older", category=STAGE_03),
+    }
+    steward.number_and_label(sips, ["[SIP-245] Still an issue"])
+    assert gh.writes[0][1]["title"] == "[SIP-246] X"
+
+
+def test_nothing_is_numbered_if_sip_issues_cannot_be_read() -> None:
+    gh = FakeGitHub()
+    steward = make_steward(gh=gh)
+    steward.number_and_label({5: make_issue(5, "[SIP] X", category=STAGE_02)}, None)
     assert gh.writes == []
 
 
-def test_approved_open_sip_without_a_close_is_retried() -> None:
+def test_placeholder_draft_is_not_numbered() -> None:
     gh = FakeGitHub()
     steward = make_steward(gh=gh)
-    _approved_evidence(steward)
-    steward.advance_stages({1: _approved_issue()}, [])
-    assert ("PATCH", "/repos/apache/superset/issues/1") in gh.writes
+    title = "[SIP] Your Title Here (do not add SIP number)"
+    steward.number_and_label({5: make_issue(5, title, category=STAGE_02)})
+    assert gh.writes == []
+
+
+def test_sip_outside_the_stage_categories_is_reported_not_numbered() -> None:
+    gh = FakeGitHub()
+    steward = make_steward(gh=gh)
+    steward.number_and_label({5: make_issue(5, "[SIP] Idea", category="ideas")})
+    assert gh.writes == []
+    assert any("#5" in line for line in steward.report.attention)
+
+
+def test_missing_sip_label_is_added() -> None:
+    gh = FakeGitHub()
+    steward = make_steward(gh=gh)
+    steward.number_and_label({7: make_issue(7, SIP_TITLE, labels=set())})
+    assert gh.writes == [
+        ("addLabelsToLabelable", {"labelableId": "D_7", "labelIds": ["LA_sip"]})
+    ]
+
+
+def test_dry_run_reports_but_writes_nothing() -> None:
+    gh = FakeGitHub()
+    steward = make_steward(gh=gh, live=False)
+    steward.number_and_label({5: make_issue(5, "[SIP] X", category=STAGE_02)})
+    assert gh.writes == []
+    assert any("SIP-1" in line for line in steward.report.actions)
+    assert "DRY RUN" in steward.report.render()
+
+
+def test_vote_moves_the_discussion_to_stage_04_without_labels() -> None:
+    gh = FakeGitHub()
+    steward = make_steward(gh=gh)
+    sip = make_issue(1, SIP_TITLE, category=STAGE_03)
+    steward.now = 0
+    steward.advance_stages({1: sip}, [VOTE])
+    assert gh.writes[0] == (
+        "updateDiscussion",
+        {"discussionId": "D_1", "categoryId": CATEGORY_IDS[STAGE_04]},
+    )
+    assert "addLabelsToLabelable" not in gh.names()
+    assert "addDiscussionComment" in gh.names()
+
+
+def test_comment_is_not_repeated() -> None:
+    marker = "<!-- sip-steward:stage=voting -->"
+    gh = FakeGitHub(comments=[{"body": marker, "author": {"login": "github-actions"}}])
+    steward = make_steward(gh=gh)
+    steward.now = 0
+    steward.advance_stages({1: make_issue(1, SIP_TITLE, category=STAGE_03)}, [VOTE])
+    assert gh.names() == ["updateDiscussion"]
+
+
+def test_approved_sip_moves_to_stage_05_and_stays_open() -> None:
+    gh = FakeGitHub()
+    steward = make_steward(gh=gh)
+    result = make_result("r" * 32, "passed")
+    steward._collect_evidence = lambda sips, emails: {1: {2: (result, VOTE)}}
+    steward.advance_stages({1: make_issue(1, SIP_TITLE, category=STAGE_04)}, [])
+    assert gh.writes[0] == (
+        "updateDiscussion",
+        {"discussionId": "D_1", "categoryId": CATEGORY_IDS[STAGE_05]},
+    )
+    assert "closeDiscussion" not in gh.names()
+
+
+def test_missing_stage_comment_is_retried_without_moving_again() -> None:
+    gh = FakeGitHub()
+    steward = make_steward(gh=gh)
+    steward.now = 0
+    steward.advance_stages({1: make_issue(1, SIP_TITLE, category=STAGE_04)}, [VOTE])
+    assert gh.names() == ["addDiscussionComment"]
+
+
+def test_old_threads_move_quietly() -> None:
+    gh = FakeGitHub()
+    steward = make_steward(gh=gh)
+    steward.now = 365 * 86400
+    steward.advance_stages({1: make_issue(1, SIP_TITLE, category=STAGE_03)}, [VOTE])
+    assert gh.names() == ["updateDiscussion"]
+
+
+def test_stages_never_move_backward() -> None:
+    gh = FakeGitHub()
+    steward = make_steward(gh=gh)
+    steward.now = 365 * 86400  # old thread, so no comment retry either
+    for category in (STAGE_04, STAGE_05, STAGE_06, STAGE_0X):
+        steward.advance_stages({1: make_issue(1, SIP_TITLE, category=category)}, [VOTE])
+    assert gh.writes == []
+
+
+def test_finished_sips_are_closed_with_the_right_reason() -> None:
+    gh = FakeGitHub(current={1: (False, STAGE_06), 2: (False, STAGE_0X)})
+    steward = make_steward(gh=gh)
+    steward.close_finished(
+        {
+            1: make_issue(1, "[SIP-1] Done", category=STAGE_06),
+            2: make_issue(2, "[SIP-2] Dropped", category=STAGE_0X),
+            3: make_issue(3, "[SIP-3] Old", state="closed", category=STAGE_06),
+            4: make_issue(4, "[SIP-4] Going", category=STAGE_05),
+        }
+    )
+    assert gh.writes == [
+        ("closeDiscussion", {"discussionId": "D_1", "reason": "RESOLVED"}),
+        ("closeDiscussion", {"discussionId": "D_2", "reason": "OUTDATED"}),
+    ]
+
+
+def test_sip_moved_back_meanwhile_is_not_closed() -> None:
+    gh = FakeGitHub(current={2: (False, STAGE_05)})
+    steward = make_steward(gh=gh)
+    steward.close_finished({2: make_issue(2, "[SIP-2] Back", category=STAGE_0X)})
+    assert gh.writes == []
+
+
+def test_report_has_no_project_board_section() -> None:
+    assert "board" not in make_steward().report.render().lower()

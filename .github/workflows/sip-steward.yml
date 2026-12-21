@@ -1,21 +1,17 @@
 name: SIP steward
 
-# Keeps SIP issues in step with the dev@ mailing list (scripts/sip_steward.py):
-# numbers new `[SIP]` issues, adds the `sip` label, moves SIPs forward through
-# the sip:in-discussion / sip:voting / sip:approved labels as DISCUSS, VOTE and
-# RESULT threads appear, closes approved SIPs, and labels approved SIPs that
-# have pull requests with sip:in-development. The run summary lists what it
-# did, plus the project board moves to make by hand (the workflow token cannot
-# edit the org-level board) and anything it wasn't confident about.
+# Keeps SIP discussions in step with the dev@ mailing list
+# (scripts/sip_steward.py). Since SIP-248, a SIP's stage is its discussion
+# category in the "SIPs" section. The steward numbers `[SIP]` drafts that a
+# committer accepted into Stage 02, moves SIPs forward to Stage 03
+# (In [DISCUSS]), 04 (In [VOTE]) and 05 (Approved and In-Progress) as DISCUSS,
+# VOTE and RESULT threads appear, and closes SIPs that were moved to Stage 06
+# (resolved) or Stage 0X (outdated). The run summary lists what it did and
+# anything it wasn't confident about.
 #
-# Scheduled runs are dry runs unless the repository variable
-# SIP_STEWARD_LIVE is "true". Manual runs choose with the `live` input.
-#
-# DISABLED: SIP-248 (https://github.com/apache/superset/issues/47118) moves
-# SIPs from Issues to Discussions, so this issue-based steward is switched
-# off: the schedule is removed and the job is skipped (`if: false`). A rework
-# that drives Discussions categories instead of issue labels follows in a
-# separate PR, which restores the schedule.
+# Runs are manual for now (no schedule) and dry runs unless the `live` input
+# is checked. A scheduled run would also need the repository variable
+# SIP_STEWARD_LIVE set to "true" before it changes anything.
 on:
   workflow_dispatch:
     inputs:
@@ -37,13 +33,12 @@ concurrency:
 jobs:
   sip-steward:
     name: SIP steward
-    # Disabled pending the SIP-248 Discussions rework (see the note at the top).
-    if: false && github.repository == 'apache/superset'
+    if: github.repository == 'apache/superset'
     runs-on: ubuntu-slim
     timeout-minutes: 30
     permissions:
       contents: read # check out the script
-      issues: write # number, label, comment on and close SIP issues
+      discussions: write # number, label, move, comment on and close SIP discussions
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
