@@ -32,6 +32,8 @@ from marshmallow.exceptions import ValidationError
 from pandas.errors import OutOfBoundsDatetime
 from sqlalchemy.orm import Session
 
+from superset.utils import json
+
 
 class TestConvertTemporalColumns:
     def test_normal_dates_converted(self) -> None:
@@ -760,66 +762,81 @@ class TestLoadConfigsNonMappingYaml:
         assert "databases/malformed.yaml" in exceptions[0].messages
 
 
-class TestDatabaseConnectionIdentityUnchanged:
+class TestConnectionIdentityChanged:
     """Stored database secrets (password, SSH tunnel key) may only be
     re-attached to an import when the incoming config still points at the
     same connection endpoint as the stored one — a UUID match alone is not
     enough, since UUIDs are not secrets (they appear in every exported
     bundle)."""
 
-    def test_same_endpoint_differing_masked_credential_is_unchanged(self) -> None:
-        from superset.commands.importers.v1.utils import (
-            database_connection_identity_unchanged,
+    STORED_URI = "postgresql://user:XXXXXXXXXX@host1:5432/db"
+
+    def _changed(
+        self,
+        submitted_uri: object,
+        submitted_extra: object = None,
+        stored_uri: str | None = STORED_URI,
+        stored_extra: str | None = None,
+    ) -> bool:
+        from superset.commands.database.utils import connection_identity_changed
+
+        return connection_identity_changed(
+            stored_uri, stored_extra, submitted_uri, submitted_extra
         )
 
-        assert database_connection_identity_unchanged(
-            "postgresql://user:XXXXXXXXXX@host1:5432/db",
-            "postgresql://user:pass@host1:5432/db",
-        )
+    def test_same_endpoint_differing_masked_credential_is_unchanged(self) -> None:
+        assert not self._changed("postgresql://user:pass@host1:5432/db")
 
     def test_host_change_is_changed(self) -> None:
-        from superset.commands.importers.v1.utils import (
-            database_connection_identity_unchanged,
-        )
-
-        assert not database_connection_identity_unchanged(
-            "postgresql://user:XXXXXXXXXX@host1:5432/db",
-            "postgresql://user:XXXXXXXXXX@attacker.example.com:5432/db",
-        )
+        assert self._changed("postgresql://user:XXXXXXXXXX@host2.example.com:5432/db")
 
     def test_port_change_is_changed(self) -> None:
-        from superset.commands.importers.v1.utils import (
-            database_connection_identity_unchanged,
-        )
-
-        assert not database_connection_identity_unchanged(
-            "postgresql://user:XXXXXXXXXX@host1:5432/db",
-            "postgresql://user:XXXXXXXXXX@host1:5433/db",
-        )
+        assert self._changed("postgresql://user:XXXXXXXXXX@host1:5433/db")
 
     def test_query_args_can_redirect_the_connection(self) -> None:
         """Query args become driver connect args (e.g. psycopg2 ``?host=``)
         and can redirect the connection just like the host segment."""
-        from superset.commands.importers.v1.utils import (
-            database_connection_identity_unchanged,
+        assert self._changed(
+            "postgresql://user:XXXXXXXXXX@host1:5432/db?host=host2.example.com"
         )
 
-        assert not database_connection_identity_unchanged(
-            "postgresql://user:XXXXXXXXXX@host1:5432/db",
-            "postgresql://user:XXXXXXXXXX@host1:5432/db?host=attacker.example.com",
+    @pytest.mark.parametrize(
+        "stored_uri,submitted_uri",
+        [
+            (None, STORED_URI),
+            ("", STORED_URI),
+            (STORED_URI, None),
+            (STORED_URI, ""),
+            (STORED_URI, 5432),
+            (STORED_URI, "not a uri"),
+        ],
+    )
+    def test_missing_or_unusable_uri_is_changed(
+        self, stored_uri: str | None, submitted_uri: object
+    ) -> None:
+        assert self._changed(submitted_uri, stored_uri=stored_uri)
+
+    @pytest.mark.parametrize("as_mapping", [True, False])
+    def test_engine_params_change_is_changed(self, as_mapping: bool) -> None:
+        """``engine_params.connect_args`` reaches the driver ahead of the
+        URI, so a change there counts even when the URI is the same; an
+        ``extra`` read from YAML is a mapping, a stored one a string."""
+        mapping = {"engine_params": {"connect_args": {"host": "host2"}}}
+        stored = json.dumps(mapping)
+        extra = mapping if as_mapping else stored
+        assert self._changed(self.STORED_URI, extra)
+        assert not self._changed(self.STORED_URI, extra, stored_extra=stored)
+
+    def test_other_extra_keys_are_not_a_change(self) -> None:
+        assert not self._changed(
+            self.STORED_URI,
+            {"metadata_cache_timeout": {"schema_cache_timeout": 60}},
+            stored_extra="{}",
         )
 
-    def test_missing_either_side_is_never_reusable(self) -> None:
-        from superset.commands.importers.v1.utils import (
-            database_connection_identity_unchanged,
-        )
-
-        assert not database_connection_identity_unchanged(
-            None, "postgresql://user:pass@host1:5432/db"
-        )
-        assert not database_connection_identity_unchanged(
-            "postgresql://user:XXXXXXXXXX@host1:5432/db", None
-        )
+    @pytest.mark.parametrize("extra", [["engine_params"], 1, {"when": object()}])
+    def test_extra_that_cannot_be_compared_is_changed(self, extra: object) -> None:
+        assert self._changed(self.STORED_URI, extra)
 
 
 def _make_bundle() -> bytes:
