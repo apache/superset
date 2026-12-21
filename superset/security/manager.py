@@ -3089,24 +3089,9 @@ class SupersetSecurityManager(  # pylint: disable=too-many-public-methods
         """
         Return whether the FAB permission/view is public.
 
-        ``flask_appbuilder``'s ``@protect()`` decorator calls this directly
-        (not through ``can_access``) as the very first thing it does for
-        every protected API method, before any of Superset's own API
-        decorators (e.g. ``handle_api_exception``) get a chance to run, and
-        it has no error handling of its own around the call.
-
-        If the public-role lookup hits an ``OperationalError`` (e.g. the
-        metadata database rejects the connection), this raises a typed
-        ``SupersetGenericErrorException`` (``GENERIC_BACKEND_ERROR``, HTTP
-        500). It propagates past ``@protect()`` to the app-level
-        ``SupersetErrorException`` handler, which logs it at ERROR and returns
-        a well-formed error response.
-
-        Returning ``False`` instead is deliberately avoided: ``@protect()``
-        would fall through to ``has_access()``, which hits the same broken
-        connection and raises an unhandled 500 one call later, and for
-        anonymous/public-role deployments it would mask the outage as a
-        misleading 401.
+        ``@protect()`` calls this before any of Superset's API error handling,
+        so a metadata database connection failure is raised as a typed error
+        the app-level handler can answer, rather than returned as ``False``.
         """
         try:
             return super().is_item_public(permission_name, view_name)

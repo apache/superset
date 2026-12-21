@@ -19079,6 +19079,9 @@ msgstr ""
 msgid "Unable to connect to database \"%(database)s\"."
 msgstr ""
 
+msgid "Unable to connect to the metadata database."
+msgstr ""
+
 msgid "Unable to connect. Verify that the following roles are set on the service account: \"BigQuery Data Viewer\", \"BigQuery Metadata Viewer\", \"BigQuery Job User\" and the following permissions are set \"bigquery.readsessions.create\", \"bigquery.readsessions.getData\""
 msgstr ""
 
