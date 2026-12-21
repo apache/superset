@@ -46,6 +46,7 @@ import {
   EchartsMixedTimeseriesProps,
 } from '../../src/MixedTimeseries/types';
 import { createEchartsTimeseriesTestChartProps } from '../helpers';
+import { DERIVED_SERIES_DASH_PATTERNS } from '../../src/utils/series';
 import type { BarSeriesOption, LineSeriesOption, SeriesOption } from 'echarts';
 
 type LabelFormatterParams = {
@@ -2345,8 +2346,83 @@ test('should apply a dashed lineStyle to derived (time comparison) series only',
   expect(derivedSeries).toBeDefined();
   // The primary (non-derived) series should not receive a dash pattern
   expect(mainSeries?.lineStyle?.type).toBeUndefined();
-  // The derived (time comparison) series should receive a dash pattern array
-  expect(Array.isArray(derivedSeries?.lineStyle?.type)).toBe(true);
+  // The derived (time comparison) series gets the first offset's pattern
+  // from the same list the Timeseries chart uses
+  expect(derivedSeries?.lineStyle?.type).toEqual(
+    DERIVED_SERIES_DASH_PATTERNS[1],
+  );
+});
+
+test('gives query B derived series the shared dash patterns, one per offset', () => {
+  const comparisonRows = [
+    {
+      sum__num: 100,
+      'sum__num__1 week ago': 80,
+      'sum__num__1 year ago': 60,
+      ds: 599616000000,
+    },
+    {
+      sum__num: 150,
+      'sum__num__1 week ago': 120,
+      'sum__num__1 year ago': 90,
+      ds: 599916000000,
+    },
+  ];
+  const comparisonLabelMap = {
+    ds: ['ds'],
+    sum__num: ['sum__num'],
+    'sum__num__1 week ago': ['sum__num__1 week ago'],
+    'sum__num__1 year ago': ['sum__num__1 year ago'],
+  };
+  const queryData = createTestQueryData(comparisonRows, {
+    label_map: comparisonLabelMap,
+  });
+
+  const chartProps = createEchartsTimeseriesTestChartProps<
+    EchartsMixedTimeseriesFormData,
+    EchartsMixedTimeseriesProps
+  >({
+    ...MIXED_TIMESERIES_CHART_PROPS_DEFAULTS,
+    defaultQueriesData: [queryData, queryData],
+    formData: {
+      ...formData,
+      metrics: ['sum__num'],
+      metricsB: ['sum__num'],
+      groupby: [],
+      groupbyB: [],
+      time_compare: ['1 week ago', '1 year ago'],
+      comparison_type: ComparisonType.Values,
+      timeShiftColor: true,
+    },
+    queriesData: [queryData, queryData],
+  });
+
+  const series = transformProps(chartProps).echartOptions
+    .series as (SeriesOption & {
+    lineStyle?: { type?: unknown };
+  })[];
+  // Query A's series come first, then query B's, with the same names
+  expect(series).toHaveLength(6);
+  const lineTypesB = Object.fromEntries(
+    series.slice(3).map(s => [s.name, s.lineStyle?.type]),
+  );
+  const lineTypesA = Object.fromEntries(
+    series.slice(0, 3).map(s => [s.name, s.lineStyle?.type]),
+  );
+
+  expect(lineTypesB.sum__num).toBeUndefined();
+  expect(DERIVED_SERIES_DASH_PATTERNS).toContainEqual(
+    lineTypesB['sum__num__1 week ago'],
+  );
+  expect(DERIVED_SERIES_DASH_PATTERNS).toContainEqual(
+    lineTypesB['sum__num__1 year ago'],
+  );
+  // Each offset gets its own pattern...
+  expect(lineTypesB['sum__num__1 week ago']).not.toEqual(
+    lineTypesB['sum__num__1 year ago'],
+  );
+  // ...and keeps it across both queries
+  expect(lineTypesB).toEqual(lineTypesA);
 });
 
 test('should not apply a dashed lineStyle when comparison_type is not Values', () => {

@@ -20,6 +20,7 @@ from unittest.mock import MagicMock
 
 import pytest
 from pytest_mock import MockerFixture
+from sqlalchemy.exc import IntegrityError
 
 from superset import db
 from superset.commands.database.exceptions import (
@@ -408,6 +409,32 @@ def test_rename_without_catalog_with_assets(
     assert chart.schema_perm == f"[{database_without_catalog.name}].[schema1]"
 
 
+def test_update_duplicate_name_raises_validation_error(
+    mocker: MockerFixture,
+    database_without_catalog: MagicMock,
+) -> None:
+    """
+    A duplicate name caught by the unique constraint on flush is reported as the
+    same validation error the pre-check used to raise.
+    """
+    database_dao = mocker.patch("superset.commands.database.update.DatabaseDAO")
+    database_dao.find_by_id.return_value = database_without_catalog
+    database_dao.update.return_value = database_without_catalog
+    database_dao.validate_update_uniqueness.return_value = False
+    mocker.patch(
+        "superset.commands.database.update.db.session.flush",
+        side_effect=IntegrityError("UPDATE", {}, Exception("UNIQUE constraint")),
+    )
+
+    with pytest.raises(DatabaseInvalidError) as excinfo:
+        UpdateDatabaseCommand(1, {"database_name": "duplicate"}).run()
+
+    messages = excinfo.value.normalized_messages()
+    assert str(messages["database_name"]) == (
+        "A database with the same name already exists."
+    )
+
+
 def test_update_with_oauth2(
     mocker: MockerFixture,
     database_needs_oauth2: MockerFixture,
@@ -746,10 +773,6 @@ def unreachable_database(mocker: MockerFixture) -> Database:
 
     mocker.patch(
         "superset.commands.database.update.DatabaseDAO.update", side_effect=update
-    )
-    mocker.patch(
-        "superset.commands.database.update.DatabaseDAO.validate_update_uniqueness",
-        return_value=True,
     )
     mocker.patch("superset.commands.database.update.get_username", return_value="admin")
     mocker.patch.object(security_manager, "get_user_by_username")

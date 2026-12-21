@@ -520,10 +520,11 @@ def _base_query_object(  # noqa: C901
 ) -> dict[str, Any]:
     """Build the shared frontend-equivalent portion of a QueryObject."""
     columns, metrics, orderby = query_fields_from_form_data(form_data)
-    query: dict[str, Any] = {
-        "columns": columns,
-        "metrics": metrics,
-    }
+    query: dict[str, Any] = {"columns": columns}
+    if form_data.get("query_mode") != "raw":
+        # Like ``extractQueryFields``: raw mode leaves metrics undefined. An
+        # empty list would make ``get_sqla_query`` GROUP BY the columns.
+        query["metrics"] = metrics
     if orderby:
         query["orderby"] = orderby
 
@@ -678,6 +679,13 @@ def _box_temporalized_columns(
     temporal_lookup = form_data.get("temporal_columns_lookup")
     if not time_grain or not isinstance(temporal_lookup, Mapping):
         return columns
+    # A semantic view accepts only its own dimensions, so mark the grained
+    # column as a reference to one rather than custom SQL.
+    reference: dict[str, bool] = (
+        {"isColumnReference": True}
+        if str(form_data.get("datasource") or "").endswith("__semantic_view")
+        else {}
+    )
     return [
         {
             "timeGrain": time_grain,
@@ -685,6 +693,7 @@ def _box_temporalized_columns(
             "sqlExpression": column,
             "label": column,
             "expressionType": "SQL",
+            **reference,
         }
         if isinstance(column, str) and temporal_lookup.get(column) is True
         else column
@@ -763,7 +772,9 @@ def _histogram_query(form_data: dict[str, Any], query: dict[str, Any]) -> None:
             }
         ]
     else:
-        query["metrics"] = []
+        # Leave metrics unset, like the frontend: an empty list would make
+        # ``get_sqla_query`` GROUP BY the column and bin distinct values only.
+        query.pop("metrics", None)
 
 
 def _box_plot_query(form_data: dict[str, Any], query: dict[str, Any]) -> None:
@@ -792,7 +803,9 @@ def _box_plot_query(form_data: dict[str, Any], query: dict[str, Any]) -> None:
                 "whisker_type": whisker_type,
                 "percentiles": percentiles,
                 "groupby": [_label(value) for value in groupby],
-                "metrics": [_label(value, metric=True) for value in query["metrics"]],
+                "metrics": [
+                    _label(value, metric=True) for value in query.get("metrics") or []
+                ],
             },
         }
     ]
@@ -1529,7 +1542,6 @@ def _table_queries(  # noqa: C901
         query["columns"] = list(
             form_data.get("all_columns") or form_data.get("columns") or []
         )
-        query["metrics"] = []
         if raw_orderby := orderby_from_form_data(form_data, [], "table"):
             query["orderby"] = raw_orderby
         else:
@@ -1719,6 +1731,27 @@ def _table_queries(  # noqa: C901
     return queries
 
 
+def _sankey_query(form_data: dict[str, Any], query: dict[str, Any]) -> None:
+    """Mirror ``plugin-chart-echarts/src/Sankey/buildQuery.ts``.
+
+    The query groups by the source and target node columns (Explore-saved
+    charts carry them only as ``source``/``target``, not ``groupby``). The
+    metric comes first in the ordering (descending) only when
+    ``sort_by_metric`` is set; source and target always follow, ascending.
+    Ordering applies only when the effective row limit is set, otherwise the
+    query keeps its base ordering.
+    """
+    nodes = [col for key in ("source", "target") if (col := form_data.get(key))]
+    if nodes:
+        query["columns"] = nodes
+    orderby: list[list[Any]] = []
+    if form_data.get("sort_by_metric") and (metric := form_data.get("metric")):
+        orderby.append([metric, False])
+    orderby.extend([col, True] for col in nodes)
+    if query.get("row_limit") and orderby:
+        query["orderby"] = orderby
+
+
 def _treemap_query(form_data: dict[str, Any], query: dict[str, Any]) -> None:
     """Apply Treemap's bounded metric and hierarchy ordering contract."""
     hierarchy = _as_list(form_data.get("groupby"))
@@ -1846,6 +1879,8 @@ def build_query_objects_from_form_data(  # noqa: C901
             query["orderby"] = [[form_data["metric"], False]]
     elif effective_viz == "treemap_v2":
         _treemap_query(form_data, query)
+    elif effective_viz == "sankey_v2":
+        _sankey_query(form_data, query)
     elif effective_viz == "sunburst_v2":
         _sunburst_temporal_grain(form_data, query)
         if not form_data.get("sort_by_metric"):
