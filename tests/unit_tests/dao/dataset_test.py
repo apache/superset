@@ -428,6 +428,239 @@ def test_override_columns_rename_flushes_delete_before_insert(
     assert [c.column_name for c in cols] == ["new"]
 
 
+def test_upsert_columns_allows_name_swap(session: Session) -> None:
+    """A final-state-valid column name swap must not depend on UPDATE order."""
+    from superset import db
+    from superset.connectors.sqla.models import SqlaTable, TableColumn
+    from superset.models.core import Database
+
+    SqlaTable.metadata.create_all(session.get_bind())
+    database = Database(database_name="swap_col_db", sqlalchemy_uri="sqlite://")
+    table = SqlaTable(table_name="swap_col_t", schema="main", database=database)
+    table.columns = [TableColumn(column_name="alpha"), TableColumn(column_name="beta")]
+    db.session.add_all([database, table])
+    db.session.flush()
+    ids_by_name = {column.column_name: column.id for column in table.columns}
+
+    DatasetDAO.update(
+        table,
+        {
+            "columns": [
+                {"id": ids_by_name["alpha"], "column_name": "beta"},
+                {"id": ids_by_name["beta"], "column_name": "alpha"},
+            ]
+        },
+    )
+
+    columns = db.session.query(TableColumn).filter_by(table_id=table.id).all()
+    assert {column.id: column.column_name for column in columns} == {
+        ids_by_name["alpha"]: "beta",
+        ids_by_name["beta"]: "alpha",
+    }
+
+
+def test_upsert_columns_can_reuse_a_renamed_column_name(session: Session) -> None:
+    """A new column can take the old name of a column renamed in the same PUT."""
+    from superset import db
+    from superset.connectors.sqla.models import SqlaTable, TableColumn
+    from superset.models.core import Database
+
+    SqlaTable.metadata.create_all(session.get_bind())
+    database = Database(
+        database_name="rename_insert_col_db", sqlalchemy_uri="sqlite://"
+    )
+    table = SqlaTable(
+        table_name="rename_insert_col_t", schema="main", database=database
+    )
+    table.columns = [TableColumn(column_name="alpha")]
+    db.session.add_all([database, table])
+    db.session.flush()
+    old_id = table.columns[0].id
+
+    DatasetDAO.update(
+        table,
+        {
+            "columns": [
+                {"id": old_id, "column_name": "beta"},
+                {"column_name": "alpha"},
+            ]
+        },
+    )
+
+    columns = db.session.query(TableColumn).filter_by(table_id=table.id).all()
+    assert len(columns) == 2
+    assert (
+        next(column for column in columns if column.id == old_id).column_name == "beta"
+    )
+    assert (
+        next(column for column in columns if column.id != old_id).column_name == "alpha"
+    )
+
+
+def test_upsert_columns_can_reuse_a_deleted_name(session: Session) -> None:
+    """A renamed column can take the name of a column removed in the same PUT."""
+    from superset import db
+    from superset.connectors.sqla.models import SqlaTable, TableColumn
+    from superset.models.core import Database
+
+    SqlaTable.metadata.create_all(session.get_bind())
+    database = Database(database_name="replace_col_db", sqlalchemy_uri="sqlite://")
+    table = SqlaTable(table_name="replace_col_t", schema="main", database=database)
+    table.columns = [
+        TableColumn(column_name="kept"),
+        TableColumn(column_name="removed"),
+    ]
+    db.session.add_all([database, table])
+    db.session.flush()
+    kept_id = next(
+        column.id for column in table.columns if column.column_name == "kept"
+    )
+
+    DatasetDAO.update(
+        table,
+        {"columns": [{"id": kept_id, "column_name": "removed"}]},
+    )
+
+    columns = db.session.query(TableColumn).filter_by(table_id=table.id).all()
+    assert [(column.id, column.column_name) for column in columns] == [
+        (kept_id, "removed")
+    ]
+
+
+def test_update_metrics_allows_name_swap(session: Session) -> None:
+    """A final-state-valid metric name swap must not depend on UPDATE order."""
+    from superset import db
+    from superset.connectors.sqla.models import SqlaTable, SqlMetric
+    from superset.models.core import Database
+
+    SqlaTable.metadata.create_all(session.get_bind())
+    database = Database(database_name="swap_metric_db", sqlalchemy_uri="sqlite://")
+    table = SqlaTable(table_name="swap_metric_t", schema="main", database=database)
+    table.metrics = [
+        SqlMetric(metric_name="alpha", expression="COUNT(*)"),
+        SqlMetric(metric_name="beta", expression="SUM(value)"),
+    ]
+    db.session.add_all([database, table])
+    db.session.flush()
+    ids_by_name = {metric.metric_name: metric.id for metric in table.metrics}
+
+    DatasetDAO.update(
+        table,
+        {
+            "metrics": [
+                {"id": ids_by_name["alpha"], "metric_name": "beta"},
+                {"id": ids_by_name["beta"], "metric_name": "alpha"},
+            ]
+        },
+    )
+
+    metrics = db.session.query(SqlMetric).filter_by(table_id=table.id).all()
+    assert {metric.id: metric.metric_name for metric in metrics} == {
+        ids_by_name["alpha"]: "beta",
+        ids_by_name["beta"]: "alpha",
+    }
+
+
+def test_update_metrics_can_reuse_a_renamed_metric_name(session: Session) -> None:
+    """A new metric can take the old name of a metric renamed in the same PUT."""
+    from superset import db
+    from superset.connectors.sqla.models import SqlaTable, SqlMetric
+    from superset.models.core import Database
+
+    SqlaTable.metadata.create_all(session.get_bind())
+    database = Database(
+        database_name="rename_insert_metric_db", sqlalchemy_uri="sqlite://"
+    )
+    table = SqlaTable(
+        table_name="rename_insert_metric_t", schema="main", database=database
+    )
+    table.metrics = [SqlMetric(metric_name="alpha", expression="COUNT(*)")]
+    db.session.add_all([database, table])
+    db.session.flush()
+    old_id = table.metrics[0].id
+
+    DatasetDAO.update(
+        table,
+        {
+            "metrics": [
+                {"id": old_id, "metric_name": "beta"},
+                {"metric_name": "alpha", "expression": "SUM(value)"},
+            ]
+        },
+    )
+
+    metrics = db.session.query(SqlMetric).filter_by(table_id=table.id).all()
+    assert len(metrics) == 2
+    assert (
+        next(metric for metric in metrics if metric.id == old_id).metric_name == "beta"
+    )
+    assert (
+        next(metric for metric in metrics if metric.id != old_id).metric_name == "alpha"
+    )
+
+
+def test_update_metrics_can_reuse_a_deleted_name(session: Session) -> None:
+    """A new metric can reuse the name of a metric removed in the same PUT."""
+    from superset import db
+    from superset.connectors.sqla.models import SqlaTable, SqlMetric
+    from superset.models.core import Database
+
+    SqlaTable.metadata.create_all(session.get_bind())
+    database = Database(database_name="replace_metric_db", sqlalchemy_uri="sqlite://")
+    table = SqlaTable(table_name="replace_metric_t", schema="main", database=database)
+    table.metrics = [SqlMetric(metric_name="reused", expression="COUNT(*)")]
+    db.session.add_all([database, table])
+    db.session.flush()
+    old_id = table.metrics[0].id
+
+    DatasetDAO.update(
+        table,
+        {"metrics": [{"metric_name": "reused", "expression": "SUM(value)"}]},
+    )
+
+    metrics = db.session.query(SqlMetric).filter_by(table_id=table.id).all()
+    assert len(metrics) == 1
+    assert metrics[0].id != old_id
+    assert metrics[0].metric_name == "reused"
+    assert metrics[0].expression == "SUM(value)"
+
+
+def test_explicit_metric_delete_can_be_replaced_by_name(session: Session) -> None:
+    """An explicit delete releases its name before same-request insertion."""
+    from superset import db
+    from superset.connectors.sqla.models import SqlaTable, SqlMetric
+    from superset.models.core import Database
+
+    SqlaTable.metadata.create_all(session.get_bind())
+    database = Database(database_name="explicit_replace_db", sqlalchemy_uri="sqlite://")
+    table = SqlaTable(table_name="explicit_replace_t", schema="main", database=database)
+    table.metrics = [SqlMetric(metric_name="reused", expression="COUNT(*)")]
+    db.session.add_all([database, table])
+    db.session.flush()
+    old_id = table.metrics[0].id
+
+    DatasetDAO.update(
+        table,
+        {
+            "metrics": [
+                {
+                    "id": old_id,
+                    "metric_name": "reused",
+                    "expression": "COUNT(*)",
+                },
+                {"metric_name": "reused", "expression": "SUM(value)"},
+            ]
+        },
+        delete_metric_ids={old_id},
+    )
+
+    metrics = db.session.query(SqlMetric).filter_by(table_id=table.id).all()
+    assert len(metrics) == 1
+    assert metrics[0].id != old_id
+    assert metrics[0].metric_name == "reused"
+    assert metrics[0].expression == "SUM(value)"
+
+
 def test_upsert_columns_clears_a_dangling_partition_mapping(
     session: Session,
 ) -> None:
