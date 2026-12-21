@@ -31,6 +31,7 @@ from pydantic import (
     model_serializer,
     model_validator,
 )
+from pydantic_core import PydanticCustomError
 
 from superset.daos.base import ColumnOperator, ColumnOperatorEnum
 from superset.mcp_service.common.pagination_schemas import (
@@ -109,13 +110,14 @@ class QueryFilter(ColumnOperator):
 
         def _to_number(item: Any) -> float:
             if isinstance(item, bool):
-                raise ValueError("start_time filter value must be a number")
+                raise PydanticCustomError(
+                    "start_time_not_numeric", "start_time filter value must be numeric"
+                )
             try:
                 return float(item)
             except (TypeError, ValueError):
-                raise ValueError(
-                    "start_time filter value must be a numeric epoch timestamp, "
-                    f"got {item!r}"
+                raise PydanticCustomError(
+                    "start_time_not_numeric", "start_time filter value must be numeric"
                 ) from None
 
         if isinstance(self.value, list):
