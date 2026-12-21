@@ -3332,3 +3332,30 @@ def test_clearing_with_a_non_object_stored_extra_does_not_raise(
     command._mark_cleared_main_dttm_col()
 
     assert json.loads(command._properties["extra"]) == {MAIN_DTTM_COL_CLEARED_KEY: True}
+
+
+def test_an_extra_only_request_keeps_the_marker(mocker: MockerFixture) -> None:
+    command = _dttm_marker_command(
+        mocker,
+        {"extra": json.dumps({"certified_by": "Ana"})},
+        stored_main_dttm_col=None,
+        stored_extra={MAIN_DTTM_COL_CLEARED_KEY: True},
+    )
+
+    command._mark_cleared_main_dttm_col()
+
+    assert json.loads(command._properties["extra"]) == {
+        "certified_by": "Ana",
+        MAIN_DTTM_COL_CLEARED_KEY: True,
+    }
+
+
+def test_an_extra_only_request_does_not_mark_a_never_set_column(
+    mocker: MockerFixture,
+) -> None:
+    extra = json.dumps({"certified_by": "Ana"})
+    command = _dttm_marker_command(mocker, {"extra": extra}, stored_main_dttm_col=None)
+
+    command._mark_cleared_main_dttm_col()
+
+    assert command._properties["extra"] == extra

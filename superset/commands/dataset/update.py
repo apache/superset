@@ -212,15 +212,21 @@ class UpdateDatasetCommand(UpdateMixin, BaseCommand):
         stored one), never replacing its other keys. Setting a column again
         removes it. Saving NULL over NULL is not a clear: the editor echoes the
         field back on every save. It does keep an existing marker when the
-        request replaces ``extra``.
+        request replaces ``extra``, including a request that sends ``extra``
+        without ``main_dttm_col``.
+
+        The marker is managed by the server: removing it from ``extra`` by hand
+        while the column is still empty has no effect, since the next save
+        that carries ``extra`` writes it back.
         """
         assert self._model
-        if "main_dttm_col" not in self._properties:
+        if "main_dttm_col" not in self._properties and "extra" not in self._properties:
             return
         stored_extra = self._model.extra_dict
         if not isinstance(stored_extra, dict):
             stored_extra = {}
-        cleared = not self._properties["main_dttm_col"]
+        # A request without main_dttm_col keeps the stored one.
+        cleared = not self._properties.get("main_dttm_col", self._model.main_dttm_col)
         if cleared and not self._model.main_dttm_col:
             # Already cleared (or never set): only carry an existing marker
             # into an `extra` the request replaces.
