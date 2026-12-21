@@ -19,7 +19,7 @@ import csv
 import warnings
 from io import BytesIO, StringIO
 from typing import Any
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, PropertyMock
 
 import pandas as pd
 import pytest
@@ -278,6 +278,51 @@ def test_apply_client_processing_pivot_unknown_metric_raises_validation_error() 
 
     with pytest.raises(QueryObjectValidationError):
         apply_client_processing(result, form_data)
+
+
+@pytest.mark.parametrize(
+    "result_format", [ChartDataResultFormat.JSON, ChartDataResultFormat.CSV]
+)
+def test_pivot_table_v2_adhoc_labels_named_like_a_verbose_field(
+    result_format: ChartDataResultFormat,
+) -> None:
+    """
+    An adhoc metric or column labelled like a dataset field is still found.
+
+    The result columns are renamed through ``verbose_map`` whatever produced
+    them, so an adhoc label that is also a field name with a verbose name
+    arrives under that verbose name. The chart renders it, so the pivoted
+    export must too.
+    """
+    datasource = MagicMock()
+    datasource.columns = []
+    datasource.data = {
+        "verbose_map": {"region": "Sales Region", "%Res": "% Resolved"},
+        "column_formats": {},
+    }
+    frame = pd.DataFrame({"region": ["east", "west"], "%Res": [0.25, 0.75]})
+    if result_format == ChartDataResultFormat.JSON:
+        data: Any = frame.to_dict("records")
+    else:
+        data = frame.rename(columns=datasource.data["verbose_map"]).to_csv(index=False)
+    result = {"queries": [{"result_format": result_format, "data": data}]}
+    form_data = {
+        "viz_type": "pivot_table_v2",
+        "groupbyRows": [
+            {"expressionType": "SQL", "sqlExpression": "region", "label": "region"}
+        ],
+        "groupbyColumns": [],
+        "metrics": [
+            {"expressionType": "SQL", "sqlExpression": "AVG(x)", "label": "%Res"}
+        ],
+        "valueFormat": ".2f",
+    }
+
+    processed = apply_client_processing(result, form_data, datasource)
+
+    query = processed["queries"][0]
+    assert query["rowcount"] == 2
+    assert query["colnames"] == [("% Resolved",)]
 
 
 def test_pivot_df_no_cols_no_rows_single_metric():
@@ -7728,3 +7773,112 @@ def test_table_reads_an_unusable_comparison_column_as_absent(
     assert formatted["# m"].tolist() == ["0", "0"]
     assert formatted["△ m"].tolist() == ["1", "2"]
     assert formatted["% m"].tolist() == ["100.000%", "100.000%"]
+
+
+def test_pivot_table_v2_maps_overlapping_verbose_names_once() -> None:
+    """A verbose name equal to another column's raw name is not mapped twice."""
+    datasource = MagicMock()
+    datasource.data = {"verbose_map": {"old": "sales", "sales": "Revenue"}}
+    df = pd.DataFrame({"sales": ["a", "b"], "Revenue": [1, 2]})
+    result = pivot_table_v2(
+        df,
+        {
+            "metrics": ["sales"],
+            "groupbyRows": ["old"],
+            "groupbyColumns": [],
+            "aggregateFunction": "Sum",
+        },
+        datasource,
+        apply_number_format=False,
+    )
+    assert result.index.get_level_values(0).tolist() == ["a", "b"]
+    assert result[("Revenue",)].tolist() == [1, 2]
+
+
+def test_pivot_table_v2_keeps_an_adhoc_max_rollup_under_its_verbose_name() -> None:
+    """A MAX metric and a column axis whose labels have verbose names.
+
+    The metric keeps its MAX rollup reducer, and the column dimension is found,
+    once both labels arrive under their verbose names.
+    """
+    datasource = MagicMock()
+    datasource.data = {"verbose_map": {"peak": "Peak Sales", "year": "Year"}}
+    df = pd.DataFrame(
+        {"region": ["east", "east"], "Year": ["2020", "2021"], "Peak Sales": [1, 3]}
+    )
+    result = pivot_table_v2(
+        df,
+        {
+            "metrics": [
+                {
+                    "expressionType": "SIMPLE",
+                    "aggregate": "MAX",
+                    "column": {"column_name": "sales"},
+                    "label": "peak",
+                }
+            ],
+            "groupbyRows": ["region"],
+            "groupbyColumns": [
+                {"expressionType": "SQL", "sqlExpression": "year", "label": "year"}
+            ],
+            "rowTotals": True,
+            "showValuesAs": "percent_row",
+        },
+        datasource,
+        apply_number_format=False,
+    )
+    # Divided by the row's MAX (3); a SUM rollup would divide by 4.
+    assert result.loc[("east",), ("Peak Sales", "2020")] == pytest.approx(1 / 3)
+
+
+@pytest.mark.parametrize("viz_type", ["pivot_table_v2", "table"])
+def test_apply_client_processing_builds_datasource_data_once(viz_type: str) -> None:
+    """
+    ``datasource.data`` serializes the whole dataset, so one call builds it once
+    and every helper that reads a key from it shares that build.
+    """
+    datasource = MagicMock()
+    datasource.columns = []
+    data = PropertyMock(
+        return_value={
+            "verbose_map": {"region": "Region", "SUM(sales)": "Sales"},
+            "column_formats": {"SUM(sales)": ",.1f"},
+            "metrics": [
+                {
+                    "metric_name": "SUM(sales)",
+                    "currency": {"symbol": "AUTO", "symbolPosition": "prefix"},
+                }
+            ],
+            "currency_code_column": "currency",
+        }
+    )
+    type(datasource).data = data
+    result = {
+        "queries": [
+            {
+                "result_format": ChartDataResultFormat.JSON,
+                "data": {
+                    "region": {0: "east", 1: "west"},
+                    "currency": {0: "USD", 1: "USD"},
+                    "SUM(sales)": {0: 1.0, 1: 2.0},
+                },
+            }
+        ]
+    }
+    form_data = {
+        "viz_type": viz_type,
+        "groupbyRows": ["region"],
+        "groupbyColumns": [],
+        "groupby": ["region"],
+        "metrics": ["SUM(sales)"],
+        "aggregateFunction": "Sum",
+    }
+
+    processed = apply_client_processing(result, form_data, datasource)
+
+    assert processed["queries"][0]["rowcount"] == 2
+    data.assert_called_once_with()
+
+    # Outside apply_client_processing nothing is memoized.
+    table(pd.DataFrame({"Sales": [1.0]}), form_data, datasource)
+    assert data.call_count > 2
