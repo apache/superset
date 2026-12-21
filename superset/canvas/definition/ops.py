@@ -77,12 +77,13 @@ from superset.canvas.definition.validation import (
 
 # Defined in the widget layer; the aliases re-export them from here.
 from superset.widgets.validation import (
-    bound_datasets as bound_datasets,
+    bound_sources as bound_sources,
     checked_props as checked_props,
     current_props,
     entity_props as entity_props,
     newly_unreadable,
     unreadable_datasets as unreadable_datasets,
+    unreadable_semantic_views as unreadable_semantic_views,
     WidgetContentError as WidgetContentError,
 )
 
@@ -622,7 +623,7 @@ class _Applier:
     def check_bindings(props: dict[str, Any], previous: dict[str, Any] | None) -> None:
         if denied := newly_unreadable(props, previous):
             raise ValueError(
-                f"unknown dataset {min(denied)}, or no access to it",
+                f"unknown {min(denied).label}, or no access to it",
             )
 
     def widget_of(self, node_id: str) -> tuple[str, StoredWidget]:

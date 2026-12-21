@@ -31,7 +31,7 @@ from superset.commands.canvas.exceptions import (
     CanvasPlacementUnboundError,
 )
 from superset.daos.canvas import CanvasDAO
-from superset.widgets.data import PlacementData, run_binding, RuntimeFilter
+from superset.widgets.data import PlacementData, run_binding, RuntimeFilter, source_of
 
 
 class GetPlacementDataCommand(BaseCommand):
@@ -39,7 +39,8 @@ class GetPlacementDataCommand(BaseCommand):
     Run a placement's query as the caller. The query comes from the stored
     definition, the caller's draft of the canvas, or a version of it; the
     caller only adds runtime filters. Reading needs access to the canvas and
-    to the binding's dataset, which the chart data pipeline checks.
+    to the binding's dataset or semantic view, which the chart data pipeline
+    checks.
     """
 
     def __init__(
@@ -87,8 +88,6 @@ class GetPlacementDataCommand(BaseCommand):
             widget = resolver.widgets({widget_id}).get(widget_id)
             props = widget.props if widget is not None else {}
         binding = props.get("dataBinding")
-        if not isinstance(binding, dict) or not isinstance(
-            binding.get("datasetId"), int
-        ):
+        if not isinstance(binding, dict) or source_of(binding) is None:
             raise CanvasPlacementUnboundError()
         self._binding = binding

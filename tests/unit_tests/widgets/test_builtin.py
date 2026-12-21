@@ -20,6 +20,7 @@ from unittest.mock import MagicMock
 
 import pytest
 
+from superset.errors import ErrorLevel, SupersetError, SupersetErrorType
 from superset.exceptions import SupersetSecurityException
 from superset.widgets.builtin import FilterSelect, FilterTimeRange
 from superset.widgets.registry import registry
@@ -327,3 +328,164 @@ def test_containers_that_draw_their_own_chrome_reserve_a_row_for_it() -> None:
         widget = registry.get(widget_type)
         assert widget is not None, widget_type
         assert widget.ui.chrome_rows == 1, widget_type
+
+
+def _semantic_layers(mocker, enabled: bool) -> None:
+    mocker.patch(
+        "superset.semantic_layers.access.is_semantic_layers_enabled",
+        return_value=enabled,
+    )
+
+
+def test_filter_select_semantic_view_enum_lists_readable_views(mocker) -> None:
+    _semantic_layers(mocker, True)
+    mocker.patch("superset.widgets.builtin.DatasetDAO.list", return_value=([], -1))
+    view = MagicMock(id=4)
+    view.name = "orders"
+    listing = mocker.patch(
+        "superset.daos.semantic_layer.SemanticViewDAO.find_accessible_summaries",
+        return_value=[view],
+    )
+    mocker.patch("superset.daos.datasource.DatasourceDAO.get_datasource")
+
+    widget = registry.get("filter.select")
+    assert widget is not None
+    schema = widget.get_control_schema({"semanticViewId": 4}, None)
+
+    assert schema["properties"]["semanticViewId"]["enum"] == [4]
+    assert schema["properties"]["semanticViewId"]["x-enumNames"] == ["orders"]
+    assert listing.call_args.kwargs["limit"] == FilterSelect.MAX_DATASET_CHOICES
+
+
+def test_filter_select_source_ids_are_served_without_a_null_default() -> None:
+    """The model's ``None`` only marks a source unset: served as a plain
+    integer, ``default: null`` would contradict the type."""
+    widget = registry.get("filter.select")
+    assert widget is not None
+    properties = widget.get_control_schema(None, None)["properties"]
+
+    for name in ("datasetId", "semanticViewId"):
+        assert properties[name]["type"] == "integer", name
+        assert properties[name]["x-dynamic"] is True, name
+        assert "default" not in properties[name], name
+
+
+def test_filter_select_pickers_stay_populated_between_sources(mocker) -> None:
+    """Switching source, the panel may post both ids for a moment; the pickers
+    keep their choices, and the commit refuses the pair."""
+    _semantic_layers(mocker, True)
+    dataset = MagicMock(id=1)
+    dataset.name = "sales"
+    mocker.patch(
+        "superset.widgets.builtin.DatasetDAO.list", return_value=([dataset], -1)
+    )
+    view = MagicMock(id=4)
+    view.name = "orders"
+    mocker.patch(
+        "superset.daos.semantic_layer.SemanticViewDAO.find_accessible_summaries",
+        return_value=[view],
+    )
+    mocker.patch("superset.daos.datasource.DatasourceDAO.get_datasource")
+    widget = registry.get("filter.select")
+    assert widget is not None
+
+    both = {"datasetId": 1, "semanticViewId": 4, "column": "country"}
+    schema = widget.get_control_schema(both, None)
+    assert schema["properties"]["datasetId"]["enum"] == [1]
+    assert schema["properties"]["semanticViewId"]["enum"] == [4]
+
+    assert [error["message"] for error in widget.validate_control_values(both)] == [
+        "Value error, Set exactly one of datasetId or semanticViewId"
+    ]
+    assert widget.validate_control_values({"column": "country"})
+    assert widget.validate_control_values({"semanticViewId": 4, "column": "x"}) == []
+
+
+def test_filter_select_semantic_view_enum_keeps_the_chosen_view(mocker) -> None:
+    """A view past the listing's page still names itself in the picker."""
+    _semantic_layers(mocker, True)
+    mocker.patch("superset.widgets.builtin.DatasetDAO.list", return_value=([], -1))
+    listed = MagicMock(id=9)
+    listed.name = "accounts"
+    mocker.patch(
+        "superset.daos.semantic_layer.SemanticViewDAO.find_accessible_summaries",
+        return_value=[listed],
+    )
+    chosen = MagicMock(id=4)
+    chosen.name = "orders"
+    mocker.patch(
+        "superset.daos.semantic_layer.SemanticViewDAO.find_by_id", return_value=chosen
+    )
+    mocker.patch("superset.daos.datasource.DatasourceDAO.get_datasource")
+    widget = registry.get("filter.select")
+    assert widget is not None
+
+    schema = widget.get_control_schema({"semanticViewId": 4}, None)
+    assert schema["properties"]["semanticViewId"]["enum"] == [9, 4]
+    assert schema["properties"]["semanticViewId"]["x-enumNames"] == [
+        "accounts",
+        "orders",
+    ]
+
+    chosen.raise_for_access.side_effect = SupersetSecurityException(
+        SupersetError(
+            "no", SupersetErrorType.DATASOURCE_SECURITY_ACCESS_ERROR, ErrorLevel.ERROR
+        )
+    )
+    schema = widget.get_control_schema({"semanticViewId": 4}, None)
+    assert schema["properties"]["semanticViewId"]["enum"] == [9]
+
+
+def test_filter_select_semantic_view_enum_blank_while_disabled(mocker) -> None:
+    _semantic_layers(mocker, False)
+    mocker.patch("superset.widgets.builtin.DatasetDAO.list", return_value=([], -1))
+    mocker.patch("superset.widgets.builtin.DatasetDAO.find_by_id", return_value=None)
+    listing = mocker.patch(
+        "superset.daos.semantic_layer.SemanticViewDAO.find_accessible_summaries"
+    )
+
+    widget = registry.get("filter.select")
+    assert widget is not None
+    schema = widget.get_control_schema({"datasetId": 1}, None)
+
+    assert schema["properties"]["semanticViewId"]["enum"] == []
+    listing.assert_not_called()
+
+
+def test_filter_select_column_enum_lists_a_semantic_views_dimensions(
+    mocker,
+) -> None:
+    _semantic_layers(mocker, False)
+    mocker.patch("superset.widgets.builtin.DatasetDAO.list", return_value=([], -1))
+    view = MagicMock()
+    view.column_names = ["country", "order_date"]
+    get = mocker.patch(
+        "superset.daos.datasource.DatasourceDAO.get_datasource", return_value=view
+    )
+
+    widget = registry.get("filter.select")
+    assert widget is not None
+    schema = widget.get_control_schema({"semanticViewId": 4}, None)
+
+    assert schema["properties"]["column"]["enum"] == ["country", "order_date"]
+    assert get.call_args.args[1] == 4
+    view.raise_for_access.assert_called_once()
+
+
+def test_filter_select_column_enum_blank_for_an_unreadable_semantic_view(
+    mocker,
+) -> None:
+    _semantic_layers(mocker, False)
+    mocker.patch("superset.widgets.builtin.DatasetDAO.list", return_value=([], -1))
+    view = MagicMock()
+    view.column_names = ["secret"]
+    view.raise_for_access.side_effect = SupersetSecurityException(MagicMock())
+    mocker.patch(
+        "superset.daos.datasource.DatasourceDAO.get_datasource", return_value=view
+    )
+
+    widget = registry.get("filter.select")
+    assert widget is not None
+    schema = widget.get_control_schema({"semanticViewId": 4}, None)
+
+    assert schema["properties"]["column"]["enum"] == []

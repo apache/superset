@@ -28,19 +28,25 @@ from superset.widgets import data, validation
 @pytest.mark.parametrize(
     ("old", "new", "name"),
     [
-        (ops, validation, "bound_datasets"),
+        (ops, validation, "bound_sources"),
         (ops, validation, "checked_props"),
         (ops, validation, "current_props"),
         (ops, validation, "entity_props"),
         (ops, validation, "newly_unreadable"),
         (ops, validation, "unreadable_datasets"),
+        (ops, validation, "unreadable_semantic_views"),
         (ops, validation, "WidgetContentError"),
-        (canvas_data, data, "binding_dataset_id"),
         (canvas_data, data, "PlacementData"),
         (canvas_data, data, "query_context_payload"),
         (canvas_data, data, "QUERY_OPERATOR"),
         (canvas_data, data, "run_binding"),
         (canvas_data, data, "RuntimeFilter"),
+        (canvas_data, data, "SEMANTIC_VIEW"),
+        (canvas_data, data, "Source"),
+        (canvas_data, data, "SOURCE_KEYS"),
+        (canvas_data, data, "source_of"),
+        (canvas_data, data, "TABLE"),
+        (canvas_data, data, "temporal_columns"),
     ],
 )
 def test_moved_name_is_reexported(old: ModuleType, new: ModuleType, name: str) -> None:

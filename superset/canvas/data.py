@@ -21,12 +21,17 @@ from __future__ import annotations
 from pydantic import BaseModel, ConfigDict, Field
 
 from superset.widgets.data import (
-    binding_dataset_id,
     PlacementData,
     query_context_payload,
     QUERY_OPERATOR,
     run_binding,
     RuntimeFilter,
+    SEMANTIC_VIEW,
+    Source,
+    SOURCE_KEYS,
+    source_of,
+    TABLE,
+    temporal_columns,
 )
 
 __all__ = (
@@ -34,9 +39,14 @@ __all__ = (
     "PlacementData",
     "RuntimeFilter",
     "QUERY_OPERATOR",
-    "binding_dataset_id",
+    "SEMANTIC_VIEW",
+    "Source",
+    "SOURCE_KEYS",
+    "TABLE",
     "query_context_payload",
     "run_binding",
+    "source_of",
+    "temporal_columns",
 )
 
 
