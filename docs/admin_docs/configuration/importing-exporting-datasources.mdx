@@ -317,7 +317,7 @@ UUIDs remain stable across import/export cycles and can be used for cross-enviro
 
 ### From older versions of Superset to current version
 
-When using Superset version 4.x.x to import from an older version (2.x.x or 3.x.x) importing is supported as the command `legacy_import_datasources` and expects a YAML file or a directory of YAML files. The options are `-r` for recursive and `-u` for specifying a user. Example of legacy import without options:
+When using Superset version 4.x.x to import from an older version (2.x.x or 3.x.x) importing is supported as the command `legacy_import_datasources` and expects a YAML file or a directory of YAML files. The options are `-r` for recursive and `-s`/`--sync` for synchronizing element types. Note that `--sync "metrics,columns"` **deletes** metrics and columns in the database that are not in the YAML. Example of legacy import without options:
 
 ```bash
 superset legacy_import_datasources -p <path or filename>

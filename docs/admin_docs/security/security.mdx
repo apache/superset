@@ -112,7 +112,7 @@ dashboard viewer assignments, you do not need to set `PUBLIC_ROLE_LIKE`.
   role permissions, you can either:
   - Edit the Public role directly and avoid setting `PUBLIC_ROLE_LIKE` (permissions won't be
     overwritten by `superset init`)
-  - Copy the Public role via "Copy Role" in the Superset web UI, save it under a different name
+  - Copy the Public role via **Duplicate role** in **List Roles**, save it under a different name
     (e.g., "Public_Custom"), customize the permissions, then update **both** configs:
     `PUBLIC_ROLE_LIKE = "Public_Custom"` and `AUTH_ROLE_PUBLIC = "Public_Custom"`
 
@@ -136,6 +136,8 @@ list. Syncing only adds. Renaming the database connection carries its catalog an
 permissions, with their grants, to the new name. Renaming a schema in the database does not: the
 new name gets a new permission that no role has yet, and the old one stays behind. Permissions
 for schemas that were dropped or renamed in the database stay in the list until you delete them.
+A connection rename only moves the permissions of schemas the database still has, so those
+leftovers also keep the old connection name.
 
 ### A view-only dashboard role
 
