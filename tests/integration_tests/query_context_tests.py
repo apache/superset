@@ -92,10 +92,12 @@ def _time_comparison_offset_queries_payload() -> dict[str, Any]:
 
 @pytest.mark.usefixtures("load_birth_names_dashboard_with_slices")
 @patch("superset.common.query_context.QueryContext.get_query_result")
-def test_time_offset_comparison_queries_use_chart_row_limit(
+def test_time_offset_comparison_queries_bound_to_main_page_groups(
     query_result_mock: Mock,
 ) -> None:
-    """Comparison SQL covers the main query's window (row_limit + row_offset)."""
+    """Comparison SQL drops the chart row limit/offset and is bounded instead
+    by an IN filter on the main page's group values, so a main-page group
+    that ranks lower in the offset period still gets its comparison value."""
     payload = _time_comparison_offset_queries_payload()
     payload["queries"][0]["row_limit"] = 100
     payload["queries"][0]["row_offset"] = 10
@@ -137,24 +139,25 @@ def test_time_offset_comparison_queries_use_chart_row_limit(
     sqls = time_offsets_obj["queries"]
     assert len(sqls) == 2
     assert re.search(r"1989-01-01.+1990-01-01", sqls[0], re.S)
-    assert re.search(r"LIMIT 110", sqls[0], re.S)
-    assert not re.search(r"OFFSET 10", sqls[0], re.S)
     assert re.search(r"1991-01-01.+1992-01-01", sqls[1], re.S)
-    assert re.search(r"LIMIT 110", sqls[1], re.S)
-    assert not re.search(r"OFFSET 10", sqls[1], re.S)
+    for sql in sqls:
+        assert not re.search(r"\bLIMIT\b", sql)
+        assert not re.search(r"\bOFFSET\b", sql)
+        assert re.search(r"IN \('zban', 'ahwb'\)", sql)
 
 
 @pytest.mark.usefixtures("load_birth_names_dashboard_with_slices")
 @with_config({"ROW_LIMIT": 4242})
 @patch("superset.common.query_context.QueryContext.get_query_result")
-def test_time_offset_comparison_queries_use_config_row_limit_without_chart_limit(
+def test_time_offset_comparison_queries_ignore_config_row_limit(
     query_result_mock: Mock,
 ) -> None:
-    """Chart with row_offset only: subquery widens the config ROW_LIMIT by row_offset.
+    """Chart with row_offset only: comparison SQL carries no row limit at all.
 
     The schema fills `row_limit` with `app.config["ROW_LIMIT"]` when the payload
-    omits it, so the query_object arrives with row_limit=4242. The subquery then
-    covers the window via row_limit + row_offset = 4252.
+    omits it, so the query_object arrives with row_limit=4242. The offset query
+    drops that limit (and the offset) and is bounded by an IN filter on the
+    main page's group values instead.
     """
     payload = _time_comparison_offset_queries_payload()
     del payload["queries"][0]["row_limit"]
@@ -191,12 +194,11 @@ def test_time_offset_comparison_queries_use_config_row_limit_without_chart_limit
         df, query_object, cache_key_fn, cache_timeout_fn, query_context.force
     )
     sqls = time_offsets_obj["queries"]
-    limit_pattern = re.compile(r"LIMIT\s+4252\b")
     assert len(sqls) == 2
-    assert limit_pattern.search(sqls[0])
-    assert not re.search(r"OFFSET 10", sqls[0], re.S)
-    assert limit_pattern.search(sqls[1])
-    assert not re.search(r"OFFSET 10", sqls[1], re.S)
+    for sql in sqls:
+        assert not re.search(r"\bLIMIT\b", sql)
+        assert not re.search(r"\bOFFSET\b", sql)
+        assert re.search(r"IN \('zban', 'ahwb'\)", sql)
 
 
 @pytest.mark.skip(
@@ -958,13 +960,14 @@ class TestQueryContext(SupersetTestCase):
 
     @pytest.mark.usefixtures("load_birth_names_dashboard_with_slices")
     @patch("superset.common.query_context.QueryContext.get_query_result")
-    def test_time_offsets_in_query_object_uses_chart_row_limit(self, query_result_mock):
+    def test_time_offsets_in_query_object_bound_to_main_page_groups(
+        self, query_result_mock
+    ):
         """
-        Subquery honors the chart's row_limit (widened by row_offset so the
-        LEFT JOIN covers the main query's paginated window) and drops
-        row_offset. Before this fix, row_limit was replaced with
-        app.config["ROW_LIMIT"], which caused the main query and offset
-        subquery to fetch different row counts.
+        Subquery drops the chart's row_limit and row_offset and is bounded
+        by an IN filter on the main page's group values, so the LEFT JOIN
+        covers the main query's paginated window even when a main-page group
+        ranks lower in the offset period.
         """
         payload = _time_comparison_offset_queries_payload()
         payload["queries"][0]["row_limit"] = 100
@@ -1007,26 +1010,25 @@ class TestQueryContext(SupersetTestCase):
         )
         sqls = time_offsets_obj["queries"]
         assert len(sqls) == 2
-        # 1 year ago — subquery widens row_limit to cover main window (100 + 10)
         assert re.search(r"1989-01-01.+1990-01-01", sqls[0], re.S)
-        assert re.search(r"LIMIT 110", sqls[0], re.S)
-        assert not re.search(r"OFFSET 10", sqls[0], re.S)
-        # 1 year later
         assert re.search(r"1991-01-01.+1992-01-01", sqls[1], re.S)
-        assert re.search(r"LIMIT 110", sqls[1], re.S)
-        assert not re.search(r"OFFSET 10", sqls[1], re.S)
+        for sql in sqls:
+            assert not re.search(r"\bLIMIT\b", sql)
+            assert not re.search(r"\bOFFSET\b", sql)
+            assert re.search(r"IN \('zban', 'ahwb'\)", sql)
 
     @pytest.mark.usefixtures("load_birth_names_dashboard_with_slices")
     @with_config({"ROW_LIMIT": 4242})
     @patch("superset.common.query_context.QueryContext.get_query_result")
-    def test_time_offsets_use_config_row_limit_when_chart_has_offset_only(
+    def test_time_offsets_ignore_config_row_limit_when_chart_has_offset_only(
         self, query_result_mock
     ):
         """
-        Chart with row_offset only: subquery widens the config ROW_LIMIT by row_offset.
+        Chart with row_offset only: subquery carries no row limit at all.
 
         The schema fills row_limit with app.config["ROW_LIMIT"] (4242) when the
-        payload omits it, so the subquery covers the window via 4242 + 10 = 4252.
+        payload omits it; the offset query drops it and is bounded by an IN
+        filter on the main page's group values instead.
         """
         payload = _time_comparison_offset_queries_payload()
         del payload["queries"][0]["row_limit"]
@@ -1066,12 +1068,11 @@ class TestQueryContext(SupersetTestCase):
             df, query_object, cache_key_fn, cache_timeout_fn, query_context.force
         )
         sqls = time_offsets_obj["queries"]
-        limit_pattern = re.compile(r"LIMIT\s+4252\b")
         assert len(sqls) == 2
-        assert limit_pattern.search(sqls[0])
-        assert not re.search(r"OFFSET 10", sqls[0], re.S)
-        assert limit_pattern.search(sqls[1])
-        assert not re.search(r"OFFSET 10", sqls[1], re.S)
+        for sql in sqls:
+            assert not re.search(r"\bLIMIT\b", sql)
+            assert not re.search(r"\bOFFSET\b", sql)
+            assert re.search(r"IN \('zban', 'ahwb'\)", sql)
 
 
 def test_get_label_map(app_context, virtual_dataset_comma_in_column_value):

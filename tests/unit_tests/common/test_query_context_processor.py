@@ -1197,8 +1197,14 @@ def test_processing_time_offsets_date_range_enabled(processor):
                             assert isinstance(result["cache_keys"], list)
 
 
-def test_processing_time_offsets_uses_chart_row_limit(processor):
-    """Offset subquery inherits the chart's row_limit when one is set."""
+def test_processing_time_offsets_drops_chart_row_limit(processor):
+    """Offset subquery drops the chart's row_limit.
+
+    Re-applying the limit would rank groups in the offset period, so a group
+    on the main page could fall outside the offset page and join to a null
+    comparison value. The offset query is instead bounded by IN filters on
+    the main page's group values.
+    """
     from superset.common.query_object import QueryObject
     from superset.models.helpers import ExploreMixin
 
@@ -1266,17 +1272,17 @@ def test_processing_time_offsets_uses_chart_row_limit(processor):
         )
 
     assert len(captured) == 1
-    assert captured[0]["row_limit"] == 100
+    assert captured[0]["row_limit"] is None
     assert captured[0]["row_offset"] == 0
 
 
-def test_processing_time_offsets_row_offset_extends_window(processor):
-    """Offset subquery limit covers the main query's window (row_limit + row_offset).
+def test_processing_time_offsets_drops_row_limit_and_offset(processor):
+    """Offset subquery drops both row_limit and row_offset under pagination.
 
-    When the chart has pagination (row_offset > 0), fetching only row_limit rows
-    in the offset period would likely miss the dimensions present in the main
-    query's page, yielding null comparison values. The subquery instead drops
-    row_offset and widens row_limit to cover the full window.
+    Widening the limit to row_limit + row_offset still ranks groups in the
+    offset period, so a dimension on the main query's page can fall outside
+    the widened window and join to a null comparison value. The subquery
+    instead runs unbounded, restricted to the main page's group values.
     """
     from superset.common.query_object import QueryObject
     from superset.models.helpers import ExploreMixin
@@ -1345,12 +1351,16 @@ def test_processing_time_offsets_row_offset_extends_window(processor):
         )
 
     assert len(captured) == 1
-    assert captured[0]["row_limit"] == 110
+    assert captured[0]["row_limit"] is None
     assert captured[0]["row_offset"] == 0
 
 
-def test_processing_time_offsets_falls_back_to_config_row_limit(processor):
-    """Offset subquery uses app config ROW_LIMIT when chart has offset but no limit."""
+def test_processing_time_offsets_ignores_config_row_limit(processor):
+    """Offset subquery does not fall back to the config ROW_LIMIT.
+
+    A chart with row_offset but no row_limit gets no limit on the offset
+    query either; it is bounded by the main page's group values instead.
+    """
     from superset.common.query_object import QueryObject
     from superset.models.helpers import ExploreMixin
 
@@ -1420,7 +1430,7 @@ def test_processing_time_offsets_falls_back_to_config_row_limit(processor):
         )
 
     assert len(captured) == 1
-    assert captured[0]["row_limit"] == 4242
+    assert captured[0]["row_limit"] is None
     assert captured[0]["row_offset"] == 0
 
 
