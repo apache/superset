@@ -227,31 +227,56 @@ def test_export_reports_count_and_user(
     assert expected in result.output
 
 
-def test_export_dashboards_skips_dashboards_with_unreadable_charts(
+def _chart(chart_id: int, dataset_id: int) -> MagicMock:
+    """A chart with no annotation layers, on the given dataset."""
+    return MagicMock(
+        id=chart_id, table=MagicMock(id=dataset_id), params="{}", query_context=None
+    )
+
+
+@pytest.mark.parametrize(
+    "readable_chart_ids,readable_dataset_ids",
+    [
+        pytest.param({1}, {10, 20}, id="unreadable-chart"),
+        pytest.param({1, 2}, {10}, id="unreadable-dataset"),
+    ],
+)
+def test_export_dashboards_skips_dashboards_it_cannot_fully_export(
     mocker: MockerFixture,
     app_context: None,
     tmp_path: Path,
+    readable_chart_ids: set[int],
+    readable_dataset_ids: set[int],
 ) -> None:
     """
-    Leave out a dashboard with a chart the export user can't read.
+    Leave out a dashboard with a chart, or a chart's dataset, the export user
+    can't read.
 
-    Exporting it would fail the whole export when the chart export checks the
-    chart IDs, so the dashboard is skipped and named in the log instead.
+    Exporting it would fail the whole export when the nested export checks the
+    IDs, so the dashboard is skipped and named in the log instead.
     """
     _, find_all, export_command = _mock_export(
         mocker,
         "superset.commands.dashboard.export.ExportDashboardsCommand",
         "superset.daos.dashboard.DashboardDAO.find_all",
     )
-    readable, unreadable = MagicMock(id=1), MagicMock(id=2)
+    charts = {1: _chart(1, dataset_id=10), 2: _chart(2, dataset_id=20)}
     find_all.return_value = [
-        MagicMock(id=23, slices=[readable]),
-        MagicMock(id=7, dashboard_title="Mixed", slices=[readable, unreadable]),
+        MagicMock(id=23, slices=[charts[1]]),
+        MagicMock(id=7, dashboard_title="Mixed", slices=[charts[1], charts[2]]),
         MagicMock(id=5, slices=[]),
     ]
-    find_by_ids = mocker.patch(
+    mocker.patch(
         "superset.daos.chart.ChartDAO.find_by_ids",
-        side_effect=lambda ids: [chart for chart in (readable,) if chart.id in ids],
+        side_effect=lambda ids: [
+            charts[id_] for id_ in ids if id_ in readable_chart_ids
+        ],
+    )
+    mocker.patch(
+        "superset.daos.dataset.DatasetDAO.find_by_ids",
+        side_effect=lambda ids, skip_visibility_filter: [
+            MagicMock(id=id_) for id_ in ids if id_ in readable_dataset_ids
+        ],
     )
     warning = mocker.patch("superset.cli.importexport.logger.warning")
 
@@ -262,8 +287,10 @@ def test_export_dashboards_skips_dashboards_with_unreadable_charts(
 
     assert result.exit_code == 0, result.exception
     export_command.assert_called_once_with([23, 5])
-    find_by_ids.assert_any_call([1, 2])
     assert "Exported 2 dashboards as alice" in result.output
-    assert "Skipped 1 dashboard with charts alice can't access" in result.output
+    assert (
+        "Skipped 1 dashboard alice can see, but with charts or datasets alice "
+        "can't access"
+    ) in result.output
     warning.assert_called_once()
     assert "Mixed" in warning.call_args.args

@@ -36,6 +36,7 @@ import superset.cli.update
 import superset.utils.encrypt
 from superset import db
 from superset.models.dashboard import Dashboard
+from superset.utils import json
 from tests.integration_tests.fixtures.birth_names_dashboard import (
     load_birth_names_dashboard_with_slices,  # noqa: F401
     load_birth_names_data,  # noqa: F401
@@ -83,8 +84,12 @@ def restricted_export_assets(app_context: AppContext) -> Iterator[None]:
     Dashboards and datasets of which "gamma" can only access some.
 
     "gamma" has no ``all_datasource_access``, so the assets it edits are the only
-    ones it can see. It also edits "cli export mixed", but that dashboard's one
-    chart sits on the hidden dataset, so "gamma" can't read the chart.
+    ones it can see. It also edits three dashboards it can't fully export:
+
+    - "cli export mixed": it can't read the chart, which is on the hidden dataset.
+    - "cli export mixed dataset": it edits the chart, but can't read its dataset.
+    - "cli export mixed annotation": it can read the chart and its dataset, but the
+      chart's annotation source is the chart above.
     """
     from superset.connectors.sqla.models import SqlaTable
     from superset.extensions import security_manager
@@ -95,10 +100,10 @@ def restricted_export_assets(app_context: AppContext) -> Iterator[None]:
     gamma = subjects_from_users([security_manager.find_user("gamma")])
     database = get_example_database()
     hidden_dataset = SqlaTable(table_name="cli_export_hidden", database=database)
-    datasets = [
-        SqlaTable(table_name="cli_export_visible", database=database, editors=gamma),
-        hidden_dataset,
-    ]
+    visible_dataset = SqlaTable(
+        table_name="cli_export_visible", database=database, editors=gamma
+    )
+    datasets = [visible_dataset, hidden_dataset]
     db.session.add_all(datasets)
     db.session.commit()
 
@@ -109,13 +114,45 @@ def restricted_export_assets(app_context: AppContext) -> Iterator[None]:
         datasource_id=hidden_dataset.id,
         params="{}",
     )
+    shared_chart = Slice(
+        slice_name="cli export shared chart",
+        viz_type="table",
+        datasource_type="table",
+        datasource_id=hidden_dataset.id,
+        params="{}",
+        editors=gamma,
+    )
+    db.session.add(shared_chart)
+    db.session.commit()
+    annotated_chart = Slice(
+        slice_name="cli export annotated chart",
+        viz_type="line",
+        datasource_type="table",
+        datasource_id=visible_dataset.id,
+        params=json.dumps(
+            {"annotation_layers": [{"sourceType": "line", "value": shared_chart.id}]}
+        ),
+        editors=gamma,
+    )
     assets = [
         Dashboard(dashboard_title="cli export visible", editors=gamma),
         Dashboard(dashboard_title="cli export hidden"),
         Dashboard(
             dashboard_title="cli export mixed", editors=gamma, slices=[hidden_chart]
         ),
+        Dashboard(
+            dashboard_title="cli export mixed dataset",
+            editors=gamma,
+            slices=[shared_chart],
+        ),
+        Dashboard(
+            dashboard_title="cli export mixed annotation",
+            editors=gamma,
+            slices=[annotated_chart],
+        ),
         hidden_chart,
+        annotated_chart,
+        shared_chart,
     ]
     db.session.add_all(assets)
     db.session.commit()
@@ -150,7 +187,12 @@ def _counted(items: list[str], noun: str) -> str:
             "dashboards",
             "dashboard_title",
             {"cli export visible"},
-            {"cli export hidden", "cli export mixed"},
+            {
+                "cli export hidden",
+                "cli export mixed",
+                "cli export mixed dataset",
+                "cli export mixed annotation",
+            },
             "dashboard",
         ),
         (
@@ -178,8 +220,8 @@ def test_export_only_includes_what_the_user_can_access(
 
     A user who cannot access every dashboard or dataset still gets a successful
     export of the ones they can, while the default "admin" user keeps getting all
-    of them. A dashboard the user can see but with a chart they can't read is
-    left out rather than failing the export. The command says how many assets it
+    of them. A dashboard the user can see but with a chart or dataset they can't
+    read is left out rather than failing the export. The command says how many assets it
     exported and as which user.
     """
     command = getattr(superset.cli.importexport, command_name)

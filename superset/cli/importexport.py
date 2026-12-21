@@ -36,23 +36,50 @@ def _plural(count: int, noun: str) -> str:
     return f"{count} {noun}" if count == 1 else f"{count} {noun}s"
 
 
-def _dashboards_with_readable_charts(dashboards: list[Any], username: str) -> list[int]:
+def _can_export_charts(charts: list[Any]) -> bool:
     """
-    Return the IDs of the dashboards whose charts the current user can all read.
+    Whether the current user can read everything a related export of ``charts``
+    looks up: the charts, the charts they use as annotation sources, and the
+    datasets of both.
 
-    Exporting a dashboard exports its charts too, and the chart export fails when
-    any chart ID is not found for the current user, which would end the whole
-    export. Those dashboards are left out and logged instead.
+    A chart can be shared with a user who can't read its dataset, so the datasets
+    are checked separately, with the lookup the dataset export makes.
     """
     # pylint: disable=import-outside-toplevel
+    from superset.commands.chart.export import ExportChartsCommand, find_chart_dataset
     from superset.daos.chart import ChartDAO
+    from superset.daos.dataset import DatasetDAO
 
+    chart_ids = ExportChartsCommand.chart_ids_with_annotation_sources(charts)
+    readable_charts = ChartDAO.find_by_ids(chart_ids)
+    if len(readable_charts) != len(chart_ids):
+        return False
+    dataset_ids = {
+        dataset.id
+        for chart in readable_charts
+        if (dataset := find_chart_dataset(chart))
+    }
+    readable_datasets = DatasetDAO.find_by_ids(
+        sorted(dataset_ids), skip_visibility_filter=True
+    )
+    return len(readable_datasets) == len(dataset_ids)
+
+
+def _exportable_dashboard_ids(dashboards: list[Any], username: str) -> list[int]:
+    """
+    Return the IDs of the dashboards whose charts and datasets the current user
+    can all read.
+
+    Exporting a dashboard exports its charts and their datasets too, and fails
+    when any of them is not found for the current user, which would end the whole
+    export. Those dashboards are left out and logged instead.
+    """
     dashboard_ids = []
     for dashboard in dashboards:
-        chart_ids = [chart.id for chart in dashboard.slices]
-        if chart_ids and len(ChartDAO.find_by_ids(chart_ids)) != len(chart_ids):
+        if not _can_export_charts(dashboard.slices):
             logger.warning(
-                "Skipping dashboard %r (id %s): user %s can't access all of its charts",
+                "Skipping dashboard %r (id %s): user %s can't access all of its "
+                "charts and their datasets",
                 dashboard.dashboard_title,
                 dashboard.id,
                 username,
@@ -184,7 +211,7 @@ def import_directory(
     default="admin",
     help=(
         "Specify the user name to export dashboards as. Only dashboards this user "
-        "can access, along with all of their charts, are exported"
+        "can access, along with all of their charts and datasets, are exported"
     ),
 )
 def export_dashboards(
@@ -202,7 +229,7 @@ def export_dashboards(
         )
     with override_user(user=user):
         dashboards = DashboardDAO.find_all()
-        dashboard_ids = _dashboards_with_readable_charts(dashboards, username)
+        dashboard_ids = _exportable_dashboard_ids(dashboards, username)
         timestamp = datetime.now().strftime("%Y%m%dT%H%M%S")
         root = f"dashboard_export_{timestamp}"
         dashboard_file = dashboard_file or f"{root}.zip"
@@ -228,8 +255,8 @@ def export_dashboards(
     )
     if skipped := len(dashboards) - len(dashboard_ids):
         click.echo(
-            f"Skipped {_plural(skipped, 'dashboard')} with charts {username} "
-            "can't access"
+            f"Skipped {_plural(skipped, 'dashboard')} {username} can see, but with "
+            f"charts or datasets {username} can't access"
         )
 
 
