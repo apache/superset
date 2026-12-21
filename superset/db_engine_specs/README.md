@@ -90,8 +90,8 @@ The tables below (generated via `python superset/db_engine_specs/lib.py`) summar
 | MySQL | 59 | Supported | Partial | Supported | Partial | Partial | Not supported |
 | OceanBase | 59 | Supported | Partial | Supported | Partial | Partial | Not supported |
 | MotherDuck | 58 | Supported | Partial | Supported | Not supported | Partial | Not supported |
-| KustoSQL | 54 | Supported | Partial | Supported | Partial | Partial | Not supported |
 | Amazon Redshift | 54 | Supported | Partial | Supported | Partial | Partial | Partial |
+| KustoSQL | 54 | Supported | Partial | Supported | Partial | Partial | Not supported |
 | ClickHouse | 52 | Supported | Partial | Supported | Partial | Partial | Not supported |
 | Databend | 51 | Supported | Partial | Supported | Partial | Partial | Not supported |
 | Apache Drill | 50 | Supported | Partial | Supported | Partial | Partial | Partial |
