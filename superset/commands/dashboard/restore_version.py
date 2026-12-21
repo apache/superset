@@ -22,13 +22,16 @@ import logging
 
 import sqlalchemy as sa
 from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy_continuum import version_class
 
 from superset.commands.dashboard.exceptions import (
     DashboardForbiddenError,
     DashboardNotFoundError,
+    DashboardSlugConflictError,
     DashboardUpdateFailedError,
 )
 from superset.commands.version_restore import BaseRestoreVersionCommand
+from superset.daos.dashboard import DashboardDAO
 from superset.extensions import db
 from superset.models.dashboard import Dashboard
 from superset.models.slice import Slice
@@ -54,6 +57,25 @@ class RestoreDashboardVersionCommand(BaseRestoreVersionCommand):
     not_found_exc = DashboardNotFoundError
     forbidden_exc = DashboardForbiddenError
     failed_exc = DashboardUpdateFailedError
+    conflict_exc = DashboardSlugConflictError
+
+    def _validate_snapshot(self, entity: Dashboard, transaction_id: int) -> None:
+        # The snapshot carries the slug, and another active dashboard may
+        # have claimed it since. The update path and soft-delete restore
+        # both refuse that twin; a version restore must too, rather than
+        # landing two active dashboards on one slug (or surfacing the
+        # partial unique index as an opaque IntegrityError where one
+        # applies).
+        ver_cls = version_class(Dashboard)
+        snapshot = (
+            db.session.query(ver_cls)
+            .filter(ver_cls.id == entity.id, ver_cls.transaction_id == transaction_id)
+            .one_or_none()
+        )
+        if snapshot is not None and not DashboardDAO.validate_update_slug_uniqueness(
+            entity.id, snapshot.slug
+        ):
+            raise DashboardSlugConflictError()
 
     def _before_revert(self, entity: Dashboard) -> str | None:
         return entity.json_metadata
