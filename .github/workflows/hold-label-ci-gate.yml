@@ -18,15 +18,34 @@ name: Hold Label CI Gate
 
 on:
   pull_request:
-    types: [labeled, unlabeled]
+    # labeled/unlabeled drive the hold itself. synchronize, reopened and
+    # ready_for_review start fresh CI runs, so they get cancelled too while
+    # the PR already carries a hold label.
+    types: [labeled, unlabeled, synchronize, reopened, ready_for_review]
 
 permissions: {}
 
 jobs:
   cancel-on-hold:
     name: Cancel CI runs when hold label applied
-    if: github.event.action == 'labeled' && startsWith(github.event.label.name, 'hold')
+    # On a push (or reopen / ready for review) the job only starts when a
+    # label name starts with "hold", so a PR without one takes no runner.
+    # The leading comma makes `contains()` act as a prefix match.
+    # `contains()` ignores case; the script below makes the exact call.
+    if: >-
+      (github.event.action == 'labeled'
+        && startsWith(github.event.label.name, 'hold'))
+      || (github.event.action != 'labeled'
+        && github.event.action != 'unlabeled'
+        && contains(format(',{0}', join(github.event.pull_request.labels.*.name, ',')), ',hold'))
     runs-on: ubuntu-slim
+    # One at a time per PR and commit. Never cancel-in-progress, and
+    # rerun-on-unhold is outside this group, so an unhold is never dropped
+    # or held up behind a cancel. Each run re-reads the PR's labels before
+    # cancelling anything.
+    concurrency:
+      group: hold-label-ci-gate-cancel-${{ github.event.pull_request.number }}-${{ github.event.pull_request.head.sha }}
+      cancel-in-progress: false
     permissions:
       actions: write
       pull-requests: read
@@ -37,41 +56,90 @@ jobs:
           github-token: ${{ secrets.GITHUB_TOKEN }}
           script: |
             const { owner, repo } = context.repo;
-            const sha = context.payload.pull_request.head.sha;
+            const pr = context.payload.pull_request;
+            const sha = pr.head.sha;
+            const onPush = context.payload.action !== 'labeled';
 
-            const { data: { workflow_runs: runs } } =
-              await github.rest.actions.listWorkflowRunsForRepo({
+            // hold:audit-* labels are added by the wiki labeler, whose
+            // label events start no workflows, so CI keeps running on
+            // those PRs for the reviewer who clears the hold. A push to a
+            // PR whose only holds are audit holds keeps that behavior. A
+            // hold:audit-* label added by hand still cancels, as before.
+            const isGateHold = name =>
+              name.startsWith('hold') && !(onPush && name.startsWith('hold:audit-'));
+
+            // Read the labels live, not from the event payload: a hold
+            // removed since the event (and rerun-on-unhold already run)
+            // must not get its re-runs cancelled.
+            async function holds() {
+              const { data } = await github.rest.pulls.get({
                 owner,
                 repo,
-                head_sha: sha,
-                per_page: 100,
+                pull_number: pr.number,
               });
+              return data.labels.map(l => l.name).filter(isGateHold);
+            }
 
             // The wiki labeler trigger starts the run that turns the
             // check-hold-label status into a failure for this hold, so
             // leave it running. (wiki-labeler.yml itself runs on
             // workflow_run with the default branch's head SHA, so it is
-            // never in this list.)
-            const keep = ['.github/workflows/wiki-labeler-trigger.yml'];
-            const active = runs.filter(r =>
-              ['in_progress', 'queued', 'waiting', 'requested', 'pending'].includes(r.status)
-              && !keep.includes(r.path)
-              && r.id !== context.runId
-            );
+            // never in this list.) This workflow's own runs are left
+            // alone too, so a rerun-on-unhold in flight is never cut off.
+            const keep = [
+              '.github/workflows/wiki-labeler-trigger.yml',
+              '.github/workflows/hold-label-ci-gate.yml',
+            ];
+            const activeStatuses = ['in_progress', 'queued', 'waiting', 'requested', 'pending'];
+            const done = new Set();
 
-            core.info(`Found ${active.length} active run(s) to cancel for SHA ${sha}`);
+            async function cancelActive() {
+              const runs = await github.paginate(
+                github.rest.actions.listWorkflowRunsForRepo,
+                { owner, repo, head_sha: sha, per_page: 100 },
+              );
+              const active = runs.filter(r =>
+                activeStatuses.includes(r.status)
+                && !keep.includes(r.path)
+                && r.id !== context.runId
+                && !done.has(r.id)
+              );
 
-            for (const run of active) {
-              try {
-                await github.rest.actions.cancelWorkflowRun({
-                  owner,
-                  repo,
-                  run_id: run.id,
-                });
-                core.info(`Cancelled run ${run.id} (${run.name})`);
-              } catch (err) {
-                core.warning(`Could not cancel run ${run.id}: ${err.message}`);
+              core.info(`Found ${active.length} active run(s) to cancel for SHA ${sha}`);
+
+              for (const run of active) {
+                done.add(run.id);
+                try {
+                  await github.rest.actions.cancelWorkflowRun({
+                    owner,
+                    repo,
+                    run_id: run.id,
+                  });
+                  core.info(`Cancelled run ${run.id} (${run.name})`);
+                } catch (err) {
+                  core.warning(`Could not cancel run ${run.id}: ${err.message}`);
+                }
               }
+            }
+
+            const held = await holds();
+            if (held.length === 0) {
+              core.info('No hold label on the PR that cancels CI; nothing to do.');
+              return;
+            }
+            core.info(`PR #${pr.number} is held by: ${held.join(', ')}`);
+            await cancelActive();
+
+            // A push starts this run alongside the CI runs it should
+            // cancel, and some of those may not exist yet on the first
+            // pass, so look once more after a short wait.
+            if (onPush) {
+              await new Promise(resolve => setTimeout(resolve, 30000));
+              if ((await holds()).length === 0) {
+                core.info('Hold label removed meanwhile; stopping.');
+                return;
+              }
+              await cancelActive();
             }
 
   rerun-on-unhold:
