@@ -292,7 +292,7 @@ class Task(CoreTask, AuditMixinNullable, Model):
         # (the read can autoflush), so it shares a clock with the
         # ``status_changes`` poll cursor whichever host makes the transition (see
         # ``floored_status_cursor``). An explicit value wins over the
-        # AuditMixin's host-clock ``onupdate``.
+        # column's host-clock ``onupdate``.
         changed_on = changed_on_now()
         self.status = status
         self.changed_on = changed_on
@@ -471,7 +471,7 @@ def _stamp_changed_on_from_database_clock(
     """Stamp ``changed_on`` from the database clock on every ORM task update.
 
     The ``status_changes`` poll cursor is read from the database clock (see
-    ``floored_status_cursor``), so a ``changed_on`` left to the AuditMixin's
+    ``floored_status_cursor``), so a ``changed_on`` left to the column's
     host-clock ``onupdate`` could land under a cursor already handed out when
     the writing host's clock trails the database, and every later poll would
     skip that change. This covers the ORM writers (``update_properties``,

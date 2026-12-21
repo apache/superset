@@ -15,6 +15,7 @@
 # specific language governing permissions and limitations
 # under the License.
 
+import os
 import time
 from collections.abc import Iterator
 from datetime import datetime, timedelta, tzinfo
@@ -790,7 +791,7 @@ def test_get_statuses_changed_since_baseline_returns_no_statuses(
     mocker.patch("superset.tasks.filters.get_user_id", return_value=TEST_USER_ID)
 
     create_task(session_with_task, task_key="baseline-task")
-    before = datetime.now()
+    before = naive_utcnow()
 
     statuses, cursor = TaskDAO.get_statuses_changed_since(None)
 
@@ -1677,11 +1678,25 @@ def test_collection_only_change_does_not_move_changed_on(
     assert task.changed_on == before
 
 
-def test_orm_task_write_reads_the_clock_on_the_flush_connection(
+def test_new_task_stamps_changed_on_from_the_database_clock(
+    session_with_task: Session, mocker: MockerFixture
+) -> None:
+    """A new task gets ``changed_on`` from the poll cursor's clock, so one created
+    after a cursor was handed out can't land under it."""
+    mocker.patch("superset.tasks.utils.db_utcnow", return_value=DB_CLOCK_UTC)
+
+    task = create_task(session_with_task, task_uuid=TASK_UUID, task_key="new-task")
+    session_with_task.flush()
+    session_with_task.refresh(task)
+
+    assert task.changed_on == DB_CLOCK_UTC
+
+
+def test_orm_task_write_stores_a_current_timestamp(
     session_with_task: Session,
 ) -> None:
-    """Unpatched, the listener reads the database clock on the flush's own
-    connection and stores a current timestamp."""
+    """Unpatched, the listener reads the database clock during the flush and
+    stores a current timestamp."""
     task = create_task(
         session_with_task,
         task_uuid=TASK_UUID,
@@ -1727,6 +1742,8 @@ def test_poll_sees_completion_across_host_time_zones(
     ticks = iter(DB_CLOCK_UTC + timedelta(minutes=n) for n in range(100))
     mocker.patch("superset.tasks.utils.db_utcnow", side_effect=lambda *_: next(ticks))
 
+    original_tz = os.environ.get("TZ")
+
     def on_host(tz_name: str) -> None:
         monkeypatch.setenv("TZ", tz_name)
         time.tzset()
@@ -1761,5 +1778,10 @@ def test_poll_sees_completion_across_host_time_zones(
         statuses, _ = TaskDAO.get_statuses_changed_since(cursor)
         assert statuses == {}
     finally:
-        monkeypatch.delenv("TZ", raising=False)
+        # Put the original zone back before re-reading it: monkeypatch restores
+        # ``TZ`` at teardown but doesn't call ``tzset``.
+        if original_tz is None:
+            monkeypatch.delenv("TZ", raising=False)
+        else:
+            monkeypatch.setenv("TZ", original_tz)
         time.tzset()

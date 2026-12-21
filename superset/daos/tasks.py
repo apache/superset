@@ -923,7 +923,7 @@ class TaskDAO(BaseDAO[Task]):
 
         # Progress is delivered by the ``status_changes`` poll too, so stamp
         # ``changed_on`` from the poll cursor's clock (the database's) rather than
-        # the AuditMixin's host-clock ``onupdate`` (see ``floored_status_cursor``).
+        # the column's host-clock ``onupdate`` (see ``floored_status_cursor``).
         update_values["changed_on"] = changed_on_now()
 
         # Execute targeted UPDATE - writes the caller's values as given
@@ -1002,7 +1002,7 @@ class TaskDAO(BaseDAO[Task]):
             cls.lock_row(task_uuid)
 
         # ``changed_on`` is stamped explicitly from the database clock (overriding
-        # the AuditMixin's host-clock ``onupdate``) so it shares a clock with the
+        # the column's host-clock ``onupdate``) so it shares a clock with the
         # ``status_changes`` poll cursor: a worker whose clock trails the web tier
         # can't land a completion under the cursor, where every poll would skip
         # it (see ``floored_status_cursor``). Read after the row is locked above so a
