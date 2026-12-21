@@ -65,7 +65,7 @@ def datasets(session: Session) -> dict[str, Any]:
     }
     session.add_all(rows.values())
     session.flush()
-    result = {name: row.id for name, row in rows.items()}
+    result: dict[str, Any] = {name: row.id for name, row in rows.items()}
     result["granted_perm"] = rows["granted"].perm
     session.expunge_all()
     return result

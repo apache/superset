@@ -47,6 +47,7 @@ import {
   UPDATE_COMPONENTS,
 } from 'src/dashboard/actions/dashboardLayout';
 import { DASHBOARD_HEADER_ID } from 'src/dashboard/util/constants';
+import { RISON_UNMATCHED_DATAMASK_ID } from 'src/dashboard/util/risonFilters';
 import { getUrlParam, type UrlParam } from 'src/utils/urlUtils';
 import {
   fetchFilterValue,
@@ -1807,6 +1808,56 @@ test('URL filters (?f=) skip saved selections instead of merging with them', asy
 
   await waitForHydration();
   expect(hydratedDataMask()[savedCountryMask.id]).toBeUndefined();
+});
+
+// Removing a URL Filters chip rebuilds the remaining filters from the URL, so
+// the URL has to carry the column name the routed clause was applied with.
+test('URL filters routed past a native filter are rewritten with its column name', async () => {
+  window.history.replaceState({}, '', '/?f=(NOT:(Country:USA))');
+  renderPersistingDashboard();
+
+  await waitForHydration();
+  expect(
+    hydratedDataMask()[RISON_UNMATCHED_DATAMASK_ID].extraFormData.filters,
+  ).toEqual([{ col: 'country', op: '!=', val: 'USA' }]);
+  expect(new URLSearchParams(window.location.search).get('f')).toBe(
+    '(NOT:(country:USA))',
+  );
+});
+
+// Two routed clauses on one column can't both be written back (the URL holds
+// one entry per column), so the URL is left as it was instead of dropping one.
+test('URL filters are not rewritten when routed clauses would collapse', async () => {
+  window.history.replaceState({}, '', '/?f=(NOT:(Country:USA,country:Canada))');
+  renderPersistingDashboard();
+
+  await waitForHydration();
+  expect(
+    hydratedDataMask()[RISON_UNMATCHED_DATAMASK_ID].extraFormData.filters,
+  ).toHaveLength(2);
+  expect(new URLSearchParams(window.location.search).get('f')).toBe(
+    '(NOT:(Country:USA,country:Canada))',
+  );
+});
+
+// With a clause injected into a native filter the URL is always rewritten, so
+// the injected clause leaves the URL. The round-trip guard above doesn't apply
+// here, and two routed clauses on one column collapse into one entry.
+test('URL filters are rewritten when a clause was injected, even if routed clauses collapse', async () => {
+  window.history.replaceState(
+    {},
+    '',
+    '/?f=(Country:FR,NOT:(Country:USA,country:Canada))',
+  );
+  renderPersistingDashboard();
+
+  await waitForHydration();
+  expect(hydratedDataMask()[countryFilterConfig.id].filterState.value).toEqual([
+    'FR',
+  ]);
+  const f = new URLSearchParams(window.location.search).get('f');
+  // Known behaviour, same as master (pending the lossless-encoder follow-up).
+  expect(f).toBe('(NOT:(country:Canada))');
 });
 
 test('does not save the loaded selections until the viewer changes a filter', async () => {

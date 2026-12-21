@@ -91,6 +91,9 @@ Changes since `apache-superset-core` 0.2.0, the version on the 7.0 release line.
   previews, read with the canvas's access rules, and `editable_widgets`, which of
   some saved widgets the current user may change. See the
   [Canvas extension point](../docs/developer_docs/extensions/extension-points/canvas.md).
+- `superset_core.widgets.base.PARTIAL_VALUES`, set in the validation context while
+  `Widget.get_control_schema` parses a form being edited, so a controls model can
+  hold a cross-field rule for `validate_control_values` alone.
 
 ### Compatibility
 
