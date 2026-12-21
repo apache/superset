@@ -137,13 +137,15 @@ test('when a required range filter was cleared to [null, null], modifying it app
   };
 
   const oldFilters = {
-    'NATIVE_FILTER-1': createFilter('NATIVE_FILTER-1', 'col_a', {
-      enableEmptyFilter: true,
-    }),
+    'NATIVE_FILTER-1': {
+      ...createFilter('NATIVE_FILTER-1', 'col_a', { enableEmptyFilter: true }),
+      filterType: 'filter_range',
+    } as Filter,
   };
 
   const modifiedFilter: Filter = {
     ...createFilter('NATIVE_FILTER-1', 'col_a', { enableEmptyFilter: true }),
+    filterType: 'filter_range',
     defaultDataMask: { filterState: { value: [10, 20] } },
   };
 
@@ -153,6 +155,65 @@ test('when a required range filter was cleared to [null, null], modifying it app
 
   // The cleared [null, null] state must not be preserved; the new default wins.
   expect(result['NATIVE_FILTER-1']?.filterState?.value).toEqual([10, 20]);
+});
+
+test('when a required select holds the NULL option, modifying it keeps that selection', () => {
+  // <NULL> is an option a select offers, so editing the filter's config must
+  // not read it as "cleared" and swap in the default.
+  const initialState: DataMaskStateWithId = {
+    'NATIVE_FILTER-1': {
+      id: 'NATIVE_FILTER-1',
+      ...getInitialDataMask('NATIVE_FILTER-1'),
+      filterState: { value: [null] },
+    },
+  };
+
+  const oldFilters = {
+    'NATIVE_FILTER-1': createFilter('NATIVE_FILTER-1', 'col_a', {
+      enableEmptyFilter: true,
+    }),
+  };
+
+  const modifiedFilter: Filter = {
+    ...createFilter('NATIVE_FILTER-1', 'col_a', { enableEmptyFilter: true }),
+    defaultDataMask: { filterState: { value: ['foo'] } },
+  };
+
+  const action = createModifyAction(modifiedFilter, oldFilters);
+
+  const result = reducer(initialState, action);
+
+  expect(result['NATIVE_FILTER-1']?.filterState?.value).toEqual([null]);
+});
+
+test('when a range filter is changed to a select, its cleared [null, null] does not survive as a selection', () => {
+  // A stored value only means something to the filter type that wrote it:
+  // read as a select, a range's cleared [null, null] is two <NULL> picks.
+  const initialState: DataMaskStateWithId = {
+    'NATIVE_FILTER-1': {
+      id: 'NATIVE_FILTER-1',
+      ...getInitialDataMask('NATIVE_FILTER-1'),
+      filterState: { value: [null, null] },
+    },
+  };
+
+  const oldFilters = {
+    'NATIVE_FILTER-1': {
+      ...createFilter('NATIVE_FILTER-1', 'col_a', { enableEmptyFilter: true }),
+      filterType: 'filter_range',
+    } as Filter,
+  };
+
+  const modifiedFilter: Filter = {
+    ...createFilter('NATIVE_FILTER-1', 'col_a', { enableEmptyFilter: true }),
+    defaultDataMask: { filterState: { value: ['foo'] } },
+  };
+
+  const action = createModifyAction(modifiedFilter, oldFilters);
+
+  const result = reducer(initialState, action);
+
+  expect(result['NATIVE_FILTER-1']?.filterState?.value).toEqual(['foo']);
 });
 
 // Runtime data from the server can contain null entries in
@@ -176,6 +237,62 @@ function hydrateAction(
     },
   };
 }
+
+test('HYDRATE_DASHBOARD keeps a required select whose saved value is NULL', () => {
+  // <NULL> is one of the options a select offers, so a saved selection of it
+  // must survive a reload rather than being replaced by the configured
+  // default. Only a range spells its cleared state with nulls.
+  const filterId = 'NATIVE_FILTER-null-select';
+  const filter = {
+    ...createFilter(filterId, 'channel', { enableEmptyFilter: true }),
+    defaultDataMask: {
+      filterState: { value: ['Paid Search'] },
+      extraFormData: {
+        filters: [{ col: 'channel', op: 'IN' as const, val: ['Paid Search'] }],
+      },
+    },
+  } as Filter;
+  const action = hydrateAction([], [filter]);
+  action.data.dataMask = {
+    [filterId]: {
+      id: filterId,
+      filterState: { value: [null] },
+      extraFormData: {
+        filters: [{ col: 'channel', op: 'IN' as const, val: [null] }],
+      },
+    },
+  } as never;
+
+  const state = reducer({}, action);
+
+  expect(state[filterId].filterState?.value).toEqual([null]);
+});
+
+test('HYDRATE_DASHBOARD restores the default for a required range saved empty', () => {
+  // The all-null pair is how a range spells cleared, so it is not a selection
+  // and the default still takes over.
+  const filterId = 'NATIVE_FILTER-empty-range';
+  const filter = {
+    ...createFilter(filterId, 'age', { enableEmptyFilter: true }),
+    filterType: 'filter_range',
+    defaultDataMask: {
+      filterState: { value: [10, 70] },
+      extraFormData: { filters: [{ col: 'age', op: '>=' as const, val: 10 }] },
+    },
+  } as Filter;
+  const action = hydrateAction([], [filter]);
+  action.data.dataMask = {
+    [filterId]: {
+      id: filterId,
+      filterState: { value: [null, null] },
+      extraFormData: {},
+    },
+  } as never;
+
+  const state = reducer({}, action);
+
+  expect(state[filterId].filterState?.value).toEqual([10, 70]);
+});
 
 test('HYDRATE_DASHBOARD filters null entries from chart_customization_config', () => {
   const customizationId = 'CHART_CUSTOMIZATION-group-1';
