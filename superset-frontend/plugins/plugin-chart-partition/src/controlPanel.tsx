@@ -244,6 +244,10 @@ const config: ControlPanelConfig = {
           'that allow for advanced analytical post processing ' +
           'of query results',
       ),
+      // every option below is applied only by the Advanced Analytics
+      // time series option, so the section follows that choice
+      visibility: ({ controls }) =>
+        controls?.time_series_option?.value === 'adv_anal',
       controlSetRows: [
         // eslint-disable-next-line react/jsx-key
         [
@@ -301,60 +305,6 @@ const config: ControlPanelConfig = {
             },
           },
         ],
-        // eslint-disable-next-line react/jsx-key
-        [
-          <ControlSubSectionHeader>
-            {t('Time Comparison')}
-          </ControlSubSectionHeader>,
-        ],
-        [
-          {
-            name: 'time_compare',
-            config: {
-              type: 'SelectControl',
-              multi: true,
-              freeForm: true,
-              label: t('Time Shift'),
-              choices: [
-                ['1 day', t('1 day')],
-                ['1 week', t('1 week')],
-                ['28 days', t('28 days')],
-                ['30 days', t('30 days')],
-                ['52 weeks', t('52 weeks')],
-                ['1 year', t('1 year')],
-                ['104 weeks', t('104 weeks')],
-                ['2 years', t('2 years')],
-                ['156 weeks', t('156 weeks')],
-                ['3 years', t('3 years')],
-              ],
-              description: t(
-                'Overlay one or more timeseries from a ' +
-                  'relative time period. Expects relative time deltas ' +
-                  'in natural language (example: 24 hours, 7 days, ' +
-                  '52 weeks, 365 days). Free text is supported.',
-              ),
-            },
-          },
-          {
-            name: 'comparison_type',
-            config: {
-              type: 'SelectControl',
-              label: t('Calculation type'),
-              default: 'values',
-              choices: [
-                ['values', t('Actual Values')],
-                ['absolute', t('Difference')],
-                ['percentage', t('Percentage change')],
-                ['ratio', t('Ratio')],
-              ],
-              description: t(
-                'How to display time shifts: as individual lines; as the ' +
-                  'difference between the main time series and each time shift; ' +
-                  'as the percentage change; or as the ratio between series and time shifts.',
-              ),
-            },
-          },
-        ],
         [<ControlSubSectionHeader>{t('Resample')}</ControlSubSectionHeader>],
         [
           {
@@ -372,7 +322,9 @@ const config: ControlPanelConfig = {
                 ['1M', t('1M')],
                 ['1AS', t('1AS')],
               ],
-              description: t('Pandas resample rule'),
+              description: t(
+                'Resample rule: a number and a unit, such as 1H, 1D, 7D, 1W (weeks end on Sunday), 1M, 1MS, 1Q or 1AS',
+              ),
             },
           },
           {

@@ -23,6 +23,7 @@ import re
 import warnings
 from collections.abc import Collection, Iterator
 from contextlib import contextmanager
+from contextvars import ContextVar
 from datetime import datetime, timedelta
 from inspect import signature
 from re import Match, Pattern
@@ -148,6 +149,26 @@ _TRAILING_LIMIT_OFFSET = re.compile(
 )
 
 logger = logging.getLogger()
+
+_reuse_discovered_schema: ContextVar[bool] = ContextVar(
+    "reuse_discovered_schema", default=False
+)
+
+
+@contextmanager
+def reuse_discovered_default_schema() -> Iterator[None]:
+    """Reuse engine schema discovery only while collecting chart cache keys.
+
+    Execution and metadata inspection retain their engine-specific inspector
+    behavior. Context-local state keeps nested collectors and concurrent requests
+    from changing each other's schema policy.
+    """
+    token = _reuse_discovered_schema.set(True)
+    try:
+        yield
+    finally:
+        _reuse_discovered_schema.reset(token)
+
 
 # When connecting to a database it's hard to catch specific exceptions, since we support
 # more than 50 different database drivers. Usually the try/except block will catch the
@@ -589,10 +610,14 @@ class BaseEngineSpec:  # pylint: disable=too-many-public-methods
             types.Date(),
             GenericDataType.TEMPORAL,
         ),
+        # TIME (time of day, with or without a time zone) has no date part, so
+        # a date range filter on it never matches. Keep the SQLAlchemy
+        # ``Time`` type for literal handling but don't classify it as temporal.
+        # ``^timestamp`` above claims the TIMESTAMP family first.
         (
             re.compile(r"^time", re.IGNORECASE),
             types.Time(),
-            GenericDataType.TEMPORAL,
+            GenericDataType.STRING,
         ),
         (
             re.compile(r"^interval", re.IGNORECASE),
@@ -624,6 +649,13 @@ class BaseEngineSpec:  # pylint: disable=too-many-public-methods
     supports_temporal_column_shift: bool = False
     allows_joins = True
     allows_subqueries = True
+    # Whether the series-limit ranking subquery may be joined a second time
+    # with a NULL-safe (``= OR both IS NULL``) condition so that a top series
+    # containing NULL is matched. Engines whose join support is limited to
+    # plain equalities set this to False; the query then keeps the single
+    # plain-equality join, and a NULL-containing top series is dropped (or
+    # folded into "Others") as it was before the second join existed.
+    supports_series_limit_null_join = True
     allows_alias_in_select = True
     # Appended to a ``SELECT`` that has no ``FROM`` -- evaluating expressions
     # and nothing else. Most engines accept a bare ``SELECT 1``; Oracle, DB2
@@ -814,7 +846,7 @@ class BaseEngineSpec:  # pylint: disable=too-many-public-methods
     quote_table_includes_schema = True
 
     # Does the DB support catalogs? A catalog here is a group of schemas, and has
-    # different names depending on the DB: BigQuery calles it a "project", Postgres calls  # noqa: E501
+    # different names depending on the DB: BigQuery calls it a "project", Postgres calls  # noqa: E501
     # it a "database", Trino calls it a "catalog", etc.
     #
     # When this is changed to true in a DB engine spec it MUST support the
@@ -870,6 +902,17 @@ class BaseEngineSpec:  # pylint: disable=too-many-public-methods
     # default only belongs on engines where it actually parses; `None` means the
     # editor offers no pre-fill and the owner writes the transform themselves.
     partition_value_transform_default: str | None = None
+
+    # Whether the dataset editor should offer partition filter mapping at all.
+    # This is a structural property of the engine, not a pre-fill: mapping a
+    # filter onto a physical partition column only prunes work on engines whose
+    # tables are laid out as partition directories (Hive-family). Elsewhere the
+    # concept either does not exist (Postgres) or is handled invisibly by the
+    # engine (Snowflake micro-partitions, BigQuery/Redshift internals), so the
+    # dropdown would be clutter that maps to nothing. Default `False` so an
+    # engine only advertises the feature by opting in, rather than inheriting it
+    # and having to remember to opt out.
+    supports_partition_filter_mapping: bool = False
 
     # Does the query id related to the connection?
     # The default value is True, which means that the query id is determined when
@@ -966,6 +1009,30 @@ class BaseEngineSpec:  # pylint: disable=too-many-public-methods
         )
 
     @classmethod
+    def get_disallowed_sql_functions(cls) -> set[str]:
+        """
+        Resolve the configured disallowed SQL functions for this engine spec.
+
+        ``DISALLOWED_SQL_FUNCTIONS`` is keyed by the ``engine`` string. A spec that
+        subclasses another one carries its own ``engine`` string (e.g. ``mariadb``
+        subclasses ``mysql``; ``clickhousedb`` subclasses ``clickhouse``), so a
+        direct keyed lookup on the subclass resolves to an empty set and silently
+        drops the parent's configured functions. Walk the engine-spec class
+        hierarchy and union the entries configured for every ``engine`` string it
+        inherits, so a dialect subclass picks up its ancestors' functions as well
+        as any configured under its own ``engine`` string.
+        """
+        configured: dict[str, Collection[str]] = app.config.get(
+            "DISALLOWED_SQL_FUNCTIONS", {}
+        )
+        functions: set[str] = set()
+        for klass in cls.__mro__:
+            engine = klass.__dict__.get("engine")
+            if engine:
+                functions.update(configured.get(engine, ()))
+        return functions
+
+    @classmethod
     def is_oauth2_enabled(cls) -> bool:
         return (
             cls.supports_oauth2
@@ -1041,7 +1108,7 @@ class BaseEngineSpec:  # pylint: disable=too-many-public-methods
             "default_redirect_uri": default_redirect_uri,
             # When OAuth2 is complete the browser tab where OAuth2 happened will send a
             # message to the original browser tab informing that the process was
-            # successful. To allow cross-tab commmunication in a safe way we assign a
+            # successful. To allow cross-tab communication in a safe way we assign a
             # UUID to the original tab, and the second tab will use it when sending the
             # message.
             "tab_id": tab_id,
@@ -1281,7 +1348,7 @@ class BaseEngineSpec:  # pylint: disable=too-many-public-methods
         """
         Method for dynamic `allows_alias_in_select`.
 
-        In Dremio this atribute is version-dependent, so Superset needs to inspect the
+        In Dremio this attribute is version-dependent, so Superset needs to inspect the
         database configuration in order to determine it. This method allows engine-specs
         to define dynamic values for the attribute.
         """
@@ -1300,6 +1367,20 @@ class BaseEngineSpec:  # pylint: disable=too-many-public-methods
         engine-specs to define dynamic values for the attribute.
         """
         return cls.limit_method
+
+    @classmethod
+    def get_max_column_name_length(
+        cls,
+        database: Database,  # pylint: disable=unused-argument
+    ) -> int | None:
+        """
+        Method for dynamic `max_column_name_length`.
+
+        In Oracle the identifier length limit is version-dependent, so Superset needs
+        to inspect the database configuration in order to determine it. This method
+        allows engine-specs to define dynamic values for the attribute.
+        """
+        return cls.max_column_name_length
 
     @classmethod
     def supports_url(cls, url: URL) -> bool:
@@ -1367,7 +1448,12 @@ class BaseEngineSpec:  # pylint: disable=too-many-public-methods
     def get_default_schema(cls, database: Database, catalog: str | None) -> str | None:
         """
         Return the default schema for a catalog in a given database.
+
+        Cache-key collection can reuse an initialized engine's discovery without
+        changing the inspector policy of execution and metadata callers.
         """
+        if _reuse_discovered_schema.get():
+            return database.get_default_schema_from_engine(catalog)
         with database.get_inspector(catalog=catalog) as inspector:
             return inspector.default_schema_name
 
@@ -1448,6 +1534,24 @@ class BaseEngineSpec:  # pylint: disable=too-many-public-methods
         return sqlalchemy_uri.database or None
 
     @classmethod
+    def raise_for_default_schema_change(cls, script: SQLScript) -> None:
+        """
+        Reject a parsed script that rebinds how unqualified table names resolve,
+        for engines that do not allow it.
+
+        Checks the script as given, without rendering it again, so callers can
+        pass the exact SQL that executes. Allowed by default.
+
+        ``Database.get_default_schema_for_query`` runs this before
+        :meth:`get_default_schema_for_query`, on the rendered text when the query
+        is already rendered, so engine specs and their subclasses get the check
+        on every path without rendering ``query.sql`` themselves.
+
+        :param script: The parsed script to check
+        :raises SupersetSecurityException: If the engine rejects the script
+        """
+
+    @classmethod
     def get_default_schema_for_query(
         cls,
         database: Database,
@@ -1474,6 +1578,10 @@ class BaseEngineSpec:  # pylint: disable=too-many-public-methods
 
         Determining the correct schema is crucial for managing access to data, so please
         make sure you understand this logic when working on a new DB engine spec.
+
+        ``query.sql`` may already be rendered (``template_params`` is then None), so
+        overrides should not render it again. Checks on the statements belong in
+        :meth:`raise_for_default_schema_change`, which the caller runs first.
         """  # noqa: E501
         # dynamic schema varies on a per-query basis
         if cls.supports_dynamic_schema:
@@ -1582,7 +1690,15 @@ class BaseEngineSpec:  # pylint: disable=too-many-public-methods
         :return: TimestampExpression object
         """
         if time_grain:
-            type_ = str(getattr(col, "type", ""))
+            # An epoch column's raw type is numeric, but the epoch conversion
+            # applied below yields a timestamp, and it is that converted
+            # value the grain expression truncates. Resolve ``{func}`` and
+            # ``{type}`` from the converted type, or engines keying those
+            # placeholders by temporal type (e.g. BigQuery) leave them
+            # unsubstituted in the generated SQL.
+            type_ = (
+                "TIMESTAMP" if pdf in EPOCH_FORMATS else str(getattr(col, "type", ""))
+            )
             time_expr = cls.get_time_grain_expressions().get(time_grain)
             if not time_expr:
                 raise NotImplementedError(
@@ -1621,11 +1737,17 @@ class BaseEngineSpec:  # pylint: disable=too-many-public-methods
     def get_temporal_column_shift_expr(
         cls,
         col: ColumnClause,
-        offset_hours: int,
+        offset_hours: float,
     ) -> TimestampExpression:
         """Shift a temporal SQL expression by a bounded number of hours."""
+        if float(offset_hours).is_integer():
+            interval = f"INTERVAL '{int(offset_hours)}' HOUR"
+        else:
+            # A fractional quantity in an INTERVAL ... HOUR literal is truncated
+            # by some engines (e.g. PostgreSQL), so express it in whole seconds.
+            interval = f"INTERVAL '{round(offset_hours * 3600)}' SECOND"
         return TimestampExpression(
-            f"{{col}} + INTERVAL '{offset_hours}' HOUR",
+            f"{{col}} + {interval}",
             col,
             type_=col.type,
         )
@@ -1798,6 +1920,25 @@ class BaseEngineSpec:  # pylint: disable=too-many-public-methods
             raise cls.get_dbapi_mapped_exception(ex) from ex
 
     @classmethod
+    def has_fetch_memory_cap(cls) -> bool:
+        """
+        Whether ``fetch_data`` may stop early to stay within a memory budget.
+
+        Engines that return ``True`` honor
+        ``superset.utils.fetch_memory_cap.fetch_memory_cap_disabled`` so callers
+        that do not render the result (e.g. downloads) can fetch every row.
+        Callers also use this to keep capped and uncapped results apart in the
+        results cache, so return ``True`` whenever the engine can be configured
+        to cap, even while the cap is turned off.
+        """
+        return False
+
+    @classmethod
+    def get_fetch_memory_cap(cls) -> int | None:
+        """Return the fetch budget in MiB for rendered-result cache identity."""
+        return None
+
+    @classmethod
     def fetch_data_with_cursor(
         cls,
         database: Database,
@@ -1861,7 +2002,7 @@ class BaseEngineSpec:  # pylint: disable=too-many-public-methods
 
         :return: SQL Expression
         """
-        return cls.epoch_to_dttm().replace("{col}", "({col}/1000)")
+        return cls.epoch_to_dttm().replace("{col}", "(({col})/1000)")
 
     @classmethod
     def epoch_us_to_dttm(cls) -> str:
@@ -1878,7 +2019,7 @@ class BaseEngineSpec:  # pylint: disable=too-many-public-methods
 
         :return: SQL Expression
         """
-        return cls.epoch_ms_to_dttm().replace("{col}", "({col}/1000)")
+        return cls.epoch_ms_to_dttm().replace("{col}", "(({col})/1000)")
 
     @classmethod
     def year_to_dttm(cls) -> str:
@@ -2006,6 +2147,10 @@ class BaseEngineSpec:  # pylint: disable=too-many-public-methods
         """
         try:
             script = SQLScript(sql, engine=cls.engine)
+            if not script.statements:
+                # No executable statements (empty, whitespace-only, or
+                # comment-only SQL) means there is no limit to extract.
+                return None
             return script.statements[-1].get_limit_value()
         except SupersetParseError:
             # SQL with a malformed LIMIT clause (e.g. LIMIT without a value) is
@@ -2035,6 +2180,23 @@ class BaseEngineSpec:  # pylint: disable=too-many-public-methods
             return sql
 
         return _TRAILING_LIMIT_OFFSET.sub(r" OFFSET \2 LIMIT \1\3", sql, count=1)
+
+    @classmethod
+    def alias_unnamed_projections(cls, sql: str) -> str:
+        """
+        Make the auto-generated names of unaliased projections referenceable.
+
+        Called on a virtual dataset's rendered SQL before it is wrapped in a
+        subquery. Some engines report an unaliased expression (e.g. ``count(*)``)
+        under a display-only name such as ``_col0`` that an outer query can't
+        reference, so a dataset column synced from that name breaks every chart.
+        Engines with that behavior override this to alias such expressions with
+        the reported name. The default returns the SQL unchanged.
+
+        :param sql: The rendered SQL of a virtual dataset
+        :return: The SQL to wrap as the virtual table
+        """
+        return sql
 
     @classmethod
     def get_cte_query(cls, sql: str) -> str | None:
@@ -2296,6 +2458,17 @@ class BaseEngineSpec:  # pylint: disable=too-many-public-methods
         return utils.error_msg_from_exception(ex)
 
     @classmethod
+    def validate_connection_target(  # noqa: B027
+        cls, database: Database, conn: Any
+    ) -> None:
+        """
+        Hook for checks beyond liveness, run on the connection that just passed
+        the ping during dynamic-form validation (e.g. that a catalog exists).
+
+        Raise to fail validation; the exception goes through ``extract_errors``.
+        """
+
+    @classmethod
     def get_database_custom_errors(
         cls, database_name: str | None
     ) -> dict[Any, tuple[str, SupersetErrorType, dict[str, Any]]]:
@@ -2328,7 +2501,16 @@ class BaseEngineSpec:  # pylint: disable=too-many-public-methods
             if match := regex.search(raw_message):
                 params = {**context, **match.groupdict()}
                 extra["engine_name"] = cls.engine_name
-                formatted_message = (message % params) if message else raw_message
+                formatted_message = raw_message
+                if message:
+                    try:
+                        formatted_message = message % params
+                    except KeyError:
+                        # The template needs a placeholder (e.g. hostname or
+                        # port) that neither the context nor the regex groups
+                        # supply; keep the typed error but show the driver's
+                        # own message instead of crashing.
+                        formatted_message = raw_message
                 return [
                     SupersetError(
                         error_type=error_type,
@@ -2382,10 +2564,20 @@ class BaseEngineSpec:  # pylint: disable=too-many-public-methods
         Superset knows in which schema a given query is running in order to enforce
         permissions (see #23385 and #23401).
         """  # noqa: E501
-        return uri, {
-            **connect_args,
-            **cls.enforce_uri_query_params.get(uri.get_driver_name(), {}),
-        }
+        return uri, {**connect_args, **cls.get_enforced_connect_args(uri)}
+
+    @classmethod
+    def get_enforced_connect_args(cls, uri: URL) -> dict[str, Any]:
+        """
+        Return the ``connect_args`` this spec enforces for the URI's driver.
+
+        The driver name is only resolved when the spec enforces something, since
+        ``get_driver_name()`` loads the SQLAlchemy dialect, which may not be
+        installed for specs that never enforce connection arguments.
+        """
+        if not cls.enforce_uri_query_params:
+            return {}
+        return cls.enforce_uri_query_params.get(uri.get_driver_name(), {})
 
     @classmethod
     def register_engine_events(cls, engine: Engine) -> None:
@@ -2505,6 +2697,25 @@ class BaseEngineSpec:  # pylint: disable=too-many-public-methods
             escaped_schema = re.escape(schema)
             views = {re.sub(f"^{escaped_schema}\\.", "", view) for view in views}
         return views
+
+    @classmethod
+    def has_unreflected_view(  # pylint: disable=unused-argument
+        cls,
+        database: Database,
+        table: Table,
+    ) -> bool:
+        """
+        Whether the table is a view that table reflection cannot find.
+
+        Called when reflection reports that a table does not exist. Engine specs
+        can override this for views the driver does not reflect, such as built-in
+        system views. By default no such views exist.
+
+        :param database: The database to inspect
+        :param table: The table that reflection did not find
+        :returns: True if the view exists
+        """
+        return False
 
     @classmethod
     def get_materialized_view_names(
@@ -2934,6 +3145,11 @@ class BaseEngineSpec:  # pylint: disable=too-many-public-methods
         """
 
     @classmethod
+    def get_chart_cursor(cls, connection: Any, database: Database) -> Any:
+        """Open the cursor used by chart-data execution."""
+        return connection.cursor()
+
+    @classmethod
     def execute(  # pylint: disable=unused-argument
         cls,
         cursor: Any,
@@ -2987,7 +3203,11 @@ class BaseEngineSpec:  # pylint: disable=too-many-public-methods
         return not security_manager.is_guest_user(g.user)
 
     @classmethod
-    def make_label_compatible(cls, label: str) -> str | quoted_name:
+    def make_label_compatible(
+        cls,
+        label: str,
+        database: Database | None = None,
+    ) -> str | quoted_name:
         """
         Conditionally mutate and/or quote a sqlalchemy expression label. If
         force_column_alias_quotes is set to True, return the label as a
@@ -2997,14 +3217,18 @@ class BaseEngineSpec:  # pylint: disable=too-many-public-methods
         generate a truncated label by calling truncate_label().
 
         :param label: expected expression label/alias
+        :param database: database the label is for, to read a version-dependent
+            maximum column name length
         :return: conditionally mutated label supported by the db engine
         """
         label_mutated = cls._mutate_label(label)
-        if (
+        max_length = (
             cls.max_column_name_length
-            and len(label_mutated) > cls.max_column_name_length
-        ):
-            label_mutated = cls._truncate_label(label)
+            if database is None
+            else cls.get_max_column_name_length(database)
+        )
+        if max_length and cls._label_length(label_mutated) > max_length:
+            label_mutated = cls._truncate_label(label)[:max_length]
         if cls.force_column_alias_quotes:
             label_mutated = quoted_name(label_mutated, True)
         return label_mutated
@@ -3036,6 +3260,16 @@ class BaseEngineSpec:  # pylint: disable=too-many-public-methods
                 return sqla_type(match), generic_type
             return sqla_type, generic_type
         return None
+
+    @staticmethod
+    def _label_length(label: str) -> int:
+        """
+        Return the length of a label in the unit `max_column_name_length` counts.
+
+        Most engines count characters. Engines that limit identifiers in bytes can
+        override this method.
+        """
+        return len(label)
 
     @staticmethod
     def _mutate_label(label: str) -> str:
@@ -3624,6 +3858,15 @@ class BaseEngineSpec:  # pylint: disable=too-many-public-methods
             "supports_oauth2": cls.supports_oauth2,
             "supports_schemas": cls.supports_schemas,
             "supports_offset": cls.supports_offset,
+            # Read by the dataset editor to re-derive whether partition filter
+            # mapping applies when the owner points a dataset at another
+            # database, without a round trip through the dataset endpoint.
+            "supports_partition_filter_mapping": (
+                cls.supports_partition_filter_mapping
+            ),
+            "partition_value_transform_default": (
+                cls.partition_value_transform_default
+            ),
             "encrypted_extra_sensitive_fields": (
                 cls.encrypted_extra_sensitive_field_labels()
             ),
@@ -3661,15 +3904,13 @@ class BaseEngineSpec:  # pylint: disable=too-many-public-methods
         return name
 
     @classmethod
-    def prepare_identifier(
-        cls,
-        name: str,
-        normalize_columns: bool = False,
-    ) -> str:
+    def prepare_identifier(cls, name: str, exact_case: bool = False) -> str:
         """
-        Prepare a physical identifier for SQLAlchemy column construction.
+        Prepare a column name for SQLAlchemy ``column()`` construction.
 
-        The default preserves SQLAlchemy's automatic identifier-quoting behavior.
+        ``exact_case`` is True when the stored name is known to be the exact
+        identifier returned by the database cursor (virtual datasets and SQL Lab
+        queries). The default keeps SQLAlchemy's automatic identifier quoting.
         """
         return name
 
@@ -3732,6 +3973,7 @@ class BasicParametersType(TypedDict, total=False):
     database: str
     query: dict[str, Any]
     encryption: bool
+    materializedb_cluster: str
 
 
 class BasicPropertiesType(TypedDict):

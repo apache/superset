@@ -23,7 +23,10 @@ import {
   DataMaskStateWithId,
 } from '@superset-ui/core';
 import rison from 'rison';
-import { navigateWithState } from 'src/utils/navigationUtils';
+import { navigateWithState, stripAppRoot } from 'src/utils/navigationUtils';
+import { getRangeExtraFormData } from 'src/filters/utils';
+import { SingleValueType } from 'src/filters/components/Range/SingleValueType';
+import { SelectFilterOperatorType } from 'src/filters/components/Select/types';
 
 /**
  * Synthetic dataMask key for URL Rison filters that don't match any native
@@ -42,6 +45,12 @@ export interface RisonFilter {
 export interface IntelligentRisonInjectionResult {
   updatedDataMask: DataMaskStateWithId;
   unmatchedFilters: RisonFilter[];
+  /**
+   * Whether any filter matched a native filter, either injected into it or
+   * routed to URL Filters under its column name. Either way the URL no longer
+   * reads the way the filters are applied, so the caller should rewrite it.
+   */
+  matchedNativeFilter: boolean;
 }
 
 /**
@@ -50,9 +59,9 @@ export interface IntelligentRisonInjectionResult {
 function parseFilterCondition(key: string, value: unknown): RisonFilter {
   // Handle comparison operators: (gt:100), (between:!(1,10))
   if (typeof value === 'object' && value !== null && !Array.isArray(value)) {
-    const [operator, operatorValue] = Object.entries(
+    const [[operator, operatorValue]] = Object.entries(
       value as Record<string, unknown>,
-    )[0];
+    );
 
     switch (operator) {
       case 'gt':
@@ -118,6 +127,104 @@ function parseFilterCondition(key: string, value: unknown): RisonFilter {
 }
 
 /**
+ * The operator that keeps exactly the rows the given operator drops. BETWEEN
+ * has no entry: its negation is a disjunction, which the AND-ed filter list
+ * cannot express.
+ */
+const NEGATED_OPERATORS: Record<string, string> = {
+  '==': '!=',
+  IN: 'NOT IN',
+  '>': '<=',
+  '>=': '<',
+  '<': '>=',
+  '<=': '>',
+  LIKE: 'NOT LIKE',
+};
+
+/**
+ * Whether a parsed comparator is a plain value or a list of plain values. An
+ * unknown operator such as `(ilike:x)` parses as equality with the whole
+ * object, which no filter can apply.
+ */
+function hasPlainComparator(filter: RisonFilter): boolean {
+  const values: unknown[] = Array.isArray(filter.comparator)
+    ? filter.comparator
+    : [filter.comparator];
+  return values.every(value => value === null || typeof value !== 'object');
+}
+
+/**
+ * Parse the conditions under NOT, negating each one.
+ */
+function parseNotConditions(notValue: Record<string, unknown>): RisonFilter[] {
+  const filters: RisonFilter[] = [];
+  Object.entries(notValue).forEach(([key, value]) => {
+    const filter =
+      key === 'OR' || key === 'NOT' ? null : parseFilterCondition(key, value);
+    const negated =
+      filter &&
+      hasPlainComparator(filter) &&
+      NEGATED_OPERATORS[filter.operator];
+    if (filter && negated) {
+      filters.push({ ...filter, operator: negated });
+    } else {
+      console.warn('Ignoring unsupported Rison NOT condition:', key);
+    }
+  });
+  return filters;
+}
+
+/**
+ * Parse the branches of an OR into a single filter.
+ *
+ * Filters are AND-ed when applied, so an OR can only be kept when it reduces
+ * to one clause: equality or IN branches on the same column, which become one
+ * IN. Any other OR is dropped rather than applied as an AND.
+ */
+function parseOrConditions(branches: unknown[]): RisonFilter | null {
+  const parsed = branches.map(branch => {
+    if (
+      typeof branch !== 'object' ||
+      branch === null ||
+      Array.isArray(branch)
+    ) {
+      return null;
+    }
+    const entries = Object.entries(branch);
+    if (
+      entries.length !== 1 ||
+      entries[0][0] === 'OR' ||
+      entries[0][0] === 'NOT'
+    ) {
+      return null;
+    }
+    const filter = parseFilterCondition(entries[0][0], entries[0][1]);
+    return (filter.operator === '==' || filter.operator === 'IN') &&
+      hasPlainComparator(filter)
+      ? filter
+      : null;
+  });
+
+  if (parsed.length === 0) {
+    return null;
+  }
+  const subject = parsed[0]?.subject;
+  if (parsed.some(filter => !filter || filter.subject !== subject)) {
+    console.warn('Ignoring unsupported Rison OR condition');
+    return null;
+  }
+
+  const values = (parsed as RisonFilter[]).flatMap(filter =>
+    Array.isArray(filter.comparator) ? filter.comparator : [filter.comparator],
+  );
+  return {
+    subject: subject as string,
+    operator: 'IN',
+    comparator: [...new Set(values)] as (string | number)[],
+  };
+}
+
+/**
  * Parse Rison filter syntax from URL parameter.
  * Supports formats like: (country:USA,year:2024)
  */
@@ -132,43 +239,42 @@ export function parseRisonFilters(risonString: string): RisonFilter[] {
 
     const parsedObj = parsed as Record<string, unknown>;
 
-    // Handle OR operator: OR:!(condition1,condition2)
+    // Handle OR operator: OR:!(condition1,condition2). Like NOT, it falls
+    // through so regular keys at the same level are still picked up below.
     if (parsedObj.OR && Array.isArray(parsedObj.OR)) {
-      (parsedObj.OR as Record<string, unknown>[]).forEach(condition => {
-        if (typeof condition === 'object') {
-          Object.entries(condition).forEach(([key, value]) => {
-            filters.push(parseFilterCondition(key, value));
-          });
-        }
-      });
-      return filters;
+      const orFilter = parseOrConditions(parsedObj.OR);
+      if (orFilter) {
+        filters.push(orFilter);
+      }
     }
 
     // Handle NOT operator: NOT:(condition). Falls through so regular keys at the
     // same level are still picked up below (supports mixed payloads like
     // `(country:USA,NOT:(status:archived))`).
     if (parsedObj.NOT && typeof parsedObj.NOT === 'object') {
-      Object.entries(parsedObj.NOT as Record<string, unknown>).forEach(
-        ([key, value]) => {
-          const filter = parseFilterCondition(key, value);
-          if (filter.operator === '==') {
-            filter.operator = '!=';
-          } else if (filter.operator === 'IN') {
-            filter.operator = 'NOT IN';
-          }
-          filters.push(filter);
-        },
+      filters.push(
+        ...parseNotConditions(parsedObj.NOT as Record<string, unknown>),
       );
     }
 
-    // Handle regular filters
+    // Handle regular filters, dropping an unknown operator such as
+    // `(name:(ilike:x))` like NOT and OR do, instead of sending the object as
+    // a value.
     Object.entries(parsedObj).forEach(([key, value]) => {
       if (key !== 'OR' && key !== 'NOT') {
-        filters.push(parseFilterCondition(key, value));
+        const filter = parseFilterCondition(key, value);
+        if (hasPlainComparator(filter)) {
+          filters.push(filter);
+        } else {
+          console.warn('Ignoring unsupported Rison condition:', key);
+        }
       }
     });
 
-    return filters;
+    // An empty list selects nothing to filter on, and the backend rejects it.
+    return filters.filter(
+      ({ comparator }) => !Array.isArray(comparator) || comparator.length > 0,
+    );
   } catch (error) {
     console.warn('Failed to parse Rison filters:', error);
     return [];
@@ -210,8 +316,8 @@ export function prettifyRisonFilterUrl(): void {
       return;
     }
 
-    const separator = urlMatch[1];
-    let risonValue = urlMatch[2];
+    const [, separator] = urlMatch;
+    let [, , risonValue] = urlMatch;
 
     if (!risonValue.includes('%') && !risonValue.includes('+')) {
       return;
@@ -305,12 +411,18 @@ export function risonFiltersToString(filters: RisonFilter[]): string {
     }
   };
 
+  // Operators that parseRisonFilters only produces under NOT, mapped to the
+  // operator written inside NOT:(...) so the filter reads back the same.
+  const notOperators: Record<string, string> = {
+    '!=': '==',
+    'NOT IN': 'IN',
+    'NOT LIKE': 'LIKE',
+  };
+
   filters.forEach(filter => {
-    if (filter.operator === '!=') {
-      // Re-emit as NOT:(col:value) so parseRisonFilters can read it back.
-      encodePositive(notObject, filter, '==');
-    } else if (filter.operator === 'NOT IN') {
-      encodePositive(notObject, filter, 'IN');
+    const positive = notOperators[filter.operator];
+    if (positive) {
+      encodePositive(notObject, filter, positive);
     } else {
       encodePositive(risonObject, filter, filter.operator);
     }
@@ -329,7 +441,18 @@ export function risonFiltersToString(filters: RisonFilter[]): string {
 }
 
 interface ReplaceHistory {
-  replace(location: { pathname: string; search: string }): void;
+  replace(location: { pathname: string; search: string; hash: string }): void;
+}
+
+/**
+ * Whether the filters read back the same number of clauses after a round trip
+ * through the URL. The encoding holds one entry per column (and one per column
+ * under `NOT`), so two clauses on the same column collapse into one.
+ */
+export function risonFiltersEncodeLosslessly(filters: RisonFilter[]): boolean {
+  return (
+    parseRisonFilters(risonFiltersToString(filters)).length === filters.length
+  );
 }
 
 /**
@@ -368,9 +491,13 @@ export function updateUrlWithUnmatchedFilters(
       replace: true,
     });
     if (history) {
+      // The router has `basename={applicationRoot()}` and adds the root back,
+      // so it gets the path without it. The hash carries tab and chart deep
+      // links, which hydration reads after this rewrite.
       history.replace({
-        pathname: currentUrl.pathname,
+        pathname: stripAppRoot(currentUrl.pathname),
         search: currentUrl.search,
+        hash: currentUrl.hash,
       });
     }
   } catch (error) {
@@ -462,66 +589,160 @@ export function risonFiltersToExtraFormDataFilters(
   );
 }
 
-/**
- * Convert a Rison filter value to the format expected by a native filter.
- * Also returns extraFormData for auto-application.
- */
-function convertRisonToNativeValue(
-  risonFilter: RisonFilter,
-  nativeFilter: { filterType?: string },
-): unknown {
-  const { comparator, operator } = risonFilter;
-  const filterType = nativeFilter?.filterType;
-
-  switch (filterType) {
-    case 'filter_select':
-      if (operator === 'IN' || Array.isArray(comparator)) {
-        return Array.isArray(comparator) ? comparator : [comparator];
-      }
-      return [comparator];
-
-    case 'filter_range':
-      if (
-        operator === 'BETWEEN' &&
-        Array.isArray(comparator) &&
-        comparator.length === 2
-      ) {
-        return { min: comparator[0], max: comparator[1] };
-      }
-      return comparator;
-
-    case 'filter_time_range':
-    case 'filter_timecolumn':
-      return comparator;
-
-    default:
-      return Array.isArray(comparator) ? comparator : [comparator];
-  }
+interface MatchableNativeFilter {
+  id: string;
+  filterType?: string;
+  controlValues?: {
+    enableEmptyFilter?: boolean;
+    enableSingleValue?: SingleValueType | null;
+    inverseSelection?: boolean;
+    multiSelect?: boolean;
+    operatorType?: SelectFilterOperatorType | null;
+  };
+  targets?: { column?: { name?: string } }[];
 }
 
 /**
- * Build a complete DataMask entry for a rison filter matched to a native filter.
- * Sets both filterState.value AND extraFormData so the filter auto-applies.
+ * The operator a range filter shows in each single-value mode. Without one
+ * (a min/max range) it shows BETWEEN, >=, <= and ==.
+ */
+const SINGLE_VALUE_RANGE_OPERATORS: Record<SingleValueType, string> = {
+  [SingleValueType.Minimum]: '>=',
+  [SingleValueType.Exact]: '==',
+  [SingleValueType.Maximum]: '<=',
+};
+
+/**
+ * The `[min, max]` value RangeFilterPlugin shows for a Rison filter, with
+ * `null` for an open end, or null when the filter cannot show it: strict
+ * bounds, LIKE, negations, non-numeric values, or an operator other than the
+ * one its single-value mode shows.
+ */
+function toRangeValue(
+  risonFilter: RisonFilter,
+  enableSingleValue?: SingleValueType | null,
+): [number | null, number | null] | null {
+  const { operator, comparator } = risonFilter;
+  if (
+    enableSingleValue !== undefined &&
+    enableSingleValue !== null &&
+    SINGLE_VALUE_RANGE_OPERATORS[enableSingleValue] !== operator
+  ) {
+    return null;
+  }
+
+  let bounds: unknown[] = [];
+  if (operator === 'BETWEEN') {
+    bounds = Array.isArray(comparator) ? comparator : [];
+  } else if (!Array.isArray(comparator)) {
+    const boundsByOperator: Record<string, unknown[]> = {
+      '>=': [comparator, null],
+      '<=': [null, comparator],
+      '==': [comparator, comparator],
+    };
+    bounds = boundsByOperator[operator] ?? [];
+  }
+
+  const isBound = (bound: unknown) =>
+    bound === null || (typeof bound === 'number' && Number.isFinite(bound));
+  if (
+    bounds.length !== 2 ||
+    !bounds.every(isBound) ||
+    bounds.every(bound => bound === null) ||
+    // The plugin applies a pre-set value without its min > max check.
+    (bounds[0] !== null &&
+      bounds[1] !== null &&
+      (bounds[0] as number) > (bounds[1] as number))
+  ) {
+    return null;
+  }
+  return bounds as [number | null, number | null];
+}
+
+/**
+ * Whether a select filter shows a Rison filter as written: a value or list of
+ * values on a plain (not inverted, exact-match) select. Anything else would be
+ * shown as an IN, and the next Apply would replace the URL's operator with it.
+ */
+function isSelectValue(
+  risonFilter: RisonFilter,
+  controlValues: MatchableNativeFilter['controlValues'] = {},
+): boolean {
+  const { operator, comparator } = risonFilter;
+  const { inverseSelection, multiSelect, operatorType } = controlValues;
+  if (
+    (operator !== '==' && operator !== 'IN') ||
+    inverseSelection ||
+    (operatorType && operatorType !== SelectFilterOperatorType.Exact)
+  ) {
+    return false;
+  }
+  return (
+    multiSelect !== false ||
+    !Array.isArray(comparator) ||
+    comparator.length <= 1
+  );
+}
+
+/**
+ * Build a complete DataMask entry for a rison filter matched to a native
+ * filter, setting both filterState.value and extraFormData so the filter
+ * auto-applies. Returns null when the native filter cannot show the Rison
+ * filter as written, so the caller applies it as an unmatched (URL) filter.
  */
 function buildDataMaskForFilter(
   risonFilter: RisonFilter,
-  nativeFilter: {
-    id: string;
-    filterType?: string;
-    targets?: { column?: { name?: string } }[];
-  },
+  nativeFilter: MatchableNativeFilter,
   columnName: string,
 ) {
-  const convertedValue = convertRisonToNativeValue(risonFilter, nativeFilter);
+  const { comparator } = risonFilter;
+  let value: unknown;
+  let extraFormData: { filters?: QueryObjectFilterClause[] };
+
+  switch (nativeFilter.filterType) {
+    case 'filter_select':
+      if (!isSelectValue(risonFilter, nativeFilter.controlValues)) {
+        return null;
+      }
+      value = Array.isArray(comparator) ? comparator : [comparator];
+      extraFormData = {
+        filters: buildExtraFormDataFilters(risonFilter, columnName),
+      };
+      break;
+
+    case 'filter_range': {
+      const range = toRangeValue(
+        risonFilter,
+        nativeFilter.controlValues?.enableSingleValue,
+      );
+      if (!range) {
+        return null;
+      }
+      value = range;
+      // The same clauses RangeFilterPlugin emits for this value.
+      extraFormData = getRangeExtraFormData(columnName, ...range);
+      break;
+    }
+
+    case 'filter_time_range':
+    case 'filter_timecolumn':
+      value = comparator;
+      extraFormData = {
+        filters: buildExtraFormDataFilters(risonFilter, columnName),
+      };
+      break;
+
+    default:
+      value = Array.isArray(comparator) ? comparator : [comparator];
+      extraFormData = {
+        filters: buildExtraFormDataFilters(risonFilter, columnName),
+      };
+  }
 
   return {
     id: nativeFilter.id,
-    filterState: {
-      value: convertedValue,
-    },
-    extraFormData: {
-      filters: buildExtraFormDataFilters(risonFilter, columnName),
-    },
+    filterState: { value },
+    extraFormData,
     ownState: {},
   };
 }
@@ -537,6 +758,8 @@ export function injectRisonFiltersIntelligently(
 ): IntelligentRisonInjectionResult {
   const updatedDataMask = { ...currentDataMask };
   const unmatchedFilters: RisonFilter[] = [];
+  const injectedFilterIds = new Set<string>();
+  let matchedNativeFilter = false;
 
   risonFilters.forEach(risonFilter => {
     const matchingFilterId = findMatchingNativeFilter(
@@ -548,23 +771,50 @@ export function injectRisonFiltersIntelligently(
       const matchedFilter = nativeFilters[matchingFilterId];
       const filterId = matchedFilter?.id ?? matchingFilterId;
       if (matchedFilter && filterId) {
+        matchedNativeFilter = true;
         const columnName =
           matchedFilter.targets?.[0]?.column?.name ?? risonFilter.subject;
 
         const dataMaskEntry = buildDataMaskForFilter(
           risonFilter,
-          { ...matchedFilter, id: filterId } as {
-            id: string;
-            filterType?: string;
-            targets?: { column?: { name?: string } }[];
-          },
+          { ...matchedFilter, id: filterId } as MatchableNativeFilter,
           columnName,
         );
 
-        updatedDataMask[filterId] = {
-          ...updatedDataMask[filterId],
-          ...dataMaskEntry,
-        };
+        if (dataMaskEntry) {
+          updatedDataMask[filterId] = {
+            ...updatedDataMask[filterId],
+            ...dataMaskEntry,
+          };
+          injectedFilterIds.add(filterId);
+          return;
+        }
+
+        // The native filter can't show this clause, so it goes through URL
+        // Filters instead. Clear the native filter so its default isn't
+        // AND-ed with the clause (a `country` default of USA plus
+        // `NOT:(country:USA)` would return nothing). A required filter keeps
+        // its default: it must hold a value, and hydration restores the
+        // default whenever the loaded value is empty.
+        if (
+          !injectedFilterIds.has(filterId) &&
+          !(matchedFilter as MatchableNativeFilter).controlValues
+            ?.enableEmptyFilter
+        ) {
+          // A range filter seeds its inputs from `value || defaultValue`, so
+          // a null value would show the default again. [null, null] is the
+          // range plugin's own empty value.
+          const clearedValue =
+            matchedFilter.filterType === 'filter_range' ? [null, null] : null;
+          updatedDataMask[filterId] = {
+            ...updatedDataMask[filterId],
+            id: filterId,
+            filterState: { value: clearedValue },
+            extraFormData: {},
+          };
+        }
+        // Use the native filter's column spelling, which the backend resolves.
+        unmatchedFilters.push({ ...risonFilter, subject: columnName });
         return;
       }
     }
@@ -575,5 +825,6 @@ export function injectRisonFiltersIntelligently(
   return {
     updatedDataMask,
     unmatchedFilters,
+    matchedNativeFilter,
   };
 }

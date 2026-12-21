@@ -40,6 +40,7 @@ from marshmallow import (
 )
 from sqlalchemy import asc, desc
 from sqlalchemy.orm import selectinload
+from sqlalchemy.sql.elements import ColumnElement
 
 from superset.commands.dashboard.embedded.exceptions import (
     EmbeddedDashboardAccessDeniedError,
@@ -64,6 +65,7 @@ from superset.security.guest_token import (
     GuestTokenResourceType,
 )
 from superset.utils.core import get_user_id
+from superset.utils.filters import BaseAllTextFilter
 from superset.views.base_api import (
     BaseSupersetApi,
     BaseSupersetModelRestApi,
@@ -239,7 +241,15 @@ class SecurityRestApi(BaseSupersetApi):
               $ref: '#/components/responses/500'
         """
         try:
-            body = guest_token_create_schema.load(request.json)
+            request_json = request.get_json(silent=True)
+            if request_json is None:
+                return self.response_400(
+                    message=(
+                        "Request is not JSON. Ensure the Content-Type header "
+                        "is set to 'application/json'."
+                    )
+                )
+            body = guest_token_create_schema.load(request_json)
             self.appbuilder.sm.validate_guest_token_resources(
                 body["resources"], datasets=body.get("datasets")
             )
@@ -453,6 +463,22 @@ class RoleRestAPI(BaseSupersetApi):
             return self.response_500(message="An unexpected error occurred")
 
 
+class UserRegistrationAllTextFilter(BaseAllTextFilter):  # pylint: disable=too-few-public-methods
+    """
+    Global search for pending registrations, on the same columns as the user
+    search. Never ``registration_hash``: see ``UserRegistrationsRestAPI``.
+    """
+
+    arg_name = "user_registration_all_text"
+
+    def get_columns(self) -> list[ColumnElement[Any]]:
+        return [
+            RegisterUser.username,
+            RegisterUser.first_name + " " + RegisterUser.last_name,
+            RegisterUser.email,
+        ]
+
+
 class UserRegistrationsRestAPI(BaseSupersetModelRestApi):
     """
     APIs for listing user registrations (Admin only)
@@ -495,6 +521,7 @@ class UserRegistrationsRestAPI(BaseSupersetModelRestApi):
         "last_name",
         "registration_date",
     ]
+    search_filters = {"username": [UserRegistrationAllTextFilter]}
 
 
 class PasswordRecoveryRequestSchema(Schema):

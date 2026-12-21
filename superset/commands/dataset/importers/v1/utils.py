@@ -22,7 +22,7 @@ import os
 import re
 import socket
 from http.client import HTTPConnection, HTTPResponse, HTTPSConnection
-from typing import Any
+from typing import Any, NamedTuple
 from urllib import request
 from urllib.parse import urljoin, urlparse
 from urllib.request import HTTPRedirectHandler
@@ -35,7 +35,7 @@ from sqlalchemy import BigInteger, Boolean, Date, DateTime, Float, String, Text
 from sqlalchemy.exc import MultipleResultsFound
 from sqlalchemy.types import TypeEngine
 
-from superset import db, is_feature_enabled, security_manager
+from superset import db, security_manager
 from superset.commands.dataset.exceptions import (
     DatasetAccessDeniedError,
     DatasetForbiddenDataURI,
@@ -43,22 +43,27 @@ from superset.commands.dataset.exceptions import (
     MultiCatalogDisabledValidationError,
     TEMPLATE_RENDER_ERRORS,
 )
-from superset.commands.exceptions import ForbiddenError, ImportFailedError
+from superset.commands.exceptions import (
+    ForbiddenError,
+    ImportFailedError,
+    ImportRefusedError,
+)
 from superset.commands.importers.exceptions import IncorrectFormatError
 from superset.commands.importers.v1.utils import (
     find_existing_by_import_identity,
     find_existing_for_import,
 )
-from superset.connectors.sqla.models import SqlaTable
+from superset.commands.security.utils import raise_for_datasource_access
+from superset.connectors.sqla.models import RowLevelSecurityFilter, SqlaTable
 from superset.connectors.sqla.partition_mapping import (
     drop_unmapped_value_transforms,
-    FEATURE_FLAG as PARTITION_FILTER_MAPPING,
     is_unfinished,
     stored_expression_error,
     validate_transform,
 )
 from superset.constants import SKIP_VISIBILITY_FILTER_CLASSES
 from superset.daos.dataset import DatasetDAO
+from superset.daos.security import RLSDAO
 from superset.exceptions import SupersetParseError, SupersetSecurityException
 from superset.models.core import Database
 from superset.models.helpers import (
@@ -69,7 +74,7 @@ from superset.models.helpers import (
 )
 from superset.sql.parse import Table
 from superset.utils import json
-from superset.utils.core import get_user
+from superset.utils.core import get_user, RowLevelSecurityFilterType
 from superset.utils.network import is_safe_host, is_safe_ip
 
 logger = logging.getLogger(__name__)
@@ -188,8 +193,9 @@ def validate_data_uri(data_uri: str) -> None:
     Validate that the data URI is permitted for dataset import.
 
     Local ``file://`` URIs are allowed only when the path is confined to the
-    bundled examples folder.  All other URIs must match a pattern in
-    ``DATASET_IMPORT_ALLOWED_DATA_URLS`` *and* resolve to a publicly-routable host.
+    bundled examples folder.  All remote URIs must use the ``http`` or ``https``
+    scheme, match a pattern in ``DATASET_IMPORT_ALLOWED_DATA_URLS`` *and* resolve
+    to a publicly-routable host.
 
     :param data_uri: the URI to validate
     :raises DatasetForbiddenDataURI: if the URI is not permitted
@@ -215,6 +221,15 @@ def validate_data_uri(data_uri: str) -> None:
         if not real_path.startswith(examples_folder + os.sep):
             raise DatasetForbiddenDataURI()
         return
+
+    # Remote data is fetched through urllib's http/https openers, which are the
+    # only schemes wired with the connected-peer check in ``load_data``. Keep
+    # the accepted schemes aligned with that handling by constraining remote
+    # fetches to ``http`` and ``https``; any other scheme (ftp, ftps, data,
+    # gopher, ...) would otherwise fall through to a stock urllib handler that
+    # the peer check does not cover.
+    if parsed.scheme not in ("http", "https"):
+        raise DatasetForbiddenDataURI()
 
     allowed_urls = app.config["DATASET_IMPORT_ALLOWED_DATA_URLS"]
     for allowed_url in allowed_urls:
@@ -267,10 +282,9 @@ def _readable_template_params(value: Any) -> dict[str, Any] | None:
 
     A config's params arrive as a dict, which the import stores as
     ``json.dumps(value)`` (see ``JSON_KEYS``) and execution reads back with
-    ``json_to_dict``. That round trip can change values (``json_to_dict``
-    rewrites ``", }"`` even inside a string; ``NaN`` and dates serialize
-    differently), so a dict is put through the same round trip before it is
-    compared or rendered.
+    ``json_to_dict``. That round trip can change values (``NaN`` and dates
+    serialize differently), so a dict is put through the same round trip
+    before it is compared or rendered.
 
     ``None`` never equals readable params, so unreadable params always count
     as a change, and the binding check below refuses to render with them.
@@ -420,6 +434,25 @@ def _default_omitted_monotonic_declarations(columns: list[dict[str, Any]]) -> No
             column.setdefault("partition_transform_is_monotonic", False)
 
 
+def _default_omitted_partition_fields(config: dict[str, Any]) -> None:
+    """
+    Read an omitted partition mapping field as its default.
+
+    `ExportDatasetsCommand` leaves these fields out of a bundle while they hold
+    their defaults, so that a dataset that does not use the feature exports a
+    bundle an older Superset -- whose import schemas refuse a field they do not
+    know -- can still import. Omitted therefore has to mean "the default", not
+    "keep what is stored": the import applies the raw config, so on an overwrite
+    an omitted key would otherwise keep a mapping the source dataset does not
+    have.
+    """
+    config.setdefault("partition_column", None)
+    config.setdefault("partition_mapped_column", None)
+    for column in config.get("columns") or []:
+        column.setdefault("partition_value_transform", None)
+        column.setdefault("partition_transform_is_monotonic", False)
+
+
 def drop_unusable_partition_transforms(
     config: dict[str, Any], database: Database | None = None
 ) -> None:
@@ -439,14 +472,12 @@ def drop_unusable_partition_transforms(
     `DatasetDAO.clear_dangling_partition_mapping` already strikes for a mapping
     whose column went away.
 
-    Two kinds of check, and only one of them answers to the feature flag. The
-    usability checks ask whether a transform will ever mirror a filter, which
-    is a question about a live feature; with the flag off nothing mirrors, so
-    rewriting the bundle would discard configuration for no gain. The
-    structural check asks whether the expression is one this product stores at
-    all, and that answer does not change with a flag -- an import written while
-    the flag was off would otherwise sit in the metadata DB fully armed,
-    waiting for an operator to turn the flag on.
+    Neither check answers to the feature flag. The structural check asks
+    whether the expression is one this product stores at all; the blocking
+    tier of `validate_transform` asks the same question `UpdateDatasetCommand`
+    asks of every save, flag on or off. Skipped while the flag was off, a
+    transform no save would accept was imported, stored, and waiting for an
+    operator to turn the flag on.
 
     ``database`` is accepted already resolved for the v0 importer, whose bundles
     nest a dataset under the connection being imported and so carry no
@@ -467,7 +498,6 @@ def drop_unusable_partition_transforms(
     if database is None:
         return
 
-    check_usability = is_feature_enabled(PARTITION_FILTER_MAPPING)
     catalog = config.get("catalog")
     schema = config.get("schema")
 
@@ -489,12 +519,11 @@ def drop_unusable_partition_transforms(
         if not is_unfinished(transform, database.backend):
             if reason := stored_expression_error(database, catalog, schema, transform):
                 reasons.append(reason)
-        if check_usability:
-            reasons.extend(
-                str(issue.message)
-                for issue in validate_transform(transform, database.backend)
-                if issue.blocking
-            )
+        reasons.extend(
+            str(issue.message)
+            for issue in validate_transform(transform, database.backend)
+            if issue.blocking
+        )
 
         if reasons:
             logger.warning(
@@ -509,7 +538,244 @@ def drop_unusable_partition_transforms(
             column["partition_transform_is_monotonic"] = False
 
 
-def import_dataset(  # noqa: C901
+def import_dataset(
+    config: dict[str, Any],
+    overwrite: bool = False,
+    force_data: bool = False,
+    ignore_permissions: bool = False,
+) -> SqlaTable:
+    """
+    Import a dataset from a config dict and link it to its RLS rules.
+
+    ``rls_filters`` names existing row level security rules. The dataset is
+    added to each rule it is not already linked to; the rules themselves are
+    never created or changed, and their other datasets stay linked. Names are
+    resolved on the target instance, so its definition of each rule is the one
+    that applies. Every importer that goes through here links the dataset,
+    including the chart, database and dashboard importers that return an
+    existing dataset unchanged. See ``_import_dataset`` for how an existing
+    dataset is matched. For a user who may not change RLS rules, links of a
+    matched dataset that user cannot access count as missing, so the import is
+    refused unless no rules are named.
+
+    :raises ImportRefusedError: if a named rule does not exist, is a Regular
+        rule without subjects, or would be ORed with a rule in the same group
+        that the dataset already has and the bundle does not name
+    :raises ForbiddenError: if a link has to be added, or a named rule does not
+        exist, and the user may not change row level security rules
+    :raises RLSDatasourceForbiddenError: if a link has to be added and the user
+        cannot access the dataset or the tables the rule already applies to
+    """
+    names = set(config.get("rls_filters") or [])
+    if not names:
+        return _import_dataset(config, overwrite, force_data, ignore_permissions)
+
+    found = _find_rls_filters(names)
+    rls_filters = found.rls_filters
+    existing = _find_existing_dataset(config, ignore_permissions)
+    can_write_rls = ignore_permissions or _can_write_rls()
+    if (
+        existing is not None
+        and not can_write_rls
+        and not security_manager.can_access_datasource(existing)
+    ):
+        # A match is found by UUID, or by a guessable table name, without access
+        # to it. Its links must not decide whether a user who may not see RLS
+        # rules gets a refusal, or that user could probe which rules exist.
+        existing = None
+    if found.missing:
+        if not can_write_rls:
+            # The same response as for a rule that exists and has to be linked,
+            # so a user who may not see RLS rules cannot probe their names.
+            unlinked = {
+                rls_filter.name for rls_filter, _ in _unlinked(rls_filters, existing)
+            }
+            raise _rls_write_required(config["table_name"], found.missing | unlinked)
+        raise _missing_rls_filters(config["table_name"], found.missing, found.similar)
+
+    # Checked before ``_import_dataset`` as well as after it: a dataset that
+    # carries ``data`` can load its table into the target database outside the
+    # metadata transaction, where a later refusal cannot undo it. This covers
+    # only this dataset: data an earlier dataset of the same bundle loaded stays
+    # loaded when a later one is refused.
+    _rls_filters_to_link(
+        rls_filters, names, config["table_name"], existing, ignore_permissions
+    )
+    dataset = _import_dataset(config, overwrite, force_data, ignore_permissions)
+    for rls_filter in _rls_filters_to_link(
+        rls_filters, names, dataset.table_name, dataset, ignore_permissions
+    ):
+        rls_filter.tables.append(dataset)
+    return dataset
+
+
+class _FoundRLSFilters(NamedTuple):
+    """The result of looking up RLS rules by name."""
+
+    #: The rules named exactly.
+    rls_filters: list[RowLevelSecurityFilter]
+    #: The names no rule has.
+    missing: set[str]
+    #: The stored names of rules a case-insensitive collation (MySQL) matched
+    #: although their case differs.
+    similar: set[str]
+
+
+def _find_rls_filters(names: set[str]) -> _FoundRLSFilters:
+    """Look up the RLS rules with the given names."""
+    found = (
+        db.session.query(RowLevelSecurityFilter)
+        .filter(RowLevelSecurityFilter.name.in_(names))
+        .all()
+    )
+    rls_filters = [rls_filter for rls_filter in found if rls_filter.name in names]
+    return _FoundRLSFilters(
+        rls_filters=rls_filters,
+        missing=names - {rls_filter.name for rls_filter in rls_filters},
+        similar={rls_filter.name for rls_filter in found} - names,
+    )
+
+
+def _can_write_rls() -> bool:
+    return security_manager.can_access("can_write", "Row Level Security")
+
+
+def _rls_write_required(table_name: str, names: set[str]) -> ForbiddenError:
+    """
+    The refusal for a user without RLS write permission.
+
+    It names only what the bundle asked for, in the bundle's spelling, and
+    reads the same whether a rule is missing or has to be linked.
+    """
+    return ForbiddenError(
+        f"Linking dataset {table_name!r} to row level security rules "
+        f"{', '.join(sorted(names))} requires can_write on Row Level Security. "
+        "Ask a user who can manage row level security rules to run this import."
+    )
+
+
+def _missing_rls_filters(
+    table_name: str, missing: set[str], similar: set[str]
+) -> ImportRefusedError:
+    """The refusal for named rules that do not exist, for an RLS writer."""
+    message = (
+        f"Dataset {table_name!r} is linked to row level security rules that "
+        f"do not exist on this instance: {', '.join(sorted(missing))}. "
+    )
+    if similar:
+        message += (
+            "Rules whose names differ only in case exist: "
+            f"{', '.join(sorted(similar))}. Rename the rules or the names in the "
+            "bundle so they match. "
+        )
+    return ImportRefusedError(
+        message + "Create rules with these names before importing, or remove "
+        "them from `rls_filters` in the dataset file. A rule needs a dataset "
+        "when it is created, and its clause applies to that dataset right "
+        "away. If none of the bundle's datasets exist here yet, create the "
+        "rule with a placeholder virtual dataset on any database (for "
+        "example `SELECT 1`), import the bundle, then remove the placeholder "
+        "from the rule."
+    )
+
+
+def _find_existing_dataset(
+    config: dict[str, Any], ignore_permissions: bool
+) -> SqlaTable | None:
+    """The dataset ``_import_dataset`` will match the config to, if any."""
+    if existing := find_existing_for_import(SqlaTable, config["uuid"]):
+        return existing
+    # The same condition as the identity lookup in ``_import_dataset``.
+    if ignore_permissions or security_manager.can_access("can_write", "Dataset"):
+        return find_existing_by_import_identity(SqlaTable, config)
+    return None
+
+
+def _unlinked(
+    rls_filters: list[RowLevelSecurityFilter], dataset: SqlaTable | None
+) -> list[tuple[RowLevelSecurityFilter, list[SqlaTable]]]:
+    """
+    The rules the dataset is not linked to yet, each with its datasets.
+
+    ``dataset`` is ``None`` for a dataset the import will create. Membership is
+    read with ``RLSDAO.get_tables``, which includes archived datasets:
+    ``RowLevelSecurityFilter.tables`` hides them, so a soft-deleted dataset the
+    import restores would otherwise be linked a second time.
+    """
+    pending = []
+    for rls_filter in rls_filters:
+        linked = RLSDAO.get_tables(rls_filter)
+        if dataset is None or dataset not in linked:
+            pending.append((rls_filter, linked))
+    return pending
+
+
+def _rls_filters_to_link(
+    rls_filters: list[RowLevelSecurityFilter],
+    names: set[str],
+    table_name: str,
+    dataset: SqlaTable | None,
+    ignore_permissions: bool,
+) -> list[RowLevelSecurityFilter]:
+    """
+    The rules the dataset still has to be added to, once that is allowed.
+
+    ``dataset`` is ``None`` for a dataset the import will create, or one the
+    user may not see links of (see ``import_dataset``).
+
+    The permission check comes first, then the access check for each rule, so
+    a user who may not change RLS rules, or cannot access the dataset or the
+    rule's tables, learns nothing about a rule's subjects or group from the
+    refusals below.
+
+    :raises ForbiddenError: if the user may not change RLS rules
+    :raises ImportRefusedError: if a rule cannot protect the dataset as named
+    :raises RLSDatasourceForbiddenError: if the user cannot access the dataset
+        or the rule's tables
+    """
+    pending = _unlinked(rls_filters, dataset)
+    if pending and not ignore_permissions and not _can_write_rls():
+        raise _rls_write_required(
+            table_name, {rls_filter.name for rls_filter, _ in pending}
+        )
+
+    for rls_filter, linked in pending:
+        if not ignore_permissions:
+            # The same check as adding a table to the rule through the RLS API,
+            # made before the refusals below so a user who cannot access the
+            # dataset or the rule's tables learns nothing about the rule or the
+            # dataset's other rules. An existing dataset matched without
+            # ``overwrite`` is returned without any access check of its own.
+            raise_for_datasource_access([*([dataset] if dataset else []), *linked])
+        if (
+            getattr(rls_filter.filter_type, "value", rls_filter.filter_type)
+            == RowLevelSecurityFilterType.REGULAR.value
+            and not rls_filter.subjects
+        ):
+            raise ImportRefusedError(
+                f"Row level security rule {rls_filter.name!r} is a Regular rule "
+                "without subjects, so it applies to nobody. Add the roles it "
+                "should apply to before importing."
+            )
+        if dataset is not None and rls_filter.group_key:
+            # Rules sharing a group key are ORed, so adding this one next to a
+            # rule the bundle does not name would widen what that rule allows.
+            if grouped := sorted(
+                other.name
+                for other in dataset.row_level_security_filters
+                if other.group_key == rls_filter.group_key and other.name not in names
+            ):
+                raise ImportRefusedError(
+                    f"Dataset {table_name!r} is already linked to row level "
+                    f"security rules in group {rls_filter.group_key!r}: "
+                    f"{', '.join(grouped)}. Rules in one group are ORed, so "
+                    f"adding {rls_filter.name!r} would widen them. Name them in "
+                    "the bundle as well, or link the rule by hand."
+                )
+    return [rls_filter for rls_filter, _ in pending]
+
+
+def _import_dataset(  # noqa: C901
     config: dict[str, Any],
     overwrite: bool = False,
     force_data: bool = False,
@@ -613,11 +879,24 @@ def import_dataset(  # noqa: C901
                 config.get("schema", existing.schema),
                 config.get("catalog", existing.catalog),
             )
-            if DatasetDAO.has_active_logical_duplicate(existing, incoming_identity):
+            changing_database = config["database_id"] != existing.database_id
+            if changing_database:
+                target_database = (
+                    db.session.query(Database).filter_by(id=config["database_id"]).one()
+                )
+                has_duplicate = not DatasetDAO.validate_update_uniqueness(
+                    target_database, incoming_identity, dataset_id=existing.id
+                )
+            else:
+                has_duplicate = DatasetDAO.has_active_logical_duplicate(
+                    existing, incoming_identity
+                )
+            if has_duplicate:
+                duplicate_kind = "dataset" if changing_database else "active dataset"
                 raise ImportFailedError(
                     f"Dataset {existing.table_name!r} (uuid {config['uuid']}) "
-                    "cannot be restored via re-import because another active "
-                    "dataset already references the same physical table "
+                    "cannot be restored via re-import because another "
+                    f"{duplicate_kind} already references the same physical table "
                     f"({incoming_identity.table!r}). Rename one of them and "
                     "retry."
                 )
@@ -682,8 +961,11 @@ def import_dataset(  # noqa: C901
                 config.get("schema", existing.schema),
                 config.get("catalog", existing.catalog),
             )
+            target_database = (
+                db.session.query(Database).filter_by(id=config["database_id"]).one()
+            )
             if not DatasetDAO.validate_update_uniqueness(
-                existing.database, overwrite_identity, dataset_id=existing.id
+                target_database, overwrite_identity, dataset_id=existing.id
             ):
                 raise ImportFailedError(
                     f"Dataset {existing.table_name!r} (uuid {config['uuid']}) "
@@ -761,6 +1043,7 @@ def import_dataset(  # noqa: C901
                     )
                     attributes["extra"] = None
 
+    _default_omitted_partition_fields(config)
     drop_unusable_partition_transforms(config)
     # And the mapping's one-transform invariant, against the columns this bundle
     # writes. `DatasetDAO.clear_unmapped_partition_transforms` runs on both
@@ -772,18 +1055,13 @@ def import_dataset(  # noqa: C901
     # same bargain the sanitizer above strikes and for the same reason: a bundle
     # is imported whole.
     #
-    # Each reference falls back to the stored dataset, because an overwrite
-    # keeps whatever the bundle omits -- so a bundle that says nothing about
-    # `partition_column` is still mapping onto the stored one.
+    # The mapping's own references are always in `config` by now, but
+    # `main_dttm_col` falls back to the stored dataset, because an overwrite
+    # keeps whatever the bundle omits.
     if cleared := drop_unmapped_value_transforms(
         config.get("columns"),
-        partition_column=config.get(
-            "partition_column", getattr(existing, "partition_column", None)
-        ),
-        partition_mapped_column=config.get(
-            "partition_mapped_column",
-            getattr(existing, "partition_mapped_column", None),
-        ),
+        partition_column=config["partition_column"],
+        partition_mapped_column=config["partition_mapped_column"],
         main_dttm_col=config.get(
             "main_dttm_col", getattr(existing, "main_dttm_col", None)
         ),
@@ -828,7 +1106,9 @@ def import_dataset(  # noqa: C901
 
     # import recursively to include columns and metrics
     try:
-        dataset = SqlaTable.import_from_dict(config, recursive=True, sync=sync)
+        dataset = SqlaTable.import_from_dict(
+            config, recursive=True, sync=sync, allow_reparenting=True
+        )
     except ChildMultipleResultsFound as ex:
         # An ambiguous *child* (metric/column) lookup. Unlike the dataset-level
         # case handled below, this is raised after the dataset's own fields were
@@ -846,12 +1126,9 @@ def import_dataset(  # noqa: C901
             "instance, or remove the UUID from the uploaded file, and retry."
         ) from ex
     except MultipleResultsFound as ex:
-        # Finding multiple results when importing a dataset only happens because initially  # noqa: E501
-        # datasets were imported without schemas (eg, `examples.NULL.users`), and later
-        # they were fixed to have the default schema (eg, `examples.public.users`). If a
-        # user created `examples.public.users` during that time the second import will
-        # fail because the UUID match will try to update `examples.NULL.users` to
-        # `examples.public.users`, resulting in a conflict.
+        # Legacy imports can match both a NULL-schema row and a row with an
+        # explicit schema. A database move can also match an unrelated target
+        # row because import_from_dict omits null identity keys from its lookup.
         #
         # In the soft-deleted-restore case we cannot silently return
         # the unmodified row: ``existing.deleted_at`` was already
@@ -866,6 +1143,15 @@ def import_dataset(  # noqa: C901
             assert existing is not None
             existing.deleted_at = original_deleted_at
             db.session.flush()
+        if existing is not None and existing.database_id != config["database_id"]:
+            raise ImportFailedError(
+                f"Dataset {existing.table_name!r} (uuid {config['uuid']}) "
+                "cannot be moved because the target lookup is ambiguous. "
+                "Specify an explicit schema and catalog in the uploaded dataset "
+                "or resolve conflicting target datasets before retrying."
+            ) from ex
+        if is_soft_deleted_match:
+            assert existing is not None
             raise ImportFailedError(
                 f"Dataset {existing.table_name!r} (uuid {config['uuid']}) "
                 "matches more than one existing row, so the restore-and-"

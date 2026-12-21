@@ -17,7 +17,7 @@
  * under the License.
  */
 import thunk from 'redux-thunk';
-import configureStore from 'redux-mock-store';
+import createMockStore from 'redux-mock-store';
 import fetchMock from 'fetch-mock';
 import {
   render,
@@ -35,7 +35,7 @@ import { QueryParamProvider } from 'use-query-params';
 import { ReactRouter5Adapter } from 'use-query-params/adapters/react-router-5';
 import ArchivedList from 'src/pages/ArchivedList';
 
-const mockStore = configureStore([thunk]);
+const mockStore = createMockStore([thunk]);
 const store = mockStore({});
 
 /** A store whose user holds `can_read` on only the given FAB resources. */
@@ -853,6 +853,61 @@ test('labels the dataset type "Dataset" when semantic layers is disabled', async
   expect(
     within(datasetRow as HTMLElement).getByText('Dataset'),
   ).toBeInTheDocument();
+});
+
+test('lists and restores semantic views when semantic layers is enabled', async () => {
+  (isFeatureEnabled as jest.Mock).mockImplementation(
+    (flag: FeatureFlag) => flag === FeatureFlag.SemanticLayers,
+  );
+  mockRoutes();
+  fetchMock.get('glob:*/api/v1/semantic_view/_info*', {
+    permissions: ['can_read', 'can_write'],
+  });
+  fetchMock.get('glob:*/api/v1/semantic_view/?*', {
+    result: [
+      {
+        id: 7,
+        uuid: '00000000-0000-0000-0000-000000000007',
+        name: 'archived_orders_view',
+        deleted_at: '2026-11-01T00:00:00',
+        deleted_at_delta_humanized: 'a month ago',
+      },
+    ],
+    count: 1,
+  });
+  const restore: string = 'glob:*/api/v1/semantic_view/*/restore';
+  fetchMock.post(restore, {});
+  renderArchivedList();
+  await screen.findByText('Deleted Chart One');
+
+  await selectOption('Semantic view', 'Type');
+  await screen.findByText('archived_orders_view');
+  const listCall = fetchMock.callHistory
+    .calls('glob:*/api/v1/semantic_view/?*')
+    .at(-1);
+  expect(listCall?.url).toContain('semantic_view_deleted_state');
+
+  await userEvent.click(
+    (await screen.findAllByTestId('archived-row-restore'))[0],
+  );
+  await waitFor(() =>
+    expect(fetchMock.callHistory.calls(restore)).toHaveLength(1),
+  );
+  expect(fetchMock.callHistory.calls(restore)[0].url).toContain(
+    '/api/v1/semantic_view/00000000-0000-0000-0000-000000000007/restore',
+  );
+});
+
+test('does not offer semantic views when semantic layers is disabled', async () => {
+  mockRoutes();
+  renderArchivedList();
+  await screen.findByText('Deleted Chart One');
+
+  await userEvent.click(screen.getByRole('combobox', { name: 'Type' }));
+  await screen.findByRole('option', { name: 'Dataset' });
+  expect(
+    screen.queryByRole('option', { name: 'Semantic view' }),
+  ).not.toBeInTheDocument();
 });
 
 const openDatasetPurgeModal = async () => {

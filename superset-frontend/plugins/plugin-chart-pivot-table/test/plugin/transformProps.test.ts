@@ -345,6 +345,33 @@ test('should preserve static currency format when not using AUTO mode', () => {
   });
 });
 
+test('should pass default row/column expansion depth through to the renderer', () => {
+  const expansionChartProps = new ChartProps<QueryFormData>({
+    formData: {
+      ...formData,
+      defaultRowExpansionDepth: 2,
+      defaultColExpansionDepth: 1,
+    },
+    width: 800,
+    height: 600,
+    queriesData: [
+      {
+        data: [{ name: 'Hulk', sum__num: 1, __timestamp: 599616000000 }],
+        colnames: ['name', 'sum__num', '__timestamp'],
+        coltypes: [1, 0, 2],
+      },
+    ],
+    hooks: { setDataMask },
+    filterState: { selectedFilters: {} },
+    datasource: { verboseMap: {}, columnFormats: {} },
+    theme: supersetTheme,
+  });
+
+  const result = transformProps(expansionChartProps);
+  expect(result.defaultRowExpansionDepth).toBe(2);
+  expect(result.defaultColExpansionDepth).toBe(1);
+});
+
 test('should map conditional formatting rules to metricColorFormatters with correct colors', () => {
   const formattingFormData = {
     ...formData,
@@ -530,8 +557,8 @@ test('conditional formatting scales over leaf cells only, not rollup totals', ()
     theme: supersetTheme,
   });
 
-  const { getColorFromValue } =
-    transformProps(totalsChartProps).metricColorFormatters[0];
+  const [{ getColorFromValue }] =
+    transformProps(totalsChartProps).metricColorFormatters;
   // The largest leaf cell must be fully saturated. Including the grand total
   // in the domain would stretch it to 100 and leave this cell washed out.
   expect(getColorFromValue(40)).toEqual('#ACE1C4FF');
@@ -597,8 +624,8 @@ test('conditional formatting on the additive path uses the raw leaf query rows',
     theme: supersetTheme,
   });
 
-  const { getColorFromValue } =
-    transformProps(additiveChartProps).metricColorFormatters[0];
+  const [{ getColorFromValue }] =
+    transformProps(additiveChartProps).metricColorFormatters;
   // Scale spans the leaf cells (max 40), never the client-side grand total 100.
   expect(getColorFromValue(40)).toEqual('#ACE1C4FF');
 });

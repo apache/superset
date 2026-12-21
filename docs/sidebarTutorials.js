@@ -38,6 +38,7 @@ const sidebars = {
         'contributing/ai-pr-guideline',
         'contributing/submitting-pr',
         'contributing/guidelines',
+        'contributing/ci-and-labels',
         'contributing/code-review',
         'contributing/issue-reporting',
         'contributing/howtos',
@@ -54,6 +55,7 @@ const sidebars = {
             'guidelines/frontend-style-guidelines',
             'guidelines/frontend/component-style-guidelines',
             'guidelines/frontend/emotion-styling-guidelines',
+            'guidelines/frontend/list-view-search-and-filters',
           ],
         },
         {

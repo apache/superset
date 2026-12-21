@@ -26,6 +26,7 @@ from unittest.mock import ANY, call, MagicMock, patch
 
 import pytest
 from flask import Flask
+from pytest_mock import MockerFixture
 
 from superset.commands.dataset.exceptions import (
     DatasetForbiddenError,
@@ -39,6 +40,7 @@ from superset.sql.parse import Table
 from superset.utils import json as superset_json
 from superset.utils.error_sanitization import GENERIC_ERROR_MESSAGE
 from superset.views.error_handling import handle_api_exception
+from tests.fixtures.time_range_policy import set_limits_flag
 
 
 def _identity_gettext(message: str, **variables: Any) -> str:
@@ -1119,6 +1121,9 @@ def _save_with_mapping(
     partition_column: str,
     partition_mapped_column: str | None = None,
     main_dttm_col: str | None = "event_time",
+    columns: list[dict[str, Any]] | None = None,
+    stored_database: Any = None,
+    requested_database_id: int = 1,
 ) -> MagicMock:
     """
     `_save_with_transform` for the mapping's column *references* rather than
@@ -1133,7 +1138,9 @@ def _save_with_mapping(
 
     mock_orm = MagicMock()
     mock_orm.database_id = 1
-    mock_orm.database = Database(database_name="probe_db", sqlalchemy_uri="sqlite://")
+    mock_orm.database = stored_database or Database(
+        database_name="probe_db", sqlalchemy_uri="sqlite://"
+    )
     mock_orm.table_name = "my_table"
     mock_orm.schema = "public"
     mock_orm.catalog = None
@@ -1154,11 +1161,13 @@ def _save_with_mapping(
                     {
                         "id": 1,
                         "type": "table",
-                        "database": {"id": 1},
+                        "database": {"id": requested_database_id},
                         "main_dttm_col": main_dttm_col,
                         "partition_column": partition_column,
                         "partition_mapped_column": partition_mapped_column,
-                        "columns": [{"column_name": "event_time"}],
+                        "columns": columns
+                        if columns is not None
+                        else [{"column_name": "event_time"}],
                     }
                 )
             },
@@ -1168,6 +1177,39 @@ def _save_with_mapping(
         app.config["DEFAULT_FEATURE_FLAGS"]["PARTITION_FILTER_MAPPING"] = original
 
     return mock_orm
+
+
+@pytest.mark.usefixtures("sqlite_supports_partition_filter_mapping")
+@patch("superset.views.datasource.views._", _identity_gettext)
+@patch("superset.views.datasource.views.json_error_response")
+@patch("superset.views.datasource.views.db")
+@patch("superset.views.datasource.views.security_manager", new_callable=MagicMock)
+@patch("superset.views.datasource.views.DatasourceDAO.get_datasource")
+def test_save_refuses_a_templated_partition_column(
+    mock_get_datasource: MagicMock,
+    mock_security_manager: MagicMock,
+    mock_db: MagicMock,
+    mock_json_error_response: MagicMock,
+    app: Flask,
+) -> None:
+    """
+    The mirrored predicate is built outside the template processor, so a
+    Jinja-bearing partition key would reach every chart's SQL unrendered.
+    """
+    mock_orm = _save_with_mapping(
+        app,
+        mock_get_datasource,
+        mock_security_manager,
+        partition_column="dt_calc",
+        columns=[
+            {"column_name": "event_time"},
+            {"column_name": "dt_calc", "expression": "{{ 'dt_' ~ 'epoch' }}"},
+        ],
+    )
+
+    mock_json_error_response.assert_called_once()
+    assert mock_json_error_response.call_args.kwargs["status"] == 422
+    mock_orm.update_from_object.assert_not_called()
 
 
 @patch("superset.views.datasource.views._", _identity_gettext)
@@ -1200,6 +1242,7 @@ def test_save_refuses_a_non_deterministic_value_transform(
     mock_orm.update_from_object.assert_not_called()
 
 
+@pytest.mark.usefixtures("sqlite_supports_partition_filter_mapping")
 @patch("superset.views.datasource.views._", _identity_gettext)
 @patch("superset.views.datasource.views.json_error_response")
 @patch("superset.views.datasource.views.db")
@@ -1236,6 +1279,91 @@ def test_save_refuses_a_partition_column_the_dataset_does_not_have(
     mock_orm.update_from_object.assert_not_called()
 
 
+def _database_with_engine_support(*, supported: bool) -> MagicMock:
+    """A database whose engine does, or does not, offer partition filter mapping."""
+    database = MagicMock()
+    database.backend = "hive" if supported else "postgresql"
+    database.db_engine_spec.supports_partition_filter_mapping = supported
+    return database
+
+
+@patch("superset.views.datasource.views._", _identity_gettext)
+@patch("superset.views.datasource.views.json_error_response")
+@patch("superset.views.datasource.views.db")
+@patch("superset.views.datasource.views.security_manager", new_callable=MagicMock)
+@patch("superset.views.datasource.views.DatasourceDAO.get_datasource")
+def test_save_ignores_a_dangling_reference_on_an_unsupported_engine(
+    mock_get_datasource: MagicMock,
+    mock_security_manager: MagicMock,
+    mock_db: MagicMock,
+    mock_json_error_response: MagicMock,
+    app: Flask,
+) -> None:
+    """
+    The editor hides the mapping and the query path ignores it on an engine
+    without the capability, so a stored reference a sync left dangling is not
+    something the owner can see to repair. `UpdateDatasetCommand` skips the
+    reference checks there, and refusing here would make this route the one
+    that still answers 422.
+    """
+    mock_orm = _save_with_mapping(
+        app,
+        mock_get_datasource,
+        mock_security_manager,
+        partition_column="no_such_column",
+    )
+
+    mock_json_error_response.assert_not_called()
+    mock_orm.update_from_object.assert_called_once()
+
+
+@pytest.mark.parametrize(
+    ("stored_supported", "target_supported", "refused"),
+    [
+        pytest.param(False, True, True, id="into-a-supported-engine"),
+        pytest.param(True, False, False, id="out-of-a-supported-engine"),
+    ],
+)
+@patch("superset.views.datasource.views._", _identity_gettext)
+@patch("superset.views.datasource.views.json_error_response")
+@patch("superset.views.datasource.views.db")
+@patch("superset.views.datasource.views.DatasetDAO.get_database_by_id")
+@patch("superset.views.datasource.views.security_manager", new_callable=MagicMock)
+@patch("superset.views.datasource.views.DatasourceDAO.get_datasource")
+def test_save_judges_a_dangling_reference_by_the_destination_engine(
+    mock_get_datasource: MagicMock,
+    mock_security_manager: MagicMock,
+    mock_get_database_by_id: MagicMock,
+    mock_db: MagicMock,
+    mock_json_error_response: MagicMock,
+    app: Flask,
+    stored_supported: bool,
+    target_supported: bool,
+    refused: bool,
+) -> None:
+    """
+    A save that moves the dataset is judged by where the mapping will live, the
+    way `UpdateDatasetCommand` reads the requested database. `save` assigns only
+    `database_id`, so `orm_datasource.database` still answers for the source.
+    """
+    mock_get_database_by_id.return_value = _database_with_engine_support(
+        supported=target_supported
+    )
+
+    mock_orm = _save_with_mapping(
+        app,
+        mock_get_datasource,
+        mock_security_manager,
+        partition_column="no_such_column",
+        stored_database=_database_with_engine_support(supported=stored_supported),
+        requested_database_id=2,
+    )
+
+    assert mock_json_error_response.called is refused
+    assert mock_orm.update_from_object.called is not refused
+
+
+@pytest.mark.usefixtures("sqlite_supports_partition_filter_mapping")
 @patch("superset.views.datasource.views._", _identity_gettext)
 @patch("superset.views.datasource.views.json_error_response")
 @patch("superset.views.datasource.views.db")
@@ -1787,11 +1915,13 @@ def test_samples_guest_drill_denial_returns_403(
     mock_get_samples.assert_not_called()
 
 
+@patch("superset.views.datasource.views.redact_sensitive_query_fields")
 @patch("superset.views.datasource.views.get_samples")
 @patch("superset.views.datasource.views.security_manager", new_callable=MagicMock)
 def test_samples_proceeds_for_supported_datasource_type(
     mock_security_manager: MagicMock,
     mock_get_samples: MagicMock,
+    mock_redact: MagicMock,
 ) -> None:
     """A `query` datasource (supports_samples=True) bypasses the 400 short-circuit."""
     mock_security_manager.is_guest_user.return_value = False
@@ -1808,6 +1938,7 @@ def test_samples_proceeds_for_supported_datasource_type(
         raw_samples(view)
 
     mock_get_samples.assert_called_once()
+    mock_redact.assert_called_once_with([{"rows": []}])
     view.json_response.assert_called_once_with({"result": {"rows": []}})
 
 
@@ -2097,3 +2228,472 @@ def test_save_keeps_an_echoed_transform_only_while_the_flag_is_off(
     )
     assert on[0]["partition_value_transform"] is None
     assert on[0]["partition_transform_is_monotonic"] is False
+
+
+# ---------------------------------------------------------------------------
+# Datasource.save — time range limits
+# ---------------------------------------------------------------------------
+
+
+LIMITS: dict[str, Any] = {
+    "schema_version": 1,
+    "max_span": {"quantity": 90, "time_grain": "P1D"},
+    "max_look_back": {"quantity": 13, "time_grain": "P1M"},
+    "max_look_forward": {"quantity": 0, "time_grain": "P1D"},
+}
+
+
+def limits(**changes: Any) -> str:
+    return superset_json.dumps({"time_range_limits": {**LIMITS, **changes}})
+
+
+@pytest.fixture(params=[False, True], ids=["flag-off", "flag-on"])
+def limits_flag(request: Any, mocker: MockerFixture) -> bool:
+    set_limits_flag(mocker, request.param)
+    return request.param
+
+
+def _save_with_extra(
+    extra: str | None, stored: str | None = None
+) -> tuple[MagicMock, Any]:
+    from flask import current_app
+
+    from superset.views.base import BaseSupersetView
+
+    mock_orm = MagicMock()
+    mock_orm.database_id = 1
+    mock_orm.columns = []
+    mock_orm.extra = stored
+    view = _view_self()
+    view.json_response = BaseSupersetView.json_response
+    payload = {
+        "id": 1,
+        "type": "table",
+        "database": {"id": 1},
+        "columns": [],
+        "extra": extra,
+    }
+    with (
+        patch(
+            "superset.views.datasource.views.DatasourceDAO.get_datasource",
+            return_value=mock_orm,
+        ),
+        patch("superset.views.datasource.views.security_manager"),
+        patch("superset.views.datasource.views.db"),
+        patch(
+            "superset.views.datasource.views.sanitize_datasource_data",
+            return_value={},
+        ),
+        current_app.test_request_context(
+            "/datasource/save/",
+            method="POST",
+            data={"data": superset_json.dumps(payload)},
+        ),
+    ):
+        response = _get_view_func("save")(view)
+    return mock_orm, response
+
+
+BAD_EXTRA_FIELDS = [
+    (
+        limits(max_span={"quantity": 0, "time_grain": "P1D"}),
+        "max_span.quantity",
+    ),
+    (limits(max_range_day=90), "max_range_day"),
+    (limits(max_look_back={"quantity": 13}), "max_look_back.time_grain"),
+    (limits(schema_version=2), "schema_version"),
+    (
+        limits(max_span={"quantity": 9, "time_grain": "P2W"}),
+        "max_span.time_grain",
+    ),
+    ('{"time_range_limits": {"max_range": "90 days"}}', "max_look_back"),
+    ('{"time_range_limits": []}', None),
+    ('{"time_range_limits": ', None),
+]
+
+
+@pytest.mark.parametrize("extra", [extra for extra, _field in BAD_EXTRA_FIELDS])
+def test_save_stores_a_bad_policy_with_the_flag_off(
+    extra: str, mocker: MockerFixture
+) -> None:
+    set_limits_flag(mocker, False)
+
+    mock_orm, response = _save_with_extra(extra)
+
+    assert response.status_code == 200
+    assert mock_orm.update_from_object.call_args.args[0]["extra"] == extra
+
+
+@pytest.mark.parametrize(("extra", "field"), BAD_EXTRA_FIELDS)
+def test_save_rejects_bad_time_range_limits(
+    extra: str, field: str | None, mocker: MockerFixture
+) -> None:
+    set_limits_flag(mocker, True)
+
+    mock_orm, response = _save_with_extra(extra)
+
+    assert response.status_code == 400
+    key = "extra.time_range_limits" + (f".{field}" if field else "")
+    assert list(superset_json.loads(response.data)["message"]) == [key]
+    mock_orm.update_from_object.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [
+        limits(max_look_back=None),
+        '{"certification": {"certified_by": "me"}}',
+        "not json",
+        "",
+        None,
+    ],
+)
+def test_save_accepts_valid_or_unchecked_extra(
+    extra: str | None, limits_flag: bool
+) -> None:
+    mock_orm, _ = _save_with_extra(extra)
+
+    mock_orm.update_from_object.assert_called_once()
+    assert mock_orm.update_from_object.call_args.args[0]["extra"] == extra
+
+
+def test_save_with_a_unit_denylisted_after_the_save(mocker: MockerFixture) -> None:
+    from flask import current_app
+
+    set_limits_flag(mocker, True)
+    stored = limits(max_span={"quantity": 9, "time_grain": "P1W"})
+    mock_orm, _ = _save_with_extra(stored)
+    mock_orm.update_from_object.assert_called_once()
+    mocker.patch.dict(current_app.config, {"TIME_GRAIN_DENYLIST": ["P1W"]})
+
+    mock_orm, response = _save_with_extra(stored)
+    assert response.status_code == 400
+    assert superset_json.loads(response.data)["message"] == {
+        "extra.time_range_limits.max_span.time_grain": [
+            "max_span.time_grain: Time grain P1W is not available. Select a "
+            "supported unit."
+        ]
+    }
+    mock_orm.update_from_object.assert_not_called()
+
+    for replaced in (
+        limits(max_span=None),
+        limits(max_span={"quantity": 63, "time_grain": "P1D"}),
+    ):
+        mock_orm, _ = _save_with_extra(replaced)
+        assert mock_orm.update_from_object.call_args.args[0]["extra"] == replaced
+
+
+def span_of(quantity: int, time_grain: str = "P1W") -> dict[str, Any]:
+    return {
+        "schema_version": 1,
+        "max_span": {"quantity": quantity, "time_grain": time_grain},
+        "max_look_back": None,
+        "max_look_forward": None,
+    }
+
+
+def extra_with(limits: Any) -> str:
+    return superset_json.dumps({"time_range_limits": limits})
+
+
+def set_limits(mocker: MockerFixture, enabled: bool, global_span: Any) -> None:
+    from flask import current_app
+
+    set_limits_flag(mocker, enabled)
+    mocker.patch.dict(
+        current_app.config,
+        {"TIME_RANGE_LIMITS_GLOBAL": span_of(*global_span)},
+    )
+
+
+def test_save_must_be_stricter_than_the_global(mocker: MockerFixture) -> None:
+    set_limits(mocker, True, (12, "P1W"))
+
+    mock_orm, _ = _save_with_extra(extra_with(span_of(9)))
+    mock_orm.update_from_object.assert_called_once()
+
+    for limits, field, message in (
+        (span_of(13), "quantity", "Dataset maximum span must be 12 weeks or less."),
+        (
+            span_of(3, "P1M"),
+            "quantity",
+            "Dataset maximum span must be 12 weeks or less.",
+        ),
+        (
+            span_of(2017, "PT1H"),
+            "quantity",
+            "Dataset maximum span must be 12 weeks or less.",
+        ),
+    ):
+        mock_orm, response = _save_with_extra(extra_with(limits))
+        assert response.status_code == 422
+        assert superset_json.loads(response.data) == {
+            "message": {f"extra.time_range_limits.max_span.{field}": [message]}
+        }
+        mock_orm.update_from_object.assert_not_called()
+
+    mock_orm, _ = _save_with_extra(extra_with(span_of(2, "P1M")))
+    mock_orm.update_from_object.assert_called_once()
+
+
+def test_save_after_the_global_got_stricter(mocker: MockerFixture) -> None:
+    set_limits(mocker, True, (2, "P1M"))
+    stored = extra_with(span_of(9))
+
+    mock_orm, _ = _save_with_extra(stored, stored=stored)
+    mock_orm.update_from_object.assert_called_once()
+
+    mock_orm, response = _save_with_extra(extra_with(span_of(10)), stored=stored)
+    assert response.status_code == 422
+    assert superset_json.loads(response.data) == {
+        "message": {
+            "extra.time_range_limits.max_span.quantity": [
+                "Dataset maximum span must be 2 months or less."
+            ]
+        }
+    }
+    mock_orm.update_from_object.assert_not_called()
+
+    for limits in (
+        {**span_of(9), "max_span": None},
+        None,
+        span_of(1, "P1M"),
+        span_of(8),
+    ):
+        mock_orm, _ = _save_with_extra(extra_with(limits), stored=stored)
+        mock_orm.update_from_object.assert_called_once()
+
+
+def test_save_flag_off_accepts_a_looser_value(mocker: MockerFixture) -> None:
+    set_limits(mocker, False, (12, "P1W"))
+
+    mock_orm, _ = _save_with_extra(extra_with(span_of(13)))
+    mock_orm.update_from_object.assert_called_once()
+
+
+def test_save_with_a_unit_denylisted_after_the_save_both_flag_states(
+    mocker: MockerFixture, limits_flag: bool
+) -> None:
+    from flask import current_app
+
+    stored = limits(max_span={"quantity": 9, "time_grain": "P1W"})
+    mocker.patch.dict(current_app.config, {"TIME_GRAIN_DENYLIST": ["P1W"]})
+
+    mock_orm, response = _save_with_extra(stored, stored=stored)
+    if limits_flag:
+        assert response.status_code == 400
+        mock_orm.update_from_object.assert_not_called()
+    else:
+        assert mock_orm.update_from_object.call_args.args[0]["extra"] == stored
+
+    changed = limits(max_span={"quantity": 8, "time_grain": "P1W"})
+    mock_orm, response = _save_with_extra(changed, stored=stored)
+    if not limits_flag:
+        assert mock_orm.update_from_object.call_args.args[0]["extra"] == changed
+        return
+    assert response.status_code == 400
+    assert superset_json.loads(response.data)["message"] == {
+        "extra.time_range_limits.max_span.time_grain": [
+            "max_span.time_grain: Time grain P1W is not available. Select a "
+            "supported unit."
+        ]
+    }
+    mock_orm.update_from_object.assert_not_called()
+
+
+def test_bad_global_only_blocks_a_changed_policy(
+    mocker: MockerFixture,
+) -> None:
+    from flask import current_app
+
+    from superset.time_range_limits.policy import TimeRangeLimitsUnavailableError
+
+    set_limits(mocker, True, (12, "P1W"))
+    mocker.patch.dict(current_app.config, {"TIME_RANGE_LIMITS_GLOBAL": {}})
+    stored = extra_with({**span_of(9, "P1D"), "max_look_back": span_of(2)["max_span"]})
+
+    mock_orm, _ = _save_with_extra(stored, stored=stored)
+    assert mock_orm.update_from_object.call_args.args[0]["extra"] == stored
+
+    # handle_api_exception turns the error into the 503 (integration tests).
+    for changed, stored_extra in (
+        (extra_with(span_of(8, "P1D")), stored),
+        (stored, None),
+    ):
+        with pytest.raises(TimeRangeLimitsUnavailableError):
+            _save_with_extra(changed, stored=stored_extra)
+
+
+def test_datasource_save_writes_audit_row(session: Any, mocker: MockerFixture) -> None:
+    from flask import current_app
+    from flask_appbuilder.security.sqla.models import User
+
+    from superset import db
+    from superset.connectors.sqla.models import SqlaTable
+    from superset.models.core import Database, Log
+    from superset.time_range_limits.audit import (
+        AUDIT_ACTION,
+        register_audit_listener,
+        remove_audit_listener,
+    )
+    from superset.utils.core import override_user
+    from superset.views.datasource.views import Datasource
+
+    set_limits(mocker, True, (12, "P1W"))
+    mocker.patch(
+        "superset.views.datasource.views.security_manager.raise_for_editorship"
+    )
+    mocker.patch(
+        "superset.views.datasource.views.sanitize_datasource_data", return_value={}
+    )
+    SqlaTable.metadata.create_all(db.session.get_bind())
+    user = User(first_name="a", last_name="b", username="u", email="u@x", active=True)
+    database = Database(database_name="my_db", sqlalchemy_uri="sqlite://")
+    dataset = SqlaTable(table_name="t", database=database, extra=extra_with(span_of(9)))
+    db.session.add_all([user, dataset])
+    db.session.commit()
+
+    def save(limits: dict[str, Any]) -> int:
+        payload = {
+            "id": dataset.id,
+            "type": "table",
+            "table_name": "t",
+            "database": {"id": database.id},
+            "columns": [],
+            "metrics": [],
+            "extra": extra_with(limits),
+        }
+        with current_app.test_request_context(
+            "/datasource/save/",
+            method="POST",
+            data={"data": superset_json.dumps(payload)},
+        ):
+            return _get_view_func("save")(Datasource()).status_code
+
+    register_audit_listener(db.session)
+    try:
+        with override_user(user):
+            assert save(span_of(8)) == 200
+            assert save(span_of(8)) == 200
+    finally:
+        remove_audit_listener(db.session)
+
+    rows = db.session.query(Log).filter(Log.action == AUDIT_ACTION).all()
+    assert [
+        (row.user_id, row.dashboard_id, superset_json.loads(row.json)) for row in rows
+    ] == [
+        (
+            user.id,
+            None,
+            {
+                "level": "dataset",
+                "dataset_id": dataset.id,
+                "old": span_of(9),
+                "new": span_of(8),
+                "path": "/datasource/save/",
+            },
+        )
+    ]
+
+
+def _legacy_mapping_orm(
+    partition_column: str | None, dt_epoch_expression: str | None = None
+) -> MagicMock:
+    columns = []
+    for name, expression in (
+        ("event_time", None),
+        ("dt_epoch", dt_epoch_expression),
+    ):
+        column = MagicMock()
+        column.column_name = name
+        column.expression = expression
+        columns.append(column)
+    orm = MagicMock()
+    orm.database.backend = "sqlite"
+    orm.columns = columns
+    orm.main_dttm_col = "event_time"
+    orm.partition_column = partition_column
+    orm.partition_mapped_column = None
+    return orm
+
+
+def _legacy_mapping_payload(partition_column: str) -> dict[str, Any]:
+    return {
+        "main_dttm_col": "event_time",
+        "partition_column": partition_column,
+        "partition_mapped_column": None,
+        "columns": [{"column_name": "event_time"}, {"column_name": "dt_epoch"}],
+    }
+
+
+@pytest.mark.parametrize("feature_enabled", [True, False])
+def test_legacy_save_refuses_a_reference_the_request_breaks(
+    app: Flask, feature_enabled: bool
+) -> None:
+    """Storing a mapping is not flag-gated: reading one is."""
+    from superset.views.datasource.views import _partition_mapping_reference_error
+
+    original = app.config["DEFAULT_FEATURE_FLAGS"].get("PARTITION_FILTER_MAPPING")
+    app.config["DEFAULT_FEATURE_FLAGS"]["PARTITION_FILTER_MAPPING"] = feature_enabled
+    try:
+        error = _partition_mapping_reference_error(
+            _legacy_mapping_orm("dt_epoch"),
+            _legacy_mapping_payload("no_such_column"),
+            database_changed=False,
+        )
+    finally:
+        app.config["DEFAULT_FEATURE_FLAGS"]["PARTITION_FILTER_MAPPING"] = original
+
+    assert error is not None
+    assert "no_such_column" in error
+
+
+def test_legacy_save_survives_a_reference_already_broken_in_storage(
+    app: Flask,
+) -> None:
+    """
+    This endpoint's client does GET-then-POST, so it echoes a reference stored
+    broken. Refusing it meant the dataset could not be saved at all.
+    """
+    from superset.views.datasource.views import _partition_mapping_reference_error
+
+    original = app.config["DEFAULT_FEATURE_FLAGS"].get("PARTITION_FILTER_MAPPING")
+    app.config["DEFAULT_FEATURE_FLAGS"]["PARTITION_FILTER_MAPPING"] = True
+    try:
+        error = _partition_mapping_reference_error(
+            _legacy_mapping_orm("no_such_column"),
+            _legacy_mapping_payload("no_such_column"),
+            database_changed=False,
+        )
+    finally:
+        app.config["DEFAULT_FEATURE_FLAGS"]["PARTITION_FILTER_MAPPING"] = original
+
+    assert error is None
+
+
+def test_legacy_save_survives_a_templated_key_already_stored(app: Flask) -> None:
+    """The same for a templated partition key the GET-then-POST client echoes."""
+    from superset.views.datasource.views import _partition_mapping_reference_error
+
+    template = "{{ 'dt_' ~ 'epoch' }}"
+    payload = _legacy_mapping_payload("dt_epoch")
+    payload["columns"][1]["expression"] = template
+
+    original = app.config["DEFAULT_FEATURE_FLAGS"].get("PARTITION_FILTER_MAPPING")
+    app.config["DEFAULT_FEATURE_FLAGS"]["PARTITION_FILTER_MAPPING"] = True
+    try:
+        echoed = _partition_mapping_reference_error(
+            _legacy_mapping_orm("dt_epoch", dt_epoch_expression=template),
+            payload,
+            database_changed=False,
+        )
+        introduced = _partition_mapping_reference_error(
+            _legacy_mapping_orm("dt_epoch"), payload, database_changed=False
+        )
+    finally:
+        app.config["DEFAULT_FEATURE_FLAGS"]["PARTITION_FILTER_MAPPING"] = original
+
+    assert echoed is None
+    assert introduced is not None
+    assert "Jinja" in introduced

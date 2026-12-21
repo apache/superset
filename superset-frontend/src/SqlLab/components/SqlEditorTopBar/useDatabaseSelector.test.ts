@@ -16,7 +16,7 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import configureStore from 'redux-mock-store';
+import createMockStore from 'redux-mock-store';
 import thunk from 'redux-thunk';
 import { renderHook, act } from '@testing-library/react';
 import { createWrapper } from 'spec/helpers/testing-library';
@@ -26,7 +26,7 @@ import * as localStorageHelpers from 'src/utils/localStorageHelpers';
 import useDatabaseSelector from './useDatabaseSelector';
 
 const middlewares = [thunk];
-const mockStore = configureStore(middlewares);
+const mockStore = createMockStore(middlewares);
 
 const mockDatabase = {
   id: 1,
@@ -173,6 +173,30 @@ test('dispatches queryEditorSetSchema action on onSchemaChange', () => {
   expect(actions).toContainEqual(
     expect.objectContaining({
       type: 'QUERY_EDITOR_SET_SCHEMA',
+    }),
+  );
+});
+
+test('dispatches empty string schema when onSchemaChange receives undefined', () => {
+  const store = mockStore(createInitialState());
+  const { result } = renderHook(
+    () => useDatabaseSelector(defaultQueryEditor.id),
+    {
+      wrapper: createWrapper({
+        useRedux: true,
+        store,
+      }),
+    },
+  );
+
+  act(() => {
+    result.current.onSchemaChange(undefined);
+  });
+
+  expect(store.getActions()).toContainEqual(
+    expect.objectContaining({
+      type: 'QUERY_EDITOR_SET_SCHEMA',
+      schema: '',
     }),
   );
 });

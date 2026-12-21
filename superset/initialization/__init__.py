@@ -237,11 +237,20 @@ class SupersetAppInitializer:  # pylint: disable=too-many-public-methods
         from superset.subjects.api import SubjectRestApi
         from superset.tags.api import TagRestApi
         from superset.themes.api import ThemeRestApi
+        from superset.time_range_limits.api import (
+            ChartRangesRestApi,
+            EditorNoticeRestApi,
+            TimeRangeCheckRestApi,
+            TimeRangeLimitsRestApi,
+        )
+        from superset.time_range_limits.policy import FEATURE_FLAG
+        from superset.time_range_limits.views import TimeRangeLimitsView
         from superset.views.alerts import AlertView, ReportView
         from superset.views.all_entities import TaggedObjectsModelView
         from superset.views.annotations import AnnotationLayerView
         from superset.views.api import Api
         from superset.views.archived_assets import ArchivedAssetsView
+        from superset.views.canvas import CanvasView
         from superset.views.chart.views import SliceModelView
         from superset.views.core import Superset
         from superset.views.css_templates import CssTemplateModelView
@@ -277,6 +286,7 @@ class SupersetAppInitializer:  # pylint: disable=too-many-public-methods
         from superset.views.user_registrations import UserRegistrationsView
         from superset.views.users.api import CurrentUserRestApi, UserRestApi
         from superset.views.users_list import UsersListView
+        from superset.widgets.api import WidgetRestApi
 
         set_app_error_handlers(self.superset_app)
         self.register_request_handlers()
@@ -293,11 +303,16 @@ class SupersetAppInitializer:  # pylint: disable=too-many-public-methods
         appbuilder.add_api(AnnotationLayerRestApi)
         appbuilder.add_api(AdvancedDataTypeRestApi)
         appbuilder.add_api(AvailableDomainsRestApi)
+        appbuilder.add_api(TimeRangeLimitsRestApi)
+        appbuilder.add_api(ChartRangesRestApi)
+        appbuilder.add_api(EditorNoticeRestApi)
+        appbuilder.add_api(TimeRangeCheckRestApi)
         appbuilder.add_api(CacheRestApi)
         appbuilder.add_api(ChartRestApi)
         appbuilder.add_api(ChartDataRestApi)
         appbuilder.add_api(CssTemplateRestApi)
         appbuilder.add_api(ThemeRestApi)
+        appbuilder.add_api(WidgetRestApi)
         appbuilder.add_api(CurrentUserRestApi)
         appbuilder.add_api(UserRestApi)
         appbuilder.add_api(DashboardFilterStateRestApi)
@@ -319,6 +334,13 @@ class SupersetAppInitializer:  # pylint: disable=too-many-public-methods
         appbuilder.add_api(ReportExecutionLogRestApi)
         appbuilder.add_api(RLSRestApi)
         appbuilder.add_api(SavedQueryRestApi)
+        # Registered unconditionally so their permissions exist and roles can
+        # be prepared before CANVAS is turned on; they answer 404 while it's off.
+        from superset.canvas.api import CanvasRestApi
+        from superset.widgets.types_api import WidgetControlsRestApi
+
+        appbuilder.add_api(CanvasRestApi)
+        appbuilder.add_api(WidgetControlsRestApi)
         from superset.semantic_layers.api import (
             SemanticLayerRestApi,
             SemanticViewRestApi,
@@ -383,6 +405,15 @@ class SupersetAppInitializer:  # pylint: disable=too-many-public-methods
             icon="fa-dashboard",
             category="",
             category_icon="",
+        )
+        appbuilder.add_view(
+            CanvasView,
+            "Canvases",
+            label=_("Canvases"),
+            icon="fa-object-group",
+            category="",
+            category_icon="",
+            menu_cond=lambda: feature_flag_manager.is_feature_enabled("CANVAS"),
         )
         appbuilder.add_view(
             SliceModelView,
@@ -621,6 +652,15 @@ class SupersetAppInitializer:  # pylint: disable=too-many-public-methods
         )
 
         appbuilder.add_view(
+            TimeRangeLimitsView,
+            "TimeRangeLimits",
+            label=_("Time range limits"),
+            category="Manage",
+            category_label=_("Manage"),
+            menu_cond=lambda: feature_flag_manager.is_feature_enabled(FEATURE_FLAG),
+        )
+
+        appbuilder.add_view(
             RowLevelSecurityView,
             "Row Level Security",
             href="RowLevelSecurityView.list",
@@ -636,11 +676,24 @@ class SupersetAppInitializer:  # pylint: disable=too-many-public-methods
             initialize_core_api_dependencies,
         )
         from superset.core.mcp.core_mcp_injection import (
-            initialize_core_mcp_dependencies,
+            initialize_core_mcp_decorators,
+            initialize_core_mcp_host_tools,
         )
 
         initialize_core_api_dependencies()
-        initialize_core_mcp_dependencies()
+
+        # The MCP decorators (@tool/@prompt) must be registered in every process:
+        # extensions can apply them at import time, and the abstract versions raise
+        # NotImplementedError until they are swapped for the concrete ones. This is
+        # cheap and does not import the MCP service app.
+        initialize_core_mcp_decorators()
+
+        # Registering the MCP host tools imports the MCP service app, which has a
+        # real per-process memory cost. Only processes that serve MCP (the web app
+        # and the standalone MCP service) need it, so deployments can disable it for
+        # processes that never serve MCP -- e.g. Celery workers -- to avoid the cost.
+        if self.config.get("CORE_MCP_HOST_TOOLS_ENABLED", True):
+            initialize_core_mcp_host_tools()
 
     def init_all_dependencies_and_extensions(self) -> None:
         """
@@ -842,6 +895,9 @@ class SupersetAppInitializer:  # pylint: disable=too-many-public-methods
         # at the same restart is the cheap, observability-positive shape.
         self._warn_if_retention_beat_missing()
 
+        # Register archive scope metadata even when capture is disabled.
+        from superset.versioning import lifecycle_table  # noqa: F401
+
         if not self.config.get("ENABLE_VERSIONING_CAPTURE", False):
             logger.warning(
                 "versioning: ENABLE_VERSIONING_CAPTURE is False; "
@@ -878,6 +934,7 @@ class SupersetAppInitializer:  # pylint: disable=too-many-public-methods
         from sqlalchemy_continuum import version_class
 
         from superset.connectors.sqla.models import SqlaTable
+        from superset.models.canvas import Canvas
         from superset.models.dashboard import Dashboard
         from superset.models.slice import Slice
         from superset.versioning.baseline import (
@@ -906,7 +963,7 @@ class SupersetAppInitializer:  # pylint: disable=too-many-public-methods
         # M2M — go through Continuum's shadow tables. The JSON-snapshot
         # path that previously backed dataset / dashboard child diffs
         # has been removed (full-Continuum spike).
-        for model_cls in (Dashboard, Slice, SqlaTable):
+        for model_cls in (Dashboard, Slice, SqlaTable, Canvas):
             try:
                 version_class(model_cls)  # ensure Continuum wired this model
                 # Dedup guard: VERSIONED_MODELS is module-level state, and
@@ -1131,16 +1188,49 @@ class SupersetAppInitializer:  # pylint: disable=too-many-public-methods
         if flask_app_mutator := self.config["FLASK_APP_MUTATOR"]:
             flask_app_mutator(self.superset_app)
 
+        # Runs after the mutator so keys it supplies are taken into account.
+        self._default_recaptcha_enabled()
+
         # Sync configuration to database (themes, etc.)
         # This can be called separately in multi-tenant environments
         self.superset_app.sync_config_to_db()
 
         self.init_views()
 
+        # The memoized bootstrap payload carries configuration -- feature
+        # flags among it -- and survives in a shared cache backend across a
+        # restart, so a process started with different configuration would
+        # serve its predecessor's for the life of the entry. Drop it here,
+        # after the views that define it are imported.
+        self.clear_cached_bootstrap_data()
+
         self.init_all_dependencies_and_extensions()
 
         # Must run after all versioned models are imported and mappers configured.
         self.init_versioning()
+
+        from superset.time_range_limits.audit import register_audit_listener
+
+        register_audit_listener(db.session)
+
+        from superset.time_range_limits.telemetry import log_global_policy
+
+        log_global_policy()
+
+    @staticmethod
+    def clear_cached_bootstrap_data() -> None:
+        """Drop any bootstrap payload cached by an earlier process."""
+        from superset.views.base import cached_common_bootstrap_data
+
+        try:
+            cache_manager.cache.delete_memoized(cached_common_bootstrap_data)
+        except Exception as ex:  # pylint: disable=broad-except
+            # A cache backend that cannot be reached is not a reason to refuse
+            # to start; the entry expires on its own. The message is rendered
+            # here rather than handed to the logger as an exception, whose
+            # traceback would keep this app's frames -- and so the app --
+            # alive for as long as the log record is held.
+            logger.warning("Failed to clear the cached bootstrap data: %s", str(ex))
 
     @staticmethod
     def _log_config_warning(message: str) -> None:
@@ -1221,7 +1311,7 @@ class SupersetAppInitializer:  # pylint: disable=too-many-public-methods
             return
         self._log_config_warning(
             "WEBSOCKET_ENABLE is on but WEBSOCKET_JWT_SECRET is the default "
-            "placeholder or shorter than 32 bytes.\n"
+            "placeholder or shorter than 32 characters.\n"
             "The default is publicly known; a weak secret lets an attacker forge "
             "channel tokens and subscribe to another user's private channel.\n"
             "Set a strong random value in superset_config.py:\n"
@@ -1427,6 +1517,7 @@ class SupersetAppInitializer:  # pylint: disable=too-many-public-methods
         self.check_encryption_engine()
         self.configure_db_encrypt()
         self.setup_db()
+        self.setup_cancellation_listeners()
 
         # Check database connection and warn if unavailable
         self.check_and_warn_database_connection()
@@ -1479,7 +1570,7 @@ class SupersetAppInitializer:  # pylint: disable=too-many-public-methods
                 # engine and leaves this one untouched — using it here
                 # silently discarded the isolation default for years,
                 # leaving MySQL deployments on InnoDB's REPEATABLE READ
-                # while this method logged the opposite (sc-120480).
+                # while this method logged the opposite.
                 db.engine.update_execution_options(
                     isolation_level=set_isolation_level_to
                 )
@@ -1776,6 +1867,23 @@ class SupersetAppInitializer:  # pylint: disable=too-many-public-methods
 
         migrate.init_app(self.superset_app, db=db, directory=APP_DIR + "/migrations")
 
+    @staticmethod
+    def setup_cancellation_listeners() -> None:
+        """Register the query-cancellation ``Engine`` listeners at startup.
+
+        ``superset.sql.execution.cancellation`` attaches class-level SQLAlchemy
+        listeners to ``Engine`` when imported, and every caller imports it
+        lazily. Left to the first query in each worker, that import appends to
+        the listener deques that concurrent threads are iterating, raising
+        ``RuntimeError: deque mutated during iteration`` in those threads.
+        Registering here, before any request or worker thread exists, means
+        the lazy imports later on find the listeners already in place.
+        Idempotent across repeated app initialization.
+        """
+        from superset.sql.execution.cancellation import register_engine_listeners
+
+        register_engine_listeners()
+
     def setup_soft_delete_listener(self) -> None:
         """Register the global soft-delete filter on the SQLAlchemy Session.
 
@@ -1793,6 +1901,27 @@ class SupersetAppInitializer:  # pylint: disable=too-many-public-methods
         if not event.contains(Session, "do_orm_execute", _add_soft_delete_filter):
             event.listen(Session, "do_orm_execute", _add_soft_delete_filter)
 
+    def _default_recaptcha_enabled(self) -> None:
+        """
+        Default ``RECAPTCHA_ENABLED`` to False when no reCAPTCHA keys are set.
+
+        Flask-AppBuilder's self-registration form always carries a
+        RecaptchaField, which Flask-WTF validates unless RECAPTCHA_ENABLED is
+        False. The register page only renders the widget when
+        RECAPTCHA_PUBLIC_KEY is set, so without keys every registration fails
+        validation. When exactly one key is set, validation stays on and a
+        warning is logged. An explicit RECAPTCHA_ENABLED is always respected.
+        """
+        public = self.config.get("RECAPTCHA_PUBLIC_KEY")
+        private = self.config.get("RECAPTCHA_PRIVATE_KEY")
+        if not public and not private:
+            self.config.setdefault("RECAPTCHA_ENABLED", False)
+        elif not (public and private):
+            logger.warning(
+                "reCAPTCHA is half-configured: set both RECAPTCHA_PUBLIC_KEY and "
+                "RECAPTCHA_PRIVATE_KEY, or set RECAPTCHA_ENABLED = False"
+            )
+
     def configure_wtf(self) -> None:
         if self.config["WTF_CSRF_ENABLED"]:
             csrf.init_app(self.superset_app)
@@ -1808,6 +1937,9 @@ class SupersetAppInitializer:  # pylint: disable=too-many-public-methods
             TaskManager.init_app(self.superset_app)
 
     def register_blueprints(self) -> None:
+        from superset.integrations.teams.api import register_teams_api
+
+        register_teams_api(self.superset_app)
         # Register custom blueprints from config
         for bp in self.config["BLUEPRINTS"]:
             try:

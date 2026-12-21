@@ -218,6 +218,9 @@ export default function transformProps(chartProps: ChartProps<QueryFormData>) {
     timeGrainSqla,
     currencyFormat,
     allowRenderHtml,
+    rowLabelMaxWidth,
+    defaultRowExpansionDepth = 0,
+    defaultColExpansionDepth = 0,
   } = pivotFormData;
   const { selectedFilters } = filterState;
   const granularity = extractTimegrain(rawFormData);
@@ -308,5 +311,11 @@ export default function transformProps(chartProps: ChartProps<QueryFormData>) {
     onContextMenu,
     timeGrainSqla,
     allowRenderHtml,
+    rowLabelMaxWidth:
+      typeof rowLabelMaxWidth === 'number' && rowLabelMaxWidth > 0
+        ? rowLabelMaxWidth
+        : undefined,
+    defaultRowExpansionDepth,
+    defaultColExpansionDepth,
   };
 }

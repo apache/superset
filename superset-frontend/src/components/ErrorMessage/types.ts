@@ -27,6 +27,8 @@ export type ErrorMessageComponentProps<ExtraType = Record<string, any> | null> =
     subtitle?: ReactNode;
     compact?: boolean;
     closable?: boolean;
+    /** Stable identity for a scoped OAuth2 retry across loading/error remounts. */
+    oauth2RetryKey?: string;
     errorMitigationFunction?: () => void;
   };
 
