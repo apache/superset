@@ -19,6 +19,7 @@
 import pandas as pd
 import pytest
 import requests
+from celery.exceptions import SoftTimeLimitExceeded
 from freezegun import freeze_time
 from pytest_mock import MockerFixture
 from urllib3.connection import HTTPConnection
@@ -285,7 +286,7 @@ def test_get_req_payload_embedded_data_none_without_table(
 def test_get_req_payload_embedded_data_keeps_float_precision(
     mock_header_data: HeaderDataType,
 ) -> None:
-    """Small and long floats survive as-is, matching email and Slack."""
+    """Floats keep up to 15 decimal places instead of the default 10."""
     from superset.reports.models import ReportRecipients, ReportRecipientType
     from superset.reports.notifications.base import NotificationContent
 
@@ -304,28 +305,63 @@ def test_get_req_payload_embedded_data_keeps_float_precision(
     ]
 
 
-def test_get_req_payload_embedded_data_null_when_serialization_fails(
+def test_send_raises_param_exception_when_table_cannot_be_serialized(
     mocker: MockerFixture, mock_header_data: HeaderDataType
 ) -> None:
-    """A table that can't be serialized is sent as null instead of raising."""
+    """
+    A table that can't be serialized fails this webhook with the error the report
+    command collects per recipient, and nothing is posted.
+    """
     from superset.reports.models import ReportRecipients, ReportRecipientType
     from superset.reports.notifications.base import NotificationContent
 
-    df = pd.DataFrame({"value": [1]})
-    mocker.patch.object(
-        pd.DataFrame, "to_json", side_effect=UnicodeEncodeError("utf-8", "", 0, 1, "")
+    notification = WebhookNotification(
+        ReportRecipients(
+            type=ReportRecipientType.WEBHOOK,
+            recipient_config_json='{"target": "https://example.com/webhook"}',
+        ),
+        NotificationContent(
+            name="report",
+            header_data=mock_header_data,
+            # to_json can't decode a non-UTF-8 value, e.g. from a BLOB column.
+            embedded_data=pd.DataFrame({"value": [b"\xff\xfe"]}),
+        ),
     )
+    mocker.patch(
+        "superset.reports.notifications.webhook.feature_flag_manager.is_feature_enabled",
+        return_value=True,
+    )
+    mocker.patch.object(notification, "_validate_webhook_url")
+    requester = mocker.patch(
+        "superset.reports.notifications.webhook.get_ssrf_safe_requester"
+    ).return_value
+    requester.post.return_value.status_code = 200
+
+    with pytest.raises(NotificationParamException, match="could not be serialized"):
+        notification.send()
+
+    requester.post.assert_not_called()
+
+
+def test_get_req_payload_embedded_data_propagates_soft_time_limit(
+    mocker: MockerFixture, mock_header_data: HeaderDataType
+) -> None:
+    """The task's soft time limit isn't reported as a serialization failure."""
+    from superset.reports.models import ReportRecipients, ReportRecipientType
+    from superset.reports.notifications.base import NotificationContent
+
+    mocker.patch.object(pd.DataFrame, "to_json", side_effect=SoftTimeLimitExceeded())
     notification = WebhookNotification(
         ReportRecipients(type=ReportRecipientType.WEBHOOK),
         NotificationContent(
-            name="report", header_data=mock_header_data, embedded_data=df
+            name="report",
+            header_data=mock_header_data,
+            embedded_data=pd.DataFrame({"value": [1]}),
         ),
     )
 
-    payload = notification._get_req_payload()
-
-    assert payload["embedded_data"] is None
-    assert payload["name"] == "report"
+    with pytest.raises(SoftTimeLimitExceeded):
+        notification._get_req_payload()
 
 
 def test_send_multipart_encodes_embedded_data_as_json(

@@ -22,6 +22,7 @@ from urllib.parse import urlparse
 import backoff
 import pandas as pd
 import requests
+from celery.exceptions import SoftTimeLimitExceeded
 from flask import current_app
 from flask_babel import gettext as __
 from urllib3.exceptions import NewConnectionError
@@ -97,10 +98,11 @@ def _serialize_embedded_data(df: pd.DataFrame | None) -> dict[str, Any] | None:
     JSON-safe ``{"columns": [...], "index": [...], "data": [[...], ...]}`` object
     (pandas' "split" layout). Multi-level labels are flattened the same way the
     Slack message does it, nulls become ``null`` and dates become ISO strings.
-    Floats keep 15 significant digits (``to_json`` rounds to 10 decimals by
-    default). A table that can't be serialized is logged and sent as ``null``,
-    so the failure stays local to this webhook and other recipients still get
-    the report.
+    Floats keep 15 decimal places, the most ``to_json`` supports (it rounds to
+    10 by default), so longer ones are still rounded.
+
+    :raises NotificationParamException: if the table can't be serialized. The
+        report command records it for this recipient and goes on to the others.
     """
     if df is None:
         return None
@@ -111,9 +113,13 @@ def _serialize_embedded_data(df: pd.DataFrame | None) -> dict[str, Any] | None:
         return json.loads(
             df.to_json(orient="split", date_format="iso", double_precision=15)
         )
-    except Exception:  # pylint: disable=broad-except
+    except SoftTimeLimitExceeded:
+        raise
+    except Exception as ex:
         logger.exception("Could not serialize the embedded table for the webhook")
-        return None
+        raise NotificationParamException(
+            "Webhook failed: the report's table could not be serialized."
+        ) from ex
 
 
 class WebhookNotification(BaseNotification):
