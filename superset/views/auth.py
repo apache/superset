@@ -52,12 +52,14 @@ class SupersetAuthView(BaseSupersetView, AuthView):
         #
         # ``@has_access`` flashes "Access is Denied" before sending a
         # logged-out user here. That message is dropped whatever the auth
-        # type, since the user is only being asked to sign in.
+        # type, since the user is only being asked to sign in. Each flash is
+        # unpacked before comparing: session backends that serialize to plain
+        # JSON return it as a ``[category, message]`` list, not a tuple.
         access_denied = ("danger", str(FLAMSG_ERR_SEC_ACCESS_DENIED))
         auth_messages = [
-            flashed
-            for flashed in get_flashed_messages(with_categories=True)
-            if flashed != access_denied
+            (category, message)
+            for category, message in get_flashed_messages(with_categories=True)
+            if (category, message) != access_denied
         ]
 
         # With a single OAuth provider there is nothing to choose, so go

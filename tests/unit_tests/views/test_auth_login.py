@@ -316,6 +316,48 @@ def test_login_page_keeps_other_flash_next_to_access_denied(
 
 
 @pytest.mark.parametrize("app", [SINGLE_OAUTH_PROVIDER], indirect=True)
+def test_login_page_redirects_with_list_shaped_access_denied_flash(
+    client: FlaskClient,
+) -> None:
+    """A flash stored as a list is still recognized as "Access is Denied".
+
+    Session backends that serialize to plain JSON (server-side sessions) hand
+    each flash back as a ``[category, message]`` list instead of a tuple.
+    """
+    with client.session_transaction() as session:
+        session["_flashes"] = [["danger", str(FLAMSG_ERR_SEC_ACCESS_DENIED)]]
+
+    response = client.get("/login/?next=/dashboard/list/")
+
+    assert response.status_code == 302
+    location = urlsplit(response.headers["Location"])
+    assert location.path == "/login/google"
+    assert parse_qs(location.query) == {"next": ["/dashboard/list/"]}
+    with client.session_transaction() as session:
+        assert "_flashes" not in session
+
+
+@pytest.mark.parametrize("app", AUTH_TYPES_WITH_LOGIN_PAGE, indirect=True)
+def test_login_page_drops_list_shaped_access_denied_flash(
+    client: FlaskClient,
+) -> None:
+    """A list-shaped "Access is Denied" is dropped; other messages still render."""
+    with client.session_transaction() as session:
+        session["_flashes"] = [
+            ["danger", str(FLAMSG_ERR_SEC_ACCESS_DENIED)],
+            ["warning", "Invalid login. Please try again."],
+        ]
+
+    response = client.get("/login/")
+
+    assert response.status_code == 200
+    assert str(FLAMSG_ERR_SEC_ACCESS_DENIED).encode() not in response.data
+    assert b"Invalid login. Please try again." in response.data
+    with client.session_transaction() as session:
+        assert "_flashes" not in session
+
+
+@pytest.mark.parametrize("app", [SINGLE_OAUTH_PROVIDER], indirect=True)
 def test_login_page_redirects_authenticated_user_to_index(
     app: SupersetApp, client: FlaskClient, mocker: MockerFixture
 ) -> None:
