@@ -114,6 +114,9 @@ def _restore_context(entity: MagicMock) -> Iterator[None]:
     query.filter_by.return_value = query
     query.with_for_update.return_value = query
     query.one_or_none.return_value = entity
+    # The snapshot-identity check queries the version row through
+    # filter(...).one_or_none(); no snapshot row means nothing to refuse.
+    query.filter.return_value.one_or_none.return_value = None
     with (
         _validate_context(entity),
         patch("superset.commands.version_restore.db.session.query", return_value=query),
