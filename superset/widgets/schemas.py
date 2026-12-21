@@ -19,7 +19,9 @@
 from marshmallow import fields, Schema, validate
 
 widget_type_description = (
-    "The namespaced id of the registered widget this is an instance of."
+    "The namespaced id of the registered widget this is an instance of. It "
+    "can't be a structural type, a container or text such as `tab` or "
+    "`filter.bar`: a canvas stores those on their placement."
 )
 schema_version_description = (
     "The version of the widget's schema that the props conform to."

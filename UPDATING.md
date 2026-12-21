@@ -53,6 +53,11 @@ assists people when migrating to a new version.
   role reads it with `can_read` on `Widget`. Saved widgets, their APIs and their MCP
   tools can also be turned on without Canvas, through the new `WIDGETS` feature flag;
   `CANVAS` still turns them on.
+- The widget API (`POST /api/v1/widget/` and `PUT /api/v1/widget/<uuid>`) refuses
+  structural widget types with a 422 naming the type: `markdown`, `group`, `tabs`,
+  `tab`, `filter.bar`, and any extension type whose `behavior.structural` is set. A
+  canvas stores those on their placement, so a saved widget can't be one. A saved
+  widget of such a type can still be read and deleted, but no longer changed.
 - `BaseTemplateProcessor.process_template` and `NoOpTemplateProcessor.process_template`
   now take the template text as a positional-only argument
   (`process_template(self, sql, /, **kwargs)`), so template parameters named

@@ -17414,7 +17414,7 @@
             "type": "array"
           },
           "widget_type": {
-            "description": "The namespaced id of the registered widget this is an instance of.",
+            "description": "The namespaced id of the registered widget this is an instance of. It can't be a structural type, a container or text such as `tab` or `filter.bar`: a canvas stores those on their placement.",
             "maxLength": 250,
             "minLength": 1,
             "type": "string"

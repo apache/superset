@@ -35,7 +35,11 @@ from superset.daos.widget import WidgetDAO
 from superset.exceptions import SupersetSecurityException
 from superset.utils.decorators import on_error, transaction
 from superset.widgets.models import Widget
-from superset.widgets.validation import entity_props, WidgetContentError
+from superset.widgets.validation import (
+    check_entity_type,
+    entity_props,
+    WidgetContentError,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -97,7 +101,13 @@ class UpdateWidgetCommand(UpdateMixin, BaseCommand):
 
         exceptions: list[ValidationError] = []
         compute_subjects(self._model, self._properties, exceptions)
-        self._validate_props(self._model, exceptions)
+        try:
+            # Whatever the change, even one that leaves the props alone.
+            check_entity_type(self._model.widget_type)
+        except WidgetContentError as ex:
+            exceptions.append(ValidationError(ex.messages, field_name=ex.field_name))
+        else:
+            self._validate_props(self._model, exceptions)
         if exceptions:
             raise WidgetInvalidError(exceptions=exceptions)
 
