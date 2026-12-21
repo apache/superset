@@ -442,6 +442,10 @@ class CSVReader(BaseDataReader):
         whose days are all 12 or less is read month first, and the next chunk
         day first, which swaps day and month without any error.
 
+        Only the date columns are read, as text and chunk by chunk, until each
+        one has a value, so a date column that is empty at the top of the file
+        still gets a format.
+
         :param file: The uploaded file; it is put back where it was
         :param kwargs: pd.read_csv arguments, including ``chunksize``
         :return: A format for each date column that has one
@@ -453,28 +457,31 @@ class CSVReader(BaseDataReader):
         sample_kwargs = {
             key: value
             for key, value in kwargs.items()
-            if key
-            not in ("chunksize", "iterator", "parse_dates", "index_col", "usecols")
+            if key not in ("iterator", "parse_dates", "index_col", "usecols")
         }
         sample_kwargs["dtype"] = "str"
-        sample_kwargs["nrows"] = min(
-            rows for rows in (kwargs["chunksize"], kwargs.get("nrows")) if rows
-        )
+        sample_kwargs["usecols"] = lambda column: column in date_columns
         start = file.stream.tell()
-        sample = pd.read_csv(filepath_or_buffer=file.stream, **sample_kwargs)
-        file.seek(start)
 
         formats = {}
-        for column in date_columns:
-            if column not in sample.columns:
-                continue
-            values = sample[column].dropna()
-            if values.empty:
-                continue
-            if date_format := guess_datetime_format(
-                values.iloc[0], dayfirst=kwargs.get("dayfirst", False)
-            ):
-                formats[column] = date_format
+        missing = list(date_columns)
+        with pd.read_csv(filepath_or_buffer=file.stream, **sample_kwargs) as reader:
+            for chunk in reader:
+                for column in list(missing):
+                    if column not in chunk.columns:
+                        missing.remove(column)
+                        continue
+                    values = chunk[column].dropna()
+                    if values.empty:
+                        continue
+                    missing.remove(column)
+                    if date_format := guess_datetime_format(
+                        values.iloc[0], dayfirst=kwargs.get("dayfirst", False)
+                    ):
+                        formats[column] = date_format
+                if not missing:
+                    break
+        file.seek(start)
         return formats
 
     @staticmethod

@@ -1597,3 +1597,30 @@ def test_csv_reader_dates_survive_encoding_retry(small_chunks):
 
     assert df["name"].iloc[0] == "caf\xe90"
     assert df["day"].iloc[14] == pd.Timestamp("2024-01-15")
+
+
+def test_csv_reader_guesses_date_format_after_empty_first_chunk(small_chunks):
+    """
+    A date column that is empty in the whole first chunk still gets one format
+    for the file, guessed from its first value further down. Otherwise each
+    later chunk guesses its own format and some dates get day and month swapped.
+    """
+    days = [f"{day:02d}/02/2024" for day in range(1, 11)]  # 01/02 .. 10/02
+    days += [f"{day:02d}/02/2024" for day in range(13, 23)]  # 13/02 .. 22/02
+    data = [["value", "day"]] + [[str(i), ""] for i in range(10)]
+    data += [[str(i), day] for i, day in enumerate(days, start=10)]
+
+    df = CSVReader(
+        options=CSVReaderOptions(column_dates=["day"]),
+    ).file_to_dataframe(create_csv_file(data))
+    # Without "day first", the dates don't all fit one format, so they stay
+    # as text; none of them is silently swapped
+    assert df["day"].iloc[:10].isna().all()
+    assert df["day"].iloc[10:].tolist() == days
+
+    df = CSVReader(
+        options=CSVReaderOptions(column_dates=["day"], day_first=True),
+    ).file_to_dataframe(create_csv_file(data))
+    assert pd.api.types.is_datetime64_any_dtype(df["day"])
+    assert df["day"].iloc[:10].isna().all()
+    assert [d.strftime("%d/%m/%Y") for d in df["day"].iloc[10:]] == days
