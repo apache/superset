@@ -522,7 +522,7 @@ def test_dry_run_reports_but_writes_nothing() -> None:
 
 
 def test_vote_moves_the_discussion_to_stage_04_without_labels() -> None:
-    gh = FakeGitHub()
+    gh = FakeGitHub(current={1: (False, STAGE_03)})
     steward = make_steward(gh=gh)
     sip = make_issue(1, SIP_TITLE, category=STAGE_03)
     steward.now = 0
@@ -533,6 +533,30 @@ def test_vote_moves_the_discussion_to_stage_04_without_labels() -> None:
     )
     assert "addLabelsToLabelable" not in gh.names()
     assert "addDiscussionComment" in gh.names()
+
+
+def test_sip_moved_further_meanwhile_is_not_moved_back() -> None:
+    # A committer moved the SIP to Stage 06 after the run read it in Stage 03.
+    gh = FakeGitHub(current={1: (False, STAGE_06)})
+    steward = make_steward(gh=gh)
+    steward.now = 0
+    sip = make_issue(1, SIP_TITLE, category=STAGE_03)
+    steward.advance_stages({1: sip}, [VOTE])
+    assert gh.writes == []
+    assert sip.category == STAGE_06
+
+
+def test_sip_moved_partway_meanwhile_still_moves_forward() -> None:
+    gh = FakeGitHub(current={1: (False, STAGE_03)})
+    steward = make_steward(gh=gh)
+    steward.now = 365 * 86400
+    steward.advance_stages({1: make_issue(1, SIP_TITLE, category=STAGE_02)}, [VOTE])
+    assert gh.writes == [
+        (
+            "updateDiscussion",
+            {"discussionId": "D_1", "categoryId": CATEGORY_IDS[STAGE_04]},
+        )
+    ]
 
 
 def test_stage_01_draft_with_a_matching_thread_stays_put() -> None:
@@ -548,7 +572,7 @@ def test_stage_01_draft_with_a_matching_thread_stays_put() -> None:
 
 
 def test_stage_02_sip_with_a_matching_thread_advances() -> None:
-    gh = FakeGitHub()
+    gh = FakeGitHub(current={1: (False, STAGE_02)})
     steward = make_steward(gh=gh)
     steward.now = 0
     steward._collect_evidence = lambda sips, emails: {1: {1: (VOTE, None)}}
@@ -572,7 +596,10 @@ def test_unnumbered_stage_02_sip_waits_for_its_number() -> None:
 
 def test_comment_is_not_repeated() -> None:
     marker = "<!-- sip-steward:stage=voting -->"
-    gh = FakeGitHub(comments=[{"body": marker, "author": {"login": "github-actions"}}])
+    gh = FakeGitHub(
+        comments=[{"body": marker, "author": {"login": "github-actions"}}],
+        current={1: (False, STAGE_03)},
+    )
     steward = make_steward(gh=gh)
     steward.now = 0
     steward.advance_stages({1: make_issue(1, SIP_TITLE, category=STAGE_03)}, [VOTE])
@@ -580,7 +607,7 @@ def test_comment_is_not_repeated() -> None:
 
 
 def test_approved_sip_moves_to_stage_05_and_stays_open() -> None:
-    gh = FakeGitHub()
+    gh = FakeGitHub(current={1: (False, STAGE_04)})
     steward = make_steward(gh=gh)
     result = make_result("r" * 32, "passed")
     steward._collect_evidence = lambda sips, emails: {1: {2: (result, VOTE)}}
@@ -601,7 +628,7 @@ def test_missing_stage_comment_is_retried_without_moving_again() -> None:
 
 
 def test_old_threads_move_quietly() -> None:
-    gh = FakeGitHub()
+    gh = FakeGitHub(current={1: (False, STAGE_03)})
     steward = make_steward(gh=gh)
     steward.now = 365 * 86400
     steward.advance_stages({1: make_issue(1, SIP_TITLE, category=STAGE_03)}, [VOTE])

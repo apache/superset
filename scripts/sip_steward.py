@@ -977,9 +977,35 @@ class Steward:
             have = current_stage(sip.category)
             if target < have:
                 continue  # stages only move forward
+            if target > have and not self.still_movable(sip, target):
+                continue
+            have = current_stage(sip.category)
             # Already there: only post the stage comment if an earlier run
             # moved the SIP but failed before commenting.
             self.move(sip, target, stages, relocate=target > have)
+
+    def refresh(self, sip: Discussion) -> tuple[bool, str]:
+        """(closed, category slug) as GitHub has them now."""
+        current = self.gh.graphql(
+            REFRESH_QUERY, {**self._repo_vars(), "number": sip.number}
+        )["repository"]["discussion"]
+        return bool(current["closed"]), (current.get("category") or {}).get(
+            "slug", ""
+        )
+
+    def still_movable(self, sip: Discussion, target: int) -> bool:
+        """Re-read a SIP right before moving it: a human may have moved it since
+        the run started, and stages only move forward."""
+        closed, category = self.refresh(sip)
+        if closed or category == sip.category:
+            return not closed
+        sip.category = category
+        if category not in SIP_CATEGORIES or category == DRAFT_CATEGORY:
+            self.report.attention.append(
+                f"#{sip.number} moved to `{category}` during the run; left alone"
+            )
+            return False
+        return target >= current_stage(category)
 
     @staticmethod
     def _unrelated_thread(
@@ -1099,13 +1125,8 @@ class Steward:
             if not sip.is_open or not reason:
                 continue
             # Someone may have moved it back since the run started.
-            current = self.gh.graphql(
-                REFRESH_QUERY, {**self._repo_vars(), "number": sip.number}
-            )["repository"]["discussion"]
-            if (
-                current["closed"]
-                or (current.get("category") or {}).get("slug") != sip.category
-            ):
+            closed, category = self.refresh(sip)
+            if closed or category != sip.category:
                 continue
             self.report.actions.append(f"#{sip.number}: close as {reason.lower()}")
             self._write(CLOSE_MUTATION, {"discussionId": sip.id, "reason": reason})
