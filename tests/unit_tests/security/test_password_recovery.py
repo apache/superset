@@ -47,6 +47,7 @@ from superset.commands.security.exceptions import (
     PasswordRecoveryInvalidTokenError,
 )
 from superset.commands.security.password_recovery import (
+    AdminRequestPasswordRecoveryCommand,
     RequestPasswordRecoveryCommand,
     ResetPasswordWithTokenCommand,
 )
@@ -61,6 +62,7 @@ from superset.security.password_change import (
     password_change_required,
     set_password_must_change,
 )
+from superset.subjects.models import Subject
 from superset.utils import json
 
 OLD_PASSWORD = "Original-Passw0rd!"  # noqa: S105
@@ -150,6 +152,11 @@ def users() -> Iterator[dict[str, User]]:
         KeyValueEntry.resource.in_(RESOURCES)
     ).delete(synchronize_session=False)
     db.session.query(UserAttribute).filter(UserAttribute.user_id.in_(ids)).delete(
+        synchronize_session=False
+    )
+    # A password reset syncs a subject row for the account, stamped with
+    # whoever was signed in; it would otherwise block deleting that user.
+    db.session.query(Subject).filter(Subject.user_id.in_(ids)).delete(
         synchronize_session=False
     )
     for user in db.session.query(User).filter(User.id.in_(ids)).all():
@@ -1269,8 +1276,10 @@ def test_admin_request_retry_after_a_failed_send(
     client: Any,
     mocker: MockerFixture,
 ) -> None:
-    """A failed send must not leave the cooldown behind: the retry the
-    error message asks for would otherwise be refused with a 429."""
+    """A definitely-undelivered send must not leave the cooldown or the
+    token behind: the retry the error message asks for would otherwise be
+    refused with a 429, and nobody received the first link. An explicit
+    SMTP refusal (here, rejected credentials) proves nondelivery."""
     admin = users["db"]
     target = users["target"]
     _login_as(client, admin)
@@ -1279,7 +1288,7 @@ def test_admin_request_retry_after_a_failed_send(
     def _fail_once(to: str, subject: str, html: str) -> None:
         attempts.append(to)
         if len(attempts) == 1:
-            raise smtplib.SMTPException("SMTP down")
+            raise smtplib.SMTPAuthenticationError(535, "bad credentials")
         sent_emails.append({"to": to, "subject": subject, "html": html})
 
     mocker.patch.object(password_recovery, "send_email", side_effect=_fail_once)
@@ -1318,6 +1327,113 @@ def test_admin_request_retry_after_a_failed_send(
         )
     ]
     assert outcomes == ["sent", "failed"]
+
+
+def test_admin_request_keeps_the_token_when_delivery_is_ambiguous(
+    recovery_enabled: None,
+    users: dict[str, User],
+    sent_emails: list[dict[str, str]],
+    client: Any,
+    mocker: MockerFixture,
+) -> None:
+    """A lost SMTP acknowledgement does not prove nondelivery: the server
+    may have queued the email, so its token is retained and the link in it
+    keeps working. The cooldown is still cleared for the retry."""
+    admin = users["db"]
+    target = users["target"]
+    _login_as(client, admin)
+    attempts: list[dict[str, str]] = []
+
+    def _queue_then_lose_ack(to: str, subject: str, html: str) -> None:
+        attempts.append({"to": to, "subject": subject, "html": html})
+        if len(attempts) == 1:
+            raise smtplib.SMTPServerDisconnected("connection lost after DATA")
+        sent_emails.append({"to": to, "subject": subject, "html": html})
+
+    mocker.patch.object(
+        password_recovery, "send_email", side_effect=_queue_then_lose_ack
+    )
+
+    first = _admin_request(client, target.id)
+    assert first.status_code == 500
+    assert "could not be sent" in first.json["message"]
+    # The possibly-delivered link's token survives; the cooldown does not.
+    assert len(_token_entries()) == 1
+    assert (
+        KeyValueDAO.get_entry(
+            KeyValueResource.PASSWORD_RECOVERY_THROTTLE,
+            password_recovery.throttle_key(target.email),
+        )
+        is None
+    )
+
+    second = _admin_request(client, target.id)
+    assert second.status_code == 200
+    assert len(sent_emails) == 1
+    assert len(_token_entries()) == 2
+
+    # The first email did arrive after all, and its link still works. The
+    # recipient follows it signed out, as they cannot sign in.
+    first_token = _token_from(attempts[0])
+    anonymous = client.application.test_client()
+    reset = anonymous.post(
+        RESET_URL, json={"token": first_token, "password": NEW_PASSWORD}
+    )
+    assert reset.status_code == 200
+
+
+def test_admin_request_failed_send_keeps_a_newer_sends_cooldown(
+    recovery_enabled: None,
+    users: dict[str, User],
+    sent_emails: list[dict[str, str]],
+    client: Any,
+    mocker: MockerFixture,
+) -> None:
+    """A slow send that fails after a newer send succeeded must not delete
+    the newer send's cooldown: cleanup is scoped to its own issuance
+    generation, even though both rows share the address key."""
+    admin = users["db"]
+    target = users["target"]
+    _login_as(client, admin)
+    attempts: list[str] = []
+
+    def _slow_failure(to: str, subject: str, html: str) -> None:
+        attempts.append(to)
+        if len(attempts) > 1:
+            # The newer send, issued while the first was stuck in SMTP.
+            sent_emails.append({"to": to, "subject": subject, "html": html})
+            return
+        # The first send outlasts its own cooldown, a second admin request
+        # replaces the row and succeeds, and only then does the first fail.
+        entry = KeyValueDAO.get_entry(
+            KeyValueResource.PASSWORD_RECOVERY_THROTTLE,
+            password_recovery.throttle_key(target.email),
+        )
+        assert entry is not None
+        entry.expires_on = datetime.now() - timedelta(seconds=1)
+        db.session.commit()
+        AdminRequestPasswordRecoveryCommand(target.id, admin.id).run()
+        raise smtplib.SMTPAuthenticationError(535, "bad credentials")
+
+    mocker.patch.object(password_recovery, "send_email", side_effect=_slow_failure)
+
+    first = _admin_request(client, target.id)
+    assert first.status_code == 500
+    # Only the newer send's email went out, and only its token remains.
+    assert len(sent_emails) == 1
+    assert len(_token_entries()) == 1
+
+    # The newer send's cooldown survived the first send's cleanup, so a
+    # third request inside it is still throttled.
+    entry = KeyValueDAO.get_entry(
+        KeyValueResource.PASSWORD_RECOVERY_THROTTLE,
+        password_recovery.throttle_key(target.email),
+    )
+    assert entry is not None
+    assert not entry.is_expired()
+    third = _admin_request(client, target.id)
+    assert third.status_code == 429
+    assert len(sent_emails) == 1
 
 
 def test_admin_request_requires_sign_in(

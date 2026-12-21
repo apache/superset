@@ -30,9 +30,11 @@ from __future__ import annotations
 
 import hmac
 import logging
+import smtplib
 from datetime import datetime, timedelta
 from types import SimpleNamespace
 from typing import Any, Callable, Optional
+from uuid import uuid4
 
 from flask import current_app
 from flask_babel import gettext as _
@@ -78,6 +80,30 @@ def _send_now(task: Callable[[], None]) -> None:
     task()
 
 
+def _delivery_may_have_happened(exc: BaseException) -> bool:
+    """Whether a failed send might still have delivered the email.
+
+    An explicit SMTP refusal proves nondelivery: the server answered and
+    rejected the greeting, the credentials, the sender, the recipient or the
+    message itself, so nothing was queued. A dropped connection proves
+    nothing of the sort: the server can queue the message and lose the final
+    acknowledgement, so disconnects, timeouts and other transport errors are
+    ambiguous, as is a bare ``SMTPException`` that carries no refusal. Any
+    other exception is raised while rendering or building the message,
+    before the transport is reached, so the email was definitely not sent.
+    """
+    if isinstance(
+        exc,
+        (
+            smtplib.SMTPResponseException,
+            smtplib.SMTPRecipientsRefused,
+            smtplib.SMTPNotSupportedError,
+        ),
+    ):
+        return False
+    return isinstance(exc, OSError)
+
+
 def _log_event(action: str, payload: dict[str, Any]) -> None:
     # pylint: disable=import-outside-toplevel
     from superset.security.manager import _log_audit_event
@@ -109,7 +135,7 @@ class RequestPasswordRecoveryCommand(BaseCommand):
         base_url = password_recovery.reset_base_url()
         user = password_recovery.find_user_by_email(self._email)
         eligible = password_recovery.is_eligible(user) and base_url is not None
-        throttled, token = self._issue(user if eligible else None)
+        throttled, token, _generation = self._issue(user if eligible else None)
         if token is not None:
             # Render the email on every non-throttled path, sent or not, so an
             # eligible account costs no more inline work than a missing one.
@@ -139,12 +165,16 @@ class RequestPasswordRecoveryCommand(BaseCommand):
         )
 
     @transaction()
-    def _issue(self, user: Any) -> tuple[bool, Optional[str]]:
+    def _issue(self, user: Any) -> tuple[bool, Optional[str], Optional[str]]:
         """Record the resend cooldown and, for an eligible ``user``, a token.
 
         Returns whether the address is still cooling down and, when it is not,
-        a raw token (only ever held in memory). The token is only stored, and
-        so only usable, when ``user`` is given.
+        a raw token (only ever held in memory) and the cooldown's issuance
+        generation. The generation is stored in the cooldown row so a failed
+        send can later remove only its own row: the key is the address, and
+        by the time a slow send fails its row may have expired and been
+        replaced by a newer send's. The token is only stored, and so only
+        usable, when ``user`` is given.
         """
         now = datetime.now()
         # Sweep on write, as the PKCE verifier store does: the scheduled
@@ -155,7 +185,8 @@ class RequestPasswordRecoveryCommand(BaseCommand):
 
         cooldown_key = password_recovery.throttle_key(self._email)
         if KeyValueDAO.get_entry(THROTTLE_RESOURCE, cooldown_key) is not None:
-            return True, None
+            return True, None, None
+        generation = uuid4().hex
         try:
             # A concurrent request for the same address can win this insert
             # (the key is unique); it then holds the cooldown, so treat this
@@ -163,14 +194,14 @@ class RequestPasswordRecoveryCommand(BaseCommand):
             with db.session.begin_nested():
                 KeyValueDAO.create_entry(
                     resource=THROTTLE_RESOURCE,
-                    value={},
+                    value={"generation": generation},
                     codec=CODEC,
                     key=cooldown_key,
                     expires_on=now
                     + timedelta(seconds=password_recovery.resend_cooldown_seconds()),
                 )
         except IntegrityError:
-            return True, None
+            return True, None, None
 
         # Without an eligible ``user`` the same token work runs against a decoy
         # account and the insert is rolled back, so both branches cost the same
@@ -194,7 +225,7 @@ class RequestPasswordRecoveryCommand(BaseCommand):
             savepoint.rollback()  # pylint: disable=consider-using-transaction
         else:
             savepoint.commit()  # pylint: disable=consider-using-transaction
-        return False, token
+        return False, token, generation
 
     def _send(self, user: Any, reset_url: str) -> None:
         """Render the email and, for an eligible ``user``, hand it to dispatch.
@@ -270,19 +301,33 @@ class AdminRequestPasswordRecoveryCommand(RequestPasswordRecoveryCommand):
         self._user = user
         self._email = user.email
 
-    def _clear_failed_attempt(self, token: str) -> None:
-        """Drop the cooldown and the undelivered token of a failed send.
+    def _clear_failed_attempt(
+        self, token: str, generation: Optional[str], *, retain_token: bool
+    ) -> None:
+        """Drop this attempt's cooldown after a failed send.
 
-        The link never reached anyone, so the token is useless, and the
-        cooldown would refuse the retry the failure message asks for.
+        The cooldown would refuse the retry the failure message asks for,
+        but only this issuance's row may go: a slow send can fail after its
+        cooldown expired and a newer send replaced the row under the same
+        address key, and removing that row would let another email inside
+        the newer send's cooldown. The token goes too when the failure
+        proves the link never reached anyone; when delivery is ambiguous
+        (see ``_delivery_may_have_happened``) the email may still arrive,
+        so its token is retained and the link in it keeps working.
         A failure here must not mask the send error, so the caller logs
         it and carries on with the original failure.
         """
         try:
-            KeyValueDAO.delete_entry(
-                THROTTLE_RESOURCE, password_recovery.throttle_key(self._email)
-            )
-            KeyValueDAO.delete_entry(TOKEN_RESOURCE, password_recovery.token_key(token))
+            if generation is not None:
+                KeyValueDAO.delete_entry_if_value_matches(
+                    THROTTLE_RESOURCE,
+                    password_recovery.throttle_key(self._email),
+                    CODEC.encode({"generation": generation}),
+                )
+            if not retain_token:
+                KeyValueDAO.delete_entry(
+                    TOKEN_RESOURCE, password_recovery.token_key(token)
+                )
         except Exception:  # pylint: disable=broad-except
             logger.warning(
                 "Could not clear the cooldown after a failed admin "
@@ -312,7 +357,7 @@ class AdminRequestPasswordRecoveryCommand(RequestPasswordRecoveryCommand):
             raise PasswordRecoveryFailedError(
                 _("Password recovery is not fully configured; no reset link was sent.")
             )
-        throttled, token = self._issue(self._user)
+        throttled, token, generation = self._issue(self._user)
         if throttled:
             _log_event(
                 "PasswordRecoveryRequested",
@@ -331,11 +376,17 @@ class AdminRequestPasswordRecoveryCommand(RequestPasswordRecoveryCommand):
                 # The send runs inline for the admin endpoint, so a delivery
                 # failure is reported instead of being logged as "sent". The
                 # token and the resend cooldown were already committed by
-                # _issue, so clear both: the link was never delivered, and
-                # leaving the cooldown would refuse the retry the error
-                # message below asks for. The audit event logged right after
-                # this commits the deletes.
-                self._clear_failed_attempt(token)
+                # _issue. Clear this issuance's cooldown either way, since
+                # leaving it would refuse the retry the error message below
+                # asks for; clear the token only when the failure proves
+                # nondelivery, because an ambiguous failure may still put a
+                # working link in the recipient's inbox. The audit event
+                # logged right after this commits the deletes.
+                self._clear_failed_attempt(
+                    token,
+                    generation,
+                    retain_token=_delivery_may_have_happened(ex),
+                )
                 logger.warning(
                     "Failed to send admin-requested password reset email to user %s",
                     self._user.id,

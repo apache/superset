@@ -791,15 +791,24 @@ class PasswordRecoveryRestApi(BaseSupersetApi):
                         type: string
             400:
               description: >-
-                The user cannot receive a reset link (no email address, no
-                local password, or an inactive account)
+                The request is invalid, with ``message`` mapping field
+                names to their error lists (for example a missing or
+                invalid ``user_id``), or the user cannot receive a reset
+                link (no email address, no local password, or an inactive
+                account), with ``message`` as a string
               content:
                 application/json:
                   schema:
                     type: object
                     properties:
                       message:
-                        type: string
+                        oneOf:
+                          - type: string
+                          - type: object
+                            additionalProperties:
+                              type: array
+                              items:
+                                type: string
             401:
               $ref: '#/components/responses/401'
             403:

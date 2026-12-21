@@ -308,6 +308,58 @@ test('sends only one reset email when the send button is clicked twice', async (
   });
 });
 
+test('a slow reset request does not close another user dialog', async () => {
+  enablePasswordRecovery();
+  let finishReset: () => void = () => {};
+  const resetDone = new Promise<void>(resolve => {
+    finishReset = resolve;
+  });
+  fetchMock.removeRoute('admin-password-reset');
+  fetchMock.post(
+    adminPasswordResetEndpoint,
+    () =>
+      resetDone.then(() => ({
+        message: 'A password reset link has been sent to the user.',
+      })),
+    { name: 'admin-password-reset' },
+  );
+  await renderAndWait();
+
+  const table = screen.getByRole('table');
+  const [firstAction, secondAction] = within(table).queryAllByTestId(
+    'user-list-reset-password-action',
+  );
+  fireEvent.click(firstAction);
+  const firstDialogText = screen.getByRole('dialog').textContent;
+  fireEvent.click(screen.getByRole('button', { name: 'Send email' }));
+  await waitFor(() => {
+    expect(
+      fetchMock.callHistory.calls(adminPasswordResetEndpoint),
+    ).toHaveLength(1);
+  });
+
+  // Cancel still works while the request is in flight; opening the second
+  // user's dialog must not inherit the first request's spinner, and its
+  // completion must not close this dialog.
+  fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+  fireEvent.click(secondAction);
+  expect(screen.getByText('Send password reset email?')).toBeInTheDocument();
+  const secondDialogText = screen.getByRole('dialog').textContent;
+  expect(secondDialogText).not.toEqual(firstDialogText);
+  expect(screen.getByRole('button', { name: 'Send email' })).toBeDisabled();
+
+  await act(async () => {
+    finishReset();
+  });
+
+  expect(screen.getByText('Send password reset email?')).toBeInTheDocument();
+  expect(screen.getByRole('dialog').textContent).toEqual(secondDialogText);
+  await waitFor(() => {
+    expect(screen.getByRole('button', { name: 'Send email' })).toBeEnabled();
+  });
+  expect(mockToasts.addSuccessToast).toHaveBeenCalledTimes(1);
+});
+
 test('shows an error toast when the reset request fails', async () => {
   enablePasswordRecovery();
   mockAdminResetResponse({

@@ -104,7 +104,10 @@ function UsersList({ user }: UsersListProps) {
     useState<UserObject | null>(null);
   const [userCurrentlyResetting, setUserCurrentlyResetting] =
     useState<UserObject | null>(null);
-  const [isResettingPassword, setIsResettingPassword] = useState(false);
+  // The user whose reset request is in flight, if any. Scoped to that user
+  // so a slow request cannot close another user's dialog or lend it a
+  // spinner when the admin cancels and opens a different one meanwhile.
+  const [resettingUserId, setResettingUserId] = useState<number | null>(null);
   const [bulkDeleting, setBulkDeleting] = useState(false);
   const bootstrapData = getBootstrapData();
   const passwordRecoveryEnabled =
@@ -180,13 +183,17 @@ function UsersList({ user }: UsersListProps) {
   };
 
   const handlePasswordReset = async ({ id, email }: UserObject) => {
-    if (isResettingPassword) {
+    if (resettingUserId !== null) {
       return;
     }
-    setIsResettingPassword(true);
+    setResettingUserId(id);
     try {
       await requestAdminPasswordReset(id);
-      setUserCurrentlyResetting(null);
+      // Close only the dialog this request was started from; the admin may
+      // have cancelled it and opened another user's meanwhile.
+      setUserCurrentlyResetting(current =>
+        current?.id === id ? null : current,
+      );
       addSuccessToast(t('Password reset email sent to %s', email));
     } catch (error) {
       let errorMessage = t(
@@ -202,7 +209,7 @@ function UsersList({ user }: UsersListProps) {
       }
       addDangerToast(errorMessage);
     } finally {
-      setIsResettingPassword(false);
+      setResettingUserId(current => (current === id ? null : current));
     }
   };
 
@@ -628,7 +635,11 @@ function UsersList({ user }: UsersListProps) {
           }}
           primaryButtonName={t('Send email')}
           primaryButtonStyle="primary"
-          primaryButtonLoading={isResettingPassword}
+          primaryButtonLoading={resettingUserId === userCurrentlyResetting.id}
+          disablePrimaryButton={
+            resettingUserId !== null &&
+            resettingUserId !== userCurrentlyResetting.id
+          }
           show
           title={t('Send password reset email?')}
           destroyOnHidden
