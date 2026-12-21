@@ -1473,3 +1473,36 @@ class TestSetDbDefaultIsolation:
         engine = create_engine("sqlite://")
         self._run_against(engine, "sqlite:///superset.db")
         assert "isolation_level" not in engine.get_execution_options()
+
+
+def test_clear_cached_bootstrap_data_drops_a_previous_process_payload(
+    mocker: MockerFixture,
+) -> None:
+    """A restart with different configuration must not serve the payload the
+    previous process left in a shared cache."""
+    from superset.views.base import cached_common_bootstrap_data
+
+    cache = mocker.patch("superset.initialization.cache_manager")
+
+    SupersetAppInitializer.clear_cached_bootstrap_data()
+
+    cache.cache.delete_memoized.assert_called_once_with(cached_common_bootstrap_data)
+
+
+def test_clear_cached_bootstrap_data_survives_an_unreachable_cache(
+    mocker: MockerFixture,
+) -> None:
+    """Startup continues when the cache backend cannot be reached."""
+    cache = mocker.patch("superset.initialization.cache_manager")
+    cache.cache.delete_memoized.side_effect = RuntimeError("Redis unavailable")
+    logger = mocker.patch("superset.initialization.logger")
+
+    SupersetAppInitializer.clear_cached_bootstrap_data()
+
+    logger.warning.assert_called_once()
+    assert logger.warning.call_args[0][0] == (
+        "Failed to clear the cached bootstrap data: %s"
+    )
+    # Rendered, not the exception itself: a retained log record holding the
+    # exception would keep its traceback, and with it the app, alive.
+    assert logger.warning.call_args[0][1] == "Redis unavailable"

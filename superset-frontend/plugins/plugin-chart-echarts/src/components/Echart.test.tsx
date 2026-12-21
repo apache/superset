@@ -101,6 +101,7 @@ jest.mock('echarts/components', () => ({
   LegendComponent: 'LegendComponent',
   MarkAreaComponent: 'MarkAreaComponent',
   MarkLineComponent: 'MarkLineComponent',
+  MarkPointComponent: 'MarkPointComponent',
   TitleComponent: 'TitleComponent',
   ToolboxComponent: 'ToolboxComponent',
   TooltipComponent: 'TooltipComponent',
