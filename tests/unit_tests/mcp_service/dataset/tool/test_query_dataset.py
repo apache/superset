@@ -3686,6 +3686,44 @@ async def test_query_dataset_time_grain_rejects_stale_main_dttm_col(
 
 
 @pytest.mark.asyncio
+async def test_query_dataset_time_grain_rejects_double_bucket_with_time_range(
+    mcp_server: FastMCP,
+) -> None:
+    """Refuse time_grain when columns includes both grain_column and granularity."""
+    ds = _make_dataset(
+        columns=[
+            _make_column("category"),
+            _make_column("order_date", is_dttm=True),
+            _make_column("ship_date", is_dttm=True),
+        ],
+        main_dttm_col="order_date",
+    )
+    with (
+        patch.object(query_dataset_module, "resolve_dataset", return_value=ds),
+        patch.object(query_dataset_module, "execute_tabular_query") as execute_mock,
+    ):
+        async with Client(mcp_server) as client:
+            result = await client.call_tool(
+                "query_dataset",
+                {
+                    "request": {
+                        "dataset_id": 1,
+                        "metrics": ["count"],
+                        "columns": ["ship_date", "order_date"],
+                        "time_range": "2026-01-01 : 2026-04-01",
+                        "time_grain": "P1M",
+                    }
+                },
+            )
+
+    payload = json.loads(result.content[0].text)
+    assert payload["error_type"] == "ValidationError"
+    assert "would bucket both 'ship_date'" in payload["error"]
+    assert "'order_date'" in payload["error"]
+    execute_mock.assert_not_called()
+
+
+@pytest.mark.asyncio
 async def test_query_dataset_time_grain_with_time_range(
     mcp_server: FastMCP,
 ) -> None:

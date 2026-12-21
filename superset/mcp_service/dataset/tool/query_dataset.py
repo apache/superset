@@ -596,6 +596,19 @@ async def _query_dataset(  # noqa: C901
                     ),
                     error_type="ValidationError",
                 )
+            if (
+                granularity
+                and granularity != grain_column
+                and granularity in request.columns
+            ):
+                return DatasetError.create(
+                    error=(
+                        f"time_grain would bucket both '{grain_column}' and "
+                        f"the time_range column '{granularity}'. Set "
+                        "time_column to choose one."
+                    ),
+                    error_type="ValidationError",
+                )
             supported_grains = {
                 duration
                 for grain in dataset.get_time_grains()
