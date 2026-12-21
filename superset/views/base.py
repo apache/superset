@@ -23,9 +23,10 @@ import logging
 import os
 import re
 import traceback
+import unicodedata
 from datetime import datetime
 from typing import Any, Callable, cast
-from urllib.parse import SplitResult, urlsplit
+from urllib.parse import quote, SplitResult, urlsplit
 
 from flask import (
     abort,
@@ -45,7 +46,7 @@ from flask_appbuilder.security.sqla.models import User
 from flask_babel import get_locale, gettext as __
 from flask_jwt_extended.exceptions import NoAuthorizationError
 from flask_wtf.form import FlaskForm
-from sqlalchemy import and_, or_
+from sqlalchemy import or_
 from sqlalchemy.orm import Query
 from wtforms.fields.core import Field, UnboundField
 
@@ -76,6 +77,7 @@ from superset.themes.utils import (
 )
 from superset.translations.utils import get_language_pack_version
 from superset.utils import core as utils, json
+from superset.utils.file import sanitize_title
 from superset.utils.filters import get_dataset_access_filters
 from superset.utils.version import get_version_metadata, visible_version_metadata
 from superset.views.error_handling import json_error_response
@@ -179,10 +181,28 @@ def data_payload_response(payload_json: str, has_error: bool = False) -> FlaskRe
 def generate_download_headers(
     extension: str, filename: str | None = None
 ) -> dict[str, Any]:
-    filename = filename if filename else datetime.now().strftime("%Y%m%d_%H%M%S")
-    content_disp = f"attachment; filename={filename}.{extension}"
-    headers = {"Content-Disposition": content_disp}
-    return headers
+    raw_name = filename if filename else datetime.now().strftime("%Y%m%d_%H%M%S")
+    # Strip C0/C1 control characters (including CR/LF) to prevent header injection.
+    clean_name = sanitize_title(raw_name) or "export"
+    full_name = f"{clean_name}.{extension}"
+
+    if full_name.isascii():
+        quoted_name = full_name.replace("\\", "\\\\").replace('"', '\\"')
+        content_disp = f'attachment; filename="{quoted_name}"'
+    else:
+        normalized = unicodedata.normalize("NFKD", clean_name)
+        ascii_fallback = (
+            normalized.encode("ascii", "ignore").decode("ascii").strip() or "export"
+        )
+        quoted_fallback = f"{ascii_fallback}.{extension}".replace("\\", "\\\\").replace(
+            '"', '\\"'
+        )
+        utf8_name = quote(full_name, safe="")
+        content_disp = (
+            f"attachment; filename=\"{quoted_fallback}\"; filename*=UTF-8''{utf8_name}"
+        )
+
+    return {"Content-Disposition": content_disp}
 
 
 def deprecated(
@@ -433,14 +453,23 @@ def get_theme_bootstrap_data() -> dict[str, Any]:
     if enable_ui_admin:
         # Try to load themes from database
         default_theme_model = ThemeDAO.find_system_default()
-        dark_theme_model = ThemeDAO.find_system_dark()
 
         # Parse theme JSON from database models
         default_theme = _load_theme_from_model(
             default_theme_model, config_theme_default, ThemeMode.DEFAULT
         )
-        dark_theme = _load_theme_from_model(
-            dark_theme_model, config_theme_dark, ThemeMode.DARK
+        # Leaving ``THEME_DARK`` unset (``None``, or empty like every other
+        # theme slot in this module) is the documented way to force a single
+        # theme on all users, so it also has to win over a system dark theme set
+        # through the UI: the frontend derives "dark mode is unavailable" from an
+        # empty dark slot, and a leftover system dark theme would otherwise keep
+        # the theme mode selector and OS preference detection alive.
+        dark_theme = (
+            _load_theme_from_model(
+                ThemeDAO.find_system_dark(), config_theme_dark, ThemeMode.DARK
+            )
+            if config_theme_dark
+            else None
         )
     else:
         # UI theme administration disabled - use config-based themes
@@ -697,7 +726,6 @@ def cached_common_bootstrap_data(  # pylint: disable=unused-argument
     }
 
     bootstrap_data.update(app.config["COMMON_BOOTSTRAP_OVERRIDES_FUNC"](bootstrap_data))
-    bootstrap_data.update(get_theme_bootstrap_data())
 
     return bootstrap_data
 
@@ -716,6 +744,11 @@ def common_bootstrap_payload(gate_realtime: bool = True) -> dict[str, Any]:
     # Convert locale to string for proper cache key hashing
     locale_str = str(locale) if locale else None
     payload = dict(cached_common_bootstrap_data(utils.get_user_id(), locale_str))
+    # Resolved outside the memoized payload: the themes come from config values
+    # that a deployment may compute per request (``get_config_value`` calls a
+    # callable), and the cache key is only the user and the locale, so a cached
+    # slice can be the one built for a different request.
+    payload.update(get_theme_bootstrap_data())
     frontend_config = payload.get("conf")
     if (
         gate_realtime
@@ -993,27 +1026,24 @@ class DatasourceFilter(BaseFilter):  # pylint: disable=too-few-public-methods
             models.Database.id == self.model.database_id,
         )
         access_filter = get_dataset_access_filters(self.model)
-        # Editors keep sight of their own soft-deleted rows regardless of
-        # datasource grants: ``raise_for_access`` counts editorship as
-        # datasource access, and the restore audience is editors/admins.
-        # The leg is inert for live rows (``deleted_at IS NULL`` fails it)
-        # and only ever matters when a deleted-state rison filter has opted
-        # the request in to seeing soft-deleted rows — without that session
-        # bypass, no soft-deleted row reaches this query at all.
-        deleted_at = getattr(self.model, "deleted_at", None)
+        # Editors see their own datasets regardless of datasource grants:
+        # ``raise_for_access`` counts editorship as datasource access (the
+        # dataset-owner grant from #20382), so the list matches what the
+        # editor can already open. This covers live rows and, when a
+        # deleted-state rison filter has opted the request in to seeing
+        # soft-deleted rows, the editor's own trash (the restore audience
+        # is editors/admins). Guest-token principals are never editors
+        # (``is_editor``), so they get no leg here.
         editors = getattr(self.model, "editors", None)
         user_id = utils.get_user_id()
-        if deleted_at is not None and editors is not None and user_id:
+        if editors is not None and user_id and not security_manager.is_guest_user():
             from superset.subjects.models import Subject  # noqa: PLC0415
             from superset.subjects.utils import (  # noqa: PLC0415
                 get_user_subject_ids_subquery,
             )
 
-            editable_trash = and_(
-                deleted_at.is_not(None),
-                editors.any(Subject.id.in_(get_user_subject_ids_subquery(user_id))),
-            )
-            return query.filter(or_(access_filter, editable_trash))
+            edited = editors.any(Subject.id.in_(get_user_subject_ids_subquery(user_id)))
+            return query.filter(or_(access_filter, edited))
         return query.filter(access_filter)
 
 

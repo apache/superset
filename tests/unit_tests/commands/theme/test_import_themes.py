@@ -280,3 +280,61 @@ def test_import_theme_no_overwrite_returns_existing(mock_db, mock_security_manag
     result = import_theme(config, overwrite=False)
 
     assert result is existing
+
+
+@patch("superset.utils.core.get_user")
+@patch("superset.security_manager")
+@patch("superset.db")
+@pytest.mark.parametrize("as_string", [False, True], ids=["dict", "string"])
+def test_import_command_sanitizes_json_data(
+    mock_db, mock_security_manager, mock_get_user, as_string
+):
+    """Both json_data shapes an import bundle may carry must be sanitized.
+
+    Goes through ImportThemesCommand._import (the path a real bundle takes)
+    rather than the schema alone: the importers validate with
+    ``schema.load(config)`` but then store the original ``config``, so a
+    sanitized value that only exists in the schema's return value never
+    reaches ``Theme.import_from_dict``. The dict shape happened to work
+    because the validator mutates it in place; the string shape did not.
+    """
+    from copy import deepcopy
+
+    from superset.commands.theme.import_themes import ImportThemesCommand
+    from superset.utils import json as superset_json
+
+    mock_security_manager.can_access.return_value = True
+    mock_get_user.return_value = None
+    mock_db.session.query.return_value.filter_by.return_value.first.return_value = None
+
+    theme_config = {
+        "token": {
+            "brandSpinnerSvg": (
+                '<svg onload="alert(1)"><script>alert(2)</script></svg>'
+            ),
+            "brandSpinnerUrl": "javascript:alert(3)",
+        }
+    }
+    json_data = (
+        superset_json.dumps(theme_config) if as_string else deepcopy(theme_config)
+    )
+    config = {
+        "uuid": "12345678-1234-5678-1234-567812345678",
+        "theme_name": "imported",
+        "json_data": json_data,
+        "version": "1.0.0",
+    }
+
+    with patch("superset.models.core.Theme.import_from_dict") as mock_import:
+        mock_theme = MagicMock(spec=Theme)
+        mock_theme.id = 1
+        mock_import.return_value = mock_theme
+        ImportThemesCommand._import({"themes/imported.yaml": config})
+
+    stored = mock_import.call_args.args[0]["json_data"]
+    # json_data is a text column, so the importer must hand it over serialized
+    assert isinstance(stored, str)
+    result = superset_json.loads(stored)
+    assert "script" not in result["token"]["brandSpinnerSvg"].lower()
+    assert "onload" not in result["token"]["brandSpinnerSvg"].lower()
+    assert result["token"]["brandSpinnerUrl"] == ""

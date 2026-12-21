@@ -163,8 +163,7 @@ keeps. A row in the final partial bucket satisfies ``trunc(col) < until`` while
 
 Which direction a grain rounds is not knowable from the duration alone, and the
 obvious guess is wrong: ``WEEK_ENDING_SATURDAY`` rounds *forward* on Hive and
-Presto, and Ocient's grains are ``ROUND``, i.e. to nearest. What every grain
-does satisfy is a bound on the displacement::
+Presto. What every grain does satisfy is a bound on the displacement::
 
     |trunc(ts) - ts| < width(grain)
 
@@ -315,7 +314,7 @@ EXECUTABLE_COMMENT_RE = re.compile(r"/\*M?!")
 UNICODE_ESCAPED_IDENTIFIER_RE = re.compile(r'\bU&"', re.IGNORECASE)
 
 #: Substituted for ``:value`` before parsing -- sqlglot rejects a bare ``:value``
-#: on most dialects. Mirrors the ``_JINJA_BLOCK_RE`` -> ``NULL`` trick used by
+#: on most dialects. Mirrors the Jinja-block -> ``NULL`` substitution used by
 #: ``validate_stored_expression``.
 _PARSE_STANDIN = "NULL"
 

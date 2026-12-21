@@ -29,14 +29,17 @@ from superset.common.chart_data_timing import (
 from superset.common.query_context_processor import (
     normalize_contribution_totals,
     QueryContextProcessor,
+    sums_window_natively,
 )
 from superset.common.query_object import QueryObject
 from superset.explorables.base import Explorable
 from superset.models.slice import Slice
+from superset.utils.cache import saved_cache_timeout
 from superset.utils.core import GenericDataType
 
 if TYPE_CHECKING:
     from superset.models.helpers import QueryResult
+    from superset.time_range_limits.enforcement import Target
 
 
 logger = logging.getLogger(__name__)
@@ -112,6 +115,16 @@ class QueryContext:
         self.client_id = client_id
         self.custom_cache_timeout = custom_cache_timeout
         self.cache_values = cache_values
+        # The dashboard and chart a server-side caller names for the time range
+        # limits check, trusted over the ones in ``form_data``.
+        self.limit_dashboard_id: int | None = None
+        self.limit_slice_id: int | None = None
+        # The dashboard the limits check loaded, with the IDs it was read
+        # from, so the async task key and the check load it once.
+        self.limit_target: tuple[tuple[Any, ...], Target] | None = None
+        # Whether the limits check gave a value list a window of its own, which
+        # depends on the clock, so the request runs synchronously.
+        self.limit_value_list_window = False
         # Set for downloads (e.g. exported files) whose result is not rendered
         # in the browser, so engine fetch memory caps do not apply.
         self.is_download = False
@@ -144,6 +157,9 @@ class QueryContext:
         """Return query results with timing kept outside query payloads."""
         return self._processor.get_payload_result(cache_query_context, force_cached)
 
+    def check_annotation_layers(self) -> None:
+        self._processor.check_annotation_layers()
+
     def get_cache_timeout(self) -> int | None:
         """
         Get the cache timeout for this query context.
@@ -160,9 +176,7 @@ class QueryContext:
         """
         if self.custom_cache_timeout is not None:
             return self.custom_cache_timeout
-        if self.slice_ and self.slice_.cache_timeout is not None:
-            return self.slice_.cache_timeout
-        return self.datasource.cache_timeout
+        return saved_cache_timeout(self.slice_, self.datasource)[0]
 
     def query_cache_key(self, query_obj: QueryObject, **kwargs: Any) -> str | None:
         return self._processor.query_cache_key(query_obj, **kwargs)
@@ -174,7 +188,11 @@ class QueryContext:
         shared totals row, and the index of the totals query itself (or ``None``).
         The normalization is idempotent and runs at construction time as well.
         """
-        return normalize_contribution_totals(self.queries, self.cache_values)
+        return normalize_contribution_totals(
+            self.queries,
+            self.cache_values,
+            select_page_metrics=not sums_window_natively(self.datasource),
+        )
 
     def get_df_payload(
         self,

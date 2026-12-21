@@ -29,6 +29,7 @@ from superset import db
 from superset.commands.exceptions import ForbiddenError, ImportFailedError
 from superset.constants import PASSWORD_MASK
 from superset.utils import json
+from tests.fixtures.time_range_policy import DEMO_GLOBAL, set_limits_flag
 from tests.unit_tests.conftest import with_feature_flags
 
 if TYPE_CHECKING:
@@ -597,7 +598,7 @@ def test_import_database_malformed_credentials_valueerror_during_backfill_is_non
     session: Session,
 ) -> None:
     """
-    Regression for SUPERSET-PYTHON-1D8J: a BigQuery database imported with a
+    Regression test: a BigQuery database imported with a
     malformed/truncated service-account private key raises a bare
     ``ValueError`` (eg "Unable to load PEM file ... MalformedFraming") straight
     out of the ``google-auth``/``cryptography`` stack when
@@ -895,6 +896,65 @@ def test_import_database_engine_params_change_requires_new_credentials(
     assert database.password == "pass"  # noqa: S105
 
 
+def test_import_databases_command_engine_params_change_requires_new_credentials(
+    mocker: MockerFixture, session: Session
+) -> None:
+    """
+    The same rule holds through the whole command: ``load_configs`` must not
+    re-attach the stored password to a file that keeps the stored URI but
+    changes ``extra.engine_params``, or ``import_database`` sees a password
+    and takes the change as confirmed.
+    """
+    import yaml
+
+    from superset import security_manager
+    from superset.commands.database.importers.v1 import ImportDatabasesCommand
+    from superset.commands.database.importers.v1.utils import import_database
+    from superset.commands.exceptions import CommandException
+    from superset.models.core import Database
+    from tests.integration_tests.fixtures.importexport import (
+        database_config,
+        metadata_files,
+    )
+
+    mocker.patch.object(security_manager, "can_access", return_value=True)
+    mocker.patch("superset.commands.database.importers.v1.utils.add_permissions")
+
+    engine = db.session.get_bind()
+    Database.metadata.create_all(engine)  # pylint: disable=no-member
+
+    database = import_database(copy.deepcopy(database_config))
+    db.session.commit()
+    assert database.password == "pass"  # noqa: S105
+    stored_uri = database.sqlalchemy_uri
+    stored_extra = database.extra
+
+    def bundle(extra: dict[str, object]) -> dict[str, str]:
+        # what an export carries: the stored (masked) URI and no password
+        config = copy.deepcopy(database_config)
+        config["sqlalchemy_uri"] = stored_uri
+        config["extra"] = extra
+        return {
+            "metadata.yaml": yaml.safe_dump(metadata_files["database"]),
+            "databases/imported_database.yaml": yaml.safe_dump(config),
+        }
+
+    moved: dict[str, object] = {
+        "engine_params": {"connect_args": {"host": "host2", "port": 15432}}
+    }
+    with pytest.raises(CommandException):
+        ImportDatabasesCommand(bundle(moved), overwrite=True).run()
+
+    database = db.session.query(Database).one()
+    assert database.extra == stored_extra
+    assert database.password == "pass"  # noqa: S105
+
+    # an unchanged re-import of the same export still keeps the stored password
+    ImportDatabasesCommand(bundle({}), overwrite=True).run()
+    database = db.session.query(Database).one()
+    assert database.password == "pass"  # noqa: S105
+
+
 def test_import_database_unparseable_uri_treated_as_change(
     mocker: MockerFixture, session: Session
 ) -> None:
@@ -1069,6 +1129,92 @@ def test_import_database_masked_encrypted_extra_not_revealed_on_host_change(
     assert encrypted["my_secret"] == PASSWORD_MASK
 
 
+DATASET_FILE = "datasets/imported_dataset.yaml"
+
+
+def database_bundle(max_span_weeks: int) -> dict[str, str]:
+    import yaml
+
+    from tests.integration_tests.fixtures.importexport import (
+        database_config,
+        dataset_config,
+        metadata_files,
+    )
+
+    dataset = copy.deepcopy(dataset_config)
+    dataset["extra"] = {
+        "time_range_limits": {
+            "schema_version": 1,
+            "max_span": {"quantity": max_span_weeks, "time_grain": "P1W"},
+            "max_look_back": None,
+            "max_look_forward": None,
+        }
+    }
+    return {
+        "metadata.yaml": yaml.safe_dump(metadata_files["database"]),
+        "databases/imported_database.yaml": yaml.safe_dump(database_config),
+        DATASET_FILE: yaml.safe_dump(dataset),
+    }
+
+
+@pytest.fixture
+def limits(mocker: MockerFixture, session: Session) -> None:
+    from superset import security_manager
+    from superset.connectors.sqla.models import SqlaTable
+
+    set_limits_flag(mocker)
+    mocker.patch.dict(current_app.config, {"TIME_RANGE_LIMITS_GLOBAL": DEMO_GLOBAL})
+    mocker.patch.object(security_manager, "can_access", return_value=True)
+    mocker.patch("superset.commands.database.importers.v1.utils.add_permissions")
+    SqlaTable.metadata.create_all(db.session.get_bind())
+
+
+def count_rows() -> tuple[int, int]:
+    from superset.connectors.sqla.models import SqlaTable
+    from superset.models.core import Database
+
+    return db.session.query(Database).count(), db.session.query(SqlaTable).count()
+
+
+def test_import_v1_database_bundle_rejects_a_looser_dataset_extra(
+    limits: None,
+) -> None:
+    """Reject a looser dataset atomically, then import a valid bundle."""
+    from superset.commands.database.importers.v1 import ImportDatabasesCommand
+    from superset.commands.exceptions import CommandInvalidError
+
+    with pytest.raises(CommandInvalidError) as excinfo:
+        ImportDatabasesCommand(database_bundle(13)).run()
+
+    assert excinfo.value.normalized_messages()[DATASET_FILE] == {
+        "extra": {
+            "time_range_limits.max_span.quantity": [
+                "Dataset maximum span must be 12 weeks or less."
+            ]
+        }
+    }
+    assert count_rows() == (0, 0)
+
+    ImportDatabasesCommand(database_bundle(12)).run()
+    assert count_rows() == (1, 1)
+
+
+def test_import_v1_database_bundle_bad_global_is_unavailable(
+    limits: None, mocker: MockerFixture
+) -> None:
+    """Reject an invalid global policy without persisting bundle objects."""
+    from superset.commands.database.importers.dispatcher import (
+        ImportDatabasesCommand,
+    )
+    from superset.time_range_limits.policy import TimeRangeLimitsUnavailableError
+
+    mocker.patch.dict(current_app.config, {"TIME_RANGE_LIMITS_GLOBAL": {}})
+
+    with pytest.raises(TimeRangeLimitsUnavailableError):
+        ImportDatabasesCommand(database_bundle(12)).run()
+    assert count_rows() == (0, 0)
+
+
 def test_import_database_never_stores_a_mask_over_an_existing_db(
     mocker: MockerFixture,
     session: Session,
@@ -1182,8 +1328,7 @@ def test_import_database_refuses_impersonation_off_with_embedded_credential(
     """
     A file that turns impersonation off on a connection that keeps an embedded
     credential is refused with a 400, whether the file carries the credential or
-    leaves the stored one attached; otherwise viewers run as the base account
-    (sc-130268).
+    leaves the stored one attached; otherwise viewers run as the base account.
     """
     from superset.commands.database.importers.v1.utils import import_database
     from superset.commands.exceptions import ImportRefusedError
@@ -1220,8 +1365,7 @@ def test_import_database_refuses_changed_embedded_credential_when_flag_off(
 ) -> None:
     """
     With the fallback off nothing validates a credential, so a new or changed
-    one is refused with a 400, as the API refuses it; the stored one stays
-    (sc-130270).
+    one is refused with a 400, as the API refuses it; the stored one stays.
     """
     from superset.commands.database.importers.v1.utils import import_database
     from superset.commands.exceptions import ImportRefusedError
@@ -1328,7 +1472,7 @@ def test_import_database_refuses_embedded_credential_missing_private_key(
 ) -> None:
     """
     An overwrite whose embedded key-pair credential leaves out the private key
-    is refused, naming the key, and the stored key stays (sc-127530).
+    is refused, naming the key, and the stored key stays.
 
     The dialog and the API refuse the same half-filled credential; without this
     the import replaced the stored credential with one no viewer can log in with.
