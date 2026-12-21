@@ -55,6 +55,16 @@ import getBootstrapData from '../../../utils/getBootstrapData';
 export const getClearedValue = (filterType?: string) =>
   filterType === 'filter_range' ? [null, null] : null;
 
+// Display label for a native filter: the locale-resolved name when one was
+// delivered (SIP-161), otherwise the canonical `name`. Display-only -- the
+// canonical name is what identity keys, saves and the config modal use. Typed
+// structurally so callers pass a `Filter` (which does not declare
+// `localizedName`) without a cast.
+export const getFilterDisplayName = (filter: {
+  name?: string;
+  localizedName?: string | null;
+}) => filter.localizedName || filter.name;
+
 // A time range is not scoped by anything a parent filter selects, so a parent
 // change has no opinion about it and leaves a dependent time filter alone
 // instead of discarding a choice the user made deliberately.
@@ -558,4 +568,12 @@ export function getLayerSpecificExtraFormData(
   }
 
   return extraFormData;
+}
+
+export const FILTERS_WITH_ADHOC_FILTERS = ['filter_select', 'filter_range'];
+
+export function limitsUnavailableMessage(): string {
+  return t(
+    'Time range limits could not be loaded. Queries are paused to protect the database.',
+  );
 }
