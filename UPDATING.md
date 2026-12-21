@@ -30,6 +30,7 @@ assists people when migrating to a new version.
   isn't UTC, a task's `changed_on` in the API now differs from earlier values
   by the host's UTC offset. The async status poll compares it with a cursor in
   the same convention, so web and worker hosts in different time zones agree.
+- [47929](https://github.com/apache/superset/pull/47929): Database exports, and the database files bundled with dataset, chart, dashboard and saved-query exports, now include the database ID in their file names (`databases/<name>_<id>.yaml`, `datasets/<name>_<id>/...`). If you pass `passwords` or other secrets to the import API keyed by file name, use the new names. If managing assets as code, rename existing database YAMLs and dataset folders to match (and avoid duplicated files).
 - [47982](https://github.com/apache/superset/pull/47982): On BigQuery, `%%` in
   SQL Superset executes is no longer collapsed to `%` by the driver. Saved
   queries, datasets or charts that wrote `%%` to get a single `%` (for example
@@ -146,6 +147,15 @@ assists people when migrating to a new version.
   `Admin` role by default, so Alpha, Gamma and other roles that could export a
   dashboard as YAML can no longer export it as an example. Run `superset init`
   to create the permission, and grant it to additional roles if needed.
+
+- Setting a dashboard's embedded configuration (`POST`/`PUT
+  /api/v1/dashboard/<id>/embedded`) now also requires editorship of that
+  dashboard, matching the existing check on deleting it. `can_set_embedded`
+  is granted only to the `Admin` role by default, so stock roles see no
+  change; operators who granted `can_set_embedded` to a custom role will now
+  get a 403 for dashboards the user does not edit. To keep that workflow,
+  make those users editors of the dashboards they embed (admins are deemed
+  editors of every dashboard).
 
 - Semantic-layer providers may now refuse a grained query they cannot answer
   exactly instead of approximating it: for example an equality or membership

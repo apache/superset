@@ -189,6 +189,8 @@ class TestSecurityGuestTokenApi(SupersetTestCase):
             self.uri, data="not-json", content_type="text/plain"
         )
         self.assert400(response)
+        data = json.loads(response.data.decode("utf-8"))
+        assert data["errors"][0]["message"] == "Request is not JSON"
 
     @pytest.mark.usefixtures("load_birth_names_dashboard_with_slices")
     def test_post_guest_token_authorized(self):

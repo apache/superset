@@ -5265,6 +5265,11 @@
             "description": "This JSON object is generated dynamically when clicking the save or overwrite button in the dashboard view. It is exposed here for reference and for power users who may want to alter  specific parameters.",
             "type": "string"
           },
+          "localized_native_filter_names": {
+            "description": "Native filter names resolved for the viewer's locale, as a mapping of filter id to translated name (read-only). Only filters whose name actually translates are included; the canonical name in json_metadata is unchanged and remains what the filters-config modal edits. Null when asset-metadata translation is disabled or nothing translates.",
+            "nullable": true,
+            "readOnly": true
+          },
           "localized_title": {
             "description": "The dashboard title resolved for the viewer's locale (read-only). Falls back to dashboard_title when no translation applies.",
             "nullable": true,
@@ -15273,6 +15278,9 @@
           "name": {
             "type": "string"
           },
+          "published": {
+            "type": "boolean"
+          },
           "tags": {
             "items": {
               "$ref": "#/components/schemas/TagGetResponseSchema"
@@ -24532,6 +24540,7 @@
         ]
       },
       "post": {
+        "description": "Sets a dashboard's embedded configuration. Requires the can_set_embedded permission and editorship of the dashboard; dashboard view access alone is not sufficient.",
         "parameters": [
           {
             "description": "The dashboard id or slug",
@@ -24572,6 +24581,9 @@
           },
           "401": {
             "$ref": "#/components/responses/401"
+          },
+          "403": {
+            "$ref": "#/components/responses/403"
           },
           "500": {
             "$ref": "#/components/responses/500"
@@ -24591,7 +24603,7 @@
         ]
       },
       "put": {
-        "description": "Sets a dashboard's embedded configuration.",
+        "description": "Sets a dashboard's embedded configuration. Requires the can_set_embedded permission and editorship of the dashboard; dashboard view access alone is not sufficient.",
         "parameters": [
           {
             "description": "The dashboard id or slug",
@@ -24632,6 +24644,9 @@
           },
           "401": {
             "$ref": "#/components/responses/401"
+          },
+          "403": {
+            "$ref": "#/components/responses/403"
           },
           "500": {
             "$ref": "#/components/responses/500"
