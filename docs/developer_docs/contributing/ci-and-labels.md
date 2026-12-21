@@ -52,6 +52,8 @@ A hold label added by hand only blocks the merge once that run starts and writes
 
 [`hold-label-ci-gate.yml`](https://github.com/apache/superset/blob/master/.github/workflows/hold-label-ci-gate.yml) saves runners around holds: adding a hold label by hand cancels the PR's in-progress runs, and removing the last hold label re-runs the cancelled ones. The `hold:audit-*` labels the labeler adds don't cancel anything, so CI keeps running on those PRs. (The gate only reacts to labels whose name starts with `hold`, while `check-hold-label` blocks on any label containing it.)
 
+[`cancel-runs-on-pr-close.yml`](https://github.com/apache/superset/blob/master/.github/workflows/cancel-runs-on-pr-close.yml) (started by [`cancel-runs-on-pr-close-trigger.yml`](https://github.com/apache/superset/blob/master/.github/workflows/cancel-runs-on-pr-close-trigger.yml)) saves runners when a PR is closed without merging: it cancels that PR's queued and in-progress runs. Runs for a merged PR are left alone, and so are runs that another open PR with the same head still needs. Reopening the PR starts fresh runs. A branch that doesn't have the trigger workflow yet isn't covered until it merges or rebases onto `master`.
+
 ### `hold:audit-*`
 
 These are applied automatically to PRs that change sensitive paths: GitHub Actions workflows, CI scripts, `.asf.yaml`, and other areas listed on the [Audit Hold Paths](https://github.com/apache/superset/wiki/Audit-Hold-Paths) wiki page. That page lists, for each label, the paths that trigger it, what a reviewer should check, and who gets asked to review.
