@@ -59,6 +59,7 @@ import {
   ModifiedInfo,
   ImportModal as ImportModelsModal,
   ListView,
+  getListViewStateKey,
   type ListViewColumn,
   ListViewFilterOperator as FilterOperator,
   type ListViewProps,
@@ -1028,6 +1029,7 @@ function DashboardList(props: DashboardListProps) {
                 />
               )}
               <ListView<Dashboard>
+                stateStorageKey={getListViewStateKey('dashboard', user?.userId)}
                 bulkActions={bulkActions}
                 bulkSelectEnabled={bulkSelectEnabled}
                 cardSortSelectOptions={sortTypes}

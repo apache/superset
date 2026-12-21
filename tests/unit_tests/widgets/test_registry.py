@@ -210,6 +210,29 @@ def test_data_binding_filters_are_in_the_schema_and_validated() -> None:
     ]
 
 
+def test_semantic_view_binding_refuses_sql_filters() -> None:
+    widget = _block(WIDGET_TYPE)
+
+    def binding(*filters: dict[str, Any]) -> dict[str, Any]:
+        return {
+            "dataBinding": {
+                "semanticViewId": 4,
+                "metrics": ["count"],
+                "filters": filters,
+            }
+        }
+
+    assert (
+        widget.validate_control_values(
+            binding({"column": "country", "op": "=", "value": "FR"})
+        )
+        == []
+    )
+    errors = widget.validate_control_values(binding({"sql": "a > 1"}))
+    assert [error["loc"] for error in errors] == [["dataBinding"]]
+    assert "column filters only" in errors[0]["message"]
+
+
 def test_color_dimension_declares_column_control() -> None:
     schema = _block(WIDGET_TYPE).get_control_schema(None, None)
     assert schema["properties"]["colorDimension"]["x-control"] == "column"
@@ -226,6 +249,8 @@ def test_data_binding_schema_is_unchanged_after_metric_control_extraction() -> N
 
     assert list(data_binding["properties"]) == [
         "datasetId",
+        "semanticViewId",
+        "semanticSelectionVersion",
         "metrics",
         "dimensions",
         "timeGrain",
@@ -233,7 +258,11 @@ def test_data_binding_schema_is_unchanged_after_metric_control_extraction() -> N
         "orderBy",
         "rowLimit",
     ]
-    assert data_binding["required"] == ["datasetId", "metrics"]
+    assert data_binding["required"] == ["metrics"]
+    assert data_binding["oneOf"] == [
+        {"required": ["datasetId"]},
+        {"required": ["semanticViewId"]},
+    ]
     assert data_binding["properties"]["metrics"] == {
         "description": (
             "Metrics to fetch. Each entry is a string naming a saved metric "
@@ -257,7 +286,9 @@ def test_data_binding_schema_is_unchanged_after_metric_control_extraction() -> N
         "x-language": "json",
     }
     assert data_binding["properties"]["datasetId"] == {
-        "description": "Numeric id of the dataset to query.",
+        "description": (
+            "Numeric id of the dataset to query. Set this or semanticViewId."
+        ),
         "title": "Dataset ID",
         "type": "integer",
     }
@@ -291,6 +322,8 @@ def test_data_binding_schema_unchanged_via_mcp_boundary() -> None:
     data_binding = result["properties"]["dataBinding"]
     assert list(data_binding["properties"]) == [
         "datasetId",
+        "semanticViewId",
+        "semanticSelectionVersion",
         "metrics",
         "dimensions",
         "timeGrain",

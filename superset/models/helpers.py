@@ -3617,8 +3617,6 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
         # pylint: disable=import-outside-toplevel
         from superset.common.utils.query_cache_manager import QueryCacheManager
 
-        # ensure query_object is immutable
-        query_object_clone = copy.copy(query_object)
         queries: list[str] = []
         cache_keys: list[str | None] = []
         offset_dfs: dict[str, pd.DataFrame] = {}
@@ -3646,6 +3644,11 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
         sql_buckets = df.attrs.get("_sql_time_columns", {}).get(index)
 
         for offset in query_object.time_offsets:
+            # Clone per offset so filter and time-bound mutations never leak
+            # across offsets.
+            query_object_clone = copy.copy(query_object)
+            query_object_clone.filter = copy.deepcopy(query_object.filter)
+            temporal_col: str | None = None
             try:
                 original_offset = offset
                 is_date_range_offset = self.is_valid_date_range(offset)
@@ -3722,9 +3725,6 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
             if is_date_range_offset and feature_flag_manager.is_feature_enabled(
                 "DATE_RANGE_TIMESHIFTS_ENABLED"
             ):
-                # Create a completely new filter list to preserve original filters
-                query_object_clone.filter = copy.deepcopy(query_object_clone.filter)
-
                 # Remove any existing temporal filters that might conflict
                 query_object_clone.filter = [
                     flt
@@ -3763,8 +3763,6 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
                 # The comparison is not using a temporal column so we need to modify
                 # the temporal filter so we run the query with the correct time range
                 if not dataframe_utils.is_datetime_series(df.get(index)):
-                    query_object_clone.filter = copy.deepcopy(query_object_clone.filter)
-
                     # Find and update temporal filters
                     for flt in query_object_clone.filter:
                         if flt.get(
@@ -3796,9 +3794,6 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
                             )
                             flt["val"] = f"{new_outer_from_dttm} : {new_outer_to_dttm}"
                 else:
-                    # If it IS a datetime series, we still need to clear conflicts
-                    query_object_clone.filter = copy.deepcopy(query_object_clone.filter)
-
                     # Match against the column of the existing TEMPORAL_RANGE
                     # filter rather than the X-axis label so adhoc Custom SQL
                     # x-axes (label != underlying time column) still get shifted.
