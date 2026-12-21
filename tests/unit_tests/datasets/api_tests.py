@@ -16,6 +16,7 @@
 # under the License.
 
 import logging
+from pathlib import Path
 from typing import Any, TYPE_CHECKING
 from unittest.mock import MagicMock, patch
 
@@ -1805,12 +1806,48 @@ def test_refresh_dataset_sqlite_unknown_column_returns_422(
     assert "no_such_col" in response.json["message"]
 
 
+def test_refresh_dataset_classifies_with_the_command_s_dataset(
+    session: Session,
+    client: Any,
+    full_api_access: None,
+    mocker: MockerFixture,
+) -> None:
+    """
+    Classifying a failed refresh reuses the dataset the command already
+    loaded rather than looking it up again.
+    """
+    from superset.connectors.sqla.models import SqlaTable
+    from superset.daos.dataset import DatasetDAO
+    from superset.models.core import Database
+
+    SqlaTable.metadata.create_all(db.session.get_bind())
+
+    database = Database(database_name="my_db", sqlalchemy_uri="sqlite://")
+    dataset = SqlaTable(
+        table_name="unknown_column",
+        database=database,
+        sql="SELECT no_such_col",
+    )
+    db.session.add(dataset)
+    db.session.commit()
+    mocker.patch(
+        "superset.commands.dataset.refresh.security_manager.raise_for_editorship"
+    )
+    find_by_id = mocker.spy(DatasetDAO, "find_by_id")
+
+    response = client.put(f"/api/v1/dataset/{dataset.id}/refresh")
+
+    assert response.status_code == 422
+    assert find_by_id.call_count == 1
+
+
 def test_refresh_dataset_sqlite_connection_failure_is_not_422(
     session: Session,
     client: Any,
     full_api_access: None,
     mocker: MockerFixture,
-    tmp_path: Any,
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
     """
     A SQLite OperationalError that is not about the dataset's SQL (here, a
@@ -1837,9 +1874,16 @@ def test_refresh_dataset_sqlite_connection_failure_is_not_422(
         "superset.commands.dataset.refresh.security_manager.raise_for_editorship"
     )
 
-    response = client.put(f"/api/v1/dataset/{dataset.id}/refresh")
+    with caplog.at_level(logging.ERROR):
+        response = client.put(f"/api/v1/dataset/{dataset.id}/refresh")
 
     assert response.status_code == 500
+    # The body is masked ("Fatal error"), so check the 500 is for this reason.
+    assert any(
+        "unable to open database file" in record.getMessage()
+        for record in caplog.records
+        if record.levelno >= logging.ERROR
+    )
 
 
 def test_user_sql_error_types_exclude_connection_errors() -> None:
