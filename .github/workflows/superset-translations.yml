@@ -137,7 +137,7 @@ jobs:
           SUPERSET_TESTENV: true
           SUPERSET_SECRET_KEY: not-a-secret
         run: |
-          python -m pytest -q -o addopts='' -p no:cacheprovider \
+          python -m pytest -q -p no:cacheprovider \
             tests/unit_tests/translations tests/unit_tests/scripts/translations
 
       # Fetch the base ref so we can compare PR-introduced regressions

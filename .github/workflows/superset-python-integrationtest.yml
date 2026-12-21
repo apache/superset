@@ -102,8 +102,8 @@ jobs:
         if: always()
         run: docker rm --force semantic-cache-sentinel || true
 
-  # test-mysql, test-postgres and test-sqlite each report a required
-  # context by their own name; a job skipped by its `if:` still reports it,
+  # test-mysql, test-postgres (as `test-postgres-required`) and test-sqlite
+  # each report a required context; a job skipped by its `if:` still reports it,
   # and GitHub counts a skipped check as passing. The change detector writes
   # `python-app=true` only when Python files other than unit tests and
   # translation catalogs changed (nothing otherwise), so the

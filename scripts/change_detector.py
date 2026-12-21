@@ -56,7 +56,9 @@ GIT_TIMEOUT_SECONDS: int = 120
 # Translation catalogs under superset/translations/. The app never reads
 # them from the repository (images compile the .mo files at build time), and
 # the Translations workflow checks them on their own, so a change touching
-# only catalogs leaves the "python" and "python-app" groups alone.
+# only catalogs leaves the "python" and "python-app" groups alone. Only .po
+# and .pot files are committed; .mo is listed so a compiled catalog that does
+# get committed is treated the same way.
 TRANSLATION_CATALOGS = r"translations/.+\.(po|pot|mo)$"
 
 # Modules under tests/unit_tests/ that the integration suites import. They
@@ -77,6 +79,9 @@ PATTERNS = {
     "python": [
         r"^\.github/workflows/.*python",
         r"^\.github/workflows/frontend-bundle-size-nightly\.yml$",
+        # tests/unit_tests/scripts/change_detector_test.py reads these
+        # workflows to pin their gates, so a change to one runs Python-Unit.
+        r"^\.github/workflows/superset-(translations|e2e|app-cli)\.yml$",
         r"^docker-compose-image-tag\.yml$",
         r"^tests/",
         rf"^superset/(?!{TRANSLATION_CATALOGS})",

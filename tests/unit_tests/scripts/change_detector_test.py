@@ -18,6 +18,7 @@ import io
 import re
 import subprocess
 from pathlib import Path
+from typing import Any
 from unittest import mock
 from urllib.error import HTTPError, URLError
 
@@ -1330,26 +1331,109 @@ def test_python_app_is_python_without_unit_tests_or_catalogs() -> None:
         assert {"python", "python-app"} <= _groups_for(path), path
 
 
-def _tests_imports(path: Path) -> set[str]:
+def _imports(source: str, package: tuple[str, ...] = ()) -> set[str]:
+    """Every module name ``source`` pulls in: absolute imports, relative
+    imports resolved against ``package`` (the package the source sits in),
+    and the names pytest loads from ``pytest_plugins``.
+
+    Not seen: imports built at run time (``importlib``, ``__import__``), and
+    files read by path rather than imported, such as JSON or YAML fixtures.
+    """
     # pylint: disable=import-outside-toplevel
     import ast
 
     modules: set[str] = set()
-    for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
-        if isinstance(node, ast.ImportFrom) and node.module:
-            names = [node.module] + [f"{node.module}.{a.name}" for a in node.names]
+    for node in ast.walk(ast.parse(source)):
+        if isinstance(node, ast.ImportFrom):
+            parts = node.module.split(".") if node.module else []
+            if node.level:
+                if node.level - 1 > len(package):
+                    continue
+                parts = [*package[: len(package) - (node.level - 1)], *parts]
+            if not parts:
+                continue
+            module = ".".join(parts)
+            modules.add(module)
+            modules.update(f"{module}.{alias.name}" for alias in node.names)
         elif isinstance(node, ast.Import):
-            names = [alias.name for alias in node.names]
-        else:
-            continue
-        modules.update(name for name in names if name.split(".")[0] == "tests")
+            modules.update(alias.name for alias in node.names)
+        elif isinstance(node, (ast.Assign, ast.AnnAssign)) and node.value:
+            targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+            if any(
+                isinstance(target, ast.Name) and target.id == "pytest_plugins"
+                for target in targets
+            ):
+                modules.update(
+                    item.value
+                    for item in ast.walk(node.value)
+                    if isinstance(item, ast.Constant) and isinstance(item.value, str)
+                )
     return modules
+
+
+def _tests_imports(path: Path, root: Path) -> set[str]:
+    return {
+        name
+        for name in _imports(
+            path.read_text(encoding="utf-8"),
+            package=path.relative_to(root).parts[:-1],
+        )
+        if name.split(".")[0] == "tests"
+    }
+
+
+def test_tests_imports_sees_relative_imports_and_pytest_plugins(
+    tmp_path: Path,
+) -> None:
+    """The import walk has to see every way a test module pulls in another:
+    absolute and relative imports, and the names pytest loads from
+    ``pytest_plugins``."""
+    module = tmp_path / "tests" / "integration_tests" / "charts" / "api_tests.py"
+    module.parent.mkdir(parents=True)
+    module.write_text(
+        "import tests.common.logger\n"
+        "import os\n"
+        "from tests.fixtures import birth_names\n"
+        "from superset import db\n"
+        "from . import helpers\n"
+        "from .fixtures import chart\n"
+        "from ..base_tests import SupersetTestCase\n"
+        "from ...unit_tests.fixtures import common\n"
+        "from ..... import too_far\n"
+        'pytest_plugins = "tests.unit_tests.semantic_layers.models_test"\n',
+        encoding="utf-8",
+    )
+    assert _tests_imports(module, tmp_path) == {
+        "tests.common.logger",
+        "tests.fixtures",
+        "tests.fixtures.birth_names",
+        "tests.integration_tests.charts",
+        "tests.integration_tests.charts.helpers",
+        "tests.integration_tests.charts.fixtures",
+        "tests.integration_tests.charts.fixtures.chart",
+        "tests.integration_tests.base_tests",
+        "tests.integration_tests.base_tests.SupersetTestCase",
+        "tests.unit_tests.fixtures",
+        "tests.unit_tests.fixtures.common",
+        "tests.unit_tests.semantic_layers.models_test",
+    }
+
+    plugins = tmp_path / "tests" / "conftest.py"
+    plugins.write_text(
+        'pytest_plugins: list[str] = ["tests.fixtures", "other.plugin"]\n',
+        encoding="utf-8",
+    )
+    assert _tests_imports(plugins, tmp_path) == {"tests.fixtures"}
 
 
 def test_python_app_covers_unit_test_modules_the_app_suites_import() -> None:
     """The integration suites import some modules from tests/unit_tests/.
     A change to one of those has to keep running them, so every module they
-    reach (directly or through another module) must be in "python-app"."""
+    reach (directly or through another module) must be in "python-app".
+
+    This follows what ``_imports`` can see. A file under tests/unit_tests/
+    that an app suite reads by path (a JSON or YAML fixture outside
+    tests/unit_tests/fixtures/) or imports at run time is not checked here."""
     root = Path(change_detector.__file__).resolve().parents[1]
 
     def module_file(module: str) -> Path | None:
@@ -1370,7 +1454,7 @@ def test_python_app_covers_unit_test_modules_the_app_suites_import() -> None:
         if path in seen:
             continue
         seen.add(path)
-        for module in _tests_imports(path):
+        for module in _tests_imports(path, root):
             parts = module.split(".")
             for end in range(2, len(parts) + 1):
                 if (found := module_file(".".join(parts[:end]))) and found not in seen:
@@ -1395,50 +1479,113 @@ def test_python_app_covers_unit_test_modules_the_app_suites_import() -> None:
     )
 
 
-def test_babel_extract_runs_on_translation_changes() -> None:
-    """babel-extract is a required check: on a catalog-only change "python"
-    is unset, so every step it gates must also run on "translations"."""
+def _workflow(name: str) -> dict[str, Any]:
     # pylint: disable=import-outside-toplevel
     import yaml
 
-    workflow = yaml.safe_load(
-        (
-            Path(change_detector.__file__).parents[1]
-            / ".github/workflows/superset-translations.yml"
-        ).read_text(encoding="utf-8")
-    )
-    gated = [
-        step
-        for step in workflow["jobs"]["babel-extract"]["steps"]
-        if "steps.check.outputs.python" in str(step.get("if", ""))
-    ]
-    assert gated
-    for step in gated:
-        assert "steps.check.outputs.translations == 'true'" in step["if"], step["name"]
+    return yaml.safe_load(_workflow_path(name).read_text(encoding="utf-8"))
+
+
+def _workflow_path(name: str) -> Path:
+    return Path(change_detector.__file__).parents[1] / ".github/workflows" / name
 
 
 @pytest.mark.parametrize(
-    ("workflow_file", "job"),
+    "path",
     [
-        ("superset-python-integrationtest.yml", "test-mysql"),
-        ("superset-python-integrationtest.yml", "test-postgres"),
-        ("superset-python-integrationtest.yml", "test-sqlite"),
-        ("superset-e2e.yml", "testdata"),
-        ("superset-e2e.yml", "playwright-tests"),
-        ("superset-e2e.yml", "playwright-tests-gaq"),
+        ".github/workflows/superset-translations.yml",
+        ".github/workflows/superset-e2e.yml",
+        ".github/workflows/superset-app-cli.yml",
+        ".github/workflows/superset-python-integrationtest.yml",
     ],
 )
-def test_app_suites_gate_on_python_app(workflow_file: str, job: str) -> None:
-    # pylint: disable=import-outside-toplevel
-    import yaml
+def test_workflows_these_tests_read_run_python_unit(path: str) -> None:
+    """The tests below pin gates in these workflow files. Python-Unit runs
+    them, so a change to one of the files has to set "python"."""
+    assert "python" in _groups_for(path)
 
-    workflow = yaml.safe_load(
-        (
-            Path(change_detector.__file__).parents[1]
-            / ".github/workflows"
-            / workflow_file
-        ).read_text(encoding="utf-8")
+
+def test_babel_extract_runs_on_translation_changes() -> None:
+    """babel-extract is a required check: on a catalog-only change "python"
+    is unset, so every step that reads the change detector must also run on
+    "translations"."""
+    steps = _workflow("superset-translations.yml")["jobs"]["babel-extract"]["steps"]
+    gated = {
+        step["name"]: step["if"]
+        for step in steps
+        if "steps.check.outputs." in str(step.get("if", ""))
+    }
+    # The steps the check exists for: none may lose its gate, or be gated on
+    # something that doesn't read the detector.
+    assert {
+        "Setup Python",
+        "Check messages.pot matches a fresh extraction",
+        "Check the do-not-translate registry is respected",
+        "Run babel_update against PR source",
+        "Check for translation regression",
+    } <= set(gated)
+    for name, condition in gated.items():
+        assert "steps.check.outputs.translations == 'true'" in condition, name
+
+
+def test_catalog_unit_tests_cover_every_test_that_reads_a_catalog() -> None:
+    """Python-Unit skips a catalog-only change, so babel-extract runs the
+    tests that read the committed catalogs. Its target list is written out by
+    hand; every test module that imports polib has to sit under one of them."""
+    root = Path(change_detector.__file__).resolve().parents[1]
+    steps = _workflow("superset-translations.yml")["jobs"]["babel-extract"]["steps"]
+    (command,) = [
+        step["run"] for step in steps if step.get("name") == "Catalog unit tests"
+    ]
+    targets = [word for word in command.split() if word.startswith("tests/")]
+    assert targets
+    for target in targets:
+        assert (root / target).is_dir(), target
+
+    readers = [
+        path.relative_to(root).as_posix()
+        for path in (root / "tests").rglob("*.py")
+        if any(
+            name.split(".")[0] == "polib"
+            for name in _imports(path.read_text(encoding="utf-8"))
+        )
+    ]
+    assert readers, "expected some tests to read the catalogs with polib"
+    missing = [
+        path
+        for path in readers
+        if not any(path.startswith(f"{target}/") for target in targets)
+    ]
+    assert not missing, (
+        "Move these under a path the Catalog unit tests step runs, or add "
+        f"their path to it in superset-translations.yml: {missing}"
     )
-    condition = workflow["jobs"][job]["if"]
-    assert "needs.changes.outputs.python-app == 'true'" in condition
-    assert "needs.changes.outputs.python ==" not in condition
+
+
+APP_SUITE_WORKFLOWS = [
+    "superset-python-integrationtest.yml",
+    "superset-e2e.yml",
+    "superset-app-cli.yml",
+]
+
+
+@pytest.mark.parametrize("workflow_file", APP_SUITE_WORKFLOWS)
+def test_app_suites_gate_on_python_app(workflow_file: str) -> None:
+    """The app suites read "python-app", never "python", and compare it with
+    'true': the detector writes nothing for an unset group, and Actions would
+    treat any other non-empty string as true."""
+    text = _workflow_path(workflow_file).read_text(encoding="utf-8")
+    assert not re.search(r"outputs\.python(?![-\w])", text)
+
+    conditions = []
+    for job in _workflow(workflow_file)["jobs"].values():
+        conditions.append(str(job.get("if", "")))
+        conditions.extend(str(step.get("if", "")) for step in job["steps"])
+    readers = [
+        condition for condition in conditions if "outputs.python-app" in condition
+    ]
+    assert readers
+    for condition in readers:
+        assert len(re.findall(r"outputs\.python-app", condition)) == len(
+            re.findall(r"outputs\.python-app == 'true'", condition)
+        ), condition
