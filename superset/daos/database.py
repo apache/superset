@@ -325,7 +325,8 @@ class DatabaseDAO(BaseDAO[Database]):
         it's a schema inside the URI's project. Without a schema nothing is
         passed, so pyodps falls back to the default one.
 
-        ``project_as_schema`` is read where pyodps reads it. A value in the
+        ``project_as_schema`` is read where pyodps reads it (``create_connect_args``
+        in its ``sqlalchemy_odps.py``). A value in the
         database's ``engine_params.connect_args`` replaces the one from the URI
         when the engine is created, and pyodps takes it by truthiness; ``None``
         makes pyodps ask the server, so nothing is passed for it. In the URI's

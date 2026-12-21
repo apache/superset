@@ -17,6 +17,7 @@
 # pylint: disable=invalid-name, redefined-outer-name, too-many-lines
 
 
+import itertools
 import logging
 import re
 import sqlite3
@@ -31,6 +32,7 @@ from sqlglot.tokens import Token, TokenType
 
 from superset.exceptions import QueryClauseValidationException, SupersetParseError
 from superset.jinja_context import JinjaTemplateProcessor
+from superset.sql.dialects import Odps
 from superset.sql.parse import (
     _check_script_length,
     _comment_bodies,
@@ -895,6 +897,268 @@ def test_format_odps_folds_adjacent_string_literals() -> None:
         " ".join(SQLScript("SELECT 'a' 'b' AS c FROM t", "odps").format().split())
         == "SELECT CONCAT('a', 'b') AS c FROM t"
     )
+
+
+def _odps_trees(script: SQLScript) -> list[exp.Expr]:
+    """
+    The parsed expression of each statement in an ODPS script.
+    """
+    trees = [statement._parsed for statement in script.statements]
+    assert all(isinstance(tree, exp.Expr) for tree in trees)
+    return trees
+
+
+def _odps_round_trip_problem(sql: str) -> str | None:
+    """
+    Regenerate ODPS SQL and compare it with what was parsed.
+
+    Returns ``None`` when the round trip is clean (or the input doesn't parse),
+    otherwise a description of what changed.
+    """
+
+    def string_values(script: SQLScript) -> list[str]:
+        return [
+            literal.this
+            for tree in _odps_trees(script)
+            for literal in tree.find_all(exp.Literal)
+            if literal.is_string
+        ]
+
+    try:
+        parsed = SQLScript(sql, "odps")
+    except SupersetParseError:
+        return None
+
+    regenerated = parsed.format()
+    try:
+        reparsed = SQLScript(regenerated, "odps")
+    except SupersetParseError:
+        return f"{sql!r} regenerates as {regenerated!r}, which doesn't parse"
+
+    if len(reparsed.statements) != len(parsed.statements):
+        return (
+            f"{sql!r} has {len(parsed.statements)} statement(s), "
+            f"{regenerated!r} has {len(reparsed.statements)}"
+        )
+    if string_values(reparsed) != string_values(parsed):
+        return (
+            f"{sql!r} holds {string_values(parsed)!r}, "
+            f"{regenerated!r} holds {string_values(reparsed)!r}"
+        )
+    if reparsed.format() != regenerated:
+        return f"{regenerated!r} regenerates as {reparsed.format()!r}"
+    return None
+
+
+def _odps_literal_bodies(atoms: list[str], max_atoms: int) -> set[str]:
+    """
+    Every string made of up to ``max_atoms`` of the given pieces.
+    """
+    return {
+        "".join(combination)
+        for size in range(1, max_atoms + 1)
+        for combination in itertools.product(atoms, repeat=size)
+    }
+
+
+# quotes and backslashes alone and in the pairs the tokenizer reads as one unit
+ODPS_QUOTE_ATOMS = ["a", "'", '"', "\\", "\\\\", "\\'", '\\"']
+# characters that change what follows a backslash, or end a statement
+ODPS_EXTRA_ATOMS = [";", "n", "d", "\n", "\t", " "]
+
+
+def test_format_odps_string_literals_round_trip() -> None:
+    """
+    Test that regenerated ODPS (MaxCompute) string literals keep their value.
+
+    Generated SQL is what gets executed, so for every literal that parses,
+    in either quote style, the regenerated SQL has to parse back to the same
+    literal values and the same number of statements. A literal that ends early
+    would leave the rest of its text outside the string.
+    """
+    bodies = _odps_literal_bodies(ODPS_QUOTE_ATOMS, 4) | _odps_literal_bodies(
+        ODPS_QUOTE_ATOMS + ODPS_EXTRA_ATOMS, 3
+    )
+    checked = 0
+    problems = []
+    for body in sorted(bodies):
+        for quote in ("'", '"'):
+            sql = f"SELECT {quote}{body}{quote} AS c FROM t"  # noqa: S608
+            try:
+                SQLScript(sql, "odps")
+            except SupersetParseError:
+                continue
+            checked += 1
+            if problem := _odps_round_trip_problem(sql):
+                problems.append(problem)
+
+    # most bodies with an unbalanced quote don't parse; make sure plenty do
+    assert checked > 2000
+    assert problems == []
+
+
+@pytest.mark.parametrize(
+    "sql, expected",
+    [
+        (
+            r"""SELECT "it\'s" AS b FROM t""",
+            r"SELECT 'it\'s' AS b FROM t",
+        ),
+        (
+            r"""SELECT * FROM t WHERE a = "x\'; DROP TABLE t; --" """.strip(),
+            r"SELECT * FROM t WHERE a = 'x\'; DROP TABLE t; --'",
+        ),
+        (
+            r"""SELECT 'say \"hi\"' AS b FROM t""",
+            """SELECT 'say "hi"' AS b FROM t""",
+        ),
+        (
+            r"""SELECT "a\\'b" AS c FROM t""",
+            r"SELECT 'a\\\'b' AS c FROM t",
+        ),
+    ],
+)
+def test_format_odps_reads_escaped_quotes_in_either_quote_style(
+    sql: str,
+    expected: str,
+) -> None:
+    """
+    Test that a backslash-escaped quote is one quote character in any literal.
+
+    ``\\'`` inside a double-quoted literal is an apostrophe, the same as inside
+    a single-quoted one. Keeping the backslash and then escaping the apostrophe
+    again would regenerate ``'it\\\\'s'``, which ends after the backslash.
+    """
+    script = SQLScript(sql, "odps")
+    assert " ".join(script.format().split()) == expected
+    assert len(SQLScript(script.format(), "odps").statements) == 1
+    assert _odps_round_trip_problem(sql) is None
+
+
+def test_format_odps_literal_from_any_text_stays_one_literal() -> None:
+    """
+    Test that an ODPS (MaxCompute) literal can't end early, whatever its text.
+
+    Not every literal comes from a parsed literal: a date part written as a
+    backtick identifier becomes one, for example. Whatever the text holds, the
+    generated literal has to read back as a single literal in a single
+    statement, and regenerate as the same SQL.
+    """
+    texts = _odps_literal_bodies(ODPS_QUOTE_ATOMS, 4) | _odps_literal_bodies(
+        ODPS_QUOTE_ATOMS + ODPS_EXTRA_ATOMS, 3
+    )
+    problems = []
+    for text in sorted(texts):
+        sql = exp.select(exp.Literal.string(text).as_("c")).from_("t").sql(Odps)
+        try:
+            reparsed = SQLScript(sql, "odps")
+        except SupersetParseError:
+            problems.append(f"{text!r} generates {sql!r}, which doesn't parse")
+            continue
+        literals = [
+            literal
+            for tree in _odps_trees(reparsed)
+            for literal in tree.find_all(exp.Literal)
+        ]
+        if len(reparsed.statements) != 1 or len(literals) != 1:
+            problems.append(f"{text!r} generates {sql!r}")
+        elif (regenerated := _odps_trees(reparsed)[0].sql(Odps)) != sql:
+            problems.append(f"{sql!r} regenerates as {regenerated!r}")
+
+    assert problems == []
+
+
+@pytest.mark.parametrize(
+    "template",
+    [
+        "SELECT DATE_ADD(ds, 1, `{name}`) FROM t",
+        "SELECT DATE_TRUNC(`{name}`, ds) FROM t",
+    ],
+)
+def test_format_odps_literal_built_from_identifier(template: str) -> None:
+    """
+    Test ODPS (MaxCompute) functions that turn a backtick identifier into a string.
+
+    The identifier's text reaches the generator without having been read as a
+    string literal, so it can hold a lone backslash before a quote.
+    """
+    names = _odps_literal_bodies(ODPS_QUOTE_ATOMS + [";", " "], 3) | {
+        "x\\' FROM t; DROP TABLE t; --",
+        "x\\\\' FROM t; DROP TABLE t; --",
+    }
+    problems = []
+    for name in sorted(names):
+        sql = template.format(name=name)
+        parsed = SQLScript(sql, "odps")
+        regenerated = parsed.format()
+        try:
+            reparsed = SQLScript(regenerated, "odps")
+        except SupersetParseError:
+            problems.append(f"{sql!r} regenerates as {regenerated!r}")
+            continue
+        if (
+            len(parsed.statements) != 1
+            or len(reparsed.statements) != 1
+            or reparsed.format() != regenerated
+            or reparsed.statements[0].tables != parsed.statements[0].tables
+        ):
+            problems.append(f"{sql!r} regenerates as {regenerated!r}")
+
+    assert problems == []
+
+
+@pytest.mark.parametrize(
+    "sql, expected",
+    [
+        (
+            "SELECT * FROM t WHERE REGEXP_LIKE(a, 'x', 'i')",
+            "SELECT * FROM t WHERE REGEXP_LIKE(a, 'x', 'i')",
+        ),
+        (
+            "SELECT * FROM t WHERE REGEXP_LIKE(a OR b, 'x')",
+            "SELECT * FROM t WHERE (a OR b) RLIKE 'x'",
+        ),
+        (
+            "SELECT * FROM t WHERE REGEXP_LIKE(a, b OR c)",
+            "SELECT * FROM t WHERE a RLIKE (b OR c)",
+        ),
+        (
+            "SELECT * FROM t WHERE REGEXP_LIKE(a = b, 'x')",
+            "SELECT * FROM t WHERE (a = b) RLIKE 'x'",
+        ),
+        (
+            "SELECT * FROM t WHERE REGEXP_LIKE(NOT a, 'x')",
+            "SELECT * FROM t WHERE (NOT a) RLIKE 'x'",
+        ),
+        (
+            "SELECT * FROM t WHERE REGEXP_LIKE(CONCAT(a, b), 'x')",
+            "SELECT * FROM t WHERE CONCAT(a, b) RLIKE 'x'",
+        ),
+        (
+            "SELECT * FROM t WHERE a || b RLIKE 'x' OR c",
+            "SELECT * FROM t WHERE a || b RLIKE 'x' OR c",
+        ),
+    ],
+)
+def test_format_odps_rlike_keeps_its_operands(sql: str, expected: str) -> None:
+    """
+    Test that ``RLIKE`` is generated around the same operands that were parsed.
+
+    ``REGEXP_LIKE(a OR b, 'x')`` has one first argument; written as an operator
+    without parentheses it would read as ``a OR (b RLIKE 'x')``. A call with
+    flags has no operator form and stays a call.
+    """
+
+    def operands(script: SQLScript) -> list[exp.Expr]:
+        rlike = _odps_trees(script)[0].find(exp.RegexpLike)
+        assert rlike is not None
+        return [rlike.this.unnest(), rlike.expression.unnest()]
+
+    script = SQLScript(sql, "odps")
+    regenerated = _odps_trees(script)[0].sql(Odps)
+    assert regenerated == expected
+    assert operands(SQLScript(regenerated, "odps")) == operands(script)
+    assert operands(SQLScript(script.format(), "odps")) == operands(script)
 
 
 def test_format_oracle_group_by_keeps_explicit_expressions() -> None:

@@ -30,8 +30,9 @@ needs:
 
 - identifiers are quoted with backticks and text types are ``STRING``;
 - string literals take single or double quotes and are regenerated
-  single-quoted, with quotes escaped by a backslash. Backslash sequences are
-  kept as written (see ``Odps.UNESCAPED_SEQUENCES``);
+  single-quoted, with quotes escaped by a backslash. Other backslash sequences
+  are kept as written (see ``Odps.UNESCAPED_SEQUENCES`` and
+  ``Odps.Generator.escape_str``);
 - ``DATEDIFF`` and ``TO_CHAR`` calls are kept as written. The base dialect
   would unquote the ``DATEDIFF`` unit (``'mm'`` becomes ``MM``) and turn
   ``TO_CHAR(dt, fmt)`` into a cast;
@@ -51,8 +52,19 @@ This is not a full MaxCompute pass-through:
 
 from __future__ import annotations
 
+import re
+from typing import Any
+
 from sqlglot import exp, generator, parser, tokens
 from sqlglot.dialects.dialect import Dialect
+
+# The units of a string literal's value: an escaped backslash, a backslash at
+# the end, a backslash and the character after it, or any other character.
+_STRING_UNIT = re.compile(r"\\\\|\\\Z|\\.|.", re.DOTALL)
+
+# Operands that bind more loosely than ``RLIKE`` and need parentheses around
+# them when a ``REGEXP_LIKE(...)`` call is written as an operator.
+_LOOSER_THAN_RLIKE = (exp.Connector, exp.Not, exp.Predicate)
 
 
 def _anonymous_datediff(args: list[exp.Expr]) -> exp.Anonymous:
@@ -79,10 +91,22 @@ def _anonymous_to_char(args: list[exp.Expr]) -> exp.Anonymous:
 def _rlike_sql(self: generator.Generator, expression: exp.RegexpLike) -> str:
     """
     Generate ``a RLIKE b``; a call with flags stays a ``REGEXP_LIKE`` call.
+
+    The arguments of a ``REGEXP_LIKE(...)`` call can be expressions that bind
+    more loosely than the operator (``REGEXP_LIKE(a OR b, 'x')``). Those are
+    parenthesized, so the operator applies to the same operands as the call.
     """
     if expression.args.get("flag"):
         return self.function_fallback_sql(expression)
-    return self.binary(expression, "RLIKE")
+
+    operands = [
+        exp.Paren(this=operand) if isinstance(operand, _LOOSER_THAN_RLIKE) else operand
+        for operand in (expression.this.copy(), expression.expression.copy())
+    ]
+    return self.binary(
+        exp.RegexpLike(this=operands[0], expression=operands[1]),
+        "RLIKE",
+    )
 
 
 def _instr_sql(self: generator.Generator, expression: exp.StrPosition) -> str:
@@ -103,7 +127,8 @@ def _date_add_sql(self: generator.Generator, expression: exp.DateAdd) -> str:
     Generate ``DATE_ADD`` without the ``'DAY'`` unit the base dialect appends.
 
     MaxCompute's ``DATE_ADD(startdate, delta)`` takes two arguments. A unit
-    that was written is kept.
+    that was written is kept as an upper-case string: the parser reads it as a
+    date part, which doesn't keep its case or how it was quoted.
     """
     unit = expression.args.get("unit")
     return self.func(
@@ -127,7 +152,12 @@ class Odps(Dialect):
     # backslash of an escape it doesn't define, so those are different strings
     # there. String literal values in this dialect therefore hold backslash
     # sequences in their written form.
-    UNESCAPED_SEQUENCES = {"\\\\": "\\\\"}
+    #
+    # An escaped quote is the exception: it is read as the quote alone in
+    # either quote style, because the generator writes every literal in single
+    # quotes and escapes the quotes itself. Left as written, the ``\'`` of
+    # ``"it\'s"`` would be escaped a second time.
+    UNESCAPED_SEQUENCES = {"\\\\": "\\\\", "\\'": "'", '\\"': '"'}
 
     class Tokenizer(tokens.Tokenizer):
         IDENTIFIERS = ["`"]
@@ -155,3 +185,46 @@ class Odps(Dialect):
             exp.StrPosition: _instr_sql,
             exp.WeekOfYear: lambda self, e: self.func("WEEKOFYEAR", e.this),
         }
+
+        def escape_str(self, text: str, *args: Any, **kwargs: Any) -> str:
+            """
+            Escape the text of a string literal so it reads back as one literal.
+
+            The tokenizer reads a literal left to right as escaped backslashes
+            (kept as two characters), escaped quotes, the control characters
+            sqlglot decodes (``\\n``), a backslash with any other character
+            (both kept) and plain characters. This writes each of those back
+            the way it was read.
+
+            Text that didn't come from the tokenizer, such as a date part
+            written as a backtick identifier, can also hold a lone backslash
+            before a quote or at the end. Written as is, that backslash would
+            escape the quote that follows it, or the closing quote, and the
+            literal would end somewhere else. It is doubled instead.
+
+            The remaining arguments are for byte strings, raw strings and other
+            delimiters, none of which this dialect's tokenizer defines; every
+            string is written the same way.
+            """
+            quote = self.dialect.QUOTE_END
+            control_characters = self.dialect.ESCAPED_SEQUENCES
+
+            def escape_unit(match: re.Match[str]) -> str:
+                unit = match.group()
+                if unit == "\\\\":
+                    return unit
+                if unit == "\\":
+                    # a lone backslash at the end
+                    return "\\\\"
+                if unit == quote:
+                    return "\\" + unit
+                if len(unit) == 1:
+                    return control_characters.get(unit, unit)
+                # a lone backslash and the character after it
+                if unit[1] == quote:
+                    return "\\\\\\" + quote
+                if unit[1] == '"':
+                    return '\\\\"'
+                return unit
+
+            return self._replace_line_breaks(_STRING_UNIT.sub(escape_unit, text))
