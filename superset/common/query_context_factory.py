@@ -162,19 +162,32 @@ class QueryContextFactory:  # pylint: disable=too-few-public-methods
             result_format=result_format,
             force=force,
             force_nonce=force_nonce,
-            # Only engines that can cancel a running query get the per-run
-            # cancel bookkeeping (registry reads and writes on every chart
-            # render); for the rest a Stop could never reach the database.
-            client_id=(
-                client_id
-                if supports_chart_query_cancel(
-                    getattr(datasource_model_instance, "database", None)
-                )
-                else None
+            client_id=self._cancel_client_id(
+                client_id, form_data, datasource_model_instance
             ),
             custom_cache_timeout=custom_cache_timeout,
             cache_values=cache_values,
         )
+
+    @staticmethod
+    def _cancel_client_id(
+        client_id: str | None,
+        form_data: dict[str, Any] | None,
+        datasource: Explorable | None,
+    ) -> str | None:
+        """The run's ``client_id``, kept only where its cancel bookkeeping pays.
+
+        The id makes every statement of the run check the cancel registry
+        (see ``superset.tasks.query_cancel``). Explore keeps it on every engine:
+        its Stop skips the statements a run has not started yet even when the
+        engine cannot kill the one executing. Dashboard renders, far more
+        numerous and stopped only when the viewer leaves, keep it only on
+        engines that can cancel a running query.
+        """
+        if not client_id or not (form_data or {}).get("dashboardId"):
+            return client_id
+        database = getattr(datasource, "database", None)
+        return client_id if supports_chart_query_cancel(database) else None
 
     def _convert_to_model(self, datasource: DatasourceDict) -> Explorable:
         return DatasourceDAO.get_datasource(

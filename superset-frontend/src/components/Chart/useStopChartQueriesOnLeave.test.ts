@@ -34,10 +34,15 @@ const mockedStopChartQuery = stopChartQuery as jest.MockedFunction<
 
 type ChartRun = Pick<
   ChartState,
-  'chartStatus' | 'chartUpdateEndTime' | 'latestQueryId' | 'queryController'
+  | 'id'
+  | 'chartStatus'
+  | 'chartUpdateEndTime'
+  | 'latestQueryId'
+  | 'queryController'
 >;
 
-const loadingChart = (clientId: string): ChartRun => ({
+const loadingChart = (clientId: string, id = 1): ChartRun => ({
+  id,
   chartStatus: 'loading',
   chartUpdateEndTime: null,
   latestQueryId: clientId,
@@ -56,6 +61,7 @@ beforeEach(() => {
 test('getRunningChartQuery only reports a chart whose run is in flight', () => {
   const running = loadingChart('running');
   expect(getRunningChartQuery(running)).toEqual({
+    chartId: 1,
     clientId: 'running',
     controller: running.queryController,
   });
@@ -131,4 +137,62 @@ test('reads the queries in flight at leave time, not at mount', () => {
   expect(mockedStopChartQuery).toHaveBeenCalledWith('started-later', {
     keepalive: true,
   });
+});
+
+test('a new leaveKey stops the queries started for the previous one', () => {
+  const running = loadingChart('previous-page');
+  const { rerender } = renderHook(
+    ({ leaveKey }: { leaveKey: string }) =>
+      useStopChartQueriesOnLeave(() => runningQueries([running]), {
+        leaveKey,
+      }),
+    { initialProps: { leaveKey: 'first' } },
+  );
+  rerender({ leaveKey: 'first' });
+  expect(mockedStopChartQuery).not.toHaveBeenCalled();
+
+  rerender({ leaveKey: 'second' });
+
+  expect(running.queryController?.signal.aborted).toBe(true);
+  expect(mockedStopChartQuery).toHaveBeenCalledWith('previous-page', {
+    keepalive: true,
+  });
+});
+
+test('a page restored from the back/forward cache hands back what pagehide stopped', () => {
+  const onRestore = jest.fn();
+  const running = loadingChart('running', 7);
+  renderHook(() =>
+    useStopChartQueriesOnLeave(() => runningQueries([running]), {
+      onRestore,
+    }),
+  );
+
+  act(() => {
+    window.dispatchEvent(new Event('pagehide'));
+  });
+  act(() => {
+    window.dispatchEvent(
+      new PageTransitionEvent('pageshow', { persisted: false }),
+    );
+  });
+  expect(onRestore).not.toHaveBeenCalled();
+
+  act(() => {
+    window.dispatchEvent(
+      new PageTransitionEvent('pageshow', { persisted: true }),
+    );
+  });
+  expect(onRestore).toHaveBeenCalledTimes(1);
+  expect(onRestore.mock.calls[0][0]).toEqual([
+    expect.objectContaining({ chartId: 7, clientId: 'running' }),
+  ]);
+
+  // Handed back once; a later restore with nothing stopped calls nothing.
+  act(() => {
+    window.dispatchEvent(
+      new PageTransitionEvent('pageshow', { persisted: true }),
+    );
+  });
+  expect(onRestore).toHaveBeenCalledTimes(1);
 });

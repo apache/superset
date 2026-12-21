@@ -73,6 +73,7 @@ import {
 } from 'src/dashboard/components/nativeFilters/FilterBar/keyValue';
 import DashboardContainer from 'src/dashboard/containers/Dashboard';
 import CrudThemeProvider from 'src/components/CrudThemeProvider';
+import { triggerQuery } from 'src/components/Chart/chartAction';
 import useStopChartQueriesOnLeave, {
   getRunningChartQuery,
   type RunningChartQuery,
@@ -280,12 +281,23 @@ export const DashboardPage: FC<PageProps> = ({
   const { addDangerToast } = useToasts();
   const store = useStore<RootState>();
   // Leaving the dashboard (closing the tab, reloading, or navigating elsewhere
-  // in the app) while charts are still loading would otherwise leave their
-  // queries running in the database with nobody waiting for the results.
-  useStopChartQueriesOnLeave(() =>
-    Object.values(store.getState().charts ?? {})
-      .map(getRunningChartQuery)
-      .filter((query): query is RunningChartQuery => query !== null),
+  // in the app, including to another dashboard) while charts are still
+  // loading would otherwise leave their queries running in the database with
+  // nobody waiting for the results.
+  useStopChartQueriesOnLeave(
+    () =>
+      Object.values(store.getState().charts ?? {})
+        .map(getRunningChartQuery)
+        .filter((query): query is RunningChartQuery => query !== null),
+    {
+      leaveKey: idOrSlug,
+      onRestore: stopped =>
+        stopped.forEach(({ chartId }) => {
+          if (chartId !== undefined) {
+            dispatch(triggerQuery(true, chartId));
+          }
+        }),
+    },
   );
   const { result: dashboard, error: dashboardApiError } =
     useDashboard(idOrSlug);

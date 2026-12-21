@@ -22,14 +22,33 @@ import { stopChartQuery } from 'src/explore/exploreUtils';
 import type { ChartState } from 'src/explore/types';
 
 export interface RunningChartQuery {
+  chartId?: number;
   clientId?: string;
   controller?: AbortController | null;
 }
 
 type ChartRunState = Pick<
   ChartState,
-  'chartStatus' | 'chartUpdateEndTime' | 'latestQueryId' | 'queryController'
+  | 'id'
+  | 'chartStatus'
+  | 'chartUpdateEndTime'
+  | 'latestQueryId'
+  | 'queryController'
 >;
+
+export interface StopChartQueriesOnLeaveOptions {
+  /**
+   * Identifies what the page is showing. When it changes while the component
+   * stays mounted (e.g. one dashboard route replaced by another), the queries
+   * still running for the previous value are stopped like on unmount.
+   */
+  leaveKey?: unknown;
+  /**
+   * Called with the queries a `pagehide` stopped when the browser restores
+   * the page from its back/forward cache, so they can be run again.
+   */
+  onRestore?: (stopped: RunningChartQuery[]) => void;
+}
 
 /**
  * The query a chart is still waiting on, or null when nothing is in flight.
@@ -45,34 +64,44 @@ export function getRunningChartQuery(
   if (chart?.chartStatus !== 'loading' || chart.chartUpdateEndTime !== null) {
     return null;
   }
-  return { clientId: chart.latestQueryId, controller: chart.queryController };
+  return {
+    chartId: chart.id,
+    clientId: chart.latestQueryId,
+    controller: chart.queryController,
+  };
 }
 
 /**
- * Stop the given chart queries when the page is left (`pagehide`) or the
- * calling component unmounts: abort each request and ask the backend to
- * cancel its database query, so nothing keeps running with nobody waiting for
- * the result.
+ * Stop the given chart queries when the page is left (`pagehide`), the
+ * calling component unmounts, or `leaveKey` changes: abort each request and
+ * ask the backend to cancel its database query, so nothing keeps running with
+ * nobody waiting for the result.
  *
  * `getRunningQueries` is read at leave time, so it should return the queries
- * in flight right then (see `getRunningChartQuery`). The backend only
- * registers a cancel entry when the engine can cancel; on other engines the
- * stop call simply reports nothing stopped.
+ * in flight right then (see `getRunningChartQuery`). The backend only does the
+ * cancel bookkeeping where the engine can cancel; elsewhere the stop call
+ * simply reports nothing stopped.
  */
 export default function useStopChartQueriesOnLeave(
   getRunningQueries: () => RunningChartQuery[],
+  { leaveKey, onRestore }: StopChartQueriesOnLeaveOptions = {},
 ): void {
-  // Keeps the listeners below reading the latest getter without
+  // Keep the listeners below reading the latest callbacks without
   // re-registering them on every render.
   const getRunningQueriesRef = useRef(getRunningQueries);
   getRunningQueriesRef.current = getRunningQueries;
+  const onRestoreRef = useRef(onRestore);
+  onRestoreRef.current = onRestore;
 
   useEffect(() => {
     // `pagehide` and the unmount can both fire before the store records the
     // aborted runs as stopped; stop each run once.
     const stoppedClientIds = new Set<string>();
-    const stopRunningQueries = () => {
-      getRunningQueriesRef.current().forEach(({ clientId, controller }) => {
+    let stoppedByPageHide: RunningChartQuery[] = [];
+
+    const stopRunningQueries = (): RunningChartQuery[] => {
+      const running = getRunningQueriesRef.current();
+      running.forEach(({ clientId, controller }) => {
         controller?.abort();
         if (!clientId || stoppedClientIds.has(clientId)) {
           return;
@@ -85,11 +114,29 @@ export default function useStopChartQueriesOnLeave(
           },
         );
       });
+      return running;
     };
-    window.addEventListener('pagehide', stopRunningQueries);
+    const onPageHide = () => {
+      stoppedByPageHide = [...stoppedByPageHide, ...stopRunningQueries()];
+    };
+    // `pagehide` also fires when the page enters the back/forward cache. A
+    // restored page would otherwise keep showing the stopped charts with
+    // nothing running them again.
+    const onPageShow = (event: PageTransitionEvent) => {
+      if (!event.persisted || stoppedByPageHide.length === 0) {
+        return;
+      }
+      const stopped = stoppedByPageHide;
+      stoppedByPageHide = [];
+      onRestoreRef.current?.(stopped);
+    };
+
+    window.addEventListener('pagehide', onPageHide);
+    window.addEventListener('pageshow', onPageShow);
     return () => {
-      window.removeEventListener('pagehide', stopRunningQueries);
+      window.removeEventListener('pagehide', onPageHide);
+      window.removeEventListener('pageshow', onPageShow);
       stopRunningQueries();
     };
-  }, []);
+  }, [leaveKey]);
 }
