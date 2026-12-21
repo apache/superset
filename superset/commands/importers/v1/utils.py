@@ -25,7 +25,6 @@ from zipfile import BadZipFile, ZipFile
 import yaml
 from flask import current_app
 from flask_babel import gettext as _
-from jsonpath_ng.exceptions import JSONPathError
 from marshmallow import fields, Schema, validate
 from marshmallow.exceptions import ValidationError
 from marshmallow.schema import SCHEMA
@@ -514,10 +513,12 @@ def load_configs(
                         temp_dict = json.set_masked_fields(
                             temp_dict, normalized_secrets
                         )
-                    except (JSONPathError, AttributeError) as ex:
+                    except json.JSONPathFieldError as ex:
                         # A key that doesn't parse as JSONPath, or one that
                         # resolves to something other than an object field
-                        # (``$``, ``$.foo[0]``), can't be written to.
+                        # (``$``, ``$.foo[0]``), can't be written to. Nothing
+                        # broader is caught, so a defect in the helper keeps
+                        # its traceback.
                         raise ValidationError(
                             {
                                 "encrypted_extra_secrets": [

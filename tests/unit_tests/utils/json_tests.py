@@ -326,6 +326,82 @@ def test_set_masked_fields(
 
 
 @pytest.mark.parametrize(
+    "json_path",
+    [
+        "$$[bad",
+        "",
+        "$",
+        "$.items[0]",
+        "$.nested.`parent`",
+        "$.foo & $.foo",
+        "$..`parent`",
+        "$" + ".a" * 1500,
+        "$." + "a" * 300,
+    ],
+    ids=[
+        "unparseable",
+        "empty",
+        "root",
+        "list-index",
+        "parent-of-root-child",
+        "intersect",
+        "descendant-parent",
+        "deep-key",
+        "over-length",
+    ],
+)
+def test_set_masked_fields_rejects_paths_that_are_not_object_fields(
+    json_path: str,
+) -> None:
+    """
+    A path that doesn't parse, is too long, or resolves to anything other than a
+    field of an object raises ``JSONPathFieldError`` and leaves the payload alone.
+    """
+    payload = {"foo": "XXXXXXXXXX", "nested": {"foo": "XXXXXXXXXX"}, "items": ["a"]}
+    original = copy.deepcopy(payload)
+
+    with pytest.raises(json.JSONPathFieldError) as excinfo:
+        json.set_masked_fields(payload, {json_path: "new_value"})
+
+    assert "new_value" not in str(excinfo.value)
+    assert payload == original
+
+
+def test_set_masked_fields_rejects_non_string_path() -> None:
+    """
+    A path that isn't a string raises ``JSONPathFieldError``.
+    """
+    with pytest.raises(json.JSONPathFieldError):
+        json.set_masked_fields({"foo": "XXXXXXXXXX"}, {1: "new_value"})  # type: ignore[dict-item]
+
+
+def test_set_masked_fields_accepts_path_at_the_length_limit() -> None:
+    """
+    A path exactly ``MAX_JSONPATH_LENGTH`` characters long is still applied.
+    """
+    key = "a" * (json.MAX_JSONPATH_LENGTH - 2)
+    path = f"$.{key}"
+    assert len(path) == json.MAX_JSONPATH_LENGTH
+
+    assert json.set_masked_fields({key: "XXXXXXXXXX"}, {path: "new_value"}) == {
+        key: "new_value"
+    }
+
+
+def test_set_masked_fields_checks_every_path_before_writing() -> None:
+    """
+    One unusable path fails the call as a whole, and the payload passed in is
+    left as it was.
+    """
+    payload = {"foo": "XXXXXXXXXX", "items": ["a"]}
+
+    with pytest.raises(json.JSONPathFieldError):
+        json.set_masked_fields(payload, {"$.foo": "new_value", "$.items[0]": "x"})
+
+    assert payload == {"foo": "XXXXXXXXXX", "items": ["a"]}
+
+
+@pytest.mark.parametrize(
     "payload,sensitive_fields,expected_result",
     [
         (

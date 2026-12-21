@@ -463,6 +463,98 @@ class TestLoadConfigs:
         assert not [r for r in caplog.records if r.levelno >= logging.ERROR]
 
     @pytest.mark.parametrize(
+        "json_path",
+        ["$.foo & $.foo", "$" + ".a" * 1500, "$..`parent`", "$.nested.`parent`"],
+        ids=["intersect", "deep-key", "descendant-parent", "parent-of-root-child"],
+    )
+    @patch("superset.commands.importers.v1.utils.db")
+    def test_secret_paths_jsonpath_cannot_resolve_are_collected(
+        self,
+        mock_db: object,
+        json_path: str,
+        caplog: pytest.LogCaptureFixture,
+    ) -> None:
+        """A key that parses but that jsonpath-ng can't resolve to object fields
+        (an intersection, a key too long to walk, a parent step with nothing
+        above it) is a ValidationError for that file, not a raw
+        NotImplementedError, RecursionError or AssertionError out of
+        ``load_configs``."""
+        from superset.commands.importers.v1.utils import load_configs
+
+        mock_db.session.query.return_value.all.return_value = []  # type: ignore[attr-defined]
+
+        file_name = "databases/db.yaml"
+        other_file = "databases/other.yaml"
+        exceptions: list[ValidationError] = []
+
+        caplog.set_level(logging.DEBUG)
+        configs = load_configs(
+            contents={
+                file_name: (
+                    "uuid: abc-123\n"
+                    "password: secret\n"
+                    "masked_encrypted_extra: "
+                    '\'{"foo": "XXXXXXXXXX", "nested": {"foo": "XXXXXXXXXX"}}\'\n'
+                ),
+                other_file: "uuid: def-456\npassword: secret\n",
+            },
+            schemas={"databases/": self._trivial_schema()},
+            passwords={},
+            exceptions=exceptions,
+            ssh_tunnel_passwords={},
+            ssh_tunnel_private_keys={},
+            ssh_tunnel_priv_key_passwords={},
+            encrypted_extra_secrets={file_name: {json_path: "actual_secret"}},
+        )
+
+        # The bad key fails its own file only; the rest of the bundle loads.
+        assert file_name not in configs
+        assert other_file in configs
+        assert len(exceptions) == 1
+        assert "encrypted_extra_secrets" in exceptions[0].messages[file_name]
+        assert "actual_secret" not in str(exceptions[0].messages)
+        assert "actual_secret" not in caplog.text
+        assert not [r for r in caplog.records if r.levelno >= logging.ERROR]
+
+    @patch("superset.commands.importers.v1.utils.db")
+    def test_unexpected_error_setting_secrets_is_not_reported_as_bad_key(
+        self, mock_db: object
+    ) -> None:
+        """Only the error ``set_masked_fields`` raises for an unusable key is
+        turned into a ValidationError. An AttributeError from anywhere else is
+        a defect and has to surface with its traceback."""
+        from superset.commands.importers.v1.utils import load_configs
+
+        mock_db.session.query.return_value.all.return_value = []  # type: ignore[attr-defined]
+
+        file_name = "databases/db.yaml"
+        exceptions: list[ValidationError] = []
+
+        with patch(
+            "superset.commands.importers.v1.utils.json.set_masked_fields",
+            side_effect=AttributeError("defect"),
+        ):
+            with pytest.raises(AttributeError, match="defect"):
+                load_configs(
+                    contents={
+                        file_name: (
+                            "uuid: abc-123\n"
+                            "password: secret\n"
+                            'masked_encrypted_extra: \'{"foo": "XXXXXXXXXX"}\'\n'
+                        )
+                    },
+                    schemas={"databases/": self._trivial_schema()},
+                    passwords={},
+                    exceptions=exceptions,
+                    ssh_tunnel_passwords={},
+                    ssh_tunnel_private_keys={},
+                    ssh_tunnel_priv_key_passwords={},
+                    encrypted_extra_secrets={file_name: {"$.foo": "actual_secret"}},
+                )
+
+        assert exceptions == []
+
+    @pytest.mark.parametrize(
         "tunnel_yaml",
         ["ssh_tunnel: abc\n", "ssh_tunnel:\n  - abc\n", "ssh_tunnel: 42\n"],
         ids=["string", "list", "number"],

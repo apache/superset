@@ -30,6 +30,7 @@ import pandas as pd
 import simplejson
 from flask_babel.speaklater import LazyString
 from jsonpath_ng import parse
+from jsonpath_ng.exceptions import JSONPathError
 from jsonpath_ng.jsonpath import Child, Fields, JSONPath, Root
 from simplejson import JSONDecodeError
 
@@ -609,6 +610,23 @@ def get_sensitive_field_hints(
     return hints
 
 
+# Longest JSONPath ``set_masked_fields`` parses. jsonpath-ng walks an expression
+# recursively, one step per segment, so an unbounded key can exhaust the
+# interpreter's recursion limit. The paths engine specs declare are a few dozen
+# characters long.
+MAX_JSONPATH_LENGTH = 256
+
+
+class JSONPathFieldError(ValueError):
+    """
+    A JSONPath that can't be used to set a field of an object.
+
+    Raised when the path is not a string, is longer than
+    ``MAX_JSONPATH_LENGTH``, doesn't parse, can't be evaluated, or matches
+    something other than a field of an object (the root, a list item).
+    """
+
+
 def set_masked_fields(
     payload: dict[str, Any],
     path_values: dict[str, Any],
@@ -616,15 +634,47 @@ def set_masked_fields(
     """
     Sets values at JSONPath locations in a payload.
 
+    Every match of a path receives the value. A path that matches nothing is
+    skipped.
+
     :param payload: The payload to modify
     :param path_values: A dict mapping JSONPath expressions to values
     :returns: The modified payload (copy)
+    :raises JSONPathFieldError: If a path is unusable or one of its matches is
+        not a field of an object. The payload passed in is never modified.
     """
     result = copy.deepcopy(payload)
 
     for json_path, value in path_values.items():
-        jsonpath_expr = parse(json_path)
-        for match in jsonpath_expr.find(result):
+        if not isinstance(json_path, str):
+            raise JSONPathFieldError("A JSONPath must be a string.")
+        if len(json_path) > MAX_JSONPATH_LENGTH:
+            raise JSONPathFieldError(
+                f"A JSONPath can be at most {MAX_JSONPATH_LENGTH} characters long."
+            )
+        try:
+            matches = parse(json_path).find(result)
+        except JSONPathError as ex:
+            raise JSONPathFieldError("The JSONPath could not be parsed.") from ex
+        except (NotImplementedError, AssertionError) as ex:
+            # jsonpath-ng parses some expressions it can't evaluate: an
+            # intersection raises NotImplementedError from ``find``, and a
+            # parent step with nothing above it trips an assertion.
+            raise JSONPathFieldError("The JSONPath could not be evaluated.") from ex
+
+        # Check every match before writing any of them: a match is only
+        # writable when it is a named field (not the root, not a list index)
+        # of an object.
+        for match in matches:
+            if (
+                match.context is None
+                or not isinstance(match.path, Fields)
+                or not isinstance(match.context.value, dict)
+            ):
+                raise JSONPathFieldError(
+                    "The JSONPath must point at a field of an object."
+                )
+        for match in matches:
             match.context.value[match.path.fields[0]] = value
 
     return result
