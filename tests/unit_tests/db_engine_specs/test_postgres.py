@@ -851,6 +851,45 @@ def test_get_timestamp_expr_string_column_python_date_format_unsupported_engine(
         assert "TO_TIMESTAMP" not in _compile(expr)
 
 
+@pytest.mark.parametrize(
+    "pdf,mask",
+    [
+        ("%d/%m/%Y", "DD/MM/YYYY"),
+        # ``CAST`` reads it too, but the template still answers: the filter
+        # leaves ISO formats alone on its own.
+        ("%Y-%m-%d", "YYYY-MM-DD"),
+        ("epoch_s", None),
+        ("%d/%m/%Y %z", None),
+        ("%d/%m/%Y 'x'", None),
+        (None, None),
+    ],
+)
+def test_get_string_to_timestamp_template(pdf: str | None, mask: str | None) -> None:
+    """
+    DB Eng Specs (postgres): the ``TO_TIMESTAMP`` template for a string column
+    in ``pdf``, or ``None`` where there is none.
+    """
+    expected = (
+        f"(TO_TIMESTAMP('+00 ' || ({{col}}), 'TZH {mask}') AT TIME ZONE 'UTC')"
+        if mask
+        else None
+    )
+    assert spec.get_string_to_timestamp_template(pdf) == expected
+
+
+def test_get_string_to_timestamp_template_unsupported_engines() -> None:
+    """
+    DB Eng Specs: only engines with PostgreSQL's ``TO_TIMESTAMP`` template have
+    one; the base spec and Postgres-like engines without it answer ``None``.
+    """
+    from superset.db_engine_specs.base import BaseEngineSpec
+    from superset.db_engine_specs.cockroachdb import CockroachDbEngineSpec
+    from superset.db_engine_specs.snowflake import SnowflakeEngineSpec
+
+    for engine_spec in (BaseEngineSpec, CockroachDbEngineSpec, SnowflakeEngineSpec):
+        assert engine_spec.get_string_to_timestamp_template("%d/%m/%Y") is None
+
+
 def test_get_timestamp_expr_date_column_without_grain_not_cast() -> None:
     """
     DB Eng Specs (postgres): without a time grain there is no DATE_TRUNC, so the

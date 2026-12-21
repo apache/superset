@@ -30,6 +30,7 @@ from dataclasses import dataclass
 from datetime import date, datetime
 from typing import Any, Mapping
 
+import pandas as pd
 from openpyxl.reader.excel import load_workbook
 from openpyxl.styles import Alignment
 
@@ -86,7 +87,9 @@ def d3_number_to_excel(
     Translate a d3-format specifier into an Excel ``numFmt``.
 
     SMART_NUMBER / SI (``s``) have no Excel equivalent and return ``None`` so
-    the cell stays General. Unknown specifiers also return ``None``.
+    the cell stays General. Unknown specifiers also return ``None``. No type
+    and ``g`` count significant digits, so they use General too, unless the
+    format groups thousands, which General cannot do.
     """
     if not d3_format or d3_format in {SMART_NUMBER, SMART_NUMBER_SIGNED}:
         return _currency_excel_format("#,##0.00", currency) if currency else None
@@ -98,7 +101,10 @@ def d3_number_to_excel(
 
     comma, precision, ntype = match.group(7), match.group(8), (match.group(10) or "f")
     ntype = ntype.lower()
-    if ntype in {"s", "e"}:
+    # ``s``/``e`` have no Excel equivalent. ``n`` and ``r`` count significant
+    # digits (``n`` also groups by locale); a fixed decimal format would show
+    # the wrong grouping and precision, so leave the cell General.
+    if ntype in {"s", "e", "n", "r"}:
         return None
 
     digits = (
@@ -107,6 +113,10 @@ def d3_number_to_excel(
     decimals = "" if digits == 0 else "." + ("0" * digits)
     grouped = "#,##0" if comma else "0"
     body = f"{grouped}{decimals}"
+    if (match.group(10) is None or ntype == "g") and not comma:
+        # d3 reads no type as ".12~g". Excel has no significant-digit format,
+        # so show the full value instead of rounding it to fixed decimals.
+        body = "General"
 
     if ntype == "%":
         body = f"{body}%"
@@ -130,6 +140,38 @@ def d3_time_to_excel(d3_time_format: str | None) -> str | None:
     if "%" in excel:
         return None
     return excel or None
+
+
+def detected_currency_from_frame(
+    df: pd.DataFrame,
+    form_data: Mapping[str, Any],
+    verbose_map: Mapping[str, Any] | None = None,
+) -> str | None:
+    """Single ISO code from the dataset currency column, or None when mixed."""
+    raw = form_data.get("currency_code_column")
+    if not isinstance(raw, str) or not raw:
+        return None
+    names = _sheet_headers_for_column(raw, verbose_map)
+    column = next((name for name in names if name in df.columns), None)
+    if column is None or (df.columns == column).sum() > 1:
+        return None
+    from superset.utils.currency import detect_currency_from_df
+
+    return detect_currency_from_df(df, column)
+
+
+def _resolved_currency(
+    currency: Mapping[str, Any] | None,
+    detected_currency: str | None,
+) -> Mapping[str, Any] | None:
+    """Replace an ``AUTO`` symbol with the single currency detected for the query."""
+    if not isinstance(currency, dict):
+        return None
+    if currency.get("symbol") != "AUTO":
+        return currency
+    from superset.utils.number_format import resolve_auto_currency
+
+    return resolve_auto_currency(dict(currency), detected_currency)
 
 
 def _currency_excel_format(number_body: str, currency: Mapping[str, Any] | None) -> str:
@@ -166,21 +208,69 @@ def attach_datasource_formats(
         ) or datasource_data.get("currencyFormats")
         if currency_formats:
             merged["currencyFormats"] = currency_formats
+    if "currency_code_column" not in merged:
+        code_column = datasource_data.get("currency_code_column")
+        if isinstance(code_column, str) and code_column:
+            merged["currency_code_column"] = code_column
     return merged
 
 
 def _header_aliases(header: str, verbose_map: Mapping[str, Any] | None) -> list[str]:
-    """Raw and verbose names so dataset formats still match renamed headers."""
-    aliases = [header]
+    """Config keys for an exported header.
+
+    After ``get_data`` renames columns, the header is a verbose label. The raw
+    column that maps to it comes first, so a label that equals another column's
+    raw name does not pick up that column's format. A header that was not
+    renamed still matches itself, then its verbose label.
+    """
     if not verbose_map:
+        return [header]
+    sources = [
+        str(raw)
+        for raw, label in verbose_map.items()
+        if str(label) == header and str(raw) != header
+    ]
+    if sources:
+        aliases: list[str] = []
+        for raw in sources:
+            if raw not in aliases:
+                aliases.append(raw)
+        # The verbose label is a config key only when it is not another column.
+        if header not in verbose_map and header not in aliases:
+            aliases.append(header)
         return aliases
+    aliases = [header]
     verbose = verbose_map.get(header)
     if verbose is not None and str(verbose) not in aliases:
         aliases.append(str(verbose))
-    for raw, label in verbose_map.items():
-        if str(label) == header and str(raw) not in aliases:
-            aliases.append(str(raw))
     return aliases
+
+
+def _sheet_headers_for_column(
+    column: str, verbose_map: Mapping[str, Any] | None
+) -> list[str]:
+    """Exported headers whose source column is ``column``.
+
+    ``_header_aliases`` maps a header back to its source. A verbose label that
+    equals another column's raw name belongs to that other column, so it is
+    not listed here.
+    """
+    if not verbose_map:
+        return [column]
+    candidates = [column]
+    verbose = verbose_map.get(column)
+    if verbose is not None and str(verbose) not in candidates:
+        candidates.append(str(verbose))
+    for raw, label in verbose_map.items():
+        for name in (str(raw), str(label)):
+            if name not in candidates:
+                candidates.append(name)
+    owned = [
+        name
+        for name in candidates
+        if _header_aliases(name, verbose_map)[:1] == [column]
+    ]
+    return owned or [column]
 
 
 def _first_mapped_value(mapping: Mapping[str, Any], aliases: list[str]) -> Any | None:
@@ -195,6 +285,7 @@ def styles_from_table_form_data(
     column_headers: list[Any],
     form_data: Mapping[str, Any],
     verbose_map: Mapping[str, Any] | None = None,
+    detected_currency: str | None = None,
 ) -> dict[str, ExcelColumnDisplay]:
     """Build header → display map from Table ``column_config`` and dataset formats."""
     column_config = form_data.get("column_config") or {}
@@ -234,6 +325,7 @@ def styles_from_table_form_data(
         if not isinstance(currency, dict) or not currency.get("symbol"):
             saved_currency = _first_mapped_value(currency_formats, aliases)
             currency = saved_currency if isinstance(saved_currency, dict) else None
+        currency = _resolved_currency(currency, detected_currency)
         d3_number = config.get("d3NumberFormat") or _first_mapped_value(
             column_formats, aliases
         )
@@ -247,9 +339,30 @@ def styles_from_table_form_data(
     return styles
 
 
+def _pivot_metric_format(header: str, column_formats: Mapping[str, Any]) -> Any:
+    """Per-metric format for a flattened pivot header.
+
+    An exact header wins. Otherwise the longest prefix or suffix wins, so
+    ``SUM(num)`` is not claimed by a shorter metric ``num``.
+    """
+    if header in column_formats:
+        return column_formats[header]
+    best_fmt: Any = None
+    best_len = -1
+    for metric, fmt in column_formats.items():
+        if not isinstance(metric, str) or not metric:
+            continue
+        if header.endswith(metric) or header.startswith(metric):
+            if len(str(metric)) > best_len:
+                best_fmt = fmt
+                best_len = len(metric)
+    return best_fmt
+
+
 def styles_from_pivot_form_data(
     column_headers: list[Any],
     form_data: Mapping[str, Any],
+    detected_currency: str | None = None,
 ) -> dict[str, ExcelColumnDisplay]:
     """
     Apply ``valueFormat`` / per-metric ``columnFormats`` to pivoted headers.
@@ -261,18 +374,14 @@ def styles_from_pivot_form_data(
     column_formats = form_data.get("columnFormats") or {}
     currency = form_data.get("currencyFormat") or form_data.get("currency_format")
     currency = currency if isinstance(currency, dict) else None
+    currency = _resolved_currency(currency, detected_currency)
 
     styles: dict[str, ExcelColumnDisplay] = {}
     for header in column_headers:
         text = str(header)
         d3 = None
         if isinstance(column_formats, dict):
-            for metric, fmt in column_formats.items():
-                if metric and (
-                    text == metric or text.endswith(metric) or text.startswith(metric)
-                ):
-                    d3 = fmt
-                    break
+            d3 = _pivot_metric_format(text, column_formats)
         d3 = d3 or value_format
         excel_fmt = d3_number_to_excel(d3, currency)
         if excel_fmt:
