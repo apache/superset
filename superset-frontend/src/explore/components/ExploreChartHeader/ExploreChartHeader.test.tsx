@@ -469,6 +469,13 @@ test('renders the metadata bar when saved', async () => {
   expect(await screen.findByText('2 days ago')).toBeInTheDocument();
 });
 
+test('renders the chart ID in the metadata bar', async () => {
+  setupChartHeaderCase();
+  const props = createProps({ showTitlePanelItems: true });
+  render(<ExploreHeader {...props} />, { useRedux: true });
+  expect(await screen.findByText('ID: 318')).toBeInTheDocument();
+});
+
 test('renders the chart name as a screen-reader page heading', async () => {
   setupChartHeaderCase();
   const props = createProps();
@@ -1917,4 +1924,43 @@ describe('Current View', () => {
 
     getSpy.mockRestore();
   });
+});
+
+const mockUnsavedChangesPrompt = () =>
+  (useUnsavedChangesPrompt as jest.Mock).mockReturnValue({
+    showModal: false,
+    setShowModal: jest.fn(),
+    handleConfirmNavigation: jest.fn(),
+    handleSaveAndCloseModal: jest.fn(),
+    triggerManualSave: jest.fn(),
+  });
+
+test('a disabled Save points at the reason it is given', async () => {
+  mockUnsavedChangesPrompt();
+  render(
+    <ExploreHeader
+      {...createProps()}
+      saveDisabled
+      saveDescribedBy="explore-time-range-reason"
+    />,
+    { useRedux: true },
+  );
+
+  const saveButton = await screen.findByRole('button', { name: /save/i });
+  expect(saveButton).toBeDisabled();
+  expect(saveButton).toHaveAttribute(
+    'aria-describedby',
+    'explore-time-range-reason',
+  );
+});
+
+test('without the prop Save keeps its markup', async () => {
+  mockUnsavedChangesPrompt();
+  render(<ExploreHeader {...createProps()} saveDisabled />, {
+    useRedux: true,
+  });
+
+  expect(
+    await screen.findByRole('button', { name: /save/i }),
+  ).not.toHaveAttribute('aria-describedby');
 });
