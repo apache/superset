@@ -168,3 +168,20 @@ test('shared.remove appends ?shared=true', async () => {
       '/api/v1/extensions/myorg/myext/storage/ephemeral/result?shared=true',
   });
 });
+
+test('shared.set forwards frontendAccess when given', async () => {
+  const store = createEphemeralState('myorg.myext');
+  await store.shared.set('result', 1, { ttl: 600, frontendAccess: 'read' });
+  expect(mockPut).toHaveBeenCalledWith({
+    endpoint:
+      '/api/v1/extensions/myorg/myext/storage/ephemeral/result?shared=true',
+    body: JSON.stringify({
+      value: 1,
+      ttl: 600,
+      codec: 'json',
+      isBinary: false,
+      frontendAccess: 'read',
+    }),
+    headers: { 'Content-Type': 'application/json' },
+  });
+});

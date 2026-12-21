@@ -24,6 +24,7 @@ from zipfile import BadZipFile, ZipFile
 
 import yaml
 from flask import current_app
+from flask_babel import gettext as _
 from marshmallow import fields, Schema, validate
 from marshmallow.exceptions import ValidationError
 from marshmallow.schema import SCHEMA
@@ -189,6 +190,53 @@ def _is_missing_password_rejection(messages: Any) -> bool:
         "Must provide a password for the database" in str(message)
         for message in schema_errors
     )
+
+
+def _is_overwrite_rejection(messages: Any) -> bool:
+    """
+    Whether a validation error is the expected "already exists, pass
+    `overwrite=true`" rejection raised by the overwrite checks, as opposed to
+    a format/schema validation failure.
+    """
+    messages = messages if isinstance(messages, list) else [messages]
+    return any("overwrite=true" in str(message) for message in messages)
+
+
+def summarize_validation_errors(
+    model_name: str, exceptions: list[ValidationError]
+) -> str:
+    """
+    Log each per-file validation failure and return the client-facing summary,
+    ``Error importing <model_name>: <file>: <errors>; ...``.
+
+    The "already exists, pass overwrite=true" and "must provide a password for
+    a masked field" rejections are expected, user-recoverable outcomes, so
+    they're logged at DEBUG; other failures (format/schema issues) stay at
+    WARNING since they can be bugs.
+    """
+    detailed_errors = []
+    for ex in exceptions:
+        if hasattr(ex, "messages") and isinstance(ex.messages, dict):
+            for file_name, errors in ex.messages.items():
+                log = (
+                    logger.debug
+                    if _is_overwrite_rejection(errors)
+                    or _is_missing_password_rejection(errors)
+                    else logger.warning
+                )
+                log("Validation failed for %s: %s", file_name, errors)
+                detailed_errors.append(f"{file_name}: {errors}")
+        else:
+            logger.warning("Import validation error: %s", ex)
+            detailed_errors.append(str(ex))
+
+    message = f"Error importing {model_name}: {'; '.join(detailed_errors)}"
+    if any(isinstance(ex, ImportFormatValidationError) for ex in exceptions):
+        message += ". " + _(
+            "Re-export the assets from a compatible Superset version, "
+            "then retry with the new file."
+        )
+    return message
 
 
 def load_yaml(file_name: str, content: str) -> dict[str, Any]:
@@ -455,6 +503,13 @@ def load_configs(
                         else value
                         for path, value in file_secrets.items()
                     }
+                    # YAML can parse the field into a list, mapping or number,
+                    # which json.loads rejects with a TypeError; report it as a
+                    # validation failure instead.
+                    if not isinstance(config["masked_encrypted_extra"], str):
+                        raise ValidationError(
+                            {"masked_encrypted_extra": ["Must be a JSON string."]}
+                        )
                     temp_dict = json.loads(config["masked_encrypted_extra"])
                     temp_dict = json.set_masked_fields(temp_dict, normalized_secrets)
                     config["masked_encrypted_extra"] = json.dumps(temp_dict)
