@@ -888,8 +888,11 @@ When a user is deleted:
   changed stay, but their created by, changed by and last saved by fields become empty.
   The same goes for the user's entries in the action log and query history, and for the owner
   of their saved queries.
-- **The user is removed as an editor and viewer** of the charts, dashboards, datasets, alerts
-  and reports they were on.
+- **The user is removed as an editor** of the charts, dashboards, datasets, alerts, reports
+  and themes they were on, and **as a viewer** of the charts and dashboards they were on.
+  Only charts and dashboards have viewer lists.
+- **The user is removed from row level security rules** that named them as a subject. The
+  rules stay, with their other subjects.
 - **Saved queries with no owner can be edited and deleted by Admins**, so the deleted user's
   saved queries remain manageable.
 - **Alerts and reports are checked.** An active alert or report that would have nobody left
