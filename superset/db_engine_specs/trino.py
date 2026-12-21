@@ -188,10 +188,10 @@ class TrinoEngineSpec(BasicParametersMixin, PrestoBaseEngineSpec):
             "used, and TLS-enabled clusters usually listen on port 443 "
             "instead of 8080. If the server uses a private CA or a "
             "self-signed certificate, paste the CA certificate (PEM) into "
-            "the Root certificate field that appears when SSL is on.\n\n"
+            "the Root certificate field that appears when SSL is on. "
             "Creating a connection enumerates catalogs and schemas to register "
             "permissions. For updates to an existing connection with many catalogs, "
-            "set `SYNC_DB_PERMISSIONS_IN_ASYNC_MODE = True` in superset_config.py "
+            "set SYNC_DB_PERMISSIONS_IN_ASYNC_MODE = True in superset_config.py "
             "and run a Celery worker to synchronize permissions in the background."
         ),
         "drivers": [

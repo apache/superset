@@ -399,15 +399,6 @@ to a role (Menu → Security → List Roles).
 This is the simplest approach but provides all-or-nothing access based on dataset permissions—
 if a user has access to a dataset, they can see all published dashboards using that dataset.
 
-#### Drill permissions
-
-Both **Drill to detail** and **Drill by** require `can get drill info` on Dataset and either `can drill` on Dashboard or `can explore` on Superset.
-
-- **Drill to detail** also requires `can samples` on Datasource.
-- **Drill by** also requires `can write` on ExploreFormDataRestApi.
-
-For embedded dashboards, grant these permissions to the role named by `GUEST_ROLE_NAME` (default `Public`). Superset assigns this role to the guest independently of the account that requested the token.
-
 #### Dashboard and Chart-Level Access
 
 For fine-grained control over which dashboards and charts specific users or groups can access,
@@ -497,6 +488,15 @@ feature flag off.
 The setting assigns groups as *viewers*, not editors, so group members get read-only access and
 cannot modify or delete the asset.
 
+### Drill permissions
+
+Both **Drill to detail** and **Drill by** require `can get drill info` on Dataset and either `can drill` on Dashboard or `can explore` on Superset.
+
+- **Drill to detail** also requires `can samples` on Datasource.
+- **Drill by** also requires `can write` on ExploreFormDataRestApi.
+
+For embedded dashboards, grant these permissions to the role named by `GUEST_ROLE_NAME` (default `Public`). Superset assigns this role to the guest independently of the account that requested the token. `Public` is also the default `AUTH_ROLE_PUBLIC`, the role of visitors who aren't logged in, so with both defaults they get these permissions too. To avoid that, point `GUEST_ROLE_NAME` at a role used only for guests.
+
 ### SQL Execution Security Considerations
 
 Apache Superset includes features designed to provide safeguards when interacting with connected databases, such as the `DISALLOWED_SQL_FUNCTIONS` and `DISALLOWED_SQL_TABLES` configuration settings. These aim to prevent the execution of potentially harmful database functions or system variables, and queries against selected system catalog tables (including several PostgreSQL `information_schema` views by default), directly from Superset interfaces like SQL Lab. `SQL_MAX_PARSE_LENGTH` caps the size of SQL handed to the parser (1 MB by default). See [Configuring Superset](/admin-docs/configuration/configuring-superset#configuring-disallowed-sql-tables) for how to change them.
@@ -528,7 +528,7 @@ Superset 6.0 enables Flask-AppBuilder's security APIs by default. If the endpoin
 2. List permission/resource pairs with `GET /api/v1/security/permissions-resources/`. For a single dataset, find its `datasource_access` pair and record the pair's ID.
 3. Send `POST /api/v1/security/roles/<role_id>/permissions` with a body such as `{"permission_view_menu_ids": [17, 42]}`, substituting IDs from your instance. This replaces the role's permissions, so include every pair the role should retain.
 
-In Superset 6.0 and later, `GET /api/v1/security/roles/search/?q=(filters:!((col:name,value:Gamma)))` finds roles whose names contain `Gamma`, ignoring case. Each result includes its `user_ids` and `permission_ids`.
+Superset also has a role search of its own, which doesn't depend on `FAB_ADD_SECURITY_API` and is limited to Admin by default. In Superset 6.0 and later, `GET /api/v1/security/roles/search/?q=(filters:!((col:name,opr:ct,value:Gamma)))` finds roles whose names contain `Gamma`, ignoring case. The rison schema requires `opr` even though this endpoint ignores its value. Each result includes its `user_ids` and `permission_ids`.
 
 ### API Key Authentication
 

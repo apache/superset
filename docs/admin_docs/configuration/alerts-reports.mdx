@@ -724,7 +724,7 @@ There are many reasons that reports might not be working. Try these steps to che
 
 ### Private certificate authority
 
-If the report browser reports `ERR_CERT_AUTHORITY_INVALID`, set `WEBDRIVER_BASEURL` to an internal HTTP address the worker can reach and `WEBDRIVER_BASEURL_USER_FRIENDLY` to the public HTTPS URL recipients should open. If HTTPS is required internally, configure the browser to trust the private CA.
+If the report browser reports `ERR_CERT_AUTHORITY_INVALID`, configure the browser to trust the private CA. Alternatively, set `WEBDRIVER_BASEURL` to an internal HTTP address the worker can reach and `WEBDRIVER_BASEURL_USER_FRIENDLY` to the public HTTPS URL recipients should open. The report browser sends a logged-in session cookie to `WEBDRIVER_BASEURL`, so only use plain HTTP over a network you otherwise trust.
 
 ### Blank PDF or PNG captures
 

@@ -854,7 +854,7 @@ AUTH_ROLES_MAPPING = {
 
 ### Mapping LDAP groups to Superset roles
 
-Flask-AppBuilder reads group memberships from the attribute named by `AUTH_LDAP_GROUP_FIELD` (default `memberOf`) on the **user entry**. Its values must match the keys in `AUTH_ROLES_MAPPING`. If your POSIX directory stores membership only in `memberUid` on group entries, expose memberships on user entries before mapping them. For example, OpenLDAP’s `memberOf` overlay can maintain these values for groups whose member attribute contains user DNs. Set `AUTH_ROLES_SYNC_AT_LOGIN = True` to apply the mapping to existing users at their next login.
+Flask-AppBuilder reads group memberships from the attribute named by `AUTH_LDAP_GROUP_FIELD` (default `memberOf`) on the **user entry**. Its values must match the keys in `AUTH_ROLES_MAPPING`. If your POSIX directory stores membership only in `memberUid` on group entries, expose memberships on user entries before mapping them. For example, OpenLDAP’s `memberOf` overlay can maintain these values for groups whose member attribute contains user DNs. To apply the mapping to existing users, see [Syncing roles at login](#syncing-roles-at-login).
 
 The following `AUTH_ROLES_MAPPING` dictionary would map the LDAP DN "cn=superset_users,ou=groups,dc=example,dc=com" to the Superset roles "Gamma" as well as "Alpha", and the LDAP DN "cn=superset_admins,ou=groups,dc=example,dc=com" to the Superset role "Admin".
 
@@ -869,7 +869,7 @@ Note: This requires `AUTH_LDAP_SEARCH` to be set. For more details, please see t
 
 ### Syncing roles at login
 
-You can also use the `AUTH_ROLES_SYNC_AT_LOGIN` configuration variable to control how often Flask-AppBuilder syncs the user's roles with the LDAP/OAUTH groups. If `AUTH_ROLES_SYNC_AT_LOGIN` is set to True, Flask-AppBuilder will sync the user's roles each time they log in. If `AUTH_ROLES_SYNC_AT_LOGIN` is set to False, Flask-AppBuilder will only sync the user's roles when they first register.
+You can also use the `AUTH_ROLES_SYNC_AT_LOGIN` configuration variable to control how often Flask-AppBuilder syncs the user's roles with the LDAP/OAUTH groups. If `AUTH_ROLES_SYNC_AT_LOGIN` is set to True, Flask-AppBuilder will sync the user's roles each time they log in. If `AUTH_ROLES_SYNC_AT_LOGIN` is set to False, Flask-AppBuilder will only sync the user's roles when they first register. Each sync replaces the user's roles with the mapped ones, so roles assigned by hand in Superset are removed at the next login.
 
 ## Flask app Configuration Hook
 

@@ -7624,7 +7624,7 @@
           "port": "Default 5432",
           "database": "Database name"
         },
-        "notes": "The psycopg2 library comes bundled with Superset Docker images.",
+        "notes": "The psycopg2 library comes bundled with Superset Docker images. Leave Allow changing catalogs unchecked in the advanced connection settings to register permissions only for the database in the URI. Enable it to enumerate other PostgreSQL databases as catalogs.",
         "connection_examples": [
           {
             "description": "Basic connection",
@@ -9334,7 +9334,7 @@
           "port": "Trino coordinator port (default 8080)",
           "catalog": "Catalog name"
         },
-        "notes": "In the connection form, enter the host, port, catalog name, username and password (the password is only needed when authentication is enabled). Clicking Connect also checks that the catalog exists on the server. Turn on the SSL toggle to connect over HTTPS; Trino requires this when a password is used, and TLS-enabled clusters usually listen on port 443 instead of 8080. If the server uses a private CA or a self-signed certificate, paste the CA certificate (PEM) into the Root certificate field that appears when SSL is on.",
+        "notes": "In the connection form, enter the host, port, catalog name, username and password (the password is only needed when authentication is enabled). Clicking Connect also checks that the catalog exists on the server. Turn on the SSL toggle to connect over HTTPS; Trino requires this when a password is used, and TLS-enabled clusters usually listen on port 443 instead of 8080. If the server uses a private CA or a self-signed certificate, paste the CA certificate (PEM) into the Root certificate field that appears when SSL is on. Creating a connection enumerates catalogs and schemas to register permissions. For updates to an existing connection with many catalogs, set SYNC_DB_PERMISSIONS_IN_ASYNC_MODE = True in superset_config.py and run a Celery worker to synchronize permissions in the background.",
         "drivers": [
           {
             "name": "trino",

@@ -613,8 +613,8 @@ class PostgresEngineSpec(BasicParametersMixin, PostgresBaseEngineSpec):
             "database": "Database name",
         },
         "notes": (
-            "The psycopg2 library comes bundled with Superset Docker images.\n\n"
-            "Leave **Allow changing catalogs** unchecked in the advanced connection "
+            "The psycopg2 library comes bundled with Superset Docker images. "
+            "Leave Allow changing catalogs unchecked in the advanced connection "
             "settings to register permissions only for the database in the URI. "
             "Enable it to enumerate other PostgreSQL databases as catalogs."
         ),

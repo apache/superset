@@ -88,7 +88,9 @@ IAM authentication is configured via the **encrypted_extra** field of the databa
 
 ## RDS IAM for the Superset metadata database
 
-`AWS_DATABASE_IAM_AUTH` configures analytical connections. For a PostgreSQL metadata database using psycopg2, set `SQLALCHEMY_DATABASE_URI` to your RDS endpoint with TLS verification and register a SQLAlchemy listener in `superset_config.py`. Put the user, port and TLS options in the URI and omit the password. Set the region below to the RDS region. The listener generates a token whenever the pool opens a matching physical connection.
+`AWS_DATABASE_IAM_AUTH` configures analytical connections. For a PostgreSQL metadata database using psycopg2, set `SQLALCHEMY_DATABASE_URI` to your RDS endpoint with TLS verification and register a SQLAlchemy listener in `superset_config.py`. Put the user, port and TLS options in the URI and omit the password. `sslmode=verify-full` also needs `sslrootcert` pointing at the RDS CA bundle. Set the region below to the RDS region.
+
+The listener is registered for every engine in the process, so it also runs for analytical connections. It only acts on psycopg2 connections whose host, user and database match the metadata database, and generates a token whenever the pool opens one.
 
 ```python
 import boto3
@@ -99,14 +101,16 @@ metastore = make_url(SQLALCHEMY_DATABASE_URI)
 
 @event.listens_for(Engine, "do_connect")
 def metastore_password(dialect, conn_rec, cargs, cparams):
-    if dialect.driver != "psycopg2" or cparams.get("host") != metastore.host:
+    if dialect.driver != "psycopg2":
         return
-    args, params = dialect.create_connect_args(metastore)
-    if cargs != args or {k: v for k, v in cparams.items() if k != "password"} != params:
+    target = (metastore.host, metastore.username, metastore.database)
+    if (cparams.get("host"), cparams.get("user"), cparams.get("dbname")) != target:
         return
     rds = boto3.client("rds", region_name="us-east-1")
     cparams["password"] = rds.generate_db_auth_token(
-        DBHostname=metastore.host, Port=metastore.port, DBUsername=metastore.username
+        DBHostname=metastore.host,
+        Port=metastore.port or 5432,
+        DBUsername=metastore.username,
     )
 ```
 

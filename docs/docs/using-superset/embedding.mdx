@@ -190,7 +190,7 @@ The list only narrows access: listing a dataset the dashboard doesn't use grants
 
 ## Validating guest-token requests
 
-Set `GUEST_TOKEN_VALIDATOR_HOOK` in `superset_config.py` to a callable that takes the validated request body. Returning `False` rejects the request with HTTP 400. For example, a deployment that embeds data for tenant 42 can require exactly one global RLS rule with a known clause:
+Set `GUEST_TOKEN_VALIDATOR_HOOK` in `superset_config.py` to a callable that takes the validated request body. Returning a falsy value rejects the request with HTTP 400. For example, a deployment that embeds data for tenant 42 can require exactly one global RLS rule with a known clause:
 
 ```python
 def validate_guest_token(body):

@@ -625,7 +625,9 @@ THEME_DEFAULT = {
     "token": { ... },
     "echartsOptionsOverrides": {
         # Replace the default color palette for all ECharts visualizations
-        "color": ["#1f77b4", "#ff7f0e", "#2ca02c", "#d62728", "#9467bd", "#8c564b"]
+        "color": ["#1f77b4", "#ff7f0e", "#2ca02c", "#d62728", "#9467bd", "#8c564b"],
+        # Merged into every x-axis of the chart
+        "xAxis": {"axisLabel": {"rotate": 45}}
     }
 }
 ```

@@ -9,7 +9,7 @@ version: 1
 
 ## Back up the metadata database
 
-Before upgrading or moving an instance, back up its metadata database with the database’s native tool, such as `pg_dump` for PostgreSQL or `mysqldump` for MySQL. This preserves dashboards, charts, dataset definitions, database connections, users, roles, and permissions. When restoring on another server, configure the same `SECRET_KEY` so Superset can decrypt stored connection passwords.
+Before upgrading or moving an instance, back up its metadata database with the database’s native tool, such as `pg_dump` for PostgreSQL or `mysqldump` for MySQL. This preserves dashboards, charts, dataset definitions, database connections, users, roles, and permissions. When restoring on another server, configure the same `SECRET_KEY`, and the same `SQLALCHEMY_ENCRYPTED_FIELD_ENGINE` if you set one, so Superset can decrypt stored connection passwords.
 
 ## Docker Compose
 
@@ -48,7 +48,7 @@ superset db upgrade
 superset init
 ```
 
-Test the upgrade in staging before scheduling the production upgrade.
+Test the upgrade in staging before scheduling the production upgrade, and upgrade production during off-peak usage.
 
 If the migration logs show `Context impl SQLiteImpl` but the web server uses PostgreSQL or MySQL, check which configuration the CLI loaded. Without your configuration, the CLI defaults to a local SQLite database and the web server can still report missing columns. Run `SUPERSET_CONFIG_PATH=/path/to/superset_config.py superset db upgrade` with the web server’s configuration and environment, then run `superset init` with the same settings.
 
