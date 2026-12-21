@@ -164,6 +164,30 @@ test('the widgets on the open canvas are read by id and reported as they change'
   subscription.dispose();
 });
 
+test('an extension changing a widget it read leaves the grid’s widget alone', () => {
+  const props = { metric: 'count' };
+  const value = ['FR'];
+  setWidgets([
+    {
+      canvasId: 1,
+      nodeId: 'kpi',
+      widgetType: 'extensions.acme.kpi.kpi',
+      props,
+      filters: [{ filterNodeId: 'country', value }],
+      crossFilters: [],
+    },
+  ]);
+  const widget = canvas.getWidget('kpi');
+
+  expect(() => Object.assign(widget!.props!, { metric: 'sum' })).toThrow();
+  expect(() => (widget!.filters[0].value as string[]).push('DE')).toThrow();
+  expect(props).toEqual({ metric: 'count' });
+  expect(value).toEqual(['FR']);
+  // Only the copy is frozen; the grid's own objects stay as they were.
+  expect(Object.isFrozen(props)).toBe(false);
+  setWidgets([]);
+});
+
 test('widgets rebuilt with the same content are not reported again', () => {
   const listener = jest.fn();
   const subscription = canvas.onDidChangeWidgets(listener);

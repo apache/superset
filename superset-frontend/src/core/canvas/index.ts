@@ -24,7 +24,7 @@
  */
 
 import { ComponentType, useSyncExternalStore } from 'react';
-import { isEqual } from 'lodash-es';
+import { cloneDeep, isEqual } from 'lodash-es';
 import type { canvas as canvasApi } from '@apache-superset/core';
 import { logging } from '@apache-superset/core/utils';
 import { Disposable } from '../models';
@@ -115,19 +115,24 @@ const NO_WIDGETS: readonly canvasApi.Widget[] = Object.freeze([]);
 const widgets =
   createValueEventEmitter<readonly canvasApi.Widget[]>(NO_WIDGETS);
 
+const deepFreeze = <T>(value: T): T => {
+  if (typeof value === 'object' && value !== null) {
+    Object.values(value).forEach(deepFreeze);
+    Object.freeze(value);
+  }
+  return value;
+};
+
 /**
  * Called by the canvas grid with the widgets it draws, as they change, and
- * with none when it unmounts. Each is frozen on the way in: extensions read
- * them, and the grid's own objects would otherwise be theirs to change.
+ * with none when it unmounts. Each is copied and frozen all the way down:
+ * extensions read them, and the grid's own objects would otherwise be theirs
+ * to change.
  */
 export const setWidgets = (value: readonly canvasApi.Widget[]) => {
   // A definition refetch rebuilds equal widgets; extensions hear only changes.
   if (isEqual(widgets.getCurrent(), value)) return;
-  widgets.fire(
-    value.length === 0
-      ? NO_WIDGETS
-      : Object.freeze(value.map(widget => Object.freeze({ ...widget }))),
-  );
+  widgets.fire(value.length === 0 ? NO_WIDGETS : deepFreeze(cloneDeep(value)));
 };
 
 const getWidget: typeof canvasApi.getWidget = nodeId =>
