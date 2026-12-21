@@ -1988,11 +1988,19 @@ def _query_has_novel_extras(query: Any, allowed: set[str]) -> bool:
     the split is skipped.  If a stored expression contains a literal
     ``) AND (`` the split may break it into fragments that fail individually —
     a false positive (403) rather than a bypass, and an acceptable trade-off.
+
+    ``QueryObject.extras`` is a dict whose ``where``/``having`` are strings
+    (``ChartDataExtrasSchema``). A non-empty value of any other type cannot be
+    compared with the allowed expressions, so it counts as novel.
     """
     extras = getattr(query, "extras", None) or {}
     for param in ("where", "having"):
         composed = extras.get(param, "")
-        if composed and composed not in allowed:
+        if not composed:
+            continue
+        if not isinstance(composed, str):
+            return True
+        if composed not in allowed:
             for expr in _split_extras_clauses(composed):
                 if expr not in allowed:
                     return True

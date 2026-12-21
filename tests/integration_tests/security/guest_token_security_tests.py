@@ -458,6 +458,7 @@ class TestGuestUserDatasourceAccess(SupersetTestCase):
                         series_limit_metric=None,
                         timeseries_limit_metric=None,
                         result_type="full",
+                        extras={},
                     )
                 ]
             )

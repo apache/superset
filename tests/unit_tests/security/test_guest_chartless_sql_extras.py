@@ -330,3 +330,29 @@ def test_cache_replay_is_skipped(mocker: MockerFixture) -> None:
     qc = _ctx(mocker, DRILL_TO_DETAIL, {"where": f"({OTHER_WHERE})"}, None)
     qc._from_cache_replay = True
     assert not query_context_modified(qc)
+
+
+@pytest.mark.parametrize("param", ["where", "having"])
+@pytest.mark.parametrize("value", [["1 = 1"], {"sql": "1 = 1"}, 1, True])
+def test_non_string_extras_are_modified(
+    mocker: MockerFixture,
+    param: str,
+    value: Any,
+) -> None:
+    """
+    A non-empty ``extras.where``/``extras.having`` that is not a string cannot
+    be compared with saved expressions, so the request is treated as modified.
+    """
+    chart = _chart(1, adhoc_filters=[_sql_filter(SAVED_WHERE)])
+    qc = _ctx(mocker, DRILL_TO_DETAIL, {param: value}, _dashboard(mocker, [chart]))
+    assert query_context_modified(qc) is True
+
+
+@pytest.mark.parametrize("extras", [None, {}, {"where": None}, {"having": ""}])
+def test_empty_extras_are_not_modified(
+    mocker: MockerFixture,
+    extras: Optional[dict[str, Any]],
+) -> None:
+    """A request with no SQL in ``extras`` is not treated as modified."""
+    qc = _ctx(mocker, DRILL_TO_DETAIL, extras, _dashboard(mocker))
+    assert query_context_modified(qc) is False
