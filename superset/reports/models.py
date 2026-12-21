@@ -373,8 +373,10 @@ class ReportSchedule(AuditMixinNullable, ExtraJSONMixin, Model):
         A report stores the native filter ids and tab anchors chosen when it
         was saved. Either can be deleted from the dashboard afterwards, which
         would otherwise leave the report delivering the unfiltered dashboard or
-        its whole layout as if nothing were wrong. Anything that cannot be read
-        yields no references rather than failing the run.
+        its whole layout as if nothing were wrong. Metadata that cannot be read
+        cannot confirm a stored filter either, so those ids count as missing
+        too; an unreadable layout still yields no tab references, since a tab
+        only decides which part of the layout is shown.
 
         ``include_tabs`` lets a caller leave the tab anchors out. Delivery
         ignores them while ``ALERT_REPORT_TABS`` is off, and refusing a report
@@ -387,13 +389,15 @@ class ReportSchedule(AuditMixinNullable, ExtraJSONMixin, Model):
 
         native_filters = dashboard_state.get("nativeFilters")
         live_filter_ids = self._live_native_filter_ids()
-        if live_filter_ids is not None and isinstance(native_filters, list):
+        if isinstance(native_filters, list) and getattr(self, "dashboard", None):
+            # Metadata that can't be read can't confirm any stored filter, and
+            # sending anyway would drop them all without a word.
             missing.extend(
                 f"native filter {filter_id}"
                 for native_filter in native_filters
                 if isinstance(native_filter, dict)
                 and (filter_id := native_filter.get("nativeFilterId")) is not None
-                and filter_id not in live_filter_ids
+                and (live_filter_ids is None or filter_id not in live_filter_ids)
             )
 
         if include_tabs and (live_tab_ids := self._live_tab_ids()) is not None:

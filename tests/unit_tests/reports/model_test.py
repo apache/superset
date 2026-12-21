@@ -1100,21 +1100,16 @@ def test_missing_dashboard_references_passes_live_tabs() -> None:
     assert report_schedule.missing_dashboard_references() == []
 
 
-def test_missing_dashboard_references_tolerates_unreadable_dashboard_state() -> None:
-    """An unreadable dashboard yields no references rather than failing a run.
+def test_missing_dashboard_references_tolerates_an_unreadable_layout() -> None:
+    """An unreadable layout yields no tab references rather than failing a run.
 
-    ``null`` is excluded from both loops deliberately: it reads as an absent
-    object rather than an unreadable one, and is covered by the two
-    ``..._reads_null_...`` tests below.
+    A tab only decides which part of the layout is shown, so an id that cannot
+    be confirmed is not worth refusing over. Unreadable *metadata* is a
+    different matter and is covered by
+    :func:`test_missing_dashboard_references_refuses_filters_it_cannot_confirm`.
+    ``null`` is excluded deliberately: it reads as an absent object rather than
+    an unreadable one, and is covered by the two ``..._reads_null_...`` tests.
     """
-    for metadata in ("{not json", "[]", {"native_filter_configuration": 3}):
-        report_schedule = _reference_report(
-            dashboard_metadata=metadata,
-            native_filter_ids=["NATIVE_FILTER-2"],
-        )
-
-        assert report_schedule.missing_dashboard_references() == []
-
     for position in ("{not json", "[]"):
         report_schedule = _reference_report(
             position_json=position,
@@ -1185,3 +1180,30 @@ def test_missing_dashboard_references_survives_an_unhashable_filter_id() -> None
     assert report_schedule.missing_dashboard_references() == [
         "native filter NATIVE_FILTER-gone"
     ]
+
+
+def test_missing_dashboard_references_refuses_filters_it_cannot_confirm() -> None:
+    """Stored filters on unreadable metadata can't be applied, so don't send.
+
+    Metadata that cannot be read cannot confirm any stored filter id. Sending
+    anyway drops every one of them and records a success, which is the defect
+    this check exists to stop, and would also disagree with the re-enable
+    check, which refuses the same report.
+    """
+    for metadata in ("{not json", "[]", {"native_filter_configuration": 3}):
+        report_schedule = _reference_report(
+            dashboard_metadata=metadata,
+            native_filter_ids=["NATIVE_FILTER-2"],
+        )
+
+        assert report_schedule.missing_dashboard_references() == [
+            "native filter NATIVE_FILTER-2"
+        ]
+
+
+def test_missing_dashboard_references_without_a_dashboard_keeps_its_filters() -> None:
+    """With no dashboard at all there is nothing to compare against."""
+    report_schedule = _reference_report(native_filter_ids=["NATIVE_FILTER-2"])
+    report_schedule.dashboard = None
+
+    assert report_schedule.missing_dashboard_references() == []
