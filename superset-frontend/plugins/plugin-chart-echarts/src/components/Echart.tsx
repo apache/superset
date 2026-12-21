@@ -158,6 +158,7 @@ function Echart(
     width,
     height,
     echartOptions,
+    onOptionsApplied,
     eventHandlers,
     queryEventHandlers,
     zrEventHandlers,
@@ -455,11 +456,14 @@ function Echart(
           }
         }
       }
+      return onOptionsApplied?.();
     }
+    return undefined;
     // eslint-disable-next-line react-hooks/exhaustive-deps -- isDashboardRefreshing intentionally excluded to prevent extra setOption calls
   }, [
     didMount,
     echartOptions,
+    onOptionsApplied,
     eventHandlers,
     queryEventHandlers,
     zrEventHandlers,

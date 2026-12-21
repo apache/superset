@@ -181,6 +181,24 @@ test('reports distinct legend names even when the native legend is hidden', () =
   expect(reportLegendNames).toHaveBeenLastCalledWith(['West', 'East']);
 });
 
+test('restores chart graphics after each options update and cleans up on unmount', async () => {
+  const cleanup = jest.fn();
+  const onOptionsApplied = jest.fn(() => cleanup);
+  const { rerender, unmount } = render(renderEchart({ onOptionsApplied }), {
+    initialState,
+    useRedux: true,
+  });
+  await waitFor(() => expect(onOptionsApplied).toHaveBeenCalledTimes(1));
+  expect(mockChart.setOption.mock.invocationCallOrder[0]).toBeLessThan(
+    onOptionsApplied.mock.invocationCallOrder[0],
+  );
+  rerender(renderEchart({ onOptionsApplied, echartOptions: { xAxis: {} } }));
+  expect(cleanup).toHaveBeenCalledTimes(1);
+  expect(onOptionsApplied).toHaveBeenCalledTimes(2);
+  unmount();
+  expect(cleanup).toHaveBeenCalledTimes(2);
+});
+
 test('removes the Plain legend rendered handler when switching to Scroll and back', async () => {
   const rendered = jest.fn();
   const plain = () => renderEchart({ eventHandlers: { rendered } });

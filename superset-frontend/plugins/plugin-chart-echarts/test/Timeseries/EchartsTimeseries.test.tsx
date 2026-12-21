@@ -112,15 +112,17 @@ let mockChart: {
 const mockEchart = jest.fn();
 
 jest.mock('../../src/components/Echart', () => {
-  const { forwardRef, useImperativeHandle } = jest.requireActual('react');
+  const { forwardRef, useEffect, useImperativeHandle } =
+    jest.requireActual('react');
   return {
     __esModule: true,
-    default: forwardRef((props: unknown, ref: unknown) => {
+    default: forwardRef((props: EchartsProps, ref: unknown) => {
       mockEchart(props);
       useImperativeHandle(ref, () => ({
         getEchartInstance: () => mockChart,
       }));
-      const { height } = props as { height: number };
+      const { height, echartOptions, onOptionsApplied } = props;
+      useEffect(() => onOptionsApplied?.(), [echartOptions, onOptionsApplied]);
       return <div data-height={height} data-test="mock-echart" />;
     }),
   };
@@ -383,6 +385,7 @@ test.each([LegendOrientation.Left, LegendOrientation.Right])(
     renderTimeseries({
       width: 280,
       customLegend: getCustomLegend(3, { orientation }),
+      formData: DEFAULT_FORM_DATA,
       echartOptions: { xAxis, yAxis },
     });
     const redraw = (width: number) => {
@@ -486,6 +489,87 @@ test('draws the baseline handle at the first x value on mount', () => {
   });
   // x=0 -> convertToPixel returns 0 -> handle left edge is centered on it.
   expect(graphic.x).toBe(0 - 4);
+});
+
+test('redraws the baseline handle after a Plain legend title-fit redraw', () => {
+  renderTimeseries({
+    width: 280,
+    customLegend: getCustomLegend(3, { orientation: LegendOrientation.Right }),
+    echartOptions: {
+      series: [{ data: BASE_SERIES_DATA }],
+      xAxis: { name: 'Date of observation (September 2026)' },
+    },
+  });
+  const handle = getBaselineGraphic();
+  expect(handle).toMatchObject({ id: 'percent-change-baseline' });
+  handle.ondrag.call({ x: PX_PER_UNIT - 4, y: 0 });
+  handle.ondragend();
+  const optionsBeforeFit = getLatestEchartProps().echartOptions;
+  mockChart.setOption.mockClear();
+
+  jest.useFakeTimers();
+  mockChart.getWidth.mockReturnValue(192);
+  const getRect = jest.fn(() => ({ x: 41, width: 131 }));
+  mockChart.getModel.mockReturnValue({
+    getComponent: () => ({ coordinateSystem: { getRect } }),
+  });
+  const redraw = () => {
+    const { rendered } = getLatestEchartProps().eventHandlers!;
+    // A full setOption and the restored series both emit rendered.
+    rendered({});
+    rendered({});
+    jest.advanceTimersByTime(16);
+  };
+  act(redraw);
+  expect(getLatestEchartProps().echartOptions).not.toBe(optionsBeforeFit);
+  expect(getBaselineGraphic()).toMatchObject({
+    id: 'percent-change-baseline',
+    x: PX_PER_UNIT - 4,
+  });
+  const rebase = mockChart.setOption.mock.calls.find(
+    ([option]) => option.series,
+  );
+  expect(rebase?.[0].series[0].data[1]).toEqual([1, 0]);
+
+  // The same final grid should require only one measurement and no more writes.
+  mockChart.setOption.mockClear();
+  getRect.mockClear();
+  act(redraw);
+  expect(getRect).toHaveBeenCalledTimes(1);
+  expect(mockChart.setOption).not.toHaveBeenCalled();
+});
+
+test('skips title fitting for a Plain side legend without axis titles', () => {
+  renderTimeseries({
+    customLegend: getCustomLegend(3, { orientation: LegendOrientation.Right }),
+  });
+  mockChart.getModel.mockClear();
+  getLatestEchartProps().eventHandlers?.rendered?.({});
+  expect(mockChart.getModel).not.toHaveBeenCalled();
+});
+
+test('cancels pending title fitting when switching legends and restores the handle', () => {
+  jest.useFakeTimers();
+  const customLegend = getCustomLegend(3, {
+    orientation: LegendOrientation.Right,
+  });
+  const { rerenderTimeseries } = renderTimeseries({
+    customLegend,
+    echartOptions: {
+      xAxis: { name: 'Date' },
+      series: [{ data: BASE_SERIES_DATA }],
+    },
+  });
+  getLatestEchartProps().eventHandlers?.rendered?.({});
+  mockChart.setOption.mockClear();
+  rerenderTimeseries({ customLegend: undefined });
+  expect(getBaselineGraphic()).toMatchObject({ id: 'percent-change-baseline' });
+  mockChart.getModel.mockClear();
+  act(() => jest.advanceTimersByTime(16));
+  expect(mockChart.getModel).not.toHaveBeenCalled();
+  mockChart.setOption.mockClear();
+  rerenderTimeseries({ customLegend });
+  expect(getBaselineGraphic()).toMatchObject({ id: 'percent-change-baseline' });
 });
 
 test('does not draw a baseline when the rebase flag is off', () => {

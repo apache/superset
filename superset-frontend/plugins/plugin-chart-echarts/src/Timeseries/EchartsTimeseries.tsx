@@ -16,7 +16,14 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import {
   DTTM_ALIAS,
   BinaryQueryObjectFilterClause,
@@ -292,20 +299,15 @@ export default function EchartsTimeseries({
   const rebaseEnabled = Boolean(
     (formData as { rebasePercentChange?: boolean }).rebasePercentChange,
   );
-  // Persists the dragged baseline across effect reruns (e.g. resizes or
-  // other option changes) so those don't silently snap it back to the
-  // first point.
+  // Preserve the dragged point across resizes and legend changes.
   const baselineXRef = useRef<number | string | null>(null);
-  useEffect(() => {
-    if (!rebaseEnabled) return undefined;
+  // A full setOption clears both the graphic and the rebased series, even
+  // when only the fitted title widths changed or the legend remounted Echart.
+  const restoreBaseline = useCallback(() => {
     const chart = echartRef.current?.getEchartInstance?.();
     if (!chart) return undefined;
 
-    // Read series data from the echartOptions prop (the source of truth
-    // this effect already depends on) rather than chart.getOption(), which
-    // reflects the live instance's internal state and can still be empty
-    // for a tick after mount or a warm navigation -- reading the prop
-    // removes that race entirely instead of retrying past it.
+    // Always rebase from the original series in the props.
     const { series } = echartOptions as { series?: { data?: unknown[] }[] };
     const baseSeries = (series ?? []).map(s =>
       Array.isArray(s.data)
@@ -419,7 +421,7 @@ export default function EchartsTimeseries({
         cancelAnimationFrame(dragFrame);
       }
     };
-  }, [rebaseEnabled, echartOptions, width, height, theme, highlightActive]);
+  }, [echartOptions, theme]);
   const extraControlRef = useRef<HTMLDivElement>(null);
   const [extraControlHeight, setExtraControlHeight] = useState(0);
   useEffect(() => {
@@ -1032,6 +1034,13 @@ export default function EchartsTimeseries({
   const [titleWidths, setTitleWidths] = useState<{ x?: number; y?: number }>(
     {},
   );
+  const titleFrame = useRef<number>();
+  useLayoutEffect(() => () => {
+    if (titleFrame.current !== undefined) {
+      cancelAnimationFrame(titleFrame.current);
+      titleFrame.current = undefined;
+    }
+  });
   const fitSideTitles = isVerticalLegend && renderedXAxis === 'xAxis';
   if (customLegend) {
     // WithLegend takes space from the canvas and containLabel shifts the
@@ -1045,8 +1054,7 @@ export default function EchartsTimeseries({
         : 0;
     const xWidth = labelWidth(bottomAxis);
     const yWidth = labelWidth(topAxis);
-    eventHandlers.rendered = () => {
-      if (!fitSideTitles || (!xWidth && !yWidth)) return;
+    const fitTitles = () => {
       const chart = echartRef.current?.getEchartInstance();
       if (!chart) return;
       const rect = getGridRect(chart);
@@ -1062,6 +1070,21 @@ export default function EchartsTimeseries({
       const x = xWidth > xRoom ? xRoom : undefined;
       const y = yWidth > yRoom ? yRoom : undefined;
       if (x !== titleWidths.x || y !== titleWidths.y) setTitleWidths({ x, y });
+    };
+    eventHandlers.rendered = () => {
+      if (!fitSideTitles || (!xWidth && !yWidth)) return;
+      if (!rebaseEnabled) {
+        fitTitles();
+        return;
+      }
+      // The original and rebased series can have different tick widths.
+      // Only measure the final grid once both setOption calls have settled.
+      if (titleFrame.current === undefined) {
+        titleFrame.current = requestAnimationFrame(() => {
+          titleFrame.current = undefined;
+          fitTitles();
+        });
+      }
     };
   }
   const rightHeaderHeight = formData.zoomable
@@ -1230,6 +1253,7 @@ export default function EchartsTimeseries({
             }
           : chartEchartOptions
       }
+      onOptionsApplied={rebaseEnabled ? restoreBaseline : undefined}
       eventHandlers={eventHandlers}
       queryEventHandlers={queryEventHandlers}
       zrEventHandlers={zrEventHandlers}
