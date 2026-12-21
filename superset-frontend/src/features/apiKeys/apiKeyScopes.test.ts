@@ -51,6 +51,12 @@ test('explains that scopes apply to MCP rather than REST APIs', () => {
 
 test('warns when MCP rejects unscoped keys', () => {
   expect(getApiKeyScopesHelpText()).toContain(
-    'MCP rejects keys without scopes when scopes are required',
+    'MCP rejects keys missing any required scope',
+  );
+});
+
+test('describes empty scopes without assuming role checks are enabled', () => {
+  expect(getApiKeyScopesHelpText()).toContain(
+    'Leave empty for no additional scope restrictions',
   );
 });

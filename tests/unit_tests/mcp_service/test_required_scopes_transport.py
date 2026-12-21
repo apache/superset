@@ -47,10 +47,10 @@ from superset.mcp_service.mcp_config import create_default_mcp_auth_factory
 from superset.utils import json
 
 JWT_SECRET = "a-strong-mcp-jwt-secret-for-scope-tests"  # noqa: S105
-JWT_AUDIENCE = "superset-mcp-scope-test"
+JWT_AUDIENCE = "superset-mcp"
 GUEST_SECRET = "a-strong-guest-token-secret-for-scope-tests"  # noqa: S105
 GUEST_AUDIENCE = "superset-guest-scope-test"
-REQUIRED = ["superset:read"]
+REQUIRED = ["superset:dashboard:read"]
 
 _INITIALIZE = {
     "jsonrpc": "2.0",
@@ -205,11 +205,25 @@ async def test_api_key_missing_a_required_scope_is_refused(
 
 
 @pytest.mark.asyncio
-async def test_api_key_carrying_required_scopes_is_accepted(
-    app: SupersetApp,
-) -> None:
-    _configure(app, REQUIRED)
-    async with _client(app, api_key_scopes=["superset:read", "x:y"]) as client:
+@pytest.mark.parametrize(
+    "document",
+    [
+        "docs/admin_docs/configuration/mcp-server.mdx",
+        "superset/mcp_service/PRODUCTION.md",
+        "superset/mcp_service/SECURITY.md",
+    ],
+)
+async def test_documented_api_key_scopes(app: SupersetApp, document: str) -> None:
+    """A dashboard reader can meet the example requirement using the key dialog."""
+    path = Path(__file__).parents[3] / document
+    match = re.search(
+        r"^MCP_REQUIRED_SCOPES\s*=\s*(\[.*?\])", path.read_text(encoding="utf-8"), re.M
+    )
+    assert match
+    required_scopes = json.loads(match.group(1))
+    assert required_scopes
+    _configure(app, required_scopes)
+    async with _client(app, api_key_scopes=["superset:dashboard:read"]) as client:
         response = await _initialize(client, "sst_scoped_key")
     assert response.status_code == 200
 
@@ -284,7 +298,7 @@ def test_both_scope_warnings_with_inherited_api_key_auth(
     app.config.update(MCP_API_KEY_ENABLED=None, FAB_API_KEY_ENABLED=True)
     warnings = [w for w in _startup_warnings(app, caplog) if "MCP_REQUIRED_SCOPES" in w]
     assert len(warnings) == 2
-    assert all("403" in w and "superset:read" in w for w in warnings)
+    assert all("403" in w and REQUIRED[0] in w for w in warnings)
     assert any("API key" in w for w in warnings)
     assert any("guest" in w for w in warnings)
 
@@ -323,9 +337,9 @@ async def test_documented_jwt_scopes(app: SupersetApp, document: str) -> None:
     examples = [json.loads(block) for block in blocks if '"sub"' in block]
     assert examples
     for claims in examples:
-        claims.update(aud=JWT_AUDIENCE, exp=int(time.time()) + 300)
+        claims["exp"] = int(time.time()) + 300
         token = jwt.encode(claims, JWT_SECRET, algorithm="HS256")
         verified = await verifier.verify_token(token)
         assert verified is not None
-        assert "superset:read" in verified.scopes
-        assert set(verified.scopes) <= {"superset:read", "superset:chart:write"}
+        assert set(REQUIRED).issubset(verified.scopes)
+        assert set(verified.scopes) <= {*REQUIRED, "superset:chart:write"}

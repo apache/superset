@@ -230,9 +230,8 @@ MCP_STRUCTURED_OUTPUT_ENABLED = False
 # the MCP response.
 MCP_ERROR_HOOK: Callable[[Exception, dict[str, Any]], None] | None = None
 
-# MCP ignored scopes - a set of scopes ignored from the user token.  This allows
-# to enable RBAC-only behaviour for security providers which force to provide
-# a scope when requesting a token
+# Ignore provider-mandated scopes in per-tool checks only. This does not
+# change transport requirements or enable role checks.
 #
 # Example:
 #   MCP_IGNORED_SCOPES = {"openid", "profile", "email", "offline_access"}

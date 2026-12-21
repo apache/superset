@@ -91,7 +91,7 @@ start in this configuration until such a resolver is provided.
   "exp": 1735689600,
   "iat": 1735686000,
   "email": "user@company.com",
-  "scope": "superset:read superset:chart:write"
+  "scope": "superset:dashboard:read superset:chart:write"
 }
 ```
 
@@ -188,7 +188,7 @@ For automation and batch jobs, use service accounts instead of user credentials:
   "aud": "superset-mcp",
   "exp": 1735689600,
   "client_id": "superset-automation",
-  "scope": "superset:read superset:chart:write"
+  "scope": "superset:dashboard:read superset:chart:write"
 }
 ```
 
@@ -424,10 +424,14 @@ transport:
 
 ```python
 # superset_config.py
-MCP_REQUIRED_SCOPES = ["superset:read"]
+MCP_REQUIRED_SCOPES = ["superset:dashboard:read"]
 ```
 
-It is enforced only when JWT auth is on (`MCP_AUTH_ENABLED = True`):
+The API key dialog offers resource scopes like the one above, not general
+scopes like `superset:read`. Only admins can issue general scopes via the API.
+
+The default auth factory enforces this setting only with JWT auth on
+(`MCP_AUTH_ENABLED = True`):
 
 - **JWT**: the JWT verifier rejects a token missing any required scope (HTTP 401).
 - **API key**: `CompositeTokenVerifier` inherits the JWT verifier's required

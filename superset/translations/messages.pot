@@ -9639,7 +9639,7 @@ msgstr ""
 msgid "Limit type"
 msgstr ""
 
-msgid "Limit which MCP resources and actions this key can access. These scopes do not restrict REST API requests and never grant permissions the user does not already have. MCP rejects keys without scopes when scopes are required. Otherwise, leave empty to use role permissions alone."
+msgid "Limit access to MCP resources and actions. Scopes do not restrict REST API requests or grant new permissions. Leave empty for no additional scope restrictions. MCP rejects keys missing any required scope."
 msgstr ""
 
 msgid "Limits the number of cells that get retrieved. Not applied when non-additive metrics (e.g. ratios, COUNT_DISTINCT, AVG, percentiles) are present, since totals and subtotals are then computed via a database rollup query that must see every row to stay correct."
