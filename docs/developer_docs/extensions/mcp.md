@@ -41,7 +41,8 @@ a replacement config.
 
 With the `WIDGETS` or `CANVAS` feature enabled, `list_widget_types` and
 `get_widget_control_schema` require `can_read` on `Widget`. Chart read permission
-alone does not grant access to these tools.
+alone does not grant access to these tools. With `WIDGETS` alone, no tool runs a
+saved widget's query: `preview_widget` and `get_canvas_data` are Canvas tools.
 
 Start with `list_widget_types`: each entry's `schema_version` identifies the
 current props schema available for authoring. While Canvas is on, the response's

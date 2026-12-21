@@ -52,7 +52,8 @@ assists people when migrating to a new version.
   is governed by the `Widget` permission, as the widget API is, instead of `Chart`: a
   role reads it with `can_read` on `Widget`. Saved widgets, their APIs and their MCP
   tools can also be turned on without Canvas, through the new `WIDGETS` feature flag;
-  `CANVAS` still turns them on.
+  `CANVAS` still turns them on. With `WIDGETS` alone, no route or MCP tool runs a
+  saved widget's query: the ones that do are Canvas's.
 - The widget API (`POST /api/v1/widget/` and `PUT /api/v1/widget/<uuid>`) refuses
   structural widget types with a 422 naming the type: `markdown`, `group`, `tabs`,
   `tab`, `filter.bar`, and any extension type whose `behavior.structural` is set. A

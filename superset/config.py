@@ -792,7 +792,8 @@ DEFAULT_FEATURE_FLAGS: dict[str, bool] = {
     # @lifecycle: development
     "CANVAS": False,
     # Enables saved widgets, their APIs and MCP tools, without Canvas, for
-    # other surfaces that show widgets (SIP-231: apache/superset#44875).
+    # other surfaces that show widgets (SIP-231: apache/superset#44875). With
+    # WIDGETS alone, no route runs a saved widget's query; only Canvas's do.
     # @lifecycle: development
     "WIDGETS": False,
     # Enables experimental chart plugins
