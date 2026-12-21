@@ -611,7 +611,7 @@ def test_update_metrics_can_reuse_a_deleted_name(session: Session) -> None:
     table.metrics = [SqlMetric(metric_name="reused", expression="COUNT(*)")]
     db.session.add_all([database, table])
     db.session.flush()
-    old_id = table.metrics[0].id
+    old_uuid = table.metrics[0].uuid
 
     DatasetDAO.update(
         table,
@@ -620,7 +620,7 @@ def test_update_metrics_can_reuse_a_deleted_name(session: Session) -> None:
 
     metrics = db.session.query(SqlMetric).filter_by(table_id=table.id).all()
     assert len(metrics) == 1
-    assert metrics[0].id != old_id
+    assert metrics[0].uuid != old_uuid
     assert metrics[0].metric_name == "reused"
     assert metrics[0].expression == "SUM(value)"
 
@@ -638,6 +638,7 @@ def test_explicit_metric_delete_can_be_replaced_by_name(session: Session) -> Non
     db.session.add_all([database, table])
     db.session.flush()
     old_id = table.metrics[0].id
+    old_uuid = table.metrics[0].uuid
 
     DatasetDAO.update(
         table,
@@ -656,7 +657,7 @@ def test_explicit_metric_delete_can_be_replaced_by_name(session: Session) -> Non
 
     metrics = db.session.query(SqlMetric).filter_by(table_id=table.id).all()
     assert len(metrics) == 1
-    assert metrics[0].id != old_id
+    assert metrics[0].uuid != old_uuid
     assert metrics[0].metric_name == "reused"
     assert metrics[0].expression == "SUM(value)"
 
