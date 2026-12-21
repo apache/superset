@@ -50,7 +50,7 @@ On every new commit the labeler does a full pass: roster labels, wiki path label
 
 A hold label added by hand only blocks the merge once that run starts and writes `pending`. While Actions is backed up, a commit that already had a green `check-hold-label` keeps it until then, so check the status, not just the label.
 
-[`hold-label-ci-gate.yml`](https://github.com/apache/superset/blob/master/.github/workflows/hold-label-ci-gate.yml) saves runners around holds: adding a hold label by hand cancels the PR's in-progress runs, new pushes to a PR that still carries one get their runs cancelled as well, and removing the last hold label re-runs the cancelled ones. The `hold:audit-*` labels the labeler adds don't cancel anything, on the label or on later pushes, so CI keeps running on those PRs. (The gate only reacts to labels whose name starts with `hold`, while `check-hold-label` blocks on any label containing it.)
+[`hold-label-ci-gate.yml`](https://github.com/apache/superset/blob/master/.github/workflows/hold-label-ci-gate.yml) saves runners around holds: adding a hold label by hand cancels the PR's in-progress runs, new pushes to a PR that still carries one get their runs cancelled as well, and removing the last hold label re-runs the cancelled ones. The `hold:audit-*` labels the labeler adds don't cancel anything, on the label or on later pushes, so CI keeps running on those PRs. Runs that another open PR with the same head still needs are left alone. On a PR from a fork the gate's token is read-only, so it can't cancel or re-run anything there and only says so in its log. (The gate only reacts to labels whose name starts with `hold`, while `check-hold-label` blocks on any label containing it.)
 
 ### `hold:audit-*`
 

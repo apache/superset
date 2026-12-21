@@ -12,6 +12,9 @@ on:
     paths:
     - ".github/scripts/**"
     - ".github/workflows/wiki-labels-lint.yml"
+    # Workflows whose inline scripts have a test in .github/scripts.
+    - ".github/workflows/cancel-runs-on-pr-close.yml"
+    - ".github/workflows/hold-label-ci-gate.yml"
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
@@ -51,19 +54,22 @@ jobs:
           const wiki = require(`${process.env.GITHUB_WORKSPACE}/.github/scripts/wiki-labels.js`);
           await wiki.lintPages({ github, context, core }, `${process.env.GITHUB_WORKSPACE}/wiki`);
 
-  # Unit tests for the script, for PRs that change it.
+  # Unit tests for the scripts, for PRs that change them. Some of the tests
+  # run a workflow's inline script, read from the workflow file.
   test:
     name: wiki-labels-test
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-26.04
     timeout-minutes: 10
     steps:
-    - name: Check out the wiki label script
+    - name: Check out the scripts and the workflows
       uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       with:
         persist-credentials: false
-        sparse-checkout: .github/scripts
+        sparse-checkout: |
+          .github/scripts
+          .github/workflows
         sparse-checkout-cone-mode: false
 
     - name: Run the tests
-      run: node --test .github/scripts/wiki-labels.test.js
+      run: node --test .github/scripts/*.test.js
