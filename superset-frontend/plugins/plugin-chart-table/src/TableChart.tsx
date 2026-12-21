@@ -492,6 +492,8 @@ export default function TableChart<D extends DataRecord = DataRecord>(
     serverPagination = false,
     serverPaginationData,
     setDataMask,
+    chartState,
+    onChartStateChange,
     showCellBars = true,
     sortDesc = false,
     filters,
@@ -1871,8 +1873,32 @@ export default function TableChart<D extends DataRecord = DataRecord>(
 
   const { width: widthFromState, height: heightFromState } = tableSize;
 
+  // react-table ids depend on the column position, so look them up by key
+  const savedSortBy = useMemo<SortByItem[]>(() => {
+    const sortBy = serverPagination
+      ? serverPaginationData?.sortBy
+      : chartState?.sortModel?.map(({ colId, sort }) => ({
+          key: colId,
+          desc: sort === 'desc',
+        }));
+    return (sortBy ?? []).flatMap(({ key, desc }) => {
+      const id = columns.find(({ columnKey }) => columnKey === key)?.id;
+      return id ? [{ id, key, desc }] : [];
+    });
+  }, [chartState, columns, serverPagination, serverPaginationData]);
+
   const handleSortByChange = useCallback(
     (sortBy: SortByItem[]) => {
+      // has to run before setDataMask, which triggers the query
+      onChartStateChange?.({
+        columnState: [],
+        filterModel: {},
+        sortModel: sortBy.map(({ key, desc }) => ({
+          colId: key,
+          sort: desc ? 'desc' : 'asc',
+        })),
+        serverPagination,
+      });
       if (!serverPagination) return;
       const modifiedOwnState = {
         ...serverPaginationData,
@@ -1881,7 +1907,7 @@ export default function TableChart<D extends DataRecord = DataRecord>(
       };
       updateTableOwnState(setDataMask, modifiedOwnState);
     },
-    [serverPagination, serverPaginationData, setDataMask],
+    [onChartStateChange, serverPagination, serverPaginationData, setDataMask],
   );
 
   const handleSearch = (searchText: string) => {
@@ -1971,7 +1997,7 @@ export default function TableChart<D extends DataRecord = DataRecord>(
         onColumnOrderChange={() => setColumnOrderToggle(!columnOrderToggle)}
         resetColumnOrder={hasHeaderGroups}
         initialSearchText={serverPaginationData?.searchText || ''}
-        sortByFromParent={serverPaginationData?.sortBy || []}
+        sortByFromParent={savedSortBy}
         searchInputId={`${slice_id}-search`}
         // 9 page items in > 340px works well even for 100+ pages
         maxPageItemCount={width > 340 ? 9 : 7}
