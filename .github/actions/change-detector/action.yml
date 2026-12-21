@@ -25,6 +25,9 @@ outputs:
   docker:
     description: Whether docker-related files were changed
     value: ${{ steps.change-detector.outputs.docker }}
+  docker-deps:
+    description: Whether dependency manifests the Docker image installs from were changed
+    value: ${{ steps.change-detector.outputs.docker-deps }}
   docs:
     description: Whether docs-related files were changed
     value: ${{ steps.change-detector.outputs.docs }}

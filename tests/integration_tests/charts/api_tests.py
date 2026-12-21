@@ -1583,10 +1583,13 @@ class TestChartApi(ApiEditorsTestCaseMixin, InsertChartMixin, SupersetTestCase):
         # a genuine retained image -- which always came from a validated update().
         stale_timestamp = (datetime.now() - timedelta(days=2)).isoformat()
         retained_image = b"\x89PNG\r\n\x1a\nfake image data"
+        with override_user(self.get_user(ADMIN_USERNAME)):
+            digest = chart.digest
         payload = ScreenshotCachePayload(
             retained_image,
             scope=f"chart:{chart.id}",
             timestamp=stale_timestamp,
+            digest=digest,
         )
         payload.status = StatusValues.ERROR
         mock_get_from_cache_key.return_value = payload
@@ -1644,7 +1647,10 @@ class TestChartApi(ApiEditorsTestCaseMixin, InsertChartMixin, SupersetTestCase):
         cache.set(
             cache_key,
             ScreenshotCachePayload(
-                image=image, scope=scope, timestamp=stale_timestamp
+                image=image,
+                scope=scope,
+                timestamp=stale_timestamp,
+                digest=screenshot.digest,
             ).to_dict(),
         )
         seeded = cache.get(cache_key)
@@ -1667,6 +1673,79 @@ class TestChartApi(ApiEditorsTestCaseMixin, InsertChartMixin, SupersetTestCase):
         cached = ScreenshotCachePayload.from_dict(cache.get(cache_key))
         assert cached.get_image().read() == image
         assert cached.to_dict() == seeded
+
+    @with_feature_flags(THUMBNAILS=True)
+    @pytest.mark.usefixtures("load_birth_names_dashboard_with_slices")
+    @patch("superset.charts.api.cache_chart_thumbnail")
+    @patch("superset.utils.screenshots.ChartScreenshot.cache", new_callable=SimpleCache)
+    def test_cache_screenshot_recomputes_entry_without_digest(
+        self, cache: SimpleCache, cache_task: mock.MagicMock
+    ) -> None:
+        """An UPDATED entry written before entries recorded their digest is
+        refused by the screenshot endpoint, so ``cache_screenshot`` must not
+        report it as "Updated". It forces a re-render instead, so the returned
+        image_url becomes servable once the worker finishes."""
+        self.login(ADMIN_USERNAME)
+        chart = db.session.query(Slice).filter_by(slice_name="Girl Name Cloud").one()
+        with override_user(self.get_user(ADMIN_USERNAME)):
+            screenshot = ChartScreenshot("http://example.com", chart.digest)
+        scope = f"chart:{chart.id}"
+        window_size = (800, 600)
+        cache_key = screenshot.get_cache_key(window_size, window_size)
+        # Serialized as entries were before the digest was recorded.
+        legacy = {
+            key: value
+            for key, value in ScreenshotCachePayload(
+                image=b"\x89PNG\r\n\x1a\nlegacy capture", scope=scope
+            )
+            .to_dict()
+            .items()
+            if key != "digest"
+        }
+        cache.set(cache_key, legacy)
+        query = rison.dumps({"window_size": list(window_size)})
+
+        response = self.client.get(
+            f"api/v1/chart/{chart.id}/cache_screenshot/?q={query}"
+        )
+
+        assert response.status_code == 202
+        assert response.json["task_status"] == "Pending"
+        cache_task.delay.assert_called_once()
+        assert cache_task.delay.call_args.kwargs["force"] is True
+        queued = cache.get(cache_key)
+        assert queued["image"] is None
+        assert queued["scope"] == scope
+
+    @with_feature_flags(THUMBNAILS=True)
+    @pytest.mark.usefixtures("load_birth_names_dashboard_with_slices")
+    @patch("superset.charts.api.cache_chart_thumbnail")
+    @patch("superset.utils.screenshots.ChartScreenshot.cache", new_callable=SimpleCache)
+    def test_cache_screenshot_in_progress_entry_without_digest_not_requeued(
+        self, cache: SimpleCache, cache_task: mock.MagicMock
+    ) -> None:
+        """A fresh in-progress entry is not force-rendered even without a
+        digest, so polling ``cache_screenshot`` does not restart a running
+        render. It pins the ``is_in_progress()`` gate, not the re-render."""
+        self.login(ADMIN_USERNAME)
+        chart = db.session.query(Slice).filter_by(slice_name="Girl Name Cloud").one()
+        with override_user(self.get_user(ADMIN_USERNAME)):
+            screenshot = ChartScreenshot("http://example.com", chart.digest)
+        scope = f"chart:{chart.id}"
+        window_size = (800, 600)
+        cache_key = screenshot.get_cache_key(window_size, window_size)
+        payload = ScreenshotCachePayload(scope=scope)
+        payload.computing()
+        cache.set(cache_key, payload.to_dict())
+        query = rison.dumps({"window_size": list(window_size)})
+
+        response = self.client.get(
+            f"api/v1/chart/{chart.id}/cache_screenshot/?q={query}"
+        )
+
+        assert response.status_code == 200
+        assert response.json["task_status"] == "Computing"
+        cache_task.delay.assert_not_called()
 
     @with_feature_flags(THUMBNAILS=True)
     @pytest.mark.usefixtures("load_birth_names_dashboard_with_slices")
