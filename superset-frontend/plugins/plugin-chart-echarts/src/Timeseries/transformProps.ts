@@ -1058,10 +1058,11 @@ export default function transformProps(
   };
   const xAxisSortSeries = resolveXAxisSortSeries();
 
+  const fillStackedGaps = Boolean(stack) && !forecastEnabled;
   const [allRawSeries, sortedTotalValues, minPositiveValue] = extractSeries(
     rebasedData,
     {
-      fillNeighborValue: stack && !forecastEnabled ? 0 : undefined,
+      fillNeighborValue: fillStackedGaps ? 0 : undefined,
       xAxis: xAxisLabel,
       extraMetricLabels,
       stack,
@@ -1644,7 +1645,9 @@ export default function transformProps(
       {
         area,
         connectNulls: Boolean(
-          connectNulls || derivedSeries || timeCompareFullRange,
+          (connectNulls && !fillStackedGaps) ||
+          derivedSeries ||
+          timeCompareFullRange,
         ),
         filterState,
         seriesContexts,

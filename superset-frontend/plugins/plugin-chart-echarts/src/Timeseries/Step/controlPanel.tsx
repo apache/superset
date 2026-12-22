@@ -33,6 +33,7 @@ import {
 import { EchartsTimeseriesSeriesType } from '../../types';
 import { DEFAULT_FORM_DATA, TIME_SERIES_DESCRIPTION_TEXT } from '../constants';
 import {
+  connectNullsControl,
   legendSection,
   minorTicks,
   axisTicks,
@@ -50,7 +51,6 @@ import {
 
 const {
   area,
-  connectNulls,
   logAxis,
   markerEnabled,
   markerSize,
@@ -127,20 +127,7 @@ const config: ControlPanelConfig = {
             },
           },
         ],
-        [
-          {
-            name: 'connectNulls',
-            config: {
-              type: 'CheckboxControl',
-              label: t('Connect null values'),
-              renderTrigger: true,
-              default: connectNulls,
-              description: t(
-                'Draw the line through missing values instead of leaving a gap',
-              ),
-            },
-          },
-        ],
+        [connectNullsControl],
         [
           {
             name: 'markerEnabled',

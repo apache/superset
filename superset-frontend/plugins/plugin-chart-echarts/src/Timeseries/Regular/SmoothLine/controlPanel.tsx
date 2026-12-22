@@ -35,6 +35,7 @@ import {
   TIME_SERIES_DESCRIPTION_TEXT,
 } from '../../constants';
 import {
+  connectNullsControl,
   legendSection,
   minorTicks,
   axisTicks,
@@ -51,7 +52,6 @@ import {
 } from '../../../controls';
 
 const {
-  connectNulls,
   logAxis,
   markerEnabled,
   markerSize,
@@ -75,20 +75,7 @@ const config: ControlPanelConfig = {
         ['color_scheme'],
         ['time_shift_color'],
         ...showValueSectionWithoutStack,
-        [
-          {
-            name: 'connectNulls',
-            config: {
-              type: 'CheckboxControl',
-              label: t('Connect null values'),
-              renderTrigger: true,
-              default: connectNulls,
-              description: t(
-                'Draw the line through missing values instead of leaving a gap',
-              ),
-            },
-          },
-        ],
+        [connectNullsControl],
         [
           {
             name: 'markerEnabled',

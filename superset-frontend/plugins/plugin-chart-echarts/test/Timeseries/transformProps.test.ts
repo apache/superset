@@ -2235,6 +2235,20 @@ test.each([
   { formData: {}, expected: false },
   { formData: { connectNulls: false }, expected: false },
   { formData: { connectNulls: true }, expected: true },
+  // Stacking fills the points next to a gap with 0, so there's nothing to bridge.
+  {
+    formData: { connectNulls: true, stack: StackControlsValue.Stack },
+    expected: false,
+  },
+  // With forecasting on, stacking doesn't fill gaps.
+  {
+    formData: {
+      connectNulls: true,
+      stack: StackControlsValue.Stack,
+      forecastEnabled: true,
+    },
+    expected: true,
+  },
 ])(
   'sets series connectNulls to $expected for $formData',
   ({ formData: options, expected }) => {
