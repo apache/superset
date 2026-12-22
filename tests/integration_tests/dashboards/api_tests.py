@@ -7545,6 +7545,17 @@ class TestDashboardApi(ApiEditorsTestCaseMixin, InsertChartMixin, SupersetTestCa
         response = self._get_screenshot(dashboard.id, "some-cache-key", "png")
         assert response.status_code == 404
         assert response.data != b"render for a different key"
+        # A finished entry under another digest never becomes servable, so the
+        # response is terminal and pollers stop.
+        assert response.json["extra"]["task_status"] == StatusValues.ERROR.value
+
+        # An in-progress entry keeps its status: the worker stamps the current
+        # digest when it renders, so polling must continue.
+        foreign_payload.pending()
+        foreign_payload.retain_image(b"render for a different key")
+        response = self._get_screenshot(dashboard.id, "some-cache-key", "png")
+        assert response.status_code == 404
+        assert response.json["extra"]["task_status"] == StatusValues.PENDING.value
 
         # The same read path still serves an entry whose digest matches the
         # current request.
@@ -7557,6 +7568,89 @@ class TestDashboardApi(ApiEditorsTestCaseMixin, InsertChartMixin, SupersetTestCa
         response = self._get_screenshot(dashboard.id, "some-cache-key", "png")
         assert response.status_code == 200
         assert response.data == b"render for this key"
+
+    @parameterized.expand(
+        [
+            ("no_digest", None, True),
+            ("other_digest", "-other", True),
+            ("current_digest", "", False),
+        ]
+    )
+    @with_feature_flags(THUMBNAILS=True, ENABLE_DASHBOARD_SCREENSHOT_ENDPOINTS=True)
+    @pytest.mark.usefixtures("create_dashboard_with_tag")
+    def test_cache_screenshot_rerenders_finished_entry_with_other_digest(
+        self, case: str, digest_suffix: str | None, expect_enqueue: bool
+    ) -> None:
+        """A finished entry whose digest differs from the current one (including
+        entries written before the digest was recorded) cannot be served, so a
+        force-less request enqueues a new generation instead of returning an
+        image_url that 404s until the entry goes stale."""
+        self.login(ADMIN_USERNAME)
+        dashboard = (
+            db.session.query(Dashboard)
+            .filter(Dashboard.dashboard_title == "dash with tag")
+            .one()
+        )
+        digest = (
+            None
+            if digest_suffix is None
+            else self._dashboard_digest(dashboard) + digest_suffix
+        )
+        pointer = {"key": "prior-generation"}
+
+        def publish(
+            _request_key: str,
+            cache_key: str,
+            _scope: str,
+            previous_cache_key: str | None,
+        ) -> bool:
+            if pointer["key"] != previous_cache_key:
+                return False
+            pointer["key"] = cache_key
+            return True
+
+        with (
+            patch(
+                "superset.utils.screenshots.DashboardScreenshot.cache",
+                new_callable=SimpleCache,
+            ) as cache,
+            patch("superset.dashboards.api.DistributedLock"),
+            patch(
+                "superset.dashboards.api.DashboardScreenshot.get_current_api_generation_cache_key",
+                side_effect=lambda *_args: pointer["key"],
+            ),
+            patch(
+                "superset.dashboards.api.DashboardScreenshot.get_next_api_generation_cache_key",
+                return_value="next-generation",
+            ),
+            patch(
+                "superset.dashboards.api.DashboardScreenshot.set_current_api_generation_cache_key",
+                side_effect=publish,
+            ),
+            patch("superset.dashboards.api.cache_dashboard_screenshot") as task,
+        ):
+            cache.set(
+                "prior-generation",
+                ScreenshotCachePayload(
+                    image=b"\x89PNG\r\n\x1a\nprior capture",
+                    scope=f"dashboard:{dashboard.id}",
+                    digest=digest,
+                ).to_dict(),
+            )
+            response = self._cache_screenshot(dashboard.id)
+
+            if expect_enqueue:
+                assert response.status_code == 202
+                assert response.json["cache_key"] == "next-generation"
+                task.delay.assert_called_once()
+                successor = ScreenshotCachePayload.from_dict(
+                    cache.get("next-generation")
+                )
+                assert successor.is_in_progress()
+            else:
+                assert response.status_code == 200
+                assert response.json["cache_key"] == "prior-generation"
+                task.delay.assert_not_called()
 
     @with_feature_flags(THUMBNAILS=True, ENABLE_DASHBOARD_SCREENSHOT_ENDPOINTS=True)
     @with_config({"THUMBNAIL_COMPUTING_CACHE_TTL": 42})
@@ -9049,6 +9143,7 @@ class TestDashboardApi(ApiEditorsTestCaseMixin, InsertChartMixin, SupersetTestCa
             b"\x89PNG\r\n\x1a\nfake image data",
             scope=f"dashboard:{dashboard.id}",
             timestamp=worker_ahead_timestamp,
+            digest=self._dashboard_digest(dashboard),
         )
 
         cache_resp = self._cache_screenshot(dashboard.id)

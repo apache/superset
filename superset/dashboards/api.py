@@ -269,6 +269,7 @@ from superset.utils.screenshots import (
     DEFAULT_DASHBOARD_WINDOW_SIZE,
     ScreenshotCacheError,
     ScreenshotCachePayload,
+    StatusValues,
 )
 from superset.utils.urls import get_url_path
 from superset.versioning.api_helpers import (
@@ -2891,6 +2892,14 @@ class DashboardRestApi(
         def should_enqueue(cache_payload: ScreenshotCachePayload) -> bool:
             if force_needs_new_generation(cache_payload):
                 return True
+            # The read path only serves the current digest, so re-render a
+            # finished entry carrying another (or none). In-progress entries are
+            # left alone: the worker stamps the current digest when it renders.
+            if (
+                not cache_payload.is_in_progress()
+                and cache_payload.get_digest() != screenshot_obj.digest
+            ):
+                return True
             return cache_payload.should_enqueue_task(
                 force,
                 expected_scope=cache_scope,
@@ -2999,11 +3008,9 @@ class DashboardRestApi(
                             cache_payload.retain_image(
                                 cached_payload.get_image().read()
                             )
-                            # Carry the render digest with the retained image so
-                            # the read path can still bind the served bytes to
-                            # the context they were produced under. Without this
-                            # the successor would carry no digest and the read
-                            # path would refuse the retained image.
+                            # Keep the predecessor's digest with its retained
+                            # image until the worker picks this generation up
+                            # (compute_and_cache then stamps its own digest).
                             cache_payload.set_digest(cached_payload.get_digest())
                         except ScreenshotImageNotAvailableException:
                             pass
@@ -3249,15 +3256,19 @@ class DashboardRestApi(
                     message=gettext("Not found"),
                     extra={"task_status": cache_payload.get_status()},
                 )
-            # An image is present: bind it to the current request's render key
-            # before serving. The cache key is caller-supplied and a dashboard's
-            # digest captures the rendering context (see
-            # superset.thumbnails.digest), so recompute the digest for the
-            # current request and refuse a mismatch, mirroring the chart read
-            # path and the thumbnail endpoint. Placed after the no-image branch
-            # so error entries keep their terminal task-status response.
+            # Refuse an image not rendered under the current request's digest
+            # (mirrors the chart read path). A finished entry never becomes
+            # servable, so report Error to stop pollers; an in-progress one keeps
+            # its status because the worker stamps the current digest.
             if cache_payload.get_digest() != dashboard.digest:
-                return self.response_404()
+                status = (
+                    cache_payload.get_status()
+                    if cache_payload.is_in_progress()
+                    else StatusValues.ERROR.value
+                )
+                return self.response(
+                    404, message=gettext("Not found"), extra={"task_status": status}
+                )
 
             filename = get_filename(
                 dashboard.dashboard_title or "screenshot", dashboard.id, skip_id=True
