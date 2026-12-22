@@ -383,7 +383,9 @@ test('sticky table paints once it gains a box, when first rendered inside a hidd
 // way rows grow once an `<img>` in a cell finishes loading. Body divs report
 // their content height as `scrollHeight` and their styled height as
 // `clientHeight`, which is what a browser reports for the scrolling body.
-function mockGrowingTable(initialHeight: number) {
+// `roundingOverflow` makes the content that much taller than the height
+// measured for it, the way rounded sub-pixel heights can.
+function mockGrowingTable(initialHeight: number, roundingOverflow = 0) {
   let tableHeight = initialHeight;
   const headerAndFooter = TOTAL_HEADER_HEIGHT + TOTAL_FOOTER_HEIGHT;
   jest
@@ -398,7 +400,9 @@ function mockGrowingTable(initialHeight: number) {
   jest
     .spyOn(HTMLElement.prototype, 'scrollHeight', 'get')
     .mockImplementation(function mockScrollHeight(this: HTMLElement) {
-      return this.tagName === 'DIV' ? tableHeight - headerAndFooter : 0;
+      return this.tagName === 'DIV'
+        ? tableHeight - headerAndFooter + roundingOverflow
+        : 0;
     });
   jest
     .spyOn(HTMLElement.prototype, 'getBoundingClientRect')
@@ -456,6 +460,31 @@ test('sticky table grows to fit rows that get taller once an image in a cell loa
     const after = stickyParts(container);
     expect(after.root.style.height).toBe('110px');
     expect(after.bodyDiv.style.height).toBe(`${110 - headerAndFooter}px`);
+  } finally {
+    jest.restoreAllMocks();
+  }
+});
+
+test('sticky table settles when its content stays 1px over after an image re-measure', () => {
+  const headerAndFooter = TOTAL_HEADER_HEIGHT + TOTAL_FOOTER_HEIGHT;
+  const table = mockGrowingTable(80, 1);
+
+  try {
+    const { container } = render(<StickyTableHarness withImage />);
+
+    table.setTableHeight(110);
+    act(() => {
+      stickyParts(container).img.dispatchEvent(new Event('load'));
+    });
+    const remeasured = stickyParts(container);
+    expect(remeasured.bodyDiv.style.height).toBe(`${110 - headerAndFooter}px`);
+
+    // Re-measuring remounts the body, so a browser loads the image again.
+    // The content is still 1px over; another re-measure would never end.
+    act(() => {
+      remeasured.img.dispatchEvent(new Event('load'));
+    });
+    expect(stickyParts(container).bodyDiv).toBe(remeasured.bodyDiv);
   } finally {
     jest.restoreAllMocks();
   }

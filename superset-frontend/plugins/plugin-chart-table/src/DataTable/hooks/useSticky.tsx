@@ -252,7 +252,8 @@ function StickyWrap({
     const onLoad = (event: Event) => {
       if (
         (event.target as HTMLElement | null)?.tagName === 'IMG' &&
-        body.scrollHeight > body.clientHeight
+        // The measured heights are rounded, so 1px over is not real overflow.
+        body.scrollHeight > body.clientHeight + 1
       ) {
         setStickyState({ columnWidths: undefined });
       }
