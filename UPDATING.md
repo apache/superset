@@ -31,8 +31,9 @@ assists people when migrating to a new version.
   only when known: `total_rows` is no longer the engine row count, which counts
   rows already cut at the limit. `get_chart_data` `row_count` now counts the
   rows it returns. `execute_sql` runs an explicit `limit` as `limit + 1` (the
-  extra row is never returned), so query history shows that limit. Probed
-  chart and table queries miss the chart-data cache once after upgrading.
+  extra row is never returned), so query history shows that limit. A probed
+  chart or table query is cached under its own key (limit + 1), so MCP reads no
+  longer reuse a result the UI cached for the same chart, and the reverse.
 - MCP `get_table`, `get_chart_data`, `get_chart_preview` and
   `get_dashboard_data` report `filter_status` per requested filter from the
   engine payload and accept `strict_filters`. `get_dashboard_data`
