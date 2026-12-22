@@ -35,3 +35,7 @@ and link to the originating PR and regression tests.
 ## Dashboard persistence
 
 - [Dashboard metadata merge locking](dashboard-metadata-merge-locking.md)
+
+## MCP
+
+- [Responses after a chart or dashboard write](mcp-post-commit-responses.md)
