@@ -56,6 +56,7 @@ from superset.widgets.controls import (
     TabControls,
     TabsControls,
 )
+from superset.widgets.filter_bar_layout import vertical_bar_rows
 
 if TYPE_CHECKING:
     from superset.connectors.sqla.models import SqlaTable
@@ -608,19 +609,29 @@ class FilterTimeRange(Widget):
 @widget(
     widget_type="filter.bar",
     name="Filter Bar",
-    description="A plain arranging container for filter.* children.",
+    description=(
+        "An arranging container for filter.* children, with markdown for "
+        "section titles; can apply its filters together."
+    ),
 )
 class FilterBar(Widget):
     controls_class = FilterBarControls
     behavior = WidgetBehavior(
         container=True,
         grid_columns=24,
-        accepted_children=frozenset({"filter.select", "filter.time_range"}),
+        accepted_children=frozenset({"filter.select", "filter.time_range", "markdown"}),
         # Filters in the bar drive the canvas, not just the bar.
         bounds_filter_scope=False,
         structural=True,
     )
     ui = WidgetUi(default_size=(24, 2))
+
+    @classmethod
+    def content_rows(cls, props: dict[str, Any] | None, rows: int) -> int:
+        props = props or {}
+        if props.get("orientation") != "vertical":
+            return super().content_rows(props, rows)
+        return vertical_bar_rows(rows, props.get("applyMode") == "manual")
 
 
 @widget(

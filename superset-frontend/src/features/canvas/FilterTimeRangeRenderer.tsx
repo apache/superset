@@ -23,6 +23,7 @@ import { t } from '@apache-superset/core/translation';
 import DateFilterControl from 'src/explore/components/controls/DateFilterControl';
 import type { TimeRangeFilterValue } from './echarts/chartData';
 import FilterField, { filterLabel } from './FilterField';
+import { useFilterPublisher } from './filterBar';
 
 const initialRange = (value: unknown): string =>
   typeof value === 'string' && value ? value : NO_TIME_RANGE;
@@ -43,6 +44,9 @@ function FilterTimeRange({
   const [timeRange, setTimeRange] = useState(() =>
     initialRange(props?.defaultTimeRange),
   );
+  const publish = useFilterPublisher(nodeId, setFilterValue, () =>
+    setTimeRange(NO_TIME_RANGE),
+  );
 
   // As for `filter.select`: always publish, so an empty range clears a value
   // the previous binding left. Without a column the range is global: it
@@ -52,7 +56,7 @@ function FilterTimeRange({
     if (timeRange !== NO_TIME_RANGE) {
       value = column ? { datasetId, column, timeRange } : { timeRange };
     }
-    setFilterValue(value);
+    publish(value);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [timeRange]);
 

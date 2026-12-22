@@ -22,6 +22,7 @@ from typing import Any, cast, Union
 from sqlalchemy import and_, func, literal, or_, select
 from sqlalchemy.orm import joinedload, Query as ORMQuery
 from sqlalchemy.sql import Select
+from sqlalchemy.sql.elements import ColumnElement
 
 from superset import db, security_manager
 from superset.connectors.sqla import models as sqla_models
@@ -40,7 +41,8 @@ from superset.semantic_layers.access import (
 )
 from superset.semantic_layers.models import SemanticLayer, SemanticView
 from superset.subjects.models import sqlatable_editors
-from superset.utils.core import DatasourceType
+from superset.subjects.utils import get_user_subject_ids_subquery
+from superset.utils.core import DatasourceType, get_user_id
 from superset.utils.filters import get_dataset_access_filters
 
 logger = logging.getLogger(__name__)
@@ -138,6 +140,32 @@ class DatasourceDAO(BaseDAO[Datasource]):
         }
 
     @staticmethod
+    def _dataset_access_filter() -> ColumnElement[bool]:
+        """Clause matching the datasets the current user's grants cover, plus
+        the datasets the user edits.
+
+        Editors see their own datasets regardless of datasource grants, as
+        ``DatasourceFilter`` lists them for ``/api/v1/dataset/``:
+        ``raise_for_access`` counts editorship as datasource access, so the
+        list matches what the editor can already open. Guest-token principals
+        are never editors (``is_editor``), so they get no editors leg.
+        """
+        access_filter = get_dataset_access_filters(SqlaTable)
+        user_id = get_user_id()
+        if not user_id or security_manager.is_guest_user():
+            return access_filter
+        # ``IN (subquery)`` rather than a join, so a dataset with several
+        # matching editors still comes back once.
+        edited = SqlaTable.__table__.c.id.in_(
+            select(sqlatable_editors.c.table_id).where(
+                sqlatable_editors.c.subject_id.in_(
+                    get_user_subject_ids_subquery(user_id)
+                )
+            )
+        )
+        return or_(access_filter, edited)
+
+    @staticmethod
     def build_dataset_query(
         name_filter: str | None,
         sql_filter: bool | None,
@@ -180,7 +208,7 @@ class DatasourceDAO(BaseDAO[Datasource]):
         ds_q = ds_q.where(ds_table.c.deleted_at.is_(None))
 
         if not security_manager.can_access_all_datasources():
-            ds_q = ds_q.where(get_dataset_access_filters(SqlaTable))
+            ds_q = ds_q.where(DatasourceDAO._dataset_access_filter())
 
         if name_filter:
             escaped = _escape_ilike_fragment(name_filter)

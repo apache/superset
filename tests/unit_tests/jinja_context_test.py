@@ -266,6 +266,154 @@ def test_get_filters_is_null_operator() -> None:
         assert cache.applied_filters == ["name"]
 
 
+@pytest.mark.parametrize(
+    "operator",
+    ["IS TRUE", "IS FALSE", "IS_EMPTY", "IS_NOT_EMPTY", "LATEST PARTITION"],
+)
+def test_get_filters_no_value_operators(operator: str) -> None:
+    """
+    No-value operators other than IS NULL / IS NOT NULL are returned too.
+    """
+    with current_app.test_request_context(
+        data={
+            "form_data": json.dumps(
+                {
+                    "adhoc_filters": [
+                        {
+                            "clause": "WHERE",
+                            "expressionType": "SIMPLE",
+                            "operator": operator,
+                            "subject": "name",
+                            "comparator": None,
+                        }
+                    ],
+                }
+            )
+        }
+    ):
+        cache = ExtraCache()
+        assert cache.get_filters("name", remove_filter=True) == [
+            {"op": operator, "col": "name", "val": None}
+        ]
+        assert cache.removed_filters == ["name"]
+
+
+@pytest.mark.parametrize(
+    "operator",
+    ["IS_TRUE", "IS_FALSE", "IS_EMPTY", "IS_NOT_EMPTY", "LATEST_PARTITION"],
+)
+def test_get_filters_query_context_no_value_operators(operator: str) -> None:
+    cache = ExtraCache(query_context_filters=[{"col": "name", "op": operator}])
+    assert cache.get_filters("name") == [{"op": operator, "col": "name", "val": None}]
+
+
+@pytest.mark.parametrize(
+    "operator",
+    ["IS TRUE", "IS FALSE", "IS_EMPTY", "IS_NOT_EMPTY", "LATEST PARTITION"],
+)
+def test_filter_values_keeps_no_value_filters(operator: str) -> None:
+    """
+    ``filter_values`` has no value to return for these operators, so
+    ``remove_filter`` leaves the filter on the outer query.
+    """
+    with current_app.test_request_context(
+        data={
+            "form_data": json.dumps(
+                {
+                    "adhoc_filters": [
+                        {
+                            "clause": "WHERE",
+                            "expressionType": "SIMPLE",
+                            "operator": operator,
+                            "subject": "name",
+                            "comparator": None,
+                        }
+                    ],
+                }
+            )
+        }
+    ):
+        cache = ExtraCache()
+        assert cache.filter_values("name", remove_filter=True) == []
+        assert cache.removed_filters == []
+        assert cache.applied_filters == []
+
+
+@pytest.mark.parametrize(
+    "operator",
+    ["IS_TRUE", "IS_FALSE", "IS_EMPTY", "IS_NOT_EMPTY", "LATEST_PARTITION"],
+)
+def test_filter_values_query_context_keeps_no_value_filters(operator: str) -> None:
+    """
+    Same as above for native query-context filters.
+    """
+    cache = ExtraCache(query_context_filters=[{"col": "name", "op": operator}])
+    assert cache.filter_values("name", remove_filter=True) == []
+    assert cache.removed_filters == []
+    assert cache.applied_filters == []
+
+
+def test_filter_values_no_value_filter_alongside_value_filter() -> None:
+    """
+    A value-bearing filter on the same column still triggers removal,
+    as it did before no-value operators were returned by ``get_filters``.
+    """
+    with current_app.test_request_context(
+        data={
+            "form_data": json.dumps(
+                {
+                    "adhoc_filters": [
+                        {
+                            "clause": "WHERE",
+                            "expressionType": "SIMPLE",
+                            "operator": "IS TRUE",
+                            "subject": "name",
+                            "comparator": None,
+                        },
+                        {
+                            "clause": "WHERE",
+                            "expressionType": "SIMPLE",
+                            "operator": "IN",
+                            "subject": "name",
+                            "comparator": ["foo"],
+                        },
+                    ],
+                }
+            )
+        }
+    ):
+        cache = ExtraCache()
+        assert cache.filter_values("name", remove_filter=True) == ["foo"]
+        assert cache.removed_filters == ["name"]
+
+
+def test_filter_values_is_null_still_removes_filter() -> None:
+    """
+    ``IS NULL`` was already returned by ``get_filters`` before this change,
+    so ``filter_values`` removing it is unchanged.
+    """
+    with current_app.test_request_context(
+        data={
+            "form_data": json.dumps(
+                {
+                    "adhoc_filters": [
+                        {
+                            "clause": "WHERE",
+                            "expressionType": "SIMPLE",
+                            "operator": "IS NULL",
+                            "subject": "name",
+                            "comparator": None,
+                        }
+                    ],
+                }
+            )
+        }
+    ):
+        cache = ExtraCache()
+        assert cache.filter_values("name", remove_filter=True) == []
+        assert cache.removed_filters == ["name"]
+
+
 def test_get_filters_remove_not_present() -> None:
     """
     Test the ``get_filters`` macro without a match and ``remove_filter`` set to True.

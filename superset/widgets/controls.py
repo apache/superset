@@ -964,8 +964,9 @@ class FilterTimeRangeControls(BaseModel):
 
 
 class FilterBarControls(BaseModel):
-    """Controls for the ``filter.bar`` widget — a plain arranging container
-    for ``filter.*`` children; it holds no data of its own."""
+    """Controls for the ``filter.bar`` widget — an arranging container for
+    ``filter.*`` children, with markdown for section titles; it holds no data
+    of its own."""
 
     model_config = ConfigDict(populate_by_name=True)
 
@@ -973,6 +974,18 @@ class FilterBarControls(BaseModel):
         default="horizontal",
         title="Orientation",
         description="Whether filters lay out side by side or stacked.",
+    )
+    apply_mode: Literal["immediate", "manual"] = Field(
+        default="immediate",
+        alias="applyMode",
+        title="Apply",
+        description=(
+            "`immediate` applies each filter as it changes. `manual` shows "
+            "Apply and Clear all buttons and applies the bar's filters "
+            "together when Apply is pressed, as a dashboard's filter bar does; "
+            "default values still apply when the canvas opens. Leave a row of "
+            "the bar free for the buttons."
+        ),
     )
 
 
