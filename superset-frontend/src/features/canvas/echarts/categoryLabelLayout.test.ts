@@ -379,6 +379,59 @@ test('a zero-sized chart lays out when visible and skips identical later patches
   }
 });
 
+test('a layout that no longer applies undoes the keys it set', () => {
+  const chart = init(null, null, {
+    renderer: 'svg',
+    ssr: true,
+    width: 320,
+    height: 360,
+  });
+  const long = categories.map(
+    label => `${label} commercial distribution operations`,
+  );
+  const input = themedOption(
+    {
+      ...option,
+      animation: false,
+      legend: { show: false },
+      xAxis: { type: 'category', data: long },
+    },
+    theme,
+    [],
+  );
+  try {
+    chart.setOption(input);
+    const key = updateCategoryLabels(chart, input, measure);
+    expect(chart.getOption().xAxis).toEqual([
+      expect.objectContaining({
+        triggerEvent: true,
+        axisLabel: expect.objectContaining({
+          rotate: 45,
+          overflow: 'truncate',
+        }),
+      }),
+    ]);
+    // The drawn bands become unreadable, so this pass manages nothing.
+    const unreadable = jest
+      .spyOn(chart, 'convertToPixel')
+      .mockReturnValue(undefined as unknown as number);
+    expect(updateCategoryLabels(chart, input, measure, {}, key)).toBe('');
+    unreadable.mockRestore();
+    expect(chart.getOption().xAxis).toEqual([
+      expect.objectContaining({
+        triggerEvent: false,
+        axisLabel: expect.objectContaining({
+          interval: 'auto',
+          rotate: 0,
+          overflow: 'none',
+        }),
+      }),
+    ]);
+  } finally {
+    chart.dispose();
+  }
+});
+
 test.each([
   ['2024', '2025'],
   ['2024 Q1', '2024 Q2'],

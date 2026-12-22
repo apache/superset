@@ -300,6 +300,44 @@ export function categoryLabelPatch(
   return patch;
 }
 
+/**
+ * ECharts' values for the keys a patch owns. Eligible axes author none of
+ * the label keys, so their defaults are the values to restore.
+ */
+const resetValues = (axis: Option, owned: string): unknown =>
+  ({
+    axisLabel: { interval: 'auto', rotate: 0, width: null, overflow: 'none' },
+    triggerEvent: axis.triggerEvent === true,
+  })[owned];
+
+/**
+ * The next patch plus reset values for every key an earlier patch applied
+ * to an axis that this patch leaves alone. setOption merges, so a key that
+ * is merely omitted would otherwise stay applied.
+ */
+function withResets(option: Option, previous: Option, next: Option): Option {
+  const result: Option = { ...next };
+  for (const dimension of AXES) {
+    const source = axes(option[dimension]);
+    const before = axes(previous[dimension]);
+    const after = axes(next[dimension]);
+    let changed = false;
+    const merged = source.map((axis, index) => {
+      const update = { ...after[index] };
+      for (const owned of Object.keys(before[index] ?? {})) {
+        if (owned === 'id' || owned in update) continue;
+        update[owned] = resetValues(axis, owned);
+        if (typeof axis.id === 'string') update.id = axis.id;
+        changed = true;
+      }
+      return update;
+    });
+    if (changed)
+      result[dimension] = Array.isArray(option[dimension]) ? merged : merged[0];
+  }
+  return result;
+}
+
 /** Read bands from the drawn axes, including inverse axes and boundaryGap:false. */
 export function updateCategoryLabels(
   chart: Pick<
@@ -337,9 +375,11 @@ export function updateCategoryLabels(
       unmanagedAxes,
     });
     const key = JSON.stringify(patch);
-    if (key === previous || key === '{}') break;
-    chart.setOption(patch);
-    previous = key;
+    if (key === (previous || '{}')) break;
+    chart.setOption(
+      withResets(option, previous ? JSON.parse(previous) : {}, patch),
+    );
+    previous = key === '{}' ? '' : key;
   }
   return previous;
 }
