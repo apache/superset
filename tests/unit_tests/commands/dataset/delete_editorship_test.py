@@ -166,3 +166,43 @@ def test_metric_of_another_dataset_is_not_found(
         DeleteDatasetMetricCommand(dataset.id, metric.id).run()
 
     assert db.session.get(SqlMetric, metric.id) is not None
+
+
+def test_column_of_externally_managed_dataset_is_not_deleted(
+    mocker: MockerFixture, session: Session
+) -> None:
+    dataset = _dataset("external_delete_column")
+    dataset.is_managed_externally = True
+    db.session.commit()
+    column = dataset.columns[0]
+    mocker.patch.object(DatasetDAO, "find_by_id", return_value=dataset)
+    mocker.patch(
+        "superset.commands.dataset.columns.delete"
+        ".security_manager.raise_for_editorship",
+        side_effect=_editor_only_for_dataset,
+    )
+
+    with pytest.raises(DatasetColumnForbiddenError):
+        DeleteDatasetColumnCommand(dataset.id, column.id).run()
+
+    assert db.session.get(TableColumn, column.id) is not None
+
+
+def test_metric_of_externally_managed_dataset_is_not_deleted(
+    mocker: MockerFixture, session: Session
+) -> None:
+    dataset = _dataset("external_delete_metric")
+    dataset.is_managed_externally = True
+    db.session.commit()
+    metric = dataset.metrics[0]
+    mocker.patch.object(DatasetDAO, "find_by_id", return_value=dataset)
+    mocker.patch(
+        "superset.commands.dataset.metrics.delete"
+        ".security_manager.raise_for_editorship",
+        side_effect=_editor_only_for_dataset,
+    )
+
+    with pytest.raises(DatasetMetricForbiddenError):
+        DeleteDatasetMetricCommand(dataset.id, metric.id).run()
+
+    assert db.session.get(SqlMetric, metric.id) is not None
