@@ -197,24 +197,24 @@ class UserDAO(BaseDAO[User]):
                     )
                 )
         admin_role_name = current_app.config["AUTH_ROLE_ADMIN"]
+        # Every user delete locks the admin role row for the rest of its
+        # transaction, so user deletes take turns. Two deletes of users who
+        # reference each other (each last changed the other's account, or a
+        # dashboard the other created) would otherwise lock those rows in
+        # opposite order and deadlock. The lock also keeps two deletes of the
+        # last two administrators from both passing the check below. key_share
+        # (FOR NO KEY UPDATE on PostgreSQL) does not block anyone from being
+        # granted the role meanwhile, which a plain FOR UPDATE would.
+        db.session.query(Role).filter_by(name=admin_role_name).with_for_update(
+            key_share=True
+        ).one_or_none()
         # Roles can come from the user's groups as well as directly.
         user_roles = security_manager.get_user_roles(user)
         if admin_role_name not in {role.name for role in user_roles}:
             return
-        # Lock the role row for the rest of the transaction, so that two
-        # deletes of the last two administrators cannot both pass this check.
-        # key_share (FOR NO KEY UPDATE on PostgreSQL) still makes those deletes
-        # take turns, without blocking anyone from being granted the role
-        # meanwhile, which a plain FOR UPDATE would for the whole delete.
-        db.session.query(Role).filter_by(name=admin_role_name).with_for_update(
-            key_share=True
-        ).one_or_none()
         if not user.active:
-            # Inactive administrators still take the role lock above, so their
-            # deletes take turns too: concurrent deletes of users who reference
-            # each other would otherwise deadlock. They skip the count, though,
-            # because deleting an inactive user does not change how many
-            # active administrators there are.
+            # Deleting an inactive user does not change how many active
+            # administrators there are.
             return
         leaving = {u.id for u in together_with or ()} | {user.id}
         direct_admins = (
