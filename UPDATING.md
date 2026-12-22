@@ -313,6 +313,12 @@ assists people when migrating to a new version.
   on these engines will regroup, and cached results may show the old buckets
   until they expire.
 
+- The `Week` time grain for Denodo (`TRUNC({col},'IW')`) now always truncates
+  to Monday. Previously `'W'` aligned weeks to the weekday of the first day of
+  each month, so the week start changed every month and non-28-day months ended
+  with a 1–3 day stub week. Existing Week-grain charts on Denodo will regroup,
+  and cached results may show the old buckets until they expire.
+
 - [45929](https://github.com/apache/superset/pull/45929): Partition filter
   mapping (`PARTITION_FILTER_MAPPING`) only applies on engines whose spec sets
   `supports_partition_filter_mapping = True`: Hive and Impala, plus the specs

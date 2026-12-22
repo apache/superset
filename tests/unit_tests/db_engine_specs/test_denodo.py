@@ -130,7 +130,7 @@ def test_get_default_catalog() -> None:
         ("PT1M", "TRUNC(col,'MI')"),
         ("PT1H", "TRUNC(col,'HH')"),
         ("P1D", "TRUNC(col,'DDD')"),
-        ("P1W", "TRUNC(col,'W')"),
+        ("P1W", "TRUNC(col,'IW')"),
         ("P1M", "TRUNC(col,'MONTH')"),
         ("P3M", "TRUNC(col,'Q')"),
         ("P1Y", "TRUNC(col,'YEAR')"),
