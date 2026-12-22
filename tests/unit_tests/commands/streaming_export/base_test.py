@@ -26,8 +26,11 @@ from flask import current_app as app
 from pytest_mock import MockerFixture
 from sqlalchemy.exc import OperationalError
 
+from superset import db
 from superset.commands.streaming_export.base import (
     _is_customer_caused_db_error,
+    _reload_if_detached,
+    _reload_on_this_session,
     BaseStreamingCSVExportCommand,
     encode_csv_stream,
 )
@@ -522,6 +525,25 @@ def test_reading_the_cancel_handle_leaves_no_metadata_transaction_open() -> None
     assert order == ["commit", "handle", "commit"]
 
 
+def test_an_attached_instance_is_reloaded_too(session: Any) -> None:
+    """An attached instance stays bound to the session that loaded it, so a
+    lazy load of an attribute that session expired runs *on that session*. The
+    cancel reaches here from the task's timer thread while the export is still
+    using its session on another, and a ``Session`` cannot be shared. Waiting
+    for a detach, as ``_reload_if_detached`` does, is therefore not enough."""
+    from superset.models.core import Database
+
+    Database.metadata.create_all(session.get_bind())
+    database = Database(database_name="examples", sqlalchemy_uri="sqlite://")
+    session.add(database)
+    session.flush()
+
+    assert _reload_if_detached(database) is database
+    with patch.object(db.session, "get", return_value=database) as get:
+        assert _reload_on_this_session(database) is database
+    assert get.call_args == call(Database, (database.id,))
+
+
 def test_a_cancel_loads_the_database_the_export_captured_again() -> None:
     """Whoever gives up cancels after the export's session has committed and
     closed, which leaves the captured Database detached and expired: reading
@@ -540,7 +562,9 @@ def test_a_cancel_loads_the_database_the_export_captured_again() -> None:
         patch(f"{module}.db"),
         patch(f"{module}.capture_cancel_query_id", return_value="handle-1"),
         patch(f"{module}.cancel_chart_query") as cancel,
-        patch(f"{module}._reload_if_detached", side_effect=lambda obj: obj) as reload,
+        patch(
+            f"{module}._reload_on_this_session", side_effect=lambda obj: obj
+        ) as reload,
     ):
         stream = command._execute_query_and_stream_rows(  # noqa: SLF001
             "SELECT n FROM t", database, None
