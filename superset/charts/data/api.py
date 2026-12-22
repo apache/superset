@@ -33,7 +33,7 @@ from flask_appbuilder.api import expose, protect
 from flask_babel import gettext as _
 from flask_caching.backends import NullCache
 from marshmallow import Schema, ValidationError
-from sqlalchemy.exc import DBAPIError
+from sqlalchemy.exc import DBAPIError, OperationalError
 from werkzeug.utils import secure_filename
 
 from superset import is_feature_enabled, security_manager
@@ -44,7 +44,10 @@ from superset.charts.data.dashboard_filter_context import (
     DashboardFilterContext,
     get_dashboard_filter_context,
 )
-from superset.charts.data.form_data import set_form_data
+from superset.charts.data.form_data import (
+    set_form_data,
+    set_query_context_form_data,
+)
 from superset.charts.data.tree_export import (
     apply_tree_export,
     resolve_tree_export_parents,
@@ -70,6 +73,7 @@ from superset.common.chart_data_timing import (
 from superset.common.query_context_factory import QueryContextFactory
 from superset.connectors.sqla.models import BaseDatasource
 from superset.constants import CACHE_DISABLED_TIMEOUT, SemanticCacheStatus
+from superset.daos.chart import ChartDAO
 from superset.daos.exceptions import DatasourceNotFound
 from superset.databases.error_provenance import is_database_engine_error
 from superset.errors import SupersetErrorType
@@ -78,14 +82,18 @@ from superset.exceptions import (
     SemanticViewGuestRLSUnsupportedError,
     SupersetSecurityException,
 )
-from superset.extensions import cache_manager, event_logger
+from superset.extensions import cache_manager, db, event_logger
 from superset.models.sql_lab import Query
-from superset.semantic_layers.access import SemanticLayersDisabledError
+from superset.semantic_layers.access import (
+    CHART_VIEW_UNAVAILABLE_MESSAGE,
+    SemanticLayersDisabledError,
+)
 from superset.semantic_layers.chart_types import pin_saved_chart_type
 from superset.semantic_layers.exceptions import SemanticLayerQueryRejectedError
 from superset.tasks.async_queries import submit_chart_data_query_tasks
 from superset.tasks.guest import get_current_guest_subscriber_key
 from superset.tasks.query_cancel import cancel_chart_query_for_user
+from superset.time_range_limits.policy import FEATURE_FLAG
 from superset.utils import json
 from superset.utils.core import (
     create_zip,
@@ -129,6 +137,32 @@ class ChartDataRestApi(ChartRestApi):
     openapi_spec_component_schemas: tuple[type[Schema], ...] = (
         ChartRestApi.openapi_spec_component_schemas + (ChartDataStopSchema,)
     )
+
+    def _datasource_not_found_response(self, chart: Slice | None) -> Response:
+        """Explain unavailable views only for an already access-filtered chart."""
+        if (
+            chart
+            and chart.datasource_type == "semantic_view"
+            and chart.semantic_view is None
+        ):
+            return self.response(404, message=CHART_VIEW_UNAVAILABLE_MESSAGE)
+        return self.response_404()
+
+    def _metadata_db_unavailable_response(self, ex: OperationalError) -> Response:
+        """
+        Build a 503 for a statement timeout or connection-level failure while
+        querying Superset's own metadata database. This is a transient
+        availability issue, so it is logged as a warning and not surfaced as
+        an unhandled 500.
+        """
+        logger.warning("Metadata database error while serving chart data: %s", ex)
+        # Postgres leaves the transaction aborted after a timeout; roll back so
+        # later writes in this request (e.g. the event logger) can succeed.
+        db.session.rollback()  # pylint: disable=consider-using-transaction
+        return self.response(
+            503,
+            message=_("A database error occurred. Please try again shortly."),
+        )
 
     @expose("/<int:pk>/data/", methods=("GET",))
     @start_pre_handler_timer
@@ -218,9 +252,14 @@ class ChartDataRestApi(ChartRestApi):
               $ref: '#/components/responses/404'
             500:
               $ref: '#/components/responses/500'
+            503:
+              description: Metadata database temporarily unavailable
         """
-        with timed("chart_data.chart_lookup"):
-            chart = self.datamodel.get(pk, self._base_filters)
+        try:
+            with timed("chart_data.chart_lookup"):
+                chart = self.datamodel.get(pk, self._base_filters)
+        except OperationalError as ex:
+            return self._metadata_db_unavailable_response(ex)
         if not chart:
             return self.response_404()
 
@@ -284,6 +323,8 @@ class ChartDataRestApi(ChartRestApi):
                 return self.response_400(message=str(error))
             except SupersetSecurityException:
                 return self.response_403()
+            except OperationalError as ex:
+                return self._metadata_db_unavailable_response(ex)
 
         try:
             with timed("chart_data.query_context.build"):
@@ -294,6 +335,16 @@ class ChartDataRestApi(ChartRestApi):
                         json_body,
                         dashboard_filter_context=dashboard_filter_context,
                     )
+            if is_feature_enabled(FEATURE_FLAG):
+                set_query_context_form_data(
+                    query_context,
+                    query_context.datasource.id,
+                    query_context.datasource.type,
+                )
+            query_context.limit_slice_id = chart.id
+            if dashboard_filter_context is not None:
+                # get_dashboard_filter_context checked the chart is on it.
+                query_context.limit_dashboard_id = filters_dashboard_id
             if query_context.datasource.type == "semantic_view":
                 query_context.slice_ = chart
             command = ChartDataCommand(query_context)
@@ -302,7 +353,7 @@ class ChartDataRestApi(ChartRestApi):
         except SemanticLayersDisabledError as error:
             return self.response(404, message=str(error))
         except DatasourceNotFound:
-            return self.response_404()
+            return self._datasource_not_found_response(chart)
         except SupersetSecurityException as ex:
             if isinstance(ex, SemanticViewGuestRLSUnsupportedError):
                 return self.response(403, message=ex.error.message)
@@ -320,6 +371,8 @@ class ChartDataRestApi(ChartRestApi):
                     "Request is incorrect: %(error)s", error=error.normalized_messages()
                 )
             )
+        except OperationalError as ex:
+            return self._metadata_db_unavailable_response(ex)
 
         # TODO: support CSV, SQL query and other non-JSON types
         if self._should_run_async(json_body, query_context):
@@ -402,6 +455,8 @@ class ChartDataRestApi(ChartRestApi):
               $ref: '#/components/responses/403'
             500:
               $ref: '#/components/responses/500'
+            503:
+              description: Metadata database temporarily unavailable
         """
         json_body = None
         is_download = False
@@ -431,7 +486,17 @@ class ChartDataRestApi(ChartRestApi):
         except SemanticLayersDisabledError as error:
             return self.response(404, message=str(error))
         except DatasourceNotFound:
-            return self.response_404()
+            form_data: object = json_body.get("form_data")
+            datasource: object = json_body.get("datasource")
+            chart: Slice | None = (
+                ChartDAO.find_by_id(form_data["slice_id"])
+                if isinstance(datasource, dict)
+                and datasource.get("type") == "semantic_view"
+                and isinstance(form_data, dict)
+                and form_data.get("slice_id") is not None
+                else None
+            )
+            return self._datasource_not_found_response(chart)
         except SupersetSecurityException as ex:
             if isinstance(ex, SemanticViewGuestRLSUnsupportedError):
                 return self.response(403, message=ex.error.message)
@@ -449,6 +514,8 @@ class ChartDataRestApi(ChartRestApi):
                     "Request is incorrect: %(error)s", error=error.normalized_messages()
                 )
             )
+        except OperationalError as ex:
+            return self._metadata_db_unavailable_response(ex)
 
         # TODO: support CSV, SQL query and other non-JSON types
         if self._should_run_async(json_body, query_context):
@@ -564,9 +631,15 @@ class ChartDataRestApi(ChartRestApi):
         ``CACHE_DISABLED_TIMEOUT`` should refuse async, whereas the floored
         :meth:`QueryContextProcessor.get_cache_timeout` also folds in config
         fallbacks and the async minimum TTL that the scheduled task later applies.
+
+        A value list the time range limits gave a window of its own runs
+        synchronously too. Its window depends on the clock, so the task and the
+        client's read-back could pick different windows and cache keys, and the
+        read-back would run the query again.
         """
         return (
-            bool(json_body.get("async_mode"))
+            not query_context.limit_value_list_window
+            and bool(json_body.get("async_mode"))
             and is_feature_enabled("GLOBAL_ASYNC_QUERIES")
             and query_context.result_format == ChartDataResultFormat.JSON
             and query_context.result_type == ChartDataResultType.FULL
@@ -612,6 +685,12 @@ class ChartDataRestApi(ChartRestApi):
                     return self._send_chart_response(result)
             except ChartDataCacheLoadError:
                 pass
+            except (
+                ChartDataQueryFailedError,
+                SemanticLayerQueryRejectedError,
+                QueryObjectValidationError,
+            ) as exc:
+                return self.response_400(message=sanitize_error_message(exc.message))
         # Otherwise, kick off background GTF tasks (one per QueryObject) to run the
         # chart query. The client polls /api/v1/task/status_changes, aggregates the
         # tasks' statuses, and on success re-issues this same request — now served
@@ -673,18 +752,20 @@ class ChartDataRestApi(ChartRestApi):
             # and the factory-resolved slice covers the rest.
             slice_ = slice_ or materialized_result["query_context"].slice_
 
-            # Check if we should use streaming for large datasets
-            if is_csv_format and self._should_use_streaming(
-                materialized_result,
-                form_data,
-            ):
-                return self._create_streaming_csv_response(
-                    materialized_result,
-                    form_data,
-                    filename=filename,
-                    expected_rows=expected_rows,
-                    slice_=slice_,
-                )
+            # Streaming for large datasets is decided *before* the regular
+            # query execution above, in ``_should_stream_before_execution``
+            # (see its caller in ``_get_data_response``). By this point
+            # ``command.execute()`` has already run the query and fetched
+            # every row into ``materialized_result``, so there is no longer
+            # any memory/latency benefit to re-running the same SQL through
+            # ``StreamingCSVExportCommand`` -- doing so only pays for a
+            # second round trip and, on warehouses such as Redshift that
+            # restrict a connection to a single open (named) cursor, risks
+            # a `psycopg2.errors.InvalidCursorState: opening multiple
+            # cursors from within the same client connection is not
+            # allowed` if the two queries' cursors ever overlap. Fall
+            # through to the regular (already-fetched) CSV response below
+            # instead of re-executing.
 
             export_filename = filename or self._get_default_export_filename(
                 form_data, slice_
@@ -1049,6 +1130,16 @@ class ChartDataRestApi(ChartRestApi):
         return security_manager.can_access("can_csv", "Superset")
 
     @staticmethod
+    def _supports_streaming_csv(query_context: QueryContext) -> bool:
+        """Whether the datasource can run SQL-backed streaming CSV exports.
+
+        Semantic views execute through a semantic layer provider rather than a
+        SQLAlchemy database engine and raise in ``get_query_str()``, so they
+        must use the non-streaming ``ChartDataCommand`` export path.
+        """
+        return query_context.datasource.type != DatasourceType.SEMANTIC_VIEW
+
+    @staticmethod
     def _should_stream_before_execution(
         query_context: QueryContext, expected_rows: int | None
     ) -> bool:
@@ -1061,6 +1152,19 @@ class ChartDataRestApi(ChartRestApi):
         tables need the regular execution path. Multi-query contexts also stay
         on the regular path: the streaming command exports a single query,
         while the regular path bundles every query into a zip.
+
+        A configured ``row_limit`` is also checked, so clients that don't send
+        ``expected_rows`` (e.g. calling this API directly) still stream once the
+        requested row count is large enough. This decision must be made before
+        ``command.execute()`` runs the query: by the time a row count can be
+        read back from an executed result, the whole result set is already
+        fetched into memory, so re-running the same SQL through
+        ``StreamingCSVExportCommand`` afterwards would only add a redundant
+        second query -- and, on warehouses that restrict a connection to a
+        single open cursor (e.g. Redshift), risks
+        ``psycopg2.errors.InvalidCursorState: opening multiple cursors from
+        within the same client connection is not allowed`` if the two
+        queries' cursors ever overlap.
         """
         if len(query_context.queries) != 1:
             return False
@@ -1068,50 +1172,16 @@ class ChartDataRestApi(ChartRestApi):
             return False
         if query_context.result_type != ChartDataResultType.FULL:
             return False
-        threshold = app.config.get("CSV_STREAMING_ROW_THRESHOLD", 100000)
-        return (expected_rows is not None and expected_rows >= threshold) or (
-            tree_export_uses_streaming(query_context.form_data)
-        )
-
-    def _should_use_streaming(
-        self, result: dict[Any, Any], form_data: dict[str, Any] | None = None
-    ) -> bool:
-        """Determine if streaming should be used based on actual row count threshold."""
-        query_context = result["query_context"]
-        result_format = query_context.result_format
-
-        # Only support CSV streaming currently
-        if result_format.lower() != "csv":
+        if not ChartDataRestApi._supports_streaming_csv(query_context):
             return False
-
-        # Get streaming threshold from config
         threshold = app.config.get("CSV_STREAMING_ROW_THRESHOLD", 100000)
-
-        # Extract actual row count (same logic as frontend)
-        actual_row_count: int | None = None
-        viz_type = form_data.get("viz_type") if form_data else None
-
-        # For table viz, try to get actual row count from query results
-        if viz_type == "table" and result.get("queries"):
-            # Check if we have rowcount in the second query result (like frontend does)
-            queries = result.get("queries", [])
-            if len(queries) > 1 and queries[1].get("data"):
-                data = queries[1]["data"]
-                if isinstance(data, list) and len(data) > 0:
-                    rowcount = data[0].get("rowcount")
-                    actual_row_count = int(rowcount) if rowcount else None
-
-        # Fallback to row_limit if actual count not available
-        if actual_row_count is None:
-            if form_data and "row_limit" in form_data:
-                row_limit = form_data.get("row_limit", 0)
-                actual_row_count = int(row_limit) if row_limit else 0
-            elif query_context.form_data and "row_limit" in query_context.form_data:
-                row_limit = query_context.form_data.get("row_limit", 0)
-                actual_row_count = int(row_limit) if row_limit else 0
-
-        # Use streaming if row count meets or exceeds threshold
-        return actual_row_count is not None and actual_row_count >= threshold
+        if expected_rows is not None and expected_rows >= threshold:
+            return True
+        if tree_export_uses_streaming(query_context.form_data):
+            return True
+        form_data = query_context.form_data or {}
+        row_limit = form_data.get("row_limit")
+        return row_limit is not None and int(row_limit) >= threshold
 
     def _create_streaming_csv_response(
         self,

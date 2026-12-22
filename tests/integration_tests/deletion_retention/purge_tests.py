@@ -600,7 +600,7 @@ class TestSoftDeletePurge(DeletionRetentionTestBase):
     def test_purging_dataset_detaches_referencing_chart(self) -> None:
         """A soft-deleted dataset is purged without a dependent guard even
         with a live chart referencing it; the chart is kept, not blocked,
-        with its datasource id and permission fields cleared (sc-119912)."""
+        with its datasource id and permission fields cleared."""
         chart = self.make_chart("dangling", dataset=self.dataset)
         chart_id, ds_id = chart.id, self.dataset.id
         assert chart.perm is not None

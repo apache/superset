@@ -337,7 +337,14 @@ const ThemeModal: FunctionComponent<ThemeModalProps> = ({
       try {
         const themeConfig = JSON.parse(currentTheme.json_data);
 
-        setTemporaryTheme(themeConfig);
+        if (!setTemporaryTheme(themeConfig)) {
+          addDangerToast(
+            t(
+              'Dark mode is turned off for this deployment, so a dark theme cannot be applied',
+            ),
+          );
+          return;
+        }
 
         if (onThemeApply) onThemeApply();
         if (addSuccessToast) addSuccessToast(t('Local theme set for preview'));

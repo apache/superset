@@ -21,6 +21,7 @@ import type { CanvasRendererProps } from 'src/core/canvas/types';
 import { NO_TIME_RANGE, getExtensionsRegistry } from '@superset-ui/core';
 import DateFilterControl from 'src/explore/components/controls/DateFilterControl';
 import type { TimeRangeFilterValue } from './echarts/chartData';
+import FilterField, { filterLabel } from './FilterField';
 
 const initialRange = (value: unknown): string =>
   typeof value === 'string' && value ? value : NO_TIME_RANGE;
@@ -30,6 +31,7 @@ function FilterTimeRange({
   column,
   nodeId,
   props,
+  title,
   setFilterValue,
 }: CanvasRendererProps & { datasetId: number; column: string }) {
   // The same extension point the dashboard's native time filter uses, so a
@@ -51,11 +53,13 @@ function FilterTimeRange({
   }, [timeRange]);
 
   return (
-    <DateFilterComponent
-      name={nodeId}
-      value={timeRange}
-      onChange={(next?: string) => setTimeRange(initialRange(next))}
-    />
+    <FilterField label={filterLabel(title, column)}>
+      <DateFilterComponent
+        name={nodeId}
+        value={timeRange}
+        onChange={(next?: string) => setTimeRange(initialRange(next))}
+      />
+    </FilterField>
   );
 }
 

@@ -31,12 +31,6 @@ test('includes the legacy timeseries Time section (buildQuery can be is_timeseri
   );
 });
 
-// The Advanced Analytics section used to offer Time Comparison (Time Shift
-// + Calculation type) and Resample (Rule + Method) controls, but nothing in
-// the plugin consumed them: buildQuery never sent time_offsets or
-// post-processing operators for them, transformProps/transformData never
-// read them, and the backend QueryObject no longer supports them as query
-// fields. Setting them silently changed nothing, so they were removed.
 function getControlNames(): string[] {
   const names: string[] = [];
   controlPanel.controlPanelSections?.forEach(
@@ -53,12 +47,35 @@ function getControlNames(): string[] {
   return names;
 }
 
-test('does not offer Time Comparison or Resample controls (nothing consumes them)', () => {
+function getAdvancedAnalyticsSection(): ControlPanelSectionConfig {
+  const section = controlPanel.controlPanelSections?.find(
+    candidate => candidate?.label === 'Advanced Analytics',
+  );
+  if (!section) {
+    throw new Error('Advanced Analytics section not found');
+  }
+  return section;
+}
+
+test('offers the Resample controls (applied client-side for Advanced Analytics)', () => {
   const names = getControlNames();
-  expect(names).not.toContain('time_compare');
-  expect(names).not.toContain('comparison_type');
-  expect(names).not.toContain('resample_rule');
-  expect(names).not.toContain('resample_method');
+  expect(names).toContain('resample_rule');
+  expect(names).toContain('resample_method');
+});
+
+test('shows the Advanced Analytics section only for the Advanced Analytics option', () => {
+  const { visibility } = getAdvancedAnalyticsSection();
+  expect(visibility).toBeDefined();
+  const isVisible = (value: string) =>
+    visibility!(
+      {
+        controls: { time_series_option: { value } },
+      } as unknown as Parameters<NonNullable<typeof visibility>>[0],
+      {},
+    );
+  expect(isVisible('adv_anal')).toBe(true);
+  expect(isVisible('not_time')).toBe(false);
+  expect(isVisible('time_series')).toBe(false);
 });
 
 test('keeps the Rolling Window controls (applied client-side for Advanced Analytics)', () => {

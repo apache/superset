@@ -415,7 +415,7 @@ class PostgresBaseEngineSpec(BaseEngineSpec):
 
     @classmethod
     def epoch_to_dttm(cls) -> str:
-        return "(timestamp 'epoch' + {col} * interval '1 second')"
+        return "(timestamp 'epoch' + ({col}) * interval '1 second')"
 
     @classmethod
     def get_timestamp_expr(
@@ -470,17 +470,30 @@ class PostgresBaseEngineSpec(BaseEngineSpec):
         goes first because ``TO_TIMESTAMP`` ignores input past the end of the
         template, so text the format doesn't describe is never read as an offset.
         """
+        if pdf not in cls.temporal_literal_formats and (
+            template := cls.get_string_to_timestamp_template(pdf)
+        ):
+            return template
+        return "CAST({col} AS TIMESTAMP)"
+
+    @classmethod
+    def get_string_to_timestamp_template(cls, pdf: str | None) -> str | None:
+        """
+        ``TO_TIMESTAMP`` with the template for ``pdf``, parsed as UTC (see
+        `_string_to_timestamp`), where the engine has PostgreSQL's
+        ``TO_TIMESTAMP(text, text)`` and ``pdf`` translates to a template.
+        """
         if (
             pdf
+            and pdf not in EPOCH_FORMATS
             and cls.supports_to_timestamp_template
-            and pdf not in cls.temporal_literal_formats
             and (template := python_date_format_to_postgres(pdf)) is not None
         ):
             return (
                 "(TO_TIMESTAMP('+00 ' || ({col}), "
                 f"'TZH {template}') AT TIME ZONE 'UTC')"
             )
-        return "CAST({col} AS TIMESTAMP)"
+        return None
 
     @classmethod
     def convert_dttm(
@@ -560,7 +573,7 @@ class PostgresEngineSpec(BasicParametersMixin, PostgresBaseEngineSpec):
         # the Postgres spec rather than the shared base because other
         # base subclasses (HANA, Netezza, Vertica) speak different
         # SQL dialects; HANA cannot use this expression at all.
-        return "(timestamp 'epoch' + {col} * interval '1 millisecond')"
+        return "(timestamp 'epoch' + ({col}) * interval '1 millisecond')"
 
     @classmethod
     def epoch_us_to_dttm(cls) -> str:
