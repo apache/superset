@@ -24,6 +24,7 @@ from superset.commands.annotation_layer.importers.v1.utils import (
     import_annotation_layer,
 )
 from superset.commands.importers.v1 import ImportModelsCommand
+from superset.commands.importers.v1.errors import import_error_context
 from superset.daos.annotation_layer import AnnotationLayerDAO
 
 
@@ -51,4 +52,5 @@ class ImportAnnotationLayersCommand(ImportModelsCommand):
 
         for file_name, config in configs.items():
             if file_name.startswith("annotation_layers/"):
-                import_annotation_layer(config, overwrite=overwrite)
+                with import_error_context(file_name):
+                    import_annotation_layer(config, overwrite=overwrite)

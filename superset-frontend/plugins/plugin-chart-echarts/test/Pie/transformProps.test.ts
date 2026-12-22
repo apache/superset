@@ -1187,3 +1187,47 @@ test('dynamic total keeps graphic as null when showTotal is false regardless of 
   const transformed = transformProps(props);
   expect(transformed.echartOptions.graphic).toBeNull();
 });
+
+const getTooltipRow = (verboseMap?: Record<string, string>) => {
+  const props = new ChartProps({
+    formData: {
+      colorScheme: 'bnbColors',
+      datasource: '3__table',
+      granularity_sqla: 'ds',
+      metric: 'sum__num',
+      groupby: ['category'],
+      viz_type: 'pie',
+    } as SqlaFormData,
+    width: 800,
+    height: 600,
+    datasource: verboseMap ? { verboseMap } : {},
+    queriesData: [
+      {
+        data: [
+          { category: 'A', sum__num: 10 },
+          { category: 'B', sum__num: 30 },
+        ],
+      },
+    ],
+    theme: supersetTheme,
+  }) as EchartsPieChartProps;
+  const tooltip = transformProps(props).echartOptions.tooltip as {
+    formatter: (params: unknown) => string;
+  };
+  return tooltip.formatter({
+    name: 'A',
+    value: 10,
+    percent: 25,
+    data: { name: 'A', value: 10 },
+  });
+};
+
+test('pie tooltip shows the saved metric label from the verbose map', () => {
+  const html = getTooltipRow({ sum__num: 'Total Births' });
+  expect(html).toContain('Total Births');
+  expect(html).not.toContain('sum__num');
+});
+
+test('pie tooltip falls back to the metric name without a verbose label', () => {
+  expect(getTooltipRow()).toContain('sum__num');
+});

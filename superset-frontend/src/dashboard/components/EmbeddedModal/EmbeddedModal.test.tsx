@@ -39,6 +39,14 @@ jest.mock('@superset-ui/core', () => ({
   makeApi: jest.fn(),
 }));
 
+const mockAddDangerToast = jest.fn();
+jest.mock('src/components/MessageToasts/withToasts', () => ({
+  useToasts: () => ({
+    addInfoToast: jest.fn(),
+    addDangerToast: mockAddDangerToast,
+  }),
+}));
+
 const mockOnHide = jest.fn();
 const defaultProps = {
   dashboardId: '1',
@@ -183,4 +191,33 @@ test('renders extension component when registered', async () => {
   ).toBeInTheDocument();
 
   extensionsRegistry.set('embedded.modal', undefined);
+});
+
+test('shows a permission message when saving is forbidden', async () => {
+  setup();
+
+  const allowedDomainsInput = await screen.findByRole('textbox', {
+    name: /Allowed Domains/i,
+  });
+  await waitFor(() => {
+    expect((allowedDomainsInput as HTMLInputElement).value).toBe('example.com');
+  });
+
+  const forbidden = new SupersetApiError({
+    message: 'Forbidden',
+    status: 403,
+  });
+  (makeApi as any).mockReturnValue(jest.fn().mockRejectedValue(forbidden));
+
+  await userEvent.clear(allowedDomainsInput);
+  await userEvent.type(allowedDomainsInput, 'other.example.com');
+  await userEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+
+  await waitFor(() => {
+    expect(mockAddDangerToast).toHaveBeenCalledWith(
+      expect.stringMatching(
+        /You do not have permission to change the embedded configuration/,
+      ),
+    );
+  });
 });
