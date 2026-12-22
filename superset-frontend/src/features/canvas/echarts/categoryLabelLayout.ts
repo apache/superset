@@ -37,6 +37,10 @@ const MAX_X_LABEL_HEIGHT = 120;
 const X_LABEL_HEIGHT_SHARE = 0.3;
 const MAX_Y_LABEL_WIDTH = 200;
 const Y_LABEL_WIDTH_SHARE = 0.35;
+// zrender truncates at a width less 1px and sums per-character widths,
+// which can exceed a whole-string (kerned) measurement; keep that margin.
+const WIDTH_SLACK = 2;
+const WIDTH_SLACK_SHARE = 1.05;
 // The second pass sees the room ECharts reserved for the first pass' labels.
 const LAYOUT_PASSES = 2;
 // zrender's `overflow: 'break'` keeps runs of these letters whole and breaks
@@ -245,8 +249,14 @@ export function categoryLabelPatch(
           : Math.min(MAX_Y_LABEL_WIDTH, width * Y_LABEL_WIDTH_SHARE),
       );
       const available = Math.max(1, Math.floor(band - LABEL_GAP));
+      // A label width reserves its whole box, so a budget wider than the
+      // longest label would take plot space for nothing.
+      const across = Math.min(
+        budget,
+        Math.ceil(Math.max(...lengths) * WIDTH_SLACK_SHARE) + WIDTH_SLACK,
+      );
       let rotate = 0;
-      let labelWidth = vertical ? available : budget;
+      let labelWidth = vertical ? available : across;
       let overflow = 'break';
       let interval: number | 'auto' = 0;
       if (
@@ -260,7 +270,7 @@ export function categoryLabelPatch(
       ) {
         // Rotation is a fallback for words that wrapping would split apart.
         rotate = lineHeight * Math.SQRT2 <= available ? 45 : 90;
-        labelWidth = budget;
+        labelWidth = across;
         overflow = 'truncate';
       } else if (
         !vertical &&
@@ -278,7 +288,7 @@ export function categoryLabelPatch(
       if (lineHeight > available || budget < lineHeight) {
         interval = 'auto';
         rotate = 0;
-        labelWidth = vertical ? available : budget;
+        labelWidth = vertical ? available : across;
         overflow = 'truncate';
       }
       changed = true;

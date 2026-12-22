@@ -490,8 +490,9 @@ test('whitespace-only categories leave the axis to ECharts', () => {
 test.each([
   // 10px band: 4px of clearance cannot hold a 12px line, even at 90°.
   ['xAxis', 10, 4],
-  // 15px band: 9px of clearance cannot hold a 12px line of text.
-  ['yAxis', 15, 200],
+  // 15px band: 9px of clearance cannot hold a 12px line of text; the width
+  // covers the longest label (≈96px), not the whole 200px budget.
+  ['yAxis', 15, 104],
 ])(
   'a %s band of %i px thins ticks at 0° with a %i px label width',
   (dimension, band, width) => {
@@ -712,6 +713,59 @@ test('truncated labels are hoverable for their full-text tooltip', () => {
     ),
   ).toHaveProperty('xAxis.triggerEvent', true);
 });
+
+test('short horizontal labels reserve their own width, not the whole budget', () => {
+  const short = ['UK', 'USA', 'Spain'];
+  const patch = categoryLabelPatch(
+    { yAxis: { type: 'category', data: short } },
+    { ...context, bands: { yAxis: [40] } },
+  );
+  const { width } = (patch.yAxis as { axisLabel: { width: number } }).axisLabel;
+  const longest = Math.max(
+    ...short.map(label => measure(label, 'normal normal 12px sans-serif')),
+  );
+  expect(width).toBeGreaterThan(longest);
+  expect(width).toBeLessThan(longest + 8);
+});
+
+test.each([320, 620])(
+  'horizontal labels keep the plot as wide as ECharts alone at %i px',
+  width => {
+    const chart = init(null, null, {
+      renderer: 'svg',
+      ssr: true,
+      width,
+      height: 360,
+    });
+    const input = themedOption(
+      {
+        animation: false,
+        legend: { show: false },
+        xAxis: { type: 'value' },
+        yAxis: { type: 'category', data: ['USA', 'Spain', 'Australia'] },
+        series: [{ type: 'bar', data: [3, 2, 1] }],
+      },
+      theme,
+      [],
+    );
+    // The plot's left edge is the first band's pixel extent on the x axis.
+    const plotLeft = () => chart.convertToPixel({ xAxisIndex: 0 }, 0) as number;
+    try {
+      chart.setOption(input);
+      const before = plotLeft();
+      updateCategoryLabels(chart, input, measure);
+      expect(chart.getOption().yAxis).toEqual([
+        expect.objectContaining({
+          axisLabel: expect.objectContaining({ interval: 0 }),
+        }),
+      ]);
+      // Only the few pixels of truncation slack, not the 35% label budget.
+      expect(plotLeft()).toBeLessThan(before + 8);
+    } finally {
+      chart.dispose();
+    }
+  },
+);
 
 test('subpixel band changes do not rewrite identical rounded widths', () => {
   expect(
