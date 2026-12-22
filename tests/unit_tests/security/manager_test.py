@@ -2507,29 +2507,32 @@ def test_query_context_modified_pivot_novel_column_still_tampered(
     assert query_context_modified(query_context)
 
 
+@pytest.mark.parametrize("dimension_key", ["groupbyRows", "groupbyColumns"])
 def test_query_context_modified_pivot_adhoc_dimension_structured_filter(
     mocker: MockerFixture,
+    dimension_key: str,
 ) -> None:
     """
     A saved adhoc pivot dimension's ``sqlExpression`` is an allowed structured
-    filter column. ``groupbyRows`` and ``groupbyColumns`` feed
+    filter column. ``groupbyRows`` and ``groupbyColumns`` both feed
     ``_add_column_sql_expressions``, so replaying that expression as
     ``filter[].col`` is not tampering. A different expression is still
-    rejected.
+    rejected. The dimension is stored under each key in turn.
     """
     metric = "SUM(n)"
     region: AdhocColumn = {
         "label": "region",
         "sqlExpression": "UPPER(region)",
     }
+    other_key = "groupbyColumns" if dimension_key == "groupbyRows" else "groupbyRows"
     query_context = mocker.MagicMock()
     query_context.slice_.id = 42
     query_context.slice_.viz_type = "pivot_table_v2"
     query_context.slice_.query_context = None
     query_context.slice_.params_dict = {
         "viz_type": "pivot_table_v2",
-        "groupbyRows": [region],
-        "groupbyColumns": [],
+        dimension_key: [region],
+        other_key: [],
         "metrics": [metric],
     }
     query_context.form_data = {"slice_id": 42, "metrics": [metric]}
