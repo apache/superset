@@ -46,6 +46,7 @@ from superset.exceptions import (
     SupersetTemplateException,
 )
 from superset.extensions import event_logger
+from superset.mcp_service.common.result_evidence import combine_truncation
 from superset.mcp_service.sql_lab.schemas import (
     ColumnInfo,
     ExecuteSqlRequest,
@@ -216,10 +217,14 @@ async def execute_sql(request: ExecuteSqlRequest, ctx: Context) -> ExecuteSqlRes
 
         # 3. Build QueryOptions and execute query
         cache_opts = CacheOptions(force_refresh=True) if request.force_refresh else None
+        # Ask for one row past an explicit limit: the executor caps the SQL at
+        # the limit it is given, so only a row past the caller's limit proves
+        # the result was cut. A dry run shows the SQL at the caller's limit.
+        probe = request.limit is not None and not request.dry_run
         options = QueryOptions(
             catalog=request.catalog,
             schema=request.schema_name,
-            limit=request.limit,
+            limit=request.limit + 1 if probe and request.limit else request.limit,
             timeout_seconds=request.timeout,
             # Already rendered above: ``None`` executes the text as-is.
             template_params=None,
@@ -233,7 +238,12 @@ async def execute_sql(request: ExecuteSqlRequest, ctx: Context) -> ExecuteSqlRes
 
         # 5. Convert to MCP response format
         with event_logger.log_context(action="mcp.execute_sql.response_conversion"):
-            response = _convert_to_response(result)
+            last_truncated = _resolve_row_probe(result, request.limit, probe)
+            response = _convert_to_response(
+                result,
+                last_truncated=last_truncated,
+                row_limit=_effective_row_limit(request.limit),
+            )
 
         # Surface a warning when template_params is supplied but Jinja
         # rendering is disabled — otherwise the params are silently dropped.
@@ -345,7 +355,67 @@ def _data_to_statement_data(data: Any) -> StatementData:
     )
 
 
-def _convert_to_response(result: QueryResult) -> ExecuteSqlResponse:
+def _sql_max_row() -> int | None:
+    """The server's cap on rows an explicit limit can return, if any."""
+    from flask import current_app
+
+    return current_app.config.get("SQL_MAX_ROW") or None
+
+
+def _effective_row_limit(limit: int | None) -> int | None:
+    """The caller's limit after the server's SQL_MAX_ROW cap."""
+    if limit is None:
+        return None
+    sql_max_row = _sql_max_row()
+    return min(limit, sql_max_row) if sql_max_row else limit
+
+
+def _resolve_row_probe(
+    result: QueryResult, limit: int | None, probed: bool
+) -> bool | None:
+    """Trim the probe row from the limited statement and return its truncation.
+
+    Only the last statement is limited. ``True``: a row past ``limit`` came
+    back (it is dropped) or the engine's fetch cap omitted rows. ``False``:
+    every row is returned. ``None``: the result filled a limit nothing could
+    probe past (SQL_MAX_ROW at or below ``limit``), so it may be cut.
+    """
+    if result.status != QueryStatus.SUCCESS or not result.statements:
+        return False
+    statement = result.statements[-1]
+    data: Any = statement.data
+    if data is None or limit is None or statement.truncated:
+        return bool(statement.truncated)
+    rows = len(data) if isinstance(data, (pd.DataFrame, list)) else None
+    if rows is None:
+        return False
+    if probed and rows > limit:
+        statement.data = (
+            data.iloc[:limit] if isinstance(data, pd.DataFrame) else data[:limit]
+        )
+        statement.row_count = limit
+        statement.truncated = True
+        return True
+    sql_max_row = _sql_max_row()
+    # The executor caps the SQL at min(probe limit, SQL_MAX_ROW). When the
+    # server cap is at or below the caller's limit it absorbs the probe row.
+    reachable = limit + 1 if probed else limit
+    if sql_max_row is not None:
+        reachable = min(reachable, sql_max_row)
+    if reachable <= limit and rows >= reachable:
+        return None
+    return False
+
+
+_FROM_RESULT: Any = object()
+
+
+def _convert_to_response(
+    result: QueryResult,
+    *,
+    last_truncated: Any = _FROM_RESULT,
+    row_limit: int | None = None,
+) -> ExecuteSqlResponse:
     """Convert QueryResult to ExecuteSqlResponse."""
     if result.status != QueryStatus.SUCCESS:
         return ExecuteSqlResponse(
@@ -364,7 +434,8 @@ def _convert_to_response(result: QueryResult) -> ExecuteSqlResponse:
     statements: list[StatementInfo] = []
     data_bearing_count = 0
 
-    for stmt in result.statements:
+    last_index = len(result.statements) - 1
+    for index, stmt in enumerate(result.statements):
         stmt_data: StatementData | None = None
         if stmt.data is not None:
             stmt_data = _data_to_statement_data(stmt.data)
@@ -379,7 +450,13 @@ def _convert_to_response(result: QueryResult) -> ExecuteSqlResponse:
                     else None
                 ),
                 row_count=stmt.row_count,
-                truncated=stmt.truncated,
+                truncated=(
+                    last_truncated
+                    if index == last_index
+                    and stmt.data is not None
+                    and last_truncated is not _FROM_RESULT
+                    else stmt.truncated
+                ),
                 execution_time_ms=stmt.execution_time_ms,
                 data=stmt_data,
             )
@@ -392,6 +469,7 @@ def _convert_to_response(result: QueryResult) -> ExecuteSqlResponse:
     row_count: int | None = None
     affected_rows: int | None = None
 
+    data_truncation = [stmt.truncated for stmt in statements if stmt.data is not None]
     last_data_stmt = None
     for stmt in reversed(statements):
         if stmt.data is not None:
@@ -429,6 +507,9 @@ def _convert_to_response(result: QueryResult) -> ExecuteSqlResponse:
         rows=rows,
         columns=columns,
         row_count=row_count,
+        row_limit=row_limit,
+        # Only row-returning statements can be cut; DML returns no rows.
+        truncated=combine_truncation(data_truncation) if data_truncation else False,
         affected_rows=affected_rows,
         execution_time=(
             result.total_execution_time_ms / 1000

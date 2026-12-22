@@ -63,6 +63,10 @@ from superset.mcp_service.common.cache_schemas import (
     QueryCacheControl,
 )
 from superset.mcp_service.common.error_schemas import ChartGenerationError, MCPBaseError
+from superset.mcp_service.common.evidence_schemas import (
+    FilterStatus,
+    STRICT_FILTERS_DESCRIPTION,
+)
 from superset.mcp_service.common.pagination_schemas import (
     PaginatedListRequest,
     PaginatedResponse,
@@ -7183,6 +7187,7 @@ class GetChartDataRequest(QueryCacheControl):
     format: Literal["json", "csv", "excel"] = Field(
         default="json", description="Data export format"
     )
+    strict_filters: bool = Field(default=False, description=STRICT_FILTERS_DESCRIPTION)
 
 
 class DataColumn(BaseModel):
@@ -7226,6 +7231,13 @@ class ChartQueryResult(BaseModel):
     )
     limit_reached: bool = Field(
         False, description="True when this query may have been cut by its row limit"
+    )
+    truncated: bool | None = Field(
+        None,
+        description=(
+            "True: more rows matched than returned. False: every matching row "
+            "is returned. Null: unknown"
+        ),
     )
 
 
@@ -7298,12 +7310,24 @@ class ChartData(BaseModel):
     )
 
     # Data insights
-    row_count: RowCount = Field(description="Rows returned")
+    row_count: RowCount = Field(description="Rows returned in data")
     total_rows: OptionalRowCount = Field(
-        description="Total rows of the first query; null when unknown"
+        description=(
+            "Matching rows of the first query if known: row_count unless "
+            "truncated; null when unknown"
+        )
     )
     row_limit: int | None = Field(
         None, description="Row limit the query ran with (saved or requested)"
+    )
+    truncated: bool | None = Field(
+        None,
+        description=(
+            "True: more rows matched than any query returned. False: every "
+            "query returned all matching rows. Null: unknown (a query reached "
+            "its limit and post-processing or the server row cap prevented a "
+            "check)."
+        ),
     )
     limit_reached: bool = Field(
         False,
@@ -7319,6 +7343,13 @@ class ChartData(BaseModel):
         default_factory=list,
         description=(
             "extra_form_data keys that were accepted but not applied to the query"
+        ),
+    )
+    filter_status: list[FilterStatus] = Field(
+        default_factory=list,
+        description=(
+            "Engine status of each extra_form_data filter, in order; time_range "
+            "is reported as __time_range"
         ),
     )
 

@@ -89,6 +89,16 @@ from superset.mcp_service.chart.schemas import (
     GetChartDataRequest,
     PerformanceMetadata,
 )
+from superset.mcp_service.common.evidence_schemas import FilterStatus
+from superset.mcp_service.common.result_evidence import (
+    chart_filter_statuses,
+    combine_truncation,
+    describe_unapplied,
+    drop_probe_rows,
+    probe_limits,
+    resolve_truncation,
+    strict_filter_error,
+)
 from superset.mcp_service.utils.cache_utils import get_cache_status_from_result
 from superset.mcp_service.utils.oauth2_utils import (
     build_oauth2_redirect_message,
@@ -582,17 +592,25 @@ def _with_query_post_processing(
     query_context: Any,
     query_results: list[dict[str, Any]] | None = None,
     slice_limit: int | None = None,
+    probes: dict[int, "_RowProbe"] | None = None,
+    filter_status: list[FilterStatus] | None = None,
 ) -> ChartData | ChartError:
     """Carry each executed query's operations to the composed dashboard summary.
 
     Use the context passed to the command, not the saved chart's viz type or
     form data: saved, rebuilt and mixed queries can run different pipelines.
-    It also flags any query whose raw rows reached its SQL row limit or whose
-    output was sliced to ``slice_limit``. Private metadata survives response
-    preflight without enlarging the wire payload.
+    It also resolves whether each query's rows were cut at its row limit
+    (``truncated`` true/false/null) and sets ``total_rows`` only when known.
+    Private metadata survives response preflight without enlarging the wire
+    payload.
     """
     if not isinstance(response, ChartData):
         return response
+    probes = probes or {}
+    if filter_status:
+        response.filter_status = list(filter_status)
+        response.insights.extend(describe_unapplied(filter_status))
+    queries = getattr(query_context, "queries", None) or []
     response._query_post_processing = [
         [
             str(step["operation"])
@@ -605,69 +623,185 @@ def _with_query_post_processing(
                 and not (step.get("options") or {}).get("columns")
             )
         ]
-        for query in getattr(query_context, "queries", None) or []
+        for query in queries
     ]
+    # Report the limit each query was asked for, not its one-row probe.
     response._query_row_limits = [
-        getattr(query, "row_limit", None)
-        for query in getattr(query_context, "queries", None) or []
+        probes[index].row_limit
+        if index in probes
+        else getattr(query, "row_limit", None)
+        for index, query in enumerate(queries)
     ]
     response._query_time_offsets = [
-        list(getattr(query, "time_offsets", None) or [])
-        for query in getattr(query_context, "queries", None) or []
+        list(getattr(query, "time_offsets", None) or []) for query in queries
     ]
     limits = response._query_row_limits
     operations = response._query_post_processing
-    reached: list[bool] = []
+    verdicts: list[bool | None] = []
     for index, query_result in enumerate(query_results or []):
-        total, hit = _row_coverage(
+        total, truncated = _query_coverage(
             query_result,
             limits[index] if index < len(limits) else None,
             operations[index] if index < len(operations) else [],
             slice_limit,
+            probes.get(index),
         )
-        reached.append(hit)
-        if hit:
-            for layer in response.query_results or []:
-                if layer.query_index == index:
-                    layer.limit_reached, layer.total_rows = True, total
-            if index == 0:
-                response.total_rows = total
+        verdicts.append(truncated)
+        for layer in response.query_results or []:
+            if layer.query_index == index:
+                layer.truncated = truncated
+                layer.limit_reached = truncated is not False
+                layer.total_rows = total
+        if index == 0:
+            response.total_rows = total
     response.row_limit = limits[0] if limits else None
-    if any(reached):
+    if not verdicts:
+        return response
+    response.truncated = combine_truncation(verdicts)
+    if response.truncated is not False:
         response.limit_reached = True
         hit_limits = sorted(
-            {lim for lim, hit in zip(limits, reached, strict=False) if hit and lim}
+            {
+                lim
+                for lim, verdict in zip(limits, verdicts, strict=False)
+                if verdict is not False and lim
+            }
         )
         shown = ", ".join(map(str, hit_limits)) or "unverified"
         response.insights.append(
             f"Result reached the row limit ({shown}); more rows may exist. "
             "Re-read with a higher limit before ranking or narrowing."
+            if response.truncated is None
+            else f"More rows matched than the row limit ({shown}); the result "
+            "is cut. Re-read with a higher limit before ranking or narrowing."
         )
     return response
 
 
-def _row_coverage(
+class _RowProbe(NamedTuple):
+    """A query asked for one row past ``row_limit`` to detect a cut."""
+
+    row_limit: int
+    probe_limit: int
+    hit: bool = False
+
+
+# Operations that only change their own row and keep row order, so one probe
+# row past the limit cannot alter the rows returned before it. Anything else
+# (pivot, aggregate, rank, sort, contribution...) would let the probe row
+# change the result, so those queries are not probed.
+_PROBE_SAFE_OPERATIONS = frozenset(
+    {
+        "compare",
+        "cum",
+        "flatten",
+        "geodetic_parse",
+        "geohash_decode",
+        "geohash_encode",
+        "rename",
+        "select",
+    }
+)
+
+
+def _install_row_probes(query_context: Any) -> dict[int, _RowProbe]:
+    """Ask each eligible query for one row past its limit; return the probes.
+
+    A query is eligible when its post-processing cannot be changed by a
+    trailing extra row: no time comparison, no window totals, no row count
+    query, and only probe-safe operations. The server row cap can leave no
+    room for a probe row; such a query is left unprobed.
+    """
+    probes: dict[int, _RowProbe] = {}
+    for index, query in enumerate(getattr(query_context, "queries", None) or []):
+        limit = getattr(query, "row_limit", None)
+        if type(limit) is not int or limit <= 0:
+            continue
+        if (
+            getattr(query, "time_offsets", None)
+            or getattr(query, "is_window_totals", False) is True
+            or getattr(query, "is_rowcount", False) is True
+        ):
+            continue
+        steps = getattr(query, "post_processing", None) or []
+        if any(
+            not isinstance(step, dict)
+            or step.get("operation") not in _PROBE_SAFE_OPERATIONS
+            for step in steps
+        ):
+            continue
+        probe_limit, row_limit = probe_limits(limit)
+        if probe_limit <= row_limit:
+            continue
+        query.row_limit = probe_limit
+        probes[index] = _RowProbe(row_limit, probe_limit)
+    return probes
+
+
+def _drop_chart_probe_rows(
+    query_context: Any, result: Any, probes: dict[int, _RowProbe]
+) -> dict[int, _RowProbe]:
+    """Restore probed limits and trim probe rows, recording which came back."""
+    queries = getattr(query_context, "queries", None) or []
+    for index, probe in probes.items():
+        if index < len(queries):
+            queries[index].row_limit = probe.row_limit
+    payloads = dict.get(result, "queries") if type(result) is dict else None
+    if type(payloads) is not list:
+        return probes
+    return {
+        index: probe._replace(
+            hit=index < len(payloads)
+            and drop_probe_rows(payloads[index], probe.row_limit)
+        )
+        for index, probe in probes.items()
+    }
+
+
+def _query_coverage(
     query_result: dict[str, Any],
     limit: int | None,
     operations: list[str],
     slice_limit: int | None = None,
-) -> tuple[int | None, bool]:
-    """Resolve (total_rows, limit_reached) for one executed query.
+    probe: "_RowProbe | None" = None,
+) -> tuple[int | None, bool | None]:
+    """Resolve ``(total_rows, truncated)`` for one executed query.
 
-    The raw SQL row count, measured before post-processing, decides when the
-    result carries it; otherwise fall back to the post-processed counts.
+    ``truncated`` is ``True`` when more rows matched than were returned, proved
+    by the probe row, by output sliced to ``slice_limit``, or by an engine row
+    count above the rows the payload carries; ``False`` when every matching
+    row was used; ``None`` when the raw rows reached the limit and nothing
+    could probe past it. ``total_rows`` is set only when the count is known.
     """
+    output_rows = len(query_result.get("data") or [])
     rowcount = query_result.get("rowcount")
+    rowcount = rowcount if type(rowcount) is int else None
+    collapses = _may_collapse_rows(operations)
+    # Post-processed output says nothing about how many input rows exist.
+    dropped = not collapses and rowcount is not None and rowcount > output_rows
+    if slice_limit and output_rows > slice_limit:
+        return None, True
+    if probe is not None:
+        truncated = resolve_truncation(
+            probe.hit, probe.probe_limit, probe.row_limit, output_rows
+        )
+        if truncated is False and dropped:
+            return rowcount, True
+        return (output_rows if truncated is False else None), truncated
     if not limit:
-        return rowcount, False
-    row_count = len(query_result.get("data") or [])
-    if (raw := query_result.get("sql_rowcount")) is not None:
-        # Compare each count with the cap that was applied to it: the SQL LIMIT
-        # to the raw rows, the output slice to the rest.
-        cut = raw >= limit or bool(slice_limit and row_count > slice_limit)
-        return (None, True) if cut else (rowcount, False)
-    total, truncated = _completeness(row_count, rowcount, limit, operations)
-    return total, truncated
+        if dropped:
+            return rowcount, True
+        return (rowcount if rowcount is not None else output_rows), False
+    raw = query_result.get("sql_rowcount")
+    if type(raw) is not int:
+        if collapses:
+            return None, None
+        raw = max(output_rows, rowcount or 0)
+    if raw >= limit:
+        return None, None
+    if dropped:
+        return rowcount, True
+    return (rowcount if rowcount is not None else output_rows), False
 
 
 def _ignored_extra_form_data_keys(
@@ -701,7 +835,9 @@ def _build_query_results(
                 columns=query_result.get("colnames", []),
                 data=returned_data,
                 row_count=len(returned_data),
-                total_rows=query_result.get("rowcount"),
+                # Set from the truncation check; the engine rowcount counts
+                # rows already cut at the limit.
+                total_rows=None,
             )
         )
     return results
@@ -1293,11 +1429,13 @@ async def _get_chart_data(  # noqa: C901
                 query_context.limit_slice_id = chart_id
                 query_context.limit_dashboard_id = limit_dashboard_id
 
-            # Execute the query
+            # Execute the query, asking for one row past each eligible limit.
+            probes = _install_row_probes(query_context)
             with event_logger.log_context(action="mcp.get_chart_data.query_execution"):
                 command = ChartDataCommand(query_context)
                 command.validate()
                 result = command.run()
+            probes = _drop_chart_probe_rows(query_context, result, probes)
 
             if result_error := validate_query_result_envelope(
                 result,
@@ -1326,6 +1464,12 @@ async def _get_chart_data(  # noqa: C901
                     error=f"Unknown dataset column(s) in filters: {rejected_columns}",
                     error_type="ValidationError",
                 )
+            statuses = chart_filter_statuses(
+                request.extra_form_data, result.get("queries") or []
+            )
+            if request.strict_filters and (refusal := strict_filter_error(statuses)):
+                await ctx.warning("Strict filter check failed")
+                return ChartError(error=refusal, error_type="FilterNotApplied")
 
             # Handle empty query results for certain chart types
             if not result or ("queries" not in result) or len(result["queries"]) == 0:
@@ -1493,6 +1637,8 @@ async def _get_chart_data(  # noqa: C901
                         query_context,
                         result["queries"],
                         request.limit,
+                        probes,
+                        statuses,
                     )
             elif request.format == "excel":
                 with event_logger.log_context(
@@ -1511,6 +1657,8 @@ async def _get_chart_data(  # noqa: C901
                         query_context,
                         result["queries"],
                         request.limit,
+                        probes,
+                        statuses,
                     )
 
             await ctx.report_progress(4, 4, "Building response")
@@ -1534,12 +1682,13 @@ async def _get_chart_data(  # noqa: C901
             )
 
             # Default JSON format
+            returned_data = data[: request.limit] if request.limit else data
             response = ChartData(
                 chart_id=chart_id,
                 chart_name=chart_name or f"Chart {chart_id}",
                 chart_type=chart_viz_type or "unknown",
                 columns=columns,
-                data=data[: request.limit] if request.limit else data,
+                data=returned_data,
                 query_results=_build_query_results(result["queries"], request.limit),
                 headline=_big_number_headline(
                     form_data.get("viz_type") or chart_viz_type,
@@ -1547,8 +1696,8 @@ async def _get_chart_data(  # noqa: C901
                     result["queries"],
                     query_context,
                 ),
-                row_count=len(data),
-                total_rows=query_result.get("rowcount"),
+                row_count=len(returned_data),
+                total_rows=None,
                 summary=summary,
                 insights=insights,
                 data_quality=data_quality,
@@ -1559,7 +1708,12 @@ async def _get_chart_data(  # noqa: C901
             )
             response._display_labels = display_labels
             return _with_query_post_processing(
-                response, query_context, result["queries"], request.limit
+                response,
+                query_context,
+                result["queries"],
+                request.limit,
+                probes,
+                statuses,
             )
 
         except (OAuth2RedirectError, OAuth2Error):
@@ -1709,10 +1863,12 @@ async def _query_from_form_data(  # noqa: C901
         await ctx.report_progress(3, 4, "Executing data query")
         _drop_rollup_levels(query_context)
         set_query_context_form_data(query_context, datasource_id, datasource_type)
+        probes = _install_row_probes(query_context)
         with event_logger.log_context(action="mcp.get_chart_data.query_execution"):
             command = ChartDataCommand(query_context)
             command.validate()
             result = command.run()
+        probes = _drop_chart_probe_rows(query_context, result, probes)
 
         if result_error := validate_query_result_envelope(
             result,
@@ -1739,6 +1895,12 @@ async def _query_from_form_data(  # noqa: C901
                 error=f"Unknown dataset column(s) in filters: {rejected_columns}",
                 error_type="ValidationError",
             )
+        statuses = chart_filter_statuses(
+            request.extra_form_data, result.get("queries") or []
+        )
+        if request.strict_filters and (refusal := strict_filter_error(statuses)):
+            await ctx.warning("Strict filter check failed")
+            return ChartError(error=refusal, error_type="FilterNotApplied")
 
         if not result or "queries" not in result or len(result["queries"]) == 0:
             logger.warning(
@@ -1805,6 +1967,8 @@ async def _query_from_form_data(  # noqa: C901
                 query_context,
                 result["queries"],
                 request.limit,
+                probes,
+                statuses,
             )
         if request.format == "excel":
             return _with_query_post_processing(
@@ -1820,6 +1984,8 @@ async def _query_from_form_data(  # noqa: C901
                 query_context,
                 result["queries"],
                 request.limit,
+                probes,
+                statuses,
             )
 
         await ctx.report_progress(4, 4, "Building response")
@@ -1833,8 +1999,8 @@ async def _query_from_form_data(  # noqa: C901
             headline=_big_number_headline(
                 viz_type, form_data, result["queries"], query_context
             ),
-            row_count=len(data),
-            total_rows=query_result.get("rowcount"),
+            row_count=len(limited_data),
+            total_rows=None,
             summary=summary,
             insights=[
                 query_context_accuracy_warning,
@@ -1847,7 +2013,7 @@ async def _query_from_form_data(  # noqa: C901
             cache_status=cache_status,
         )
         return _with_query_post_processing(
-            response, query_context, result["queries"], request.limit
+            response, query_context, result["queries"], request.limit, probes, statuses
         )
 
     except (OAuth2RedirectError, OAuth2Error):

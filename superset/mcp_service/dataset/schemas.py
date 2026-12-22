@@ -50,6 +50,10 @@ from superset.mcp_service.common.cache_schemas import (
     MetadataCacheControl,
     QueryCacheControl,
 )
+from superset.mcp_service.common.evidence_schemas import (
+    FilterStatus,
+    STRICT_FILTERS_DESCRIPTION,
+)
 from superset.mcp_service.common.pagination_schemas import (
     PaginatedListRequest,
     PaginatedResponse,
@@ -1597,25 +1601,8 @@ class QueryDatasetFilter(BaseModel):
         return self
 
 
-FILTER_APPLIED = "applied"
-FILTER_REJECTED = "rejected"
-FILTER_UNRESOLVED = "unresolved"
-
-
-class QueryDatasetFilterStatus(BaseModel):
-    """What the query engine reported for one requested filter.
-
-    ``applied``: the engine reported the filter in the generated query.
-    ``rejected``: the engine dropped it (for example, the column is not on the
-    datasource or there is no temporal column for a time range).
-    ``unresolved``: the engine did not confirm it, or a dataset Jinja template
-    consumed it, so the tool cannot verify how it constrained the rows.
-    """
-
-    col: str
-    op: str
-    status: Literal["applied", "rejected", "unresolved"] = Field(...)
-    reason: str | None = Field(None, description="Why not applied")
+# Kept as the public name of the shared filter status model.
+QueryDatasetFilterStatus = FilterStatus
 
 
 class QueryDatasetRequest(QueryCacheControl):
@@ -1686,13 +1673,7 @@ class QueryDatasetRequest(QueryCacheControl):
         le=50000,
         description="Maximum number of rows to return (default 1000, max 50000).",
     )
-    strict_filters: bool = Field(
-        default=False,
-        description=(
-            "If true, return a FilterNotApplied error instead of rows unless "
-            "the engine applied every filter. Use for reporting."
-        ),
-    )
+    strict_filters: bool = Field(default=False, description=STRICT_FILTERS_DESCRIPTION)
 
     @field_validator("time_range")
     @classmethod

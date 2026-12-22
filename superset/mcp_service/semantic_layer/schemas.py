@@ -28,6 +28,10 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 from superset.mcp_service.chart.schemas import DataColumn, PerformanceMetadata
 from superset.mcp_service.common.cache_schemas import CacheStatus
 from superset.mcp_service.common.error_schemas import MCPBaseError
+from superset.mcp_service.common.evidence_schemas import (
+    FilterStatus,
+    STRICT_FILTERS_DESCRIPTION,
+)
 from superset.mcp_service.common.time_range_validation import (
     calendar_dates_to_time_range,
     END_DATE_DESCRIPTION,
@@ -386,6 +390,7 @@ class GetTableRequest(BaseModel):
         default=False,
         description="Force a cache refresh even when cached results exist.",
     )
+    strict_filters: bool = Field(default=False, description=STRICT_FILTERS_DESCRIPTION)
 
     @field_validator("time_range")
     @classmethod
@@ -406,7 +411,24 @@ class GetTableResponse(BaseModel):
     columns: list[DataColumn]
     data: JsonSafeRows
     row_count: RowCount
-    total_rows: OptionalRowCount = None
+    total_rows: OptionalRowCount = Field(
+        None, description="Matching rows if known: row_count unless truncated"
+    )
+    row_limit: int | None = Field(None, description="Row limit the query ran with")
+    truncated: bool | None = Field(
+        None,
+        description=(
+            "True: not every matching row is returned. False: all rows "
+            "returned. Null: unknown (server or response-validation row cap)."
+        ),
+    )
+    filter_status: list[FilterStatus] = Field(
+        default_factory=list,
+        description=(
+            "Engine status of each requested filter, in order, with time_range "
+            "last as a TEMPORAL_RANGE filter on the time column"
+        ),
+    )
     from_dttm: datetime | None = Field(
         None,
         description=(

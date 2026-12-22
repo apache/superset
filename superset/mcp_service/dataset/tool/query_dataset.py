@@ -24,7 +24,7 @@ dimensions without requiring a saved chart.
 
 import logging
 import time
-from typing import Any, cast, Literal
+from typing import Any
 
 from fastmcp import Context
 from sqlalchemy.exc import ProgrammingError, SQLAlchemyError
@@ -48,10 +48,7 @@ from superset.exceptions import (
     SupersetException,
 )
 from superset.extensions import event_logger
-from superset.mcp_service.chart.query_result import (
-    MAX_QUERY_RESULT_ROWS_PER_QUERY,
-    validate_query_result_envelope,
-)
+from superset.mcp_service.chart.query_result import validate_query_result_envelope
 from superset.mcp_service.chart.response_preflight import (
     finalize_query_dataset_response,
 )
@@ -59,6 +56,16 @@ from superset.mcp_service.chart.schemas import DataColumn, PerformanceMetadata
 from superset.mcp_service.chart.validation.dataset_validator import (
     is_temporal_filter_column,
     temporal_filter_storage_format,
+)
+from superset.mcp_service.common.result_evidence import (
+    describe_unapplied,
+    drop_probe_row,
+    filter_statuses,
+    probe_limits,
+    resolve_truncation,
+    strict_filter_error,
+    string_list,
+    truncation_warning,
 )
 from superset.mcp_service.common.temporal_filter_values import (
     invalid_temporal_filter_value,
@@ -69,11 +76,7 @@ from superset.mcp_service.dataset.dataset_utils import (
 )
 from superset.mcp_service.dataset.schemas import (
     DatasetError,
-    FILTER_APPLIED,
-    FILTER_REJECTED,
-    FILTER_UNRESOLVED,
     QueryDatasetFilter,
-    QueryDatasetFilterStatus,
     QueryDatasetRequest,
     QueryDatasetResponse,
 )
@@ -97,8 +100,6 @@ from superset.time_range_limits.policy import (
     UnparsableFilterRangeError,
 )
 from superset.time_range_limits.telemetry import limit_path
-from superset.utils.core import apply_max_row_limit
-from superset.utils.date_parser import is_no_time_range
 from superset.utils.error_sanitization import sanitize_error_message
 
 logger = logging.getLogger(__name__)
@@ -115,96 +116,6 @@ _NO_SAVED_METRICS_HINT = (
 )
 
 
-_TEMPLATE_CONSUMED_REASON = (
-    "consumed by the dataset's Jinja template; the engine does not report "
-    "how the template used it"
-)
-_NOT_REPORTED_REASON = "the query engine did not report this filter as applied"
-
-
-def _string_list(value: Any) -> list[str]:
-    if not isinstance(value, list):
-        return []
-    return [item for item in value if isinstance(item, str)]
-
-
-def _time_range_status(
-    column: str | None, query_result: dict[str, Any]
-) -> tuple[str, str | None]:
-    """Status of the TEMPORAL_RANGE filter on the query's time column.
-
-    The query context removes that filter and applies the range as the
-    engine's primary time bounds instead, so it never appears in the engine's
-    filter report. The engine also swaps a time column that is not a datetime
-    column for the dataset's main datetime column (``get_sqla_query``); the
-    tool normalizes that fallback before building the query and its statuses.
-    The configured main column need not itself be marked as datetime.
-    """
-    if column is None:
-        return FILTER_REJECTED, (
-            "No effective time column is configured, so the engine does not "
-            "apply the time range"
-        )
-    if column in _string_list(query_result.get("applied_template_filters")):
-        return FILTER_UNRESOLVED, _TEMPLATE_CONSUMED_REASON
-    if query_result.get("from_dttm") is None and query_result.get("to_dttm") is None:
-        return FILTER_UNRESOLVED, "the engine reported no time bounds for this range"
-    return FILTER_APPLIED, None
-
-
-def _filter_status(
-    filters: list[QueryDatasetFilter],
-    query_result: dict[str, Any],
-    *,
-    time_column: str | None,
-    effective_time_column: str | None,
-) -> list[QueryDatasetFilterStatus]:
-    """Classify each requested filter from the engine's own filter report.
-
-    The engine reports filter columns it put in the query (``applied_filters``),
-    columns it dropped (``rejected_filters``) and columns a Jinja template
-    consumed (``applied_template_filters``). A template-consumed column is not
-    proof the rows were constrained, so it is unresolved, not applied. The time
-    range on ``time_column`` is checked against the engine's time bounds.
-    """
-    applied = {
-        entry["column"]
-        for entry in query_result.get("applied_filters") or []
-        if isinstance(entry, dict) and isinstance(entry.get("column"), str)
-    }
-    rejected = {
-        entry["column"]: str(entry.get("reason") or "rejected")
-        for entry in query_result.get("rejected_filters") or []
-        if isinstance(entry, dict) and isinstance(entry.get("column"), str)
-    }
-    for column in _string_list(query_result.get("rejected_filter_columns")):
-        rejected.setdefault(column, "not_in_datasource")
-    template = set(_string_list(query_result.get("applied_template_filters")))
-
-    statuses = []
-    for filter_ in filters:
-        status, reason = FILTER_APPLIED, None
-        if filter_.op == "TEMPORAL_RANGE" and filter_.col == time_column:
-            # "No filter" is unbounded: there is no predicate to confirm.
-            if not (isinstance(filter_.val, str) and is_no_time_range(filter_.val)):
-                status, reason = _time_range_status(effective_time_column, query_result)
-        elif filter_.col in rejected:
-            status, reason = FILTER_REJECTED, rejected[filter_.col]
-        elif filter_.col in template:
-            status, reason = FILTER_UNRESOLVED, _TEMPLATE_CONSUMED_REASON
-        elif filter_.col not in applied:
-            status, reason = FILTER_UNRESOLVED, _NOT_REPORTED_REASON
-        statuses.append(
-            QueryDatasetFilterStatus(
-                col=filter_.col,
-                op=filter_.op,
-                status=cast(Literal["applied", "rejected", "unresolved"], status),
-                reason=reason,
-            )
-        )
-    return statuses
-
-
 def _dttm_cols(dataset: Any) -> set[str]:
     """Datetime columns the engine accepts as a time column."""
     dttm_cols = getattr(dataset, "dttm_cols", None)
@@ -218,31 +129,6 @@ def _effective_time_column(column: str | None, dataset: Any) -> str | None:
     if column is not None and column not in _dttm_cols(dataset):
         return getattr(dataset, "main_dttm_col", None)
     return column
-
-
-def _drop_probe_row(result: Any, row_limit: int) -> bool:
-    """Trim rows past ``row_limit`` before validation; True if any came back.
-
-    The probe row is never returned, so its content must not fail the result.
-    """
-    if type(result) is not dict:
-        return False
-    queries = dict.get(result, "queries")
-    if type(queries) is not list or not queries or type(queries[0]) is not dict:
-        return False
-    rows = dict.get(queries[0], "data")
-    if type(rows) is not list or len(rows) <= row_limit:
-        return False
-    dict.__setitem__(queries[0], "data", rows[:row_limit])
-    return True
-
-
-def _describe_unapplied(statuses: list[QueryDatasetFilterStatus]) -> list[str]:
-    return [
-        f"Filter {status.col} {status.op} was {status.status}: {status.reason}."
-        for status in statuses
-        if status.status != FILTER_APPLIED
-    ]
 
 
 def _is_client_query_failure(exc: Exception) -> bool:
@@ -633,10 +519,7 @@ async def _query_dataset(  # noqa: C901
         # Ask for one row more than requested: getting it back proves the
         # result was cut at row_limit. The server or response-validator cap can
         # absorb the probe row (or lower the limit), making completeness unknown.
-        probe_limit = min(
-            apply_max_row_limit(request.row_limit + 1), MAX_QUERY_RESULT_ROWS_PER_QUERY
-        )
-        row_limit = min(request.row_limit, probe_limit)
+        probe_limit, row_limit = probe_limits(request.row_limit)
         if row_limit < request.row_limit:
             warnings.append(
                 f"row_limit {request.row_limit} was capped to {row_limit} by the "
@@ -681,7 +564,7 @@ async def _query_dataset(  # noqa: C901
 
         query_duration_ms = int((time.time() - start_time) * 1000)
 
-        more_rows_matched = _drop_probe_row(result, row_limit)
+        more_rows_matched = drop_probe_row(result, row_limit)
         if result_error := validate_query_result_envelope(result):
             await ctx.warning("Query returned an invalid result envelope")
             return DatasetError.create(
@@ -695,9 +578,9 @@ async def _query_dataset(  # noqa: C901
         await ctx.report_progress(5, 5, "Formatting results")
         query_result = result["queries"][0]
 
-        filter_status = _filter_status(
+        filter_status = filter_statuses(
             effective_filters,
-            query_result,
+            [query_result],
             time_column=granularity,
             effective_time_column=_effective_time_column(granularity, dataset),
         )
@@ -712,7 +595,7 @@ async def _query_dataset(  # noqa: C901
                 or query_result.get("to_dttm") is not None
             )
         ):
-            if main_dttm_col in _string_list(
+            if main_dttm_col in string_list(
                 query_result.get("applied_template_filters")
             ):
                 warnings.append(
@@ -725,37 +608,17 @@ async def _query_dataset(  # noqa: C901
                     "Dataset setting always_filter_main_dttm also applies the "
                     f"primary time bounds to main datetime column '{main_dttm_col}'."
                 )
-        unapplied = _describe_unapplied(filter_status)
-        if unapplied and request.strict_filters:
+        if request.strict_filters and (refusal := strict_filter_error(filter_status)):
             await ctx.warning("Strict filter check failed")
-            return DatasetError.create(
-                error=(
-                    "No rows returned because strict_filters is set and the "
-                    "query engine did not confirm every filter. " + " ".join(unapplied)
-                ),
-                error_type="FilterNotApplied",
-            )
-        warnings.extend(unapplied)
+            return DatasetError.create(error=refusal, error_type="FilterNotApplied")
+        warnings.extend(describe_unapplied(filter_status))
 
         data = query_result.get("data", [])
-        truncated: bool | None = False
-        if more_rows_matched:
-            truncated = True
-        elif probe_limit <= row_limit and len(data) >= row_limit:
-            truncated = None
-        if truncated:
-            warnings.append(
-                f"More rows matched than row_limit={row_limit}; only the first "
-                f"{row_limit} are returned. Raise row_limit or add filters to "
-                "see the rest."
-            )
-        elif truncated is None:
-            warnings.append(
-                f"The result has exactly row_limit={row_limit} rows and the "
-                "server or response-validation row cap prevented checking for more, "
-                "so it may be "
-                "incomplete."
-            )
+        truncated = resolve_truncation(
+            more_rows_matched, probe_limit, row_limit, len(data)
+        )
+        if warning := truncation_warning(truncated, row_limit):
+            warnings.append(warning)
         total_rows = len(data) if truncated is False else None
         raw_columns = query_result.get("colnames", [])
         coltypes = query_result.get("coltypes", [])

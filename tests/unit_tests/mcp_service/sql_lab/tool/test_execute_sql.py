@@ -263,7 +263,8 @@ class TestExecuteSql:
             call_args = mock_database.execute.call_args
             assert call_args[0][0] == request["sql"]
             options = call_args[0][1]
-            assert options.limit == 10
+            # One row past the requested limit=10 probes for truncation.
+            assert options.limit == 11
             # Caching is enabled by default (force_refresh=False means cache=None)
             assert options.cache is None
 
