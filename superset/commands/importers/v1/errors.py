@@ -227,6 +227,13 @@ def _recovery_message(ex: Exception, config: dict[str, Any]) -> str | None:
     return _database_recovery_message(ex, config)
 
 
+def _is_driver_error(ex: Exception) -> bool:
+    """Whether the failure was raised by a database driver or its connection."""
+    return not isinstance(ex, IntegrityError) and isinstance(
+        ex, (DBAPIError, SupersetDBAPIError, ConnectionError)
+    )
+
+
 def _database_recovery_message(ex: Exception, config: dict[str, Any]) -> str | None:
     """Choose a recovery action from a structured engine error category."""
     error_type = _database_error_type(ex, config)
@@ -270,11 +277,7 @@ def _database_recovery_message(ex: Exception, config: dict[str, Any]) -> str | N
             "that it exists in the destination connection and that the "
             "database account can access it, then retry."
         )
-    if (
-        config
-        and not isinstance(ex, IntegrityError)
-        and isinstance(ex, (DBAPIError, SupersetDBAPIError, ConnectionError))
-    ):
+    if config and _is_driver_error(ex):
         return _ServerSideMessage(
             _(
                 "A database operation failed. Test the destination database "
@@ -296,6 +299,7 @@ def import_error_context(
     # Importers consume fields such as sqlalchemy_uri from the input mapping.
     # Retain the engine identity for errors raised after that mutation.
     config = (database_config or {}).copy()
+    stand_in_uri = False
     if config:
         # A UUID match can reuse a connection whose name and URI differ from
         # the source export. Resolve context before an import can mutate it.
@@ -304,33 +308,54 @@ def import_error_context(
             if config.get("uuid") and use_existing
             else None
         )
-        name = (
-            existing.database_name
-            if existing and security_manager.can_access_database(existing)
-            else config.get("database_name")
+        # The matched connection describes the failure only when the caller
+        # can access it; otherwise the imported file's own name and URI do.
+        accessible = (
+            existing
+            if existing is not None and security_manager.can_access_database(existing)
+            else None
         )
+        name = accessible.database_name if accessible else config.get("database_name")
         if name:
             asset = (
                 _('database "%(name)s" (%(file)s)', name=name, file=asset)
                 if asset.startswith("databases/")
                 else _('%(file)s (database "%(name)s")', name=name, file=asset)
             )
-        if existing:
-            config["sqlalchemy_uri"] = existing.sqlalchemy_uri
+        # When the matched connection is inaccessible, the bundle's URI is a
+        # deliberate stand-in for classifying the failure. The importer may
+        # still use the stored engine; with the same UUID the two engines
+        # almost always match.
+        if accessible:
+            config["sqlalchemy_uri"] = accessible.sqlalchemy_uri
+        else:
+            stand_in_uri = existing is not None
     try:
         yield
     except CommandException as ex:
         if not isinstance(ex, ForbiddenError):
             raise
-        raise _asset_error(ex, asset, config) from ex
+        raise _asset_error(ex, asset, config, stand_in_uri=stand_in_uri) from ex
     except Exception as ex:
-        raise _asset_error(ex, asset, config) from ex
+        raise _asset_error(ex, asset, config, stand_in_uri=stand_in_uri) from ex
 
 
-def _asset_error(ex: Exception, asset: str, config: dict[str, Any]) -> ImportAssetError:
+def _asset_error(
+    ex: Exception,
+    asset: str,
+    config: dict[str, Any],
+    *,
+    stand_in_uri: bool = False,
+) -> ImportAssetError:
     """Log the original failure and return only approved text to the client."""
     reference = uuid4().hex
     recovery = _recovery_message(ex, config)
+    # A driver error classified from a stand-in URI came from the stored
+    # connection, which the caller can't inspect or repair. Keep the client
+    # text, but mark it server-side so the log level doesn't depend on who
+    # ran the import.
+    if recovery and stand_in_uri and _is_driver_error(ex):
+        recovery = _ServerSideMessage(recovery)
     status = (
         403
         if isinstance(ex, (ForbiddenError, SupersetSecurityException))

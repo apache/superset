@@ -64,6 +64,8 @@ export interface RegisteredGrid {
   columns: number;
   gap: number;
   rowUnit: number;
+  /** Lays its children out one under another, each across every column. */
+  stacked?: boolean;
   /** How deeply nested, for picking the innermost grid under a pointer. */
   depth: number;
   /**
