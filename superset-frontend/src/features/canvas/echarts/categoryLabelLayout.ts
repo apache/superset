@@ -298,11 +298,13 @@ export function categoryLabelPatch(
         overflow = 'truncate';
       }
       // Too little room for even one line: thin ticks at 0° rather than mix
-      // in the width chosen for wrapping or rotation above.
+      // in the width chosen for wrapping or rotation above. The width stays
+      // the longest label's, so ECharts thins to whole labels instead of
+      // cutting every label to the band.
       if (lineHeight > available || budget < lineHeight) {
         interval = 'auto';
         rotate = 0;
-        labelWidth = vertical ? available : across;
+        labelWidth = across;
         overflow = 'truncate';
       }
       changed = true;

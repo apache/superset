@@ -489,10 +489,11 @@ test('whitespace-only categories leave the axis to ECharts', () => {
 });
 
 test.each([
-  // 10px band: 4px of clearance cannot hold a 12px line, even at 90°.
-  ['xAxis', 10, 4],
+  // 10px band: 4px of clearance cannot hold a 12px line, even at 90°. The
+  // width stays the longest label's (≈96px) so ECharts thins to whole labels.
+  ['xAxis', 10, 104],
   // 15px band: 9px of clearance cannot hold a 12px line of text; the width
-  // covers the longest label (≈96px), not the whole 200px budget.
+  // covers the longest label, not the whole 200px budget.
   ['yAxis', 15, 104],
 ])(
   'a %s band of %i px thins ticks at 0° with a %i px label width',
@@ -713,6 +714,61 @@ test('truncated labels are hoverable for their full-text tooltip', () => {
       context,
     ),
   ).toHaveProperty('xAxis.triggerEvent', true);
+});
+
+test('a 240px chart with 12 countries still draws thinned, whole labels', () => {
+  const countries = [
+    'USA',
+    'France',
+    'Spain',
+    'Australia',
+    'New Zealand',
+    'Germany',
+    'Italy',
+    'Finland',
+    'Norway',
+    'Mexico',
+    'Singapore',
+    'Japan',
+  ];
+  const input = themedOption(
+    {
+      animation: false,
+      legend: { show: false },
+      xAxis: { type: 'category', data: countries },
+      yAxis: { type: 'value' },
+      series: [{ type: 'bar', data: countries.map((_, i) => 12 - i) }],
+    },
+    theme,
+    [],
+  );
+  const drawnLabels = (laidOut: boolean) => {
+    const chart = init(null, null, {
+      renderer: 'svg',
+      ssr: true,
+      width: 240,
+      height: 360,
+    });
+    try {
+      chart.setOption(input);
+      if (laidOut)
+        expect(updateCategoryLabels(chart, input, measure)).not.toBe('');
+      chart.renderToSVGString();
+      return chart
+        .getZr()
+        .storage.getDisplayList()
+        .filter(element => element.type === 'tspan')
+        .map(element => String(element.style.text))
+        .filter(text => /[A-Za-z]/.test(text));
+    } finally {
+      chart.dispose();
+    }
+  };
+  const master = drawnLabels(false);
+  const laidOut = drawnLabels(true);
+  expect(master.length).toBeGreaterThan(0);
+  expect(laidOut).toEqual(master);
+  laidOut.forEach(label => expect(countries).toContain(label));
 });
 
 test('short horizontal labels reserve their own width, not the whole budget', () => {
