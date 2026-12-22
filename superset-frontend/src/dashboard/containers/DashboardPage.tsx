@@ -66,6 +66,7 @@ import {
 } from 'src/dashboard/actions/dashboardState';
 import getLocationHash from 'src/dashboard/util/getLocationHash';
 import { DASHBOARD_HEADER_ID } from 'src/dashboard/util/constants';
+import { fetchTimeRangeLimits } from 'src/dashboard/actions/timeRangeLimits';
 import {
   fetchFilterValue,
   fetchPermalinkValue,
@@ -111,6 +112,7 @@ import useSyncActiveTabsToUrl, {
 import {
   DataMaskStateWithId,
   Filter,
+  NO_TIME_RANGE,
   PartialFilters,
   SupersetApiError,
 } from '@superset-ui/core';
@@ -160,6 +162,37 @@ type SharedState = {
   activeTabs?: string[] | null;
   chartStates?: DashboardChartStates | null;
   anchor?: string;
+  linkTimeFilters?: Record<string, string>;
+};
+
+const timeFilterValue = (mask?: { filterState?: { value?: unknown } }) =>
+  (mask?.filterState?.value as string | undefined) || NO_TIME_RANGE;
+
+/**
+ * The Time Range filters a link set to something other than their default,
+ * with the value it set. A link holding the default can't be told apart
+ * from the saved default, and the app writes its own filter key into the
+ * URL of every signed-in view.
+ */
+const linkTimeFilterValues = (
+  linkMask: DataMaskStateWithId | undefined,
+  filterConfig: NativeFilterConfigEntry[],
+  ids?: string[],
+): Record<string, string> => {
+  if (!linkMask) return {};
+  const linkedIds = ids ?? Object.keys(linkMask);
+  return Object.fromEntries(
+    filterConfig
+      .filter(
+        filter =>
+          filter.filterType === 'filter_time' &&
+          linkedIds.includes(filter.id) &&
+          linkMask[filter.id] &&
+          timeFilterValue(linkMask[filter.id]) !==
+            timeFilterValue(filter.defaultDataMask),
+      )
+      .map(filter => [filter.id, timeFilterValue(linkMask[filter.id])]),
+  );
 };
 
 const toSharedState = (
@@ -189,6 +222,8 @@ const fetchSharedState = (source: SharedStateSource, signal: AbortSignal) =>
 
 type PageProps = {
   idOrSlug: string;
+  /** Called when the dashboard or its charts fail to load. */
+  onLoadError?: (error: unknown) => void;
 };
 
 // TODO: move to Dashboard.jsx when it's refactored to functional component
@@ -222,7 +257,10 @@ const selectActiveFilters = createSelector(
   }),
 );
 
-export const DashboardPage: FC<PageProps> = ({ idOrSlug }: PageProps) => {
+export const DashboardPage: FC<PageProps> = ({
+  idOrSlug,
+  onLoadError,
+}: PageProps) => {
   const theme = useTheme();
   const dispatch = useDispatch<AppDispatch>();
   const history = useHistory();
@@ -254,6 +292,14 @@ export const DashboardPage: FC<PageProps> = ({ idOrSlug }: PageProps) => {
   const [isLoadingSharedState, setIsLoadingSharedState] = useState(false);
   const [isRetryingSharedState, setIsRetryingSharedState] = useState(false);
   const sharedStateSource = useRef<SharedStateSource | null>(null);
+  // Tabs requested by the link itself, captured when the page loads. Once the
+  // dashboard is hydrated the address bar holds whatever tab the page selected,
+  // so a retry must not read `active_tabs` from it again.
+  const linkActiveTabs = useRef<string[]>([]);
+  // Bumped when a retry replaces the shared state. Components such as `Tabs`
+  // read the active tabs from the store only when they mount, so the builder
+  // is mounted again to show the tabs the retried state selects.
+  const [retryHydrations, setRetryHydrations] = useState(0);
   const retryController = useRef<AbortController | null>(null);
   // Whether this dashboard's filter selections may be saved for the viewer.
   // Only selections the viewer made are saved: saving starts suspended on
@@ -282,6 +328,12 @@ export const DashboardPage: FC<PageProps> = ({ idOrSlug }: PageProps) => {
   const isNotFoundError = (error as SupersetApiError | null)?.status === 404;
   const isForbiddenError = (error as SupersetApiError | null)?.status === 403;
   const isUnavailableError = isNotFoundError || isForbiddenError;
+
+  // Other errors are thrown below, to the error boundary, so this effect only
+  // ever runs for the 403/404 page; the boundary reports the rest.
+  useEffect(() => {
+    if (error) onLoadError?.(error);
+  }, [error, onLoadError]);
   const readyToRender = Boolean(dashboard && charts);
   const { dashboard_title, id = 0 } = dashboard || {};
 
@@ -339,6 +391,12 @@ export const DashboardPage: FC<PageProps> = ({ idOrSlug }: PageProps) => {
     dispatch(setDatasetsStatus(status));
   }, [dispatch, status]);
 
+  useEffect(() => {
+    if (id) {
+      dispatch(fetchTimeRangeLimits(id));
+    }
+  }, [dispatch, id]);
+
   // The marker belongs to a single load, so a new `idOrSlug` (even one that
   // resolves to the same dashboard id) starts without it.
   useEffect(() => {
@@ -350,6 +408,7 @@ export const DashboardPage: FC<PageProps> = ({ idOrSlug }: PageProps) => {
     activeTabs,
     chartStates,
     anchor,
+    linkTimeFilters,
   }: SharedState) => {
     if (!isDashboardHydrated.current) {
       isDashboardHydrated.current = true;
@@ -362,6 +421,7 @@ export const DashboardPage: FC<PageProps> = ({ idOrSlug }: PageProps) => {
         activeTabs: activeTabs ?? null,
         dataMask,
         chartStates: chartStates ?? null,
+        linkTimeFilters,
       } as unknown as Parameters<typeof hydrateDashboard>[0]),
     );
     dispatch(clearDashboardHistory());
@@ -380,6 +440,9 @@ export const DashboardPage: FC<PageProps> = ({ idOrSlug }: PageProps) => {
   };
   const hydrateWithStateRef = useRef(hydrateWithState);
   hydrateWithStateRef.current = hydrateWithState;
+  const filterConfigRef = useRef<NativeFilterConfigEntry[]>([]);
+  filterConfigRef.current = (dashboard?.metadata?.native_filter_configuration ??
+    []) as NativeFilterConfigEntry[];
 
   useEffect(() => {
     let cancelled = false;
@@ -389,6 +452,9 @@ export const DashboardPage: FC<PageProps> = ({ idOrSlug }: PageProps) => {
       const permalinkKey = getUrlParam(URL_PARAMS.permalinkKey);
       const nativeFilterKeyValue = getUrlParam(URL_PARAMS.nativeFiltersKey);
       const isOldRison = getUrlParam(URL_PARAMS.nativeFilters);
+      linkActiveTabs.current = parseActiveTabsParam(
+        getUrlParam(URL_PARAMS.activeTabs),
+      );
 
       // activeTabs is initialized with undefined so that it doesn't override
       // the currently stored value when hydrating
@@ -396,6 +462,7 @@ export const DashboardPage: FC<PageProps> = ({ idOrSlug }: PageProps) => {
         dataMask: {},
       };
       let notice: SharedStateNotice | null = null;
+      let linkTimeFilters: Record<string, string> = {};
       const source: SharedStateSource | null = permalinkKey
         ? { kind: 'permalink', key: permalinkKey }
         : nativeFilterKeyValue
@@ -419,6 +486,10 @@ export const DashboardPage: FC<PageProps> = ({ idOrSlug }: PageProps) => {
             source,
             result.value,
           ));
+          linkTimeFilters = linkTimeFilterValues(
+            dataMask,
+            filterConfigRef.current,
+          );
         } else {
           notice = result.status === 'expired' ? 'expired' : 'failed';
         }
@@ -429,11 +500,8 @@ export const DashboardPage: FC<PageProps> = ({ idOrSlug }: PageProps) => {
       }
       // An explicit active_tabs param holds the latest tab state, so it takes
       // precedence over the one stored in a permalink
-      const activeTabsFromUrl = parseActiveTabsParam(
-        getUrlParam(URL_PARAMS.activeTabs),
-      );
-      if (activeTabsFromUrl.length > 0) {
-        activeTabs = activeTabsFromUrl;
+      if (linkActiveTabs.current.length > 0) {
+        activeTabs = linkActiveTabs.current;
         // A click path left over from a previous visit would otherwise outrank
         // the tabs requested by the URL. Deep links (hash, focused chart) still
         // win, as hydration derives their path itself.
@@ -477,6 +545,10 @@ export const DashboardPage: FC<PageProps> = ({ idOrSlug }: PageProps) => {
                 : entry,
             ]),
           ) as DataMaskStateWithId;
+          linkTimeFilters = linkTimeFilterValues(
+            dataMask,
+            filterConfigRef.current,
+          );
         }
       }
 
@@ -497,6 +569,25 @@ export const DashboardPage: FC<PageProps> = ({ idOrSlug }: PageProps) => {
             dataMask,
           );
 
+          const matchedIds = Object.keys(
+            injectionResult.updatedDataMask,
+          ).filter(
+            filterId =>
+              injectionResult.updatedDataMask[filterId] !==
+              dataMask?.[filterId],
+          );
+          linkTimeFilters = {
+            ...Object.fromEntries(
+              Object.entries(linkTimeFilters).filter(
+                ([filterId]) => !matchedIds.includes(filterId),
+              ),
+            ),
+            ...linkTimeFilterValues(
+              injectionResult.updatedDataMask,
+              filterConfigArray,
+              matchedIds,
+            ),
+          };
           dataMask = injectionResult.updatedDataMask;
 
           // Unmatched filters apply via a synthetic dataMask entry: because no
@@ -518,13 +609,14 @@ export const DashboardPage: FC<PageProps> = ({ idOrSlug }: PageProps) => {
             };
           }
 
-          // Rewrite the URL to drop matched filters in a single step, keeping
-          // only unmatched ones (and prettifying their encoding). Going
-          // through react-router's history keeps `history.location.search` in
-          // sync so `publishDataMask` doesn't re-emit the original `f=`.
-          const matchedCount =
-            risonFilters.length - injectionResult.unmatchedFilters.length;
-          if (matchedCount > 0) {
+          // Rewrite the URL to drop injected filters in a single step, keeping
+          // only unmatched ones (and prettifying their encoding). Clauses
+          // routed past a native filter are rewritten too, since they apply
+          // under its column name and removing a URL Filters chip rebuilds the
+          // rest from the URL. Going through react-router's history keeps
+          // `history.location.search` in sync so `publishDataMask` doesn't
+          // re-emit the original `f=`.
+          if (injectionResult.matchedNativeFilter) {
             updateUrlWithUnmatchedFilters(
               injectionResult.unmatchedFilters,
               history,
@@ -538,7 +630,13 @@ export const DashboardPage: FC<PageProps> = ({ idOrSlug }: PageProps) => {
 
       if (readyToRender) {
         setFilterPersistence({ dashboardId: id, suspended: true });
-        hydrateWithState({ dataMask, activeTabs, chartStates, anchor });
+        hydrateWithState({
+          dataMask,
+          activeTabs,
+          chartStates,
+          anchor,
+          linkTimeFilters,
+        });
       }
       return null;
     }
@@ -608,7 +706,20 @@ export const DashboardPage: FC<PageProps> = ({ idOrSlug }: PageProps) => {
       setSharedStateNotice(result.status === 'expired' ? 'expired' : 'failed');
       return;
     }
-    hydrateWithStateRef.current(toSharedState(source, result.value));
+    const sharedState = toSharedState(source, result.value);
+    // Same precedence as the first load: tabs named by the link win over the
+    // ones stored with the shared state.
+    if (linkActiveTabs.current.length > 0) {
+      sharedState.activeTabs = linkActiveTabs.current;
+    }
+    hydrateWithStateRef.current({
+      ...sharedState,
+      linkTimeFilters: linkTimeFilterValues(
+        sharedState.dataMask,
+        filterConfigRef.current,
+      ),
+    });
+    setRetryHydrations(count => count + 1);
     // The saved state is applied now, so the link's key may be updated again.
     resetFilterKeyHold();
     setSharedStateNotice(null);
@@ -746,7 +857,10 @@ export const DashboardPage: FC<PageProps> = ({ idOrSlug }: PageProps) => {
 
   if (error && !isUnavailableError) throw error; // caught in error boundary
 
-  const DashboardBuilderComponent = useMemo(() => <DashboardBuilder />, []);
+  const DashboardBuilderComponent = useMemo(
+    () => <DashboardBuilder key={retryHydrations} />,
+    [retryHydrations],
+  );
 
   if (isUnavailableError) {
     return (

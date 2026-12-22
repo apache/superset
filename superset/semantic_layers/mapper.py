@@ -35,7 +35,7 @@ from zoneinfo import ZoneInfo
 import isodate
 import numpy as np
 import pyarrow as pa
-from flask_babel import gettext as _
+from flask_babel import gettext as _, ngettext
 from superset_core.semantic_layers.types import (
     AdhocExpression,
     Dimension,
@@ -86,6 +86,7 @@ from superset.semantic_layers.dimension_resolution import (
     GrainSelectionError,
     resolve_dimensions,
     select_dimension,
+    UnrelatedFieldsError,
 )
 from superset.semantic_layers.exceptions import (
     discover_dimensions,
@@ -96,7 +97,11 @@ from superset.semantic_layers.exceptions import (
     SemanticLayerQueryRejectedError,
 )
 from superset.semantic_layers.members import members_by_key
-from superset.semantic_layers.ordering import with_default_order
+from superset.semantic_layers.ordering import (
+    unselected_sort_metric,
+    unselected_sort_metric_message,
+    with_default_order,
+)
 from superset.superset_typing import (
     AdhocColumn,
     Column,
@@ -614,6 +619,54 @@ def _normalize_column(column: str | AdhocColumn, dimension_names: set[str]) -> s
     )
 
 
+def _refuse_unreachable_dimensions(
+    names: Sequence[object],
+    catalog: dict[str, Dimension],
+    contextual: dict[str, Dimension],
+    *,
+    has_metrics: bool,
+) -> None:
+    """Refuse fields the query's context excludes, saying what to change.
+
+    A provider that narrows the catalog for the query instead of refusing
+    never reaches its own wording, so the host names the fields. The host sees
+    only that the context lacks a name: the wording follows providers that
+    narrow by the selected metrics. A name the catalog lacks is a different
+    problem, left to dimension resolution.
+    """
+    unreachable: list[str] = list(
+        dict.fromkeys(
+            name
+            for name in names
+            if isinstance(name, str) and name in catalog and name not in contextual
+        )
+    )
+    if not unreachable:
+        return
+    fields: str = ", ".join(f"'{name}'" for name in unreachable)
+    if has_metrics:
+        raise UnrelatedFieldsError(
+            ngettext(
+                "%(fields)s can't be reached from the selected metrics. "
+                "Remove it, or choose a dimension these metrics share.",
+                "%(fields)s can't be reached from the selected metrics. "
+                "Remove them, or choose dimensions these metrics share.",
+                len(unreachable),
+                fields=fields,
+            )
+        )
+    raise UnrelatedFieldsError(
+        ngettext(
+            "%(fields)s can't be combined with the other selected fields. "
+            "Remove it, or choose fields the semantic view relates.",
+            "%(fields)s can't be combined with the other selected fields. "
+            "Remove them, or choose fields the semantic view relates.",
+            len(unreachable),
+            fields=fields,
+        )
+    )
+
+
 def map_query_object(query_object: ValidatedQueryObject) -> list[SemanticQuery]:
     """Map a query using a fresh observation of the provider's metadata."""
     metadata: _ViewMetadata = _ViewMetadata.from_view(
@@ -710,8 +763,9 @@ def _map_query_object(
                 skipped_filter_columns.add(filter_["col"])
                 continue
             raise SemanticQueryInputError(
-                f"The filter dimension '{filter_['col']}' "
-                "is not supported in this query."
+                f"The filter on '{filter_['col']}' can't be combined with the "
+                "selected metrics and dimensions. Remove the filter, or filter "
+                "on a dimension they share."
             )
     # Range operands compare raw values, so they bind against the catalog's
     # definition of each field the context keeps, not its narrowed grains.
@@ -719,9 +773,26 @@ def _map_query_object(
         name: all_dimensions.get(name, dimension)
         for name, dimension in contextual_dimensions.items()
     }
+    order_names: list[str] = [
+        element
+        for element, _ascending in query_object.orderby
+        if isinstance(element, str) and element not in all_metrics
+    ]
+    # Before the time-bounds refusal, so a grouped time column is named too.
+    _refuse_unreachable_dimensions(
+        [
+            *normalized_column_order,
+            *order_names,
+            *(query_object.series_columns if query_object.series_limit else []),
+        ],
+        all_dimensions,
+        contextual_dimensions,
+        has_metrics=bool(metrics),
+    )
+    catalog_names: frozenset[str] = frozenset(all_dimensions)
     all_dimensions = contextual_dimensions
     # Time bounds on an excluded time column refuse, whoever supplied them.
-    if (
+    time_axis_excluded: bool = bool(
         filter_time_axis
         and filter_time_axis not in all_dimensions
         and any(
@@ -733,9 +804,21 @@ def _map_query_object(
                 query_object.inner_to_dttm,
             )
         )
-    ):
+    )
+    if time_axis_excluded and filter_time_axis not in catalog_names:
+        # A column the view lacks is not an unrelated field.
         raise QueryObjectValidationError(
             "The time column is not supported in this query."
+        )
+    if time_axis_excluded:
+        raise UnrelatedFieldsError(
+            _(
+                "The time range on '%(column)s' can't be combined with the "
+                "selected metrics and dimensions. Remove the time range, use "
+                "a different time column, or choose fields that share "
+                "'%(column)s'.",
+                column=filter_time_axis,
+            )
         )
     validate_filter_columns(query_object.filter, all_dimensions, all_metrics)
     grouping_dimensions = resolve_dimensions(
@@ -745,11 +828,6 @@ def _map_query_object(
         names=normalized_column_order,
     )
     dimensions: list[DimensionSelection] = list(grouping_dimensions.values())
-    order_names: set[str] = {
-        element
-        for element, _ascending in query_object.orderby
-        if isinstance(element, str) and element not in all_metrics
-    }
     order: list[OrderTuple] = _get_order_from_query_object(
         query_object,
         all_metrics,
@@ -1802,10 +1880,58 @@ def _validate_metrics(
         )
 
     metric_names: set[str] = {metric.name for metric in metadata.metrics}
-    if not set(query_object.metrics or []) <= metric_names:
+    _refuse_missing_metrics(query_object.metrics or [], metric_names)
+
+
+def _missing_members(selected: Sequence[str], available: Collection[str]) -> str | None:
+    """Name the selected members a view no longer has, once each, in chart order."""
+    missing: list[str] = [
+        name for name in dict.fromkeys(selected) if name not in available
+    ]
+    return ", ".join(f"'{name}'" for name in missing) or None
+
+
+def _refuse_missing_metrics(
+    selected: Sequence[str], available: Collection[str]
+) -> None:
+    """Explain metrics a saved chart uses that the view no longer has."""
+    if missing := _missing_members(selected, available):
         raise SemanticQueryInputError(
-            "All metrics must be defined in the Semantic View."
+            _(
+                "Metrics not in this semantic view: %(names)s. They may have been "
+                "removed or renamed in the semantic layer. Select available "
+                "metrics or remove them.",
+                names=missing,
+            )
         )
+
+
+def _refuse_missing_dimensions(
+    selected: Sequence[str], available: Collection[str]
+) -> None:
+    """Explain dimensions a saved chart uses that the view no longer has."""
+    if missing := _missing_members(selected, available):
+        raise SemanticQueryInputError(
+            _(
+                "Dimensions not in this semantic view: %(names)s. They may have "
+                "been removed or renamed in the semantic layer. Select available "
+                "dimensions or remove them.",
+                names=missing,
+            )
+        )
+
+
+def _selected_member(column: str | AdhocColumn, dimension_names: set[str]) -> str:
+    """The member a column names, even one the view no longer has.
+
+    Time-series charts send their axis as a column reference. Name a missing one
+    rather than calling it an adhoc expression; real SQL expressions stay refused.
+    """
+    if isinstance(column, dict) and column.get("isColumnReference"):
+        sql_expr: object = column.get("sqlExpression")
+        if isinstance(sql_expr, str) and sql_expr:
+            return sql_expr
+    return _normalize_column(column, dimension_names)
 
 
 def _validate_dimensions(
@@ -1815,16 +1941,10 @@ def _validate_dimensions(
     Make sure all dimensions are defined in the semantic view.
     """
     dimension_names: set[str] = {dimension.name for dimension in metadata.dimensions}
-
-    # Normalize all columns to dimension names
-    normalized_columns = [
-        _normalize_column(column, dimension_names) for column in query_object.columns
-    ]
-
-    if not set(normalized_columns) <= dimension_names:
-        raise SemanticQueryInputError(
-            "All dimensions must be defined in the Semantic View."
-        )
+    _refuse_missing_dimensions(
+        [_selected_member(column, dimension_names) for column in query_object.columns],
+        dimension_names,
+    )
 
 
 def validate_filter_columns(
@@ -1915,12 +2035,8 @@ def _validate_granularity(
     all_dimensions: dict[str, Dimension] = dimensions_by_name(view_dimensions)
     dimension_names = set(all_dimensions.keys())
 
-    if (legacy_time_column := query_object.granularity) and (
-        legacy_time_column not in dimension_names
-    ):
-        raise SemanticQueryInputError(
-            "The time column must be defined in the Semantic View dimensions."
-        )
+    if legacy_time_column := query_object.granularity:
+        _refuse_missing_dimensions([legacy_time_column], dimension_names)
 
     column_grains: dict[str, Grain | None] = _explicit_column_grains(
         query_object, all_dimensions, view_dimensions
@@ -2003,19 +2119,17 @@ def _validate_group_limit(
         )
 
     metric_names: set[str] = {metric.name for metric in metadata.metrics}
-    if query_object.series_limit_metric and (
-        not isinstance(query_object.series_limit_metric, str)
-        or query_object.series_limit_metric not in metric_names
+    if query_object.series_limit_metric and not isinstance(
+        query_object.series_limit_metric, str
     ):
         raise SemanticQueryInputError(
             "The series limit metric must be defined in the Semantic View."
         )
+    if query_object.series_limit_metric:
+        _refuse_missing_metrics([query_object.series_limit_metric], metric_names)
 
     dimension_names: set[str] = {dimension.name for dimension in metadata.dimensions}
-    if not set(query_object.series_columns) <= dimension_names:
-        raise SemanticQueryInputError(
-            "All series columns must be defined in the Semantic View."
-        )
+    _refuse_missing_dimensions(query_object.series_columns, dimension_names)
 
     if (
         query_object.group_others_when_limit_reached
@@ -2047,12 +2161,37 @@ def _validate_orderby(
             "Adhoc expressions in order by are not supported in this Semantic View."
         )
 
-    elements: set[str] = {
-        element for element, _ in query_object.orderby if isinstance(element, str)
-    }
+    elements: list[str] = [
+        element
+        for element, _ascending in query_object.orderby
+        if isinstance(element, str)
+    ]
     metric_names: set[str] = {metric.name for metric in metadata.metrics}
     dimension_names: set[str] = {dimension.name for dimension in metadata.dimensions}
-    if not elements <= metric_names | dimension_names:
+    if missing := _missing_members(elements, metric_names | dimension_names):
         raise SemanticQueryInputError(
-            "All order by elements must be defined in the Semantic View."
+            _(
+                "Sort members not in this semantic view: %(names)s. They may have "
+                "been removed or renamed in the semantic layer. Choose another "
+                "sort or remove it.",
+                names=missing,
+            )
+        )
+
+    # Refuse here so every provider refuses an unselected metric the same way.
+    # A name that is also a dimension orders by the metric (``_map_query_object``
+    # resolves order names that are metrics as metrics), so it is checked too.
+    # Charts that also copy their series limit metric into ``orderby``
+    # (``normalizeOrderBy``) are checked.
+    unselected_name: str | None = unselected_sort_metric(
+        query_object.orderby,
+        selected_metrics=query_object.metrics or [],
+        metric_names=metric_names,
+    )
+    if unselected_name is not None:
+        unselected: Metric = next(
+            metric for metric in metadata.metrics if metric.name == unselected_name
+        )
+        raise SemanticQueryInputError(
+            unselected_sort_metric_message(unselected.verbose_name or unselected.name)
         )

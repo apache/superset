@@ -15,6 +15,7 @@
 # specific language governing permissions and limitations
 # under the License.
 
+import re
 from collections.abc import Callable, Iterator
 from copy import deepcopy
 from dataclasses import replace
@@ -98,7 +99,12 @@ from superset.semantic_layers.mapper import (
     ValidatedQueryObject,
     ValidatedQueryObjectFilterClause,
 )
-from superset.superset_typing import AdhocColumn, QueryObjectDict
+from superset.superset_typing import (
+    AdhocColumn,
+    Metric as QueryMetric,
+    OrderBy,
+    QueryObjectDict,
+)
 from superset.utils.core import FilterOperator
 
 # Alias for convenience
@@ -380,7 +386,6 @@ def mock_datasource(mocker: MockerFixture) -> MagicMock:
     """
     datasource = mocker.Mock()
 
-    # Create dimensions
     time_dim: Dimension = Dimension(
         id="orders.order_date",
         name="order_date",
@@ -403,7 +408,6 @@ def mock_datasource(mocker: MockerFixture) -> MagicMock:
         definition="region",
     )
 
-    # Create metrics
     sales_metric = Metric(
         id="orders.total_sales",
         name="total_sales",
@@ -419,7 +423,6 @@ def mock_datasource(mocker: MockerFixture) -> MagicMock:
         description="Order count",
     )
 
-    # Create semantic view implementation
     implementation = MockSemanticView(
         dimensions={time_dim, category_dim, region_dim},
         metrics={sales_metric, count_metric},
@@ -1696,6 +1699,49 @@ def test_sunburst_grained_level_and_cross_filter_on_semantic_view(
     assert filter_columns == {"category"}
 
 
+def test_box_plot_grained_time_column_on_semantic_view(
+    mocker: MockerFixture,
+) -> None:
+    """
+    The server-built Box Plot query distributes across a semantic view's time
+    dimension at the saved grain instead of refusing it as custom SQL.
+    """
+    from superset.common.form_data_query_context import (
+        build_query_objects_from_form_data,
+    )
+
+    datasource: MagicMock = _make_grain_catalog_datasource(
+        mocker, granularity_dim_grain=Grains.DAY
+    )
+    query: dict[str, Any]
+    [query] = build_query_objects_from_form_data(
+        {
+            "datasource": "1__semantic_view",
+            "viz_type": "box_plot",
+            "columns": ["order_date"],
+            "groupby": ["category"],
+            "metrics": ["total_sales"],
+            "time_grain_sqla": "P1D",
+            "temporal_columns_lookup": {"order_date": True},
+            "whiskerOptions": "Tukey / Outliers",
+        }
+    )
+    query_object: ValidatedQueryObject = ValidatedQueryObject(
+        datasource=datasource,
+        metrics=query["metrics"],
+        columns=query["columns"],
+        extras=query.get("extras") or {},
+    )
+
+    assert validate_query_object(query_object)
+    semantic_query: SemanticQuery
+    [semantic_query] = map_query_object(query_object)
+    grains: dict[str, Grain | None] = {
+        dim.name: dim.grain for dim in semantic_query.dimensions
+    }
+    assert grains == {"order_date": Grains.DAY, "category": None}
+
+
 def test_sunburst_dormant_grain_on_categorical_levels_on_semantic_view(
     mocker: MockerFixture,
 ) -> None:
@@ -1781,7 +1827,13 @@ def test_map_query_object_rejects_unsupported_grain_without_native_default(
         extras={"time_grain_sqla": "P1M"},  # MONTH — not in variants
     )
 
-    with pytest.raises(QueryObjectValidationError, match="not supported"):
+    with pytest.raises(
+        QueryObjectValidationError,
+        match=re.escape(
+            "The time grain P1M (Month) isn't available for 'order_date'. "
+            "Choose one of: PT1H (Hour), P1D (Day)."
+        ),
+    ):
         map_query_object(query_object)
 
 
@@ -1821,7 +1873,13 @@ def test_map_query_object_rejects_unsupported_grain_with_native_default(
         extras={"time_grain_sqla": "P1D"},  # DAY — not in variants
     )
 
-    with pytest.raises(QueryObjectValidationError, match="not supported"):
+    with pytest.raises(
+        QueryObjectValidationError,
+        match=re.escape(
+            "The time grain P1D (Day) isn't available for 'order_date'. "
+            "Choose one of: PT1H (Hour)."
+        ),
+    ):
         map_query_object(query_object)
 
 
@@ -2034,8 +2092,13 @@ def test_validate_query_object_undefined_metric_error(
         columns=["order_date"],
     )
 
-    with pytest.raises(QueryObjectValidationError, match="All metrics must be defined"):
+    with pytest.raises(QueryObjectValidationError) as captured:
         validate_query_object(query_object)
+    assert str(captured.value) == (
+        "Metrics not in this semantic view: 'undefined_metric'. They may have "
+        "been removed or renamed in the semantic layer. Select available "
+        "metrics or remove them."
+    )
 
 
 def test_validate_query_object_undefined_dimension_error(
@@ -2050,8 +2113,130 @@ def test_validate_query_object_undefined_dimension_error(
         columns=["undefined_dimension"],
     )
 
+    with pytest.raises(QueryObjectValidationError) as captured:
+        validate_query_object(query_object)
+    assert str(captured.value) == (
+        "Dimensions not in this semantic view: 'undefined_dimension'. They may "
+        "have been removed or renamed in the semantic layer. Select available "
+        "dimensions or remove them."
+    )
+
+
+def test_validate_query_object_names_only_missing_members_in_chart_order(
+    mock_datasource: MagicMock,
+) -> None:
+    """A chart saved before a metric was removed names exactly what is gone."""
+    metrics: ValidatedQueryObject = ValidatedQueryObject(
+        datasource=mock_datasource,
+        metrics=["zeta_removed", "total_sales", "alpha_renamed", "zeta_removed"],
+        columns=["category"],
+    )
+    captured: pytest.ExceptionInfo[QueryObjectValidationError]
+    with pytest.raises(QueryObjectValidationError) as captured:
+        validate_query_object(metrics)
+    assert "view: 'zeta_removed', 'alpha_renamed'. They" in str(captured.value)
+    assert "total_sales" not in str(captured.value)
+
+    dimensions: ValidatedQueryObject = ValidatedQueryObject(
+        datasource=mock_datasource,
+        metrics=["total_sales"],
+        columns=["region", "old_region", "category"],
+    )
+    with pytest.raises(QueryObjectValidationError) as captured:
+        validate_query_object(dimensions)
+    assert "not in this semantic view: 'old_region'. They" in str(captured.value)
+
+
+@pytest.mark.parametrize(
+    "selection,message",
+    [
+        pytest.param(
+            {
+                "columns": [
+                    {
+                        "columnType": "BASE_AXIS",
+                        "isColumnReference": True,
+                        "sqlExpression": "old_order_date",
+                        "label": "old_order_date",
+                        "expressionType": "SQL",
+                    }
+                ]
+            },
+            "Dimensions not in this semantic view: 'old_order_date'.",
+            id="time-series-x-axis",
+        ),
+        pytest.param(
+            {"granularity": "old_order_date"},
+            "Dimensions not in this semantic view: 'old_order_date'.",
+            id="legacy-time-column",
+        ),
+        pytest.param(
+            {
+                "series_limit_metric": "old_sales",
+                "series_columns": ["category"],
+                "series_limit": 10,
+            },
+            "Metrics not in this semantic view: 'old_sales'.",
+            id="series-limit-metric",
+        ),
+        pytest.param(
+            {
+                "series_columns": ["old_region"],
+                "columns": ["category"],
+                "series_limit": 10,
+            },
+            "Dimensions not in this semantic view: 'old_region'.",
+            id="series-column",
+        ),
+        pytest.param(
+            {"orderby": [("old_sales", False), ("total_sales", True)]},
+            "Sort members not in this semantic view: 'old_sales'.",
+            id="order-by",
+        ),
+    ],
+)
+def test_validate_query_object_names_members_removed_from_any_role(
+    mock_datasource: MagicMock,
+    selection: dict[str, Any],
+    message: str,
+) -> None:
+    """A saved chart names a removed member wherever the chart refers to it."""
+    query_object: ValidatedQueryObject = ValidatedQueryObject(
+        datasource=mock_datasource,
+        **{"metrics": ["total_sales"], "columns": ["category"], **selection},
+    )
+    captured: pytest.ExceptionInfo[QueryObjectValidationError]
+    with pytest.raises(QueryObjectValidationError) as captured:
+        validate_query_object(query_object)
+    assert str(captured.value).startswith(message)
+    assert "removed or renamed in the semantic layer" in str(captured.value)
+
+
+@pytest.mark.parametrize(
+    "column",
+    [
+        pytest.param({"sqlExpression": "upper(category)", "label": "upper"}, id="sql"),
+        pytest.param(
+            {"isColumnReference": True, "sqlExpression": "", "label": "empty"},
+            id="empty-reference",
+        ),
+        pytest.param(
+            {"isColumnReference": True, "sqlExpression": None, "label": "none"},
+            id="missing-reference",
+        ),
+    ],
+)
+def test_validate_query_object_still_refuses_true_adhoc_dimensions(
+    mock_datasource: MagicMock, column: dict[str, Any]
+) -> None:
+    """Only named column references name a missing member; the rest stay refused."""
+    query_object: ValidatedQueryObject = ValidatedQueryObject(
+        datasource=mock_datasource,
+        metrics=["total_sales"],
+        columns=[cast(AdhocColumn, column)],
+    )
     with pytest.raises(
-        QueryObjectValidationError, match="All dimensions must be defined"
+        QueryObjectValidationError, match="Adhoc dimensions are not supported"
     ):
         validate_query_object(query_object)
 
@@ -2231,7 +2416,8 @@ def test_validate_query_object_undefined_series_column_error(
     )
 
     with pytest.raises(
-        QueryObjectValidationError, match="All series columns must be defined"
+        QueryObjectValidationError,
+        match="Dimensions not in this semantic view: 'undefined_column'",
     ):
         validate_query_object(query_object)
 
@@ -2444,7 +2630,6 @@ def test_get_results_without_time_offsets(
     # Call get_results
     result = get_results(query_object)
 
-    # Verify result is a QueryResult
     assert result.df is not None
     assert "SQL" in result.query
 
@@ -2634,7 +2819,6 @@ def test_get_results_with_multiple_time_offsets(
         }
     )
 
-    # Mock results
     mock_main_result = SemanticResult(
         requests=[SemanticRequest(type="SQL", definition="MAIN QUERY")],
         results=pa.Table.from_pandas(main_df.copy()),
@@ -2752,7 +2936,6 @@ def test_get_results_with_empty_offset_result(
     # Empty offset result
     offset_df = pd.DataFrame()
 
-    # Mock results
     mock_main_result = SemanticResult(
         requests=[SemanticRequest(type="SQL", definition="MAIN QUERY")],
         results=pa.Table.from_pandas(main_df.copy()),
@@ -2814,7 +2997,6 @@ def test_get_results_with_partial_offset_match(
         }
     )
 
-    # Mock results
     mock_main_result = SemanticResult(
         requests=[SemanticRequest(type="SQL", definition="MAIN QUERY")],
         results=pa.Table.from_pandas(main_df.copy()),
@@ -2829,7 +3011,6 @@ def test_get_results_with_partial_offset_match(
         side_effect=[mock_main_result, mock_offset_result]
     )
 
-    # Create query object
     query_object = ValidatedQueryObject(
         datasource=mock_datasource,
         from_dttm=datetime(2025, 10, 15),
@@ -2843,7 +3024,6 @@ def test_get_results_with_partial_offset_match(
     # Call get_results
     result = get_results(query_object)
 
-    # Verify DataFrame structure
     expected_df = pd.DataFrame(
         {
             "category": ["Electronics", "Books", "Clothing"],
@@ -2879,7 +3059,6 @@ def test_get_results_with_multiple_dimensions(
         }
     )
 
-    # Mock results
     mock_main_result = SemanticResult(
         requests=[SemanticRequest(type="SQL", definition="MAIN QUERY")],
         results=pa.Table.from_pandas(main_df.copy()),
@@ -3704,7 +3883,7 @@ def test_validate_query_object_granularity_not_in_dimensions_error(
 
     with pytest.raises(
         QueryObjectValidationError,
-        match="time column must be defined in the Semantic View",
+        match="Dimensions not in this semantic view: 'unknown_time_col'",
     ):
         validate_query_object(query_object)
 
@@ -3851,7 +4030,7 @@ def test_validate_query_object_supported_adhoc_orderby(
 
     if include_unknown_name:
         with pytest.raises(
-            QueryObjectValidationError, match="All order by elements must be defined"
+            QueryObjectValidationError, match="Sort members not in this semantic view"
         ):
             validate_query_object(query_object)
     else:
@@ -3874,9 +4053,228 @@ def test_validate_query_object_orderby_undefined_element_error(
     )
 
     with pytest.raises(
-        QueryObjectValidationError, match="All order by elements must be defined"
+        QueryObjectValidationError, match="Sort members not in this semantic view"
     ):
         validate_query_object(query_object)
+
+
+def _off_chart_sort_message(metric: str) -> str:
+    return (
+        f"Cannot sort by metric {metric} because it is not among the chart's "
+        "metrics. Add it to the chart's metrics or change the sort."
+    )
+
+
+@pytest.mark.parametrize("metrics", [["total_sales"], [], None])
+def test_validate_query_object_refuses_sort_by_metric_off_chart(
+    mock_datasource: MagicMock,
+    metrics: list[QueryMetric] | None,
+) -> None:
+    """A saved metric can order the rows only when the query selects it."""
+    query_object = ValidatedQueryObject(
+        datasource=mock_datasource,
+        metrics=metrics,
+        columns=["category"],
+        orderby=[("order_count", False)],
+    )
+
+    with pytest.raises(QueryObjectValidationError) as excinfo:
+        validate_query_object(query_object)
+    assert str(excinfo.value) == _off_chart_sort_message("order_count")
+
+
+def test_validate_query_object_off_chart_sort_names_metric_by_label(
+    mocker: MockerFixture,
+) -> None:
+    """The refusal names the metric as the chart shows it."""
+    datasource = mocker.Mock()
+    category_dim = Dimension("category", "category", pa.utf8(), "category", "Category")
+    sales_metric = Metric(
+        "total_sales", "total_sales", pa.float64(), "SUM(amount)", "Sales"
+    )
+    count_metric = Metric(
+        id="orders.order_count",
+        name="order_count",
+        type=pa.int64(),
+        definition="COUNT(*)",
+        verbose_name="Order count",
+    )
+    datasource.implementation = MockSemanticView(
+        dimensions={category_dim},
+        metrics={sales_metric, count_metric},
+        features=frozenset(),
+    )
+    query_object = ValidatedQueryObject(
+        datasource=datasource,
+        metrics=["total_sales"],
+        columns=["category"],
+        orderby=[("order_count", False)],
+    )
+
+    with pytest.raises(QueryObjectValidationError) as excinfo:
+        validate_query_object(query_object)
+    assert str(excinfo.value) == _off_chart_sort_message("Order count")
+
+
+def test_get_results_refuses_sort_by_metric_off_chart_before_dispatch(
+    mock_datasource: MagicMock,
+    mocker: MockerFixture,
+) -> None:
+    """The host refuses for every provider; the provider is never asked."""
+    mock_datasource.implementation.get_table = mocker.Mock()
+    query_object = ValidatedQueryObject(
+        datasource=mock_datasource,
+        metrics=["total_sales"],
+        columns=["category"],
+        orderby=[("total_sales", False), ("order_count", True)],
+    )
+
+    with pytest.raises(
+        QueryObjectValidationError, match="Cannot sort by metric order_count"
+    ):
+        get_results(query_object)
+    mock_datasource.implementation.get_table.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "orderby",
+    [
+        [("total_sales", False)],
+        [("category", True), ("total_sales", False)],
+    ],
+)
+def test_validate_query_object_accepts_sort_by_selected_member(
+    mock_datasource: MagicMock,
+    orderby: list[OrderBy],
+) -> None:
+    """Selected metrics and grouped dimensions remain valid order keys."""
+    query_object = ValidatedQueryObject(
+        datasource=mock_datasource,
+        metrics=["total_sales"],
+        columns=["category"],
+        orderby=orderby,
+    )
+
+    assert validate_query_object(query_object)
+
+
+def test_paged_window_totals_sorted_by_another_metric_pass_the_guard(
+    app_context: None,
+    mock_datasource: MagicMock,
+    mocker: MockerFixture,
+) -> None:
+    """A paged table's "row limit" window sums only its percent metrics but
+    keeps the page's order; the window read selects that order metric, so the
+    host does not refuse it as an off-chart sort."""
+    from superset.common.query_context_processor import QueryContextProcessor
+
+    rows = pa.table(
+        {"category": ["a", "b"], "total_sales": [3.0, 4.0], "order_count": [2, 1]}
+    )
+    mock_datasource.implementation.get_table = mocker.Mock(
+        return_value=SemanticResult(requests=[], results=rows)
+    )
+    mock_datasource.get_query_result.side_effect = get_results
+    mock_datasource.verbose_map = {}
+    context = mocker.MagicMock()
+    context.datasource = mock_datasource
+    context.client_id = None
+    window = QueryObject(
+        datasource=mock_datasource,
+        columns=["category"],
+        metrics=["total_sales"],
+        orderby=[("order_count", False)],
+        row_limit=10,
+        is_window_totals=True,
+    )
+
+    result = QueryContextProcessor(cast(QueryContext, context)).get_query_result(window)
+
+    sent = mock_datasource.implementation.get_table.call_args.args[0]
+    assert [metric.name for metric in sent.metrics] == ["total_sales", "order_count"]
+    assert result.df.to_dict("records") == [{"total_sales": 7.0}]
+
+
+def _shared_name_datasource(mocker: MockerFixture) -> Any:
+    """A view whose ``status`` names both a dimension and a metric."""
+    datasource = mocker.Mock()
+    category_dim = Dimension("category", "category", pa.utf8(), "category", "Category")
+    shared_dim = Dimension("status", "status", pa.utf8(), "status", "Status")
+    sales_metric = Metric(
+        "total_sales", "total_sales", pa.float64(), "SUM(amount)", "Sales"
+    )
+    shared_metric = Metric("status", "status", pa.int64(), "MAX(status)", "Status")
+    datasource.implementation = MockSemanticView(
+        dimensions={category_dim, shared_dim},
+        metrics={sales_metric, shared_metric},
+        features=frozenset(),
+    )
+    return datasource
+
+
+def test_validate_query_object_refuses_sort_by_name_shared_with_dimension(
+    mocker: MockerFixture,
+) -> None:
+    """A name that is both a dimension and a metric orders by the metric, so an
+    unselected one is refused like any other off-chart metric."""
+    query_object = ValidatedQueryObject(
+        datasource=_shared_name_datasource(mocker),
+        metrics=["total_sales"],
+        columns=["category"],
+        orderby=[("status", True)],
+    )
+
+    with pytest.raises(QueryObjectValidationError) as excinfo:
+        validate_query_object(query_object)
+    assert str(excinfo.value) == _off_chart_sort_message("status")
+
+
+def test_sort_by_selected_name_shared_with_dimension_orders_by_the_metric(
+    mocker: MockerFixture,
+) -> None:
+    """The guard and the mapper agree: a shared name sorts by the metric."""
+    query_object = ValidatedQueryObject(
+        datasource=_shared_name_datasource(mocker),
+        metrics=["total_sales", "status"],
+        columns=["category"],
+        orderby=[("status", True)],
+    )
+
+    assert validate_query_object(query_object)
+    (query,) = map_query_object(query_object)
+    assert query.order is not None
+    assert [type(element) for element, _ in query.order] == [Metric]
+    sort_element, _ = query.order[0]
+    assert isinstance(sort_element, Metric)
+    assert sort_element.name == "status"
+
+
+def test_validate_query_object_series_limit_metric_may_be_off_chart(
+    mock_datasource: MagicMock,
+) -> None:
+    """Box Plot's series limit ranks groups by any metric; it is not a sort.
+
+    The ranking metric travels as ``series_limit_metric`` and becomes the
+    group limit's metric, never an order key, so the Sort by guard does not
+    apply to it.
+    """
+    query_object = ValidatedQueryObject(
+        datasource=mock_datasource,
+        metrics=["total_sales"],
+        columns=["order_date", "category"],
+        series_columns=["category"],
+        series_limit=5,
+        series_limit_metric="order_count",
+        orderby=[],
+    )
+
+    assert validate_query_object(query_object)
+    [query] = map_query_object(query_object)
+    assert query.group_limit is not None
+    assert query.group_limit.metric is not None
+    assert query.group_limit.metric.name == "order_count"
+    assert [metric.name for metric in query.metrics] == ["total_sales"]
+    assert not query.order
 
 
 def test_get_results_with_is_rowcount(
@@ -3970,14 +4368,12 @@ def test_get_filters_from_query_object_with_filter_loop(
     """
     Test _get_filters_from_query_object processes filter array correctly.
     """
-    # Create dimensions
     time_dim: Dimension = Dimension(
         "order_date", "order_date", pa.utf8(), "order_date", "Date"
     )
     category_dim = Dimension("category", "category", pa.utf8(), "category", "Category")
     all_dimensions = {"order_date": time_dim, "category": category_dim}
 
-    # Create mock query object with filters
     query_object = mocker.Mock()
     query_object.granularity = "order_date"
     query_object.from_dttm = datetime(2025, 10, 15)
@@ -4044,14 +4440,12 @@ def test_get_group_limit_filters_with_filter_loop(
     """
     Test _get_group_limit_filters processes filter array correctly.
     """
-    # Create dimensions
     time_dim: Dimension = Dimension(
         "order_date", "order_date", pa.utf8(), "order_date", "Date"
     )
     category_dim = Dimension("category", "category", pa.utf8(), "category", "Category")
     all_dimensions = {"order_date": time_dim, "category": category_dim}
 
-    # Create mock query object with filters
     query_object = mocker.Mock()
     query_object.granularity = "order_date"
     query_object.inner_from_dttm = datetime(2025, 9, 22)
@@ -4077,7 +4471,6 @@ def test_get_group_limit_filters_with_filter_loop(
 
     result = _get_group_limit_filters(query_object, all_dimensions)
 
-    # Should have filters
     assert result is not None
     assert isinstance(result, set)
     # Check that we have a category filter
@@ -4182,7 +4575,6 @@ def test_get_filters_from_query_object_filter_returns_none(
     Test _get_filters_from_query_object when _convert_query_object_filter returns None.
     This covers the branch where the filter conversion fails and loop continues.
     """
-    # Create dimensions
     time_dim: Dimension = Dimension(
         "order_date", "order_date", pa.utf8(), "order_date", "Date"
     )
@@ -4236,14 +4628,12 @@ def test_get_group_limit_filters_filter_returns_none(
     Test _get_group_limit_filters when _convert_query_object_filter returns None.
     This covers the branch where the filter conversion fails and loop continues.
     """
-    # Create dimensions
     time_dim: Dimension = Dimension(
         "order_date", "order_date", pa.utf8(), "order_date", "Date"
     )
     category_dim = Dimension("category", "category", pa.utf8(), "category", "Category")
     all_dimensions = {"order_date": time_dim, "category": category_dim}
 
-    # Create mock query object with filters
     query_object = mocker.Mock()
     query_object.granularity = "order_date"
     query_object.inner_from_dttm = datetime(2025, 9, 22)
@@ -4269,7 +4659,6 @@ def test_get_group_limit_filters_filter_returns_none(
 
     result = _get_group_limit_filters(query_object, all_dimensions)
 
-    # Should have filters
     assert result is not None
     assert isinstance(result, set)
     # Check that we have a category filter
@@ -4326,7 +4715,6 @@ def test_get_group_limit_filters_granularity_missing_inner_from(
     Test _get_group_limit_filters with granularity but missing inner_from_dttm.
     Covers branch 704->729 where time_dimension exists but inner_from_dttm is None.
     """
-    # Create dimensions
     time_dim: Dimension = Dimension(
         "order_date", "order_date", pa.utf8(), "order_date", "Date"
     )
@@ -4357,7 +4745,6 @@ def test_get_group_limit_filters_granularity_missing_inner_to(
     Test _get_group_limit_filters with granularity but missing inner_to_dttm.
     Covers branch 704->729 where time_dimension exists but inner_to_dttm is None.
     """
-    # Create dimensions
     time_dim: Dimension = Dimension(
         "order_date", "order_date", pa.utf8(), "order_date", "Date"
     )
@@ -5751,7 +6138,9 @@ def test_execution_reuses_members_but_next_query_fetches_fresh_metadata(
     )
     result: QueryResult = get_results(query)
     assert result.df.to_dict("records") == [{"category": "Books", "total_sales": 10.0}]
-    with pytest.raises(QueryObjectValidationError, match="All metrics must be defined"):
+    with pytest.raises(
+        QueryObjectValidationError, match="Metrics not in this semantic view"
+    ):
         get_results(query)
     assert (metrics.call_count, dimensions.call_count) == (2, 2)
     execute.assert_called_once()
@@ -5965,7 +6354,13 @@ def test_semantic_drill_rejects_unsupported_filter_grain(mocker: MockerFixture) 
             {"col": "order_date", "op": "==", "val": "2026-08-01", "grain": "P1M"}
         ],
     )
-    with pytest.raises(QueryObjectValidationError, match="not supported"):
+    with pytest.raises(
+        QueryObjectValidationError,
+        match=re.escape(
+            "The time grain P1M (Month) isn't available for 'order_date'. "
+            "Remove the time grain."
+        ),
+    ):
         map_query_object(query)
 
 
@@ -6196,12 +6591,8 @@ def test_dormant_grain_still_refuses_unknown_metadata(
     )
     expected: str
     if unknown == "reference":
-        if shape == "axis":
-            expected = "Adhoc dimensions are not supported in Semantic Views"
-        elif shape == "legacy-unselected":
-            expected = "The time column must be defined in the Semantic View dimensions"
-        else:
-            expected = "All dimensions must be defined in the Semantic View"
+        # Every shape of a reference to a missing member names the member.
+        expected = "Dimensions not in this semantic view: 'missing'"
     elif shape == "query":
         expected = "A time column must be specified when a time grain is provided"
     else:
@@ -6595,7 +6986,10 @@ def test_no_filter_range_on_context_excluded_column(
     )
 
     if val not in (NO_TIME_RANGE, None):
-        with pytest.raises(SemanticQueryInputError, match="not supported"):
+        with pytest.raises(
+            SemanticQueryInputError,
+            match="The filter on 'event_time' can't be combined .* Remove the filter",
+        ):
             map_query_object(query)
         return
     result: SemanticQuery

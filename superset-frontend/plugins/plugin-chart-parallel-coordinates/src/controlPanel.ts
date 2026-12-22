@@ -17,7 +17,10 @@
  * under the License.
  */
 import { t } from '@apache-superset/core/translation';
-import { ControlPanelConfig } from '@superset-ui/chart-controls';
+import {
+  ControlPanelConfig,
+  sortBySelectedMetrics,
+} from '@superset-ui/chart-controls';
 
 const config: ControlPanelConfig = {
   controlPanelSections: [
@@ -30,7 +33,12 @@ const config: ControlPanelConfig = {
         ['secondary_metric'],
         ['adhoc_filters'],
         ['limit', 'row_limit'],
-        ['timeseries_limit_metric'],
+        [
+          {
+            name: 'timeseries_limit_metric',
+            override: sortBySelectedMetrics(['metrics', 'secondary_metric']),
+          },
+        ],
         ['order_desc'],
       ],
     },

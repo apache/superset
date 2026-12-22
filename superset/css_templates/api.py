@@ -101,6 +101,7 @@ class CssTemplateRestApi(BaseSupersetModelRestApi):
         "id",
         "template_name",
     ]
+    list_select_columns = list_columns + ["changed_on"]
     add_columns = ["css", "template_name"]
     edit_columns = add_columns
     order_columns = ["template_name"]
