@@ -51,6 +51,7 @@ import TableChart, { sanitizeHeaderId } from '../src/TableChart';
 import { GenericDataType } from '@apache-superset/core/common';
 import transformProps from '../src/transformProps';
 import testData from './testData';
+import { getCellLink } from '../src/utils/formatValue';
 import { ProviderWrapper } from './testHelpers';
 import { TableChartFormData, TableChartProps } from '../src/types';
 
@@ -5258,4 +5259,37 @@ test('positive/negative cell bars keep their tint for non-hex theme colors', () 
 
   expect(barColor(positive)).toBe('rgba(0, 170, 0, 0.314)');
   expect(barColor(negative)).toBe('rgba(200, 0, 0, 0.314)');
+});
+
+test('a column with a link URL renders links while the data stays plain', () => {
+  const props = transformProps({
+    ...testData.raw,
+    rawFormData: {
+      ...testData.raw.rawFormData,
+      column_config: {
+        num: { urlTemplate: 'https://example.com/patients/{value}' },
+      },
+    },
+  });
+  render(
+    <ProviderWrapper>
+      <TableChart {...props} sticky={false} />
+    </ProviderWrapper>,
+  );
+  const link = screen.getAllByRole('link')[0];
+  expect(link).toHaveAttribute(
+    'href',
+    `https://example.com/patients/${props.data[0].num}`,
+  );
+  expect(link).toHaveAttribute('target', '_blank');
+});
+
+test('getCellLink only builds http(s) links for non-empty values', () => {
+  expect(getCellLink('https://a.test/p/{value}', 'a b')).toBe(
+    'https://a.test/p/a%20b',
+  );
+  // eslint-disable-next-line no-script-url
+  expect(getCellLink('javascript:alert({value})', 1)).toBeUndefined();
+  expect(getCellLink('https://a.test/{value}', null)).toBeUndefined();
+  expect(getCellLink(undefined, 1)).toBeUndefined();
 });

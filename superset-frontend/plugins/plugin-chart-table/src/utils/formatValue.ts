@@ -89,3 +89,18 @@ export function formatColumnValue(
     currencyCodeColumn,
   );
 }
+
+/**
+ * Link target for a cell from the column's URL template, or undefined when the
+ * cell should not be a link. Only http(s) templates are accepted, so a saved
+ * chart cannot inject a `javascript:` URL.
+ */
+export function getCellLink(
+  urlTemplate: string | undefined,
+  value: DataRecordValue,
+) {
+  const template = urlTemplate?.trim();
+  if (!template || !/^https?:\/\//i.test(template)) return undefined;
+  if (value === null || value === undefined || value === '') return undefined;
+  return template.replaceAll('{value}', encodeURIComponent(String(value)));
+}
