@@ -27,11 +27,12 @@ assists people when migrating to a new version.
 - The `AG_GRID_TABLE_ENABLED` feature flag is now on by default, so the
   Table V2 (AG Grid) chart shows up in the chart picker next to the
   existing Table chart. Existing charts aren't changed, and the legacy
-  Table chart stays available. One thing does change with the flag on:
-  importing a `table` chart (a dashboard or chart bundle, or
-  `superset load-examples`) converts it to Table V2, without a backup. To keep
-  the previous behavior, set `FEATURE_FLAGS = {"AG_GRID_TABLE_ENABLED": False}`
-  in `superset_config.py`. Moving existing `table` charts is still opt-in, with
+  Table chart stays available. To hide Table V2 again, set
+  `FEATURE_FLAGS = {"AG_GRID_TABLE_ENABLED": False}` in `superset_config.py`.
+  Importing a `table` chart (a dashboard or chart bundle, or
+  `superset load-examples`) now keeps it a `table` chart whatever the flag is
+  set to. Before, deployments that had turned the flag on got imported `table`
+  charts converted to Table V2. Moving `table` charts over is opt-in, with
   `superset migrate-viz upgrade --viz_type table`. The legacy Table chart
   is planned for removal in the next major release (SIP-123).
 - GTF tasks (`/api/v1/task/`) now store `changed_on` as naive UTC, like

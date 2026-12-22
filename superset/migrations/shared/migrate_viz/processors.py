@@ -767,11 +767,12 @@ def _get_table_chart_totals_metrics(
 class MigrateTableChart(MigrateViz):
     source_viz_type = "table"
     target_viz_type = "ag-grid-table"
-    # Table V2 is gated behind AG_GRID_TABLE_ENABLED (on by default). With
-    # the flag turned off, importing a `table` chart (e.g. `load_examples`)
-    # must not turn it into an ag-grid-table chart the frontend can't render
-    # at all: "Item with key ag-grid-table is not registered."
-    requires_feature_flag = "AG_GRID_TABLE_ENABLED"
+    # The legacy Table chart stays supported next to Table V2 until the next
+    # major release, so importing a `table` chart (a chart or dashboard
+    # bundle, `load_examples`) keeps it a `table` chart, whatever
+    # AG_GRID_TABLE_ENABLED is set to. Moving a chart over is opt-in through
+    # `superset migrate-viz upgrade --viz_type table`.
+    migrate_on_import = False
     # allow_rearrange_columns/allow_render_html/header_groups are kept as-is:
     # v2 reads them under the same names (see rename_keys below), so nothing
     # to remove.(allow_rearrange_columns still gets a value materialized in

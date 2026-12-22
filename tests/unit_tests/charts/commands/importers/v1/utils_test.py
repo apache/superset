@@ -17,6 +17,7 @@
 
 from typing import Any
 
+import pytest
 from pytest_mock import MockerFixture
 
 from superset.commands.chart.importers.v1.utils import (
@@ -248,19 +249,20 @@ def _table_chart_config() -> dict[str, Any]:
     }
 
 
-def test_migrate_chart_table_leaves_viz_type_unchanged_when_flag_disabled(
-    mocker: MockerFixture,
+@pytest.mark.parametrize("flag_enabled", [True, False])
+def test_migrate_chart_table_keeps_viz_type_on_import(
+    mocker: MockerFixture, flag_enabled: bool
 ) -> None:
     """
-    Table V2 (``ag-grid-table``) is gated behind ``AG_GRID_TABLE_ENABLED``.
-    With the flag turned off, importing a ``table`` chart -- e.g.
-    ``load_examples`` -- must not silently hand back an ag-grid-table chart
-    the frontend hasn't registered the plugin for.
+    Importing a ``table`` chart -- a chart or dashboard bundle, or
+    ``load_examples`` -- leaves it a ``table`` chart whether or not
+    ``AG_GRID_TABLE_ENABLED`` is on. Moving to Table V2 (``ag-grid-table``)
+    is opt-in through the ``migrate-viz`` CLI.
     """
     mocker.patch.object(
         feature_flag_manager,
         "is_feature_enabled",
-        side_effect=lambda flag: False,
+        side_effect=lambda flag: flag_enabled,
     )
     chart_config = _table_chart_config()
 
@@ -269,22 +271,23 @@ def test_migrate_chart_table_leaves_viz_type_unchanged_when_flag_disabled(
     assert new_config == chart_config
 
 
-def test_migrate_chart_table_migrates_when_flag_enabled(
-    mocker: MockerFixture,
-) -> None:
-    """With the flag on, importing a `table` chart migrates it to v2, same
-    as any other viz migration."""
-    mocker.patch.object(
-        feature_flag_manager,
-        "is_feature_enabled",
-        side_effect=lambda flag: flag == "AG_GRID_TABLE_ENABLED",
-    )
+def test_migrate_chart_still_migrates_other_viz_types_on_import() -> None:
+    """Migrators that don't opt out of the import path still apply there."""
     chart_config = _table_chart_config()
+    chart_config["viz_type"] = "pivot_table"
+    chart_config["params"] = json.dumps(
+        {
+            "datasource": "1__table",
+            "viz_type": "pivot_table",
+            "groupby": ["name"],
+            "columns": ["state"],
+            "metrics": ["count"],
+        }
+    )
 
     new_config = migrate_chart(chart_config)
 
-    assert new_config["viz_type"] == "ag-grid-table"
-    assert json.loads(new_config["params"])["viz_type"] == "ag-grid-table"
+    assert new_config["viz_type"] == "pivot_table_v2"
 
 
 def test_get_dependency_chart_uuids_uses_selection_file() -> None:
