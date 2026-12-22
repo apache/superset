@@ -22,7 +22,7 @@ When scheduling an alert or report, you can choose the format used to deliver th
 - **PNG** – a screenshot delivered as an attachment. Emails embed the image inline in the message body; Slack and webhook recipients receive it as an uploaded file. Available for both dashboards and charts.
 - **CSV** – chart data attached as a `.csv` file. Available for charts only. If the exported data comes from more than one query (e.g. Mixed Chart), the attachment is a ZIP archive with one file per query. Email and Slack deliveries name it `.zip`; webhook deliveries always use `.csv`.
 - **XLSX (Excel)** – chart data attached as a `.xlsx` file. Available for charts only. Data from more than one query is sent as a ZIP archive in the same way; webhook deliveries always use `.xlsx`.
-- **Text** – chart data embedded directly in the email or Slack message body. Available only for charts using a text-based visualization type (e.g. Table, Pivot Table, Paired t-test).
+- **Text** – chart data embedded directly in the email or Slack message body, or sent in the `embedded_data` field of a webhook payload. Available only for charts using a text-based visualization type (e.g. Table, Pivot Table, Paired t-test).
 
 For Table and Pivot Table charts, **Text** applies the chart's number and currency formatting, so the values match what users see in Explore. **CSV** attachments keep numeric values with no chart formatting applied. **XLSX** attachments also keep numeric values, and show them with the chart's number and currency formats as Excel cell formats. A Pivot Table's attachments hold its pivoted cells, so when **Show values as** is set to a percentage mode (or the aggregation is one of the "as Fraction of" functions), those cells are fractions rather than the source metric values. In XLSX, a **Show values as** percentage mode shows those cells as percentages, with the fractions underneath; "as Fraction of" cells keep the chart's number format.
 
@@ -211,11 +211,22 @@ Superset sends an HTTP POST with `Content-Type: application/json`:
   },
   "text": "Alert condition met: value exceeded threshold",
   "description": "Monthly revenue dropped below target",
-  "url": "https://your-superset-host/dashboard/1/"
+  "url": "https://your-superset-host/dashboard/1/",
+  "embedded_data": null
 }
 ```
 
-When a report includes file attachments (CSV, Excel, PDF, or PNG screenshots), the request is sent as `multipart/form-data` instead. In that case, each top-level payload field (`name`, `text`, `description`, `url`) becomes its own form field, and nested structures like `header` are serialized as a JSON-encoded string in their own field. Every attachment is added as a repeated form field named `files`:
+For **Text**-format reports, `embedded_data` holds the table that email embeds in the message, as `columns`, `index` and `data` (one list of cell values per row). Multi-level row and column labels (e.g. from a Pivot Table) are joined with spaces, empty cells are `null`, and dates are ISO 8601 strings. Numbers keep up to 15 decimal places. The whole table is sent, up to the chart's row limit, with no truncation (Slack messages cut a long table short), so a large table can make the request body several megabytes; make sure the receiving endpoint accepts bodies that size, or lower that limit. If the table can't be converted to JSON, the webhook isn't sent and the failure is recorded in the report's execution log. For every other format it is `null`:
+
+```json
+"embedded_data": {
+  "columns": ["country", "SUM(revenue)"],
+  "index": [0, 1],
+  "data": [["France", "1,234.50"], ["Spain", "987.00"]]
+}
+```
+
+When a report includes file attachments (CSV, Excel, PDF, or PNG screenshots), the request is sent as `multipart/form-data` instead. In that case, each top-level payload field (`name`, `text`, `description`, `url`) becomes its own form field, and nested structures like `header` and `embedded_data` are serialized as a JSON-encoded string in their own field. Every attachment is added as a repeated form field named `files`:
 
 ```
 POST /webhook HTTP/1.1
@@ -591,6 +602,44 @@ deprecated in favor of this configuration.
   Chromium instances they own, are recycled periodically.
 - It is recommended to run separate workers for the `sql_lab` and `email_reports` tasks. This can be
   done using the `queue` field in `task_annotations`.
+- Screenshots are the main memory consumers. A queue only orders tasks; how many run at once is set
+  by each worker's concurrency, and every worker process starts its own Chromium. To bound the peak
+  memory, lower the concurrency from the start. The official Docker image reads it from the
+  `CELERYD_CONCURRENCY` environment variable (default `2`), so on a memory-limited worker container:
+
+  ```bash
+  CELERYD_CONCURRENCY=1
+  ```
+
+  With other deployments, pass `--concurrency=1` (or `-c 1`) to `celery worker`, for example in the
+  worker `command` of the Helm chart. Pros: at most one Chromium at a time, so the peak is bounded
+  and predictable. Cons: reports (and any other task on that worker) run one after another, so
+  later ones may start late.
+- To keep report screenshots from delaying SQL Lab and other tasks, route report execution to a
+  dedicated queue and serve it with a single-process worker:
+
+  ```python
+  class ReportsCeleryConfig(CeleryConfig):
+      task_routes = {"reports.execute": {"queue": "reports"}}
+
+  CELERY_CONFIG = ReportsCeleryConfig
+  ```
+
+  ```bash
+  celery --app=superset.tasks.celery_app:app worker -Q reports -c 1
+  celery --app=superset.tasks.celery_app:app worker -Q celery,sql_lab -c 4
+  ```
+
+  Pros: report load cannot starve SQL Lab, and Chromium concurrency is limited independently. Cons:
+  one more worker to run, and if no worker consumes the `reports` queue (for example a typo in the
+  queue name) report tasks silently stay queued. Keep `reports.scheduler` and
+  `reports.prune_log` on a queue that a worker consumes.
+- If a worker's memory limit is exceeded, the OS kills Chromium and the report fails with
+  `Browser crashed ... (possibly out of memory)`. Superset cannot prevent this; reduce concurrency
+  or raise the memory limit. With `ALERT_REPORTS_RETRY` enabled and retries turned on for the
+  schedule, such a failure is retried after the backoff delay, which only helps when the memory
+  pressure was temporary. Under sustained pressure a retry adds another memory peak and the same
+  crash can recur.
 - Adjust `WEBDRIVER_BASEURL` in your configuration file if celery workers can’t access Superset via
   its default value of `http://0.0.0.0:8080/`.
 
@@ -721,6 +770,10 @@ re-running the whole report.
 ## Troubleshooting
 
 There are many reasons that reports might not be working. Try these steps to check for specific issues.
+
+### Private certificate authority
+
+If the report browser reports `ERR_CERT_AUTHORITY_INVALID`, configure the browser to trust the private CA. Alternatively, set `WEBDRIVER_BASEURL` to an internal HTTP address the worker can reach and `WEBDRIVER_BASEURL_USER_FRIENDLY` to the public HTTPS URL recipients should open. The report browser sends a logged-in session cookie to `WEBDRIVER_BASEURL`, so only use plain HTTP over a network you otherwise trust.
 
 ### Blank PDF or PNG captures
 

@@ -31,6 +31,7 @@ export interface TaggedObject {
   creator: string;
   editors: Subject[];
   viewers?: Subject[];
+  published?: boolean;
   tags: TagType[];
 }
 

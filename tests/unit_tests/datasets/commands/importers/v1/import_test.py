@@ -237,6 +237,49 @@ def test_import_dataset_changed_database_ambiguous_null_identity(
     assert original.catalog == "primary"
 
 
+def test_export_import_round_trip_keeps_a_cleared_default_datetime_column(
+    mocker: MockerFixture, session: Session
+) -> None:
+    """
+    The marker for a cleared default datetime column lives in ``extra``, so it
+    travels with the bundle like any other key, and the imported dataset keeps
+    no default.
+    """
+    from superset.commands.dataset.export import ExportDatasetsCommand
+    from superset.connectors.sqla.models import MAIN_DTTM_COL_CLEARED_KEY
+
+    mocker.patch.object(security_manager, "can_access", return_value=True)
+
+    engine = db.session.get_bind()
+    SqlaTable.metadata.create_all(engine)  # pylint: disable=no-member
+    database = Database(database_name="my_database", sqlalchemy_uri="sqlite://")
+    db.session.add(database)
+    db.session.flush()
+    extra = {MAIN_DTTM_COL_CLEARED_KEY: True, "warning_markdown": "careful"}
+    sqla_table = SqlaTable(
+        table_name="my_table",
+        database=database,
+        columns=[TableColumn(column_name="ds", type="TIMESTAMP", is_dttm=True)],
+        main_dttm_col=None,
+        extra=json.dumps(extra),
+    )
+    db.session.add(sqla_table)
+    db.session.flush()
+
+    config = yaml.safe_load(ExportDatasetsCommand._file_content(sqla_table))  # pylint: disable=protected-access
+    assert config["extra"] == extra
+
+    config = ImportV1DatasetSchema().load(config)
+    db.session.delete(sqla_table)
+    db.session.flush()
+    config["database_id"] = database.id
+
+    imported = import_dataset(config)
+
+    assert imported.main_dttm_col is None
+    assert imported.extra_dict == extra
+
+
 def test_import_dataset(mocker: MockerFixture, session: Session) -> None:
     """
     Test importing a dataset.
@@ -545,6 +588,201 @@ def test_export_import_round_trip_preserves_metric_folder_membership(
             ],
         },
     ]
+
+
+def _export_and_load_non_iso_dataset(
+    python_date_format: str = "%d/%m/%Y",
+) -> dict[str, Any]:
+    """Export a ``%d/%m/%Y`` dataset, load it with the import schema, delete it."""
+    from superset.commands.dataset.export import ExportDatasetsCommand
+
+    engine = db.session.get_bind()
+    SqlaTable.metadata.create_all(engine)  # pylint: disable=no-member
+
+    source_db = Database(
+        database_name="source_db", sqlalchemy_uri="postgresql://u:p@host/source"
+    )
+    db.session.add(source_db)
+    db.session.flush()
+
+    sqla_table = SqlaTable(
+        table_name="my_table",
+        database=source_db,
+        columns=[
+            TableColumn(
+                column_name="ds",
+                type="VARCHAR(10)",
+                is_dttm=True,
+                python_date_format=python_date_format,
+            ),
+        ],
+    )
+    db.session.add(sqla_table)
+    db.session.flush()
+
+    config = yaml.safe_load(ExportDatasetsCommand._file_content(sqla_table))  # pylint: disable=protected-access
+    assert config["columns"][0]["python_date_format"] == python_date_format
+
+    loaded = ImportV1DatasetSchema().load(config)
+    assert loaded["columns"][0]["python_date_format"] == python_date_format
+
+    db.session.delete(sqla_table)
+    db.session.flush()
+    loaded["uuid"] = uuid.uuid4()
+    return loaded
+
+
+def test_export_import_round_trip_keeps_non_iso_python_date_format(
+    mocker: MockerFixture, session: Session
+) -> None:
+    """
+    A PostgreSQL dataset whose temporal string column uses a non-ISO
+    ``python_date_format`` (``%d/%m/%Y``, which PostgreSQL parses with
+    ``TO_TIMESTAMP``) can be exported and imported again: the import schema
+    accepts the exported value and the imported column keeps it.
+    """
+    mocker.patch.object(security_manager, "can_access", return_value=True)
+    loaded = _export_and_load_non_iso_dataset()
+
+    target_db = Database(
+        database_name="target_db", sqlalchemy_uri="postgresql://u:p@host/target"
+    )
+    db.session.add(target_db)
+    db.session.flush()
+    loaded["database_id"] = target_db.id
+
+    imported = import_dataset(loaded)
+
+    imported_column = next(c for c in imported.columns if c.column_name == "ds")
+    assert imported_column.python_date_format == "%d/%m/%Y"
+    assert imported_column.is_dttm is True
+
+
+def test_export_import_round_trip_keeps_a_tz_name_date_format(
+    mocker: MockerFixture, session: Session
+) -> None:
+    """
+    ``%Y-%m-%dT%H:%M:%S%Z`` passed the earlier rule, where a naive date renders
+    ``%Z`` empty, so a dataset storing it still re-imports on any engine.
+    """
+    mocker.patch.object(security_manager, "can_access", return_value=True)
+    loaded = _export_and_load_non_iso_dataset("%Y-%m-%dT%H:%M:%S%Z")
+
+    target_db = Database(database_name="target_db", sqlalchemy_uri="sqlite://")
+    db.session.add(target_db)
+    db.session.flush()
+    loaded["database_id"] = target_db.id
+
+    imported = import_dataset(loaded)
+
+    imported_column = next(c for c in imported.columns if c.column_name == "ds")
+    assert imported_column.python_date_format == "%Y-%m-%dT%H:%M:%S%Z"
+
+
+def test_import_rejects_non_iso_python_date_format_on_other_engines(
+    mocker: MockerFixture, session: Session
+) -> None:
+    """
+    Importing that dataset into an engine that can't parse ``%d/%m/%Y`` fails,
+    as it did before non-ISO formats were accepted anywhere.
+    """
+    from superset.commands.importers.exceptions import IncorrectFormatError
+
+    mocker.patch.object(security_manager, "can_access", return_value=True)
+    loaded = _export_and_load_non_iso_dataset()
+
+    target_db = Database(database_name="target_db", sqlalchemy_uri="sqlite://")
+    db.session.add(target_db)
+    db.session.flush()
+    loaded["database_id"] = target_db.id
+
+    with pytest.raises(IncorrectFormatError, match="python_date_format"):
+        import_dataset(loaded)
+
+
+def test_import_reusing_an_existing_dataset_skips_the_date_format_check(
+    mocker: MockerFixture, session: Session
+) -> None:
+    """
+    A chart import reuses an existing dataset (``overwrite=False``) without
+    applying the bundle's columns, so their formats aren't checked against it.
+    """
+    mocker.patch.object(security_manager, "can_access", return_value=True)
+    loaded = _export_and_load_non_iso_dataset()
+
+    target_db = Database(database_name="target_db", sqlalchemy_uri="sqlite://")
+    db.session.add(target_db)
+    db.session.flush()
+    existing = SqlaTable(table_name="my_table", database=target_db, uuid=loaded["uuid"])
+    db.session.add(existing)
+    db.session.flush()
+    loaded["database_id"] = target_db.id
+
+    assert import_dataset(loaded, overwrite=False) is existing
+
+
+def test_import_overwrite_checks_the_stored_column_type(
+    mocker: MockerFixture, session: Session
+) -> None:
+    """
+    An overwrite keeps the stored column type the bundle omits, so a
+    ``%d/%m/%Y`` format landing on a stored INTEGER column is rejected.
+    """
+    from superset.commands.importers.exceptions import IncorrectFormatError
+
+    mocker.patch.object(security_manager, "can_access", return_value=True)
+    loaded = _export_and_load_non_iso_dataset()
+    del loaded["columns"][0]["type"]
+
+    target_db = Database(
+        database_name="target_db", sqlalchemy_uri="postgresql://u:p@host/target"
+    )
+    db.session.add(target_db)
+    db.session.flush()
+    existing = SqlaTable(
+        table_name="my_table",
+        database=target_db,
+        uuid=loaded["uuid"],
+        columns=[TableColumn(column_name="ds", type="INTEGER")],
+    )
+    db.session.add(existing)
+    db.session.flush()
+    loaded["database_id"] = target_db.id
+
+    with pytest.raises(IncorrectFormatError, match="python_date_format"):
+        import_dataset(loaded, overwrite=True)
+
+
+def test_import_overwrite_accepts_a_format_on_the_stored_string_column(
+    mocker: MockerFixture, session: Session
+) -> None:
+    """
+    The type an overwrite keeps comes from the stored column: ``%d/%m/%Y``
+    imports onto a stored ``VARCHAR(10)`` the bundle doesn't type.
+    """
+    mocker.patch.object(security_manager, "can_access", return_value=True)
+    loaded = _export_and_load_non_iso_dataset()
+    del loaded["columns"][0]["type"]
+
+    target_db = Database(
+        database_name="target_db", sqlalchemy_uri="postgresql://u:p@host/target"
+    )
+    db.session.add(target_db)
+    db.session.flush()
+    existing = SqlaTable(
+        table_name="my_table",
+        database=target_db,
+        uuid=loaded["uuid"],
+        columns=[TableColumn(column_name="ds", type="VARCHAR(10)")],
+    )
+    db.session.add(existing)
+    db.session.flush()
+    loaded["database_id"] = target_db.id
+
+    imported = import_dataset(loaded, overwrite=True)
+
+    imported_column = next(c for c in imported.columns if c.column_name == "ds")
+    assert imported_column.python_date_format == "%d/%m/%Y"
 
 
 def test_import_dataset_clone_with_duplicate_child_uuid_gets_fresh_uuid(
@@ -1376,9 +1614,9 @@ def test_import_dataset_params_checked_as_execution_reads_them(
 ) -> None:
     """
     The import stores a config's params as ``json.dumps(params)`` and
-    execution reads them back with ``json_to_dict``, which rewrites ``", }"``
-    even inside a string value. The check must see what execution will see,
-    or it authorizes a branch of the template that never runs.
+    execution reads them back with ``json_to_dict``. A string value holding
+    ``", }"`` must reach the check exactly as execution will read it, or it
+    authorizes a branch of the template that never runs.
     """
     existing, _ = _existing_dataset()
     binding_checks = _record_binding_checks(mocker)
@@ -1386,14 +1624,14 @@ def test_import_dataset_params_checked_as_execution_reads_them(
     import_dataset(
         _overwrite_config(
             existing,
-            sql="SELECT * FROM {{ 'secret_t' if p == 'x}' else 'ok_t' }}",
+            sql="SELECT * FROM {{ 'secret_t' if p == 'x, }' else 'ok_t' }}",
             template_params={"p": "x, }"},
         ),
         overwrite=True,
     )
 
     assert len(binding_checks) == 1
-    assert binding_checks[0]["template_params"] == {"p": "x}"}
+    assert binding_checks[0]["template_params"] == {"p": "x, }"}
 
 
 @pytest.mark.parametrize(

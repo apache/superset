@@ -17,911 +17,225 @@
  * under the License.
  */
 
-/* eslint-disable sort-keys */
 export default [
-  {
-    key: ['Christopher'],
-    values: [
-      {
-        x: -157766400000.0,
-        y: 24703,
-      },
-      {
-        x: -126230400000.0,
-        y: 27861,
-      },
-      {
-        x: -94694400000.0,
-        y: 29436,
-      },
-      {
-        x: -63158400000.0,
-        y: 31463,
-      },
-      {
-        x: -31536000000.0,
-        y: 35718,
-      },
-      {
-        x: 0.0,
-        y: 41758,
-      },
-      {
-        x: 31536000000.0,
-        y: 48172,
-      },
-      {
-        x: 63072000000.0,
-        y: 52092,
-      },
-      {
-        x: 94694400000.0,
-        y: 48217,
-      },
-      {
-        x: 126230400000.0,
-        y: 48476,
-      },
-      {
-        x: 157766400000.0,
-        y: 46438,
-      },
-      {
-        x: 189302400000.0,
-        y: 45086,
-      },
-      {
-        x: 220924800000.0,
-        y: 46610,
-      },
-      {
-        x: 252460800000.0,
-        y: 47107,
-      },
-      {
-        x: 283996800000.0,
-        y: 50514,
-      },
-      {
-        x: 315532800000.0,
-        y: 48969,
-      },
-      {
-        x: 347155200000.0,
-        y: 50108,
-      },
-      {
-        x: 378691200000.0,
-        y: 59055,
-      },
-      {
-        x: 410227200000.0,
-        y: 59188,
-      },
-      {
-        x: 441763200000.0,
-        y: 59859,
-      },
-      {
-        x: 473385600000.0,
-        y: 59516,
-      },
-      {
-        x: 504921600000.0,
-        y: 56633,
-      },
-      {
-        x: 536457600000.0,
-        y: 54466,
-      },
-      {
-        x: 567993600000.0,
-        y: 52996,
-      },
-      {
-        x: 599616000000.0,
-        y: 53205,
-      },
-      {
-        x: 631152000000.0,
-        y: 52322,
-      },
-      {
-        x: 662688000000.0,
-        y: 47109,
-      },
-      {
-        x: 694224000000.0,
-        y: 42470,
-      },
-      {
-        x: 725846400000.0,
-        y: 38257,
-      },
-      {
-        x: 757382400000.0,
-        y: 34823,
-      },
-      {
-        x: 788918400000.0,
-        y: 32728,
-      },
-      {
-        x: 820454400000.0,
-        y: 30988,
-      },
-      {
-        x: 852076800000.0,
-        y: 29179,
-      },
-      {
-        x: 883612800000.0,
-        y: 27083,
-      },
-      {
-        x: 915148800000.0,
-        y: 25700,
-      },
-      {
-        x: 946684800000.0,
-        y: 24959,
-      },
-      {
-        x: 978307200000.0,
-        y: 23180,
-      },
-      {
-        x: 1009843200000.0,
-        y: 21731,
-      },
-      {
-        x: 1041379200000.0,
-        y: 20793,
-      },
-      {
-        x: 1072915200000.0,
-        y: 19739,
-      },
-      {
-        x: 1104537600000.0,
-        y: 19190,
-      },
-      {
-        x: 1136073600000.0,
-        y: 19674,
-      },
-      {
-        x: 1167609600000.0,
-        y: 19986,
-      },
-      {
-        x: 1199145600000.0,
-        y: 17771,
-      },
-    ],
-  },
-  {
-    key: ['Daniel'],
-    values: [
-      {
-        x: -157766400000.0,
-        y: 24717,
-      },
-      {
-        x: -126230400000.0,
-        y: 23168,
-      },
-      {
-        x: -94694400000.0,
-        y: 22128,
-      },
-      {
-        x: -63158400000.0,
-        y: 21940,
-      },
-      {
-        x: -31536000000.0,
-        y: 23103,
-      },
-      {
-        x: 0.0,
-        y: 23427,
-      },
-      {
-        x: 31536000000.0,
-        y: 21704,
-      },
-      {
-        x: 63072000000.0,
-        y: 22022,
-      },
-      {
-        x: 94694400000.0,
-        y: 23579,
-      },
-      {
-        x: 126230400000.0,
-        y: 23759,
-      },
-      {
-        x: 157766400000.0,
-        y: 23720,
-      },
-      {
-        x: 189302400000.0,
-        y: 24621,
-      },
-      {
-        x: 220924800000.0,
-        y: 25971,
-      },
-      {
-        x: 252460800000.0,
-        y: 26324,
-      },
-      {
-        x: 283996800000.0,
-        y: 28403,
-      },
-      {
-        x: 315532800000.0,
-        y: 29759,
-      },
-      {
-        x: 347155200000.0,
-        y: 30868,
-      },
-      {
-        x: 378691200000.0,
-        y: 32480,
-      },
-      {
-        x: 410227200000.0,
-        y: 34580,
-      },
-      {
-        x: 441763200000.0,
-        y: 36370,
-      },
-      {
-        x: 473385600000.0,
-        y: 38409,
-      },
-      {
-        x: 504921600000.0,
-        y: 36440,
-      },
-      {
-        x: 536457600000.0,
-        y: 35746,
-      },
-      {
-        x: 567993600000.0,
-        y: 34589,
-      },
-      {
-        x: 599616000000.0,
-        y: 34909,
-      },
-      {
-        x: 631152000000.0,
-        y: 33740,
-      },
-      {
-        x: 662688000000.0,
-        y: 30826,
-      },
-      {
-        x: 694224000000.0,
-        y: 29047,
-      },
-      {
-        x: 725846400000.0,
-        y: 28587,
-      },
-      {
-        x: 757382400000.0,
-        y: 27978,
-      },
-      {
-        x: 788918400000.0,
-        y: 26631,
-      },
-      {
-        x: 820454400000.0,
-        y: 25029,
-      },
-      {
-        x: 852076800000.0,
-        y: 23873,
-      },
-      {
-        x: 883612800000.0,
-        y: 23089,
-      },
-      {
-        x: 915148800000.0,
-        y: 22623,
-      },
-      {
-        x: 946684800000.0,
-        y: 22250,
-      },
-      {
-        x: 978307200000.0,
-        y: 20925,
-      },
-      {
-        x: 1009843200000.0,
-        y: 21247,
-      },
-      {
-        x: 1041379200000.0,
-        y: 20980,
-      },
-      {
-        x: 1072915200000.0,
-        y: 20914,
-      },
-      {
-        x: 1104537600000.0,
-        y: 20130,
-      },
-      {
-        x: 1136073600000.0,
-        y: 19946,
-      },
-      {
-        x: 1167609600000.0,
-        y: 20108,
-      },
-      {
-        x: 1199145600000.0,
-        y: 18695,
-      },
-    ],
-  },
-  {
-    key: ['David'],
-    values: [
-      {
-        x: -157766400000.0,
-        y: 67646,
-      },
-      {
-        x: -126230400000.0,
-        y: 66207,
-      },
-      {
-        x: -94694400000.0,
-        y: 66581,
-      },
-      {
-        x: -63158400000.0,
-        y: 63531,
-      },
-      {
-        x: -31536000000.0,
-        y: 63502,
-      },
-      {
-        x: 0.0,
-        y: 61570,
-      },
-      {
-        x: 31536000000.0,
-        y: 52948,
-      },
-      {
-        x: 63072000000.0,
-        y: 46218,
-      },
-      {
-        x: 94694400000.0,
-        y: 40968,
-      },
-      {
-        x: 126230400000.0,
-        y: 41654,
-      },
-      {
-        x: 157766400000.0,
-        y: 39019,
-      },
-      {
-        x: 189302400000.0,
-        y: 39165,
-      },
-      {
-        x: 220924800000.0,
-        y: 40407,
-      },
-      {
-        x: 252460800000.0,
-        y: 40533,
-      },
-      {
-        x: 283996800000.0,
-        y: 41898,
-      },
-      {
-        x: 315532800000.0,
-        y: 41743,
-      },
-      {
-        x: 347155200000.0,
-        y: 40486,
-      },
-      {
-        x: 378691200000.0,
-        y: 40283,
-      },
-      {
-        x: 410227200000.0,
-        y: 39048,
-      },
-      {
-        x: 441763200000.0,
-        y: 38346,
-      },
-      {
-        x: 473385600000.0,
-        y: 38395,
-      },
-      {
-        x: 504921600000.0,
-        y: 37021,
-      },
-      {
-        x: 536457600000.0,
-        y: 36672,
-      },
-      {
-        x: 567993600000.0,
-        y: 35214,
-      },
-      {
-        x: 599616000000.0,
-        y: 35139,
-      },
-      {
-        x: 631152000000.0,
-        y: 33661,
-      },
-      {
-        x: 662688000000.0,
-        y: 30347,
-      },
-      {
-        x: 694224000000.0,
-        y: 28344,
-      },
-      {
-        x: 725846400000.0,
-        y: 26947,
-      },
-      {
-        x: 757382400000.0,
-        y: 24784,
-      },
-      {
-        x: 788918400000.0,
-        y: 22967,
-      },
-      {
-        x: 820454400000.0,
-        y: 22941,
-      },
-      {
-        x: 852076800000.0,
-        y: 21824,
-      },
-      {
-        x: 883612800000.0,
-        y: 20816,
-      },
-      {
-        x: 915148800000.0,
-        y: 20267,
-      },
-      {
-        x: 946684800000.0,
-        y: 19695,
-      },
-      {
-        x: 978307200000.0,
-        y: 19281,
-      },
-      {
-        x: 1009843200000.0,
-        y: 18600,
-      },
-      {
-        x: 1041379200000.0,
-        y: 18557,
-      },
-      {
-        x: 1072915200000.0,
-        y: 18315,
-      },
-      {
-        x: 1104537600000.0,
-        y: 18017,
-      },
-      {
-        x: 1136073600000.0,
-        y: 17510,
-      },
-      {
-        x: 1167609600000.0,
-        y: 17400,
-      },
-      {
-        x: 1199145600000.0,
-        y: 16049,
-      },
-    ],
-  },
-  {
-    key: ['James'],
-    values: [
-      {
-        x: -157766400000.0,
-        y: 67506,
-      },
-      {
-        x: -126230400000.0,
-        y: 65036,
-      },
-      {
-        x: -94694400000.0,
-        y: 61554,
-      },
-      {
-        x: -63158400000.0,
-        y: 60584,
-      },
-      {
-        x: -31536000000.0,
-        y: 59824,
-      },
-      {
-        x: 0.0,
-        y: 61597,
-      },
-      {
-        x: 31536000000.0,
-        y: 54463,
-      },
-      {
-        x: 63072000000.0,
-        y: 46960,
-      },
-      {
-        x: 94694400000.0,
-        y: 42782,
-      },
-      {
-        x: 126230400000.0,
-        y: 41258,
-      },
-      {
-        x: 157766400000.0,
-        y: 39471,
-      },
-      {
-        x: 189302400000.0,
-        y: 38203,
-      },
-      {
-        x: 220924800000.0,
-        y: 39916,
-      },
-      {
-        x: 252460800000.0,
-        y: 39783,
-      },
-      {
-        x: 283996800000.0,
-        y: 39237,
-      },
-      {
-        x: 315532800000.0,
-        y: 39185,
-      },
-      {
-        x: 347155200000.0,
-        y: 38176,
-      },
-      {
-        x: 378691200000.0,
-        y: 38750,
-      },
-      {
-        x: 410227200000.0,
-        y: 36228,
-      },
-      {
-        x: 441763200000.0,
-        y: 35728,
-      },
-      {
-        x: 473385600000.0,
-        y: 35750,
-      },
-      {
-        x: 504921600000.0,
-        y: 33955,
-      },
-      {
-        x: 536457600000.0,
-        y: 32552,
-      },
-      {
-        x: 567993600000.0,
-        y: 32418,
-      },
-      {
-        x: 599616000000.0,
-        y: 32658,
-      },
-      {
-        x: 631152000000.0,
-        y: 32288,
-      },
-      {
-        x: 662688000000.0,
-        y: 30460,
-      },
-      {
-        x: 694224000000.0,
-        y: 28450,
-      },
-      {
-        x: 725846400000.0,
-        y: 26193,
-      },
-      {
-        x: 757382400000.0,
-        y: 24706,
-      },
-      {
-        x: 788918400000.0,
-        y: 22691,
-      },
-      {
-        x: 820454400000.0,
-        y: 21122,
-      },
-      {
-        x: 852076800000.0,
-        y: 20368,
-      },
-      {
-        x: 883612800000.0,
-        y: 19651,
-      },
-      {
-        x: 915148800000.0,
-        y: 18508,
-      },
-      {
-        x: 946684800000.0,
-        y: 17939,
-      },
-      {
-        x: 978307200000.0,
-        y: 17023,
-      },
-      {
-        x: 1009843200000.0,
-        y: 16905,
-      },
-      {
-        x: 1041379200000.0,
-        y: 16832,
-      },
-      {
-        x: 1072915200000.0,
-        y: 16459,
-      },
-      {
-        x: 1104537600000.0,
-        y: 16046,
-      },
-      {
-        x: 1136073600000.0,
-        y: 16139,
-      },
-      {
-        x: 1167609600000.0,
-        y: 15821,
-      },
-      {
-        x: 1199145600000.0,
-        y: 14920,
-      },
-    ],
-  },
-  {
-    key: ['Jennifer'],
-    values: [
-      {
-        x: -157766400000.0,
-        y: 15174,
-      },
-      {
-        x: -126230400000.0,
-        y: 18166,
-      },
-      {
-        x: -94694400000.0,
-        y: 18193,
-      },
-      {
-        x: -63158400000.0,
-        y: 26778,
-      },
-      {
-        x: -31536000000.0,
-        y: 33618,
-      },
-      {
-        x: 0.0,
-        y: 46022,
-      },
-      {
-        x: 31536000000.0,
-        y: 56607,
-      },
-      {
-        x: 63072000000.0,
-        y: 63400,
-      },
-      {
-        x: 94694400000.0,
-        y: 62229,
-      },
-      {
-        x: 126230400000.0,
-        y: 62854,
-      },
-      {
-        x: 157766400000.0,
-        y: 57960,
-      },
-      {
-        x: 189302400000.0,
-        y: 59255,
-      },
-      {
-        x: 220924800000.0,
-        y: 58682,
-      },
-      {
-        x: 252460800000.0,
-        y: 56064,
-      },
-      {
-        x: 283996800000.0,
-        y: 56472,
-      },
-      {
-        x: 315532800000.0,
-        y: 58130,
-      },
-      {
-        x: 347155200000.0,
-        y: 56779,
-      },
-      {
-        x: 378691200000.0,
-        y: 56867,
-      },
-      {
-        x: 410227200000.0,
-        y: 54136,
-      },
-      {
-        x: 441763200000.0,
-        y: 50375,
-      },
-      {
-        x: 473385600000.0,
-        y: 42500,
-      },
-      {
-        x: 504921600000.0,
-        y: 36063,
-      },
-      {
-        x: 536457600000.0,
-        y: 32613,
-      },
-      {
-        x: 567993600000.0,
-        y: 27798,
-      },
-      {
-        x: 599616000000.0,
-        y: 24006,
-      },
-      {
-        x: 631152000000.0,
-        y: 22160,
-      },
-      {
-        x: 662688000000.0,
-        y: 20616,
-      },
-      {
-        x: 694224000000.0,
-        y: 17783,
-      },
-      {
-        x: 725846400000.0,
-        y: 15704,
-      },
-      {
-        x: 757382400000.0,
-        y: 13976,
-      },
-      {
-        x: 788918400000.0,
-        y: 12655,
-      },
-      {
-        x: 820454400000.0,
-        y: 11703,
-      },
-      {
-        x: 852076800000.0,
-        y: 11803,
-      },
-      {
-        x: 883612800000.0,
-        y: 10671,
-      },
-      {
-        x: 915148800000.0,
-        y: 10593,
-      },
-      {
-        x: 946684800000.0,
-        y: 9308,
-      },
-      {
-        x: 978307200000.0,
-        y: 8843,
-      },
-      {
-        x: 1009843200000.0,
-        y: 8317,
-      },
-      {
-        x: 1041379200000.0,
-        y: 7475,
-      },
-      {
-        x: 1072915200000.0,
-        y: 6079,
-      },
-      {
-        x: 1104537600000.0,
-        y: 5413,
-      },
-      {
-        x: 1136073600000.0,
-        y: 4736,
-      },
-      {
-        x: 1167609600000.0,
-        y: 4001,
-      },
-      {
-        x: 1199145600000.0,
-        y: 3010,
-      },
-    ],
-  },
+  { __timestamp: -157766400000, count: 24703, name: 'Christopher' },
+  { __timestamp: -126230400000, count: 27861, name: 'Christopher' },
+  { __timestamp: -94694400000, count: 29436, name: 'Christopher' },
+  { __timestamp: -63158400000, count: 31463, name: 'Christopher' },
+  { __timestamp: -31536000000, count: 35718, name: 'Christopher' },
+  { __timestamp: 0, count: 41758, name: 'Christopher' },
+  { __timestamp: 31536000000, count: 48172, name: 'Christopher' },
+  { __timestamp: 63072000000, count: 52092, name: 'Christopher' },
+  { __timestamp: 94694400000, count: 48217, name: 'Christopher' },
+  { __timestamp: 126230400000, count: 48476, name: 'Christopher' },
+  { __timestamp: 157766400000, count: 46438, name: 'Christopher' },
+  { __timestamp: 189302400000, count: 45086, name: 'Christopher' },
+  { __timestamp: 220924800000, count: 46610, name: 'Christopher' },
+  { __timestamp: 252460800000, count: 47107, name: 'Christopher' },
+  { __timestamp: 283996800000, count: 50514, name: 'Christopher' },
+  { __timestamp: 315532800000, count: 48969, name: 'Christopher' },
+  { __timestamp: 347155200000, count: 50108, name: 'Christopher' },
+  { __timestamp: 378691200000, count: 59055, name: 'Christopher' },
+  { __timestamp: 410227200000, count: 59188, name: 'Christopher' },
+  { __timestamp: 441763200000, count: 59859, name: 'Christopher' },
+  { __timestamp: 473385600000, count: 59516, name: 'Christopher' },
+  { __timestamp: 504921600000, count: 56633, name: 'Christopher' },
+  { __timestamp: 536457600000, count: 54466, name: 'Christopher' },
+  { __timestamp: 567993600000, count: 52996, name: 'Christopher' },
+  { __timestamp: 599616000000, count: 53205, name: 'Christopher' },
+  { __timestamp: 631152000000, count: 52322, name: 'Christopher' },
+  { __timestamp: 662688000000, count: 47109, name: 'Christopher' },
+  { __timestamp: 694224000000, count: 42470, name: 'Christopher' },
+  { __timestamp: 725846400000, count: 38257, name: 'Christopher' },
+  { __timestamp: 757382400000, count: 34823, name: 'Christopher' },
+  { __timestamp: 788918400000, count: 32728, name: 'Christopher' },
+  { __timestamp: 820454400000, count: 30988, name: 'Christopher' },
+  { __timestamp: 852076800000, count: 29179, name: 'Christopher' },
+  { __timestamp: 883612800000, count: 27083, name: 'Christopher' },
+  { __timestamp: 915148800000, count: 25700, name: 'Christopher' },
+  { __timestamp: 946684800000, count: 24959, name: 'Christopher' },
+  { __timestamp: 978307200000, count: 23180, name: 'Christopher' },
+  { __timestamp: 1009843200000, count: 21731, name: 'Christopher' },
+  { __timestamp: 1041379200000, count: 20793, name: 'Christopher' },
+  { __timestamp: 1072915200000, count: 19739, name: 'Christopher' },
+  { __timestamp: 1104537600000, count: 19190, name: 'Christopher' },
+  { __timestamp: 1136073600000, count: 19674, name: 'Christopher' },
+  { __timestamp: 1167609600000, count: 19986, name: 'Christopher' },
+  { __timestamp: 1199145600000, count: 17771, name: 'Christopher' },
+  { __timestamp: -157766400000, count: 24717, name: 'Daniel' },
+  { __timestamp: -126230400000, count: 23168, name: 'Daniel' },
+  { __timestamp: -94694400000, count: 22128, name: 'Daniel' },
+  { __timestamp: -63158400000, count: 21940, name: 'Daniel' },
+  { __timestamp: -31536000000, count: 23103, name: 'Daniel' },
+  { __timestamp: 0, count: 23427, name: 'Daniel' },
+  { __timestamp: 31536000000, count: 21704, name: 'Daniel' },
+  { __timestamp: 63072000000, count: 22022, name: 'Daniel' },
+  { __timestamp: 94694400000, count: 23579, name: 'Daniel' },
+  { __timestamp: 126230400000, count: 23759, name: 'Daniel' },
+  { __timestamp: 157766400000, count: 23720, name: 'Daniel' },
+  { __timestamp: 189302400000, count: 24621, name: 'Daniel' },
+  { __timestamp: 220924800000, count: 25971, name: 'Daniel' },
+  { __timestamp: 252460800000, count: 26324, name: 'Daniel' },
+  { __timestamp: 283996800000, count: 28403, name: 'Daniel' },
+  { __timestamp: 315532800000, count: 29759, name: 'Daniel' },
+  { __timestamp: 347155200000, count: 30868, name: 'Daniel' },
+  { __timestamp: 378691200000, count: 32480, name: 'Daniel' },
+  { __timestamp: 410227200000, count: 34580, name: 'Daniel' },
+  { __timestamp: 441763200000, count: 36370, name: 'Daniel' },
+  { __timestamp: 473385600000, count: 38409, name: 'Daniel' },
+  { __timestamp: 504921600000, count: 36440, name: 'Daniel' },
+  { __timestamp: 536457600000, count: 35746, name: 'Daniel' },
+  { __timestamp: 567993600000, count: 34589, name: 'Daniel' },
+  { __timestamp: 599616000000, count: 34909, name: 'Daniel' },
+  { __timestamp: 631152000000, count: 33740, name: 'Daniel' },
+  { __timestamp: 662688000000, count: 30826, name: 'Daniel' },
+  { __timestamp: 694224000000, count: 29047, name: 'Daniel' },
+  { __timestamp: 725846400000, count: 28587, name: 'Daniel' },
+  { __timestamp: 757382400000, count: 27978, name: 'Daniel' },
+  { __timestamp: 788918400000, count: 26631, name: 'Daniel' },
+  { __timestamp: 820454400000, count: 25029, name: 'Daniel' },
+  { __timestamp: 852076800000, count: 23873, name: 'Daniel' },
+  { __timestamp: 883612800000, count: 23089, name: 'Daniel' },
+  { __timestamp: 915148800000, count: 22623, name: 'Daniel' },
+  { __timestamp: 946684800000, count: 22250, name: 'Daniel' },
+  { __timestamp: 978307200000, count: 20925, name: 'Daniel' },
+  { __timestamp: 1009843200000, count: 21247, name: 'Daniel' },
+  { __timestamp: 1041379200000, count: 20980, name: 'Daniel' },
+  { __timestamp: 1072915200000, count: 20914, name: 'Daniel' },
+  { __timestamp: 1104537600000, count: 20130, name: 'Daniel' },
+  { __timestamp: 1136073600000, count: 19946, name: 'Daniel' },
+  { __timestamp: 1167609600000, count: 20108, name: 'Daniel' },
+  { __timestamp: 1199145600000, count: 18695, name: 'Daniel' },
+  { __timestamp: -157766400000, count: 67646, name: 'David' },
+  { __timestamp: -126230400000, count: 66207, name: 'David' },
+  { __timestamp: -94694400000, count: 66581, name: 'David' },
+  { __timestamp: -63158400000, count: 63531, name: 'David' },
+  { __timestamp: -31536000000, count: 63502, name: 'David' },
+  { __timestamp: 0, count: 61570, name: 'David' },
+  { __timestamp: 31536000000, count: 52948, name: 'David' },
+  { __timestamp: 63072000000, count: 46218, name: 'David' },
+  { __timestamp: 94694400000, count: 40968, name: 'David' },
+  { __timestamp: 126230400000, count: 41654, name: 'David' },
+  { __timestamp: 157766400000, count: 39019, name: 'David' },
+  { __timestamp: 189302400000, count: 39165, name: 'David' },
+  { __timestamp: 220924800000, count: 40407, name: 'David' },
+  { __timestamp: 252460800000, count: 40533, name: 'David' },
+  { __timestamp: 283996800000, count: 41898, name: 'David' },
+  { __timestamp: 315532800000, count: 41743, name: 'David' },
+  { __timestamp: 347155200000, count: 40486, name: 'David' },
+  { __timestamp: 378691200000, count: 40283, name: 'David' },
+  { __timestamp: 410227200000, count: 39048, name: 'David' },
+  { __timestamp: 441763200000, count: 38346, name: 'David' },
+  { __timestamp: 473385600000, count: 38395, name: 'David' },
+  { __timestamp: 504921600000, count: 37021, name: 'David' },
+  { __timestamp: 536457600000, count: 36672, name: 'David' },
+  { __timestamp: 567993600000, count: 35214, name: 'David' },
+  { __timestamp: 599616000000, count: 35139, name: 'David' },
+  { __timestamp: 631152000000, count: 33661, name: 'David' },
+  { __timestamp: 662688000000, count: 30347, name: 'David' },
+  { __timestamp: 694224000000, count: 28344, name: 'David' },
+  { __timestamp: 725846400000, count: 26947, name: 'David' },
+  { __timestamp: 757382400000, count: 24784, name: 'David' },
+  { __timestamp: 788918400000, count: 22967, name: 'David' },
+  { __timestamp: 820454400000, count: 22941, name: 'David' },
+  { __timestamp: 852076800000, count: 21824, name: 'David' },
+  { __timestamp: 883612800000, count: 20816, name: 'David' },
+  { __timestamp: 915148800000, count: 20267, name: 'David' },
+  { __timestamp: 946684800000, count: 19695, name: 'David' },
+  { __timestamp: 978307200000, count: 19281, name: 'David' },
+  { __timestamp: 1009843200000, count: 18600, name: 'David' },
+  { __timestamp: 1041379200000, count: 18557, name: 'David' },
+  { __timestamp: 1072915200000, count: 18315, name: 'David' },
+  { __timestamp: 1104537600000, count: 18017, name: 'David' },
+  { __timestamp: 1136073600000, count: 17510, name: 'David' },
+  { __timestamp: 1167609600000, count: 17400, name: 'David' },
+  { __timestamp: 1199145600000, count: 16049, name: 'David' },
+  { __timestamp: -157766400000, count: 67506, name: 'James' },
+  { __timestamp: -126230400000, count: 65036, name: 'James' },
+  { __timestamp: -94694400000, count: 61554, name: 'James' },
+  { __timestamp: -63158400000, count: 60584, name: 'James' },
+  { __timestamp: -31536000000, count: 59824, name: 'James' },
+  { __timestamp: 0, count: 61597, name: 'James' },
+  { __timestamp: 31536000000, count: 54463, name: 'James' },
+  { __timestamp: 63072000000, count: 46960, name: 'James' },
+  { __timestamp: 94694400000, count: 42782, name: 'James' },
+  { __timestamp: 126230400000, count: 41258, name: 'James' },
+  { __timestamp: 157766400000, count: 39471, name: 'James' },
+  { __timestamp: 189302400000, count: 38203, name: 'James' },
+  { __timestamp: 220924800000, count: 39916, name: 'James' },
+  { __timestamp: 252460800000, count: 39783, name: 'James' },
+  { __timestamp: 283996800000, count: 39237, name: 'James' },
+  { __timestamp: 315532800000, count: 39185, name: 'James' },
+  { __timestamp: 347155200000, count: 38176, name: 'James' },
+  { __timestamp: 378691200000, count: 38750, name: 'James' },
+  { __timestamp: 410227200000, count: 36228, name: 'James' },
+  { __timestamp: 441763200000, count: 35728, name: 'James' },
+  { __timestamp: 473385600000, count: 35750, name: 'James' },
+  { __timestamp: 504921600000, count: 33955, name: 'James' },
+  { __timestamp: 536457600000, count: 32552, name: 'James' },
+  { __timestamp: 567993600000, count: 32418, name: 'James' },
+  { __timestamp: 599616000000, count: 32658, name: 'James' },
+  { __timestamp: 631152000000, count: 32288, name: 'James' },
+  { __timestamp: 662688000000, count: 30460, name: 'James' },
+  { __timestamp: 694224000000, count: 28450, name: 'James' },
+  { __timestamp: 725846400000, count: 26193, name: 'James' },
+  { __timestamp: 757382400000, count: 24706, name: 'James' },
+  { __timestamp: 788918400000, count: 22691, name: 'James' },
+  { __timestamp: 820454400000, count: 21122, name: 'James' },
+  { __timestamp: 852076800000, count: 20368, name: 'James' },
+  { __timestamp: 883612800000, count: 19651, name: 'James' },
+  { __timestamp: 915148800000, count: 18508, name: 'James' },
+  { __timestamp: 946684800000, count: 17939, name: 'James' },
+  { __timestamp: 978307200000, count: 17023, name: 'James' },
+  { __timestamp: 1009843200000, count: 16905, name: 'James' },
+  { __timestamp: 1041379200000, count: 16832, name: 'James' },
+  { __timestamp: 1072915200000, count: 16459, name: 'James' },
+  { __timestamp: 1104537600000, count: 16046, name: 'James' },
+  { __timestamp: 1136073600000, count: 16139, name: 'James' },
+  { __timestamp: 1167609600000, count: 15821, name: 'James' },
+  { __timestamp: 1199145600000, count: 14920, name: 'James' },
+  { __timestamp: -157766400000, count: 15174, name: 'Jennifer' },
+  { __timestamp: -126230400000, count: 18166, name: 'Jennifer' },
+  { __timestamp: -94694400000, count: 18193, name: 'Jennifer' },
+  { __timestamp: -63158400000, count: 26778, name: 'Jennifer' },
+  { __timestamp: -31536000000, count: 33618, name: 'Jennifer' },
+  { __timestamp: 0, count: 46022, name: 'Jennifer' },
+  { __timestamp: 31536000000, count: 56607, name: 'Jennifer' },
+  { __timestamp: 63072000000, count: 63400, name: 'Jennifer' },
+  { __timestamp: 94694400000, count: 62229, name: 'Jennifer' },
+  { __timestamp: 126230400000, count: 62854, name: 'Jennifer' },
+  { __timestamp: 157766400000, count: 57960, name: 'Jennifer' },
+  { __timestamp: 189302400000, count: 59255, name: 'Jennifer' },
+  { __timestamp: 220924800000, count: 58682, name: 'Jennifer' },
+  { __timestamp: 252460800000, count: 56064, name: 'Jennifer' },
+  { __timestamp: 283996800000, count: 56472, name: 'Jennifer' },
+  { __timestamp: 315532800000, count: 58130, name: 'Jennifer' },
+  { __timestamp: 347155200000, count: 56779, name: 'Jennifer' },
+  { __timestamp: 378691200000, count: 56867, name: 'Jennifer' },
+  { __timestamp: 410227200000, count: 54136, name: 'Jennifer' },
+  { __timestamp: 441763200000, count: 50375, name: 'Jennifer' },
+  { __timestamp: 473385600000, count: 42500, name: 'Jennifer' },
+  { __timestamp: 504921600000, count: 36063, name: 'Jennifer' },
+  { __timestamp: 536457600000, count: 32613, name: 'Jennifer' },
+  { __timestamp: 567993600000, count: 27798, name: 'Jennifer' },
+  { __timestamp: 599616000000, count: 24006, name: 'Jennifer' },
+  { __timestamp: 631152000000, count: 22160, name: 'Jennifer' },
+  { __timestamp: 662688000000, count: 20616, name: 'Jennifer' },
+  { __timestamp: 694224000000, count: 17783, name: 'Jennifer' },
+  { __timestamp: 725846400000, count: 15704, name: 'Jennifer' },
+  { __timestamp: 757382400000, count: 13976, name: 'Jennifer' },
+  { __timestamp: 788918400000, count: 12655, name: 'Jennifer' },
+  { __timestamp: 820454400000, count: 11703, name: 'Jennifer' },
+  { __timestamp: 852076800000, count: 11803, name: 'Jennifer' },
+  { __timestamp: 883612800000, count: 10671, name: 'Jennifer' },
+  { __timestamp: 915148800000, count: 10593, name: 'Jennifer' },
+  { __timestamp: 946684800000, count: 9308, name: 'Jennifer' },
+  { __timestamp: 978307200000, count: 8843, name: 'Jennifer' },
+  { __timestamp: 1009843200000, count: 8317, name: 'Jennifer' },
+  { __timestamp: 1041379200000, count: 7475, name: 'Jennifer' },
+  { __timestamp: 1072915200000, count: 6079, name: 'Jennifer' },
+  { __timestamp: 1104537600000, count: 5413, name: 'Jennifer' },
+  { __timestamp: 1136073600000, count: 4736, name: 'Jennifer' },
+  { __timestamp: 1167609600000, count: 4001, name: 'Jennifer' },
+  { __timestamp: 1199145600000, count: 3010, name: 'Jennifer' },
 ];

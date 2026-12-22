@@ -188,6 +188,24 @@ def _install_fake_dialect(monkeypatch: pytest.MonkeyPatch) -> type[Any]:
         ) -> bool:
             return sequence_name == "seq"
 
+        def _get_column_info(
+            self,
+            name: str,
+            data_type: str,
+            is_nullable: bool,
+            default: Optional[str],
+            is_identity: bool,
+            is_primary_key: bool,
+            sequence: Any,
+        ) -> dict[str, Any]:
+            # same parameters as 0.6.3, which calls ``dict(sequence)``: fine for
+            # the mapping SQLAlchemy 1.4 rows were, an error for a 2.0 ``Row``
+            info: dict[str, Any] = {"name": name, "type": data_type}
+            if sequence:
+                info["autoincrement"] = True
+                info["sequence"] = dict(sequence)
+            return info
+
     VerticaDialect.calls = []
     package = python_types.ModuleType("sqla_vertica_python")
     module = python_types.ModuleType("sqla_vertica_python.vertica_python")
@@ -439,6 +457,40 @@ def test_monkeypatch_is_idempotent(monkeypatch: pytest.MonkeyPatch) -> None:
     with pytest.raises(NoSuchTableError):
         dialect().get_columns(None, "it's")
     assert dialect.calls == []
+
+
+def test_monkeypatch_maps_identity_sequence_row(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """
+    An IDENTITY column's ``sequence`` arrives as a SQLAlchemy 2.0 ``Row``, which
+    ``dict()`` rejects. The shim hands the driver a mapping instead, so the path
+    is covered here without the real driver installed.
+    """
+    dialect = _install_fake_dialect(monkeypatch)
+    unpatched = dialect._get_column_info
+    engine = create_engine(f"{FAKE_DIALECT_NAME}://", poolclass=StaticPool)
+    with engine.connect() as conn:
+        sequence = conn.execute(
+            text("SELECT 't_seq' AS name, 1 AS start, 1 AS increment")
+        ).one()
+    args = ("id", "int", False, None, True, True)
+
+    with pytest.raises(ValueError, match="dictionary update sequence"):
+        unpatched(engine.dialect, *args, sequence=sequence)
+
+    from superset.db_engine_specs.vertica import monkeypatch_dialect
+
+    monkeypatch_dialect()
+
+    info = engine.dialect._get_column_info(*args, sequence=sequence)
+    assert info["autoincrement"] is True
+    assert info["sequence"] == {"name": "t_seq", "start": 1, "increment": 1}
+    # a column without a sequence is passed through untouched
+    assert "sequence" not in engine.dialect._get_column_info(*args, None)
+    # the sequence may also be passed positionally
+    positional = engine.dialect._get_column_info(*args, sequence)
+    assert positional["sequence"] == info["sequence"]
 
 
 def test_monkeypatch_replaces_has_methods_that_take_kwargs(
