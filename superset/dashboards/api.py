@@ -54,7 +54,7 @@ from flask_appbuilder.const import (
     API_ORDER_COLUMNS_RIS_KEY,
 )
 from flask_appbuilder.models.sqla.interface import SQLAInterface
-from flask_babel import gettext, ngettext
+from flask_babel import get_locale, gettext, ngettext
 from marshmallow import ValidationError
 from sqlalchemy.exc import DBAPIError
 from werkzeug.wrappers import Response as WerkzeugResponse
@@ -890,8 +890,13 @@ class DashboardRestApi(
             dashboard_id=dash.id, action=f"{self.__class__.__name__}.get"
         )
         etag = current_entity_etag_uuid(Dashboard, dash.id, dash.uuid)
-        if etag and "charts" in result:
-            etag = f"{etag}-{hash_from_str(json.dumps(result['charts']))}"
+        if etag:
+            # The body varies with the caller's accessible charts and with their
+            # locale (localized titles, humanized dates), so both feed the tag.
+            varying: dict[str, Any] = {"locale": str(get_locale())}
+            if "charts" in result:
+                varying["charts"] = result["charts"]
+            etag = f"{etag}-{hash_from_str(json.dumps(varying))}"
         return set_version_etag(self.response(200, result=result), etag)
 
     @expose("/<id_or_slug>/datasets", methods=("GET",))
