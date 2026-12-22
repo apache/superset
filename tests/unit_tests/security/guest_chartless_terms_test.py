@@ -47,7 +47,7 @@ _SAVED_METRIC = {
 _UNSAVED_COLUMN = {"expressionType": "SQL", "sqlExpression": "ssn", "label": "x"}
 _UNSAVED_METRIC = {"expressionType": "SQL", "sqlExpression": "MAX(ssn)", "label": "m"}
 #: A simple metric as the frontend sends it: ``sqlExpression`` is null.
-_SIMPLE_METRIC = {
+_SIMPLE_METRIC: dict[str, Any] = {
     "expressionType": "SIMPLE",
     "aggregate": "SUM",
     "column": {"column_name": "num"},
@@ -60,6 +60,7 @@ def _request(
     mocker: MockerFixture,
     *,
     columns: Optional[list[Any]] = None,
+    series_columns: Optional[list[Any]] = None,
     metrics: Optional[list[Any]] = None,
     orderby: Optional[list[Any]] = None,
     series_limit_metric: Any = None,
@@ -70,6 +71,7 @@ def _request(
     """A chartless guest request made from dashboard 10."""
     query = SimpleNamespace(
         columns=columns or [],
+        series_columns=series_columns or [],
         metrics=metrics or [],
         orderby=orderby or [],
         series_limit_metric=series_limit_metric,
@@ -169,6 +171,7 @@ def test_dataset_columns_and_count_need_no_dashboard(mocker: MockerFixture) -> N
         {"orderby": [[_SIMPLE_METRIC, False]]},
         {"series_limit_metric": _SIMPLE_METRIC},
         {"columns": [{"label": "name", "sqlExpression": None}]},
+        {"series_columns": [{"label": "name", "sqlExpression": None}]},
         {"columns": ["name"], "filter": [{"col": {"sqlExpression": None}}]},
     ],
 )
