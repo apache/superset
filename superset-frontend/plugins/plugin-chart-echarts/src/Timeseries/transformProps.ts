@@ -1713,14 +1713,21 @@ export default function transformProps(
         labelPosition,
       },
     );
+    // with a forecast the bars are predictions, not the data
     if (
       showAverageLine &&
+      !forecastEnabled &&
       transformedSeries?.type === 'bar' &&
       !derivedSeries &&
       legendState?.[displayName] !== false
     ) {
+      // each time offset is stacked on its own unless a dimension splits the stack
+      const stackId =
+        idxSelectedDimension >= 0
+          ? seriesStackIds[seriesIdx]
+          : String(transformedSeries.stack);
       averagedBars.push({
-        key: stack ? seriesStackIds[seriesIdx] : entryName,
+        key: stack ? stackId : entryName,
         data: unfilledData?.get(entry.name) ?? entry.data,
       });
     }
@@ -1821,7 +1828,8 @@ export default function transformProps(
 
   const average = getBarsAverage(averagedBars, isHorizontal);
   // a logarithmic axis has no position for zero or negative values
-  if (average !== undefined && !(logAxis && average <= 0)) {
+  const hasAverageLine = average !== undefined && !(logAxis && average <= 0);
+  if (hasAverageLine) {
     series.push(
       transformAverageLine(
         average,
@@ -1830,6 +1838,7 @@ export default function transformProps(
           ? percentFormatter
           : (getCustomFormatter(customFormatters, metrics) ?? defaultFormatter),
         theme,
+        height > TIMESERIES_CONSTANTS.compactChartHeight,
       ),
     );
   }
@@ -2518,8 +2527,11 @@ export default function transformProps(
   if (isHorizontal) {
     [xAxis, yAxis] = [yAxis, xAxis];
     [padding.bottom, padding.left] = [padding.left, padding.bottom];
-    // Increase right padding for horizontal bar charts to ensure value labels are visible
-    if (seriesType === EchartsTimeseriesSeriesType.Bar && showValue) {
+    // Increase right padding for horizontal bar charts to ensure value and average labels are visible
+    if (
+      seriesType === EchartsTimeseriesSeriesType.Bar &&
+      (showValue || hasAverageLine)
+    ) {
       padding.right = Math.max(
         padding.right || 0,
         TIMESERIES_CONSTANTS.horizontalBarLabelRightPadding,

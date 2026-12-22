@@ -427,7 +427,7 @@ const config: ControlPanelConfig = {
               renderTrigger: true,
               default: showAverageLine,
               description: t(
-                'Draw a dashed line at the average of all visible bars. Stacked bars count as their total.',
+                'Draw a dashed line at the average of all bars not hidden from the legend. Stacked bars count as their total. Not available with a forecast.',
               ),
             },
           },

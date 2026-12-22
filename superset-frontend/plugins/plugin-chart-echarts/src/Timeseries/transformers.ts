@@ -16,6 +16,7 @@
  * specific language governing permissions and limitations
  * under the License.
  */
+import { clamp, max, mean, min } from 'lodash-es';
 import { t } from '@apache-superset/core/translation';
 import {
   AnnotationData,
@@ -1012,16 +1013,22 @@ export function getBarsAverage(
   });
   // flat() skips the holes left by missing values
   const heights = Array.from(heightsByKey.values()).flat();
+  // floating point can push the mean of equal bars just past their height
   return heights.length
-    ? heights.reduce((sum, height) => sum + height, 0) / heights.length
+    ? clamp(mean(heights), min(heights)!, max(heights)!)
     : undefined;
 }
 
+/**
+ * Dashed line across the bars at their average: horizontal for vertical bars,
+ * vertical for horizontal bars.
+ */
 export function transformAverageLine(
   average: number,
   isHorizontal: boolean,
   formatter: ValueFormatter,
   theme: SupersetTheme,
+  showLabel: boolean,
 ): SeriesOption {
   return {
     id: 'average-line',
@@ -1030,8 +1037,11 @@ export function transformAverageLine(
     markLine: {
       silent: true,
       symbol: 'none',
+      // the default rounds the position to 2 decimals
+      precision: -1,
       lineStyle: { type: 'dashed', width: 2, color: theme.colorText },
       label: {
+        show: showLabel,
         // inside a vertical line the text would be rotated and cover the bars
         position: isHorizontal ? 'end' : 'insideEndTop',
         color: theme.colorText,

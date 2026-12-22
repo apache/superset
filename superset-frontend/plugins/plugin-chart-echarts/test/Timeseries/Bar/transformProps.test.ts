@@ -20,6 +20,7 @@ import {
   AxisType,
   ChartDataResponseResult,
   ChartProps,
+  ContributionType,
   DataRecord,
   SqlaFormData,
 } from '@superset-ui/core';
@@ -1274,8 +1275,10 @@ const getAverageLine = (
   {
     legendState,
     labelMap = {},
+    height,
   }: {
     legendState?: Record<string, boolean>;
+    height?: number;
     labelMap?: Record<string, string[]>;
   } = {},
 ) => {
@@ -1293,6 +1296,7 @@ const getAverageLine = (
       showAverageLine: true,
       ...formData,
     },
+    height,
     queriesData: [
       createTestQueryData(rows, {
         colnames,
@@ -1467,4 +1471,68 @@ test('split stack average line does not count a missing stack as an empty bar', 
 
   // East totals 40 every month, West totals 40 and 120
   expect(markLine.data).toEqual([{ yAxis: 56 }]);
+});
+
+test('average line keeps the exact position of small averages', () => {
+  const markLine = getAverageLine([
+    { month: 'Jan', sales: 0.002 },
+    { month: 'Feb', sales: 0.004 },
+  ]);
+
+  // ECharts rounds marker positions to 2 decimals unless precision is negative
+  expect(markLine.precision).toBe(-1);
+  expect(markLine.data).toEqual([{ yAxis: 0.003 }]);
+});
+
+test('average line never exceeds the tallest bar', () => {
+  const markLine = getAverageLine(
+    ['Jan', 'Feb', 'Mar'].map(month => ({ month, sales: 0.1 })),
+  );
+
+  expect(markLine.data).toEqual([{ yAxis: 0.1 }]);
+});
+
+test('average line is not drawn with a forecast', () => {
+  expect(
+    getAverageLine(
+      [
+        { month: 'Jan', sales: 100, sales__yhat: 90 },
+        { month: 'Feb', sales: 200, sales__yhat: 210 },
+      ],
+      { forecastEnabled: true },
+    ),
+  ).toBeUndefined();
+});
+
+test('average line counts the stack of each time offset as its own bar', () => {
+  const markLine = getAverageLine(
+    [{ month: 'Jan', '1 year ago, East': 0.1, '2 years ago, East': 0.2 }],
+    {
+      groupby: ['region'],
+      stack: StackControlsValue.Stack,
+      time_compare: ['1 year ago', '2 years ago'],
+      comparison_type: 'percentage',
+    },
+  );
+
+  expect(markLine.data[0].yAxis).toBeCloseTo(0.15);
+});
+
+test('average line label uses percentages in contribution mode', () => {
+  const markLine = getAverageLine(
+    [
+      { month: 'Jan', sales: 0.25 },
+      { month: 'Feb', sales: 0.75 },
+    ],
+    { contributionMode: ContributionType.Column },
+  );
+
+  expect(markLine.label.formatter).toBe('Average: 50%');
+});
+
+test.each([
+  [100, false],
+  [320, true],
+])('average line label on a %ipx high chart: %s', (height, show) => {
+  expect(getAverageLine(salesByMonth, {}, { height }).label.show).toBe(show);
 });
