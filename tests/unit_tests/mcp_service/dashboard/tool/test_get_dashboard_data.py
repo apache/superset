@@ -1536,3 +1536,30 @@ async def test_dashboard_data_carries_saved_chart_labels_end_to_end(
         data = await _call(client, {"identifier": 6})
 
     assert data["charts"][0]["column_labels"] == {"sum__net": "Net Revenue (USD)"}
+
+
+def test_probe_proven_complete_chart_at_fetch_limit_stays_complete() -> None:
+    """A chart whose probe row did not come back is complete even at the limit."""
+    from superset.mcp_service.chart.tool.get_chart_data import (
+        _RowProbe,
+        _with_query_post_processing,
+    )
+    from superset.mcp_service.dashboard.schemas import GetDashboardDataRequest
+    from superset.mcp_service.dashboard.tool.get_dashboard_data import (
+        _summarize_chart_data,
+    )
+
+    rows = [{"value": i} for i in range(10)]
+    result = _with_query_post_processing(
+        _chart_data(1, "Exactly full", rows=rows),
+        SimpleNamespace(queries=[SimpleNamespace(row_limit=10, post_processing=[])]),
+        [{"data": rows, "rowcount": 10, "sql_rowcount": 10}],
+        probes={0: _RowProbe(row_limit=10, probe_limit=11, hit=False)},
+    )
+    assert result.truncated is False
+
+    summary = _summarize_chart_data(
+        result, None, GetDashboardDataRequest(identifier=1, fetch_row_limit=10)
+    )
+    assert summary.truncated is False
+    assert summary.total_rows == 10
