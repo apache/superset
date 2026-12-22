@@ -14,6 +14,7 @@
 # KIND, either express or implied.  See the License for the
 # specific language governing permissions and limitations
 # under the License.
+import dataclasses
 import logging
 import math
 import time
@@ -53,10 +54,15 @@ from superset.exceptions import (
     SupersetGenericDBErrorException,
     SupersetSecurityException,
 )
+from superset.explorables.capabilities import (
+    declared_capabilities,
+    ExplorableCapabilities,
+    project_operation_flags,
+)
 from superset.extensions import cache_manager
 from superset.models.sql_lab import Query
 from superset.semantic_layers.access import SemanticLayersDisabledError
-from superset.semantic_layers.capabilities import supported_view_features
+from superset.semantic_layers.capabilities import supported_view_feature_names
 from superset.semantic_layers.dimension_resolution import (
     AmbiguousDimensionError,
     dimension_support,
@@ -72,7 +78,12 @@ from superset.semantic_layers.exceptions import (
 from superset.semantic_layers.execution import user_cache_partition
 from superset.semantic_layers.mapper import SUPPORTED_FILTER_OPERATORS
 from superset.semantic_layers.models import SemanticView
-from superset.superset_typing import FlaskResponse
+from superset.superset_typing import FlaskResponse, TimeWindow
+from superset.time_range_limits.enforcement import column_values_window
+from superset.time_range_limits.policy import (
+    TimeRangeLimitError,
+    TimeRangeLimitsUnavailableError,
+)
 from superset.utils import json
 from superset.utils.cache import is_null_cache, skip_oversized_cache_value
 from superset.utils.cache_keys import add_impersonation_cache_key_if_needed
@@ -201,6 +212,7 @@ def get_cached_column_values(
     search: str | None = None,
     selection_version: str | None = None,
     force: bool = False,
+    time_window: TimeWindow | None = None,
 ) -> tuple[list[Any], bool]:
     """Return a column's distinct values through the shared ``data_cache`` entry.
 
@@ -219,7 +231,8 @@ def get_cached_column_values(
     stripped, with ``None`` for "no search", so equal queries produce equal keys.
 
     Returns ``(values, cache_hit)``. ``force`` skips the read and refreshes
-    the entry.
+    the entry. ``time_window`` (column, start, end) bounds the values by time,
+    see ``column_values_window``; it is part of the key only when set.
     """
     cache_key: str = _column_values_cache_key(
         datasource,
@@ -234,6 +247,17 @@ def get_cached_column_values(
             "denorm": denormalize_column,
             "elements": array_elements,
             "q": search,
+            **(
+                {
+                    "time_window": [
+                        time_window[0],
+                        time_window[1].isoformat(),
+                        time_window[2].isoformat(),
+                    ]
+                }
+                if time_window is not None
+                else {}
+            ),
         },
     )
     timeout: int = datasource.cache_timeout or app.config.get(
@@ -255,6 +279,7 @@ def get_cached_column_values(
         denormalize_column=denormalize_column,
         array_elements=array_elements,
         search=search,
+        time_window=time_window,
     )
 
     # Warn before caching very large payloads (high-cardinality columns)
@@ -523,6 +548,16 @@ class DatasourceRestApi(BaseSupersetApi):
         #   for SDK-default providers to preserve their legacy key bytes.
         force: bool = parse_boolean_string(request.args.get("force"))
         try:
+            time_window = column_values_window(datasource)
+        except (TimeRangeLimitError, TimeRangeLimitsUnavailableError) as ex:
+            return self.response(
+                ex.status,
+                errors=[
+                    dataclasses.asdict(error)
+                    for error in sanitize_superset_errors([ex.error])
+                ],
+            )
+        try:
             payload, cache_hit = get_cached_column_values(
                 datasource,
                 column_name=column_name,
@@ -532,6 +567,7 @@ class DatasourceRestApi(BaseSupersetApi):
                 search=search,
                 selection_version=selection_version,
                 force=force,
+                time_window=time_window,
             )
         except (SemanticLayerQueryRejectedError, SemanticLayerExecutionError) as ex:
             return self.response(ex.status, message=ex.message)
@@ -1041,9 +1077,17 @@ class DatasourceRestApi(BaseSupersetApi):
                     advisory = datasource.advisory_dimension_names(
                         selected_dimensions, dimension_grains
                     )
-                result["compatible_metrics"] = datasource.get_compatible_metrics(
-                    selected_metrics, advisory, dimension_grains
-                )
+                # Unknown or already-spent evidence replaces the member lists
+                # below, so the metrics lookup would be discarded. The dimension
+                # lookup still runs because it feeds dimension_support.
+                if (
+                    evidence is None
+                    or evidence.quality != "unknown"
+                    and evidence.valid_for_ms > 0
+                ):
+                    result["compatible_metrics"] = datasource.get_compatible_metrics(
+                        selected_metrics, advisory, dimension_grains
+                    )
                 support: dict[str, DimensionSupport] = {
                     dimension.name: dimension_support(dimension)
                     for dimension in datasource.get_compatible_dimension_metadata(
@@ -1311,6 +1355,14 @@ class DatasourceRestApi(BaseSupersetApi):
             )
         except SupersetSecurityException as ex:
             return self.response(403, message=ex.message)
+        except (TimeRangeLimitError, TimeRangeLimitsUnavailableError) as ex:
+            return self.response(
+                ex.status,
+                errors=[
+                    dataclasses.asdict(error)
+                    for error in sanitize_superset_errors([ex.error])
+                ],
+            )
         except (ValueError, QueryObjectValidationError) as ex:
             return self.response_400(message=str(ex))
         except CommandException as ex:
@@ -1377,6 +1429,25 @@ class DatasourceRestApi(BaseSupersetApi):
                     properties:
                       result:
                         type: object
+                        properties:
+                          capabilities:
+                            type: object
+                            properties:
+                              operations:
+                                type: array
+                                description: >-
+                                  Optional declared host operations, not access
+                                  grants. Absent preserves legacy behavior;
+                                  an empty array declares no operations.
+                                  Clients must ignore unrecognized values.
+                                items:
+                                  type: string
+                                  enum:
+                                    - RAW_ROWS
+                                    - ADHOC_METRICS
+                                    - ROW_SAMPLE
+                                    - FILTERED_ROWS
+                                    - SQL_HANDOFF
             400:
               $ref: '#/components/responses/400'
             401:
@@ -1405,16 +1476,24 @@ class DatasourceRestApi(BaseSupersetApi):
                 if is_semantic_view
                 else {op.value for op in FilterOperator}
             )
-            features: list[str] = sorted(
-                feature.value
-                for feature in supported_view_features(
-                    getattr(
-                        getattr(datasource, "implementation", None), "features", None
+            result: dict[str, Any] = dict(datasource.data)
+            declaration: ExplorableCapabilities | None = declared_capabilities(
+                datasource
+            )
+            features: list[str] = (
+                sorted(declaration.features)
+                if declaration is not None and declaration.features is not None
+                else sorted(
+                    supported_view_feature_names(
+                        getattr(
+                            getattr(datasource, "implementation", None),
+                            "features",
+                            None,
+                        )
                     )
                 )
             )
-            result = dict(datasource.data)
-            result["capabilities"] = {
+            capabilities: dict[str, Any] = {
                 "is_rls_supported": datasource.is_rls_supported,
                 "query_language": datasource.query_language,
                 "supports_samples": getattr(datasource, "supports_samples", True),
@@ -1428,6 +1507,15 @@ class DatasourceRestApi(BaseSupersetApi):
                 "supported_operators": sorted(supported_operators),
                 "features": features,
             }
+            if declaration is not None:
+                capabilities["operations"] = declaration.names
+                project_operation_flags(capabilities, declaration)
+                project_operation_flags(result, declaration)
+                if declaration.supported_operators is not None:
+                    capabilities["supported_operators"] = sorted(
+                        declaration.supported_operators
+                    )
+            result["capabilities"] = capabilities
             return self.response(200, result=result)
         except SupersetSecurityException as ex:
             return self.response(403, message=ex.message)

@@ -225,14 +225,7 @@ test('renders new component', () => {
 
 ### Required Checks
 
-All PRs must pass:
-
-- `Python Tests` - Backend unit/integration tests
-- `Frontend Tests` - JavaScript/TypeScript tests
-- `Linting` - Code style checks
-- `Type Checking` - MyPy and TypeScript
-- `License Check` - Apache license headers
-- `Documentation Build` - Docs compile successfully
+The required checks are set in `.asf.yaml`. Which suites run depends on the files your PR changes, and any label containing `hold` blocks the merge until it is removed. [CI and Merge Labels](./ci-and-labels.md) lists the checks and explains the hold labels, first-time contributor approvals and re-runs.
 
 ### Common CI Failures
 

@@ -10,7 +10,7 @@
     "supportsSubqueries": 81,
     "supportsDynamicSchema": 32,
     "supportsCatalog": 21,
-    "averageScore": 54,
+    "averageScore": 55,
     "maxScore": 201,
     "byCategory": {
       "Cloud - AWS": [
@@ -514,9 +514,9 @@
       "get_metrics": false,
       "where_latest_partition": false,
       "expand_data": false,
-      "query_cost_estimation": false,
+      "query_cost_estimation": true,
       "sql_validation": false,
-      "score": 44,
+      "score": 54,
       "max_score": 201,
       "documentation": {
         "description": "Amazon Redshift is a fully managed data warehouse service.",
@@ -4243,9 +4243,9 @@
           {
             "name": "Arrow Flight (Dremio Software)",
             "pypi_package": "sqlalchemy_dremio",
-            "connection_string": "dremio+flight://{username}:{password}@{host}:32010/{schema}?UseEncryption=false",
+            "connection_string": "dremio+flight://{username}:{password}@{host}:32010/{schema}?UseEncryption=true",
             "is_recommended": true,
-            "notes": "For self-hosted Dremio. 32010 is Dremio's default Arrow Flight port. Set UseEncryption=true if TLS is enabled."
+            "notes": "For self-hosted Dremio. 32010 is Dremio's default Arrow Flight port. Set UseEncryption=false only if TLS is not enabled on the Flight endpoint."
           },
           {
             "name": "Arrow Flight (Dremio Cloud)",
@@ -8485,6 +8485,9 @@
         "pypi_packages": ["shillelagh[gsheetsapi]"],
         "connection_string": "shillelagh://",
         "notes": "Shillelagh uses virtual tables to query external data sources. Google Sheets requires OAuth credentials configured.",
+        "warnings": [
+          "The Generic JSON adapter (shillelagh[genericjsonapi]) needs the python-jsonpath package. If the unrelated jsonpath package is installed, it takes over the same module name and queries fail with a jsonpath error. Run pip uninstall jsonpath, then reinstall shillelagh[genericjsonapi]."
+        ],
         "category": "Other Databases"
       },
       "engine": "shillelagh",
@@ -8654,7 +8657,7 @@
       "get_metrics": false,
       "where_latest_partition": false,
       "expand_data": false,
-      "query_cost_estimation": false,
+      "query_cost_estimation": true,
       "sql_validation": false,
       "score": 82,
       "max_score": 201,
@@ -8686,6 +8689,21 @@
             "description": "Use RSA key pair instead of password",
             "requirements": "Key pair must be generated and public key registered in Snowflake",
             "notes": "Merge multi-line private key to one line with \\n between lines."
+          },
+          {
+            "name": "OAuth 2.0",
+            "description": "Run each user's queries with their own Snowflake OAuth token",
+            "requirements": "A Snowflake custom OAuth security integration whose OAUTH_REDIRECT_URI is Superset's redirect URI (/api/v1/database/oauth2/ by default), and 'Impersonate logged in user' turned on for the connection",
+            "secure_extra": {
+              "oauth2_client_info": {
+                "id": "<client_id>",
+                "secret": "<client_secret>",
+                "scope": "session:role:<role> refresh_token",
+                "authorization_request_uri": "https://<account>.snowflakecomputing.com/oauth/authorize",
+                "token_request_uri": "https://<account>.snowflakecomputing.com/oauth/token-request"
+              }
+            },
+            "notes": "Enter the client details under 'OAuth2 client information' in the connection dialog, or configure a deployment-wide client in DATABASE_OAUTH2_CLIENTS['Snowflake']. Not used for queries run outside a web request (such as alert queries and async chart queries), which connect with the connection's own credentials."
           }
         ],
         "notes": "Schema is not required in connection string. Ensure user has privileges for all databases/schemas/tables/views/warehouses.",

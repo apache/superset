@@ -26,7 +26,10 @@ from superset.key_value.exceptions import (
     KeyValueParseKeyError,
 )
 from superset.key_value.utils import decode_permalink_id
-from superset.sqllab.permalink.exceptions import SqlLabPermalinkGetFailedError
+from superset.sqllab.permalink.exceptions import (
+    SqlLabPermalinkGetFailedError,
+    SqlLabPermalinkInvalidKeyError,
+)
 from superset.sqllab.permalink.types import SqlLabPermalinkValue
 
 logger = logging.getLogger(__name__)
@@ -52,11 +55,12 @@ class GetSqlLabPermalinkCommand(BaseSqlLabPermalinkCommand):
             if value:
                 return value
             return None
+        except KeyValueParseKeyError as ex:
+            raise SqlLabPermalinkInvalidKeyError() from ex
         except (
             DatasetNotFoundError,
             KeyValueCodecDecodeException,
             KeyValueGetFailedError,
-            KeyValueParseKeyError,
         ) as ex:
             raise SqlLabPermalinkGetFailedError(message=ex.message) from ex
 
