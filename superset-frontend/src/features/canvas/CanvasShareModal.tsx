@@ -94,7 +94,11 @@ export default function CanvasShareModal({
   // from the canvas itself, or from a caller that carried them.
   const viewersKnown = loaded || viewers !== undefined;
 
-  const addDangerViewersToast = (errMsg: string) =>
+  // Mirrors what `createErrorHandler` hands its callback: a parsed error is
+  // not always a plain string.
+  const addDangerViewersToast = (
+    errMsg?: string | Record<string, string[] | string>,
+  ) =>
     addDangerToast(
       t('There was an issue loading access for %s: %s', canvasTitle, errMsg),
     );
