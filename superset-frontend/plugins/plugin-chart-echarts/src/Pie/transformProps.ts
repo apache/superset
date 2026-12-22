@@ -282,6 +282,7 @@ export default function transformProps(
     columnFormats = {},
     currencyFormats = {},
     currencyCodeColumn,
+    verboseMap = {},
   } = datasource;
   const [{ data: rawData = [], detected_currency: detectedCurrency }] =
     queriesData;
@@ -325,6 +326,7 @@ export default function transformProps(
   const refs: Refs = {};
   const metricLabel = getMetricLabel(metric);
   const contributionLabel = getContributionLabel(metricLabel);
+  const metricDisplayLabel = verboseMap[metricLabel] ?? metricLabel;
   const groupbyLabels = groupby.map(getColumnLabel);
   const minShowLabelAngle = (showLabelsThreshold || 0) * 3.6;
 
@@ -703,7 +705,7 @@ export default function transformProps(
           return tooltipHtml(otherTooltipData, name);
         }
         return tooltipHtml(
-          [[metricLabel, formattedValue, formattedPercent]],
+          [[metricDisplayLabel, formattedValue, formattedPercent]],
           name,
         );
       },

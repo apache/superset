@@ -30,6 +30,7 @@ from superset import is_feature_enabled, security_manager
 from superset.commands.base import BaseCommand, UpdateMixin
 from superset.commands.dataset.exceptions import (
     DatabaseNotFoundValidationError,
+    DatasetColumnDateFormatValidationError,
     DatasetColumnNotFoundValidationError,
     DatasetColumnsDuplicateValidationError,
     DatasetColumnsExistsValidationError,
@@ -57,7 +58,7 @@ from superset.connectors.sqla.partition_mapping import (
     validate_partition_mapping,
     validate_transform,
 )
-from superset.daos.dataset import DatasetDAO
+from superset.daos.dataset import DatasetDAO, find_invalid_date_format_column
 from superset.datasets.schemas import (
     FolderSchema,
     get_default_time_filter,
@@ -182,6 +183,7 @@ class UpdateDatasetCommand(UpdateMixin, BaseCommand):
 
         self._validate_dataset_source(exceptions)
         self._validate_semantics(exceptions)
+        self._validate_date_formats(exceptions)
         self._validate_default_time_filter(exceptions)
         if (
             self._delete_metric_ids is not None
@@ -499,6 +501,31 @@ class UpdateDatasetCommand(UpdateMixin, BaseCommand):
             except ValidationError as ex:
                 exceptions.append(ex)
 
+    def _validate_date_formats(self, exceptions: list[ValidationError]) -> None:
+        """
+        Check column date formats against the dataset's database.
+
+        The request schema has no database, so it accepts any well-formed
+        ``python_date_format``; a non-ISO one is only valid on a string column
+        whose engine parses it. The database is the one this update moves the
+        dataset to, if any. A request without ``columns`` keeps the stored
+        ones, which then move with it and are checked too; a ``columns`` list
+        replaces them.
+        """
+        model = cast(SqlaTable, self._model)
+        new_database = self._properties.get("database")
+        has_columns = "columns" in self._properties
+        if not has_columns and new_database is None:
+            return
+        if name := find_invalid_date_format_column(
+            model,
+            self._properties.get("columns") or [],
+            new_database or model.database,
+            include_stored=not has_columns,
+            match_by_id=not self.override_columns,
+        ):
+            exceptions.append(DatasetColumnDateFormatValidationError(name))
+
     def _validate_columns(
         self, columns: list[dict[str, Any]], exceptions: list[ValidationError]
     ) -> None:
@@ -560,7 +587,9 @@ class UpdateDatasetCommand(UpdateMixin, BaseCommand):
         # to the resolved `Database` model when the user is repointing the
         # dataset; otherwise the key is absent and we fall back to the
         # currently-bound database on the model.
-        database = self._properties.get("database") or self._model.database
+        database = (
+            self._properties.get("database") or cast(SqlaTable, self._model).database
+        )
         catalog = self._properties.get("catalog", self._model.catalog)
         schema = self._properties.get("schema", self._model.schema)
 
@@ -677,7 +706,9 @@ class UpdateDatasetCommand(UpdateMixin, BaseCommand):
             ):
                 partition_mapped_column = None
 
-        database = self._properties.get("database") or self._model.database
+        database = (
+            self._properties.get("database") or cast(SqlaTable, self._model).database
+        )
         catalog = self._properties.get("catalog", self._model.catalog)
         schema = self._properties.get("schema", self._model.schema)
 
@@ -937,7 +968,9 @@ class UpdateDatasetCommand(UpdateMixin, BaseCommand):
         validator used for stored column and metric expressions.
         """
         self._model = cast(SqlaTable, self._model)
-        database = self._properties.get("database") or self._model.database
+        database = (
+            self._properties.get("database") or cast(SqlaTable, self._model).database
+        )
         catalog = self._properties.get("catalog", self._model.catalog)
         schema = self._properties.get("schema", self._model.schema)
         try:

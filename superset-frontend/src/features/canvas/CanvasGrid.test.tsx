@@ -388,10 +388,41 @@ test('a press inside a group drags the widget, not the group', () => {
   // would start a gesture, the outer one would win the pointer, and the
   // group would move instead of the chart.
   const place = jest.fn();
-  renderGrid(emptyScopeValues(), jest.fn(), result, place, true);
+  const { container } = renderGrid(
+    emptyScopeValues(),
+    jest.fn(),
+    result,
+    place,
+    true,
+  );
 
   const group = screen.getByRole('region', { name: 'group' });
   const inner = group.querySelector('.canvas-interactive') as HTMLElement;
+
+  // jsdom lays nothing out, so say where the grids are. The drag stays inside
+  // the group's band, and a box of no height is a band the pointer is never
+  // in -- the drop would read as leaving the group for the canvas below it.
+  const box = (el: HTMLElement, bottom: number) =>
+    Object.defineProperty(el, 'getBoundingClientRect', {
+      configurable: true,
+      value: () => ({
+        left: 0,
+        top: 0,
+        right: 1000,
+        bottom,
+        width: 1000,
+        height: bottom,
+        x: 0,
+        y: 0,
+        toJSON: () => ({}),
+      }),
+    });
+  const [root, nested] = Array.from(
+    container.querySelectorAll('[data-test="canvas-grid-surface"]'),
+  ) as HTMLElement[];
+  box(root, 800);
+  box(nested, 400);
+  box(container.querySelector('[data-node-id="g"]') as HTMLElement, 400);
 
   // Downwards: the group is full width, so a sideways drag cannot move it and
   // would never commit, hiding the very thing this guards.
@@ -575,6 +606,85 @@ test('a widget dragged out of a group moves into the grid it was dropped on', ()
     // Twelve columns, not six: half of the group's twelve carried across as
     // half of the root's twenty-four. Keeping the number would halve it on
     // screen; keeping the proportion is what the drop promised.
+    { col: 1, row: 12, colSpan: 12, rowSpan: 1 },
+    'drag',
+  );
+});
+
+test('a widget dropped below the last row lands on the canvas, not in its group', () => {
+  // The canvas is only as tall as the rows its widgets fill, so the page
+  // below its last row sat outside every grid's box -- and a widget let go
+  // there was found to be over no grid at all. The drag then went on reading
+  // the gesture as a move inside the group the widget came from, so it stayed
+  // in the group and the group stretched down to hold it, instead of the
+  // widget becoming the canvas's new last row.
+  const place = jest.fn();
+  const move = jest.fn();
+  const { container } = render(
+    <CanvasGrid
+      canvasId={7}
+      result={result}
+      values={emptyScopeValues()}
+      onValueChange={jest.fn()}
+      layout={layoutWith(result, { place, move })}
+      editable
+    />,
+  );
+
+  const [root, inner] = Array.from(
+    container.querySelectorAll('[data-test="canvas-grid-surface"]'),
+  ) as HTMLElement[];
+  const box = (el: HTMLElement, top: number, bottom: number) =>
+    Object.defineProperty(el, 'getBoundingClientRect', {
+      configurable: true,
+      value: () => ({
+        left: 0,
+        top,
+        right: 1000,
+        bottom,
+        width: 1000,
+        height: bottom - top,
+        x: 0,
+        y: top,
+        toJSON: () => ({}),
+      }),
+    });
+  // The group is the canvas's last row, so the two end at the same edge and
+  // there is nothing at all below them.
+  box(root, 0, 400);
+  box(inner, 200, 400);
+  box(container.querySelector('[data-node-id="g"]') as HTMLElement, 200, 400);
+
+  const group = screen.getByRole('region', { name: 'group' });
+  const handle = group.querySelector(
+    '[data-test="canvas-drag-handle"]',
+  ) as HTMLElement;
+  fireEvent(
+    handle,
+    new TestPointerEvent('pointerdown', {
+      button: 0,
+      clientX: 100,
+      clientY: 300,
+    }),
+  );
+  // Past the bottom of the canvas itself.
+  fireEvent(
+    handle,
+    new TestPointerEvent('pointermove', { clientX: 100, clientY: 700 }),
+  );
+  fireEvent(
+    handle,
+    new TestPointerEvent('pointerup', { clientX: 100, clientY: 700 }),
+  );
+
+  expect(place).not.toHaveBeenCalled();
+  expect(move).toHaveBeenCalledTimes(1);
+  expect(move).toHaveBeenCalledWith(
+    'c1',
+    'root',
+    // Last in the root's reading order: it was let go below everything.
+    5,
+    // Below the last row the canvas had, which is what makes it the new one.
     { col: 1, row: 12, colSpan: 12, rowSpan: 1 },
     'drag',
   );
