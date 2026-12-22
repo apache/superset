@@ -679,6 +679,63 @@ def test_theme_defaults_seed_tooltip_component_tokens() -> None:
     assert dark_components["Tooltip"] == expected
 
 
+def _relative_luminance(color: str) -> float:
+    """WCAG 2.2 relative luminance of a ``#rrggbb`` color."""
+    channels = [int(color[index : index + 2], 16) / 255 for index in (1, 3, 5)]
+    linear = [
+        channel / 12.92 if channel <= 0.03928 else ((channel + 0.055) / 1.055) ** 2.4
+        for channel in channels
+    ]
+    return 0.2126 * linear[0] + 0.7152 * linear[1] + 0.0722 * linear[2]
+
+
+def _contrast_ratio(foreground: str, background: str) -> float:
+    """WCAG 2.2 contrast ratio between two opaque ``#rrggbb`` colors."""
+    luminances = sorted(
+        (_relative_luminance(foreground), _relative_luminance(background))
+    )
+    return (luminances[1] + 0.05) / (luminances[0] + 0.05)
+
+
+def test_theme_seed_colors_are_pinned() -> None:
+    """
+    The brand colors of the built-in themes, which the frontend contrast guard
+    (``superset-frontend/src/theme/tests/defaultThemeContrast.test.tsx``)
+    measures. That guard runs in an image that holds only the frontend tree, so
+    it carries the same values as constants; this test is what keeps the two
+    from drifting apart. The dark theme has its own pins because the default
+    theme's colors are darkened for a white background.
+    """
+    from superset import config
+
+    default_token = config.THEME_DEFAULT["token"]
+    assert default_token is not None
+    assert default_token["colorPrimary"] == "#227e9a"
+    assert default_token["colorLink"] == "#227e9a"
+    assert default_token["colorError"] == "#d72338"
+
+    assert config.THEME_DARK is not None
+    dark_token = config.THEME_DARK["token"]
+    assert dark_token is not None
+    assert dark_token["colorPrimary"] == "#2893B3"
+    assert dark_token["colorLink"] == "#2893B3"
+    assert dark_token["colorError"] == "#e04355"
+
+
+@pytest.mark.parametrize("token", ["colorPrimary", "colorLink", "colorError"])
+def test_theme_default_seed_colors_meet_text_contrast(token: str) -> None:
+    """
+    WCAG 2.2 SC 1.4.3 asks 4.5:1 of normal text. The default theme draws white
+    button labels on ``colorPrimary`` and link and error text on the page
+    background, so each of these colors has to reach 4.5:1 against white.
+    """
+    from superset import config
+
+    default_token = config.THEME_DEFAULT["token"]
+    assert default_token is not None
+    assert _contrast_ratio(default_token[token], "#ffffff") >= 4.5
+
+
 def test_smtp_ssl_server_auth_defaults_to_true() -> None:
     """
     The shipped default for SMTP_SSL_SERVER_AUTH validates the SMTP server's

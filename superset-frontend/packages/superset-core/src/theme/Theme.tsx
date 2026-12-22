@@ -19,7 +19,7 @@
 /* eslint-disable react-prefer-function-component/react-prefer-function-component */
 // eslint-disable-next-line no-restricted-syntax
 import React from 'react';
-import { theme as antdThemeImport, ConfigProvider } from 'antd';
+import { theme as antdThemeImport } from 'antd';
 import {
   ThemeProvider,
   CacheProvider as EmotionCacheProvider,
@@ -27,6 +27,7 @@ import {
 import createCache from '@emotion/cache';
 import { mergeWith } from 'lodash-es';
 import { GlobalStyles } from './GlobalStyles';
+import { ThemedConfigProvider } from './ThemedConfigProvider';
 import {
   AntdThemeConfig,
   AnyThemeConfig,
@@ -303,9 +304,9 @@ export class Theme {
       <EmotionCacheProvider value={themeState.emotionCache}>
         <ThemeProvider theme={themeState.theme}>
           <GlobalStyles />
-          <ConfigProvider theme={themeState.antdConfig}>
+          <ThemedConfigProvider antdConfig={themeState.antdConfig}>
             {children}
-          </ConfigProvider>
+          </ThemedConfigProvider>
         </ThemeProvider>
       </EmotionCacheProvider>
     );
