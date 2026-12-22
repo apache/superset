@@ -36,6 +36,7 @@ import {
   CSRF_ERROR_TYPE,
   DEFAULT_APP_ROOT,
   DEFAULT_FETCH_RETRY_OPTIONS,
+  NO_FETCH_RETRY_OPTIONS,
   HTTP_STATUS_BAD_REQUEST,
   HTTP_STATUS_UNAUTHORIZED,
 } from './constants';
@@ -213,6 +214,10 @@ export default class SupersetClientClass {
   /**
    * POST request that returns a blob for file downloads.
    * Unlike postForm, this uses AJAX so errors can be caught and handled.
+   *
+   * File downloads are never retried automatically: each attempt reruns the
+   * full export on the server, so a failed export would otherwise run several
+   * times before the user sees the error.
    * @param endpoint - API endpoint
    * @param payload - Request payload
    * @returns Promise resolving to Response with blob
@@ -227,6 +232,7 @@ export default class SupersetClientClass {
       postPayload: payload,
       parseMethod: 'raw',
       stringify: false,
+      fetchRetryOptions: NO_FETCH_RETRY_OPTIONS,
     });
   }
 
