@@ -38,7 +38,7 @@ from superset_core.widgets import (
 )
 
 from superset.daos.dataset import DatasetDAO
-from superset.exceptions import SupersetSecurityException
+from superset.exceptions import SupersetException, SupersetSecurityException
 from superset.utils.core import FilterOperator
 from superset.widgets.controls import (
     AgGridTableControls,
@@ -284,7 +284,8 @@ def _readable_dataset(
 )
 class FilterSelect(Widget):
     """
-    A leaf ``filter.*`` widget: reads ``datasetId``/``column`` and, at
+    A leaf ``filter.*`` widget: reads ``datasetId`` or ``semanticViewId``
+    and ``column`` and, at
     render time, either the author's static ``options`` or the column's own
     distinct values. Its live selection travels over the widget event bus
     (``dashboard.emit``/``getValue``), not ``props`` — see the frontend
@@ -298,9 +299,13 @@ class FilterSelect(Widget):
             "Select an accessible ID with list_datasets; "
             "choices are not enumerated here."
         ),
-        "column": (
-            "Discover filterable columns with get_dataset_info; "
+        "semanticViewId": (
+            "Select an accessible ID with list_semantic_views; "
             "choices are not enumerated here."
+        ),
+        "column": (
+            "Discover filterable columns with get_dataset_info, or a semantic "
+            "view's dimensions with list_metrics; choices are not enumerated here."
         ),
     }
     # Not filterable: its options are the column's distinct values, which other
@@ -346,6 +351,42 @@ class FilterSelect(Widget):
         node["x-enumNames"] = [dataset.name for dataset in datasets]
 
     @staticmethod
+    def _populate_semantic_views(
+        _schema: dict[str, Any],
+        node: dict[str, Any],
+        parsed: BaseModel | None,
+        _series: list[str],
+        _upstream: dict[str, Any],
+    ) -> None:
+        """
+        Populate the semantic view picker with the views the caller can read,
+        up to ``MAX_DATASET_CHOICES`` plus the one already chosen, as the
+        dataset picker is; empty while semantic layers are disabled.
+        """
+        # pylint: disable=import-outside-toplevel
+        from superset.daos.semantic_layer import SemanticViewDAO
+        from superset.semantic_layers.access import is_semantic_layers_enabled
+
+        node["enum"] = []
+        node["x-enumNames"] = []
+        if parsed is None or not is_semantic_layers_enabled():
+            return
+        views = SemanticViewDAO.find_accessible_summaries(
+            search=None, offset=0, limit=FilterSelect.MAX_DATASET_CHOICES
+        )
+        chosen = getattr(parsed, "semantic_view_id", None)
+        if chosen and chosen not in {view.id for view in views}:
+            if view := SemanticViewDAO.find_by_id(chosen):
+                try:
+                    view.raise_for_access()
+                except SupersetSecurityException:
+                    view = None
+            if view is not None:
+                views = [*views, view]
+        node["enum"] = [view.id for view in views]
+        node["x-enumNames"] = [view.name for view in views]
+
+    @staticmethod
     def _populate_columns(
         _schema: dict[str, Any],
         node: dict[str, Any],
@@ -353,11 +394,33 @@ class FilterSelect(Widget):
         _series: list[str],
         _upstream: dict[str, Any],
     ) -> None:
-        if dataset := _readable_dataset(node, parsed, "filter.select"):
+        view_id = getattr(parsed, "semantic_view_id", None) if parsed else None
+        if view_id:
+            node["enum"] = FilterSelect._semantic_dimensions(view_id)
+        elif dataset := _readable_dataset(node, parsed, "filter.select"):
             node["enum"] = dataset.filterable_column_names
+
+    @staticmethod
+    def _semantic_dimensions(view_id: int) -> list[str]:
+        """The filterable dimensions of a semantic view the caller can read."""
+        # pylint: disable=import-outside-toplevel
+        from superset.daos.datasource import DatasourceDAO
+        from superset.utils.core import DatasourceType
+
+        try:
+            view = DatasourceDAO.get_datasource(DatasourceType.SEMANTIC_VIEW, view_id)
+            view.raise_for_access()
+        except (SupersetException, SupersetSecurityException):
+            logger.info(
+                "Not enriching filter.select column enum for semantic view %s",
+                view_id,
+            )
+            return []
+        return list(view.column_names)
 
     enrichers: ClassVar[dict[str, EnricherFn]] = {
         "datasetId": _populate_datasets,
+        "semanticViewId": _populate_semantic_views,
         "column": _populate_columns,
     }
 

@@ -173,7 +173,25 @@ def test_import_dashboards_versioned_export(import_dashboards_command, app_conte
     assert response.exit_code == 0
     expected_contents = {"dashboards.json": '{"hello": "world"}'}
     import_dashboards_command.assert_called_with(
-        expected_contents, overwrite=True, ignore_unknown_fields=False
+        expected_contents,
+        overwrite=True,
+        overwrite_all=False,
+        adjust_time_ranges=False,
+        ignore_unknown_fields=False,
+    )
+
+    response = runner.invoke(
+        superset.cli.importexport.import_dashboards,
+        ("-p", "dashboards.json", "-u", "admin", "--adjust-time-ranges"),
+    )
+
+    assert response.exit_code == 0
+    import_dashboards_command.assert_called_with(
+        expected_contents,
+        overwrite=True,
+        overwrite_all=False,
+        adjust_time_ranges=True,
+        ignore_unknown_fields=False,
     )
 
     # write ZIP file
@@ -190,7 +208,11 @@ def test_import_dashboards_versioned_export(import_dashboards_command, app_conte
     assert response.exit_code == 0
     expected_contents = {"dashboard.yaml": "hello: world"}
     import_dashboards_command.assert_called_with(
-        expected_contents, overwrite=True, ignore_unknown_fields=False
+        expected_contents,
+        overwrite=True,
+        overwrite_all=False,
+        adjust_time_ranges=False,
+        ignore_unknown_fields=False,
     )
 
 
@@ -221,6 +243,8 @@ def test_import_dashboards_ignore_unknown_fields(
     import_dashboards_command.assert_called_with(
         {"dashboards.json": '{"hello": "world"}'},
         overwrite=True,
+        overwrite_all=False,
+        adjust_time_ranges=False,
         ignore_unknown_fields=True,
     )
     assert "databases/db.yaml: cluster" in response.output
