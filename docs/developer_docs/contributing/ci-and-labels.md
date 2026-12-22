@@ -52,6 +52,8 @@ A hold label added by hand only blocks the merge once that run starts and writes
 
 [`hold-label-ci-gate.yml`](https://github.com/apache/superset/blob/master/.github/workflows/hold-label-ci-gate.yml) saves runners around holds: adding a hold label by hand cancels the PR's in-progress runs, new pushes to a PR that still carries one get their runs cancelled as well, and removing the last one re-runs the cancelled ones. The `hold:audit-*` labels the labeler adds don't cancel anything, on the label or on later pushes, so CI keeps running on those PRs. When they are the only holds left, they don't stop that re-run either, unless the label that came off is itself a `hold:audit-*` one: then every hold has to be gone. Runs that another open PR with the same head still needs are left alone. On a PR from a fork the gate's token is read-only, so it can't cancel or re-run anything there and only says so in its log. (The gate only reacts to labels whose name starts with `hold`, while `check-hold-label` blocks on any label containing it.)
 
+[`cancel-runs-on-pr-close.yml`](https://github.com/apache/superset/blob/master/.github/workflows/cancel-runs-on-pr-close.yml) (started by [`cancel-runs-on-pr-close-trigger.yml`](https://github.com/apache/superset/blob/master/.github/workflows/cancel-runs-on-pr-close-trigger.yml)) saves runners when a PR is closed without merging: it cancels that PR's queued and in-progress runs. Runs for a merged PR are left alone, and so are runs that another open PR with the same head still needs. Reopening the PR starts fresh runs. A branch that doesn't have the trigger workflow yet isn't covered until it merges or rebases onto `master`. To switch the cancelling off, disable the *Cancel Runs on PR Close Trigger* workflow in the Actions tab.
+
 ### `hold:audit-*`
 
 These are applied automatically to PRs that change sensitive paths: GitHub Actions workflows, CI scripts, `.asf.yaml`, and other areas listed on the [Audit Hold Paths](https://github.com/apache/superset/wiki/Audit-Hold-Paths) wiki page. That page lists, for each label, the paths that trigger it, what a reviewer should check, and who gets asked to review.
@@ -60,10 +62,10 @@ A reviewer removes the label once they have checked the specific risk described 
 
 The label stays off after a later push, a merge of `master` or a re-run, as long as:
 
-- it was removed by someone other than the PR's author, and
+- it was removed by someone other than the PR's author, or by the author when they are a committer (write access) on their own PR, and
 - the PR's own changes to files under that label's paths are the same as at the commit the reviewer saw.
 
-If the author removes it, or the PR's changes to those paths change after the review, the next full pass puts it back. A PR that stops touching those paths loses the label on its next push.
+If an author without write access removes it, or the PR's changes to those paths change after the review, the next full pass puts it back. A committer's removal on their own PR is still visible in the PR's audit trail, so the hold reviewers can see it. A PR that stops touching those paths loses the label on its next push.
 
 ### Other `hold` labels
 

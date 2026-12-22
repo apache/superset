@@ -56,6 +56,7 @@ from flask_appbuilder.const import (
 from flask_appbuilder.models.sqla.interface import SQLAInterface
 from flask_babel import gettext, ngettext
 from marshmallow import ValidationError
+from sqlalchemy.exc import DBAPIError
 from werkzeug.wrappers import Response as WerkzeugResponse
 from werkzeug.wsgi import ClosingIterator, FileWrapper
 
@@ -180,6 +181,7 @@ from superset.dashboards.schemas import (
     TimeRangeAdjustmentsImportErrorSchema,
     TimeRangeAdjustmentsResponseSchema,
 )
+from superset.databases.error_provenance import is_database_engine_error
 from superset.distributed_lock import DistributedLock
 from superset.exceptions import (
     AcquireDistributedLockFailedException,
@@ -935,6 +937,8 @@ class DashboardRestApi(
               $ref: '#/components/responses/403'
             404:
               $ref: '#/components/responses/404'
+            422:
+              $ref: '#/components/responses/422'
         """
         try:
             # Reuse the same permission decision for labels and metadata narrowing.
@@ -958,6 +962,24 @@ class DashboardRestApi(
                 for datasource, payload in datasets
             ]
             return self.response(200, result=result)
+        except DBAPIError as ex:
+            # Building a dataset payload can open a live connection to the
+            # analytics database (e.g. to compile the select-star SQL). A
+            # failure there, such as bad credentials or a user without a
+            # default role, is a configuration problem rather than a bug.
+            # Errors that did not come from a Database model engine are
+            # re-raised so genuine defects still surface.
+            if not is_database_engine_error(ex):
+                raise
+            logger.warning(
+                "Error connecting to a database of dashboard %s to build its datasets",
+                id_or_slug,
+                exc_info=True,
+            )
+            return self.response(
+                422,
+                message=gettext("There was an error connecting to the database"),
+            )
         except (TypeError, ValueError) as err:
             raise DatasetValidationError(err) from err
 
@@ -3792,6 +3814,10 @@ class DashboardRestApi(
         ---
         post:
           summary: Set a dashboard's embedded configuration
+          description: >-
+            Sets a dashboard's embedded configuration. Requires the
+            can_set_embedded permission and editorship of the dashboard;
+            dashboard view access alone is not sufficient.
           parameters:
           - in: path
             schema:
@@ -3816,11 +3842,15 @@ class DashboardRestApi(
                         $ref: '#/components/schemas/EmbeddedDashboardResponseSchema'
             401:
               $ref: '#/components/responses/401'
+            403:
+              $ref: '#/components/responses/403'
             500:
               $ref: '#/components/responses/500'
         put:
           description: >-
-            Sets a dashboard's embedded configuration.
+            Sets a dashboard's embedded configuration. Requires the
+            can_set_embedded permission and editorship of the dashboard;
+            dashboard view access alone is not sufficient.
           parameters:
           - in: path
             schema:
@@ -3845,9 +3875,19 @@ class DashboardRestApi(
                         $ref: '#/components/schemas/EmbeddedDashboardResponseSchema'
             401:
               $ref: '#/components/responses/401'
+            403:
+              $ref: '#/components/responses/403'
             500:
               $ref: '#/components/responses/500'
         """
+        # The can_set_embedded permission alone is not enough: changing the
+        # embedded configuration of a dashboard requires editorship of that
+        # dashboard, matching delete_embedded. Admins are deemed editors
+        # of every dashboard.
+        try:
+            security_manager.raise_for_editorship(dashboard)
+        except SupersetSecurityException:
+            return self.response_403()
         try:
             body = self.embedded_config_schema.load(request.json)
 

@@ -11,10 +11,9 @@ on:
   pull_request:
     paths:
     - ".github/scripts/**"
-    - ".github/workflows/wiki-labels-lint.yml"
-    # Workflows whose inline scripts have a test in .github/scripts.
-    - ".github/workflows/cancel-runs-on-pr-close.yml"
-    - ".github/workflows/hold-label-ci-gate.yml"
+    # Some tests run a workflow's inline script, and one reads the triggers
+    # of every workflow, so a change to any of them can break a test.
+    - ".github/workflows/**"
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
@@ -57,7 +56,7 @@ jobs:
   # Unit tests for the scripts, for PRs that change them. Some of the tests
   # run a workflow's inline script, read from the workflow file.
   test:
-    name: wiki-labels-test
+    name: ci-scripts-test
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-26.04
     timeout-minutes: 10
