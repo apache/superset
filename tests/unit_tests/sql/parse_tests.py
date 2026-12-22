@@ -618,6 +618,12 @@ def test_extract_tables_values_with_subquery() -> None:
     # Rows with no sub-query still read no tables.
     assert extract_tables_from_sql("VALUES (1, 2), (3, 4)") == set()
 
+    # A set operation operand sqlglot can't build a scope for falls back to a
+    # flat scan, like the same fragment does outside ``VALUES``.
+    assert extract_tables_from_sql(
+        "VALUES ((SELECT 1 FROM t1 WHERE x IN (1 = 1 UNION ALL SELECT y FROM t2)))"
+    ) == {Table("t1"), Table("t2")}
+
 
 def test_extract_tables_select_array() -> None:
     """

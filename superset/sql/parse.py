@@ -4829,15 +4829,19 @@ def _find_table_sources(
         # per-table check. The engine still runs those sub-queries, so walk
         # each nested query's own scopes and read its tables through the same
         # CTE-aware path a normal statement uses.
-        return [
-            source
-            for query in statement.find_all(exp.Query)
-            if query.find_ancestor(exp.Query) is None
-            for scope in traverse_scope(query)
-            for source in _find_scope_table_reads(
-                scope, dialect, cte_forward_references
-            )
-        ]
+        try:
+            return [
+                source
+                for query in statement.find_all(exp.Query)
+                if query.find_ancestor(exp.Query) is None
+                for scope in traverse_scope(query)
+                for source in _find_scope_table_reads(
+                    scope, dialect, cte_forward_references
+                )
+            ]
+        except OptimizeError:
+            # Same flat-scan fallback as the general path below.
+            return list(statement.find_all(exp.Table))
     if isinstance(statement, exp.Command):
         # Commands, like `SHOW COLUMNS FROM foo`, have to be converted into a
         # `SELECT` statetement in order to extract tables.
