@@ -61,6 +61,7 @@ from superset.sql.dialects import (
     Firebird,
     Firebolt,
     Hana,
+    Odps,
     OpenSearch,
     Pinot,
     StarRocks,
@@ -223,6 +224,7 @@ SQLGLOT_DIALECTS = {
     "oceanbase": Dialects.MYSQL,
     # "ocient": ???
     "odelasticsearch": OpenSearch,
+    "odps": Odps,
     "openobserve": Dialects.POSTGRES,
     "oracle": Dialects.ORACLE,
     "parseable": Dialects.POSTGRES,
