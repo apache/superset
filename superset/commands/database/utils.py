@@ -30,6 +30,7 @@ from flask_appbuilder.security.sqla.models import (
 )
 from jsonpath_ng import parse
 from sqlalchemy.engine import Engine
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from superset import db, security_manager
@@ -563,7 +564,27 @@ def add_vm(
 
     view_menu = security_manager.viewmenu_model()
     view_menu.name = view_menu_name
-    session.add(view_menu)
+    try:
+        # A concurrent import/request can commit a view menu of the same name
+        # between the lookup above and this insert. Without the savepoint, the
+        # resulting ``IntegrityError`` only surfaces on the *next* autoflush
+        # (e.g. the following permission/view-menu lookup), by which point the
+        # outer, still-uncommitted import transaction has already been
+        # poisoned into a ``PendingRollbackError`` that nothing downstream can
+        # recover from. The savepoint confines the failure so the lookup below
+        # can retry against the row the other transaction just committed.
+        with session.begin_nested():
+            session.add(view_menu)
+            session.flush()
+    except IntegrityError:
+        session.expunge(view_menu)
+        existing_view_menu = security_manager.find_view_menu(view_menu_name)
+        if existing_view_menu is None:
+            # The lookup failed for some other reason than the race above;
+            # re-raise so the original failure isn't masked.
+            raise
+        return existing_view_menu
+
     return view_menu
 
 
@@ -582,7 +603,19 @@ def add_perm(
 
     perm = security_manager.permission_model()
     perm.name = permission_name
-    session.add(perm)
+    try:
+        # See the matching comment in ``add_vm``: guard against the same
+        # concurrent-insert race on permission names.
+        with session.begin_nested():
+            session.add(perm)
+            session.flush()
+    except IntegrityError:
+        session.expunge(perm)
+        existing_perm = security_manager.find_permission(permission_name)
+        if existing_perm is None:
+            raise
+        return existing_perm
+
     return perm
 
 
@@ -609,6 +642,21 @@ def add_pvm(
     perm = add_perm(session, security_manager, permission_name)
     pv = security_manager.permissionview_model()
     pv.view_menu, pv.permission = vm, perm
-    session.add(pv)
+    try:
+        # Same concurrent-insert race as ``add_vm``/``add_perm``, but on the
+        # (permission_id, view_menu_id) pair: ``vm``/``perm`` above may have
+        # been fetched as pre-existing rows via a racing transaction that
+        # also already created this exact permission/view-menu pairing.
+        with session.begin_nested():
+            session.add(pv)
+            session.flush()
+    except IntegrityError:
+        session.expunge(pv)
+        existing_pv = security_manager.find_permission_view_menu(
+            permission_name, view_menu_name
+        )
+        if existing_pv is None:
+            raise
+        return existing_pv
 
     return pv
