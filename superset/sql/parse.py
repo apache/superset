@@ -5110,15 +5110,22 @@ CLICKHOUSE_TABLE_ARGUMENT_FUNCTIONS: frozenset[str] = frozenset(
 )
 
 
-# ClickHouse table functions, in lower case. On the right of ``IN`` one is read
-# as a table, and what it reads is not a table a dataset can cover.
+# ClickHouse table functions, in lower case. On the right of ``IN`` one is
+# treated as a table read, and what it reads is not a table a dataset can cover.
+# The list holds the documented functions; one that is not listed is read as a
+# value.
 CLICKHOUSE_TABLE_FUNCTIONS: frozenset[str] = frozenset(
     {
         "azureblobstorage",
         "azureblobstoragecluster",
         "cluster",
         "clusterallreplicas",
+        "cosn",
         "deltalake",
+        "deltalakeazure",
+        "deltalakecluster",
+        "deltalakelocal",
+        "deltalakes3",
         "dictionary",
         "executable",
         "file",
@@ -5130,17 +5137,31 @@ CLICKHOUSE_TABLE_FUNCTIONS: frozenset[str] = frozenset(
         "hdfs",
         "hdfscluster",
         "hudi",
+        "hudicluster",
         "iceberg",
+        "icebergazure",
+        "icebergcluster",
+        "iceberghdfs",
+        "iceberglocal",
+        "icebergs3",
         "input",
         "jdbc",
         "loop",
         "merge",
         "mergetreeindex",
+        "mergetreeprojection",
         "mongodb",
         "mysql",
         "numbers",
         "numbers_mt",
         "odbc",
+        "oss",
+        "paimon",
+        "paimonazure",
+        "paimoncluster",
+        "paimonhdfs",
+        "paimonlocal",
+        "paimons3",
         "postgresql",
         "redis",
         "remote",
@@ -5261,9 +5282,10 @@ def _find_column_table_reads(statement: exp.Expression) -> list[Table]:
     ``joinGet(t, ...)`` reads the table it names. Their names are matched in any
     case.
 
-    A table function on the right side, as in ``x IN remote(...)``, is a read
-    too. It is listed under its own text, which matches no table. A call to any
-    other function there is a value.
+    A table function on the right side, as in ``x IN remote(...)``, is treated
+    as a read too, for the names in ``CLICKHOUSE_TABLE_FUNCTIONS``. It is listed
+    under its own text, which matches no table. A call to any other function
+    there is a value.
 
     The names after ``ARRAY JOIN`` are array columns of the table it follows, so
     they read no table either.

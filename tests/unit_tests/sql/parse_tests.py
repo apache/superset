@@ -11711,6 +11711,26 @@ def test_get_unlisted_tables(engine: str, sql: str, expected: set[Table]) -> Non
         "x IN sqlite('p', 't')",
         "x IN input('a String')",
         "x IN executable('s', 'CSV', 'a String')",
+        "x IN icebergS3('http://h/b/k')",
+        "x IN icebergAzure('c', 'k')",
+        "x IN icebergHDFS('hdfs://h/p')",
+        "x IN icebergLocal('p')",
+        "x IN icebergCluster('c', 'http://h/b/k')",
+        "x IN deltaLakeS3('http://h/b/k')",
+        "x IN deltaLakeAzure('c', 'k')",
+        "x IN deltaLakeLocal('p')",
+        "x IN deltaLakeCluster('c', 'http://h/b/k')",
+        "x IN hudiCluster('c', 'http://h/b/k')",
+        "x IN paimon('http://h/b/k')",
+        "x IN paimonS3('http://h/b/k')",
+        "x IN paimonAzure('c', 'k')",
+        "x IN paimonHDFS('hdfs://h/p')",
+        "x IN paimonLocal('p')",
+        "x IN paimonCluster('c', 'http://h/b/k')",
+        "x IN oss('http://h/b/k', 'CSV')",
+        "x IN cosn('http://h/b/k', 'CSV')",
+        "x IN mergeTreeProjection(db, t, p)",
+        "notIn(x, icebergS3('http://h/b/k'))",
         "x IN REMOTE('h', 'db', 't')",
         "x IN `remote`('h', 'db', 't')",
         "x IN (remote('h', 'db', 't'), 1)",
@@ -11723,9 +11743,9 @@ def test_get_unlisted_tables(engine: str, sql: str, expected: set[Table]) -> Non
 )
 def test_clickhouse_table_function_after_in_is_a_table_read(expression: str) -> None:
     """
-    ClickHouse reads a table function on the right of ``IN``, or as the second
-    argument of a function spelling of it, as a table. No dataset covers what it
-    reads, so it is listed where ``tables`` cannot list it.
+    A ClickHouse table function on the right of ``IN``, or as the second
+    argument of a function spelling of it, is treated as a table read. No dataset
+    covers what it reads, so it is listed where ``tables`` cannot list it.
     """
     statement: SQLStatement = SQLStatement(f"countIf({expression})", "clickhouse")
     assert statement.has_subquery()
