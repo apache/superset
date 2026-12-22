@@ -38,7 +38,8 @@ assists people when migrating to a new version.
   structured-filter columns on these requests must be an expression saved on
   one of the dashboard's charts, the name of one of the dataset's own columns,
   `COUNT(*)`, or the `REPLACE(<column>, ' ', '')` deck.gl Path and GeoJSON
-  cross-filters compare. A request that names no `dashboardId`, or names a
+  cross-filters compare (and `__timestamp`). A request that names no
+  `dashboardId`, or names a
   dashboard the guest token does not grant, may send only the empty-filter
   predicate and those built-in terms, and a column or time-grain options
   request may send no other filter clause. An embedded

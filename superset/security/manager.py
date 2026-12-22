@@ -2499,20 +2499,21 @@ def _query_sql_terms(query: Any) -> list[Any]:
     """
     The SQL a query selects, aggregates, sorts or filters on: the
     ``sqlExpression`` of each ad hoc column, metric, order-by term, series-limit
-    metric and structured-filter column, and each column or filter column given
-    as a string, which is compiled as SQL unless it names a dataset column.
-    Metric and order-by strings are names, resolved or refused by the query.
+    metric and structured-filter column, and each selected column given as a
+    string, which is compiled as SQL unless it names a dataset column. Metric,
+    order-by and filter-column strings are references (to a column, verbose
+    name, metric or ad hoc column label) that the query resolves or refuses.
     """
     string_positions = [
         *(getattr(query, "columns", None) or []),
         *(getattr(query, "series_columns", None) or []),
+    ]
+    named_positions = [
         *(
             flt.get("col")
             for flt in getattr(query, "filter", None) or []
             if isinstance(flt, dict)
         ),
-    ]
-    named_positions = [
         *(getattr(query, "metrics", None) or []),
         *(
             entry[0]

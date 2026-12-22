@@ -331,3 +331,41 @@ def test_recheck_does_not_carry_to_another_context(mocker: MockerFixture) -> Non
     passed = _request(mocker, columns=[_SAVED_COLUMN])
     assert not query_context_modified(passed)
     assert query_context_modified(_request(mocker, columns=[_UNSAVED_COLUMN]))
+
+
+@pytest.mark.parametrize("col", ["order_day", "Customer Name", "count"])
+def test_string_filter_column_is_a_reference(mocker: MockerFixture, col: str) -> None:
+    """
+    A string filter column names a column, verbose name, metric or ad hoc
+    column label (temporal Drill By filters on ``order_day``); the query
+    resolves it or drops it, never runs it as SQL.
+    """
+    query = SimpleNamespace(
+        columns=[
+            {
+                "expressionType": "SQL",
+                "sqlExpression": "DATE_TRUNC('day', order_date)",
+                "label": "order_day",
+            }
+        ],
+        metrics=[],
+        extras={},
+        filter=[{"col": col, "op": "==", "val": "x"}],
+    )
+    qc = _request(
+        mocker,
+        charts=[
+            _saved_chart(
+                7,
+                params={
+                    "x_axis": {
+                        "expressionType": "SQL",
+                        "sqlExpression": "DATE_TRUNC('day', order_date)",
+                        "label": "order_day",
+                    }
+                },
+            )
+        ],
+    )
+    qc.queries = [query]
+    assert not query_context_modified(qc)

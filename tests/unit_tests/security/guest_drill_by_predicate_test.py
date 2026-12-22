@@ -304,6 +304,17 @@ def test_form_data_sql_adhoc_filter_follows_same_rule(mocker: MockerFixture) -> 
     assert query_context_modified(refused)
 
 
+def test_drill_by_predicate_only_in_where(mocker: MockerFixture) -> None:
+    """HAVING takes saved SQL only; the Drill By filter belongs in WHERE."""
+    qc = _drill_by_ctx(mocker, f"{_SUBJECT} = 'BOB'")
+    query = qc.queries[0]
+    query.extras = {
+        "where": _composed_where(_SAVED_CHART_SQL),
+        "having": _composed_where(f"{_SUBJECT} = 'BOB'"),
+    }
+    assert query_context_modified(qc)
+
+
 def test_non_guest_chartless_request_not_compared(
     mocker: MockerFixture, app_context: None
 ) -> None:
