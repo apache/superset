@@ -24,6 +24,18 @@ assists people when migrating to a new version.
 
 ## Next
 
+- GTF tasks (`/api/v1/task/`) now store `changed_on` as naive UTC, like
+  `started_at` and `ended_at`, instead of the writing host's local time. It is
+  read from the metastore's clock. `created_on` is unchanged. On hosts whose time zone
+  isn't UTC, a task's `changed_on` in the API now differs from earlier values
+  by the host's UTC offset. The async status poll compares it with a cursor in
+  the same convention, so web and worker hosts in different time zones agree.
+  Existing rows are not converted. With `GLOBAL_TASK_FRAMEWORK` enabled on hosts
+  whose time zone isn't UTC, drain the workers before upgrading the web tier:
+  until the UTC offset has passed, a poll can miss a completion written by a
+  worker that isn't upgraded yet (west of UTC) or return recently finished tasks
+  again (east of UTC), and sorting tasks by `changed_on` is off across the
+  upgrade. Hosts on UTC are unaffected.
 - Datasource-info responses add optional `capabilities.operations` metadata.
   An absent list preserves legacy behavior; an empty list explicitly declares
   no host operations. Existing sample, drill-to-detail and ad-hoc metric flags
