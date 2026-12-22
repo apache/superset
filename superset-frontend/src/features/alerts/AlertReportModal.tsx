@@ -1472,6 +1472,23 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
               );
             }
           };
+          // activeTabs can hold the same deleted ids, and saving them back
+          // gets the whole edit refused with "Invalid tab ids".
+          const storedActiveTabs = currentAlert?.extra?.dashboard?.activeTabs;
+          if (storedActiveTabs?.some(tab => !allTabs || !(tab in allTabs))) {
+            setCurrentAlert(currentAlertData => ({
+              ...currentAlertData,
+              extra: {
+                ...currentAlertData?.extra,
+                dashboard: {
+                  ...currentAlertData?.extra?.dashboard,
+                  activeTabs: storedActiveTabs.filter(
+                    tab => !!allTabs && tab in allTabs,
+                  ),
+                },
+              },
+            }));
+          }
           if (anchor) {
             try {
               const parsedAnchor = JSON.parse(anchor);

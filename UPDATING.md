@@ -266,13 +266,13 @@ assists people when migrating to a new version.
   users who had chosen dark mode are returned to light mode. Define
   `THEME_DARK` again to keep dark mode available.
 
-- A report whose dashboard native filter or tab was deleted no longer delivers
+- A report whose dashboard native filter was deleted no longer delivers
   anyway. Such a report is refused at execution time and its run is recorded as
-  an error rather than a success that quietly sends the unfiltered dashboard,
-  and switching one back on is rejected until it refers to filters and tabs
-  that still exist. Reports carrying a stale reference that previously appeared
-  to succeed will start reporting the error instead; repoint or remove the
-  reference to restore delivery.
+  an error rather than a success that quietly sends the unfiltered dashboard.
+  Switching a report back on is also rejected until it refers to filters and
+  tabs that still exist. Reports carrying a stale filter that previously
+  appeared to succeed will start reporting the error instead; repoint or remove
+  the filter to restore delivery.
 
 - The default Superset Docker image now uses Python 3.12.
 - [47111](https://github.com/apache/superset/pull/47111): The `pip` bundled with the system Python is

@@ -3436,10 +3436,13 @@ const setupAnchorMocks = (
     all_tabs: Record<string, string>;
     tab_tree: { title: string; value: string }[];
   },
+  activeTabs?: string[],
 ) => {
   const payloadWithAnchor = {
     ...generateMockPayload(true),
-    extra: { dashboard: { anchor } },
+    extra: {
+      dashboard: activeTabs ? { anchor, activeTabs } : { anchor },
+    },
   };
 
   const defaultTabs = {
@@ -6447,4 +6450,64 @@ test('identifies missing editors on the editors select', async () => {
   const editors = screen.getByRole('combobox', { name: 'Editors' });
   expect(editors).toHaveAttribute('aria-invalid', 'true');
   expect(editors).toHaveAttribute('aria-describedby', error.id);
+});
+
+test('clearing a deleted anchor also drops it from activeTabs on save', async () => {
+  // The backend refuses the whole edit with "Invalid tab ids" when a deleted
+  // id is saved back in activeTabs, and the modal has no control for it.
+  const staleAnchor = JSON.stringify(['TAB-abc', 'TAB-missing']);
+  setupAnchorMocks(
+    {},
+    staleAnchor,
+    {
+      all_tabs: { 'TAB-abc': 'Tab ABC' },
+      tab_tree: [{ title: 'Tab ABC', value: 'TAB-abc' }],
+    },
+    ['TAB-abc', 'TAB-missing'],
+  );
+  fetchMock.put(
+    'glob:*/api/v1/report/1',
+    { id: 1, result: {} },
+    { name: 'put-active-tabs' },
+  );
+
+  try {
+    render(<AlertReportModal {...generateMockedProps(true, true)} />, {
+      useRedux: true,
+    });
+
+    await userEvent.click(screen.getByTestId('contents-panel'));
+    await screen.findByText(/test dashboard/i);
+
+    await waitFor(
+      () => {
+        expect(screen.getByRole('button', { name: /save/i })).toBeEnabled();
+      },
+      { timeout: 10000 },
+    );
+    await userEvent.click(screen.getByRole('button', { name: /save/i }));
+
+    // Match the PUT by URL, not by route name: an earlier test leaves another
+    // route registered on the same glob, which would answer this call instead.
+    const reportPuts = () =>
+      fetchMock.callHistory
+        .calls()
+        .filter(
+          call =>
+            String(call.options?.method).toUpperCase() === 'PUT' &&
+            call.url.includes('/api/v1/report/1'),
+        );
+
+    await waitFor(() => {
+      expect(reportPuts().length).toBeGreaterThan(0);
+    });
+
+    const calls = reportPuts();
+    const body = JSON.parse(calls[calls.length - 1].options.body as string);
+
+    expect(body.extra.dashboard.activeTabs).not.toContain('TAB-missing');
+  } finally {
+    fetchMock.removeRoute('put-active-tabs');
+    restoreAnchorMocks();
+  }
 });

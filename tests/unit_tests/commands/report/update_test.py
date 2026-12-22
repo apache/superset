@@ -1092,3 +1092,53 @@ def test_reenable_of_a_filter_only_report_on_a_list_layout(
     cmd = UpdateReportScheduleCommand(model_id=1, data={"active": True})
 
     cmd.validate()
+
+
+@patch.dict(
+    "superset.extensions.feature_flag_manager._feature_flags",
+    {"ALERT_REPORT_TABS": True},
+)
+def test_reenable_not_blocked_by_active_tabs_on_the_plain_dashboard_url(
+    mocker: MockerFixture,
+) -> None:
+    """Stored ``activeTabs`` are never applied when the plain URL is delivered.
+
+    With no anchor, no url params and no filters, ``get_dashboard_urls`` links
+    to the dashboard itself, so a deleted id in ``activeTabs`` changes nothing
+    about what is sent and must not keep the report switched off.
+    """
+    model = _make_model(mocker, model_type=ReportScheduleType.REPORT, database_id=None)
+    model.active = False
+    model.dashboard.position_json = '{"TAB-live": {}}'
+    model.extra = {"dashboard": {"activeTabs": ["TAB-deleted"]}}
+    _setup_mocks(mocker, model)
+
+    cmd = UpdateReportScheduleCommand(model_id=1, data={"active": True})
+
+    cmd.validate()
+
+
+@patch.dict(
+    "superset.extensions.feature_flag_manager._feature_flags",
+    {"ALERT_REPORT_TABS": True},
+)
+def test_reenable_while_switching_to_a_chart_ignores_the_old_dashboard(
+    mocker: MockerFixture,
+) -> None:
+    """A report moved to a chart no longer applies its stored dashboard ids.
+
+    The PUT sends no ``extra``, so ``dashboard`` falls back to the model's old
+    one; re-checking its stored tabs would refuse an edit that has already
+    stopped referring to them.
+    """
+    model = _deleted_anchor_model(mocker)
+    _setup_mocks(mocker, model)
+    chart = mocker.Mock()
+    chart.id = 7
+
+    cmd = UpdateReportScheduleCommand(
+        model_id=1, data={"active": True, "chart": chart.id}
+    )
+    cmd._properties["chart"] = chart
+
+    cmd.validate()

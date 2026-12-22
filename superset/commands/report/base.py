@@ -415,7 +415,14 @@ class BaseReportScheduleCommand(BaseCommand):
         dropped: tuple[str, ...]
         if not is_feature_enabled("ALERT_REPORT_TABS"):
             dropped = ("anchor", "activeTabs")
-        elif isinstance(_parse_anchor(dashboard_state.get("anchor")), list):
+        elif isinstance(_parse_anchor(dashboard_state.get("anchor")), list) or not (
+            dashboard_state.get("anchor")
+            or dashboard_state.get("urlParams")
+            or dashboard_state.get("nativeFilters")
+        ):
+            # With nothing to put in a permalink, delivery links to the plain
+            # dashboard and never applies ``activeTabs``, so a deleted id there
+            # cannot change what is sent.
             dropped = ("activeTabs",)
         else:
             return extra
@@ -444,6 +451,10 @@ class BaseReportScheduleCommand(BaseCommand):
         # able to repair a report that refers to something deleted.
         revalidating_stored = False
         if extra is None and model is not None and self._is_reactivating(model):
+            if self._properties.get("chart"):
+                # The same PUT moves the report to a chart, so the stored
+                # dashboard ids no longer apply to anything it will deliver.
+                return
             extra = self._stored_extra_to_revalidate(model)
             revalidating_stored = True
 
