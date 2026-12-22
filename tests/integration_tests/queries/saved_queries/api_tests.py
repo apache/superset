@@ -37,7 +37,7 @@ from superset.tags.models import ObjectType, Tag, TaggedObject
 from superset.utils.database import get_example_database
 from superset.utils import json
 
-from tests.integration_tests.base_tests import SupersetTestCase
+from tests.integration_tests.base_tests import capture_statements, SupersetTestCase
 from tests.integration_tests.constants import ADMIN_USERNAME, GAMMA_SQLLAB_USERNAME
 from tests.integration_tests.fixtures.importexport import (
     database_config,
@@ -241,6 +241,37 @@ class TestSavedQueryApi(SupersetTestCase):
         assert rv.status_code == 200
         data = json.loads(rv.data.decode("utf-8"))
         assert data["count"] == len(saved_queries)
+
+    def test_get_list_saved_query_statement_count_is_per_page(self):
+        """
+        Saved Query API: Test get list does not run a statement per row
+        """
+        saved_queries = [
+            self.insert_default_saved_query(label=f"label{cx}", schema=f"schema{cx}")
+            for cx in range(SAVED_QUERIES_FIXTURE_COUNT)
+        ]
+        # Keep a reference so the session does not drop and reload the database.
+        database = get_example_database()  # noqa: F841
+        try:
+            self.login(ADMIN_USERNAME)
+
+            def get_list(page_size: int):
+                query = {"page_size": page_size}
+                return self.client.get(f"api/v1/saved_query/?q={rison.dumps(query)}")
+
+            get_list(1)
+            counts = {}
+            for page_size in (1, SAVED_QUERIES_FIXTURE_COUNT):
+                with capture_statements() as statements:
+                    rv = get_list(page_size)
+                assert rv.status_code == 200
+                assert len(json.loads(rv.data.decode("utf-8"))["result"]) == page_size
+                counts[page_size] = len(statements)
+            assert counts[1] == counts[SAVED_QUERIES_FIXTURE_COUNT]
+        finally:
+            for saved_query in saved_queries:
+                db.session.delete(saved_query)
+            db.session.commit()
 
     @pytest.mark.usefixtures("create_saved_queries")
     def test_get_list_sort_saved_query(self):
@@ -1203,6 +1234,71 @@ class TestSavedQueryApi(SupersetTestCase):
             .one()
         )
         assert saved_query.database == database
+
+        db.session.delete(saved_query)
+        db.session.delete(database)
+        db.session.commit()
+
+    @patch("superset.commands.database.importers.v1.utils.add_permissions")
+    def test_import_saved_queries_overwrite(self, mock_add_permissions):
+        """
+        Saved Query API: Test import existing saved query returns a typed 422,
+        not an unhandled 500, when overwrite is not passed.
+        """
+        self.login(ADMIN_USERNAME)
+        uri = "api/v1/saved_query/import/"
+
+        buf = self.create_saved_query_import()
+        form_data = {
+            "formData": (buf, "saved_query.zip"),
+        }
+        rv = self.client.post(uri, data=form_data, content_type="multipart/form-data")
+        response = json.loads(rv.data.decode("utf-8"))
+
+        assert rv.status_code == 200
+        assert response == {"message": "OK", "warnings": []}
+
+        # import again without overwrite flag: the existing saved query should
+        # be rejected with a typed 422 validation error (not a 500), and the
+        # exception must be caught locally by the endpoint rather
+        # than escaping to Flask's generic exception-dispatch machinery.
+        buf = self.create_saved_query_import()
+        form_data = {
+            "formData": (buf, "saved_query.zip"),
+        }
+        rv = self.client.post(uri, data=form_data, content_type="multipart/form-data")
+        response = json.loads(rv.data.decode("utf-8"))
+
+        assert rv.status_code == 422
+        assert len(response["errors"]) == 1
+        error = response["errors"][0]
+        assert error["message"].startswith("Error importing saved_queries")
+        assert error["error_type"] == "GENERIC_COMMAND_ERROR"
+        assert error["level"] == "warning"
+        assert "already exists and `overwrite=true` was not passed" in str(
+            error["extra"]
+        )
+
+        # import with overwrite flag
+        buf = self.create_saved_query_import()
+        form_data = {
+            "formData": (buf, "saved_query.zip"),
+            "overwrite": "true",
+        }
+        rv = self.client.post(uri, data=form_data, content_type="multipart/form-data")
+        response = json.loads(rv.data.decode("utf-8"))
+
+        assert rv.status_code == 200
+        assert response == {"message": "OK", "warnings": []}
+
+        database = (
+            db.session.query(Database).filter_by(uuid=database_config["uuid"]).one()
+        )
+        saved_query = (
+            db.session.query(SavedQuery)
+            .filter_by(uuid=saved_queries_config["uuid"])
+            .one()
+        )
 
         db.session.delete(saved_query)
         db.session.delete(database)

@@ -113,6 +113,12 @@ from superset.exceptions import (
     SupersetTemplateException,
 )
 from superset.explorables.base import TimeGrainDict
+from superset.explorables.capabilities import (
+    declared_capabilities,
+    ExplorableCapabilities,
+    project_operation_flags,
+    sql_capabilities,
+)
 from superset.jinja_context import (
     BaseTemplateProcessor,
     DEFAULT_PROCESSORS,
@@ -152,6 +158,7 @@ from superset.superset_typing import (
     Metric,
     QueryObjectDict,
     ResultSetColumnType,
+    TimeWindow,
 )
 from superset.utils import core as utils, json
 from superset.utils.backports import StrEnum
@@ -678,14 +685,20 @@ class BaseDatasource(
     @property
     def data(self) -> ExplorableData:
         """Data representation of the datasource sent to the frontend"""
+        flags: dict[str, Any] = {
+            "supports_samples": self.supports_samples,
+            "supports_drill_to_detail": self.supports_drill_to_detail,
+        }
+        project_operation_flags(flags, declared_capabilities(self))
+        database_data = self.database.data  # pylint: disable=no-member
         return {
             # simple fields
             "id": self.id,
             "uid": self.uid,
             "column_formats": self.column_formats,
             "description": self.description,
-            "database": self.database.data,  # pylint: disable=no-member
-            "parent": {"name": self.database.data["name"]},  # pylint: disable=no-member
+            "database": database_data,
+            "parent": {"name": database_data["name"]},
             "default_endpoint": self.default_endpoint,
             "filter_select": self.filter_select_enabled,  # TODO deprecate
             "filter_select_enabled": self.filter_select_enabled,
@@ -710,8 +723,8 @@ class BaseDatasource(
             "order_by_choices": self.order_by_choices,
             "verbose_map": self.verbose_map,
             "select_star": self.select_star,
-            "supports_samples": self.supports_samples,
-            "supports_drill_to_detail": self.supports_drill_to_detail,
+            "supports_samples": flags["supports_samples"],
+            "supports_drill_to_detail": flags["supports_drill_to_detail"],
         }
 
     @staticmethod
@@ -1366,6 +1379,7 @@ class AnnotationDatasource(BaseDatasource):
         denormalize_column: bool = False,
         array_elements: bool = False,
         search: str | None = None,
+        time_window: TimeWindow | None = None,
     ) -> list[Any]:
         raise NotImplementedError()
 
@@ -2115,6 +2129,14 @@ class SqlaTable(
         "MIN": sa.func.MIN,
         "MAX": sa.func.MAX,
     }
+
+    @property
+    def explorable_capabilities(self) -> ExplorableCapabilities:
+        """Describe operations without changing source-owned access checks."""
+        return sql_capabilities(
+            samples=self.supports_samples,
+            drill_to_detail=self.supports_drill_to_detail,
+        )
 
     def __repr__(self) -> str:  # pylint: disable=invalid-repr-returned
         return self.name
@@ -2953,28 +2975,6 @@ class SqlaTable(
                 _("Metric '%(metric)s' does not exist", metric=series_limit_metric)
             )
         return ob
-
-    def _get_top_groups(
-        self,
-        df: pd.DataFrame,
-        dimensions: list[str],
-        groupby_exprs: dict[str, Any],
-        columns_by_name: dict[str, TableColumn],
-    ) -> ColumnElement:
-        groups = []
-        for _unused, row in df.iterrows():
-            group = []
-            for dimension in dimensions:
-                value = self._normalize_prequery_result_type(
-                    row,
-                    dimension,
-                    columns_by_name,
-                )
-
-                group.append(groupby_exprs[dimension] == value)
-            groups.append(and_(*group))
-
-        return or_(*groups)
 
     def query(self, query_obj: QueryObjectDict) -> QueryResult:
         """

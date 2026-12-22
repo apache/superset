@@ -1241,15 +1241,13 @@ export function updateSavedQuery(
         dispatch(queryEditorSetTitle(query, query.name ?? '', clientId));
         dispatch(updateQueryEditor(query));
       })
-      .catch(error => {
-        // eslint-disable-next-line no-console
-        console.error(t('Your query could not be updated'), error);
-        return rejectFailedSavedQueryRequest(
+      .catch(error =>
+        rejectFailedSavedQueryRequest(
           dispatch,
           error,
           t('Your query could not be updated'),
-        );
-      });
+        ),
+      );
 }
 
 export function queryEditorSetSql(
