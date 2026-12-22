@@ -48,7 +48,7 @@ jobs:
           persist-credentials: false
 
       - name: Check action refs against the ASF allowlist
-        uses: apache/infrastructure-actions/allowlist-check@47b297bbe90f580139129bee531bd84bd95b7f5d # allowlist-check/v1.0.4
+        uses: apache/infrastructure-actions/allowlist-check@f436360f15b178920b45a4dac74a0552eb1b81a2 # allowlist-check/v1.0.5
         with:
           # Default scan-glob is .github/**/*.yml, which misses .yaml files.
           scan-glob: ".github/**/*.y*ml"
