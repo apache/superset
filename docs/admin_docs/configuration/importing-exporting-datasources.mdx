@@ -91,8 +91,12 @@ superset export_datasources -f <filename>
 ```
 
 The optional username flag **-u** (`--username`) sets the user the export runs as. It must name an
-existing user who can access every datasource, otherwise the export fails. The default is 'admin'.
-`superset export_dashboards` takes the same flag, with the same rule for dashboards. Example:
+existing user and defaults to `admin`. The command exports only datasources that user can access,
+and prints how many it exported and as which user. `superset export_dashboards` takes the same flag,
+with the same rule for dashboards; it also leaves out any dashboard with a chart, or a chart's
+dataset, that user can't access, and logs each one it skips. An annotation layer whose source chart
+that user can't access is left out of the exported chart, with a warning in the log, and the
+dashboard is still exported. Example:
 
 ```bash
 superset export_datasources -f <filename> -u 'alice'
