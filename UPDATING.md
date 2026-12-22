@@ -30,14 +30,18 @@ assists people when migrating to a new version.
   or filter on the requesting dashboard was saved with, plus the `1 = 0`
   empty-filter predicate. The one addition is the filter Drill By builds when
   drilling from a Custom SQL dimension: `(<saved expression>) <operator>
-  <values>`, where the expression is a column expression a chart on the
-  dashboard saved and the values are plain literals. Ad-hoc SQL columns,
-  metrics, order-by terms and structured-filter columns on these requests must
-  be an expression saved on one of the dashboard's charts, the name of one of
-  the dataset's own columns, or `COUNT(*)`. A request that names no
-  `dashboardId`, or names a dashboard the guest token does not grant, may send
-  only the empty-filter predicate and no ad-hoc SQL terms, and a column or
-  time-grain options request may send nothing but that predicate. An embedded
+  <values>`, where the expression is a SQL expression a chart on the
+  dashboard saved and the values are plain literals (a clicked value holding
+  `{{`, `{%` or `{#`, or that no longer reads as a literal on the database, is
+  refused). On SQL datasets, ad-hoc SQL columns (including string columns that
+  are not dataset columns), metrics, order-by terms, series-limit metrics and
+  structured-filter columns on these requests must be an expression saved on
+  one of the dashboard's charts, the name of one of the dataset's own columns,
+  `COUNT(*)`, or the `REPLACE(<column>, ' ', '')` deck.gl Path and GeoJSON
+  cross-filters compare. A request that names no `dashboardId`, or names a
+  dashboard the guest token does not grant, may send only the empty-filter
+  predicate and those built-in terms, and a column or time-grain options
+  request may send no other filter clause. An embedded
   integration that builds its own chart-data payloads with SQL of its own gets
   a 403; save the SQL on a chart or native filter on the dashboard instead.
 - Datasource-info responses add optional `capabilities.operations` metadata.

@@ -138,6 +138,7 @@ from superset.utils import json
 from superset.utils.core import (
     DatasourceName,
     DatasourceType,
+    DTTM_ALIAS,
     get_column_name,
     get_metric_name,
     get_user_id,
@@ -2301,6 +2302,16 @@ def _dashboard_allowed_extras_sql(
             col_allowed |= _saved_sql_expressions(
                 [chart.params_dict, stored_query_context]
             )
+            # A mixed chart saves its second series' filters as ``adhoc_filters_b``.
+            extras_allowed |= {
+                flt["sqlExpression"]
+                for key, value in chart.params_dict.items()
+                if key.startswith("adhoc_filters_") and isinstance(value, list)
+                for flt in value
+                if isinstance(flt, dict)
+                and flt.get("expressionType") == "SQL"
+                and isinstance(flt.get("sqlExpression"), str)
+            }
         except (ValueError, TypeError, AttributeError):
             # One unreadable chart out of a dashboard's many contributes
             # nothing, and the request keeps the narrower set. The chart path
@@ -2351,9 +2362,16 @@ def _chartless_sql_extras_modified(query_context: "QueryContext") -> bool:
     carries one, but nothing has set ``_from_cache_replay`` since the cache
     endpoint it served was removed, and inheriting it would hand a future
     replay endpoint an unchecked chartless path for free.
+
+    A query context that passed is marked as such on the server-side object.
+    Validation then renders its SQL in place, and a streaming CSV export checks
+    the same object again; the mark keeps that second check from comparing
+    rendered text with saved templates. Nothing in a request can set it.
     """
+    if getattr(query_context, _CHARTLESS_SQL_CHECKED, False) is True:
+        return False
     # The commonest clause on an embedded dashboard is the sentinel an empty
-    # required Select filter injects. Recognizing it needs no dashboard, and it
+    # required Select filter adds. Recognizing it needs no dashboard, and it
     # selects no rows, so it is allowed on every chartless request.
     carrying = [
         query
@@ -2375,7 +2393,14 @@ def _chartless_sql_extras_modified(query_context: "QueryContext") -> bool:
             )
             return True
 
-    return _chartless_sql_not_saved(query_context, carrying)
+    if _chartless_sql_not_saved(query_context, carrying):
+        return True
+    setattr(query_context, _CHARTLESS_SQL_CHECKED, True)
+    return False
+
+
+#: Set on a query context whose chartless SQL check has passed.
+_CHARTLESS_SQL_CHECKED = "_guest_chartless_sql_checked"
 
 
 def _chartless_sql_not_saved(
@@ -2401,26 +2426,30 @@ def _chartless_sql_not_saved(
         and flt.get("expressionType") == "SQL"
         and isinstance(flt.get("sqlExpression"), str)
     ]
-    term_sql = [
-        term["sqlExpression"]
-        for query in query_context.queries
-        for term in [
-            *(getattr(query, "columns", None) or []),
-            *(getattr(query, "metrics", None) or []),
-            *(
-                entry[0]
-                for entry in getattr(query, "orderby", None) or []
-                if isinstance(entry, (list, tuple)) and entry
-            ),
-            getattr(query, "series_limit_metric", None),
-            *(
-                flt.get("col")
-                for flt in getattr(query, "filter", None) or []
-                if isinstance(flt, dict)
-            ),
-        ]
-        if isinstance(term, dict) and term.get("sqlExpression")
+    # Ad hoc terms are compiled as SQL on SQL datasets only; a semantic view
+    # resolves every member against its own definitions.
+    is_sql_dataset = getattr(query_context.datasource, "type", None) == (
+        DatasourceType.TABLE
+    )
+    column_names = (
+        set(getattr(query_context.datasource, "column_names", None) or [])
+        if is_sql_dataset
+        else set()
+    )
+    terms = [
+        term
+        for query in (query_context.queries if is_sql_dataset else [])
+        for term in _query_sql_terms(query)
     ]
+    if any(not isinstance(term, str) for term in terms):
+        logger.warning("Guest chartless payload rejected: malformed SQL term")
+        return True
+    # Dataset columns, the temporal alias, COUNT(*) and the space-stripped
+    # column deck.gl Path and GeoJSON cross-filters compare need no dashboard.
+    built_in = {"COUNT(*)", DTTM_ALIAS} | {
+        f"REPLACE({name}, ' ', '')" for name in column_names
+    }
+    term_sql = [t for t in terms if t not in column_names and t not in built_in]
     if not (carrying or term_sql or form_sql):
         return False
 
@@ -2433,7 +2462,6 @@ def _chartless_sql_not_saved(
     database = getattr(query_context.datasource, "database", None)
     engine = getattr(getattr(database, "db_engine_spec", None), "engine", None)
     dialect = SQLGLOT_DIALECTS.get(engine) if isinstance(engine, str) else None
-    column_names = set(getattr(query_context.datasource, "column_names", None) or [])
 
     def predicate_allowed(expr: str) -> bool:
         return expr in allowed or _is_drill_by_predicate(expr, subjects, dialect)
@@ -2456,20 +2484,48 @@ def _chartless_sql_not_saved(
             for query in carrying
         )
         or not all(predicate_allowed(expression) for expression in form_sql)
-        or any(
-            expression not in columns
-            and expression not in column_names
-            and expression != "COUNT(*)"
-            for expression in term_sql
-        )
+        or any(expression not in columns for expression in term_sql)
     )
     if refused:
         logger.warning(
-            "Guest chartless payload rejected: SQL filter/extras not saved on "
-            "dashboard %s",
+            "Guest chartless payload rejected: SQL filter, column, metric or "
+            "order-by not saved on dashboard %s",
             dashboard_id,
         )
     return refused
+
+
+def _query_sql_terms(query: Any) -> list[Any]:
+    """
+    The SQL a query selects, aggregates, sorts or filters on: the
+    ``sqlExpression`` of each ad hoc column, metric, order-by term, series-limit
+    metric and structured-filter column, and each column or filter column given
+    as a string, which is compiled as SQL unless it names a dataset column.
+    Metric and order-by strings are names, resolved or refused by the query.
+    """
+    string_positions = [
+        *(getattr(query, "columns", None) or []),
+        *(getattr(query, "series_columns", None) or []),
+        *(
+            flt.get("col")
+            for flt in getattr(query, "filter", None) or []
+            if isinstance(flt, dict)
+        ),
+    ]
+    named_positions = [
+        *(getattr(query, "metrics", None) or []),
+        *(
+            entry[0]
+            for entry in getattr(query, "orderby", None) or []
+            if isinstance(entry, (list, tuple)) and entry
+        ),
+        getattr(query, "series_limit_metric", None),
+    ]
+    return [
+        term["sqlExpression"]
+        for term in [*string_positions, *named_positions]
+        if isinstance(term, dict) and "sqlExpression" in term
+    ] + [term for term in string_positions if isinstance(term, str) and term]
 
 
 #: More ``) AND (`` boundaries than any composed filter clause needs.

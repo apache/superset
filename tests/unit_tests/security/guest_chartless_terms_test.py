@@ -99,6 +99,10 @@ def _request(
         {"series_limit_metric": _UNSAVED_METRIC},
         {"columns": [{"sqlExpression": "ssn", "isColumnReference": True}]},
         {"metrics": [{"expressionType": "SQL", "sqlExpression": "COUNT(*) + 1"}]},
+        {"columns": ["(SELECT MAX(ssn) FROM people)"], "metrics": ["count"]},
+        {"columns": ["UPPER(ssn)"]},
+        {"columns": [{"sqlExpression": ["x"]}]},
+        {"metrics": [{"expressionType": "SQL", "sqlExpression": 1}]},
     ],
 )
 def test_unsaved_sql_terms_blocked(
@@ -112,6 +116,24 @@ def test_unsaved_sql_terms_blocked_without_dashboard(mocker: MockerFixture) -> N
     """With no dashboard named there is no saved SQL to match."""
     qc = _request(mocker, columns=[_SAVED_COLUMN], form_data={"viz_type": "table"})
     assert query_context_modified(qc)
+
+
+def test_string_column_holding_saved_sql_allowed(mocker: MockerFixture) -> None:
+    """A string column is SQL too; one a chart saved is allowed."""
+    qc = _request(mocker, columns=[_SAVED_COLUMN["sqlExpression"], "name"])
+    assert not query_context_modified(qc)
+
+
+def test_dataset_columns_and_count_need_no_dashboard(mocker: MockerFixture) -> None:
+    """Dataset columns and ``COUNT(*)`` are checked without loading the dashboard."""
+    qc = _request(
+        mocker,
+        columns=["name", {"sqlExpression": "ds", "columnType": "BASE_AXIS"}],
+        metrics=[{"expressionType": "SQL", "sqlExpression": "COUNT(*)"}],
+    )
+    lookup = mocker.patch("superset.security.manager._dashboard_allowed_extras_sql")
+    assert not query_context_modified(qc)
+    lookup.assert_not_called()
 
 
 @pytest.mark.parametrize(
@@ -218,3 +240,94 @@ def test_saved_filter_with_double_dash_allowed(
         ),
     )
     assert not query_context_modified(qc)
+
+
+@pytest.mark.parametrize(
+    ("column", "modified"),
+    [
+        ("REPLACE(name, ' ', '')", False),
+        ("REPLACE(ssn, ' ', '')", True),
+        ("REPLACE(name, ' ', 'x')", True),
+    ],
+)
+def test_deck_geometry_cross_filter_column(
+    mocker: MockerFixture, column: str, modified: bool
+) -> None:
+    """
+    deck.gl Path and GeoJSON cross-filters compare ``REPLACE(<column>, ' ',
+    '')``, built in the browser; only that shape over a dataset column passes.
+    """
+    query = SimpleNamespace(
+        columns=[],
+        metrics=[],
+        extras={},
+        filter=[{"col": {"expressionType": "SQL", "sqlExpression": column}}],
+    )
+    qc = _chartless_extras_ctx(
+        mocker,
+        [query],
+        form_data={"dashboardId": 10, "viz_type": "table"},
+        dashboard=_dashboard_stub(mocker, charts=[_saved_chart(7)]),
+    )
+    qc.datasource.column_names = ["name"]
+    assert query_context_modified(qc) is modified
+
+
+def test_second_series_saved_filter_allowed(mocker: MockerFixture) -> None:
+    """A mixed chart's second-series Custom SQL filter counts as saved."""
+    qc = _chartless_extras_ctx(
+        mocker,
+        [SimpleNamespace(columns=[], metrics=[], extras={"where": "(num < 5)"})],
+        form_data={"dashboardId": 10, "viz_type": "table"},
+        dashboard=_dashboard_stub(
+            mocker,
+            charts=[
+                _saved_chart(
+                    7,
+                    params={
+                        "viz_type": "mixed_timeseries",
+                        "adhoc_filters_b": [_sql_adhoc_filter("num < 5")],
+                    },
+                )
+            ],
+        ),
+    )
+    assert not query_context_modified(qc)
+
+
+def test_recheck_after_rendering_allowed(mocker: MockerFixture) -> None:
+    """
+    A streaming export checks its query context again after validation has
+    rendered the saved SQL in place; that same context still passes.
+    """
+    query = SimpleNamespace(
+        columns=[], metrics=[], extras={"where": "(name = '{{ current_username() }}')"}
+    )
+    qc = _chartless_extras_ctx(
+        mocker,
+        [query],
+        form_data={"dashboardId": 10, "viz_type": "table"},
+        dashboard=_dashboard_stub(
+            mocker,
+            charts=[
+                _saved_chart(
+                    7,
+                    params={
+                        "adhoc_filters": [
+                            _sql_adhoc_filter("name = '{{ current_username() }}'")
+                        ]
+                    },
+                )
+            ],
+        ),
+    )
+    assert not query_context_modified(qc)
+    query.extras["where"] = "(name = 'guest')"
+    assert not query_context_modified(qc)
+
+
+def test_recheck_does_not_carry_to_another_context(mocker: MockerFixture) -> None:
+    """Passing once does not pass a different request with unsaved SQL."""
+    passed = _request(mocker, columns=[_SAVED_COLUMN])
+    assert not query_context_modified(passed)
+    assert query_context_modified(_request(mocker, columns=[_UNSAVED_COLUMN]))

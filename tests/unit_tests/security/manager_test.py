@@ -371,6 +371,7 @@ def test_raise_for_access_guest_user_deck_multi_child_requires_child_datasource(
     )
 
     child_datasource: MagicMock = mocker.MagicMock(id=7, type="table")
+    child_datasource.column_names = ["LON", "LAT"]
     other_datasource: MagicMock = mocker.MagicMock(id=8, type="table")
 
     parent_slc = mocker.MagicMock()
@@ -435,6 +436,7 @@ def test_raise_for_access_guest_user_deck_multi_child_row_expanding_rejected(
     )
 
     child_datasource: MagicMock = mocker.MagicMock(id=7, type="table")
+    child_datasource.column_names = ["LON", "LAT"]
     parent_slc = mocker.MagicMock()
     parent_slc.params = json.dumps({"viz_type": "deck_multi", "deck_slices": [42]})
     child_slc = mocker.MagicMock(datasource_id=7, datasource_type="table")
@@ -2536,6 +2538,7 @@ def _native_filter_ctx(
     }
     qc.datasource.id = dataset_id
     qc.datasource.type = "table"
+    qc.datasource.column_names = _DATASET_COLUMNS
     qc.queries = queries
     dash = mocker.MagicMock()
     dash.json_metadata = json.dumps(
@@ -2753,6 +2756,17 @@ def test_query_context_modified_drill_by_row_expanding_result_type_blocked(
 
 
 _DRILLABLE_COLUMNS: set[str] = {"gender", "state", "ds"}
+
+#: The physical columns of the dataset these chartless requests read.
+_DATASET_COLUMNS: list[str] = [
+    *sorted(_DRILLABLE_COLUMNS),
+    "name",
+    "num",
+    "order_date",
+    "region",
+    "LON",
+    "LAT",
+]
 
 _SUM_NUM: dict[str, Any] = {
     "expressionType": "SIMPLE",
@@ -3458,6 +3472,7 @@ def _chartless_extras_ctx(
     qc.queries = queries
     qc.datasource.id = 20
     qc.datasource.type = "table"
+    qc.datasource.column_names = _DATASET_COLUMNS
     qc.datasource.has_drill_by_columns.side_effect = lambda names: (
         bool(names) and set(names).issubset(_DRILLABLE_COLUMNS)
     )

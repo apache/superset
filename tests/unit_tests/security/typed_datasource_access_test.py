@@ -25,7 +25,7 @@ from flask import current_app
 from pytest_mock import MockerFixture
 
 from superset.common.query_object import QueryObject
-from superset.connectors.sqla.models import SqlaTable
+from superset.connectors.sqla.models import SqlaTable, TableColumn
 from superset.exceptions import SupersetSecurityException
 from superset.extensions import appbuilder
 from superset.models.dashboard import Dashboard
@@ -43,7 +43,12 @@ from superset.utils import json
 def datasource(kind: str) -> SqlaTable | SemanticView:
     """Return persisted identities from independently allocated ID spaces."""
     if kind == "table":
-        return SqlaTable(id=7, table_name="region", perm="table-perm")
+        return SqlaTable(
+            id=7,
+            table_name="region",
+            perm="table-perm",
+            columns=[TableColumn(column_name="region")],
+        )
     return SemanticView(id=7, name="region", perm="semantic-perm")
 
 
