@@ -38,9 +38,12 @@ def _plural(count: int, noun: str) -> str:
 
 def _can_export_charts(charts: list[Any]) -> bool:
     """
-    Whether the current user can read everything a related export of ``charts``
-    looks up: the charts, the charts they use as annotation sources, and the
-    datasets of both.
+    Whether a related export of ``charts`` finds everything it looks up for the
+    current user: the charts, the annotation source charts the user can read, and
+    the datasets of both.
+
+    An annotation source chart the user can't read doesn't count against the
+    charts: the export leaves that annotation layer out and logs a warning.
 
     A chart can be shared with a user who can't read its dataset, so the datasets
     are checked separately, with the lookup the dataset export makes.

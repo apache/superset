@@ -30,6 +30,7 @@ from superset.cli.importexport import (
     export_datasources,
     import_dashboards,
 )
+from superset.utils import json
 
 EXPORT_COMMANDS = [
     pytest.param(
@@ -298,6 +299,48 @@ def test_export_dashboards_skips_dashboards_it_cannot_fully_export(
     ) in result.output
     warning.assert_called_once()
     assert "Mixed" in warning.call_args.args
+
+
+def test_export_dashboards_keeps_dashboard_with_unreadable_annotation_source(
+    mocker: MockerFixture, app_context: None, tmp_path: Path
+) -> None:
+    """
+    Export a dashboard whose chart uses an annotation source chart the export user
+    can't read.
+
+    The chart export leaves that annotation layer out instead of failing, so the
+    dashboard isn't skipped.
+    """
+    _, find_all, export_command = _mock_export(
+        mocker,
+        "superset.commands.dashboard.export.ExportDashboardsCommand",
+        "superset.daos.dashboard.DashboardDAO.find_all",
+    )
+    chart = _chart(1, dataset_id=10)
+    chart.params = json.dumps(
+        {"annotation_layers": [{"sourceType": "line", "value": 2}]}
+    )
+    find_all.return_value = [MagicMock(id=23, slices=[chart])]
+    find_charts = mocker.patch(
+        "superset.daos.chart.ChartDAO.find_by_ids",
+        side_effect=lambda ids: [chart for id_ in ids if id_ == 1],
+    )
+    mocker.patch(
+        "superset.daos.dataset.DatasetDAO.find_by_ids",
+        side_effect=lambda ids, skip_visibility_filter: [
+            MagicMock(id=id_) for id_ in ids
+        ],
+    )
+
+    result = CliRunner().invoke(
+        export_dashboards,
+        ["--username", "alice", "-f", str(tmp_path / "export.zip")],
+    )
+
+    assert result.exit_code == 0, result.exception
+    find_charts.assert_any_call([2])
+    export_command.assert_called_once_with([23])
+    assert "Skipped" not in result.output
 
 
 @pytest.mark.parametrize(
