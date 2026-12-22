@@ -109,6 +109,17 @@ def _summarize_chart_data(
             else []
         )
 
+    def coverage(
+        row_count: int, total: int | None, limit_reached: bool, query_index: int
+    ) -> tuple[int | None, bool]:
+        """Keep the chart tool's verdict for a cut query: its null total means
+        unknown, which recomputing from the returned rows reads as complete."""
+        if limit_reached:
+            return total, True
+        return _completeness(
+            row_count, total, query_limit(query_index), operations(query_index)
+        )
+
     has_collapsing_operations = any(
         _may_collapse_rows(operations(index))
         for index in range(max(len(result._query_post_processing), 1))
@@ -117,35 +128,32 @@ def _summarize_chart_data(
         columns = primary.columns
         sample_data = primary.data[: request.sample_rows]
         row_count = primary.row_count
-        total_rows, _ = _completeness(
-            row_count, primary.total_rows, limit, operations(primary.query_index)
+        total_rows, _ = coverage(
+            row_count, primary.total_rows, primary.limit_reached, primary.query_index
         )
         # Any capped or unverified layer makes chart coverage unverified.
         truncated = any(
-            _completeness(
-                lyr.row_count,
-                lyr.total_rows,
-                query_limit(lyr.query_index),
-                operations(lyr.query_index),
-            )[1]
+            coverage(lyr.row_count, lyr.total_rows, lyr.limit_reached, lyr.query_index)[
+                1
+            ]
             for lyr in layers
         )
     else:
         columns = [column.name for column in result.columns]
         sample_data = result.data[: request.sample_rows]
         row_count = result.row_count
-        total_rows, truncated = _completeness(
-            row_count, result.total_rows, limit, operations(0)
+        total_rows, truncated = coverage(
+            row_count, result.total_rows, result.limit_reached, 0
         )
     queries: list[DashboardChartQueryData] | None = None
     if len(layers) > 1:
         queries = []
         for layer in layers:
-            l_total, l_truncated = _completeness(
+            l_total, l_truncated = coverage(
                 layer.row_count,
                 layer.total_rows,
-                query_limit(layer.query_index),
-                operations(layer.query_index),
+                layer.limit_reached,
+                layer.query_index,
             )
             queries.append(
                 DashboardChartQueryData(

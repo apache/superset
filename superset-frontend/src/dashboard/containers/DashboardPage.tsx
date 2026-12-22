@@ -124,7 +124,6 @@ import {
   getRisonFilterParam,
   prettifyRisonFilterUrl,
   injectRisonFiltersIntelligently,
-  risonFiltersEncodeLosslessly,
   updateUrlWithUnmatchedFilters,
   RISON_UNMATCHED_DATAMASK_ID,
 } from '../util/risonFilters';
@@ -614,19 +613,10 @@ export const DashboardPage: FC<PageProps> = ({
           // only unmatched ones (and prettifying their encoding). Clauses
           // routed past a native filter are rewritten too, since they apply
           // under its column name and removing a URL Filters chip rebuilds the
-          // rest from the URL, unless writing them back would collapse two
-          // clauses on one column into one. That guard only applies when
-          // nothing was injected: an injected clause always has to leave the
-          // URL, so the rewrite runs regardless. Going through react-router's
-          // history keeps `history.location.search` in sync so
-          // `publishDataMask` doesn't re-emit the original `f=`.
-          const injectedCount =
-            risonFilters.length - injectionResult.unmatchedFilters.length;
-          if (
-            injectedCount > 0 ||
-            (injectionResult.matchedNativeFilter &&
-              risonFiltersEncodeLosslessly(injectionResult.unmatchedFilters))
-          ) {
+          // rest from the URL. Going through react-router's history keeps
+          // `history.location.search` in sync so `publishDataMask` doesn't
+          // re-emit the original `f=`.
+          if (injectionResult.matchedNativeFilter) {
             updateUrlWithUnmatchedFilters(
               injectionResult.unmatchedFilters,
               history,
