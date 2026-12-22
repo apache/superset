@@ -59,7 +59,10 @@ assists people when migrating to a new version.
 - On ClickHouse, a table named without a `FROM` in custom SQL now counts as a
   sub-query: `x IN table`, `x IN (table)` with a single name in the parentheses,
   the function spellings of `IN` such as `notIn(x, table)` and
-  `globalIn(x, table)`, and `joinGet(table, ...)`. This applies whether or not
+  `globalIn(x, table)`, `joinGet(table, ...)` and
+  `hasColumnInTable(..., 'database', 'table', 'column')`. So does a table
+  function after `IN`, such as `x IN remote(...)`, `x IN numbers(10)` or
+  `notIn(x, url(...))`. This applies whether or not
   `ALLOW_ADHOC_SUBQUERY` is enabled, and to calculated columns and metrics saved
   on a dataset as well. With the flag off, which is the default, such an
   expression is refused with "Custom SQL fields cannot contain sub-queries";
@@ -67,7 +70,10 @@ assists people when migrating to a new version.
   or of several names, such as `x IN (1, 2)` or `x IN (a, b)`, is unaffected.
   `x IN (y)` with a single column name is read as a table; write `x = y`. To
   keep reading a table this way, enable `ALLOW_ADHOC_SUBQUERY` and write
-  `x IN (SELECT ... FROM table)`.
+  `x IN (SELECT ... FROM table)`. A table function after `IN` and
+  `hasColumnInTable` are refused with the flag on as well, since no dataset
+  covers what they read. `x IN tuple(...)`, `x IN array(...)` and other
+  function calls that build a value are unaffected.
 - Datasource-info responses add optional `capabilities.operations` metadata.
   An absent list preserves legacy behavior; an empty list explicitly declares
   no host operations. Existing sample, drill-to-detail and ad-hoc metric flags
