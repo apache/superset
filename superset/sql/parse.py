@@ -5072,7 +5072,8 @@ def _find_column_table_reads(statement: exp.Expression) -> list[Table]:
     """
     in_names: list[exp.Expression] = []
     for node in statement.find_all(exp.In):
-        if (field := node.args.get("field")) is not None:
+        field: exp.Expression | None = node.args.get("field")
+        if field is not None:
             in_names.append(field)
         elif len(node.expressions) == 1:
             in_names.append(node.expressions[0].unnest())
