@@ -2795,8 +2795,23 @@ def _drill_by_ctx(
                 else None
             ),
         )
-    query_chain: MagicMock = mocker.patch("superset.db.session.query")
-    query_chain.return_value.filter.return_value.one_or_none.return_value = source_chart
+    # The source chart sits on the dashboard the request names, as it does for
+    # every Drill By the modal sends; the dataset has the columns referenced.
+    dashboard: MagicMock = mocker.MagicMock()
+    dashboard.slices = [source_chart] if source_chart else []
+    dashboard.json_metadata = "{}"
+
+    def _session_query(model: Any) -> MagicMock:
+        chain: MagicMock = mocker.MagicMock()
+        chain.filter.return_value.one_or_none.return_value = (
+            dashboard if model is Dashboard else source_chart
+        )
+        chain.filter.return_value.all.return_value = []
+        return chain
+
+    mocker.patch("superset.db.session.query", side_effect=_session_query)
+    mocker.patch.object(SupersetSecurityManager, "has_guest_access", return_value=True)
+    qc.datasource.column_names = [*_DRILLABLE_COLUMNS, "name", "num", "order_date"]
     return qc
 
 

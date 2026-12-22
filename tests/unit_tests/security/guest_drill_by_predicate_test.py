@@ -273,7 +273,7 @@ def test_structured_filter_column_name_allowed(mocker: MockerFixture) -> None:
     ("col", "modified"),
     [
         ({"sqlExpression": "ds", "isColumnReference": True}, False),
-        ({"sqlExpression": "ds"}, True),
+        ({"sqlExpression": "ds"}, False),
         ({"sqlExpression": "ssn", "isColumnReference": True}, True),
     ],
 )

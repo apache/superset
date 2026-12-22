@@ -1,0 +1,188 @@
+# Licensed to the Apache Software Foundation (ASF) under one
+# or more contributor license agreements.  See the NOTICE file
+# distributed with this work for additional information
+# regarding copyright ownership.  The ASF licenses this file
+# to you under the Apache License, Version 2.0 (the
+# "License"); you may not use this file except in compliance
+# with the License.  You may obtain a copy of the License at
+#
+#   http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing,
+# software distributed under the License is distributed on an
+# "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+# KIND, either express or implied.  See the License for the
+# specific language governing permissions and limitations
+# under the License.
+"""
+Guest chart-data requests that name no saved chart may select, aggregate and
+sort only by SQL expressions saved on the dashboard's charts.
+"""
+
+from types import SimpleNamespace
+from typing import Any, Optional
+
+import pytest
+from pytest_mock import MockerFixture
+
+from superset.security.manager import query_context_modified
+from tests.unit_tests.security.manager_test import (
+    _chartless_extras_ctx,
+    _dashboard_stub,
+    _saved_chart,
+)
+
+_SAVED_COLUMN = {
+    "expressionType": "SQL",
+    "sqlExpression": "UPPER(name)",
+    "label": "Name",
+}
+_SAVED_METRIC = {
+    "expressionType": "SQL",
+    "sqlExpression": "SUM(num) / COUNT(*)",
+    "label": "Average",
+}
+_UNSAVED_COLUMN = {"expressionType": "SQL", "sqlExpression": "ssn", "label": "x"}
+_UNSAVED_METRIC = {"expressionType": "SQL", "sqlExpression": "MAX(ssn)", "label": "m"}
+
+
+def _request(
+    mocker: MockerFixture,
+    *,
+    columns: Optional[list[Any]] = None,
+    metrics: Optional[list[Any]] = None,
+    orderby: Optional[list[Any]] = None,
+    series_limit_metric: Any = None,
+    charts: Optional[list[Any]] = None,
+    form_data: Optional[dict[str, Any]] = None,
+) -> Any:
+    """A chartless guest request made from dashboard 10."""
+    query = SimpleNamespace(
+        columns=columns or [],
+        metrics=metrics or [],
+        orderby=orderby or [],
+        series_limit_metric=series_limit_metric,
+        extras={},
+        filter=[],
+    )
+    qc = _chartless_extras_ctx(
+        mocker,
+        [query],
+        form_data=form_data or {"dashboardId": 10, "viz_type": "table"},
+        dashboard=_dashboard_stub(
+            mocker,
+            charts=charts
+            if charts is not None
+            else [
+                _saved_chart(
+                    7,
+                    params={
+                        "groupbyRows": [_SAVED_COLUMN],
+                        "metrics": [_SAVED_METRIC],
+                    },
+                )
+            ],
+        ),
+    )
+    qc.datasource.column_names = ["name", "num", "ds"]
+    return qc
+
+
+@pytest.mark.parametrize(
+    "terms",
+    [
+        {"columns": [_UNSAVED_COLUMN]},
+        {"metrics": [_UNSAVED_METRIC]},
+        {"orderby": [[_UNSAVED_METRIC, False]]},
+        {"orderby": [[_UNSAVED_COLUMN, True]]},
+        {"series_limit_metric": _UNSAVED_METRIC},
+        {"columns": [{"sqlExpression": "ssn", "isColumnReference": True}]},
+        {"metrics": [{"expressionType": "SQL", "sqlExpression": "COUNT(*) + 1"}]},
+    ],
+)
+def test_unsaved_sql_terms_blocked(
+    mocker: MockerFixture, terms: dict[str, Any]
+) -> None:
+    """A chartless request may not select, aggregate or sort by unsaved SQL."""
+    assert query_context_modified(_request(mocker, **terms))
+
+
+def test_unsaved_sql_terms_blocked_without_dashboard(mocker: MockerFixture) -> None:
+    """With no dashboard named there is no saved SQL to match."""
+    qc = _request(mocker, columns=[_SAVED_COLUMN], form_data={"viz_type": "table"})
+    assert query_context_modified(qc)
+
+
+@pytest.mark.parametrize(
+    "terms",
+    [
+        {"columns": [_SAVED_COLUMN]},
+        {"metrics": [_SAVED_METRIC]},
+        {"orderby": [[_SAVED_METRIC, False]]},
+        {"series_limit_metric": _SAVED_METRIC},
+        {"columns": ["name"], "metrics": ["count"], "orderby": [["count", False]]},
+        {
+            "columns": [
+                {
+                    "columnType": "BASE_AXIS",
+                    "sqlExpression": "ds",
+                    "label": "ds",
+                    "expressionType": "SQL",
+                }
+            ]
+        },
+        {"metrics": [{"expressionType": "SIMPLE", "aggregate": "MAX", "column": {}}]},
+    ],
+)
+def test_saved_or_plain_terms_allowed(
+    mocker: MockerFixture, terms: dict[str, Any]
+) -> None:
+    """
+    Saved SQL, plain names, a Base Axis column named by its dataset column
+    (Box Plot omits ``isColumnReference``) and simple aggregates are allowed.
+    """
+    assert not query_context_modified(_request(mocker, **terms))
+
+
+def test_drill_to_detail_count_query_allowed(mocker: MockerFixture) -> None:
+    """Drill to Detail's row count asks for ``COUNT(*)``, built by the server."""
+    qc = _request(
+        mocker,
+        metrics=[
+            {"expressionType": "SQL", "sqlExpression": "COUNT(*)", "label": "COUNT(*)"}
+        ],
+    )
+    assert not query_context_modified(qc)
+
+
+def test_deck_layer_saved_metric_allowed(mocker: MockerFixture) -> None:
+    """A deck.gl layer chart's saved SQL counts, though only its container is placed."""
+    container = _saved_chart(41, params={"viz_type": "deck_multi", "deck_slices": [42]})
+    layer = _saved_chart(42, params={"size": _UNSAVED_METRIC})
+    qc = _request(mocker, metrics=[_UNSAVED_METRIC], charts=[container])
+    qc_layers = _chartless_extras_ctx(
+        mocker,
+        qc.queries,
+        form_data={"dashboardId": 10, "viz_type": "deck_scatter"},
+        dashboard=_dashboard_stub(mocker, charts=[container]),
+        layer_charts=[layer],
+    )
+    qc_layers.datasource.column_names = []
+    assert not query_context_modified(qc_layers)
+
+
+def test_stored_query_context_terms_allowed(mocker: MockerFixture) -> None:
+    """Terms the chart's stored query context carries count as saved."""
+    chart = _saved_chart(
+        7,
+        query_context={
+            "queries": [{"columns": [_UNSAVED_COLUMN], "metrics": [_UNSAVED_METRIC]}]
+        },
+    )
+    qc = _request(
+        mocker,
+        columns=[_UNSAVED_COLUMN],
+        orderby=[[_UNSAVED_METRIC, False]],
+        charts=[chart],
+    )
+    assert not query_context_modified(qc)

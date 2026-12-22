@@ -2241,14 +2241,29 @@ def _add_dashboard_filter_sql(allowed: set[str], dashboard: "Dashboard") -> None
                 allowed.add(flt["sqlExpression"])
 
 
+def _saved_sql_expressions(value: Any) -> set[str]:
+    """Every ``sqlExpression`` string held anywhere inside saved chart JSON."""
+    found: set[str] = set()
+    pending = [value]
+    while pending:
+        item = pending.pop()
+        if isinstance(item, dict):
+            if isinstance(expression := item.get("sqlExpression"), str):
+                found.add(expression)
+            pending.extend(item.values())
+        elif isinstance(item, (list, tuple)):
+            pending.extend(item)
+    return found
+
+
 def _dashboard_allowed_extras_sql(
     dashboard_id: Optional[int],
 ) -> tuple[set[str], set[str]]:
     """
     The ``extras.where``/``extras.having`` SQL a guest may send on a request
     that carries no stored chart, taken from the dashboard it was made from,
-    and the column expressions its charts saved (``col_allowed`` of
-    ``_collect_allowed_sql``).
+    and every SQL expression its charts saved anywhere in their params or
+    stored query context (columns, metrics, order-by, filters).
 
     A chartless request has no saved chart to compare against, but it is
     always made from a dashboard, named by ``dashboardId`` in its form data.
@@ -2279,8 +2294,12 @@ def _dashboard_allowed_extras_sql(
 
     for chart in list(dashboard.slices) + _dashboard_layer_charts(dashboard):
         try:
+            stored_query_context = _parsed_chart_query_context(chart)
             extras_allowed, col_allowed = _collect_allowed_sql(
-                chart, _parsed_chart_query_context(chart)
+                chart, stored_query_context
+            )
+            col_allowed |= _saved_sql_expressions(
+                [chart.params_dict, stored_query_context]
             )
         except (ValueError, TypeError, AttributeError):
             # One unreadable chart out of a dashboard's many contributes
@@ -2367,8 +2386,12 @@ def _chartless_sql_not_saved(
 
     ``extras`` and form-data Custom SQL filters must be saved SQL, or, in a
     WHERE clause, the filter Drill By builds on a saved column expression
-    (``_is_drill_by_predicate``). A structured filter's ``col.sqlExpression``
-    must be a saved expression, or name one of the datasource's own columns.
+    (``_is_drill_by_predicate``). An ad hoc SQL term - a selected column, a
+    metric, an order-by term, a series-limit metric or a structured filter's
+    column - must be an expression saved on the dashboard's charts, the name
+    of one of the datasource's own columns (a Base Axis column carries its
+    name as SQL), or ``COUNT(*)``, which Drill to Detail's row count and the
+    histogram send.
     """
     form_data = query_context.form_data or {}
     form_sql = [
@@ -2378,15 +2401,27 @@ def _chartless_sql_not_saved(
         and flt.get("expressionType") == "SQL"
         and isinstance(flt.get("sqlExpression"), str)
     ]
-    filter_cols = [
-        flt["col"]
+    term_sql = [
+        term["sqlExpression"]
         for query in query_context.queries
-        for flt in getattr(query, "filter", None) or []
-        if isinstance(flt, dict)
-        and isinstance(flt.get("col"), dict)
-        and flt["col"].get("sqlExpression")
+        for term in [
+            *(getattr(query, "columns", None) or []),
+            *(getattr(query, "metrics", None) or []),
+            *(
+                entry[0]
+                for entry in getattr(query, "orderby", None) or []
+                if isinstance(entry, (list, tuple)) and entry
+            ),
+            getattr(query, "series_limit_metric", None),
+            *(
+                flt.get("col")
+                for flt in getattr(query, "filter", None) or []
+                if isinstance(flt, dict)
+            ),
+        ]
+        if isinstance(term, dict) and term.get("sqlExpression")
     ]
-    if not (carrying or filter_cols or form_sql):
+    if not (carrying or term_sql or form_sql):
         return False
 
     dashboard_id = _coerce_dashboard_id(form_data.get("dashboardId"))
@@ -2422,12 +2457,10 @@ def _chartless_sql_not_saved(
         )
         or not all(predicate_allowed(expression) for expression in form_sql)
         or any(
-            col["sqlExpression"] not in columns
-            and not (
-                col.get("isColumnReference") is True
-                and col["sqlExpression"] in column_names
-            )
-            for col in filter_cols
+            expression not in columns
+            and expression not in column_names
+            and expression != "COUNT(*)"
+            for expression in term_sql
         )
     )
     if refused:
