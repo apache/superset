@@ -45,6 +45,7 @@ from flask_appbuilder.models.sqla.interface import SQLAInterface
 from flask_babel import ngettext
 from marshmallow import Schema, ValidationError
 from sqlalchemy import asc, case, desc
+from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Query
 from sqlalchemy.orm.util import AliasedClass
 from werkzeug.wrappers import Response as WerkzeugResponse
@@ -1525,12 +1526,22 @@ class ChartRestApi(SoftDeleteApiMixin, BaseSupersetModelRestApi):
               $ref: '#/components/responses/404'
             500:
               $ref: '#/components/responses/500'
+            503:
+              description: Chart lookup timed out
         """
         if is_feature_enabled(
             "GRANULAR_EXPORT_CONTROLS"
         ) and not security_manager.can_access("can_export_image", "Superset"):
             return self.response_403()
-        chart = cast(Slice, self.datamodel.get(pk, self._base_filters))
+        try:
+            chart = cast(Slice, self.datamodel.get(pk, self._base_filters))
+        except OperationalError as ex:
+            # The folder-visibility subquery applied by _base_filters can time
+            # out under load; this is a transient server condition, not a bad
+            # request, so it's downgraded to a warning instead of paging as an
+            # unhandled 500.
+            logger.warning("Timed out resolving chart %s for thumbnail: %s", pk, ex)
+            return self.response(503, message="Chart lookup timed out, please retry")
         if not chart:
             return self.response_404()
         if is_semantic_image_unavailable(chart):
