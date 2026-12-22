@@ -7222,7 +7222,7 @@ class ChartQueryResult(BaseModel):
     data: ExactJsonSafeRows = Field(description="Actual data rows")
     row_count: RowCount = Field(description="Rows returned")
     total_rows: OptionalRowCount = Field(
-        None, description="Total available rows; null when limit_reached"
+        None, description="Total available rows; null when unknown"
     )
     limit_reached: bool = Field(
         False, description="True when this query may have been cut by its row limit"
@@ -7300,7 +7300,7 @@ class ChartData(BaseModel):
     # Data insights
     row_count: RowCount = Field(description="Rows returned")
     total_rows: OptionalRowCount = Field(
-        description="Total rows of the first query; null when that query may be cut"
+        description="Total rows of the first query; null when unknown"
     )
     row_limit: int | None = Field(
         None, description="Row limit the query ran with (saved or requested)"

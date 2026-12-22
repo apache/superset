@@ -952,6 +952,26 @@
         },
         "type": "object"
       },
+      "CanvasFromDashboardSchema": {
+        "properties": {
+          "slug": {
+            "description": "Readable key for the canvas URL, e.g. /canvas/sales-overview/. Unique, not all digits, and not 'list'.",
+            "maxLength": 255,
+            "minLength": 1,
+            "nullable": true,
+            "pattern": "^(?!\\d+$)(?!list$)[\\w-]+$",
+            "type": "string"
+          },
+          "title": {
+            "description": "Title of the new canvas; the dashboard's by default.",
+            "maxLength": 500,
+            "minLength": 1,
+            "nullable": true,
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
       "CanvasRestApi.get": {
         "properties": {
           "certification_details": {
@@ -15278,6 +15298,9 @@
           "name": {
             "type": "string"
           },
+          "published": {
+            "type": "boolean"
+          },
           "tags": {
             "items": {
               "$ref": "#/components/schemas/TagGetResponseSchema"
@@ -19975,6 +19998,96 @@
         ]
       }
     },
+    "/api/v1/canvas/from_dashboard/{id_or_slug}": {
+      "post": {
+        "description": "Copies the dashboard's layout, charts, native filters, cross-filter scopes and settings into a new canvas and leaves the dashboard as it is. The charts stay the same saved charts. Anything the canvas does not model is listed in `report` rather than blocking the conversion.",
+        "parameters": [
+          {
+            "description": "The dashboard id or slug",
+            "in": "path",
+            "name": "id_or_slug",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CanvasFromDashboardSchema"
+              }
+            }
+          },
+          "required": false
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "id": {
+                      "type": "integer"
+                    },
+                    "report": {
+                      "items": {
+                        "properties": {
+                          "code": {
+                            "type": "string"
+                          },
+                          "message": {
+                            "type": "string"
+                          },
+                          "source": {
+                            "type": "string"
+                          }
+                        },
+                        "type": "object"
+                      },
+                      "type": "array"
+                    },
+                    "uuid": {
+                      "type": "string"
+                    }
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The new canvas and the conversion report"
+          },
+          "400": {
+            "$ref": "#/components/responses/400"
+          },
+          "401": {
+            "$ref": "#/components/responses/401"
+          },
+          "403": {
+            "$ref": "#/components/responses/403"
+          },
+          "404": {
+            "$ref": "#/components/responses/404"
+          },
+          "422": {
+            "$ref": "#/components/responses/422"
+          }
+        },
+        "security": [
+          {
+            "jwt": []
+          },
+          {
+            "api_key": []
+          }
+        ],
+        "summary": "Create a canvas showing what a dashboard shows",
+        "tags": [
+          "Canvases"
+        ]
+      }
+    },
     "/api/v1/canvas/related/{column_name}": {
       "get": {
         "parameters": [
@@ -24593,6 +24706,7 @@
         ]
       },
       "post": {
+        "description": "Sets a dashboard's embedded configuration. Requires the can_set_embedded permission and editorship of the dashboard; dashboard view access alone is not sufficient.",
         "parameters": [
           {
             "description": "The dashboard id or slug",
@@ -24633,6 +24747,9 @@
           },
           "401": {
             "$ref": "#/components/responses/401"
+          },
+          "403": {
+            "$ref": "#/components/responses/403"
           },
           "500": {
             "$ref": "#/components/responses/500"
@@ -24652,7 +24769,7 @@
         ]
       },
       "put": {
-        "description": "Sets a dashboard's embedded configuration.",
+        "description": "Sets a dashboard's embedded configuration. Requires the can_set_embedded permission and editorship of the dashboard; dashboard view access alone is not sufficient.",
         "parameters": [
           {
             "description": "The dashboard id or slug",
@@ -24693,6 +24810,9 @@
           },
           "401": {
             "$ref": "#/components/responses/401"
+          },
+          "403": {
+            "$ref": "#/components/responses/403"
           },
           "500": {
             "$ref": "#/components/responses/500"
@@ -31668,6 +31788,27 @@
                 "schema": {
                   "properties": {
                     "result": {
+                      "properties": {
+                        "capabilities": {
+                          "properties": {
+                            "operations": {
+                              "description": "Optional declared host operations, not access grants. Absent preserves legacy behavior; an empty array declares no operations. Clients must ignore unrecognized values.",
+                              "items": {
+                                "enum": [
+                                  "RAW_ROWS",
+                                  "ADHOC_METRICS",
+                                  "ROW_SAMPLE",
+                                  "FILTERED_ROWS",
+                                  "SQL_HANDOFF"
+                                ],
+                                "type": "string"
+                              },
+                              "type": "array"
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
                       "type": "object"
                     }
                   },
