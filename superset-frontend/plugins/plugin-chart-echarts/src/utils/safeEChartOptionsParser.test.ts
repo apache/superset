@@ -684,3 +684,68 @@ test('rejects a decal whose values are of the wrong type', () => {
     );
   }
 });
+
+test('accepts an average markLine with styling and a label template', () => {
+  const options = {
+    series: {
+      markLine: {
+        data: [{ type: 'average', name: 'Avg' }],
+        lineStyle: { type: 'dashed', color: '#f00' },
+        label: { formatter: '{b}: {c}', position: 'end' },
+        symbol: 'none',
+        silent: true,
+      },
+    },
+  };
+
+  expect(parseEChartOptions(JSON.stringify(options)).data).toEqual(options);
+});
+
+test('accepts fixed markLine values on either axis', () => {
+  const options = {
+    series: { markLine: { data: [{ yAxis: 100 }, { xAxis: '2024-01-01' }] } },
+  };
+
+  expect(parseEChartOptions(JSON.stringify(options)).data).toEqual(options);
+});
+
+test('strips unknown keys from markLine, its label, and its data entries', () => {
+  const result = parseEChartOptions(`{ series: { markLine: {
+    tooltip: { show: true },
+    animationDelay: 20,
+    label: { position: 'middle', rich: {} },
+    data: [{ yAxis: 100, coord: [1, 2], x: 1, emphasis: {}, label: { show: true, rich: {} } }]
+  } } }`);
+
+  expect(result.data).toEqual({
+    series: {
+      markLine: {
+        label: { position: 'middle' },
+        data: [{ yAxis: 100, label: { show: true } }],
+      },
+    },
+  });
+});
+
+test.each(["{ type: 'sum' }", '[{ coord: [0, 1] }, { coord: [2, 3] }]'])(
+  'rejects an unsupported markLine data entry %s',
+  entry => {
+    const input = `{ series: { markLine: { data: [${entry}] } } }`;
+    expect(() => parseEChartOptions(input)).toThrow(EChartOptionsParseError);
+    expect(() => parseEChartOptions(input)).toThrow(
+      expect.objectContaining({ errorType: 'validation_error' }),
+    );
+  },
+);
+
+test.each([
+  'label: { formatter: value => value }',
+  'label: { formatter: function(value) { return value; } }',
+  'data: [{ yAxis: getValue() }]',
+])('rejects executable expressions in markLine options %s', field => {
+  const input = `{ series: { markLine: { ${field} } } }`;
+  expect(() => parseEChartOptions(input)).toThrow(EChartOptionsParseError);
+  expect(() => parseEChartOptions(input)).toThrow(
+    expect.objectContaining({ errorType: 'security_error' }),
+  );
+});
