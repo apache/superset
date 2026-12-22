@@ -106,6 +106,19 @@ def test_detect_column_format_success(
     mock_dataset.database.get_df.assert_called_once()
 
 
+def test_detect_column_format_ambiguous_day_month_order(
+    mock_dataset: MagicMock, mock_column: MagicMock
+) -> None:
+    """A sample that fits both month-first and day-first stores no format."""
+    mock_dataset.database.get_df.return_value = pd.DataFrame(
+        {"date_column": ["01/02/2026", "02/02/2026"]}
+    )
+
+    detector = DatetimeFormatDetector(sample_size=100)
+
+    assert detector.detect_column_format(mock_dataset, mock_column) is None
+
+
 def test_detect_column_format_non_temporal(
     mock_dataset: MagicMock, mock_column: MagicMock
 ) -> None:

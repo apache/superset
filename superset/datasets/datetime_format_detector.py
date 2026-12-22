@@ -158,9 +158,13 @@ class DatetimeFormatDetector:
                 )
                 return None
 
-            # Detect format using existing utility
+            # Detect format using existing utility. The stored format also applies
+            # to rows outside this sample, so one that could be either month-first
+            # or day-first is left for each query to detect from its own rows.
             series = df[column.column_name]
-            detected_format = detect_datetime_format(series, self.sample_size)
+            detected_format = detect_datetime_format(
+                series, self.sample_size, allow_ambiguous=False
+            )
 
             if detected_format:
                 logger.info(

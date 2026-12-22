@@ -158,6 +158,50 @@ def test_format_detection_patterns(data: list[str], expected_format: str):
     assert detect_datetime_format(pd.Series(data)) == expected_format
 
 
+@pytest.mark.parametrize(
+    "data,expected_format",
+    [
+        # The first row whose day is above 12 comes after the sample
+        (["01/02/2026"] * 100 + ["13/02/2026"], "%d/%m/%Y"),
+        (["02/01/2026"] * 100 + ["02/13/2026"], "%m/%d/%Y"),
+        (["01-02-2026"] * 100 + ["13-02-2026"], "%d-%m-%Y"),
+        (["01/02/2026 10:30:00"] * 100 + ["13/02/2026 10:30:00"], "%d/%m/%Y %H:%M:%S"),
+        # An unparseable row does not decide the order
+        (["01/02/2026"] * 100 + ["n/a", None, "13/02/2026"], "%d/%m/%Y"),
+        # Nothing in the series decides the order
+        (["01/02/2026"] * 101, "%m/%d/%Y"),
+    ],
+)
+def test_detect_datetime_format_settles_day_month_order(
+    data: list[str | None], expected_format: str
+) -> None:
+    """Rows after the sample decide between month-first and day-first formats."""
+    assert detect_datetime_format(pd.Series(data)) == expected_format
+
+
+def test_detect_datetime_format_disallow_ambiguous() -> None:
+    """No format is returned for a series that fits both orders."""
+    ambiguous = pd.Series(["01/02/2026", "03/04/2026"])
+    assert detect_datetime_format(ambiguous, allow_ambiguous=False) is None
+
+    day_first = pd.Series(["01/02/2026", "13/02/2026"])
+    assert detect_datetime_format(day_first, allow_ambiguous=False) == "%d/%m/%Y"
+
+
+def test_normalize_dttm_col_day_first_year() -> None:
+    """A year of day-first dates sorted as text keeps every date.
+
+    Its first 144 rows have a day of 12 or lower.
+    """
+    days = pd.Series(pd.date_range("2026-01-01", "2026-12-31"))
+    df = pd.DataFrame({"text": days.dt.strftime("%d/%m/%Y"), "expected": days})
+    df = df.sort_values("text", ignore_index=True)
+
+    normalize_dttm_col(df, (DateColumn(col_label="text"),))
+
+    assert (df["text"] == df["expected"]).all()
+
+
 def test_edge_cases():
     """Test handling of edge cases."""
     edge_cases = [
