@@ -523,6 +523,27 @@ def test_migration_aggregate_mode_keeps_show_totals() -> None:
     migrate_and_assert(MigrateTableChart, source, target)
 
 
+@pytest.mark.parametrize("raw_keys", [{}, {"all_columns": []}])
+def test_migration_inferred_aggregate_mode_keeps_show_totals(
+    raw_keys: dict[str, Any],
+) -> None:
+    """With no query_mode and no raw columns, both plugins infer aggregate
+    mode, where show_totals is live and has to survive the migration."""
+    omitted: tuple[str, ...] = ("query_mode", "all_columns", "form_data_bak")
+    source: dict[str, Any] = {
+        **{k: v for k, v in SOURCE_FORM_DATA.items() if k not in omitted},
+        **raw_keys,
+        "show_totals": True,
+    }
+    target: dict[str, Any] = {
+        **{k: v for k, v in TARGET_FORM_DATA.items() if k not in omitted},
+        **raw_keys,
+        "show_totals": True,
+        "form_data_bak": source,
+    }
+    migrate_and_assert(MigrateTableChart, source, target)
+
+
 def test_migration_round_trip_restores_query_context() -> None:
     """Upgrading then downgrading a slice restores its viz_type, params and
     stored query_context exactly, including keys the upgrade drops
