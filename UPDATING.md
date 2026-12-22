@@ -23,7 +23,10 @@ This file documents any backwards-incompatible changes in Superset and
 assists people when migrating to a new version.
 
 ## Next
-
+- The Denodo `Week` (`P1W`) time grain now truncates to Monday using
+  `TRUNC({col},'IW')` instead of `TRUNC({col},'W')`, which anchored weeks
+    to the weekday of the first day of each month. Existing Denodo charts
+  using the Week time grain will regroup to Monday-aligned weeks.
 - GTF tasks (`/api/v1/task/`) now store `changed_on` as naive UTC, like
   `started_at` and `ended_at`, instead of the writing host's local time. It is
   read from the metastore's clock. `created_on` is unchanged. On hosts whose time zone
