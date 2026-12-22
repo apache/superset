@@ -334,9 +334,18 @@ export const useColDefs = ({
         dataType === GenericDataType.Temporal;
       const isBooleanColumn = dataType === GenericDataType.Boolean;
 
+      // "Cell bars" rules draw over the general bars cell by cell, so only
+      // the other kinds of rule turn the general bars off.
+      const hasNonCellBarFormatters =
+        hasColumnColorFormatters &&
+        columnColorFormatters.some(
+          formatter =>
+            formatter.objectFormatting !== ObjectFormattingEnum.CELL_BAR,
+        );
+
       const valueRange =
         !hasBasicColorFormatters &&
-        !hasColumnColorFormatters &&
+        !hasNonCellBarFormatters &&
         showCellBars &&
         (config.showCellBars ?? true) &&
         (isMetric || isRawRecords || isPercentMetric) &&
@@ -353,10 +362,7 @@ export const useColDefs = ({
             }
             const target = formatter.columnFormatting || formatter.column;
             if (target === ObjectFormattingEnum.ENTIRE_ROW) return false;
-            const targetKey = isMainComparisonKey(target)
-              ? stripMainComparisonPrefix(target)
-              : target;
-            return targetKey === colId;
+            return stripMainComparisonPrefix(target) === colId;
           })
         : [];
       const cellBarValueRange =

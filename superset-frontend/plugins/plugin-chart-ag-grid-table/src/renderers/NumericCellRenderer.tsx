@@ -33,10 +33,7 @@ import { DataRecord, forceHexAlpha } from '@superset-ui/core';
 import { CustomCellRendererProps } from '@superset-ui/core/components/ThemedAgGridReact';
 import { BasicColorFormatterType, InputColumn, ValueRange } from '../types';
 import getRowBasicColorFormatter from '../utils/getRowBasicColorFormatter';
-import {
-  isMainComparisonKey,
-  stripMainComparisonPrefix,
-} from '../utils/mainComparison';
+import { getRuleSourceValue } from '../utils/mainComparison';
 
 const StyledTotalCell = styled.div`
   ${() => `
@@ -156,11 +153,6 @@ function cellBackground({
     .toRgbString();
 }
 
-const resolveColumnKey = (columnKey: string) =>
-  isMainComparisonKey(columnKey)
-    ? stripMainComparisonPrefix(columnKey)
-    : columnKey;
-
 /**
  * The color a "Cell bars" conditional-formatting rule paints this cell with,
  * or undefined when no rule matches it. Later rules win, as they do for
@@ -180,7 +172,7 @@ function cellBarRuleColor(
       // A rule whose formatting target is another column reads its own
       // (source) column's value from the row.
       let valueToFormat = formatter.columnFormatting
-        ? row?.[resolveColumnKey(formatter.column)]
+        ? getRuleSourceValue(row, formatter.column)
         : value;
       if (comparesNumerically(formatter)) {
         valueToFormat = parseNumericValue(valueToFormat) ?? valueToFormat;
@@ -281,7 +273,14 @@ export const NumericCellRenderer = (
             })}
             background={forceHexAlpha(ruleColor)}
           />
-          {valueFormatted ?? value}
+          {arrow ? (
+            <CellContainer align={alignment}>
+              <ArrowContainer arrowColor={arrowColor}>{arrow}</ArrowContainer>
+              <div>{valueFormatted ?? value}</div>
+            </CellContainer>
+          ) : (
+            (valueFormatted ?? value)
+          )}
         </div>
       );
     }

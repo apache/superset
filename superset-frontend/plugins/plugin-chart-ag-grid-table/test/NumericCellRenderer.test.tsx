@@ -29,6 +29,8 @@ import {
 import { colord } from 'colord';
 import {
   ColorSchemeEnum,
+  Comparator,
+  getColorFormatters,
   ObjectFormattingEnum,
 } from '@superset-ui/chart-controls';
 import { NumericCellRenderer } from '../src/renderers/NumericCellRenderer';
@@ -259,4 +261,147 @@ test('a Cell bars rule with a second condition is matched against the row', () =
   });
   const bar = container.firstElementChild?.firstElementChild as HTMLElement;
   expect(bar).toHaveStyle({ width: '50%' });
+});
+
+// A bar has no text of its own, so a first child holding the cell's text means
+// no bar was drawn.
+
+test('a Cell bars rule on a Main comparison column reads the prefixed row key', () => {
+  // Time-comparison rows are keyed "Main sales" while the column id is "sales"
+  const data = [{ 'Main sales': 100 }, { 'Main sales': 200 }];
+  const cellBarFormatters = getColorFormatters(
+    [
+      {
+        column: 'Main sales',
+        columnFormatting: 'sales',
+        objectFormatting: ObjectFormattingEnum.CELL_BAR,
+        operator: Comparator.GreaterThan,
+        targetValue: 50,
+        colorScheme: '#FF0000',
+      },
+    ],
+    data,
+  );
+  const { container } = renderCellBarRuleCell(100, {
+    node: { rowPinned: undefined, rowIndex: 0, data: data[0] },
+    cellBarFormatters,
+  });
+  const bar = container.firstElementChild?.firstElementChild as HTMLElement;
+  expect(bar).toHaveStyle({ width: '50%' });
+});
+
+test('a Cell bars rule targeting another column is matched on its source column', () => {
+  const cellBarFormatters = [
+    {
+      column: 'profit',
+      columnFormatting: 'sales',
+      objectFormatting: ObjectFormattingEnum.CELL_BAR,
+      getColorFromValue: (v: number) => (v > 50 ? '#FF0000' : undefined),
+    },
+  ];
+  const { container: matching } = renderCellBarRuleCell(10, {
+    node: { rowPinned: undefined, data: { sales: 10, profit: 100 } },
+    cellBarFormatters,
+  });
+  // The bar's length is the target cell's own value
+  expect(matching.firstElementChild?.firstElementChild).toHaveStyle({
+    width: '5%',
+  });
+
+  const { container: notMatching } = renderCellBarRuleCell(100, {
+    node: { rowPinned: undefined, data: { sales: 100, profit: 10 } },
+    cellBarFormatters,
+  });
+  expect(notMatching.firstElementChild?.firstElementChild).toHaveTextContent(
+    '100',
+  );
+});
+
+test('a two-condition Cell bars rule from getColorFormatters checks both conditions', () => {
+  const data = [
+    { sales: 100, profit: 5 },
+    { sales: 100, profit: 50 },
+  ];
+  const cellBarFormatters = getColorFormatters(
+    [
+      {
+        column: 'sales',
+        objectFormatting: ObjectFormattingEnum.CELL_BAR,
+        operator: Comparator.GreaterThan,
+        targetValue: 50,
+        colorScheme: '#FF0000',
+        additionalCondition: {
+          column: 'profit',
+          operator: Comparator.GreaterThan,
+          targetValue: 10,
+        },
+      },
+    ],
+    data,
+  );
+  const { container: onlyFirst } = renderCellBarRuleCell(100, {
+    node: { rowPinned: undefined, data: data[0] },
+    cellBarFormatters,
+  });
+  expect(onlyFirst.firstElementChild?.firstElementChild).toHaveTextContent(
+    '100',
+  );
+
+  const { container: both } = renderCellBarRuleCell(100, {
+    node: { rowPinned: undefined, data: data[1] },
+    cellBarFormatters,
+  });
+  expect(both.firstElementChild?.firstElementChild).toHaveStyle({
+    width: '50%',
+  });
+});
+
+test('the last matching Cell bars rule wins', () => {
+  const rule = (color: string) => ({
+    column: 'sales',
+    objectFormatting: ObjectFormattingEnum.CELL_BAR,
+    getColorFromValue: () => color,
+  });
+  const { container } = renderCellBarRuleCell(100, {
+    cellBarFormatters: [rule('#FF0000'), rule('#0000FF')],
+  });
+  expect(container.firstElementChild?.firstElementChild).toHaveStyle({
+    backgroundColor: 'rgba(0, 0, 255, 0.6)',
+  });
+});
+
+test('a matching Cell bars cell with no numeric reading draws no bar', () => {
+  const { container } = renderCellBarRuleCell('N/A', {
+    cellBarFormatters: [
+      {
+        column: 'sales',
+        objectFormatting: ObjectFormattingEnum.CELL_BAR,
+        getColorFromValue: () => '#FF0000',
+      },
+    ],
+  });
+  expect(container.firstElementChild?.firstElementChild).toHaveTextContent(
+    'N/A',
+  );
+});
+
+test('a matching Cell bars cell keeps its time-comparison arrow', () => {
+  const { container } = renderCellBarRuleCell(100, {
+    hasBasicColorFormatters: true,
+    col: {
+      key: 'Main sales',
+      metricName: 'sales',
+      isNumeric: true,
+      config: {},
+    },
+    basicColorFormatters: [
+      { sales: { mainArrow: '↑', arrowColor: ColorSchemeEnum.Green } },
+    ],
+  });
+  expect(screen.getByText('↑')).toHaveStyle({
+    color: supersetTheme.colorSuccess,
+  });
+  expect(container.firstElementChild?.firstElementChild).toHaveStyle({
+    width: '50%',
+  });
 });

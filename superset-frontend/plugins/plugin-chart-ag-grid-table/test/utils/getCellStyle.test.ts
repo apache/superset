@@ -16,6 +16,7 @@
  * specific language governing permissions and limitations
  * under the License.
  */
+import { ObjectFormattingEnum } from '@superset-ui/chart-controls';
 import getCellStyle from '../../src/utils/getCellStyle';
 
 // A standard conditional-formatting rule that paints metric_a red.
@@ -220,4 +221,35 @@ test('a rule with a second condition is matched against the whole row', () => {
     }),
   );
   expect(notMatching.backgroundColor).toBe('');
+});
+
+test('a rule on a Main comparison column reads the prefixed row key', () => {
+  // Time-comparison rows are keyed "Main metric_a" while the field is stripped
+  const formatter = {
+    column: 'Main metric_a',
+    columnFormatting: 'metric_a',
+    getColorFromValue: (v: number) => (v === 100 ? '#ff0000' : undefined),
+  };
+  const node = { rowPinned: undefined, data: { 'Main metric_a': 100 } };
+  const targeted = getCellStyle(
+    buildParams({
+      hasColumnColorFormatters: true,
+      columnColorFormatters: [formatter],
+      node,
+    }),
+  );
+  expect(targeted.backgroundColor).toBe('#ff0000');
+
+  const entireRow = getCellStyle(
+    buildParams({
+      colDef: { field: 'metric_b' },
+      value: 1,
+      hasColumnColorFormatters: true,
+      columnColorFormatters: [
+        { ...formatter, columnFormatting: ObjectFormattingEnum.ENTIRE_ROW },
+      ],
+      node,
+    }),
+  );
+  expect(entireRow.backgroundColor).toBe('#ff0000');
 });
