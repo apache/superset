@@ -547,10 +547,11 @@ class CanvasRestApi(BaseSupersetModelRestApi):
         post:
           summary: Create a canvas showing what a dashboard shows
           description: >-
-            Copies the dashboard's layout, charts, native filters, cross-filter
-            scopes and settings into a new canvas and leaves the dashboard as it
-            is. The charts stay the same saved charts. Anything the canvas does
-            not model is listed in `report` rather than blocking the conversion.
+            Copies the dashboard's layout, charts, native filters and settings
+            into a new canvas and leaves the dashboard as it is. The charts stay
+            the same saved charts. Anything the canvas does not model, such as
+            cross-filtering, is listed in `report` rather than blocking the
+            conversion.
           parameters:
           - in: path
             schema:
