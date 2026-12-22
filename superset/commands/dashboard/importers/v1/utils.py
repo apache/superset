@@ -68,7 +68,8 @@ def find_chart_uuids(position: dict[str, Any]) -> set[str]:
         for child in position.values()
         if (
             isinstance(child, dict)
-            and child["type"] == "CHART"
+            and child.get("type") == "CHART"
+            and isinstance(child.get("meta"), dict)
             and "uuid" in child["meta"]
         )
     }
