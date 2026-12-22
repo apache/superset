@@ -42,9 +42,11 @@ import useParentColDefs, { ParentGridContext } from './useParentColDefs';
 import { defaultSort } from './levelsToMirrors';
 import useColumnSort from './useColumnSort';
 import buildColumns from './columns';
-import { keyOf } from './childrenState';
+import { depthsWithoutChildren, keyOf } from './childrenState';
 import ExpandedRow, { AreaStatusContext } from './ExpandedRow';
 import {
+  CHILD_GRID_MIN_HEIGHT,
+  CHILD_GRID_RESERVE,
   createMarker,
   estimateExpandedHeight,
   isMarker,
@@ -96,6 +98,7 @@ function ConfiguredTreeTableChart({
   coltypes,
   columns,
   rowcount,
+  rowLimitReached,
   pageSize,
   currentPage,
   serverPageLength,
@@ -576,6 +579,20 @@ function ConfiguredTreeTableChart({
     (keys, names, types) => buildColumns(keys, names, types, verboseMap),
     [verboseMap],
   );
+  const showBar = expandAllLevels(levels).length > 0;
+  const barRef = useRef<HTMLDivElement>(null);
+  const pagerRef = useRef<HTMLDivElement>(null);
+  const barHeight = useMeasuredHeight(barRef, showBar);
+  const pagerHeight = useMeasuredHeight(pagerRef, true);
+  const gridHeight = Math.max(height - barHeight - pagerHeight, 0);
+  const childGridMaxHeight = Math.max(
+    gridHeight - CHILD_GRID_RESERVE,
+    CHILD_GRID_MIN_HEIGHT,
+  );
+  const emptyDepths = useMemo(
+    () => depthsWithoutChildren(entries, children.visible),
+    [entries, children.visible],
+  );
   const treeTableContext = useMemo<TreeTableContextValue>(
     () => ({
       levels,
@@ -594,6 +611,8 @@ function ConfiguredTreeTableChart({
       viewport,
       areaHeights,
       keepsFocus,
+      childGridMaxHeight,
+      depthsWithoutChildren: emptyDepths,
     }),
     [
       levels,
@@ -612,6 +631,8 @@ function ConfiguredTreeTableChart({
       viewport,
       areaHeights,
       keepsFocus,
+      childGridMaxHeight,
+      emptyDepths,
     ],
   );
   const isActiveFilterValue = useCallback(
@@ -653,12 +674,6 @@ function ConfiguredTreeTableChart({
     api.current?.setGridOption('context', context);
     api.current?.refreshCells({ columns: [EXPAND_COLUMN], force: true });
   }, [context]);
-  const showBar = expandAllLevels(levels).length > 0;
-  const barRef = useRef<HTMLDivElement>(null);
-  const pagerRef = useRef<HTMLDivElement>(null);
-  const barHeight = useMeasuredHeight(barRef, showBar);
-  const pagerHeight = useMeasuredHeight(pagerRef, true);
-  const gridHeight = Math.max(height - barHeight - pagerHeight, 0);
   return (
     <TreeTableContainer
       height={height}
@@ -705,6 +720,7 @@ function ConfiguredTreeTableChart({
                           level.detail_fields.length,
                           Boolean(childLevel),
                           entriesRef.current.get(areaKey([row.parentKey])),
+                          childGridMaxHeight,
                         ))
                       : undefined
                   }
@@ -750,6 +766,7 @@ function ConfiguredTreeTableChart({
         currentPage={currentPage}
         pageSize={pageSize}
         total={rowcount}
+        totalIsCapped={rowLimitReached}
         sliceId={sliceId}
         onPageChange={page => update({ currentPage: page })}
         onPageSizeChange={size => update({ pageSize: size, currentPage: 0 })}

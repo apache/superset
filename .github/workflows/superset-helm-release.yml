@@ -33,6 +33,7 @@ permissions:
 jobs:
   release:
     runs-on: ubuntu-26.04
+    timeout-minutes: 10
     permissions:
       contents: write
       pull-requests: write
@@ -71,7 +72,7 @@ jobs:
 
       - name: Set pages branch name
         id: vars
-        run: echo "branch_name=helm-publish" >> $GITHUB_ENV
+        run: echo "branch_name=helm-publish" >> "$GITHUB_ENV"
 
       - name: Force recreate branch from gh-pages
         env:

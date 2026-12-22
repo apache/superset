@@ -48,7 +48,10 @@ Index creation is dialect-specific:
   every request, a plain ``CREATE INDEX`` would hold an exclusive lock on
   the live table for the duration of the build; ``CONCURRENTLY`` avoids that
   at the cost of not being runnable inside a transaction, hence the
-  autocommit block. ``IF NOT EXISTS`` keeps re-runs idempotent.
+  autocommit block. ``IF NOT EXISTS`` keeps re-runs idempotent. A failed
+  concurrent build leaves an INVALID index that ``IF NOT EXISTS`` would keep,
+  so an existing index with ``pg_index.indisvalid`` false is dropped
+  (``DROP INDEX CONCURRENTLY``) and built again.
 * **PostgreSQL (offline / ``--sql``)** -- ``CONCURRENTLY`` and
   ``autocommit_block()`` cannot be used when Alembic only emits SQL, so a
   plain ``CREATE INDEX IF NOT EXISTS`` is generated instead. Operators
@@ -56,10 +59,18 @@ Index creation is dialect-specific:
   ``CONCURRENTLY`` by hand if the exclusive lock is a concern.
 * **SQLite** -- ``CREATE INDEX IF NOT EXISTS`` over ``lower(username)``;
   no ``CONCURRENTLY`` concept.
-* **MySQL / other** -- a functional key part requires the doubled
-  parentheses ``((lower(username)))``, and stock MySQL has no
-  ``IF NOT EXISTS`` grammar for ``CREATE INDEX``, so the inspector is probed
-  first and creation is skipped when the index already exists.
+* **MySQL** -- a functional key part requires the doubled parentheses
+  ``((lower(username)))``, and stock MySQL has no ``IF NOT EXISTS`` grammar
+  for ``CREATE INDEX``, so the inspector is probed first and creation is
+  skipped when the index already exists. Functional key parts need MySQL
+  8.0.13+, so on MariaDB and older MySQL the index is skipped: it only speeds
+  up the login lookup, which works without it. In offline (``--sql``) mode
+  there is no server version to check and no inspector to probe, so the
+  index is skipped with a warning that gives the statement to run by hand
+  on MySQL 8.0.13+. The online skip warning carries the same statement, and
+  an offline downgrade warns with the ``DROP INDEX`` statement instead of
+  probing the inspector.
+* **Other** -- same probe-then-create as MySQL.
 
 Revision ID: 88a01c781622
 Revises: 7e2c9a4f1b83
@@ -69,8 +80,18 @@ Create Date: 2026-09-05 00:00:00.000000
 
 from __future__ import annotations
 
+import logging
+
 import sqlalchemy as sa
 from alembic import op
+
+from superset.migrations.shared.utils import (
+    is_mysql,
+    mysql_supports_functional_index,
+    table_has_index,
+)
+
+logger = logging.getLogger("alembic.env")
 
 revision = "88a01c781622"
 down_revision = "7e2c9a4f1b83"
@@ -78,11 +99,6 @@ down_revision = "7e2c9a4f1b83"
 
 INDEX_NAME = "ix_ab_user_lower_username"
 TABLE_NAME = "ab_user"
-
-
-def _index_exists(bind: sa.engine.Connection) -> bool:
-    inspector = sa.inspect(bind)
-    return any(ix["name"] == INDEX_NAME for ix in inspector.get_indexes(TABLE_NAME))
 
 
 def upgrade() -> None:
@@ -95,7 +111,9 @@ def upgrade() -> None:
             # Offline (--sql) mode: CONCURRENTLY / autocommit_block cannot be
             # used when Alembic only emits SQL, so fall back to a plain
             # CREATE INDEX. The generated statement is still valid; operators
-            # applying it online can switch to CONCURRENTLY by hand.
+            # applying it online can switch to CONCURRENTLY by hand. There is
+            # no live database to check for an INVALID index left by a failed
+            # concurrent build; if one exists, drop it by hand first.
             op.execute(
                 f"CREATE INDEX IF NOT EXISTS {INDEX_NAME} "
                 f"ON {TABLE_NAME} (lower(username))"
@@ -107,6 +125,21 @@ def upgrade() -> None:
             # transaction, so it must live in an autocommit block. IF NOT
             # EXISTS keeps the migration idempotent across re-runs.
             with ctx.autocommit_block():
+                # A failed concurrent build leaves an INVALID index behind
+                # that IF NOT EXISTS would keep, so drop it and build it again.
+                invalid = bind.scalar(
+                    sa.text(
+                        "SELECT 1 FROM pg_index "
+                        "WHERE indexrelid = to_regclass(:name) AND NOT indisvalid"
+                    ),
+                    {"name": INDEX_NAME},
+                )
+                if invalid:
+                    logger.warning(
+                        "Rebuilding %s: an earlier concurrent build left it INVALID",
+                        INDEX_NAME,
+                    )
+                    op.execute(f"DROP INDEX CONCURRENTLY IF EXISTS {INDEX_NAME}")
                 op.execute(
                     f"CREATE INDEX CONCURRENTLY IF NOT EXISTS {INDEX_NAME} "
                     f"ON {TABLE_NAME} (lower(username))"
@@ -115,12 +148,38 @@ def upgrade() -> None:
         op.execute(
             f"CREATE INDEX IF NOT EXISTS {INDEX_NAME} ON {TABLE_NAME} (lower(username))"
         )
+    elif is_mysql() and ctx.as_sql:
+        # Offline (--sql) mode has no server version and no inspector, so it
+        # can neither tell whether functional key parts are supported nor
+        # probe for an existing index. Skip, and give operators on MySQL
+        # 8.0.13+ the statement to apply by hand.
+        logger.warning(
+            "Skipping %s in an offline (--sql) run: the MySQL server version "
+            "and existing indexes cannot be checked. On MySQL 8.0.13+ run by "
+            "hand: CREATE INDEX %s ON %s ((lower(username)))",
+            INDEX_NAME,
+            INDEX_NAME,
+            TABLE_NAME,
+        )
+    elif is_mysql() and not mysql_supports_functional_index():
+        # MariaDB and MySQL < 8.0.13 cannot build a functional key part. The
+        # index is a performance aid only, so skip it rather than fail.
+        # Once this revision is stamped nothing revisits the skip, so give the
+        # statement to run by hand after a later move to MySQL 8.0.13+.
+        logger.warning(
+            "Skipping %s: functional indexes need MySQL 8.0.13+ (not MariaDB). "
+            "After upgrading to MySQL 8.0.13+ run by hand: "
+            "CREATE INDEX %s ON %s ((lower(username)))",
+            INDEX_NAME,
+            INDEX_NAME,
+            TABLE_NAME,
+        )
     else:
-        # MySQL and any other dialect: no portable IF NOT EXISTS for
+        # MySQL 8.0.13+ and any other dialect: no portable IF NOT EXISTS for
         # CREATE INDEX, so probe the inspector and skip if the index is
         # already present. A functional key part requires the doubled
         # parentheses: ((lower(username))).
-        if not _index_exists(bind):
+        if not table_has_index(TABLE_NAME, INDEX_NAME):
             op.execute(f"CREATE INDEX {INDEX_NAME} ON {TABLE_NAME} ((lower(username)))")
 
 
@@ -137,9 +196,22 @@ def downgrade() -> None:
                 op.execute(f"DROP INDEX CONCURRENTLY IF EXISTS {INDEX_NAME}")
     elif dialect == "sqlite":
         op.execute(f"DROP INDEX IF EXISTS {INDEX_NAME}")
+    elif is_mysql() and ctx.as_sql:
+        # Offline (--sql) mode has no inspector to tell whether the upgrade
+        # created the index (it is skipped on MariaDB and MySQL < 8.0.13), and
+        # stock MySQL has no DROP INDEX IF EXISTS. Skip, and give the statement
+        # to apply by hand where the index exists.
+        logger.warning(
+            "Skipping removal of %s in an offline (--sql) run: existing indexes "
+            "cannot be checked. If the index exists, run by hand: "
+            "DROP INDEX %s ON %s",
+            INDEX_NAME,
+            INDEX_NAME,
+            TABLE_NAME,
+        )
     else:
         # Probe the inspector rather than emit DROP INDEX IF EXISTS: stock
         # MySQL has no IF EXISTS grammar for DROP INDEX. The check also keeps
         # the downgrade robust if the upgrade only partially applied.
-        if _index_exists(bind):
+        if table_has_index(TABLE_NAME, INDEX_NAME):
             op.drop_index(INDEX_NAME, table_name=TABLE_NAME)

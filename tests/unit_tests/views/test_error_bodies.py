@@ -14,7 +14,7 @@
 # KIND, either express or implied.  See the License for the
 # specific language governing permissions and limitations
 # under the License.
-"""sc-120052: error-response bodies must carry their message.
+"""Error-response bodies must carry their message.
 
 ``json_error_response`` used to set ``payload["error"]`` only for exact
 ``str`` arguments; a flask-babel ``lazy_gettext`` proxy (LazyString) failed
@@ -38,7 +38,7 @@ from superset.utils import json
 
 
 def test_json_error_response_carries_lazy_string_message(app_context) -> None:
-    """A LazyString body must not degrade to {} (the sc-120052 bug)."""
+    """A LazyString body must not degrade to {}."""
     from superset.views.error_handling import json_error_response
 
     resp = cast(
@@ -142,7 +142,7 @@ def test_no_lazy_gettext_reaches_json_error_response() -> None:
     """Binding-aware AST tripwire for the call-site convention.
 
     An error body built by passing a lazy gettext call into
-    ``json_error_response`` is the sc-120052 bug shape. The helper now
+    ``json_error_response`` is the original bug shape. The helper now
     coerces (see the tests above), so this scan guards the CONVENTION
     rather than correctness — if it fires, switch the site to the eager
     ``__()`` alias. Unparseable files are skipped rather than failing an

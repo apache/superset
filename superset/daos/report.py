@@ -19,6 +19,7 @@ from __future__ import annotations
 import logging
 from datetime import datetime
 from typing import Any, cast, Literal
+from uuid import UUID
 
 from flask import current_app
 from sqlalchemy import func, or_, select
@@ -52,6 +53,14 @@ logger = logging.getLogger(__name__)
 
 
 REPORT_SCHEDULE_ERROR_NOTIFICATION_MARKER = "Notification sent with error"
+
+# Execution-log message for a stuck WORKING execution that was reset and retried
+# immediately. The working-timeout recovery looks for it to avoid retrying an
+# execution that was itself such a retry.
+REPORT_SCHEDULE_STUCK_RESET_MESSAGE = (
+    "Working timeout reached: previous execution appears stuck "
+    "(possibly due to a worker crash). Resetting and retrying."
+)
 
 
 class ReportScheduleDAO(BaseDAO[ReportSchedule]):
@@ -362,11 +371,31 @@ class ReportScheduleDAO(BaseDAO[ReportSchedule]):
         )
 
     @staticmethod
+    def find_stuck_reset_log(
+        report_schedule: ReportSchedule,
+        execution_id: UUID,
+    ) -> ReportExecutionLog | None:
+        """
+        Finds the stuck-reset log written when ``execution_id`` was started as
+        an immediate retry of an earlier stuck execution
+        """
+        return (
+            db.session.query(ReportExecutionLog)
+            .filter(
+                ReportExecutionLog.report_schedule == report_schedule,
+                ReportExecutionLog.uuid == execution_id,
+                ReportExecutionLog.state == ReportState.NOOP,
+                ReportExecutionLog.error_message == REPORT_SCHEDULE_STUCK_RESET_MESSAGE,
+            )
+            .first()
+        )
+
+    @staticmethod
     def find_last_error_notification(
         report_schedule: ReportSchedule,
     ) -> ReportExecutionLog | None:
         """
-        Finds last error email sent
+        Finds the last error notification sent if no recovery log occurred after it.
         """
         last_error_email_log = (
             db.session.query(ReportExecutionLog)
@@ -375,36 +404,58 @@ class ReportScheduleDAO(BaseDAO[ReportSchedule]):
                 == REPORT_SCHEDULE_ERROR_NOTIFICATION_MARKER,
                 ReportExecutionLog.report_schedule == report_schedule,
             )
-            .order_by(ReportExecutionLog.end_dttm.desc())
+            .order_by(ReportExecutionLog.end_dttm.desc(), ReportExecutionLog.id.desc())
             .first()
         )
-        if not last_error_email_log:
+        if not last_error_email_log or last_error_email_log.end_dttm is None:
             return None
-        # Checks that only errors have occurred since the last email
+        # Checks that no recovery has occurred since the last error notification
+        # (ignoring ERROR/WORKING/RETRYING and stuck-execution reset NOOP logs).
+        # Use id as a tiebreaker for databases with 1-second DATETIME precision.
         report_from_last_email = (
             db.session.query(ReportExecutionLog)
             .filter(
                 ReportExecutionLog.state.notin_(
-                    [ReportState.ERROR, ReportState.WORKING]
+                    [ReportState.ERROR, ReportState.WORKING, ReportState.RETRYING]
                 ),
                 ReportExecutionLog.report_schedule == report_schedule,
-                ReportExecutionLog.end_dttm < last_error_email_log.end_dttm,
+                or_(
+                    ReportExecutionLog.error_message.is_(None),
+                    ReportExecutionLog.error_message
+                    != REPORT_SCHEDULE_STUCK_RESET_MESSAGE,
+                ),
+                ReportExecutionLog.end_dttm >= last_error_email_log.end_dttm,
+                or_(
+                    ReportExecutionLog.end_dttm > last_error_email_log.end_dttm,
+                    ReportExecutionLog.id > last_error_email_log.id,
+                ),
             )
-            .order_by(ReportExecutionLog.end_dttm.desc())
+            .order_by(ReportExecutionLog.end_dttm.desc(), ReportExecutionLog.id.desc())
             .first()
         )
         return last_error_email_log if not report_from_last_email else None
 
     @staticmethod
     def bulk_delete_logs(model: ReportSchedule, from_date: datetime) -> int | None:
-        return (
-            db.session.query(ReportExecutionLog)
+        # The newest stuck-reset marker is kept regardless of retention: stuck
+        # recovery reads it to avoid retrying a failing execution forever, and
+        # retention can be shorter than the time to the next scheduled run.
+        latest_marker_id = (
+            db.session.query(func.max(ReportExecutionLog.id))
             .filter(
                 ReportExecutionLog.report_schedule == model,
-                ReportExecutionLog.end_dttm < from_date,
+                ReportExecutionLog.state == ReportState.NOOP,
+                ReportExecutionLog.error_message == REPORT_SCHEDULE_STUCK_RESET_MESSAGE,
             )
-            .delete(synchronize_session="fetch")
+            .scalar()
         )
+        query = db.session.query(ReportExecutionLog).filter(
+            ReportExecutionLog.report_schedule == model,
+            ReportExecutionLog.end_dttm < from_date,
+        )
+        if latest_marker_id is not None:
+            query = query.filter(ReportExecutionLog.id != latest_marker_id)
+        return query.delete(synchronize_session="fetch")
 
     @staticmethod
     def find_with_email_recipients() -> list[ReportSchedule]:

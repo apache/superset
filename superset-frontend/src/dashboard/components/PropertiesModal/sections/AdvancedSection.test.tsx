@@ -26,6 +26,8 @@ const defaultProps = {
     advanced: { hasErrors: false, errors: [], name: 'Advanced' },
   },
   onJsonMetadataChange: jest.fn(),
+  customTimePresets: [],
+  onCustomTimePresetsChange: jest.fn(),
 };
 
 beforeEach(() => {
@@ -56,6 +58,22 @@ test('shows error when JSON is invalid', () => {
   render(<AdvancedSection {...props} />);
 
   expect(screen.getByText('Invalid JSON metadata')).toBeInTheDocument();
+});
+
+test('shows the section error when the JSON is valid but refused', () => {
+  const error =
+    'Remove the time_range_limits key. Set the limits in the Time range limits section.';
+  render(
+    <AdvancedSection
+      {...defaultProps}
+      validationStatus={{
+        advanced: { hasErrors: true, errors: [error], name: 'Advanced' },
+      }}
+    />,
+  );
+
+  expect(screen.getByText(error)).toBeInTheDocument();
+  expect(screen.queryByText('Invalid JSON metadata')).not.toBeInTheDocument();
 });
 
 test('does not show error when JSON is valid', () => {
