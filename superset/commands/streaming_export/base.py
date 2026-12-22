@@ -548,12 +548,24 @@ class BaseStreamingCSVExportCommand(BaseCommand):
                     # from the streaming cursor would replace the rows the
                     # export is there to fetch.
                     cancel_query_id = self._cancel_handle(merged_database, connection)
+                    if self._cancellable:
+                        # The commit above expired the Database, so reading its
+                        # engine spec just now opened a metadata transaction of
+                        # its own -- and nothing else would close it before the
+                        # export ends an hour later, holding its lock on ``dbs``
+                        # against a migration for all of it. Only a cancellable
+                        # export reads the spec, so only it has one to close.
+                        session.commit()  # pylint: disable=consider-using-transaction
                     # Published before the statement is submitted and left
                     # until it finishes, so a caller that runs out of time can
                     # cancel it whatever the export was doing: still waiting on
                     # the warehouse, reading rows, or suspended while the
                     # writer works. An exception inside the generator reaches
-                    # only the second of those.
+                    # only the second of those, and a soft limit's signal does
+                    # not reach the first at all -- the worker is inside the
+                    # driver, where no Python handler runs -- which is why
+                    # ``export_full_data`` also cancels from a thread of its
+                    # own.
                     self._running_query = (
                         _RunningQuery(merged_database, cancel_query_id, catalog, schema)
                         if cancel_query_id is not None
@@ -582,8 +594,12 @@ class BaseStreamingCSVExportCommand(BaseCommand):
         running = self._running_query
         if running is None:
             return False
+        # The export's session is gone by the time whoever gave up gets here,
+        # so the Database it captured is detached and expired: every attribute
+        # the cancel reads would raise. Load it again on the caller's session.
+        database = _reload_if_detached(running.database)
         return cancel_chart_query(
-            running.database,
+            database,
             running.cancel_query_id,
             catalog=running.catalog,
             schema=running.schema,

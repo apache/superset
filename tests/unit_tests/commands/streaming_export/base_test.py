@@ -18,7 +18,7 @@
 
 import codecs
 from typing import Any
-from unittest.mock import MagicMock, patch
+from unittest.mock import call, MagicMock, patch
 
 import pytest
 from celery.exceptions import SoftTimeLimitExceeded
@@ -486,6 +486,72 @@ def test_a_timed_out_export_cancels_the_warehouse_query() -> None:
 
     assert cancel.call_args.args[1] == "handle-1"
     assert cancel.call_args.kwargs == {"catalog": "c", "schema": "s"}
+
+
+def test_reading_the_cancel_handle_leaves_no_metadata_transaction_open() -> None:
+    """The commit that persists an OAuth2 refresh also expires the Database, so
+    reading its engine spec for the handle lazily refreshes it -- opening a
+    metadata transaction that nothing else would close, holding its lock on
+    ``dbs`` against a migration for as long as the rows stream."""
+    order: list[str] = []
+    proxy = _FakeResultProxy([(1,)], ["n"])
+    database = MagicMock()
+    database.db_engine_spec.has_query_id_before_execute = True
+    connection = database.get_sqla_engine.return_value.__enter__.return_value
+    connection = connection.connect.return_value.__enter__.return_value
+    connection.execution_options.return_value.exec_driver_sql.return_value = proxy
+
+    def capture(*_: Any) -> str:
+        order.append("handle")
+        return "handle-1"
+
+    module = "superset.commands.streaming_export.base"
+    with (
+        patch(f"{module}.db") as db_mock,
+        patch(f"{module}.capture_cancel_query_id", side_effect=capture),
+        patch(f"{module}.cancel_chart_query"),
+    ):
+        session = db_mock.session.return_value.__enter__.return_value
+        session.commit.side_effect = lambda: order.append("commit")
+        list(
+            _Command(chunk_size=10, cancellable=True)._execute_query_and_stream(  # noqa: SLF001
+                "SELECT n FROM t", database, None
+            )
+        )
+
+    assert order == ["commit", "handle", "commit"]
+
+
+def test_a_cancel_loads_the_database_the_export_captured_again() -> None:
+    """Whoever gives up cancels after the export's session has committed and
+    closed, which leaves the captured Database detached and expired: reading
+    the engine spec or the connection details off it would raise, and the
+    cancel would be lost to the broad except that logs it."""
+    proxy = _FakeResultProxy([(index,) for index in range(5)], ["n"])
+    database = MagicMock()
+    database.db_engine_spec.has_query_id_before_execute = True
+    connection = database.get_sqla_engine.return_value.__enter__.return_value
+    connection = connection.connect.return_value.__enter__.return_value
+    connection.execution_options.return_value.exec_driver_sql.return_value = proxy
+
+    module = "superset.commands.streaming_export.base"
+    command = _Command(chunk_size=10, cancellable=True)
+    with (
+        patch(f"{module}.db"),
+        patch(f"{module}.capture_cancel_query_id", return_value="handle-1"),
+        patch(f"{module}.cancel_chart_query") as cancel,
+        patch(f"{module}._reload_if_detached", side_effect=lambda obj: obj) as reload,
+    ):
+        stream = command._execute_query_and_stream_rows(  # noqa: SLF001
+            "SELECT n FROM t", database, None
+        )
+        next(stream)
+        reload.reset_mock()
+        command.cancel_running_query()
+
+    # Loaded again at cancel time, not carried over from the export.
+    assert reload.call_args_list == [call(database)]
+    assert cancel.call_args.args[0] is database
 
 
 def test_there_is_nothing_to_cancel_once_the_export_is_done() -> None:

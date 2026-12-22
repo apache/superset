@@ -72,6 +72,29 @@ def test_a_chart_export_is_rebuilt_with_no_row_limit(
     }
 
 
+@pytest.mark.parametrize(
+    "kind,payload",
+    [
+        (KIND_CHART, _chart_payload()),
+        (KIND_QUERY, {"label": "q", "client_id": "abc"}),
+    ],
+)
+def test_a_worker_export_can_cancel_its_warehouse_query(
+    kind: str, payload: dict[str, Any], mocker: MockerFixture
+) -> None:
+    """An export that runs on a worker is the only one anybody can give up on,
+    so it is the only one that takes a cancel handle. Without this the task's
+    soft-limit cancel has nothing to act on and a timed-out export leaves its
+    query running for as long as the warehouse allows."""
+    query_context = MagicMock()
+    query_context.queries = [MagicMock(row_limit=None)]
+    mocker.patch(f"{MODULE}.load_serialized_query", return_value=query_context)
+
+    source = resolve_source(kind, payload, 1000, _noop)
+
+    assert source.command._cancellable is True  # noqa: SLF001
+
+
 def test_a_chart_export_that_lost_its_null_row_limit_is_refused(
     mocker: MockerFixture,
 ) -> None:
