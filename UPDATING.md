@@ -23,6 +23,7 @@ This file documents any backwards-incompatible changes in Superset and
 assists people when migrating to a new version.
 
 ## Next
+
 - The Denodo `Week` (`P1W`) time grain now truncates to Monday using
   `TRUNC({col},'IW')` instead of `TRUNC({col},'W')`, which anchored weeks
     to the weekday of the first day of each month. Existing Denodo charts
