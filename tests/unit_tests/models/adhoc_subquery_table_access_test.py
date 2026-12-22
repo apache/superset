@@ -939,9 +939,29 @@ def test_reused_alias_does_not_hide_a_table(
         ("clickhouse", "countIf(user_id IN (sch_b.members))"),
         ("clickhouse", "countIf(user_id IN ((members)))"),
         ("clickhouse", "countIf(user_id GLOBAL NOT IN (members))"),
+        ("clickhouse", "countIf(`in`(user_id, sch_b.members))"),
+        ("clickhouse", "countIf(notIn(user_id, sch_b.members))"),
+        ("clickhouse", "countIf(globalIn(user_id, (members)))"),
+        ("clickhouse", "countIf(globalNotIn(user_id, members))"),
+        ("clickhouse", "countIf(nullIn(user_id, members))"),
+        ("clickhouse", "countIf(notNullIn(user_id, members))"),
+        ("clickhouse", "countIf(globalNullIn(user_id, members))"),
+        ("clickhouse", "countIf(globalNotNullIn(user_id, members))"),
+        ("clickhouse", "countIf(NOTIN(user_id, members))"),
+        ("clickhouse", "max(joinGet(sch_b.members, 'v', user_id))"),
+        ("clickhouse", "max(joinGetOrNull('sch_b.members', 'v', user_id))"),
         (
             "clickhouse",
             "MAX((SELECT count() FROM people WHERE user_id IN (sch_b.members)))",
+        ),
+        (
+            "clickhouse",
+            "MAX((SELECT count() FROM people WHERE notIn(user_id, sch_b.members)))",
+        ),
+        (
+            "clickhouse",
+            "MAX((SELECT count() FROM people WHERE user_id IN "
+            "(SELECT id FROM people WHERE globalNotIn(id, members))))",
         ),
         (
             "clickhouse",
@@ -1010,6 +1030,11 @@ def test_unlisted_table_refused(
         "countIf(user_id IN sch_b.members)",
         "countIf(user_id IN (sch_b.members))",
         "countIf(user_id IN ((members)))",
+        "countIf(`in`(user_id, members))",
+        "countIf(notIn(user_id, sch_b.members))",
+        "countIf(globalNotNullIn(user_id, (members)))",
+        "countIf(NotIn(user_id, members))",
+        "max(joinGet(sch_b.members, 'v', user_id))",
     ],
 )
 def test_clickhouse_in_table_is_a_subquery(
@@ -1040,6 +1065,9 @@ def test_clickhouse_in_table_is_a_subquery(
         "countIf(user_id IN (1))",
         "countIf(name IN ('a'))",
         "countIf(name IN ('a', 'b'))",
+        "countIf(notIn(user_id, (1, 2)))",
+        "countIf(globalIn(name, ['a', 'b']))",
+        "countIf(has(tags, name))",
     ],
 )
 def test_clickhouse_in_value_list_is_not_a_subquery(

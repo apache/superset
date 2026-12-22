@@ -350,6 +350,14 @@ def test_user_reads_granted_dataset(
         ),
         ("clickhouse", "countIf(user_id IN sch_b.members)", UNLISTED),
         ("clickhouse", "countIf(user_id IN (sch_b.members))", UNLISTED),
+        ("clickhouse", "countIf(notIn(user_id, sch_b.members))", UNLISTED),
+        ("clickhouse", "countIf(`in`(user_id, (members)))", UNLISTED),
+        ("clickhouse", "max(joinGet('sch_b.members', 'v', user_id))", UNLISTED),
+        (
+            "clickhouse",
+            "MAX((SELECT count() FROM people WHERE globalNullIn(user_id, members)))",
+            UNLISTED,
+        ),
         (
             "clickhouse",
             "MAX((SELECT count() FROM people WHERE user_id IN ((members))))",

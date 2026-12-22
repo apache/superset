@@ -9680,6 +9680,24 @@ def test_has_subquery(sql: str, engine: str, expected: bool) -> None:
         ("SELECT x FROM t ARRAY JOIN arr", False),
         ("SELECT x FROM t LEFT ARRAY JOIN arr1, arr2", False),
         ("SELECT x FROM t ARRAY JOIN arr WHERE x IN (members)", True),
+        # The function spellings of IN read the table the same way
+        ("countIf(`in`(x, members))", True),
+        ("countIf(notIn(x, members))", True),
+        ("countIf(globalIn(x, (sch_b.members)))", True),
+        ("countIf(globalNotIn(x, members))", True),
+        ("countIf(nullIn(x, members))", True),
+        ("countIf(notNullIn(x, members))", True),
+        ("countIf(globalNullIn(x, members))", True),
+        ("countIf(globalNotNullIn(x, members))", True),
+        ("countIf(NOTIN(x, members))", True),
+        ("countIf(`In`(x, members))", True),
+        ("countIf(notIn(x, (1, 2)))", False),
+        ("countIf(notIn(x, [1, 2]))", False),
+        ("countIf(`in`(x, 1))", False),
+        ("countIf(has(x, y))", False),
+        # ... and joinGet reads the table it names
+        ("max(joinGet(sch_b.members, 'v', x))", True),
+        ("max(joinGetOrNull('sch_b.members', 'v', x))", True),
     ],
 )
 def test_has_subquery_clickhouse_in_table(sql: str, expected: bool) -> None:
@@ -11536,6 +11554,64 @@ def test_cte_in_table_function_argument_is_not_a_table() -> None:
             "SELECT (SELECT count() FROM t WHERE x IN (sch_b.members))",
             {Table("members", "sch_b")},
         ),
+        # The function spellings of IN name the table as their second argument;
+        # the first stays a column
+        ("clickhouse", "SELECT countIf(`in`(x, members))", {Table("members")}),
+        ("clickhouse", "SELECT countIf(`IN`(x, (members)))", {Table("members")}),
+        (
+            "clickhouse",
+            "SELECT countIf(notIn(t.x, sch_b.members))",
+            {Table("members", "sch_b")},
+        ),
+        ("clickhouse", "SELECT countIf(globalIn(x, members))", {Table("members")}),
+        ("clickhouse", "SELECT countIf(globalNotIn(x, members))", {Table("members")}),
+        ("clickhouse", "SELECT countIf(nullIn(x, members))", {Table("members")}),
+        ("clickhouse", "SELECT countIf(notNullIn(x, members))", {Table("members")}),
+        ("clickhouse", "SELECT countIf(globalNullIn(x, members))", {Table("members")}),
+        (
+            "clickhouse",
+            "SELECT countIf(globalNotNullIn(x, ((sch_b.members))))",
+            {Table("members", "sch_b")},
+        ),
+        ("clickhouse", "SELECT countIf(NOTIN(x, members))", {Table("members")}),
+        ("clickhouse", "SELECT countIf(GlobalNotIn(x, members))", {Table("members")}),
+        (
+            "clickhouse",
+            "SELECT countIf(notIn((x, y), members))",
+            {Table("members")},
+        ),
+        (
+            "clickhouse",
+            "SELECT (SELECT count() FROM t WHERE notIn(x, sch_b.members))",
+            {Table("members", "sch_b")},
+        ),
+        (
+            "clickhouse",
+            "SELECT (SELECT count() FROM t WHERE x IN "
+            "(SELECT y FROM t WHERE globalIn(y, sch_b.members)))",
+            {Table("members", "sch_b")},
+        ),
+        # joinGet names the table it reads as an identifier or as a string
+        (
+            "clickhouse",
+            "SELECT max(joinGet(sch_b.members, 'v', x))",
+            {Table("members", "sch_b")},
+        ),
+        (
+            "clickhouse",
+            "SELECT max(joinGet('sch_b.members', 'v', x))",
+            {Table("members", "sch_b")},
+        ),
+        (
+            "clickhouse",
+            "SELECT max(joinGetOrNull('members', 'v', x))",
+            {Table("members")},
+        ),
+        (
+            "clickhouse",
+            "SELECT max(JOINGET(concat('mem', 'bers'), 'v', x))",
+            {Table("CONCAT('mem', 'bers')")},
+        ),
         (
             "snowflake",
             "SELECT FLATTEN((SELECT ARRAY_AGG(s) FROM IDENTIFIER('table_c')))",
@@ -11561,6 +11637,13 @@ def test_cte_in_table_function_argument_is_not_a_table() -> None:
         ("clickhouse", "SELECT countIf(x IN (a, b))", set()),
         ("clickhouse", "SELECT countIf(x IN (y + 1))", set()),
         ("clickhouse", "SELECT countIf(x IN [1, 2])", set()),
+        ("clickhouse", "SELECT countIf(notIn(x, (1, 2)))", set()),
+        ("clickhouse", "SELECT countIf(notIn(x, (a, b)))", set()),
+        ("clickhouse", "SELECT countIf(globalIn(x, [1, 2]))", set()),
+        ("clickhouse", "SELECT countIf(`in`(x, 'a'))", set()),
+        ("clickhouse", "SELECT countIf(nullIn(x, y + 1))", set()),
+        ("clickhouse", "SELECT countIf(has(x, y))", set()),
+        ("clickhouse", "SELECT countIf(position(x, y) > 0)", set()),
         ("clickhouse", "SELECT * FROM t ARRAY JOIN t.arr AS a", set()),
         # ARRAY JOIN unfolds array columns of the table it follows, named or not
         ("clickhouse", "SELECT * FROM t ARRAY JOIN arr", set()),
@@ -11581,6 +11664,9 @@ def test_cte_in_table_function_argument_is_not_a_table() -> None:
         ),
         # Only ClickHouse reads a lone name in an IN list as a table
         ("postgresql", "SELECT count(*) FROM t WHERE x IN (members)", set()),
+        # ... and only there are these function names built in
+        ("postgresql", "SELECT count(*) FROM t WHERE notIn(x, members)", set()),
+        ("postgresql", "SELECT max(joinGet(members, 'v', x)) FROM t", set()),
     ],
 )
 def test_get_unlisted_tables(engine: str, sql: str, expected: set[Table]) -> None:

@@ -3562,8 +3562,9 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
         That is a table named where sqlglot builds no scope, such as a sub-query
         passed to a scalar or table function; one whose alias another source of
         the same query reuses; and, on ClickHouse, a table named as a column, as
-        in ``x IN db.table`` or ``x IN (db.table)``. A name that resolves to a CTE is
-        left out, except where no scope says so, which errs toward listing it.
+        in ``x IN db.table``, ``x IN (db.table)`` or ``notIn(x, db.table)``, or as
+        the first argument of ``joinGet``. A name that resolves to a CTE is left
+        out, except where no scope says so, which errs toward listing it.
         """
         dialect = SQLGLOT_DIALECTS.get(self.engine)
         found = [
@@ -3971,7 +3972,8 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
             or any(
                 select != self._parsed for select in self._parsed.find_all(exp.Select)
             )
-            # ClickHouse reads a table named as a column in IN or FROM
+            # ClickHouse reads a table named as a column in IN or FROM, or as an
+            # argument of the functions that take a table
             or (
                 SQLGLOT_DIALECTS.get(self.engine) == Dialects.CLICKHOUSE
                 and bool(_find_column_table_reads(self._parsed))
@@ -5084,6 +5086,61 @@ def _is_array_join(node: exp.Expression) -> bool:
     return isinstance(node, exp.Join) and str(node.args.get("kind")).upper() == "ARRAY"
 
 
+# ClickHouse functions that are another spelling of the ``IN`` operator, in lower
+# case: ``notIn(x, t)`` is ``x NOT IN t``. The table is their second argument.
+CLICKHOUSE_IN_FUNCTIONS: frozenset[str] = frozenset(
+    {
+        "in",
+        "notin",
+        "globalin",
+        "globalnotin",
+        "nullin",
+        "notnullin",
+        "globalnullin",
+        "globalnotnullin",
+    }
+)
+
+# ClickHouse functions that read the table named by their first argument, in
+# lower case.
+CLICKHOUSE_TABLE_ARGUMENT_FUNCTIONS: frozenset[str] = frozenset(
+    {"joinget", "joingetornull"}
+)
+
+
+def _find_named_table_argument_reads(statement: exp.Expression) -> list[Table]:
+    """
+    Find the tables read by a ClickHouse function that takes the table's name as
+    its first argument, such as ``joinGet(db.t, 'value', key)``.
+
+    The name is an identifier or a string. Anything else is computed when the
+    query runs, so it is listed under its own text, which matches no table.
+    """
+    tables: list[Table] = []
+    for node in statement.find_all(exp.Anonymous):
+        if (
+            node.name.lower() not in CLICKHOUSE_TABLE_ARGUMENT_FUNCTIONS
+            or not node.expressions
+        ):
+            continue
+        name: exp.Expression = node.expressions[0].unnest()
+        if isinstance(name, exp.Column):
+            tables.append(_column_as_table(name))
+        elif isinstance(name, exp.Literal) and name.is_string:
+            parts: list[str] = name.name.split(".")
+            tables.append(Table(parts[-1], ".".join(parts[:-1]) or None))
+        else:
+            tables.append(Table(name.sql(dialect=Dialects.CLICKHOUSE)))
+    return tables
+
+
+def _column_as_table(column: exp.Column) -> Table:
+    """
+    Read a column reference as the table ClickHouse takes it for.
+    """
+    return Table(column.name, column.table or None, column.args.get("db") and column.db)
+
+
 def _find_column_table_reads(statement: exp.Expression) -> list[Table]:
     """
     Find ClickHouse tables written as a column: the right side of ``x IN t`` and
@@ -5091,6 +5148,11 @@ def _find_column_table_reads(statement: exp.Expression) -> list[Table]:
     ``x IN (SELECT * FROM t)``, and reads ``x IN (t)`` the same way: a lone name
     in parentheses is a table, not a list of one value. A list of several names
     or of values reads no table.
+
+    The function spellings of the operator, such as ``notIn(x, t)`` and
+    ``globalIn(x, t)``, read their second argument the same way, and
+    ``joinGet(t, ...)`` reads the table it names. Their names are matched in any
+    case.
 
     The names after ``ARRAY JOIN`` are array columns of the table it follows, so
     they read no table either.
@@ -5102,15 +5164,19 @@ def _find_column_table_reads(statement: exp.Expression) -> list[Table]:
             in_names.append(field)
         elif len(node.expressions) == 1:
             in_names.append(node.expressions[0].unnest())
-    columns = [name for name in in_names if isinstance(name, exp.Column)] + [
+    for call in statement.find_all(exp.Anonymous):
+        if call.name.lower() in CLICKHOUSE_IN_FUNCTIONS and len(call.expressions) == 2:
+            in_names.append(call.expressions[1].unnest())
+    columns: list[exp.Column] = [
+        name for name in in_names if isinstance(name, exp.Column)
+    ] + [
         node.this
         for node in statement.find_all(exp.From, exp.Join)
         if isinstance(node.this, exp.Column) and not _is_array_join(node)
     ]
     return [
-        Table(column.name, column.table or None, column.args.get("db") and column.db)
-        for column in columns
-    ]
+        _column_as_table(column) for column in columns
+    ] + _find_named_table_argument_reads(statement)
 
 
 def _find_function_argument_tables(
