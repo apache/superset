@@ -30,6 +30,7 @@ from urllib.request import HTTPRedirectHandler
 
 import pandas as pd
 from flask import current_app as app
+from flask_babel import gettext as __
 from jinja2.exceptions import TemplateError
 from pandas.errors import OutOfBoundsDatetime
 from sqlalchemy import (
@@ -50,6 +51,7 @@ from superset import db, security_manager
 from superset.commands.dataset.exceptions import (
     DatasetAccessDeniedError,
     DatasetForbiddenDataURI,
+    DatasetRLSWriteRequiredError,
     get_template_render_error_msg,
     MultiCatalogDisabledValidationError,
     TEMPLATE_RENDER_ERRORS,
@@ -683,17 +685,23 @@ def _can_write_rls() -> bool:
     return security_manager.can_access("can_write", "Row Level Security")
 
 
-def _rls_write_required(table_name: str, names: set[str]) -> ForbiddenError:
+def _rls_write_required(
+    table_name: str, names: set[str]
+) -> DatasetRLSWriteRequiredError:
     """
     The refusal for a user without RLS write permission.
 
     It names only what the bundle asked for, in the bundle's spelling, and
     reads the same whether a rule is missing or has to be linked.
     """
-    return ForbiddenError(
-        f"Linking dataset {table_name!r} to row level security rules "
-        f"{', '.join(sorted(names))} requires can_write on Row Level Security. "
-        "Ask a user who can manage row level security rules to run this import."
+    return DatasetRLSWriteRequiredError(
+        __(
+            "Linking dataset %(table_name)s to row level security rules "
+            "%(rule_names)s requires can_write on Row Level Security. Ask a "
+            "user who can manage row level security rules to run this import.",
+            table_name=repr(table_name),
+            rule_names=", ".join(sorted(names)),
+        )
     )
 
 

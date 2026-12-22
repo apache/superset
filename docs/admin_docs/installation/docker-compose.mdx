@@ -83,6 +83,8 @@ on latest base images using `docker compose build --pull`. In most cases though,
 docker compose up --build
 ```
 
+With the development `docker-compose.yml` in Superset 6.1 and later, change the host ports with `SUPERSET_PORT=8080 WEBSOCKET_PORT=8081 docker compose up`. Superset still listens on port 8088 inside its container and the websocket service on 8080.
+
 :::tip
 When running in development mode the `superset-node`
 container needs to finish building assets in order for the UI to render properly. If you would just
