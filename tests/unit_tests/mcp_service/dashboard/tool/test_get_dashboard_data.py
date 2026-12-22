@@ -35,6 +35,7 @@ from superset.mcp_service.chart.schemas import (
     DataColumn,
     PerformanceMetadata,
 )
+from superset.mcp_service.common.evidence_schemas import FilterStatus
 from superset.utils import json
 from superset.utils.class_utils import _Unset
 from superset.utils.error_sanitization import GENERIC_ERROR_MESSAGE
@@ -209,7 +210,10 @@ async def test_applies_filters_only_to_scoped_chart(mock_dao, mock_exec, mcp_ser
     mock_dao.return_value = _dashboard(
         6, "D", [_slice(56, "Gender"), _slice(99, "Age")]
     )
-    mock_exec.side_effect = [_chart_data(56, "Gender"), _chart_data(99, "Age")]
+    gender = _chart_data(56, "Gender")
+    # The engine's report for the scoped chart, as get_chart_data returns it.
+    gender.filter_status = [FilterStatus(col="gender", op="IN", status="applied")]
+    mock_exec.side_effect = [gender, _chart_data(99, "Age")]
     gender_filter = {"filters": [{"col": "gender", "op": "IN", "val": ["Female"]}]}
 
     async with Client(mcp_server) as client:
@@ -219,7 +223,11 @@ async def test_applies_filters_only_to_scoped_chart(mock_dao, mock_exec, mcp_ser
 
     by_id = {c["chart_id"]: c for c in data["charts"]}
     assert by_id[56]["filtered"] is True
+    assert by_id[56]["filter_status"] == [
+        {"col": "gender", "op": "IN", "status": "applied", "reason": None}
+    ]
     assert by_id[99]["filtered"] is False
+    assert by_id[99]["filter_status"] == []
 
     # Only the scoped chart's query received the extra_form_data.
     passed = {
@@ -230,6 +238,60 @@ async def test_applies_filters_only_to_scoped_chart(mock_dao, mock_exec, mcp_ser
     assert passed[99] is None
     # fetch_row_limit is the per-chart bound; pin that it reaches the query.
     assert {call.args[0].limit for call in mock_exec.call_args_list} == {100}
+
+
+@patch(EXEC, new_callable=AsyncMock)
+@patch(DAO)
+@pytest.mark.asyncio
+async def test_requested_filter_the_engine_did_not_apply_is_not_filtered(
+    mock_dao, mock_exec, mcp_server
+):
+    """filtered comes from the engine report, never from the request alone."""
+    mock_dao.return_value = _dashboard(6, "D", [_slice(56, "Gender")])
+    gender = _chart_data(56, "Gender")
+    gender.filter_status = [
+        FilterStatus(
+            col="gender",
+            op="IN",
+            status="rejected",
+            reason="not_in_datasource",
+        )
+    ]
+    mock_exec.return_value = gender
+    gender_filter = {"filters": [{"col": "gender", "op": "IN", "val": ["Female"]}]}
+
+    async with Client(mcp_server) as client:
+        data = await _call(
+            client, {"identifier": 6, "applied_filters": {"56": gender_filter}}
+        )
+
+    chart = data["charts"][0]
+    assert chart["filtered"] is False
+    assert chart["filter_status"][0]["status"] == "rejected"
+
+
+@patch(EXEC, new_callable=AsyncMock)
+@patch(DAO)
+@pytest.mark.asyncio
+async def test_strict_filters_reaches_each_chart_query(mock_dao, mock_exec, mcp_server):
+    mock_dao.return_value = _dashboard(6, "D", [_slice(56, "Gender")])
+    mock_exec.return_value = ChartError(
+        error_type="FilterNotApplied", message="strict_filters is set"
+    )
+
+    async with Client(mcp_server) as client:
+        data = await _call(
+            client,
+            {
+                "identifier": 6,
+                "strict_filters": True,
+                "applied_filters": {"56": {"time_range": "Last year"}},
+            },
+        )
+
+    assert mock_exec.call_args.args[0].strict_filters is True
+    assert data["charts"][0]["error_type"] == "FilterNotApplied"
+    assert data["charts"][0]["sample_data"] == []
 
 
 @patch(
@@ -340,7 +402,8 @@ async def test_malformed_filter_is_recorded_not_fatal(mock_dao, mock_exec, mcp_s
 
     by_id = {c["chart_id"]: c for c in data["charts"]}
     assert by_id[56]["error"] is not None
-    assert by_id[56]["filtered"] is True
+    # The request asked for a filter, but no engine ran it.
+    assert by_id[56]["filtered"] is False
     # The malformed chart never reaches execute_chart_data; the other still runs.
     assert {call.args[0].identifier for call in mock_exec.call_args_list} == {99}
     assert by_id[99]["error"] is None

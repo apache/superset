@@ -7460,6 +7460,7 @@ class GetChartPreviewRequest(QueryCacheControl):
         default=20, description="ASCII chart height in lines (for ascii format)"
     )
 
+    strict_filters: bool = Field(default=False, description=STRICT_FILTERS_DESCRIPTION)
     extra_form_data: dict[str, Any] | None = Field(
         default=None,
         description=(
@@ -7642,6 +7643,10 @@ class ChartPreview(BaseModel):
     # Rich metadata
     chart_description: str = Field(
         description="Human-readable description of the chart"
+    )
+    filter_status: list[FilterStatus] = Field(
+        default_factory=list,
+        description="Engine status of each extra_form_data filter, in order",
     )
     accessibility: AccessibilityMetadata = Field(
         description="Accessibility information"

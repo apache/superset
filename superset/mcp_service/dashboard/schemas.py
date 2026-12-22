@@ -124,6 +124,7 @@ from superset.mcp_service.common.cache_schemas import (
     EditedByMeMixin,
     MetadataCacheControl,
 )
+from superset.mcp_service.common.evidence_schemas import FilterStatus
 from superset.mcp_service.common.pagination_schemas import (
     PaginatedListRequest,
     PaginatedResponse,
@@ -3846,6 +3847,20 @@ class ApplyDashboardFiltersRequest(BaseModel):
     )
 
 
+class FilterChartScope(BaseModel):
+    """Whether a native filter targets one chart on the dashboard."""
+
+    chart_id: int = Field(description="Chart id")
+    chart_name: str | None = Field(None, description="Chart name")
+    status: Literal["in_scope", "out_of_scope", "excluded"] = Field(
+        description=(
+            "in_scope: the filter targets this chart. out_of_scope: the chart "
+            "is outside the filter's scope root. excluded: the filter's scope "
+            "lists the chart as excluded"
+        )
+    )
+
+
 class AppliedFilterSummary(BaseModel):
     """One filter's resolved value in an apply_dashboard_filters result."""
 
@@ -3876,6 +3891,14 @@ class AppliedFilterSummary(BaseModel):
             "Applied time column, for a filter_timecolumn filter ([] when "
             "cleared). A selected column is omitted for callers without "
             "data-model metadata access, as on read."
+        ),
+    )
+    chart_scope: List[FilterChartScope] = Field(
+        default_factory=list,
+        description=(
+            "Per chart on the dashboard: whether this filter targets it. An "
+            "in_scope chart still filters only if its dataset has the column; "
+            "get_dashboard_data reports what the engine applied"
         ),
     )
 
@@ -4345,6 +4368,13 @@ class GetDashboardDataRequest(BaseModel):
             "charts_truncated; at least one chart is always attempted."
         ),
     )
+    strict_filters: bool = Field(
+        default=False,
+        description=(
+            "If true, a chart whose applied_filters the engine did not confirm "
+            "returns a FilterNotApplied error instead of rows. Use for reporting."
+        ),
+    )
 
     @field_validator("identifier", mode="before")
     @classmethod
@@ -4436,7 +4466,15 @@ class DashboardChartData(BaseModel):
         ),
     )
     filtered: bool = Field(
-        False, description="Whether active filters were applied to this chart"
+        False,
+        description=(
+            "Whether the query engine applied at least one of this chart's "
+            "applied_filters; see filter_status"
+        ),
+    )
+    filter_status: list[FilterStatus] = Field(
+        default_factory=list,
+        description="Engine status of each of this chart's applied_filters",
     )
     ignored_extra_form_data_keys: list[str] = Field(
         default_factory=list,

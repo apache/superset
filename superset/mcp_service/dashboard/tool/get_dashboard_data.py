@@ -192,7 +192,10 @@ def _summarize_chart_data(
         truncated=truncated,
         queries=queries,
         headline=result.headline,
-        filtered=bool(set(extra or {}) - set(result.ignored_extra_form_data_keys)),
+        # From the engine's report, not the request: a filter it dropped or
+        # left unresolved does not make the chart filtered.
+        filtered=any(status.status == "applied" for status in result.filter_status),
+        filter_status=result.filter_status,
         ignored_extra_form_data_keys=result.ignored_extra_form_data_keys,
     )
 
@@ -305,6 +308,7 @@ async def get_dashboard_data(
                 identifier=slc.id,
                 extra_form_data=extra or None,
                 limit=request.fetch_row_limit,
+                strict_filters=request.strict_filters,
             )
         except ValidationError as exc:
             # The messages are validators' own text; show them so the caller can
@@ -314,7 +318,7 @@ async def get_dashboard_data(
                     chart_id=slc.id,
                     chart_name=slc.slice_name or "",
                     chart_type=slc.viz_type or "unknown",
-                    filtered=bool(extra),
+                    filtered=False,
                     error="; ".join(
                         str(err["msg"]).removeprefix("Value error, ")
                         for err in exc.errors()
@@ -341,7 +345,7 @@ async def get_dashboard_data(
                     chart_id=slc.id,
                     chart_name=slc.slice_name or "",
                     chart_type=slc.viz_type or "unknown",
-                    filtered=bool(extra),
+                    filtered=False,
                     error=chart_error,
                 )
             )
@@ -355,7 +359,7 @@ async def get_dashboard_data(
                     chart_id=slc.id,
                     chart_name=slc.slice_name or "",
                     chart_type=slc.viz_type or "unknown",
-                    filtered=bool(extra),
+                    filtered=False,
                     error=result.message,
                     error_type=result.error_type,
                 )

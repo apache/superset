@@ -94,6 +94,11 @@ from superset.mcp_service.chart.schemas import (
     URLPreview,
     VegaLitePreview,
 )
+from superset.mcp_service.common.evidence_schemas import FilterStatus
+from superset.mcp_service.common.result_evidence import (
+    chart_filter_statuses,
+    strict_filter_error,
+)
 from superset.mcp_service.utils.oauth2_utils import (
     build_oauth2_redirect_message,
     OAUTH2_CONFIG_ERROR_MESSAGE,
@@ -260,10 +265,24 @@ class PreviewFormatStrategy:
     def __init__(self, chart: ChartLike, request: GetChartPreviewRequest) -> None:
         self.chart = chart
         self.request = request
+        self.filter_status: list[FilterStatus] = []
 
     def generate(self) -> ChartPreview | ChartError:
         """Generate preview in the specific format."""
         raise NotImplementedError
+
+    def _check_filters(self, result: Any) -> ChartError | None:
+        """Record the engine's filter status; refuse unconfirmed strict filters."""
+        queries = dict.get(result, "queries") if type(result) is dict else None
+        self.filter_status = chart_filter_statuses(
+            self.request.extra_form_data,
+            queries if type(queries) is list else [],
+        )
+        if self.request.strict_filters and (
+            refusal := strict_filter_error(self.filter_status)
+        ):
+            return ChartError(error=refusal, error_type="FilterNotApplied")
+        return None
 
     def _query_error(
         self, summary: str, exc: BaseException, error_type: str
@@ -390,8 +409,9 @@ class ASCIIPreviewStrategy(PreviewFormatStrategy):
             command = ChartDataCommand(query_context)
             command.validate()
             result = command.run()
-
-            result = normalize_chart_query_result(result, form_data)
+            result = self._check_filters(result) or normalize_chart_query_result(
+                result, form_data
+            )
             if isinstance(result, ChartError):
                 return result
             data, result_error = first_query_data(
@@ -485,6 +505,8 @@ class TablePreviewStrategy(PreviewFormatStrategy):
             command = ChartDataCommand(query_context)
             command.validate()
             result = command.run()
+            if (refusal := self._check_filters(result)) is not None:
+                return refusal
 
             result = normalize_chart_query_result(result, form_data)
             if isinstance(result, ChartError):
@@ -613,6 +635,8 @@ class VegaLitePreviewStrategy(PreviewFormatStrategy):
             command = ChartDataCommand(query_context)
             command.validate()
             result = command.run()
+            if (refusal := self._check_filters(result)) is not None:
+                return refusal
 
             result = normalize_chart_query_result(result, form_data)
             if isinstance(result, ChartError):
@@ -1222,6 +1246,7 @@ class PreviewFormatGenerator:
     def __init__(self, chart: ChartLike, request: GetChartPreviewRequest) -> None:
         self.chart = chart
         self.request = request
+        self.filter_status: list[FilterStatus] = []
 
     def generate(
         self,
@@ -1243,7 +1268,9 @@ class PreviewFormatGenerator:
             )
 
         strategy = strategy_class(self.chart, self.request)
-        return strategy.generate()
+        content = strategy.generate()
+        self.filter_status = strategy.filter_status
+        return content
 
 
 def _nothing_to_forget() -> None:
@@ -1815,10 +1842,11 @@ async def _get_chart_preview_internal(  # noqa: C901
         with event_logger.log_context(
             action="mcp.get_chart_preview.preview_generation"
         ):
+            generator = PreviewFormatGenerator(chart, request)
             content = (
                 await _generate_png_preview(chart.id, request)
                 if request.format == "png"
-                else PreviewFormatGenerator(chart, request).generate()
+                else generator.generate()
             )
 
         if isinstance(content, ChartError):
@@ -1869,6 +1897,7 @@ async def _get_chart_preview_internal(  # noqa: C901
             chart_description=_build_chart_description(chart),
             accessibility=accessibility,
             performance=performance,
+            filter_status=generator.filter_status,
         )
 
         return result
