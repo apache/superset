@@ -952,6 +952,26 @@
         },
         "type": "object"
       },
+      "CanvasFromDashboardSchema": {
+        "properties": {
+          "slug": {
+            "description": "Readable key for the canvas URL, e.g. /canvas/sales-overview/. Unique, not all digits, and not 'list'.",
+            "maxLength": 255,
+            "minLength": 1,
+            "nullable": true,
+            "pattern": "^(?!\\d+$)(?!list$)[\\w-]+$",
+            "type": "string"
+          },
+          "title": {
+            "description": "Title of the new canvas; the dashboard's by default.",
+            "maxLength": 500,
+            "minLength": 1,
+            "nullable": true,
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
       "CanvasRestApi.get": {
         "properties": {
           "certification_details": {
@@ -1182,6 +1202,12 @@
             "format": "uuid",
             "nullable": true,
             "type": "string"
+          },
+          "viewers": {
+            "items": {
+              "$ref": "#/components/schemas/CanvasRestApi.get_list.Subject1"
+            },
+            "type": "array"
           }
         },
         "required": [
@@ -1190,6 +1216,25 @@
         "type": "object"
       },
       "CanvasRestApi.get_list.Subject": {
+        "properties": {
+          "id": {
+            "type": "integer"
+          },
+          "label": {
+            "maxLength": 255,
+            "type": "string"
+          },
+          "type": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "label",
+          "type"
+        ],
+        "type": "object"
+      },
+      "CanvasRestApi.get_list.Subject1": {
         "properties": {
           "id": {
             "type": "integer"
@@ -19941,6 +19986,96 @@
         ]
       }
     },
+    "/api/v1/canvas/from_dashboard/{id_or_slug}": {
+      "post": {
+        "description": "Copies the dashboard's layout, charts, native filters, cross-filter scopes and settings into a new canvas and leaves the dashboard as it is. The charts stay the same saved charts. Anything the canvas does not model is listed in `report` rather than blocking the conversion.",
+        "parameters": [
+          {
+            "description": "The dashboard id or slug",
+            "in": "path",
+            "name": "id_or_slug",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CanvasFromDashboardSchema"
+              }
+            }
+          },
+          "required": false
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "id": {
+                      "type": "integer"
+                    },
+                    "report": {
+                      "items": {
+                        "properties": {
+                          "code": {
+                            "type": "string"
+                          },
+                          "message": {
+                            "type": "string"
+                          },
+                          "source": {
+                            "type": "string"
+                          }
+                        },
+                        "type": "object"
+                      },
+                      "type": "array"
+                    },
+                    "uuid": {
+                      "type": "string"
+                    }
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The new canvas and the conversion report"
+          },
+          "400": {
+            "$ref": "#/components/responses/400"
+          },
+          "401": {
+            "$ref": "#/components/responses/401"
+          },
+          "403": {
+            "$ref": "#/components/responses/403"
+          },
+          "404": {
+            "$ref": "#/components/responses/404"
+          },
+          "422": {
+            "$ref": "#/components/responses/422"
+          }
+        },
+        "security": [
+          {
+            "jwt": []
+          },
+          {
+            "api_key": []
+          }
+        ],
+        "summary": "Create a canvas showing what a dashboard shows",
+        "tags": [
+          "Canvases"
+        ]
+      }
+    },
     "/api/v1/canvas/related/{column_name}": {
       "get": {
         "parameters": [
@@ -24438,6 +24573,9 @@
           },
           "404": {
             "$ref": "#/components/responses/404"
+          },
+          "422": {
+            "$ref": "#/components/responses/422"
           }
         },
         "security": [

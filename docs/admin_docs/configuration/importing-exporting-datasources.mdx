@@ -91,8 +91,12 @@ superset export_datasources -f <filename>
 ```
 
 The optional username flag **-u** (`--username`) sets the user the export runs as. It must name an
-existing user who can access every datasource, otherwise the export fails. The default is 'admin'.
-`superset export_dashboards` takes the same flag, with the same rule for dashboards. Example:
+existing user and defaults to `admin`. The command exports only datasources that user can access,
+and prints how many it exported and as which user. `superset export_dashboards` takes the same flag,
+with the same rule for dashboards; it also leaves out any dashboard with a chart, or a chart's
+dataset, that user can't access, and logs each one it skips. An annotation layer whose source chart
+that user can't access is left out of the exported chart, with a warning in the log, and the
+dashboard is still exported. Example:
 
 ```bash
 superset export_datasources -f <filename> -u 'alice'
@@ -235,6 +239,8 @@ superset import-dashboards -p <path / filename> -u 'admin' --overwrite-all
 
 Use this when you want to push a fully updated dashboard (including chart definitions) from a
 development or staging environment to production.
+
+Dashboard exports omit role and viewer assignments. After importing into another instance, use dashboard properties to assign viewers there. With `ENABLE_VIEWERS` enabled, you can also set `viewers` on `PUT /api/v1/dashboard/<id>` using subjects from the destination instance. On Superset 6.0 and 6.1 with `DASHBOARD_RBAC`, the same endpoint accepts `roles` with a list of destination role IDs. Later versions replace `roles` with `viewers` and no longer accept it.
 
 ## Charts and dashboards using semantic views
 
