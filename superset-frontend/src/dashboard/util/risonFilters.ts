@@ -22,6 +22,7 @@ import {
   PartialFilters,
   DataMaskStateWithId,
 } from '@superset-ui/core';
+import { isEqual } from 'lodash-es';
 import rison from 'rison';
 import { navigateWithState, stripAppRoot } from 'src/utils/navigationUtils';
 import { getRangeExtraFormData } from 'src/filters/utils';
@@ -547,25 +548,26 @@ export function updateUrlWithUnmatchedFilters(
 /**
  * Find a native filter that matches a Rison filter by column name.
  * Uses case-insensitive, trimmed comparison to handle column names with spaces.
+ * A filter can target several columns, so the result carries the name of the
+ * one that matched, in the native filter's spelling, and whether it is the
+ * first target (the only one the filter controls can show).
  */
 function findMatchingNativeFilter(
   risonFilter: RisonFilter,
   nativeFilters: PartialFilters,
-): string | null {
+): { filterId: string; columnName: string; isFirstTarget: boolean } | null {
   const normalizedSubject = risonFilter.subject.trim().toLowerCase();
 
   for (const [filterId, nativeFilter] of Object.entries(nativeFilters)) {
     if (!nativeFilter?.targets) continue;
 
-    const hasMatchingTarget = nativeFilter.targets.some(target => {
+    for (const [index, target] of nativeFilter.targets.entries()) {
       if (typeof target === 'object' && target && 'column' in target) {
-        return target.column?.name?.trim().toLowerCase() === normalizedSubject;
+        const columnName = target.column?.name;
+        if (columnName?.trim().toLowerCase() === normalizedSubject) {
+          return { filterId, columnName, isFirstTarget: index === 0 };
+        }
       }
-      return false;
-    });
-
-    if (hasMatchingTarget) {
-      return filterId;
     }
   }
 
@@ -788,7 +790,8 @@ function buildDataMaskForFilter(
 
 /**
  * Intelligently inject Rison filters into native filters where possible,
- * falling back to brute-force injection for unmatched filters
+ * falling back to brute-force injection for unmatched filters. A native filter
+ * holds one clause, so further clauses that match it are returned as unmatched.
  */
 export function injectRisonFiltersIntelligently(
   risonFilters: RisonFilter[],
@@ -801,24 +804,38 @@ export function injectRisonFiltersIntelligently(
   let matchedNativeFilter = false;
 
   risonFilters.forEach(risonFilter => {
-    const matchingFilterId = findMatchingNativeFilter(
-      risonFilter,
-      nativeFilters,
-    );
+    const match = findMatchingNativeFilter(risonFilter, nativeFilters);
 
-    if (matchingFilterId) {
+    if (match) {
+      const { filterId: matchingFilterId, columnName, isFirstTarget } = match;
       const matchedFilter = nativeFilters[matchingFilterId];
       const filterId = matchedFilter?.id ?? matchingFilterId;
       if (matchedFilter && filterId) {
         matchedNativeFilter = true;
-        const columnName =
-          matchedFilter.targets?.[0]?.column?.name ?? risonFilter.subject;
+        // The filter controls only know the first target's column and rebuild
+        // their clause from it, so a clause on any other target can't be
+        // shown in the native filter without moving to the wrong column.
+        const dataMaskEntry = isFirstTarget
+          ? buildDataMaskForFilter(
+              risonFilter,
+              { ...matchedFilter, id: filterId } as MatchableNativeFilter,
+              columnName,
+            )
+          : null;
 
-        const dataMaskEntry = buildDataMaskForFilter(
-          risonFilter,
-          { ...matchedFilter, id: filterId } as MatchableNativeFilter,
-          columnName,
-        );
+        if (dataMaskEntry && injectedFilterIds.has(filterId)) {
+          // Overwriting would lose the first clause. One that repeats it is
+          // already applied.
+          if (
+            !isEqual(
+              updatedDataMask[filterId].extraFormData,
+              dataMaskEntry.extraFormData,
+            )
+          ) {
+            unmatchedFilters.push({ ...risonFilter, subject: columnName });
+          }
+          return;
+        }
 
         if (dataMaskEntry) {
           updatedDataMask[filterId] = {

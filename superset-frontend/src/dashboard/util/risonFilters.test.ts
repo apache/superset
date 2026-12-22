@@ -972,3 +972,115 @@ test('NOT on a select-filter column applies through the URL Filters path', () =>
     '(NOT:(country:USA))',
   );
 });
+
+const multiTargetFilters = (filterType: string): PartialFilters => ({
+  shared: {
+    id: 'shared',
+    targets: [
+      { column: { name: 'country' }, datasetId: 1 },
+      { column: { name: 'Nation' }, datasetId: 2 },
+    ],
+    filterType,
+  },
+});
+
+test('a clause on the first target of a multi-target filter is injected', () => {
+  const result = injectOne(
+    { subject: 'country', operator: '==', comparator: 'USA' },
+    multiTargetFilters('filter_select'),
+  );
+
+  expect(result.unmatchedFilters).toEqual([]);
+  expect(result.updatedDataMask.shared.extraFormData).toEqual({
+    filters: [{ col: 'country', op: 'IN', val: ['USA'] }],
+  });
+});
+
+test.each([
+  ['filter_select', '==', 'USA'],
+  ['filter_range', '>=', 5],
+])(
+  'a %s clause on a second target goes to URL Filters under that column',
+  (filterType, operator, comparator) => {
+    const result = injectOne(
+      { subject: 'nation', operator, comparator },
+      multiTargetFilters(filterType),
+    );
+
+    expect(result.matchedNativeFilter).toBe(true);
+    expect(result.unmatchedFilters).toEqual([
+      { subject: 'Nation', operator, comparator },
+    ]);
+    expect(result.updatedDataMask.shared).toMatchObject({
+      filterState: {
+        value: filterType === 'filter_range' ? [null, null] : null,
+      },
+      extraFormData: {},
+    });
+  },
+);
+
+test('a routed clause on a second target keeps that target column', () => {
+  const result = injectOne(
+    { subject: 'nation', operator: '!=', comparator: 'USA' },
+    multiTargetFilters('filter_select'),
+  );
+
+  expect(result.unmatchedFilters).toEqual([
+    { subject: 'Nation', operator: '!=', comparator: 'USA' },
+  ]);
+});
+
+test.each(['(country:USA,nation:USA)', '(nation:USA,country:USA)'])(
+  'clauses on two targets of one native filter are both kept: %s',
+  url => {
+    const result = injectRisonFiltersIntelligently(
+      parseRisonFilters(url),
+      multiTargetFilters('filter_select'),
+      {},
+    );
+
+    expect(result.updatedDataMask.shared.extraFormData).toEqual({
+      filters: [{ col: 'country', op: 'IN', val: ['USA'] }],
+    });
+    expect(result.unmatchedFilters).toEqual([
+      { subject: 'Nation', operator: '==', comparator: 'USA' },
+    ]);
+  },
+);
+
+test.each([
+  '(country:!(USA,Canada),AND:!((country:!(Canada,FR))))',
+  '(country:!(USA,Canada),AND:!((Country:!(Canada,FR))))',
+])('a second clause on one native filter goes to URL Filters: %s', url => {
+  const result = injectRisonFiltersIntelligently(
+    parseRisonFilters(url),
+    mockNativeFilters,
+    mockDataMask,
+  );
+
+  expect(result.matchedNativeFilter).toBe(true);
+  expect(result.updatedDataMask.filter_1).toMatchObject({
+    filterState: { value: ['USA', 'Canada'] },
+    extraFormData: {
+      filters: [{ col: 'country', op: 'IN', val: ['USA', 'Canada'] }],
+    },
+  });
+  expect(result.unmatchedFilters).toEqual([
+    { subject: 'country', operator: 'IN', comparator: ['Canada', 'FR'] },
+  ]);
+  expect(risonFiltersToString(result.unmatchedFilters)).toBe(
+    '(country:!(Canada,FR))',
+  );
+});
+
+test('a clause that repeats the one a native filter shows is not routed', () => {
+  const result = injectRisonFiltersIntelligently(
+    parseRisonFilters('(country:USA,Country:!(USA))'),
+    mockNativeFilters,
+    mockDataMask,
+  );
+
+  expect(result.updatedDataMask.filter_1.filterState?.value).toEqual(['USA']);
+  expect(result.unmatchedFilters).toEqual([]);
+});
