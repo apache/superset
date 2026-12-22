@@ -25,7 +25,9 @@ import pytest
 from celery.exceptions import SoftTimeLimitExceeded
 from flask import current_app
 from pytest_mock import MockerFixture
+from sqlalchemy import delete, inspect
 from sqlalchemy.exc import InvalidRequestError
+from sqlalchemy.orm import Session
 
 from superset.constants import QUERY_CANCEL_KEY
 from superset.db_engine_specs.impala import (
@@ -543,6 +545,42 @@ def test_handle_cursor_cancels_when_query_row_was_deleted(
 
     db.session.rollback.assert_called_once_with()
     assert cursor.cancel_operation.called is row_deleted
+
+
+def test_handle_cursor_cancels_when_row_was_deleted_after_a_progress_commit(
+    app_context: None, session: Session
+) -> None:
+    """
+    Recording progress commits, which expires the query. A row deleted during
+    the sleep that follows must still read as a stop.
+    """
+    Query.metadata.create_all(session.get_bind())
+    database = Database(database_name="impala", sqlalchemy_uri="sqlite://")
+    query = Query(
+        client_id="progress",
+        database=database,
+        sql="SELECT 1",
+        status=QueryStatus.RUNNING,
+        progress=0,
+    )
+    session.add_all([database, query])
+    session.commit()
+    query_id = query.id
+
+    cursor = Mock()
+    # The last status only ends the loop if the deleted row goes unnoticed.
+    cursor.status.side_effect = ["RUNNING_STATE", "RUNNING_STATE", "FINISHED_STATE"]
+    cursor.get_log.return_value = "Query 1:2: 50% Complete (1 out of 2)"
+
+    def delete_row(_: float) -> None:
+        """Another request removes the query while the worker sleeps."""
+        assert inspect(query).expired
+        session.execute(delete(Query).where(Query.id == query_id))
+
+    with patch("superset.db_engine_specs.impala.time.sleep", side_effect=delete_row):
+        spec.handle_cursor(cursor, query)
+
+    cursor.cancel_operation.assert_called_once()
 
 
 def test_deleted_query_row_while_fetching_cancels_between_result_rpcs(

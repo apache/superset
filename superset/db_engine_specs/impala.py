@@ -241,7 +241,7 @@ class ImpalaEngineSpec(BaseEngineSpec):
             if checking and (last_check is None or now - last_check >= interval):
                 last_check = now
                 try:
-                    stopped = cls._stop_requested(query)
+                    stopped = cls._stop_requested(query, query_id)
                 except TIME_LIMIT_EXCEPTIONS:
                     raise
                 except Exception:  # pylint: disable=broad-except
@@ -271,7 +271,7 @@ class ImpalaEngineSpec(BaseEngineSpec):
                 del operation.fetch
 
     @classmethod
-    def _stop_requested(cls, query: Query) -> bool:
+    def _stop_requested(cls, query: Query, query_id: int) -> bool:
         """
         Read whether a stop was committed for the query.
 
@@ -283,10 +283,11 @@ class ImpalaEngineSpec(BaseEngineSpec):
         the delete lands before the next check, the missing row is the only stop
         signal left, so it counts as a stop. ``_execute_query`` treats a missing
         row the same way, so the run still ends as stopped.
+
+        :param query_id: The query's ID, read by the caller before polling. Any
+            commit expires the query, including the one that records progress,
+            and once the row is deleted, even ``query.id`` can't be loaded.
         """
-        # Read first: the commit below expires the query, and once the row is
-        # deleted, even `query.id` can't be loaded.
-        query_id = query.id
         try:
             # End the read transaction first. Under REPEATABLE READ, refreshing
             # inside one long transaction keeps returning the first snapshot,
@@ -611,7 +612,7 @@ class ImpalaEngineSpec(BaseEngineSpec):
             # poll, so a stop committed during the last poll interval, or before
             # an operation that is finished at its first poll, is caught before
             # the fetch.
-            while not (stopped := cls._stop_requested(query)) and (
+            while not (stopped := cls._stop_requested(query, query_id)) and (
                 status in unfinished_states
             ):
                 sleep_interval = app.config["DB_POLL_INTERVAL_SECONDS"].get(
