@@ -28,7 +28,7 @@ from __future__ import annotations
 from collections.abc import Iterator
 from contextlib import contextmanager
 from typing import Any
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock, patch, PropertyMock
 
 import pytest
 from flask import Flask, g
@@ -39,6 +39,7 @@ from superset_core.extensions.storage.ephemeral import EphemeralSetOptions
 from superset_core.extensions.storage.persistent import PersistentSetOptions
 from superset_core.extensions.types import Manifest
 
+from superset import db
 from superset.exceptions import AcquireDistributedLockFailedException
 from superset.extensions.context import use_context
 from superset.extensions.storage import access as storage_access, ephemeral_dao
@@ -246,6 +247,53 @@ def test_list_leaves_out_entries_rest_cannot_read(
         "visible-read",
         "visible-rw",
     }
+
+
+@patch("superset.extensions.storage.utils.get_extensions")
+def test_list_returns_encrypted_entries_like_get(
+    mock_get_ext: MagicMock, storage_app: Flask, session: Session
+) -> None:
+    """An encrypted shared entry marked `read` comes back from the list with
+    the same value GET returns for it."""
+    mock_get_ext.return_value = _extension()
+    # The encrypt/decrypt path resolves `db.engine`, which this bare app never
+    # registers; the dialect itself is unused, so any engine will do.
+    engine = patch.object(
+        type(db), "engine", new_callable=PropertyMock, return_value=session.get_bind()
+    )
+    with (
+        engine,
+        storage_app.test_request_context(),
+        use_context(create_context()),
+    ):
+        g.user = MagicMock(id=1)
+        PersistentState.shared.set(
+            "enc",
+            {"v": 1},
+            PersistentSetOptions(encrypt=True, frontend_access="read"),
+        )
+
+    row = session.query(ExtensionStorage).filter_by(key="enc").one()
+    assert row.is_encrypted
+    assert b'"v"' not in row.value
+
+    with engine:
+        get_status, got = _rest(storage_app, "get_persistent", "enc")
+        status, listed = _rest(storage_app, "list_persistent", query="?shared=true")
+
+    assert get_status == 200
+    assert got["result"] == {"v": 1}
+    assert status == 200
+    assert listed["count"] == 1
+    assert listed["result"] == [
+        {
+            "key": "enc",
+            "value": {"v": 1},
+            "codec": "json",
+            "isBinary": False,
+        }
+    ]
+    assert listed["result"][0]["value"] == got["result"]
 
 
 @patch("superset.extensions.storage.utils.get_extensions")
