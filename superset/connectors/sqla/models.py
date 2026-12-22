@@ -1264,7 +1264,7 @@ class BaseDatasource(
     ) -> BaseDatasource | None:
         raise NotImplementedError()
 
-    def get_template_processor(self, **kwargs: Any) -> BaseTemplateProcessor:
+    def get_template_processor(self, /, **kwargs: Any) -> BaseTemplateProcessor:
         raise NotImplementedError()
 
     def text(self, clause: str) -> TextClause:
@@ -2588,8 +2588,8 @@ class SqlaTable(
                 )
             ) from ex
 
-    def get_template_processor(self, **kwargs: Any) -> BaseTemplateProcessor:
-        return get_template_processor(table=self, database=self.database, **kwargs)
+    def get_template_processor(self, /, **kwargs: Any) -> BaseTemplateProcessor:
+        return get_template_processor(self.database, self, None, **kwargs)
 
     def get_sqla_table(self) -> TableClause:
         # For databases that support cross-catalog queries (like BigQuery),

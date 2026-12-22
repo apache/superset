@@ -531,8 +531,10 @@ def test_update_dataset_auth_check_drops_reserved_params(
 ) -> None:
     """
     The SQL access check renders with the submitted params minus the names the
-    template processor consumes structurally, so the authorized render matches
-    execution (which never exposes them as Jinja variables).
+    template processor takes as its own keyword arguments, so the authorized
+    render matches execution (which never exposes them as Jinja variables). A
+    param named ``database`` is an ordinary template variable there, so it is
+    kept.
     """
     mock_dataset_dao, _, _, dataset = _mock_virtual_dataset_update(
         mocker, template_params='{"x": 1}'
@@ -546,7 +548,7 @@ def test_update_dataset_auth_check_drops_reserved_params(
     ).run()
 
     sql_call = next(c for c in raise_for_access.call_args_list if c.kwargs.get("sql"))
-    assert sql_call.kwargs["template_params"] == {"x": 2}
+    assert sql_call.kwargs["template_params"] == {"x": 2, "database": "z"}
 
 
 @pytest.mark.parametrize(
