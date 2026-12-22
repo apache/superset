@@ -26,7 +26,11 @@ from pytest_mock import MockerFixture
 from sqlalchemy.orm.session import Session
 
 from superset import db
-from superset.commands.exceptions import ForbiddenError, ImportFailedError
+from superset.commands.exceptions import (
+    ForbiddenError,
+    ImportFailedError,
+    ImportRefusedError,
+)
 from superset.constants import PASSWORD_MASK
 from superset.utils import json
 from tests.fixtures.time_range_policy import DEMO_GLOBAL, set_limits_flag
@@ -1298,8 +1302,31 @@ def test_import_database_refuses_host_change_without_secure_extra(
     )
 
     config = _databricks_overwrite_config(host="workspace2.example.com")
-    with pytest.raises(ImportFailedError, match="Secure Extra"):
+    with pytest.raises(ImportRefusedError, match="Secure Extra"):
         import_database(config, overwrite=True, partial_secure_extra=partial)
+
+    assert "workspace1.example.com" in database.sqlalchemy_uri
+    assert json.loads(database.encrypted_extra) == _DERIVED_OAUTH2_SECURE_EXTRA
+
+
+@pytest.mark.parametrize("empty_secure_extra", [None, ""])
+def test_import_database_refuses_host_change_with_empty_secure_extra(
+    mocker: MockerFixture, session: Session, empty_secure_extra: str | None
+) -> None:
+    """
+    An empty or null ``masked_encrypted_extra`` counts as no Secure Extra, as it
+    does when the import is applied, so a host change is refused the same way.
+    """
+    from superset.commands.database.importers.v1.utils import import_database
+
+    database = _import_databricks_with_secure_extra(
+        mocker, _DERIVED_OAUTH2_SECURE_EXTRA
+    )
+
+    config = _databricks_overwrite_config(host="workspace2.example.com")
+    config["masked_encrypted_extra"] = empty_secure_extra
+    with pytest.raises(ImportRefusedError, match="Secure Extra"):
+        import_database(config, overwrite=True)
 
     assert "workspace1.example.com" in database.sqlalchemy_uri
     assert json.loads(database.encrypted_extra) == _DERIVED_OAUTH2_SECURE_EXTRA

@@ -87,7 +87,7 @@ def _refuse_stored_secret_reuse(existing: Database, config: dict[str, Any]) -> N
         # Same rule as the update command: a file without Secure Extra leaves
         # the stored one attached, so a connection change needs it supplied.
         if (
-            "masked_encrypted_extra" not in config
+            not config.get("masked_encrypted_extra")
             and "encrypted_extra" not in config
             and encrypted_extra_secrets_reused(
                 existing.db_engine_spec.encrypted_extra_sensitive_field_paths(),
@@ -96,7 +96,7 @@ def _refuse_stored_secret_reuse(existing: Database, config: dict[str, Any]) -> N
                 submitted=False,
             )
         ):
-            raise ImportFailedError(
+            raise ImportRefusedError(
                 f"Import would change the connection of database "
                 f"'{existing.database_name}' while keeping its stored Secure "
                 "Extra. Include the Secure Extra for the new connection in the "
