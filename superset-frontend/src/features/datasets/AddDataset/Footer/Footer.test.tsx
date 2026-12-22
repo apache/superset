@@ -31,6 +31,7 @@ import {
 } from 'spec/helpers/testing-library';
 import reducerIndex from 'spec/helpers/reducerIndex';
 import Footer from 'src/features/datasets/AddDataset/Footer';
+import { SKIP_LIST_VIEW_STATE_RESTORE } from 'src/components/ListView/useListViewStatePersistence';
 
 const mockHistoryPush = jest.fn();
 jest.mock('react-router-dom', () => ({
@@ -196,7 +197,10 @@ test('navigates to dataset list when "Create dataset" menu option is clicked', a
       schema: 'public',
       table_name: 'real_info',
     });
-    expect(mockHistoryPush).toHaveBeenCalledWith('/tablemodelview/list/');
+    expect(mockHistoryPush).toHaveBeenCalledWith(
+      '/tablemodelview/list/',
+      SKIP_LIST_VIEW_STATE_RESTORE,
+    );
   });
 });
 

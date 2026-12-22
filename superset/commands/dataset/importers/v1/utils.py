@@ -62,7 +62,7 @@ from superset.connectors.sqla.partition_mapping import (
     validate_transform,
 )
 from superset.constants import SKIP_VISIBILITY_FILTER_CLASSES
-from superset.daos.dataset import DatasetDAO
+from superset.daos.dataset import DatasetDAO, find_invalid_date_format_column
 from superset.daos.security import RLSDAO
 from superset.exceptions import SupersetParseError, SupersetSecurityException
 from superset.models.core import Database
@@ -538,6 +538,37 @@ def drop_unusable_partition_transforms(
             column["partition_transform_is_monotonic"] = False
 
 
+def _raise_for_unparseable_date_formats(
+    config: dict[str, Any], existing: SqlaTable | None
+) -> None:
+    """
+    Reject a column ``python_date_format`` the target database can't parse.
+
+    ``ImportV1ColumnSchema`` has no database, so it accepts any well-formed
+    format; a non-ISO one (``%d/%m/%Y``) is only valid on a string column of
+    an engine that converts it (`BaseEngineSpec.get_string_to_timestamp_template`).
+    On an overwrite a column keeps the stored type or format the bundle omits,
+    so those are checked together. Raised rather than dropped, like the
+    schema's own rejection of a malformed format.
+    """
+    columns = config.get("columns") or []
+    if not columns:
+        return
+    database = (
+        db.session.query(Database).filter_by(id=config.get("database_id")).first()
+    )
+    if database is None:
+        return
+    if name := find_invalid_date_format_column(
+        existing, columns, database, match_by_id=False
+    ):
+        raise IncorrectFormatError(
+            f"Column {name!r}: python_date_format is not valid for its type on "
+            f"{database.db_engine_spec.engine_name or database.backend}; use an "
+            "ISO 8601 format such as %Y-%m-%d or an epoch format"
+        )
+
+
 def import_dataset(
     config: dict[str, Any],
     overwrite: bool = False,
@@ -723,10 +754,13 @@ def _rls_filters_to_link(
     ``dataset`` is ``None`` for a dataset the import will create, or one the
     user may not see links of (see ``import_dataset``).
 
-    The permission check comes first, then the access check for each rule, so
-    a user who may not change RLS rules, or cannot access the dataset or the
-    rule's tables, learns nothing about a rule's subjects or group from the
-    refusals below.
+    The permission check comes first, for all the rules. The access check is
+    then made for each rule, before that rule's own refusals, so a user who
+    may not change RLS rules, or cannot access the dataset or that rule's
+    tables, learns nothing about that rule's subjects or group. With several
+    rules, a refusal for one rule can still come before the access check of
+    another, depending on the order the rules are read in; each rule's
+    refusal is only reached once its own tables pass.
 
     :raises ForbiddenError: if the user may not change RLS rules
     :raises ImportRefusedError: if a rule cannot protect the dataset as named
@@ -1023,6 +1057,10 @@ def _import_dataset(  # noqa: C901
             raise IncorrectFormatError(f"Invalid SQL: {ex.error.message}") from ex
         except TemplateError as ex:
             raise IncorrectFormatError(f"Invalid SQL: {ex}") from ex
+
+    # Only once the import is going to write the dataset: a chart import that
+    # reuses an existing one returned above, and doesn't apply these columns.
+    _raise_for_unparseable_date_formats(config, existing)
 
     # TODO (betodealmeida): move this logic to import_from_dict
     config = config.copy()
