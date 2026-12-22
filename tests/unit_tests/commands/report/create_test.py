@@ -430,7 +430,9 @@ def test_run_translates_concurrent_duplicate_name_to_validation_error(
         "name": "dup",
         "crontab": "0 9 * * *",
     }
-    mocker.patch.object(command, "validate")
+    mocker.patch.object(
+        command, "_validated_properties", return_value=command._properties
+    )
     mocker.patch(
         "superset.commands.report.create.ReportScheduleDAO.create",
     )
@@ -474,7 +476,9 @@ def test_run_reraises_integrity_error_that_is_not_a_duplicate_name(
         "name": "unique",
         "crontab": "0 9 * * *",
     }
-    mocker.patch.object(command, "validate")
+    mocker.patch.object(
+        command, "_validated_properties", return_value=command._properties
+    )
     mocker.patch("superset.commands.report.create.ReportScheduleDAO.create")
     mocker.patch(
         "superset.commands.report.create.db.session.flush",

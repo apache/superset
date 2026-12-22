@@ -100,6 +100,7 @@ import { extractLabel } from '../selectors';
 import {
   getCascadeStagedState,
   getClearedValue,
+  getFilterDisplayName,
   hasDefaultToResolve,
   isCascadeExempt,
   isHiddenSemanticCustomization,
@@ -1100,7 +1101,7 @@ const FilterBar: FC<FiltersBarProps> = ({
         // Named so the Apply button can say which filters are holding it back; a
         // dependent filter emptied under "More filters" is otherwise invisible.
         missingRequiredFilterNames: applyState.missingRequiredFilters.map(
-          filter => filter.name,
+          filter => getFilterDisplayName(filter) || filter.name,
         ),
       };
     }, [
