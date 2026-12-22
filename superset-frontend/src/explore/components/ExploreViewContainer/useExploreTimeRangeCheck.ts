@@ -28,12 +28,17 @@ import {
   ChartRangesEntry,
   ChartRangesJudgement,
   ChartRangesLevels,
-  chartRangesEarliestStart,
+  chartRangesEarliestStartForKeys,
   chartRangesJudgements,
   describeFailure,
   fetchChartRanges,
   isNonTemporalAnswer,
+  mergeChartRangesJudgements,
 } from 'src/utils/timeRangeLimits';
+import {
+  chartRangesKeysForFormData,
+  splitFormDataForQueryContexts,
+} from 'src/components/Chart/multiDatasetChartRequest';
 import {
   ExploreTimeRangeCheck,
   ExploreTimeRangeLimits,
@@ -60,17 +65,26 @@ export async function chartRangesEntry(
   ownState: JsonObject | undefined,
   force: boolean,
   key: string = ENTRY_KEY,
-): Promise<ChartRangesEntry> {
-  const queryContext = await buildV1ChartDataPayload({
-    formData,
-    force,
-    resultFormat: 'json',
-    resultType: 'full',
-    setDataMask: () => {},
-    ownState: ownState ?? {},
-    cachedChanges: {},
-  });
-  return { key, query_context: queryContext, wording: 'explore' };
+): Promise<ChartRangesEntry[]> {
+  const halves = splitFormDataForQueryContexts(formData);
+  return Promise.all(
+    halves.map(async (half, index) => {
+      const queryContext = await buildV1ChartDataPayload({
+        formData: half,
+        force,
+        resultFormat: 'json',
+        resultType: 'full',
+        setDataMask: () => {},
+        ownState: ownState ?? {},
+        cachedChanges: {},
+      });
+      return {
+        key: halves.length === 1 ? key : `${key}:${index === 0 ? 'A' : 'B'}`,
+        query_context: queryContext,
+        wording: 'explore' as const,
+      };
+    }),
+  );
 }
 
 const OFFSET_CONTROLS = ['time_compare', 'time_compare_b'];
@@ -86,7 +100,7 @@ async function optionEntries(
   ownState: JsonObject | undefined,
   force: boolean,
 ): Promise<ChartRangesEntry[]> {
-  const entries: Promise<ChartRangesEntry>[] = [];
+  const entries: Promise<ChartRangesEntry[]>[] = [];
   OFFSET_CONTROLS.forEach(name => {
     const control = controls[name];
     if (control?.type !== 'SelectControl' || !Array.isArray(control.choices)) {
@@ -111,7 +125,30 @@ async function optionEntries(
       );
     });
   });
-  return Promise.all(entries);
+  return (await Promise.all(entries)).flat();
+}
+
+function optionBaseKey(key: string): string {
+  return key.replace(/:[AB]$/, '');
+}
+
+function mergedOptionJudgements(
+  judgements: Record<string, ChartRangesJudgement>,
+): Record<string, ChartRangesJudgement> {
+  const grouped: Record<string, string[]> = {};
+  Object.keys(judgements).forEach(key => {
+    if (!key.startsWith(OPTION_PREFIX)) {
+      return;
+    }
+    const base = optionBaseKey(key);
+    grouped[base] = [...(grouped[base] ?? []), key];
+  });
+  return Object.fromEntries(
+    Object.entries(grouped).map(([base, keys]) => [
+      base,
+      mergeChartRangesJudgements(judgements, keys),
+    ]),
+  );
 }
 
 /** The first reason each option breaks a limit, by control and option. */
@@ -258,7 +295,7 @@ export default function useExploreTimeRangeCheck({
     let current = true;
     const timer = setTimeout(async () => {
       const { formData: body, ownState: state, force: forced } = latest.current;
-      let entry: ChartRangesEntry;
+      let entry: ChartRangesEntry[];
       try {
         entry = await chartRangesEntry(body, state, forced);
       } catch {
@@ -280,7 +317,7 @@ export default function useExploreTimeRangeCheck({
         // Without option entries the options stay enabled.
       }
       const sentLevels = latestLevels.current;
-      const calls = await fetchChartRanges([entry, ...options], sentLevels);
+      const calls = await fetchChartRanges([...entry, ...options], sentLevels);
       if (current && latest.current.checkKey === checkKey) {
         setAnswer({
           key: checkKey,
@@ -326,12 +363,21 @@ export default function useExploreTimeRangeCheck({
       );
       return;
     }
-    const [call] = answer.calls;
-    const chart =
-      call && 'result' in call
-        ? call.result.charts.find(item => item.key === ENTRY_KEY)
-        : undefined;
-    if (isNonTemporalAnswer(chart)) {
+    const mainKeys = chartRangesKeysForFormData(
+      ENTRY_KEY,
+      latest.current.formData,
+    );
+    const answers = answer.calls.flatMap(call =>
+      'result' in call ? call.result.charts : [],
+    );
+    const chart = answers.find(item => item.key === mainKeys[0]);
+    const mainAnswers = mainKeys
+      .map(key => answers.find(item => item.key === key))
+      .filter((item): item is NonNullable<typeof item> => item !== undefined);
+    if (
+      mainAnswers.length === mainKeys.length &&
+      mainAnswers.every(item => isNonTemporalAnswer(item))
+    ) {
       dispatch(
         setTimeRangeCheck({
           key: checkKey,
@@ -406,15 +452,16 @@ export default function useExploreTimeRangeCheck({
       return;
     }
     const judgements = chartRangesJudgements(answer.calls);
-    const earliestStart = chartRangesEarliestStart(answer.calls, ENTRY_KEY);
-    const judgement = judgements[ENTRY_KEY] ?? {
-      status: 'unavailable' as const,
-    };
+    const earliestStart = chartRangesEarliestStartForKeys(
+      answer.calls,
+      mainKeys,
+    );
+    const judgement = mergeChartRangesJudgements(judgements, mainKeys);
     const optionReasons =
       judgement.status === 'valid' ||
       (judgement.status === 'invalid' &&
         judgement.failures.every(({ range }) => range.time_offset !== null))
-        ? optionReasonsOf(judgements)
+        ? optionReasonsOf(mergedOptionJudgements(judgements))
         : {};
     if (judgement.status === 'invalid' || judgement.status === 'unbounded') {
       const { controls: controlsNow, formData: body } = latest.current;

@@ -317,6 +317,19 @@ export default function StatefulChart(props: StatefulChartProps) {
       }
       finalFormData.viz_type = vizType;
 
+      // This loader sends one QueryContext. A two-dataset Mixed Chart needs
+      // two requests, one per dataset, so refuse rather than plot Query A only.
+      if (
+        (finalFormData as { use_secondary_dataset?: unknown })
+          .use_secondary_dataset
+      ) {
+        throw new Error(
+          t(
+            'This chart uses two datasets and cannot be loaded as a single query. Open it in Explore or on a dashboard.',
+          ),
+        );
+      }
+
       // Build query using the chart's buildQuery function
       const buildQuery = await getChartBuildQueryRegistry().get(vizType);
       let queryContext;

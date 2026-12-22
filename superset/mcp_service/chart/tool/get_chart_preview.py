@@ -37,6 +37,10 @@ from superset_core.mcp.decorators import tool, ToolAnnotations
 
 from superset import security_manager
 from superset.commands.exceptions import CommandException
+from superset.dashboards.excel_export.multi_dataset import (
+    form_data_queries_two_datasets,
+    TWO_DATASET_SINGLE_RESULT_ERROR,
+)
 from superset.exceptions import (
     OAuth2Error,
     OAuth2RedirectError,
@@ -254,6 +258,16 @@ def _build_chart_description(chart: ChartLike) -> str:
     return base
 
 
+def _two_dataset_preview_error(form_data: dict[str, Any]) -> ChartError | None:
+    """Refuse a preview that would query a two-dataset chart as one result."""
+    if form_data_queries_two_datasets(form_data):
+        return ChartError(
+            error=TWO_DATASET_SINGLE_RESULT_ERROR,
+            error_type="Unsupported",
+        )
+    return None
+
+
 class PreviewFormatStrategy:
     """Base class for preview format strategies."""
 
@@ -353,25 +367,35 @@ class URLPreviewStrategy(PreviewFormatStrategy):
 class ASCIIPreviewStrategy(PreviewFormatStrategy):
     """Generate ASCII art preview."""
 
+    def _ascii_preview_form_data(self) -> dict[str, Any] | ChartError:
+        """Load saved form data for an ASCII preview."""
+        from superset.utils import json as utils_json
+
+        form_data = self._canonical_form_data(
+            utils_json.loads(self.chart.params) if self.chart.params else {}
+        )
+        if two_dataset_error := _two_dataset_preview_error(form_data):
+            return two_dataset_error
+
+        logger.info("Chart form_data keys: %s", list(form_data.keys()))
+        logger.info("Chart viz_type: %s", self.chart.viz_type)
+        logger.info("Chart datasource_id: %s", self.chart.datasource_id)
+        logger.info("Chart datasource_type: %s", self.chart.datasource_type)
+
+        if self.chart.datasource_id is None:
+            return ChartError(
+                error="Chart has no datasource_id - cannot generate preview",
+                error_type="InvalidChart",
+            )
+        return form_data
+
     def generate(self) -> ASCIIPreview | ChartError:
         try:
             from superset.commands.chart.data.get_data_command import ChartDataCommand
-            from superset.utils import json as utils_json
 
-            form_data = self._canonical_form_data(
-                utils_json.loads(self.chart.params) if self.chart.params else {}
-            )
-
-            logger.info("Chart form_data keys: %s", list(form_data.keys()))
-            logger.info("Chart viz_type: %s", self.chart.viz_type)
-            logger.info("Chart datasource_id: %s", self.chart.datasource_id)
-            logger.info("Chart datasource_type: %s", self.chart.datasource_type)
-
-            if self.chart.datasource_id is None:
-                return ChartError(
-                    error="Chart has no datasource_id - cannot generate preview",
-                    error_type="InvalidChart",
-                )
+            form_data = self._ascii_preview_form_data()
+            if isinstance(form_data, ChartError):
+                return form_data
 
             query_context = build_query_context_from_form_data(
                 form_data,
@@ -461,6 +485,8 @@ class TablePreviewStrategy(PreviewFormatStrategy):
             form_data = self._canonical_form_data(
                 utils_json.loads(self.chart.params) if self.chart.params else {}
             )
+            if two_dataset_error := _two_dataset_preview_error(form_data):
+                return two_dataset_error
 
             if self.chart.datasource_id is None:
                 return ChartError(
@@ -597,6 +623,8 @@ class VegaLitePreviewStrategy(PreviewFormatStrategy):
                 form_data = self._canonical_form_data(
                     utils_json.loads(self.chart.params) if self.chart.params else {}
                 )
+            if two_dataset_error := _two_dataset_preview_error(form_data):
+                return two_dataset_error
 
             query_context = build_query_context_from_form_data(
                 form_data,

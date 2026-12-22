@@ -1673,6 +1673,135 @@ test('exploreJSON reports a Query B AVG-on-string 400 instead of an AbortError o
   );
 });
 
+test('exploreJSON refuses an enabled secondary dataset with no Dataset B', async () => {
+  const dispatchMock = jest.fn();
+  const buildPayloadSpy = jest.spyOn(exploreUtils, 'buildV1ChartDataPayload');
+
+  try {
+    const result = await runMultiDatasetExploreJSON(dispatchMock, {
+      ...multiDatasetFormData,
+      datasource_b: '',
+    });
+
+    expect(result).toEqual([]);
+    expect(buildPayloadSpy).not.toHaveBeenCalled();
+    expect(mockedPrepareMultiDatasetRequests).not.toHaveBeenCalled();
+    const dispatched = dispatchMock.mock.calls.map(([action]) => action);
+    const failure = dispatched.find(
+      action => action.type === actions.CHART_UPDATE_FAILED,
+    );
+    expect(failure.queriesResponse[0].error).toBe('Select Dataset B');
+  } finally {
+    buildPayloadSpy.mockRestore();
+  }
+});
+
+test('runAnnotationQuery refuses a two-dataset chart instead of querying Dataset A', async () => {
+  await runChartActionTest(
+    async () => {
+      const postSpy = jest.spyOn(SupersetClient, 'post');
+      const annotation = {
+        name: 'Holidays',
+        annotationType: AnnotationType.Event,
+        sourceType: AnnotationSourceType.Native,
+        value: 1,
+      } as AnnotationLayer;
+      await actions.runAnnotationQuery({
+        annotation,
+        formData: multiDatasetFormData,
+        key: 'chartKey',
+      })(
+        mockDispatch as unknown as actions.ChartThunkDispatch,
+        mockGetState as unknown as () => actions.RootState,
+        undefined,
+      );
+      expect(postSpy).not.toHaveBeenCalled();
+      expect(mockDispatch).toHaveBeenCalledWith(
+        expect.objectContaining({
+          type: actions.ANNOTATION_QUERY_FAILED,
+        }),
+      );
+      postSpy.mockRestore();
+    },
+    { clearMocks: true },
+  );
+});
+
+test('getChartDataRequest fans a two-dataset chart out to both datasets', async () => {
+  await runChartActionTest(
+    async () => {
+      buildV1ChartDataPayloadStub.mockImplementation(async ({ formData }) => ({
+        datasource: { id: 1, type: 'table' },
+        queries: [],
+        form_data: formData,
+      }));
+      fetchMock.removeRoute(MOCK_URL);
+      fetchMock.post(
+        `glob:*${MOCK_URL}*`,
+        ({ options }) => {
+          const { form_data: half } = JSON.parse(String(options.body));
+          return {
+            result: [
+              { query: `SELECT ${half._mixed_target}`, language: 'sql' },
+            ],
+          };
+        },
+        { name: MOCK_URL },
+      );
+
+      const { json } = await actions.getChartDataRequest({
+        formData: multiDatasetFormData,
+        resultFormat: 'json',
+        resultType: 'query',
+      });
+
+      expect(buildV1ChartDataPayloadStub).toHaveBeenCalledTimes(2);
+      expect(buildV1ChartDataPayloadStub.mock.calls[0][0].formData).toEqual(
+        expect.objectContaining({ _mixed_target: 'A' }),
+      );
+      expect(buildV1ChartDataPayloadStub.mock.calls[1][0].formData).toEqual(
+        expect.objectContaining({ _mixed_target: 'B' }),
+      );
+      expect(json.result).toEqual([
+        { query: 'SELECT A', language: 'sql' },
+        { query: 'SELECT B', language: 'sql' },
+      ]);
+    },
+    { v1: true },
+  );
+});
+
+test('redirectSQLLab refuses a two-dataset chart instead of opening Query A SQL', async () => {
+  await runChartActionTest(
+    async () => {
+      const postSpy = jest.spyOn(SupersetClient, 'post');
+      const addDangerToastSpy = jest.spyOn(toastActions, 'addDangerToast');
+      const history = { push: jest.fn() };
+
+      try {
+        actions.redirectSQLLab(
+          multiDatasetFormData,
+          history as unknown as Parameters<typeof actions.redirectSQLLab>[1],
+        )(
+          dispatch as unknown as actions.ChartThunkDispatch,
+          mockGetState as unknown as () => actions.RootState,
+          undefined,
+        );
+
+        expect(postSpy).not.toHaveBeenCalled();
+        expect(addDangerToastSpy).toHaveBeenCalledWith(
+          'This chart uses two datasets and cannot be served as a single result. Query A and Query B run against different datasets.',
+        );
+        expect(history.push).not.toHaveBeenCalled();
+      } finally {
+        addDangerToastSpy.mockRestore();
+        postSpy.mockRestore();
+      }
+    },
+    { v1: true },
+  );
+});
+
 test('redirectSQLLab shows a toast instead of opening SQL Lab when the response has no query', async () => {
   await runChartActionTest(
     async () => {

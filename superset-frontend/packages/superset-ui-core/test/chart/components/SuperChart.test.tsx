@@ -577,4 +577,40 @@ describe('SuperChart', () => {
     expect(mockMatrixifyGridRenderer).toHaveBeenCalled();
     expect(onErrorBoundary).not.toHaveBeenCalled();
   });
+
+  test('refuses Matrixify for a chart that uses two datasets', () => {
+    const mockIsMatrixifyEnabled = isMatrixifyEnabled as jest.MockedFunction<
+      typeof isMatrixifyEnabled
+    >;
+    const mockMatrixifyGridRenderer =
+      MatrixifyGridRenderer as jest.MockedFunction<
+        typeof MatrixifyGridRenderer
+      >;
+
+    mockIsMatrixifyEnabled.mockReturnValue(true);
+    mockMatrixifyGridRenderer.mockClear();
+
+    render(
+      <SuperChart
+        chartType={ChartKeys.DILIGENT}
+        width="200"
+        height="200"
+        theme={supersetTheme}
+        queriesData={[{ data: [] }]}
+        formData={{
+          datasource: '1__table',
+          viz_type: ChartKeys.DILIGENT,
+          use_secondary_dataset: true,
+          datasource_b: '2__table',
+        }}
+      />,
+    );
+
+    expect(mockMatrixifyGridRenderer).not.toHaveBeenCalled();
+    expect(
+      screen.getByText(
+        'Matrixify is not available for charts that use two datasets. Turn off Matrixify or the second dataset.',
+      ),
+    ).toBeInTheDocument();
+  });
 });

@@ -73,6 +73,9 @@ from typing import Any
 from superset.common.form_data_query_context import (
     build_query_context_from_form_data,
 )
+from superset.dashboards.excel_export.multi_dataset import (
+    form_data_queries_two_datasets,
+)
 from superset.utils.date_parser import is_no_time_range
 
 # Datasource-less viz types render static/markdown content rather than a
@@ -218,6 +221,12 @@ def build_query_context_config(
     # context (e.g. ``sankey_v2``/``graph_chart`` -> one aggregate row instead of
     # edges). Leave those NULL so the chart keeps prompting a re-save (#33615).
     if not _is_builder_mapped(viz_type):
+        return None
+
+    # A two-dataset Mixed Chart cannot be represented by one QueryContext.
+    # Leave query_context NULL so later readers fail closed instead of
+    # treating Query A as the whole chart.
+    if form_data_queries_two_datasets(params):
         return None
 
     # Dashboard-context filters are applied by the live chart in ways the generic

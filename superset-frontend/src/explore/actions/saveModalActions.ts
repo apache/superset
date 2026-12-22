@@ -34,6 +34,10 @@ import { Slice } from 'src/dashboard/types';
 import { removeLegacyAggregationTag } from 'src/explore/exploreUtils/legacyAggregationTag';
 import { Operators } from '../constants';
 import { buildV1ChartDataPayload } from '../exploreUtils';
+import {
+  isIncompleteSecondaryDataset,
+  isMultiDatasetMode,
+} from 'src/components/Chart/multiDatasetChartRequest';
 import { nanoid } from 'nanoid';
 import {
   beginChartNormalizationSave,
@@ -49,7 +53,7 @@ import { announceIfDeferred } from 'src/core/deferredWrites';
 export interface PayloadSlice extends Slice {
   params: string;
   dashboards: number[];
-  query_context: string;
+  query_context: string | null;
   normalization_changes?: AutomaticNormalizationTransitions[string][];
 }
 const ADHOC_FILTER_REGEX = /^adhoc_filters/;
@@ -172,15 +176,6 @@ export const getSlicePayload = async (
     }
   }
 
-  const queryContext = await buildV1ChartDataPayload({
-    formData,
-    force: false,
-    resultFormat: 'json',
-    resultType: 'full',
-    setDataMask: undefined,
-    ownState: undefined,
-  });
-
   const payload: Partial<PayloadSlice> = {
     params: JSON.stringify(omit(formData, ['dashboardId'])),
     slice_name: sliceName,
@@ -189,8 +184,27 @@ export const getSlicePayload = async (
     datasource_type: datasourceType,
     dashboards,
     editors,
-    query_context: JSON.stringify(queryContext),
   };
+
+  // One saved QueryContext cannot represent two datasets. Clear any previous
+  // single-dataset context so later readers fail closed instead of treating
+  // Query A as the whole chart.
+  if (
+    !isMultiDatasetMode(formData) &&
+    !isIncompleteSecondaryDataset(formData)
+  ) {
+    const queryContext = await buildV1ChartDataPayload({
+      formData,
+      force: false,
+      resultFormat: 'json',
+      resultType: 'full',
+      setDataMask: undefined,
+      ownState: undefined,
+    });
+    payload.query_context = JSON.stringify(queryContext);
+  } else {
+    payload.query_context = null;
+  }
 
   return payload;
 };

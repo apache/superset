@@ -1159,6 +1159,22 @@ test('should reset isExtra flag to false for temporal filter when saving as a ne
   });
 });
 
+test('clears query_context when saving a two-dataset chart', async () => {
+  const result = await getSlicePayload(
+    payloadSliceName,
+    {
+      datasource: '1__table',
+      viz_type: 'mixed_timeseries',
+      use_secondary_dataset: true,
+      datasource_b: '2__table',
+    } as QueryFormData,
+    payloadDashboards,
+    payloadEditors as [],
+    formDataFromSlice,
+  );
+  expect(result).toHaveProperty('query_context', null);
+});
+
 test('existing-chart overwrite restores a stash-held value instead of dropping it', async () => {
   mockedIsFeatureEnabled.mockReturnValue(true);
   fetchMock.put(updateSliceEndpoint, sliceResponsePayload, {

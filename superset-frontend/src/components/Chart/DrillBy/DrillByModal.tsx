@@ -65,7 +65,6 @@ import {
 } from 'src/logger/LogUtils';
 import { findPermission } from 'src/utils/findPermission';
 import { exportChart } from 'src/explore/exploreUtils';
-import { getMultiDatasetPartialResultWarning } from 'src/components/Chart/multiDatasetChartRequest';
 import { isEmbedded } from 'src/dashboard/util/isEmbedded';
 import { useAsyncModeOverride } from 'src/utils/asyncMode';
 import { Dataset, DrillByType } from '../types';
@@ -224,7 +223,7 @@ export default function DrillByModal({
 }: DrillByModalProps) {
   const dispatch = useDispatch<AppDispatch>();
   const theme = useTheme();
-  const { addDangerToast, addWarningToast } = useToasts();
+  const { addDangerToast } = useToasts();
   const [isChartDataLoading, setIsChartDataLoading] = useState(true);
   // Drill-by queries honor the same async policy as the dashboard's charts.
   const asyncModeOverride = useAsyncModeOverride();
@@ -423,10 +422,6 @@ export default function DrillByModal({
 
   const handleDownload = useCallback(
     (exportType: 'csv' | 'xlsx') => {
-      const warning = getMultiDatasetPartialResultWarning(drilledFormData);
-      if (warning) {
-        addWarningToast(warning);
-      }
       Promise.resolve(
         exportChart({
           formData: drilledFormData,
@@ -439,7 +434,7 @@ export default function DrillByModal({
         );
       });
     },
-    [drilledFormData, addDangerToast, addWarningToast],
+    [drilledFormData, addDangerToast],
   );
 
   const handleDownloadCSV = useCallback(

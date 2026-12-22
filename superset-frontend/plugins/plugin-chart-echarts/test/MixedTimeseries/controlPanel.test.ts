@@ -517,6 +517,28 @@ test('datasource_b is shown only when Use a different dataset is on', () => {
   });
 });
 
+test('datasource_b is required while Use a different dataset is on', () => {
+  const datasourceBCtrl = getControl('datasource_b') as unknown as {
+    config: {
+      validationDependencies?: string[];
+      mapStateToProps: (state: unknown) => { validators?: unknown[] };
+    };
+  };
+  expect(datasourceBCtrl.config.validationDependencies).toEqual([
+    'use_secondary_dataset',
+  ]);
+  expect(
+    datasourceBCtrl.config.mapStateToProps({
+      controls: { use_secondary_dataset: { value: true } },
+    }).validators,
+  ).toHaveLength(1);
+  expect(
+    datasourceBCtrl.config.mapStateToProps({
+      controls: { use_secondary_dataset: { value: false } },
+    }).validators,
+  ).toEqual([]);
+});
+
 test('x_axis_b lists Dataset B columns and validates the shared axis once loaded', () => {
   datasetMetadataCache.set('42__table', datasetB);
   const xAxisBCtrl = getControl('x_axis_b') as unknown as MappedControl;

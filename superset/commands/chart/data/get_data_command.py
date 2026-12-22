@@ -29,8 +29,13 @@ from superset.commands.chart.exceptions import (
 from superset.common.chart_data import ChartDataResultType
 from superset.common.chart_data_timing import ChartDataExecutionResult
 from superset.common.query_context import QueryContext
+from superset.dashboards.excel_export.multi_dataset import (
+    chart_single_result_error,
+    unstamped_two_dataset_request_error,
+)
 from superset.exceptions import (
     CacheLoadError,
+    QueryObjectValidationError,
     QueryObjectValidationMessage,
 )
 from superset.semantic_layers.chart_types import validate_query_context_chart_type
@@ -173,3 +178,15 @@ class ChartDataCommand(BaseCommand):
     def validate(self) -> None:
         self._query_context.raise_for_access()
         validate_query_context_chart_type(self._query_context)
+        # One QueryContext cannot represent two datasets. Stamped halves
+        # (_mixed_target A or B) are the live chart path; anything else would
+        # run Query B against Dataset A or return Query A as if it were complete.
+        form_data = self._query_context.form_data
+        if error := unstamped_two_dataset_request_error(form_data):
+            raise QueryObjectValidationError(error)
+        # A request that omits form data cannot carry the secondary-dataset
+        # switch, so a saved two-dataset chart must not be replayed as Query A.
+        if form_data is None and (
+            error := chart_single_result_error(self._query_context.slice_)
+        ):
+            raise QueryObjectValidationError(error)

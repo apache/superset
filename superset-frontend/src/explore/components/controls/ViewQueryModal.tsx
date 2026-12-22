@@ -40,7 +40,7 @@ import {
 } from '@superset-ui/core/components/CodeSyntaxHighlighter';
 import { CopyToClipboard } from 'src/components';
 import { getChartDataRequest } from 'src/components/Chart/chartAction';
-import { getMultiDatasetPartialResultWarning } from 'src/components/Chart/multiDatasetChartRequest';
+import { isMultiDatasetMode } from 'src/components/Chart/multiDatasetChartRequest';
 import ViewQuery from 'src/explore/components/controls/ViewQuery';
 import type { ChartState } from 'src/explore/types';
 import type { RootState } from 'src/views/store';
@@ -151,8 +151,6 @@ const ViewQueryModal: FC<Props> = ({
     state => state.charts?.[chartId ?? latestQueryFormData.slice_id ?? 0],
   );
   const semanticQueriesResponse = chartState?.queriesResponse;
-  const partialResultWarning =
-    getMultiDatasetPartialResultWarning(latestQueryFormData);
   const [result, setResult] = useState<Result[]>([]);
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -235,9 +233,6 @@ const ViewQueryModal: FC<Props> = ({
     <pre>{error}</pre>
   ) : (
     <ViewQueryModalContainer>
-      {partialResultWarning && (
-        <Alert type="warning" message={partialResultWarning} closable={false} />
-      )}
       {result.map((item, index) => (
         // Static API response data - index is appropriate for keys
         <Fragment key={index}>
@@ -246,7 +241,12 @@ const ViewQueryModal: FC<Props> = ({
           )}
           {item.query && (
             <ViewQuery
-              datasource={latestQueryFormData.datasource}
+              datasource={
+                isMultiDatasetMode(latestQueryFormData) && index > 0
+                  ? ((latestQueryFormData as { datasource_b?: string })
+                      .datasource_b ?? latestQueryFormData.datasource)
+                  : latestQueryFormData.datasource
+              }
               sql={item.query}
               language={item.language}
             />

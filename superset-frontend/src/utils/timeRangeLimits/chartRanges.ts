@@ -244,3 +244,62 @@ export function chartRangesEarliestStart(
   }
   return null;
 }
+
+/**
+ * Combine judgements of several keys that belong to one chart. A two-dataset
+ * chart is valid only when every half is valid; the first failure wins.
+ */
+export function mergeChartRangesJudgements(
+  judgements: Record<string, ChartRangesJudgement>,
+  keys: string[],
+): ChartRangesJudgement {
+  const parts = keys.map(key => judgements[key] ?? { status: 'unavailable' });
+  const blocking = parts.find(
+    part => part.status === 'invalid' || part.status === 'unbounded',
+  );
+  if (
+    blocking &&
+    (blocking.status === 'invalid' || blocking.status === 'unbounded')
+  ) {
+    return {
+      status: blocking.status,
+      failures: parts.flatMap(part =>
+        part.status === 'invalid' || part.status === 'unbounded'
+          ? part.failures
+          : [],
+      ),
+    };
+  }
+  const errored = parts.find(part => part.status === 'error');
+  if (errored) {
+    return errored;
+  }
+  if (parts.some(part => part.status !== 'valid')) {
+    return { status: 'unavailable' };
+  }
+  const allNonTemporal = parts.every(
+    part => part.status === 'valid' && part.nonTemporal,
+  );
+  return allNonTemporal
+    ? { status: 'valid', nonTemporal: true }
+    : { status: 'valid' };
+}
+
+/**
+ * The stricter earliest start among `keys`: the latest bound, so a chart
+ * cannot start before either dataset allows.
+ */
+export function chartRangesEarliestStartForKeys(
+  calls: ChartRangesCall[],
+  keys: string[],
+): CheckBound | null {
+  const starts = keys
+    .map(key => chartRangesEarliestStart(calls, key))
+    .filter((start): start is CheckBound => start !== null);
+  if (!starts.length) {
+    return null;
+  }
+  return starts.reduce((latest, start) =>
+    start.value > latest.value ? start : latest,
+  );
+}

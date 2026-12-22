@@ -41,6 +41,9 @@ from superset.common.form_data_query_context import (
 from superset.common.unpaged_queries import unpage_queries
 from superset.dashboards.excel_export import email
 from superset.dashboards.excel_export.layout import get_charts_in_layout_order
+from superset.dashboards.excel_export.multi_dataset import (
+    chart_queries_two_datasets,
+)
 from superset.dashboards.excel_export.screenshot import render_chart_image
 from superset.semantic_layers.chart_types import (
     saved_chart_form_data,
@@ -270,7 +273,7 @@ def _write_chart_sheets(
         )
 
 
-def _skip_reason(chart: Any, skipped: dict[int, str]) -> str | None:
+def _skip_reason(chart: Any, skipped: dict[int, str], mode: str) -> str | None:
     """Return why a chart is left out without running, or ``None``."""
     if (reason := skipped.get(chart.id)) is not None:
         return reason
@@ -281,18 +284,9 @@ def _skip_reason(chart: Any, skipped: dict[int, str]) -> str | None:
     ):
         # An expected policy outcome, not a server error to log.
         return email.ERROR_UNSUPPORTED_CHART_TYPE
-    try:
-        form_data = json.loads(chart.params or "{}")
-    except (TypeError, ValueError):
-        form_data = {}
-    if not isinstance(form_data, dict):
-        form_data = {}
-    datasource_b = form_data.get("datasource_b")
-    if (
-        form_data.get("use_secondary_dataset")
-        and isinstance(datasource_b, str)
-        and datasource_b
-    ):
+    # Image export screenshots the rendered chart, which already includes both
+    # queries. Data export still emits Query A only, so omit those charts.
+    if chart_queries_two_datasets(chart) and not renders_as_image(chart, mode):
         return email.ERROR_MULTI_DATASET_PARTIAL
     return None
 
@@ -352,7 +346,7 @@ def build_workbook(  # pylint: disable=too-many-arguments
     try:
         for chart in get_charts_in_layout_order(dashboard):
             label = chart_label(chart)
-            if (reason := _skip_reason(chart, skipped)) is not None:
+            if (reason := _skip_reason(chart, skipped, mode)) is not None:
                 errored.setdefault(reason, []).append(label)
                 continue
             try:

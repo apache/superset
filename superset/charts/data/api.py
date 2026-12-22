@@ -75,6 +75,7 @@ from superset.connectors.sqla.models import BaseDatasource
 from superset.constants import CACHE_DISABLED_TIMEOUT, SemanticCacheStatus
 from superset.daos.chart import ChartDAO
 from superset.daos.exceptions import DatasourceNotFound
+from superset.dashboards.excel_export.multi_dataset import chart_single_result_error
 from superset.databases.error_provenance import is_database_engine_error
 from superset.errors import SupersetErrorType
 from superset.exceptions import (
@@ -262,6 +263,9 @@ class ChartDataRestApi(ChartRestApi):
             return self._metadata_db_unavailable_response(ex)
         if not chart:
             return self.response_404()
+
+        if error := chart_single_result_error(chart):
+            return self.response_400(message=_(error))
 
         try:
             json_body = json.loads(chart.query_context)

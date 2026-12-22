@@ -51,7 +51,6 @@ import {
 import { Menu, MenuProps } from '@superset-ui/core/components/Menu';
 import { useToasts } from 'src/components/MessageToasts/withToasts';
 import { exportChart, getChartKey } from 'src/explore/exploreUtils';
-import { getMultiDatasetPartialResultWarning } from 'src/components/Chart/multiDatasetChartRequest';
 import downloadAsImage from 'src/utils/downloadAsImage';
 import downloadAsPdf from 'src/utils/downloadAsPdf';
 import isImageOnlyExportViz from 'src/utils/isImageOnlyExportViz';
@@ -959,12 +958,6 @@ export const useExploreAdditionalActionsMenu = (
             );
           } else {
             try {
-              const warning = getMultiDatasetPartialResultWarning(
-                latestQueryFormData as QueryFormData,
-              );
-              if (warning) {
-                addWarningToast(warning);
-              }
               await exportChart({
                 formData: latestQueryFormData as QueryFormData,
                 ownState,

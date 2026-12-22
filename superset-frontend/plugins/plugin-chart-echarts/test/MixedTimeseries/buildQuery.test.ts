@@ -577,6 +577,15 @@ test('a target stamp without a secondary datasource falls back to the merged con
   expect(queries).toHaveLength(2);
 });
 
+test('an enabled secondary-dataset switch with no Dataset B is refused', () => {
+  expect(() =>
+    buildQuery({
+      ...formDataMultiDataset,
+      datasource_b: '',
+    }),
+  ).toThrow('Select Dataset B');
+});
+
 test('multi-dataset form data without a target stamp emits Query A only', () => {
   // Shared callers (exports, View query, saved query_context) do not stamp a
   // target and still build one QueryContext. Emit Query A only so Query B is

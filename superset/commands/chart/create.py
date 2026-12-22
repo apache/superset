@@ -42,6 +42,9 @@ from superset.commands.chart.utils import (
 from superset.commands.utils import get_datasource_by_id, populate_subjects
 from superset.daos.chart import ChartDAO
 from superset.daos.dashboard import DashboardDAO
+from superset.dashboards.excel_export.multi_dataset import (
+    form_data_queries_two_datasets,
+)
 from superset.exceptions import SupersetSecurityException
 from superset.utils import json
 from superset.utils.decorators import on_error, transaction
@@ -69,6 +72,7 @@ class CreateChartCommand(CreateMixin, BaseCommand):
         self.validate()
         self._properties["last_saved_at"] = datetime.now()
         self._properties["last_saved_by"] = g.user
+        self._clear_two_dataset_query_context()
         chart = ChartDAO.create(attributes=self._properties)
         if self._bind_query_context and chart.query_context:
             from superset.commands.chart.query_context_builder import bind_slice_id
@@ -122,3 +126,15 @@ class CreateChartCommand(CreateMixin, BaseCommand):
 
         if exceptions:
             raise ChartInvalidError(exceptions=exceptions)
+
+    def _clear_two_dataset_query_context(self) -> None:
+        """Drop a saved QueryContext that cannot represent two datasets."""
+        try:
+            created_form_data = json.loads(self._properties.get("params") or "{}")
+        except (TypeError, ValueError):
+            created_form_data = {}
+        if form_data_queries_two_datasets(
+            created_form_data if isinstance(created_form_data, dict) else None
+        ):
+            # One saved QueryContext cannot represent two datasets.
+            self._properties["query_context"] = None

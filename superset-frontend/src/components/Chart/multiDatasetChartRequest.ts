@@ -27,13 +27,22 @@ import type { Dataset } from '@superset-ui/chart-controls';
 // plugin and breaks suites that mock @superset-ui/chart-controls incompletely.
 import { MixedTimeseriesResponseAdapter } from '@superset-ui/plugin-chart-echarts/MixedTimeseries/multiDataset/adapter';
 import { MIXED_TARGET_FIELD } from '@superset-ui/plugin-chart-echarts/MixedTimeseries/buildQuery';
-import { isMultiDatasetMode } from '@superset-ui/plugin-chart-echarts/MixedTimeseries/multiDataset/planner';
+import {
+  incompleteSecondaryDatasetError,
+  isIncompleteSecondaryDataset,
+  isMultiDatasetMode,
+  isSecondaryDatasetRequested,
+} from '@superset-ui/plugin-chart-echarts/MixedTimeseries/multiDataset/mode';
 import {
   MultiDatasetRequests,
   prepareMultiDatasetRequests,
 } from '@superset-ui/plugin-chart-echarts/MixedTimeseries/multiDataset/prepare';
 
-export { isMultiDatasetMode } from '@superset-ui/plugin-chart-echarts/MixedTimeseries/multiDataset/planner';
+export {
+  incompleteSecondaryDatasetError,
+  isIncompleteSecondaryDataset,
+  isMultiDatasetMode,
+} from '@superset-ui/plugin-chart-echarts/MixedTimeseries/multiDataset/mode';
 export {
   prepareMultiDatasetRequests,
   type MultiDatasetRequests,
@@ -59,20 +68,58 @@ export function needsMultiDatasetFanOut(formData: QueryFormData): boolean {
 }
 
 /**
- * Warning shown when a two-dataset chart is exported, viewed as SQL, or
- * otherwise served from a single QueryContext. Those paths still emit Query A
- * only, so the result must not look complete.
+ * Split a two-dataset chart into one form data per dataset. Target-stamped
+ * halves and single-dataset charts stay as they are. An enabled switch with
+ * no Dataset B is refused so Query B cannot run against Dataset A.
  */
-export function getMultiDatasetPartialResultWarning(
+export function splitFormDataForQueryContexts(
+  formData: QueryFormData,
+): QueryFormData[] {
+  if (isIncompleteSecondaryDataset(formData)) {
+    throw incompleteSecondaryDatasetError();
+  }
+  if (!needsMultiDatasetFanOut(formData)) {
+    return [formData];
+  }
+  return [
+    { ...formData, [MIXED_TARGET_FIELD]: 'A' } as QueryFormData,
+    { ...formData, [MIXED_TARGET_FIELD]: 'B' } as QueryFormData,
+  ];
+}
+
+/**
+ * Error shown when a two-dataset chart would otherwise be served from one
+ * QueryContext (CSV/XLSX download, SQL Lab). Those paths cannot include both
+ * datasets, so they refuse instead of returning Query A only.
+ */
+export function getTwoDatasetSingleResultError(
   formData: QueryFormData | Record<string, unknown> | null | undefined,
 ): string | undefined {
-  if (!formData || !isMultiDatasetMode(formData as QueryFormData)) {
+  if (!formData) {
+    return undefined;
+  }
+  if (isIncompleteSecondaryDataset(formData)) {
+    return t('Select Dataset B');
+  }
+  if (!isMultiDatasetMode(formData as QueryFormData)) {
     return undefined;
   }
   return t(
-    'This chart uses two datasets. This result includes Query A only; Query B and any formula series are omitted.',
+    'This chart uses two datasets and cannot be served as a single result. Query A and Query B run against different datasets.',
   );
 }
+
+/** Keys used when a time-range check inspects both halves of a two-dataset chart. */
+export function chartRangesKeysForFormData(
+  key: string,
+  formData: QueryFormData | Record<string, unknown>,
+): string[] {
+  return needsMultiDatasetFanOut(formData as QueryFormData)
+    ? [`${key}:A`, `${key}:B`]
+    : [key];
+}
+
+export { isSecondaryDatasetRequested };
 
 /**
  * Splits a multi-dataset Mixed Timeseries chart into two chart-data requests

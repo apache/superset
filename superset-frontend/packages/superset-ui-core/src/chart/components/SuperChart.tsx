@@ -45,6 +45,7 @@ import SuperChartCore, {
 import DefaultFallbackComponent from './FallbackComponent';
 import ChartProps, { ChartPropsConfig } from '../models/ChartProps';
 import NoResultsComponent from './NoResultsComponent';
+import { t } from '@apache-superset/core/translation';
 import { isMatrixifyEnabled } from '../types/matrixify';
 import MatrixifyGridRenderer from './Matrixify/MatrixifyGridRenderer';
 import { supersetTheme, SupersetTheme } from '@apache-superset/core/theme';
@@ -212,6 +213,28 @@ function SuperChart({
 
       // Check if Matrixify is enabled - use rawFormData (snake_case)
       const matrixifyEnabled = isMatrixifyEnabled(chartProps.rawFormData);
+      const usesSecondaryDataset = Boolean(
+        (chartProps.rawFormData as { use_secondary_dataset?: unknown })
+          ?.use_secondary_dataset,
+      );
+
+      if (matrixifyEnabled && usesSecondaryDataset) {
+        // Matrixify cells call buildQuery without a dataset target, so a
+        // two-dataset Mixed Chart would either crash or plot Query A only.
+        const error = new Error(
+          t(
+            'Matrixify is not available for charts that use two datasets. Turn off Matrixify or the second dataset.',
+          ),
+        );
+        return (
+          <FallbackComponent
+            error={error}
+            resetErrorBoundary={() => undefined}
+            width={chartWidth}
+            height={chartHeight}
+          />
+        );
+      }
 
       if (matrixifyEnabled) {
         // When matrixify is enabled, queriesData is expected to be empty

@@ -27,20 +27,13 @@ import { MIXED_TARGET_FIELD, MixedTarget } from '../buildQuery';
 import { FormulaSyntaxError, parseFormula } from './formula';
 import { MultiDatasetValidationError } from './types';
 
+export { isMultiDatasetMode } from './mode';
+
 type LooseFormData = Record<string, unknown>;
 
 function hasValue(value: unknown): boolean {
   if (typeof value === 'string') return value.length > 0;
   return value !== undefined && value !== null && value !== false;
-}
-
-/**
- * Returns whether the form data describes a Mixed Timeseries chart whose
- * Query B runs against its own dataset.
- */
-export function isMultiDatasetMode(formData: QueryFormData): boolean {
-  const data = formData as LooseFormData;
-  return Boolean(data.use_secondary_dataset) && hasValue(data.datasource_b);
 }
 
 /**

@@ -665,6 +665,31 @@ function ExploreViewContainer(props: ExploreViewContainerProps) {
 
     // Skip main query if Matrixify is enabled
     if (isMatrixifyEnabled(props.form_data as MatrixifyFormData)) {
+      if (
+        (props.form_data as { use_secondary_dataset?: unknown })
+          .use_secondary_dataset
+      ) {
+        const message = t(
+          'Matrixify is not available for charts that use two datasets. Turn off Matrixify or the second dataset.',
+        );
+        props.actions.chartUpdateFailed(
+          [
+            {
+              error: message,
+              errors: [
+                {
+                  error_type: 'GENERIC_COMMAND_ERROR',
+                  message,
+                  level: 'error',
+                  extra: {},
+                },
+              ],
+            },
+          ],
+          props.chart.id,
+        );
+        return;
+      }
       // Set chart to success state since Matrixify will handle its own queries
       props.actions.chartUpdateSucceeded([], props.chart.id);
       props.actions.chartRenderingSucceeded(props.chart.id);

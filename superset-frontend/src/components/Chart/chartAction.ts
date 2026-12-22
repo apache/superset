@@ -21,6 +21,7 @@ import { nanoid } from 'nanoid';
 import {
   ErrorTypeEnum,
   FeatureFlag,
+  ensureIsArray,
   isDefined,
   SupersetClient,
   isFeatureEnabled,
@@ -75,12 +76,15 @@ import {
   checkChartRanges,
 } from 'src/dashboard/actions/timeRangeLimits';
 import {
-  getMultiDatasetPartialResultWarning,
+  getTwoDatasetSingleResultError,
+  incompleteSecondaryDatasetError,
+  isIncompleteSecondaryDataset,
   isMultiDatasetMode,
   MultiDatasetValidationError,
   needsMultiDatasetFanOut,
   prepareMultiDatasetRequests,
   requestMultiDatasetChartData,
+  splitFormDataForQueryContexts,
   type MultiDatasetRequests,
 } from './multiDatasetChartRequest';
 
@@ -587,9 +591,64 @@ export async function getChartDataRequest({
   requestParams = {},
   ownState = {},
   clientId,
+  secondaryClientId,
   enableAsyncMode = false,
   asyncReadBack = false,
 }: GetChartDataRequestParams): Promise<ChartDataRequestResponse> {
+  const queryFormData = formData as QueryFormData;
+  if (isIncompleteSecondaryDataset(queryFormData)) {
+    throw incompleteSecondaryDatasetError();
+  }
+  if (needsMultiDatasetFanOut(queryFormData)) {
+    if (resultFormat !== 'json') {
+      throw new Error(
+        getTwoDatasetSingleResultError(queryFormData) ??
+          t(
+            'This chart uses two datasets and cannot be served as a single result. Query A and Query B run against different datasets.',
+          ),
+      );
+    }
+    const [requestA, requestB] = splitFormDataForQueryContexts(queryFormData);
+    const [responseA, responseB] = await Promise.all([
+      getChartDataRequest({
+        formData: requestA,
+        setDataMask,
+        resultFormat,
+        resultType,
+        force,
+        queryForceNonces,
+        requestParams,
+        ownState,
+        clientId,
+        enableAsyncMode: false,
+        asyncReadBack,
+      }),
+      getChartDataRequest({
+        formData: requestB,
+        setDataMask: undefined,
+        resultFormat,
+        resultType,
+        force,
+        queryForceNonces,
+        requestParams,
+        ownState,
+        clientId: secondaryClientId ?? clientId,
+        enableAsyncMode: false,
+        asyncReadBack,
+      }),
+    ]);
+    return {
+      response: responseA.response,
+      json: {
+        ...responseA.json,
+        result: [
+          ...ensureIsArray(responseA.json?.result),
+          ...ensureIsArray(responseB.json?.result),
+        ],
+      },
+    };
+  }
+
   // Keep the async-mode inputs out of the request options: they resolve the
   // `async_mode` payload flag, they are not `SupersetClient.post` settings.
   const { async_mode_override: asyncModeOverride, ...postParams } =
@@ -653,6 +712,14 @@ export function runAnnotationQuery({
     };
 
     if (!annotation.sourceType) {
+      return Promise.resolve();
+    }
+
+    const twoDatasetError = getTwoDatasetSingleResultError(fd as QueryFormData);
+    if (twoDatasetError) {
+      dispatch(
+        annotationQueryFailed(annotation, { error: twoDatasetError }, sliceKey),
+      );
       return Promise.resolve();
     }
 
@@ -841,6 +908,11 @@ export async function requestChartDataResolved(
   // Multi-dataset Mixed Timeseries: fan out here (the shared chart-data
   // helper) so every caller gets the Dataset B split, not only Explore.
   // Target-stamped halves fall through to the single-request path below.
+  // An enabled switch with no Dataset B is refused here so Query B cannot
+  // run against Dataset A.
+  if (isIncompleteSecondaryDataset(params.formData as QueryFormData)) {
+    throw incompleteSecondaryDatasetError();
+  }
   if (needsMultiDatasetFanOut(params.formData as QueryFormData)) {
     const { datasetA, preparedMultiDatasetRequests, setDataMask, ...rest } =
       params;
@@ -1011,6 +1083,31 @@ export function exploreJSON(
     let preparedMultiDatasetRequests:
       | Awaited<ReturnType<typeof prepareMultiDatasetRequests>>
       | undefined;
+    if (isIncompleteSecondaryDataset(formData as QueryFormData)) {
+      const message = t('Select Dataset B');
+      if (key != null) {
+        dispatch(triggerQuery(false, key));
+      }
+      dispatch(
+        chartUpdateFailed(
+          [
+            {
+              error: message,
+              errors: [
+                {
+                  error_type: ErrorTypeEnum.GENERIC_COMMAND_ERROR,
+                  message,
+                  level: 'error',
+                  extra: {},
+                },
+              ],
+            },
+          ],
+          key as string | number,
+        ),
+      );
+      return [];
+    }
     if (needsMultiDatasetFanOut(formData as QueryFormData)) {
       try {
         preparedMultiDatasetRequests = await prepareMultiDatasetRequests(
@@ -1259,6 +1356,13 @@ export function redirectSQLLab(
   history?: History,
 ): ChartThunkAction {
   return (dispatch: ChartThunkDispatch): void => {
+    const twoDatasetError = getTwoDatasetSingleResultError(
+      formData as QueryFormData,
+    );
+    if (twoDatasetError) {
+      dispatch(addDangerToast(twoDatasetError));
+      return;
+    }
     getChartDataRequest({
       formData,
       resultFormat: 'json',
@@ -1269,14 +1373,6 @@ export function redirectSQLLab(
         if (!json.result?.[0]?.query) {
           dispatch(addDangerToast(t('No SQL query found')));
           return;
-        }
-        const partialResultWarning = getMultiDatasetPartialResultWarning(
-          formData as QueryFormData,
-        );
-        if (partialResultWarning) {
-          dispatch(
-            addWarningToast(partialResultWarning, { noDuplicate: true }),
-          );
         }
         const redirectUrl = '/sqllab/';
         const payload = {

@@ -506,11 +506,17 @@ function createSecondaryDatasetRows(): ControlSetRow[] {
             'Dataset that Query B metrics, dimensions and filters are based on. The chart dataset is used for Query A.',
           ),
           default: null,
+          // Re-run validators when the switch flips so an empty picker blocks
+          // Update chart instead of running Query B on the chart dataset.
+          validationDependencies: [USE_SECONDARY_DATASET],
           shouldMapStateToProps: () => true,
           mapStateToProps: (state: ControlPanelState) => ({
             currentXAxisB: readControlValue(state, X_AXIS_B),
             sharedXAxis: readControlValue(state, 'x_axis'),
             primaryDataset: getPrimaryDataset(state),
+            validators: isSecondaryDatasetEnabled(state)
+              ? [validateNonEmpty]
+              : [],
           }),
           visibility: ({ controls }: ControlPanelsContainerProps) =>
             Boolean(controls?.[USE_SECONDARY_DATASET]?.value),

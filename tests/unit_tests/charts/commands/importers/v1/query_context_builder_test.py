@@ -104,6 +104,21 @@ def test_missing_datasource_and_datasourceless_viz_are_non_derivable() -> None:
     assert build_query_context_config({"viz_type": "markup"}, "markup", 1) is None
 
 
+def test_two_dataset_mixed_chart_is_non_derivable() -> None:
+    assert (
+        build_query_context_config(
+            {
+                "viz_type": "mixed_timeseries",
+                "use_secondary_dataset": True,
+                "datasource_b": "2__table",
+            },
+            "mixed_timeseries",
+            1,
+        )
+        is None
+    )
+
+
 def test_preserve_adhoc_temporal_range_drops_injected_no_filter() -> None:
     """A bound TEMPORAL_RANGE filter must survive the injected ``"No filter"``."""
     context = {

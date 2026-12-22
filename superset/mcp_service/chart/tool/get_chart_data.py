@@ -41,6 +41,10 @@ from superset.commands.chart.exceptions import (
     TimeRangeParseFailError,
 )
 from superset.commands.exceptions import CommandException
+from superset.dashboards.excel_export.multi_dataset import (
+    form_data_queries_two_datasets,
+    TWO_DATASET_SINGLE_RESULT_ERROR,
+)
 from superset.exceptions import (
     OAuth2Error,
     OAuth2RedirectError,
@@ -938,6 +942,11 @@ async def _get_chart_data(  # noqa: C901
         effective_form_data = (
             dict(saved_form_data) if isinstance(saved_form_data, dict) else {}
         )
+        if form_data_queries_two_datasets(effective_form_data):
+            return ChartError(
+                error=TWO_DATASET_SINGLE_RESULT_ERROR,
+                error_type="Unsupported",
+            )
         effective_form_data.setdefault("viz_type", chart_viz_type or "")
 
         # Track whether we're using unsaved state
@@ -1044,6 +1053,11 @@ async def _get_chart_data(  # noqa: C901
                     datasource_type=cached_datasource_type,
                     chart_id=chart_id,
                 )
+                if form_data_queries_two_datasets(cached_form_data_dict):
+                    return ChartError(
+                        error=TWO_DATASET_SINGLE_RESULT_ERROR,
+                        error_type="Unsupported",
+                    )
                 effective_form_data = cached_form_data_dict
                 query_datasource_id = cached_datasource_id
                 query_datasource_type = cached_datasource_type
@@ -1658,6 +1672,12 @@ async def _query_from_form_data(  # noqa: C901
     Used for unsaved charts where we only have form_data_key.
     """
     from superset.commands.chart.data.get_data_command import ChartDataCommand
+
+    if form_data_queries_two_datasets(form_data):
+        return ChartError(
+            error=TWO_DATASET_SINGLE_RESULT_ERROR,
+            error_type="Unsupported",
+        )
 
     datasource_id, datasource_type = resolve_form_data_datasource(form_data)
 

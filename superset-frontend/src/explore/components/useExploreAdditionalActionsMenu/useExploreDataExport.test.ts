@@ -217,7 +217,7 @@ test('shows export error message when export fails', async () => {
   expect(mockAddDangerToast).toHaveBeenCalledWith('Export exploded');
 });
 
-test('warns when exporting a two-dataset chart that only includes Query A', async () => {
+test('refuses to export a two-dataset chart as a single result', async () => {
   const { result } = renderHook(() =>
     useExploreDataExport({
       ...defaultProps,
@@ -234,8 +234,9 @@ test('warns when exporting a two-dataset chart that only includes Query A', asyn
     await result.current.exportCSV();
   });
 
-  expect(mockAddWarningToast).toHaveBeenCalledWith(
-    'This chart uses two datasets. This result includes Query A only; Query B and any formula series are omitted.',
+  expect(mockExportChart).not.toHaveBeenCalled();
+  expect(mockAddDangerToast).toHaveBeenCalledWith(
+    'This chart uses two datasets and cannot be served as a single result. Query A and Query B run against different datasets.',
   );
 });
 

@@ -231,3 +231,22 @@ def test_multi_dataset_tabular_report_is_refused(mocker: MockerFixture) -> None:
         exceptions.ReportScheduleCsvFailedError, match="queries two datasets"
     ):
         state._raise_for_semantic_chart_refusal(exceptions.ReportScheduleCsvFailedError)
+
+
+def test_incomplete_multi_dataset_tabular_report_is_refused(
+    mocker: MockerFixture,
+) -> None:
+    """The switch with no Dataset B must not send a Query A-only CSV."""
+    from superset.commands.report import exceptions
+
+    state: BaseReportState = BaseReportState(
+        create_report_schedule(mocker), "January 1, 2021", "test-execution"
+    )
+    chart: Any = state._report_schedule.chart
+    chart.datasource_type = "table"
+    chart.viz_type = "mixed_timeseries"
+    chart.params = json.dumps({"use_secondary_dataset": True})
+    with pytest.raises(
+        exceptions.ReportScheduleCsvFailedError, match="queries two datasets"
+    ):
+        state._raise_for_semantic_chart_refusal(exceptions.ReportScheduleCsvFailedError)

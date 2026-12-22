@@ -30,6 +30,7 @@ import { styled } from '@apache-superset/core/theme';
 import { Alert } from '@apache-superset/core/components';
 import { EmptyState, Loading } from '@superset-ui/core/components';
 import { getChartDataRequest } from 'src/components/Chart/chartAction';
+import { isMultiDatasetMode } from 'src/components/Chart/multiDatasetChartRequest';
 import { PreformattedErrorDescription } from 'src/components/ErrorMessage/PreformattedErrorDescription';
 import { ResultsPaneProps, QueryResultInterface } from '../types';
 import { SingleQueryResultPane } from './SingleQueryResultPane';
@@ -248,7 +249,12 @@ export const useResultsPane = ({
         collabels={result.collabels}
         coltypes={result.coltypes}
         rowcount={result.rowcount}
-        datasourceId={queryFormData.datasource}
+        datasourceId={
+          isMultiDatasetMode(queryFormData) && idx > 0
+            ? ((queryFormData as { datasource_b?: string }).datasource_b ??
+              queryFormData.datasource)
+            : queryFormData.datasource
+        }
         isVisible={isVisible ?? true}
         canDownload={canDownload}
         columnDisplayNames={columnDisplayNames}

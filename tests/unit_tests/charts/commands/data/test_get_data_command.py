@@ -31,10 +31,14 @@ from superset.common.chart_data_timing import (
     QueryTiming,
 )
 from superset.common.query_context import QueryContext
+from superset.dashboards.excel_export.multi_dataset import (
+    TWO_DATASET_SINGLE_RESULT_ERROR,
+)
 from superset.exceptions import (
     QueryObjectValidationError,
     QueryObjectValidationMessage,
 )
+from superset.utils import json
 
 
 def _query_timing() -> QueryTiming:
@@ -45,6 +49,54 @@ def _query_timing() -> QueryTiming:
         payload_assembly_ns=4_000_000,
         total_ns=10_000_000,
     )
+
+
+def _chart_data_command(
+    *,
+    form_data: dict[str, object] | None,
+    chart: Mock | None = None,
+) -> ChartDataCommand:
+    query_context = Mock(spec=QueryContext)
+    query_context.form_data = form_data
+    query_context.slice_ = chart
+    query_context.datasource = Mock(type="table")
+    query_context.raise_for_access = Mock()
+    return ChartDataCommand(query_context)
+
+
+def test_unstamped_two_dataset_request_is_refused() -> None:
+    """An unstamped two-dataset QueryContext must not run Query A only."""
+    command = _chart_data_command(
+        form_data={"use_secondary_dataset": True, "datasource_b": "2__table"}
+    )
+    with pytest.raises(
+        QueryObjectValidationError, match=TWO_DATASET_SINGLE_RESULT_ERROR
+    ):
+        command.validate()
+
+
+def test_stamped_two_dataset_half_is_allowed() -> None:
+    """Query A and Query B halves are the live two-dataset request path."""
+    command = _chart_data_command(
+        form_data={
+            "use_secondary_dataset": True,
+            "datasource_b": "2__table",
+            "_mixed_target": "B",
+        }
+    )
+    command.validate()
+
+
+def test_saved_two_dataset_chart_without_form_data_is_refused() -> None:
+    """A request that omits form data cannot replay a two-dataset chart."""
+    chart = Mock(
+        params=json.dumps({"use_secondary_dataset": True, "datasource_b": "2__table"})
+    )
+    command = _chart_data_command(form_data=None, chart=chart)
+    with pytest.raises(
+        QueryObjectValidationError, match=TWO_DATASET_SINGLE_RESULT_ERROR
+    ):
+        command.validate()
 
 
 def test_query_result_type_allows_validation_error_payload() -> None:

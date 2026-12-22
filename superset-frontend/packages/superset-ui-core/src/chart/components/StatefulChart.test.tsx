@@ -77,6 +77,25 @@ beforeEach(() => {
   ChartClient.mockImplementation(() => mockChartClient);
 });
 
+test('refuses to load a two-dataset chart as a single query', async () => {
+  const { findByText } = render(
+    <StatefulChart
+      formData={{
+        ...mockFormData,
+        viz_type: 'mixed_timeseries',
+        use_secondary_dataset: true,
+        datasource_b: '2__table',
+      }}
+      chartType="mixed_timeseries"
+    />,
+  );
+
+  expect(
+    await findByText(/cannot be loaded as a single query/),
+  ).toBeInTheDocument();
+  expect(mockChartClient.client.post).not.toHaveBeenCalled();
+});
+
 test('should refetch data when non-renderTrigger control changes', async () => {
   const controlPanelConfig = {
     controlPanelSections: [

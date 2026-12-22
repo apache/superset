@@ -753,3 +753,18 @@ def test_plan_skips_a_multi_dataset_chart(charts: mock.MagicMock) -> None:
     assert plan.skipped == {20: email.ERROR_MULTI_DATASET_PARTIAL}
     assert 20 not in plan.query_contexts
     assert plan.requested_rows == 100
+
+
+def test_plan_skips_an_incomplete_multi_dataset_chart(
+    charts: mock.MagicMock,
+) -> None:
+    """The switch alone is enough: Dataset B missing must not export Query A."""
+    refused = _chart(20, {"row_limit": 500})
+    refused.viz_type = "mixed_timeseries"
+    refused.params = json.dumps({"use_secondary_dataset": True})
+    charts.return_value = [_chart(10, {"row_limit": 100}), refused]
+
+    plan = plan_inline_export(mock.MagicMock())
+
+    assert plan.skipped == {20: email.ERROR_MULTI_DATASET_PARTIAL}
+    assert 20 not in plan.query_contexts

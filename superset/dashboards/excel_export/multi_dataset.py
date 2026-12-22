@@ -1,0 +1,99 @@
+# Licensed to the Apache Software Foundation (ASF) under one
+# or more contributor license agreements.  See the NOTICE file
+# distributed with this work for additional information
+# regarding copyright ownership.  The ASF licenses this file
+# to you under the Apache License, Version 2.0 (the
+# "License"); you may not use this file except in compliance
+# with the License.  You may obtain a copy of the License at
+#
+#   http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing,
+# software distributed under the License is distributed on an
+# "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+# KIND, either express or implied.  See the License for the
+# specific language governing permissions and limitations
+# under the License.
+"""Detect Mixed Timeseries charts that are configured to query two datasets."""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from typing import Any
+
+from superset.utils import json
+
+
+def chart_form_data(chart: Any) -> dict[str, Any]:
+    """Return a chart's saved form data, or an empty dict when it is unreadable."""
+    try:
+        form_data = json.loads(getattr(chart, "params", None) or "{}")
+    except (TypeError, ValueError):
+        form_data = {}
+    if not isinstance(form_data, dict):
+        return {}
+    return form_data
+
+
+def form_data_queries_two_datasets(
+    form_data: Mapping[str, Any] | None,
+) -> bool:
+    """Return whether form data turns on the secondary-dataset switch.
+
+    The switch is the source of truth: an incomplete chart with the switch on
+    and no Dataset B must not be treated as a single-dataset chart.
+    """
+    if not isinstance(form_data, Mapping):
+        return False
+    return bool(form_data.get("use_secondary_dataset"))
+
+
+def chart_queries_two_datasets(chart: Any) -> bool:
+    """Return whether ``chart`` is saved with the secondary-dataset switch on."""
+    return form_data_queries_two_datasets(chart_form_data(chart))
+
+
+TWO_DATASET_SINGLE_RESULT_ERROR = (
+    "This chart uses two datasets and cannot be served as a single result. "
+    "Query A and Query B run against different datasets."
+)
+
+_MIXED_TARGET_FIELD = "_mixed_target"
+
+
+def is_two_dataset_half(form_data: Mapping[str, Any] | None) -> bool:
+    """Return whether form data is one stamped half of a two-dataset chart."""
+    if not isinstance(form_data, Mapping):
+        return False
+    return form_data.get(_MIXED_TARGET_FIELD) in {"A", "B"}
+
+
+def unstamped_two_dataset_request_error(
+    form_data: Mapping[str, Any] | None,
+) -> str | None:
+    """Refuse a two-dataset request that is not one stamped Query A/B half."""
+    if not form_data_queries_two_datasets(form_data):
+        return None
+    if is_two_dataset_half(form_data):
+        return None
+    return TWO_DATASET_SINGLE_RESULT_ERROR
+
+
+def chart_single_result_error(chart: Any) -> str | None:
+    """Refuse replaying a saved two-dataset chart as one query context."""
+    if chart_queries_two_datasets(chart):
+        return TWO_DATASET_SINGLE_RESULT_ERROR
+    return None
+
+
+def parse_datasource_uid(value: Any) -> tuple[int, str] | None:
+    """Return ``(id, type)`` from a ``"<id>__<type>"`` datasource uid."""
+    if not isinstance(value, str) or "__" not in value:
+        return None
+    datasource_id, _, datasource_type = value.partition("__")
+    if not datasource_type:
+        return None
+    try:
+        return int(datasource_id), datasource_type
+    except ValueError:
+        return None

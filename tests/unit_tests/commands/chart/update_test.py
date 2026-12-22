@@ -1111,3 +1111,21 @@ def test_update_clears_context_only_for_repoint_without_replacement(
         assert saved["query_context"] == properties["query_context"]
     else:
         assert "query_context" not in saved
+
+
+def test_update_two_dataset_chart_clears_query_context() -> None:
+    """A two-dataset chart cannot persist a QueryContext that names Dataset A only."""
+    command = UpdateChartCommand(1, {})
+    command._model = Mock(
+        params=json.dumps({"use_secondary_dataset": False}),
+    )
+    command._properties = {
+        "params": json.dumps(
+            {"use_secondary_dataset": True, "datasource_b": "2__table"}
+        ),
+        "query_context": json.dumps({"datasource": {"id": 1, "type": "table"}}),
+    }
+
+    command._clear_two_dataset_query_context()
+
+    assert command._properties["query_context"] is None

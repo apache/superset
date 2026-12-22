@@ -41,6 +41,11 @@ import {
   retainFormDataSuffix,
   removeFormDataSuffix,
 } from '../utils/formDataSuffix';
+import {
+  assertSecondaryDatasetComplete,
+  isMultiDatasetMode,
+  isSecondaryDatasetConfigured,
+} from './multiDataset/mode';
 
 /* ----------------------------------------------------------------------------
  * Multi-dataset support (Query B on a different dataset)
@@ -57,10 +62,11 @@ import {
  *     (`x_axis_b`) in place of the shared one.
  *
  * Without the stamp, single-dataset charts still emit the legacy merged
- * two-query context. Multi-dataset charts without a stamp (saved
- * query_context, CSV/XLSX export, View query, reports) emit Query A only —
- * never Query B pinned to Dataset A — until those callers also split the
- * request.
+ * two-query context. Multi-dataset charts without a stamp emit Query A only
+ * so Query B is never pinned to Dataset A. Callers that still build one
+ * QueryContext must fan out or refuse rather than treat Query A as complete.
+ * The secondary-dataset switch with no Dataset B is refused so Query B
+ * cannot silently run against Dataset A.
  * ------------------------------------------------------------------------- */
 
 /** Transient per-request marker: which half of a multi-dataset chart to emit. */
@@ -72,23 +78,6 @@ export type MixedTarget = 'A' | 'B';
 function getMixedTarget(formData: QueryFormData): MixedTarget | undefined {
   const target = (formData as Record<string, unknown>)[MIXED_TARGET_FIELD];
   return target === 'A' || target === 'B' ? target : undefined;
-}
-
-/** Returns whether a secondary dataset is configured for Query B. */
-function isSecondaryDatasetConfigured(formData: QueryFormData): boolean {
-  const datasourceB = (formData as Record<string, unknown>).datasource_b;
-  return typeof datasourceB === 'string' && datasourceB.length > 0;
-}
-
-/**
- * Returns whether the chart is configured to run Query B on its own dataset.
- * Kept local to avoid a circular import with the request planner.
- */
-function isMultiDatasetMode(formData: QueryFormData): boolean {
-  return (
-    Boolean((formData as Record<string, unknown>).use_secondary_dataset) &&
-    isSecondaryDatasetConfigured(formData)
-  );
 }
 
 /**
@@ -156,6 +145,10 @@ export default function buildQuery(formData: QueryFormData) {
   const baseFormData = {
     ...formData,
   };
+
+  // Switch on and no Dataset B must not fall through to the legacy path,
+  // which would run Query B's metrics and filters against Dataset A.
+  assertSecondaryDatasetComplete(baseFormData);
 
   // Multi-dataset mode: emit only the requested half as its own single-query
   // context, so each dataset's request is validated, authorized and executed

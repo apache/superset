@@ -44,6 +44,7 @@ import TimeCell from '@superset-ui/core/components/Table/cell-renderers/TimeCell
 import { EmptyState, Loading } from '@superset-ui/core/components';
 import { Alert } from '@apache-superset/core/components';
 import { getDatasourceSamples } from 'src/components/Chart/chartAction';
+import { getTwoDatasetSingleResultError } from 'src/components/Chart/multiDatasetChartRequest';
 import { PreformattedErrorDescription } from 'src/components/ErrorMessage/PreformattedErrorDescription';
 import {
   Table,
@@ -104,6 +105,7 @@ export default function DrillDetailPane({
   const [resultsPages, setResultsPages] = useState<Map<number, ResultsPage>>(
     new Map(),
   );
+  const twoDatasetError = getTwoDatasetSingleResultError(formData);
   const [timeFormatting, setTimeFormatting] = useState<
     Record<string, TimeFormatting>
   >({});
@@ -232,6 +234,10 @@ export default function DrillDetailPane({
 
   const handleDownload = useCallback(
     (exportType: 'csv' | 'xlsx') => {
+      if (twoDatasetError) {
+        addDangerToast(twoDatasetError);
+        return;
+      }
       const drillPayload = getDrillPayload(formData, filters);
       if (!drillPayload) {
         addDangerToast(t('Unable to generate download payload'));
@@ -276,6 +282,7 @@ export default function DrillDetailPane({
       ROW_LIMIT,
       dashboardId,
       addDangerToast,
+      twoDatasetError,
     ],
   );
 
@@ -315,6 +322,11 @@ export default function DrillDetailPane({
 
   // Download page of results & trim cache if page not in cache
   useEffect(() => {
+    if (twoDatasetError) {
+      setResponseError(twoDatasetError);
+      setIsLoading(false);
+      return;
+    }
     if (!responseError && !isLoading && !resultsPages.has(pageIndex)) {
       setIsLoading(true);
       const jsonPayload = getDrillPayload(formData, filters) ?? {};
@@ -366,6 +378,7 @@ export default function DrillDetailPane({
     pageSize,
     responseError,
     resultsPages,
+    twoDatasetError,
   ]);
 
   const bootstrapping = !responseError && !resultsPages.size;

@@ -45,6 +45,7 @@ import {
   ValueFormatter,
 } from '@superset-ui/core';
 import { GenericDataType } from '@apache-superset/core/common';
+import { t } from '@apache-superset/core/translation';
 import {
   getOriginalSeries,
   getTimeOffset,
@@ -173,6 +174,13 @@ export default function transformProps(
   } = datasource;
   // "raw" because these are keyed by the backend column labels; the maps
   // returned to the component are re-keyed by the rendered series names below.
+  if (!queriesData[0] || !queriesData[1]) {
+    throw new Error(
+      t(
+        'This Mixed Chart needs results from both Query A and Query B. The second dataset result is missing.',
+      ),
+    );
+  }
   const { label_map: rawLabelMap, detected_currency: backendDetectedCurrency } =
     queriesData[0] as TimeseriesChartDataResponseResult;
   const {

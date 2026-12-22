@@ -34,6 +34,10 @@ if TYPE_CHECKING:
 from superset.charts.data.form_data import set_query_context_form_data
 from superset.commands.exceptions import CommandException
 from superset.commands.explore.form_data.parameters import CommandParameters
+from superset.dashboards.excel_export.multi_dataset import (
+    form_data_queries_two_datasets,
+    TWO_DATASET_SINGLE_RESULT_ERROR,
+)
 from superset.exceptions import SupersetException, SupersetSecurityException
 from superset.extensions import event_logger
 from superset.mcp_service.chart.chart_helpers import (
@@ -652,6 +656,42 @@ def _chart_sql_access_error() -> ChartError | None:
     return None
 
 
+def _two_dataset_sql_error(form_data: dict[str, Any]) -> ChartError | None:
+    """Refuse SQL for a chart whose Query A and Query B use different datasets."""
+    if form_data_queries_two_datasets(form_data):
+        return ChartError(
+            error=TWO_DATASET_SINGLE_RESULT_ERROR,
+            error_type="Unsupported",
+        )
+    return None
+
+
+async def _chart_sql_form_data(
+    chart: "Slice",
+    form_data_key: str | None,
+    ctx: Context,
+) -> tuple[dict[str, Any], bool] | ChartError:
+    """Validate dataset access and return form data that SQL can be built from."""
+    validation_result = validate_chart_dataset(chart.datasource_id, check_access=True)
+    if not validation_result.is_valid:
+        await ctx.warning(
+            "Chart found but dataset is not accessible: %s" % (validation_result.error,)
+        )
+        return ChartError(
+            error=validation_result.error or "Chart's dataset is not accessible.",
+            error_type="DatasetNotAccessible",
+        )
+    for warning in validation_result.warnings:
+        await ctx.warning("Dataset warning: %s" % (warning,))
+
+    effective_form_data, using_unsaved_state = _resolve_effective_form_data(
+        chart, form_data_key
+    )
+    if two_dataset_error := _two_dataset_sql_error(effective_form_data):
+        return two_dataset_error
+    return effective_form_data, using_unsaved_state
+
+
 async def _handle_chart_sql_request(
     request: GetChartSqlRequest, ctx: Context
 ) -> ChartSql | ChartError:
@@ -691,23 +731,10 @@ async def _handle_chart_sql_request(
         % (chart.id, chart.slice_name, chart.viz_type)
     )
 
-    # Validate the chart's dataset is accessible
-    validation_result = validate_chart_dataset(chart.datasource_id, check_access=True)
-    if not validation_result.is_valid:
-        await ctx.warning(
-            "Chart found but dataset is not accessible: %s" % (validation_result.error,)
-        )
-        return ChartError(
-            error=validation_result.error or "Chart's dataset is not accessible.",
-            error_type="DatasetNotAccessible",
-        )
-    for warning in validation_result.warnings:
-        await ctx.warning("Dataset warning: %s" % (warning,))
-
-    # Resolve effective form_data
-    effective_form_data, using_unsaved_state = _resolve_effective_form_data(
-        chart, request.form_data_key
-    )
+    resolved = await _chart_sql_form_data(chart, request.form_data_key, ctx)
+    if isinstance(resolved, ChartError):
+        return resolved
+    effective_form_data, using_unsaved_state = resolved
 
     # Try saved query_context first (faster, more accurate)
     with event_logger.log_context(action="mcp.get_chart_sql.build_query"):
@@ -795,6 +822,8 @@ async def _handle_unsaved_chart_sql(
                 error="Cached form_data is not a valid JSON object.",
                 error_type="ParseError",
             )
+        if two_dataset_error := _two_dataset_sql_error(form_data):
+            return two_dataset_error
 
         try:
             datasource_type: str

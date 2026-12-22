@@ -352,6 +352,26 @@ def test_none_query_context_raises_chart_invalid_error(mock_chart_data_command):
 
 
 @patch("superset.commands.chart.warm_up_cache.ChartDataCommand")
+def test_two_dataset_chart_warmup_is_refused(mock_chart_data_command):
+    """Warmup must not replay a two-dataset chart as Query A only."""
+    chart = Slice(
+        id=129,
+        slice_name="Two datasets",
+        viz_type="mixed_timeseries",
+        datasource_id=1,
+        datasource_type="table",
+        params=json.dumps({"use_secondary_dataset": True, "datasource_b": "2__table"}),
+    )
+
+    with patch.object(chart, "get_query_context") as mock_get_query_context:
+        result = ChartWarmUpCacheCommand(chart, None, None).run()
+
+    assert "two datasets" in str(result["viz_error"]).lower()
+    mock_get_query_context.assert_not_called()
+    mock_chart_data_command.assert_not_called()
+
+
+@patch("superset.commands.chart.warm_up_cache.ChartDataCommand")
 def test_non_legacy_chart_returns_first_error(mock_chart_data_command):
     """Test that first query error is returned when multiple queries exist"""
     chart = Slice(

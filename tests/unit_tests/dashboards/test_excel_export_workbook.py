@@ -199,6 +199,29 @@ def test_multi_dataset_chart_is_listed_without_running(
     mocks["ChartDataCommand"].return_value.run.assert_called_once()
 
 
+def test_multi_dataset_chart_is_kept_in_image_mode(
+    mocks: dict[str, Any], workbook_path: str
+) -> None:
+    """Image export keeps a two-dataset chart; the screenshot has both queries."""
+    mixed = _chart(20, "Mixed")
+    mixed.viz_type = "mixed_timeseries"
+    mixed.params = json.dumps(
+        {"use_secondary_dataset": True, "datasource_b": "2__table"}
+    )
+    mocks["get_charts_in_layout_order"].return_value = [mixed]
+    dashboard = mock.MagicMock()
+    dashboard.id = 1
+
+    with mock.patch(f"{MODULE}._write_chart_image_sheet") as write_image:
+        errored = build_workbook(
+            workbook_path, dashboard, {}, "job-1", "images", mock.MagicMock()
+        )
+
+    assert errored == {}
+    write_image.assert_called_once()
+    mocks["ChartDataCommand"].return_value.run.assert_not_called()
+
+
 @pytest.mark.parametrize("unavailable", [False, True], ids=["refused", "unavailable"])
 def test_a_chart_refused_by_time_range_limits_is_listed_with_its_reason(
     mocks: dict[str, Any], workbook_path: str, unavailable: bool

@@ -38,6 +38,10 @@ from uuid import UUID
 
 import numpy as np
 
+from superset.dashboards.excel_export.multi_dataset import (
+    form_data_queries_two_datasets,
+    TWO_DATASET_SINGLE_RESULT_ERROR,
+)
 from superset.mcp_service.chart.chart_helpers import canonicalize_operation_form_data
 from superset.mcp_service.chart.query_result import (
     first_query_data,
@@ -128,6 +132,36 @@ def _build_query_columns(form_data: Dict[str, Any]) -> list[str]:
     return columns_from_form_data(form_data)
 
 
+def _two_dataset_preview_error(form_data: dict[str, Any]) -> ChartError | None:
+    """Refuse a two-dataset preview that would otherwise query Dataset A only."""
+    if form_data_queries_two_datasets(form_data):
+        return ChartError(
+            error=TWO_DATASET_SINGLE_RESULT_ERROR,
+            error_type="Unsupported",
+        )
+    return None
+
+
+def _preview_query_form_data(
+    form_data: Dict[str, Any],
+    dataset_id: int,
+    datasource_type: str,
+) -> Dict[str, Any] | ChartError:
+    """Return canonical preview form data, or the refusal that blocks the query."""
+    if not _preview_source_exists(dataset_id, datasource_type):
+        return ChartError(
+            error=f"Dataset {dataset_id} not found", error_type="DatasetNotFound"
+        )
+    query_form_data = canonicalize_operation_form_data(
+        deepcopy(form_data),
+        datasource_id=dataset_id,
+        datasource_type=datasource_type,
+    )
+    if two_dataset_error := _two_dataset_preview_error(query_form_data):
+        return two_dataset_error
+    return query_form_data
+
+
 def _preview_source_exists(dataset_id: int, datasource_type: str) -> bool:
     """Resolve the requested family without changing the table lookup path."""
     # avoid app-init regression: preview constants load before models initialize.
@@ -172,10 +206,11 @@ def generate_preview_from_form_data(
         from superset.charts.data.form_data import set_query_context_form_data
         from superset.commands.chart.data.get_data_command import ChartDataCommand
 
-        if not _preview_source_exists(dataset_id, datasource_type):
-            return ChartError(
-                error=f"Dataset {dataset_id} not found", error_type="DatasetNotFound"
-            )
+        query_form_data = _preview_query_form_data(
+            form_data, dataset_id, datasource_type
+        )
+        if isinstance(query_form_data, ChartError):
+            return query_form_data
 
         # Create query context through the chart-aware shared builder used by
         # saved/cached get_chart_data and compile validation.
@@ -183,11 +218,6 @@ def generate_preview_from_form_data(
             build_query_context_from_form_data,
         )
 
-        query_form_data = canonicalize_operation_form_data(
-            deepcopy(form_data),
-            datasource_id=dataset_id,
-            datasource_type=datasource_type,
-        )
         query_context_obj = build_query_context_from_form_data(
             query_form_data,
             row_limit=form_data.get("row_limit", 100),

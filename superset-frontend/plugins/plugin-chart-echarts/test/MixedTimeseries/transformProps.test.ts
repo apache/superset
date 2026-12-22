@@ -2577,3 +2577,19 @@ test.each([SMART_DATE_ID, '%d/%m/%Y'])(
     );
   },
 );
+
+test('throws when Query B results are missing', () => {
+  const chartProps = createEchartsTimeseriesTestChartProps<
+    EchartsMixedTimeseriesFormData,
+    EchartsMixedTimeseriesProps
+  >({
+    ...MIXED_TIMESERIES_CHART_PROPS_DEFAULTS,
+    defaultQueriesData: queriesData,
+    formData,
+    queriesData: [queriesData[0]],
+  });
+
+  expect(() => transformProps(chartProps)).toThrow(
+    'This Mixed Chart needs results from both Query A and Query B. The second dataset result is missing.',
+  );
+});
