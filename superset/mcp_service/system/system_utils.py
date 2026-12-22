@@ -47,8 +47,6 @@ def calculate_dashboard_breakdown(
     """Calculate detailed dashboard breakdown metrics."""
     try:
         from superset.daos.base import ColumnOperator, ColumnOperatorEnum
-        from superset.extensions import db
-        from superset.models.dashboard import Dashboard
 
         dashboard_dao = dao_classes["dashboards"]
 
@@ -70,8 +68,12 @@ def calculate_dashboard_breakdown(
         )
 
         # Dashboards with/without charts
-        dashboards_with_charts = (
-            db.session.query(Dashboard).join(Dashboard.slices).distinct().count()
+        dashboards_with_charts = dashboard_dao.count(
+            column_operators=[
+                ColumnOperator(
+                    col="slices", opr=ColumnOperatorEnum.is_not_null, value=None
+                )
+            ]
         )
         dashboards_without_charts = max(
             0, base_counts.get("total_dashboards", 0) - dashboards_with_charts

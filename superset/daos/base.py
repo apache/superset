@@ -725,6 +725,18 @@ class BaseDAO(CoreBaseDAO[T], Generic[T]):
                 f"found {len(pk_cols)} columns."
             )
         related_pk = pk_cols[0]
+        not_deleted = cls._related_not_deleted_criteria(
+            query, column.property.mapper.class_
+        )
+
+        def has_related(*criteria: Any) -> Any:
+            # `.any()` compiles to a correlated EXISTS subquery, which the
+            # soft-delete listener's loader criteria don't reach, so a row
+            # whose only related rows are in the trash would still match.
+            # Add the related model's `deleted_at IS NULL` explicitly.
+            conditions = (*criteria, *not_deleted)
+            return column.any(sa.and_(*conditions)) if conditions else column.any()
+
         if operator_enum in (ColumnOperatorEnum.eq, ColumnOperatorEnum.ne):
             # `value` must be scalar for both eq and ne: a list/tuple would
             # silently compile to `related_pk == [...]` (or `!= [...]`),
@@ -739,25 +751,52 @@ class BaseDAO(CoreBaseDAO[T], Generic[T]):
                     f"multiple related ids."
                 )
             if operator_enum == ColumnOperatorEnum.eq:
-                return query.filter(column.any(related_pk == value))
-            return query.filter(~column.any(related_pk == value))
+                return query.filter(has_related(related_pk == value))
+            return query.filter(~has_related(related_pk == value))
         if operator_enum == ColumnOperatorEnum.in_:
             values = value if isinstance(value, (list, tuple)) else [value]
-            return query.filter(column.any(related_pk.in_(values)))
+            return query.filter(has_related(related_pk.in_(values)))
         if operator_enum == ColumnOperatorEnum.nin:
             values = value if isinstance(value, (list, tuple)) else [value]
-            return query.filter(~column.any(related_pk.in_(values)))
+            return query.filter(~has_related(related_pk.in_(values)))
         if operator_enum == ColumnOperatorEnum.is_null:
             # "has no related rows at all"
-            return query.filter(~column.any())
+            return query.filter(~has_related())
         if operator_enum == ColumnOperatorEnum.is_not_null:
             # "has at least one related row"
-            return query.filter(column.any())
+            return query.filter(has_related())
         raise ValueError(
             f"Operator '{operator_enum.value}' is not supported on "
             f"relationship column '{col_name}'. Use one of: eq, ne, in, "
             f"nin, is_null, is_not_null."
         )
+
+    @staticmethod
+    def _related_not_deleted_criteria(query: Any, related_cls: Any) -> tuple[Any, ...]:
+        """Criteria that hide soft-deleted rows of ``related_cls`` inside a
+        relationship filter, mirroring the global soft-delete listener: none
+        while the ``SOFT_DELETE`` gate is off, for models without
+        ``SoftDeleteMixin``, or when ``related_cls`` is in the query's or the
+        session's visibility-filter bypass set.
+        """
+        from superset.models.helpers import (
+            SoftDeleteMixin,  # avoid circular import: models.helpers <-> daos
+        )
+
+        if not (
+            isinstance(related_cls, type)
+            and issubclass(related_cls, SoftDeleteMixin)
+            and is_feature_enabled("SOFT_DELETE")
+        ):
+            return ()
+        get_options = getattr(query, "get_execution_options", None)
+        per_query = (
+            get_options().get(SKIP_VISIBILITY_FILTER_CLASSES) if get_options else None
+        )
+        per_session = db.session.info.get(SKIP_VISIBILITY_FILTER_CLASSES)
+        if related_cls in {*(per_query or ()), *(per_session or ())}:
+            return ()
+        return (related_cls.deleted_at.is_(None),)
 
     @classmethod
     def get_filterable_columns_and_operators(cls) -> dict[str, builtins.list[str]]:

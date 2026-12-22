@@ -1667,10 +1667,16 @@ class ResponseSizeGuardMiddleware(Middleware):
 
         from superset.utils.json import dumps as json_dumps
 
-        text = json_dumps(payload)
+        source = original if isinstance(original, ToolResult) else None
         return ToolResult(
-            content=[TextContent(type="text", text=text)],
-            meta=original.meta if isinstance(original, ToolResult) else None,
+            content=[TextContent(type="text", text=json_dumps(payload))],
+            structured_content=(
+                payload
+                if source is not None and source.structured_content is not None
+                else None
+            ),
+            meta=source.meta if source is not None else None,
+            is_error=source.is_error if source is not None else False,
         )
 
     def _try_truncate_info_response(

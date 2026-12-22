@@ -609,13 +609,14 @@ export const DashboardPage: FC<PageProps> = ({
             };
           }
 
-          // Rewrite the URL to drop matched filters in a single step, keeping
-          // only unmatched ones (and prettifying their encoding). Going
-          // through react-router's history keeps `history.location.search` in
-          // sync so `publishDataMask` doesn't re-emit the original `f=`.
-          const matchedCount =
-            risonFilters.length - injectionResult.unmatchedFilters.length;
-          if (matchedCount > 0) {
+          // Rewrite the URL to drop injected filters in a single step, keeping
+          // only unmatched ones (and prettifying their encoding). Clauses
+          // routed past a native filter are rewritten too, since they apply
+          // under its column name and removing a URL Filters chip rebuilds the
+          // rest from the URL. Going through react-router's history keeps
+          // `history.location.search` in sync so `publishDataMask` doesn't
+          // re-emit the original `f=`.
+          if (injectionResult.matchedNativeFilter) {
             updateUrlWithUnmatchedFilters(
               injectionResult.unmatchedFilters,
               history,

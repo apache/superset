@@ -502,8 +502,7 @@ def test_precommit_access_denial_is_terminalized_by_the_state_machine(
     from superset.commands.report.execution_claim import ExecutionClaim
 
     command = AsyncExecuteReportScheduleCommand(str(uuid4()), 11, naive_utcnow())
-    command._model = _dashboard_report()
-    mocker.patch.object(command, "validate")
+    mocker.patch.object(command, "_load_model", return_value=_dashboard_report())
     mocker.patch(
         "superset.commands.report.execute._should_build_execution_context",
         return_value=False,

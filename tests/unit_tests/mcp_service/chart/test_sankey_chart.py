@@ -277,7 +277,8 @@ class TestSankeyQueryContext:
     single unordered aggregate row.
     """
 
-    def test_group_by_and_order_by(self, monkeypatch) -> None:
+    @pytest.mark.parametrize("sort_by_metric", [True, False])
+    def test_group_by_and_order_by(self, monkeypatch, sort_by_metric: bool) -> None:
         from superset.mcp_service.chart import chart_helpers
 
         monkeypatch.setattr(
@@ -290,14 +291,68 @@ class TestSankeyQueryContext:
             source={"name": "from_stage"},
             target={"name": "to_stage"},
             metric={"name": "users", "aggregate": "SUM"},
-            sort_by_metric=True,
+            sort_by_metric=sort_by_metric,
         )
         form_data = map_sankey_config(config)
         queries = chart_helpers.build_query_dicts_from_form_data(form_data, 1, "table")
         assert queries[0]["columns"] == ["from_stage", "to_stage"]
+        # Matches the frontend buildQuery: the metric (descending) leads only
+        # when sort_by_metric is set; source and target follow, ascending.
+        node_order = [["from_stage", True], ["to_stage", True]]
         orderby = queries[0].get("orderby")
-        assert orderby, "sort_by_metric must produce an orderby"
-        assert orderby[0][1] is False, "ordering must be descending by the metric"
+        if sort_by_metric:
+            assert orderby == [[form_data["metric"], False], *node_order]
+        else:
+            assert orderby == node_order
+
+    def test_no_order_by_without_row_limit(self, monkeypatch) -> None:
+        from superset.mcp_service.chart import chart_helpers
+
+        monkeypatch.setattr(
+            chart_helpers,
+            "resolve_datasource_engine",
+            lambda datasource_id, datasource_type: "base",
+        )
+        form_data = map_sankey_config(
+            SankeyChartConfig(
+                chart_type="sankey_v2",
+                source={"name": "from_stage"},
+                target={"name": "to_stage"},
+                metric={"name": "users", "aggregate": "SUM"},
+                sort_by_metric=True,
+            )
+        )
+        form_data["row_limit"] = 0
+        queries = chart_helpers.build_query_dicts_from_form_data(form_data, 1, "table")
+        assert not queries[0].get("orderby")
+
+    def test_native_form_data_groups_by_nodes_with_row_limit_override(
+        self, monkeypatch
+    ) -> None:
+        """Explore-saved Sankeys carry source/target but no groupby or limit."""
+        from superset.mcp_service.chart import chart_helpers
+
+        monkeypatch.setattr(
+            chart_helpers,
+            "resolve_datasource_engine",
+            lambda datasource_id, datasource_type: "base",
+        )
+        form_data = {
+            "viz_type": "sankey_v2",
+            "source": "from_stage",
+            "target": "to_stage",
+            "metric": "count",
+            "sort_by_metric": True,
+        }
+        queries = chart_helpers.build_query_dicts_from_form_data(
+            form_data, 1, "table", row_limit=100
+        )
+        assert queries[0]["columns"] == ["from_stage", "to_stage"]
+        assert queries[0]["orderby"] == [
+            ["count", False],
+            ["from_stage", True],
+            ["to_stage", True],
+        ]
 
 
 class TestSankeyPluginRegistry:
@@ -325,6 +380,95 @@ class TestSankeyPluginRegistry:
         assert "source" in error.message
         assert "target" in error.message
         assert "metric" in error.message
+
+    def test_schema_error_hint_names_every_metric_form(self) -> None:
+        from superset.mcp_service.chart import registry
+
+        plugin = registry.get("sankey_v2")
+        assert plugin is not None
+        hint = plugin.schema_error_hint()
+        assert hint is not None
+        text = " ".join(hint.suggestions)
+        assert "saved_metric" in text
+        assert "sql_expression" in text
+
+
+class TestSankeyVegaLitePreview:
+    """Vega-Lite cannot draw a Sankey, so both preview paths say so.
+
+    Neither path may fall through to a generic bar or scatter spec, which
+    would drop the source -> target flow and misrepresent the chart.
+    """
+
+    ROWS = [
+        {"from_stage": "Visit", "to_stage": "Signup", "SUM(users)": 10},
+        {"from_stage": "Signup", "to_stage": "Paid", "SUM(users)": 4},
+    ]
+
+    @staticmethod
+    def _form_data() -> dict[str, Any]:
+        return map_sankey_config(
+            SankeyChartConfig(
+                chart_type="sankey_v2",
+                source={"name": "from_stage"},
+                target={"name": "to_stage"},
+                metric={"name": "users", "aggregate": "SUM"},
+            )
+        )
+
+    def test_unsaved_preview_is_unsupported(self) -> None:
+        from superset.mcp_service.chart.preview_utils import (
+            _generate_vega_lite_preview_from_data,
+        )
+        from superset.mcp_service.chart.schemas import ChartError
+
+        result = _generate_vega_lite_preview_from_data(self.ROWS, self._form_data())
+        assert isinstance(result, ChartError)
+        assert result.error_type == "UnsupportedFormat"
+
+    def test_saved_preview_is_unsupported(self) -> None:
+        from types import SimpleNamespace
+        from unittest.mock import patch
+
+        from superset.mcp_service.chart.schemas import (
+            ChartError,
+            GetChartPreviewRequest,
+        )
+        from superset.mcp_service.chart.tool.get_chart_preview import (
+            VegaLitePreviewStrategy,
+        )
+        from superset.utils import json
+
+        form_data = self._form_data()
+        chart = SimpleNamespace(
+            id=1,
+            viz_type="sankey_v2",
+            params=json.dumps(form_data),
+            datasource_id=1,
+            datasource_type="table",
+        )
+        with (
+            patch(
+                "superset.mcp_service.chart.tool.get_chart_preview."
+                "build_query_context_from_form_data",
+                return_value=SimpleNamespace(
+                    queries=[
+                        SimpleNamespace(
+                            metrics=["SUM(users)"], columns=["from_stage", "to_stage"]
+                        )
+                    ]
+                ),
+            ),
+            patch(
+                "superset.commands.chart.data.get_data_command.ChartDataCommand"
+            ) as command,
+        ):
+            command.return_value.run.return_value = {"queries": [{"data": self.ROWS}]}
+            result = VegaLitePreviewStrategy(
+                chart, GetChartPreviewRequest(identifier=1, format="vega_lite")
+            ).generate()
+        assert isinstance(result, ChartError)
+        assert result.error_type == "UnsupportedFormat"
 
 
 class TestSankeyRecommendationCategory:

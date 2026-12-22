@@ -115,9 +115,7 @@ class ExportDatasetsCommand(ExportModelsCommand):
 
     @staticmethod
     def _file_name(model: SqlaTable) -> str:
-        db_file_name = get_filename(
-            model.database.database_name, model.database.id, skip_id=True
-        )
+        db_file_name = get_filename(model.database.database_name, model.database.id)
         ds_file_name = get_filename(model.table_name, model.id)
         return f"datasets/{db_file_name}/{ds_file_name}.yaml"
 
@@ -179,9 +177,7 @@ class ExportDatasetsCommand(ExportModelsCommand):
 
         # include database as well
         if export_related:
-            db_file_name = get_filename(
-                model.database.database_name, model.database.id, skip_id=True
-            )
+            db_file_name = get_filename(model.database.database_name, model.database.id)
             file_path = f"databases/{db_file_name}.yaml"
 
             # Only yield the database file if not already seen. This is
