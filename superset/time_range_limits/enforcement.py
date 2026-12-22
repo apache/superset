@@ -29,11 +29,11 @@ from marshmallow import ValidationError
 
 from superset.common.chart_data import ChartDataResultType
 from superset.common.utils.time_range_utils import (
-    get_column_identifiers,
     get_offset_custom_or_inherit,
     get_since_until_from_query_object,
     get_since_until_from_time_range,
     get_time_offset_range,
+    is_compared_filter,
     is_valid_date,
     is_valid_date_range,
 )
@@ -336,7 +336,7 @@ def get_sourced_query_ranges(
                 (
                     (
                         "time_range"
-                        if from_time_range and _is_compared(query_object, flt)
+                        if from_time_range and is_compared_filter(query_object, flt)
                         else "adhoc_filter"
                     ),
                     positions.get(id(flt)),
@@ -355,7 +355,7 @@ def get_sourced_query_ranges(
         ranges.extend(
             _time_offset_ranges(
                 query_object,
-                [(c, f) for c, f in filters if _is_compared(query_object, f)],
+                [(c, f) for c, f in filters if is_compared_filter(query_object, f)],
             )
         )
     if _is_templated(datasource):
@@ -801,24 +801,6 @@ def _combine(ranges: list[ColumnRange]) -> list[SourcedRange]:
         ):
             result.append((since, until, offset, origins))
     return result
-
-
-def _is_compared(query_object: QueryObject, flt: Mapping[str, Any]) -> bool:
-    """
-    Whether a temporal filter holds the range a time comparison replaces.
-
-    That is a filter the query context factory applied the query's time range to
-    (``time_range_targets``). Without recorded targets, or when the range bounds
-    nothing, every temporal filter is compared.
-    """
-    # getattr: tests pass MagicMock and spec mocks, which lack these attributes.
-    targets: object = getattr(query_object, "time_range_targets", None)
-    if not (
-        isinstance(targets, frozenset)
-        and (targets or getattr(query_object, "granularity", None))
-    ):
-        return True
-    return bool(targets.intersection(get_column_identifiers(flt.get("col"))))
 
 
 def _time_offset_ranges(

@@ -3970,19 +3970,21 @@ def test_one_sided_annotation_ranges_stay_unbounded(
 def test_a_comparison_shifts_only_the_filters_the_time_range_was_applied_to() -> None:
     from types import SimpleNamespace
 
-    from superset.time_range_limits.enforcement import _is_compared
+    from superset.common.utils.time_range_utils import is_compared_filter
 
     on_axis = {"col": "ship_date", "val": "Last 90 days"}
     own = {"col": "delivered_at", "val": "1 year ago"}
 
-    recorded = SimpleNamespace(
+    recorded: Any = SimpleNamespace(
         time_range_targets=frozenset({"ship_date"}), granularity=None
     )
-    assert _is_compared(recorded, on_axis)
-    assert not _is_compared(recorded, own)
+    assert is_compared_filter(recorded, on_axis)
+    assert not is_compared_filter(recorded, own)
 
-    unrecorded = SimpleNamespace(time_range_targets=None, granularity=None)
-    assert _is_compared(unrecorded, own)
+    unrecorded: Any = SimpleNamespace(time_range_targets=None, granularity=None)
+    assert is_compared_filter(unrecorded, own)
 
-    bounding_nothing = SimpleNamespace(time_range_targets=frozenset(), granularity=None)
-    assert _is_compared(bounding_nothing, own)
+    bounding_nothing: Any = SimpleNamespace(
+        time_range_targets=frozenset(), granularity=None
+    )
+    assert is_compared_filter(bounding_nothing, own)

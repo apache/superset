@@ -164,6 +164,37 @@ def get_column_identifiers(column: object) -> tuple[str, ...]:
     return ()
 
 
+def get_recorded_time_range_targets(query_object: QueryObject) -> frozenset[str] | None:
+    """The filters the query context factory applied the time range to, if any.
+
+    None when it recorded none, or when the range bounds nothing (no target and
+    no granularity): a time comparison then treats the filters as before.
+    """
+    # getattr: tests pass MagicMock and spec mocks, which lack these attributes.
+    targets: object = getattr(query_object, "time_range_targets", None)
+    if isinstance(targets, frozenset) and (
+        targets or getattr(query_object, "granularity", None)
+    ):
+        return targets
+    return None
+
+
+def is_compared_filter(query_object: QueryObject, flt: Mapping[str, Any]) -> bool:
+    """Whether a filter holds the range a time comparison replaces.
+
+    That is a filter the query context factory applied the query's time range to
+    (``time_range_targets``). Without recorded targets, or when the range bounds
+    nothing, every filter is compared. The time comparison query
+    (``ExploreMixin._offset_query_object``) and the time range limits check
+    (``time_range_limits.enforcement``) both read it, so they shift the same
+    filters.
+    """
+    targets: frozenset[str] | None = get_recorded_time_range_targets(query_object)
+    return targets is None or bool(
+        targets.intersection(get_column_identifiers(flt.get("col")))
+    )
+
+
 class ColumnTypes(dict[str, bool]):
     """Whether each column of a datasource is a datetime column.
 

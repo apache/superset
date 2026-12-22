@@ -102,11 +102,13 @@ from superset.common.utils.time_range_utils import (
     get_column_identifiers,
     get_offset_custom_or_inherit,
     get_query_column_types,
+    get_recorded_time_range_targets,
     get_since_until_from_query_object,
     get_since_until_from_temporal_filter,
     get_time_offset_range,
     get_time_range_normalizer,
     get_usable_axis_column,
+    is_compared_filter,
     is_valid_date,
     is_valid_date_range,
 )
@@ -2395,32 +2397,14 @@ WEEK_GRAINS = (
 )
 
 
-def _recorded_targets(query_object: QueryObject) -> frozenset[str] | None:
-    """The filters the query context factory applied the time range to, if any.
-
-    None when it recorded none, or when the range bounds nothing (no target and
-    no granularity): the time comparison then treats the filters as before.
-    """
-    # getattr: tests pass MagicMock and spec mocks, which lack these attributes.
-    targets: object = getattr(query_object, "time_range_targets", None)
-    if isinstance(targets, frozenset) and (
-        targets or getattr(query_object, "granularity", None)
-    ):
-        return targets
-    return None
-
-
 def _is_compared(flt: QueryObjectFilterClause, query_object: QueryObject) -> bool:
     """Whether a temporal filter holds the range a time comparison replaces.
 
-    That is a filter the query's time range was applied to, as recorded by the
-    query context factory. Without a recorded time range every temporal filter
-    is compared.
+    Only ``TEMPORAL_RANGE`` filters carry a range the comparison shifts; which
+    of them is decided by ``is_compared_filter``.
     """
-    targets: frozenset[str] | None = _recorded_targets(query_object)
-    return flt.get("op") == FilterOperator.TEMPORAL_RANGE and (
-        targets is None
-        or bool(targets.intersection(get_column_identifiers(flt["col"])))
+    return flt.get("op") == FilterOperator.TEMPORAL_RANGE and is_compared_filter(
+        query_object, flt
     )
 
 
@@ -3755,7 +3739,7 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
                 _compared_axis_column(
                     query_object, get_query_column_types(query_object, self)
                 )
-                if _recorded_targets(query_object) is not None
+                if get_recorded_time_range_targets(query_object) is not None
                 else x_axis_label
             )
 
@@ -3776,7 +3760,7 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
             # The compared columns: those the time range was applied to, or
             # the one found by the fallback strategies without a recorded range.
             compared_columns: list[Any] = []
-            if _recorded_targets(query_object) is not None:
+            if get_recorded_time_range_targets(query_object) is not None:
                 for flt in query_object.filter:
                     if _is_compared(flt, query_object) and (
                         flt["col"] not in compared_columns
@@ -3861,7 +3845,9 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
 
                 # Update the compared filters (all of them when the time range
                 # was recorded, which they all hold) to the shifted range
-                recorded: bool = _recorded_targets(query_object) is not None
+                recorded: bool = (
+                    get_recorded_time_range_targets(query_object) is not None
+                )
                 for flt in query_object_clone.filter:
                     if (
                         _is_compared(flt, query_object)
@@ -4224,7 +4210,7 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
         :param x_axis_label: The x-axis label from the query
         :return: The name of the temporal column, or None if not found
         """
-        recorded: bool = _recorded_targets(query_object) is not None
+        recorded: bool = get_recorded_time_range_targets(query_object) is not None
         for flt in query_object.filter or []:
             if flt.get("op") == FilterOperator.TEMPORAL_RANGE and (
                 not recorded or _is_compared(flt, query_object)
