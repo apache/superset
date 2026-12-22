@@ -126,10 +126,12 @@ import {
 import { convertInteger } from '../utils/convertInteger';
 import { defaultGrid, defaultLegendPadding, defaultYAxis } from '../defaults';
 import {
+  getBarsAverage,
   getBaselineSeriesForStream,
   getPadding,
   getTimeseriesLegendMaxWidth,
   getViableTimeseriesEchartOptions,
+  transformAverageLine,
   transformEventAnnotation,
   transformFormulaAnnotation,
   transformIntervalAnnotation,
@@ -494,6 +496,7 @@ export default function transformProps(
     seriesType,
     showLegend,
     showSelectorLegend,
+    showAverageLine,
     showValue,
     valueLabelPosition,
     size,
@@ -1539,6 +1542,7 @@ export default function transformProps(
   // renames. Formatters, comparison lookups and `labelMap` stay keyed by the
   // data key.
   const dataKeyByDisplayName = new Map<string, string>();
+  const averagedBars: { key: string; data: SeriesOption['data'] }[] = [];
   rawSeries.forEach((entry, seriesIdx) => {
     const entryName = String(entry.name || '');
     const seriesName = inverted[entryName] || entryName;
@@ -1698,6 +1702,17 @@ export default function transformProps(
         labelPosition,
       },
     );
+    if (
+      showAverageLine &&
+      transformedSeries?.type === 'bar' &&
+      !derivedSeries &&
+      legendState?.[displayName] !== false
+    ) {
+      averagedBars.push({
+        key: stack ? seriesStackIds[seriesIdx] : entryName,
+        data: entry.data,
+      });
+    }
     if (transformedSeries) {
       if (stack === StackControlsValue.Stream) {
         // bug in Echarts - `stackStrategy: 'all'` doesn't work with nulls, so we cast them to 0
@@ -1792,6 +1807,21 @@ export default function transformProps(
     },
     {},
   );
+
+  const average = getBarsAverage(averagedBars, isHorizontal);
+  // a logarithmic axis has no position for zero or negative values
+  if (average !== undefined && !(logAxis && average <= 0)) {
+    series.push(
+      transformAverageLine(
+        average,
+        isHorizontal,
+        forcePercentFormatter
+          ? percentFormatter
+          : (getCustomFormatter(customFormatters, metrics) ?? defaultFormatter),
+        theme,
+      ),
+    );
+  }
 
   annotationLayers
     .filter((layer: AnnotationLayer) => layer.show)

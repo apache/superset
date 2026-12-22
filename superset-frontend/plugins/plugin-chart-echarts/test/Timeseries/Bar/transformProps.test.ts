@@ -1267,3 +1267,165 @@ test('temporal bar chart keeps a Time axis with the bar control defaults', () =>
     barAxisType({ xAxisForceCategorical: false }, GenericDataType.Temporal),
   ).toBe(AxisType.Time);
 });
+
+const getAverageLine = (
+  rows: DataRecord[],
+  formData: Partial<EchartsTimeseriesFormData> = {},
+  {
+    legendState,
+    labelMap = {},
+  }: {
+    legendState?: Record<string, boolean>;
+    labelMap?: Record<string, string[]>;
+  } = {},
+) => {
+  const colnames = Object.keys(rows[0]);
+  const chartProps = createEchartsTimeseriesTestChartProps<
+    EchartsTimeseriesFormData,
+    EchartsTimeseriesChartProps
+  >({
+    defaultFormData: DEFAULT_FORM_DATA,
+    defaultVizType: 'echarts_timeseries_bar',
+    formData: {
+      seriesType: EchartsTimeseriesSeriesType.Bar,
+      x_axis: 'month',
+      metrics: ['sales'],
+      showAverageLine: true,
+      ...formData,
+    },
+    queriesData: [
+      createTestQueryData(rows, {
+        colnames,
+        coltypes: colnames.map(name =>
+          name === 'month' ? GenericDataType.String : GenericDataType.Numeric,
+        ),
+        label_map: labelMap,
+      }),
+    ],
+  });
+  const { echartOptions } = transformProps({ ...chartProps, legendState });
+  const lines = (echartOptions.series as any[]).filter(s => s.markLine);
+  expect(lines.length).toBeLessThanOrEqual(1);
+  return lines[0]?.markLine;
+};
+
+const salesByMonth = [
+  { month: 'Jan', sales: 100 },
+  { month: 'Feb', sales: 200 },
+  { month: 'Mar', sales: 600 },
+];
+
+const salesByMonthAndRegion = [
+  { month: 'Jan', East: 10, West: 20 },
+  { month: 'Feb', East: 20, West: 30 },
+];
+
+test('average line is horizontal and dashed for vertical bars', () => {
+  const markLine = getAverageLine(salesByMonth);
+
+  expect(markLine.data).toEqual([{ yAxis: 300 }]);
+  expect(markLine.lineStyle.type).toBe('dashed');
+  expect(markLine.label.formatter).toBe('Average: 300');
+});
+
+test('average line is vertical for horizontal bars', () => {
+  const markLine = getAverageLine(salesByMonth, {
+    orientation: OrientationType.Horizontal,
+  });
+
+  expect(markLine.data).toEqual([{ xAxis: 300 }]);
+});
+
+test('grouped bars share one average line across every bar', () => {
+  const markLine = getAverageLine(salesByMonthAndRegion, {
+    groupby: ['region'],
+  });
+
+  expect(markLine.data).toEqual([{ yAxis: 20 }]);
+});
+
+test.each([
+  [OrientationType.Vertical, { yAxis: 40 }],
+  [OrientationType.Horizontal, { xAxis: 40 }],
+])('stacked %s bars average the bar totals', (orientation, expected) => {
+  const markLine = getAverageLine(salesByMonthAndRegion, {
+    groupby: ['region'],
+    stack: StackControlsValue.Stack,
+    orientation,
+  });
+
+  expect(markLine.data).toEqual([expected]);
+});
+
+test('average line counts each stack when the stack is split by a dimension', () => {
+  const markLine = getAverageLine(
+    [{ month: 'Jan', 'A, East': 10, 'B, East': 20, 'A, West': 50 }],
+    {
+      groupby: ['product', 'region'],
+      stack: StackControlsValue.Stack,
+      stackDimension: 'region',
+    },
+    {
+      labelMap: {
+        'A, East': ['A', 'East'],
+        'B, East': ['B', 'East'],
+        'A, West': ['A', 'West'],
+      },
+    },
+  );
+
+  // East totals 30 and West totals 50
+  expect(markLine.data).toEqual([{ yAxis: 40 }]);
+});
+
+test('average line ignores series hidden from the legend', () => {
+  const markLine = getAverageLine(
+    salesByMonthAndRegion,
+    { groupby: ['region'] },
+    { legendState: { East: true, West: false } },
+  );
+
+  expect(markLine.data).toEqual([{ yAxis: 15 }]);
+});
+
+test('average line ignores missing values but counts zeros', () => {
+  const markLine = getAverageLine([
+    { month: 'Jan', sales: 100 },
+    { month: 'Feb', sales: null },
+    { month: 'Mar', sales: 0 },
+  ]);
+
+  expect(markLine.data).toEqual([{ yAxis: 50 }]);
+});
+
+test('average line ignores time comparison series', () => {
+  const markLine = getAverageLine(
+    [
+      { month: 'Jan', sales: 100, 'sales__1 year ago': 1000 },
+      { month: 'Feb', sales: 200, 'sales__1 year ago': 2000 },
+    ],
+    { time_compare: ['1 year ago'], comparison_type: 'values' },
+  );
+
+  expect(markLine.data).toEqual([{ yAxis: 150 }]);
+});
+
+test.each([
+  ['the control is off', salesByMonth, { showAverageLine: false }],
+  [
+    'the series are not bars',
+    salesByMonth,
+    { seriesType: EchartsTimeseriesSeriesType.Line },
+  ],
+  ['there are no values', [{ month: 'Jan', sales: null }], {}],
+  [
+    'a logarithmic axis cannot place the mean',
+    [
+      { month: 'Jan', sales: 5 },
+      { month: 'Feb', sales: -10 },
+    ],
+    { logAxis: true },
+  ],
+])('average line is not drawn when %s', (_, rows, formData) => {
+  expect(getAverageLine(rows, formData)).toBeUndefined();
+});

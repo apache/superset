@@ -475,3 +475,10 @@ test('minimum interval controls follow the bar orientation', () => {
   expect(yVisibility(vertical)).toBe(false);
   expect(yVisibility(horizontal)).toBe(true);
 });
+
+test('average line is opt-in', () => {
+  const control: any = getControl('show_average_line');
+  expect(control.config.type).toBe('CheckboxControl');
+  expect(control.config.default).toBe(false);
+  expect(control.config.renderTrigger).toBe(true);
+});
