@@ -122,8 +122,9 @@ jobs:
             echo "changed=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          # If the diff can't be computed, lint rather than skip.
-          if ! files="$(git diff --name-only "${BASE_SHA}...HEAD")"; then
+          # If the diff can't be computed, lint rather than skip. An empty base
+          # would make git compare HEAD with itself and report no changes.
+          if [ -z "$BASE_SHA" ] || ! files="$(git diff --name-only "${BASE_SHA}...HEAD")"; then
             echo "changed=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi

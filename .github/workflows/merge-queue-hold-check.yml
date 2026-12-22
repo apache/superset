@@ -27,10 +27,12 @@ name: "Merge Queue Hold Check"
 #
 # It applies the rule wiki-labeler.yml applies: the check fails while a pull
 # request carries any label whose name contains "hold", in any case. Labels
-# are read live, so a hold added after the PR was queued still stops it at
-# this build. "Pull request" here means every one in the queue commit: this
-# entry's own, and each entry ahead of it, since the commit holds their
-# changes too. Anything that can't be resolved or read fails the check.
+# are read once, when the build starts, so a hold added between queueing and
+# that moment counts, and one added later doesn't: to stop a pull request
+# whose build is already running, take it out of the queue. "Pull request"
+# here means every one in the queue commit: this entry's own, and each entry
+# ahead of it, since the commit holds their changes too. Anything that can't
+# be resolved or read fails the check.
 #
 # No effect until a merge queue is enabled for the branch: GitHub only sends
 # this event for queue entries. The job checks out nothing and runs no code
@@ -61,6 +63,9 @@ jobs:
       - name: Check the queued pull requests for hold labels
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         with:
+          # A failed check removes the entry from the queue, so an API call
+          # that fails with a server error is tried again before that.
+          retries: 3
           script: |
             const group = context.payload.merge_group ?? {};
             const headRef = group.head_ref ?? '';
