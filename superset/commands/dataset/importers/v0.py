@@ -382,11 +382,7 @@ class ImportDatasetsCommand(BaseCommand):
 
     @transaction()
     def run(self) -> None:
-        # Configs already attached to the command are imported with the files
-        # in ``contents``. ``validate`` checks those files without storing the
-        # parse on the command.
-        configs = dict(self._configs)
-        configs.update(self._load_configs())
+        configs = self._load_configs()
 
         imported: list[SqlaTable] = []
         for file_name, config in configs.items():
@@ -571,7 +567,7 @@ class ImportDatasetsCommand(BaseCommand):
 
     def _load_configs(self) -> dict[str, Any]:
         # ensure all files are YAML
-        configs: dict[str, Any] = {}
+        configs: dict[str, Any] = dict(self._configs)
         for file_name, content in self.contents.items():
             try:
                 config = yaml.safe_load(content)

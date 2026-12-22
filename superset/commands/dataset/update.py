@@ -16,7 +16,6 @@
 # under the License.
 from __future__ import annotations
 
-import copy
 import logging
 from collections import Counter, deque
 from dataclasses import dataclass
@@ -186,7 +185,7 @@ class UpdateDatasetCommand(UpdateMixin, BaseCommand):
             raise DatasetNotFoundError()
         update = _DatasetUpdate(
             model=model,
-            properties=copy.deepcopy(self._properties),
+            properties=dict(self._properties),
         )
         self._validate_update(update)
         return update.model, update.properties
