@@ -5184,7 +5184,8 @@ def _find_named_table_argument_reads(statement: exp.Expression) -> list[Table]:
     for node in statement.find_all(exp.Anonymous):
         function: str = node.name.lower()
         if function == "hascolumnintable" and len(node.expressions) >= 3:
-            schema, table = node.expressions[-3:-1]
+            schema: exp.Expression = _unwrap_argument(node.expressions[-3])
+            table: exp.Expression = _unwrap_argument(node.expressions[-2])
             if (
                 isinstance(schema, exp.Literal)
                 and schema.is_string

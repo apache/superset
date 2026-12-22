@@ -11729,7 +11729,8 @@ def test_clickhouse_table_function_after_in_is_a_table_read(expression: str) -> 
     """
     statement: SQLStatement = SQLStatement(f"countIf({expression})", "clickhouse")
     assert statement.has_subquery()
-    assert statement.get_unlisted_tables()
+    # The call is listed under its own text
+    assert any("(" in table.table for table in statement.get_unlisted_tables())
 
 
 @pytest.mark.parametrize(
@@ -11770,6 +11771,10 @@ def test_table_function_after_in_only_on_clickhouse() -> None:
             {Table("members", "sch_b")},
         ),
         ("HASCOLUMNINTABLE('sch_b', 'members', 'c')", {Table("members", "sch_b")}),
+        (
+            "hasColumnInTable(('sch_b'), 'members' AS t, 'c')",
+            {Table("members", "sch_b")},
+        ),
         (
             "hasColumnInTable(concat('sch', '_b'), 'members', 'c')",
             {Table("hasColumnInTable(CONCAT('sch', '_b'), 'members', 'c')")},

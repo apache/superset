@@ -71,8 +71,8 @@ assists people when migrating to a new version.
   `x IN (y)` with a single column name is read as a table; write `x = y`. To
   keep reading a table this way, enable `ALLOW_ADHOC_SUBQUERY` and write
   `x IN (SELECT ... FROM table)`. A table function after `IN` and
-  `hasColumnInTable` are refused with the flag on as well, since no dataset
-  covers what they read. `x IN tuple(...)`, `x IN array(...)` and other
+  `hasColumnInTable` are refused with the flag on as well, since neither names
+  its table in a `FROM` clause. `x IN tuple(...)`, `x IN array(...)` and other
   function calls that build a value are unaffected. Dictionary reads
   (`dictGet` and its variants, `dictHas`, `dictIsIn`) are outside this check: a
   dictionary is defined on the ClickHouse server and is not a table a dataset
