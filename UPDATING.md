@@ -24,7 +24,7 @@ assists people when migrating to a new version.
 
 ## Next
 
-- [48318](https://github.com/apache/superset/pull/48318): The keys of
+- [48318](https://github.com/apache/superset/pull/48318): **Breaking:** The keys of
   `encrypted_extra_secrets` on the import endpoints must each name one field,
   using only field names and single list positions (`$.a.b`, `$.a[0].b`). A
   key with any other step is no longer accepted: a wildcard (`$.*`, `$.a[*]`),
