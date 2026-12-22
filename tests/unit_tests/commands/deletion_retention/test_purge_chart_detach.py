@@ -14,7 +14,7 @@
 # KIND, either express or implied.  See the License for the
 # specific language governing permissions and limitations
 # under the License.
-"""SC-119912: purging a dataset detaches the charts that reference it."""
+"""Purging a dataset detaches the charts that reference it."""
 
 from collections.abc import Iterator
 from datetime import datetime
