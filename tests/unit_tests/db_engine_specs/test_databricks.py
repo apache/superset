@@ -16,6 +16,7 @@
 # under the License.
 # pylint: disable=unused-argument, import-outside-toplevel, protected-access
 
+import sqlite3
 from datetime import datetime
 from importlib import import_module
 from importlib.metadata import PackageNotFoundError, requires
@@ -34,6 +35,7 @@ from sqlalchemy import (
     literal_column,
     text,
 )
+from sqlalchemy.engine import Engine
 from sqlalchemy.engine.url import make_url
 from sqlalchemy.sql.elements import ColumnElement
 
@@ -1794,6 +1796,44 @@ def test_migrated_default_catalog_preserves_legacy_runtime_default(
     assert connection.execute.call_count == (1 if len(catalogs) == 1 else 2)
     database.extra = "{}"
     assert DatabricksPythonConnectorEngineSpec.get_default_catalog(database) is None
+
+
+def _engine_with_session_catalog(catalog: str | None, probes: list[str]) -> Engine:
+    def current_catalog() -> str:
+        probes.append("current_catalog")
+        return "workspace"
+
+    connection = sqlite3.connect(":memory:", check_same_thread=False)
+    connection.create_function("current_catalog", 0, current_catalog)
+    engine = create_engine("sqlite://", creator=lambda: connection)
+    engine.dialect.catalog = catalog
+    return engine
+
+
+def test_register_engine_events_sets_missing_catalog_from_session() -> None:
+    probes: list[str] = []
+    engine = _engine_with_session_catalog(None, probes)
+
+    DatabricksPythonConnectorEngineSpec.register_engine_events(engine)
+    with engine.connect():
+        pass
+    with engine.connect():
+        pass
+
+    assert engine.dialect.catalog == "workspace"
+    assert probes == ["current_catalog"]
+
+
+def test_register_engine_events_keeps_configured_catalog() -> None:
+    probes: list[str] = []
+    engine = _engine_with_session_catalog("main", probes)
+
+    DatabricksPythonConnectorEngineSpec.register_engine_events(engine)
+    with engine.connect():
+        pass
+
+    assert engine.dialect.catalog == "main"
+    assert probes == []
 
 
 def test_native_catalog_is_optional_in_form_schema() -> None:
