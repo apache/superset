@@ -1063,6 +1063,13 @@ assists people when migrating to a new version.
   on Teradata will regroup, and cached results may show the old buckets until
   they expire.
 
+- The `Week` time grain for Denodo now uses `TRUNC(..., 'IW')`, so weeks
+  always start on Monday, as they do for Oracle and Teradata above. Previously
+  `'W'` aligned weeks to the weekday of the 1st of each month, so the week
+  start changed every month and each month ended with a 1–3 day stub week.
+  Existing Week-grain charts on Denodo will regroup, and cached results may
+  show the old buckets until they expire.
+
 - The `Week starting Sunday` and `Week starting Monday` time grains for Amazon
   DynamoDB and MongoDB now keep the first day of a week in that week. SQLite's
   `'weekday N'` modifier leaves a date that is already weekday `N` unchanged, so
