@@ -31,7 +31,14 @@ import simplejson
 from flask_babel.speaklater import LazyString
 from jsonpath_ng import parse
 from jsonpath_ng.exceptions import JSONPathError
-from jsonpath_ng.jsonpath import Child, Fields, JSONPath, Root
+from jsonpath_ng.jsonpath import (
+    Child,
+    Descendants,
+    Fields,
+    JSONPath,
+    Root,
+    Wildcard,
+)
 from simplejson import JSONDecodeError
 
 from superset.constants import PASSWORD_MASK
@@ -622,9 +629,30 @@ class JSONPathFieldError(ValueError):
     A JSONPath that can't be used to set a field of an object.
 
     Raised when the path is not a string, is longer than
-    ``MAX_JSONPATH_LENGTH``, doesn't parse, can't be evaluated, or matches
-    something other than a field of an object (the root, a list item).
+    ``MAX_JSONPATH_LENGTH``, doesn't parse, uses a wildcard (``*``) or a
+    descendant step (``..``), can't be evaluated, or matches something other
+    than a field of an object (the root, a list item).
     """
+
+
+def _selects_by_wildcard(expression: JSONPath) -> bool:
+    """
+    Whether a parsed JSONPath has a wildcard (``*``) or descendant (``..``) step.
+
+    The parsed expression is walked rather than the text, so a quoted field
+    name that merely contains those characters (``$."a*b"``) doesn't count.
+    """
+    nodes = [expression]
+    while nodes:
+        node = nodes.pop()
+        if isinstance(node, (Descendants, Wildcard)):
+            return True
+        nodes.extend(
+            child
+            for child in (getattr(node, "left", None), getattr(node, "right", None))
+            if isinstance(child, JSONPath)
+        )
+    return False
 
 
 def set_masked_fields(
@@ -634,8 +662,10 @@ def set_masked_fields(
     """
     Sets values at JSONPath locations in a payload.
 
-    Every match of a path receives the value. A path that matches nothing is
-    skipped.
+    Each path names the field to set: wildcards (``*``) and descendant steps
+    (``..``) are refused, unlike in the paths engine specs declare as sensitive,
+    which :func:`get_masked_fields` expands to concrete paths. A path that
+    matches nothing is skipped.
 
     :param payload: The payload to modify
     :param path_values: A dict mapping JSONPath expressions to values
@@ -653,9 +683,15 @@ def set_masked_fields(
                 f"A JSONPath can be at most {MAX_JSONPATH_LENGTH} characters long."
             )
         try:
-            matches = parse(json_path).find(result)
+            expression = parse(json_path)
         except JSONPathError as ex:
             raise JSONPathFieldError("The JSONPath could not be parsed.") from ex
+        # A wildcard or descendant step selects fields by position rather than
+        # by name, and chaining them multiplies the matches ``find`` builds.
+        if _selects_by_wildcard(expression):
+            raise JSONPathFieldError("The JSONPath can't use `*` or `..`.")
+        try:
+            matches = expression.find(result)
         except (NotImplementedError, AssertionError) as ex:
             # jsonpath-ng parses some expressions it can't evaluate: an
             # intersection raises NotImplementedError from ``find``, and a

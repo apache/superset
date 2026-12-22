@@ -24,6 +24,15 @@ assists people when migrating to a new version.
 
 ## Next
 
+- [48318](https://github.com/apache/superset/pull/48318): The keys of
+  `encrypted_extra_secrets` on the import endpoints must each name one field.
+  A key with a wildcard (`$.*`, `$.a[*]`) or a descendant step (`$..secret`) is
+  no longer accepted: that file fails with a validation error on
+  `encrypted_extra_secrets` instead of the value being written to every match.
+  Scripts that pass such a key should send one key per field instead, for
+  example `$.credentials_info.private_key`, the form the `Must provide value
+  for masked_encrypted_extra field` error names. Keys longer than 256
+  characters are refused the same way.
 - [47982](https://github.com/apache/superset/pull/47982): On BigQuery, `%%` in
   SQL Superset executes is no longer collapsed to `%` by the driver. Saved
   queries, datasets or charts that wrote `%%` to get a single `%` (for example

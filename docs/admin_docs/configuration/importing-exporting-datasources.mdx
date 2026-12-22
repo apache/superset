@@ -44,7 +44,8 @@ it shows a password field for the database password, for the SSH tunnel credenti
 masked secret in `masked_encrypted_extra`. Through the API, send the masked secrets in the
 `encrypted_extra_secrets` form field, next to `passwords` and the `ssh_tunnel_*` fields: a JSON
 object mapping each database file name to an object of JSONPath and value pairs, for example
-`{"databases/my_db.yaml": {"$.credentials_info.private_key": "<value>"}}`. If a masked secret
+`{"databases/my_db.yaml": {"$.credentials_info.private_key": "<value>"}}`. Each JSONPath names
+one field: wildcards (`*`) and descendant steps (`..`) are not accepted. If a masked secret
 is not provided, the import fails with a `Must provide value for masked_encrypted_extra field`
 error naming the field.
 

@@ -28,6 +28,7 @@ import pandas as pd
 import pytest
 import pytz
 from freezegun import freeze_time
+from jsonpath_ng.jsonpath import Descendants, Wildcard
 from pytest_mock import MockerFixture
 
 from superset.constants import PASSWORD_MASK
@@ -312,6 +313,13 @@ def test_json_int_dttm_ser():
             {"$.nonexistent.path": "new_value"},
             {"existing": "value"},
         ),
+        # A quoted field name may contain the characters of a wildcard or a
+        # descendant step; it still names one field.
+        (
+            {"a*b": "XXXXXXXXXX", "a..b": {"c": "XXXXXXXXXX"}, "*": "XXXXXXXXXX"},
+            {'$."a*b"': "one", "$['a..b'].c": "two", '$."*"': "three"},
+            {"a*b": "one", "a..b": {"c": "two"}, "*": "three"},
+        ),
     ],
 )
 def test_set_masked_fields(
@@ -334,6 +342,7 @@ def test_set_masked_fields(
         "$",
         "$.items[0]",
         "$.nested.`parent`",
+        "$.`parent`",
         "$.foo & $.foo",
         "$..`parent`",
         "$" + ".a" * 1500,
@@ -345,6 +354,7 @@ def test_set_masked_fields(
         "root",
         "list-index",
         "parent-of-root-child",
+        "parent-of-root",
         "intersect",
         "descendant-parent",
         "deep-key",
@@ -366,6 +376,53 @@ def test_set_masked_fields_rejects_paths_that_are_not_object_fields(
 
     assert "new_value" not in str(excinfo.value)
     assert payload == original
+
+
+@pytest.mark.parametrize(
+    "json_path",
+    [
+        "$.*",
+        "*",
+        "$.nested.*",
+        "$.items[*]",
+        "$.*.foo",
+        "$..foo",
+        "$.nested..foo",
+        "$..*",
+        "$..*..*..*..*..*..*",
+    ],
+    ids=[
+        "wildcard",
+        "bare-wildcard",
+        "nested-wildcard",
+        "list-wildcard",
+        "wildcard-then-field",
+        "descendant",
+        "nested-descendant",
+        "descendant-wildcard",
+        "chained-descendant-wildcards",
+    ],
+)
+def test_set_masked_fields_rejects_wildcard_and_descendant_paths(
+    json_path: str,
+    mocker: MockerFixture,
+) -> None:
+    """
+    A path with a wildcard (``*``) or a descendant step (``..``) raises
+    ``JSONPathFieldError`` without being evaluated, and nothing is written.
+    """
+    wildcard_find = mocker.spy(Wildcard, "find")
+    descendants_find = mocker.spy(Descendants, "find")
+    payload = {"foo": "XXXXXXXXXX", "nested": {"foo": "XXXXXXXXXX"}, "items": ["a"]}
+    original = copy.deepcopy(payload)
+
+    with pytest.raises(json.JSONPathFieldError) as excinfo:
+        json.set_masked_fields(payload, {json_path: "new_value"})
+
+    assert "new_value" not in str(excinfo.value)
+    assert payload == original
+    wildcard_find.assert_not_called()
+    descendants_find.assert_not_called()
 
 
 def test_set_masked_fields_rejects_non_string_path() -> None:

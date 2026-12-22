@@ -464,8 +464,24 @@ class TestLoadConfigs:
 
     @pytest.mark.parametrize(
         "json_path",
-        ["$.foo & $.foo", "$" + ".a" * 1500, "$..`parent`", "$.nested.`parent`"],
-        ids=["intersect", "deep-key", "descendant-parent", "parent-of-root-child"],
+        [
+            "$.foo & $.foo",
+            "$" + ".a" * 1500,
+            "$..`parent`",
+            "$.nested.`parent`",
+            "$.`parent`",
+            "$.*",
+            "$..foo",
+        ],
+        ids=[
+            "intersect",
+            "over-length",
+            "descendant-parent",
+            "parent-of-root-child",
+            "parent-of-root",
+            "wildcard",
+            "descendant",
+        ],
     )
     @patch("superset.commands.importers.v1.utils.db")
     def test_secret_paths_jsonpath_cannot_resolve_are_collected(
@@ -474,11 +490,15 @@ class TestLoadConfigs:
         json_path: str,
         caplog: pytest.LogCaptureFixture,
     ) -> None:
-        """A key that parses but that jsonpath-ng can't resolve to object fields
-        (an intersection, a key too long to walk, a parent step with nothing
-        above it) is a ValidationError for that file, not a raw
-        NotImplementedError, RecursionError or AssertionError out of
-        ``load_configs``."""
+        """A key that parses but can't be used to set object fields (an
+        intersection, a key over the length limit, a parent step with nothing
+        above it, a wildcard or a descendant step) is a ValidationError for
+        that file, not a raw NotImplementedError or AssertionError out of
+        ``load_configs``, and a wildcard key no longer writes to every match.
+
+        This is about keys only: ``set_masked_fields`` deep-copies the payload
+        first, and ``copy.deepcopy`` can still raise RecursionError on a very
+        deeply nested ``masked_encrypted_extra``."""
         from superset.commands.importers.v1.utils import load_configs
 
         mock_db.session.query.return_value.all.return_value = []  # type: ignore[attr-defined]

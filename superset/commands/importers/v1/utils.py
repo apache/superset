@@ -514,11 +514,11 @@ def load_configs(
                             temp_dict, normalized_secrets
                         )
                     except json.JSONPathFieldError as ex:
-                        # A key that doesn't parse as JSONPath, or one that
-                        # resolves to something other than an object field
-                        # (``$``, ``$.foo[0]``), can't be written to. Nothing
-                        # broader is caught, so a defect in the helper keeps
-                        # its traceback.
+                        # A key that doesn't parse as JSONPath, one that
+                        # uses a wildcard or a descendant step (``$.*``,
+                        # ``$..foo``), or one that resolves to something other
+                        # than an object field (``$``, ``$.foo[0]``) can't be
+                        # written to. No other error type is caught here.
                         raise ValidationError(
                             {
                                 "encrypted_extra_secrets": [
