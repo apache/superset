@@ -471,3 +471,103 @@ def test_build_query_raw_mode_stale_time_compare_is_ignored() -> None:
     }
     main_query = MigrateTableChart(json.dumps(form_data))._build_query()["queries"][0]
     assert main_query["time_offsets"] == []
+
+
+@pytest.mark.parametrize(
+    "mode_keys",
+    [
+        {"query_mode": "raw"},
+        # No explicit query_mode: both plugins infer raw from all_columns.
+        {},
+    ],
+)
+def test_migration_raw_mode_drops_stale_show_totals(mode_keys: dict[str, Any]) -> None:
+    """The legacy table hides show_totals outside aggregate mode with
+    resetOnHide: false and only queries totals in aggregate mode, so a chart
+    switched from aggregate to raw keeps a stale show_totals=True that does
+    nothing. The AG Grid table does draw a summary row in raw mode, so
+    carrying the flag over would add a row the chart never showed. Drop it."""
+    source: dict[str, Any] = {
+        k: v for k, v in SOURCE_FORM_DATA.items() if k != "query_mode"
+    }
+    source = {
+        **source,
+        **mode_keys,
+        "groupby": [],
+        "metrics": [],
+        "all_columns": ["name", "sales"],
+        "show_totals": True,
+    }
+    target: dict[str, Any] = {
+        **{
+            k: v
+            for k, v in TARGET_FORM_DATA.items()
+            if k not in ("query_mode", "form_data_bak")
+        },
+        **mode_keys,
+        "groupby": [],
+        "metrics": [],
+        "all_columns": ["name", "sales"],
+        "form_data_bak": source,
+    }
+    migrate_and_assert(MigrateTableChart, source, target)
+
+
+def test_migration_aggregate_mode_keeps_show_totals() -> None:
+    source: dict[str, Any] = {**SOURCE_FORM_DATA, "show_totals": True}
+    target: dict[str, Any] = {
+        **TARGET_FORM_DATA,
+        "show_totals": True,
+        "form_data_bak": source,
+    }
+    migrate_and_assert(MigrateTableChart, source, target)
+
+
+def test_migration_round_trip_restores_query_context() -> None:
+    """Upgrading then downgrading a slice restores its viz_type, params and
+    stored query_context exactly, including keys the upgrade drops
+    (matrixify_*, raw-mode show_totals)."""
+    from superset.models.slice import Slice
+
+    source: dict[str, Any] = {
+        **SOURCE_FORM_DATA,
+        "query_mode": "raw",
+        "groupby": [],
+        "metrics": [],
+        "all_columns": ["name", "sales"],
+        "show_totals": True,
+        "matrixify_enable": True,
+    }
+    original_queries: list[dict[str, Any]] = [
+        {"columns": ["name", "sales"], "metrics": [], "row_limit": 1000}
+    ]
+    original_query_context: dict[str, Any] = {
+        "datasource": {"id": 1, "type": "table"},
+        "form_data": source,
+        "queries": original_queries,
+        "result_format": "json",
+    }
+    slc: Slice = Slice(
+        viz_type=MigrateTableChart.source_viz_type,
+        datasource_type="table",
+        params=json.dumps(source),
+        query_context=json.dumps(original_query_context),
+    )
+
+    MigrateTableChart.upgrade_slice(slc)
+
+    assert slc.viz_type == MigrateTableChart.target_viz_type
+    upgraded_params: dict[str, Any] = json.loads(slc.params)
+    assert "show_totals" not in upgraded_params
+    assert "matrixify_enable" not in upgraded_params
+    upgraded_query_context: dict[str, Any] = json.loads(slc.query_context)
+    assert upgraded_query_context["form_data"]["viz_type"] == "ag-grid-table"
+    assert "show_totals" not in upgraded_query_context["form_data"]
+    # Raw mode with no stale totals flag: only the main query.
+    assert len(upgraded_query_context["queries"]) == 1
+
+    MigrateTableChart.downgrade_slice(slc)
+
+    assert slc.viz_type == MigrateTableChart.source_viz_type
+    assert json.loads(slc.params) == source
+    assert json.loads(slc.query_context) == original_query_context
