@@ -208,6 +208,7 @@ def test_get_definition(client: Any, full_api_access: None, canvas: Any) -> None
     assert response.json["result"]["gridColumns"] == {}
     assert response.json["result"]["layoutConstraints"] == {}
     assert response.json["result"]["canEdit"] is True
+    assert response.json["result"]["openDraft"] is False
 
 
 def test_definition_reports_a_view_only_user_cannot_edit(
