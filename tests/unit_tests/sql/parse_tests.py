@@ -9677,12 +9677,16 @@ def test_has_subquery(sql: str, engine: str, expected: bool) -> None:
         ("countIf(x IN (1, 2))", False),
         ("countIf(x IN ('a'))", False),
         ("countIf(x IN (a, b))", False),
+        ("SELECT x FROM t ARRAY JOIN arr", False),
+        ("SELECT x FROM t LEFT ARRAY JOIN arr1, arr2", False),
+        ("SELECT x FROM t ARRAY JOIN arr WHERE x IN (members)", True),
     ],
 )
 def test_has_subquery_clickhouse_in_table(sql: str, expected: bool) -> None:
     """
     ClickHouse reads a lone table name after ``IN`` as a sub-query on that table,
-    with or without parentheses. A list of values is not one.
+    with or without parentheses. A list of values is not one, and neither is an
+    array column unfolded by ``ARRAY JOIN``.
     """
     assert SQLStatement(sql, "clickhouse").has_subquery() == expected
 
@@ -11536,6 +11540,23 @@ def test_cte_in_table_function_argument_is_not_a_table() -> None:
         ("clickhouse", "SELECT countIf(x IN (y + 1))", set()),
         ("clickhouse", "SELECT countIf(x IN [1, 2])", set()),
         ("clickhouse", "SELECT * FROM t ARRAY JOIN t.arr AS a", set()),
+        # ARRAY JOIN unfolds array columns of the table it follows, named or not
+        ("clickhouse", "SELECT * FROM t ARRAY JOIN arr", set()),
+        ("clickhouse", "SELECT * FROM t ARRAY JOIN t.arr", set()),
+        ("clickhouse", "SELECT * FROM t LEFT ARRAY JOIN arr", set()),
+        ("clickhouse", "SELECT * FROM t ARRAY JOIN arr1, arr2", set()),
+        ("clickhouse", "SELECT (SELECT count() FROM t ARRAY JOIN arr1, arr2)", set()),
+        # ... which hides no table named elsewhere in the same query
+        (
+            "clickhouse",
+            "SELECT * FROM t ARRAY JOIN arr WHERE x IN (members)",
+            {Table("members")},
+        ),
+        (
+            "clickhouse",
+            "SELECT * FROM t ARRAY JOIN arr1, arr2 WHERE x IN sch_b.members",
+            {Table("members", "sch_b")},
+        ),
         # Only ClickHouse reads a lone name in an IN list as a table
         ("postgresql", "SELECT count(*) FROM t WHERE x IN (members)", set()),
     ],
@@ -11543,6 +11564,15 @@ def test_cte_in_table_function_argument_is_not_a_table() -> None:
 def test_get_unlisted_tables(engine: str, sql: str, expected: set[Table]) -> None:
     """Tables named where ``tables`` does not list them as reads."""
     assert SQLStatement(sql, engine).get_unlisted_tables() == expected
+
+
+def test_clickhouse_array_join_lists_joined_tables() -> None:
+    """A table joined after an ``ARRAY JOIN`` is still listed as a read."""
+    statement = SQLStatement(
+        "SELECT * FROM t ARRAY JOIN arr JOIN u ON t.id = u.id", "clickhouse"
+    )
+    assert statement.tables == {Table("t"), Table("u")}
+    assert statement.get_unlisted_tables() == set()
 
 
 @pytest.mark.parametrize(

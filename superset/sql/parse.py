@@ -5062,13 +5062,23 @@ def _find_unlisted_table_reads(
     return unlisted
 
 
+def _is_array_join(node: exp.Expression) -> bool:
+    """
+    Whether a node is a ClickHouse ``ARRAY JOIN`` or ``LEFT ARRAY JOIN``.
+    """
+    return isinstance(node, exp.Join) and str(node.args.get("kind")).upper() == "ARRAY"
+
+
 def _find_column_table_reads(statement: exp.Expression) -> list[Table]:
     """
     Find ClickHouse tables written as a column: the right side of ``x IN t`` and
-    a column directly in FROM or JOIN, as in ``ARRAY JOIN``. ClickHouse reads
-    ``x IN t`` as ``x IN (SELECT * FROM t)``, and reads ``x IN (t)`` the same
-    way: a lone name in parentheses is a table, not a list of one value. A list
-    of several names or of values reads no table.
+    a column directly in FROM or JOIN. ClickHouse reads ``x IN t`` as
+    ``x IN (SELECT * FROM t)``, and reads ``x IN (t)`` the same way: a lone name
+    in parentheses is a table, not a list of one value. A list of several names
+    or of values reads no table.
+
+    The names after ``ARRAY JOIN`` are array columns of the table it follows, so
+    they read no table either.
     """
     in_names: list[exp.Expression] = []
     for node in statement.find_all(exp.In):
@@ -5080,7 +5090,7 @@ def _find_column_table_reads(statement: exp.Expression) -> list[Table]:
     columns = [name for name in in_names if isinstance(name, exp.Column)] + [
         node.this
         for node in statement.find_all(exp.From, exp.Join)
-        if isinstance(node.this, exp.Column)
+        if isinstance(node.this, exp.Column) and not _is_array_join(node)
     ]
     return [
         Table(column.name, column.table or None, column.args.get("db") and column.db)

@@ -944,6 +944,16 @@ def test_reused_alias_does_not_hide_a_table(
         ),
         (
             "clickhouse",
+            "MAX((SELECT count() FROM people ARRAY JOIN tags "
+            "WHERE user_id IN (sch_b.members)))",
+        ),
+        (
+            "clickhouse",
+            "MAX((SELECT count() FROM people ARRAY JOIN tags, scores "
+            "WHERE user_id IN sch_b.members))",
+        ),
+        (
+            "clickhouse",
             "MAX((SELECT 1 FROM people ARRAY JOIN "
             "(SELECT groupArray(col_x) FROM sch_b.t) AS x))",
         ),
@@ -1093,6 +1103,46 @@ def test_explode_outside_lateral_view_refused(
             None,
             "public",
             engine,
+            authorize_tables=True,
+            own_table=Table("people", "public"),
+        )
+
+
+@pytest.mark.parametrize(
+    "expression",
+    [
+        "MAX((SELECT count() FROM people ARRAY JOIN tags))",
+        "MAX((SELECT count() FROM people ARRAY JOIN people.tags))",
+        "MAX((SELECT count() FROM people LEFT ARRAY JOIN tags))",
+        "MAX((SELECT count() FROM people ARRAY JOIN tags, scores))",
+        "MAX((SELECT count() FROM people ARRAY JOIN tags AS tag))",
+    ],
+)
+@pytest.mark.parametrize("guest", [False, True], ids=["user", "guest"])
+def test_clickhouse_array_join_on_own_table_allowed(
+    mocker: MockerFixture, app: Flask, expression: str, guest: bool
+) -> None:
+    """``ARRAY JOIN`` unfolds array columns of the table it follows, so a
+    sub-query on the dataset's own table that uses it reads no other table."""
+    from superset import security_manager
+    from superset.models.helpers import validate_adhoc_subquery
+
+    mocker.patch(
+        "superset.models.helpers.is_feature_enabled",
+        side_effect=lambda f: f == "ALLOW_ADHOC_SUBQUERY",
+    )
+    mocker.patch("superset.models.helpers.get_rls_schema", return_value="public")
+    mocker.patch("superset.models.helpers.apply_rls", return_value=False)
+    mocker.patch.object(security_manager, "is_guest_user", return_value=guest)
+    database = mocker.MagicMock()
+    database.get_default_catalog.return_value = None
+    with app.test_request_context():
+        validate_adhoc_subquery(
+            expression,
+            database,
+            None,
+            "public",
+            "clickhouse",
             authorize_tables=True,
             own_table=Table("people", "public"),
         )

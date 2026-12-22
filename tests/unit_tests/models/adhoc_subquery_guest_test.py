@@ -355,6 +355,18 @@ def test_user_reads_granted_dataset(
             "MAX((SELECT count() FROM people WHERE user_id IN ((members))))",
             UNLISTED,
         ),
+        # A table joined after an ARRAY JOIN is still another table
+        (
+            "clickhouse",
+            "MAX((SELECT count() FROM people ARRAY JOIN tags "
+            "JOIN table_c ON people.id = table_c.id))",
+            DENIED,
+        ),
+        (
+            "clickhouse",
+            "MAX((SELECT count() FROM table_c ARRAY JOIN tags))",
+            DENIED,
+        ),
         # ... also when named through IDENTIFIER('<name>')
         (
             "snowflake",
