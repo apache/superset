@@ -9668,6 +9668,26 @@ def test_has_subquery(sql: str, engine: str, expected: bool) -> None:
 
 
 @pytest.mark.parametrize(
+    "sql, expected",
+    [
+        ("countIf(x IN members)", True),
+        ("countIf(x IN (members))", True),
+        ("countIf(x IN ((sch_b.members)))", True),
+        ("countIf(x GLOBAL NOT IN (members))", True),
+        ("countIf(x IN (1, 2))", False),
+        ("countIf(x IN ('a'))", False),
+        ("countIf(x IN (a, b))", False),
+    ],
+)
+def test_has_subquery_clickhouse_in_table(sql: str, expected: bool) -> None:
+    """
+    ClickHouse reads a lone table name after ``IN`` as a sub-query on that table,
+    with or without parentheses. A list of values is not one.
+    """
+    assert SQLStatement(sql, "clickhouse").has_subquery() == expected
+
+
+@pytest.mark.parametrize(
     "sql, engine",
     [
         # Double-quoted identifiers (#32684 — postgres dataset)
@@ -11474,6 +11494,22 @@ def test_cte_in_table_function_argument_is_not_a_table() -> None:
             {Table("members", "sch_b")},
         ),
         ("clickhouse", "SELECT countIf(x IN members)", {Table("members")}),
+        # ... and in parentheses, which ClickHouse reads the same way
+        ("clickhouse", "SELECT countIf(x IN (members))", {Table("members")}),
+        (
+            "clickhouse",
+            "SELECT countIf(x IN (sch_b.members))",
+            {Table("members", "sch_b")},
+        ),
+        ("clickhouse", "SELECT countIf(x IN ((members)))", {Table("members")}),
+        ("clickhouse", "SELECT countIf(x NOT IN (members))", {Table("members")}),
+        ("clickhouse", "SELECT countIf(x GLOBAL IN (members))", {Table("members")}),
+        ("clickhouse", "SELECT countIf((x, y) IN (members))", {Table("members")}),
+        (
+            "clickhouse",
+            "SELECT (SELECT count() FROM t WHERE x IN (sch_b.members))",
+            {Table("members", "sch_b")},
+        ),
         (
             "snowflake",
             "SELECT FLATTEN((SELECT ARRAY_AGG(s) FROM IDENTIFIER('table_c')))",
@@ -11493,7 +11529,15 @@ def test_cte_in_table_function_argument_is_not_a_table() -> None:
         ("snowflake", "SELECT * FROM TABLE(SPLIT_TO_TABLE('a,b', ','))", set()),
         ("hive", "SELECT * FROM t LATERAL VIEW EXPLODE(t.tags) e AS tag", set()),
         ("clickhouse", "SELECT countIf(x IN (1, 2))", set()),
+        ("clickhouse", "SELECT countIf(x IN (1))", set()),
+        ("clickhouse", "SELECT countIf(x IN ('a'))", set()),
+        ("clickhouse", "SELECT countIf(x IN ('a', 'b'))", set()),
+        ("clickhouse", "SELECT countIf(x IN (a, b))", set()),
+        ("clickhouse", "SELECT countIf(x IN (y + 1))", set()),
+        ("clickhouse", "SELECT countIf(x IN [1, 2])", set()),
         ("clickhouse", "SELECT * FROM t ARRAY JOIN t.arr AS a", set()),
+        # Only ClickHouse reads a lone name in an IN list as a table
+        ("postgresql", "SELECT count(*) FROM t WHERE x IN (members)", set()),
     ],
 )
 def test_get_unlisted_tables(engine: str, sql: str, expected: set[Table]) -> None:

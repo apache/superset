@@ -935,6 +935,13 @@ def test_reused_alias_does_not_hide_a_table(
         ("duckdb", "MAX((SELECT COUNT(*) FROM (PIVOT sch_b.t ON a USING sum(b))))"),
         ("bigquery", "COUNTIF(1 IN UNNEST((SELECT ARRAY_AGG(x) FROM sch_b.t)))"),
         ("clickhouse", "countIf(user_id IN sch_b.members)"),
+        ("clickhouse", "countIf(user_id IN (sch_b.members))"),
+        ("clickhouse", "countIf(user_id IN ((members)))"),
+        ("clickhouse", "countIf(user_id GLOBAL NOT IN (members))"),
+        (
+            "clickhouse",
+            "MAX((SELECT count() FROM people WHERE user_id IN (sch_b.members)))",
+        ),
         (
             "clickhouse",
             "MAX((SELECT 1 FROM people ARRAY JOIN "
@@ -986,8 +993,19 @@ def test_unlisted_table_refused(
         )
 
 
-def test_clickhouse_in_table_is_a_subquery(mocker: MockerFixture, app: Flask) -> None:
-    """ClickHouse ``x IN t`` reads ``t``, so it counts as a sub-query."""
+@pytest.mark.parametrize(
+    "expression",
+    [
+        "countIf(user_id IN sch_b.members)",
+        "countIf(user_id IN (sch_b.members))",
+        "countIf(user_id IN ((members)))",
+    ],
+)
+def test_clickhouse_in_table_is_a_subquery(
+    mocker: MockerFixture, app: Flask, expression: str
+) -> None:
+    """ClickHouse ``x IN t`` reads ``t``, in parentheses or not, so it counts as
+    a sub-query."""
     from superset.models.helpers import validate_adhoc_subquery
 
     mocker.patch("superset.models.helpers.is_feature_enabled", return_value=False)
@@ -996,11 +1014,41 @@ def test_clickhouse_in_table_is_a_subquery(mocker: MockerFixture, app: Flask) ->
         pytest.raises(SupersetSecurityException, match="cannot contain sub-queries"),
     ):
         validate_adhoc_subquery(
-            "countIf(user_id IN sch_b.members)",
+            expression,
             mocker.MagicMock(),
             None,
             "default",
             "clickhouse",
+        )
+
+
+@pytest.mark.parametrize(
+    "expression",
+    [
+        "countIf(user_id IN (1, 2))",
+        "countIf(user_id IN (1))",
+        "countIf(name IN ('a'))",
+        "countIf(name IN ('a', 'b'))",
+    ],
+)
+def test_clickhouse_in_value_list_is_not_a_subquery(
+    mocker: MockerFixture, app: Flask, expression: str
+) -> None:
+    """A list of values after ``IN`` reads no table, so it is left as it is even
+    where sub-queries are turned off."""
+    from superset.models.helpers import validate_adhoc_subquery
+
+    mocker.patch("superset.models.helpers.is_feature_enabled", return_value=False)
+    with app.test_request_context():
+        assert (
+            validate_adhoc_subquery(
+                expression,
+                mocker.MagicMock(),
+                None,
+                "default",
+                "clickhouse",
+            )
+            == expression
         )
 
 

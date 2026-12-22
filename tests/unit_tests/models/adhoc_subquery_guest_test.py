@@ -349,6 +349,12 @@ def test_user_reads_granted_dataset(
             UNLISTED,
         ),
         ("clickhouse", "countIf(user_id IN sch_b.members)", UNLISTED),
+        ("clickhouse", "countIf(user_id IN (sch_b.members))", UNLISTED),
+        (
+            "clickhouse",
+            "MAX((SELECT count() FROM people WHERE user_id IN ((members))))",
+            UNLISTED,
+        ),
         # ... also when named through IDENTIFIER('<name>')
         (
             "snowflake",

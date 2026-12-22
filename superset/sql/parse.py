@@ -5066,13 +5066,17 @@ def _find_column_table_reads(statement: exp.Expression) -> list[Table]:
     """
     Find ClickHouse tables written as a column: the right side of ``x IN t`` and
     a column directly in FROM or JOIN, as in ``ARRAY JOIN``. ClickHouse reads
-    ``x IN t`` as ``x IN (SELECT * FROM t)``.
+    ``x IN t`` as ``x IN (SELECT * FROM t)``, and reads ``x IN (t)`` the same
+    way: a lone name in parentheses is a table, not a list of one value. A list
+    of several names or of values reads no table.
     """
-    columns = [
-        node.args["field"]
-        for node in statement.find_all(exp.In)
-        if isinstance(node.args.get("field"), exp.Column)
-    ] + [
+    in_names: list[exp.Expression] = []
+    for node in statement.find_all(exp.In):
+        if (field := node.args.get("field")) is not None:
+            in_names.append(field)
+        elif len(node.expressions) == 1:
+            in_names.append(node.expressions[0].unnest())
+    columns = [name for name in in_names if isinstance(name, exp.Column)] + [
         node.this
         for node in statement.find_all(exp.From, exp.Join)
         if isinstance(node.this, exp.Column)
