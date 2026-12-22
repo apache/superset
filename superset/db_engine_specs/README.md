@@ -90,12 +90,12 @@ The tables below (generated via `python superset/db_engine_specs/lib.py`) summar
 | MySQL | 59 | Supported | Partial | Supported | Partial | Partial | Not supported |
 | OceanBase | 59 | Supported | Partial | Supported | Partial | Partial | Not supported |
 | MotherDuck | 58 | Supported | Partial | Supported | Not supported | Partial | Not supported |
+| Amazon Redshift | 54 | Supported | Partial | Supported | Partial | Partial | Partial |
 | KustoSQL | 54 | Supported | Partial | Supported | Partial | Partial | Not supported |
 | ClickHouse | 52 | Supported | Partial | Supported | Partial | Partial | Not supported |
 | Databend | 51 | Supported | Partial | Supported | Partial | Partial | Not supported |
 | Apache Drill | 50 | Supported | Partial | Supported | Partial | Partial | Partial |
 | Apache Druid | 47 | Partial | Partial | Supported | Partial | Partial | Not supported |
-| Amazon Redshift | 44 | Supported | Partial | Supported | Partial | Partial | Not supported |
 | Azure Synapse | 44 | Partial | Partial | Supported | Partial | Partial | Not supported |
 | Microsoft SQL Server | 44 | Partial | Partial | Supported | Partial | Partial | Not supported |
 | SQLite | 41 | Supported | Partial | Supported | Supported | Not supported | Not supported |
@@ -486,7 +486,7 @@ Integration with platform features and metadata handling.
 | --- | --- | --- | --- | --- |
 | Amazon Athena | False | False | False | False |
 | Amazon DynamoDB | False | False | False | False |
-| Amazon Redshift | False | False | False | False |
+| Amazon Redshift | False | False | True | False |
 | Apache Doris | False | False | False | False |
 | Apache Drill | True | False | False | False |
 | Apache Druid | False | False | False | False |
