@@ -3416,7 +3416,7 @@ def test_adhoc_column_to_sqla_wraps_undefined_error_in_metadata_lookup(
         metrics=[],
         database=database,
     )
-    template_processor = JinjaTemplateProcessor(database=database, table=sqla_table)
+    template_processor = JinjaTemplateProcessor(database, None, sqla_table)
 
     with pytest.raises(QueryObjectValidationError, match="Error in jinja expression"):
         sqla_table.adhoc_column_to_sqla(
@@ -3523,7 +3523,7 @@ def test_adhoc_metric_to_sqla_wraps_template_undefined_error(
         table.adhoc_metric_to_sqla(
             metric,
             {},
-            template_processor=JinjaTemplateProcessor(database=database, table=table),
+            template_processor=JinjaTemplateProcessor(database, None, table),
         )
 
 
@@ -3540,7 +3540,7 @@ def test_process_select_expression_wraps_template_undefined_error() -> None:
             "{{ [].x.y }}",
             "sqlite",
             "main",
-            JinjaTemplateProcessor(database=database, table=table),
+            JinjaTemplateProcessor(database, None, table),
         )
 
 

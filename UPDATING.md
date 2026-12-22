@@ -122,6 +122,31 @@ assists people when migrating to a new version.
   through `CUSTOM_TEMPLATE_PROCESSORS`) that call `process_template(sql=...)` by
   keyword should pass the template text positionally instead, and overrides
   should add the `/` to match (type checkers flag an override without it).
+- `superset.jinja_context.get_template_processor`, `BaseTemplateProcessor.__init__`,
+  `BaseTemplateProcessor.set_context` and the datasource and query
+  `get_template_processor` methods now take their internal arguments as
+  positional-only: `get_template_processor(database, table=None, query=None, /,
+  **kwargs)` and `BaseTemplateProcessor.__init__(self, database, query=None,
+  table=None, /, extra_cache_keys=None, ...)`. A keyword argument with one of
+  those names is now a template variable, so dataset template params named
+  `database`, `table` or `query` render instead of failing the chart request,
+  and one named `self` no longer collides (it is accepted, but Jinja binds
+  `self` itself, so `{{ self }}` does not render the param). `extra_cache_keys`,
+  `removed_filters` and `applied_filters` are still keyword arguments of
+  `BaseTemplateProcessor.__init__`, so template params with those names are not
+  exposed as template variables. Code that calls these by keyword
+  (`get_template_processor(database=db, table=t)`) should pass the arguments
+  positionally (`get_template_processor(db, t)`). Custom template processors
+  (set through `CUSTOM_TEMPLATE_PROCESSORS`) are now constructed positionally,
+  as `processor(database, query, table, **kwargs)`: `query` comes before
+  `table`, which is the reverse of `get_template_processor(database, table,
+  query)`. An `__init__` override should take them in that order with the `/`
+  (`def __init__(self, database, query=None, table=None, /, **kwargs)`) and
+  pass them to `super().__init__` positionally; one written for the old keyword
+  call, such as `__init__(self, database, table=None, query=None)`, would bind
+  the query as `table` and the table as `query` without raising. A
+  `set_context` override still takes only keyword arguments and just needs the
+  `/` after `self` (`def set_context(self, /, **kwargs)`).
 - MCP `get_dashboard_layout` chart positions include `component_id` for moves.
   Optional chart-position and component-placement fields with no value are
   omitted rather than serialized as null. Opt-in component text and
