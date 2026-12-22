@@ -172,7 +172,7 @@ def test_export(session: Session) -> None:
 
     assert export == [
         (
-            f"datasets/my_database/my_table_{sqla_table.id}.yaml",
+            f"datasets/my_database_{database.id}/my_table_{sqla_table.id}.yaml",
             f"""table_name: my_table
 main_dttm_col: ds
 currency_code_column: null
@@ -308,7 +308,7 @@ database_uuid: {database.uuid}
 """,
         ),
         (
-            "databases/my_database.yaml",
+            f"databases/my_database_{database.id}.yaml",
             f"""database_name: my_database
 sqlalchemy_uri: sqlite://
 cache_timeout: null
@@ -528,7 +528,7 @@ def test_related_database_export_force_ctas_schema(
         db.session.flush()
         files = dict(ExportSavedQueriesCommand._export(query))  # pylint: disable=protected-access
 
-    exported = yaml.safe_load(files["databases/ctas_db.yaml"]())
+    exported = yaml.safe_load(files[f"databases/ctas_db_{database.id}.yaml"]())
     if force_ctas_schema is None:
         assert "force_ctas_schema" not in exported
     else:
@@ -540,3 +540,55 @@ def test_related_database_export_force_ctas_schema(
 
     imported = import_database(config)
     assert imported.force_ctas_schema == force_ctas_schema
+
+
+def test_export_database_same_table_name_in_two_schemas(
+    session: Session, mocker: MockerFixture
+) -> None:
+    """Same-named datasets in different schemas must both be exported."""
+    from superset.commands.database.export import ExportDatabasesCommand
+    from superset.connectors.sqla.models import SqlaTable
+    from superset.models.core import Database
+
+    engine = db.session.get_bind()
+    SqlaTable.metadata.create_all(engine)  # pylint: disable=no-member
+
+    database = Database(database_name="warehouse", sqlalchemy_uri="sqlite://")
+    db.session.add(database)
+    db.session.flush()
+    for schema in ("public", "archive"):
+        db.session.add(SqlaTable(table_name="orders", schema=schema, database=database))
+    db.session.flush()
+
+    mocker.patch.object(
+        ExportDatabasesCommand.dao, "find_by_ids", return_value=[database]
+    )
+    files = dict(ExportDatabasesCommand([database.id]).run())
+    dataset_files = [name for name in files if name.startswith("datasets/")]
+    assert len(dataset_files) == 2
+
+
+def test_export_slug_colliding_database_names(
+    session: Session, mocker: MockerFixture
+) -> None:
+    """Databases whose names slugify alike must both be exported."""
+    from superset.commands.database.export import ExportDatabasesCommand
+    from superset.connectors.sqla.models import SqlaTable
+    from superset.models.core import Database
+
+    engine = db.session.get_bind()
+    SqlaTable.metadata.create_all(engine)  # pylint: disable=no-member
+
+    databases = [
+        Database(database_name=name, sqlalchemy_uri="sqlite://")
+        for name in ("Prod EU", "Prod_EU")
+    ]
+    db.session.add_all(databases)
+    db.session.flush()
+
+    mocker.patch.object(
+        ExportDatabasesCommand.dao, "find_by_ids", return_value=databases
+    )
+    files = dict(ExportDatabasesCommand([database.id for database in databases]).run())
+    database_files = [name for name in files if name.startswith("databases/")]
+    assert len(database_files) == 2

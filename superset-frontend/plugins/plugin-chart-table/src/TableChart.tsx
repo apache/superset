@@ -36,6 +36,8 @@ import {
 } from 'react-table';
 import { extent as d3Extent, max as d3Max } from 'd3-array';
 import cx from 'classnames';
+import { colord, extend } from 'colord';
+import namesPlugin from 'colord/plugins/names';
 import {
   DataRecord,
   DataRecordValue,
@@ -228,6 +230,12 @@ function cellOffset({
   return Math.round((Math.min(negExtent + value, negExtent) / tot) * 100);
 }
 
+// Theme tokens may be named CSS colors
+extend([namesPlugin]);
+
+// 0x50 / 0xff, the tint the `${color}50` hex suffix gave
+const CELL_BAR_ALPHA = 0x50 / 0xff;
+
 /**
  * Cell background color calculation for horizontal bar chart
  */
@@ -244,11 +252,11 @@ function cellBackground({
     return `${theme.colorFill}`;
   }
 
-  if (value < 0) {
-    return `${theme.colorError}50`;
-  }
-
-  return `${theme.colorSuccess}50`;
+  // colord accepts any CSS color token, where a hex alpha suffix needs a
+  // 6-digit hex.
+  return colord(value < 0 ? theme.colorError : theme.colorSuccess)
+    .alpha(CELL_BAR_ALPHA)
+    .toRgbString();
 }
 
 function SortIcon<D extends object>({ column }: { column: ColumnInstance<D> }) {
@@ -484,6 +492,8 @@ export default function TableChart<D extends DataRecord = DataRecord>(
     serverPagination = false,
     serverPaginationData,
     setDataMask,
+    chartState,
+    onChartStateChange,
     showCellBars = true,
     sortDesc = false,
     filters,
@@ -1863,8 +1873,32 @@ export default function TableChart<D extends DataRecord = DataRecord>(
 
   const { width: widthFromState, height: heightFromState } = tableSize;
 
+  // react-table ids depend on the column position, so look them up by key
+  const savedSortBy = useMemo<SortByItem[]>(() => {
+    const sortBy = serverPagination
+      ? serverPaginationData?.sortBy
+      : chartState?.sortModel?.map(({ colId, sort }) => ({
+          key: colId,
+          desc: sort === 'desc',
+        }));
+    return (sortBy ?? []).flatMap(({ key, desc }) => {
+      const id = columns.find(({ columnKey }) => columnKey === key)?.id;
+      return id ? [{ id, key, desc }] : [];
+    });
+  }, [chartState, columns, serverPagination, serverPaginationData]);
+
   const handleSortByChange = useCallback(
     (sortBy: SortByItem[]) => {
+      // has to run before setDataMask, which triggers the query
+      onChartStateChange?.({
+        columnState: [],
+        filterModel: {},
+        sortModel: sortBy.map(({ key, desc }) => ({
+          colId: key,
+          sort: desc ? 'desc' : 'asc',
+        })),
+        serverPagination,
+      });
       if (!serverPagination) return;
       const modifiedOwnState = {
         ...serverPaginationData,
@@ -1873,7 +1907,7 @@ export default function TableChart<D extends DataRecord = DataRecord>(
       };
       updateTableOwnState(setDataMask, modifiedOwnState);
     },
-    [serverPagination, serverPaginationData, setDataMask],
+    [onChartStateChange, serverPagination, serverPaginationData, setDataMask],
   );
 
   const handleSearch = (searchText: string) => {
@@ -1963,7 +1997,7 @@ export default function TableChart<D extends DataRecord = DataRecord>(
         onColumnOrderChange={() => setColumnOrderToggle(!columnOrderToggle)}
         resetColumnOrder={hasHeaderGroups}
         initialSearchText={serverPaginationData?.searchText || ''}
-        sortByFromParent={serverPaginationData?.sortBy || []}
+        sortByFromParent={savedSortBy}
         searchInputId={`${slice_id}-search`}
         // 9 page items in > 340px works well even for 100+ pages
         maxPageItemCount={width > 340 ? 9 : 7}

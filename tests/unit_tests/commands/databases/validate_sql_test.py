@@ -402,7 +402,7 @@ def test_validate_sql_reads_partitions_in_the_selected_schema(
 
     mocker.patch(
         "superset.jinja_context.get_template_processor",
-        side_effect=lambda database: PrestoTemplateProcessor(database=database),
+        side_effect=lambda database: PrestoTemplateProcessor(database),
     )
     mock_database.db_engine_spec.latest_partition.return_value = (
         ["ds"],

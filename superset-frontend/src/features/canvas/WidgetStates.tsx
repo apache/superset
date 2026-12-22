@@ -93,7 +93,7 @@ export function WidgetError({
   onRetry,
 }: {
   title?: string;
-  message: string;
+  message?: string;
   onRetry?: () => void;
 }) {
   const [open, setOpen] = useState(false);
@@ -110,16 +110,18 @@ export function WidgetError({
               {t('Retry')}
             </Button>
           )}
-          <Button
-            buttonSize="small"
-            buttonStyle="link"
-            aria-expanded={open}
-            onClick={() => setOpen(shown => !shown)}
-          >
-            {t('Details')}
-          </Button>
+          {message && (
+            <Button
+              buttonSize="small"
+              buttonStyle="link"
+              aria-expanded={open}
+              onClick={() => setOpen(shown => !shown)}
+            >
+              {t('Details')}
+            </Button>
+          )}
         </Space>
-        {open && <Details type="secondary">{message}</Details>}
+        {open && message && <Details type="secondary">{message}</Details>}
       </EmptyState>
     </Fill>
   );

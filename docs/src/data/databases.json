@@ -10,7 +10,7 @@
     "supportsSubqueries": 81,
     "supportsDynamicSchema": 32,
     "supportsCatalog": 21,
-    "averageScore": 54,
+    "averageScore": 55,
     "maxScore": 201,
     "byCategory": {
       "Cloud - AWS": [
@@ -514,9 +514,9 @@
       "get_metrics": false,
       "where_latest_partition": false,
       "expand_data": false,
-      "query_cost_estimation": false,
+      "query_cost_estimation": true,
       "sql_validation": false,
-      "score": 44,
+      "score": 54,
       "max_score": 201,
       "documentation": {
         "description": "Amazon Redshift is a fully managed data warehouse service.",
@@ -4243,9 +4243,9 @@
           {
             "name": "Arrow Flight (Dremio Software)",
             "pypi_package": "sqlalchemy_dremio",
-            "connection_string": "dremio+flight://{username}:{password}@{host}:32010/{schema}?UseEncryption=false",
+            "connection_string": "dremio+flight://{username}:{password}@{host}:32010/{schema}?UseEncryption=true",
             "is_recommended": true,
-            "notes": "For self-hosted Dremio. 32010 is Dremio's default Arrow Flight port. Set UseEncryption=true if TLS is enabled."
+            "notes": "For self-hosted Dremio. 32010 is Dremio's default Arrow Flight port. Set UseEncryption=false only if TLS is not enabled on the Flight endpoint."
           },
           {
             "name": "Arrow Flight (Dremio Cloud)",
@@ -7624,7 +7624,7 @@
           "port": "Default 5432",
           "database": "Database name"
         },
-        "notes": "The psycopg2 library comes bundled with Superset Docker images.",
+        "notes": "The psycopg2 library comes bundled with Superset Docker images. Leave Allow changing catalogs unchecked in the advanced connection settings to register permissions only for the database in the URI. Enable it to enumerate other PostgreSQL databases as catalogs.",
         "connection_examples": [
           {
             "description": "Basic connection",
@@ -8485,6 +8485,9 @@
         "pypi_packages": ["shillelagh[gsheetsapi]"],
         "connection_string": "shillelagh://",
         "notes": "Shillelagh uses virtual tables to query external data sources. Google Sheets requires OAuth credentials configured.",
+        "warnings": [
+          "The Generic JSON adapter (shillelagh[genericjsonapi]) needs the python-jsonpath package. If the unrelated jsonpath package is installed, it takes over the same module name and queries fail with a jsonpath error. Run pip uninstall jsonpath, then reinstall shillelagh[genericjsonapi]."
+        ],
         "category": "Other Databases"
       },
       "engine": "shillelagh",
@@ -9334,7 +9337,7 @@
           "port": "Trino coordinator port (default 8080)",
           "catalog": "Catalog name"
         },
-        "notes": "In the connection form, enter the host, port, catalog name, username and password (the password is only needed when authentication is enabled). Clicking Connect also checks that the catalog exists on the server. Turn on the SSL toggle to connect over HTTPS; Trino requires this when a password is used, and TLS-enabled clusters usually listen on port 443 instead of 8080. If the server uses a private CA or a self-signed certificate, paste the CA certificate (PEM) into the Root certificate field that appears when SSL is on.",
+        "notes": "In the connection form, enter the host, port, catalog name, username and password (the password is only needed when authentication is enabled). Clicking Connect also checks that the catalog exists on the server. Turn on the SSL toggle to connect over HTTPS; Trino requires this when a password is used, and TLS-enabled clusters usually listen on port 443 instead of 8080. If the server uses a private CA or a self-signed certificate, paste the CA certificate (PEM) into the Root certificate field that appears when SSL is on. Creating a connection enumerates catalogs and schemas to register permissions. For updates to an existing connection with many catalogs, set SYNC_DB_PERMISSIONS_IN_ASYNC_MODE = True in superset_config.py and run a Celery worker to synchronize permissions in the background.",
         "drivers": [
           {
             "name": "trino",
