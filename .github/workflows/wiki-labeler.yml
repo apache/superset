@@ -233,6 +233,8 @@ jobs:
     # the hold labels a listed reviewer, or an author with write access,
     # removed whose paths have not changed since, and the holds the labeler
     # can't decide (a renamed file's old path), which the hold step applies.
+    # Also fails if a section of the page was dropped (a heading or a pattern
+    # CI can't read), since that section's hold would be lifted.
     - name: Read the path rules from the wiki
       id: paths
       if: steps.pr.outputs.mode == 'full'

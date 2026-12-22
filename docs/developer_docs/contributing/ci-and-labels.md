@@ -44,7 +44,7 @@ PRs are squash-merged; merge commits and rebase merges are turned off. The branc
 
 - It fails while the PR carries **any label whose name contains `hold`**, in any case. A new hold label is covered without editing any workflow.
 - It also fails while a `hold:audit-*` label the PR needs is off the PR and wasn't cleared by a reviewer listed for it, or by the PR's author when they have write access (see [`hold:audit-*`](#holdaudit-) below). CI puts that label back and leaves one comment saying why.
-- It also fails, with a "Not evaluated" description, when the wiki hold labels could not be applied (for example, the wiki page could not be read, or a hold could not be put back on the PR). Re-running the Wiki Labeler fixes that once the cause is gone.
+- It also fails, with a "Not evaluated" description, when the wiki hold labels could not be applied (for example, the wiki page could not be read, it has a section CI can't read in full, or a hold could not be put back on the PR). Re-running the Wiki Labeler fixes that once the cause is gone.
 - It is set to pending once the labeler run starts, so a commit doesn't keep an old green status while labels are being applied.
 
 On every new commit the labeler does a full pass: roster labels, wiki path labels, review requests, the path labels from `.github/labeler.yml`, then the hold status. When a hold label is added or removed on a commit it has already labeled, it runs no labeler and only recomputes the status, so a reviewer removing a hold doesn't get undone by the same run. Both kinds of pass put back a `hold:audit-*` label the PR needs that nobody who may clear it has cleared, with one comment.
@@ -84,6 +84,8 @@ These don't block anything.
 [Labeling Automation](https://github.com/apache/superset/wiki/Labeling-Automation) indexes the wiki pages that drive labels. Committers edit those pages directly; [`wiki-labels-lint.yml`](https://github.com/apache/superset/blob/master/.github/workflows/wiki-labels-lint.yml) checks every edit and emails the editor if a page no longer parses. What each page is allowed to assign is fixed in [`.github/scripts/wiki-labels.js`](https://github.com/apache/superset/blob/master/.github/scripts/wiki-labels.js): no wiki page can add a label containing `hold` unless it's that page's own prefix (`hold:audit-` on Audit Hold Paths), and none can add the `🎪` Showtime labels. Label Rosters can only apply the labels listed there, so adding a new roster label still takes a PR.
 
 A section on a wiki page can also list reviewers. The labeler requests their review when a PR gets that section's label, once the PR is out of draft, skipping the author and anyone already asked or reviewing.
+
+Path patterns on those pages are relative to the repository root, one per list item, and only `*`, `?` and `**` work as wildcards. CI drops a pattern with any other glob syntax (braces, `[...]` classes, `!` negation, extglobs) and the lint reports it. On Audit Hold Paths, a dropped pattern or a heading CI can't use makes `check-hold-label` fail as "Not evaluated" on every PR until the page is fixed, so a section can't lose its hold that way.
 
 ## Required checks
 

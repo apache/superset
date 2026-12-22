@@ -1158,3 +1158,81 @@ test('readPage: waits as long as Retry-After says, within a limit', async () => 
   const unreadable = await withAnswers([{ status: 503, retryAfter: 'soon' }, { status: 200 }], readHoldPage);
   assert.deepEqual(unreadable.waits, [500]);
 });
+
+// A hold section CI can't read in full must block, not lift its hold.
+const BRACE_ONLY_PAGE = `---
+## hold:audit-config
+- \`superset/{config,app}.py\`
+Reviewers:
+- @reviewer
+
+## hold:audit-gha
+- \`.github/**\`
+Reviewers:
+- @reviewer
+`;
+const UNSAFE_HEADING_PAGE = BRACE_ONLY_PAGE
+  .replace('## hold:audit-config', '## hold:audit-config (see @someone)')
+  .replace('superset/{config,app}.py', 'superset/config.py');
+const MIXED_PAGE = BRACE_ONLY_PAGE.replace('Reviewers:', '- `superset/config.py`\nReviewers:');
+
+test('parse: returns the labels of the sections it dropped a pattern or a heading from', () => {
+  assert.deepEqual([...PARSED_PAGE.dropped], []);
+  const braceOnly = wiki.parse('holds', BRACE_ONLY_PAGE);
+  assert.deepEqual([...braceOnly.rules.keys()], ['hold:audit-gha']);
+  assert.deepEqual([...braceOnly.dropped], ['hold:audit-config']);
+  // A section that keeps its readable patterns still lost one.
+  const mixed = wiki.parse('holds', MIXED_PAGE);
+  assert.deepEqual(mixed.rules.get('hold:audit-config'), ['superset/config.py']);
+  assert.deepEqual([...mixed.dropped], ['hold:audit-config']);
+  assert.deepEqual([...wiki.parse('holds', UNSAFE_HEADING_PAGE).dropped], ['hold:audit-config (see @someone)']);
+  // A heading the page may not assign, and a pattern that can never match.
+  assert.deepEqual([...wiki.parse('holds', '## Hold:audit-config\n- `superset/config.py`\n').dropped], ['Hold:audit-config']);
+  assert.deepEqual([...wiki.parse('holds', '## hold:audit-x\n- `/superset/config.py`\nReviewers:\n- @someone\n').dropped], ['hold:audit-x']);
+  assert.deepEqual([...wiki.parse('holds', '## hold:audit-x\n- `superset/config.py superset/app.py`\nReviewers:\n- @someone\n').dropped], ['hold:audit-x']);
+  // Notes and reviewer handles are not patterns.
+  assert.deepEqual([...wiki.parse('holds', '## hold:audit-x\n- a note about this hold\n- `a/**`\nReviewers:\n- not a handle\n- @someone\n').dropped], []);
+});
+
+test('unclearedHolds: refuses a holds page with a dropped section, a brace pattern as its only entry included', async () => {
+  for (const page of [BRACE_ONLY_PAGE, MIXED_PAGE, UNSAFE_HEADING_PAGE]) {
+    // The author took the hold off; with the section gone, nothing would ask for it.
+    const { run, calls } = fakeUncleared({ removals: [['hold:audit-config', 'author']], page });
+    await assert.rejects(run(), /hold:audit-config.*CI can't read in full/s, page);
+    assert.equal(calls.files, 0);
+    // The same when the caller read the page.
+    await assert.rejects(run({ page: wiki.parse('holds', page) }), /CI can't read in full/, page);
+  }
+});
+
+test('writePathConfig: refuses a required page with a dropped section', async () => {
+  for (const page of [BRACE_ONLY_PAGE, MIXED_PAGE, UNSAFE_HEADING_PAGE]) {
+    await assert.rejects(pathConfigFor({ page }), /hold:audit-config.*CI can't read in full/s, page);
+  }
+});
+
+test('setHoldCheck: a holds page with a dropped section ends in "Not evaluated"', async () => {
+  const { run, calls } = fakeHoldCheck({ removals: [['hold:audit-config', 'author']], page: BRACE_ONLY_PAGE });
+  assert.deepEqual(await run(), {
+    state: 'failure',
+    description: 'Not evaluated: could not read the hold labels; re-run the Wiki Labeler',
+  });
+  assert.deepEqual(calls.statuses, [[NEW_HEAD, 'failure', 'Not evaluated: could not read the hold labels; re-run the Wiki Labeler']]);
+  assert.match(calls.failed[0], /hold:audit-config/);
+  assert.deepEqual(calls.added, []);
+});
+
+test('setHoldCheck: a status-only pass reads the page once, however many open PRs share the commit', async () => {
+  const { run, calls } = fakeHoldCheck({
+    files: ['.github/workflows/x.yml'],
+    others: [{ number: 9, head: { sha: NEW_HEAD } }, { number: 10, head: { sha: NEW_HEAD } }],
+  });
+  const status = await run();
+  assert.equal(status.state, 'failure');
+  assert.deepEqual(calls.added, [[47531, ['hold:audit-gha']]]);
+  assert.equal(calls.wiki, 1);
+  // Not at all when the labels were not applied: nothing is evaluated then.
+  const unlabeled = fakeHoldCheck({ files: ['.github/workflows/x.yml'] });
+  await unlabeled.run({ labeled: false });
+  assert.equal(unlabeled.calls.wiki, 0);
+});

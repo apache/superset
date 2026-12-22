@@ -154,10 +154,13 @@ function readLine(line) {
  *
  * Returns `rules`, a Map of label -> entries holding only what CI acts on
  * (labels the page may assign, well-formed entries); `reviewers`, a Map of
- * label -> handles for the labels in `rules` that name reviewers; and
+ * label -> handles for the labels in `rules` that name reviewers;
  * `problems`, a list of `{ line, message }` for everything an editor most
- * likely got wrong. Applying labels uses `rules` and carries on past the
- * problems; the lint job fails on them.
+ * likely got wrong; and `dropped`, a Set of the headings of the sections
+ * that are not in `rules` as written: a heading CI ignores, or a section a
+ * path pattern was left out of. Applying labels uses `rules` and carries on
+ * past the problems; the lint job fails on them. A page whose labels gate
+ * merges is refused when anything was dropped (see `refuseUnreadable`).
  */
 function parse(kind, text) {
   const { page, entries, allows, needsReviewers = false } = PAGES[kind];
@@ -175,7 +178,7 @@ function parse(kind, text) {
     const { type, value, quoted, reviewers } = readLine(line);
 
     if (type === 'label') {
-      section = { label: value, line: number, values: [], reviewers: [] };
+      section = { label: value, line: number, values: [], reviewers: [], lost: false };
       sections.push(section);
       listingReviewers = false;
     } else if (type === 'list') {
@@ -199,12 +202,14 @@ function parse(kind, text) {
         // A list item with spaces is a note, unless backticks say it was
         // meant as a pattern.
         if (quoted) {
+          section.lost = true;
           problems.push({
             line: number,
             message: `"${value}" is not a path pattern. Use one pattern per list item, with no spaces.`,
           });
         }
       } else if (value.startsWith('/') || value.startsWith('./') || value.includes('\\')) {
+        section.lost = true;
         problems.push({
           line: number,
           message: `"${value}" will never match. Patterns are relative to the repository root, with no leading "/" or "./", and use "/" between folders.`,
@@ -213,6 +218,7 @@ function parse(kind, text) {
         // Kept, `globMatches` would count it as matching every file while
         // the labeler reads it as written, and the two would undo each
         // other's work on every PR.
+        section.lost = true;
         problems.push({
           line: number,
           message: `"${value}" uses glob syntax CI does not read: only \`*\`, \`?\` and \`**\` are wildcards here. Write one plain pattern per list item.`,
@@ -226,8 +232,11 @@ function parse(kind, text) {
   const rules = new Map();
   const reviewers = new Map();
   const firstLine = new Map();
-  for (const { label, line, values, reviewers: people } of sections) {
+  const dropped = new Set();
+  for (const { label, line, values, reviewers: people, lost } of sections) {
+    if (lost) dropped.add(label);
     if (UNSAFE_IN_LABEL.test(label)) {
+      dropped.add(label);
       problems.push({
         line,
         message: `"${label}" is not a label name CI accepts, so CI ignores this section. Put only the label on the heading line, with none of \` @ [ ] ( ) < >.`,
@@ -235,6 +244,7 @@ function parse(kind, text) {
       continue;
     }
     if (!mayAssign(kind, label)) {
+      dropped.add(label);
       problems.push({
         line,
         message: `The ${page} page cannot assign the label "${label}", so CI ignores this section. Allowed here: ${allows}. Changing that takes a PR to .github/scripts/wiki-labels.js.`,
@@ -278,7 +288,7 @@ function parse(kind, text) {
     });
   }
 
-  return { rules, reviewers, problems };
+  return { rules, reviewers, problems, dropped };
 }
 
 /** Labels whose roster lists this login. */
@@ -621,17 +631,19 @@ const AGED_OUT = "no removal among the PR's latest";
  * never applied, or whose removal is not among the latest REMOVALS_WINDOW,
  * counts too, since nothing shows that anyone who may clear it did.
  *
- * `page` is the parsed Audit-Hold-Paths page ({ rules, reviewers }) when the
- * caller has read it (a full pass). Without it (a status-only pass) this
- * fetches the page, and refuses one that yields no rules, as a full pass
- * does. The check is the same in both passes.
+ * `page` is the parsed Audit-Hold-Paths page ({ rules, reviewers, dropped })
+ * when the caller has read it. Without it this fetches the page. Either way
+ * it refuses a page that yields no rules or that anything was dropped from
+ * (`refuseUnreadable`), so the check is the same in a full pass and in a
+ * status-only pass.
  *
  * `keptOff` is `removedHolds`' answer in a full pass. A hold that a
  * reviewer cleared, but that is not in it, counts as well: the PR's change
  * under its paths differs since, and the labeler did not put it back
  * (it matches a renamed file's new name only).
  *
- * Throws if the PR or the page can't be read; the caller fails the check.
+ * Throws if the PR or the page can't be read, or the page is refused; the
+ * caller fails the check.
  */
 async function unclearedHolds({ github, context, core }, { number, page = null, keptOff = null }) {
   const { owner, repo } = context.repo;
@@ -641,13 +653,9 @@ async function unclearedHolds({ github, context, core }, { number, page = null, 
   const events = pr.timelineItems.nodes;
   const windowFull = events.length >= REMOVALS_WINDOW;
 
-  let hold = page;
-  if (!hold) {
-    hold = await readPage('holds', { context, core });
-    // As in `writePathConfig`: a page that yields no rules (blanked, or its
-    // headings changed) must not read as "this PR needs no hold".
-    if (!hold.rules.size) throw new Error(`No rules found on ${pageUrl(context.repo, 'holds')}`);
-  }
+  const hold = page ?? (await readPage('holds', { context, core }));
+  // As in `writePathConfig`.
+  refuseUnreadable('holds', hold, context.repo);
   const off = [...hold.rules.keys()].filter(label => label.toLowerCase().includes('hold') && !onPr.has(label));
   if (!off.length) return [];
 
@@ -829,6 +837,21 @@ async function fetchText(url) {
   throw failure;
 }
 
+/**
+ * Throws unless `page` (a parsed page whose labels gate merges) can be
+ * relied on: it yields rules, and nothing was dropped from it. A page with
+ * no rules (blanked, or its headings changed) must not read as "this PR
+ * needs no hold", and neither must a section that left `rules`, or lost a
+ * path, because CI could not read its heading or one of its patterns.
+ */
+function refuseUnreadable(kind, page, repo) {
+  const url = pageUrl(repo, kind);
+  if (!page.rules.size) throw new Error(`No rules found on ${url}`);
+  if (page.dropped?.size) {
+    throw new Error(`${[...page.dropped].join(', ')}: a heading or a path pattern on ${url} was dropped, so it has sections CI can't read in full. Fix the page.`);
+  }
+}
+
 /** Fetch and parse a page, warning about its problems. Throws if it cannot be read. */
 async function readPage(kind, { context, core }) {
   const url = pageUrl(context.repo, kind);
@@ -846,7 +869,7 @@ async function readOptionalPage(kind, { context, core }) {
     return await readPage(kind, { context, core });
   } catch (error) {
     core.warning(`${error.message}; skipping the ${PAGES[kind].page} page.`);
-    return { rules: new Map(), reviewers: new Map(), problems: [] };
+    return { rules: new Map(), reviewers: new Map(), problems: [], dropped: new Set() };
   }
 }
 
@@ -877,9 +900,10 @@ async function labelRosterAuthor({ github, context, core }) {
  * (label -> handles, as JSON) and `holds` (what `setHoldCheck` needs from
  * this pass, as JSON: every rule, the reviewers, and `keptOff`).
  *
- * A page whose labels gate merges (`required`) must be readable and yield
- * rules, or this throws: the labeler removes a label whose paths no longer
- * match, so running it on an empty rule set would lift every hold. The
+ * A page whose labels gate merges (`required`) must be readable, yield
+ * rules and have nothing dropped from it (`refuseUnreadable`), or this
+ * throws: the labeler removes a label whose paths no longer match, so
+ * running it on an empty or partial rule set would lift holds. The
  * labeler leaves alone any label missing from its configuration, so
  * skipping an optional page removes nothing.
  *
@@ -897,9 +921,7 @@ async function writePathConfig({ github, context, core }, { required = ['holds']
   for (const kind of [...optional, ...required]) {
     const isRequired = required.includes(kind);
     const page = await (isRequired ? readPage : readOptionalPage)(kind, { context, core });
-    if (isRequired && !page.rules.size) {
-      throw new Error(`No rules found on ${pageUrl(context.repo, kind)}`);
-    }
+    if (isRequired) refuseUnreadable(kind, page, context.repo);
     page.rules.forEach((globs, label) => rules.set(label, globs));
     page.reviewers.forEach((people, label) => reviewers.set(label, people));
   }
@@ -936,7 +958,8 @@ async function writePathConfig({ github, context, core }, { required = ['holds']
  * are read live, after the labelers ran.
  *
  * `holds` is `writePathConfig`'s output of that name in a full pass, and
- * empty in a status-only pass. Returns { state, description }, or null when
+ * empty in a status-only pass, which reads the page here, once for all the
+ * open PRs of the commit. Returns { state, description }, or null when
  * the PR's head moved on. A failed read fails the status, without the
  * labeling marker, so the next event gets a full pass.
  */
@@ -968,10 +991,13 @@ async function setHoldCheck({ github, context, core }, { number, sha, labeled, h
     });
     const others = open.filter(other => other.number !== number && other.head.sha === sha);
     const passed = holds ? JSON.parse(holds) : null;
-    const page = passed && {
+    // One copy of the page for every PR of the commit: `writePathConfig`'s
+    // in a full pass, else read once here, and only if it will be used.
+    let page = passed && {
       rules: new Map(Object.entries(passed.rules)),
       reviewers: new Map(Object.entries(passed.reviewers)),
     };
+    if (!page && labeled) page = await readPage('holds', { context, core });
     const held = [];
     const uncleared = [];
     const notPutBack = [];
