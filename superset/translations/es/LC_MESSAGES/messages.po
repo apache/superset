@@ -171,9 +171,8 @@ msgstr ""
 " para abrir SQL Lab. Desde ahí, puedes guardar la consulta como un "
 "conjunto de datos."
 
-#, fuzzy
 msgid " to see details."
-msgstr "Ver detalles de la consulta"
+msgstr " para ver los detalles."
 
 msgid "!= (Is not equal)"
 msgstr "!= (no es igual)"
@@ -278,7 +277,7 @@ msgstr ""
 
 #. i18n: %(firstSuggestions)s is a comma-separated list of every suggested
 #. parameter name except the last one, which is %(lastSuggestion)s.
-#, fuzzy, python-format
+#, python-format
 msgid ""
 "%(firstSuggestions)s or %(lastSuggestion)s instead of "
 "\"%(undefinedParameter)s\"?"
@@ -409,7 +408,7 @@ msgid "%(start)s to %(end)s of %(total)s"
 msgstr ""
 
 #. i18n: %(suggestion)s is one quoted parameter name.
-#, fuzzy, python-format
+#, python-format
 msgid "%(suggestion)s instead of \"%(undefinedParameter)s\"?"
 msgstr "¿%(suggestion)s en lugar de «%(undefinedParameter)s»?"
 
@@ -1317,9 +1316,8 @@ msgstr ""
 " mientras se restauraba el panel, por lo que no se cambió nada. Inténtalo"
 " de nuevo."
 
-#, fuzzy
 msgid "A comma separated list of columns that should be parsed as dates"
-msgstr "Elige las columnas que se analizarán como fechas"
+msgstr "Una lista separada por comas de las columnas que se analizarán como fechas"
 
 msgid "A comma-separated list of schemas that files are allowed to upload to."
 msgstr ""
@@ -2149,10 +2147,10 @@ msgstr[1] ""
 msgid "Added '%s' dimension"
 msgstr "Se agregó la dimensión '%s'"
 
-#, fuzzy, python-format
+#, python-format
 msgid "Added 1 new column to the dataset"
 msgid_plural "Added %s new columns to the dataset"
-msgstr[0] "Se ha añadido %s nueva columna al conjunto de datos"
+msgstr[0] "Se ha añadido 1 nueva columna al conjunto de datos"
 msgstr[1] "Se han añadido %s nuevas columnas al conjunto de datos"
 
 #, python-format
@@ -2662,9 +2660,8 @@ msgstr "Se ha producido un error al ejecutar la consulta de alerta"
 msgid "An error occurred while accessing the copy link."
 msgstr "Se ha producido un error al acceder al enlace de copia."
 
-#, fuzzy
 msgid "An error occurred while accessing the extension."
-msgstr "Se ha producido un error al acceder al valor."
+msgstr "Se ha producido un error al acceder a la extensión."
 
 msgid "An error occurred while accessing the value."
 msgstr "Se ha producido un error al acceder al valor."
@@ -2689,9 +2686,8 @@ msgstr "Se produjo un error en la creación %ss: %s"
 msgid "An error occurred while creating the data source"
 msgstr "Se ha producido un error al crear la fuente de datos"
 
-#, fuzzy
 msgid "An error occurred while creating the extension."
-msgstr "Se ha producido un error al crear el valor."
+msgstr "Se ha producido un error al crear la extensión."
 
 msgid "An error occurred while creating the semantic layer"
 msgstr "Se ha producido un error al crear la capa semántica"
@@ -2699,9 +2695,8 @@ msgstr "Se ha producido un error al crear la capa semántica"
 msgid "An error occurred while creating the value."
 msgstr "Se ha producido un error al crear el valor."
 
-#, fuzzy
 msgid "An error occurred while deleting the extension."
-msgstr "Se ha producido un error al eliminar el valor."
+msgstr "Se ha producido un error al eliminar la extensión."
 
 msgid "An error occurred while deleting the value."
 msgstr "Se ha producido un error al eliminar el valor."
@@ -2758,9 +2753,8 @@ msgstr ""
 "Se ha producido un error al recuperar los valores de los visualizadores "
 "del gráfico: %s"
 
-#, fuzzy
 msgid "An error occurred while fetching connections"
-msgstr "Se ha producido un error al recuperar los nombres de las funciones."
+msgstr "Se ha producido un error al recuperar las conexiones"
 
 #, python-format
 msgid "An error occurred while fetching created by values: %s"
@@ -2876,17 +2870,15 @@ msgstr ""
 "Se ha producido un error al recuperar los valores de la fuente de datos "
 "del tema: %s"
 
-#, fuzzy
 msgid "An error occurred while fetching usage data"
-msgstr "Se ha producido un error al recuperar los metadatos de la tabla"
+msgstr "Se ha producido un error al recuperar los datos de uso"
 
 #, python-format
 msgid "An error occurred while fetching user values: %s"
 msgstr "Se ha producido un error al recuperar los valores del usuario: %s"
 
-#, fuzzy
 msgid "An error occurred while formatting SQL"
-msgstr "Se ha producido un error al cargar el SQL"
+msgstr "Se ha producido un error al formatear el SQL"
 
 msgid ""
 "An error occurred while generating the file. Please try again, or contact"
@@ -2923,9 +2915,8 @@ msgstr "Se ha producido un error al cargar el SQL"
 msgid "An error occurred while loading the dataset: %s"
 msgstr "Se produjo un error al cargar el conjunto de datos: %s"
 
-#, fuzzy
 msgid "An error occurred while overwriting the dataset"
-msgstr "Se ha producido un error al crear la fuente de datos"
+msgstr "Se ha producido un error al sobrescribir el conjunto de datos"
 
 msgid "An error occurred while parsing the key."
 msgstr "Se ha producido un error al analizar la clave."
@@ -2979,9 +2970,8 @@ msgstr "Se ha producido un error al sincronizar los permisos para %s: %s"
 msgid "An error occurred while triggering the report"
 msgstr "Se produjo un error al ejecutar el informe"
 
-#, fuzzy
 msgid "An error occurred while updating the extension."
-msgstr "Se ha producido un error al actualizar el valor."
+msgstr "Se ha producido un error al actualizar la extensión."
 
 msgid "An error occurred while updating the semantic layer"
 msgstr "Se ha producido un error al actualizar la capa semántica"
@@ -2989,9 +2979,8 @@ msgstr "Se ha producido un error al actualizar la capa semántica"
 msgid "An error occurred while updating the value."
 msgstr "Se ha producido un error al actualizar el valor."
 
-#, fuzzy
 msgid "An error occurred while upserting the extension."
-msgstr "Se ha producido un error al actualizar el valor."
+msgstr "Se ha producido un error al crear o actualizar la extensión."
 
 msgid "An error occurred while upserting the value."
 msgstr "Se ha producido un error al actualizar el valor."
@@ -3370,7 +3359,7 @@ msgstr "¿Seguro que quieres eliminar %s?"
 
 #, python-format
 msgid "Are you sure you want to delete the selected %s?"
-msgstr "¿Seguro que quieres eliminar el %s seleccionado?"
+msgstr "¿Seguro que quieres eliminar la selección de %s?"
 
 msgid "Are you sure you want to delete the selected annotations?"
 msgstr "¿Seguro que quieres eliminar las anotaciones seleccionadas?"
@@ -3521,9 +3510,8 @@ msgstr "Agosto"
 msgid "Authentication method"
 msgstr ""
 
-#, fuzzy
 msgid "Authorization Request URI"
-msgstr "Se requiere autorización"
+msgstr "URI de solicitud de autorización"
 
 msgid "Authorization needed"
 msgstr "Se requiere autorización"
@@ -3574,9 +3562,8 @@ msgstr ""
 msgid "Automatically adjust column width based on content"
 msgstr "Ajustar automáticamente la anchura de las columnas según el contenido"
 
-#, fuzzy
 msgid "Automatically sync columns"
-msgstr "Tamaño automático a todas columnas"
+msgstr "Sincronizar columnas automáticamente"
 
 msgid "Autosize All Columns"
 msgstr "Tamaño automático de todas las columnas"
@@ -4542,9 +4529,8 @@ msgstr ""
 " y filtros de panel existentes que hagan referencia a los nombres de "
 "columna actuales."
 
-#, fuzzy
 msgid "Changing this task is forbidden"
-msgstr "No se permite cambiar este conjunto de datos"
+msgstr "No se permite cambiar esta tarea"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 msgid "Changing this theme is forbidden"
@@ -4952,9 +4938,8 @@ msgstr ""
 "Elige si un país debe estar sombreado por la métrica o si se le debe "
 "asignar un color basado en una paleta de colores categórica"
 
-#, fuzzy
 msgid "Choose..."
-msgstr "Elige una base de datos..."
+msgstr "Elige..."
 
 msgid "Chord Diagram"
 msgstr "Diagrama de cuerdas"
@@ -5004,9 +4989,8 @@ msgstr "Borrar todo"
 msgid "Clear all data"
 msgstr "Borrar todos los datos"
 
-#, fuzzy
 msgid "Clear all filters"
-msgstr "borrar todos los filtros"
+msgstr "Borrar todos los filtros"
 
 msgid "Clear default dark theme"
 msgstr "Borrar tema oscuro predeterminado"
@@ -5019,9 +5003,8 @@ msgstr "Borrar tema claro predeterminado"
 msgid "Clear form"
 msgstr "Borrar formulario"
 
-#, fuzzy
 msgid "Clear local theme"
-msgstr "Esquema de color lineal"
+msgstr "Borrar tema local"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, fr, it,
 # ja, pt, pt_BR, sl, zh]
@@ -5165,9 +5148,8 @@ msgstr "Código"
 msgid "Code Copied!"
 msgstr "¡Código copiado!"
 
-#, fuzzy
 msgid "Collapse"
-msgstr "Contraer fila"
+msgstr "Contraer"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, python-format
@@ -5451,9 +5433,8 @@ msgstr "Columnas (diseño horizontal)"
 msgid "Columns and metrics"
 msgstr "Columnas y métricas"
 
-#, fuzzy
 msgid "Columns and metrics should be inside folders"
-msgstr " para añadir métricas"
+msgstr "Las columnas y las métricas deben estar dentro de carpetas"
 
 msgid "Columns folder can only contain column items"
 msgstr "La carpeta de columnas solo puede contener elementos de columna"
@@ -5725,9 +5706,8 @@ msgstr "Conectar esta base de datos utilizando el formulario dinámico en su lug
 msgid "Connect this database with a SQLAlchemy URI string instead"
 msgstr "Conectar esta base de datos con una cadena URI de SQLAlchemy en su lugar"
 
-#, fuzzy
 msgid "Connect to engine"
-msgstr "Conexión"
+msgstr "Conectar con el motor"
 
 msgid "Connection"
 msgstr "Conexión"
@@ -5847,13 +5827,11 @@ msgstr "Copiar URL"
 msgid "Copy and Paste JSON credentials"
 msgstr "Copiar y pegar credenciales JSON"
 
-#, fuzzy
 msgid "Copy code to clipboard"
-msgstr "Copiar al portapapeles"
+msgstr "Copiar código al portapapeles"
 
-#, fuzzy
 msgid "Copy column name"
-msgstr "Nombre de columna"
+msgstr "Copiar nombre de la columna"
 
 #, python-format
 msgid "Copy of %s"
@@ -6105,9 +6083,8 @@ msgstr "Crear"
 msgid "Create API Key"
 msgstr "Crear clave API"
 
-#, fuzzy
 msgid "Create Tag"
-msgstr "Crear conjunto de datos"
+msgstr "Crear etiqueta"
 
 #, -ERR:PROP-NOT-FOUND-
 msgid "Create a dataset"
@@ -6121,9 +6098,8 @@ msgstr ""
 "gráfico o ve a\n"
 "          SQL Lab para consultar tus datos."
 
-#, fuzzy
 msgid "Create a new Tag"
-msgstr "crear un nuevo gráfico"
+msgstr "Crear una nueva etiqueta"
 
 msgid "Create a new chart"
 msgstr "Crear un nuevo gráfico"
@@ -6135,9 +6111,9 @@ msgstr ""
 "Crea una nueva etiqueta y asígnala a entidades existentes, como gráficos "
 "o paneles"
 
-#, -ERR:PROP-NOT-FOUND-, fuzzy
+#, -ERR:PROP-NOT-FOUND-
 msgid "Create and explore dataset"
-msgstr "Crear un conjunto de datos"
+msgstr "Crear y explorar conjunto de datos"
 
 msgid "Create chart"
 msgstr "Crear gráfico"
@@ -6217,9 +6193,8 @@ msgstr "Acumulativo"
 msgid "Currency"
 msgstr "Moneda"
 
-#, fuzzy
 msgid "Currency code column"
-msgstr "Símbolo de moneda"
+msgstr "Columna del código de moneda"
 
 msgid "Currency format"
 msgstr "Formato de moneda"
@@ -6285,11 +6260,10 @@ msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: de, sr,
 # sr_Latn]
-#, fuzzy
 msgid "Custom SQL fields cannot be parsed as a single SQL statement."
 msgstr ""
 "Los campos SQL personalizados no se pueden analizar como una única "
-"sentencia SQL."
+"instrucción SQL."
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 msgid "Custom SQL fields cannot be safely rewritten with RLS filters."
@@ -6297,9 +6271,8 @@ msgstr ""
 "Los campos SQL personalizados no se pueden reescribir de forma segura con"
 " filtros RLS."
 
-#, fuzzy
 msgid "Custom SQL fields cannot contain set operations."
-msgstr "Los campos SQL personalizados no pueden contener subconsultas."
+msgstr "Los campos SQL personalizados no pueden contener operaciones de conjuntos."
 
 msgid "Custom SQL fields cannot contain sub-queries."
 msgstr "Los campos SQL personalizados no pueden contener subconsultas."
@@ -6524,9 +6497,10 @@ msgstr ""
 msgid "Dashboard cannot be unfavorited."
 msgstr "El panel de control no se puede quitar de los favoritos."
 
-#, fuzzy
 msgid "Dashboard chart customizations could not be updated."
-msgstr "No se ha podido actualizar la configuración de color del panel de control."
+msgstr ""
+"No se han podido actualizar las personalizaciones de gráficos del panel "
+"de control."
 
 msgid "Dashboard color configuration could not be updated."
 msgstr "No se ha podido actualizar la configuración de color del panel de control."
@@ -6770,9 +6744,8 @@ msgstr "Contraseñas de la base de datos"
 msgid "Database port"
 msgstr "Puerto de la base de datos"
 
-#, fuzzy
 msgid "Database reference is not allowed on a report"
-msgstr "El esquema de la base de datos no está permitido para las subidas de CSV."
+msgstr "No se permite hacer referencia a una base de datos en un informe"
 
 msgid "Database schema is not allowed for csv uploads."
 msgstr "El esquema de la base de datos no está permitido para las subidas de CSV."
@@ -6916,13 +6889,11 @@ msgstr "Fuente de datos y tipo de gráfico"
 msgid "Datasource does not exist"
 msgstr "La fuente de datos no existe"
 
-#, fuzzy
 msgid "Datasource is required"
-msgstr "Se requiere el conjunto de datos"
+msgstr "Se requiere la fuente de datos"
 
-#, fuzzy
 msgid "Datasource is required for validation"
-msgstr "Se requiere una base de datos para las alertas"
+msgstr "Se requiere una fuente de datos para la validación"
 
 msgid "Datasource type is invalid"
 msgstr "El tipo de fuente de datos no es válido"
@@ -7003,9 +6974,8 @@ msgstr "Predeterminado"
 msgid "Default Catalog"
 msgstr "Catálogo predeterminado"
 
-#, fuzzy
 msgid "Default Column Settings"
-msgstr "Ajustes de columna"
+msgstr "Ajustes de columna predeterminados"
 
 msgid "Default Schema"
 msgstr "Esquema predeterminado"
@@ -7029,13 +6999,11 @@ msgstr "Color predeterminado"
 msgid "Default column expansion depth"
 msgstr ""
 
-#, fuzzy
 msgid "Default datetime column"
-msgstr "Fecha y hora predeterminadas"
+msgstr "Columna de fecha y hora predeterminada"
 
-#, fuzzy
 msgid "Default folders cannot be nested"
-msgstr "No se ha podido crear el conjunto de datos."
+msgstr "Las carpetas predeterminadas no se pueden anidar"
 
 msgid "Default latitude"
 msgstr "Latitud predeterminada"
@@ -7043,9 +7011,8 @@ msgstr "Latitud predeterminada"
 msgid "Default longitude"
 msgstr "Longitud predeterminada"
 
-#, fuzzy
 msgid "Default message"
-msgstr "Valor predeterminado"
+msgstr "Mensaje predeterminado"
 
 msgid ""
 "Default minimal column width in pixels, actual width may still be larger "
@@ -7284,9 +7251,8 @@ msgstr "Eliminar informe de correo electrónico"
 msgid "Delete group"
 msgstr "Eliminar grupo"
 
-#, fuzzy
 msgid "Delete item"
-msgstr "Eliminar plantilla"
+msgstr "Eliminar elemento"
 
 msgid ""
 "Delete or move active datasets. To remove archived datasets, open "
@@ -7906,9 +7872,8 @@ msgstr ""
 msgid "Download to CSV"
 msgstr "Descargar a CSV"
 
-#, fuzzy
 msgid "Download to client"
-msgstr "Descargar a CSV"
+msgstr "Descargar en el cliente"
 
 #, python-format
 msgid ""
@@ -8157,9 +8122,8 @@ msgstr "Dinámico"
 msgid "Dynamic Aggregation Function"
 msgstr "Función de agregación dinámica"
 
-#, fuzzy
 msgid "Dynamic Section Label"
-msgstr "Direccional"
+msgstr "Etiqueta de sección dinámica"
 
 msgid "Dynamic group by"
 msgstr "Agrupación dinámica"
@@ -8169,9 +8133,8 @@ msgid ""
 "control to stop storing it."
 msgstr ""
 
-#, fuzzy
 msgid "Dynamic section description"
-msgstr "Función de agregación dinámica"
+msgstr "Descripción de sección dinámica"
 
 msgid "Dynamically search all filter values"
 msgstr "Buscar dinámicamente todos los valores de filtro"
@@ -8313,7 +8276,6 @@ msgstr "Editar informe"
 msgid "Edit role"
 msgstr "Editar rol"
 
-#, fuzzy
 msgid "Edit tag"
 msgstr "Editar etiqueta"
 
@@ -8336,9 +8298,8 @@ msgstr "Editar intervalo de tiempo"
 msgid "Edit user"
 msgstr "Editar usuario"
 
-#, fuzzy
 msgid "Editable"
-msgstr "Editar alerta"
+msgstr "Editable"
 
 msgid "Edited"
 msgstr "Editado"
@@ -8559,9 +8520,8 @@ msgstr ""
 "El campo adicional cifrado debe ser una asignación de claves de texto a "
 "valores."
 
-#, fuzzy
 msgid "Encrypted extra fields"
-msgstr "Campos de consulta compartidos"
+msgstr "Campos adicionales cifrados"
 
 msgid "End"
 msgstr "Fin"
@@ -8771,14 +8731,12 @@ msgstr "Error al deshabilitar la pantalla completa: %s"
 msgid "Error enabling fullscreen: %s"
 msgstr "Error al habilitar la pantalla completa: %s"
 
-#, fuzzy
 msgid "Error executing query. "
-msgstr "Consulta ejecutada"
+msgstr "Error al ejecutar la consulta. "
 
 msgid "Error faving chart"
 msgstr "Error al marcar el gráfico como favorito"
 
-#, fuzzy
 msgid "Error fetching charts"
 msgstr "Error al recuperar los gráficos"
 
@@ -8786,9 +8744,8 @@ msgstr "Error al recuperar los gráficos"
 msgid "Error handling"
 msgstr "Gestión de errores"
 
-#, fuzzy
 msgid "Error importing theme."
-msgstr "Error de análisis"
+msgstr "Error al importar el tema."
 
 #, python-format
 msgid "Error in jinja expression in RLS filters: %(msg)s"
@@ -8803,17 +8760,17 @@ msgstr "Error en la expresión Jinja en la cláusula WHERE: %(msg)s"
 msgid "Error in jinja expression in adhoc SQL expression: %(msg)s"
 msgstr "Error en la expresión jinja de la expresión SQL ad hoc: %(msg)s"
 
-#, fuzzy, python-format
+#, python-format
 msgid "Error in jinja expression in adhoc column: %(msg)s"
-msgstr "Error en la expresión Jinja en la cláusula WHERE: %(msg)s"
+msgstr "Error en la expresión Jinja en la columna ad hoc: %(msg)s"
 
-#, fuzzy, python-format
+#, python-format
 msgid "Error in jinja expression in column expression: %(msg)s"
-msgstr "Error en la expresión Jinja en la cláusula WHERE: %(msg)s"
+msgstr "Error en la expresión Jinja en la expresión de la columna: %(msg)s"
 
-#, fuzzy, python-format
+#, python-format
 msgid "Error in jinja expression in datetime column: %(msg)s"
-msgstr "Error en la expresión Jinja en la cláusula WHERE: %(msg)s"
+msgstr "Error en la expresión Jinja en la columna de fecha y hora: %(msg)s"
 
 #, python-format
 msgid "Error in jinja expression in fetch values predicate: %(msg)s"
@@ -8821,11 +8778,9 @@ msgstr ""
 "Error en la expresión Jinja en el predicado de los valores de "
 "recuperación: %(msg)s"
 
-#, fuzzy, python-format
+#, python-format
 msgid "Error in jinja expression in metric expression: %(msg)s"
-msgstr ""
-"Error en la expresión Jinja en el predicado de los valores de "
-"recuperación: %(msg)s"
+msgstr "Error en la expresión Jinja en la expresión de la métrica: %(msg)s"
 
 msgid "Error loading chart datasources. Filters may not work correctly."
 msgstr ""
@@ -9024,9 +8979,8 @@ msgstr "Expandir el panel de datos"
 msgid "Expand row"
 msgstr "Expandir fila"
 
-#, fuzzy
 msgid "Expand row to edit"
-msgstr "Expandir fila"
+msgstr "Expandir la fila para editarla"
 
 msgid "Expand settings"
 msgstr "Expandir ajustes"
@@ -9225,9 +9179,8 @@ msgstr "Exponer en SQL Lab"
 msgid "Expression"
 msgstr "Expresión"
 
-#, fuzzy
 msgid "Expression cannot be empty"
-msgstr "no puede estar vacío"
+msgstr "La expresión no puede estar vacía"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [no refs]
 msgid "Expression evaluated — data not checked"
@@ -9245,9 +9198,8 @@ msgstr ""
 "La extensión '%(extension_id)s' ha superado su cuota de almacenamiento "
 "persistente de %(quota)d bytes."
 
-#, fuzzy
 msgid "Extensions"
-msgstr "Dimensiones"
+msgstr "Extensiones"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 msgid "Extensions are not enabled on this server"
@@ -9489,9 +9441,8 @@ msgstr "No se ha podido revocar la clave API"
 msgid "Failed to save cross-filter scoping"
 msgstr "No se ha podido guardar el alcance del filtro cruzado"
 
-#, fuzzy
 msgid "Failed to save cross-filters setting"
-msgstr "No se ha podido guardar el alcance del filtro cruzado"
+msgstr "No se ha podido guardar el ajuste de los filtros cruzados"
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: fr, ru]
 #, fuzzy
@@ -9590,9 +9541,8 @@ msgstr "Recuperando datos..."
 msgid "Field cannot be decoded by JSON. %(msg)s"
 msgstr "JSON no puede decodificar el campo. %(msg)s"
 
-#, fuzzy
 msgid "Field cannot be empty."
-msgstr "no puede estar vacío"
+msgstr "El campo no puede estar vacío."
 
 msgid "Field is required"
 msgstr "Campo obligatorio"
@@ -9703,9 +9653,8 @@ msgstr ""
 "El filtro solo muestra los valores relevantes para las selecciones "
 "realizadas en otros filtros."
 
-#, fuzzy
 msgid "Filter options"
-msgstr "Ajustes del filtro"
+msgstr "Opciones del filtro"
 
 msgid "Filter results"
 msgstr "Filtrar resultados"
@@ -9913,9 +9862,8 @@ msgstr "Radio de punto fijo"
 msgid "Flow"
 msgstr "Flujo"
 
-#, fuzzy
 msgid "Folder with content must have a name"
-msgstr "Los filtros para la comparación deben tener un valor"
+msgstr "Las carpetas con contenido deben tener un nombre"
 
 msgid "Folders"
 msgstr "Carpetas"
@@ -10059,11 +10007,10 @@ msgid "Format JSON configuration"
 msgstr "Formatear la configuración JSON"
 
 msgid "Format SQL"
-msgstr "Formato SQL"
+msgstr "Formatear SQL"
 
-#, fuzzy
 msgid "Format SQL query"
-msgstr "Formato SQL"
+msgstr "Formatear la consulta SQL"
 
 #, python-brace-format
 msgid ""
@@ -10285,9 +10232,8 @@ msgstr "Cuadrícula"
 msgid "Grid Size"
 msgstr "Tamaño de la cuadrícula"
 
-#, fuzzy
 msgid "Grid view"
-msgstr "Tamaño de la cuadrícula"
+msgstr "Vista de cuadrícula"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 msgid "Gridlines"
@@ -10394,9 +10340,8 @@ msgstr "Encabezado"
 msgid "Header row"
 msgstr "Fila de encabezado"
 
-#, fuzzy
 msgid "Header row is required"
-msgstr "El rol es obligatorio"
+msgstr "La fila de encabezado es obligatoria"
 
 msgid "Heatmap"
 msgstr "Mapa de calor"
@@ -10692,9 +10637,8 @@ msgstr "Importar %s"
 msgid "Import CSS templates"
 msgstr ""
 
-#, fuzzy
 msgid "Import Error"
-msgstr "Error de tiempo de espera"
+msgstr "Error de importación"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 msgid "Import annotation layer failed for an unknown reason"
@@ -10778,9 +10722,8 @@ msgstr ""
 msgid "Include Series"
 msgstr "Incluir series"
 
-#, fuzzy
 msgid "Include Template Parameters"
-msgstr "Parámetros de plantilla"
+msgstr "Incluir parámetros de plantilla"
 
 msgid "Include a description that will be sent with your report"
 msgstr "Incluye una descripción que se enviará con tu informe"
@@ -11061,9 +11004,8 @@ msgstr "Dominio de correo electrónico no válido: %(domain)s"
 msgid "Invalid executor type"
 msgstr "Tipo de ejecutor no válido"
 
-#, fuzzy
 msgid "Invalid expression"
-msgstr "Expresión CRON no válida"
+msgstr "Expresión no válida"
 
 #, python-format
 msgid "Invalid filter operation type: %(op)s"
@@ -11878,9 +11820,8 @@ msgstr "Lista de los nombres de columna que deben leerse"
 msgid "List updated"
 msgstr "Lista actualizada"
 
-#, fuzzy
 msgid "List view"
-msgstr "Listar usuarios"
+msgstr "Vista de lista"
 
 msgid "Literal filters require scalar values"
 msgstr ""
@@ -11911,9 +11852,8 @@ msgstr "Cargado desde el caché"
 msgid "Loaded from semantic cache"
 msgstr "Cargado desde la caché semántica"
 
-#, fuzzy
 msgid "Loading"
-msgstr "Cargando..."
+msgstr "Cargando"
 
 #, python-format
 msgid "Loading %s"
@@ -11941,9 +11881,8 @@ msgstr "Cargando capas semánticas…"
 msgid "Loading the view shared with you…"
 msgstr ""
 
-#, fuzzy
 msgid "Loading timezones..."
-msgstr "Cargando..."
+msgstr "Cargando zonas horarias..."
 
 msgid "Loading..."
 msgstr "Cargando..."
@@ -12069,9 +12008,8 @@ msgstr "LUN"
 msgid "Main"
 msgstr "Principal"
 
-#, fuzzy
 msgid "Main navigation"
-msgstr "Animación"
+msgstr "Navegación principal"
 
 msgid "Make draft"
 msgstr ""
@@ -12724,10 +12662,10 @@ msgstr "Modificado %(date)s por %(user)s"
 msgid "Modified %s"
 msgstr "Modificado %s"
 
-#, fuzzy, python-format
+#, python-format
 msgid "Modified 1 column in the dataset"
 msgid_plural "Modified %s columns in the dataset"
-msgstr[0] "Se ha modificado %s columna en el conjunto de datos"
+msgstr[0] "Se ha modificado 1 columna en el conjunto de datos"
 msgstr[1] "Se han modificado %s columnas en el conjunto de datos"
 
 msgid "Modified by"
@@ -12769,9 +12707,9 @@ msgstr "Meses %s"
 msgid "More"
 msgstr "Más"
 
-#, -ERR:PROP-NOT-FOUND-, fuzzy
+#, -ERR:PROP-NOT-FOUND-
 msgid "More Options"
-msgstr "Opciones de mapa"
+msgstr "Más opciones"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 msgid "More actions"
@@ -12789,9 +12727,8 @@ msgstr "Mover el grupo a la izquierda"
 msgid "Move group right"
 msgstr "Mover el grupo a la derecha"
 
-#, fuzzy
 msgid "Move icon"
-msgstr "Solo mover"
+msgstr "Icono de mover"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 msgid "Move mapping to this column →"
@@ -13211,9 +13148,8 @@ msgstr "No se ha seleccionado ningún filtro."
 msgid "No filters"
 msgstr "No hay filtros"
 
-#, fuzzy
 msgid "No filters applied"
-msgstr "No hay filtros"
+msgstr "No hay filtros aplicados"
 
 msgid "No filters are currently added to this dashboard."
 msgstr "Actualmente no se han añadido filtros a este panel de control."
@@ -13240,9 +13176,8 @@ msgstr "Todavía no hay grupos"
 msgid "No history yet"
 msgstr "Aún no hay historial"
 
-#, fuzzy
 msgid "No items"
-msgstr "No hay filtros"
+msgstr "No hay elementos"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 msgid "No mapping"
@@ -13251,9 +13186,8 @@ msgstr "Sin asignación"
 msgid "No matching records found"
 msgstr "No se han encontrado registros coincidentes"
 
-#, fuzzy
 msgid "No matching results found"
-msgstr "No se han encontrado registros coincidentes"
+msgstr "No se han encontrado resultados coincidentes"
 
 msgid "No multilayer deck.gl charts are currently added to this dashboard."
 msgstr ""
@@ -13520,9 +13454,8 @@ msgstr "Sin definir"
 msgid "Not equal to (≠)"
 msgstr "No es igual a (≠)"
 
-#, fuzzy
 msgid "Not found"
-msgstr "No se ha encontrado ningún gráfico"
+msgstr "No encontrado"
 
 msgid "Not in"
 msgstr "No está en"
@@ -13684,9 +13617,8 @@ msgstr "Columna numérica utilizada para calcular el histograma."
 msgid "Numerical range"
 msgstr "Intervalo numérico"
 
-#, fuzzy
 msgid "OAuth2 client information"
-msgstr "Información básica"
+msgstr "Información del cliente OAuth2"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 msgid "OAuth2 tokens could not be deleted."
@@ -13860,9 +13792,8 @@ msgstr ""
 msgid "Only single queries supported"
 msgstr "Solo se admiten consultas individuales"
 
-#, fuzzy
 msgid "Only the default catalog is supported for this connection"
-msgstr "El catálogo predeterminado que debe utilizarse para la conexión."
+msgstr "Solo se admite el catálogo predeterminado para esta conexión"
 
 #, python-format
 msgid "Only the ending of secrets with at least %s characters is shown."
@@ -13919,9 +13850,8 @@ msgstr "Abrir la pestaña de la fuente de datos"
 msgid "Open JSON"
 msgstr "Abrir JSON"
 
-#, fuzzy
 msgid "Open SQL Lab in a new tab"
-msgstr "Ejecutar consulta en una nueva pestaña"
+msgstr "Abrir SQL Lab en una nueva pestaña"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 msgid "Open as new chart"
@@ -13948,7 +13878,6 @@ msgstr "Abrir filtros"
 msgid "Open in SQL Lab"
 msgstr "Abrir en SQL Lab"
 
-#, fuzzy
 msgid "Open in SQL lab"
 msgstr "Abrir en SQL Lab"
 
@@ -14266,9 +14195,8 @@ msgstr "Tamaño de la página:"
 msgid "Page length"
 msgstr "Longitud de página"
 
-#, fuzzy
 msgid "Page navigation"
-msgstr "Agregación"
+msgstr "Navegación de la página"
 
 msgid "Page not found"
 msgstr ""
@@ -14597,9 +14525,8 @@ msgstr "Anclar a la derecha"
 msgid "Pin to the result panel"
 msgstr "Anclar al panel de resultados"
 
-#, fuzzy
 msgid "Pin to top"
-msgstr "De arriba a abajo"
+msgstr "Anclar en la parte superior"
 
 msgid "Pivot Mode"
 msgstr "Modo pivote"
@@ -15082,13 +15009,11 @@ msgstr "Consulta B"
 msgid "Query History"
 msgstr "Historial de consultas"
 
-#, fuzzy
 msgid "Query State"
-msgstr "Consulta A"
+msgstr "Estado de la consulta"
 
-#, fuzzy
 msgid "Query data in SQL Lab"
-msgstr "CONSULTAR DATOS EN SQL LAB"
+msgstr "Consultar datos en SQL Lab"
 
 msgid "Query does not exist"
 msgstr "No existe esta consulta"
@@ -15120,9 +15045,8 @@ msgstr "La consulta se ha detenido"
 msgid "Query was stopped."
 msgstr "La consulta se ha detenido."
 
-#, fuzzy
 msgid "Queued"
-msgstr "consultas"
+msgstr "En cola"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 msgid "RBAC only"
@@ -15527,10 +15451,10 @@ msgstr "Se eliminó la dimensión '%s'"
 msgid "Removed '%s' metric"
 msgstr "Se eliminó la métrica '%s'"
 
-#, fuzzy, python-format
+#, python-format
 msgid "Removed 1 column from the dataset"
 msgid_plural "Removed %s columns from the dataset"
-msgstr[0] "Se ha eliminado %s columna del conjunto de datos"
+msgstr[0] "Se ha eliminado 1 columna del conjunto de datos"
 msgstr[1] "Se han eliminado %s columnas del conjunto de datos"
 
 #, python-format
@@ -15876,9 +15800,8 @@ msgstr "Restablecer estado"
 msgid "Reset to default datetime column"
 msgstr ""
 
-#, fuzzy
 msgid "Reset to default folders?"
-msgstr "Actualizar los valores predeterminados"
+msgstr "¿Restablecer las carpetas predeterminadas?"
 
 #, python-format
 msgid "Reset your %(app_name)s password"
@@ -16028,9 +15951,8 @@ msgstr ""
 msgid "Retrying"
 msgstr "Reintentando"
 
-#, fuzzy
 msgid "Return to Superset"
-msgstr "Volver a una fecha y hora específicas."
+msgstr "Volver a Superset"
 
 msgid "Return to specific datetime."
 msgstr "Volver a una fecha y hora específicas."
@@ -16075,9 +15997,8 @@ msgstr "Derecha"
 msgid "Right Axis Metric"
 msgstr "Métrica del eje derecho"
 
-#, fuzzy
 msgid "Right Panel"
-msgstr "Valor derecho"
+msgstr "Panel derecho"
 
 msgid "Right axis metric"
 msgstr "Métrica del eje derecho"
@@ -16293,9 +16214,9 @@ msgstr "Ejecutar selección"
 msgid "Running"
 msgstr "Ejecutando"
 
-#, fuzzy, python-format
+#, python-format
 msgid "Running block %(block_num)s out of %(block_count)s"
-msgstr "Ejecutando instrucción %(block_num)s de %(block_count)s"
+msgstr "Ejecutando bloque %(block_num)s de %(block_count)s"
 
 msgid ""
 "S3 location where Athena query results are stored, e.g. s3://my-bucket"
@@ -16329,19 +16250,18 @@ msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: de, sr,
 # sr_Latn]
-#, fuzzy
 msgid ""
 "SQL Lab cannot authorise a statement that could not be fully parsed. "
 "Qualify tables explicitly and avoid dynamic SQL inside stored-procedure "
 "or vendor-specific calls."
 msgstr ""
-"SQL Lab no puede autorizar una sentencia que no pudo analizarse "
-"completamente. Califique las tablas explícitamente y evite el SQL "
+"SQL Lab no puede autorizar una instrucción que no se ha podido analizar "
+"por completo. Califica las tablas de forma explícita y evita el SQL "
 "dinámico dentro de procedimientos almacenados o llamadas específicas del "
 "proveedor."
 
 msgid "SQL Lab queries"
-msgstr "Consultas de SQL Lab"
+msgstr "consultas de SQL Lab"
 
 #, python-format
 msgid ""
@@ -16380,9 +16300,8 @@ msgstr "Expresión SQL"
 msgid "SQL query"
 msgstr "Consulta SQL"
 
-#, fuzzy
 msgid "SQL was formatted"
-msgstr "Formato del eje Y"
+msgstr "Se ha formateado el SQL"
 
 msgid "SQLAlchemy URI"
 msgstr "URI de SQLAlchemy"
@@ -16751,9 +16670,8 @@ msgstr "Buscar acciones"
 msgid "Search all charts"
 msgstr "Buscar todos los gráficos"
 
-#, fuzzy
 msgid "Search all metrics & columns"
-msgstr "Buscar métricas y columnas"
+msgstr "Buscar en todas las métricas y columnas"
 
 msgid "Search box"
 msgstr "Cuadro de búsqueda"
@@ -16768,9 +16686,8 @@ msgstr "Buscar por texto de consulta"
 msgid "Search by username, name, or email"
 msgstr "Buscar por nombre de usuario, nombre o correo electrónico"
 
-#, fuzzy
 msgid "Search calculated columns by name"
-msgstr "Columnas calculadas"
+msgstr "Buscar columnas calculadas por nombre"
 
 msgid "Search charts by name, editor, or dashboard"
 msgstr "Buscar gráficos por nombre, editor o panel de control"
@@ -16778,9 +16695,8 @@ msgstr "Buscar gráficos por nombre, editor o panel de control"
 msgid "Search columns"
 msgstr "Buscar columnas"
 
-#, fuzzy
 msgid "Search columns by name"
-msgstr "Buscar columnas"
+msgstr "Buscar columnas por nombre"
 
 msgid "Search columns..."
 msgstr "Buscar columnas..."
@@ -16794,9 +16710,8 @@ msgstr ""
 msgid "Search in filters"
 msgstr "Buscar en filtros"
 
-#, fuzzy
 msgid "Search metrics by key or label"
-msgstr "Buscar métricas y columnas"
+msgstr "Buscar métricas por clave o etiqueta"
 
 msgid "Search rules"
 msgstr ""
@@ -16885,7 +16800,7 @@ msgstr "Ver "
 
 #, python-format
 msgid "See all %(tableName)s"
-msgstr "Ver todas %(tableName)s"
+msgstr "Ver %(tableName)s"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, fr, it,
 # ja, pt, pt_BR, sl, zh]
@@ -16914,9 +16829,8 @@ msgstr "Seleccionar …"
 msgid "Select All"
 msgstr "Seleccionar todo"
 
-#, fuzzy
 msgid "Select Database and Schema"
-msgstr "Seleccionar base de datos"
+msgstr "Seleccionar base de datos y esquema"
 
 msgid "Select Delivery Method"
 msgstr "Selecciona el método de entrega"
@@ -17081,9 +16995,8 @@ msgstr ""
 msgid "Select content type"
 msgstr "Selecciona el tipo de contenido"
 
-#, fuzzy
 msgid "Select currency code column"
-msgstr "Selecciona una columna"
+msgstr "Selecciona la columna del código de moneda"
 
 msgid "Select current page"
 msgstr "Seleccionar página actual"
@@ -17114,9 +17027,8 @@ msgstr ""
 msgid "Select dataset source"
 msgstr "Seleccionar fuente del conjunto de datos"
 
-#, fuzzy
 msgid "Select datetime column"
-msgstr "Selecciona una columna"
+msgstr "Selecciona una columna de fecha y hora"
 
 msgid "Select dimension"
 msgstr "Selecciona una dimensión"
@@ -17234,7 +17146,6 @@ msgstr "Seleccionar métricas guardadas"
 msgid "Select saved queries"
 msgstr "Seleccionar consultas guardadas"
 
-#, fuzzy
 msgid "Select schema"
 msgstr "Selecciona un esquema"
 
@@ -17371,19 +17282,17 @@ msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: de, sr,
 # sr_Latn]
-#, fuzzy
 msgid ""
 "Select which time grains are available in the filter control. This is a "
 "UI allow list only and does not add extra conditions to the underlying "
 "queries."
 msgstr ""
-"Selecciona qué granularidades de tiempo están disponibles en el control "
-"de filtro. Esto es solo una lista de permitidos de la interfaz de usuario"
-" y no agrega condiciones adicionales a las consultas subyacentes."
+"Selecciona qué granularidades temporales están disponibles en el control "
+"del filtro. Es solo una lista de permitidos de la interfaz de usuario y "
+"no añade condiciones a las consultas subyacentes."
 
-#, fuzzy
 msgid "Selected"
-msgstr "0 seleccionado(s)"
+msgstr "Seleccionado"
 
 msgid "Selecting a database is required"
 msgstr "La selección de una base de datos es obligatoria"
@@ -17691,16 +17600,15 @@ msgid "Set up basic details, such as name and description."
 msgstr "Configura los detalles básicos, como el nombre y la descripción."
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [no refs]
-#, fuzzy
 msgid ""
 "Sets the default temporal column for this dataset. Automatically selected"
 " as the time column when building charts that require a time dimension "
 "and used in dashboard level time filters."
 msgstr ""
-"Establece la columna temporal predeterminada para este conjunto de datos."
-" Se selecciona automáticamente como columna de tiempo al construir "
+"Establece la columna temporal predeterminada de este conjunto de datos. "
+"Se selecciona automáticamente como columna de hora/fecha al crear "
 "gráficos que requieren una dimensión temporal y se usa en los filtros de "
-"tiempo a nivel de panel."
+"tiempo a nivel de panel de control."
 
 msgid ""
 "Sets the hierarchy levels of the chart. Each level is\n"
@@ -17817,9 +17725,8 @@ msgstr "Mostrar nombres de las métricas"
 msgid "Show Null Values"
 msgstr "Mostrar valores nulos"
 
-#, fuzzy
 msgid "Show SQL"
-msgstr "Mostrar registro"
+msgstr "Mostrar SQL"
 
 msgid "Show Timestamp"
 msgstr "Mostrar marca de tiempo"
@@ -18172,9 +18079,8 @@ msgstr ""
 msgid "Skip rows"
 msgstr "Omitir filas"
 
-#, fuzzy
 msgid "Skip rows is required"
-msgstr "El rol es obligatorio"
+msgstr "El número de filas omitidas es obligatorio"
 
 msgid "Skip spaces after delimiter"
 msgstr "Omitir espacios después del delimitador"
@@ -18419,9 +18325,8 @@ msgstr "Ordenar por datos"
 msgid "Sort by metric"
 msgstr "Ordenar por métrica"
 
-#, fuzzy
 msgid "Sort by original table order"
-msgstr "Orden de columna de la tabla original"
+msgstr "Ordenar según el orden original de la tabla"
 
 msgid "Sort by series"
 msgstr "Ordenar por serie"
@@ -18452,15 +18357,14 @@ msgstr "Ordenar consulta por"
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: de, sr,
 # sr_Latn]
-#, fuzzy
 msgid ""
 "Sort results by series name in ascending order. When combined with \"Sort"
 " by metric\", this acts as a tiebreaker for equal metric values. Adding "
 "this sort may reduce query performance on some databases."
 msgstr ""
-"Ordenar resultados por nombre de serie en orden ascendente. Cuando se "
-"combina con \"Ordenar por métrica\", esto actúa como criterio de "
-"desempate para valores de métrica iguales. Agregar esta clasificación "
+"Ordenar los resultados por nombre de serie en orden ascendente. Si se "
+"combina con «Ordenar por métrica», actúa como criterio de desempate "
+"cuando los valores de la métrica son iguales. Añadir esta ordenación "
 "puede reducir el rendimiento de las consultas en algunas bases de datos."
 
 msgid "Sort rows by"
@@ -18773,16 +18677,14 @@ msgstr "Sujeto"
 msgid "Subject list"
 msgstr "Lista de sujetos"
 
-#, fuzzy
 msgid "Subject type"
-msgstr "Tipo de paso"
+msgstr "Tipo de sujeto"
 
 msgid "Subjects"
 msgstr "Sujetos"
 
-#, fuzzy
 msgid "Subjects are invalid"
-msgstr "Los propietarios no son válidos"
+msgstr "Los sujetos no son válidos"
 
 msgid "Submit"
 msgstr "Enviar"
@@ -18872,9 +18774,8 @@ msgid ""
 "access, and database availability, then retry the import."
 msgstr ""
 
-#, fuzzy
 msgid "Superset docs link"
-msgstr "Gráfico Superset"
+msgstr "Enlace a la documentación de Superset"
 
 msgid "Superset encountered an error while running a command."
 msgstr "Superset ha encontrado un error al ejecutar un comando."
@@ -19037,9 +18938,8 @@ msgstr "Columnas de la tabla"
 msgid "Table name"
 msgstr "Nombre de la tabla"
 
-#, fuzzy
 msgid "Table name is required"
-msgstr "El nombre del rol es obligatorio"
+msgstr "El nombre de la tabla es obligatorio"
 
 msgid "Table name undefined"
 msgstr "No se ha definido el nombre de la tabla"
@@ -19134,17 +19034,14 @@ msgstr "Tarea"
 msgid "Task cancelled: %s"
 msgstr "Tarea cancelada: %s"
 
-#, fuzzy
 msgid "Task could not be aborted."
-msgstr "No se ha podido actualizar la etiqueta."
+msgstr "No se ha podido abortar la tarea."
 
-#, fuzzy
 msgid "Task could not be created."
-msgstr "No se ha podido crear la etiqueta."
+msgstr "No se ha podido crear la tarea."
 
-#, fuzzy
 msgid "Task could not be updated."
-msgstr "No se ha podido actualizar la etiqueta."
+msgstr "No se ha podido actualizar la tarea."
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 msgid "Task dependencies would introduce a cycle."
@@ -19152,17 +19049,15 @@ msgstr "Las dependencias de las tareas introducirían un ciclo."
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: de, sr,
 # sr_Latn]
-#, fuzzy
 msgid ""
 "Task is not abortable. The task is in progress but has not registered an "
 "abort handler."
 msgstr ""
-"La tarea no se puede abortar. La tarea está en curso pero no ha "
-"registrado un manejador de cancelación."
+"La tarea no se puede abortar. Está en curso, pero no ha registrado un "
+"controlador de cancelación."
 
-#, fuzzy
 msgid "Task parameters are invalid."
-msgstr "Los parámetros de la etiqueta no son válidos."
+msgstr "Los parámetros de la tarea no son válidos."
 
 msgid "Tasks"
 msgstr "Tareas"
@@ -19223,9 +19118,9 @@ msgstr "Parámetros de plantilla"
 msgid "Template parameters must be a valid JSON object."
 msgstr "Los parámetros de la plantilla deben ser un objeto JSON válido."
 
-#, fuzzy, python-format
+#, python-format
 msgid "Template processing error: %(error)s"
-msgstr "Error de análisis: %(error)s"
+msgstr "Error al procesar la plantilla: %(error)s"
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: fr, ru]
 #, fuzzy, python-format
@@ -19305,9 +19200,9 @@ msgstr ""
 "El operador %(op)s solo es compatible con columnas de varios valores "
 "(matrices)."
 
-#, fuzzy, python-format
+#, python-format
 msgid "The %s"
-msgstr "Recuperado %s"
+msgstr "El/La %s"
 
 #, python-format
 msgid "The %s linked to this chart may have been deleted."
@@ -20217,9 +20112,9 @@ msgstr ""
 "hora/fecha. Esto se puede utilizar para cambiar la hora UTC a la hora "
 "local."
 
-#, fuzzy, python-format
+#, python-format
 msgid "The number of results displayed is limited to %(rows)d."
-msgstr "El número de filas mostradas está limitado a %(rows)d por la consulta."
+msgstr "El número de resultados mostrados está limitado a %(rows)d."
 
 #, python-format
 msgid "The number of rows displayed is limited to %(rows)d by the dropdown."
@@ -21125,13 +21020,12 @@ msgstr "La anchura de las líneas"
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: de, sr,
 # sr_Latn]
-#, fuzzy
 msgid ""
 "The width of the lines as either a fixed value or variable width based on"
 " a metric."
 msgstr ""
-"El ancho de las líneas como valor fijo o ancho variable basado en una "
-"métrica."
+"La anchura de las líneas, como valor fijo o como anchura variable basada "
+"en una métrica."
 
 msgid "Theme"
 msgstr "Tema"
@@ -21154,9 +21048,8 @@ msgstr ""
 msgid "Theme imported"
 msgstr "Tema importado"
 
-#, fuzzy
 msgid "Theme not found."
-msgstr "No se ha encontrado la plantilla CSS."
+msgstr "No se ha encontrado el tema."
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 msgid "Theme parameters are invalid."
@@ -21165,9 +21058,8 @@ msgstr "Los parámetros del tema no son válidos."
 msgid "Themes"
 msgstr "Temas"
 
-#, fuzzy
 msgid "Themes could not be deleted."
-msgstr "No se ha podido eliminar la etiqueta."
+msgstr "No se han podido eliminar los temas."
 
 msgid "There are associated alerts or reports"
 msgstr "Hay alertas o informes asociados"
@@ -21361,11 +21253,11 @@ msgstr "Hubo un problema eliminando las reglas: %s"
 
 #, python-format
 msgid "There was an issue deleting the selected %s"
-msgstr "Ha habido un problema al eliminar los %s seleccionados"
+msgstr "Ha habido un problema al eliminar la selección de %s"
 
 #, python-format
 msgid "There was an issue deleting the selected %s: %s"
-msgstr "Ha habido un problema al eliminar el %s seleccionado: %s"
+msgstr "Ha habido un problema al eliminar la selección de %s: %s"
 
 #, python-format
 msgid "There was an issue deleting the selected annotations: %s"
@@ -21410,24 +21302,23 @@ msgstr "Ha habido un problema al eliminar: %s"
 msgid "There was an issue duplicating the %s."
 msgstr "Ha habido un problema al duplicar el %s."
 
-#, fuzzy, python-format
+#, python-format
 msgid "There was an issue duplicating the selected %s: %s"
-msgstr "Ha habido un problema al eliminar el %s seleccionado: %s"
+msgstr "Ha habido un problema al duplicar la selección de %s: %s"
 
 #, python-format
 msgid "There was an issue exporting the %s"
 msgstr "Ha habido un problema al exportar el %s"
 
-#, fuzzy, python-format
+#, python-format
 msgid "There was an issue exporting the selected %s"
-msgstr "Ha habido un problema al eliminar las plantillas seleccionadas: %s"
+msgstr "Ha habido un problema al exportar la selección de %s"
 
 msgid "There was an issue exporting the selected charts"
 msgstr "Ha habido un problema al exportar los gráficos seleccionados"
 
-#, fuzzy
 msgid "There was an issue exporting the selected dashboards"
-msgstr "Ha habido un problema al eliminar los paneles seleccionados: "
+msgstr "Ha habido un problema al exportar los paneles de control seleccionados"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, fr, it,
 # ja, pt, pt_BR, sl, zh]
@@ -21932,14 +21823,12 @@ msgstr ""
 "Esta base de datos no permite crear vistas a partir de consultas (CVAS). "
 "Ponte en contacto con tu administrador para obtener más ayuda."
 
-#, fuzzy
 msgid ""
 "This database does not allow for DDL/DML, but the query mutates data. "
 "Please contact your administrator for more assistance."
 msgstr ""
-"Esta base de datos no permite DDL/DML y la consulta no se pudo analizar "
-"para confirmar que es una consulta de solo lectura. Ponte en contacto con"
-" tu administrador para obtener más ayuda."
+"Esta base de datos no permite DDL/DML, pero la consulta modifica datos. "
+"Ponte en contacto con tu administrador para obtener más ayuda."
 
 msgid "This database is managed externally, and can't be edited in Superset"
 msgstr ""
@@ -22120,9 +22009,8 @@ msgstr ""
 msgid "This is the default dark theme"
 msgstr "Este es el tema oscuro predeterminado"
 
-#, fuzzy
 msgid "This is the default folder"
-msgstr "Actualizar los valores predeterminados"
+msgstr "Esta es la carpeta predeterminada"
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: fr, ru]
 #, fuzzy
@@ -22160,12 +22048,11 @@ msgstr "Este enlace caduca en %(duration)s (%(when)s UTC)."
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: de, sr,
 # sr_Latn]
-#, fuzzy
 msgid ""
 "This link will take you to an external website. We cannot guarantee the "
 "safety of external destinations."
 msgstr ""
-"Este enlace le llevará a un sitio web externo. No podemos garantizar la "
+"Este enlace te llevará a un sitio web externo. No podemos garantizar la "
 "seguridad de los destinos externos."
 
 msgid "This markdown component has an error."
@@ -22721,14 +22608,14 @@ msgstr "Cronología"
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: de, sr,
 # sr_Latn]
-#, fuzzy, python-format
+#, python-format
 msgid ""
 "Timeout configured (%s seconds) but no abort handler defined. Task will "
 "continue running past the timeout."
 msgstr ""
-"Tiempo de espera configurado (%s segundos) pero no se ha definido un "
-"manejador de cancelación. La tarea continuará ejecutándose después del "
-"tiempo de espera."
+"Tiempo de espera configurado (%s segundos), pero no se ha definido un "
+"controlador de cancelación. La tarea seguirá ejecutándose cuando se agote"
+" el tiempo de espera."
 
 msgid "Timeout error"
 msgstr "Error de tiempo de espera"
@@ -23351,9 +23238,8 @@ msgstr "No se ha podido analizar el SQL"
 msgid "Unable to parse the cost estimate returned by the database."
 msgstr "No se pudo analizar la estimación de coste devuelta por la base de datos."
 
-#, fuzzy
 msgid "Unable to read the file, please refresh and try again."
-msgstr "La descarga de la imagen ha fallado; actualiza e inténtalo de nuevo."
+msgstr "No se ha podido leer el archivo; actualiza e inténtalo de nuevo."
 
 msgid "Unable to retrieve dashboard colors"
 msgstr "No se han podido recuperar los colores del panel de control"
@@ -23383,11 +23269,8 @@ msgstr "Deshacer la acción"
 msgid "Undo?"
 msgstr "¿Deshacer?"
 
-#, fuzzy
 msgid "Unexpected HTTP 401 response. Check your credentials."
-msgstr ""
-"Se ha producido un error inesperado; comprueba tus registros para obtener"
-" más información"
+msgstr "Respuesta HTTP 401 inesperada. Comprueba tus credenciales."
 
 msgid "Unexpected error"
 msgstr "Error inesperado"
@@ -23572,9 +23455,8 @@ msgstr "Consulta sin título"
 msgid "Untitled tab"
 msgstr ""
 
-#, fuzzy
 msgid "Unverified"
-msgstr "Sin definir"
+msgstr "Sin verificar"
 
 #, python-format
 msgid "Up to %s"
@@ -23894,29 +23776,25 @@ msgstr ""
 msgid "Uses the first 25 values if the dimension has more."
 msgstr "Usa los primeros 25 valores si la dimensión tiene más."
 
-#, fuzzy
 msgid "Valid SQL expression"
-msgstr "Expresión SQL"
+msgstr "Expresión SQL válida"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [no refs]
 msgid "Validate against data"
 msgstr "Validar con los datos"
 
-#, fuzzy
 msgid "Validate query"
-msgstr "Ver consulta"
+msgstr "Validar consulta"
 
-#, fuzzy
 msgid "Validate your expression"
-msgstr "Expresión CRON no válida"
+msgstr "Validar tu expresión"
 
 #, python-format
 msgid "Validating connectivity for %s"
 msgstr "Validando conectividad para %s"
 
-#, fuzzy
 msgid "Validating..."
-msgstr "Cargando..."
+msgstr "Validando..."
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [no refs]
 msgid "Validation inconclusive"
@@ -24345,9 +24223,8 @@ msgstr "Gráfico de cascada"
 msgid "We are unable to connect to your database."
 msgstr "No se ha podido conectar a tu base de datos."
 
-#, fuzzy
 msgid "We are working on your query"
-msgstr "Etiqueta para tu consulta"
+msgstr "Estamos trabajando en tu consulta"
 
 #, python-format
 msgid "We can't seem to resolve column \"%(column)s\" at line %(location)s."
@@ -24502,7 +24379,7 @@ msgid ""
 "filled body for increases and a hollow body for decreases."
 msgstr ""
 "Si está activado, las velas alcistas usan el color de subida y las "
-"bajistas el de bajada. Desactívelo para usar un solo color de serie, con "
+"bajistas el de bajada. Desactívalo para usar un solo color de serie, con "
 "cuerpo relleno en subidas y hueco en bajadas."
 
 msgid ""
@@ -24527,7 +24404,6 @@ msgstr ""
 "Cuando solo se proporciona una métrica primaria, se utiliza una escala de"
 " color categórica."
 
-#, fuzzy
 msgid ""
 "When specifying SQL, the datasource acts as a view. Superset will use "
 "this statement as a subquery while grouping and filtering on the "
@@ -24536,7 +24412,8 @@ msgid ""
 msgstr ""
 "Al especificar SQL, la fuente de datos actúa como una vista. Superset "
 "utilizará esta instrucción como una subconsulta mientras agrupa y filtra "
-"las consultas principales generadas."
+"las consultas principales generadas. Si modificas la consulta SQL, las "
+"columnas del conjunto de datos se sincronizarán al guardarlo."
 
 msgid ""
 "When the secondary temporal columns are filtered, apply the same filter "
@@ -25043,9 +24920,8 @@ msgid ""
 "been opened for editing."
 msgstr ""
 
-#, fuzzy
 msgid "You are editing a query from the virtual dataset "
-msgstr "Se ha eliminado 1 columna del conjunto de datos virtual"
+msgstr "Estás editando una consulta del conjunto de datos virtual "
 
 msgid ""
 "You are importing one or more charts that already exist. Overwriting "
@@ -25091,15 +24967,13 @@ msgstr ""
 "sobrescribes, podrías perder parte de tu trabajo. ¿Seguro que quieres "
 "sobrescribir?"
 
-#, fuzzy
 msgid ""
 "You are importing one or more themes that already exist. Overwriting "
 "might cause you to lose some of your work. Are you sure you want to "
 "overwrite?"
 msgstr ""
-"Estás importando uno o más conjuntos de datos que ya existen. Si los "
-"sobrescribes, podrías perder parte de tu trabajo. ¿Seguro que quieres "
-"sobrescribir?"
+"Estás importando uno o más temas que ya existen. Si los sobrescribes, "
+"podrías perder parte de tu trabajo. ¿Seguro que quieres sobrescribir?"
 
 msgid "You are not an editor of this theme - Read Only"
 msgstr "No eres editor de este tema: solo lectura"
@@ -25235,9 +25109,8 @@ msgstr ""
 msgid "You do not have permission to open this page."
 msgstr ""
 
-#, fuzzy
 msgid "You do not have permission to perform this operation"
-msgstr "No tienes permisos para editar este gráfico"
+msgstr "No tienes permiso para realizar esta operación"
 
 msgid "You do not have permission to read tags"
 msgstr "No tienes permisos para leer etiquetas"
@@ -25861,9 +25734,8 @@ msgstr "cambiar"
 msgid "chart"
 msgstr "gráfico"
 
-#, fuzzy
 msgid "charts"
-msgstr "Gráficos"
+msgstr "gráficos"
 
 msgid "choose WHERE or HAVING..."
 msgstr "elige WHERE o HAVING..."
@@ -25930,9 +25802,8 @@ msgstr "cumsum"
 msgid "dashboard"
 msgstr "panel de control"
 
-#, fuzzy
 msgid "dashboards"
-msgstr "Paneles de control"
+msgstr "paneles de control"
 
 msgid "data connection"
 msgstr "conexión de datos"
@@ -26229,9 +26100,8 @@ msgstr "geohash (cuadrado)"
 msgid "green — increase / red — decrease"
 msgstr "verde: aumento / rojo: disminución"
 
-#, fuzzy
 msgid "greeting"
-msgstr "Conservación de registros"
+msgstr "greeting"
 
 msgid "groupby must contain at least one column"
 msgstr ""
@@ -26339,9 +26209,8 @@ msgstr "izquierda"
 msgid "less than {min} {name}"
 msgstr "menos de {min} {name}"
 
-#, fuzzy
 msgid "locale_key"
-msgstr "Escala logarítmica"
+msgstr "locale_key"
 
 msgid "log"
 msgstr "registro"
@@ -26544,9 +26413,8 @@ msgstr "semana anterior"
 msgid "previous calendar year"
 msgstr "año anterior"
 
-#, fuzzy
 msgid "provide authorization"
-msgstr "Se requiere autorización"
+msgstr "conceder autorización"
 
 msgid "quarter"
 msgstr "trimestre"
