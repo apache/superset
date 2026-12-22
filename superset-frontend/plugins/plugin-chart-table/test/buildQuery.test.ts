@@ -24,6 +24,7 @@ import {
 } from '@superset-ui/core';
 import buildQueryCached, {
   buildQuery as buildQueryUncached,
+  cachedBuildQuery,
 } from '../src/buildQuery';
 import { TableChartFormData } from '../src/types';
 
@@ -104,35 +105,37 @@ test.each([
   );
 });
 
-test.each([TimeGranularity.DAY, TimeGranularity.MONTH, TimeGranularity.HOUR])(
-  'omits dormant semantic grain %s without changing the saved form',
-  grain => {
-    const form: TableChartFormData = {
-      ...basicFormData,
-      datasource: '2__semantic_view',
-      metrics: ['count_lifetime_orders'],
-      groupby: [],
-      time_grain_sqla: grain,
-      time_range: '2026-01-01 : 2026-02-01',
-      row_limit: 123,
-    };
-    const original = structuredClone(form);
-    Object.freeze(form.groupby);
-    Object.freeze(form.metrics);
-    Object.freeze(form);
-    const result = buildQueryUncached(form);
+test.each([
+  TimeGranularity.DAY,
+  TimeGranularity.MONTH,
+  TimeGranularity.HOUR,
+  TimeGranularity.SIX_HOURS,
+])('omits dormant semantic grain %s without changing the saved form', grain => {
+  const form: TableChartFormData = {
+    ...basicFormData,
+    datasource: '2__semantic_view',
+    metrics: ['count_lifetime_orders'],
+    groupby: [],
+    time_grain_sqla: grain,
+    time_range: '2026-01-01 : 2026-02-01',
+    row_limit: 123,
+  };
+  const original = structuredClone(form);
+  Object.freeze(form.groupby);
+  Object.freeze(form.metrics);
+  Object.freeze(form);
+  const result = buildQueryUncached(form);
 
-    expect(result.queries[0].extras).not.toHaveProperty('time_grain_sqla');
-    expect(result.queries[0]).toMatchObject({
-      columns: [],
-      metrics: ['count_lifetime_orders'],
-      time_range: form.time_range,
-      row_limit: 123,
-    });
-    expect(form).toEqual(original);
-    expect(result.form_data).toEqual(original);
-  },
-);
+  expect(result.queries[0].extras).not.toHaveProperty('time_grain_sqla');
+  expect(result.queries[0]).toMatchObject({
+    columns: [],
+    metrics: ['count_lifetime_orders'],
+    time_range: form.time_range,
+    row_limit: 123,
+  });
+  expect(form).toEqual(original);
+  expect(result.form_data).toEqual(original);
+});
 
 test('normalizes final dormant override in all semantic derived queries', () => {
   const form: TableChartFormData = {
@@ -1019,6 +1022,16 @@ describe('plugin-chart-table', () => {
         );
       });
 
+      test('keeps the requested page while a search is active', () => {
+        const formData = { ...baseFormDataWithServerPagination, slice_id: 108 };
+        const request = (currentPage: number) =>
+          buildQueryCached(formData, {
+            ownState: { ...ownState, currentPage, pageSize: 20 },
+          }).queries[0].row_offset;
+
+        expect([request(0), request(1), request(2)]).toEqual([0, 20, 40]);
+      });
+
       test('does not include search filter when not provided', () => {
         const { queries } = buildQueryCached(
           {
@@ -1108,8 +1121,7 @@ describe('plugin-chart-table', () => {
       });
 
       test('restores the full first-page row limit after a filter change reset', () => {
-        // Uncached export lets us seed cachedChanges directly; the default
-        // export overrides extras with its own closure.
+        // Uncached export lets us seed cachedChanges directly.
         const { queries } = buildQueryUncached(
           {
             ...baseFormDataWithServerPagination,
@@ -1173,6 +1185,35 @@ describe('plugin-chart-table', () => {
             }),
           }),
         );
+      });
+
+      test('compares BigInt filter values without throwing', () => {
+        // Integers outside the safe range arrive as native BigInt values
+        // (json-bigint), e.g. from a cross filter on a large ID column.
+        const { queries } = buildQueryUncached(
+          {
+            ...baseFormDataWithServerPagination,
+            slice_id: 107,
+            extra_form_data: {
+              filters: [
+                { col: 'id', op: 'IN', val: [BigInt('9007199254740993')] },
+              ],
+            },
+          },
+          {
+            ownState: { currentPage: 2, pageSize: 50 },
+            extras: {
+              cachedChanges: {
+                107: [
+                  { col: 'id', op: 'IN', val: [BigInt('9007199254740995')] },
+                ],
+              },
+            },
+            hooks: { setDataMask: jest.fn(), setCachedChanges: jest.fn() },
+          },
+        );
+
+        expect(queries[0]).toMatchObject({ row_offset: 0 });
       });
 
       test('falls back to the page size when no row limit is configured', () => {
@@ -1252,6 +1293,60 @@ test.each(['csv', 'xlsx'])(
     expect(queries[0]).toMatchObject({ row_offset: 0, row_limit: 100 });
   },
 );
+
+const pagedFormData = (value: string): TableChartFormData => ({
+  ...basicFormData,
+  query_mode: QueryMode.Aggregate,
+  groupby: ['category'],
+  metrics: ['count'],
+  server_pagination: true,
+  server_page_length: 10,
+  row_limit: 100,
+  slice_id: 201,
+  adhoc_filters: [
+    {
+      expressionType: 'SIMPLE',
+      subject: 'category',
+      operator: '==',
+      comparator: value,
+      clause: 'WHERE',
+    },
+  ],
+});
+
+const thirdPage = { ownState: { currentPage: 2, pageSize: 10 } };
+
+test('cachedBuildQuery uses a caller page reset cache and leaves its own alone', () => {
+  const build = cachedBuildQuery();
+  const hooks = { setDataMask: jest.fn(), setCachedChanges: jest.fn() };
+
+  expect(build(pagedFormData('a'), thirdPage).queries[0].row_offset).toBe(20);
+
+  const withCallerCache = build(pagedFormData('b'), {
+    ...thirdPage,
+    extras: { cachedChanges: {} },
+    hooks,
+  });
+  expect(withCallerCache.queries[0].row_offset).toBe(20);
+  expect(hooks.setDataMask).not.toHaveBeenCalled();
+  expect(hooks.setCachedChanges).not.toHaveBeenCalled();
+
+  expect(build(pagedFormData('b'), thirdPage).queries[0].row_offset).toBe(0);
+});
+
+test('cachedBuildQuery resets from a caller cache without calling the caller setDataMask', () => {
+  const setDataMask = jest.fn();
+  const { queries } = cachedBuildQuery()(pagedFormData('b'), {
+    ...thirdPage,
+    extras: {
+      cachedChanges: { 201: [{ col: 'category', op: '==', val: 'a' }] },
+    },
+    hooks: { setDataMask, setCachedChanges: jest.fn() },
+  });
+
+  expect(queries[0].row_offset).toBe(0);
+  expect(setDataMask).not.toHaveBeenCalled();
+});
 
 const pagedPercentFormData = {
   query_mode: QueryMode.Aggregate,

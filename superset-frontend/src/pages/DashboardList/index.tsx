@@ -39,6 +39,7 @@ import {
 import Subject from 'src/types/Subject';
 import { SUBJECT_OPTION_FILTER_PROPS } from 'src/features/subjects/SubjectSelectLabel';
 import { SubjectPile } from 'src/features/subjects/SubjectPile';
+import { ViewersCell } from 'src/features/subjects/ViewersCell';
 import { useListViewResource, useFavoriteStatus } from 'src/views/CRUD/hooks';
 import { useIsMobile } from 'src/hooks/useIsMobile';
 import {
@@ -59,6 +60,7 @@ import {
   ModifiedInfo,
   ImportModal as ImportModelsModal,
   ListView,
+  getListViewStateKey,
   type ListViewColumn,
   ListViewFilterOperator as FilterOperator,
   type ListViewProps,
@@ -523,9 +525,11 @@ function DashboardList(props: DashboardListProps) {
             {
               Cell: ({
                 row: {
-                  original: { viewers = [] },
+                  original: { viewers = [], published },
                 },
-              }: any) => <SubjectPile subjects={viewers} />,
+              }: any) => (
+                <ViewersCell viewers={viewers} published={published} />
+              ),
               Header: t('Viewers'),
               accessor: 'viewers',
               disableSortBy: true,
@@ -591,7 +595,7 @@ function DashboardList(props: DashboardListProps) {
                   label={t('Export')}
                   tooltip={t('Export')}
                   placement="bottom"
-                  icon={<Icons.UploadOutlined iconSize="l" />}
+                  icon={<Icons.DownloadOutlined iconSize="l" />}
                   dataTest="dashboard-row-export"
                   onClick={handleExport}
                 />
@@ -891,7 +895,7 @@ function DashboardList(props: DashboardListProps) {
           title={t('Import dashboards')}
           placement="bottomRight"
         >
-          <Icons.DownloadOutlined
+          <Icons.Import
             iconSize="l"
             data-test="import-button"
             aria-label={t('Import dashboards')}
@@ -1028,6 +1032,7 @@ function DashboardList(props: DashboardListProps) {
                 />
               )}
               <ListView<Dashboard>
+                stateStorageKey={getListViewStateKey('dashboard', user?.userId)}
                 bulkActions={bulkActions}
                 bulkSelectEnabled={bulkSelectEnabled}
                 cardSortSelectOptions={sortTypes}

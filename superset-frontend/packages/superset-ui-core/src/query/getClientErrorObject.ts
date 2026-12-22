@@ -283,28 +283,40 @@ export function getClientErrorObject(
         })
         .catch(() => {
           // fall back to reading as text
-          responseObject.text().then((errorText: any) => {
-            const { url, status, statusText, redirected, type } =
-              responseObject;
-            resolve({
-              url,
-              status,
-              statusText,
-              redirected,
-              type,
-              error: retrieveErrorMessage(errorText, responseObject),
+          const { url, status, statusText, redirected, type } = responseObject;
+          const responseSummary = { url, status, statusText, redirected, type };
+          responseObject
+            .text()
+            .then((errorText: any) => {
+              resolve({
+                ...responseSummary,
+                error: retrieveErrorMessage(errorText, responseObject),
+              });
+            })
+            .catch(() => {
+              // the body could not be read at all (e.g. the connection
+              // dropped after the headers arrived); still settle, so callers
+              // awaiting this don't hang
+              resolve({
+                ...responseSummary,
+                error:
+                  retrieveErrorMessage(statusText || '', responseObject) ||
+                  t('An error occurred'),
+              });
             });
-          });
         });
       return;
     }
 
     // fall back to Response.statusText or generic error of we cannot read the response
     let error = (response as any).statusText || (response as any).message;
+    const status = (responseObject as any)?.status ?? (response as any).status;
     if (!error) {
       // eslint-disable-next-line no-console
-      console.error('non-standard error:', response);
-      error = t('An error occurred');
+      console.error('non-standard error:', { status, response });
+      error = status
+        ? t('An error occurred (status %s)', status)
+        : t('An error occurred');
     }
     resolve({
       ...responseObject,

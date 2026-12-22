@@ -17,6 +17,7 @@
  * under the License.
  */
 import {
+  AgGridChartState,
   TimeGranularity,
   QueryFormMetric,
   ChartProps,
@@ -99,6 +100,8 @@ export interface TableChartTransformedProps<D extends DataRecord = DataRecord> {
   serverPagination: boolean;
   serverPaginationData: ServerPaginationData;
   setDataMask: SetDataMaskHook;
+  chartState?: AgGridChartState;
+  onChartStateChange?: (chartState: AgGridChartState) => void;
   isRawRecords?: boolean;
   data: D[];
   totals?: D;

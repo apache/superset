@@ -35,7 +35,7 @@ from superset.utils import json
 from superset.models.sql_lab import Query
 from superset.queries.api import QueryRestApi
 
-from tests.integration_tests.base_tests import SupersetTestCase
+from tests.integration_tests.base_tests import capture_statements, SupersetTestCase
 from tests.integration_tests.constants import ADMIN_USERNAME, GAMMA_SQLLAB_USERNAME
 
 QUERIES_FIXTURE_COUNT = 10
@@ -360,6 +360,35 @@ class TestQueryApi(SupersetTestCase):
         assert rv.status_code == 200
         data = json.loads(rv.data.decode("utf-8"))
         assert data["count"] == QUERIES_FIXTURE_COUNT
+
+    @pytest.mark.usefixtures("create_queries")
+    def test_get_list_query_statement_count_is_per_page(self):
+        """
+        Query API: Test get list does not run a statement per row
+        """
+        self.login(ADMIN_USERNAME)
+        # Keep a reference so the session does not drop and reload the database.
+        database = get_example_database()
+        page_sizes = (1, QUERIES_FIXTURE_COUNT - 1)
+
+        def get_list(page_size: int):
+            query = {
+                "page_size": page_size,
+                "filters": [
+                    {"col": "database", "opr": "rel_o_m", "value": database.id}
+                ],
+            }
+            return self.client.get(f"api/v1/query/?q={rison.dumps(query)}")
+
+        get_list(page_sizes[0])
+        counts = {}
+        for page_size in page_sizes:
+            with capture_statements() as statements:
+                rv = get_list(page_size)
+            assert rv.status_code == 200
+            assert len(json.loads(rv.data.decode("utf-8"))["result"]) == page_size
+            counts[page_size] = len(statements)
+        assert counts[page_sizes[0]] == counts[page_sizes[1]]
 
     @pytest.mark.usefixtures("create_queries")
     def test_get_list_query_order(self):
