@@ -9791,6 +9791,51 @@ def test_has_subquery(sql: str, engine: str, expected: bool) -> None:
 
 
 @pytest.mark.parametrize(
+    "sql, expected",
+    [
+        ("countIf(x IN members)", True),
+        ("countIf(x IN (members))", True),
+        ("countIf(x IN ((sch_b.members)))", True),
+        ("countIf(x GLOBAL NOT IN (members))", True),
+        ("countIf(x IN (1, 2))", False),
+        ("countIf(x IN ('a'))", False),
+        ("countIf(x IN (a, b))", False),
+        ("SELECT x FROM t ARRAY JOIN arr", False),
+        ("SELECT x FROM t LEFT ARRAY JOIN arr1, arr2", False),
+        ("SELECT x FROM t ARRAY JOIN arr WHERE x IN (members)", True),
+        # The function spellings of IN read the table the same way
+        ("countIf(`in`(x, members))", True),
+        ("countIf(notIn(x, members))", True),
+        ("countIf(globalIn(x, (sch_b.members)))", True),
+        ("countIf(globalNotIn(x, members))", True),
+        ("countIf(nullIn(x, members))", True),
+        ("countIf(notNullIn(x, members))", True),
+        ("countIf(globalNullIn(x, members))", True),
+        ("countIf(globalNotNullIn(x, members))", True),
+        ("countIf(NOTIN(x, members))", True),
+        ("countIf(`In`(x, members))", True),
+        ("countIf(notIn(x, members AS m))", True),
+        ("countIf(notIn(x, (members) AS m))", True),
+        ("countIf(notIn(x, (1, 2)))", False),
+        ("countIf(notIn(x AS y, (1, 2) AS s))", False),
+        ("countIf(notIn(x, [1, 2]))", False),
+        ("countIf(`in`(x, 1))", False),
+        ("countIf(has(x, y))", False),
+        # ... and joinGet reads the table it names
+        ("max(joinGet(sch_b.members, 'v', x))", True),
+        ("max(joinGetOrNull('sch_b.members', 'v', x))", True),
+    ],
+)
+def test_has_subquery_clickhouse_in_table(sql: str, expected: bool) -> None:
+    """
+    ClickHouse reads a lone table name after ``IN`` as a sub-query on that table,
+    with or without parentheses. A list of values is not one, and neither is an
+    array column unfolded by ``ARRAY JOIN``.
+    """
+    assert SQLStatement(sql, "clickhouse").has_subquery() == expected
+
+
+@pytest.mark.parametrize(
     "sql, engine",
     [
         # Double-quoted identifiers (#32684 — postgres dataset)
@@ -11360,6 +11405,612 @@ def test_has_mutation_in_bigquery_load_data(operation: str) -> None:
 def test_has_opaque_scripting_body(engine: str, sql: str, expected: bool) -> None:
     """Only SQL control flow with unmodeled bodies is unsafe to inspect for reruns."""
     assert SQLScript(sql, engine).has_opaque_scripting_body() is expected
+
+
+@pytest.mark.parametrize(
+    "engine, sql, expected",
+    [
+        (
+            "snowflake",
+            "SELECT * FROM TABLE(INFORMATION_SCHEMA.QUERY_HISTORY())",
+            ["TABLE(INFORMATION_SCHEMA.QUERY_HISTORY())"],
+        ),
+        (
+            "snowflake",
+            "SELECT * FROM TABLE(RESULT_SCAN('01b2'))",
+            ["TABLE(RESULT_SCAN('01b2'))"],
+        ),
+        (
+            "snowflake",
+            "SELECT * FROM t JOIN TABLE(my_udtf(1)) AS f ON TRUE",
+            ["TABLE(MY_UDTF(1)) AS f"],
+        ),
+        (
+            "postgresql",
+            "SELECT * FROM pg_ls_dir('.')",
+            ["PG_LS_DIR('.')"],
+        ),
+        (
+            "sqlite",
+            "SELECT * FROM pragma_table_info('t')",
+            ["PRAGMA_TABLE_INFO('t')"],
+        ),
+        # Through LATERAL and APPLY
+        (
+            "postgresql",
+            "SELECT * FROM t, LATERAL dblink('x', 'y') AS d(a INT)",
+            ["LATERAL DBLINK('x', 'y') AS d(a INT)"],
+        ),
+        (
+            "postgresql",
+            "SELECT * FROM t CROSS JOIN LATERAL pg_ls_dir('.') AS f",
+            ["LATERAL PG_LS_DIR('.') AS f"],
+        ),
+        ("mssql", "SELECT * FROM t CROSS APPLY dbo.fn(t.x) AS f", None),
+        ("mssql", "SELECT * FROM t OUTER APPLY OPENQUERY(lnk, 'q') AS q", None),
+        (
+            "snowflake",
+            "SELECT * FROM t, LATERAL my_udtf(t.x)",
+            ["LATERAL MY_UDTF(t.x)"],
+        ),
+        # A qualified function is never taken for a built-in
+        ("snowflake", "SELECT * FROM TABLE(sch_b.split_to_table('a', ','))", None),
+        # Snowflake built-ins that read only their arguments: system function
+        # names cannot be reused by user functions there
+        ("snowflake", "SELECT * FROM TABLE(FLATTEN(input => PARSE_JSON('[1]')))", []),
+        ("snowflake", "SELECT * FROM TABLE(SPLIT_TO_TABLE('a,b', ','))", []),
+        ("snowflake", "SELECT * FROM TABLE(GENERATOR(ROWCOUNT => 3))", []),
+        ("snowflake", "SELECT * FROM TABLE(STRTOK_SPLIT_TO_TABLE('a b', ' '))", []),
+        ("snowflake", "SELECT * FROM TABLE(flatten(input => PARSE_JSON('[1]')))", []),
+        # ... matched as written: sqlglot parses EXPLODE and quoted names alike,
+        # and Snowflake can resolve those to a user function
+        ("snowflake", "SELECT * FROM TABLE(EXPLODE(input => PARSE_JSON('[1]')))", None),
+        (
+            "snowflake",
+            "SELECT * FROM TABLE(\"explode\"(input => PARSE_JSON('[1]')))",
+            None,
+        ),
+        (
+            "snowflake",
+            "SELECT * FROM TABLE(\"FLATTEN\"(input => PARSE_JSON('[1]')))",
+            None,
+        ),
+        ("snowflake", "SELECT * FROM TABLE(\"split_to_table\"('a,b', ','))", None),
+        ("snowflake", 'SELECT * FROM t, LATERAL "explode"(input => t.tags)', None),
+        # ... and only while no argument reads a table
+        (
+            "snowflake",
+            "SELECT * FROM TABLE(SPLIT_TO_TABLE((SELECT s FROM sch_b.t), ','))",
+            None,
+        ),
+        (
+            "snowflake",
+            "SELECT * FROM TABLE(STRTOK_SPLIT_TO_TABLE((SELECT s FROM sch_b.t), ','))",
+            None,
+        ),
+        (
+            "snowflake",
+            "SELECT * FROM TABLE(GENERATOR("
+            "ROWCOUNT => (SELECT COUNT(*) FROM sch_b.t)))",
+            None,
+        ),
+        # Every argument counts, not only the first: Snowflake accepts a
+        # sub-query for TIMELIMIT as well as for ROWCOUNT.
+        (
+            "snowflake",
+            "SELECT * FROM TABLE(GENERATOR("
+            "TIMELIMIT => (SELECT COUNT(*) FROM sch_b.t)))",
+            None,
+        ),
+        (
+            "snowflake",
+            "SELECT * FROM TABLE(GENERATOR("
+            "ROWCOUNT => 3, TIMELIMIT => (SELECT COUNT(*) FROM sch_b.t)))",
+            None,
+        ),
+        (
+            "snowflake",
+            "SELECT * FROM TABLE(FLATTEN(input => (SELECT s FROM sch_b.t)))",
+            None,
+        ),
+        (
+            "snowflake",
+            "SELECT * FROM t, LATERAL FLATTEN(input => (SELECT s FROM sch_b.t))",
+            None,
+        ),
+        (
+            "snowflake",
+            "SELECT (SELECT COUNT(*) FROM TABLE(SPLIT_TO_TABLE("
+            "(SELECT s FROM sch_b.t), ',')))",
+            None,
+        ),
+        (
+            "hive",
+            "SELECT * FROM t LATERAL VIEW EXPLODE((SELECT a FROM sch_b.t)) e AS x",
+            None,
+        ),
+        # Elsewhere a user function or overload can answer to a built-in's name,
+        # so even these are listed
+        ("postgresql", "SELECT * FROM generate_series(1, 3)", None),
+        ("postgresql", "SELECT * FROM t, LATERAL jsonb_array_elements(t.j) AS e", None),
+        ("sqlite", "SELECT * FROM json_each('[1]')", None),
+        ("duckdb", "SELECT * FROM range(3)", None),
+        ("clickhouse", "SELECT * FROM numbers(3)", None),
+        # Named tables, sub-queries and value lists
+        ("postgresql", "SELECT * FROM t, LATERAL (SELECT 1) AS s", []),
+        ("mssql", "SELECT * FROM t CROSS APPLY (SELECT 1 AS a) AS s", []),
+        ("hive", "SELECT * FROM t LATERAL VIEW EXPLODE(t.tags) e AS tag", []),
+        ("snowflake", "SELECT * FROM table_b", []),
+        ("snowflake", "SELECT * FROM IDENTIFIER('table_b')", []),
+        ("snowflake", "SELECT * FROM sch_a.IDENTIFIER('table_b')", []),
+        ("snowflake", "SELECT * FROM IDENTIFIER('Pay$roll_2')", []),
+        # A catalog-only reference leaves the schema out; it is still a name
+        ("snowflake", "SELECT * FROM db..table_b", []),
+        # ... but a quoted empty name is not one
+        ("snowflake", 'SELECT * FROM "".table_b', None),
+        ("postgresql", 'SELECT * FROM "".table_b', None),
+        ("snowflake", "SELECT * FROM t, LATERAL FLATTEN(input => t.tags)", []),
+        ("postgresql", "SELECT * FROM UNNEST(ARRAY[1, 2])", []),
+        ("bigquery", "SELECT * FROM UNNEST([1, 2])", []),
+        ("postgresql", "SELECT * FROM (VALUES (1), (2)) AS v(x)", []),
+    ],
+)
+def test_get_function_table_sources(
+    engine: str, sql: str, expected: list[str] | None
+) -> None:
+    """
+    Function-produced sources are listed; named tables, sub-queries, value lists
+    and unqualified built-ins that read only their arguments are not.
+
+    ``None`` means "listed", for SQL whose rendering varies by sqlglot version.
+    """
+    sources = SQLStatement(sql, engine).get_function_table_sources()
+    if expected is None:
+        assert sources
+    else:
+        assert sources == expected
+
+
+@pytest.mark.parametrize(
+    "engine, sql",
+    [
+        (
+            "snowflake",
+            "SELECT * FROM TABLE(SPLIT_TO_TABLE((SELECT s FROM sch_b.t), ','))",
+        ),
+        (
+            "snowflake",
+            "SELECT * FROM TABLE(STRTOK_SPLIT_TO_TABLE((SELECT s FROM sch_b.t), ','))",
+        ),
+        (
+            "snowflake",
+            "SELECT * FROM TABLE(GENERATOR("
+            "ROWCOUNT => (SELECT COUNT(*) FROM sch_b.t)))",
+        ),
+        (
+            "snowflake",
+            "SELECT * FROM TABLE(GENERATOR("
+            "TIMELIMIT => (SELECT COUNT(*) FROM sch_b.t)))",
+        ),
+        (
+            "snowflake",
+            "SELECT * FROM TABLE(GENERATOR("
+            "ROWCOUNT => 3, TIMELIMIT => (SELECT COUNT(*) FROM sch_b.t)))",
+        ),
+        (
+            "snowflake",
+            "SELECT * FROM TABLE(FLATTEN(input => (SELECT s FROM sch_b.t)))",
+        ),
+        (
+            "snowflake",
+            "SELECT (SELECT COUNT(*) FROM TABLE(SPLIT_TO_TABLE("
+            "(SELECT s FROM sch_b.t), ',')))",
+        ),
+        (
+            "snowflake",
+            "SELECT * FROM TABLE(SPLIT_TO_TABLE("
+            "(SELECT (SELECT s FROM sch_b.t)), ','))",
+        ),
+        (
+            "hive",
+            "SELECT * FROM x LATERAL VIEW EXPLODE((SELECT a FROM sch_b.t)) e AS y",
+        ),
+        ("postgresql", "SELECT * FROM t, LATERAL UNNEST((SELECT a FROM sch_b.t)) u"),
+    ],
+)
+def test_tables_in_table_function_arguments(engine: str, sql: str) -> None:
+    """A table read in a table function's arguments is listed, including where
+    sqlglot builds no scope for the sub-query passed to the function."""
+    assert Table("t", "sch_b") in SQLStatement(sql, engine).tables
+
+
+def test_cte_in_table_function_argument_is_not_a_table() -> None:
+    """A CTE named in a table function's argument resolves like any other."""
+    sql = (
+        "WITH c AS (SELECT 'a,b' AS s) "
+        "SELECT * FROM TABLE(SPLIT_TO_TABLE((SELECT s FROM c), ','))"
+    )
+    assert SQLStatement(sql, "snowflake").tables == set()
+
+
+@pytest.mark.parametrize(
+    "engine, sql, expected",
+    [
+        # Scopes miss these
+        (
+            "sqlite",
+            "SELECT MAX(col_x) FROM table_c AS q, (SELECT 1 AS one) AS q",
+            {Table("table_c")},
+        ),
+        (
+            "sqlite",
+            "WITH c AS (SELECT 1 AS one) SELECT col_x FROM table_c AS c, c",
+            {Table("table_c")},
+        ),
+        (
+            "postgresql",
+            "SELECT unnest((SELECT array_agg(s) FROM sch_b.t))",
+            {Table("t", "sch_b")},
+        ),
+        (
+            "postgresql",
+            "SELECT * FROM people, LATERAL UNNEST((SELECT a FROM table_c)) u "
+            "UNION ALL (WITH table_c AS (SELECT 1) SELECT * FROM table_c)",
+            {Table("table_c")},
+        ),
+        (
+            "clickhouse",
+            "SELECT countIf(x IN sch_b.members)",
+            {Table("members", "sch_b")},
+        ),
+        ("clickhouse", "SELECT countIf(x IN members)", {Table("members")}),
+        # ... and in parentheses, which ClickHouse reads the same way
+        ("clickhouse", "SELECT countIf(x IN (members))", {Table("members")}),
+        (
+            "clickhouse",
+            "SELECT countIf(x IN (sch_b.members))",
+            {Table("members", "sch_b")},
+        ),
+        ("clickhouse", "SELECT countIf(x IN ((members)))", {Table("members")}),
+        ("clickhouse", "SELECT countIf(x NOT IN (members))", {Table("members")}),
+        ("clickhouse", "SELECT countIf(x GLOBAL IN (members))", {Table("members")}),
+        ("clickhouse", "SELECT countIf((x, y) IN (members))", {Table("members")}),
+        (
+            "clickhouse",
+            "SELECT (SELECT count() FROM t WHERE x IN (sch_b.members))",
+            {Table("members", "sch_b")},
+        ),
+        # The function spellings of IN name the table as their second argument;
+        # the first stays a column
+        ("clickhouse", "SELECT countIf(`in`(x, members))", {Table("members")}),
+        ("clickhouse", "SELECT countIf(`IN`(x, (members)))", {Table("members")}),
+        (
+            "clickhouse",
+            "SELECT countIf(notIn(t.x, sch_b.members))",
+            {Table("members", "sch_b")},
+        ),
+        ("clickhouse", "SELECT countIf(globalIn(x, members))", {Table("members")}),
+        ("clickhouse", "SELECT countIf(globalNotIn(x, members))", {Table("members")}),
+        ("clickhouse", "SELECT countIf(nullIn(x, members))", {Table("members")}),
+        ("clickhouse", "SELECT countIf(notNullIn(x, members))", {Table("members")}),
+        ("clickhouse", "SELECT countIf(globalNullIn(x, members))", {Table("members")}),
+        (
+            "clickhouse",
+            "SELECT countIf(globalNotNullIn(x, ((sch_b.members))))",
+            {Table("members", "sch_b")},
+        ),
+        ("clickhouse", "SELECT countIf(NOTIN(x, members))", {Table("members")}),
+        ("clickhouse", "SELECT countIf(GlobalNotIn(x, members))", {Table("members")}),
+        (
+            "clickhouse",
+            "SELECT countIf(notIn((x, y), members))",
+            {Table("members")},
+        ),
+        (
+            "clickhouse",
+            "SELECT (SELECT count() FROM t WHERE notIn(x, sch_b.members))",
+            {Table("members", "sch_b")},
+        ),
+        (
+            "clickhouse",
+            "SELECT (SELECT count() FROM t WHERE x IN "
+            "(SELECT y FROM t WHERE globalIn(y, sch_b.members)))",
+            {Table("members", "sch_b")},
+        ),
+        # ... with an alias as well, inside or outside the parentheses
+        ("clickhouse", "SELECT countIf(notIn(x, members AS m))", {Table("members")}),
+        ("clickhouse", "SELECT countIf(notIn(x, (members AS m)))", {Table("members")}),
+        ("clickhouse", "SELECT countIf(notIn(x, (members) AS m))", {Table("members")}),
+        (
+            "clickhouse",
+            "SELECT countIf(globalIn(x, ((sch_b.members AS m) AS n)))",
+            {Table("members", "sch_b")},
+        ),
+        ("clickhouse", "SELECT max(joinGet(members AS m, 'v', x))", {Table("members")}),
+        ("clickhouse", "SELECT max(joinGet((members), 'v', x))", {Table("members")}),
+        # joinGet names the table it reads as an identifier or as a string
+        (
+            "clickhouse",
+            "SELECT max(joinGet(sch_b.members, 'v', x))",
+            {Table("members", "sch_b")},
+        ),
+        (
+            "clickhouse",
+            "SELECT max(joinGet('sch_b.members', 'v', x))",
+            {Table("members", "sch_b")},
+        ),
+        (
+            "clickhouse",
+            "SELECT max(joinGetOrNull('members', 'v', x))",
+            {Table("members")},
+        ),
+        (
+            "clickhouse",
+            "SELECT max(JOINGET(concat('mem', 'bers'), 'v', x))",
+            {Table("CONCAT('mem', 'bers')")},
+        ),
+        (
+            "snowflake",
+            "SELECT FLATTEN((SELECT ARRAY_AGG(s) FROM IDENTIFIER('table_c')))",
+            {Table("table_c")},
+        ),
+        (
+            "clickhouse",
+            "SELECT 1 FROM t ARRAY JOIN (SELECT groupArray(s) FROM sch_b.t) AS x",
+            {Table("t", "sch_b")},
+        ),
+        # Listed reads, CTEs and value lists
+        ("postgresql", "SELECT * FROM t WHERE x IN (SELECT y FROM u)", set()),
+        ("postgresql", "WITH c AS (SELECT 1) SELECT * FROM c", set()),
+        ("postgresql", "SELECT * FROM t, LATERAL (SELECT * FROM u) AS s", set()),
+        ("postgresql", "SELECT * FROM UNNEST(ARRAY[1, 2])", set()),
+        ("snowflake", "SELECT * FROM t, LATERAL FLATTEN(input => t.tags)", set()),
+        ("snowflake", "SELECT * FROM TABLE(SPLIT_TO_TABLE('a,b', ','))", set()),
+        ("hive", "SELECT * FROM t LATERAL VIEW EXPLODE(t.tags) e AS tag", set()),
+        ("clickhouse", "SELECT countIf(x IN (1, 2))", set()),
+        ("clickhouse", "SELECT countIf(x IN (1))", set()),
+        ("clickhouse", "SELECT countIf(x IN ('a'))", set()),
+        ("clickhouse", "SELECT countIf(x IN ('a', 'b'))", set()),
+        ("clickhouse", "SELECT countIf(x IN (a, b))", set()),
+        ("clickhouse", "SELECT countIf(x IN (y + 1))", set()),
+        ("clickhouse", "SELECT countIf(x IN [1, 2])", set()),
+        ("clickhouse", "SELECT countIf(notIn(x, (1, 2)))", set()),
+        ("clickhouse", "SELECT countIf(notIn(x, (a, b)))", set()),
+        ("clickhouse", "SELECT countIf(notIn(x AS y, (1, 2) AS s))", set()),
+        ("clickhouse", "SELECT countIf(notIn(x))", set()),
+        ("clickhouse", "SELECT countIf(notIn(x, a, b))", set()),
+        ("clickhouse", "SELECT countIf(globalIn(x, [1, 2]))", set()),
+        ("clickhouse", "SELECT countIf(`in`(x, 'a'))", set()),
+        ("clickhouse", "SELECT countIf(nullIn(x, y + 1))", set()),
+        ("clickhouse", "SELECT countIf(has(x, y))", set()),
+        ("clickhouse", "SELECT countIf(position(x, y) > 0)", set()),
+        ("clickhouse", "SELECT * FROM t ARRAY JOIN t.arr AS a", set()),
+        # ARRAY JOIN unfolds array columns of the table it follows, named or not
+        ("clickhouse", "SELECT * FROM t ARRAY JOIN arr", set()),
+        ("clickhouse", "SELECT * FROM t ARRAY JOIN t.arr", set()),
+        ("clickhouse", "SELECT * FROM t LEFT ARRAY JOIN arr", set()),
+        ("clickhouse", "SELECT * FROM t ARRAY JOIN arr1, arr2", set()),
+        ("clickhouse", "SELECT (SELECT count() FROM t ARRAY JOIN arr1, arr2)", set()),
+        # ... which hides no table named elsewhere in the same query
+        (
+            "clickhouse",
+            "SELECT * FROM t ARRAY JOIN arr WHERE x IN (members)",
+            {Table("members")},
+        ),
+        (
+            "clickhouse",
+            "SELECT * FROM t ARRAY JOIN arr1, arr2 WHERE x IN sch_b.members",
+            {Table("members", "sch_b")},
+        ),
+        # Only ClickHouse reads a lone name in an IN list as a table
+        ("postgresql", "SELECT count(*) FROM t WHERE x IN (members)", set()),
+        # ... and only there are these function names built in
+        ("postgresql", "SELECT count(*) FROM t WHERE notIn(x, members)", set()),
+        ("postgresql", "SELECT max(joinGet(members, 'v', x)) FROM t", set()),
+    ],
+)
+def test_get_unlisted_tables(engine: str, sql: str, expected: set[Table]) -> None:
+    """Tables named where ``tables`` does not list them as reads."""
+    assert SQLStatement(sql, engine).get_unlisted_tables() == expected
+
+
+@pytest.mark.parametrize(
+    "expression",
+    [
+        "x IN remote('h', 'db', 't')",
+        "x IN remote('h', db.t)",
+        "x IN (remoteSecure('h', 'db', 't'))",
+        "x NOT IN cluster('c', db.t)",
+        "x GLOBAL IN clusterAllReplicas('c', 'db', 't')",
+        "x IN merge('db', '^t_')",
+        "x IN numbers(10)",
+        "x IN (numbers(10))",
+        "x IN generate_series(1, 10)",
+        "x IN url('http://h/p', 'CSV', 'a String')",
+        "x IN file('p.csv', 'CSV', 'a String')",
+        "x IN s3('http://h/b/k', 'CSV')",
+        "x IN mysql('h', 'db', 't', 'u', 'p')",
+        "x IN postgresql('h', 'db', 't', 'u', 'p')",
+        "x IN sqlite('p', 't')",
+        "x IN input('a String')",
+        "x IN executable('s', 'CSV', 'a String')",
+        "x IN icebergS3('http://h/b/k')",
+        "x IN icebergAzure('c', 'k')",
+        "x IN icebergHDFS('hdfs://h/p')",
+        "x IN icebergLocal('p')",
+        "x IN icebergCluster('c', 'http://h/b/k')",
+        "x IN deltaLakeS3('http://h/b/k')",
+        "x IN deltaLakeAzure('c', 'k')",
+        "x IN deltaLakeLocal('p')",
+        "x IN deltaLakeCluster('c', 'http://h/b/k')",
+        "x IN hudiCluster('c', 'http://h/b/k')",
+        "x IN paimon('http://h/b/k')",
+        "x IN paimonS3('http://h/b/k')",
+        "x IN paimonAzure('c', 'k')",
+        "x IN paimonHDFS('hdfs://h/p')",
+        "x IN paimonLocal('p')",
+        "x IN paimonCluster('c', 'http://h/b/k')",
+        "x IN oss('http://h/b/k', 'CSV')",
+        "x IN cosn('http://h/b/k', 'CSV')",
+        "x IN mergeTreeProjection(db, t, p)",
+        "notIn(x, icebergS3('http://h/b/k'))",
+        "x IN REMOTE('h', 'db', 't')",
+        "x IN `remote`('h', 'db', 't')",
+        "x IN (remote('h', 'db', 't'), 1)",
+        "notIn(x, remote('h', 'db', 't'))",
+        "globalIn(x, (file('p.csv', 'CSV', 'a String')))",
+        "notIn(x, numbers(10) AS n)",
+        "nullIn(x, (url('http://h/p', 'CSV'), 1))",
+        "x IN (SELECT y FROM own WHERE y IN remote('h', 'db', 't'))",
+    ],
+)
+def test_clickhouse_table_function_after_in_is_a_table_read(expression: str) -> None:
+    """
+    A ClickHouse table function on the right of ``IN``, or as the second
+    argument of a function spelling of it, is treated as a table read. No dataset
+    covers what it reads, so it is listed where ``tables`` cannot list it.
+    """
+    statement: SQLStatement = SQLStatement(f"countIf({expression})", "clickhouse")
+    assert statement.has_subquery()
+    # The call is listed under its own text
+    assert any("(" in table.table for table in statement.get_unlisted_tables())
+
+
+@pytest.mark.parametrize(
+    "expression",
+    [
+        "x IN tuple(1, 2)",
+        "x IN array(1, 2)",
+        "x IN (toDate('2020-01-01'))",
+        "x IN (lower(y), 'a')",
+        "notIn(x, tuple(1, 2))",
+        "notIn(x, (toDate('2020-01-01'), toDate('2020-01-02')))",
+        "x IN [numbers, 1]",
+        "has(remote, x)",
+    ],
+)
+def test_clickhouse_value_function_after_in_reads_no_table(expression: str) -> None:
+    """A value built by a function call after ``IN`` reads no table."""
+    statement: SQLStatement = SQLStatement(f"countIf({expression})", "clickhouse")
+    assert not statement.has_subquery()
+    assert statement.get_unlisted_tables() == set()
+
+
+def test_table_function_after_in_only_on_clickhouse() -> None:
+    """Elsewhere these names are ordinary functions."""
+    statement: SQLStatement = SQLStatement(
+        "SELECT count(*) FROM own WHERE x IN (remote('h', 'db', 't'))", "postgresql"
+    )
+    assert not statement.has_subquery()
+    assert statement.get_unlisted_tables() == set()
+
+
+@pytest.mark.parametrize(
+    "expression, expected",
+    [
+        ("hasColumnInTable('sch_b', 'members', 'c')", {Table("members", "sch_b")}),
+        (
+            "hasColumnInTable('h', 'u', 'p', 'sch_b', 'members', 'c')",
+            {Table("members", "sch_b")},
+        ),
+        ("HASCOLUMNINTABLE('sch_b', 'members', 'c')", {Table("members", "sch_b")}),
+        (
+            "hasColumnInTable(('sch_b'), 'members' AS t, 'c')",
+            {Table("members", "sch_b")},
+        ),
+        (
+            "hasColumnInTable(concat('sch', '_b'), 'members', 'c')",
+            {Table("hasColumnInTable(CONCAT('sch', '_b'), 'members', 'c')")},
+        ),
+    ],
+)
+def test_clickhouse_has_column_in_table_names_a_table(
+    expression: str, expected: set[Table]
+) -> None:
+    """``hasColumnInTable`` looks into the table its arguments name."""
+    statement: SQLStatement = SQLStatement(expression, "clickhouse")
+    assert statement.has_subquery()
+    assert statement.get_unlisted_tables() == expected
+
+
+def test_clickhouse_array_join_lists_joined_tables() -> None:
+    """A table joined after an ``ARRAY JOIN`` is still listed as a read."""
+    statement: SQLStatement = SQLStatement(
+        "SELECT * FROM t ARRAY JOIN arr JOIN u ON t.id = u.id", "clickhouse"
+    )
+    assert statement.tables == {Table("t"), Table("u")}
+    assert statement.get_unlisted_tables() == set()
+
+
+@pytest.mark.parametrize(
+    "engine, sql",
+    [
+        # Snowflake: sqlglot names the table after the argument's first literal,
+        # or leaves it unnamed, while the engine reads whatever it evaluates to
+        ("snowflake", "SELECT * FROM IDENTIFIER('table' || '_b')"),
+        ("snowflake", "SELECT * FROM sch_a.IDENTIFIER('table' || '_b')"),
+        ("snowflake", "SELECT * FROM IDENTIFIER(CONCAT('table', '_b'))"),
+        ("snowflake", "SELECT * FROM IDENTIFIER($tbl)"),
+        ("snowflake", "SELECT * FROM IDENTIFIER(:tbl)"),
+        ("snowflake", "SELECT * FROM IDENTIFIER(?)"),
+        ("snowflake", "SELECT * FROM IDENTIFIER((SELECT 'table_b'))"),
+        ("snowflake", "SELECT * FROM t JOIN IDENTIFIER('table' || '_b') p ON TRUE"),
+        (
+            "snowflake",
+            "WITH c AS (SELECT * FROM IDENTIFIER('table' || '_b')) SELECT * FROM c",
+        ),
+        ("snowflake", "SELECT (SELECT COUNT(*) FROM IDENTIFIER('table' || '_b'))"),
+        # A single literal that is not one plain name: the engine reads it as a
+        # qualified or quoted name, which ``tables`` does not
+        ("snowflake", "SELECT * FROM IDENTIFIER('sch_a.table_b')"),
+        ("snowflake", "SELECT * FROM IDENTIFIER('\"Table_B\"')"),
+        ("snowflake", "SELECT * FROM IDENTIFIER('')"),
+        # A schema or catalog written as IDENTIFIER(), which ``tables`` drops
+        ("snowflake", "SELECT * FROM IDENTIFIER('sch_a').table_b"),
+        ("snowflake", "SELECT * FROM IDENTIFIER($s).table_b"),
+        ("snowflake", "SELECT * FROM cat.IDENTIFIER('sch_a').table_b"),
+        ("snowflake", "SELECT * FROM IDENTIFIER('cat').sch_a.table_b"),
+        (
+            "snowflake",
+            "WITH table_b AS (SELECT 1 AS s) SELECT s FROM IDENTIFIER('sch_a').table_b",
+        ),
+        ("databricks", "SELECT * FROM IDENTIFIER('sch_a').table_b"),
+        ("databricks", "SELECT * FROM IDENTIFIER('cat').sch_a.table_b"),
+        # Elsewhere sqlglot parses IDENTIFIER() as a function call
+        ("databricks", "SELECT * FROM IDENTIFIER('table' || '_b')"),
+        ("databricks", "SELECT * FROM IDENTIFIER(:tbl)"),
+        ("databricks", "SELECT * FROM IDENTIFIER('table_b')"),
+        ("spark", "SELECT * FROM IDENTIFIER('table' || '_b')"),
+        ("bigquery", "SELECT * FROM IDENTIFIER('table' || '_b')"),
+        ("duckdb", "SELECT * FROM query_table('table_b')"),
+    ],
+)
+def test_computed_table_name_is_a_function_source(engine: str, sql: str) -> None:
+    """A table whose name is computed when the query runs is listed with the
+    sources produced by a function, as no check can know what it reads."""
+    assert SQLStatement(sql, engine).get_function_table_sources()
+
+
+def test_snowflake_identifier_is_not_read_as_a_cte() -> None:
+    """``IDENTIFIER('<name>')`` is reported as the table it names, even where a
+    CTE has that name."""
+    sql = "WITH table_b AS (SELECT 1 AS s) SELECT s FROM IDENTIFIER('table_b')"
+    assert SQLStatement(sql, "snowflake").tables == {Table("table_b")}
+
+
+@pytest.mark.parametrize(
+    "engine, sql",
+    [
+        ("postgresql", "SELECT * FROM t CROSS JOIN LATERAL explode(t.x)"),
+        ("postgresql", 'SELECT * FROM t, LATERAL "explode"(t.x)'),
+        ("mssql", "SELECT * FROM t CROSS APPLY explode(t.x) AS f"),
+        ("databricks", "SELECT * FROM t, LATERAL explode(t.x)"),
+    ],
+)
+def test_explode_outside_lateral_view_is_a_function_source(
+    engine: str, sql: str
+) -> None:
+    assert SQLStatement(sql, engine).get_function_table_sources()
 
 
 @pytest.mark.parametrize(

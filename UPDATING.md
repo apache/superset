@@ -24,6 +24,60 @@ assists people when migrating to a new version.
 
 ## Next
 
+- With `ALLOW_ADHOC_SUBQUERY` enabled, a sub-query in a chart's custom SQL (a
+  SQL metric, SQL column, filter, or custom WHERE/HAVING clause, in a saved chart
+  as well as in Explore) may now read a table other than the chart's own dataset
+  table only if that table is a physical dataset the user can access. The
+  dataset's row level security applies to what the sub-query reads. The following
+  are refused, even for users with access to the whole database:
+  - tables that are not registered as a physical dataset;
+  - sources produced by table functions, such as Snowflake
+    `TABLE(<function>(...))`, a PostgreSQL function in `FROM` or MSSQL
+    `CROSS APPLY`. Snowflake `FLATTEN`, `SPLIT_TO_TABLE`, `STRTOK_SPLIT_TO_TABLE`
+    and `GENERATOR` (unquoted, with no sub-query in their arguments) and Hive or
+    Spark `LATERAL VIEW EXPLODE` are still allowed;
+  - a table the query names where it cannot be matched to a dataset: one whose
+    alias another source of the same query reuses; one read by a sub-query
+    passed directly to some functions, such as `UNNEST((SELECT ...))`; and, on
+    ClickHouse, a table named without a `FROM` (see the next entry; write
+    `x IN (SELECT ... FROM table)`);
+  - a table whose name is computed when the query runs, such as `IDENTIFIER()`
+    given anything but one plain name, in any part of the table's name (write
+    the name, or `IDENTIFIER('<name>')`);
+  - unqualified tables when the chart's dataset has no schema and the database
+    resolves them through a search path; qualify them with their schema.
+
+  Owning a dataset is not enough without a grant. Embedded (guest) users may
+  read only the chart's own dataset table. A chart on a virtual dataset has no
+  table of its own, so every table its sub-query reads must be an accessible
+  physical dataset, and embedded users cannot use a sub-query that reads a table
+  there. Calculated columns and metrics saved on a dataset are not checked
+  against the viewer, as before. Charts using such sub-queries are refused, for admins too. Where the
+  table is not registered, registering it as a physical dataset and granting
+  access restores the chart; the other cases need the SQL rewritten as noted
+  above.
+- On ClickHouse, a table named without a `FROM` in custom SQL now counts as a
+  sub-query: `x IN table`, `x IN (table)` with a single name in the parentheses,
+  the function spellings of `IN` such as `notIn(x, table)` and
+  `globalIn(x, table)`, `joinGet(table, ...)` and
+  `hasColumnInTable(..., 'database', 'table', 'column')`. So does one of
+  ClickHouse's documented table functions after `IN`, such as
+  `x IN remote(...)`, `x IN numbers(10)` or `notIn(x, url(...))`. This applies whether or not
+  `ALLOW_ADHOC_SUBQUERY` is enabled, and to calculated columns and metrics saved
+  on a dataset as well. With the flag off, which is the default, such an
+  expression is refused with "Custom SQL fields cannot contain sub-queries";
+  with it on, the entry above applies to a chart's custom SQL. A list of values
+  or of several names, such as `x IN (1, 2)` or `x IN (a, b)`, is unaffected.
+  `x IN (y)` with a single column name is read as a table; write `x = y`. To
+  keep reading a table this way, enable `ALLOW_ADHOC_SUBQUERY` and write
+  `x IN (SELECT ... FROM table)`. In a chart's custom SQL, a
+  table function after `IN` and `hasColumnInTable` are refused with the flag on
+  as well, since neither names its table in a `FROM` clause. `x IN tuple(...)`, `x IN array(...)` and other
+  function calls that build a value are unaffected. Dictionary reads
+  (`dictGet` and its variants, `dictHas`, `dictIsIn`) are outside this check: a
+  dictionary is an object defined on the ClickHouse server, not a table
+  registered as a dataset, so there is no dataset to match it to. It is read
+  with the grants of the database connection.
 - GTF tasks (`/api/v1/task/`) now store `changed_on` as naive UTC, like
   `started_at` and `ended_at`, instead of the writing host's local time. It is
   read from the metastore's clock. `created_on` is unchanged. On hosts whose time zone

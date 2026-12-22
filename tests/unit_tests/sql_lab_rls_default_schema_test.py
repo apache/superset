@@ -55,6 +55,14 @@ CLAUSE = "region = 'east'"
 SQL = "SELECT region, amount FROM sales"
 
 
+@pytest.fixture(autouse=True)
+def _subquery_tables_readable(mocker: MockerFixture) -> None:
+    """These tests cover how sub-query tables resolve for RLS and the denylist, for
+    a user who may read them. Table access for sub-queries is covered in
+    ``tests/unit_tests/models/adhoc_subquery_table_access_test.py``."""
+    mocker.patch("superset.models.helpers.authorize_subquery_tables")
+
+
 # The schemas on the Postgres ``search_path``, in order, without the implicit
 # ``pg_catalog`` (``current_schemas(false)``)
 SEARCH_PATH = ["public"]
