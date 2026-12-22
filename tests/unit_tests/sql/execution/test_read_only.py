@@ -265,7 +265,7 @@ def test_read_only_rechecks_the_mutator_instead_of_reusing_results(
 
 
 @pytest.mark.parametrize("read_only", [False, True])
-def test_celery_message_keeps_the_legacy_task_signature(
+def test_celery_message_preserves_mutation_count_and_read_only_payload(
     database_with_dml: Database,
     mocker: MockerFixture,
     mock_query: MagicMock,
@@ -286,7 +286,12 @@ def test_celery_message_keeps_the_legacy_task_signature(
         mock_query.id,
         {"read_only_sql": sql} if read_only else sql,
     )
-    assert delay.call_args.kwargs.keys() == {"username", "start_time"}
+    assert delay.call_args.kwargs.keys() == {
+        "username",
+        "start_time",
+        "validated_mutation_count",
+    }
+    assert delay.call_args.kwargs["validated_mutation_count"] == 0
     if read_only:
         get.assert_not_called()
     else:

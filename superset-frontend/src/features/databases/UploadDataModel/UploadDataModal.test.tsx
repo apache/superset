@@ -175,7 +175,6 @@ test('Excel renders correctly', () => {
     common.inputSchema,
   ]);
 
-  // Check elements that should NOT be visible
   expect(screen.queryByText(/csv upload/i)).not.toBeInTheDocument();
   expect(
     screen.queryByRole('combobox', { name: /choose a delimiter/i }),
@@ -201,7 +200,6 @@ test('Columnar renders correctly', () => {
     common.inputSchema,
   ]);
 
-  // Check elements that should NOT be visible
   expectElementsNotVisible([
     screen.queryByText(/csv upload/i),
     screen.queryByText(/rows/i),
@@ -247,7 +245,6 @@ test('Excel file settings render correctly', async () => {
 
   expectElementsVisible(visibleElements);
 
-  // Check elements that should NOT be visible
   expectElementsNotVisible([
     screen.queryByText('skipInitialSpace'),
     screen.queryByText('skipBlankLines'),
@@ -267,7 +264,6 @@ test('Columnar file settings render correctly', async () => {
 
   expectElementsVisible(visibleElements);
 
-  // Check elements that should NOT be visible
   expectElementsNotVisible([
     screen.queryByRole('textbox', { name: /decimal character/i }),
     screen.queryByRole('combobox', {
@@ -319,7 +315,6 @@ test('Excel columns render correctly', async () => {
 
   expectElementsVisible(visibleElements);
 
-  // Check elements that should NOT be visible
   expect(
     screen.queryByRole('textbox', { name: /Column data types/i }),
   ).not.toBeInTheDocument();
@@ -340,7 +335,6 @@ test('Columnar columns render correctly', async () => {
 
   expectElementsVisible(visibleElements);
 
-  // Check elements that should NOT be visible
   expectElementsNotVisible([
     screen.queryByRole('combobox', { name: /Choose index column/i }),
     screen.queryByRole('textbox', { name: /Column data types/i }),

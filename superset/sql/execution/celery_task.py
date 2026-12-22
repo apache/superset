@@ -161,6 +161,7 @@ def _prepare_statement_blocks(
     rendered_query: str,
     db_engine_spec: Any,
     database: Database,
+    validated_mutation_count: int | None = None,
     *,
     read_only: bool = False,
 ) -> tuple[SQLScript, list[str]]:
@@ -170,10 +171,16 @@ def _prepare_statement_blocks(
     Delegates to the shared ``build_statement_blocks`` so the sync
     (``sql_lab``) and async (this module) SQL Lab paths apply
     ``SQL_QUERY_MUTATOR``/``MUTATE_AFTER_SPLIT`` identically.
+
+    ``validated_mutation_count``: see ``build_statement_blocks``.
     """
     parsed_script = SQLScript(rendered_query, engine=db_engine_spec.engine)
     return build_statement_blocks(
-        parsed_script, db_engine_spec, database, read_only=read_only
+        parsed_script,
+        db_engine_spec,
+        database,
+        validated_mutation_count,
+        read_only=read_only,
     )
 
 
@@ -433,6 +440,7 @@ def execute_sql_task(
     rendered_query: str | ReadOnlyQuery,
     username: str | None = None,
     start_time: float | None = None,
+    validated_mutation_count: int | None = None,
     *,
     read_only: bool = False,
 ) -> dict[str, Any] | None:
@@ -446,6 +454,8 @@ def execute_sql_task(
     :param rendered_query: Pre-rendered SQL query to execute
     :param username: Username for context override
     :param start_time: Query start time for timing metrics
+    :param validated_mutation_count: see ``build_statement_blocks``; ``None``
+        for tasks enqueued before this argument existed.
     :returns: Query result payload or None
     """
     with app.test_request_context():
@@ -474,6 +484,7 @@ def execute_sql_task(
                         query_id,
                         rendered_query,
                         start_time=start_time,
+                        validated_mutation_count=validated_mutation_count,
                         on_results_key=track_results_key,
                         read_only=read_only,
                     ),
@@ -605,6 +616,7 @@ def _execute_sql_statements(
     query_id: int,
     rendered_query: str,
     start_time: float | None,
+    validated_mutation_count: int | None = None,
     on_results_key: Callable[[str], None] | None = None,
     *,
     read_only: bool = False,
@@ -612,6 +624,7 @@ def _execute_sql_statements(
     """
     Execute SQL statements and store results.
 
+    :param validated_mutation_count: see ``build_statement_blocks``
     :param on_results_key: called with the key of results stored in the results
         backend, before any metadata read or write that can fail
     """
@@ -642,7 +655,11 @@ def _execute_sql_statements(
 
     # Parse transformed SQL (with RLS, limits, etc.)
     parsed_script, blocks = _prepare_statement_blocks(
-        rendered_query, db_engine_spec, database, read_only=read_only
+        rendered_query,
+        db_engine_spec,
+        database,
+        validated_mutation_count,
+        read_only=read_only,
     )
     writes = parsed_script.has_mutation() or query.select_as_cta
 

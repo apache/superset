@@ -801,31 +801,44 @@ def test_extract_errors_matches_all_custom_error_patterns(
         pytest.param(
             "Access Denied: Invalid credentials",
             "CONNECTION_ACCESS_DENIED_ERROR",
-            'Either the username "" or the password is incorrect.',
+            "Access Denied: Invalid credentials",
             id="access_denied",
         ),
         pytest.param(
             "Failed to establish a new connection: [Errno 8] nodename nor "
             "servname provided, or not known",
             "CONNECTION_INVALID_HOSTNAME_ERROR",
-            'The hostname "" cannot be resolved.',
+            "Failed to establish a new connection: [Errno 8] nodename nor "
+            "servname provided, or not known",
             id="invalid_hostname",
         ),
         pytest.param(
             "Failed to establish a new connection: [Errno 60] Operation timed out",
             "CONNECTION_HOST_DOWN_ERROR",
-            'The host "" might be down, and can\'t be reached on port .',
+            "Failed to establish a new connection: [Errno 60] Operation timed out",
             id="host_down",
         ),
         pytest.param(
             "Failed to establish a new connection: [Errno 61] Connection refused",
             "CONNECTION_PORT_CLOSED_ERROR",
-            'Port  on hostname "" refused the connection.',
+            "Failed to establish a new connection: [Errno 61] Connection refused",
             id="port_closed",
+        ),
+        pytest.param(
+            "HTTPConnectionPool(host='presto', port=8080): Max retries exceeded "
+            "with url: /v1/statement (Caused by NewConnectionError('<urllib3."
+            "connection.HTTPConnection object>: Failed to establish a new "
+            "connection: [Errno 61] Connection refused'))",
+            "CONNECTION_PORT_CLOSED_ERROR",
+            "HTTPConnectionPool(host='presto', port=8080): Max retries exceeded "
+            "with url: /v1/statement (Caused by NewConnectionError('<urllib3."
+            "connection.HTTPConnection object>: Failed to establish a new "
+            "connection: [Errno 61] Connection refused'))",
+            id="port_closed_urllib3_prefixed",
         ),
     ],
 )
-def test_extract_errors_without_context_blanks_missing_placeholders(
+def test_extract_errors_without_context_falls_back_to_raw_message(
     raw_message: str,
     expected_error_type: str,
     expected_message: str,
@@ -840,8 +853,9 @@ def test_extract_errors_without_context_blanks_missing_placeholders(
     assert result[0].message == expected_message
 
 
-def test_extract_errors_partial_context_keeps_known_values() -> None:
+def test_extract_errors_partial_context_falls_back_to_raw_message() -> None:
     from superset.db_engine_specs.presto import PrestoEngineSpec
+    from superset.errors import SupersetErrorType
 
     result = PrestoEngineSpec.extract_errors(
         Exception(
@@ -850,8 +864,9 @@ def test_extract_errors_partial_context_keeps_known_values() -> None:
         context={"hostname": "presto.example.com"},
     )
 
+    assert result[0].error_type == SupersetErrorType.CONNECTION_PORT_CLOSED_ERROR
     assert result[0].message == (
-        'Port  on hostname "presto.example.com" refused the connection.'
+        "Failed to establish a new connection: [Errno 61] Connection refused"
     )
 
 
@@ -1135,6 +1150,8 @@ def test_get_function_names_propagates_connection_error() -> None:
         pytest.param({"version": "0.318"}, False, id="just_below_gate"),
         pytest.param({"version": "0.319"}, True, id="exactly_at_gate"),
         pytest.param({"version": "0.400"}, True, id="above_gate"),
+        pytest.param({"version": 0.319}, False, id="numeric_float"),
+        pytest.param({"version": 319}, False, id="numeric_int"),
     ],
 )
 def test_get_allow_cost_estimate_version_gate(
@@ -1398,6 +1415,36 @@ def test_handle_cursor_cancels_when_user_stops_query(
     assert cursor.poll.call_count == 1
 
 
+def test_handle_cursor_cancels_when_query_row_was_deleted(
+    mocker: MockerFixture,
+) -> None:
+    """
+    Removing a running query from SQL Lab's history stops it and then deletes
+    its row. If the delete lands before the next poll, the worker can't read
+    STOPPED anymore, so a missing row has to cancel the query too.
+    """
+    from sqlalchemy.exc import NoResultFound
+
+    from superset.db_engine_specs.presto import PrestoEngineSpec
+
+    mock_db, query = _handle_cursor_query(mocker)
+    mock_db.session.query.return_value.filter_by.return_value.one.side_effect = (
+        NoResultFound()
+    )
+    cursor = _presto_cursor()
+    cursor.poll.side_effect = [
+        {"stats": {"state": "RUNNING", "completedSplits": 5, "totalSplits": 10}},
+    ]
+
+    # Raising (not just leaving the loop) sends every case through
+    # ``_execute_query``'s handler, which turns the missing row into a stop.
+    with pytest.raises(NoResultFound):
+        PrestoEngineSpec.handle_cursor(cursor, query)
+
+    cursor.cancel.assert_called_once_with()
+    assert cursor.poll.call_count == 1
+
+
 def test_handle_cursor_ignores_empty_stats(mocker: MockerFixture) -> None:
     from superset.db_engine_specs.presto import PrestoEngineSpec
 
@@ -1528,6 +1575,67 @@ def test_partition_query_includes_ascending_order_by_fields(
     )
 
     assert sql.rstrip().endswith("ORDER BY event_type")
+
+
+@pytest.mark.parametrize(
+    "extra, table, expected",
+    [
+        # A dot inside a quoted part of the name a partition macro was
+        # given belongs to that identifier, so both parts are quoted in
+        # the rendered query instead of reading as extra qualifiers.
+        (
+            {},
+            Table(table="my.table", schema="my.schema"),
+            'SELECT * FROM "my.schema"."my.table$partitions"',
+        ),
+        (
+            {},
+            Table(table="my.table"),
+            'SELECT * FROM "my.table$partitions"',
+        ),
+        # An embedded double quote is escaped by doubling it, so it cannot
+        # close the identifier early.
+        (
+            {},
+            Table(table='a"b', schema='c"d'),
+            'SELECT * FROM "c""d"."a""b$partitions"',
+        ),
+        # The pre-0.199 syntax quotes the same way.
+        (
+            {"version": "0.198"},
+            Table(table="my.table", schema="my.schema"),
+            'SHOW PARTITIONS FROM "my.schema"."my.table"',
+        ),
+        (
+            {"version": "0.198"},
+            Table(table='a"b', schema='c"d'),
+            'SHOW PARTITIONS FROM "c""d"."a""b"',
+        ),
+        (
+            {"version": "0.198"},
+            Table(table="my.table"),
+            'SHOW PARTITIONS FROM "my.table"',
+        ),
+    ],
+)
+def test_partition_query_quotes_schema_and_table(
+    mocker: MockerFixture,
+    extra: dict[str, str],
+    table: Table,
+    expected: str,
+) -> None:
+    from superset.db_engine_specs.presto import PrestoBaseEngineSpec
+
+    database: mock.MagicMock = mocker.MagicMock()
+    database.get_extra.return_value = extra
+
+    sql: str = PrestoBaseEngineSpec._partition_query(
+        table,
+        indexes=[{"column_names": ["ds"]}],
+        database=database,
+    )
+
+    assert expected in sql
 
 
 def test_mask_encrypted_extra() -> None:

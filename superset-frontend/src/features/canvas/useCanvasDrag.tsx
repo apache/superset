@@ -64,6 +64,8 @@ export interface RegisteredGrid {
   columns: number;
   gap: number;
   rowUnit: number;
+  /** Lays its children out one under another, each across every column. */
+  stacked?: boolean;
   /** How deeply nested, for picking the innermost grid under a pointer. */
   depth: number;
   /**
@@ -326,8 +328,17 @@ export function CanvasDragProvider({ children }: { children: ReactNode }) {
         // is measured from there too and a scroll moves neither.
         const x = origin ? clientX - origin.left : clientX;
         const y = origin ? clientY - origin.top : clientY;
+        // The canvas carries on below its last row.
+        //
+        // Every other grid is tested against its container's box, which
+        // reaches past the rows its children fill (see `bounds`). The root
+        // grid has no container, so its box stops at its content. Without
+        // this, the page below the canvas belongs to no grid at all, and a
+        // widget dragged out of a group and let go there stays in the group,
+        // which stretches down to hold it.
+        const bottom = grid.depth === 0 ? Infinity : hit.bottom;
         const over =
-          x >= hit.left && x <= hit.right && y >= hit.top && y <= hit.bottom;
+          x >= hit.left && x <= hit.right && y >= hit.top && y <= bottom;
         // The innermost wins, as it does for presses: a nested grid is always
         // inside its container's, so both match and the deeper one is meant.
         if (over && (!found || grid.depth > found.grid.depth)) {

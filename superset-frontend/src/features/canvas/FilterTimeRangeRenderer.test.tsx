@@ -114,3 +114,18 @@ test('renders the replacement control a deployment registers', () => {
     registry.set('filter.dateFilterControl', undefined);
   }
 });
+
+test('publishes a global range without a dataset and column', () => {
+  render(
+    <FilterTimeRangeRenderer
+      {...widget}
+      title="When"
+      props={{ defaultTimeRange: 'Last year' }}
+    />,
+  );
+
+  expect(screen.getByText('When')).toBeInTheDocument();
+  expect(widget.setFilterValue).toHaveBeenLastCalledWith({
+    timeRange: 'Last year',
+  });
+});
