@@ -277,6 +277,10 @@ def _prepare_samples_query(
     query_obj: QueryObject,
 ) -> QueryObject:
     datasource = _get_datasource(query_context, query_obj)
+    if not getattr(datasource, "supports_samples", True):
+        raise QueryObjectValidationError(
+            _("Samples are not available for this datasource type.")
+        )
     query_obj = copy.copy(query_obj)
     query_obj.is_timeseries = False
     query_obj.orderby = []

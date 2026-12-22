@@ -82,6 +82,14 @@ a usability aid for compatible selections, not a guarantee about each filter's
 provenance. The marker is not an authorization check; access to the datasource is
 verified separately.
 
+## Samples and drill to detail
+
+Semantic views do not expose raw rows. Explore hides the Samples tab and
+drill-to-detail actions for these sources. Chart-data API requests with
+`result_type=samples` are refused with "Samples are not available for this
+datasource type." before retrieving data, rather than reporting a provider
+dimension or filter error. Use a dataset when you need raw row samples.
+
 ## Time comparison
 
 Time comparison is not yet supported on semantic views. Remove the time shift
