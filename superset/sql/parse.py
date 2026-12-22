@@ -47,6 +47,8 @@ from sqlglot.optimizer.pushdown_predicates import (
     pushdown_predicates,
 )
 from sqlglot.optimizer.scope import (
+    _traverse_ctes,
+    _traverse_scope,
     Scope,
     ScopeType,
     traverse_scope,
@@ -4099,7 +4101,7 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
 
         transformer = transformers[method](catalog, schema, predicates, catalog_schemas)
         subquery_transformer = transformer
-        scopes = traverse_scope(self._parsed)
+        scopes = _traverse_statement_scopes(self._parsed)
         subquery_scopes: set[int] = set()
         if subquery_predicates is not None:
             subquery_transformer = transformers[method](
@@ -4881,7 +4883,7 @@ def _find_table_sources(
         return list(pseudo_query.find_all(exp.Table))
 
     try:
-        scopes = traverse_scope(statement)
+        scopes = _traverse_statement_scopes(statement)
     except OptimizeError:
         # A set operation (UNION/INTERSECT/EXCEPT) whose operand isn't a
         # query sqlglot can build a scope for (e.g. a bare predicate such as
@@ -4897,6 +4899,67 @@ def _find_table_sources(
         for scope in scopes
         for source in _find_scope_table_reads(scope, dialect, cte_forward_references)
     ]
+
+
+def _traverse_statement_scopes(statement: exp.Expression) -> list[Scope]:
+    """
+    Traverse a statement by its scopes, including the queries sqlglot leaves out.
+
+    ``traverse_scope`` doesn't descend into the rows of a ``VALUES`` list that is
+    the body of a ``LATERAL`` or the source of an ``INSERT`` or a ``CREATE TABLE
+    ... AS``, so a sub-query in one of those rows (``INSERT INTO t VALUES ((SELECT
+    ... FROM u))``) gets no scope, even though the engine runs it. Each query left
+    out is traversed here as a sub-query of the nearest scope around it, so it sees
+    the same CTEs any other sub-query written there would.
+
+    Only whole statements are completed this way. Anything else (a predicate, a
+    bare ``WITH`` clause) is left to ``traverse_scope`` alone. sqlglot has no
+    public entry point for traversing a query under an existing scope, hence the
+    two private helpers.
+
+    :param statement: The statement to traverse
+    :returns: The scopes found by ``traverse_scope``, followed by those of the
+        queries it left out
+    """
+    scopes = traverse_scope(statement)
+    if not isinstance(statement, (exp.Query, exp.DDL, exp.DML, exp.Values)):
+        return scopes
+
+    traversed = {id(scope.expression): scope for scope in scopes}
+    # breadth-first, so a query comes before the queries nested inside it
+    missed = [
+        query
+        for query in statement.find_all(exp.Select, exp.SetOperation)
+        if id(query) not in traversed
+    ]
+    if not missed:
+        return scopes
+
+    if scopes:
+        # the scope of the statement itself, which holds its CTEs
+        root = scopes[-1]
+        while root.parent:
+            root = root.parent
+    else:
+        # sqlglot stopped before reading the statement's own CTEs
+        root = Scope(statement)
+        scopes = list(_traverse_ctes(root))
+        traversed = {id(scope.expression): scope for scope in scopes}
+
+    for query in missed:
+        if id(query) in traversed:
+            continue
+        ancestor = query.parent
+        while ancestor is not None and id(ancestor) not in traversed:
+            ancestor = ancestor.parent
+        parent = traversed[id(ancestor)] if ancestor is not None else root
+        for scope in _traverse_scope(
+            parent.branch(query, scope_type=ScopeType.SUBQUERY)
+        ):
+            scopes.append(scope)
+            traversed[id(scope.expression)] = scope
+
+    return scopes
 
 
 def _find_scope_table_reads(
