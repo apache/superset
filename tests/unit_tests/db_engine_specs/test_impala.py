@@ -25,6 +25,7 @@ import pytest
 from celery.exceptions import SoftTimeLimitExceeded
 from flask import current_app
 from pytest_mock import MockerFixture
+from sqlalchemy.exc import InvalidRequestError
 
 from superset.constants import QUERY_CANCEL_KEY
 from superset.db_engine_specs.impala import (
@@ -515,6 +516,61 @@ def test_stop_while_fetching_cancels_between_result_rpcs(
     assert operation.fetches == 1
     assert cursor.calls == ["cancel_operation", "close_operation", "close"]
     assert "fetch" not in vars(operation)
+
+
+@pytest.mark.parametrize("row_deleted", [True, False])
+def test_handle_cursor_cancels_when_query_row_was_deleted(
+    app_context: None, row_deleted: bool
+) -> None:
+    """
+    Removing a running query from SQL Lab stops it, then deletes its row. If the
+    delete lands before the next poll, the missing row is the stop signal. A
+    refresh that fails while the row is still there is not one.
+    """
+    cursor = Mock()
+    cursor.status.return_value = "RUNNING_STATE"
+    cursor.get_log.return_value = ""
+    query = Mock(id=1, extra={}, status=QueryStatus.RUNNING, progress=0)
+
+    with (
+        patch.dict(current_app.config, DB_POLL_INTERVAL_SECONDS={"impala": 0}),
+        patch("superset.db_engine_specs.impala.db") as db,
+    ):
+        db.session.refresh.side_effect = InvalidRequestError("Could not refresh")
+        row = db.session.query.return_value.filter_by.return_value.one_or_none
+        row.return_value = None if row_deleted else (1,)
+        spec.handle_cursor(cursor, query)
+
+    db.session.rollback.assert_called_once_with()
+    assert cursor.cancel_operation.called is row_deleted
+
+
+def test_deleted_query_row_while_fetching_cancels_between_result_rpcs(
+    app_context: None, impala_errors: None
+) -> None:
+    """A query removed from SQL Lab while its results stream ends its fetch."""
+    operation = _Operation(_streaming_batches())
+    cursor = _StreamingCursor(operation)
+    query = Mock(id=1, extra={}, status=QueryStatus.RUNNING)
+
+    def refresh(refreshed: Mock) -> None:
+        """Another request deletes the row once the first rows have arrived."""
+        if operation.fetches:
+            raise InvalidRequestError("Could not refresh instance")
+
+    with (
+        patch.dict(current_app.config, DB_POLL_INTERVAL_SECONDS={"impala": 0}),
+        patch("superset.db_engine_specs.impala.db") as db,
+    ):
+        db.session.refresh.side_effect = refresh
+        row = db.session.query.return_value.filter_by.return_value.one_or_none
+        row.return_value = None
+        spec.handle_cursor(cursor, query)
+        with pytest.raises(ImpalaFetchStoppedError):
+            spec.fetch_data(cursor)
+
+    assert operation.fetches == 1
+    assert cursor.calls == ["cancel_operation", "close_operation", "close"]
 
 
 def test_watched_fetch_without_stop_reads_every_row(

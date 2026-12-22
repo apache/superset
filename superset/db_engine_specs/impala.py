@@ -30,6 +30,7 @@ from flask import current_app as app
 from sqlalchemy import text, types
 from sqlalchemy.engine import Engine
 from sqlalchemy.engine.reflection import Inspector
+from sqlalchemy.exc import InvalidRequestError
 
 from superset import db
 from superset.constants import QUERY_EARLY_CANCEL_KEY, TimeGrain
@@ -277,7 +278,15 @@ class ImpalaEngineSpec(BaseEngineSpec):
         A failed read rolls the session back before it propagates, so the
         failed transaction does not outlive the check and the rest of the run
         can still use the session.
+
+        Removing a running query from SQL Lab stops it, then deletes its row. If
+        the delete lands before the next check, the missing row is the only stop
+        signal left, so it counts as a stop. ``_execute_query`` treats a missing
+        row the same way, so the run still ends as stopped.
         """
+        # Read first: the commit below expires the query, and once the row is
+        # deleted, even `query.id` can't be loaded.
+        query_id = query.id
         try:
             # End the read transaction first. Under REPEATABLE READ, refreshing
             # inside one long transaction keeps returning the first snapshot,
@@ -286,11 +295,17 @@ class ImpalaEngineSpec(BaseEngineSpec):
             db.session.refresh(query)
         except TIME_LIMIT_EXCEPTIONS:
             raise
-        except Exception:
+        except Exception as ex:
             try:
                 db.session.rollback()  # pylint: disable=consider-using-transaction
             except Exception:  # pylint: disable=broad-except
                 logger.debug("Rollback after a failed stop check failed")
+            if (
+                isinstance(ex, InvalidRequestError)
+                and db.session.query(Query.id).filter_by(id=query_id).one_or_none()
+                is None
+            ):
+                return True
             raise
         # Stop was requested: either before a cancel handle was published
         # (early-cancel flag) or through SQL Lab's stop, which persists STOPPED
