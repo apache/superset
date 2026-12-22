@@ -3563,8 +3563,10 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
         passed to a scalar or table function; one whose alias another source of
         the same query reuses; and, on ClickHouse, a table named as a column, as
         in ``x IN db.table``, ``x IN (db.table)`` or ``notIn(x, db.table)``, or as
-        the first argument of ``joinGet``. A name that resolves to a CTE is left
-        out, except where no scope says so, which errs toward listing it.
+        an argument of ``joinGet`` or ``hasColumnInTable``, and a table function
+        on the right of ``IN``, listed under its own text. A name that resolves
+        to a CTE is left out, except where no scope says so, which errs toward
+        listing it.
         """
         dialect = SQLGLOT_DIALECTS.get(self.engine)
         found = [
@@ -5108,20 +5110,92 @@ CLICKHOUSE_TABLE_ARGUMENT_FUNCTIONS: frozenset[str] = frozenset(
 )
 
 
+# ClickHouse table functions, in lower case. On the right of ``IN`` one is read
+# as a table, and what it reads is not a table a dataset can cover.
+CLICKHOUSE_TABLE_FUNCTIONS: frozenset[str] = frozenset(
+    {
+        "azureblobstorage",
+        "azureblobstoragecluster",
+        "cluster",
+        "clusterallreplicas",
+        "deltalake",
+        "dictionary",
+        "executable",
+        "file",
+        "filecluster",
+        "gcs",
+        "generate_series",
+        "generaterandom",
+        "generateseries",
+        "hdfs",
+        "hdfscluster",
+        "hudi",
+        "iceberg",
+        "input",
+        "jdbc",
+        "loop",
+        "merge",
+        "mergetreeindex",
+        "mongodb",
+        "mysql",
+        "numbers",
+        "numbers_mt",
+        "odbc",
+        "postgresql",
+        "redis",
+        "remote",
+        "remotesecure",
+        "s3",
+        "s3cluster",
+        "sqlite",
+        "url",
+        "urlcluster",
+        "view",
+        "viewifpermitted",
+        "zeros",
+        "zeros_mt",
+    }
+)
+
+
+def _function_name(node: exp.Expression) -> str:
+    """
+    The name a ClickHouse function call was written with, in lower case, or an
+    empty string for a node that is not a call by name.
+    """
+    if isinstance(node, exp.Anonymous):
+        return node.name.lower()
+    if isinstance(node, exp.Func):
+        return str(node.meta.get("clickhouse_name", "")).lower()
+    return ""
+
+
 def _find_named_table_argument_reads(statement: exp.Expression) -> list[Table]:
     """
     Find the tables read by a ClickHouse function that takes the table's name as
-    its first argument, such as ``joinGet(db.t, 'value', key)``.
+    an argument: ``joinGet(db.t, 'value', key)`` as its first, and
+    ``hasColumnInTable([host, [user, [password,]]] 'db', 't', 'column')`` as the
+    two before its last.
 
     The name is an identifier or a string. Anything else is computed when the
     query runs, so it is listed under its own text, which matches no table.
     """
     tables: list[Table] = []
     for node in statement.find_all(exp.Anonymous):
-        if (
-            node.name.lower() not in CLICKHOUSE_TABLE_ARGUMENT_FUNCTIONS
-            or not node.expressions
-        ):
+        function: str = node.name.lower()
+        if function == "hascolumnintable" and len(node.expressions) >= 3:
+            schema, table = node.expressions[-3:-1]
+            if (
+                isinstance(schema, exp.Literal)
+                and schema.is_string
+                and isinstance(table, exp.Literal)
+                and table.is_string
+            ):
+                tables.append(Table(table.name, schema.name))
+            else:
+                tables.append(Table(node.sql(dialect=Dialects.CLICKHOUSE)))
+            continue
+        if function not in CLICKHOUSE_TABLE_ARGUMENT_FUNCTIONS or not node.expressions:
             continue
         name: exp.Expression = _unwrap_argument(node.expressions[0])
         if isinstance(name, exp.Column):
@@ -5151,6 +5225,28 @@ def _column_as_table(column: exp.Column) -> Table:
     return Table(column.name, column.table or None, column.args.get("db") and column.db)
 
 
+def _find_in_right_sides(statement: exp.Expression) -> list[list[exp.Expression]]:
+    """
+    List what each ClickHouse ``IN`` tests against, as the items of its right
+    side with their parentheses and aliases stripped: one item for ``x IN t``
+    and ``x IN (t)``, several for ``x IN (a, b)``. The function spellings of the
+    operator, such as ``notIn(x, t)``, are read the same way.
+    """
+    sides: list[list[exp.Expression]] = []
+    for node in statement.find_all(exp.In):
+        field: exp.Expression | None = node.args.get("field")
+        sides.append([field] if field is not None else list(node.expressions))
+    for call in statement.find_all(exp.Anonymous):
+        if call.name.lower() in CLICKHOUSE_IN_FUNCTIONS and len(call.expressions) == 2:
+            argument: exp.Expression = _unwrap_argument(call.expressions[1])
+            sides.append(
+                list(argument.expressions)
+                if isinstance(argument, exp.Tuple)
+                else [argument]
+            )
+    return [[_unwrap_argument(item) for item in side] for side in sides]
+
+
 def _find_column_table_reads(statement: exp.Expression) -> list[Table]:
     """
     Find ClickHouse tables written as a column: the right side of ``x IN t`` and
@@ -5164,29 +5260,32 @@ def _find_column_table_reads(statement: exp.Expression) -> list[Table]:
     ``joinGet(t, ...)`` reads the table it names. Their names are matched in any
     case.
 
+    A table function on the right side, as in ``x IN remote(...)``, is a read
+    too. It is listed under its own text, which matches no table. A call to any
+    other function there is a value.
+
     The names after ``ARRAY JOIN`` are array columns of the table it follows, so
     they read no table either.
     """
-    in_names: list[exp.Expression] = []
-    for node in statement.find_all(exp.In):
-        field: exp.Expression | None = node.args.get("field")
-        if field is not None:
-            in_names.append(field)
-        elif len(node.expressions) == 1:
-            in_names.append(node.expressions[0].unnest())
-    for call in statement.find_all(exp.Anonymous):
-        if call.name.lower() in CLICKHOUSE_IN_FUNCTIONS and len(call.expressions) == 2:
-            in_names.append(_unwrap_argument(call.expressions[1]))
+    sides: list[list[exp.Expression]] = _find_in_right_sides(statement)
     columns: list[exp.Column] = [
-        name for name in in_names if isinstance(name, exp.Column)
+        side[0] for side in sides if len(side) == 1 and isinstance(side[0], exp.Column)
     ] + [
         node.this
         for node in statement.find_all(exp.From, exp.Join)
         if isinstance(node.this, exp.Column) and not _is_array_join(node)
     ]
-    return [
-        _column_as_table(column) for column in columns
-    ] + _find_named_table_argument_reads(statement)
+    table_functions: list[Table] = [
+        Table(item.sql(dialect=Dialects.CLICKHOUSE))
+        for side in sides
+        for item in side
+        if _function_name(item) in CLICKHOUSE_TABLE_FUNCTIONS
+    ]
+    return (
+        [_column_as_table(column) for column in columns]
+        + table_functions
+        + _find_named_table_argument_reads(statement)
+    )
 
 
 def _find_function_argument_tables(

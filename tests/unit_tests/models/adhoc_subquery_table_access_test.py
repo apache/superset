@@ -949,6 +949,20 @@ def test_reused_alias_does_not_hide_a_table(
         ("clickhouse", "countIf(globalNotNullIn(user_id, members))"),
         ("clickhouse", "countIf(NOTIN(user_id, members))"),
         ("clickhouse", "countIf(notIn(user_id, sch_b.members AS m))"),
+        ("clickhouse", "countIf(user_id IN remote('h', 'sch_b', 'members'))"),
+        ("clickhouse", "countIf(user_id IN (cluster('c', sch_b.members)))"),
+        ("clickhouse", "countIf(user_id IN merge('sch_b', '^mem'))"),
+        ("clickhouse", "countIf(user_id IN numbers(10))"),
+        ("clickhouse", "countIf(name IN file('p.csv', 'CSV', 'a String'))"),
+        ("clickhouse", "countIf(name IN url('http://h/p', 'CSV', 'a String'))"),
+        ("clickhouse", "countIf(notIn(user_id, mysql('h', 'db', 't', 'u', 'p')))"),
+        ("clickhouse", "countIf(globalIn(user_id, (REMOTE('h', sch_b.members))))"),
+        ("clickhouse", "max(hasColumnInTable('sch_b', 'members', 'c'))"),
+        (
+            "clickhouse",
+            "MAX((SELECT count() FROM people WHERE user_id IN "
+            "remote('h', 'sch_b', 'members')))",
+        ),
         ("clickhouse", "countIf(globalIn(user_id, (members) AS m))"),
         ("clickhouse", "max(joinGet(sch_b.members, 'v', user_id))"),
         ("clickhouse", "max(joinGetOrNull('sch_b.members', 'v', user_id))"),
@@ -1037,6 +1051,10 @@ def test_unlisted_table_refused(
         "countIf(globalNotNullIn(user_id, (members)))",
         "countIf(NotIn(user_id, members))",
         "countIf(notIn(user_id, (members AS m)))",
+        "countIf(user_id IN remote('h', 'sch_b', 'members'))",
+        "countIf(user_id IN (numbers(10)))",
+        "countIf(notIn(name, file('p.csv', 'CSV', 'a String')))",
+        "max(hasColumnInTable('sch_b', 'members', 'c'))",
         "max(joinGet(sch_b.members, 'v', user_id))",
     ],
 )
@@ -1071,6 +1089,9 @@ def test_clickhouse_in_table_is_a_subquery(
         "countIf(notIn(user_id, (1, 2)))",
         "countIf(globalIn(name, ['a', 'b']))",
         "countIf(has(tags, name))",
+        "countIf(user_id IN tuple(1, 2))",
+        "countIf(day IN (toDate('2020-01-01')))",
+        "countIf(notIn(name, (lower(city), 'a')))",
     ],
 )
 def test_clickhouse_in_value_list_is_not_a_subquery(

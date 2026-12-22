@@ -11691,6 +11691,100 @@ def test_get_unlisted_tables(engine: str, sql: str, expected: set[Table]) -> Non
     assert SQLStatement(sql, engine).get_unlisted_tables() == expected
 
 
+@pytest.mark.parametrize(
+    "expression",
+    [
+        "x IN remote('h', 'db', 't')",
+        "x IN remote('h', db.t)",
+        "x IN (remoteSecure('h', 'db', 't'))",
+        "x NOT IN cluster('c', db.t)",
+        "x GLOBAL IN clusterAllReplicas('c', 'db', 't')",
+        "x IN merge('db', '^t_')",
+        "x IN numbers(10)",
+        "x IN (numbers(10))",
+        "x IN generate_series(1, 10)",
+        "x IN url('http://h/p', 'CSV', 'a String')",
+        "x IN file('p.csv', 'CSV', 'a String')",
+        "x IN s3('http://h/b/k', 'CSV')",
+        "x IN mysql('h', 'db', 't', 'u', 'p')",
+        "x IN postgresql('h', 'db', 't', 'u', 'p')",
+        "x IN sqlite('p', 't')",
+        "x IN input('a String')",
+        "x IN executable('s', 'CSV', 'a String')",
+        "x IN REMOTE('h', 'db', 't')",
+        "x IN `remote`('h', 'db', 't')",
+        "x IN (remote('h', 'db', 't'), 1)",
+        "notIn(x, remote('h', 'db', 't'))",
+        "globalIn(x, (file('p.csv', 'CSV', 'a String')))",
+        "notIn(x, numbers(10) AS n)",
+        "nullIn(x, (url('http://h/p', 'CSV'), 1))",
+        "x IN (SELECT y FROM own WHERE y IN remote('h', 'db', 't'))",
+    ],
+)
+def test_clickhouse_table_function_after_in_is_a_table_read(expression: str) -> None:
+    """
+    ClickHouse reads a table function on the right of ``IN``, or as the second
+    argument of a function spelling of it, as a table. No dataset covers what it
+    reads, so it is listed where ``tables`` cannot list it.
+    """
+    statement: SQLStatement = SQLStatement(f"countIf({expression})", "clickhouse")
+    assert statement.has_subquery()
+    assert statement.get_unlisted_tables()
+
+
+@pytest.mark.parametrize(
+    "expression",
+    [
+        "x IN tuple(1, 2)",
+        "x IN array(1, 2)",
+        "x IN (toDate('2020-01-01'))",
+        "x IN (lower(y), 'a')",
+        "notIn(x, tuple(1, 2))",
+        "notIn(x, (toDate('2020-01-01'), toDate('2020-01-02')))",
+        "x IN [numbers, 1]",
+        "has(remote, x)",
+    ],
+)
+def test_clickhouse_value_function_after_in_reads_no_table(expression: str) -> None:
+    """A value built by a function call after ``IN`` reads no table."""
+    statement: SQLStatement = SQLStatement(f"countIf({expression})", "clickhouse")
+    assert not statement.has_subquery()
+    assert statement.get_unlisted_tables() == set()
+
+
+def test_table_function_after_in_only_on_clickhouse() -> None:
+    """Elsewhere these names are ordinary functions."""
+    statement: SQLStatement = SQLStatement(
+        "SELECT count(*) FROM own WHERE x IN (remote('h', 'db', 't'))", "postgresql"
+    )
+    assert not statement.has_subquery()
+    assert statement.get_unlisted_tables() == set()
+
+
+@pytest.mark.parametrize(
+    "expression, expected",
+    [
+        ("hasColumnInTable('sch_b', 'members', 'c')", {Table("members", "sch_b")}),
+        (
+            "hasColumnInTable('h', 'u', 'p', 'sch_b', 'members', 'c')",
+            {Table("members", "sch_b")},
+        ),
+        ("HASCOLUMNINTABLE('sch_b', 'members', 'c')", {Table("members", "sch_b")}),
+        (
+            "hasColumnInTable(concat('sch', '_b'), 'members', 'c')",
+            {Table("hasColumnInTable(CONCAT('sch', '_b'), 'members', 'c')")},
+        ),
+    ],
+)
+def test_clickhouse_has_column_in_table_names_a_table(
+    expression: str, expected: set[Table]
+) -> None:
+    """``hasColumnInTable`` looks into the table its arguments name."""
+    statement: SQLStatement = SQLStatement(expression, "clickhouse")
+    assert statement.has_subquery()
+    assert statement.get_unlisted_tables() == expected
+
+
 def test_clickhouse_array_join_lists_joined_tables() -> None:
     """A table joined after an ``ARRAY JOIN`` is still listed as a read."""
     statement: SQLStatement = SQLStatement(
