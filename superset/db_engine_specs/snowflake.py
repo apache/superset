@@ -23,12 +23,13 @@ from re import Pattern
 from typing import Any, Callable, cast, Optional, TYPE_CHECKING, TypedDict
 from urllib import parse
 
+import humanize
 import sqlalchemy as sa
 from cryptography.exceptions import UnsupportedAlgorithm
 from cryptography.hazmat.backends import default_backend
 from cryptography.hazmat.primitives import serialization
 from flask import current_app as app, has_request_context
-from flask_babel import gettext as __
+from flask_babel import gettext as __, lazy_gettext as _
 from marshmallow import fields, Schema
 from sqlalchemy import text, types
 from sqlalchemy.engine.reflection import Inspector
@@ -116,6 +117,10 @@ OBJECT_DOES_NOT_EXIST_REGEX = re.compile(
 SYNTAX_ERROR_REGEX = re.compile(
     "syntax error line (?P<line>.+?) at position (?P<position>.+?) "
     "unexpected '(?P<syntax_error>.+?)'."
+)
+
+ACCOUNT_SUSPENDED_REGEX = re.compile(
+    r"account is suspended due to lack of payment method", re.IGNORECASE
 )
 
 logger = logging.getLogger(__name__)
@@ -278,6 +283,39 @@ class SnowflakeEngineSpec(PostgresBaseEngineSpec):
                     "Merge multi-line private key to one line with \\n between lines."
                 ),
             },
+            {
+                "name": "OAuth 2.0",
+                "description": (
+                    "Run each user's queries with their own Snowflake OAuth token"
+                ),
+                "requirements": (
+                    "A Snowflake custom OAuth security integration whose "
+                    "OAUTH_REDIRECT_URI is Superset's redirect URI "
+                    "(/api/v1/database/oauth2/ by default), and "
+                    "'Impersonate logged in user' turned on for the connection"
+                ),
+                "secure_extra": {
+                    "oauth2_client_info": {
+                        "id": "<client_id>",
+                        "secret": "<client_secret>",
+                        "scope": "session:role:<role> refresh_token",
+                        "authorization_request_uri": (
+                            "https://<account>.snowflakecomputing.com/oauth/authorize"
+                        ),
+                        "token_request_uri": (
+                            "https://<account>.snowflakecomputing.com"
+                            "/oauth/token-request"
+                        ),
+                    }
+                },
+                "notes": (
+                    "Enter the client details under 'OAuth2 client information' in "
+                    "the connection dialog, or configure a deployment-wide client in "
+                    "DATABASE_OAUTH2_CLIENTS['Snowflake']. Not used for queries run "
+                    "outside a web request (such as alert queries and async chart "
+                    "queries), which connect with the connection's own credentials."
+                ),
+            },
         ],
         "notes": (
             "Schema is not required in connection string. "
@@ -331,6 +369,14 @@ class SnowflakeEngineSpec(PostgresBaseEngineSpec):
                 'near "%(syntax_error)s". Then, try running your query again.'
             ),
             SupersetErrorType.SYNTAX_ERROR,
+            {},
+        ),
+        ACCOUNT_SUSPENDED_REGEX: (
+            _(
+                "This Snowflake account is suspended due to a lack of payment "
+                "method. Please contact your Snowflake account administrator."
+            ),
+            SupersetErrorType.CONNECTION_DATABASE_PERMISSIONS_ERROR,
             {},
         ),
     }
@@ -805,6 +851,75 @@ class SnowflakeEngineSpec(PostgresBaseEngineSpec):
             return False
 
         return True
+
+    @classmethod
+    def get_allow_cost_estimate(cls, extra: dict[str, Any]) -> bool:
+        """Snowflake can estimate query cost with EXPLAIN USING JSON."""
+        return True
+
+    @classmethod
+    def estimate_statement_cost(
+        cls, database: Database, statement: str, cursor: Any
+    ) -> dict[str, Any]:
+        """
+        Return the partitions and bytes Snowflake plans to scan.
+
+        ``EXPLAIN`` compiles the statement without running it, so it needs no
+        warehouse, but compilation uses Cloud Services credits. Statements
+        Snowflake cannot plan (``SHOW``, DDL) make ``EXPLAIN`` fail. ``USING
+        JSON`` returns one row with one column holding the plan, whose
+        ``GlobalStats`` sum the pruning estimates over all table scans:
+        https://docs.snowflake.com/en/sql-reference/sql/explain
+        """
+        cursor.execute(f"EXPLAIN USING JSON {statement}")
+        row = cursor.fetchone()
+        if row is None:
+            return {
+                "bytes_scanned": None,
+                "partitions_scanned": None,
+                "partitions_total": None,
+            }
+        plan = json.loads(row[0])
+        stats = plan.get("GlobalStats") if isinstance(plan, dict) else None
+        if not isinstance(stats, dict):
+            stats = {}
+        return {
+            "bytes_scanned": stats.get("bytesAssigned"),
+            "partitions_scanned": stats.get("partitionsAssigned"),
+            "partitions_total": stats.get("partitionsTotal"),
+        }
+
+    @classmethod
+    def query_cost_formatter(
+        cls, raw_cost: list[dict[str, Any]]
+    ) -> list[dict[str, str]]:
+        """
+        Show the scan estimate in readable units.
+
+        SQL Lab renders every key as a column, so the raw numbers are left out;
+        callers that need them read ``estimate_query_cost()`` before formatting.
+        Every row has the same keys, blank when Snowflake gave no estimate,
+        since the result is shown as one table.
+        """
+        cost = []
+        for row in raw_cost:
+            scanned = row.get("bytes_scanned")
+            assigned = row.get("partitions_scanned")
+            total = row.get("partitions_total")
+            cost.append(
+                {
+                    "Bytes scanned": (
+                        "" if scanned is None else humanize.naturalsize(scanned)
+                    ),
+                    "Partitions scanned": (
+                        ""
+                        if assigned is None or total is None
+                        else f"{humanize.intcomma(assigned)} of "
+                        f"{humanize.intcomma(total)}"
+                    ),
+                }
+            )
+        return cost
 
     @classmethod
     def build_sqlalchemy_uri(

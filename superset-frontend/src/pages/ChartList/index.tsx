@@ -42,6 +42,7 @@ import {
 } from 'src/views/CRUD/utils';
 import { SUBJECT_OPTION_FILTER_PROPS } from 'src/features/subjects/SubjectSelectLabel';
 import { SubjectPile } from 'src/features/subjects/SubjectPile';
+import { ViewersCell } from 'src/features/subjects/ViewersCell';
 import {
   useChartEditModal,
   useFavoriteStatus,
@@ -75,6 +76,7 @@ import {
   TagsList,
   TagType,
   ListView,
+  getListViewStateKey,
   type ListViewColumn,
   ListViewFilterOperator as FilterOperator,
   DashboardCrossLinks,
@@ -714,7 +716,7 @@ function ChartList(props: ChartListProps) {
                 row: {
                   original: { viewers = [] },
                 },
-              }: any) => <SubjectPile subjects={viewers} />,
+              }: any) => <ViewersCell viewers={viewers} />,
               Header: t('Viewers'),
               accessor: 'viewers',
               disableSortBy: true,
@@ -1207,6 +1209,7 @@ function ChartList(props: ChartListProps) {
           }
           return (
             <ListView<Chart>
+              stateStorageKey={getListViewStateKey('chart', user?.userId)}
               bulkActions={bulkActions}
               bulkSelectEnabled={bulkSelectEnabled}
               cardSortSelectOptions={sortTypes}

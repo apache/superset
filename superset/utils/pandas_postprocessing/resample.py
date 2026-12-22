@@ -361,7 +361,10 @@ def resample(  # pylint: disable=too-many-arguments
         resampled = df.resample(rule).asfreq()
         _df = resampled.copy()
         numeric_cols = resampled.select_dtypes(include="number").columns
-        _df[numeric_cols] = resampled[numeric_cols].interpolate()
+        # limit_area="inside" keeps interpolation between known points only;
+        # the pandas default also flat-fills after the last valid value,
+        # which is the separate "ffill" method's job.
+        _df[numeric_cols] = resampled[numeric_cols].interpolate(limit_area="inside")
     else:
         _df = getattr(df.resample(rule), method)()
         if method in ("ffill", "bfill"):

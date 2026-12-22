@@ -517,6 +517,8 @@ def _restore_refusal(obj: VersionedObject, ex: Exception) -> Refusal | None:
     from superset.commands.dashboard.exceptions import (
         DashboardRefreshPolicyInvalidError,
     )
+    from superset.commands.exceptions import TimeRangeLimitsRestoreError
+    from superset.time_range_limits.policy import TimeRangeLimitsUnavailableError
     from superset.versioning.restore import (
         ChartPurgedDuringRestoreError,
         MissingDatasourceError,
@@ -546,6 +548,16 @@ def _restore_refusal(obj: VersionedObject, ex: Exception) -> Refusal | None:
                 f"{error['field']}: {error['message']}" for error in ex.errors or []
             ),
         )
+    if isinstance(ex, TimeRangeLimitsRestoreError):
+        return Refusal(
+            "TimeRangeLimitsInvalid",
+            "; ".join(
+                f"{field}: {' '.join(messages)}"
+                for field, messages in ex.normalized_messages().items()
+            ),
+        )
+    if isinstance(ex, TimeRangeLimitsUnavailableError):
+        return Refusal("TimeRangeLimitsUnavailable", ex.error.message, retryable=True)
     refused: tuple[type[Exception], ...] = (
         MissingDatasourceError,
         PrunedChildHistoryError,

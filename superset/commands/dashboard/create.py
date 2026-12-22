@@ -30,6 +30,7 @@ from superset.commands.dashboard.exceptions import (
     DashboardInvalidError,
     DashboardRefreshPolicyInvalidError,
     DashboardSlugExistsValidationError,
+    DashboardTimeRangeLimitsShapeError,
 )
 from superset.commands.soft_delete_collisions import (
     raise_for_soft_deleted_slug_collision,
@@ -41,6 +42,7 @@ from superset.dashboards.refresh_policy import (
     log_refresh_policy_change,
     POLICY_KEY,
 )
+from superset.time_range_limits.policy import json_text_limits_problems
 from superset.utils import json
 from superset.utils.decorators import on_error, transaction
 
@@ -96,10 +98,20 @@ class CreateDashboardCommand(CreateMixin, BaseCommand):
             exceptions.append(DashboardSlugExistsValidationError())
 
         populate_subjects(self._properties, exceptions)
+        if json_metadata := self._properties.get("json_metadata"):
+            shape, errors = json_text_limits_problems(
+                json_metadata, None, "dashboard", "json_metadata.time_range_limits"
+            )
+            if shape:
+                raise DashboardTimeRangeLimitsShapeError(
+                    exceptions=[ValidationError(shape)]
+                )
+            if errors:
+                exceptions.append(ValidationError(errors))
 
         if exceptions:
             raise DashboardInvalidError(exceptions=exceptions)
 
         if metadata := self._properties.get("json_metadata"):
-            if errors := check_refresh_policy(json.loads(metadata)):
-                raise DashboardRefreshPolicyInvalidError(exceptions, errors)
+            if refresh_errors := check_refresh_policy(json.loads(metadata)):
+                raise DashboardRefreshPolicyInvalidError(exceptions, refresh_errors)

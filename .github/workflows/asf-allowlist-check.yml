@@ -10,7 +10,9 @@ on:
   pull_request:
     # No `paths` filter: `asf-allowlist-check` is a required status check, so it
     # must report on every PR or PRs that do not touch .github/ stay BLOCKED.
-    types: [opened, synchronize, reopened, ready_for_review]
+    # Not on ready_for_review: no job here skips drafts, and results stay
+    # on the commit, so marking a draft ready has nothing to re-check.
+    types: [opened, synchronize, reopened]
   push:
     branches:
       - "master"

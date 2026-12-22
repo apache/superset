@@ -192,7 +192,7 @@ def _resolve_role_subjects(
         openWorldHint=False,
     ),
 )
-def manage_dashboard_roles(  # noqa: C901
+async def manage_dashboard_roles(  # noqa: C901
     request: ManageDashboardRolesRequest, ctx: Context
 ) -> ManageDashboardRolesResponse:
     """
@@ -240,7 +240,7 @@ def manage_dashboard_roles(  # noqa: C901
     """
     from superset import is_feature_enabled
 
-    ctx.info(
+    await ctx.info(
         f"Managing dashboard roles: identifier={request.identifier} "
         f"add={request.add_role_ids} remove={request.remove_role_ids}"
     )
@@ -280,7 +280,7 @@ def manage_dashboard_roles(  # noqa: C901
     # would let a caller enumerate access roles via a disguised no-op
     # (e.g. "add" a role that is already assigned).
     if set(new_role_ids) == set(current_role_ids):
-        ctx.info(f"Dashboard {dashboard.id} roles unchanged; no-op request.")
+        await ctx.info(f"Dashboard {dashboard.id} roles unchanged; no-op request.")
         return ManageDashboardRolesResponse(
             dashboard_url=dashboard_url(dashboard),
             viewers_enabled=viewers_enabled,
@@ -348,7 +348,7 @@ def manage_dashboard_roles(  # noqa: C901
             error="Failed to update dashboard roles due to a database error.",
         )
 
-    ctx.info(f"Dashboard {dashboard.id} roles updated: {sorted(final_role_ids)}")
+    await ctx.info(f"Dashboard {dashboard.id} roles updated: {sorted(final_role_ids)}")
 
     return ManageDashboardRolesResponse(
         roles=roles_response,

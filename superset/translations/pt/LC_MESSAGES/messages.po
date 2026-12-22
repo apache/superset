@@ -30215,13 +30215,6 @@ msgid ""
 " view."
 msgstr ""
 
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
-# de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ro, ru, sk, sl, sr, sr_Latn, tr,
-# uk]
-#, python-format
-msgid "We have the following keys: %s"
-msgstr "Temos as seguintes chaves: %s"
-
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: de, ja, lv,
 # ru, sr, sr_Latn, tr, uk]
 msgid "We were unable to activate or deactivate this report."

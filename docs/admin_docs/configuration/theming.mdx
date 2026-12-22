@@ -92,9 +92,16 @@ THEME_DARK = {
 Setting `THEME_DARK = None`, or to an empty dict, leaves no dark theme to switch
 to, so the theme mode selector (Light / Dark / Match system) disappears from the
 navigation bar, OS preference detection is disabled, and a user who had
-previously selected dark mode is returned to light mode on their next page load.
-This takes precedence over a system dark theme set through the UI, so dark mode
-stays off even on a deployment where one was designated earlier.
+previously selected dark mode is served light on their next page load. Their
+choice is kept rather than discarded, so defining `THEME_DARK` again restores
+it. This takes precedence over a system dark theme set through the UI, so dark
+mode stays off even on a deployment where one was designated earlier.
+
+Applying a theme locally, from the lightning bolt on the Themes page, bypasses
+the theme mode, so while dark mode is off a dark theme cannot be applied that
+way either, and one applied earlier is dropped on the next page load. The
+"Clear local theme" entry stays available for any other local theme, which is
+otherwise unreachable once the theme menu is gone.
 
 ### Custom Theme Tokens
 
@@ -429,7 +436,7 @@ Or directly via the CRUD interface on the Themes page.
 ## ECharts Configuration Overrides
 
 :::note
-Available since Superset 6.0
+Available since Superset 6.1
 :::
 
 Superset provides fine-grained control over ECharts visualizations through theme-level configuration overrides. This allows you to customize the appearance and behavior of all ECharts-based charts without modifying individual chart configurations.
@@ -479,7 +486,7 @@ THEME_DEFAULT = {
         # ... other tokens
     },
     "echartsOptionsOverridesByChartType": {
-        "echarts_pie": {
+        "pie": {
             "legend": {
                 "orient": "vertical",
                 "right": 10,
@@ -500,7 +507,7 @@ THEME_DEFAULT = {
                 "end": 100
             }]
         },
-        "echarts_bubble": {
+        "bubble_v2": {
             "grid": {
                 "left": "15%",
                 "bottom": "20%"
@@ -563,7 +570,7 @@ You can also configure ECharts overrides through the theme CRUD interface:
     }
   },
   "echartsOptionsOverridesByChartType": {
-    "echarts_pie": {
+    "pie": {
       "legend": {
         "orient": "vertical",
         "right": 10
@@ -589,18 +596,18 @@ This ensures chart-specific overrides take precedence over global ones.
 Available chart types for `echartsOptionsOverridesByChartType`:
 
 - `echarts_timeseries` - Time series/line charts
-- `echarts_pie` - Pie and donut charts
-- `echarts_bubble` - Bubble/scatter charts
-- `echarts_funnel` - Funnel charts
-- `echarts_gauge` - Gauge charts
-- `echarts_radar` - Radar charts
-- `echarts_boxplot` - Box plot charts
-- `echarts_treemap` - Treemap charts
-- `echarts_sunburst` - Sunburst charts
-- `echarts_graph` - Network/graph charts
-- `echarts_sankey` - Sankey diagrams
-- `echarts_heatmap` - Heatmaps
-- `echarts_mixed_timeseries` - Mixed time series
+- `pie` - Pie and donut charts
+- `bubble_v2` - Bubble/scatter charts
+- `funnel` - Funnel charts
+- `gauge_chart` - Gauge charts
+- `radar` - Radar charts
+- `box_plot` - Box plot charts
+- `treemap_v2` - Treemap charts
+- `sunburst_v2` - Sunburst charts
+- `graph_chart` - Network/graph charts
+- `sankey_v2` - Sankey diagrams
+- `heatmap_v2` - Heatmaps
+- `mixed_timeseries` - Mixed time series
 
 ### Array Property Overrides
 
@@ -660,7 +667,7 @@ THEME_DEFAULT = {
                 }
             }
         },
-        "echarts_pie": {
+        "pie": {
             "legend": {
                 "textStyle": {
                     "fontSize": 12

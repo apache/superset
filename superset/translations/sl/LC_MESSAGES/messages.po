@@ -24870,10 +24870,6 @@ msgid ""
 " view."
 msgstr ""
 
-#, python-format
-msgid "We have the following keys: %s"
-msgstr "Imamo naslednje ključe: %s"
-
 msgid "We were unable to activate or deactivate this report."
 msgstr "Tega poročila nismo mogli aktivirati ali deaktivirati."
 

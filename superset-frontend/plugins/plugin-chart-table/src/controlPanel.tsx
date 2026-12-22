@@ -65,6 +65,7 @@ import {
   SMART_DATE_ID,
   validateMaxValue,
   validateServerPagination,
+  VizType,
   withLabel,
 } from '@superset-ui/core';
 import { GenericDataType } from '@apache-superset/core/common';
@@ -431,6 +432,17 @@ const config: ControlPanelConfig = {
               default: [],
               mapStateToProps: ({ datasource, controls }) => {
                 if (datasource?.type === DatasourceType.SemanticView) {
+                  // A viz switch first builds these controls against the
+                  // previous chart's controls, whose Columns are missing or
+                  // differ. Leave the choices unset there so the saved
+                  // Ordering is checked only against this chart's Columns.
+                  if (
+                    !controls?.all_columns ||
+                    (controls.viz_type &&
+                      controls.viz_type.value !== VizType.Table)
+                  ) {
+                    return {};
+                  }
                   return {
                     choices: semanticViewOrderByChoices(
                       controls?.all_columns?.value,
@@ -443,6 +455,10 @@ const config: ControlPanelConfig = {
                     : datasource?.columns || [],
                 };
               },
+              // Recompute the choices at render: restoring a Table from
+              // browser history builds its controls in one pass, against the
+              // previous chart's controls.
+              shouldMapStateToProps: () => true,
               visibility: isRawMode,
               resetOnHide: false,
             },

@@ -17,6 +17,8 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterator
+from contextlib import contextmanager
 from typing import Any, TYPE_CHECKING
 
 from flask import g
@@ -71,4 +73,44 @@ def set_query_context_form_data(
             ],
             "form_data": form_data,
         }
+    )
+
+
+@contextmanager
+def scoped_query_context_form_data(
+    query_context: QueryContext,
+    datasource_id: int | str,
+    datasource_type: str,
+) -> Iterator[None]:
+    """
+    Expose a programmatically-created query like a chart data API request for
+    the duration of the block, then put back whatever ``g.form_data`` held.
+
+    For callers that run several query contexts in one app context (such as
+    cache warm-up over a dashboard's charts), so one chart's fields are not
+    read by the next.
+    """
+    missing = object()
+    previous = getattr(g, "form_data", missing)
+    set_query_context_form_data(query_context, datasource_id, datasource_type)
+    try:
+        yield
+    finally:
+        if previous is missing:
+            g.pop("form_data", None)
+        else:
+            g.form_data = previous
+
+
+def set_checked_form_data(query_context: QueryContext) -> None:
+    """
+    Expose the first query the time range limits checked to the Jinja macros
+    that read the request's form data, which can carry keys the check never
+    reads.
+    """
+    from superset.time_range_limits.enforcement import first_checked_query
+
+    query = first_checked_query(query_context)
+    g.form_data_checked = (
+        _serialize_query(query, query_context.form_data or {}) if query else {}
     )

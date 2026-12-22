@@ -25,6 +25,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 from flask import Flask, g, Response
+from superset_core.semantic_layers.errors import SemanticQueryErrorCode
 
 from superset.charts.data.api import ChartDataRestApi
 from superset.charts.data.dashboard_filter_context import (
@@ -45,8 +46,10 @@ from superset.common.chart_data_timing import (
 from superset.common.query_context_factory import QueryContextFactory
 from superset.connectors.sqla.models import SqlaTable, SqlMetric, TableColumn
 from superset.constants import CACHE_DISABLED_TIMEOUT
+from superset.exceptions import QueryObjectValidationError, SupersetException
 from superset.jinja_context import ExtraCache
 from superset.models.core import Database
+from superset.semantic_layers.exceptions import SemanticLayerQueryRejectedError
 from superset.superset_typing import AdhocColumn
 from superset.utils import json
 from superset.utils.core import DatasourceType
@@ -90,6 +93,7 @@ def test_should_run_async_requires_async_mode_flag() -> None:
     qc.result_format = ChartDataResultFormat.JSON
     qc.result_type = ChartDataResultType.FULL
     qc.get_cache_timeout.return_value = 300
+    qc.limit_value_list_window = False
 
     with (
         patch("superset.charts.data.api.is_feature_enabled", return_value=True),
@@ -120,6 +124,12 @@ def test_should_run_async_requires_async_mode_flag() -> None:
         # processor resolves a fallback, so async stays available.
         qc.get_cache_timeout.return_value = None
         assert api._should_run_async({"async_mode": True}, qc) is True
+
+        # A value list the time range limits gave a window → sync: the window
+        # depends on the clock, so the task and the read-back could differ.
+        qc.limit_value_list_window = True
+        assert api._should_run_async({"async_mode": True}, qc) is False
+        qc.limit_value_list_window = False
 
         # Caching explicitly disabled → sync even when opted in (async reads from
         # the cache).
@@ -155,6 +165,7 @@ def test_should_run_async_gates_on_effective_query_result_type(
     qc.result_format = ChartDataResultFormat.JSON
     qc.result_type = ChartDataResultType.FULL
     qc.get_cache_timeout.return_value = 300
+    qc.limit_value_list_window = False
     # A query without its own result type inherits the context's.
     qc.queries = [MagicMock(result_type=rt) for rt in query_result_types]
 
@@ -186,6 +197,7 @@ def test_should_run_async_requires_subscribeable_identity() -> None:
     qc.result_format = ChartDataResultFormat.JSON
     qc.result_type = ChartDataResultType.FULL
     qc.get_cache_timeout.return_value = 300
+    qc.limit_value_list_window = False
 
     with (
         patch("superset.charts.data.api.is_feature_enabled", return_value=True),
@@ -242,6 +254,7 @@ def test_should_run_async_requires_task_read_permission() -> None:
     qc.result_format = ChartDataResultFormat.JSON
     qc.result_type = ChartDataResultType.FULL
     qc.get_cache_timeout.return_value = 300
+    qc.limit_value_list_window = False
 
     with (
         patch("superset.charts.data.api.is_feature_enabled", return_value=True),
@@ -1060,6 +1073,56 @@ def test_run_async_does_not_project_timing_onto_a_job_response(
     submit.assert_called_once_with(command.query_context, 1)
 
 
+def test_get_data_response_returns_400_for_query_object_validation_error(
+    app: SupersetApp,
+) -> None:
+    command = MagicMock()
+    command.execute.side_effect = QueryObjectValidationError(
+        "Invalid time range: start is after end"
+    )
+    api = ChartDataRestApi()
+
+    with app.test_request_context("/api/v1/chart/data"):
+        response = api._get_data_response(command)
+
+    assert response.status_code == 400
+    assert json.loads(response.get_data(as_text=True))["message"] == (
+        "Invalid time range: start is after end"
+    )
+
+
+@pytest.mark.parametrize(
+    "exception",
+    [
+        QueryObjectValidationError("Invalid time range: start is after end"),
+        ChartDataQueryFailedError("query failed"),
+        SemanticLayerQueryRejectedError(SemanticQueryErrorCode.UNSUPPORTED_QUERY),
+    ],
+)
+def test_run_async_returns_400_when_cache_lookup_rejects_the_query(
+    app: SupersetApp,
+    exception: SupersetException,
+) -> None:
+    """
+    A client-side query error raised during the cache-only lookup must surface as
+    a 400, not fall through to the generic 500 handler or enqueue async tasks.
+    """
+    command = MagicMock()
+    command.execute.side_effect = exception
+    api = ChartDataRestApi()
+
+    with (
+        app.test_request_context("/api/v1/chart/data", method="POST"),
+        patch("superset.charts.data.api.submit_chart_data_query_tasks") as submit,
+    ):
+        response = api._run_async({"force": False}, command)
+
+    assert response.status_code == 400
+    assert json.loads(response.get_data(as_text=True))["message"] == exception.message
+    command.execute.assert_called_once_with(force_cached=True)
+    submit.assert_not_called()
+
+
 def test_run_async_projects_opt_in_timing_for_a_cached_result(
     app: SupersetApp,
 ) -> None:
@@ -1614,6 +1677,61 @@ def test_create_query_context_from_form_converts_value_error_to_400() -> None:
             api._create_query_context_from_form({})
 
     assert message in str(excinfo.value)
+
+
+def test_data_returns_503_on_db_statement_timeout(app: SupersetApp) -> None:
+    """
+    An ``OperationalError`` raised while building/validating the query
+    context (e.g. a statement timeout resolving the chart/datasource via
+    ``DAO.find_by_id`` against Superset's own metadata database) must
+    surface as a typed 503, not an unhandled 500.
+    """
+    from sqlalchemy.exc import OperationalError
+
+    body = {"datasource": {"id": 1, "type": "table"}}
+    api = ChartDataRestApi()
+    data = inspect.unwrap(ChartDataRestApi.data)
+
+    with (
+        app.test_request_context("/api/v1/chart/data", method="POST", json=body),
+        patch.object(
+            ChartDataRestApi,
+            "_create_query_context_from_form",
+            side_effect=OperationalError("statement timeout", None, None),
+        ),
+        patch("superset.charts.data.api.db") as mock_db,
+    ):
+        response = data(api)
+
+    assert response.status_code == 503
+    assert "database error" in response.json["message"].lower()
+    mock_db.session.rollback.assert_called_once()
+
+
+def test_get_data_returns_503_on_chart_lookup_timeout(app: SupersetApp) -> None:
+    """
+    A statement timeout during the saved-chart lookup, which runs before the
+    query-context try-block, must also surface as a 503 and roll back the
+    aborted transaction.
+    """
+    from sqlalchemy.exc import OperationalError
+
+    api = ChartDataRestApi()
+    get_data = inspect.unwrap(ChartDataRestApi.get_data)
+
+    with (
+        app.test_request_context("/api/v1/chart/1/data/"),
+        patch.object(
+            api.datamodel,
+            "get",
+            side_effect=OperationalError("statement timeout", None, None),
+        ),
+        patch("superset.charts.data.api.db") as mock_db,
+    ):
+        response = get_data(api, 1)
+
+    assert response.status_code == 503
+    mock_db.session.rollback.assert_called_once()
 
 
 # ``security_manager`` is a proxy, so a plain ``patch`` turns ``can_access`` into

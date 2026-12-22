@@ -18,6 +18,7 @@
 from .databend import Databend
 from .db2 import DB2
 from .dremio import Dremio
+from .firebird import Firebird
 from .firebolt import Firebolt, FireboltOld
 from .hana import Hana
 from .opensearch import OpenSearch
@@ -29,6 +30,7 @@ __all__ = [
     "DB2",
     "Databend",
     "Dremio",
+    "Firebird",
     "Firebolt",
     "FireboltOld",
     "Hana",

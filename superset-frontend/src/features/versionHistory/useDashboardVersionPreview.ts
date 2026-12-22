@@ -226,6 +226,8 @@ export function useDashboardVersionPreview(uuid: string | undefined) {
   // when the preview closes. Captured once per live -> preview transition so
   // switching between previewed versions keeps the original live state.
   const liveDataMaskRef = useRef<DataMaskStateWithId | null>(null);
+  // Captured with the selections, so a link's value keeps naming the link.
+  const liveLinkTimeFiltersRef = useRef<Record<string, string>>({});
   const appliedVersionRef = useRef<string | null>(null);
   const fetchIdRef = useRef(0);
   const restoreCount = useSelector(selectVersionRestoreCount);
@@ -315,6 +317,7 @@ export function useDashboardVersionPreview(uuid: string | undefined) {
       charts: HydrateChartData[],
       dataMask: DataMaskStateWithId,
       versionPreview?: 'snapshot' | 'exit',
+      linkTimeFilters?: Record<string, string>,
     ) => {
       if (!isMountedRef.current) {
         return;
@@ -335,6 +338,7 @@ export function useDashboardVersionPreview(uuid: string | undefined) {
           chartStates: null,
           editMode: false,
           versionPreview,
+          linkTimeFilters,
         }),
       );
     };
@@ -478,6 +482,8 @@ export function useDashboardVersionPreview(uuid: string | undefined) {
           // Entering preview from the live dashboard: remember the user's
           // filter selections so closing the preview can bring them back.
           liveDataMaskRef.current = store.getState().dataMask;
+          liveLinkTimeFiltersRef.current =
+            store.getState().timeRangeLimits?.linkTimeFilters ?? {};
         }
         appliedVersionRef.current = versionUuid;
         // The snapshot renders with its own filter defaults (from its
@@ -557,9 +563,11 @@ export function useDashboardVersionPreview(uuid: string | undefined) {
           liveData.charts,
           liveDataMaskRef.current ?? {},
           'exit',
+          liveLinkTimeFiltersRef.current,
         );
       }
       liveDataMaskRef.current = null;
+      liveLinkTimeFiltersRef.current = {};
     }
   }, [
     addDangerToast,

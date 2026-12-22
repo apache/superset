@@ -80,6 +80,7 @@ from superset.mcp_service.utils.oauth2_utils import (
 from superset.mcp_service.utils.tool_errors import report_tool_error, safe_error
 from superset.mcp_service.utils.url_utils import get_superset_base_url
 from superset.semantic_layers.access import SemanticLayersDisabledError
+from superset.time_range_limits.telemetry import limit_path
 from superset.utils import json
 
 if TYPE_CHECKING:
@@ -110,6 +111,7 @@ def _finalize_response(payload: object) -> GenerateChartResponse:
         openWorldHint=False,
     ),
 )
+@limit_path("mcp")
 async def generate_chart(  # noqa: C901
     request: Annotated[
         GenerateChartRequest,
@@ -141,8 +143,7 @@ async def generate_chart(  # noqa: C901
       ad-hoc aggregation and SQL metrics are not supported on semantic views.
     - MUST include chart_type in config (one of: 'xy', 'table', 'pie', 'bullet',
       'sunburst', 'gauge', 'treemap_v2', 'bubble_v2', 'funnel', 'heatmap_v2',
-      'radar',
-      'pivot_table',
+      'radar', 'sankey_v2', 'pivot_table',
       'mixed_timeseries',
       'handlebars', 'big_number', 'histogram', 'box_plot', 'waterfall',
       'gantt', 'country_map', 'world_map', 'deck_scatter', plus host-gated
@@ -174,6 +175,7 @@ async def generate_chart(  # noqa: C901
     - "funnel" / "conversion funnel" -> chart_type='funnel'
     - "heatmap" / "density grid" -> chart_type='heatmap_v2'
     - "radar" / "spider" / "multi-metric comparison" -> chart_type='radar'
+    - "sankey" / "flow diagram" -> chart_type='sankey_v2'
     - "custom HTML template" -> chart_type='handlebars'
     - "histogram" / "distribution" -> chart_type='histogram'
     - "box plot" / "box and whisker" -> chart_type='box_plot'

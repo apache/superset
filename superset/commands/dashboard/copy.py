@@ -15,8 +15,11 @@
 # specific language governing permissions and limitations
 # under the License.
 import logging
+from datetime import datetime
 from functools import partial
 from typing import Any
+
+from marshmallow import ValidationError
 
 from superset import is_feature_enabled, security_manager
 from superset.commands.base import BaseCommand
@@ -25,6 +28,7 @@ from superset.commands.dashboard.exceptions import (
     DashboardForbiddenError,
     DashboardInvalidError,
     DashboardRefreshPolicyInvalidError,
+    DashboardTimeRangeLimitsShapeError,
 )
 from superset.daos.dashboard import DashboardDAO
 from superset.dashboards.refresh_policy import (
@@ -36,6 +40,20 @@ from superset.dashboards.refresh_policy import (
     stored_metadata,
 )
 from superset.models.dashboard import Dashboard
+from superset.time_range_limits.adjustments import (
+    check_consent,
+    FINGERPRINT_KEY,
+    limit_adjustments,
+    TimeRangeAdjustment,
+)
+from superset.time_range_limits.policy import (
+    clamp_inherited_copy_limits,
+    json_text_limits_problems,
+    limits_errors,
+    stored_limits,
+    TIME_RANGE_LIMITS_KEY,
+)
+from superset.time_range_limits.save_check import fit_copy_filter_defaults
 from superset.utils import json
 from superset.utils.decorators import on_error, transaction
 
@@ -46,6 +64,12 @@ class CopyDashboardCommand(BaseCommand):
     def __init__(self, original_dash: Dashboard, data: dict[str, Any]) -> None:
         self._original_dash = original_dash
         self._properties = data.copy()
+        self._adjust_time_ranges = bool(
+            self._properties.pop("adjust_time_ranges", False)
+        )
+        self._fingerprint: str | None = self._properties.pop(FINGERPRINT_KEY, None)
+        self._adjustments: list[TimeRangeAdjustment] = []
+        self._source_key = str(original_dash.uuid) if original_dash.uuid else ""
 
     @transaction(on_error=partial(on_error, reraise=DashboardCopyError))
     def run(self) -> Dashboard:
@@ -72,6 +96,11 @@ class CopyDashboardCommand(BaseCommand):
         log_refresh_policy_change(
             dashboard.id, None, dashboard.params_dict.get(POLICY_KEY), "copy"
         )
+        if errors := fit_copy_filter_defaults(
+            dashboard, datetime.now(), self._adjustments, self._source_key
+        ):
+            raise DashboardInvalidError(exceptions=[ValidationError(errors)])
+        check_consent(self._adjustments, self._adjust_time_ranges, self._fingerprint)
         return dashboard
 
     def validate(self) -> None:
@@ -82,6 +111,55 @@ class CopyDashboardCommand(BaseCommand):
         if not security_manager.is_editor(self._original_dash):
             raise DashboardForbiddenError()
 
+        self._validate_time_range_limits()
+        self._validate_refresh_policy()
+
+    def _validate_time_range_limits(self) -> None:
+        metadata = json.loads(self._properties["json_metadata"])
+        if (
+            TIME_RANGE_LIMITS_KEY not in metadata
+            and not self._properties.get("replace_metadata", False)
+            and TIME_RANGE_LIMITS_KEY in self._original_dash.params_dict
+        ):
+            metadata[TIME_RANGE_LIMITS_KEY] = self._original_dash.params_dict[
+                TIME_RANGE_LIMITS_KEY
+            ]
+        shape, errors = json_text_limits_problems(
+            json.dumps(metadata),
+            stored_limits(self._original_dash.json_metadata),
+            "dashboard",
+            "json_metadata.time_range_limits",
+            check_every_unit=True,
+        )
+        if shape:
+            raise DashboardTimeRangeLimitsShapeError(
+                exceptions=[ValidationError(shape)]
+            )
+        if errors:
+            raise DashboardInvalidError(exceptions=[ValidationError(errors)])
+        self._adjustments = []
+        if TIME_RANGE_LIMITS_KEY in metadata:
+            raw = metadata[TIME_RANGE_LIMITS_KEY]
+            try:
+                metadata[TIME_RANGE_LIMITS_KEY] = clamp_inherited_copy_limits(
+                    raw, stored_limits(self._original_dash.json_metadata)
+                )
+            except ValidationError as ex:
+                errors = limits_errors(
+                    "json_metadata.time_range_limits", ex.normalized_messages()
+                )
+                raise DashboardInvalidError(
+                    exceptions=[ValidationError(errors)]
+                ) from ex
+            self._adjustments = limit_adjustments(
+                self._properties["dashboard_title"],
+                raw,
+                metadata[TIME_RANGE_LIMITS_KEY],
+                self._source_key,
+            )
+        self._properties["json_metadata"] = json.dumps(metadata)
+
+    def _validate_refresh_policy(self) -> None:
         if not is_feature_enabled("AUTO_REFRESH_POLICY"):
             return
 

@@ -44,7 +44,6 @@
     "ace-builds": "^1.45.2",
     "dayjs": "^1.11.21",
     "handlebars": "^4.7.10",
-    "lodash": "^4.18.1",
     "react": "^18.3.0",
     "react-ace": "^10.1.0",
     "react-dom": "^18.3.0"

@@ -1563,10 +1563,13 @@ async def test_stuck_user_lookup_returns_png_timeout_before_tool_deadline(
         assert release.wait(timeout=10)
         return SimpleNamespace(id=user_id, is_active=True)
 
+    # The capture and then its teardown grace each keep 80% of the remaining
+    # tool budget, so the Timeout reply has only ~4% of it to reach the caller.
+    # Three seconds leaves ~0.1s, enough for a loaded CI worker.
     with (
         patch.dict(
             png_preview_enabled.config,
-            {"MCP_PNG_PREVIEW_TIMEOUT_SECONDS": 30, "SQLLAB_TIMEOUT": 0.6},
+            {"MCP_PNG_PREVIEW_TIMEOUT_SECONDS": 30, "SQLLAB_TIMEOUT": 3},
         ),
         capture_environment(lambda manager: PNG.getvalue()),
         patch.object(yield_manager[-1], "get_user_by_id", side_effect=lookup),

@@ -940,7 +940,7 @@ def _pre_filter_update_refusal(
         openWorldHint=False,
     ),
 )
-def manage_native_filters(
+def manage_native_filters(  # noqa: C901
     request: ManageNativeFiltersRequest, ctx: Context
 ) -> ManageNativeFiltersResponse:
     """
@@ -983,6 +983,7 @@ def manage_native_filters(
     )
     from superset.commands.exceptions import TagForbiddenError
     from superset.daos.dashboard import DashboardDAO
+    from superset.time_range_limits.policy import TimeRangeLimitsUnavailableError
 
     try:
         with event_logger.log_context(action="mcp.manage_native_filters.validation"):
@@ -1070,6 +1071,11 @@ def manage_native_filters(
             "Failed to update native filters",
             exc,
             dashboard_id=request.dashboard_id,
+        )
+    except TimeRangeLimitsUnavailableError as exc:
+        return ManageNativeFiltersResponse(
+            dashboard_id=request.dashboard_id,
+            error=exc.error.message,
         )
     except Exception as exc:
         logger.exception(

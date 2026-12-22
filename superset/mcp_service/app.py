@@ -176,7 +176,7 @@ necessary access — do NOT attempt to call it.
 Available tools:
 
 Dashboard Management:
-- list_dashboards: List dashboards with advanced filters (1-based pagination; deleted_state='only'/'include' surfaces trashed dashboards the caller may restore)
+- list_dashboards: List dashboards with advanced filters (1-based pagination; deleted_state='only'/'include' shows dashboards in Recently archived (trash) the caller may restore)
 - get_dashboard_info: Resolve a dashboard by ID/UUID/slug or shared /dashboard/p/<key>/ permalink, including its active-tab and filter state
 - get_dashboard_layout: Get parsed tabs, charts and text component coordinates by dashboard identifier or shared permalink, including the permalink's active-tab and filter context
 - get_dashboard_datasets: List the datasets used by a dashboard's charts, with columns and metrics (context for configuring native filters)
@@ -185,13 +185,13 @@ Dashboard Management:
 - update_dashboard: Update an existing dashboard's title/description/slug/published/layout/theme/CSS (requires write access; editorship-checked per-instance)
 - duplicate_dashboard: Duplicate an existing dashboard under a new title. By default the copy deep-copies charts so subsequent edits are isolated. Set duplicate_slices=false only to deliberately share the source charts (requires write access)
 - add_chart_to_existing_dashboard: Add a chart to an existing dashboard (requires write access)
-- delete_dashboard: Delete a dashboard by ID/UUID/slug (requires editor rights — owner or Admin; destructive; does not delete its charts; soft-deletes to trash when the SOFT_DELETE feature flag is on, permanent otherwise)
+- delete_dashboard: Delete a dashboard by ID/UUID/slug (requires editor rights — owner or Admin; destructive; does not delete its charts; archives to Recently archived (trash) when SOFT_DELETE is on, permanently deletes when off)
 - manage_native_filters: Add, update, remove, or reorder native filters on a dashboard (requires write access; supports filter_select, filter_time, filter_range, filter_timegrain, filter_timecolumn, and filter-bar divider)
 - move_dashboard_component: Move or resize a chart or text tile by layout component ID (requires write access)
 - manage_dashboard_markdown: Add, update, or remove markdown/header/divider layout components on a dashboard (requires write access)
 - apply_dashboard_filters: Apply values to a dashboard's existing native filters for the calling user and return a shareable permalink (read access; does NOT change the saved dashboard)
 - remove_chart_from_dashboard: Remove a chart from an existing dashboard (requires write access)
-- restore_dashboard: Restore a soft-deleted dashboard from trash by ID/UUID (requires editor rights — owner or Admin; only applies to dashboards trashed under the SOFT_DELETE feature flag)
+- restore_dashboard: Restore a soft-deleted dashboard from Recently archived (trash) by ID/UUID (requires editor rights — owner or Admin; only applies to dashboards trashed under the SOFT_DELETE feature flag)
 - list_dashboard_versions: List a dashboard's saved versions, newest first, with who changed what (requires editor rights; only when version history is enabled)
 - restore_dashboard_version: Restore a dashboard to an earlier version, recorded as a new version (requires editor rights; only when version history is enabled; needs a version_uuid from list_dashboard_versions)
 - manage_dashboard_owners: Add/remove dashboard owners by explicit operation (requires write access; rejects changes that would leave zero owners)
@@ -242,7 +242,7 @@ Dataset discovery and attribution:
 - If a dataset or operation is outside the configured MCP dataset scope, refuse plainly. Never silently substitute an allowed-but-different dataset.
 
 Dataset Management:
-- list_datasets: List datasets with advanced filters (1-based pagination; deleted_state='only'/'include' surfaces trashed datasets the caller may restore)
+- list_datasets: List datasets with advanced filters (1-based pagination; deleted_state='only'/'include' shows datasets in Recently archived (trash) the caller may restore)
 - get_dataset_info: Get detailed dataset information by ID (includes columns/metrics)
 - create_dataset: Register a physical table as a dataset against an existing DB connection (requires write access)
 - create_virtual_dataset: Save a SQL query as a virtual dataset for charting (requires write access)
@@ -253,8 +253,8 @@ Dataset Management:
 - create_dataset_metric: Add a saved metric to a dataset (requires dataset editorship)
 - delete_dataset_metric: Delete a saved metric and report referencing charts (requires dataset editorship)
 - update_dataset_metric: Update a saved metric on a dataset — expression, name, verbose_name, format (requires dataset ownership)
-- delete_dataset: Delete a dataset by ID/UUID (requires editor rights — owner or Admin; destructive; charts built on it stop working; soft-deletes to trash when the SOFT_DELETE feature flag is on, permanent otherwise)
-- restore_dataset: Restore a soft-deleted dataset from trash by ID/UUID (requires editor rights — owner or Admin; only applies to datasets trashed under the SOFT_DELETE feature flag)
+- delete_dataset: Delete a dataset by ID/UUID (requires editor rights — owner or Admin; destructive; charts built on it stop working; archives to Recently archived (trash) when SOFT_DELETE is on, permanently deletes when off)
+- restore_dataset: Restore a soft-deleted dataset from Recently archived (trash) by ID/UUID (requires editor rights — owner or Admin; only applies to datasets trashed under the SOFT_DELETE feature flag)
 - query_dataset: Query a dataset using its semantic layer (saved metrics, dimensions, filters) without needing a saved chart
 
 Semantic Layer:
@@ -265,7 +265,7 @@ Semantic Layer:
 - get_compatible_metrics: Get metrics compatible with a given dimension/metric selection
 
 Chart Management:
-- list_charts: List charts with advanced filters (1-based pagination; deleted_state='only'/'include' surfaces trashed charts the caller may restore)
+- list_charts: List charts with advanced filters (1-based pagination; deleted_state='only'/'include' shows charts in Recently archived (trash) the caller may restore)
 - get_chart_info: Get detailed chart information by ID, or the chart state behind an Explore permalink (permalink_key)
 - get_chart_performance: Data cache timeout and its source, and the cache backend, for a chart
 - get_chart_preview: Get a visual preview of a chart as formatted content or URL
@@ -278,8 +278,8 @@ Chart Management:
 - update_chart: Update existing saved chart configuration (requires write access;
   by default returns an unsaved preview URL — pass generate_preview=False to persist)
 - update_chart_preview: Update cached chart preview without saving (requires write access)
-- delete_chart: Delete a chart by ID/UUID (requires editor rights — owner or Admin; destructive; soft-deletes to trash when the SOFT_DELETE feature flag is on, permanent otherwise)
-- restore_chart: Restore a soft-deleted chart from trash by ID/UUID (requires editor rights — owner or Admin; only applies to charts trashed under the SOFT_DELETE feature flag)
+- delete_chart: Delete a chart by ID/UUID (requires editor rights — owner or Admin; destructive; archives to Recently archived (trash) when SOFT_DELETE is on, permanently deletes when off)
+- restore_chart: Restore a soft-deleted chart from Recently archived (trash) by ID/UUID (requires editor rights — owner or Admin; only applies to charts trashed under the SOFT_DELETE feature flag)
 - list_chart_versions: List a chart's saved versions, newest first, with who changed what (requires editor rights; only when version history is enabled)
 - restore_chart_version: Restore a chart to an earlier version, recorded as a new version (requires editor rights; only when version history is enabled; needs a version_uuid from list_chart_versions)
 
@@ -543,7 +543,7 @@ Each chart returned by list_charts / get_chart_info includes a
 chart_type_display_name field with a human-readable name when available.
 This field is populated for chart types known to the MCP registry
 (xy, pie, sunburst, table, pivot_table, big_number, mixed_timeseries, handlebars,
-histogram, box_plot, funnel, heatmap_v2, radar, waterfall, gantt, bullet, bubble_v2, and interactive_pivot).
+histogram, box_plot, funnel, heatmap_v2, radar, sankey_v2, waterfall, gantt, bullet, bubble_v2, and interactive_pivot).
 Availability gates creation and schema discovery, not display names for
 existing charts.
 For all other viz_types (Gauge, Heatmap, etc.) it will be null —

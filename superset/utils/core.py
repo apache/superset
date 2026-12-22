@@ -1201,6 +1201,26 @@ def _create_temporal_filter(
     return new_filter
 
 
+def merge_custom_form_data(
+    base: dict[str, Any],
+    new: dict[str, Any],
+) -> dict[str, Any]:
+    """
+    Merge two ``custom_form_data`` dicts into a new dict.
+
+    List values present in both dicts are concatenated (base first); any
+    other value from ``new`` overrides the one in ``base``. Neither input
+    is mutated.
+    """
+    merged = dict(base)
+    for key, value in new.items():
+        if key in merged and isinstance(merged[key], list) and isinstance(value, list):
+            merged[key] = merged[key] + value
+        else:
+            merged[key] = value
+    return merged
+
+
 def merge_extra_form_data(form_data: dict[str, Any]) -> None:  # noqa: C901
     """
     Merge extra form data (appends and overrides) into the main payload
@@ -1210,13 +1230,25 @@ def merge_extra_form_data(form_data: dict[str, Any]) -> None:  # noqa: C901
     extra_form_data = form_data.pop("extra_form_data", {})
     append_filters: list[QueryObjectFilterClause] = extra_form_data.get("filters", None)
 
-    # merge append extras
+    # merge append extras: list keys append onto the form value, while
+    # custom_form_data merges as a dict (concatenating list values)
     for key in [key for key in EXTRA_FORM_DATA_APPEND_KEYS if key not in filter_keys]:
-        extra_value = getattr(extra_form_data, key, {})
-        form_value = getattr(form_data, key, {})
-        form_value.update(extra_value)
-        if form_value:
-            form_data["key"] = extra_value
+        extra_value = extra_form_data.get(key)
+        if not extra_value:
+            continue
+        form_value = form_data.get(key)
+        if key == "custom_form_data":
+            if not isinstance(extra_value, dict):
+                continue
+            merged = merge_custom_form_data(
+                form_value if isinstance(form_value, dict) else {},
+                extra_value,
+            )
+            if merged:
+                form_data[key] = merged
+        elif isinstance(extra_value, list):
+            existing = form_value if isinstance(form_value, list) else []
+            form_data[key] = existing + extra_value
 
     # map regular extras that apply to form data properties
     for src_key, target_key in EXTRA_FORM_DATA_OVERRIDE_REGULAR_MAPPINGS.items():

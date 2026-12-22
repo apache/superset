@@ -74,23 +74,23 @@ from tests.integration_tests.fixtures.importexport import (
 
 
 class TestCreateDatabaseCommand(SupersetTestCase):
-    @patch("superset.commands.database.test_connection.event_logger.log_with_context")
+    @patch("superset.commands.database.create.TestConnectionDatabaseCommand")
     @patch("superset.utils.core.g")
-    def test_create_duplicate_error(self, mock_g, mock_logger):
+    def test_create_duplicate_error(self, mock_g, mock_test_connection):
         example_db = get_example_database()
         mock_g.user = security_manager.find_user("admin")
         command = CreateDatabaseCommand(
-            {"database_name": example_db.database_name},
+            {
+                "database_name": example_db.database_name,
+                "sqlalchemy_uri": example_db.sqlalchemy_uri_decrypted,
+            },
         )
         with pytest.raises(DatabaseInvalidError) as excinfo:
             command.run()
         assert str(excinfo.value) == ("Database parameters are invalid.")
-        # logger should list classnames of all errors
-        mock_logger.assert_called_with(
-            action="db_connection_failed."
-            "DatabaseInvalidError."
-            "DatabaseExistsValidationError."
-            "DatabaseRequiredFieldValidationError"
+        messages = excinfo.value.normalized_messages()
+        assert str(messages["database_name"]) == (
+            "A database with the same name already exists."
         )
 
     @patch("superset.commands.database.test_connection.event_logger.log_with_context")
@@ -126,11 +126,14 @@ class TestExportDatabasesCommand(SupersetTestCase):
 
         # TODO: this list shouldn't depend on the order in which unit tests are run
         # or on the backend; for now use a stable subset
+        tables_by_name = {table.table_name: table for table in example_db.tables}
         core_files = {
             "metadata.yaml",
-            "databases/examples.yaml",
-            "datasets/examples/energy_usage.yaml",
-            "datasets/examples/birth_names.yaml",
+            f"databases/examples_{example_db.id}.yaml",
+            f"datasets/examples_{example_db.id}"
+            f"/energy_usage_{tables_by_name['energy_usage'].id}.yaml",
+            f"datasets/examples_{example_db.id}"
+            f"/birth_names_{tables_by_name['birth_names'].id}.yaml",
         }
         expected_extra = {
             "engine_params": {},
@@ -157,7 +160,9 @@ class TestExportDatabasesCommand(SupersetTestCase):
             big_int_type = "BIGINT(20)"
         else:
             big_int_type = "BIGINT"
-        metadata = yaml.safe_load(contents["databases/examples.yaml"]())
+        metadata = yaml.safe_load(
+            contents[f"databases/examples_{example_db.id}.yaml"]()
+        )
         assert metadata == (
             {
                 "allow_csv_upload": True,
@@ -175,7 +180,12 @@ class TestExportDatabasesCommand(SupersetTestCase):
             }
         )
 
-        metadata = yaml.safe_load(contents["datasets/examples/birth_names.yaml"]())
+        metadata = yaml.safe_load(
+            contents[
+                f"datasets/examples_{example_db.id}"
+                f"/birth_names_{tables_by_name['birth_names'].id}.yaml"
+            ]()
+        )
         metadata.pop("uuid")
 
         # Datasets in a database bundle are exported with ``export_uuids=True``,
@@ -382,7 +392,9 @@ class TestExportDatabasesCommand(SupersetTestCase):
         command = ExportDatabasesCommand([example_db.id])
         contents = dict(command.run())
 
-        metadata = yaml.safe_load(contents["databases/examples.yaml"]())
+        metadata = yaml.safe_load(
+            contents[f"databases/examples_{example_db.id}.yaml"]()
+        )
         assert list(metadata.keys()) == [
             "database_name",
             "sqlalchemy_uri",

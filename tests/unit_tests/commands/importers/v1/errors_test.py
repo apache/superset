@@ -20,7 +20,12 @@ import ssl
 
 import pytest
 from marshmallow import ValidationError
-from sqlalchemy.exc import NoSuchModuleError, OperationalError
+from sqlalchemy.exc import (
+    NoSuchModuleError,
+    OperationalError,
+    ProgrammingError,
+    TimeoutError as SQLAlchemyTimeoutError,
+)
 
 from superset.commands.dataset.exceptions import MultiCatalogDisabledValidationError
 from superset.commands.exceptions import CommandInvalidError, ForbiddenError
@@ -125,6 +130,47 @@ def test_unknown_import_error_has_log_reference(
     assert "Contact an administrator" in caught.value.message
     assert "secret-token" not in caught.value.message
     assert caught.value.status == 500
+
+
+@pytest.mark.parametrize(
+    "cause,config,expected_level",
+    [
+        (
+            SQLAlchemyTimeoutError("QueuePool limit of size 5 reached"),
+            {},
+            logging.ERROR,
+        ),
+        (
+            ProgrammingError("SELECT 1", {}, Exception("secret-driver-text")),
+            {"sqlalchemy_uri": "postgresql://user@host/db"},
+            logging.ERROR,
+        ),
+        (TimeoutError("secret-host"), {}, logging.WARNING),
+        (ForbiddenError("Cannot create charts."), {}, logging.WARNING),
+        (
+            OperationalError(
+                "SELECT 1",
+                {},
+                Exception('password authentication failed for user "secret-user"'),
+            ),
+            {"sqlalchemy_uri": "postgresql://user@host/db"},
+            logging.WARNING,
+        ),
+    ],
+)
+def test_client_error_log_level_follows_failure_origin(
+    caplog: pytest.LogCaptureFixture,
+    cause: Exception,
+    config: dict[str, str],
+    expected_level: int,
+) -> None:
+    """Server-side failures keep a 400 but log at ERROR; other 4xx log a warning."""
+    with caplog.at_level(logging.WARNING), pytest.raises(ImportAssetError) as caught:
+        with import_error_context("databases/example.yaml", config):
+            raise cause
+    assert caught.value.status == (403 if isinstance(cause, ForbiddenError) else 400)
+    records = [r for r in caplog.records if "Import failed for" in r.getMessage()]
+    assert [r.levelno for r in records] == [expected_level]
 
 
 def test_import_password_prompt_is_preserved() -> None:

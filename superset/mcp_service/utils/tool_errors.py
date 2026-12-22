@@ -35,6 +35,7 @@ from superset.exceptions import (
     SupersetErrorException,
 )
 from superset.mcp_service.chart.response_preflight import bounded_exception_message
+from superset.semantic_layers.dimension_resolution import UnrelatedFieldsError
 from superset.semantic_layers.exceptions import (
     is_provider_fault,
     rejection_message,
@@ -149,6 +150,10 @@ def public_query_error(
                 (
                     SupersetErrorType.GENERIC_BACKEND_ERROR.value
                     if transport_failure
+                    # The host's own refusal of unrelated fields keeps its code,
+                    # and its text names the fields to change.
+                    else UnrelatedFieldsError.code
+                    if isinstance(error, UnrelatedFieldsError)
                     else SemanticQueryErrorCode.INVALID_QUERY.value
                 ),
                 (

@@ -17,12 +17,15 @@
 """Unit tests for the shared streaming CSV export helpers."""
 
 import codecs
+from typing import Any
 
 import pytest
+from pytest_mock import MockerFixture
 from sqlalchemy.exc import OperationalError
 
 from superset.commands.streaming_export.base import (
     _is_customer_caused_db_error,
+    BaseStreamingCSVExportCommand,
     encode_csv_stream,
 )
 
@@ -78,3 +81,45 @@ def test_is_customer_caused_db_error_ignores_other_db_errors() -> None:
 def test_is_customer_caused_db_error_ignores_non_dbapi_errors() -> None:
     """Non-DBAPIError exceptions (e.g. plain bugs) are never flagged."""
     assert _is_customer_caused_db_error(ValueError("boom")) is False
+
+
+class _FailingExportCommand(BaseStreamingCSVExportCommand):
+    def validate(self) -> None:
+        pass
+
+    def _get_sql_and_database(self) -> tuple[str, Any, str | None, str | None]:
+        return "SELECT 1", None, None, None
+
+    def _get_row_limit(self) -> int | None:
+        return None
+
+
+@pytest.mark.parametrize(
+    "message, expected_level",
+    [
+        (
+            "000666 (57014): Your account is suspended due to lack of payment method.",
+            "warning",
+        ),
+        ("connection reset by peer", "error"),
+    ],
+)
+def test_csv_generator_log_level_depends_on_error_cause(
+    mocker: MockerFixture, message: str, expected_level: str
+) -> None:
+    """Customer-caused DB errors log at WARNING, other errors at ERROR."""
+    mocker.patch("superset.commands.streaming_export.base._reload_detached_acting_user")
+    logger = mocker.patch("superset.commands.streaming_export.base.logger")
+    command = _FailingExportCommand()
+    mocker.patch.object(
+        command,
+        "_execute_query_and_stream",
+        side_effect=OperationalError("SELECT 1", {}, Exception(message)),
+    )
+
+    output = "".join(command.run()())
+
+    assert output.startswith("__STREAM_ERROR__")
+    other_level = "error" if expected_level == "warning" else "warning"
+    assert getattr(logger, expected_level).call_count == 2
+    getattr(logger, other_level).assert_not_called()

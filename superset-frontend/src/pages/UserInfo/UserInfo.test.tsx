@@ -31,6 +31,14 @@ import { QueryParamProvider } from 'use-query-params';
 import { ReactRouter5Adapter } from 'use-query-params/adapters/react-router-5';
 import { UserInfo } from 'src/pages/UserInfo';
 import { UserWithPermissionsAndRoles } from 'src/types/bootstrapTypes';
+import getBootstrapData from 'src/utils/getBootstrapData';
+
+jest.mock('src/utils/getBootstrapData', () => {
+  const actual = jest.requireActual('src/utils/getBootstrapData');
+  return { __esModule: true, ...actual, default: jest.fn(actual.default) };
+});
+
+const mockGetBootstrapData = getBootstrapData as jest.Mock;
 
 const mockStore = configureMockStore([thunk]);
 const store = mockStore({});
@@ -73,6 +81,7 @@ const renderPage = async (user: UserWithPermissionsAndRoles = mockUser) =>
   });
 
 beforeEach(() => {
+  mockGetBootstrapData.mockReturnValue({ common: { conf: { AUTH_TYPE: 1 } } });
   fetchMock.clearHistory().removeRoutes();
   fetchMock.get(meEndpoint, {
     result: {
@@ -115,7 +124,7 @@ test('calls the /me endpoint on mount', async () => {
   });
 });
 
-test('opens the reset password modal on button click', async () => {
+test('opens the reset password modal on button click with DB authentication', async () => {
   await renderPage();
 
   const button = await screen.findByTestId('reset-password-button');
@@ -124,6 +133,14 @@ test('opens the reset password modal on button click', async () => {
   });
 
   expect(await screen.findByText(/Reset password/i)).toBeInTheDocument();
+});
+
+test('hides password reset and keeps Edit user with LDAP authentication', async () => {
+  mockGetBootstrapData.mockReturnValue({ common: { conf: { AUTH_TYPE: 2 } } });
+  await renderPage();
+
+  expect(screen.queryByTestId('reset-password-button')).not.toBeInTheDocument();
+  expect(screen.getByTestId('edit-user-button')).toBeVisible();
 });
 
 test('opens the edit user modal on button click', async () => {

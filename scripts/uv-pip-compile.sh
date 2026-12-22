@@ -36,7 +36,7 @@ if [ -z "$RUNNING_IN_DOCKER" ]; then
   # Pre-pull the image with a few retries to absorb transient Docker Hub
   # registry failures ("context deadline exceeded" / anonymous rate-limit blips
   # on shared CI runners). Without this a flaky pull fails the whole
-  # check-python-deps job on an infrastructure hiccup rather than a real
+  # Python deps check on an infrastructure hiccup rather than a real
   # dependency drift. The pull is in the `until` condition so `set -e` does not
   # abort on an individual failed attempt.
   attempt=1

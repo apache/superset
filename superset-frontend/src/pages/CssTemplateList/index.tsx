@@ -17,7 +17,7 @@
  * under the License.
  */
 
-import { useMemo, useState } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import { t } from '@apache-superset/core/translation';
 import { SupersetClient } from '@superset-ui/core';
 
@@ -50,6 +50,78 @@ import { Icons } from '@superset-ui/core/components/Icons';
 import handleResourceExport from 'src/utils/export';
 
 const PAGE_SIZE = 25;
+
+// Defined at module scope so the cells keep a stable component type across
+// renders; nested definitions would remount the cells on every render
+// (see #45312).
+function CssTemplateModifiedCell({
+  row: {
+    original: { changed_on_delta_humanized: changedOn, changed_by: changedBy },
+  },
+}: {
+  row: { original: TemplateObject };
+}) {
+  return <ModifiedInfo date={changedOn ?? ''} user={changedBy} />;
+}
+
+function CssTemplateActionsCell({
+  row: { original },
+  canEdit,
+  canExport,
+  canDelete,
+  onEdit,
+  onDelete,
+  addDangerToast,
+}: {
+  row: { original: TemplateObject };
+  canEdit: boolean;
+  canExport: boolean;
+  canDelete: boolean;
+  onEdit: (template: TemplateObject) => void;
+  onDelete: (template: TemplateObject) => void;
+  addDangerToast: (msg: string) => void;
+}) {
+  const actions = [
+    canEdit
+      ? {
+          label: 'edit-action',
+          tooltip: t('Edit template'),
+          placement: 'bottom',
+          icon: 'EditOutlined',
+          onClick: () => onEdit(original),
+        }
+      : null,
+    canExport
+      ? {
+          label: 'export-action',
+          tooltip: t('Export'),
+          placement: 'bottom',
+          icon: 'DownloadOutlined',
+          onClick: () =>
+            handleResourceExport(
+              'css_template',
+              original.id === undefined ? [] : [original.id],
+              () => {},
+            ).catch(() =>
+              addDangerToast(
+                t('There was an issue exporting the selected template'),
+              ),
+            ),
+        }
+      : null,
+    canDelete
+      ? {
+          label: 'delete-action',
+          tooltip: t('Delete template'),
+          placement: 'bottom',
+          icon: 'DeleteOutlined',
+          onClick: () => onDelete(original),
+        }
+      : null,
+  ].filter(item => !!item);
+
+  return <ListViewActionsBar actions={actions as ListViewActionProps[]} />;
+}
 
 interface CssTemplatesListProps {
   addDangerToast: (msg: string) => void;
@@ -148,10 +220,25 @@ function CssTemplatesList({
       addDangerToast(t('There was an issue exporting the selected templates')),
     );
 
-  function handleCssTemplateEdit(cssTemplate: TemplateObject) {
+  const handleCssTemplateEdit = useCallback((cssTemplate: TemplateObject) => {
     setCurrentCssTemplate(cssTemplate);
     setCssTemplateModalOpen(true);
-  }
+  }, []);
+
+  const renderActionsCell = useCallback(
+    ({ row }: { row: { original: TemplateObject } }) => (
+      <CssTemplateActionsCell
+        row={row}
+        canEdit={canEdit}
+        canExport={canExport}
+        canDelete={canDelete}
+        onEdit={handleCssTemplateEdit}
+        onDelete={setTemplateCurrentlyDeleting}
+        addDangerToast={addDangerToast}
+      />
+    ),
+    [canEdit, canExport, canDelete, handleCssTemplateEdit, addDangerToast],
+  );
 
   const initialSort = [{ id: 'template_name', desc: true }];
   const columns = useMemo<ListViewColumn<TemplateObject>[]>(
@@ -163,14 +250,7 @@ function CssTemplatesList({
         id: 'template_name',
       },
       {
-        Cell: ({
-          row: {
-            original: {
-              changed_on_delta_humanized: changedOn,
-              changed_by: changedBy,
-            },
-          },
-        }: any) => <ModifiedInfo date={changedOn} user={changedBy} />,
+        Cell: CssTemplateModifiedCell,
         Header: t('Last modified'),
         accessor: 'changed_on_delta_humanized',
         layout: 'dateRelative',
@@ -178,51 +258,7 @@ function CssTemplatesList({
         id: 'changed_on_delta_humanized',
       },
       {
-        Cell: ({ row: { original } }: any) => {
-          const handleEdit = () => handleCssTemplateEdit(original);
-          const handleExport = () =>
-            handleResourceExport('css_template', [original.id], () => {}).catch(
-              () =>
-                addDangerToast(
-                  t('There was an issue exporting the selected template'),
-                ),
-            );
-          const handleDelete = () => setTemplateCurrentlyDeleting(original);
-
-          const actions = [
-            canEdit
-              ? {
-                  label: 'edit-action',
-                  tooltip: t('Edit template'),
-                  placement: 'bottom',
-                  icon: 'EditOutlined',
-                  onClick: handleEdit,
-                }
-              : null,
-            canExport
-              ? {
-                  label: 'export-action',
-                  tooltip: t('Export'),
-                  placement: 'bottom',
-                  icon: 'DownloadOutlined',
-                  onClick: handleExport,
-                }
-              : null,
-            canDelete
-              ? {
-                  label: 'delete-action',
-                  tooltip: t('Delete template'),
-                  placement: 'bottom',
-                  icon: 'DeleteOutlined',
-                  onClick: handleDelete,
-                }
-              : null,
-          ].filter(item => !!item);
-
-          return (
-            <ListViewActionsBar actions={actions as ListViewActionProps[]} />
-          );
-        },
+        Cell: renderActionsCell,
         Header: t('Actions'),
         id: 'actions',
         disableSortBy: true,
@@ -235,7 +271,7 @@ function CssTemplatesList({
         id: QueryObjectColumns.ChangedBy,
       },
     ],
-    [canDelete, canCreate, canExport, addDangerToast],
+    [canEdit, canDelete, canExport, renderActionsCell],
   );
 
   const menuData: SubMenuProps = {

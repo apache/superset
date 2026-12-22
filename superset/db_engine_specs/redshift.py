@@ -22,6 +22,7 @@ import warnings
 from re import Pattern
 from typing import Any, Callable
 
+import humanize
 import pandas as pd
 import sqlalchemy as sa
 from flask_babel import gettext as __
@@ -431,3 +432,64 @@ class RedshiftEngineSpec(BasicParametersMixin, PostgresBaseEngineSpec):
         except Exception:  # pylint: disable=broad-except
             return False
         return True
+
+    @classmethod
+    def get_allow_cost_estimate(cls, extra: dict[str, Any]) -> bool:
+        """Redshift can estimate query cost with EXPLAIN."""
+        return True
+
+    @classmethod
+    def estimate_statement_cost(
+        cls, database: Database, statement: str, cursor: Any
+    ) -> dict[str, Any]:
+        """
+        Return the planner's estimate from the top node of the query plan.
+
+        ``EXPLAIN`` shows the plan without running the query. Its first row
+        is the top node, e.g. ``XN Hash Join DS_DIST_OUTER
+        (cost=2.52..58653620.93 rows=8712 width=43)``. The costs are relative
+        units for comparing plans, and ``rows`` is the estimated output, not
+        the rows scanned, so Redshift gives no scanned amount:
+        https://docs.aws.amazon.com/redshift/latest/dg/r_EXPLAIN.html
+        """
+        cursor.execute(f"EXPLAIN {statement}")
+        row = cursor.fetchone()
+        match = re.search(
+            r"cost=([\d.]+)\.\.([\d.]+) rows=(\d+)", row[0] if row else ""
+        )
+        if not match:
+            logger.debug("Could not read a cost estimate from the plan: %s", row)
+            return {"startup_cost_units": None, "cost_units": None, "rows_output": None}
+        return {
+            "startup_cost_units": float(match.group(1)),
+            "cost_units": float(match.group(2)),
+            "rows_output": int(match.group(3)),
+        }
+
+    @classmethod
+    def query_cost_formatter(
+        cls, raw_cost: list[dict[str, Any]]
+    ) -> list[dict[str, str]]:
+        """
+        Show the plan estimate with thousands separators.
+
+        SQL Lab renders every key as a column, so the raw numbers are left out;
+        callers that need them read ``estimate_query_cost()`` before formatting.
+        Every row has the same keys, blank when the plan could not be read,
+        since the result is shown as one table.
+        """
+
+        def cost(value: Any) -> str:
+            return "" if value is None else f"{value:,.2f}"
+
+        def count(value: Any) -> str:
+            return "" if value is None else humanize.intcomma(value)
+
+        return [
+            {
+                __("Start-up cost"): cost(row.get("startup_cost_units")),
+                __("Total cost"): cost(row.get("cost_units")),
+                __("Estimated output rows"): count(row.get("rows_output")),
+            }
+            for row in raw_cost
+        ]

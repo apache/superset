@@ -69,6 +69,7 @@ import {
   ImportModal as ImportModelsModal,
   ModifiedInfo,
   ListView,
+  getListViewStateKey,
   ListViewFilterOperator as FilterOperator,
   type ListViewProps,
   type ListViewColumn,
@@ -617,6 +618,18 @@ const DatasetList: FunctionComponent<DatasetListProps> = ({
       // Separate source_type and database/connection filters for special handling
       const sourceTypeFilter = filterValues.find(f => f.id === 'source_type');
       const databaseFilter = filterValues.find(f => f.id === 'database');
+
+      // Keep the cascade refs in step with the applied filters. Filters restored
+      // from the URL (Back, a shared link) never fire onFilterUpdate, so without
+      // this cascadeClear would compare against nothing.
+      const selectValue = (id: string) => {
+        const value = filterValues.find(f => f.id === id)?.value;
+        return value && typeof value === 'object' && 'value' in value
+          ? value.value
+          : value;
+      };
+      currentTypeFilter.current = selectValue('sql');
+      currentConnectionFilter.current = selectValue('database');
 
       // A saved Type = Semantic View has no option without semantic layers, and
       // the dataset API would read the string as "physical". Drop it like the
@@ -2238,6 +2251,7 @@ const DatasetList: FunctionComponent<DatasetListProps> = ({
           }
           return (
             <ListView<Dataset>
+              stateStorageKey={getListViewStateKey('dataset', user?.userId)}
               className="dataset-list-view"
               columns={columns}
               data={datasets}

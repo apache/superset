@@ -254,7 +254,7 @@ def _build_owner_warnings(
         openWorldHint=False,
     ),
 )
-def manage_dashboard_owners(
+async def manage_dashboard_owners(
     request: ManageDashboardOwnersRequest, ctx: Context
 ) -> ManageDashboardOwnersResponse:
     """
@@ -295,7 +295,7 @@ def manage_dashboard_owners(
             "remove_owner_ids": [3],
         })
     """
-    ctx.info(
+    await ctx.info(
         f"Managing dashboard owners: identifier={request.identifier} "
         f"add={request.add_owner_ids} remove={request.remove_owner_ids}"
     )
@@ -345,7 +345,7 @@ def manage_dashboard_owners(
     # path is allowed to commit a redundant (state-preserving) write and is
     # caught by the post-resolution no-op check further down.
     if set(new_owner_ids) == set(current_owner_ids):
-        ctx.info(f"Dashboard {dashboard.id} owners unchanged; no-op request.")
+        await ctx.info(f"Dashboard {dashboard.id} owners unchanged; no-op request.")
         return ManageDashboardOwnersResponse(
             dashboard_url=dashboard_url(dashboard),
             warnings=[
@@ -379,13 +379,15 @@ def manage_dashboard_owners(
             "No effective change: the requested owners already matched the "
             "final state after resolution."
         )
-        ctx.info(f"Dashboard {dashboard.id} owners unchanged after resolution.")
+        await ctx.info(f"Dashboard {dashboard.id} owners unchanged after resolution.")
         return ManageDashboardOwnersResponse(
             dashboard_url=dashboard_url(dashboard),
             warnings=warnings,
         )
 
-    ctx.info(f"Dashboard {dashboard.id} owners updated: {sorted(final_owner_ids)}")
+    await ctx.info(
+        f"Dashboard {dashboard.id} owners updated: {sorted(final_owner_ids)}"
+    )
 
     return ManageDashboardOwnersResponse(
         owners=owners_response,

@@ -26127,10 +26127,6 @@ msgid ""
 " view."
 msgstr ""
 
-#, python-format
-msgid "We have the following keys: %s"
-msgstr "ما کلیدهای زیر را داریم: %s"
-
 #, fuzzy
 msgid "We were unable to activate or deactivate this report."
 msgstr "ما نتوانستیم این گزارش را فعال یا غیرفعال کنیم."

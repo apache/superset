@@ -16,7 +16,14 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import { isEqual, omit } from 'lodash-es';
 import {
   parseDashboardMetadata,
@@ -26,7 +33,9 @@ import {
   Form,
   Collapse,
   CollapseLabelInModal,
+  Icons,
 } from '@superset-ui/core/components';
+import { useTheme } from '@apache-superset/core/theme';
 import { useJsonValidation } from '@superset-ui/core/components/AsyncAceEditor';
 import { type TagType } from 'src/components';
 import rison from 'rison';
@@ -38,6 +47,7 @@ import {
   getCategoricalSchemeRegistry,
   SupersetClient,
   getClientErrorObject,
+  type Policy,
 } from '@superset-ui/core';
 
 import withToasts from 'src/components/MessageToasts/withToasts';
@@ -63,6 +73,7 @@ import {
   dashboardInfoChanged,
   dashboardSaveSucceeded,
 } from 'src/dashboard/actions/dashboardInfo';
+import { refetchTimeRangeLimitsAfterSave } from 'src/dashboard/actions/timeRangeLimits';
 import { areObjectsEqual } from 'src/reduxUtils';
 import { AsyncModeOverride } from 'src/utils/asyncMode';
 import { StandardModal, useModalValidation } from 'src/components/Modal';
@@ -96,6 +107,16 @@ import {
   CertificationSection,
   AdvancedSection,
 } from './sections';
+import TimeRangeLimitsSection from 'src/components/TimeRangeLimits/TimeRangeLimitsSection';
+import useTimeRangeLimits from 'src/components/TimeRangeLimits/useTimeRangeLimits';
+import {
+  fieldErrorsOf,
+  typedKeyText,
+} from 'src/components/TimeRangeLimits/policyDraft';
+import { saveCheckWarns } from 'src/components/TimeRangeLimits/useSaveCheck';
+import { DashboardPageIdContext } from 'src/dashboard/containers/DashboardPage';
+
+const LIMITS_KEY = 'time_range_limits';
 
 // Must match Length(max=50) on custom_time_presets in
 // superset/dashboards/schemas.py.
@@ -113,6 +134,7 @@ type PropertiesModalProps = {
   addDangerToast: (message: string) => void;
   addWarningToast: (message: string) => void;
   onlyApply?: boolean;
+  initialSection?: string;
   renderExtraFields?: (context: {
     assetId: number;
     assetType: 'dashboard';
@@ -148,11 +170,13 @@ const PropertiesModal = ({
   dashboardTitle,
   onHide = () => {},
   onlyApply = false,
+  initialSection = 'basic',
   onSubmit = () => {},
   show = false,
   renderExtraFields,
 }: PropertiesModalProps) => {
   const dispatch = useDispatch<AppDispatch>();
+  const theme = useTheme();
   const [form] = Form.useForm();
   const adminRefreshIntervals = useSelector(selectAdminRefreshIntervals);
   const adminRefreshLimit = useSelector(selectAdminRefreshLimit);
@@ -212,7 +236,7 @@ const PropertiesModal = ({
     sectionErrors: refreshSectionErrors,
     advancedErrors: refreshAdvancedErrors,
   } = refreshPolicy;
-  const [activeKey, setActiveKey] = useState<string | string[]>('basic');
+  const [activeKey, setActiveKey] = useState<string | string[]>(initialSection);
   const [pendingFocus, setPendingFocus] = useState<{
     field: string | null;
     tries: number;
@@ -227,9 +251,53 @@ const PropertiesModal = ({
     setActiveKey(field ? 'refresh' : 'advanced');
     setPendingFocus({ field, tries: 0 });
   };
+  const savingLimits = useRef(false);
 
-  const handleErrorResponse = async (response: Response) => {
-    const { error, statusText, message } = await getClientErrorObject(response);
+  const isDataReady = !isLoading && dashboardInfo;
+  const dashboardPageId = useContext(DashboardPageIdContext);
+  const timeRangeLimits = useTimeRangeLimits({
+    level: 'dashboard',
+    id: dashboardId,
+    show,
+    keyAsRead: isDataReady
+      ? (originalDashboardMetadata.current?.[LIMITS_KEY] ?? null)
+      : undefined,
+  });
+  const limitsEnabled = timeRangeLimits.enabled;
+
+  const handleErrorResponse = async (
+    response: Response,
+    limitsProposed = false,
+  ) => {
+    const sentAt = putChangeCount.current;
+    putChangeCount.current = null;
+    const { error, errors, statusText, message } =
+      await getClientErrorObject(response);
+    if (
+      limitsProposed &&
+      response.status === 503 &&
+      errors?.some(item => item.extra?.reason_code === 'POLICY_UNAVAILABLE')
+    ) {
+      timeRangeLimits.setSaveFailed(true);
+      return;
+    }
+    if (limitsEnabled) {
+      const fields = fieldErrorsOf(message, `json_metadata.${LIMITS_KEY}.`);
+      if (Object.keys(fields).length) {
+        timeRangeLimits.setServerErrors(fields);
+        if (
+          limitsProposed &&
+          Object.keys(fields).length === Object.keys(message ?? {}).length
+        ) {
+          return;
+        }
+      } else if (
+        limitsProposed &&
+        (response.status >= 500 || statusText === 'timeout')
+      ) {
+        timeRangeLimits.setSaveFailed(true);
+      }
+    }
     let errorText = error || statusText || t('An error has occurred');
     if (
       typeof message === 'object' &&
@@ -246,8 +314,8 @@ const PropertiesModal = ({
     }
     if (
       refreshPolicyEnabled &&
-      putChangeCount.current !== null &&
-      putChangeCount.current === refreshPolicy.changeCount.current &&
+      sentAt !== null &&
+      sentAt === refreshPolicy.changeCount.current &&
       isPlainObject(message)
     ) {
       const serverErrors = Object.fromEntries(
@@ -268,7 +336,6 @@ const PropertiesModal = ({
         focusFirstRefreshError(serverErrors);
       }
     }
-    putChangeCount.current = null;
 
     addDangerToast(String(errorText));
   };
@@ -339,6 +406,7 @@ const PropertiesModal = ({
         // Edited via the async-mode dropdown, not the raw JSON editor, so the
         // dropdown is the single source of truth (mirrors show_chart_timestamps).
         'async_mode',
+        ...(limitsEnabled ? [LIMITS_KEY] : []),
       ]);
 
       const rendered = jsonStringify(metaDataCopy);
@@ -364,7 +432,7 @@ const PropertiesModal = ({
         normalizeCustomPresets(metadata?.custom_time_presets),
       );
     },
-    [form, loadRefreshPolicy, refreshPolicyEnabled],
+    [form, loadRefreshPolicy, refreshPolicyEnabled, limitsEnabled],
   );
 
   const fetchDashboardDetails = useCallback(() => {
@@ -451,7 +519,10 @@ const PropertiesModal = ({
     }
   };
 
-  const onFinish = () => {
+  const onFinish = async () => {
+    if (savingLimits.current) {
+      return;
+    }
     const {
       title,
       description = '',
@@ -474,6 +545,23 @@ const PropertiesModal = ({
     } catch (error) {
       addDangerToast(t('JSON metadata is invalid!'));
       return;
+    }
+
+    let savedLimits: Policy | undefined;
+    if (limitsEnabled && onlyApply) {
+      setIsApplying(true);
+      const result = await timeRangeLimits.save();
+      if (result.busy) {
+        return;
+      }
+      setIsApplying(false);
+      if (!result.ok) {
+        return;
+      }
+      savedLimits = result.saved;
+      if (savedLimits) {
+        dispatch(refetchTimeRangeLimitsAfterSave(dashboardId, savedLimits));
+      }
     }
 
     const colorNamespace = getColorNamespace(metadata?.color_namespace);
@@ -520,6 +608,12 @@ const PropertiesModal = ({
       }
     }
     jsonMetadataObj.show_chart_timestamps = Boolean(showChartTimestamps);
+    const proposedLimits =
+      limitsEnabled && !onlyApply ? timeRangeLimits.proposed : undefined;
+    if (limitsEnabled) {
+      const key = timeRangeLimits.metadataKey(savedLimits ?? proposedLimits);
+      jsonMetadataObj[LIMITS_KEY] = key.remove ? null : key.value;
+    }
     jsonMetadataObj.custom_time_presets = customTimePresets;
     const customLabelColors = jsonMetadataObj.label_colors || {};
     const updatedDashboardMetadata = {
@@ -652,30 +746,49 @@ const PropertiesModal = ({
             return putDashboard();
           })
         : putDashboard();
-      saveDashboard.then(response => {
-        if (!response) {
-          return;
-        }
-        // Nothing was applied, so the properties the dialog is holding are
-        // not the dashboard's: `onSubmit` would push them into state as if
-        // they were.
-        if (announceIfDeferred(response, addSuccessToast)) {
-          onHide();
-          return;
-        }
-        dispatch(dashboardSaveSucceeded(dashboardId));
-        onSubmit(onSubmitProps);
-        onHide();
-        if (savedPolicyMalformed) {
-          addWarningToast(
-            t(
-              'The dashboard has been saved, but the auto-refresh policy is still invalid, so auto-refresh stays off. Fix it in Advanced settings, or turn "Allow auto-refresh" on and off again to save a valid value.',
-            ),
-          );
-        } else {
-          addSuccessToast(t('The dashboard has been saved'));
-        }
-      }, handleErrorResponse);
+      if (proposedLimits) {
+        savingLimits.current = true;
+        setIsApplying(true);
+      }
+      saveDashboard
+        .then(
+          response => {
+            if (!response) {
+              return;
+            }
+            // Nothing was applied, so the properties the dialog is holding are
+            // not the dashboard's: `onSubmit` would push them into state as if
+            // they were.
+            if (announceIfDeferred(response, addSuccessToast)) {
+              onHide();
+              return;
+            }
+            if (proposedLimits) {
+              dispatch(
+                refetchTimeRangeLimitsAfterSave(dashboardId, proposedLimits),
+              );
+            }
+            dispatch(dashboardSaveSucceeded(dashboardId));
+            onSubmit(onSubmitProps);
+            onHide();
+            if (savedPolicyMalformed) {
+              addWarningToast(
+                t(
+                  'The dashboard has been saved, but the auto-refresh policy is still invalid, so auto-refresh stays off. Fix it in Advanced settings, or turn "Allow auto-refresh" on and off again to save a valid value.',
+                ),
+              );
+            } else {
+              addSuccessToast(t('The dashboard has been saved'));
+            }
+          },
+          response => handleErrorResponse(response, !!proposedLimits),
+        )
+        .finally(() => {
+          if (proposedLimits) {
+            savingLimits.current = false;
+            setIsApplying(false);
+          }
+        });
     }
   };
 
@@ -926,6 +1039,15 @@ const PropertiesModal = ({
           ];
         },
       },
+      ...(limitsEnabled
+        ? [
+            {
+              key: 'timeRangeLimits',
+              name: t('Time range limits'),
+              validator: timeRangeLimits.validationErrors,
+            },
+          ]
+        : []),
       {
         key: 'certification',
         name: t('Certification'),
@@ -946,12 +1068,16 @@ const PropertiesModal = ({
           if (tooManyCustomPresets) {
             errors.push(t('Too many custom time presets'));
           }
+          if (limitsEnabled && LIMITS_KEY in getJsonMetadata()) {
+            errors.push(typedKeyText());
+          }
           return errors;
         },
       },
     ],
     [
       form,
+      jsonMetadata,
       jsonAnnotations,
       invalidCustomPresets,
       tooManyCustomPresets,
@@ -959,6 +1085,8 @@ const PropertiesModal = ({
       dashboardInfo,
       refreshSectionErrors,
       refreshAdvancedErrors,
+      limitsEnabled,
+      timeRangeLimits.validationErrors,
     ],
   );
 
@@ -983,7 +1111,12 @@ const PropertiesModal = ({
         : !section.hasErrors,
     );
 
-  const isDataReady = !isLoading && dashboardInfo;
+  const hasRefreshErrors =
+    refreshPolicyEnabled &&
+    refreshSectionErrors.length + refreshAdvancedErrors.length > 0;
+  const limitsWarned =
+    !validationStatus.timeRangeLimits?.hasErrors &&
+    saveCheckWarns(timeRangeLimits.saveCheck, timeRangeLimits.errors);
 
   // Debounced live CSS preview so changes are reflected on the dashboard
   // without clicking Apply. Called only on user edits, not on data load.
@@ -1065,6 +1198,19 @@ const PropertiesModal = ({
     return () => clearTimeout(timer);
   }, [activeKey, pendingFocus, focusRefreshField]);
 
+  useEffect(() => {
+    if (isDataReady && limitsEnabled) {
+      validateSection('timeRangeLimits');
+    }
+  }, [
+    timeRangeLimits.errors,
+    timeRangeLimits.state,
+    timeRangeLimits.removing,
+    limitsEnabled,
+    validateSection,
+    isDataReady,
+  ]);
+
   return (
     <StandardModal
       show={show}
@@ -1083,7 +1229,9 @@ const PropertiesModal = ({
       saveDisabled={
         dashboardInfo?.isManagedExternally ||
         (hasErrors && !refreshErrorsOnly) ||
-        extraFields?.saveDisabled
+        extraFields?.saveDisabled ||
+        (limitsEnabled &&
+          (timeRangeLimits.pending || timeRangeLimits.saveWaiting))
       }
       saveLoading={isApplying}
       contentLoading={isLoading}
@@ -1241,6 +1389,79 @@ const PropertiesModal = ({
                       <AsyncModeSection
                         value={asyncMode}
                         onChange={setAsyncMode}
+                      />
+                    ),
+                  },
+                ]
+              : []),
+            ...(limitsEnabled
+              ? [
+                  {
+                    key: 'timeRangeLimits',
+                    label: (
+                      <CollapseLabelInModal
+                        title={
+                          limitsWarned ? (
+                            <>
+                              {t('Time range limits')}{' '}
+                              <Icons.WarningOutlined
+                                iconColor={theme.colorWarning}
+                                aria-hidden
+                              />
+                            </>
+                          ) : (
+                            t('Time range limits')
+                          )
+                        }
+                        subtitle={t(
+                          'Limit how wide a time range any chart on this dashboard can query',
+                        )}
+                        validateCheckStatus={
+                          limitsWarned ||
+                          timeRangeLimits.state === 'loading' ||
+                          timeRangeLimits.state === 'noUnits' ||
+                          (timeRangeLimits.state === 'failed' &&
+                            timeRangeLimits.failure?.source !== 'dashboard')
+                            ? undefined
+                            : !validationStatus.timeRangeLimits?.hasErrors &&
+                              (!timeRangeLimits.unitGone ||
+                                timeRangeLimits.removing)
+                        }
+                        testId="time-range-limits-section"
+                      />
+                    ),
+                    children: (
+                      <TimeRangeLimitsSection
+                        level="dashboard"
+                        global={timeRangeLimits.global}
+                        globalLabels={timeRangeLimits.globalLabels}
+                        value={timeRangeLimits.value}
+                        stored={timeRangeLimits.stored}
+                        needsReview={timeRangeLimits.needsReview}
+                        eligibleTimeGrains={timeRangeLimits.eligibleTimeGrains}
+                        allowedTimeGrains={timeRangeLimits.allowedTimeGrains}
+                        timeGrainLabels={timeRangeLimits.timeGrainLabels}
+                        errors={timeRangeLimits.errors}
+                        state={timeRangeLimits.state}
+                        pending={timeRangeLimits.pending}
+                        checking={timeRangeLimits.checking}
+                        failure={timeRangeLimits.failure}
+                        saveFailed={timeRangeLimits.saveFailed}
+                        removing={timeRangeLimits.removing}
+                        showApplyNote={onlyApply}
+                        onChange={timeRangeLimits.onChange}
+                        onRetry={timeRangeLimits.retry}
+                        onRetrySave={() => {
+                          if (hasRefreshErrors) {
+                            focusFirstRefreshError(refreshPolicy.errors);
+                            return;
+                          }
+                          form.submit();
+                        }}
+                        onRemove={timeRangeLimits.remove}
+                        saveCheck={timeRangeLimits.saveCheck}
+                        onRetryCheck={timeRangeLimits.retryCheck}
+                        dashboardPageId={dashboardPageId}
                       />
                     ),
                   },

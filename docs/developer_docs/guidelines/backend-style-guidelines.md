@@ -94,17 +94,19 @@ A list endpoint that backs a list view's global search registers a `BaseAllTextF
 
 ### Commands Pattern
 
-Use commands for business logic:
+Use commands for business logic, with `@transaction()` managing the database transaction:
 
 ```python
-from typing import Optional
+from typing import Any, Dict
 from superset.commands.base import BaseCommand
-from superset.dashboards.dao import DashboardDAO
+from superset.daos.dashboard import DashboardDAO
+from superset.utils.decorators import transaction
 
 class CreateDashboardCommand(BaseCommand):
     def __init__(self, properties: Dict[str, Any]):
         self._properties = properties
 
+    @transaction()
     def run(self) -> Dashboard:
         self.validate()
         return DashboardDAO.create(self._properties)
@@ -113,6 +115,14 @@ class CreateDashboardCommand(BaseCommand):
         if not self._properties.get("dashboard_title"):
             raise ValidationError("Title is required")
 ```
+
+#### Where Validation Goes
+
+Per [SIP-99C](https://github.com/apache/superset/issues/25828), place validation as close to the data layer as practical:
+
+1. **Database constraints first**: enforce uniqueness, foreign keys, and cascades in the database schema whenever possible.
+2. **DAO layer next**: keep data-level checks in the DAO when database constraints alone are not sufficient—in particular, soft-deletable entities (dashboards, charts, datasets) keep application-level uniqueness checks in the DAO to handle soft-deleted rows properly (for example, surfacing a restore prompt when a matching archived dataset already exists), since a plain `UNIQUE` constraint cannot express soft-delete semantics across every supported database.
+3. **Command `validate()` for business rules**: check domain rules such as ownership, access permissions, and cross-entity invariants in `BaseCommand.validate()`. For new commands, `validate()` should only check conditions and raise errors—avoid stashing or mutating state on `self` (some existing commands still populate `self._properties` during validation and are being migrated incrementally).
 
 ### Data Access Objects (DAOs)
 
@@ -125,7 +135,7 @@ See: [DAO Style Guidelines and Best Practices](./backend/dao-style-guidelines.md
 ```python
 import pytest
 from unittest.mock import patch
-from superset.dashboards.commands.create import CreateDashboardCommand
+from superset.commands.dashboard.create import CreateDashboardCommand
 
 def test_create_dashboard_success():
     properties = {

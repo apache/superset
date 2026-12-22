@@ -456,7 +456,14 @@ MCP_CACHE_CONFIG: dict[str, Any] = {
     "read_resource_ttl": 60 * 60,  # 1 hour
     "get_prompt_ttl": 60 * 60,  # 1 hour
     "call_tool_ttl": 60 * 60,  # 1 hour
+    # Responses larger than this many bytes are not cached.
     "max_item_size": 1024 * 1024,  # 1MB
+    # Optional keys, unset by default:
+    # - "<operation>_enabled" (list_tools, list_resources, list_prompts,
+    #   read_resource, get_prompt, call_tool): False skips caching for that
+    #   operation.
+    # - "included_tools": cache only these tools. An empty list turns
+    #   tool-call caching off. "excluded_tools" still takes precedence.
     # Every tool whose ToolAnnotations set readOnlyHint=False, i.e. every tool
     # with a side effect. A cache hit is served ahead of per-request
     # auth/RBAC, so caching a mutating tool can replay a stale create/update/

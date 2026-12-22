@@ -196,7 +196,7 @@ def _content_rows(
                 ),
                 default=0,
             )
-        content_rows[node_id] = rows + widget.ui.chrome_rows if rows else 0
+        content_rows[node_id] = widget.content_rows(nodes[node_id].get("props"), rows)
     return content_rows
 
 
@@ -214,11 +214,16 @@ def _span_constraints(ui: WidgetUi, content_rows: int = 0) -> dict[str, int]:
     # A minimum of one row is what every widget already gets, so it is left
     # out rather than sent as a constraint that constrains nothing.
     rows = max(ui.min_row_span or 0, content_rows)
+    default_col, default_row = ui.default_size or (None, None)
     limits = {
         "minColSpan": ui.min_col_span,
         "maxColSpan": ui.max_col_span,
         "minRowSpan": rows if rows > 1 else None,
         "maxRowSpan": ui.max_row_span,
+        # Its natural size, for a client that moves it onto a grid laid out
+        # differently from the one it came from.
+        "defaultColSpan": default_col,
+        "defaultRowSpan": default_row,
     }
     return {name: limit for name, limit in limits.items() if limit is not None}
 

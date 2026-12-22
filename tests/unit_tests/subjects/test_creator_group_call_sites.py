@@ -220,7 +220,7 @@ def test_dashboard_importer_attaches_default_viewers(app_context) -> None:
     from superset.commands.dashboard.importers.v1 import utils as dashboard_utils
 
     viewer = _group_subject()
-    dashboard = SimpleNamespace(id=1, editors=[], viewers=[], params_dict={})
+    dashboard = SimpleNamespace(id=1, editors=[], viewers=[], json_metadata="{}")
 
     with (
         patch.object(dashboard_utils, "find_existing_for_import", return_value=None),
@@ -234,7 +234,7 @@ def test_dashboard_importer_attaches_default_viewers(app_context) -> None:
             return_value=[viewer],
         ),
     ):
-        result = dashboard_utils.import_dashboard(
+        result, _ = dashboard_utils.import_dashboard(
             {"uuid": "x", "metadata": {}}, ignore_permissions=True
         )
 

@@ -45,6 +45,7 @@ import {
   ConditionalFormattingConfig,
   getColorFormatters,
   ColorSchemeEnum,
+  getBasicColorStyle,
   normalizeColumnConfigKeys,
   getKnownColumnConfigKeys,
   resolveHeaderGroups,
@@ -652,32 +653,7 @@ const transformProps = (
   const calculateBasicStyle = (
     percentDifferenceNum: number,
     colorOption: ColorSchemeEnum,
-  ) => {
-    if (percentDifferenceNum === 0) {
-      return {
-        arrow: '',
-        arrowColor: '',
-        // eslint-disable-next-line theme-colors/no-literal-colors
-        backgroundColor: 'rgba(0,0,0,0.2)',
-      };
-    }
-    const isPositive = percentDifferenceNum > 0;
-    const arrow = isPositive ? '↑' : '↓';
-    const arrowColor =
-      colorOption === ColorSchemeEnum.Green
-        ? isPositive
-          ? ColorSchemeEnum.Green
-          : ColorSchemeEnum.Red
-        : isPositive
-          ? ColorSchemeEnum.Red
-          : ColorSchemeEnum.Green;
-    const backgroundColor =
-      colorOption === ColorSchemeEnum.Green
-        ? `rgba(${isPositive ? '0,150,0' : '150,0,0'},0.2)`
-        : `rgba(${isPositive ? '150,0,0' : '0,150,0'},0.2)`;
-
-    return { arrow, arrowColor, backgroundColor };
-  };
+  ) => getBasicColorStyle(percentDifferenceNum, colorOption, theme);
 
   const getBasicColorFormatter = memoizeOne(function getBasicColorFormatter(
     originalData: DataRecord[] | undefined,

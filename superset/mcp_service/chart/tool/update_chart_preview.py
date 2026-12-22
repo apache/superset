@@ -77,6 +77,7 @@ from superset.mcp_service.utils.tool_errors import (
     log_tool_exception,
     tool_error_message,
 )
+from superset.time_range_limits.telemetry import limit_path
 from superset.utils import json as utils_json
 
 logger = logging.getLogger(__name__)
@@ -163,6 +164,7 @@ def _get_previous_form_data(form_data_key: str) -> dict[str, Any] | None:
         openWorldHint=False,
     ),
 )
+@limit_path("mcp")
 def update_chart_preview(  # noqa: C901
     request: Annotated[
         UpdateChartPreviewRequest,

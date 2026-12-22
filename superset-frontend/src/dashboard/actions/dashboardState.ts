@@ -30,7 +30,10 @@ import {
   getCategoricalSchemeRegistry,
   JsonObject,
   DatasourceType,
+  type ClientErrorObject,
+  type AgGridChartState,
 } from '@superset-ui/core';
+import type { TimeRangeAdjustment } from 'src/components/TimeRangeAdjustmentList/types';
 import {
   addChart,
   removeChart,
@@ -70,7 +73,6 @@ import { navigateWithState, navigateTo } from 'src/utils/navigationUtils';
 import type { AnyAction } from 'redux';
 import type { ThunkDispatch } from 'redux-thunk';
 import { ResourceStatus } from 'src/hooks/apiResources/apiResources';
-import type { AgGridChartState } from '@superset-ui/core';
 import type { DashboardChartStates } from 'src/dashboard/types/chartState';
 import { nanoid } from 'nanoid';
 // Written out rather than through `announceIfDeferred`: both save
@@ -90,6 +92,7 @@ import {
 import { fetchDatasourceMetadata, setDatasources } from './datasources';
 import { updateDirectPathToFilter } from './dashboardFilters';
 import { SET_IN_SCOPE_STATUS_OF_FILTERS } from './nativeFilters';
+import { refetchTimeRangeLimitsAfterSave } from './timeRangeLimits';
 import getOverwriteItems from '../util/getOverwriteItems';
 import {
   getRefreshSettingsBaseline,
@@ -347,6 +350,27 @@ export function setEditMode(editMode: boolean): SetEditModeAction {
   return { type: SET_EDIT_MODE, editMode };
 }
 
+export const REQUEST_PROPERTIES_MODAL = 'REQUEST_PROPERTIES_MODAL';
+
+interface RequestPropertiesModalAction {
+  type: typeof REQUEST_PROPERTIES_MODAL;
+  section: string | null;
+}
+
+/**
+ * Asks the dashboard header to open Dashboard properties at `section`,
+ * entering edit mode first when needed.
+ */
+export function openPropertiesModal(
+  section: string,
+): RequestPropertiesModalAction {
+  return { type: REQUEST_PROPERTIES_MODAL, section };
+}
+
+export function propertiesModalRequestHandled(): RequestPropertiesModalAction {
+  return { type: REQUEST_PROPERTIES_MODAL, section: null };
+}
+
 export const ON_CHANGE = 'ON_CHANGE';
 
 interface OnChangeAction {
@@ -422,6 +446,22 @@ export function setCopyRefreshAdjust(
   return {
     type: SET_COPY_REFRESH_ADJUST,
     copyRefreshAdjustMetadata,
+  };
+}
+
+export const SET_COPY_ADJUST_CONFIRM = 'SET_COPY_ADJUST_CONFIRM';
+
+interface SetCopyAdjustConfirmAction {
+  type: typeof SET_COPY_ADJUST_CONFIRM;
+  copyAdjustConfirmMetadata: DashboardState['copyAdjustConfirmMetadata'];
+}
+
+export function setCopyAdjustConfirm(
+  copyAdjustConfirmMetadata: DashboardState['copyAdjustConfirmMetadata'],
+): SetCopyAdjustConfirmAction {
+  return {
+    type: SET_COPY_ADJUST_CONFIRM,
+    copyAdjustConfirmMetadata,
   };
 }
 
@@ -523,6 +563,7 @@ export function saveDashboardRequest(
   data: DashboardSaveData,
   id: number,
   saveType: string,
+  timeRangeAdjustmentsFingerprint?: string,
 ): (dispatch: AppDispatch, getState: GetState) => Promise<JsonObject | void> {
   return (dispatch: AppDispatch, getState: GetState) => {
     dispatch({ type: UPDATE_COMPONENTS_PARENTS_LIST });
@@ -764,6 +805,12 @@ export function saveDashboardRequest(
         } else {
           dispatch(setDashboardMetadata(parsedMetadata));
         }
+        dispatch(
+          refetchTimeRangeLimitsAfterSave(
+            id,
+            parsedMetadata.time_range_limits as JsonObject | undefined,
+          ),
+        );
         if (parsedMetadata.chart_configuration) {
           dispatch({
             type: SAVE_CHART_CONFIG_COMPLETE,
@@ -971,6 +1018,10 @@ export function saveDashboardRequest(
       css: cleanedData.css,
       duplicate_slices: cleanedData.duplicate_slices,
       json_metadata: JSON.stringify(copyMetadata),
+      ...(timeRangeAdjustmentsFingerprint !== undefined && {
+        adjust_time_ranges: true,
+        time_range_adjustments_fingerprint: timeRangeAdjustmentsFingerprint,
+      }),
     };
 
     return SupersetClient.post({
@@ -979,17 +1030,37 @@ export function saveDashboardRequest(
     })
       .then(response => onCopySuccess(response))
       .catch(async response => {
-        const { adjustment } = await getCopyRefreshAdjustment(response);
-        if (!adjustment) {
+        const { parsed, adjustment } = await getCopyRefreshAdjustment(response);
+        if (adjustment) {
+          dispatch(saveDashboardFinished());
+          dispatch(
+            setCopyRefreshAdjust({
+              dashboardId: id,
+              data,
+              ...adjustment,
+              changed: saveType === SAVE_TYPE_NEWDASHBOARD_ADJUSTED,
+            }),
+          );
+          return undefined;
+        }
+        const {
+          time_range_adjustments: adjustments,
+          time_range_adjustments_fingerprint: fingerprint,
+        } = parsed as ClientErrorObject & {
+          time_range_adjustments?: TimeRangeAdjustment[];
+          time_range_adjustments_fingerprint?: string;
+        };
+        if (!Array.isArray(adjustments) || typeof fingerprint !== 'string') {
           return onError(response);
         }
         dispatch(saveDashboardFinished());
         dispatch(
-          setCopyRefreshAdjust({
+          setCopyAdjustConfirm({
             dashboardId: id,
             data,
-            ...adjustment,
-            changed: saveType === SAVE_TYPE_NEWDASHBOARD_ADJUSTED,
+            adjustments,
+            fingerprint,
+            changed: Boolean(timeRangeAdjustmentsFingerprint),
           }),
         );
         return undefined;

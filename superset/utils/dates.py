@@ -14,13 +14,195 @@
 # KIND, either express or implied.  See the License for the
 # specific language governing permissions and limitations
 # under the License.
+from __future__ import annotations
+
 import re
 from datetime import datetime, timedelta, timezone, tzinfo
+from typing import TYPE_CHECKING
 
 import pandas as pd
 import pytz
+from dateutil.parser import isoparse
+
+from superset.constants import EPOCH_FORMATS
+
+if TYPE_CHECKING:
+    from superset.db_engine_specs.base import BaseEngineSpec
 
 EPOCH = datetime(1970, 1, 1)
+
+#: ``strftime`` directives a ``python_date_format`` may use: each one renders to
+#: digits, letters or a sign, and reads back with ``strptime``.
+PYTHON_DATE_FORMAT_DIRECTIVES = frozenset("aAbBdfGHIjmMpSuVyYz")
+
+#: Characters allowed between directives. The format is rendered into SQL string
+#: literals when filtering a temporal string column, so quotes, backslashes,
+#: ``%%`` and other punctuation stay out.
+PYTHON_DATE_FORMAT_SEPARATORS = frozenset(" -/:.,_+")
+
+# Fixed probe date with a two-digit day, month and hour above 12, so every
+# directive renders to its widest form.
+_PYTHON_DATE_FORMAT_PROBE = datetime(2024, 12, 31, 23, 59, 58, 123456, timezone.utc)
+
+_PYTHON_DATE_FORMAT_YEAR_DIRECTIVES = frozenset("GYy")
+
+
+#: How significant each directive an ISO 8601 format can use is. Text sorts in
+#: date order only when these appear most significant first.
+_ISO_DIRECTIVE_RANK = {
+    "G": 0,
+    "Y": 0,
+    "V": 1,
+    "m": 1,
+    "d": 2,
+    "j": 2,
+    "u": 2,
+    "H": 3,
+    "M": 4,
+    "S": 5,
+    "f": 6,
+    "z": 7,
+}
+
+
+def is_iso_python_date_format(fmt: str) -> bool:
+    """
+    Whether ``fmt`` renders an ISO 8601 timestamp whose text sorts in date
+    order, so it can be compared as text.
+
+    Rendered on a fixed date whose day and hour are above 12, so a format
+    with the day and month swapped never passes whatever the current date,
+    and its directives have to run from most to least significant, so one
+    that renders valid ISO text in the wrong order (``%H:%S:%M``) doesn't
+    either.
+    """
+    try:
+        # Naive, so ``%z`` and ``%Z`` render empty, as in the earlier rule.
+        isoparse(_PYTHON_DATE_FORMAT_PROBE.replace(tzinfo=None).strftime(fmt))
+    except ValueError:
+        return False
+    # glibc's shorthands for the ISO date and time; ``%Z`` ranks as ``%z``.
+    expanded = (
+        fmt.replace("%F", "%Y-%m-%d").replace("%T", "%H:%M:%S").replace("%Z", "%z")
+    )
+    ranks = [
+        _ISO_DIRECTIVE_RANK.get(directive, -1)
+        for directive in re.findall(r"%(.)", expanded)
+    ]
+    return all(rank >= 0 for rank in ranks) and ranks == sorted(ranks)
+
+
+def _passes_earlier_python_date_format_rule(fmt: str) -> bool:
+    """
+    Whether ``fmt`` passes the rule ``python_date_format`` had before: the
+    current time, rendered with it, parses as ISO 8601.
+
+    Kept so a format that saves today (``%Y-%m-%d %I:%M:%S``, ``%Y-%m-%d %R``,
+    ``%Y-%m-%d %X``, ...) keeps saving and re-importing on every engine. Time
+    range filters compare such a column as they did before, unless the engine
+    parses it (`BaseEngineSpec.get_string_to_timestamp_template`).
+    """
+    try:
+        isoparse(datetime.now().strftime(fmt))
+    except ValueError:
+        return False
+    return True
+
+
+def _is_parseable_python_date_format(fmt: str) -> bool:
+    """
+    Whether ``fmt`` is a ``strftime`` format made of the directives in
+    ``PYTHON_DATE_FORMAT_DIRECTIVES``, with ASCII letters, digits and the
+    characters in ``PYTHON_DATE_FORMAT_SEPARATORS`` between them, that has a
+    year directive, uses ``%p`` only alongside ``%I``, doesn't combine ``%H``
+    with ``%I``, and reads back with ``strptime``.
+    """
+    directives: set[str] = set()
+    i = 0
+    while i < len(fmt):
+        char = fmt[i]
+        if char == "%":
+            directive = fmt[i + 1 : i + 2]
+            if directive not in PYTHON_DATE_FORMAT_DIRECTIVES:
+                return False
+            directives.add(directive)
+            i += 2
+        elif (char.isascii() and char.isalnum()) or (
+            char in PYTHON_DATE_FORMAT_SEPARATORS
+        ):
+            i += 1
+        else:
+            return False
+
+    # Without a year (``%H``, ``%p``, ``%a``, ...) every value reads back as
+    # 1900-01-01.
+    if not directives & _PYTHON_DATE_FORMAT_YEAR_DIRECTIVES:
+        return False
+
+    # ``%p`` only applies to ``%I`` in Python, but an engine's meridiem
+    # switches the whole hour to the 12-hour clock (PostgreSQL reads
+    # ``HH24:MI AM`` as ``HH12``), so the two would read different times.
+    if "p" in directives and "I" not in directives:
+        return False
+
+    # A 24-hour ``%H`` next to a 12-hour ``%I`` names the hour twice; an engine
+    # refuses the pair (PostgreSQL's ``HH24`` with ``HH12``) at query time.
+    if {"H", "I"} <= directives:
+        return False
+
+    try:
+        datetime.strptime(_PYTHON_DATE_FORMAT_PROBE.strftime(fmt), fmt)
+    except (ValueError, re.error):
+        return False
+    return True
+
+
+def is_valid_python_date_format(
+    fmt: str,
+    engine_spec: type[BaseEngineSpec] | None = None,
+    column_type: str | None = None,
+) -> bool:
+    """
+    Whether ``fmt`` is an acceptable ``python_date_format`` for a column.
+
+    Accepted values:
+
+    - an epoch marker from ``EPOCH_FORMATS`` (``epoch_s``, ``epoch_ms``, ...);
+    - any format that renders an ISO 8601 timestamp in date order
+      (`is_iso_python_date_format`), on every engine, as before. This
+      includes ISO week formats such as ``%G-W%V``;
+    - any format the earlier rule accepted
+      (`_passes_earlier_python_date_format_rule`), on every engine, so nothing
+      that saves today is refused. That rule renders the current time, so a
+      swapped ``%Y-%d-%m`` passes it on days 1-12 only; on other days it goes
+      through the check below like any non-ISO format;
+    - a non-ISO ``strftime`` format made of the directives in
+      ``PYTHON_DATE_FORMAT_DIRECTIVES``, with ASCII letters, digits and the
+      characters in ``PYTHON_DATE_FORMAT_SEPARATORS`` between them, that has
+      a year directive (``%Y``, ``%y`` or ``%G``), uses ``%p`` only with
+      ``%I``, and reads back with ``strptime`` (e.g. ``%d/%m/%Y``), but only
+      on a string ``column_type`` that ``engine_spec`` can convert with it
+      (`BaseEngineSpec.get_string_to_timestamp_template`). Its text doesn't
+      sort in date order, so anywhere else time range filters would compare
+      it as text.
+
+    ``engine_spec`` is ``None`` where the database isn't known yet, such as a
+    request or import schema: the format only has to be well formed there, and
+    the database is checked once the dataset is resolved.
+    """
+    if (
+        fmt in EPOCH_FORMATS
+        or is_iso_python_date_format(fmt)
+        or _passes_earlier_python_date_format_rule(fmt)
+    ):
+        return True
+    if not _is_parseable_python_date_format(fmt):
+        return False
+    if engine_spec is None:
+        return True
+    return engine_spec.get_string_to_timestamp_template(
+        fmt
+    ) is not None and engine_spec.is_string_column_type(column_type)
 
 
 def is_date_only_format(fmt: str | None) -> bool:

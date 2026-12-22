@@ -46,6 +46,7 @@ import { supersetTheme } from '@apache-superset/core/theme';
 import { withChartDisplayLabels } from 'src/dashboard/util/withChartDisplayLabels';
 import { init, type SeriesOption } from 'echarts';
 import type { GridComponentOption } from 'echarts/components';
+import type { EChartsCoreOption } from 'echarts/core';
 import transformProps, {
   getLegendSeriesIcon,
 } from '../../src/Timeseries/transformProps';
@@ -2866,6 +2867,232 @@ test('clamps series values at the correct tuple index for horizontal bar charts 
   expect(clampedPoint.value[0]).toBe(16000);
   expect(clampedPoint.originalValue).toBe(20000);
 });
+
+const getClampedSeries = (
+  formDataOverrides: Partial<SqlaFormData>,
+  values: number[],
+) => {
+  const chartProps = createTestChartProps({
+    formData: { ...formData, groupby: [], ...formDataOverrides },
+    queriesData: [
+      createTestQueryData(
+        createTestData(
+          values.map(value => ({ 'Series A': value })),
+          { intervalMs: 300000000 },
+        ),
+      ),
+    ],
+  });
+  const { series } = transformProps(chartProps).echartOptions as {
+    series: SeriesOption[];
+  };
+  return series.find(s => s.name === 'Series A') as {
+    data: { label?: { distance?: number } }[];
+    markPoint?: {
+      data: { coord: [number, number]; symbolRotate: number }[];
+    };
+  };
+};
+
+const getClampedMarks = (
+  formDataOverrides: Partial<SqlaFormData>,
+  values: number[],
+) => getClampedSeries(formDataOverrides, values).markPoint?.data;
+
+test.each([
+  [EchartsTimeseriesSeriesType.Bar, 'bar'],
+  [EchartsTimeseriesSeriesType.Line, 'line'],
+  [EchartsTimeseriesSeriesType.Scatter, 'scatter'],
+])(
+  'marks only the clamped points with an arrow past the bound for %s series',
+  seriesType => {
+    const marks = getClampedMarks(
+      { seriesType, truncateYAxis: true, yAxisBounds: [0, 10] },
+      [-1000, 5, 1000],
+    );
+
+    expect(marks).toHaveLength(2);
+    // Below the min the arrow points down, above the max it points up.
+    expect(marks![0].coord[1]).toBe(0);
+    expect(marks![0].symbolRotate).toBe(180);
+    expect(marks![1].coord[1]).toBe(10);
+    expect(marks![1].symbolRotate).toBe(0);
+  },
+);
+
+test.each([
+  [EchartsTimeseriesSeriesType.Line],
+  [EchartsTimeseriesSeriesType.Scatter],
+])(
+  'lifts the value label above the arrow only on min-clamped points for %s series',
+  seriesType => {
+    const { data } = getClampedSeries(
+      {
+        seriesType,
+        truncateYAxis: true,
+        yAxisBounds: [0, 10],
+        showValue: true,
+      },
+      [-1000, 5, 1000],
+    );
+
+    expect(data[0].label?.distance).toBeGreaterThan(5);
+    expect(data[1].label).toBeUndefined();
+    expect(data[2].label).toBeUndefined();
+  },
+);
+
+test.each([
+  ['bar series', { seriesType: EchartsTimeseriesSeriesType.Bar }],
+  [
+    'hidden value labels',
+    { seriesType: EchartsTimeseriesSeriesType.Line, showValue: false },
+  ],
+])('leaves the value label distance alone for %s', (_, overrides) => {
+  const { data } = getClampedSeries(
+    {
+      truncateYAxis: true,
+      yAxisBounds: [0, 10],
+      showValue: true,
+      ...overrides,
+    },
+    [-1000, 5, 1000],
+  );
+
+  expect(data.map(point => point.label?.distance)).not.toContainEqual(
+    expect.any(Number),
+  );
+});
+
+test('adds no arrow marker when no point is clamped', () => {
+  const marks = getClampedMarks(
+    {
+      seriesType: EchartsTimeseriesSeriesType.Bar,
+      truncateYAxis: true,
+      yAxisBounds: [0, 10],
+    },
+    [1, 5, 10],
+  );
+
+  expect(marks).toEqual([]);
+});
+
+test('points the arrow along the value axis for horizontal bar charts', () => {
+  const marks = getClampedMarks(
+    { ...baseFormDataHorizontalBar, yAxisBounds: [0, 10] },
+    [-1000, 5, 1000],
+  );
+
+  expect(marks).toHaveLength(2);
+  // The value sits at tuple index 0 in horizontal orientation; below the
+  // min the arrow points left, above the max it points right.
+  expect(marks![0].coord[0]).toBe(0);
+  expect(marks![0].symbolRotate).toBe(90);
+  expect(marks![1].coord[0]).toBe(10);
+  expect(marks![1].symbolRotate).toBe(-90);
+});
+
+const getCategoricalClampedMarks = (
+  categories: (number | string)[],
+  formDataOverrides: Partial<SqlaFormData> = {},
+) => {
+  const chartProps = createTestChartProps({
+    formData: {
+      metrics: ['metric'],
+      groupby: [],
+      x_axis: 'category',
+      xAxisForceCategorical: true,
+      seriesType: EchartsTimeseriesSeriesType.Bar,
+      truncateYAxis: true,
+      yAxisBounds: [0, 10],
+      ...formDataOverrides,
+    },
+    queriesData: [
+      createTestQueryData(
+        categories.map((category, index) => ({
+          category,
+          metric: index === categories.length - 1 ? 1000 : 5,
+        })),
+        {
+          colnames: ['category', 'metric'],
+          coltypes: [
+            typeof categories[0] === 'number'
+              ? GenericDataType.Numeric
+              : GenericDataType.String,
+            GenericDataType.Numeric,
+          ],
+        },
+      ),
+    ],
+  });
+  const { echartOptions } = transformProps(chartProps);
+  const [series] = echartOptions.series as {
+    markPoint: { data: { coord: (number | string)[] }[] };
+  }[];
+  return { echartOptions, marks: series.markPoint.data };
+};
+
+const countRenderedPaths = (options: EChartsCoreOption) => {
+  const chart = init(null, null, {
+    height: 400,
+    renderer: 'svg',
+    ssr: true,
+    width: 600,
+  });
+  try {
+    chart.setOption(options);
+    return (chart.renderToSVGString().match(/<path/g) ?? []).length;
+  } finally {
+    chart.dispose();
+  }
+};
+
+test.each([
+  ['vertical', {}, 0],
+  ['horizontal', { orientation: OrientationType.Horizontal }, 1],
+])(
+  'places the arrow on a numeric category by its axis position for %s bars',
+  (_, overrides, categoryPos) => {
+    const getContext = jest
+      .spyOn(HTMLCanvasElement.prototype, 'getContext')
+      .mockReturnValue({
+        measureText: (text: string) => ({ width: text.length * 7 }),
+      } as never);
+    try {
+      const { echartOptions, marks } = getCategoricalClampedMarks(
+        [2024, 2025],
+        overrides,
+      );
+
+      // ECharts reads a numeric coord on a category axis as the index, so
+      // the 2025 bar is category 1 rather than 2025.
+      expect(marks).toHaveLength(1);
+      expect(marks[0].coord[categoryPos]).toBe(1);
+
+      const [series] = echartOptions.series as { markPoint: object }[];
+      const withoutArrows = countRenderedPaths({
+        ...echartOptions,
+        series: [{ ...series, markPoint: undefined }],
+      });
+      expect(countRenderedPaths(echartOptions)).toBeGreaterThan(withoutArrows);
+    } finally {
+      getContext.mockRestore();
+    }
+  },
+);
+
+test.each([
+  ['vertical', {}, 0],
+  ['horizontal', { orientation: OrientationType.Horizontal }, 1],
+])(
+  'places the arrow on a string category by its axis position for %s bars',
+  (_, overrides, categoryPos) => {
+    const { marks } = getCategoricalClampedMarks(['a', 'b', 'c'], overrides);
+
+    expect(marks).toHaveLength(1);
+    expect(marks[0].coord[categoryPos]).toBe(2);
+  },
+);
 
 test('legend is visible on tall charts when enabled by the user', () => {
   const chartProps = createTestChartProps({

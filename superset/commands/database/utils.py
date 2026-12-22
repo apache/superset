@@ -142,11 +142,25 @@ def engine_params_changed(
     return _engine_params(submitted_extra) != _engine_params(existing_extra)
 
 
-def import_connection_identity_changed(
-    existing: Database, config: dict[str, Any]
+def connection_identity_changed(
+    existing_uri: str | None,
+    existing_extra: str | None,
+    submitted_uri: Any,
+    submitted_extra: Any,
 ) -> bool:
-    """Whether an import config points ``existing`` at a different endpoint."""
-    if uri_identity_changed(existing.sqlalchemy_uri, config.get("sqlalchemy_uri")):
+    """
+    Whether a submitted URI and ``extra`` point a stored connection at a
+    different endpoint.
+
+    The one comparison every import path uses before it carries a stored
+    secret over onto a submitted config. ``submitted_uri`` and
+    ``submitted_extra`` may come straight from a YAML file, so neither is
+    assumed to have the right type; ``submitted_extra`` may be a mapping or
+    its serialized form.
+    """
+    if not isinstance(submitted_uri, str) or uri_identity_changed(
+        existing_uri, submitted_uri
+    ):
         return True
 
     # The URI's host/port aren't the whole story: `extra.engine_params`
@@ -155,10 +169,27 @@ def import_connection_identity_changed(
     # connection (`add_permissions` -> `get_all_catalog_names`) with a
     # rehydrated stored password must not do so against a destination this
     # field silently redirected.
-    submitted_extra = config.get("extra")
     if isinstance(submitted_extra, dict):
-        submitted_extra = json.dumps(submitted_extra)
-    return engine_params_changed(existing.extra, submitted_extra)
+        try:
+            submitted_extra = json.dumps(submitted_extra)
+        except (TypeError, ValueError):
+            # An `extra` that cannot be serialized cannot be compared.
+            return True
+    elif submitted_extra is not None and not isinstance(submitted_extra, str):
+        return True
+    return engine_params_changed(existing_extra, submitted_extra)
+
+
+def import_connection_identity_changed(
+    existing: Database, config: dict[str, Any]
+) -> bool:
+    """Whether an import config points ``existing`` at a different endpoint."""
+    return connection_identity_changed(
+        existing.sqlalchemy_uri,
+        existing.extra,
+        config.get("sqlalchemy_uri"),
+        config.get("extra"),
+    )
 
 
 def ssh_tunnel_endpoint_changed(

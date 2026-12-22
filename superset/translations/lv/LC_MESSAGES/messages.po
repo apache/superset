@@ -22709,10 +22709,6 @@ msgid ""
 " view."
 msgstr ""
 
-#, python-format
-msgid "We have the following keys: %s"
-msgstr "Mums ir šādas atslēgas: %s"
-
 msgid "We were unable to activate or deactivate this report."
 msgstr "Mums neizdevās aktivizēt vai deaktivizēt šo atskaiti."
 

@@ -174,7 +174,7 @@ def contribution(
                              sums) are required. Part of the cache key.
     :return: DataFrame with contributions.
     """
-    if window_row_limit is not None and not contribution_totals:
+    if window_row_limit is not None and contribution_totals is None:
         # Dividing by the page's own rows would give shares of the page.
         raise InvalidPostProcessingError(
             _(
@@ -208,10 +208,19 @@ def contribution(
     if orientation == PostProcessingContributionOrientation.COLUMN:
         # Filled out of place: `numeric_df_view` is a slice of `numeric_df`.
         numeric_df_view = numeric_df_view.fillna(0)
-        if contribution_totals:
+        if contribution_totals or window_row_limit is not None:
             for i, col in enumerate(numeric_df_view.columns):
-                total = contribution_totals.get(col)
+                total = (contribution_totals or {}).get(col)
                 rename_col = rename_columns[i]
+                if total is None and window_row_limit is not None:
+                    # The window's totals left the column out as not numeric.
+                    raise InvalidPostProcessingError(
+                        _(
+                            "Cannot compute percentages over the row limit: "
+                            "%(column)s is not numeric.",
+                            column=col,
+                        )
+                    )
                 if total is None or total == 0:
                     contribution_df[rename_col] = 0
                 else:

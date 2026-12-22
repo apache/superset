@@ -148,29 +148,49 @@ def import_directory(
     "-f",
     help="Specify the file to export to",
 )
-def export_dashboards(dashboard_file: Optional[str] = None) -> None:
+@click.option(
+    "--username",
+    "-u",
+    required=False,
+    default="admin",
+    help=(
+        "Specify the user name to export dashboards as. The user must be able "
+        "to access every dashboard, otherwise the export fails"
+    ),
+)
+def export_dashboards(
+    dashboard_file: Optional[str] = None, username: str = "admin"
+) -> None:
     """Export dashboards to ZIP file"""
     # pylint: disable=import-outside-toplevel
     from superset.commands.dashboard.export import ExportDashboardsCommand
     from superset.models.dashboard import Dashboard
 
-    g.user = security_manager.find_user(username="admin")
-
-    dashboard_ids = [id_ for (id_,) in db.session.query(Dashboard.id).all()]
-    timestamp = datetime.now().strftime("%Y%m%dT%H%M%S")
-    root = f"dashboard_export_{timestamp}"
-    dashboard_file = dashboard_file or f"{root}.zip"
-
-    try:
-        with ZipFile(dashboard_file, "w") as bundle:
-            for file_name, file_content in ExportDashboardsCommand(dashboard_ids).run():
-                write_zip_entry(bundle, f"{root}/{file_name}", file_content().encode())
-    except Exception:  # pylint: disable=broad-except
-        logger.exception(
-            "There was an error when exporting the dashboards, please check "
-            "the exception traceback in the log"
+    user = security_manager.find_user(username=username)
+    if user is None:
+        raise click.BadParameter(
+            f"User '{username}' not found.", param_hint="'--username'"
         )
-        sys.exit(1)
+    with override_user(user=user):
+        dashboard_ids = [id_ for (id_,) in db.session.query(Dashboard.id).all()]
+        timestamp = datetime.now().strftime("%Y%m%dT%H%M%S")
+        root = f"dashboard_export_{timestamp}"
+        dashboard_file = dashboard_file or f"{root}.zip"
+
+        try:
+            with ZipFile(dashboard_file, "w") as bundle:
+                for file_name, file_content in ExportDashboardsCommand(
+                    dashboard_ids
+                ).run():
+                    write_zip_entry(
+                        bundle, f"{root}/{file_name}", file_content().encode()
+                    )
+        except Exception:  # pylint: disable=broad-except
+            logger.exception(
+                "There was an error when exporting the dashboards, please check "
+                "the exception traceback in the log"
+            )
+            sys.exit(1)
 
 
 @click.command()
@@ -180,29 +200,47 @@ def export_dashboards(dashboard_file: Optional[str] = None) -> None:
     "-f",
     help="Specify the file to export to",
 )
-def export_datasources(datasource_file: Optional[str] = None) -> None:
+@click.option(
+    "--username",
+    "-u",
+    required=False,
+    default="admin",
+    help=(
+        "Specify the user name to export datasources as. The user must be able "
+        "to access every datasource, otherwise the export fails"
+    ),
+)
+def export_datasources(
+    datasource_file: Optional[str] = None, username: str = "admin"
+) -> None:
     """Export datasources to ZIP file"""
     # pylint: disable=import-outside-toplevel
     from superset.commands.dataset.export import ExportDatasetsCommand
     from superset.connectors.sqla.models import SqlaTable
 
-    g.user = security_manager.find_user(username="admin")
-
-    dataset_ids = [id_ for (id_,) in db.session.query(SqlaTable.id).all()]
-    timestamp = datetime.now().strftime("%Y%m%dT%H%M%S")
-    root = f"dataset_export_{timestamp}"
-    datasource_file = datasource_file or f"{root}.zip"
-
-    try:
-        with ZipFile(datasource_file, "w") as bundle:
-            for file_name, file_content in ExportDatasetsCommand(dataset_ids).run():
-                write_zip_entry(bundle, f"{root}/{file_name}", file_content().encode())
-    except Exception:  # pylint: disable=broad-except
-        logger.exception(
-            "There was an error when exporting the datasets, please check "
-            "the exception traceback in the log"
+    user = security_manager.find_user(username=username)
+    if user is None:
+        raise click.BadParameter(
+            f"User '{username}' not found.", param_hint="'--username'"
         )
-        sys.exit(1)
+    with override_user(user=user):
+        dataset_ids = [id_ for (id_,) in db.session.query(SqlaTable.id).all()]
+        timestamp = datetime.now().strftime("%Y%m%dT%H%M%S")
+        root = f"dataset_export_{timestamp}"
+        datasource_file = datasource_file or f"{root}.zip"
+
+        try:
+            with ZipFile(datasource_file, "w") as bundle:
+                for file_name, file_content in ExportDatasetsCommand(dataset_ids).run():
+                    write_zip_entry(
+                        bundle, f"{root}/{file_name}", file_content().encode()
+                    )
+        except Exception:  # pylint: disable=broad-except
+            logger.exception(
+                "There was an error when exporting the datasets, please check "
+                "the exception traceback in the log"
+            )
+            sys.exit(1)
 
 
 @click.command()
@@ -219,9 +257,27 @@ def export_datasources(datasource_file: Optional[str] = None) -> None:
     required=True,
     help="Specify the user name to assign dashboards to",
 )
+@click.option(
+    "--adjust-time-ranges",
+    is_flag=True,
+    default=False,
+    help="Apply the changes the dashboards' time ranges need to fit the time "
+    "range limits",
+)
+@click.option(
+    "--overwrite-all",
+    is_flag=True,
+    default=False,
+    help="Also overwrite the charts, datasets and databases the dashboards use, "
+    "not only the dashboards themselves",
+)
 @ignore_unknown_fields_option
 def import_dashboards(
-    path: str, username: Optional[str], ignore_unknown_fields: bool
+    path: str,
+    username: Optional[str],
+    ignore_unknown_fields: bool,
+    adjust_time_ranges: bool = False,
+    overwrite_all: bool = False,
 ) -> None:
     """Import dashboards from ZIP file"""
     # pylint: disable=import-outside-toplevel
@@ -237,7 +293,11 @@ def import_dashboards(
         with open(path) as file:
             contents = {path: file.read()}
     command = ImportDashboardsCommand(
-        contents, overwrite=True, ignore_unknown_fields=ignore_unknown_fields
+        contents,
+        overwrite=True,
+        overwrite_all=overwrite_all,
+        adjust_time_ranges=adjust_time_ranges,
+        ignore_unknown_fields=ignore_unknown_fields,
     )
     try:
         command.run()
@@ -286,11 +346,12 @@ def import_datasources(
         )
         try:
             command.run()
-        except Exception:  # pylint: disable=broad-except
-            logger.exception(
-                "There was an error when importing the dataset(s), please check the "
-                "exception traceback in the log"
-            )
+        except Exception as ex:  # pylint: disable=broad-except
+            if not _echo_refusal(ex):
+                logger.exception(
+                    "There was an error when importing the dataset(s), please check "
+                    "the exception traceback in the log"
+                )
             sys.exit(1)
         _echo_import_warnings(command.warnings)
 
@@ -399,7 +460,16 @@ def legacy_export_datasources(
     default=None,
     help="Specify the user name to assign dashboards to",
 )
-def legacy_import_dashboards(path: str, recursive: bool, username: str) -> None:
+@click.option(
+    "--adjust-time-ranges",
+    is_flag=True,
+    default=False,
+    help="Apply the changes the dashboards' time ranges need to fit the time "
+    "range limits",
+)
+def legacy_import_dashboards(
+    path: str, recursive: bool, username: str, adjust_time_ranges: bool = False
+) -> None:
     """Import dashboards from JSON file"""
     # pylint: disable=import-outside-toplevel
     from superset.commands.dashboard.importers.v0 import ImportDashboardsCommand
@@ -419,7 +489,7 @@ def legacy_import_dashboards(path: str, recursive: bool, username: str) -> None:
         with open(path_) as file:
             contents[path_.name] = file.read()
     try:
-        ImportDashboardsCommand(contents).run()
+        ImportDashboardsCommand(contents, adjust_time_ranges=adjust_time_ranges).run()
     except Exception as ex:  # pylint: disable=broad-except
         if not _echo_refusal(ex):
             logger.exception("Error when importing dashboard")
@@ -477,8 +547,9 @@ def legacy_import_datasources(path: str, sync: str, recursive: bool) -> None:
         ImportDatasetsCommand(
             contents, sync_columns=sync_columns, sync_metrics=sync_metrics
         ).run()
-    except Exception:  # pylint: disable=broad-except
-        logger.exception("Error when importing dataset")
+    except Exception as ex:  # pylint: disable=broad-except
+        if not _echo_refusal(ex):
+            logger.exception("Error when importing dataset")
         sys.exit(1)
 
 

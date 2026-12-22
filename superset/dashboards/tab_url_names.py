@@ -24,7 +24,9 @@ e.g. ``regions/emea``. Several paths are joined with commas. Tab IDs are
 accepted as well.
 
 The same rules are implemented in
-``superset-frontend/src/dashboard/util/tabUrlNames.ts``; keep both in line.
+``superset-frontend/src/dashboard/util/tabUrlNames.ts``. Both test suites run
+the shared cases in ``tabUrlNamesCases.json`` next to it, so a rule changed on
+one side only fails the other side's tests.
 """
 
 from __future__ import annotations

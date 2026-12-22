@@ -199,9 +199,13 @@ function StickyWrap({
     const widths = Array.from(ths).map(
       th => th.getBoundingClientRect()?.width || th.clientWidth,
     );
+    // `fullTableHeight` already includes the header and footer, so compare it
+    // with the full `maxHeight`. Comparing it with the body-only budget
+    // (`maxHeight - theadHeight - tfootHeight`) would count them twice and
+    // turn on a vertical scrollbar for tables that fit.
     const [hasVerticalScroll, hasHorizontalScroll] = needScrollBar({
       width: maxWidth,
-      height: maxHeight - theadHeight - tfootHeight,
+      height: maxHeight,
       innerHeight: fullTableHeight,
       innerWidth: widths.reduce(sum),
       scrollBarSize,

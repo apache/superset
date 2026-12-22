@@ -59,11 +59,12 @@ from sqlalchemy import (
     MetaData,
     select,
     Table as SATable,
+    text,
 )
 from sqlalchemy.engine import Engine
 
 from superset.db_engine_specs.firebird import FirebirdEngineSpec
-from superset.sql.parse import Table
+from superset.sql.parse import SQLScript, Table
 from superset.utils.core import GenericDataType
 
 pytestmark = pytest.mark.testcontainers
@@ -189,3 +190,53 @@ def test_epoch_to_dttm_converts_epoch_columns(engine: Engine) -> None:
     # epoch_ms_to_dttm comes from the base spec, which divides the column by
     # 1000 (an integer division here) and reuses the seconds expression
     assert row[1] == datetime(2023, 11, 14, 22, 13, 20)
+
+
+def test_reformatted_row_limits_run(engine: Engine) -> None:
+    """
+    Superset parses and rewrites queries with its Firebird sqlglot dialect, which
+    writes a row limit back as `ROWS`, or as `FIRST`/`SKIP` for an offset with
+    no row count, a limit on one UNION operand, and `FIRST`/`SKIP` values that
+    aren't integers. The rewritten SQL has to run and return the same rows,
+    whether the limit came in as `FIRST`/`SKIP`, as `ROWS`, or from SQLAlchemy's
+    own `.limit()`/`.offset()` compilation.
+    """
+    metadata = MetaData()
+    t = SATable(
+        "pilot_rows",
+        metadata,
+        Column("id", Integer, primary_key=True, autoincrement=False),
+    )
+    metadata.create_all(engine)
+    with engine.begin() as conn:
+        conn.execute(insert(t), [{"id": i} for i in range(1, 11)])
+
+    compiled = str(
+        select(t.c.id)
+        .order_by(t.c.id)
+        .limit(3)
+        .offset(2)
+        .compile(dialect=engine.dialect, compile_kwargs={"literal_binds": True})
+    )
+    queries = [
+        ("SELECT FIRST 3 SKIP 2 id FROM pilot_rows ORDER BY id", [3, 4, 5]),
+        ("SELECT id FROM pilot_rows ORDER BY id ROWS 3 TO 5", [3, 4, 5]),
+        (compiled, [3, 4, 5]),
+        # stays `SELECT SKIP 8 ...`
+        ("SELECT SKIP 8 id FROM pilot_rows ORDER BY id", [9, 10]),
+        # stays `SELECT FIRST (1 + 2) SKIP 2 ...`
+        ("SELECT FIRST (1 + 2) SKIP 2 id FROM pilot_rows ORDER BY id", [3, 4, 5]),
+        # `FIRST`/`SKIP` apply to the second operand only: two of its rows, not
+        # two rows of the whole UNION. The operand selects a constant since an
+        # operand can't be ordered.
+        (
+            "SELECT id FROM pilot_rows WHERE id <= 2 "
+            "UNION ALL SELECT FIRST 2 SKIP 1 99 FROM pilot_rows",
+            [1, 2, 99, 99],
+        ),
+    ]
+    with engine.connect() as conn:
+        for sql, expected in queries:
+            formatted = SQLScript(sql, engine="firebird").format()
+            rows = conn.execute(text(formatted)).fetchall()
+            assert sorted(row[0] for row in rows) == expected, formatted

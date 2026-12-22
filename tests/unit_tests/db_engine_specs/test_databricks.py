@@ -16,6 +16,7 @@
 # under the License.
 # pylint: disable=unused-argument, import-outside-toplevel, protected-access
 
+import sqlite3
 from datetime import datetime
 from importlib import import_module
 from importlib.metadata import PackageNotFoundError, requires
@@ -34,6 +35,7 @@ from sqlalchemy import (
     literal_column,
     text,
 )
+from sqlalchemy.engine import Engine
 from sqlalchemy.engine.url import make_url
 from sqlalchemy.sql.elements import ColumnElement
 
@@ -1796,6 +1798,44 @@ def test_migrated_default_catalog_preserves_legacy_runtime_default(
     assert DatabricksPythonConnectorEngineSpec.get_default_catalog(database) is None
 
 
+def _engine_with_session_catalog(catalog: str | None, probes: list[str]) -> Engine:
+    def current_catalog() -> str:
+        probes.append("current_catalog")
+        return "workspace"
+
+    connection = sqlite3.connect(":memory:", check_same_thread=False)
+    connection.create_function("current_catalog", 0, current_catalog)
+    engine = create_engine("sqlite://", creator=lambda: connection)
+    engine.dialect.catalog = catalog
+    return engine
+
+
+def test_register_engine_events_sets_missing_catalog_from_session() -> None:
+    probes: list[str] = []
+    engine = _engine_with_session_catalog(None, probes)
+
+    DatabricksPythonConnectorEngineSpec.register_engine_events(engine)
+    with engine.connect():
+        pass
+    with engine.connect():
+        pass
+
+    assert engine.dialect.catalog == "workspace"
+    assert probes == ["current_catalog"]
+
+
+def test_register_engine_events_keeps_configured_catalog() -> None:
+    probes: list[str] = []
+    engine = _engine_with_session_catalog("main", probes)
+
+    DatabricksPythonConnectorEngineSpec.register_engine_events(engine)
+    with engine.connect():
+        pass
+
+    assert engine.dialect.catalog == "main"
+    assert probes == []
+
+
 def test_native_catalog_is_optional_in_form_schema() -> None:
     """The browser must not require a catalog that legacy forms never collected."""
     schema = DatabricksPythonConnectorEngineSpec.parameters_json_schema()
@@ -2626,3 +2666,78 @@ def test_execute_with_cursor_sea_non_auth_poll_failure_skips_oauth2(
 
     dance.assert_not_called()
     assert cursor.results_loaded == ["stmt-1"]
+
+
+def test_databricks_connection_del_swallows_missing_session_attribute_error() -> None:
+    """
+    The patched ``Connection.__del__`` must not raise when ``self.session``
+    was never assigned (e.g. the connection failed before a ``Session`` was
+    even attempted), since an AttributeError raised inside __del__ is
+    reported by Python as "unraisable".
+    """
+    pytest.importorskip("databricks.sql")
+    from databricks.sql.client import Connection
+
+    conn = Connection.__new__(Connection)
+    assert not hasattr(conn, "session")
+
+    # Must not raise.
+    conn.__del__()
+
+
+def test_databricks_connection_del_still_closes_open_session(
+    mocker: MockerFixture,
+) -> None:
+    """Normal cleanup behavior is preserved when a session was assigned."""
+    pytest.importorskip("databricks.sql")
+    from databricks.sql.client import Connection
+
+    conn = Connection.__new__(Connection)
+    session = MagicMock()
+    session.is_open = True
+    conn.session = session
+
+    close_mock = mocker.patch.object(Connection, "_close")
+    conn.__del__()
+
+    close_mock.assert_called_once_with(close_cursors=False)
+
+
+def test_extract_errors_retry_policy_exceeded() -> None:
+    """
+    A connection attempt that fails until databricks-sql-connector's own
+    retry-duration budget is exhausted (e.g. a slow/unresponsive warehouse)
+    should be classified as a connection timeout with the standard
+    user-facing timeout message, instead of falling through to the generic
+    "unexpected error" message.
+    """
+    msg = (
+        "ThriftBackend.attempt_request: Exception: Retry request would "
+        "exceed Retry policy max retry duration of 900.0 seconds"
+    )
+    result = DatabricksNativeEngineSpec.extract_errors(Exception(msg))
+
+    assert result == [
+        SupersetError(
+            message=(
+                "Please check your connection details and database settings, "
+                "and ensure that your database is accepting connections, "
+                "then try connecting again."
+            ),
+            error_type=SupersetErrorType.CONNECTION_DATABASE_TIMEOUT,
+            level=ErrorLevel.WARNING,
+            extra={
+                "engine_name": "Databricks (legacy)",
+                "issue_codes": [
+                    {
+                        "code": 1001,
+                        "message": "Issue 1001 - The database is under an unusual load.",  # noqa: E501
+                    },
+                    {
+                        "code": 1009,
+                        "message": "Issue 1009 - The host might be down, and can't be reached on the provided port.",  # noqa: E501
+                    },
+                ],
+            },
+        )
+    ]

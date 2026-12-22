@@ -97,7 +97,7 @@ Findings that cannot identify both should be filed as questions, not vulnerabili
 
 ## Hold Labels for Sensitive Paths
 
-A PR touching certain paths is automatically tagged with a `hold:audit-*` label and blocked from merging until a reviewer removes it: `check-hold-label` is a required status check in `.asf.yaml`, set by `wiki-labeler.yml`, and it fails while any `hold:*` label is present.
+A PR touching certain paths is automatically tagged with a `hold:audit-*` label and blocked from merging until a reviewer removes it (a committer with write access may also clear it on their own PR, and it stays off across pushes unless their change under its paths changes): `check-hold-label` is a required status check in `.asf.yaml`, set by `wiki-labeler.yml`, and it fails while any `hold:*` label is present.
 
 The labels, the paths that trigger each one, and what to check before removing it are kept in one place, the [Audit Hold Paths](https://github.com/apache/superset/wiki/Audit-Hold-Paths) wiki page (raw markdown: `https://raw.githubusercontent.com/wiki/apache/superset/Audit-Hold-Paths.md`). `wiki-labeler.yml` reads that page, so it is always what CI enforces. Read the section for a label before acting on a PR that carries it.
 
@@ -187,7 +187,7 @@ The Developer Portal auto-generates MDX documentation from Storybook stories. **
 ## Architecture Patterns
 
 ### Ratified Architectural Decisions (SIPs)
-Superset Improvement Proposals (SIPs) that have passed a `[VOTE]` record the project's agreed architectural decisions, policies, and patterns. The wiki keeps a one-paragraph abstract of each, grouped by status and linked to its issue: [Superset Improvement Proposals (SIPs)](https://github.com/apache/superset/wiki/Superset-Improvement-Proposals-(SIPs)). Check it when opening or reviewing a PR that touches an area a SIP covers, and follow the SIP rather than introducing a competing pattern. The linked SIP issue is authoritative over the abstract.
+Superset Improvement Proposals (SIPs) that have passed a `[VOTE]` record the project's agreed architectural decisions, policies, and patterns. The wiki keeps a one-paragraph abstract of each, grouped by status and linked to its issue or discussion: [Superset Improvement Proposals (SIPs)](https://github.com/apache/superset/wiki/Superset-Improvement-Proposals-(SIPs)). Check it when opening or reviewing a PR that touches an area a SIP covers, and follow the SIP rather than introducing a competing pattern. The linked SIP (issue or discussion) is authoritative over the abstract.
 
 ### Security & Features
 - **Security model**: see the top-level [Security and Threat Model](#security-and-threat-model) section and [`SECURITY.md`](SECURITY.md)

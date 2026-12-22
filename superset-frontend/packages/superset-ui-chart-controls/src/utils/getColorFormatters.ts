@@ -713,6 +713,48 @@ export const getColorFormatters: MemoizedFn<GetColorFormatters> = memoizeOne(
     ) ?? [],
 );
 
+type BasicColorStyleTheme = {
+  colorSuccess: string;
+  colorError: string;
+  colorFill: string;
+};
+
+// Strength of the time-comparison cell tint. A translucent overlay of the
+// theme's success / error color stays close to the old light-mode look and
+// lightens (rather than darkens) the cell on a dark surface.
+const BASIC_COLOR_BACKGROUND_ALPHA = 0.3;
+
+/**
+ * Arrow and background for a time-comparison ("basic" color formatter) cell
+ * in the table charts. The background comes from the theme so it follows
+ * light and dark mode. `arrowColor` stays a ColorSchemeEnum value; renderers
+ * map it to `colorSuccess` / `colorError`.
+ */
+export const getBasicColorStyle = (
+  percentDifferenceNum: number,
+  colorOption: ColorSchemeEnum,
+  theme: BasicColorStyleTheme,
+): { arrow: string; arrowColor: string; backgroundColor: string } => {
+  if (percentDifferenceNum === 0) {
+    return {
+      arrow: '',
+      arrowColor: '',
+      backgroundColor: theme.colorFill,
+    };
+  }
+  const isPositive = percentDifferenceNum > 0;
+  // With the Red scheme ("reverse colors"), an increase is bad.
+  const isGood =
+    colorOption === ColorSchemeEnum.Green ? isPositive : !isPositive;
+  return {
+    arrow: isPositive ? '↑' : '↓',
+    arrowColor: isGood ? ColorSchemeEnum.Green : ColorSchemeEnum.Red,
+    backgroundColor: colord(isGood ? theme.colorSuccess : theme.colorError)
+      .alpha(BASIC_COLOR_BACKGROUND_ALPHA)
+      .toRgbString(),
+  };
+};
+
 export const getReadableTextColor = (
   backgroundColor: string | undefined,
   surfaceColor: string,

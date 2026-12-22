@@ -1,0 +1,156 @@
+# Licensed to the Apache Software Foundation (ASF) under one
+# or more contributor license agreements.  See the NOTICE file
+# distributed with this work for additional information
+# regarding copyright ownership.  The ASF licenses this file
+# to you under the Apache License, Version 2.0 (the
+# "License"); you may not use this file except in compliance
+# with the License.  You may obtain a copy of the License at
+#
+#   http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing,
+# software distributed under the License is distributed on an
+# "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+# KIND, either express or implied.  See the License for the
+# specific language governing permissions and limitations
+# under the License.
+"""Saved-query and annotation-layer imports report failures per file."""
+
+import copy
+
+import pytest
+from marshmallow import ValidationError
+from pytest_mock import MockerFixture
+from sqlalchemy.exc import OperationalError
+from sqlalchemy.orm.session import Session
+
+from superset.commands.annotation_layer.importers.v1 import (
+    ImportAnnotationLayersCommand,
+)
+from superset.commands.exceptions import ForbiddenError
+from superset.commands.importers.v1.errors import ImportAssetError
+from superset.commands.query.importers.v1 import ImportSavedQueriesCommand
+from superset.models.core import Database
+from tests.unit_tests.fixtures.assets_configs import databases_config
+
+DATABASE_UUID = databases_config["databases/examples.yaml"]["uuid"]
+QUERY_FILE = "queries/examples/my_query.yaml"
+
+
+def _saved_query_configs() -> dict[str, dict[str, object]]:
+    configs = copy.deepcopy(databases_config)
+    configs[QUERY_FILE] = {
+        "label": "my query",
+        "sql": "SELECT 1",
+        "uuid": "05b679b5-8eaf-452c-b874-a7a774cfa4e9",
+        "database_uuid": DATABASE_UUID,
+    }
+    return configs
+
+
+def test_saved_query_import_names_failing_database(
+    mocker: MockerFixture, session: Session
+) -> None:
+    """A recognized database failure is a 400, not a 500 SavedQueryImportError."""
+    Database.metadata.create_all(session.get_bind())  # pylint: disable=no-member
+    configs = _saved_query_configs()
+    configs["databases/examples.yaml"]["sqlalchemy_uri"] = "postgresql://user@host/db"
+    mocker.patch(
+        "superset.commands.query.importers.v1.import_database",
+        side_effect=OperationalError(
+            None,
+            None,
+            Exception('password authentication failed for user "hidden-user"'),
+        ),
+    )
+
+    with pytest.raises(ImportAssetError) as caught:
+        ImportSavedQueriesCommand._import(configs)
+
+    assert caught.value.status == 400
+    assert "databases/examples.yaml" in caught.value.message
+    assert "credentials" in caught.value.message
+    assert "hidden-user" not in caught.value.message
+
+
+def test_saved_query_import_forbidden_names_query(
+    mocker: MockerFixture, session: Session
+) -> None:
+    """A refused saved-query overwrite stays a 403 and names the file."""
+    Database.metadata.create_all(session.get_bind())  # pylint: disable=no-member
+    mocker.patch(
+        "superset.commands.query.importers.v1.import_database",
+        return_value=mocker.MagicMock(uuid=DATABASE_UUID, id=1),
+    )
+    mocker.patch(
+        "superset.commands.query.importers.v1.import_saved_query",
+        side_effect=ForbiddenError("You can't overwrite this saved query."),
+    )
+
+    with pytest.raises(ImportAssetError) as caught:
+        ImportSavedQueriesCommand._import(_saved_query_configs(), overwrite=True)
+
+    assert caught.value.status == 403
+    assert QUERY_FILE in caught.value.message
+    assert "Reference:" in caught.value.message
+
+
+def test_annotation_layer_import_invalid_layer_is_400(
+    mocker: MockerFixture,
+) -> None:
+    """An invalid layer is a 400 naming the file, not a 500."""
+    mocker.patch(
+        "superset.commands.annotation_layer.importers.v1.import_annotation_layer",
+        side_effect=ValidationError("internal-detail"),
+    )
+
+    with pytest.raises(ImportAssetError) as caught:
+        ImportAnnotationLayersCommand._import({"annotation_layers/layer.yaml": {}})
+
+    assert caught.value.status == 400
+    assert "annotation_layers/layer.yaml" in caught.value.message
+    assert "internal-detail" not in caught.value.message
+
+
+def test_annotation_layer_import_unexpected_failure_has_reference(
+    mocker: MockerFixture,
+) -> None:
+    """An unexpected failure stays a 500 but names the file and a log reference."""
+    mocker.patch(
+        "superset.commands.annotation_layer.importers.v1.import_annotation_layer",
+        side_effect=RuntimeError("internal-secret"),
+    )
+
+    with pytest.raises(ImportAssetError) as caught:
+        ImportAnnotationLayersCommand._import({"annotation_layers/layer.yaml": {}})
+
+    assert caught.value.status == 500
+    assert "annotation_layers/layer.yaml" in caught.value.message
+    assert "Reference:" in caught.value.message
+    assert "internal-secret" not in caught.value.message
+
+
+def test_saved_query_import_metadata_failure_is_not_a_connection_error(
+    mocker: MockerFixture, session: Session
+) -> None:
+    """Writing a saved query only touches the metadata database, so a failure
+    there is a 500 with a reference, not a prompt to test the destination
+    connection."""
+    Database.metadata.create_all(session.get_bind())  # pylint: disable=no-member
+    mocker.patch(
+        "superset.commands.query.importers.v1.import_database",
+        return_value=mocker.MagicMock(uuid=DATABASE_UUID, id=1),
+    )
+    mocker.patch(
+        "superset.commands.query.importers.v1.import_saved_query",
+        side_effect=OperationalError(None, None, Exception("internal-detail")),
+    )
+
+    with pytest.raises(ImportAssetError) as caught:
+        ImportSavedQueriesCommand._import(_saved_query_configs())
+
+    assert caught.value.status == 500
+    assert caught.value.message.startswith(f"Could not import {QUERY_FILE}.")
+    assert "Reference:" in caught.value.message
+    assert "destination database" not in caught.value.message
+    assert "internal-detail" not in caught.value.message

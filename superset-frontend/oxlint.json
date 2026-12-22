@@ -289,6 +289,12 @@
             "name": "lodash",
             "message": "Please use tree-shakeable lodash-es instead"
           }
+        ],
+        "patterns": [
+          {
+            "group": ["lodash/**"],
+            "message": "Please use tree-shakeable lodash-es instead"
+          }
         ]
       }
     ]

@@ -25039,10 +25039,6 @@ msgid ""
 " view."
 msgstr ""
 
-#, python-format
-msgid "We have the following keys: %s"
-msgstr "Є такі ключі: %s"
-
 msgid "We were unable to activate or deactivate this report."
 msgstr "Неможливо змінити стан цієї доповіді."
 

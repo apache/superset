@@ -16,10 +16,21 @@
 # under the License.
 # pylint: disable=import-outside-toplevel, unused-argument
 
-import pytest
-from pytest_mock import MockerFixture
+from pathlib import Path
 
+import pytest
+from click.testing import CliRunner
+from flask import current_app
+from pytest_mock import MockerFixture
+from sqlalchemy.orm import Session
+
+from superset import db
+from superset.commands.dashboard.importers import v0
+from superset.models.dashboard import Dashboard
+from superset.time_range_limits.adjustments import TimeRangeAdjustmentsRequiredError
 from superset.utils import json
+from tests.fixtures.time_range_policy import days_policy
+from tests.unit_tests.conftest import with_feature_flags
 
 # A minimal unversioned dashboard export carrying an embedded dataset. The
 # dataset object is enough to drive the datasets loop in ``import_dashboards``.
@@ -44,7 +55,6 @@ def test_import_dashboards_requires_dataset_write(mocker: MockerFixture) -> None
     embedded in a legacy dashboard export.
     """
     from superset import security_manager
-    from superset.commands.dashboard.importers import v0
     from superset.commands.exceptions import ImportFailedError
 
     mocker.patch.object(v0, "get_user", return_value=object())
@@ -63,7 +73,6 @@ def test_import_dashboards_allows_dataset_write(mocker: MockerFixture) -> None:
     A user holding dataset write permission proceeds to import the datasets.
     """
     from superset import security_manager
-    from superset.commands.dashboard.importers import v0
 
     mocker.patch.object(v0, "get_user", return_value=object())
     mocker.patch.object(security_manager, "can_access", return_value=True)
@@ -80,7 +89,6 @@ def test_import_dashboards_skips_check_without_user(mocker: MockerFixture) -> No
     check is skipped so those paths keep working.
     """
     from superset import security_manager
-    from superset.commands.dashboard.importers import v0
 
     mocker.patch.object(v0, "get_user", return_value=None)
     can_access = mocker.patch.object(security_manager, "can_access")
@@ -90,3 +98,321 @@ def test_import_dashboards_skips_check_without_user(mocker: MockerFixture) -> No
 
     can_access.assert_not_called()
     import_dataset.assert_called_once()
+
+
+def legacy_file(
+    title: str, days: int, metadata_remote_id: int = 1234, remote_id: int = 1234
+) -> str:
+    metadata = {"remote_id": metadata_remote_id, "time_range_limits": days_policy(days)}
+    return json.dumps(
+        {
+            "datasources": [],
+            "dashboards": [
+                {
+                    "__Dashboard__": {
+                        "id": remote_id,
+                        "dashboard_title": title,
+                        "json_metadata": json.dumps(metadata),
+                    }
+                }
+            ],
+        }
+    )
+
+
+def add_original(
+    title: str = "Original", remote_id: int = 1234, days: int | None = 60
+) -> str:
+    """Commit an existing dashboard with ``remote_id`` and a ``days`` span
+    limit (none if ``None``), and give its ``json_metadata``."""
+    metadata: dict[str, object] = {"remote_id": remote_id}
+    if days is not None:
+        metadata["time_range_limits"] = days_policy(days)
+    stored = json.dumps(metadata)
+    db.session.add(Dashboard(dashboard_title=title, json_metadata=stored))
+    db.session.commit()
+    return stored
+
+
+@pytest.fixture
+def global_60_days(session: Session, mocker: MockerFixture) -> None:
+    """The dashboards table, under a 60 day global span limit."""
+    Dashboard.metadata.create_all(session.get_bind())  # pylint: disable=no-member
+    mocker.patch.dict(current_app.config, {"TIME_RANGE_LIMITS_GLOBAL": days_policy(60)})
+
+
+@with_feature_flags(TIME_RANGE_LIMITS=True)
+def test_legacy_import_lists_every_dashboard_before_clamping(
+    global_60_days: None,
+) -> None:
+    contents: dict[str, str] = {}
+    for remote_id in (1234, 5678):
+        add_original(f"Original {remote_id}", remote_id, days=90)
+        contents[f"dashboard_{remote_id}.json"] = legacy_file(
+            f"Imported {remote_id}", 90, remote_id, remote_id
+        )
+
+    with pytest.raises(TimeRangeAdjustmentsRequiredError) as excinfo:
+        v0.ImportDashboardsCommand(contents).run()
+
+    assert excinfo.value.payload() == [
+        {
+            "kind": "time_range_limit",
+            "dashboard": f"Imported {remote_id}",
+            "dashboard_key": str(remote_id),
+            "file": f"dashboard_{remote_id}.json",
+            "name": f"Imported {remote_id}",
+            "filter_id": None,
+            "field": "max_span",
+            "old": {"quantity": 90, "time_grain": "P1D"},
+            "new": {"quantity": 60, "time_grain": "P1D"},
+            "old_label": "90 days",
+            "new_label": "60 days",
+        }
+        for remote_id in (1234, 5678)
+    ]
+
+    for adjust, titles, days in (
+        (False, ["Original 1234", "Original 5678"], 90),
+        (True, ["Imported 1234", "Imported 5678"], 60),
+    ):
+        if adjust:
+            v0.ImportDashboardsCommand(contents, adjust_time_ranges=True).run()
+        dashboards = db.session.query(Dashboard).order_by(Dashboard.id).all()
+        assert [dashboard.dashboard_title for dashboard in dashboards] == titles
+        assert all(
+            dashboard.params_dict["time_range_limits"] == days_policy(days)
+            for dashboard in dashboards
+        )
+
+
+@with_feature_flags(TIME_RANGE_LIMITS=True)
+@pytest.mark.parametrize("consent", [False, True], ids=["ask", "cli-consent"])
+@pytest.mark.parametrize(
+    "stored_days,contents,asked_file,title",
+    [
+        # Over an existing dashboard whose stored limit an earlier import
+        # already fitted, or that has none.
+        (
+            60,
+            {"dashboard.json": legacy_file("Imported", 90)},
+            "dashboard.json",
+            "Imported",
+        ),
+        (
+            None,
+            {"dashboard.json": legacy_file("Imported", 90)},
+            "dashboard.json",
+            "Imported",
+        ),
+        # Two entries overwrite the same row; the second is looser and fits the
+        # row the first leaves.
+        (
+            60,
+            {
+                "first.json": legacy_file("First", 30),
+                "second.json": legacy_file("Second", 90),
+            },
+            "second.json",
+            "Second",
+        ),
+        # The row is re-keyed from 1234 to 5678 and back inside the batch, so
+        # the third entry overwrites that same row.
+        (
+            60,
+            {
+                "first.json": legacy_file("First", 30, metadata_remote_id=5678),
+                "second.json": legacy_file(
+                    "Second", 30, metadata_remote_id=1234, remote_id=5678
+                ),
+                "third.json": legacy_file("Third", 90),
+            },
+            "third.json",
+            "Third",
+        ),
+    ],
+    ids=["fitted", "none", "repeated-target", "re-key-chain"],
+)
+def test_legacy_import_over_an_existing_dashboard_fits_a_looser_entry(
+    global_60_days: None,
+    consent: bool,
+    stored_days: int | None,
+    contents: dict[str, str],
+    asked_file: str,
+    title: str,
+) -> None:
+    """A looser entry over an existing row asks, then fits, instead of refusing."""
+    add_original(days=stored_days)
+
+    if not consent:
+        with pytest.raises(TimeRangeAdjustmentsRequiredError) as excinfo:
+            v0.ImportDashboardsCommand(contents).run()
+        assert [
+            (item["file"], item["old_label"], item["new_label"])
+            for item in excinfo.value.payload()
+        ] == [(asked_file, "90 days", "60 days")]
+        assert db.session.query(Dashboard).one().dashboard_title == "Original"
+        return
+
+    v0.ImportDashboardsCommand(contents, adjust_time_ranges=True).run()
+
+    dashboard = db.session.query(Dashboard).one()
+    assert dashboard.dashboard_title == title
+    assert dashboard.params_dict["time_range_limits"] == days_policy(60)
+
+
+@with_feature_flags(TIME_RANGE_LIMITS=True)
+@pytest.mark.parametrize(
+    "existing,first_remote_id",
+    [(False, 1234), (True, 5678)],
+    ids=["created-by-the-batch", "re-keyed-by-the-first-entry"],
+)
+def test_legacy_import_looser_entry_on_a_new_row_is_refused(
+    global_60_days: None, existing: bool, first_remote_id: int
+) -> None:
+    """A looser entry whose row the import creates is refused: the row doesn't
+    exist yet, or an earlier entry takes its remote id away, so the second entry
+    writes a new row."""
+    from superset.commands.exceptions import CommandInvalidError
+
+    if existing:
+        add_original(days=None)
+    before = db.session.query(Dashboard).count()
+    contents = {
+        "first.json": legacy_file("First", 30, metadata_remote_id=first_remote_id),
+        "second.json": legacy_file("Second", 90),
+    }
+
+    for adjust in (False, True):
+        with pytest.raises(CommandInvalidError) as excinfo:
+            v0.ImportDashboardsCommand(contents, adjust_time_ranges=adjust).run()
+        assert not isinstance(excinfo.value, TimeRangeAdjustmentsRequiredError)
+        assert excinfo.value.normalized_messages() == {
+            "second.json": {
+                "dashboards": {
+                    0: {
+                        "json_metadata": {
+                            "time_range_limits.max_span.quantity": [
+                                "Dashboard maximum span must be 60 days or less."
+                            ]
+                        }
+                    }
+                }
+            }
+        }
+        assert db.session.query(Dashboard).count() == before
+
+
+def cli_import(tmp_path: Path, name: str, content: str) -> str:
+    """Run the legacy CLI import on one file; it fails, and give its output."""
+    from superset.cli.importexport import legacy_import_dashboards
+
+    path = tmp_path / name
+    path.write_text(content)
+    result = CliRunner().invoke(legacy_import_dashboards, ["-p", str(path)])
+    assert result.exit_code == 1
+    return result.output
+
+
+def with_policy_changes(content: str, **changes: object) -> str:
+    """``content`` with ``changes`` made to its dashboard's policy."""
+    loaded = json.loads(content)
+    dashboard = loaded["dashboards"][0]["__Dashboard__"]
+    metadata = json.loads(dashboard["json_metadata"])
+    metadata["time_range_limits"].update(changes)
+    dashboard["json_metadata"] = json.dumps(metadata)
+    return json.dumps(loaded)
+
+
+@with_feature_flags(TIME_RANGE_LIMITS=True)
+@pytest.mark.parametrize(
+    "quantity,message",
+    [
+        (90, "Dashboard maximum span must be 60 days or less."),
+        ("ninety", "max_span.quantity: must be a whole number from 1 to 9999"),
+    ],
+    ids=["looser", "malformed"],
+)
+def test_legacy_import_cli_prints_the_field_errors(
+    global_60_days: None, tmp_path: Path, quantity: object, message: str
+) -> None:
+    """The CLI prints the refusal and each field error, not only a traceback."""
+    content = with_policy_changes(
+        legacy_file("Looser", 90),
+        max_span={"quantity": quantity, "time_grain": "P1D"},
+    )
+
+    output = cli_import(tmp_path, "looser.json", content)
+
+    assert "Error importing dashboard" in output
+    assert (
+        "looser.json.dashboards.0.json_metadata.time_range_limits.max_span.quantity: "
+        f"{message}"
+    ) in output
+    assert db.session.query(Dashboard).count() == 0
+
+
+@with_feature_flags(TIME_RANGE_LIMITS=True)
+@pytest.mark.parametrize(
+    "look_back,line",
+    [
+        (
+            {"quantity": 5, "time_grain": "P1D"},
+            "existing.json.dashboards.0.json_metadata.time_range_limits."
+            "max_look_forward.quantity: Look-back and look-forward can't both be "
+            "0: no time range would fit.",
+        ),
+        (
+            {"quantity": "five", "time_grain": "P1D"},
+            "existing.json.dashboards.0.json_metadata.time_range_limits."
+            "max_look_back.quantity: max_look_back.quantity: must be a whole "
+            "number from 0 to 9999",
+        ),
+    ],
+    ids=["combined", "malformed"],
+)
+def test_legacy_import_cli_over_an_existing_dashboard_prints_the_field_errors(
+    session: Session,
+    mocker: MockerFixture,
+    tmp_path: Path,
+    look_back: dict[str, object],
+    line: str,
+) -> None:
+    """An import over an existing dashboard, whose policy is combined with the
+    stored one, prints its refusal and field errors too."""
+    Dashboard.metadata.create_all(session.get_bind())  # pylint: disable=no-member
+    global_limits = {
+        **days_policy(60),
+        "max_look_back": {"quantity": 0, "time_grain": "P1D"},
+        "max_look_forward": {"quantity": 30, "time_grain": "P1D"},
+    }
+    mocker.patch.dict(current_app.config, {"TIME_RANGE_LIMITS_GLOBAL": global_limits})
+    stored = json.dumps({"remote_id": 1234, "time_range_limits": global_limits})
+    db.session.add(Dashboard(dashboard_title="Original", json_metadata=stored))
+    db.session.commit()
+    content = with_policy_changes(
+        legacy_file("Existing", 60),
+        max_look_back=look_back,
+        max_look_forward={"quantity": 0, "time_grain": "P1D"},
+    )
+
+    output = cli_import(tmp_path, "existing.json", content)
+
+    assert "Error importing dashboard" in output
+    assert line in output
+    assert db.session.query(Dashboard).one().json_metadata == stored
+
+
+@with_feature_flags(TIME_RANGE_LIMITS=True)
+def test_legacy_import_cli_over_an_existing_dashboard_prints_the_consent_hint(
+    global_60_days: None, tmp_path: Path
+) -> None:
+    """A looser file over an existing dashboard asks for consent: the CLI prints
+    the changes and the flag that agrees to them."""
+    stored = add_original()
+
+    output = cli_import(tmp_path, "looser.json", legacy_file("Looser", 90))
+
+    assert "90 days" in output
+    assert "Run the command again with --adjust-time-ranges." in output
+    assert db.session.query(Dashboard).one().json_metadata == stored

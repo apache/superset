@@ -261,7 +261,7 @@ def test_update_dataset_related_metadata_updates_changed_on(
 
     if "columns" in attributes:
         update_columns_mock.assert_called_once_with(
-            item, attributes["columns"], override_columns=False
+            item, attributes["columns"], override_columns=False, database=None
         )
     else:
         update_columns_mock.assert_not_called()

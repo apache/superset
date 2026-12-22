@@ -34,6 +34,7 @@ import {
 import { useFilterDependencies } from './useFilterDependencies';
 import { DependencyValueProps, FilterCardRowProps } from './types';
 import { TooltipWithTruncation } from './TooltipWithTruncation';
+import { getFilterDisplayName } from '../utils';
 
 const DependencyValue = ({
   dependency,
@@ -47,7 +48,7 @@ const DependencyValue = ({
     <span>
       {hasSeparator && <span>, </span>}
       <DependencyItem type="button" onClick={handleClick}>
-        {dependency.name}
+        {getFilterDisplayName(dependency)}
       </DependencyItem>
     </span>
   );

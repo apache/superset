@@ -131,6 +131,41 @@ test('SET_COMPATIBILITY replaces the previous result instead of merging', () => 
   expect(newState.compatibility).toEqual({ status: 'failed' });
 });
 
+test('SET_COMPATIBILITY keeps the same state when idle is set over idle', () => {
+  const initialState: ExploreState = {
+    form_data: {} as unknown as QueryFormData,
+    controls: {},
+    compatibility: { status: 'idle' },
+  };
+
+  const newState = exploreReducer(
+    initialState,
+    setCompatibility({ status: 'idle' }) as Parameters<
+      typeof exploreReducer
+    >[1],
+  );
+
+  expect(newState).toBe(initialState);
+});
+
+test('SET_COMPATIBILITY still moves a non-idle result back to idle', () => {
+  const initialState: ExploreState = {
+    form_data: {} as unknown as QueryFormData,
+    controls: {},
+    compatibility: { status: 'loading' },
+  };
+
+  const newState = exploreReducer(
+    initialState,
+    setCompatibility({ status: 'idle' }) as Parameters<
+      typeof exploreReducer
+    >[1],
+  );
+
+  expect(newState).not.toBe(initialState);
+  expect(newState.compatibility).toEqual({ status: 'idle' });
+});
+
 test('skips updates when the field is already updated on SET_STASH_FORM_DATA', () => {
   const initialState: ExploreState = {
     form_data: { a: 3, c: 4 } as unknown as QueryFormData,
@@ -1029,6 +1064,19 @@ test('compatibility updates stored grain choices without erasing an invalid save
   expect(verified.controls.time_grain_sqla.choices).toEqual([['P1M', 'Month']]);
   expect(verified.controls.time_grain_sqla.value).toBe('P1D');
   expect(verified.controls.time_grain_sqla.clearable).toBe(false);
+  const expired = exploreReducer(
+    verified,
+    setCompatibility({
+      status: 'unknown',
+      dimensionSupport:
+        verified.compatibility?.status === 'verified'
+          ? verified.compatibility.dimensionSupport
+          : undefined,
+    }) as Parameters<typeof exploreReducer>[1],
+  );
+  expect(expired.controls.time_grain_sqla.choices).toEqual([['P1M', 'Month']]);
+  expect(expired.controls.time_grain_sqla.clearable).toBe(false);
+  expect(expired.controls.time_grain_sqla.value).toBe('P1D');
   const later = exploreReducer(verified, {
     type: 'SET_FORCE_QUERY',
     force: true,

@@ -147,7 +147,19 @@ for how the column should be treated in the Explore workflow:
 - Should the column be filterable?
 - Is the column dimensional?
 - If it's a datetime column, how should Superset parse
-  the datetime format? (using the [ISO-8601 string pattern](https://en.wikipedia.org/wiki/ISO_8601))
+  the datetime format? (a Python `strftime` pattern with a year, such as
+  `%Y-%m-%d` for [ISO 8601](https://en.wikipedia.org/wiki/ISO_8601), or an
+  epoch marker such as `epoch_s`)
+
+:::note
+On PostgreSQL, a string column can also use a non-ISO **Datetime format** such
+as `%d/%m/%Y` or `%m/%d/%Y %H:%M`. Superset parses the column with
+`TO_TIMESTAMP` both when it groups by a time grain and when it applies a time
+range filter, so the filter compares dates rather than text. Other databases
+accept the formats they did before (ISO 8601 and epoch formats); for a string
+column in another layout, convert it to a date or timestamp in a calculated
+column or in the dataset's SQL.
+:::
 
 <img src={useBaseUrl('/img/tutorial/tutorial_column_properties.png')} />
 
@@ -299,6 +311,15 @@ dataset's database supports. To show viewers fewer, turn on **Pre-filter
 available values** in its settings and pick the grains to keep. This is a UI
 allow-list only: it narrows the choices in the control and adds no conditions to
 the underlying queries. The option appears only when the dataset has time grains.
+
+### Filters on charts from different datasets
+
+A native filter is defined on one dataset's column, but it applies to every chart in its scope
+whose dataset has a column with the same name, including charts built on other datasets. Charts
+whose dataset has no column of that name run without the filter, and their filter indicator lists
+it as incompatible. Cross-filters work the same way: clicking a chart filters other charts on the
+column name. To filter several datasets together, give the shared column the same name in each
+of them, renaming it in a virtual dataset if needed.
 
 ### Native filters on semantic views
 
@@ -545,6 +566,7 @@ Add an `f` parameter to a dashboard URL to open it with filters applied. The val
 | SQL `LIKE` pattern (write `%` as `%25`) | `(name:(like:'Acme%25'))` |
 | Not equal, not one of | `(NOT:(status:archived))`, `(NOT:(status:!(archived,deleted)))` |
 | Either of two values for one column | `(OR:!((country:USA),(country:Canada)))` |
+| More than one condition on one column | `(year:(gte:2020),AND:!((year:(lt:2024))))` |
 
 For example:
 
@@ -583,6 +605,8 @@ surrounding spaces):
 `OR` is only kept when every branch is an equality or list on the same column, which turns
 it into one list. `NOT` covers equality, lists, comparisons and `like`, but not `between`.
 Other `OR` and `NOT` forms are ignored; use only the operators in the table above.
+Each `AND` branch is an object in the same format as the top level, and its conditions must
+match along with the rest.
 
 As with other shared links, filters applied from the URL are not saved as the viewer's own
 filter selections unless the viewer then changes a filter.
@@ -927,7 +951,9 @@ previous names are reserved so older links keep working. Renaming a tab's title
 does not change its stored URL name. A new tab derives its URL name from its title
 when the dashboard is saved, unless you set the name explicitly in Tab settings.
 When moving tabs into another tab's scope, existing tabs keep their URL names and
-incoming tabs receive a numeric suffix if needed. A colliding name stays reserved
+incoming tabs receive a numeric suffix if needed. When a new, unsaved incoming
+tab lands ahead of another unsaved tab whose name it would otherwise take, it
+keeps its suffixed name even if you rename it before saving. A colliding name stays reserved
 for its existing owner rather than becoming an alias of the incoming tab. Incoming
 historical names that conflict with destination names or history are discarded.
 Save the dashboard to persist these changes.
@@ -944,6 +970,9 @@ selected tab in the same tab group.
 
 Dashboard slugs remain optional. Dashboard properties offers a suggestion derived
 from the title; use it to make the dashboard portion of the link readable too.
+No suggestion is offered when the title would give an all-digit or UUID-like
+slug (a title such as `2026`), since the dashboard URL reads those as a
+dashboard ID; type a readable slug such as `2026-plan` instead.
 
 For MCP clients, `get_dashboard_layout` returns each tab's `url_name` path and
 `url`. Use `tabs_only=true` for a compact tab tree containing URL names. Both

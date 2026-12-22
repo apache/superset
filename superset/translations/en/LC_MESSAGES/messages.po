@@ -20700,10 +20700,6 @@ msgid ""
 " view."
 msgstr ""
 
-#, python-format
-msgid "We have the following keys: %s"
-msgstr ""
-
 msgid "We were unable to activate or deactivate this report."
 msgstr ""
 

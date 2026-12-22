@@ -851,6 +851,7 @@ describe('SupersetClientClass', () => {
         postPayload: postBlobPayload,
         parseMethod: 'raw',
         stringify: false,
+        fetchRetryOptions: { retries: 0 },
       });
       expect(response).toBe(mockResponse);
     });
@@ -879,6 +880,55 @@ describe('SupersetClientClass', () => {
       await expect(
         client.postBlob(mockPostBlobEndpoint, postBlobPayload),
       ).rejects.toMatchObject({ status: 413 });
+    });
+
+    describe('with the retry options the app configures', () => {
+      // Mirrors setupClient: retry network errors and 502/503/504 three times.
+      const appRetryOptions = {
+        retries: 3,
+        retryDelay: 0,
+        retryOn: [502, 503, 504],
+      };
+
+      beforeEach(async () => {
+        client = new SupersetClientClass({
+          protocol,
+          host,
+          fetchRetryOptions: appRetryOptions,
+        });
+        await client.init();
+      });
+
+      test('does not retry an export that fails with a network error', async () => {
+        fetchMock.post(mockPostBlobUrl, {
+          throws: new TypeError('Failed to fetch'),
+        });
+
+        await expect(
+          client.postBlob(mockPostBlobEndpoint, postBlobPayload),
+        ).rejects.toThrow('Failed to fetch');
+        expect(fetchMock.callHistory.calls(mockPostBlobUrl)).toHaveLength(1);
+      });
+
+      test('does not retry an export that fails with a gateway timeout', async () => {
+        fetchMock.post(mockPostBlobUrl, { status: 504, body: 'timeout' });
+
+        await expect(
+          client.postBlob(mockPostBlobEndpoint, postBlobPayload),
+        ).rejects.toMatchObject({ status: 504 });
+        expect(fetchMock.callHistory.calls(mockPostBlobUrl)).toHaveLength(1);
+      });
+
+      test('still retries an ordinary request that fails with a network error', async () => {
+        fetchMock.post(mockPostBlobUrl, {
+          throws: new TypeError('Failed to fetch'),
+        });
+
+        await expect(
+          client.post({ endpoint: mockPostBlobEndpoint }),
+        ).rejects.toThrow('Failed to fetch');
+        expect(fetchMock.callHistory.calls(mockPostBlobUrl)).toHaveLength(4);
+      });
     });
   });
 });

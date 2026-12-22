@@ -26188,10 +26188,6 @@ msgid ""
 " view."
 msgstr ""
 
-#, python-format
-msgid "We have the following keys: %s"
-msgstr "Tenim les següents claus: %s"
-
 #, fuzzy
 msgid "We were unable to activate or deactivate this report."
 msgstr "No hem pogut activar o desactivar aquest informe."

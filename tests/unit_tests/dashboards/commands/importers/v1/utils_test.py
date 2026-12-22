@@ -1194,6 +1194,79 @@ def test_update_id_refs_handles_null_native_filter_lists() -> None:
     )
 
 
+def _two_chart_position() -> dict[str, Any]:
+    return {
+        f"CHART{index}": {
+            "id": f"CHART{index}",
+            "meta": {"chartId": 100 + index, "uuid": f"uuid{index}"},
+            "type": "CHART",
+        }
+        for index in (1, 2)
+    }
+
+
+@pytest.mark.parametrize(
+    "config_key", ["native_filter_configuration", "chart_customization_config"]
+)
+def test_update_id_refs_remaps_selected_layers(config_key: str) -> None:
+    """
+    ``scope.selectedLayers`` embeds chart IDs in ``chart-<id>-layer-<index>``
+    keys. Left unmapped they match no chart in the destination environment, and
+    the filter silently widens from one deck.gl layer to the whole chart.
+    """
+    from superset.commands.dashboard.importers.v1.utils import update_id_refs
+
+    config: dict[str, Any] = {
+        "position": _two_chart_position(),
+        "metadata": {
+            config_key: [
+                {
+                    "id": "ITEM-1",
+                    "scope": {
+                        "rootPath": ["ROOT_ID"],
+                        "excluded": [102],
+                        "selectedLayers": [
+                            "chart-101-layer-0",
+                            "chart-101-layer-2",
+                            # not in the bundle
+                            "chart-103-layer-0",
+                        ],
+                    },
+                }
+            ],
+        },
+    }
+
+    fixed = update_id_refs(config, {"uuid1": 1, "uuid2": 2}, {})
+
+    scope = fixed["metadata"][config_key][0]["scope"]
+    assert scope["selectedLayers"] == ["chart-1-layer-0", "chart-1-layer-2"]
+
+
+def test_update_id_refs_remaps_cross_filter_selected_layers() -> None:
+    """Cross-filter scopes are edited in the same tree, so they hold layers too."""
+    from superset.commands.dashboard.importers.v1.utils import update_id_refs
+
+    def scope() -> dict[str, Any]:
+        return {"rootPath": ["ROOT_ID"], "selectedLayers": ["chart-101-layer-1"]}
+
+    config: dict[str, Any] = {
+        "position": _two_chart_position(),
+        "metadata": {
+            "global_chart_configuration": {"scope": scope()},
+            "chart_configuration": {
+                "102": {"id": 102, "crossFilters": {"scope": scope()}}
+            },
+        },
+    }
+
+    metadata = update_id_refs(config, {"uuid1": 1, "uuid2": 2}, {})["metadata"]
+
+    expected = {"rootPath": ["ROOT_ID"], "selectedLayers": ["chart-1-layer-1"]}
+    assert metadata["global_chart_configuration"]["scope"] == expected
+    assert metadata["chart_configuration"]["2"]["crossFilters"]["scope"] == expected
+
+
 @pytest.mark.parametrize(
     "native_filters",
     [

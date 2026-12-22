@@ -35,6 +35,7 @@ from superset.commands.chart.importers.v1.utils import (
 from superset.commands.database.importers.v1.utils import import_database
 from superset.commands.dataset.importers.v1.utils import import_dataset
 from superset.commands.importers.v1 import ImportModelsCommand
+from superset.commands.importers.v1.errors import import_error_context
 from superset.commands.importers.v1.utils import import_tag
 from superset.commands.utils import update_chart_config_dataset
 from superset.connectors.sqla.models import SqlaTable
@@ -100,10 +101,15 @@ class ImportChartsCommand(ImportModelsCommand):
 
         # import related databases
         database_ids: dict[str, int] = {}
+        database_configs: dict[str, dict[str, Any]] = {}
         for file_name, config in configs.items():
             if file_name.startswith("databases/") and config["uuid"] in database_uuids:
-                database = import_database(config, overwrite=False)
+                # Keep engine metadata after import_database consumes the config.
+                database_config = config.copy()
+                with import_error_context(file_name, database_config):
+                    database = import_database(config, overwrite=False)
                 database_ids[str(database.uuid)] = database.id
+                database_configs[str(database.uuid)] = database_config
 
         # import datasets with the correct parent ref
         datasets: dict[str, SqlaTable] = {}
@@ -113,7 +119,10 @@ class ImportChartsCommand(ImportModelsCommand):
                 and config["database_uuid"] in database_ids
             ):
                 config["database_id"] = database_ids[config["database_uuid"]]
-                dataset: SqlaTable = import_dataset(config, overwrite=False)
+                with import_error_context(
+                    file_name, database_configs[config["database_uuid"]]
+                ):
+                    dataset: SqlaTable = import_dataset(config, overwrite=False)
                 # Key on the bundle's own uuid, which is what the bundle's
                 # charts reference. An import that resolves onto an existing
                 # dataset by physical identity returns a row whose uuid
@@ -124,7 +133,8 @@ class ImportChartsCommand(ImportModelsCommand):
         annotation_layer_ids: dict[str, int] = {}
         for file_name, config in configs.items():
             if file_name.startswith("annotation_layers/"):
-                layer = import_annotation_layer(config, overwrite=overwrite)
+                with import_error_context(file_name):
+                    layer = import_annotation_layer(config, overwrite=overwrite)
                 annotation_layer_ids[str(layer.uuid)] = layer.id
 
         # Resolve the creator's default viewers once for the whole bundle
@@ -192,13 +202,15 @@ class ImportChartsCommand(ImportModelsCommand):
         )
 
         # annotation source charts are imported before the charts using them
-        for config, chart in import_charts(
-            chart_configs,
-            overwrite=overwrite,
-            default_viewers=default_viewers,
-            annotation_layer_ids=annotation_layer_ids,
-            dependency_chart_uuids=dependency_chart_uuids,
-        ):
+        with import_error_context("chart bundle"):
+            imported_charts = import_charts(
+                chart_configs,
+                overwrite=overwrite,
+                default_viewers=default_viewers,
+                annotation_layer_ids=annotation_layer_ids,
+                dependency_chart_uuids=dependency_chart_uuids,
+            )
+        for config, chart in imported_charts:
             if str(config["uuid"]) in reused_chart_uuids:
                 continue
             # Count the query_context synthesis outcome from what was persisted.

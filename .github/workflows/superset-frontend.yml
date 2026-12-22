@@ -28,6 +28,10 @@ permissions:
 
 jobs:
   frontend-build:
+    # Draft PRs skip this workflow's jobs; marking the PR ready for review
+    # (`ready_for_review`) starts a full run. A job skipped by its `if:` takes
+    # no runner, and the jobs that `needs` it are skipped with it.
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ubuntu-26.04
     # 30 for the image build plus the checks folded in from lint-frontend.
     timeout-minutes: 45
@@ -235,7 +239,9 @@ jobs:
     # Required status checks only gate pull requests, so a push run has no
     # use for this anchor; skipping it on push saves a runner slot and a
     # queue wait. A job skipped by its `if:` takes no runner.
-    if: always() && github.event_name != 'push'
+    # Skipped on draft PRs along with the jobs it checks; the run started
+    # by `ready_for_review` reports it.
+    if: always() && github.event_name != 'push' && !github.event.pull_request.draft
     runs-on: ubuntu-slim
     timeout-minutes: 5
     permissions: {}

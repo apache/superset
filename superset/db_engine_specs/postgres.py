@@ -470,17 +470,30 @@ class PostgresBaseEngineSpec(BaseEngineSpec):
         goes first because ``TO_TIMESTAMP`` ignores input past the end of the
         template, so text the format doesn't describe is never read as an offset.
         """
+        if pdf not in cls.temporal_literal_formats and (
+            template := cls.get_string_to_timestamp_template(pdf)
+        ):
+            return template
+        return "CAST({col} AS TIMESTAMP)"
+
+    @classmethod
+    def get_string_to_timestamp_template(cls, pdf: str | None) -> str | None:
+        """
+        ``TO_TIMESTAMP`` with the template for ``pdf``, parsed as UTC (see
+        `_string_to_timestamp`), where the engine has PostgreSQL's
+        ``TO_TIMESTAMP(text, text)`` and ``pdf`` translates to a template.
+        """
         if (
             pdf
+            and pdf not in EPOCH_FORMATS
             and cls.supports_to_timestamp_template
-            and pdf not in cls.temporal_literal_formats
             and (template := python_date_format_to_postgres(pdf)) is not None
         ):
             return (
                 "(TO_TIMESTAMP('+00 ' || ({col}), "
                 f"'TZH {template}') AT TIME ZONE 'UTC')"
             )
-        return "CAST({col} AS TIMESTAMP)"
+        return None
 
     @classmethod
     def convert_dttm(

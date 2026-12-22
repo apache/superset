@@ -56,6 +56,9 @@ export interface SpanConstraints {
   maxColSpan?: number;
   minRowSpan?: number;
   maxRowSpan?: number;
+  /** The widget's natural size, for a move onto a differently laid out grid. */
+  defaultColSpan?: number;
+  defaultRowSpan?: number;
 }
 
 interface CanvasNodeBase {

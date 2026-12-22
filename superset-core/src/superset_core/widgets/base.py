@@ -56,6 +56,10 @@ from superset_core.widgets.enrichment import (
 
 logger = logging.getLogger(__name__)
 
+# Set in the Pydantic validation context while a form is being edited: see
+# ``Widget.get_control_schema``.
+PARTIAL_VALUES = "partial_values"
+
 # Upgrades stored props by one schema version.
 PropsMigrator = Callable[[dict[str, Any]], dict[str, Any]]
 
@@ -124,6 +128,19 @@ class Widget:
     migrators: ClassVar[Mapping[int, PropsMigrator]] = {}
     behavior: ClassVar[WidgetBehavior] = WidgetBehavior()
     ui: ClassVar[WidgetUi] = WidgetUi()
+
+    @classmethod
+    def content_rows(cls, props: dict[str, Any] | None, rows: int) -> int:
+        """
+        The rows of its parent's grid this container needs for ``rows`` rows
+        of its own content, chrome included: the canvas grows a container to
+        this and shrinks it back to this when content leaves. By default the
+        content's rows plus ``ui.chrome_rows``, and nothing for no content; a
+        container that lays its children out on rows of another height
+        overrides it, from its ``props``.
+        """
+        del props
+        return rows + cls.ui.chrome_rows if rows else 0
 
     @classmethod
     def validate_contract(cls) -> None:
@@ -198,7 +215,9 @@ class Widget:
         ``control_values`` alone, which hold the dimension *name*, not its
         values). Partial or invalid values during editing are tolerated and
         fall back to the base schema; enrichment errors propagate so the caller
-        can degrade gracefully.
+        can degrade gracefully. The values are validated with ``PARTIAL_VALUES``
+        set in the validation context, so a rule that would reject a form
+        mid-edit can stand down there and hold at ``validate_control_values``.
 
         Every ``x-dynamic`` field found in the built schema is enriched (if
         this widget has a registered enricher for its path, see ``enrichers``)
@@ -216,7 +235,9 @@ class Widget:
         parsed: BaseModel | None = None
         if control_values:
             try:
-                parsed = cls.controls_class.model_validate(control_values)
+                parsed = cls.controls_class.model_validate(
+                    control_values, context={PARTIAL_VALUES: True}
+                )
             except Exception:  # pylint: disable=broad-except
                 # Partial control values during editing are expected; fall back
                 # to the base schema.

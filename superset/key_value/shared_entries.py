@@ -152,6 +152,14 @@ def update_shared_value(key: SharedKey, update: Callable[[Optional[Any]], Any]) 
         # Keep unrelated pending work out of the savepoint, so the ``except``
         # below only sees this key's uniqueness conflict.
         db.session.flush()
+        connection = db.session.connection()
+        if (
+            connection.dialect.name == "sqlite"
+            and not connection.connection.dbapi_connection.in_transaction
+        ):
+            # Pysqlite's legacy mode does not BEGIN for SELECT or SAVEPOINT;
+            # releasing a first-write savepoint must not commit the placeholder.
+            connection.exec_driver_sql("BEGIN")
         try:
             with db.session.begin_nested():
                 KeyValueDAO.create_entry(RESOURCE, None, CODEC, uuid_key)

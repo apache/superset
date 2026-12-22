@@ -29,6 +29,8 @@ Changes since `apache-superset-core` 0.2.0, the version on the 7.0 release line.
 
 ### Added
 
+- `CompatibilityEvidence` and `SemanticView.get_compatibility_evidence()` for
+  optional, cache-only finite evidence that bounds Explore compatibility guidance.
 - Semantic-layer provider contracts for execution context
   (`superset_core.semantic_layers.context`), cache identity and result-cache
   versioning, provider HTTP transport (`superset_core.semantic_layers.transport`),
@@ -84,6 +86,9 @@ Changes since `apache-superset-core` 0.2.0, the version on the 7.0 release line.
 - `Widget.save_notes(props, *, widget_id)`: plain-text notes a widget type gives the editor,
   read-only, before they save a canvas that changed a widget of that type, such
   as what it asks of viewers. No notes by default.
+- `superset_core.widgets.base.PARTIAL_VALUES`, set in the validation context while
+  `Widget.get_control_schema` parses a form being edited, so a controls model can
+  hold a cross-field rule for `validate_control_values` alone.
 
 ### Compatibility
 

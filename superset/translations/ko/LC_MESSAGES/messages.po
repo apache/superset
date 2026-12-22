@@ -21219,10 +21219,6 @@ msgid ""
 " view."
 msgstr ""
 
-#, python-format
-msgid "We have the following keys: %s"
-msgstr "다음 키가 있습니다: %s"
-
 msgid "We were unable to activate or deactivate this report."
 msgstr "이 리포트를 활성화하거나 비활성화할 수 없습니다."
 

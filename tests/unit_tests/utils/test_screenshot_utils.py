@@ -38,12 +38,14 @@ from superset.utils.report_execution import (
 )
 from superset.utils.screenshot_utils import (
     _stable_readiness_js,
+    BrowserCrashedError,
     CHART_HOLDERS_MOUNTED_JS,
     combine_screenshot_tiles,
     CONTENTFUL_CHART_HOLDERS_IN_CLIP_JS,
     FIND_ALL_CHART_HOLDER_STATES_JS,
     FIND_CHART_HOLDER_STATES_JS,
     get_screenshot_blankness_metrics,
+    is_browser_crash,
     is_screenshot_nearly_uniform,
     REPORT_ALL_CHART_HOLDERS_READY_JS,
     REPORT_CAPTURE_READINESS_STABILITY_MS,
@@ -1530,6 +1532,31 @@ class TestTakeTiledScreenshot:
             assert call_args[0][0] == "Tiled screenshot failed: %s%s"
             assert str(call_args[0][1]) == "Unexpected error"
             assert call_args[0][2] == ""  # no log_context passed
+
+    def test_browser_crash_raises_with_cause(self):
+        """A dead browser must not be masked as an anonymous None/timeout."""
+        from superset.utils.screenshot_utils import PlaywrightError
+
+        crash = PlaywrightError("Page.screenshot: Target crashed")
+        mock_page = MagicMock()
+        mock_page.locator.side_effect = crash
+
+        with pytest.raises(BrowserCrashedError, match="possibly out of memory") as ei:
+            take_tiled_screenshot(mock_page, "dashboard", tile_height=2000)
+        assert ei.value.__cause__ is crash
+
+    def test_is_browser_crash_classification(self):
+        from superset.utils.screenshot_utils import (
+            PlaywrightError,
+            PlaywrightTimeout as PwTimeout,
+        )
+
+        assert is_browser_crash(PlaywrightError("Page.screenshot: Target crashed"))
+        closed = type("TargetClosedError", (PlaywrightError,), {})("closed")
+        assert is_browser_crash(closed)
+        assert not is_browser_crash(PwTimeout("Timeout 30000ms exceeded"))
+        assert not is_browser_crash(PlaywrightError("net::ERR_ABORTED"))
+        assert not is_browser_crash(Exception("Target crashed"))
 
     def test_exception_handling_logs_context(self):
         """Genuine system faults (not a customer chart-loading issue) stay at

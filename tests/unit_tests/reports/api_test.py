@@ -180,3 +180,149 @@ def test_slack_channels_transient_error_logs_error(
     logger_mock.warning.assert_not_called()
     logger_mock.error.assert_called_once()
     assert "Slack API error" in logger_mock.error.call_args.args[1]
+
+
+@with_feature_flags(ALERT_REPORTS=True, TIME_RANGE_LIMITS=True, ALERT_REPORT_TABS=True)
+def test_rendered_charts_reads_the_report_state(
+    mocker: Any, client: Any, full_api_access: None
+) -> None:
+    dashboard = mocker.MagicMock()
+    get = mocker.patch(
+        "superset.reports.api.DashboardDAO.get_by_id_or_slug", return_value=dashboard
+    )
+    rendered = mocker.patch(
+        "superset.reports.api.report_rendered_chart_ids",
+        return_value={"rendered": [2], "hidden": [1], "unplaced_rendered": False},
+    )
+    params = rison.dumps({"dashboard_id": 7, "dashboard_state": {"anchor": "TAB-B"}})
+
+    rv = client.get(f"/api/v1/report/rendered_charts/?q={params}")
+
+    assert rv.status_code == 200
+    assert rv.json["result"] == {
+        "rendered": [2],
+        "hidden": [1],
+        "unplaced_rendered": False,
+    }
+    get.assert_called_once_with("7")
+    rendered.assert_called_once_with(dashboard, {"anchor": "TAB-B"}, True)
+
+
+@with_feature_flags(ALERT_REPORTS=True, TIME_RANGE_LIMITS=True, ALERT_REPORT_TABS=False)
+def test_rendered_charts_passes_the_tabs_flag(
+    mocker: Any, client: Any, full_api_access: None
+) -> None:
+    mocker.patch("superset.reports.api.DashboardDAO.get_by_id_or_slug")
+    rendered = mocker.patch(
+        "superset.reports.api.report_rendered_chart_ids",
+        return_value={"rendered": [], "hidden": [], "unplaced_rendered": True},
+    )
+
+    rv = client.get(
+        f"/api/v1/report/rendered_charts/?q={rison.dumps({'dashboard_id': 7})}"
+    )
+
+    assert rv.status_code == 200
+    assert rendered.call_args.args[1:] == (None, False)
+
+
+@pytest.mark.parametrize(
+    "error, status",
+    [
+        ("DashboardAccessDeniedError", 403),
+        ("DashboardNotFoundError", 404),
+    ],
+)
+@with_feature_flags(ALERT_REPORTS=True, TIME_RANGE_LIMITS=True)
+def test_rendered_charts_dashboard_access(
+    error: str, status: int, mocker: Any, client: Any, full_api_access: None
+) -> None:
+    from superset.commands.dashboard import exceptions
+
+    mocker.patch(
+        "superset.reports.api.DashboardDAO.get_by_id_or_slug",
+        side_effect=getattr(exceptions, error)(),
+    )
+    rendered = mocker.patch("superset.reports.api.report_rendered_chart_ids")
+
+    rv = client.get(
+        f"/api/v1/report/rendered_charts/?q={rison.dumps({'dashboard_id': 7})}"
+    )
+
+    assert rv.status_code == status
+    rendered.assert_not_called()
+
+
+@with_feature_flags(ALERT_REPORTS=True, TIME_RANGE_LIMITS=True)
+def test_rendered_charts_requires_a_dashboard_id(
+    client: Any, full_api_access: None
+) -> None:
+    rv = client.get(f"/api/v1/report/rendered_charts/?q={rison.dumps({})}")
+
+    assert rv.status_code == 400
+
+
+@with_feature_flags(ALERT_REPORTS=True, TIME_RANGE_LIMITS=False)
+def test_rendered_charts_needs_time_range_limits(
+    mocker: Any, client: Any, full_api_access: None
+) -> None:
+    rendered = mocker.patch("superset.reports.api.report_rendered_chart_ids")
+
+    rv = client.get(
+        f"/api/v1/report/rendered_charts/?q={rison.dumps({'dashboard_id': 7})}"
+    )
+
+    assert rv.status_code == 404
+    rendered.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "query",
+    [
+        "(dashboard_id:7,dashboard_state:(a:b",
+        "(dashboard_id:abc)",
+        "(dashboard_id:7,dashboard_state:!(a))",
+    ],
+    ids=["not_rison", "id_not_integer", "state_not_object"],
+)
+@with_feature_flags(ALERT_REPORTS=True, TIME_RANGE_LIMITS=True)
+def test_rendered_charts_bad_query_is_400(
+    query: str, mocker: Any, client: Any, full_api_access: None
+) -> None:
+    rendered = mocker.patch("superset.reports.api.report_rendered_chart_ids")
+
+    rv = client.get(f"/api/v1/report/rendered_charts/?q={query}")
+
+    assert rv.status_code == 400
+    rendered.assert_not_called()
+
+
+@with_feature_flags(ALERT_REPORTS=True, TIME_RANGE_LIMITS=True, ALERT_REPORT_TABS=True)
+def test_rendered_charts_reads_a_deeply_nested_anchor_as_no_anchor(
+    mocker: Any, client: Any, full_api_access: None
+) -> None:
+    position = {
+        "ROOT_ID": {"type": "ROOT", "children": ["TABS-1"]},
+        "TABS-1": {"type": "TABS", "children": ["TAB-A", "TAB-B"]},
+        "TAB-A": {"type": "TAB", "children": ["CHART-1"]},
+        "TAB-B": {"type": "TAB", "children": ["CHART-2"]},
+        "CHART-1": {"type": "CHART", "meta": {"chartId": 1}},
+        "CHART-2": {"type": "CHART", "meta": {"chartId": 2}},
+    }
+    mocker.patch(
+        "superset.reports.api.DashboardDAO.get_by_id_or_slug",
+        return_value=mocker.MagicMock(
+            slices=[mocker.MagicMock(id=1), mocker.MagicMock(id=2)],
+            position_json=json.dumps(position),
+        ),
+    )
+    params = rison.dumps({"dashboard_id": 7, "dashboard_state": {"anchor": "[" * 5000}})
+
+    rv = client.get(f"/api/v1/report/rendered_charts/?q={params}")
+
+    assert rv.status_code == 200
+    assert rv.json["result"] == {
+        "rendered": [1],
+        "hidden": [2],
+        "unplaced_rendered": True,
+    }

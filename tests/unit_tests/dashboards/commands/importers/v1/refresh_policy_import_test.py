@@ -251,7 +251,7 @@ def test_assets_import_endpoint_rejects_an_invalid_policy(
     schema: Session, client: Any, full_api_access: None, mocker: MockerFixture
 ) -> None:
     """Check assets import endpoint rejects an invalid policy."""
-    validate = mocker.spy(ImportV1DashboardSchema, "validate_refresh_policy")
+    validate = mocker.spy(ImportV1DashboardSchema, "validate_metadata")
     response = client.post(
         "/api/v1/assets/import/",
         data={"bundle": (bundle("assets", config(BAD_POLICY)), "export.zip")},
@@ -310,7 +310,7 @@ def test_import_history_rows(schema: Session, mocker: MockerFixture) -> None:
     db.session.add(admin)
     db.session.flush()
 
-    dashboard = import_dashboard(config())
+    dashboard, _ = import_dashboard(config())
     assert history() == []
 
     with override_user(admin):
@@ -416,11 +416,11 @@ def test_import_over_odd_stored_metadata_behaves_as_before(
     mocker.patch.dict(
         feature_flag_manager._feature_flags, {"AUTO_REFRESH_POLICY": enabled}
     )
-    dashboard = import_dashboard(config(), ignore_permissions=True)
+    dashboard, _ = import_dashboard(config(), ignore_permissions=True)
     dashboard.json_metadata = raw
     db.session.flush()
 
-    assert import_dashboard(config(), ignore_permissions=True) is dashboard
+    assert import_dashboard(config(), ignore_permissions=True)[0] is dashboard
     assert dashboard.json_metadata == raw
 
     import_dashboard(config(POLICY, 60), overwrite=True, ignore_permissions=True)
@@ -483,7 +483,7 @@ def test_import_allow_only_policy_restores_and_rechecks_the_kept_limits(
     kind: str, schema: Session, client: Any, full_api_access: None
 ) -> None:
     """An imported "allow" without limits keeps the overwritten dashboard's ones."""
-    dashboard = import_dashboard(config(KEPT_INVERTED), ignore_permissions=True)
+    dashboard, _ = import_dashboard(config(KEPT_INVERTED), ignore_permissions=True)
     db.session.commit()
 
     response = post_import(client, kind, config(ALLOW_ONLY))
@@ -519,7 +519,7 @@ def test_import_allow_only_policy_replaces_the_kept_limits_with_the_flag_off(
     schema: Session, client: Any, full_api_access: None, disable_policy: None
 ) -> None:
     """With the flag off an imported policy replaces the stored one as before."""
-    dashboard = import_dashboard(config(KEPT_INVERTED), ignore_permissions=True)
+    dashboard, _ = import_dashboard(config(KEPT_INVERTED), ignore_permissions=True)
     db.session.commit()
 
     assert post_import(client, "dashboard", config(ALLOW_ONLY)).status_code == 200
@@ -556,7 +556,7 @@ def test_import_refuses_a_bound_the_admin_removed_new_or_overwritten(
     mocker.patch.dict(
         current_app.config, {"DASHBOARD_AUTO_REFRESH_INTERVALS": [[21600, "6h"]]}
     )
-    dashboard = import_dashboard(config(six_hours, 0), ignore_permissions=True)
+    dashboard, _ = import_dashboard(config(six_hours, 0), ignore_permissions=True)
     db.session.commit()
     mocker.patch.dict(
         current_app.config,
@@ -580,7 +580,7 @@ def test_import_empty_policy_keeps_the_limits_of_the_dashboard_it_overwrites(
 ) -> None:
     """An overwrite matched by UUID or by slug keeps the stored limits an
     imported empty policy leaves out, and checks the merged policy again."""
-    dashboard = import_dashboard(
+    dashboard, _ = import_dashboard(
         {**config(KEPT_INVERTED), "slug": "kept"}, ignore_permissions=True
     )
     db.session.commit()

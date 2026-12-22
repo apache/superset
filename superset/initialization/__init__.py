@@ -237,6 +237,14 @@ class SupersetAppInitializer:  # pylint: disable=too-many-public-methods
         from superset.subjects.api import SubjectRestApi
         from superset.tags.api import TagRestApi
         from superset.themes.api import ThemeRestApi
+        from superset.time_range_limits.api import (
+            ChartRangesRestApi,
+            EditorNoticeRestApi,
+            TimeRangeCheckRestApi,
+            TimeRangeLimitsRestApi,
+        )
+        from superset.time_range_limits.policy import FEATURE_FLAG
+        from superset.time_range_limits.views import TimeRangeLimitsView
         from superset.views.alerts import AlertView, ReportView
         from superset.views.all_entities import TaggedObjectsModelView
         from superset.views.annotations import AnnotationLayerView
@@ -295,6 +303,10 @@ class SupersetAppInitializer:  # pylint: disable=too-many-public-methods
         appbuilder.add_api(AnnotationLayerRestApi)
         appbuilder.add_api(AdvancedDataTypeRestApi)
         appbuilder.add_api(AvailableDomainsRestApi)
+        appbuilder.add_api(TimeRangeLimitsRestApi)
+        appbuilder.add_api(ChartRangesRestApi)
+        appbuilder.add_api(EditorNoticeRestApi)
+        appbuilder.add_api(TimeRangeCheckRestApi)
         appbuilder.add_api(CacheRestApi)
         appbuilder.add_api(ChartRestApi)
         appbuilder.add_api(ChartDataRestApi)
@@ -637,6 +649,15 @@ class SupersetAppInitializer:  # pylint: disable=too-many-public-methods
             category_icon="",
             category="Manage",
             category_label=_("Manage"),
+        )
+
+        appbuilder.add_view(
+            TimeRangeLimitsView,
+            "TimeRangeLimits",
+            label=_("Time range limits"),
+            category="Manage",
+            category_label=_("Manage"),
+            menu_cond=lambda: feature_flag_manager.is_feature_enabled(FEATURE_FLAG),
         )
 
         appbuilder.add_view(
@@ -1176,10 +1197,40 @@ class SupersetAppInitializer:  # pylint: disable=too-many-public-methods
 
         self.init_views()
 
+        # The memoized bootstrap payload carries configuration -- feature
+        # flags among it -- and survives in a shared cache backend across a
+        # restart, so a process started with different configuration would
+        # serve its predecessor's for the life of the entry. Drop it here,
+        # after the views that define it are imported.
+        self.clear_cached_bootstrap_data()
+
         self.init_all_dependencies_and_extensions()
 
         # Must run after all versioned models are imported and mappers configured.
         self.init_versioning()
+
+        from superset.time_range_limits.audit import register_audit_listener
+
+        register_audit_listener(db.session)
+
+        from superset.time_range_limits.telemetry import log_global_policy
+
+        log_global_policy()
+
+    @staticmethod
+    def clear_cached_bootstrap_data() -> None:
+        """Drop any bootstrap payload cached by an earlier process."""
+        from superset.views.base import cached_common_bootstrap_data
+
+        try:
+            cache_manager.cache.delete_memoized(cached_common_bootstrap_data)
+        except Exception as ex:  # pylint: disable=broad-except
+            # A cache backend that cannot be reached is not a reason to refuse
+            # to start; the entry expires on its own. The message is rendered
+            # here rather than handed to the logger as an exception, whose
+            # traceback would keep this app's frames -- and so the app --
+            # alive for as long as the log record is held.
+            logger.warning("Failed to clear the cached bootstrap data: %s", str(ex))
 
     @staticmethod
     def _log_config_warning(message: str) -> None:

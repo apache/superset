@@ -23312,10 +23312,6 @@ msgid ""
 " view."
 msgstr ""
 
-#, python-format
-msgid "We have the following keys: %s"
-msgstr "Wir haben folgende Schlüssel: %s"
-
 msgid "We were unable to activate or deactivate this report."
 msgstr "Wir konnten diesen Bericht nicht aktivieren oder deaktivieren."
 

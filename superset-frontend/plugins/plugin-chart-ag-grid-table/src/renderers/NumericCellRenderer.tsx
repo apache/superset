@@ -16,7 +16,14 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import { styled } from '@apache-superset/core/theme';
+import {
+  styled,
+  useTheme,
+  type SupersetTheme,
+} from '@apache-superset/core/theme';
+import { colord, extend } from 'colord';
+import namesPlugin from 'colord/plugins/names';
+import { ColorSchemeEnum } from '@superset-ui/chart-controls';
 import { CustomCellRendererProps } from '@superset-ui/core/components/ThemedAgGridReact';
 import { BasicColorFormatterType, InputColumn, ValueRange } from '../types';
 import getRowBasicColorFormatter from '../utils/getRowBasicColorFormatter';
@@ -110,23 +117,47 @@ function cellOffset({
   return Math.round((Math.min(negExtent + value, negExtent) / tot) * 100);
 }
 
+// Theme tokens may be named CSS colors
+extend([namesPlugin]);
+
+// 0x50 / 0xff, the tint the `${color}50` hex suffix gave
+const CELL_BAR_ALPHA = 0x50 / 0xff;
+
 /**
  * Cell background color calculation for horizontal bar chart
  */
 function cellBackground({
   value,
   colorPositiveNegative = false,
+  theme,
 }: {
   value: number;
   colorPositiveNegative: boolean;
+  theme: SupersetTheme;
 }) {
   if (!colorPositiveNegative) {
     return 'transparent'; // Use transparent background when colorPositiveNegative is false
   }
 
-  const r = value < 0 ? 150 : 0;
-  const g = value >= 0 ? 150 : 0;
-  return `rgba(${r},${g},0,0.2)`;
+  // Same theme colors and tint as the classic table chart's bars. colord
+  // accepts any CSS color token, where a hex alpha suffix needs a 6-digit hex.
+  return colord(value < 0 ? theme.colorError : theme.colorSuccess)
+    .alpha(CELL_BAR_ALPHA)
+    .toRgbString();
+}
+
+/**
+ * Map a time-comparison arrow color (a ColorSchemeEnum value) to the theme's
+ * success / error color, so it reads in both light and dark mode.
+ */
+function themeArrowColor(arrowColor: string | undefined, theme: SupersetTheme) {
+  if (arrowColor === ColorSchemeEnum.Green) {
+    return theme.colorSuccess;
+  }
+  if (arrowColor === ColorSchemeEnum.Red) {
+    return theme.colorError;
+  }
+  return '';
 }
 
 export const NumericCellRenderer = (
@@ -154,6 +185,7 @@ export const NumericCellRenderer = (
     alignPositiveNegative,
     colorPositiveNegative,
   } = params;
+  const theme = useTheme();
 
   if (node?.rowPinned === 'bottom') {
     return <StyledTotalCell>{valueFormatted ?? value}</StyledTotalCell>;
@@ -168,7 +200,7 @@ export const NumericCellRenderer = (
       basicColorFormatters,
     )?.[col.metricName];
     arrow = rowFormatter?.mainArrow ?? '';
-    arrowColor = rowFormatter?.arrowColor?.toLowerCase() ?? '';
+    arrowColor = themeArrowColor(rowFormatter?.arrowColor, theme);
   }
 
   const alignment =
@@ -198,6 +230,7 @@ export const NumericCellRenderer = (
   const background = cellBackground({
     value: value as number,
     colorPositiveNegative,
+    theme,
   });
 
   return (
