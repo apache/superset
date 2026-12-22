@@ -212,6 +212,7 @@ from superset.utils.date_parser import (
 from superset.utils.dates import (
     datetime_to_epoch,
     is_date_only_format,
+    is_iso_python_date_format,
     normalize_time_bound,
 )
 from superset.utils.jinja_blocks import strip_delimited
@@ -1118,13 +1119,15 @@ def template_params_equivalent(
 
 
 def template_params_for_access_check(params: dict[str, Any]) -> dict[str, Any]:
-    """Drop names the template processor consumes structurally.
+    """Drop names the template processor takes as its own keyword arguments.
 
     A define/repoint access check renders the SQL with the submitted
     ``template_params``; the names in ``RESERVED_TEMPLATE_PARAM_NAMES`` are
-    taken by the processor as constructor arguments rather than exposed as
-    Jinja variables, so execution never sees them in the render context.
+    taken by the processor as constructor keyword arguments rather than exposed
+    as Jinja variables, so execution never sees them in the render context.
     Dropping them here keeps the authorized render matching the executed one.
+    Every other name, including ``database``, ``query`` and ``table``, is
+    rendered at execution and so is kept here.
     """
     from superset.jinja_context import (  # pylint: disable=import-outside-toplevel
         RESERVED_TEMPLATE_PARAM_NAMES,
@@ -2482,7 +2485,7 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
     def get_extra_cache_keys(self, query_obj: QueryObjectDict) -> list[Hashable]:
         raise NotImplementedError()
 
-    def get_template_processor(self, **kwargs: Any) -> BaseTemplateProcessor:
+    def get_template_processor(self, /, **kwargs: Any) -> BaseTemplateProcessor:
         raise NotImplementedError()
 
     def get_dataset_timezone(self) -> str | None:
@@ -6799,6 +6802,12 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
         mapped_col = next(
             (col for col in self.columns if col.column_name == column_name), None
         )
+        # The probe is the bound in the column's stored text, which describes a
+        # text comparison. Where `get_time_filter` parses the column instead,
+        # that text doesn't stand for the predicate, so don't mirror (no
+        # pruning, no dropped rows).
+        if mapped_col is not None and self.string_time_filter_template(mapped_col):
+            return
         start_dttm, end_dttm = self.adjust_time_bounds(start_dttm, end_dttm, mapped_col)
 
         # Adjust first, then widen. `adjust_time_bounds` moves the naive UI
@@ -7220,24 +7229,68 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
 
         start_dttm, end_dttm = self.adjust_time_bounds(start_dttm, end_dttm, time_col)
 
+        literal = self.dttm_sql_literal
+        if string_to_timestamp := self.string_time_filter_template(time_col):
+            # The grain path has already parsed the column; without a grain,
+            # parse it here. Either way the bounds are timestamps too.
+            if not time_grain:
+                col = TimestampExpression(string_to_timestamp, col, type_=sa.DateTime())
+            literal = self._timestamp_sql_literal
+
         l = []  # noqa: E741
         if start_dttm:
             l.append(
                 col
-                >= self.db_engine_spec.get_text_clause(
-                    self.dttm_sql_literal(start_dttm, time_col)
-                )
+                >= self.db_engine_spec.get_text_clause(literal(start_dttm, time_col))
             )
         if end_dttm:
             l.append(
-                col
-                < self.db_engine_spec.get_text_clause(
-                    self.dttm_sql_literal(end_dttm, time_col)
-                )
+                col < self.db_engine_spec.get_text_clause(literal(end_dttm, time_col))
             )
         if not l:
             return None
         return and_(True, *l)
+
+    def string_time_filter_template(self, time_col: "TableColumn") -> str | None:
+        """
+        The engine's conversion for a time range filter on ``time_col``, when it
+        is a string column whose ``python_date_format`` doesn't sort as text.
+
+        Text in a non-ISO format such as ``%d/%m/%Y`` doesn't sort in date
+        order, so comparing it against bounds rendered in that format matches
+        rows from other years. Where the engine can parse the column
+        (`BaseEngineSpec.get_string_to_timestamp_template`), the filter compares
+        timestamps instead. ISO formats, epoch formats and non-string columns
+        keep the plain comparison, as do engines without a conversion.
+        """
+        pdf = time_col.python_date_format
+        if not pdf or pdf in EPOCH_FORMATS or is_iso_python_date_format(pdf):
+            return None
+        # The same test the grain path uses before parsing the column.
+        if not self.db_engine_spec.is_string_column_type(
+            time_col.type, db_extra=self.db_extra
+        ):
+            return None
+        return self.db_engine_spec.get_string_to_timestamp_template(pdf)
+
+    def _timestamp_sql_literal(self, dttm: datetime, col: "TableColumn") -> str:
+        """
+        ``dttm`` as a ``TIMESTAMP`` (without time zone) literal, the type the
+        parsed column has. A ``TIMESTAMP WITH TIME ZONE`` bound would make the
+        engine compare both in the session time zone, where a DST gap can
+        collapse a range.
+        """
+        if is_date_only_format(col.python_date_format):
+            # The parsed value starts the finest unit the format holds (day, month
+            # or year); cut the bound to it, as the text comparison of an ISO
+            # column in that layout does.
+            held = set(re.findall(r"%(.)", col.python_date_format or ""))
+            dttm = dttm.replace(hour=0, minute=0, second=0, microsecond=0)
+            if not held & set("djV"):
+                dttm = dttm.replace(day=1)
+                if not held & set("mbB"):
+                    dttm = dttm.replace(month=1)
+        return f"""CAST('{dttm.strftime("%Y-%m-%d %H:%M:%S.%f")}' AS TIMESTAMP)"""
 
     def _where_time_window(
         self,

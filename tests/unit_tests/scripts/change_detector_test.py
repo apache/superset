@@ -399,6 +399,19 @@ def test_image_tag_compose_changes_trigger_python_tests() -> None:
     )
 
 
+@pytest.mark.parametrize(
+    "path",
+    [
+        "superset-frontend/src/features/canvas/gridCases.json",
+        "superset-frontend/src/dashboard/util/tabUrlNamesCases.json",
+    ],
+)
+def test_shared_test_fixtures_trigger_python_tests(path: str) -> None:
+    """Python tests read these frontend files, so editing one alone must
+    still run them."""
+    assert change_detector.detect_changes([path], change_detector.PATTERNS["python"])
+
+
 def test_docker_workflow_changes_trigger_docker_build() -> None:
     """A change to only the docker-build workflow file itself (no
     Dockerfile/docker-compose/app-code changes) must still be classified as
@@ -967,6 +980,79 @@ def test_last_evaluated_sha_skips_cancelled_and_newer_runs(
 
     api_mock.assert_called_once_with(RUNS_URL)
     assert base == "ran"
+
+
+def test_last_evaluated_sha_skip_failed_passes_over_failed_runs(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A failed build published nothing, so the diff starts at the last run
+    that succeeded."""
+    _run_env(monkeypatch)
+    runs = {
+        "workflow_runs": [
+            {"id": 499, "head_sha": "failed", "conclusion": "failure"},
+            {"id": 498, "head_sha": "replaced", "conclusion": "cancelled"},
+            {"id": 497, "head_sha": "timed-out", "conclusion": "timed_out"},
+            {"id": 496, "head_sha": "built", "conclusion": "success"},
+        ]
+    }
+    with mock.patch.object(
+        change_detector, "fetch_files_github_api", return_value=runs
+    ):
+        base = change_detector.last_evaluated_sha(
+            "apache/superset", "this", "prev", skip_failed=True
+        )
+
+    assert base == "built"
+
+
+def test_last_evaluated_sha_skip_failed_passes_over_a_queued_rerun(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A re-run of a failed build keeps its run id and has no conclusion while
+    it waits behind this run, so it has published nothing yet: the diff starts
+    at the last run that succeeded, not at the re-run's head."""
+    _run_env(monkeypatch)
+    runs = {
+        "workflow_runs": [
+            {"id": 499, "head_sha": "rerun-of-failed", "conclusion": None},
+            {"id": 498, "head_sha": "built", "conclusion": "success"},
+        ]
+    }
+    with mock.patch.object(
+        change_detector, "fetch_files_github_api", return_value=runs
+    ):
+        base = change_detector.last_evaluated_sha(
+            "apache/superset", "this", "prev", skip_failed=True
+        )
+
+    assert base == "built"
+
+
+def test_main_push_skip_failed_runs_rebuilds_after_a_failed_code_push(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A docs-only push after a code push whose build failed still diffs from
+    the last successful run, so the code change is built."""
+    _run_env(monkeypatch)
+    monkeypatch.setenv("CHANGE_DETECTOR_SINCE_LAST_RUN", "true")
+    monkeypatch.setenv("CHANGE_DETECTOR_SKIP_FAILED_RUNS", "true")
+    monkeypatch.setattr(change_detector, "get_push_event", lambda: {"before": "failed"})
+    runs = {
+        "workflow_runs": [
+            {"id": 499, "head_sha": "failed", "conclusion": "failure"},
+            {"id": 498, "head_sha": "built", "conclusion": "success"},
+        ]
+    }
+    monkeypatch.setattr(change_detector, "fetch_files_github_api", lambda url: runs)
+    diff_mock = mock.MagicMock(return_value=["docs/README.md", "superset/app.py"])
+    monkeypatch.setattr(change_detector, "changed_files_push", diff_mock)
+
+    assert change_detector.push_changed_files("apache/superset", "this") == [
+        "docs/README.md",
+        "superset/app.py",
+    ]
+    diff_mock.assert_called_once_with("apache/superset", "this", "built")
 
 
 def test_last_evaluated_sha_counts_an_in_progress_run(

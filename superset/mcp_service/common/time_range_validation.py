@@ -192,3 +192,18 @@ def calendar_dates_to_time_range(
     if time_range and time_range != derived:
         raise ValueError("Use either time_range or start_date/end_date, not both.")
     return derived
+
+
+def normalize_time_grain(value: str | None) -> str | None:
+    """Normalize grain names to ISO-8601 durations while leaving durations intact."""
+    from superset_core.semantic_layers.types import Grain, Grains
+
+    if value is None or not value.strip():
+        return None
+    value = value.strip()
+    names: dict[str, str] = {
+        grain.name.casefold(): grain.representation
+        for grain in vars(Grains).values()
+        if isinstance(grain, Grain)
+    }
+    return names.get(value.casefold(), value)

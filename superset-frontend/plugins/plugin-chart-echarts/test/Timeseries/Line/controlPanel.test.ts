@@ -155,3 +155,26 @@ test('x_axis_min_interval should be hidden without an x-axis column', () => {
     .visibility;
   expect(visibilityFn(mockControls(null, null))).toBe(false);
 });
+
+test.each([
+  { stack: null, forecastEnabled: false, expected: true },
+  { stack: 'Stack', forecastEnabled: false, expected: false },
+  { stack: 'Stack', forecastEnabled: true, expected: true },
+])(
+  'connectNulls visibility is $expected for stack $stack and forecast $forecastEnabled',
+  ({ stack, forecastEnabled, expected }) => {
+    const { visibility } = getControl(config, 'connectNulls')!.config;
+    const props = mockControls('date', GenericDataType.Temporal);
+
+    expect(
+      visibility({
+        ...props,
+        controls: {
+          ...props.controls,
+          stack: { ...props.controls.x_axis, value: stack },
+          forecastEnabled: { ...props.controls.x_axis, value: forecastEnabled },
+        },
+      }),
+    ).toBe(expected);
+  },
+);

@@ -105,16 +105,38 @@ export interface SelectFilterValue {
   values: string[];
 }
 
-/** The value a `filter.time_range` widget publishes to the widgets in its scope. */
+/**
+ * The value a `filter.time_range` widget publishes to the widgets in its
+ * scope. Without a dataset and column it is a global range: saved charts take
+ * it as their `time_range`, on each chart's own time column, and widgets
+ * querying a binding ignore it.
+ */
 export interface TimeRangeFilterValue {
-  datasetId: number;
-  column: string;
+  datasetId?: number;
+  column?: string;
   /** A time range as Explore spells it, e.g. `Last month`. */
   timeRange: string;
 }
 
-/** A filter value sent with a widget's data request. */
-export type RuntimeFilterValue = SelectFilterValue | TimeRangeFilterValue;
+/** The global time range reaching a widget, if any; the last one wins. */
+export function globalTimeRange(
+  filters: { value: unknown }[],
+): string | undefined {
+  let found: string | undefined;
+  filters.forEach(({ value }) => {
+    if (!value || typeof value !== 'object') return;
+    const { column, timeRange } = value as Partial<TimeRangeFilterValue>;
+    if (!column && typeof timeRange === 'string' && timeRange) {
+      found = timeRange;
+    }
+  });
+  return found;
+}
+
+/** A filter value sent with a widget's data request: always on a column. */
+export type RuntimeFilterValue =
+  | SelectFilterValue
+  | (TimeRangeFilterValue & { datasetId: number; column: string });
 
 type FilterSource = { datasetId: number } | { semanticViewId: number };
 
