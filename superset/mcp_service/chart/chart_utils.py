@@ -63,6 +63,7 @@ from superset.mcp_service.chart.schemas import (
     PivotTableChartConfig,
     RadarChartConfig,
     resolve_bullet_order_target,
+    SankeyChartConfig,
     SortByConfig,
     SunburstChartConfig,
     TableChartConfig,
@@ -2232,6 +2233,11 @@ _MODELED_UPDATE_CONTROL_PATHS: dict[str, dict[str, tuple[tuple[str, ...], ...]]]
         "order_by_cols": (("order_by",),),
         "row_limit": (("row_limit",),),
     },
+    "SankeyChartConfig": {
+        "sort_by_metric": (("sort_by_metric",),),
+        "row_limit": (("row_limit",),),
+        "color_scheme": (("color_scheme",),),
+    },
     "WaterfallChartConfig": {
         "show_total": (("show_total",),),
         "show_legend": (("show_legend",),),
@@ -3224,6 +3230,37 @@ def map_radar_config(config: RadarChartConfig) -> Dict[str, Any]:
     return form_data
 
 
+def map_sankey_config(config: SankeyChartConfig) -> Dict[str, Any]:
+    """Map sankey config to Superset form_data (viz_type ``sankey_v2``).
+
+    Matches the frontend Sankey buildQuery contract: a ``source`` and
+    ``target`` column form the edges and one ``metric`` weights each edge.
+
+    ``source`` and ``target`` are the control names the frontend reads. On the
+    backend, ``_sankey_query`` in ``superset/common/form_data_query_context.py``
+    builds the query from them: it groups by source and target and, when a row
+    limit is set, orders by the metric descending (only when
+    ``sort_by_metric`` is set) followed by source and target ascending.
+    ``groupby`` is emitted as well, as every sibling mapper does, because MCP
+    helpers such as ``resolve_groupby`` read grouping columns from ``groupby``
+    and have no alias for ``source``/``target``.
+    """
+    form_data: Dict[str, Any] = {
+        "viz_type": "sankey_v2",
+        "source": config.source.name,
+        "target": config.target.name,
+        "groupby": [config.source.name, config.target.name],
+        "metric": create_metric_object(config.metric),
+        "sort_by_metric": config.sort_by_metric,
+        "row_limit": config.row_limit,
+        "color_scheme": config.color_scheme or "supersetColors",
+    }
+    # Ordering is not set here: _sankey_query derives it from sort_by_metric,
+    # source and target when it builds the query.
+    _add_adhoc_filters(form_data, config.filters)
+    return form_data
+
+
 def map_histogram_config(config: "HistogramChartConfig") -> Dict[str, Any]:
     """Map histogram config to Superset form_data (viz_type histogram_v2).
 
@@ -3925,6 +3962,14 @@ def _radar_chart_what(config: RadarChartConfig) -> str:
         if dims:
             return f"{metric_labels} by {dims}"
     return f"{metric_labels}"
+
+
+def _sankey_chart_what(config: SankeyChartConfig) -> str:
+    """Build the 'what' portion for a sankey chart name."""
+    metric_label = (
+        config.metric.label or config.metric.name or config.metric.sql_expression
+    )
+    return f"{config.source.name} to {config.target.name} by {metric_label}"
 
 
 def _pivot_table_what(config: PivotTableChartConfig) -> str:

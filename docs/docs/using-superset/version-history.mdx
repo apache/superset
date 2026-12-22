@@ -317,7 +317,7 @@ add an entry to **Current version** or block restoring an earlier version. Brows
 Back/Forward steps and dataset edits are always logged, and real control
 changes still appear in the log and must be saved or discarded before restoring.
 
-**Restore** rewrites the entity back to the selected version. Two things are
+**Restore** rewrites the entity back to the selected version. Three things are
 worth knowing:
 
 - **Restore appends a version.** Restoring does not itself delete the states
@@ -337,6 +337,14 @@ worth knowing:
   If a chart the restore is putting back or unlinking is permanently deleted
   while the restore runs, nothing is changed and Superset asks you to try
   again; the retry restores the version without that chart.
+- **A chart restore can clear the chart's saved query.** The saved query that
+  reports, the chart data API and cache warm-up run is not part of a version.
+  When the restored version has different controls, chart type or dataset,
+  the saved query is cleared rather than left describing the newer chart.
+  Until it is saved again, the chart data API returns an error asking you to
+  save the chart, and cache warm-up skips the chart. Opening the chart in
+  Explore tries to save it again in the background, and CSV and Excel reports
+  try to do the same before they run.
 
 Restoring is offered to the same users who may edit the entity, and is withheld
 from externally managed entities, whose source of truth lives outside Superset

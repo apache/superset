@@ -52,6 +52,7 @@ import { logEvent } from 'src/logger/actions';
 import { Logger, LOG_ACTIONS_LOAD_CHART } from 'src/logger/LogUtils';
 import { allowCrossDomain as domainShardingEnabled } from 'src/utils/hostNamesConfig';
 import { updateDataMask } from 'src/dataMask/actions';
+import { createOwnStateWithChartState } from 'src/dashboard/util/chartStateConverter';
 import { releaseFilterKeyPublish } from 'src/dashboard/util/sharedFilterStateHold';
 import { AsyncJob, waitForAsyncData } from 'src/middleware/asyncEvent';
 import { getTabId } from 'src/hooks/useTabId';
@@ -105,7 +106,11 @@ export interface RootState {
   charts: ChartsState;
   common: CommonState;
   dashboardInfo: DashboardInfoState;
+  dashboardState?: {
+    chartStates?: Record<string, { state?: JsonObject }>;
+  };
   dataMask: DataMaskState;
+  sliceEntities?: { slices?: Record<string, { viz_type?: string }> };
   timeRangeLimits?: TimeRangeLimitsState;
   explore: {
     form_data: QueryFormData;
@@ -1144,7 +1149,12 @@ export function refreshChart(
     }
     const timeout =
       getState().dashboardInfo.common.conf.SUPERSET_WEBSERVER_TIMEOUT;
-    const ownState = getState().dataMask[chart.id]?.ownState;
+    // a sort restored from a permalink is only in chartStates
+    const ownState = createOwnStateWithChartState(
+      getState().dataMask[chart.id]?.ownState as JsonObject,
+      getState().dashboardState?.chartStates?.[chart.id],
+      getState().sliceEntities?.slices?.[chart.id]?.viz_type ?? '',
+    );
     const holdMode = chartHoldMode(getState().timeRangeLimits);
     const hold = getState().timeRangeLimits?.charts[chart.id];
     // A chart whose check couldn't get its ranges is checked again with the
