@@ -2323,8 +2323,8 @@ test('Select border uses colorTextTertiary for non-text contrast', () => {
 });
 
 test('counts the hidden tags in the overflow tag with responsive maxTagCount', () => {
-  // jsdom can't measure tag widths, so antd's responsive overflow shows only
-  // the first tag and hands the other four to maxTagPlaceholder as omitted.
+  // jsdom can't measure widths, so rc-overflow never lays the tags out; its
+  // hidden measuring rest node is handed every value after the first as omitted.
   render(
     <Select
       {...defaultProps}
