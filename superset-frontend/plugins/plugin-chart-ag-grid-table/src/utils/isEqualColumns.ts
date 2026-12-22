@@ -73,6 +73,10 @@ export default function isEqualColumns(
       (a.datasource?.columns ?? []).map(col => col.column_name),
       (b.datasource?.columns ?? []).map(col => col.column_name),
     ),
+    knownColumnFilterable: isEqualArray(
+      (a.datasource?.columns ?? []).map(col => col.filterable),
+      (b.datasource?.columns ?? []).map(col => col.filterable),
+    ),
     knownMetricNames: isEqualArray(
       (a.datasource?.metrics ?? []).map(metric => metric.metric_name),
       (b.datasource?.metrics ?? []).map(metric => metric.metric_name),

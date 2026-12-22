@@ -25,6 +25,7 @@ import {
   DataRecord,
   ensureIsArray,
   extractTimegrain,
+  isAdhocColumn,
   getMetricLabel,
   getNumberFormatter,
   getTimeFormatter,
@@ -418,6 +419,12 @@ const processColumns = memoizePerChart(function processColumns(
     queriesData,
   } = props;
   const granularity = extractTimegrain(props.rawFormData);
+  const filterableByColumnName = new Map(
+    (props.datasource?.columns ?? []).map(col => [
+      col.column_name,
+      col.filterable,
+    ]),
+  );
   const {
     data: records,
     colnames,
@@ -536,6 +543,7 @@ const processColumns = memoizePerChart(function processColumns(
         config,
         description,
         currencyCodeColumn,
+        isFilterable: filterableByColumnName.get(key),
       };
     })
     .sort((a, b) => {
@@ -882,6 +890,18 @@ const transformProps = (
       : totalQuery?.data[0]
     : undefined;
 
+  // Map custom labels of adhoc (custom SQL) columns back to their SQL
+  // expression. Query results are keyed by the label, but a cross-filter has
+  // to name the expression for the receiving chart to be able to apply it.
+  const columnLabelToNameMap: Record<string, string> = {};
+  ensureIsArray(
+    queryMode === QueryMode.Raw ? formData.all_columns : formData.groupby,
+  ).forEach(col => {
+    if (isAdhocColumn(col) && col.label && col.label !== col.sqlExpression) {
+      columnLabelToNameMap[col.label] = col.sqlExpression;
+    }
+  });
+
   // Map saved metric/calculated column labels to their SQL expressions for filter resolution
   const metricSqlExpressions: Record<string, string> = {};
   (chartProps.datasource?.metrics ?? []).forEach(metric => {
@@ -963,6 +983,7 @@ const transformProps = (
     basicColorFormatters,
     formData,
     metricSqlExpressions,
+    columnLabelToNameMap,
     rawSummaryColumns,
     chartState,
     onChartStateChange,

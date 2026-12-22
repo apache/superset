@@ -29,7 +29,7 @@ const getCellClass = (params: GetCellClassParams) => {
   const { col, emitCrossFilters } = params;
   let className = '';
   if (emitCrossFilters) {
-    if (!col?.isMetric) {
+    if (!col?.isMetric && col?.isFilterable !== false) {
       className += ' dt-is-filter';
     }
     if (col?.config?.truncateLongCells) {

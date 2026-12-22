@@ -33,6 +33,7 @@ type GetCrossFilterDataMaskProps = {
   grainColumns?: ReadonlySet<string>;
   isActiveFilterValue: (key: string, val: DataRecordValue) => boolean;
   timestampFormatter: (value: DataRecordValue) => string;
+  columnLabelToNameMap?: Record<string, string>;
 };
 
 type BuildSelectionCrossFilterProps = {
@@ -41,7 +42,17 @@ type BuildSelectionCrossFilterProps = {
   timeGrain?: TimeGranularity;
   grainColumns?: ReadonlySet<string>;
   timestampFormatter: (value: DataRecordValue) => string;
+  columnLabelToNameMap?: Record<string, string>;
 };
+
+// Query results are keyed by a column's label. For an adhoc (custom SQL)
+// column with a custom label, the receiving chart needs the expression
+// instead, so the emitted filter names that. The filter state keeps the
+// label, which is what the table matches against to highlight cells.
+const resolveFilterColumn = (
+  key: string,
+  columnLabelToNameMap?: Record<string, string>,
+) => columnLabelToNameMap?.[key] ?? key;
 
 export const buildSelectionCrossFilterDataMask = ({
   key,
@@ -49,6 +60,7 @@ export const buildSelectionCrossFilterDataMask = ({
   timeGrain,
   grainColumns,
   timestampFormatter,
+  columnLabelToNameMap,
 }: BuildSelectionCrossFilterProps) => {
   if (values.length === 0) {
     return {
@@ -70,7 +82,7 @@ export const buildSelectionCrossFilterDataMask = ({
       extraFormData: {
         filters: [
           {
-            col: key,
+            col: resolveFilterColumn(key, columnLabelToNameMap),
             op: 'IN' as const,
             val: values.map(el => (el instanceof Date ? el.getTime() : el!)),
             ...(grainColumns?.has(key) && timeGrain
@@ -96,6 +108,7 @@ export const getCrossFilterDataMask = ({
   grainColumns,
   isActiveFilterValue,
   timestampFormatter,
+  columnLabelToNameMap,
 }: GetCrossFilterDataMaskProps) => {
   let updatedFilters = { ...filters };
   if (filters && isActiveFilterValue(key, value)) {
@@ -131,13 +144,17 @@ export const getCrossFilterDataMask = ({
             ? []
             : groupBy.map(col => {
                 const val = ensureIsArray(updatedFilters?.[col]);
+                const filterCol = resolveFilterColumn(
+                  col,
+                  columnLabelToNameMap,
+                );
                 if (!val.length)
                   return {
-                    col,
+                    col: filterCol,
                     op: 'IS NULL' as const,
                   };
                 return {
-                  col,
+                  col: filterCol,
                   op: 'IN' as const,
                   val: val.map(el => (el instanceof Date ? el.getTime() : el!)),
                   ...(grainColumns?.has(col) && timeGrain

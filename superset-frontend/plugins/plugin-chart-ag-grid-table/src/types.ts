@@ -139,6 +139,9 @@ export interface AgGridTableChartTransformedProps<
   basicColorColumnFormatters?: { [Key: string]: BasicColorFormatterType }[];
   formData: TableChartFormData;
   metricSqlExpressions: Record<string, string>;
+  // Custom labels of adhoc columns mapped to their SQL expressions, so
+  // cross-filters name the expression instead of the label.
+  columnLabelToNameMap?: Record<string, string>;
   rawSummaryColumns: string[];
   onChartStateChange?: (chartState: JsonObject) => void;
   chartState?: AgGridChartState;
@@ -213,6 +216,8 @@ export interface InputColumn {
   metricName?: string;
   description?: string;
   currencyCodeColumn?: string;
+  // `false` when the dataset column is marked not filterable.
+  isFilterable?: boolean;
 }
 
 export type ValueRange = [number, number] | null;
