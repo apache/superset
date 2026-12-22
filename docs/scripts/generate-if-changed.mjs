@@ -22,7 +22,9 @@
  *
  * Computes a hash of each generator's input files (stories, engine specs,
  * openapi.json, and the generator scripts themselves). Compares against a
- * stored cache. Skips generators whose inputs and outputs are unchanged.
+ * stored cache. Skips generators whose inputs are unchanged and whose outputs
+ * exist. Outputs listed under `verifyContent` must also still hold what the
+ * generator last wrote.
  *
  * Usage:
  *   node scripts/generate-if-changed.mjs          # smart mode (default)
@@ -131,6 +133,16 @@ const GENERATORS = [
         type: 'file',
         path: path.join(DOCS_DIR, 'scripts/generate-api-tag-pages.mjs'),
       },
+      // Holds the openapi plugin options that gen-api-docs reads.
+      {
+        type: 'file',
+        path: path.join(DOCS_DIR, 'docusaurus.config.ts'),
+      },
+      // Pins the openapi plugin version.
+      {
+        type: 'file',
+        path: path.join(DOCS_DIR, 'yarn.lock'),
+      },
     ],
     // api.mdx is committed, so it exists in every checkout; sidebar.js is
     // generated and gitignored, so its absence means the step has to run.
@@ -138,6 +150,9 @@ const GENERATORS = [
       path.join(DOCS_DIR, 'developer_docs/api.mdx'),
       path.join(DOCS_DIR, 'developer_docs/api/sidebar.js'),
     ],
+    // The committed api.mdx can differ from the generated one, so restoring it
+    // (git restore, a pull) has to trigger a regenerate.
+    verifyContent: [path.join(DOCS_DIR, 'developer_docs/api.mdx')],
   },
 ];
 
@@ -210,6 +225,15 @@ function computeInputHash(inputs) {
 
 function outputsExist(outputs) {
   return outputs.every(p => fs.existsSync(p));
+}
+
+function hashContents(files) {
+  const hash = createHash('md5');
+  for (const file of files) {
+    hash.update(`file:${path.relative(DOCS_DIR, file)}\n`);
+    hash.update(fs.existsSync(file) ? fs.readFileSync(file) : 'missing');
+  }
+  return hash.digest('hex');
 }
 
 // ---------------------------------------------------------------------------
@@ -300,10 +324,16 @@ async function main() {
   // Run sequential generators (api-docs)
   for (const gen of sequential) {
     const currentHash = computeInputHash(gen.inputs);
-    const cachedHash = cache[gen.name];
+    // An entry without an output hash (a bare string in older caches) never
+    // matches, so the step runs once and records one.
+    const { inputs: cachedHash, outputs: cachedOutputHash } =
+      cache[gen.name] ?? {};
     const hasOutputs = outputsExist(gen.outputs);
+    const inputsMatch = currentHash === cachedHash;
+    const outputsMatch =
+      hasOutputs && hashContents(gen.verifyContent) === cachedOutputHash;
 
-    if (!FORCE && currentHash === cachedHash && hasOutputs) {
+    if (!FORCE && inputsMatch && outputsMatch) {
       console.log(`  ✓ ${gen.name} — no changes, skipping`);
       skipped++;
       continue;
@@ -313,7 +343,11 @@ async function main() {
       ? 'forced'
       : !hasOutputs
         ? 'output missing'
-        : 'inputs changed';
+        : !cachedOutputHash
+          ? 'no recorded output hash'
+          : !inputsMatch
+            ? 'inputs changed'
+            : 'output changed since last run';
     console.log(`  ↻ ${gen.name} — ${reason}, regenerating...`);
     ran++;
 
@@ -323,7 +357,10 @@ async function main() {
         stdio: 'inherit',
         timeout: 300_000,
       });
-      updatedCache[gen.name] = currentHash;
+      updatedCache[gen.name] = {
+        inputs: currentHash,
+        outputs: hashContents(gen.verifyContent),
+      };
     } catch (err) {
       console.error(`  ✗ ${gen.name} failed`);
       throw err;
