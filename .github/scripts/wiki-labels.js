@@ -157,8 +157,8 @@ function readLine(line) {
  * label -> handles for the labels in `rules` that name reviewers;
  * `problems`, a list of `{ line, message }` for everything an editor most
  * likely got wrong; and `dropped`, a Set of the headings of the sections
- * that are not in `rules` as written: a heading CI ignores, or a section a
- * path pattern was left out of. Applying labels uses `rules` and carries on
+ * that are not in `rules` as written: a heading CI ignores, a section a
+ * path pattern was left out of, or one with no entries at all. Applying labels uses `rules` and carries on
  * past the problems; the lint job fails on them. A page whose labels gate
  * merges is refused when anything was dropped (see `refuseUnreadable`).
  */
@@ -258,6 +258,7 @@ function parse(kind, text) {
       });
     }
     if (!values.length) {
+      dropped.add(label);
       problems.push({
         line,
         message: `"${label}" has no ${entries === 'handles' ? 'handles' : 'path patterns'} under it, so it is never applied.`,
@@ -387,15 +388,18 @@ function mayClear(reviewers, label, actor, author, authorCanWrite = false) {
 /**
  * `mayClear` for one PR, as an async `(label, actor) => boolean`. The
  * author's write access is looked up once, and only if the author removed a
- * hold.
+ * hold; `authorCanWrite()` on the result gives what that lookup said.
  */
 function clearances({ github, context, core }, reviewers, author) {
   let authorCanWrite;
-  return async (label, actor) => {
+  const cleared = async (label, actor) => {
     const byAuthor = isAuthor(actor, author);
     if (byAuthor) authorCanWrite ??= hasWriteAccess({ github, context, core }, author);
     return mayClear(reviewers, label, actor, author, byAuthor ? await authorCanWrite : false);
   };
+  /** What the lookup said, if it ran: null when it failed. */
+  cleared.authorCanWrite = () => authorCanWrite;
+  return cleared;
 }
 
 /**
@@ -485,7 +489,8 @@ async function removedHolds({ github, context, core }, { number, sha, rules, rev
  * Whether `login` can push to this repository (write, maintain or admin),
  * i.e. is a committer. The PR's `authorAssociation` can't tell: it says
  * MEMBER for anyone in the apache organization, committers of other ASF
- * projects included. False when the lookup fails, so the hold comes back.
+ * projects included. Null when the lookup fails: the hold comes back as it
+ * does for false, and the reason can say access was not confirmed.
  */
 async function hasWriteAccess({ github, context, core }, login) {
   if (!login) return false;
@@ -495,7 +500,7 @@ async function hasWriteAccess({ github, context, core }, login) {
     return ['admin', 'write'].includes(data.permission);
   } catch (error) {
     core.warning(`Could not read ${login}'s permission on the repository (${error.message}); so holds they removed come back.`);
-    return false;
+    return null;
   }
 }
 
@@ -675,8 +680,9 @@ async function unclearedHolds({ github, context, core }, { number, page = null, 
     } else if (!(await cleared(label, removal.actor))) {
       const by = removal.actor?.login;
       if (!by) reason = 'removed by an unknown account';
-      else if (isAuthor(removal.actor, author)) reason = `removed by @${by}, the PR author, without write access`;
-      else reason = `removed by @${by}, not a listed reviewer`;
+      else if (!isAuthor(removal.actor, author)) reason = `removed by @${by}, not a listed reviewer`;
+      else if ((await cleared.authorCanWrite()) === null) reason = `removed by @${by}, the PR author, whose write access could not be confirmed`;
+      else reason = `removed by @${by}, the PR author, without write access`;
     } else if (keptOff && !keptOff.includes(label)) {
       // `removedHolds` also leaves a hold out when it could not look the
       // clearance up (no trigger run found, too many files, an API error).
@@ -842,13 +848,14 @@ async function fetchText(url) {
  * relied on: it yields rules, and nothing was dropped from it. A page with
  * no rules (blanked, or its headings changed) must not read as "this PR
  * needs no hold", and neither must a section that left `rules`, or lost a
- * path, because CI could not read its heading or one of its patterns.
+ * path, because CI could not read its heading or one of its patterns, or
+ * found no pattern under it.
  */
 function refuseUnreadable(kind, page, repo) {
   const url = pageUrl(repo, kind);
   if (!page.rules.size) throw new Error(`No rules found on ${url}`);
   if (page.dropped?.size) {
-    throw new Error(`${[...page.dropped].join(', ')}: a heading or a path pattern on ${url} was dropped, so it has sections CI can't read in full. Fix the page.`);
+    throw new Error(`${[...page.dropped].join(', ')}: a heading or a path pattern on ${url} was dropped, or a section has no pattern, so it has sections CI can't read in full. Fix the page.`);
   }
 }
 

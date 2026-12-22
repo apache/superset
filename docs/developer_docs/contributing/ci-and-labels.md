@@ -57,7 +57,7 @@ A hold label added by hand only blocks the merge once that run starts and writes
 
 These are applied automatically to PRs that change sensitive paths: GitHub Actions workflows, CI scripts, `.asf.yaml`, and other areas listed on the [Audit Hold Paths](https://github.com/apache/superset/wiki/Audit-Hold-Paths) wiki page. That page lists, for each label, the paths that trigger it, what a reviewer should check, and who gets asked to review.
 
-A reviewer listed for the label on that page removes it once they have checked the specific risk described on that page. A committer (write access to the repository) may also remove it from their own PR; nobody else's removal counts. Removing it means that risk was checked and is either absent or addressed, not that the rest of the review looks fine.
+A reviewer listed for the label on that page removes it once they have checked the specific risk described on that page. A committer (write access to the repository) may also remove it from their own PR; nobody else's removal counts. A listed reviewer who is the PR's author can't clear their own hold unless they have write access. Removing it means that risk was checked and is either absent or addressed, not that the rest of the review looks fine.
 
 CI judges a removal each time it sets the status, against the reviewer list as it is on the page then (and the author's access as it is then), and it reads only the PR's latest 100 label removals. So a clearance stops counting if its reviewer is taken off the list, or once 100 later label removals on the PR have pushed it out of view: the label comes back the next time CI sets the status, and removing it again, by someone who may clear it, clears it.
 
@@ -85,7 +85,7 @@ These don't block anything.
 
 A section on a wiki page can also list reviewers. The labeler requests their review when a PR gets that section's label, once the PR is out of draft, skipping the author and anyone already asked or reviewing.
 
-Path patterns on those pages are relative to the repository root, one per list item, and only `*`, `?` and `**` work as wildcards. CI drops a pattern with any other glob syntax (braces, `[...]` classes, `!` negation, extglobs) and the lint reports it. On Audit Hold Paths, a dropped pattern or a heading CI can't use makes `check-hold-label` fail as "Not evaluated" on every PR until the page is fixed, so a section can't lose its hold that way.
+Path patterns on those pages are relative to the repository root, one per list item, and only `*`, `?` and `**` work as wildcards. CI drops a pattern with any other glob syntax (braces, `[...]` classes, `!` negation, extglobs) and the lint reports it. On Audit Hold Paths, a dropped pattern, a section with no pattern under it, or a heading CI can't use makes `check-hold-label` fail as "Not evaluated" on every PR until the page is fixed, so a section can't lose its hold that way. That includes any other `## ` heading below the page's rule line (`---`), such as `## Notes`, and a literal `@` or `+` in a path. The status on each PR only says to re-run the Wiki Labeler and doesn't name the page, so look there when every PR shows it.
 
 ## Required checks
 

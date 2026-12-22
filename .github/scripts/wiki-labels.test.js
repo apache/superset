@@ -631,7 +631,7 @@ test('unclearedHolds: a hold cleared by a listed reviewer passes', async () => {
 });
 
 test('unclearedHolds: a hold an author without write access or an unlisted person removed is reported, with who can clear it', async () => {
-  for (const options of [{ authorPermission: 'read' }, { authorPermission: 'none' }, { fail: 'permission' }]) {
+  for (const options of [{ authorPermission: 'read' }, { authorPermission: 'none' }]) {
     const byAuthor = fakeUncleared({ removals: [['hold:audit-config', 'author']], ...options });
     assert.deepEqual(await byAuthor.run(), [{
       label: 'hold:audit-config',
@@ -640,6 +640,12 @@ test('unclearedHolds: a hold an author without write access or an unlisted perso
     }]);
     assert.deepEqual(byAuthor.calls.permission, ['Author']);
   }
+  // A failed lookup puts the hold back too, without saying the author lacks access.
+  const unconfirmed = fakeUncleared({ removals: [['hold:audit-config', 'author']], fail: 'permission' });
+  assert.deepEqual(reasons(await unconfirmed.run()), [
+    ['hold:audit-config', 'removed by @author, the PR author, whose write access could not be confirmed'],
+  ]);
+  assert.deepEqual(unconfirmed.calls.permission, ['Author']);
   // Write access counts for the PR's author only, so it is not looked up.
   const byStranger = fakeUncleared({ removals: [['hold:audit-config', 'stranger']], authorPermission: 'write' });
   assert.deepEqual(reasons(await byStranger.run()), [['hold:audit-config', 'removed by @stranger, not a listed reviewer']]);
@@ -1175,6 +1181,37 @@ const UNSAFE_HEADING_PAGE = BRACE_ONLY_PAGE
   .replace('## hold:audit-config', '## hold:audit-config (see @someone)')
   .replace('superset/{config,app}.py', 'superset/config.py');
 const MIXED_PAGE = BRACE_ONLY_PAGE.replace('Reviewers:', '- `superset/config.py`\nReviewers:');
+// A hold section left with no patterns at all, beside a valid one.
+const PATTERN_UNDER_REVIEWERS_PAGE = BRACE_ONLY_PAGE.replace(
+  '- `superset/{config,app}.py`\nReviewers:',
+  'Reviewers:\n- `superset/config.py`',
+);
+const NO_PATTERN_PAGES = [
+  PATTERN_UNDER_REVIEWERS_PAGE,
+  // Un-backticked with a remark after it, so it reads as a note.
+  BRACE_ONLY_PAGE.replace('- `superset/{config,app}.py`', '- superset/config.py (the main config)'),
+  BRACE_ONLY_PAGE.replace('- `superset/{config,app}.py`', '1. `superset/config.py`'),
+  BRACE_ONLY_PAGE.replace('- `superset/{config,app}.py`', '+ `superset/config.py`'),
+  BRACE_ONLY_PAGE.replace('- `superset/{config,app}.py`\nReviewers:\n- @reviewer\n', ''),
+];
+
+test('parse: a hold section left with no patterns counts as dropped', () => {
+  for (const page of NO_PATTERN_PAGES) {
+    const parsed = wiki.parse('holds', page);
+    assert.deepEqual([...parsed.rules.keys()], ['hold:audit-gha'], page);
+    assert.deepEqual([...parsed.dropped], ['hold:audit-config'], page);
+  }
+});
+
+test('setHoldCheck: a hold section whose only pattern sits under Reviewers: ends in "Not evaluated"', async () => {
+  const { run, calls } = fakeHoldCheck({ removals: [['hold:audit-config', 'author']], page: PATTERN_UNDER_REVIEWERS_PAGE });
+  assert.deepEqual(await run(), {
+    state: 'failure',
+    description: 'Not evaluated: could not read the hold labels; re-run the Wiki Labeler',
+  });
+  assert.match(calls.failed[0], /hold:audit-config/);
+  assert.deepEqual(calls.added, []);
+});
 
 test('parse: returns the labels of the sections it dropped a pattern or a heading from', () => {
   assert.deepEqual([...PARSED_PAGE.dropped], []);
@@ -1195,7 +1232,7 @@ test('parse: returns the labels of the sections it dropped a pattern or a headin
 });
 
 test('unclearedHolds: refuses a holds page with a dropped section, a brace pattern as its only entry included', async () => {
-  for (const page of [BRACE_ONLY_PAGE, MIXED_PAGE, UNSAFE_HEADING_PAGE]) {
+  for (const page of [BRACE_ONLY_PAGE, MIXED_PAGE, UNSAFE_HEADING_PAGE, ...NO_PATTERN_PAGES]) {
     // The author took the hold off; with the section gone, nothing would ask for it.
     const { run, calls } = fakeUncleared({ removals: [['hold:audit-config', 'author']], page });
     await assert.rejects(run(), /hold:audit-config.*CI can't read in full/s, page);
@@ -1206,7 +1243,7 @@ test('unclearedHolds: refuses a holds page with a dropped section, a brace patte
 });
 
 test('writePathConfig: refuses a required page with a dropped section', async () => {
-  for (const page of [BRACE_ONLY_PAGE, MIXED_PAGE, UNSAFE_HEADING_PAGE]) {
+  for (const page of [BRACE_ONLY_PAGE, MIXED_PAGE, UNSAFE_HEADING_PAGE, ...NO_PATTERN_PAGES]) {
     await assert.rejects(pathConfigFor({ page }), /hold:audit-config.*CI can't read in full/s, page);
   }
 });
