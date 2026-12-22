@@ -26,10 +26,12 @@ import {
   VizType,
 } from '@superset-ui/core';
 // TODO: tests shouldn't depend on plugins
-import { sections } from '@superset-ui/chart-controls';
+import { ControlPanelConfig, sections } from '@superset-ui/chart-controls';
 import { getControlsState } from 'src/explore/store';
 import { controlPanel as timeTableControlPanel } from 'src/visualizations/TimeTable/config/controlPanel';
 import TableChartPlugin from '../../../plugins/plugin-chart-table/src';
+import agGridTableControlPanel from '../../../plugins/plugin-chart-ag-grid-table/src/controlPanel';
+import handlebarsControlPanel from '../../../plugins/plugin-chart-handlebars/src/plugin/controlPanel';
 import { BigNumberTotalChartPlugin } from '../../../plugins/plugin-chart-echarts/src';
 import {
   StandardizedFormData,
@@ -799,10 +801,15 @@ const switchRawTableAwayAndBack = (
   ordering: string[],
   // Columns picked on the other chart, when that chart has its own Columns
   awayColumns?: string[],
+  // The raw-mode chart switched away from and back to
+  rawChart: { vizType: string; controlPanel: ControlPanelConfig } = {
+    vizType: VizType.Table,
+    controlPanel: new TableChartPlugin().controlPanel as ControlPanelConfig,
+  },
 ) => {
   getChartControlPanelRegistry().registerValue(
-    VizType.Table,
-    new TableChartPlugin().controlPanel,
+    rawChart.vizType,
+    rawChart.controlPanel,
   );
   const awayColumnsRow = {
     name: 'all_columns',
@@ -822,7 +829,7 @@ const switchRawTableAwayAndBack = (
   });
   const tableFormData = {
     datasource: `7__${datasource.type}`,
-    viz_type: VizType.Table,
+    viz_type: rawChart.vizType,
     query_mode: 'raw',
     all_columns: ['name', 'state'],
     order_by_cols: ordering,
@@ -841,7 +848,7 @@ const switchRawTableAwayAndBack = (
     away.controlsState.all_columns.value = awayColumns;
   }
   const back = new StandardizedFormData(away.formData).transform(
-    VizType.Table,
+    rawChart.vizType,
     { form_data: away.formData, controls: away.controlsState, datasource },
   );
   getChartControlPanelRegistry().remove('ordering_away');
@@ -924,3 +931,77 @@ test('switching back to a raw-mode Table on a dataset keeps its Ordering', () =>
   expect(formData.order_by_cols).toEqual(ordering);
   expect(controlsState.order_by_cols.value).toEqual(ordering);
 });
+
+const semanticViewForOrdering = {
+  id: 7,
+  type: 'semantic_view',
+  columns: [{ column_name: 'name' }, { column_name: 'state' }],
+  metrics: [{ metric_name: 'count', expression: 'count' }],
+};
+
+const otherRawOrderingCharts = [
+  {
+    name: 'AG Grid Table',
+    vizType: VizType.TableAgGrid,
+    controlPanel: agGridTableControlPanel,
+  },
+  {
+    name: 'Handlebars',
+    vizType: VizType.Handlebars,
+    controlPanel: handlebarsControlPanel,
+  },
+];
+
+test.each(otherRawOrderingCharts)(
+  'switching back to a raw-mode $name on a semantic view keeps its Ordering',
+  rawChart => {
+    const ordering = [JSON.stringify(['state', false])];
+    const { formData, controlsState } = switchRawTableAwayAndBack(
+      semanticViewForOrdering,
+      ordering,
+      undefined,
+      rawChart,
+    );
+
+    expect(formData.all_columns).toEqual(['name', 'state']);
+    expect(formData.order_by_cols).toEqual(ordering);
+    expect(controlsState.order_by_cols.value).toEqual(ordering);
+    expect(
+      controlsState.order_by_cols.choices.map(([value]: string[]) => value),
+    ).toContain(ordering[0]);
+  },
+);
+
+test.each(otherRawOrderingCharts)(
+  'switching back to a raw-mode $name on a semantic view keeps its Ordering when the other chart had other Columns',
+  rawChart => {
+    const ordering = [JSON.stringify(['state', false])];
+    const { formData, controlsState } = switchRawTableAwayAndBack(
+      semanticViewForOrdering,
+      ordering,
+      ['name'],
+      rawChart,
+    );
+
+    expect(formData.all_columns).toEqual(['name', 'state']);
+    expect(formData.order_by_cols).toEqual(ordering);
+    expect(controlsState.order_by_cols.value).toEqual(ordering);
+  },
+);
+
+test.each(otherRawOrderingCharts)(
+  'switching back to a raw-mode $name on a semantic view still drops an Ordering on an unselected column',
+  rawChart => {
+    const { controlsState } = switchRawTableAwayAndBack(
+      semanticViewForOrdering,
+      [JSON.stringify(['state', false]), JSON.stringify(['city', true])],
+      undefined,
+      rawChart,
+    );
+
+    // Explore builds the query from the controls.
+    expect(controlsState.order_by_cols.value).toEqual([
+      JSON.stringify(['state', false]),
+    ]);
+  },
+);

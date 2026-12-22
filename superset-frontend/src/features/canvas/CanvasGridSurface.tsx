@@ -67,7 +67,6 @@ import type {
   SpanConstraints,
 } from './types';
 import {
-  columnWidth,
   exactDelta,
   GridMetrics,
   type GridDelta,
@@ -86,7 +85,13 @@ import {
   resizedPlacement,
   samePlacement,
 } from './gridGeometry';
-import { insertIndex, previewGrid, resolveGrid, withRoom } from './resolveGrid';
+import {
+  clampRows,
+  insertIndex,
+  previewGrid,
+  resolveGrid,
+  withRoom,
+} from './resolveGrid';
 import { autoScrollStep, useFlip } from './motion';
 import {
   type Aim,
@@ -352,7 +357,12 @@ const Grid = styled.div<GridMetrics & { heldHeight?: number; $fill?: boolean }>`
   ${({ $fill }) => $fill && 'flex: 1 1 auto; min-height: 0;'}
   grid-template-columns: repeat(${({ columns }) => columns}, minmax(0, 1fr));
   grid-auto-rows: ${({ rowUnit }) => rowUnit}px;
-  gap: ${({ gap }) => gap}px;
+  row-gap: ${({ gap }) => gap}px;
+  /* Shrinks in a grid too narrow for its gaps; see \`columnGap\`. */
+  column-gap: min(
+    ${({ gap }) => gap}px,
+    calc(100% / ${({ columns }) => columns * 2})
+  );
   /*
    * One row of this grid, gap included: what a container that draws chrome
    * above its grid has to fit that chrome into.
@@ -779,6 +789,42 @@ const Chrome = styled.div<{ offset: number }>`
  * its way out of a container is over it, not in it, and cutting it in half at
  * the border hides the thing being aimed.
  */
+/**
+ * The spans a widget takes when it lands on a grid laid out differently
+ * from the one it came from. Into a stacked grid it fills a row; out of
+ * one, or between grids with different row heights, it takes its natural
+ * size when the server told it, else keeps its height in pixels. Between
+ * like grids the placement is left as it is.
+ */
+export function crossGridSpans(
+  placement: GridPlacement,
+  from: { stacked: boolean; gap: number; rowUnit: number; rowSpan: number },
+  to: { stacked: boolean; columns: number; gap: number; rowUnit: number },
+  natural?: SpanConstraints,
+): GridPlacement {
+  if (to.stacked) {
+    return { ...placement, col: 1, colSpan: to.columns, rowSpan: 1 };
+  }
+  if (!from.stacked && from.rowUnit === to.rowUnit) return placement;
+  const pixels = from.rowSpan * (from.rowUnit + from.gap) - from.gap;
+  const rowSpan = clampRows(
+    natural?.defaultRowSpan ??
+      Math.max(1, Math.ceil((pixels + to.gap) / (to.rowUnit + to.gap))),
+    natural,
+  );
+  const maxColSpan = Math.min(to.columns, natural?.maxColSpan ?? to.columns);
+  const colSpan = Math.max(
+    Math.min(natural?.defaultColSpan ?? placement.colSpan, maxColSpan),
+    Math.min(natural?.minColSpan ?? 1, maxColSpan),
+  );
+  return {
+    ...placement,
+    col: Math.min(placement.col, Math.max(1, to.columns - colSpan + 1)),
+    colSpan,
+    rowSpan,
+  };
+}
+
 export const overflowFor = (container: boolean, dragging: boolean): string => {
   if (!container) return 'auto';
   // Clipped rather than hidden, so the clip margin below can leave its
@@ -1069,6 +1115,12 @@ export interface CanvasGridSurfaceProps {
   columns: number;
   gap: number;
   rowUnit: number;
+  /**
+   * Whether this grid stacks its children one under another, each across
+   * every column, as a vertical filter bar does. A widget dropped into it
+   * takes that shape; one dragged out takes its own natural size back.
+   */
+  stacked?: boolean;
   placements: Record<string, GridPlacement>;
   /**
    * Each child's stored layout. The preview resolves from these, as the
@@ -1154,6 +1206,7 @@ export default function CanvasGridSurface({
   chromeRows = 0,
   parentId,
   isContainer = () => false,
+  stacked = false,
   isCard = () => false,
   titlesOwnMark = () => false,
   labelOf = nodeId => nodeId,
@@ -1191,10 +1244,21 @@ export default function CanvasGridSurface({
       columns,
       gap,
       rowUnit,
+      stacked,
       depth,
       snapshot,
     });
-  }, [drag, gridNode, parentId, columns, gap, rowUnit, depth, snapshot]);
+  }, [
+    drag,
+    gridNode,
+    parentId,
+    columns,
+    gap,
+    rowUnit,
+    stacked,
+    depth,
+    snapshot,
+  ]);
 
   // The grid node, for reading where it sits in the viewport mid-gesture.
   const grid = useRef<HTMLDivElement | null>(null);
@@ -1233,15 +1297,20 @@ export default function CanvasGridSurface({
       };
       // Placed against the same box it was found by, so detection and the
       // drop cannot disagree about where the grid is.
-      const placement = placementAt(
-        clientX,
-        clientY,
-        current.grabX,
-        current.grabY,
-        { left: hit.left, top: hit.top, width: hit.width },
-        metrics,
-        current.origin,
-        columns,
+      const placement = crossGridSpans(
+        placementAt(
+          clientX,
+          clientY,
+          current.grabX,
+          current.grabY,
+          { left: hit.left, top: hit.top, width: hit.width },
+          metrics,
+          current.origin,
+          columns,
+        ),
+        { stacked, gap, rowUnit, rowSpan: current.origin.rowSpan },
+        { stacked: Boolean(over.stacked), ...metrics },
+        constraints[current.nodeId],
       );
       // Its place in the destination's reading order, by the rule the server
       // applies on the drop.
@@ -1257,7 +1326,7 @@ export default function CanvasGridSurface({
         index: insertIndex(resolved, placement),
       };
     },
-    [columns, drag, parentId],
+    [columns, drag, parentId, stacked, gap, rowUnit, constraints],
   );
 
   /**
@@ -1521,8 +1590,7 @@ export default function CanvasGridSurface({
         grabX:
           event.clientX -
           ((box?.left ?? 0) +
-            (origin.col - 1) *
-              (columnWidth(width, { columns, gap, rowUnit }) + gap)),
+            (origin.col - 1) * gridPitch(width, { columns, gap, rowUnit }).col),
         grabY:
           event.clientY -
           ((box?.top ?? 0) + (origin.row - 1) * (rowUnit + gap)),

@@ -379,6 +379,9 @@ function getMaxStackedValueByStack(
 
 const INTEGER_LIKE = /^-?\d+$/;
 
+// Diameter of the arrow drawn on a point clamped to a Y-axis bound.
+const CLAMP_ARROW_SIZE = 14;
+
 type NaturalSortMode = 'integer' | 'numeric' | 'lexicographic';
 
 // Use one comparison mode per column to keep the sort transitive.
@@ -1978,6 +1981,22 @@ export default function transformProps(
         ? { value: clampedPoint, originalValue: original }
         : { ...point, value: clampedPoint, originalValue: original };
     };
+    // ECharts reads a numeric coord on a category axis as the category's
+    // index, so arrows need the index, in order of first appearance.
+    const categoryPos = isHorizontal ? 1 : 0;
+    const categoryIndex = new Map<AxisValue, number>();
+    if (xAxisType === AxisType.Category) {
+      series.slice(0, observationSeriesCount).forEach(s => {
+        if (!Array.isArray(s.data)) return;
+        (s.data as (AxisPoint | { value?: AxisPoint })[]).forEach(point => {
+          const tuple = Array.isArray(point) ? point : point?.value;
+          const category = tuple?.[categoryPos];
+          if (!categoryIndex.has(category)) {
+            categoryIndex.set(category, categoryIndex.size);
+          }
+        });
+      });
+    }
     series.forEach((s, index) => {
       // Skip annotation series appended above; only clamp the chart's own
       // observation/legend/baseline series.
@@ -2004,7 +2023,51 @@ export default function transformProps(
         }
         return point;
       });
-      s.data = clampedData as typeof s.data;
+      // Bars ignore per-datum symbols, so the arrow cap uses markPoint. A
+      // down arrow's body points at the label above it, so lift that label.
+      const liftsLabel =
+        s.type !== 'bar' && (s as { label?: { show?: boolean } }).label?.show;
+      const clampedMarks: { coord: AxisPoint; symbolRotate: number }[] = [];
+      s.data = (clampedData as Record<string, unknown>[]).map(point => {
+        const { value, originalValue } = point;
+        if (!Array.isArray(value) || typeof originalValue !== 'number') {
+          return point;
+        }
+        const pastMax = originalValue > (value[valueIndex] as number);
+        const towardMax = isHorizontal ? -90 : 0;
+        const coord = [...value];
+        coord[categoryPos] =
+          categoryIndex.get(coord[categoryPos]) ?? coord[categoryPos];
+        clampedMarks.push({
+          coord,
+          symbolRotate: pastMax ? towardMax : towardMax + 180,
+        });
+        return pastMax || !liftsLabel
+          ? point
+          : {
+              ...point,
+              label: {
+                ...(point.label as object),
+                distance: CLAMP_ARROW_SIZE + 2,
+              },
+            };
+      }) as typeof s.data;
+      // Always set, even when empty, so a refresh that merges series by id
+      // clears arrows left over from the previous render.
+      Object.assign(s, {
+        markPoint: {
+          silent: true,
+          symbol: 'arrow',
+          symbolSize: CLAMP_ARROW_SIZE,
+          itemStyle: {
+            color: theme.colorBgContainer,
+            borderColor: theme.colorTextSecondary,
+            borderWidth: 1,
+          },
+          label: { show: false },
+          data: clampedMarks,
+        },
+      });
     });
   }
 
