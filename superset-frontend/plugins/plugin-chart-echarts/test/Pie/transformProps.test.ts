@@ -578,7 +578,7 @@ test.each([
     allEventHandlers(transformed).click({ name: slice.name, data: slice });
 
     expect(setDataMask).toHaveBeenCalledTimes(1);
-    const [{ extraFormData, filterState }] = setDataMask.mock.calls[0];
+    const [[{ extraFormData, filterState }]] = setDataMask.mock.calls;
     expect(extraFormData.filters).toEqual([
       { col: 'category', op: 'IN', val: expectedCategories },
     ]);
