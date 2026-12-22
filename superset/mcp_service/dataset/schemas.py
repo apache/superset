@@ -52,6 +52,8 @@ from superset.mcp_service.common.cache_schemas import (
 )
 from superset.mcp_service.common.evidence_schemas import (
     FilterStatus,
+    METRIC_DEFINITIONS_DESCRIPTION,
+    MetricDefinition,
     NAIVE_TIME_BOUNDS_DESCRIPTION,
     STRICT_FILTERS_DESCRIPTION,
     TIMEZONE_DESCRIPTION,
@@ -1801,6 +1803,9 @@ class QueryDatasetResponse(BaseModel):
             "an earlier relative range. Check cache_status.cache_hit."
         ),
     )
+    metric_definitions: list[MetricDefinition] = Field(
+        default_factory=list, description=METRIC_DEFINITIONS_DESCRIPTION
+    )
     timezone: str | None = Field(None, description=TIMEZONE_DESCRIPTION)
     naive_time_bounds: bool | None = Field(
         None, description=NAIVE_TIME_BOUNDS_DESCRIPTION
@@ -1875,7 +1880,10 @@ def serialize_dataset_object(dataset: Any) -> DatasetInfo | None:
     if not dataset:
         return None
 
-    from superset.mcp_service.utils.url_utils import get_superset_base_url
+    from superset.mcp_service.utils.url_utils import (
+        get_superset_base_url,
+        resolvable_url,
+    )
 
     params = getattr(dataset, "params", None)
     if isinstance(params, str):
@@ -1942,11 +1950,13 @@ def serialize_dataset_object(dataset: Any) -> DatasetInfo | None:
         else None,
         deleted_at=getattr(dataset, "deleted_at", None),
         schema_perm=getattr(dataset, "schema_perm", None),
-        url=(
+        # A trashed dataset has no Explore page.
+        url=resolvable_url(
+            dataset,
             f"{get_superset_base_url()}/explore/"
             f"?datasource_type=table&datasource_id={getattr(dataset, 'id', None)}"
             if getattr(dataset, "id", None)
-            else None
+            else None,
         ),
         sql=getattr(dataset, "sql", None),
         main_dttm_col=getattr(dataset, "main_dttm_col", None),

@@ -50,7 +50,11 @@ from superset.mcp_service.chart.response_preflight import (
     finalize_get_table_response,
 )
 from superset.mcp_service.chart.schemas import PerformanceMetadata
-from superset.mcp_service.common.evidence_schemas import FilterStatus
+from superset.mcp_service.common.evidence_schemas import (
+    FilterStatus,
+    metric_definitions,
+    MetricDefinition,
+)
 from superset.mcp_service.common.result_evidence import (
     capped_limit_warnings,
     describe_unapplied,
@@ -70,6 +74,7 @@ from superset.mcp_service.privacy import (
     user_can_view_data_model_metadata,
 )
 from superset.mcp_service.semantic_layer.schemas import (
+    GetTableFilter,
     GetTableRequest,
     GetTableResponse,
     SemanticLayerError,
@@ -130,6 +135,8 @@ class _ResolvedDatasource:
     grain_column: str | None = None
     valid_grains: dict[str, dict[str, str]] | None = None
     temporal_columns: set[str] = field(default_factory=set)
+    # Source metric objects, to report each requested metric's definition.
+    metrics: list[Any] = field(default_factory=list)
 
 
 def _time_column_error(
@@ -213,6 +220,7 @@ def _resolve_builtin_dataset(
         valid_columns,
         valid_metrics,
         temporal_columns=valid_dttm_columns,
+        metrics=list(dataset.metrics or []),
     )
 
 
@@ -475,6 +483,7 @@ def _resolve_external_view_metadata(
         grain_column=grain_column,
         valid_grains=valid_grains,
         temporal_columns=valid_dttm_columns,
+        metrics=list(view.metrics or []),
     )
 
 
@@ -576,11 +585,13 @@ def _is_temporal_result_column(
 
 @dataclass
 class _Completeness:
-    """Row and filter evidence for one get_table result."""
+    """Row, filter and metric evidence for one get_table result."""
 
     row_limit: int
     truncated: bool | None
     filter_status: list[FilterStatus] = field(default_factory=list)
+    applied_filters: list[GetTableFilter] = field(default_factory=list)
+    metric_definitions: list[MetricDefinition] = field(default_factory=list)
 
 
 def _requested_filters(
@@ -620,6 +631,8 @@ def _build_response(
             "row_limit": completeness.row_limit,
             "truncated": completeness.truncated,
             "filter_status": completeness.filter_status,
+            "applied_filters": completeness.applied_filters,
+            "metric_definitions": completeness.metric_definitions,
         }
     raw_columns = query_result.get("colnames", [])
     coltypes = query_result.get("coltypes", [])
@@ -718,7 +731,20 @@ def _completeness(
         row_limit,
         len(query_result.get("data") or []),
     )
-    return _Completeness(row_limit, truncated, statuses)
+    applied = list(request.filters)
+    if request.time_range and resolved.time_col:
+        applied.append(
+            GetTableFilter(
+                col=resolved.time_col, op="TEMPORAL_RANGE", val=request.time_range
+            )
+        )
+    return _Completeness(
+        row_limit,
+        truncated,
+        statuses,
+        applied,
+        metric_definitions(resolved.metrics, request.metrics),
+    )
 
 
 def _request_warnings(

@@ -23,7 +23,7 @@ import asyncio
 import importlib
 import logging
 from contextlib import nullcontext
-from datetime import datetime, time as dt_time, timezone
+from datetime import datetime, time as dt_time, timedelta, timezone
 from decimal import Decimal
 from enum import Enum
 from types import SimpleNamespace
@@ -3995,6 +3995,43 @@ class TestSavedChartExtraFormDataFilters:
         assert data["error_type"] == "ValidationError"
         assert "planet" in data["error"]
         assert "data" not in data
+
+    @pytest.mark.asyncio
+    async def test_each_query_reports_its_own_cache_status(
+        self, mcp_server: Any, mock_auth: Any
+    ) -> None:
+        """A multi-query chart reads each query from its own cache entry."""
+        command_result = chart_data_command_result(
+            [{"country": "A"}], columns=["country"], coltypes=[GenericDataType.STRING]
+        )
+        second = dict(command_result["queries"][0])
+        command_result["queries"][0].update(is_cached=False, cache_key="first")
+        # Older cache entries stored a naive UTC timestamp.
+        second.update(
+            is_cached=True,
+            cache_key="second",
+            cached_dttm=(datetime.now(timezone.utc) - timedelta(hours=1))
+            .replace(tzinfo=None)
+            .isoformat(),
+        )
+        command_result["queries"].append(second)
+        query = {"columns": ["country"], "metrics": ["count"], "filters": []}
+        _, result = await self._run(
+            {},
+            mcp_server,
+            command_result=command_result,
+            queries=[{**query, "row_limit": 100}, {**query, "row_limit": 100}],
+        )
+        data = json.loads(result.content[0].text)
+
+        first_cache, second_cache = (
+            layer["cache_status"] for layer in data["query_results"]
+        )
+        assert first_cache["cache_hit"] is False
+        assert first_cache["cache_key"] == "first"
+        assert second_cache["cache_hit"] is True
+        assert second_cache["cache_key"] == "second"
+        assert 3000 <= second_cache["cache_age_seconds"] <= 4200
 
     @pytest.mark.asyncio
     async def test_unprobed_result_at_row_limit_is_unknown(

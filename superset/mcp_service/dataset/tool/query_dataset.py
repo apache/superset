@@ -57,6 +57,7 @@ from superset.mcp_service.chart.validation.dataset_validator import (
     is_temporal_filter_column,
     temporal_filter_storage_format,
 )
+from superset.mcp_service.common.evidence_schemas import metric_definitions
 from superset.mcp_service.common.result_evidence import (
     capped_limit_warnings,
     describe_unapplied,
@@ -643,6 +644,9 @@ async def _query_dataset(  # noqa: C901
                 from_dttm=query_result.get("from_dttm"),
                 to_dttm=query_result.get("to_dttm"),
                 **_bounds_timezone(query_result),
+                metric_definitions=metric_definitions(
+                    list(dataset.metrics or []), list(request.metrics or [])
+                ),
                 dataset_id=dataset.id,
                 dataset_name=dataset_name,
                 columns=columns_meta,
@@ -687,6 +691,9 @@ async def _query_dataset(  # noqa: C901
             from_dttm=query_result.get("from_dttm"),
             to_dttm=query_result.get("to_dttm"),
             **_bounds_timezone(query_result),
+            metric_definitions=metric_definitions(
+                list(dataset.metrics or []), list(request.metrics or [])
+            ),
             dataset_id=dataset.id,
             dataset_name=dataset_name,
             columns=columns_meta,

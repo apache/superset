@@ -31,6 +31,20 @@ from superset.mcp_service.common.cache_schemas import CacheStatus
 logger = logging.getLogger(__name__)
 
 
+def _as_utc(value: Any) -> datetime | None:
+    """Parse a cache timestamp; Superset writes naive timestamps in UTC."""
+    if type(value) is str:
+        try:
+            parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+        except ValueError:
+            return None
+    elif type(value) is datetime:
+        parsed = value
+    else:
+        return None
+    return parsed if parsed.tzinfo is not None else parsed.replace(tzinfo=timezone.utc)
+
+
 def get_cache_status_from_result(
     result: Dict[str, Any], force_refresh: bool = False
 ) -> CacheStatus:
@@ -38,11 +52,11 @@ def get_cache_status_from_result(
     Extract cache status information from a Superset query result.
 
     Args:
-        result: Query result dictionary from Superset
+        result: Query result dictionary from Superset, or one query payload
         force_refresh: Whether cache was force refreshed
 
     Returns:
-        CacheStatus object with cache usage information
+        CacheStatus object with cache usage information for the first query
     """
     # Handle different result structures
     if "queries" in result and len(result["queries"]) > 0:
@@ -54,35 +68,47 @@ def get_cache_status_from_result(
 
     # Prefer the canonical producer/schema key. A bounded legacy alias remains
     # readable only when the canonical field is absent; it must never override
-    # an explicit canonical null.
+    # an explicit canonical null. Older cache entries stored naive UTC times.
     cache_age_seconds = None
-    cache_age = (
-        query_result["cached_dttm"]
-        if "cached_dttm" in query_result
-        else query_result.get("cache_dttm")
-    )
-    if cache_age is not None:
-        try:
-            if type(cache_age) is str:
-                cache_dt = datetime.fromisoformat(cache_age.replace("Z", "+00:00"))
-            elif type(cache_age) is datetime:
-                cache_dt = cache_age
-            else:
-                cache_dt = None
-            if cache_dt is not None and cache_dt.tzinfo is not None:
-                cache_age_seconds = max(
-                    0,
-                    int((datetime.now(timezone.utc) - cache_dt).total_seconds()),
-                )
-        except (OverflowError, TypeError, ValueError) as e:
-            logger.debug("Could not parse cache age: %s", e)
+    cached_at: datetime | None = None
+    try:
+        cached_at = _as_utc(
+            query_result["cached_dttm"]
+            if "cached_dttm" in query_result
+            else query_result.get("cache_dttm")
+        )
+        if cached_at is not None:
+            cache_age_seconds = max(
+                0,
+                int((datetime.now(timezone.utc) - cached_at).total_seconds()),
+            )
+    except (OverflowError, TypeError, ValueError) as e:
+        logger.debug("Could not parse cache age: %s", e)
+    queried_at = _as_utc(query_result.get("queried_dttm")) or cached_at
+    cache_key = query_result.get("cache_key")
 
     return CacheStatus(
         cache_hit=cache_hit,
         cache_type="query" if cache_hit else "none",
         cache_age_seconds=cache_age_seconds,
+        cache_key=get_cache_key_info(cache_key) if isinstance(cache_key, str) else None,
+        queried_at=queried_at,
         refreshed=force_refresh,
     )
+
+
+def get_query_cache_statuses(
+    result: Dict[str, Any], force_refresh: bool = False
+) -> list[CacheStatus]:
+    """Cache status of every query in a multi-query command result."""
+    queries = result.get("queries") if isinstance(result, dict) else None
+    if not isinstance(queries, list):
+        return []
+    return [
+        get_cache_status_from_result(query, force_refresh=force_refresh)
+        for query in queries
+        if isinstance(query, dict)
+    ]
 
 
 def apply_cache_control_to_query_context(

@@ -66,3 +66,52 @@ TO_DTTM_DESCRIPTION = (
     "Resolved exclusive end of the query engine's primary time range; null "
     "when there is no upper bound. Rows at to_dttm are not included."
 )
+
+
+class MetricDefinition(BaseModel):
+    """How one requested metric is computed, so a result can be audited."""
+
+    name: str = Field(description="Metric name as requested")
+    expression: str | None = Field(
+        None,
+        description=(
+            "SQL expression of a saved metric; null when the source does not "
+            "expose it (for example an external semantic view)"
+        ),
+    )
+    verbose_name: str | None = Field(None, description="Display name")
+    d3format: str | None = Field(None, description="Number format")
+
+
+METRIC_DEFINITIONS_DESCRIPTION = (
+    "Definition of each requested metric, in request order: report these with "
+    "the numbers"
+)
+
+
+def metric_definitions(
+    metrics: list[object], requested: list[str]
+) -> list[MetricDefinition]:
+    """Definitions of the requested metrics, from the source's metric objects."""
+    by_name = {
+        getattr(metric, "metric_name", None): metric
+        for metric in metrics
+        if isinstance(getattr(metric, "metric_name", None), str)
+    }
+    definitions: list[MetricDefinition] = []
+    for name in requested:
+        metric = by_name.get(name)
+        if metric is None:
+            continue
+        expression = getattr(metric, "expression", None)
+        verbose_name = getattr(metric, "verbose_name", None)
+        d3format = getattr(metric, "d3format", None)
+        definitions.append(
+            MetricDefinition(
+                name=name,
+                expression=expression if isinstance(expression, str) else None,
+                verbose_name=verbose_name if isinstance(verbose_name, str) else None,
+                d3format=d3format if isinstance(d3format, str) else None,
+            )
+        )
+    return definitions

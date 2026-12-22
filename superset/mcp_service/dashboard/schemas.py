@@ -174,7 +174,11 @@ from superset.mcp_service.utils.schema_utils import (
     OmittedMeansUnchanged,
 )
 from superset.mcp_service.utils.serialization import JsonSafeRows, OptionalRowCount
-from superset.mcp_service.utils.url_utils import get_superset_base_url
+from superset.mcp_service.utils.url_utils import (
+    chart_explore_url,
+    get_superset_base_url,
+    resolvable_url,
+)
 from superset.utils.core import DatasourceType
 from superset.utils.json import loads as json_loads
 
@@ -2521,9 +2525,9 @@ def serialize_chart_summary(
         return None
 
     chart_id = getattr(chart, "id", None)
-    chart_url = None
-    if chart_id is not None:
-        chart_url = f"{get_superset_base_url()}/explore/?slice_id={chart_id}"
+    # A dashboard can list a chart the caller cannot open or that is in the
+    # trash; only return a link that resolves for the caller.
+    chart_url = chart_explore_url(chart, check_access=True)
 
     return DashboardChartSummary(
         id=chart_id,
@@ -2711,7 +2715,7 @@ def dashboard_serializer(dashboard: "Dashboard") -> DashboardInfo:
         changed_on=dashboard.changed_on,
         uuid=str(dashboard.uuid) if dashboard.uuid else None,
         embedded_uuid=str(dashboard.embedded[0].uuid) if dashboard.embedded else None,
-        url=absolute_url,
+        url=resolvable_url(dashboard, absolute_url),
         created_on_humanized=dashboard.created_on_humanized,
         changed_on_humanized=dashboard.changed_on_humanized,
         chart_count=len(dashboard.slices) if dashboard.slices else 0,
@@ -2777,7 +2781,7 @@ def serialize_dashboard_object(dashboard: Any) -> DashboardInfo:
         id=dashboard_id,
         dashboard_title=getattr(dashboard, "dashboard_title", None),
         slug=slug or "",
-        url=dashboard_url,
+        url=resolvable_url(dashboard, dashboard_url),
         published=getattr(dashboard, "published", None),
         changed_on=getattr(dashboard, "changed_on", None),
         changed_on_humanized=humanize_timestamp(getattr(dashboard, "changed_on", None)),

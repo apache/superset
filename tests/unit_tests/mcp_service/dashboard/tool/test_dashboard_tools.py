@@ -323,6 +323,72 @@ def test_get_dashboard_info_docstring_documents_list_charts_escape_hatch() -> No
 
 
 @patch(
+    "superset.mcp_service.utils.url_utils.can_open_chart",
+    side_effect=lambda chart: chart.id != 7,
+)
+@patch(
+    "superset.mcp_service.dashboard.schemas.user_can_view_data_model_metadata",
+    return_value=True,
+)
+@patch("superset.daos.dashboard.DashboardDAO.find_by_id")
+@pytest.mark.asyncio
+async def test_get_dashboard_info_returns_only_links_that_resolve(
+    mock_info, mock_can_view_data_model_metadata, mock_can_open_chart, mcp_server
+):
+    """A trashed chart, or one the caller cannot open, is listed without a link."""
+    from datetime import datetime
+
+    def chart(chart_id: int, deleted_at: datetime | None = None) -> Mock:
+        return Mock(
+            id=chart_id,
+            slice_name=f"Chart {chart_id}",
+            viz_type="table",
+            datasource_type="table",
+            datasource_id=3,
+            datasource_name="sales",
+            description=None,
+            deleted_at=deleted_at,
+        )
+
+    dashboard = Mock()
+    dashboard.id = 1
+    dashboard.dashboard_title = "Links"
+    dashboard.slug = "links"
+    dashboard.description = None
+    dashboard.css = None
+    dashboard.certified_by = None
+    dashboard.certification_details = None
+    dashboard.json_metadata = "{}"
+    dashboard.position_json = None
+    dashboard.published = True
+    dashboard.is_managed_externally = False
+    dashboard.external_url = None
+    dashboard.created_on = None
+    dashboard.changed_on = None
+    dashboard.uuid = "dashboard-uuid-links"
+    dashboard.url = "/dashboard/links/"
+    dashboard.created_on_humanized = None
+    dashboard.changed_on_humanized = None
+    dashboard.deleted_at = None
+    dashboard.slices = [chart(5), chart(6, deleted_at=datetime(2026, 1, 1)), chart(7)]
+    dashboard.editors = []
+    dashboard.tags = []
+    dashboard.embedded = []
+    mock_info.return_value = dashboard
+
+    async with Client(mcp_server) as client:
+        result = await client.call_tool(
+            "get_dashboard_info", {"request": {"identifier": 1}}
+        )
+
+    urls = {c["id"]: c["url"] for c in result.structured_content["charts"]}
+    assert urls[5].endswith("/explore/?slice_id=5")
+    assert urls[6] is None  # trashed
+    assert urls[7] is None  # the caller cannot open it
+    assert result.structured_content["url"].endswith("/dashboard/links/")
+
+
+@patch(
     "superset.mcp_service.dashboard.schemas.user_can_view_data_model_metadata",
     return_value=True,
 )

@@ -655,13 +655,12 @@ def serialize_chart_object(
     if not chart:
         return None
 
-    from superset.mcp_service.utils.url_utils import get_superset_base_url
+    from superset.mcp_service.utils.url_utils import chart_explore_url
     from superset.utils import json as utils_json
 
     chart_id = getattr(chart, "id", None)
-    chart_url = None
-    if chart_id:
-        chart_url = f"{get_superset_base_url()}/explore/?slice_id={chart_id}"
+    # A trashed chart (listed with deleted_state) has no Explore page.
+    chart_url = chart_explore_url(chart)
 
     # Parse form_data from the chart's params JSON string
     chart_params = getattr(chart, "params", None)
@@ -7242,6 +7241,9 @@ class ChartQueryResult(BaseModel):
             "True: more rows matched than returned. False: every matching row "
             "is returned. Null: unknown"
         ),
+    )
+    cache_status: CacheStatus | None = Field(
+        None, description="Cache status of this query"
     )
 
 

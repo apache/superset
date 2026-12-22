@@ -882,6 +882,8 @@ def _build_query_results(
                 # Set from the truncation check; the engine rowcount counts
                 # rows already cut at the limit.
                 total_rows=None,
+                # Each query is cached on its own key, so it has its own age.
+                cache_status=get_cache_status_from_result(query_result),
             )
         )
     return results

@@ -74,6 +74,8 @@ def _dataset() -> MagicMock:
     metric = MagicMock()
     metric.metric_name = "revenue"
     metric.expression = "SUM(amount)"
+    metric.verbose_name = None
+    metric.d3format = None
     dataset.metrics = [metric]
     dataset.columns = [_column("region"), _column("created_at", is_dttm=True)]
     return dataset
@@ -264,3 +266,33 @@ async def test_time_range_without_engine_bounds_is_unresolved() -> None:
             "reason": "the engine reported no time bounds for this range",
         }
     ]
+
+
+@pytest.mark.asyncio
+async def test_response_carries_metric_definitions_and_effective_filters() -> None:
+    request = {
+        "filters": [{"col": "region", "op": "==", "val": "r1"}],
+        "time_range": "2024-01-01 : 2024-02-01",
+    }
+    with _engine(
+        applied=("region",),
+        bounds=(datetime(2024, 1, 1), datetime(2024, 2, 1)),
+    ):
+        data = await _call(request)
+
+    assert data["metric_definitions"] == [
+        {
+            "name": "revenue",
+            "expression": "SUM(amount)",
+            "verbose_name": None,
+            "d3format": None,
+        }
+    ]
+    assert [
+        (item["col"], item["op"], item["val"]) for item in data["applied_filters"]
+    ] == [
+        ("region", "==", "r1"),
+        ("created_at", "TEMPORAL_RANGE", "2024-01-01 : 2024-02-01"),
+    ]
+    assert data["from_dttm"] == "2024-01-01T00:00:00"
+    assert data["to_dttm"] == "2024-02-01T00:00:00"

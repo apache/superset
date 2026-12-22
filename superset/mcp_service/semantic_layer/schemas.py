@@ -30,6 +30,8 @@ from superset.mcp_service.common.cache_schemas import CacheStatus
 from superset.mcp_service.common.error_schemas import MCPBaseError
 from superset.mcp_service.common.evidence_schemas import (
     FilterStatus,
+    METRIC_DEFINITIONS_DESCRIPTION,
+    MetricDefinition,
     NAIVE_TIME_BOUNDS_DESCRIPTION,
     STRICT_FILTERS_DESCRIPTION,
     TIMEZONE_DESCRIPTION,
@@ -424,6 +426,13 @@ class GetTableResponse(BaseModel):
             "returned. Null: unknown (server or response-validation row cap)."
         ),
     )
+    applied_filters: list[GetTableFilter] = Field(
+        default_factory=list,
+        description=(
+            "Requested filters, with time_range last as a TEMPORAL_RANGE filter "
+            "on the time column; see filter_status"
+        ),
+    )
     filter_status: list[FilterStatus] = Field(
         default_factory=list,
         description=(
@@ -451,6 +460,9 @@ class GetTableResponse(BaseModel):
             "On cache hits, these are current-request bounds; cached rows can reflect "
             "an earlier relative range. Check cache_status.cache_hit."
         ),
+    )
+    metric_definitions: list[MetricDefinition] = Field(
+        default_factory=list, description=METRIC_DEFINITIONS_DESCRIPTION
     )
     timezone: str | None = Field(None, description=TIMEZONE_DESCRIPTION)
     naive_time_bounds: bool | None = Field(
