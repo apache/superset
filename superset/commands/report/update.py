@@ -14,6 +14,7 @@
 # KIND, either express or implied.  See the License for the
 # specific language governing permissions and limitations
 # under the License.
+import copy
 import logging
 from collections.abc import Callable
 from functools import partial
@@ -150,14 +151,13 @@ class UpdateReportScheduleCommand(UpdateMixin, BaseReportScheduleCommand):
 
     @transaction(on_error=partial(on_error, reraise=ReportScheduleUpdateFailedError))
     def run(self) -> Model:
-        self.validate()
-        assert self._model
+        model, properties = self._validated_model_and_properties()
         # Resolve before the flush: a failed flush expires the model, so reading
         # its attributes afterwards raises PendingRollbackError.
-        report_type = self._properties.get("type", self._model.type)
-        name = self._properties.get("name", self._model.name)
+        report_type = properties.get("type", model.type)
+        name = properties.get("name", model.name)
         try:
-            report_schedule = ReportScheduleDAO.update(self._model, self._properties)
+            report_schedule = ReportScheduleDAO.update(model, properties)
             db.session.flush()
         except IntegrityError as ex:
             # The flush failed, so the session must be rolled back before it can
@@ -395,7 +395,36 @@ class UpdateReportScheduleCommand(UpdateMixin, BaseReportScheduleCommand):
         if user is None or not user.is_active:
             exceptions.append(ReportScheduleRunAsNotFoundError("run_as"))
 
-    def validate(self) -> None:  # noqa: C901
+    def validate(self) -> None:
+        self._validated_model_and_properties()
+
+    def _validated_model_and_properties(
+        self,
+    ) -> tuple[ReportSchedule, dict[str, Any]]:
+        """
+        Normalize a copy of the payload, then restore the command.
+
+        Helpers still read and write ``self._model`` and ``self._properties``
+        (resolved database, recipients, executors). This method returns that
+        copy. The attributes set in ``__init__`` are put back before either a
+        result or an error leaves this method.
+        """
+        saved_model = self._model
+        saved_properties = self._properties
+        self._properties = copy.deepcopy(saved_properties)
+        self._model = None
+        try:
+            self._validate_working_copy()
+            model = self._model
+            properties = self._properties
+            if model is None:
+                raise ReportScheduleNotFoundError()
+            return model, properties
+        finally:
+            self._model = saved_model
+            self._properties = saved_properties
+
+    def _validate_working_copy(self) -> None:  # noqa: C901
         """
         Validates the properties of a report schedule configuration, including
         relations based on the report type, frequency, etc. Populates
