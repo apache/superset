@@ -2713,6 +2713,10 @@ def test_bigquery_export_data_is_mutating() -> None:
     assert cte_statement.is_mutating()
     assert cte_statement.tables == {Table("my_table", "my_dataset")}
 
+    no_query = SQLStatement("EXPORT DATA OPTIONS(uri='gs://bucket/*.csv')", "bigquery")
+    assert no_query.is_mutating()
+    assert no_query.tables == set()
+
 
 def test_import_database_pragma_is_mutating() -> None:
     """
