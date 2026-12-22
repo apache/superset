@@ -347,7 +347,12 @@ const Row = memo((props: RowProps) => {
         {editMode && (
           <HoverMenu
             onHover={handleMenuHover}
-            onMouseDown={() => setContainDragPreview(true)}
+            onMouseDown={event => {
+              // The primary button only. A right-click can swallow mouseup.
+              if (event.button === 0) {
+                setContainDragPreview(true);
+              }
+            }}
             onMouseUp={() => setContainDragPreview(false)}
             onDragEnd={() => setContainDragPreview(false)}
             innerRef={dragSourceRef}

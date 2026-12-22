@@ -209,6 +209,9 @@ test('should bound the row drag preview only during the drag gesture', () => {
   expect(draggable()).not.toHaveClass('dragdroppable--contain-preview');
 
   const menu = editing.getByTestId('hover-menu');
+  fireEvent.mouseDown(menu, { button: 2 });
+  expect(draggable()).not.toHaveClass('dragdroppable--contain-preview');
+
   fireEvent.mouseDown(menu);
   expect(draggable()).toHaveClass('dragdroppable--contain-preview');
 

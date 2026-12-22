@@ -16,7 +16,13 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import { RefObject, ReactNode, useCallback, memo } from 'react';
+import {
+  MouseEventHandler,
+  RefObject,
+  ReactNode,
+  useCallback,
+  memo,
+} from 'react';
 
 import { styled } from '@apache-superset/core/theme';
 import cx from 'classnames';
@@ -28,7 +34,7 @@ interface HoverMenuProps {
   innerRef?: RefObject<HTMLDivElement> | null;
   children?: ReactNode;
   onHover?: (data: { isHovered: boolean }) => void;
-  onMouseDown?: () => void;
+  onMouseDown?: MouseEventHandler<HTMLDivElement>;
   onMouseUp?: () => void;
   onDragEnd?: () => void;
 }
