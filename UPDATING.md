@@ -38,11 +38,11 @@ assists people when migrating to a new version.
   not limited. A key counts until its TTL runs out. Change the limit with
   `MAX_REST_SHARED_KEYS` in `EXTENSIONS_EPHEMERAL_STORAGE`, or set it to `None`
   to turn it off. A deployment that replaces `EXTENSIONS_EPHEMERAL_STORAGE`
-  without that entry gets the default of 1000. A backend remove or overwrite of
-  a key frees its slot. To reset an extension's count, delete the cache entry
-  `superset-ext:<extension id>:rest-shared-index` from the ephemeral cache, or
-  set the limit to `None` (the next REST write to a new or REST-created
-  shared key drops it). Hitting the limit logs a warning naming the extension.
+  without that entry gets the default of 1000. A backend remove of a key, or an
+  overwrite while it is still stored, frees its slot. To reset an extension's
+  count, delete the cache entry `superset-ext:<extension id>:rest-shared-index`
+  from the ephemeral cache, or set the limit to `None` (the next REST write to a
+  new or REST-created shared key drops it). Hitting the limit logs a warning naming the extension.
 - [47982](https://github.com/apache/superset/pull/47982): On BigQuery, `%%` in
   SQL Superset executes is no longer collapsed to `%` by the driver. Saved
   queries, datasets or charts that wrote `%%` to get a single `%` (for example

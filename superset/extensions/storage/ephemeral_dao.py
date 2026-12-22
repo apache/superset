@@ -295,8 +295,9 @@ def _record_rest_write(
 
 
 def _forget_rest_key(extension_id: str, key: str) -> None:
-    """Free a key's slot after a REST delete, or a backend delete or
-    overwrite of a REST-created key.
+    """Free a key's slot, if it has one, after a REST delete, a backend
+    delete of a REST-created or missing key, or a backend overwrite of a
+    REST-created key.
 
     Reads the limit unchecked: backend writes aren't limited, so an invalid
     value doesn't stop them, and REST requests have checked it by now.
@@ -348,15 +349,18 @@ class ExtensionEphemeralDAO:
     keys, so only a per-value size cap is enforced. REST requests can create
     at most MAX_REST_SHARED_KEYS shared keys per extension (see
     `_record_rest_write`). Their envelopes carry `"rest_created": True` until
-    the backend writes or removes the key, which frees its slot.
+    the backend writes or removes the key, which frees its slot. A backend
+    `set` frees it only while the entry is still stored: once the cache has
+    evicted the entry, nothing tells that the key was REST-created.
 
-    Freeing that slot takes the extension-wide index lock, so a backend
-    `set` or `delete` of a REST-created key can, like a REST write, wait out
-    the backoff (about 12.7s) under contention and raise
-    `AcquireDistributedLockFailedException`. The value is written or deleted
-    before the slot is freed, so a call that fails there has taken effect and
-    its retry finds nothing REST-created to free: the slot stays counted
-    until its TTL runs out.
+    Freeing a slot takes the extension-wide index lock, so a backend `set`
+    of a REST-created key, or a backend `delete` of a REST-created or missing
+    one, can, like a REST write, wait out the backoff (about 12.7s) under
+    contention and raise `AcquireDistributedLockFailedException`. The value is
+    written or deleted before the slot is freed, so a call that fails there
+    has taken effect. Deleting again frees the slot, but setting again finds
+    nothing REST-created to free: the slot then stays counted until its TTL
+    runs out.
     """
 
     @staticmethod
@@ -513,6 +517,7 @@ class ExtensionEphemeralDAO:
                 return
             if existing is not None:
                 cache.delete(cache_key)
-            # A REST delete also frees the slot of a key the cache evicted.
-            if from_rest or (existing is not None and _rest_created(existing)):
+            # A missing entry may be one the cache evicted while its slot was
+            # still counted, so its slot is freed too.
+            if from_rest or existing is None or _rest_created(existing):
                 _forget_rest_key(extension_id, key)

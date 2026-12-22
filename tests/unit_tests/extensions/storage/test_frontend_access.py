@@ -908,6 +908,24 @@ def test_ephemeral_backend_remove_or_overwrite_frees_a_slot(
 
 
 @patch("superset.extensions.storage.utils.get_extensions")
+def test_ephemeral_backend_remove_frees_the_slot_of_an_evicted_key(
+    mock_get_ext: MagicMock, storage_app: Flask
+) -> None:
+    """A backend remove frees the slot even when the cache already evicted
+    the entry."""
+    mock_get_ext.return_value = _extension()
+    _set_shared_key_limit(storage_app, 1)
+    assert _rest_create(storage_app, "a") == 200
+
+    cache = ephemeral_dao.cache_manager.extension_ephemeral_state_cache
+    del cache.data[f"superset-ext:{EXTENSION_ID}:shared:a"]
+    assert _rest_create(storage_app, "b") == 413
+
+    _backend_remove_ephemeral(storage_app, "a")
+    assert _rest_create(storage_app, "b") == 200
+
+
+@patch("superset.extensions.storage.utils.get_extensions")
 def test_ephemeral_turning_the_limit_off_clears_the_index(
     mock_get_ext: MagicMock, storage_app: Flask
 ) -> None:
