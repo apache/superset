@@ -42,22 +42,28 @@ def create_command(data: dict[str, Any]) -> Any:
 
 
 def test_create_defaults_to_an_empty_definition(create_deps: None) -> None:
-    command = create_command({"title": "Exec overview"})
+    submitted = {"title": "Exec overview"}
+    command = create_command(submitted)
 
     command.validate()
+    properties = command._validated_properties()  # noqa: SLF001
 
-    stored = json.loads(command._properties["definition"])
+    stored = json.loads(properties["definition"])
     assert stored["nodes"] == {}
-    assert command._properties["definition_version"] == 1
-    assert command._properties["revision"] == 1
+    assert properties["definition_version"] == 1
+    assert properties["revision"] == 1
+    assert command._properties == submitted  # noqa: SLF001
 
 
 def test_create_normalizes_a_given_definition(create_deps: None) -> None:
-    command = create_command({"title": "x", "definition": canvas({"g": node("group")})})
+    submitted = {"title": "x", "definition": canvas({"g": node("group")})}
+    command = create_command(submitted)
 
     command.validate()
+    properties = command._validated_properties()  # noqa: SLF001
 
-    assert json.loads(command._properties["definition"])["nodes"]["g"]["children"] == []
+    assert json.loads(properties["definition"])["nodes"]["g"]["children"] == []
+    assert command._properties == submitted  # noqa: SLF001
 
 
 @pytest.mark.parametrize("widget", ["missing-1", "chart-secret"])

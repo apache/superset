@@ -76,20 +76,18 @@ class RestoreCanvasVersionCommand(BaseCommand):
     def __init__(self, canvas_uuid: UUID, version_uuid: UUID) -> None:
         self._uuid = canvas_uuid
         self._version_uuid = version_uuid
-        self._canvas_id = 0
 
     def run(self) -> RestoreResult:
-        result = self._restore()
-        publish_canvas_changed(self._canvas_id)
+        canvas_id, result = self._restore()
+        publish_canvas_changed(canvas_id)
         return result
 
     @transaction(on_error=partial(on_error, reraise=CanvasUpdateFailedError))
-    def _restore(self) -> RestoreResult:
+    def _restore(self) -> tuple[int, RestoreResult]:
         session = db.session()
         if not session.in_transaction():
             session.begin()
-        self.validate()
-        canvas = CanvasDAO.lock(self._canvas_id)
+        canvas = CanvasDAO.lock(self._validated_canvas().id)
 
         resolved = resolve_version(
             Canvas, self._uuid, self._version_uuid, entity=canvas
@@ -117,9 +115,15 @@ class RestoreCanvasVersionCommand(BaseCommand):
         canvas.definition_version = definition["version"]
         canvas.revision += 1
         CanvasDAO.prune(canvas.id)
-        return RestoreResult(revision=canvas.revision, skipped_placements=skipped)
+        return canvas.id, RestoreResult(
+            revision=canvas.revision, skipped_placements=skipped
+        )
 
     def validate(self) -> None:
+        self._validated_canvas()
+
+    def _validated_canvas(self) -> Canvas:
+        """Load the canvas and refuse a restore it cannot accept."""
         # Without capture the restore would be an untracked overwrite.
         if not capture_enabled(db.session()):
             raise CanvasNotFoundError()
@@ -133,7 +137,7 @@ class RestoreCanvasVersionCommand(BaseCommand):
         # Its source of truth is elsewhere, and would overwrite the restore.
         if canvas.is_managed_externally:
             raise CanvasForbiddenError()
-        self._canvas_id = canvas.id
+        return canvas
 
     @staticmethod
     def _stamp_restore(canvas: Canvas, version_uuid: UUID, version_number: int) -> None:
