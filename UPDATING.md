@@ -24,6 +24,10 @@ assists people when migrating to a new version.
 
 ## Next
 
+- The `TABLE_V2_TIME_COMPARISON_ENABLED` feature flag is removed. Nothing has read it
+  since [#37072](https://github.com/apache/superset/pull/37072) made time comparison
+  in the AG Grid table (`ag-grid-table`) available without it. Remove it from `FEATURE_FLAGS` in
+  `superset_config.py` if you set it; a leftover entry is ignored.
 - GTF tasks (`/api/v1/task/`) now store `changed_on` as naive UTC, like
   `started_at` and `ended_at`, instead of the writing host's local time. It is
   read from the metastore's clock. `created_on` is unchanged. On hosts whose time zone

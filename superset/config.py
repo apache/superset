@@ -857,9 +857,6 @@ DEFAULT_FEATURE_FLAGS: dict[str, bool] = {
     # doesn't work with all nested types.
     # @lifecycle: development
     "PRESTO_EXPAND_DATA": False,
-    # Enable Table V2 time comparison feature
-    # @lifecycle: development
-    "TABLE_V2_TIME_COMPARISON_ENABLED": False,
     # Shows the Tree query mode in Table V2 (AG Grid table)
     # @lifecycle: development
     "TABLE_V2_TREE_MODE_ENABLED": False,
