@@ -77,6 +77,11 @@ def test_plain_literals_accepted(dialect: Optional[str], text: str, many: bool) 
         ("('a')", False),
         ("'a'", True),
         ("(SELECT 1)", True),
+        ("", False),
+        ("   ", False),
+        ("'a' 'b'", False),
+        ("-'a'", False),
+        ("- NULL", False),
     ],
 )
 def test_anything_else_refused(dialect: Optional[str], text: str, many: bool) -> None:
