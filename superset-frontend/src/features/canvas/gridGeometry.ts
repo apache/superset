@@ -49,7 +49,15 @@ export const NO_DELTA: GridDelta = { cols: 0, rows: 0 };
 /** Which corner of a widget a resize is being dragged by. */
 export type ResizeCorner = 'nw' | 'ne' | 'sw' | 'se';
 
+/** Which edge of a widget a resize is being dragged by. */
+export type ResizeEdge = 'n' | 'e' | 's' | 'w';
+
+/** A corner or an edge: whatever a resize is being dragged by. */
+export type ResizeHandle = ResizeCorner | ResizeEdge;
+
 export const RESIZE_CORNERS: ResizeCorner[] = ['nw', 'ne', 'sw', 'se'];
+
+export const RESIZE_EDGES: ResizeEdge[] = ['n', 'e', 's', 'w'];
 
 const clamp = (value: number, min: number, max: number) =>
   Math.min(Math.max(value, min), max);
@@ -60,9 +68,23 @@ const clamp = (value: number, min: number, max: number) =>
  * Mirrors `grid-template-columns: repeat(columns, minmax(0, 1fr))` with
  * `gap`: the columns share whatever the gaps leave.
  */
-export function columnWidth(width: number, metrics: GridMetrics): number {
+/**
+ * The gap between this grid's columns: the configured gap, unless the grid
+ * is too narrow for it, as a vertical filter bar five root columns wide with
+ * a 24-column grid of its own is. Then the gap shrinks so that columns and
+ * gaps still fit, and a child spanning every column is still exactly as wide
+ * as the grid. Mirrors `column-gap` on the grid's own element.
+ */
+export function columnGap(width: number, metrics: GridMetrics): number {
   const { columns, gap } = metrics;
+  if (columns <= 0 || width <= 0) return gap;
+  return Math.min(gap, width / (columns * 2));
+}
+
+export function columnWidth(width: number, metrics: GridMetrics): number {
+  const { columns } = metrics;
   if (columns <= 0) return 0;
+  const gap = columnGap(width, metrics);
   // A grid narrower than its own gaps would give a negative column, which
   // would then invert the direction of every gesture.
   return Math.max(0, (width - gap * (columns - 1)) / columns);
@@ -78,7 +100,7 @@ export function gridPitch(
 ): { col: number; row: number } {
   if (width <= 0) return { col: 0, row: 0 };
   return {
-    col: columnWidth(width, metrics) + metrics.gap,
+    col: columnWidth(width, metrics) + columnGap(width, metrics),
     row: metrics.rowUnit + metrics.gap,
   };
 }
@@ -157,13 +179,15 @@ export function resizedPlacement(
   delta: GridDelta,
   columns: number,
   constraints: SpanConstraints = {},
-  corner: ResizeCorner = 'se',
+  corner: ResizeHandle = 'se',
 ): GridPlacement {
   // The corner being dragged moves; the one opposite it stays put. Dragging a
   // west or north edge outwards means a negative delta, so the span grows as
-  // the delta shrinks.
-  const west = corner === 'nw' || corner === 'sw';
-  const north = corner === 'nw' || corner === 'ne';
+  // the delta shrinks. An edge moves along one axis only.
+  const west = corner.includes('w');
+  const north = corner.includes('n');
+  const sideways = west || corner.includes('e');
+  const upright = north || corner.includes('s');
   const right = placement.col + placement.colSpan - 1;
   const bottom = placement.row + placement.rowSpan - 1;
 
@@ -174,11 +198,13 @@ export function resizedPlacement(
   // The stored placement already satisfies the widget's minimum, so this
   // range is non-empty; the guard only keeps it that way if limits change.
   const minColSpan = Math.min(constraints.minColSpan ?? 1, maxColSpan);
-  const colSpan = clamp(
-    placement.colSpan + (west ? -delta.cols : delta.cols),
-    minColSpan,
-    maxColSpan,
-  );
+  const colSpan = sideways
+    ? clamp(
+        placement.colSpan + (west ? -delta.cols : delta.cols),
+        minColSpan,
+        maxColSpan,
+      )
+    : placement.colSpan;
 
   // Rows are unbounded downwards -- a container grows to fit what it holds;
   // going north they stop at row 1.
@@ -188,11 +214,13 @@ export function resizedPlacement(
     rowRoom,
   );
   const minRowSpan = Math.min(constraints.minRowSpan ?? 1, maxRowSpan);
-  const rowSpan = clamp(
-    placement.rowSpan + (north ? -delta.rows : delta.rows),
-    minRowSpan,
-    maxRowSpan,
-  );
+  const rowSpan = upright
+    ? clamp(
+        placement.rowSpan + (north ? -delta.rows : delta.rows),
+        minRowSpan,
+        maxRowSpan,
+      )
+    : placement.rowSpan;
 
   // The anchored edge is what fixes col/row, so a span stopped by a limit
   // stops the dragged edge with it rather than sliding the widget.
@@ -242,7 +270,8 @@ export function placementAt(
   fromColumns: number,
 ): GridPlacement {
   const { columns, gap, rowUnit } = metrics;
-  const colPitch = columnWidth(box.width, metrics) + gap;
+  // The column gap shrinks on a narrow grid; the row gap never does.
+  const colPitch = gridPitch(box.width, metrics).col;
   const rowPitch = rowUnit + gap;
   const colSpan = clamp(
     fromColumns > 0
@@ -264,4 +293,48 @@ export function placementAt(
     colSpan,
     rowSpan: spans.rowSpan,
   };
+}
+
+/**
+ * A line where an edge of the widget being dragged meets the same edge of a
+ * neighbour: on grid line `line` of `axis` ('x' is a column line), spanning
+ * grid lines `from` to `to` of the other axis.
+ */
+export interface AlignmentGuide {
+  axis: 'x' | 'y';
+  line: number;
+  /** Whether the line is the start (left, top) or end edge of the boxes. */
+  edge: 'start' | 'end';
+  from: number;
+  to: number;
+}
+
+/** Where `rect`'s edges line up with the same edges of `others`. */
+export function alignmentGuides(
+  rect: GridPlacement,
+  others: GridPlacement[],
+): AlignmentGuide[] {
+  const edges = [
+    { axis: 'x', edge: 'start', of: (p: GridPlacement) => p.col },
+    { axis: 'x', edge: 'end', of: (p: GridPlacement) => p.col + p.colSpan },
+    { axis: 'y', edge: 'start', of: (p: GridPlacement) => p.row },
+    { axis: 'y', edge: 'end', of: (p: GridPlacement) => p.row + p.rowSpan },
+  ] as const;
+  const span = (p: GridPlacement, axis: 'x' | 'y') =>
+    axis === 'x' ? [p.row, p.row + p.rowSpan] : [p.col, p.col + p.colSpan];
+  return edges.flatMap(({ axis, edge, of }) => {
+    const line = of(rect);
+    const aligned = others.filter(other => of(other) === line);
+    if (aligned.length === 0) return [];
+    const spans = [rect, ...aligned].map(p => span(p, axis));
+    return [
+      {
+        axis,
+        edge,
+        line,
+        from: Math.min(...spans.map(([start]) => start)),
+        to: Math.max(...spans.map(([, end]) => end)),
+      },
+    ];
+  });
 }

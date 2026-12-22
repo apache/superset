@@ -11,8 +11,9 @@ on:
   pull_request:
     paths:
     - ".github/scripts/**"
-    - ".github/workflows/pr-lint.yml"
-    - ".github/workflows/wiki-labels-lint.yml"
+    # Some tests run a workflow's inline script, and one reads the triggers
+    # of every workflow, so a change to any of them can break a test.
+    - ".github/workflows/**"
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
@@ -52,21 +53,21 @@ jobs:
           const wiki = require(`${process.env.GITHUB_WORKSPACE}/.github/scripts/wiki-labels.js`);
           await wiki.lintPages({ github, context, core }, `${process.env.GITHUB_WORKSPACE}/wiki`);
 
-  # Unit tests for the scripts (wiki labels and pr-sweep.yml's), for PRs
-  # that change them.
+  # Unit tests for the scripts, for PRs that change them. Some of the tests
+  # run a workflow's inline script, read from the workflow file.
   test:
-    name: wiki-labels-test
+    name: ci-scripts-test
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-26.04
+    timeout-minutes: 10
     steps:
-    - name: Check out the scripts
+    - name: Check out the scripts and the workflows
       uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       with:
         persist-credentials: false
-        # pr-sweep.test.js compares its title regex with pr-lint.yml's.
         sparse-checkout: |
           .github/scripts
-          .github/workflows/pr-lint.yml
+          .github/workflows
         sparse-checkout-cone-mode: false
 
     - name: Run the tests

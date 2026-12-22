@@ -67,7 +67,10 @@ export const createStore = (initialState: object = {}, reducers: object = {}) =>
       [api.reducerPath]: api.reducer,
     },
     middleware: getDefaultMiddleware =>
-      getDefaultMiddleware().concat(api.middleware),
+      getDefaultMiddleware({
+        // Chart query controllers are AbortControllers, mutable by design
+        immutableCheck: { ignoredPaths: [/queryController/] },
+      }).concat(api.middleware),
     devTools: false,
   });
 

@@ -34,8 +34,17 @@ from superset.commands.base import BaseCommand
 from superset.commands.dashboard.exceptions import DashboardNotFoundError
 from superset.commands.exceptions import CommandInvalidError
 from superset.common.db_query_status import QueryStatus
-from superset.daos.dashboard import DashboardDAO
+from superset.daos.dashboard import (
+    _layout_chart_id,
+    _remap_copy_scope,
+    DashboardDAO,
+)
 from superset.exceptions import SupersetSecurityException
+from superset.time_range_limits.enforcement import check_datasource_open_query
+from superset.time_range_limits.policy import (
+    TimeRangeLimitError,
+    TimeRangeLimitsUnavailableError,
+)
 from superset.utils import json
 
 if TYPE_CHECKING:
@@ -239,6 +248,7 @@ def export_dataset_yaml(
 def export_dataset_data(
     dataset: SqlaTable,
     sample_rows: int | None = None,
+    dashboard: Dashboard | None = None,
 ) -> bytes | None:
     """Export dataset data to Parquet format. Returns bytes or None on failure."""
     from superset import db  # pylint: disable=import-outside-toplevel
@@ -265,6 +275,14 @@ def export_dataset_data(
     except SupersetSecurityException:
         logger.info(
             "Skipping data export for dataset %s: requester not entitled",
+            dataset.table_name,
+        )
+        return None
+    try:
+        check_datasource_open_query(dataset, dashboard)
+    except (TimeRangeLimitError, TimeRangeLimitsUnavailableError):
+        logger.warning(
+            "Skipping data export for dataset %s: time range limits apply",
             dataset.table_name,
         )
         return None
@@ -350,7 +368,7 @@ def remap_native_filters(
         # Remap targets to use datasetUuid
         if "targets" in new_filter:
             new_targets = []
-            for target in new_filter["targets"]:
+            for target in new_filter["targets"] or []:
                 new_target = target.copy()
                 if "datasetId" in new_target:
                     dataset_id = new_target.pop("datasetId")
@@ -407,23 +425,57 @@ def remap_global_chart_configuration(
     return new_config
 
 
-def export_dashboard_yaml(
-    dashboard: Dashboard,
+def prune_excluded_references(
+    json_metadata: dict[str, Any],
+    retained_chart_ids: set[int],
+    excluded_dataset_ids: set[int],
+) -> None:
+    """Drop references to charts and datasets left out of the bundle, in place.
+
+    Chart scopes keep only ``retained_chart_ids``; a native filter whose targets
+    all point at ``excluded_dataset_ids`` is dropped entirely.
+    """
+    key_map = {str(chart_id): chart_id for chart_id in retained_chart_ids}
+    native_filters: list[dict[str, Any]] = []
+    for native_filter in json_metadata.get("native_filter_configuration") or []:
+        targets = native_filter.get("targets")
+        if targets:
+            native_filter["targets"] = [
+                t for t in targets if t.get("datasetId") not in excluded_dataset_ids
+            ]
+            if not native_filter["targets"]:
+                continue
+        _remap_copy_scope(native_filter, key_map)
+        native_filters.append(native_filter)
+    json_metadata["native_filter_configuration"] = native_filters
+    for config in json_metadata.get("chart_configuration", {}).values():
+        _remap_copy_scope(config.get("crossFilters"), key_map)
+    _remap_copy_scope(json_metadata.get("global_chart_configuration"), key_map)
+
+
+def remap_position(
+    position: dict[str, Any],
     chart_id_to_uuid: dict[int, str],
-    dataset_id_to_uuid: dict[int, str],
+    excluded_chart_ids: set[int],
 ) -> dict[str, Any]:
-    """Export dashboard to YAML format with proper ID remapping."""
-    from superset.utils import (
-        json as superset_json,  # pylint: disable=import-outside-toplevel
-    )
-
-    position = dashboard.position or {}
-
-    # Update position to use UUIDs
+    """Add chart UUIDs to layout nodes, dropping nodes of excluded charts."""
+    excluded_nodes = {
+        key
+        for key, value in position.items()
+        if _layout_chart_id(value) in excluded_chart_ids
+    }
     updated_position = {}
     for key, value in position.items():
+        if key in excluded_nodes:
+            continue
         if isinstance(value, dict):
             updated_value = value.copy()
+            if isinstance(updated_value.get("children"), list):
+                updated_value["children"] = [
+                    child
+                    for child in updated_value["children"]
+                    if child not in excluded_nodes
+                ]
             if "meta" in updated_value and "chartId" in updated_value.get("meta", {}):
                 chart_id = updated_value["meta"]["chartId"]
                 if chart_id in chart_id_to_uuid:
@@ -431,6 +483,32 @@ def export_dashboard_yaml(
             updated_position[key] = updated_value
         else:
             updated_position[key] = value
+    return updated_position
+
+
+def export_dashboard_yaml(
+    dashboard: Dashboard,
+    chart_id_to_uuid: dict[int, str],
+    dataset_id_to_uuid: dict[int, str],
+    excluded_chart_ids: set[int] | None = None,
+    excluded_dataset_ids: set[int] | None = None,
+) -> dict[str, Any]:
+    """Export dashboard to YAML format with proper ID remapping.
+
+    Layout nodes, native filters and chart scopes that reference
+    ``excluded_chart_ids`` or ``excluded_dataset_ids`` are pruned so the bundle
+    only references charts and datasets it contains.
+    """
+    from superset.utils import (
+        json as superset_json,  # pylint: disable=import-outside-toplevel
+    )
+
+    excluded_chart_ids = excluded_chart_ids or set()
+    excluded_dataset_ids = excluded_dataset_ids or set()
+
+    updated_position = remap_position(
+        dashboard.position or {}, chart_id_to_uuid, excluded_chart_ids
+    )
 
     # Parse json_metadata
     json_metadata = {}
@@ -440,8 +518,13 @@ def export_dashboard_yaml(
         except Exception:
             logger.debug("Could not parse json_metadata")
 
+    if excluded_chart_ids or excluded_dataset_ids:
+        prune_excluded_references(
+            json_metadata, set(chart_id_to_uuid), excluded_dataset_ids
+        )
+
     # Remap native filters
-    native_filters = json_metadata.get("native_filter_configuration", [])
+    native_filters = json_metadata.get("native_filter_configuration") or []
     remapped_filters = remap_native_filters(
         native_filters, chart_id_to_uuid, dataset_id_to_uuid
     )
@@ -558,8 +641,8 @@ class ExportExampleCommand(BaseCommand):
             return
         native_filter: dict[str, Any]
         target: dict[str, Any]
-        for native_filter in metadata.get("native_filter_configuration", []):
-            for target in native_filter.get("targets", []):
+        for native_filter in metadata.get("native_filter_configuration") or []:
+            for target in native_filter.get("targets") or []:
                 if target.get("datasourceType") == "semantic_view":
                     raise ExportExampleSemanticViewError()
 
@@ -571,8 +654,33 @@ class ExportExampleCommand(BaseCommand):
         self.validate()
         assert self._dashboard is not None
 
-        # Collect all charts and their datasets
-        charts = self._dashboard.slices
+        # Determine which member datasets the requester is entitled to, using
+        # the same per-dataset access check (``raise_for_access``) that #40976
+        # applied to the exported sample data. The exported definitions are
+        # kept consistent with that data: a dataset the requester cannot
+        # access is left out of the bundle, and so is any chart backed by it.
+        # Charts without a datasource are unaffected.
+        dataset_access: dict[int, bool] = {}
+        charts: list[Slice] = []
+        excluded_chart_ids: set[int] = set()
+        for chart in self._dashboard.slices:
+            datasource = chart.datasource
+            if datasource is not None and datasource.id not in dataset_access:
+                try:
+                    datasource.raise_for_access()
+                    dataset_access[datasource.id] = True
+                except SupersetSecurityException:
+                    logger.info(
+                        "Omitting dataset %s from example export: "
+                        "requester not entitled",
+                        datasource.table_name,
+                    )
+                    dataset_access[datasource.id] = False
+            if datasource is None or dataset_access[datasource.id]:
+                charts.append(chart)
+            else:
+                excluded_chart_ids.add(chart.id)
+
         datasets: dict[int, SqlaTable] = {}
         chart_id_to_uuid: dict[int, str] = {}
         chart_to_dataset_uuid: dict[int, str] = {}
@@ -678,7 +786,9 @@ class ExportExampleCommand(BaseCommand):
 
                 # Export data only for datasets that need it
                 if self._export_data and needs_data:
-                    data = export_dataset_data(dataset, self._sample_rows)
+                    data = export_dataset_data(
+                        dataset, self._sample_rows, self._dashboard
+                    )
                     if data:
                         yield (
                             f"data/{data_file}",
@@ -701,7 +811,7 @@ class ExportExampleCommand(BaseCommand):
             yield ("dataset.yaml", _make_yaml_generator(dataset_config))
 
             if self._export_data and needs_data:
-                data = export_dataset_data(dataset, self._sample_rows)
+                data = export_dataset_data(dataset, self._sample_rows, self._dashboard)
                 if data:
                     yield ("data.parquet", _make_bytes_generator(data))
 
@@ -714,6 +824,14 @@ class ExportExampleCommand(BaseCommand):
 
         # Export dashboard
         dashboard_config = export_dashboard_yaml(
-            self._dashboard, chart_id_to_uuid, dataset_id_to_uuid
+            self._dashboard,
+            chart_id_to_uuid,
+            dataset_id_to_uuid,
+            excluded_chart_ids=excluded_chart_ids,
+            excluded_dataset_ids={
+                dataset_id
+                for dataset_id, allowed in dataset_access.items()
+                if not allowed
+            },
         )
         yield ("dashboard.yaml", _make_yaml_generator(dashboard_config))

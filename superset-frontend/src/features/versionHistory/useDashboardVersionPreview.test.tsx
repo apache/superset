@@ -331,6 +331,7 @@ interface TestState {
   versionHistory: VersionHistoryState;
   dashboardInfo: { id: number; last_modified_time?: number };
   dataMask: DataMaskStateWithId;
+  timeRangeLimits?: { linkTimeFilters?: Record<string, string> };
 }
 
 /** Minimal recording store: dispatched actions are captured, never reduced,
@@ -528,6 +529,35 @@ test('closing the preview restores the dataMask captured before previewing', asy
   expect(hydrateMaskArg(1)).toEqual(liveMask);
   const types = store.actions.map(action => action.type);
   expect(types.filter(type => type === CLEAR_DATA_MASK_STATE)).toHaveLength(2);
+});
+
+test('closing the preview keeps the Time Range filters a link set, the preview itself has none', async () => {
+  const store = makePreviewStore();
+  const linkTimeFilters = { 'NATIVE_FILTER-time': 'Last week' };
+  store.setState({ timeRangeLimits: { linkTimeFilters } });
+  renderPreviewHook(store);
+
+  act(() => {
+    store.setState({
+      versionHistory: versionHistoryState({ preview: previewOf('v1') }),
+    });
+  });
+  await waitFor(() => expect(mockedHydrateDashboard).toHaveBeenCalledTimes(1));
+  expect(
+    mockedHydrateDashboard.mock.calls[0][0].linkTimeFilters,
+  ).toBeUndefined();
+
+  act(() => {
+    store.setState({ timeRangeLimits: { linkTimeFilters: {} } });
+  });
+  act(() => {
+    store.setState({ versionHistory: versionHistoryState() });
+  });
+
+  await waitFor(() => expect(mockedHydrateDashboard).toHaveBeenCalledTimes(2));
+  expect(mockedHydrateDashboard.mock.calls[1][0].linkTimeFilters).toEqual(
+    linkTimeFilters,
+  );
 });
 
 test('a save landing after exit-preview invalidates the cached live copy', async () => {
