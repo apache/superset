@@ -19,7 +19,6 @@ from __future__ import annotations
 import logging
 from functools import wraps
 from inspect import (
-    getcallargs,
     getmembers,
     getmodule,
     isclass,
@@ -137,9 +136,13 @@ def _make_decorator(  # noqa: C901
                 return debug_enable
 
             def _log_debug(*args, **kwargs) -> None:
-                used_parameters = getcallargs(func, *args, **kwargs)
-                _SELF_PARAM in used_parameters and used_parameters.pop(_SELF_PARAM)
-                _CLS_PARAM in used_parameters and used_parameters.pop(_CLS_PARAM)
+                inspected_func_args = func_signature.bind(*args, **kwargs)
+                inspected_func_args.apply_defaults()
+                used_parameters = inspected_func_args.arguments
+                if _SELF_PARAM in used_parameters:
+                    used_parameters.pop(_SELF_PARAM)
+                if _CLS_PARAM in used_parameters:
+                    used_parameters.pop(_CLS_PARAM)
                 if used_parameters:
                     decorated_logger.debug(
                         "%s'%s'%s%s%s",
