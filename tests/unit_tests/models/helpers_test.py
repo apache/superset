@@ -9022,6 +9022,24 @@ def test_time_comparison_keeps_row_cap_for_cross_group_metric(
     ]
 
 
+def test_time_comparison_keeps_row_cap_for_full_range(database: Database) -> None:
+    """A full-range comparison gets no group filters, so the cap still applies."""
+    import pandas as pd
+
+    query = _offset_query_dict(
+        database,
+        columns=["grp"],
+        main_df=pd.DataFrame({"grp": ["a", "b"], "COUNT(*)": [3, 2]}),
+        time_compare_full_range=True,
+    )
+    assert query["row_limit"] == 2
+    assert query["row_offset"] == 0
+    assert query["orderby"]
+    assert not [
+        flt for flt in query.get("filter", []) if flt.get("op") == FilterOperator.IN
+    ]
+
+
 def test_get_from_clause_aliases_unnamed_projections_for_trino(
     mocker: MockerFixture,
     database: Database,

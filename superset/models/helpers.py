@@ -3660,7 +3660,8 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
         # in the offset period, so those queries keep the previous
         # ``row_limit + row_offset`` cap (and its ordering) as the bound.
         # A full-range comparison also keeps groups that only exist in the
-        # offset period, so it cannot be restricted that way.
+        # offset period, so it cannot be restricted that way either and
+        # likewise keeps the cap below.
         group_filters: list[QueryObjectFilterClause] = []
         offset_bounded_by_groups = False
         if (
@@ -3948,10 +3949,8 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
             query_object_clone.filter = copy.deepcopy(query_object_clone.filter)
             query_object_clone.filter.extend(copy.deepcopy(group_filters))
             if (
-                (query_object.row_limit or query_object.row_offset)
-                and not getattr(query_object, "time_compare_full_range", False)
-                and not offset_bounded_by_groups
-            ):
+                query_object.row_limit or query_object.row_offset
+            ) and not offset_bounded_by_groups:
                 # Not every dimension could be bounded to the main page (see
                 # ``group_filters`` above), so keep the previous bound: the
                 # main window's size as a cap under the chart's ordering.
