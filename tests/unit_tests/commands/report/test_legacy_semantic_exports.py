@@ -103,6 +103,7 @@ def test_refused_report_chart_still_reaches_validation(
         assert payload["form_data"]["metrics"] == ["count"]
     context: Mock = Mock(spec=QueryContext)
     context.datasource = Mock(type="semantic_view")
+    context.queries = []
     context.form_data = payload["form_data"]
     context.slice_ = None
     error: pytest.ExceptionInfo[QueryObjectValidationError]
