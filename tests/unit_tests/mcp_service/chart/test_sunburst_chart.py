@@ -70,6 +70,7 @@ from superset.mcp_service.chart.schemas import (
     ColumnRef,
     CountryMapChartConfig,
     DeckScatterChartConfig,
+    FunnelChartConfig,
     GanttChartConfig,
     GanttSortByConfig,
     GaugeChartConfig,
@@ -86,6 +87,7 @@ from superset.mcp_service.chart.schemas import (
     PieChartConfig,
     PivotTableChartConfig,
     RadarChartConfig,
+    SankeyChartConfig,
     SunburstChartConfig,
     SunburstNativeMetricColumn,
     TableChartConfig,
@@ -399,12 +401,18 @@ def _registered_query_role_matrix() -> list[ChartConfig]:
         BubbleChartConfig(
             entity=ColumnRef(name="region"), x=metric, y=metric, size=metric
         ),
+        FunnelChartConfig(dimension=ColumnRef(name="stage"), metric=metric),
         HeatmapChartConfig(
             x_axis=ColumnRef(name="region"),
             y_axis=ColumnRef(name="segment"),
             metric=metric,
         ),
         RadarChartConfig(metrics=[metric], groupby=[ColumnRef(name="region")]),
+        SankeyChartConfig(
+            source=ColumnRef(name="region"),
+            target=ColumnRef(name="segment"),
+            metric=metric,
+        ),
         *[
             XYChartConfig(
                 kind=kind,

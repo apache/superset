@@ -509,6 +509,68 @@ test('matches several plotted metrics renamed to `<metric>, <offset>`', () => {
   ]);
 });
 
+test('matches comparison series renamed by a metric verbose name across re-renders', () => {
+  const labelMap = {
+    'rev, CA': ['rev', 'CA'],
+    'rev, 1 year ago, CA': ['rev, 1 year ago', 'CA'],
+    'cost, CA': ['cost', 'CA'],
+    'cost, 1 year ago, CA': ['cost, 1 year ago', 'CA'],
+    'profit, CA': ['profit', 'CA'],
+    'profit__1 year ago, CA': ['profit__1 year ago', 'CA'],
+  };
+  const props = {
+    formData: {
+      metrics: ['rev', 'cost'],
+      tooltip_metrics: ['profit'],
+      groupby: ['state'],
+      time_compare: ['1 year ago'],
+      comparison_type: 'values',
+    },
+    data: [
+      {
+        ds: X,
+        'rev, CA': 10,
+        'rev, 1 year ago, CA': 8,
+        'cost, CA': 4,
+        'cost, 1 year ago, CA': 3,
+        'profit, CA': 333,
+        'profit__1 year ago, CA': 222,
+      },
+    ],
+    labelMap,
+    verboseMap: { rev: 'Revenue' },
+  };
+
+  // a re-render transforms the same query response again
+  transform(props);
+  const transformed = transform(props);
+
+  expect(labelMap['rev, 1 year ago, CA']).toEqual(['rev, 1 year ago', 'CA']);
+  expect(seriesNames(transformed)).toEqual(
+    [
+      'Revenue, CA',
+      'Revenue, 1 year ago, CA',
+      'cost, CA',
+      'cost, 1 year ago, CA',
+    ].sort(),
+  );
+  expect(transformed.labelMap['Revenue, 1 year ago, CA']).toEqual([
+    'rev, 1 year ago',
+    'CA',
+  ]);
+  expect(
+    tooltipRows(transformed, [
+      { seriesName: 'Revenue, CA', value: [X, 10] },
+      { seriesName: 'Revenue, 1 year ago, CA', value: [X, 8] },
+    ]),
+  ).toEqual([
+    ['Revenue, CA', '10'],
+    ['profit', '333'],
+    ['Revenue, 1 year ago, CA', '8'],
+    ['profit', '222'],
+  ]);
+});
+
 test('hides a tooltip-only metric labelled like the time offset', () => {
   const transformed = transform({
     formData: {

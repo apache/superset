@@ -14,7 +14,7 @@
 # KIND, either express or implied.  See the License for the
 # specific language governing permissions and limitations
 # under the License.
-"""sc-107581: slug collisions with soft-deleted dashboards get guidance.
+"""Slug collisions with soft-deleted dashboards get guidance.
 
 On the full-constraint dialects a soft-deleted dashboard still blocks its
 slug at flush; these pins cover the translation helper: a deleted holder

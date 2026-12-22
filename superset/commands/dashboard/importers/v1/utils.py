@@ -16,10 +16,17 @@
 # under the License.
 
 import logging
+from datetime import datetime
 from typing import Any
 
+from marshmallow import ValidationError
+
 from superset import db, security_manager
-from superset.commands.exceptions import ForbiddenError, ImportFailedError
+from superset.commands.exceptions import (
+    CommandInvalidError,
+    ForbiddenError,
+    ImportFailedError,
+)
 from superset.commands.importers.v1.utils import (
     apply_extra_import_fields,
     find_existing_for_import,
@@ -27,6 +34,18 @@ from superset.commands.importers.v1.utils import (
 from superset.daos.dashboard import DashboardDAO
 from superset.models.dashboard import Dashboard
 from superset.subjects.models import Subject
+from superset.time_range_limits.adjustments import (
+    limit_adjustments,
+    TimeRangeAdjustment,
+    TimeRangeDefaultsInvalidError,
+)
+from superset.time_range_limits.policy import (
+    clamp_imported_dashboard_limits,
+    limits_errors,
+    stored_limits,
+    TIME_RANGE_LIMITS_KEY,
+)
+from superset.time_range_limits.save_check import fit_copy_filter_defaults
 from superset.utils import json
 from superset.utils.core import get_user
 
@@ -42,8 +61,8 @@ def find_chart_uuids(position: dict[str, Any]) -> set[str]:
 
 def find_native_filter_datasets(metadata: dict[str, Any]) -> set[str]:
     uuids: set[str] = set()
-    for native_filter in metadata.get("native_filter_configuration", []):
-        targets = native_filter.get("targets", [])
+    for native_filter in metadata.get("native_filter_configuration") or []:
+        targets = native_filter.get("targets") or []
         for target in targets:
             dataset_uuid = target.get("datasetUuid")
             if dataset_uuid:
@@ -62,7 +81,8 @@ def build_uuid_to_id_map(position: dict[str, Any]) -> dict[str, int]:
         for child in position.values()
         if (
             isinstance(child, dict)
-            and child["type"] == "CHART"
+            and child.get("type") == "CHART"
+            and isinstance(child.get("meta"), dict)
             and "uuid" in child["meta"]
         )
     }
@@ -155,7 +175,8 @@ def update_id_refs(  # pylint: disable=too-many-locals  # noqa: C901
     for child in position.values():
         if (
             isinstance(child, dict)
-            and child["type"] == "CHART"
+            and child.get("type") == "CHART"
+            and isinstance(child.get("meta"), dict)
             and "uuid" in child["meta"]
             and child["meta"]["uuid"] in chart_ids
         ):
@@ -180,12 +201,14 @@ def update_id_refs(  # pylint: disable=too-many-locals  # noqa: C901
                 charts_in_scope, id_map, uuid_to_new_id
             )
 
-    # fix display control dataset references
+    # fix display control references
     for customization in (
         fixed.get("metadata", {}).get("chart_customization_config") or []
     ):
         for target in customization.get("targets") or []:
             _resolve_target_dataset_id(target, dataset_info, "Display control target")
+
+        _update_cross_filter_scope(customization, id_map, uuid_to_new_id)
 
     fixed = update_cross_filter_scoping(fixed, id_map, uuid_to_new_id)
     return fixed
@@ -237,6 +260,8 @@ def _update_cross_filter_scope(
     uuid_to_new_id: dict[str, int] | None = None,
 ) -> None:
     """Update scope.excluded and chartsInScope in a cross-filter configuration.
+
+    Display controls hold their scope in the same two fields, so they share this.
 
     Imported dashboard metadata is loosely validated, so malformed payloads may
     supply ``null`` or non-dict values where a cross-filter config is expected.
@@ -303,13 +328,24 @@ def update_cross_filter_scoping(
     return fixed
 
 
+def _stored_metadata(text: str | None) -> dict[str, Any]:
+    """A stored ``json_metadata``, ``{}`` when it isn't a readable JSON object."""
+    try:
+        metadata = json.loads(text or "{}")
+    except (TypeError, ValueError, RecursionError):
+        return {}
+    return metadata if isinstance(metadata, dict) else {}
+
+
 def import_dashboard(  # noqa: C901
     config: dict[str, Any],
     overwrite: bool = False,
     ignore_permissions: bool = False,
     default_viewers: list[Subject] | None = None,
-) -> Dashboard:
+) -> tuple[Dashboard, list[TimeRangeAdjustment]]:
     """Import a dashboard from a config dict, handling existing matches.
+
+    Return the dashboard and the inherited limits it clamped.
 
     Permission model for an existing UUID match:
 
@@ -459,7 +495,7 @@ def import_dashboard(  # noqa: C901
             # write permission, return it unchanged (the pre-soft-delete
             # overwrite-without-permission behaviour).
             if not overwrite or not can_write:
-                return existing
+                return existing, []
             if user and (
                 not security_manager.can_access_dashboard(existing)
                 or (
@@ -484,6 +520,32 @@ def import_dashboard(  # noqa: C901
     # removed in https://github.com/apache/superset/pull/23228
     if "metadata" in config and "show_native_filters" in config["metadata"]:
         del config["metadata"]["show_native_filters"]
+
+    adjustments: list[TimeRangeAdjustment] = []
+    if existing:
+        stored = stored_limits(existing.json_metadata)
+        metadata = config.get("metadata")
+        metadata = (
+            _stored_metadata(existing.json_metadata)
+            if metadata is None
+            else metadata.copy()
+        )
+        raw = metadata.get(TIME_RANGE_LIMITS_KEY)
+        try:
+            clamped = clamp_imported_dashboard_limits(metadata, stored)
+        except ValidationError as ex:
+            errors = limits_errors(TIME_RANGE_LIMITS_KEY, ex.normalized_messages())
+            raise CommandInvalidError(
+                exceptions=[ValidationError({"metadata": errors})]
+            ) from ex
+        if clamped:
+            config["metadata"] = metadata
+            adjustments = limit_adjustments(
+                config.get("dashboard_title") or existing.dashboard_title or "",
+                raw,
+                metadata[TIME_RANGE_LIMITS_KEY],
+                str(config["uuid"]),
+            )
 
     # Note: theme_id handling moved to higher level import logic
 
@@ -522,4 +584,22 @@ def import_dashboard(  # noqa: C901
 
     apply_extra_import_fields(dashboard, "dashboard", extra)
 
-    return dashboard
+    return dashboard, adjustments
+
+
+def fit_imported_dashboard_defaults(
+    dashboard: Dashboard,
+    filter_keys: dict[str, str] | None = None,
+) -> list[TimeRangeAdjustment]:
+    """
+    Fit a clamped dashboard's defaults after its chart membership is set, and
+    return the defaults it changed. ``filter_keys`` maps the ids of filters
+    migrated from filter boxes to identities that stay the same across
+    attempts.
+    """
+    changes: list[TimeRangeAdjustment] = []
+    if errors := fit_copy_filter_defaults(
+        dashboard, datetime.now(), changes, filter_keys=filter_keys
+    ):
+        raise TimeRangeDefaultsInvalidError(exceptions=[ValidationError(errors)])
+    return changes
