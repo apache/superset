@@ -33,6 +33,7 @@ from superset.mcp_service.common.time_range_validation import (
     calendar_dates_to_time_range,
     END_DATE_DESCRIPTION,
     EXPLICIT_RANGE_EXAMPLE,
+    normalize_time_grain,
     START_DATE_DESCRIPTION,
     validate_time_range,
 )
@@ -370,17 +371,7 @@ class GetTableRequest(BaseModel):
     @classmethod
     def normalize_time_grain(cls, value: str | None) -> str | None:
         """Normalize grain names while leaving durations for view validation."""
-        from superset_core.semantic_layers.types import Grain, Grains
-
-        if value is None or not value.strip():
-            return None
-        value = value.strip()
-        names: dict[str, str] = {
-            grain.name.casefold(): grain.representation
-            for grain in vars(Grains).values()
-            if isinstance(grain, Grain)
-        }
-        return names.get(value.casefold(), value)
+        return normalize_time_grain(value)
 
     row_limit: int = Field(
         default=1000,

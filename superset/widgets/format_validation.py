@@ -58,8 +58,8 @@ def format_rules_apply(info: ValidationInfo) -> bool:
     """Format rules run only at the write boundary, which passes previous props.
 
     Reads that parse saved props (normalization, schema enrichment) carry no
-    validation context, so a grandfathered legacy format never makes them fall
-    back to the raw props.
+    ``previous_values`` key, so a grandfathered legacy format never makes them
+    fall back to the raw props.
     """
     return isinstance(info.context, dict) and "previous_values" in info.context
 

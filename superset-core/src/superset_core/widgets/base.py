@@ -56,6 +56,10 @@ from superset_core.widgets.enrichment import (
 
 logger = logging.getLogger(__name__)
 
+# Set in the Pydantic validation context while a form is being edited: see
+# ``Widget.get_control_schema``.
+PARTIAL_VALUES = "partial_values"
+
 # Upgrades stored props by one schema version.
 PropsMigrator = Callable[[dict[str, Any]], dict[str, Any]]
 
@@ -198,7 +202,9 @@ class Widget:
         ``control_values`` alone, which hold the dimension *name*, not its
         values). Partial or invalid values during editing are tolerated and
         fall back to the base schema; enrichment errors propagate so the caller
-        can degrade gracefully.
+        can degrade gracefully. The values are validated with ``PARTIAL_VALUES``
+        set in the validation context, so a rule that would reject a form
+        mid-edit can stand down there and hold at ``validate_control_values``.
 
         Every ``x-dynamic`` field found in the built schema is enriched (if
         this widget has a registered enricher for its path, see ``enrichers``)
@@ -216,7 +222,9 @@ class Widget:
         parsed: BaseModel | None = None
         if control_values:
             try:
-                parsed = cls.controls_class.model_validate(control_values)
+                parsed = cls.controls_class.model_validate(
+                    control_values, context={PARTIAL_VALUES: True}
+                )
             except Exception:  # pylint: disable=broad-except
                 # Partial control values during editing are expected; fall back
                 # to the base schema.
@@ -296,9 +304,10 @@ class Widget:
         values. It does not disable any other model or unknown-key checks.
         The validation context always carries a ``previous_values`` key here,
         so rules that need saved state can run only at this write boundary;
-        ``normalize_control_values`` and ``get_control_schema`` parse without
-        a context. Hosts pass ``previous_values`` only to overrides that
-        accept it, so an override keeping the older signature still works.
+        ``normalize_control_values`` (no context) and ``get_control_schema``
+        (``PARTIAL_VALUES`` only) carry no such key. Hosts pass
+        ``previous_values`` only to overrides that accept it, so an override
+        keeping the older signature still works.
         """
         if control_values is None:
             return []

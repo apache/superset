@@ -41,6 +41,7 @@ jobs:
       python: ${{ steps.check.outputs.python }}
       frontend: ${{ steps.check.outputs.frontend }}
       docker: ${{ steps.check.outputs.docker }}
+      docker-deps: ${{ steps.check.outputs.docker-deps }}
       is-current: ${{ steps.freshness.outputs.is-current }}
       matrix_config: ${{ steps.set_matrix.outputs.matrix_config }}
       has-secrets: ${{ steps.secrets.outputs.has-secrets }}
@@ -515,7 +516,8 @@ jobs:
         needs.setup.outputs.has-secrets &&
         (needs.setup.outputs.python == 'true' ||
          needs.setup.outputs.frontend == 'true' ||
-         needs.setup.outputs.docker == 'true')
+         needs.setup.outputs.docker == 'true' ||
+         needs.setup.outputs.docker-deps == 'true')
       }}
     runs-on: ubuntu-26.04-arm
     timeout-minutes: 60
@@ -630,14 +632,21 @@ jobs:
     # Without the Docker Hub credentials (e.g. on a fork or mirror) they can
     # publish nothing, so they are skipped there. Version-branch pushes and
     # pull_request builds only load the image to validate that it builds, so
-    # they run everywhere. setup's is-current output is always
-    # 'true' for pull_request (it bypasses the check there — a PR build has
-    # no branch tip to race against, and staleness is instead handled by
-    # cancel-in-progress on the concurrency group), and is false for push
-    # triggers superseded by a newer commit on the same branch. On master
-    # this job does not `needs` docker-build-arm64: that would wait on the
-    # whole arm64 matrix, so one failed leg would block every preset. The
-    # publish_guard step below waits on this preset's arm64 leg instead.
+    # they run everywhere. A pull request builds only when it changes the Docker
+    # files or the dependency manifests the image installs from ("docker-deps");
+    # app code is covered by the PR's other CI, and Showtime builds its own
+    # image. That also skips this job's in-image runtime checks on app-code PRs
+    # (the dev leg's `superset-init` and every leg's WebSocket /health smoke
+    # test), so a PR that breaks startup inside the image is first caught by the
+    # master build; check the latest master run of this workflow when a later PR
+    # fails there. setup's is-current output is always 'true' for pull_request
+    # (it bypasses the check there — a PR build has no branch tip to race
+    # against, and staleness is instead handled by cancel-in-progress on the
+    # concurrency group), and is false for push triggers superseded by a newer
+    # commit on the same branch. On master this job does not `needs`
+    # docker-build-arm64: that would wait on the whole arm64 matrix, so one
+    # failed leg would block every preset. The publish_guard step below waits on
+    # this preset's arm64 leg instead.
     if: >-
       ${{
         !cancelled() &&
@@ -645,9 +654,14 @@ jobs:
         (github.event_name != 'push' ||
          github.ref != 'refs/heads/master' ||
          needs.setup.outputs.has-secrets) &&
-        (needs.setup.outputs.python == 'true' ||
-         needs.setup.outputs.frontend == 'true' ||
-         needs.setup.outputs.docker == 'true')
+        (github.event_name == 'pull_request' &&
+         (needs.setup.outputs.docker == 'true' ||
+          needs.setup.outputs.docker-deps == 'true') ||
+         github.event_name != 'pull_request' &&
+         (needs.setup.outputs.python == 'true' ||
+          needs.setup.outputs.frontend == 'true' ||
+          needs.setup.outputs.docker == 'true' ||
+          needs.setup.outputs.docker-deps == 'true'))
       }}
     runs-on: ubuntu-26.04
     # Room to wait for the arm64 leg (which can queue, then run for up to 60

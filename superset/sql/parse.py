@@ -58,6 +58,7 @@ from superset.sql.dialects import (
     Databend,
     DB2,
     Dremio,
+    Firebird,
     Firebolt,
     Hana,
     OpenSearch,
@@ -203,7 +204,7 @@ SQLGLOT_DIALECTS = {
     # "dynamodb": ???
     # "elasticsearch": ???
     # "exa": ???
-    # "firebird": ???
+    "firebird": Firebird,
     "firebolt": Firebolt,
     "gsheets": Dialects.SQLITE,
     "greenplum": Dialects.POSTGRES,
@@ -1511,6 +1512,39 @@ def _deduplicate_oracle_output_names(query: exp.Expression) -> None:
             projection.set("alias", alias)
         else:
             projection.replace(exp.alias_(projection.copy(), alias))
+
+
+def _oracle_wrap_may_reject_output_names(query: exp.Expression) -> bool:
+    """
+    Whether wrapping may still hit ORA-00918 after renaming repeated names.
+
+    Qualified stars hide their output names behind the schema, and a repeated
+    unaliased expression is named after its text, so neither can be made
+    unique by `_deduplicate_oracle_output_names`. A bare `*` is left alone:
+    Oracle accepts it over a join.
+    """
+    while isinstance(query, (exp.SetOperation, exp.Subquery)):
+        query = query.this
+    if not isinstance(query, exp.Select):
+        return False
+
+    projections = query.expressions
+    if (
+        any(
+            isinstance(projection, exp.Column) and isinstance(projection.this, exp.Star)
+            for projection in projections
+        )
+        and len(projections) > 1
+    ):
+        return True
+
+    unnamed = [
+        projection.sql(dialect="oracle").upper()
+        for projection in projections
+        if _oracle_output_identifier(projection) is None
+        and not isinstance(projection, exp.Star)
+    ]
+    return len(unnamed) != len(set(unnamed))
 
 
 def _strip_db_link(name: str) -> str:
@@ -3638,6 +3672,17 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
             if self._dialect == Dialects.TSQL:
                 return
 
+            if self._dialect == Dialects.ORACLE:
+                # The derived-table wrapper rejects duplicate output names
+                # with ORA-00918, which `FETCH FIRST ... PERCENT`/`WITH TIES`
+                # accepts unwrapped. Rename repeated names the way the
+                # `ROWNUM` wrapper does; where the names can't be made
+                # unique (qualified stars, repeated unaliased expressions),
+                # preserve the restriction and let the executor cap rows.
+                if _oracle_wrap_may_reject_output_names(self._parsed):
+                    return
+                _deduplicate_oracle_output_names(self._parsed)
+
             # PERCENT, WITH TIES and expressions aren't fixed row counts. Keep
             # them intact: replacing them could enlarge a smaller result set.
             self.set_limit_value(limit, LimitMethod.WRAP_SQL)
@@ -3646,9 +3691,6 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
                 "alias",
                 exp.TableAlias(this=exp.to_identifier("__superset_limit")),
             )
-            # Keep CTEs at statement level rather than inside the derived table.
-            if cte := subquery.this.args.pop("with_", None):
-                self._parsed.set("with_", cte)
         else:
             super().cap_limit_value(limit, method)
 
@@ -3739,7 +3781,9 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
             # modifiers stay in the subquery, where ClickHouse keeps honoring
             # them: a wrapped `WITH TOTALS` query still emits its totals block,
             # and `WITH ROLLUP`/`WITH CUBE` still emit their extra rows.
-            for modifier in ("format", "settings"):
+            # Keep CTEs and top-level modifiers at statement level rather than
+            # inside the derived table.
+            for modifier in ("with_", "format", "settings"):
                 if value := inner.args.pop(modifier, None):
                     wrapper.set(modifier, value)
 
@@ -4578,6 +4622,21 @@ class SQLScript:
             self._opaque_bigquery_source
             and SQLStatement._bigquery_body_has_mutation(self._opaque_bigquery_source)
         )
+
+    def mutation_count(self) -> int:
+        """
+        Count the mutating statements in the script.
+
+        :return: The number of statements that mutate state
+        """
+        count = sum(statement.is_mutating() for statement in self.statements)
+        # ``has_mutation`` also flags an opaque BigQuery scripting body that no
+        # individual statement reports as mutating (e.g. an ``INSERT`` inside an
+        # ``IF ... END IF``). Keep the count in step with it so such a body
+        # still counts as at least one mutation and the two never contradict.
+        if count == 0 and self.has_mutation():
+            return 1
+        return count
 
     def get_client_file_transfer_commands(self) -> list[str]:
         """
