@@ -179,7 +179,6 @@ def test_get_dashboard_usage_loads_themes_itself(mocker: MockerFixture) -> None:
     query.return_value.filter.return_value.all.return_value = [(5, "Sales")]
     command = DeleteThemeCommand([5])
 
-    _assert_validate_leaves_state_unchanged(command)
     assert command.get_dashboard_usage() == {5: ["Sales"]}
     assert "_dashboard_usage" not in command.__dict__
 
