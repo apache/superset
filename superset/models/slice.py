@@ -375,13 +375,13 @@ class Slice(  # pylint: disable=too-many-public-methods
         )
 
     def clone(self) -> Slice:
-        # Carry the same content fields export/import preserves
-        # (``export_fields``): without ``query_context`` the clone is not
-        # queryable through the chart data API or reports until it is
-        # manually re-saved, and dropping the certification fields silently
-        # strips the badge. Identity and access do not carry over — the
-        # clone is a new chart with its own uuid and subjects, assigned by
-        # the caller.
+        # Carry ``query_context`` (as export/import does via
+        # ``export_fields``): without it the clone is not queryable through
+        # the chart data API or reports until it is manually re-saved.
+        # Identity, access and certification do not carry over — the clone
+        # is a new chart with its own uuid and subjects, assigned by the
+        # caller, and a copy of a certified chart is not itself certified,
+        # so inheriting the badge would mislead.
         return Slice(
             slice_name=self.slice_name,
             datasource_id=self.datasource_id,
@@ -392,8 +392,6 @@ class Slice(  # pylint: disable=too-many-public-methods
             query_context=self.query_context,
             description=self.description,
             cache_timeout=self.cache_timeout,
-            certified_by=self.certified_by,
-            certification_details=self.certification_details,
         )
 
     # The helpers below read the resolved datasource through ``getattr`` so an

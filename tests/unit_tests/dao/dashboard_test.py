@@ -1915,15 +1915,16 @@ def test_copy_dashboard_duplicate_slices_remaps_native_filters(
     assert copied_filters[0]["scope"]["excluded"] == [copied_slices["chart_2"]]
 
 
-def test_copy_dashboard_duplicate_slices_keeps_query_context_and_certification(
+def test_copy_dashboard_duplicate_slices_keeps_query_context_not_certification(
     session: Session,
 ) -> None:
-    """Cloned charts must stay queryable and keep their certification.
+    """Cloned charts must stay queryable, without inheriting certification.
 
-    ``Slice.clone()`` used to drop ``query_context`` (so the chart data API
+    ``Slice.clone()`` used to drop ``query_context``, so the chart data API
     and report execution refused the clone with "Chart has no query context
-    saved" until it was manually re-saved) and the certification fields,
-    even though export/import preserves all three. The copied ``params`` /
+    saved" until it was manually re-saved, even though export/import
+    preserves it. Certification deliberately does not carry over: a copy of
+    a certified chart is not itself certified. The copied ``params`` /
     ``query_context`` must also point at the clone's own id, not the
     source chart's, and malformed stored JSON must not fail the copy.
     """
@@ -1961,8 +1962,8 @@ def test_copy_dashboard_duplicate_slices_keeps_query_context_and_certification(
     copied = {s.slice_name: s for s in copied_dash.slices}
     clone = copied["chart_1"]
     assert clone.id != chart1.id
-    assert clone.certified_by == "Data Team"
-    assert clone.certification_details == "Verified Q4"
+    assert clone.certified_by is None
+    assert clone.certification_details is None
     assert json.loads(clone.params)["slice_id"] == clone.id
     context = json.loads(clone.query_context)
     assert context["form_data"]["slice_id"] == clone.id
