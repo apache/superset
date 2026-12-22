@@ -1482,6 +1482,39 @@ def test_update_id_refs_native_filter_scope_excluded_drops_malformed_ids() -> No
     assert native_filter["scope"]["excluded"] == [99]
 
 
+def test_remap_chart_ids_drops_booleans() -> None:
+    """
+    ``True`` and ``False`` hash and compare equal to ``1`` and ``0``, so a
+    boolean in a list of chart IDs must be dropped rather than read as chart 1
+    or chart 0.
+    """
+    from superset.commands.dashboard.importers.v1.utils import (
+        _remap_chart_ids,
+        update_id_refs,
+    )
+
+    assert _remap_chart_ids([True, False], {0: 10, 1: 11}) == []
+    assert _remap_chart_ids([True, 1, False, 0], {0: 10, 1: 11}) == [11, 10]
+
+    config = {
+        "position": {"CHART-1": {"type": "CHART", "meta": {"uuid": "u", "chartId": 1}}},
+        "metadata": {
+            "native_filter_configuration": [
+                {
+                    "scope": {"rootPath": ["ROOT_ID"], "excluded": [True, False]},
+                    "chartsInScope": [True, 1],
+                    "targets": [],
+                }
+            ],
+        },
+    }
+    fixed = update_id_refs(config, {"u": 99}, {})
+
+    native_filter = fixed["metadata"]["native_filter_configuration"][0]
+    assert native_filter["scope"]["excluded"] == []
+    assert native_filter["chartsInScope"] == [99]
+
+
 def test_update_id_refs_logs_malformed_chart_nodes_once(
     caplog: pytest.LogCaptureFixture,
 ) -> None:

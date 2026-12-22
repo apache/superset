@@ -302,11 +302,15 @@ def _remap_chart_ids(
     Each item is looked up in ``id_map`` as it is first, so an ID stored as an
     integral float (``101.0``), or as a string that matches a string position
     ``chartId``, resolves like the int does. A string that is not an old ID
-    falls back to the UUID map. Anything else, including an unhashable item,
-    is dropped.
+    falls back to the UUID map. Anything else, including a boolean or an
+    unhashable item, is dropped.
     """
     result = []
     for item in id_list:
+        # True and False hash and compare equal to 1 and 0, so they would
+        # otherwise be read as those chart IDs
+        if isinstance(item, bool):
+            continue
         try:
             new_id = id_map.get(item)
         except TypeError:
