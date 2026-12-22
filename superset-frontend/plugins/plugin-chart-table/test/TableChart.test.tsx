@@ -5276,7 +5276,7 @@ test('a column with a link URL renders links while the data stays plain', () => 
       <TableChart {...props} sticky={false} />
     </ProviderWrapper>,
   );
-  const link = screen.getAllByRole('link')[0];
+  const [link] = screen.getAllByRole('link');
   expect(link).toHaveAttribute(
     'href',
     `https://example.com/patients/${props.data[0].num}`,
