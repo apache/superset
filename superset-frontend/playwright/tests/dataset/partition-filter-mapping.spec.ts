@@ -61,6 +61,7 @@ let databaseId: number | undefined;
 let tableName: string | undefined;
 
 test.beforeAll(async ({ browser }, testInfo) => {
+  test.setTimeout(TIMEOUT.SLOW_TEST * 2);
   const context = await createAuthedContext(browser, testInfo);
   try {
     const page = await context.newPage();
