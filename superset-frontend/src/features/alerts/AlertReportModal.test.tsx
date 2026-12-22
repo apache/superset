@@ -700,7 +700,7 @@ test('explains that only successful runs count toward consecutive runs', async (
 
   expect(
     await screen.findByText(
-      'Trigger only when the comparison is met for this many runs in a row. Only successful runs are counted.',
+      'Trigger only when the comparison is met for this many runs in a row. Only successful runs are counted. Previous run results are still used if the alert condition or database is changed.',
     ),
   ).toBeInTheDocument();
 });

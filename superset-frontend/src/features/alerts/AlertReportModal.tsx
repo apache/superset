@@ -2884,7 +2884,7 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
                                 {t('Consecutive runs')}
                                 <InfoTooltip
                                   tooltip={t(
-                                    'Trigger only when the comparison is met for this many runs in a row. Only successful runs are counted.',
+                                    'Trigger only when the comparison is met for this many runs in a row. Only successful runs are counted. Previous run results are still used if the alert condition or database is changed.',
                                   )}
                                 />
                               </div>
