@@ -71,6 +71,10 @@ PATTERNS = {
         # Goldens the backend query-context parity test replays: a frontend
         # buildQuery change that regenerates them must run the Python tests.
         r"^superset-frontend/spec/queryContextParity/goldens/",
+        # Cases shared by a Python and a frontend test suite, kept in the
+        # frontend tree; a change to one must run the Python side too.
+        r"^superset-frontend/src/features/canvas/gridCases\.json$",
+        r"^superset-frontend/src/dashboard/util/tabUrlNamesCases\.json$",
         # See the note in "frontend": setup-backend/change-detector are this
         # group's own setup.
         r"^\.github/actions/",
@@ -105,6 +109,7 @@ PATTERNS = {
     # Pushes still run both legs on any "python" change.
     "db-engines": [
         r"^\.github/workflows/superset-python-presto-hive\.yml$",
+        r"^\.github/workflows/bashlib\.sh$",
         r"^\.github/actions/",
         r"^scripts/change_detector\.py$",
         r"^scripts/python_tests\.sh$",
@@ -119,6 +124,7 @@ PATTERNS = {
         r"^superset/commands/(chart/data|sql_lab)/",
         r"^superset/commands/chart/query_context_builder\.py$",
         r"^superset/commands/database/validate_sql\.py$",
+        r"^superset/databases/api\.py$",
         r"^superset/sql/",
         r"^superset/models/",
         r"^superset/connectors/",
@@ -129,7 +135,12 @@ PATTERNS = {
         r"^superset/result_set\.py$",
         r"^tests/integration_tests/(conftest|superset_test_config|sqllab_tests)\.py$",
         r"^tests/integration_tests/charts/data/",
-        r"^tests/integration_tests/fixtures/query_context\.py$",
+        # Test support the marked tests run through: example-table setup and
+        # loading, query-context builders and the SQL Lab helpers.
+        r"^tests/conftest\.py$",
+        r"^tests/(common|example_data)/",
+        r"^tests/integration_tests/(base_tests|test_app|constants)\.py$",
+        r"^tests/integration_tests/fixtures/",
         r"^tests/integration_tests/databases/api_tests\.py$",
         r"^tests/integration_tests/db_engine_specs/hive_tests\.py$",
     ],
@@ -138,6 +149,31 @@ PATTERNS = {
         r"^docker.*",
         r"^\.github/workflows/docker\.yml$",
         r"^\.grype\.yaml$",
+    ],
+    # Files outside the "docker" group that can still break an image build:
+    # the Python and npm dependency manifests the Dockerfile installs from,
+    # the build context filter, the frontend build configuration the webpack
+    # build reads, and the scripts and setup actions the docker.yml build
+    # runs through.
+    # Pull requests build images only for "docker" or "docker-deps" changes;
+    # pushes build for any python/frontend/docker/docker-deps change.
+    "docker-deps": [
+        # "^docker.*" above does not match the leading dot.
+        r"^\.dockerignore$",
+        r"^requirements/.+\.txt$",
+        r"^pyproject\.toml$",
+        r"^setup\.py$",
+        r"^MANIFEST\.in$",
+        r"^superset-core/pyproject\.toml$",
+        r"^superset-extensions-cli/pyproject\.toml$",
+        r"^superset-frontend/(.+/)?package(-lock)?\.json$",
+        r"^superset-frontend/\.npmrc$",
+        # webpack.config.js imports webpack.proxy-config.js unconditionally.
+        r"^superset-frontend/(webpack\.config|webpack\.proxy-config|babel\.config)\.js$",
+        r"^superset-frontend/tsconfig\.json$",
+        r"^superset-websocket/package(-lock)?\.json$",
+        r"^scripts/docker-(build-plan|build-extra-flags|publish-guard)\.sh$",
+        r"^\.github/actions/setup-(docker|supersetbot)/",
     ],
     # Scopes E2E's Global Async Queries suite on pull requests. Pushes run it
     # on any Python or frontend change, so a regression from outside these
@@ -161,6 +197,8 @@ PATTERNS = {
         r"^superset-core/src/superset_core/tasks/",
         r"^superset/common/query_(context|serialization)",
         r"^superset/charts/data/",
+        r"^superset/charts/schemas\.py$",
+        r"^superset/commands/chart/data/",
         r"^superset/sql_lab\.py$",
         r"^superset/sqllab/",
         r"^superset/views/base\.py$",
@@ -173,6 +211,7 @@ PATTERNS = {
         r"components/|utils/|tests/dashboard/dashboard-test-helpers\.ts$)",
         r"^superset-frontend/src/middleware/",
         r"^superset-frontend/src/utils/asyncMode\.ts$",
+        r"^superset-frontend/src/explore/exploreUtils/",
         r"^superset-frontend/src/components/Chart/",
         r"^superset-frontend/src/SqlLab/actions/",
         r"^superset-frontend/src/hooks/useTabId\.ts$",
@@ -204,6 +243,7 @@ PATTERNS = {
         r"^superset/extensions/__init__\.py$",
         r"^superset/utils/urls\.py$",
         r"^superset/views/(base|pwa_manifest)\.py$",
+        r"^tests/integration_tests/superset_test_config\.py$",
         r"^superset-frontend/package(-lock)?\.json$",
         r"^superset-frontend/webpack\.config\.js$",
         r"^superset-frontend/playwright\.config\.ts$",
@@ -213,6 +253,8 @@ PATTERNS = {
         r"^superset-frontend/src/(preamble\.ts|setup/|views/|embedded/)",
         r"^superset-frontend/src/pages/Login/",
         r"^superset-frontend/src/utils/navigationUtils\.ts$",
+        r"^superset-frontend/src/explore/exploreUtils/",
+        r"^superset-frontend/src/SqlLab/components/ResultSet/index\.tsx$",
         r"^superset-frontend/src/utils/(pathUtils|getBootstrapData)\.ts$",
         r"^superset-frontend/packages/superset-ui-core/src/connection/",
     ],

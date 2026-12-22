@@ -35,6 +35,9 @@ from superset.models.tasks import Task
 from superset.tasks.constants import ABORTABLE_STATES, ACTIVE_STATES, TERMINAL_STATES
 from superset.tasks.filters import TaskFilter
 from superset.tasks.utils import (
+    changed_on_now,
+    db_utcnow,
+    db_utcnow_sql,
     floored_status_cursor,
     get_active_dedup_key,
     get_finished_dedup_key,
@@ -124,32 +127,19 @@ class TaskDAO(BaseDAO[Task]):
         """
         return cls._apply_base_filter(db.session.query(Task.id))
 
-    # Dialect SQL for the database's current time as a naive UTC timestamp. Used
-    # so the heartbeat write and the orphan scan share one clock (the DB's) rather
-    # than the worker's and the reaper's host clocks, which can skew and cause a
-    # live task to be reaped early. None -> fall back to an app-side timestamp on
-    # unrecognized dialects (correct if hosts are NTP-synced).
-    _DB_UTCNOW_SQL = {
-        "postgresql": "timezone('UTC', now())",
-        "mysql": "UTC_TIMESTAMP()",
-        "sqlite": "CURRENT_TIMESTAMP",
-    }
-
+    # The heartbeat write and the orphan scan share one clock (the database's,
+    # see ``superset.tasks.utils.db_utcnow``) rather than the worker's and the
+    # reaper's host clocks, which can skew and cause a live task to be reaped
+    # early.
     @classmethod
     def _db_utcnow_sql(cls) -> str | None:
         """Return the dialect's naive-UTC-now SQL, or None to use an app clock."""
-        return cls._DB_UTCNOW_SQL.get(db.session.get_bind().dialect.name)
+        return db_utcnow_sql()
 
     @classmethod
     def _db_utcnow(cls) -> datetime:
         """Read the database's current time as a naive UTC datetime."""
-        if (expr := cls._db_utcnow_sql()) is None:
-            return naive_utcnow()
-        # type_coerce applies DateTime result processing so SQLite's text value is
-        # parsed into a datetime like the other drivers already return.
-        return db.session.scalar(
-            sa.select(sa.type_coerce(sa.text(expr), sa.DateTime()))
-        )
+        return db_utcnow()
 
     @classmethod
     def touch_heartbeat(cls, task_id: int) -> None:
@@ -276,7 +266,8 @@ class TaskDAO(BaseDAO[Task]):
         chart-data query tasks) so a client tracks only the work it cares about.
 
         Without a ``cursor`` this establishes a **baseline**: it returns no
-        statuses and a fresh watermark (the current server clock), so a client
+        statuses and a fresh watermark (the database clock, see
+        ``floored_status_cursor``), so a client
         gets a definitive starting point without dumping every task in the
         metastore. Subsequent calls pass that watermark back and receive only
         tasks whose ``changed_on >= cursor`` (``>=``, not ``>``, so no transition
@@ -285,7 +276,7 @@ class TaskDAO(BaseDAO[Task]):
 
         Returns the ``{uuid: {status, progress}}`` map (``progress`` is the
         0.0–1.0 percent from the task's properties, or ``None`` when unknown) plus
-        the next cursor to poll with — the server clock captured *before* the read,
+        the next cursor to poll with — the database clock captured *before* the read,
         so the watermark always advances. (Using the batch's ``max(changed_on)``
         would freeze the cursor on a task whose ``changed_on`` sits exactly at it —
         the ``>=`` bound re-delivers that row every poll, so ``max`` never moves and
@@ -302,8 +293,9 @@ class TaskDAO(BaseDAO[Task]):
 
         # Watermark for the *next* poll, captured before the read so a change
         # landing during the query is caught next time (>= is inclusive), never
-        # skipped. Same naive-local clock as ``changed_on`` (FAB AuditMixin),
-        # floored to whole seconds (see the baseline case above).
+        # skipped. Same clock (the database's, as naive UTC) that stamps
+        # ``changed_on`` on a status transition, floored to whole seconds (see
+        # the baseline case above).
         next_cursor = floored_status_cursor()
         query = cls._apply_base_filter(db.session.query(Task)).filter(
             # Task.changed_on's type is shadowed by CoreTask's bare annotation
@@ -829,6 +821,18 @@ class TaskDAO(BaseDAO[Task]):
         return preserve_subscription_state(properties, parse_properties(current_raw))
 
     @classmethod
+    def lock_row(cls, task_uuid: UUID) -> None:
+        """Lock the task row under ``FOR UPDATE``.
+
+        Taken before reading the clock that stamps ``changed_on``, so a wait on a
+        concurrent writer can't commit a stamp older than a poll cursor handed
+        out during the wait.
+        """
+        db.session.query(Task.id).filter(
+            Task.uuid == task_uuid
+        ).with_for_update().scalar()
+
+    @classmethod
     def merge_subscription_state(cls, task: Task, updates: dict[str, Any]) -> None:
         """Merge ``updates`` into the task's ``private.subscription`` namespace.
 
@@ -871,24 +875,27 @@ class TaskDAO(BaseDAO[Task]):
         payload: dict[str, Any] | None = None,
     ) -> bool:
         """
-        Perform a zero-read SQL UPDATE on properties and/or payload columns.
+        Write properties and/or payload with a targeted SQL UPDATE.
 
-        This method directly writes the provided values without reading first.
-        The caller (TaskContext) is responsible for maintaining the authoritative
-        cached state and passing complete values to write.
+        The provided values are written as given rather than merged into the
+        row's. The caller (TaskContext) is responsible for maintaining the
+        authoritative cached state and passing complete values to write.
 
         This method is designed for internal task updates (progress, is_abortable)
-        where the executor owns the state and doesn't need to read before writing.
+        where the executor owns the state and doesn't need the row's current
+        properties or payload to build what it writes.
 
-        IMPORTANT: This method only touches properties and payload columns.
-        It does NOT touch the status column, so it's safe to use concurrently
-        with operations that modify status (like abort).
+        IMPORTANT: This method only touches properties and payload columns (plus
+        ``changed_on``). It does NOT touch the status column, so it's safe to use
+        concurrently with operations that modify status (like abort).
 
-        The one exception to "zero-read" is the ``private.subscription`` subtree:
-        it is owned by the task type's subscription policy and written under the
-        submit/cancel lock, which the executor does not hold, so a complete-blob
-        write re-reads that subtree from the row (under a row lock) and carries it
-        through instead of overwriting it with the executor's pickup-time snapshot.
+        It does read before the UPDATE. Every call locks the row and reads the
+        database clock to stamp ``changed_on`` (the poll cursor's clock). A
+        properties write also re-reads the ``private.subscription`` subtree
+        under that lock: the subtree is owned by the task type's subscription
+        policy and written under the submit/cancel lock, which the executor does
+        not hold, so it is carried through instead of being overwritten with the
+        executor's pickup-time snapshot.
 
         :param task_uuid: UUID of the task to update
         :param properties: Complete properties dict to write (replaces existing,
@@ -899,7 +906,7 @@ class TaskDAO(BaseDAO[Task]):
         if properties is None and payload is None:
             return False
 
-        # Build update values dict - no reads, just write what caller provides
+        # Build update values dict from what the caller provides
         update_values: dict[str, Any] = {}
 
         if properties is not None:
@@ -907,15 +914,19 @@ class TaskDAO(BaseDAO[Task]):
             # keeping the policy-owned subscription subtree as it is on the row.
             properties = cls._with_current_subscription_state(task_uuid, properties)
             update_values["properties"] = json.dumps(properties)
+        else:
+            cls.lock_row(task_uuid)
 
         if payload is not None:
             # Write complete payload (payload column name matches attribute name)
             update_values["payload"] = json.dumps(payload)
 
-        if not update_values:
-            return False
+        # Progress is delivered by the ``status_changes`` poll too, so stamp
+        # ``changed_on`` from the poll cursor's clock (the database's) rather than
+        # the column's host-clock ``onupdate`` (see ``floored_status_cursor``).
+        update_values["changed_on"] = changed_on_now()
 
-        # Execute targeted UPDATE - zero read, just write
+        # Execute targeted UPDATE - writes the caller's values as given
         rows_updated = (
             db.session.query(Task)
             .filter(Task.uuid == task_uuid)
@@ -987,6 +998,16 @@ class TaskDAO(BaseDAO[Task]):
             # routed the completion it is waiting for.
             properties = cls._with_current_subscription_state(task_uuid, properties)
             update_values["properties"] = json.dumps(properties)
+        else:
+            cls.lock_row(task_uuid)
+
+        # ``changed_on`` is stamped explicitly from the database clock (overriding
+        # the column's host-clock ``onupdate``) so it shares a clock with the
+        # ``status_changes`` poll cursor: a worker whose clock trails the web tier
+        # can't land a completion under the cursor, where every poll would skip
+        # it (see ``floored_status_cursor``). Read after the row is locked above so a
+        # wait on that lock can't leave the stamp behind a poll in the meantime.
+        update_values["changed_on"] = changed_on_now()
 
         # Store as naive UTC (see ``naive_utcnow``), matching Task.set_status.
         if set_started_at:
