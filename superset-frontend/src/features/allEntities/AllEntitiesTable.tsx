@@ -27,6 +27,7 @@ import {
 import { EmptyState } from '@superset-ui/core/components';
 import { TagsList, type TagType } from 'src/components';
 import { SubjectPile } from 'src/features/subjects/SubjectPile';
+import { ViewersCell } from 'src/features/subjects/ViewersCell';
 import { TaggedObject, TaggedObjects } from 'src/types/TaggedObject';
 import type Subject from 'src/types/Subject';
 import { Typography } from '@superset-ui/core/components/Typography';
@@ -84,6 +85,7 @@ export default function AllEntitiesTable({
       tags: o.tags,
       editors: o.editors,
       viewers: o.viewers,
+      published: o.published,
     }));
 
     return (
@@ -142,11 +144,20 @@ export default function AllEntitiesTable({
                 {
                   Cell: ({
                     row: {
-                      original: { viewers = [] },
+                      original: { viewers = [], published },
                     },
                   }: {
-                    row: { original: { viewers?: Subject[] } };
-                  }) => <SubjectPile subjects={viewers} />,
+                    row: {
+                      original: { viewers?: Subject[]; published?: boolean };
+                    };
+                  }) =>
+                    // The tag API always sends no viewers for saved queries,
+                    // so "All users" would be wrong for them.
+                    type === 'query' ? (
+                      <SubjectPile subjects={viewers} />
+                    ) : (
+                      <ViewersCell viewers={viewers} published={published} />
+                    ),
                   Header: t('Viewers'),
                   accessor: 'viewers',
                   disableSortBy: true,

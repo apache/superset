@@ -27,6 +27,7 @@ from sqlalchemy.orm import Session  # noqa: F401
 from superset import db
 from superset.commands.base import BaseCommand
 from superset.commands.exceptions import CommandException, CommandInvalidError
+from superset.commands.importers.v1.data_loads import deferred_data_loads
 from superset.commands.importers.v1.utils import (
     load_configs,
     load_metadata,
@@ -124,7 +125,8 @@ class ImportModelsCommand(BaseCommand):
         db.session.info[ACTION_KIND_KEY] = ACTION_KIND_IMPORT
 
         try:
-            self._import(self._configs, self.overwrite, self.contents)
+            with deferred_data_loads():
+                self._import(self._configs, self.overwrite, self.contents)
         except CommandException:
             raise
         except Exception as ex:

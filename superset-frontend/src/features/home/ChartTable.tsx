@@ -46,6 +46,7 @@ import { Loading } from '@superset-ui/core/components';
 import { ErrorBoundary } from 'src/components';
 import { Icons } from '@superset-ui/core/components/Icons';
 import { navigateTo } from 'src/utils/navigationUtils';
+import { SKIP_LIST_VIEW_STATE_RESTORE } from 'src/components/ListView/useListViewStatePersistence';
 import EmptyState from './EmptyState';
 import { WelcomeTable } from './types';
 import SubMenu from './SubMenu';
@@ -228,7 +229,7 @@ function ChartTable({
                       'Yes',
                     )},value:!t))`
                   : '/chart/list/';
-              history.push(target);
+              history.push(target, SKIP_LIST_VIEW_STATE_RESTORE);
             },
           },
         ]}

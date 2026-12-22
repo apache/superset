@@ -24,6 +24,7 @@ import {
   getChartControlPanelRegistry,
   getChartMetadataRegistry,
   ChartMetadata,
+  FeatureFlag,
   VizType,
 } from '@superset-ui/core';
 import { QUERY_MODE_REQUISITES } from 'src/explore/constants';
@@ -45,7 +46,9 @@ import reducerIndex from 'spec/helpers/reducerIndex';
 import * as exploreActions from 'src/explore/actions/exploreActions';
 import * as chartActions from 'src/components/Chart/chartAction';
 import * as datasourceActions from 'src/dashboard/actions/datasources';
+import { timeRangeLimitsActions } from 'src/explore/actions/timeRangeLimitsActions';
 import type { ExplorePageState } from 'src/explore/types';
+import type { VersionHistoryState } from 'src/features/versionHistory/types';
 import ExploreViewContainer from '.';
 
 jest.doMock('@superset-ui/core', () => ({
@@ -214,6 +217,16 @@ jest.mock('../ExploreChartHeader', () => ({
 jest.mock('../SaveModal', () => ({
   __esModule: true,
   default: () => <div data-test="save-modal" />,
+}));
+
+jest.mock('src/features/versionHistory/ExploreVersionHistory', () => ({
+  __esModule: true,
+  default: () => <aside data-test="version-history-panel" />,
+}));
+
+jest.mock('src/features/versionHistory/ChartVersionPreview', () => ({
+  __esModule: true,
+  default: () => <div data-test="chart-version-preview" />,
 }));
 
 jest.mock('lodash', () => {
@@ -2124,6 +2137,260 @@ test('viz switches refetch grain support even when selections do not change', as
   }
 });
 
+const STOP_URL = 'glob:*/api/v1/chart/data/stop';
+
+const loadingChartState = (controller: AbortController) => ({
+  ...reduxState,
+  charts: {
+    1: {
+      ...reduxState.charts[1],
+      chartStatus: 'loading',
+      chartUpdateEndTime: null,
+      latestQueryId: 'running-query-id',
+      queryController: controller,
+    },
+  },
+});
+
+const stopCalls = () => fetchMock.callHistory.calls(STOP_URL);
+
+test('leaving Explore while the chart is loading stops its database query', async () => {
+  fetchMock.post(STOP_URL, { result: { stopped: true } }, { name: STOP_URL });
+  const controller = new AbortController();
+  const { unmount } = renderWithRouter({
+    initialState: loadingChartState(controller),
+  });
+  expect(await screen.findByTestId('explore-chart-panel')).toBeInTheDocument();
+
+  unmount();
+
+  expect(controller.signal.aborted).toBe(true);
+  await waitFor(() => expect(stopCalls()).toHaveLength(1));
+  const [call] = stopCalls();
+  expect(JSON.parse(call.options.body as string)).toEqual({
+    client_id: 'running-query-id',
+  });
+  expect((call.options as RequestInit).keepalive).toBe(true);
+  fetchMock.removeRoute(STOP_URL);
+});
+
+test('closing or reloading the tab while the chart is loading stops its database query', async () => {
+  fetchMock.post(STOP_URL, { result: { stopped: true } }, { name: STOP_URL });
+  const controller = new AbortController();
+  const { unmount } = renderWithRouter({
+    initialState: loadingChartState(controller),
+  });
+  expect(await screen.findByTestId('explore-chart-panel')).toBeInTheDocument();
+
+  act(() => {
+    window.dispatchEvent(new Event('pagehide'));
+  });
+
+  expect(controller.signal.aborted).toBe(true);
+  await waitFor(() => expect(stopCalls()).toHaveLength(1));
+  expect((stopCalls()[0].options as RequestInit).keepalive).toBe(true);
+
+  // The stop has already been sent; unmounting must not send it twice.
+  unmount();
+  await new Promise(resolve => setTimeout(resolve, 0));
+  expect(stopCalls()).toHaveLength(1);
+  fetchMock.removeRoute(STOP_URL);
+});
+
+test('restoring Explore from the back/forward cache re-runs a chart that pagehide stopped', async () => {
+  fetchMock.post(STOP_URL, { result: { stopped: true } }, { name: STOP_URL });
+  const triggerQuerySpy = jest.spyOn(chartActions, 'triggerQuery');
+  renderWithRouter({
+    initialState: loadingChartState(new AbortController()),
+  });
+  expect(await screen.findByTestId('explore-chart-panel')).toBeInTheDocument();
+  triggerQuerySpy.mockClear();
+
+  act(() => {
+    window.dispatchEvent(new Event('pagehide'));
+  });
+  await waitFor(() => expect(stopCalls()).toHaveLength(1));
+
+  // a pageshow that is not a bfcache restore (initial load) must not re-run
+  act(() => {
+    window.dispatchEvent(
+      new PageTransitionEvent('pageshow', { persisted: false }),
+    );
+  });
+  expect(triggerQuerySpy).not.toHaveBeenCalled();
+
+  act(() => {
+    window.dispatchEvent(
+      new PageTransitionEvent('pageshow', { persisted: true }),
+    );
+  });
+  expect(triggerQuerySpy).toHaveBeenCalledTimes(1);
+  expect(triggerQuerySpy).toHaveBeenCalledWith(true, 1);
+
+  // only once per stop
+  act(() => {
+    window.dispatchEvent(
+      new PageTransitionEvent('pageshow', { persisted: true }),
+    );
+  });
+  expect(triggerQuerySpy).toHaveBeenCalledTimes(1);
+  triggerQuerySpy.mockRestore();
+  fetchMock.removeRoute(STOP_URL);
+});
+
+test('restoring Explore from the back/forward cache does not re-run a chart that had finished', async () => {
+  const triggerQuerySpy = jest.spyOn(chartActions, 'triggerQuery');
+  renderWithRouter({
+    initialState: {
+      ...reduxState,
+      charts: {
+        1: {
+          ...reduxState.charts[1],
+          chartStatus: 'success',
+          chartUpdateEndTime: 1700000000000,
+          latestQueryId: 'finished-query-id',
+        },
+      },
+    },
+  });
+  expect(await screen.findByTestId('explore-chart-panel')).toBeInTheDocument();
+  triggerQuerySpy.mockClear();
+
+  act(() => {
+    window.dispatchEvent(new Event('pagehide'));
+    window.dispatchEvent(
+      new PageTransitionEvent('pageshow', { persisted: true }),
+    );
+  });
+
+  expect(triggerQuerySpy).not.toHaveBeenCalled();
+  triggerQuerySpy.mockRestore();
+});
+
+const stopThenRestore = async () => {
+  act(() => {
+    window.dispatchEvent(new Event('pagehide'));
+  });
+  await waitFor(() => expect(stopCalls()).toHaveLength(1));
+  act(() => {
+    window.dispatchEvent(
+      new PageTransitionEvent('pageshow', { persisted: true }),
+    );
+  });
+};
+
+test('restoring Explore from the back/forward cache does not re-run a chart whose controls have errors', async () => {
+  fetchMock.post(STOP_URL, { result: { stopped: true } }, { name: STOP_URL });
+  const triggerQuerySpy = jest.spyOn(chartActions, 'triggerQuery');
+  const loading = loadingChartState(new AbortController());
+  renderWithRouter({
+    initialState: {
+      ...loading,
+      explore: {
+        ...loading.explore,
+        controls: {
+          ...loading.explore.controls,
+          metric: {
+            value: '',
+            label: 'Metric',
+            validationErrors: ['Metric is required'],
+          },
+        },
+      },
+    },
+  });
+  try {
+    expect(
+      await screen.findByTestId('explore-chart-panel'),
+    ).toBeInTheDocument();
+    triggerQuerySpy.mockClear();
+
+    await stopThenRestore();
+
+    expect(triggerQuerySpy).not.toHaveBeenCalled();
+  } finally {
+    triggerQuerySpy.mockRestore();
+    fetchMock.removeRoute(STOP_URL);
+  }
+});
+
+test('restoring Explore from the back/forward cache hands the re-run to the time range check when limits are on', async () => {
+  fetchMock.post(STOP_URL, { result: { stopped: true } }, { name: STOP_URL });
+  const triggerQuerySpy = jest.spyOn(chartActions, 'triggerQuery');
+  // keep the held run from going out, so only the restore handler is observed
+  const runOnValidSpy = jest
+    .spyOn(timeRangeLimitsActions, 'setTimeRangeRunOnValid')
+    .mockImplementation(() => ({ type: 'TEST_NOOP' }) as never);
+  const loading = loadingChartState(new AbortController());
+  renderWithRouter({
+    initialState: {
+      ...loading,
+      explore: {
+        ...loading.explore,
+        timeRangeLimits: {
+          status: 'loaded',
+          levels: [
+            {
+              source: 'global',
+              policy: {
+                max_span: { quantity: 30, time_grain: 'P1D' },
+                max_look_back: null,
+                max_look_forward: null,
+              },
+            },
+          ],
+          timezone: 'UTC',
+          datasetId: 1,
+        },
+      },
+    },
+  });
+  try {
+    expect(
+      await screen.findByTestId('explore-chart-panel'),
+    ).toBeInTheDocument();
+    triggerQuerySpy.mockClear();
+    runOnValidSpy.mockClear();
+
+    await stopThenRestore();
+
+    expect(triggerQuerySpy).not.toHaveBeenCalled();
+    expect(runOnValidSpy).toHaveBeenCalledTimes(1);
+    expect(runOnValidSpy).toHaveBeenCalledWith('mount');
+  } finally {
+    runOnValidSpy.mockRestore();
+    triggerQuerySpy.mockRestore();
+    fetchMock.removeRoute(STOP_URL);
+  }
+});
+
+test('leaving Explore after the chart has loaded sends no stop request', async () => {
+  fetchMock.post(STOP_URL, { result: { stopped: true } }, { name: STOP_URL });
+  const { unmount } = renderWithRouter({
+    initialState: {
+      ...reduxState,
+      charts: {
+        1: {
+          ...reduxState.charts[1],
+          chartStatus: 'success',
+          chartUpdateEndTime: 1700000000000,
+          latestQueryId: 'finished-query-id',
+        },
+      },
+    },
+  });
+  expect(await screen.findByTestId('explore-chart-panel')).toBeInTheDocument();
+
+  act(() => {
+    window.dispatchEvent(new Event('pagehide'));
+  });
+  unmount();
+  await new Promise(resolve => setTimeout(resolve, 0));
+
+  expect(stopCalls()).toHaveLength(0);
+  fetchMock.removeRoute(STOP_URL);
+});
+
 test('compatibility cleanup fences pending replies on unmount', async () => {
   const fetch = jest
     .spyOn(exploreActions, 'fetchCompatibility')
@@ -2134,4 +2401,87 @@ test('compatibility cleanup fences pending replies on unmount', async () => {
   reset.mockClear();
   unmount();
   expect(reset).toHaveBeenCalledTimes(1);
+});
+
+const versionHistoryState = (
+  overrides: Partial<VersionHistoryState>,
+): VersionHistoryState => ({
+  isPanelOpen: false,
+  entityType: null,
+  include: 'all',
+  preview: null,
+  isPreviewApplying: false,
+  sessionLog: [],
+  restoreCount: 0,
+  lastRestoredEntityUuid: null,
+  chartNormalization: null,
+  ...overrides,
+});
+
+// The flag is read on every render (the lazy panel resolves after mount), so
+// it stays on for the whole test.
+const withVersionHistory = async (
+  versionHistory: Partial<VersionHistoryState>,
+  assert: (gate: HTMLElement) => Promise<void> | void,
+) => {
+  const previousFlags = window.featureFlags;
+  window.featureFlags = { [FeatureFlag.VersionHistory]: true };
+  try {
+    renderWithRouter({
+      initialState: {
+        ...reduxState,
+        versionHistory: versionHistoryState(versionHistory),
+      },
+    });
+    await assert(screen.getByTestId('explore-chart-version-history-gate'));
+  } finally {
+    window.featureFlags = previousFlags;
+  }
+};
+
+test('reserves the version history panel width on the chart column while history is open', async () => {
+  await withVersionHistory(
+    { isPanelOpen: true, entityType: 'chart' },
+    async gate => {
+      expect(
+        await screen.findByTestId('version-history-panel'),
+      ).toBeInTheDocument();
+      expect(gate).toHaveStyle({ paddingRight: '336px' });
+      expect(gate.style.minWidth).toBe('');
+      // Nothing in the column is covered, so nothing in it is disabled.
+      expect(gate).not.toHaveAttribute('inert');
+      expect(screen.getByTestId('explore-chart-panel')).toBeInTheDocument();
+    },
+  );
+});
+
+test('leaves the space to the chart preview while a version is previewed', async () => {
+  await withVersionHistory(
+    {
+      isPanelOpen: true,
+      entityType: 'chart',
+      preview: {
+        entityUuid: 'chart-uuid',
+        versionUuid: 'version-uuid',
+        transactionId: 1,
+        headline: 'Saved chart',
+        issuedAt: '2025-12-08T17:18:00',
+      },
+    },
+    async gate => {
+      expect(
+        await screen.findByTestId('chart-version-preview'),
+      ).toBeInTheDocument();
+      // ChartVersionPreview pads itself; padding the column too would double it.
+      expect(gate).not.toHaveAttribute('style');
+      expect(gate).not.toHaveAttribute('inert');
+    },
+  );
+});
+
+test('does not reserve space on the chart column while history is closed', async () => {
+  await withVersionHistory({ isPanelOpen: false }, gate => {
+    expect(gate).not.toHaveAttribute('style');
+    expect(gate).not.toHaveAttribute('inert');
+  });
 });

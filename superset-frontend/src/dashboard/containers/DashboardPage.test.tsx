@@ -47,6 +47,10 @@ import {
   UPDATE_COMPONENTS,
 } from 'src/dashboard/actions/dashboardLayout';
 import { DASHBOARD_HEADER_ID } from 'src/dashboard/util/constants';
+import {
+  parseRisonFilters,
+  RISON_UNMATCHED_DATAMASK_ID,
+} from 'src/dashboard/util/risonFilters';
 import { getUrlParam, type UrlParam } from 'src/utils/urlUtils';
 import {
   fetchFilterValue,
@@ -1807,6 +1811,72 @@ test('URL filters (?f=) skip saved selections instead of merging with them', asy
 
   await waitForHydration();
   expect(hydratedDataMask()[savedCountryMask.id]).toBeUndefined();
+});
+
+// Removing a URL Filters chip rebuilds the remaining filters from the URL, so
+// the URL has to carry the column name the routed clause was applied with.
+test('URL filters routed past a native filter are rewritten with its column name', async () => {
+  window.history.replaceState({}, '', '/?f=(NOT:(Country:USA))');
+  renderPersistingDashboard();
+
+  await waitForHydration();
+  expect(
+    hydratedDataMask()[RISON_UNMATCHED_DATAMASK_ID].extraFormData.filters,
+  ).toEqual([{ col: 'country', op: '!=', val: 'USA' }]);
+  expect(new URLSearchParams(window.location.search).get('f')).toBe(
+    '(NOT:(country:USA))',
+  );
+});
+
+const routedCountryClauses = [
+  { subject: 'country', operator: '!=', comparator: 'USA' },
+  { subject: 'country', operator: '!=', comparator: 'Canada' },
+];
+
+const urlClauses = () =>
+  parseRisonFilters(new URLSearchParams(window.location.search).get('f') ?? '');
+
+// Two routed clauses on one column both apply under the native column name, so
+// both are written back to the URL with that spelling.
+test('URL filters keep every routed clause on one column when rewritten', async () => {
+  window.history.replaceState({}, '', '/?f=(NOT:(Country:USA,country:Canada))');
+  renderPersistingDashboard();
+
+  await waitForHydration();
+  expect(
+    hydratedDataMask()[RISON_UNMATCHED_DATAMASK_ID].extraFormData.filters,
+  ).toHaveLength(2);
+  expect(urlClauses()).toHaveLength(2);
+  expect(urlClauses()).toEqual(expect.arrayContaining(routedCountryClauses));
+});
+
+// Both spellings become the native column name, which makes the clauses equal.
+test('URL filters that become the same clause are written to the URL once', async () => {
+  window.history.replaceState({}, '', '/?f=(NOT:(Country:USA,country:USA))');
+  renderPersistingDashboard();
+
+  await waitForHydration();
+  expect(urlClauses()).toEqual([
+    { subject: 'country', operator: '!=', comparator: 'USA' },
+  ]);
+});
+
+// With a clause injected into a native filter, the injected clause leaves the
+// URL and the routed clauses on the same column stay.
+test('URL filters keep routed clauses when a clause was injected', async () => {
+  window.history.replaceState(
+    {},
+    '',
+    '/?f=(Country:FR,NOT:(Country:USA,country:Canada))',
+  );
+  renderPersistingDashboard();
+
+  await waitForHydration();
+  expect(hydratedDataMask()[countryFilterConfig.id].filterState.value).toEqual([
+    'FR',
+  ]);
+  expect(urlClauses()).toHaveLength(2);
+  expect(urlClauses()).toEqual(expect.arrayContaining(routedCountryClauses));
 });
 
 test('does not save the loaded selections until the viewer changes a filter', async () => {
