@@ -47,6 +47,20 @@ assists people when migrating to a new version.
   SQL Superset executes is no longer collapsed to `%` by the driver. Saved
   queries, datasets or charts that wrote `%%` to get a single `%` (for example
   `FORMAT_DATE('%%Y', d)`) should change it to `%`.
+- PostgreSQL installs already stamped at migration `88a01c781622`
+  (`ix_ab_user_lower_username`), including 7.0.0rc1 to rc3, may have kept an
+  INVALID index if an earlier concurrent build of it failed and `db upgrade` was
+  re-run. Alembic won't run that migration again, so check by hand with
+  `SELECT indexrelid::regclass FROM pg_index WHERE NOT indisvalid`, while no
+  `superset db upgrade` is in progress (an index whose concurrent build is
+  still running also shows as not valid). If `ix_ab_user_lower_username` is
+  listed, run `DROP INDEX CONCURRENTLY ix_ab_user_lower_username` and then
+  `CREATE INDEX CONCURRENTLY ix_ab_user_lower_username ON ab_user (lower(username))`.
+  Both statements must run outside a transaction block, one at a time with
+  autocommit on, so turn off any client setting that opens a transaction
+  automatically. If the metadata tables aren't on the default `search_path`,
+  use the schema-qualified name the check prints in the `DROP`, and
+  `ON <schema>.ab_user` in the `CREATE`.
 - Import failures on the chart, dataset, database and saved-query
   `/api/v1/*/import/` endpoints, and for annotation layers imported as part of
   one of those bundles, are reported the way dashboard imports have been since
