@@ -27,10 +27,11 @@ real-DB behaviour is exercised in the chart integration suite.
 from __future__ import annotations
 
 from typing import Any
-from unittest.mock import MagicMock, patch
+from unittest.mock import call, MagicMock, patch
 from uuid import uuid4
 
 import pytest
+from sqlalchemy_continuum import version_class
 
 from superset.commands.chart.restore_version import RestoreChartVersionCommand
 from superset.commands.dashboard.restore_version import RestoreDashboardVersionCommand
@@ -44,16 +45,35 @@ _COMMAND_CLASSES = [
 ]
 
 
-def _self_returning_query(mock_db: MagicMock) -> MagicMock:
+def _self_returning_query(
+    mock_db: MagicMock, entity: MagicMock | None = None
+) -> tuple[MagicMock, MagicMock]:
     """Wire ``db.session.query(...)`` so the ``populate_existing().filter_by()
     .with_for_update()`` chain returns the query object itself, and hand back
-    that object so a test can set ``one_or_none`` and assert the calls."""
+    that object so a test can set ``one_or_none`` and assert the calls.
+
+    The base also fetches the target snapshot once through
+    ``query(version_cls).filter(...).one_or_none()`` and hands it to the
+    identity check and the engine. Give that snapshot the live entity's own
+    identity so the check is a no-op here (the restore does not move the
+    entity); the refusal itself is covered in
+    test_base_restore_version_command. The snapshot is returned alongside
+    the query so a test can assert it is what the engine received."""
     query = mock_db.session.query.return_value
     query.populate_existing.return_value = query
     query.enable_eagerloads.return_value = query
     query.filter_by.return_value = query
     query.with_for_update.return_value = query
-    return query
+    snapshot = MagicMock()
+    snapshot.operation_type = 1
+    if entity is not None:
+        snapshot.slug = entity.slug
+        snapshot.database_id = entity.database_id
+        snapshot.catalog = entity.catalog
+        snapshot.schema = entity.schema
+        snapshot.table_name = entity.table_name
+    query.filter.return_value.one_or_none.return_value = snapshot
+    return query, snapshot
 
 
 @pytest.mark.parametrize("command_cls", _COMMAND_CLASSES)
@@ -77,13 +97,24 @@ def test_do_restore_reads_the_entity_under_a_row_lock(
         ),
         patch("superset.commands.version_restore.restore_version") as mock_restore,
     ):
-        query = _self_returning_query(mock_db)
+        query, snapshot = _self_returning_query(mock_db, entity)
         query.one_or_none.return_value = entity
         result: Any = MagicMock()
         mock_restore.return_value = result
         assert cmd._do_restore() is result
 
-    mock_db.session.query.assert_called_once_with(cmd.model_cls)
+    # Two queries: the locking read of the live row, then the single
+    # snapshot fetch whose row is shared by the identity check and the
+    # restore engine (neither re-queries it).
+    assert mock_db.session.query.call_args_list == [
+        call(cmd.model_cls),
+        call(version_class(cmd.model_cls)),
+    ]
+    query.filter.assert_called_once()
+    query.filter.return_value.one_or_none.assert_called_once_with()
+    mock_restore.assert_called_once_with(
+        cmd.model_cls, cmd._uuid, 5, entity=entity, target_version=snapshot
+    )
     query.populate_existing.assert_called_once_with()
     # Eager loaders MUST be disabled before FOR UPDATE: a ``lazy="subquery"``
     # relationship (e.g. Slice.table) otherwise emits ``SELECT DISTINCT …
@@ -140,7 +171,7 @@ def test_do_restore_reads_before_resolving_and_reverting(app_context: None) -> N
             side_effect=_restore,
         ),
     ):
-        query = _self_returning_query(mock_db)
+        query, _snapshot = _self_returning_query(mock_db, entity)
         query.one_or_none.side_effect = _read
         cmd._do_restore()
 
@@ -161,7 +192,7 @@ def test_do_restore_maps_missing_row_to_not_found(app_context: None) -> None:
         patch.object(cmd, "validate", return_value=entity),
         patch("superset.commands.version_restore.db") as mock_db,
     ):
-        query = _self_returning_query(mock_db)
+        query, _snapshot = _self_returning_query(mock_db, entity)
         query.one_or_none.return_value = None
         with pytest.raises(cmd.not_found_exc):
             cmd._do_restore()

@@ -67,7 +67,15 @@ def restore_doubles(
     mocker.patch.object(security_manager, "is_guest_user", return_value=False)
 
     entity: SimpleNamespace = SimpleNamespace(
-        id=1, uuid=UUID(ENTITY_UUID), json_metadata=None, extra=None
+        id=1,
+        uuid=UUID(ENTITY_UUID),
+        json_metadata=None,
+        extra=None,
+        slug="live-slug",
+        database_id=1,
+        catalog=None,
+        schema="public",
+        table_name="live_table",
     )
     mocker.patch.object(BaseRestoreVersionCommand, "validate", return_value=entity)
     for command_cls in COMMANDS.values():
@@ -78,6 +86,19 @@ def restore_doubles(
         getattr(query, step).return_value = query
     query.with_for_update.return_value = query
     query.one_or_none.return_value = entity
+    # The base fetches the target snapshot once through
+    # filter(...).one_or_none() and hands it to the identity check and
+    # the engine. Give it the live entity's own identity so the check
+    # is a no-op here (the restore does not move the entity); the
+    # refusal itself is covered in test_base_restore_version_command.
+    query.filter.return_value.one_or_none.return_value = SimpleNamespace(
+        operation_type=1,
+        slug=entity.slug,
+        database_id=entity.database_id,
+        catalog=entity.catalog,
+        schema=entity.schema,
+        table_name=entity.table_name,
+    )
     mocker.patch(
         "superset.commands.version_restore.resolve_version", return_value=(0, 5)
     )
