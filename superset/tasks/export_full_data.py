@@ -39,13 +39,14 @@ import contextlib
 import logging
 import os
 import tempfile
+import threading
 import uuid
 from contextlib import nullcontext
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from celery.exceptions import SoftTimeLimitExceeded
-from flask import current_app, has_request_context
+from flask import current_app, Flask, has_request_context
 from flask_babel import lazy_gettext as _
 from flask_babel.speaklater import LazyString
 
@@ -246,6 +247,48 @@ def _resolve_user(user_id: int) -> Any:
     return user
 
 
+def _soft_time_limit(task: Any) -> float:
+    """The soft limit, in seconds, this run will actually be stopped at.
+
+    ``request.timelimit`` carries ``(hard, soft)`` when the caller or the
+    worker overrode the task's own limits, with either entry possibly unset.
+    """
+    limits = getattr(task.request, "timelimit", None)
+    soft = limits[1] if limits and len(limits) > 1 else None
+    if not soft:
+        soft = getattr(task, "soft_time_limit", None)
+    return float(soft or DEFAULT_SOFT_TIME_LIMIT)
+
+
+def _cancel_export_query(
+    source: FullExportSource, user_id: int, app: Flask, done: threading.Event
+) -> None:
+    """Stop the export's warehouse query on behalf of whoever gave up.
+
+    Closing the connection as the stack unwinds does not stop the query on
+    every engine, and the export itself cannot do this: when its time runs out
+    it may be waiting on the warehouse or suspended inside the writer, and an
+    exception raised in either place reaches neither.
+
+    Runs as the requester and inside a request context, which a per-user OAuth2
+    or impersonating connection needs to open the fresh connection the cancel
+    is sent on. Called from a worker thread as well as from the task's own
+    soft-limit handler, so it pushes contexts of its own rather than assuming
+    the caller's.
+
+    ``done`` keeps the two paths from both cancelling. It is set without
+    locking: the race only costs a second cancel of a session that is already
+    gone, which the engine declines and the call logs.
+    """
+    if done.is_set():
+        return
+    done.set()
+    with contextlib.suppress(Exception):
+        with app.app_context(), app.test_request_context():
+            with override_user(_resolve_user(user_id), force=True):
+                source.command.cancel_running_query()
+
+
 @celery_app.task(
     name="export_full_data",
     bind=True,
@@ -286,6 +329,8 @@ def export_full_data(  # noqa: C901  # pylint: disable=too-many-locals,too-many-
     tmp_path: str | None = None
     rows_written = 0
     bytes_written = 0
+    cancelled = threading.Event()
+    cancel_timer: threading.Timer | None = None
 
     user_email: str | None = None
 
@@ -367,6 +412,26 @@ def export_full_data(  # noqa: C901  # pylint: disable=too-many-locals,too-many-
             # its RLS rules changed.
             source.command.validate()
 
+            # Celery delivers the soft limit as a signal, and a Python signal
+            # handler only runs between bytecodes: a worker blocked inside the
+            # driver waiting on the warehouse does not see it until the
+            # statement returns. A query that produces no rows before the hard
+            # limit is therefore killed outright, with nothing having asked the
+            # warehouse to stop. This timer fires on a thread of its own, which
+            # nothing blocks, and the cancel it sends is what makes the
+            # driver's call return at all.
+            cancel_timer = threading.Timer(
+                max(
+                    _soft_time_limit(self)
+                    - (datetime.now() - started_at).total_seconds(),
+                    0,
+                ),
+                _cancel_export_query,
+                args=(source, user_id, current_app._get_current_object(), cancelled),  # noqa: SLF001  # pylint: disable=protected-access
+            )
+            cancel_timer.daemon = True
+            cancel_timer.start()
+
             file_descriptor, tmp_path = tempfile.mkstemp(
                 suffix=f".{export_format.extension}", prefix=f"full-export-{job_id}-"
             )
@@ -433,30 +498,22 @@ def export_full_data(  # noqa: C901  # pylint: disable=too-many-locals,too-many-
         logger.warning(
             "Full data export %s timed out after %s rows", job_id, rows_written
         )
-        if source is not None:
-            # Closing the connection as the stack unwinds does not stop the
-            # query on every engine. Cancelled from here rather than inside
-            # the export: when the limit fires the export may be waiting on
-            # the warehouse or suspended while the writer works, and an
-            # exception raised here reaches neither.
-            #
-            # The requester and a request context are established again for
-            # it: this runs after both have exited, and cancelling opens a
-            # fresh connection -- which on a per-user OAuth2 or impersonating
-            # connection is refused without them.
-            with contextlib.suppress(Exception):
-                with (
-                    override_user(_resolve_user(user_id), force=True),
-                    nullcontext()
-                    if has_request_context()
-                    else current_app.test_request_context(),
-                ):
-                    source.command.cancel_running_query()
+        # Recorded before the cancel below: cancelling opens a fresh warehouse
+        # connection, and a connect that stalls past the minute left before the
+        # hard limit would leave the job reading "running" to its poller, with
+        # no email sent. The timer armed above has usually cancelled already.
         settle_failure(
             "timeout",
             str(_TIMEOUT_FAILURE_MESSAGE),
             str(_TIMEOUT_FAILURE_MESSAGE),
         )
+        if source is not None:
+            _cancel_export_query(
+                source,
+                user_id,
+                current_app._get_current_object(),  # noqa: SLF001  # pylint: disable=protected-access
+                cancelled,
+            )
         raise
     except Exception as ex:
         logger.exception("Full data export %s failed", job_id)
@@ -468,6 +525,8 @@ def export_full_data(  # noqa: C901  # pylint: disable=too-many-locals,too-many-
         )
         raise
     finally:
+        if cancel_timer is not None:
+            cancel_timer.cancel()
         if lock_params is not None:
             release_lock(lock_params, lock_token)
         if tmp_path and os.path.exists(tmp_path):

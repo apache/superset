@@ -19,14 +19,15 @@
 from __future__ import annotations
 
 import os
+import threading
 import uuid
 from types import SimpleNamespace
-from typing import Any, Iterator
+from typing import Any, Callable, Iterator
 from unittest.mock import MagicMock, patch
 
 import pytest
 from celery.exceptions import SoftTimeLimitExceeded
-from flask import current_app
+from flask import current_app, g, has_request_context
 from pytest_mock import MockerFixture
 
 from superset.data_export.sources import FullExportSource, KIND_CHART
@@ -55,11 +56,27 @@ class FakeCommand:
         self.error = error
         self.progress: Any = None
         self.validated = False
+        # What each cancel saw, so a test can tell a cancel that ran as the
+        # requester inside a request context from one that merely ran.
+        self.cancels: list[dict[str, Any]] = []
+        self.on_cancel: Callable[[], None] | None = None
+        self.stream_factory: Callable[[], Iterator[str]] | None = None
 
     def validate(self) -> None:
         self.validated = True
 
+    def cancel_running_query(self) -> bool:
+        self.cancels.append(
+            {"user": g.get("user"), "request_context": has_request_context()}
+        )
+        if self.on_cancel is not None:
+            self.on_cancel()
+        return True
+
     def run(self) -> Any:
+        if self.stream_factory is not None:
+            return self.stream_factory
+
         def stream() -> Iterator[str]:
             if self.error is not None:
                 raise self.error
@@ -337,6 +354,82 @@ def test_a_timeout_tells_the_requester_the_export_was_stopped(
     )
     message = worker["links"].mark_export_failed.call_args.args[1]
     assert "took too long" in message
+
+
+def test_a_timed_out_export_cancels_its_warehouse_query(
+    worker: dict[str, Any],
+) -> None:
+    """Closing the connection as the stack unwinds does not stop the query on
+    every engine, so the export's own session has to be killed by name -- as
+    the requester and inside a request context, without which a per-user OAuth2
+    connection refuses the fresh connection the cancel is sent on."""
+    worker["command"].error = SoftTimeLimitExceeded()
+
+    with pytest.raises(SoftTimeLimitExceeded):
+        _run()
+
+    assert worker["command"].cancels == [
+        {"user": worker["user"], "request_context": True}
+    ]
+
+
+def test_a_timeout_records_the_failure_before_it_cancels(
+    worker: dict[str, Any],
+) -> None:
+    """Cancelling opens a fresh warehouse connection, and a connect that
+    stalls past the minute left before the hard limit would leave the job
+    reading "running" to its poller with no email sent."""
+    order: list[str] = []
+    worker["links"].mark_export_failed.side_effect = lambda *a, **k: order.append(
+        "recorded"
+    )
+    worker["command"].on_cancel = lambda: order.append("cancelled")
+    worker["command"].error = SoftTimeLimitExceeded()
+
+    with pytest.raises(SoftTimeLimitExceeded):
+        _run()
+
+    assert order == ["recorded", "cancelled"]
+
+
+def test_a_query_blocked_past_the_soft_limit_is_still_cancelled(
+    worker: dict[str, Any], mocker: MockerFixture
+) -> None:
+    """Celery raises the soft limit from a signal handler, which only runs
+    between bytecodes: a worker blocked inside the driver waiting on the
+    warehouse never sees it, so a query that returns no rows before the hard
+    limit would be killed with nothing asking the warehouse to stop. The
+    cancel has to arrive from a thread the driver does not block."""
+    command = worker["command"]
+    released = threading.Event()
+    command.on_cancel = released.set
+
+    def blocked() -> Iterator[str]:
+        # Stands in for a driver call that has not returned: no Python
+        # bytecode of ours runs here for a signal handler to interleave with.
+        assert released.wait(timeout=10), "the query was never cancelled"
+        yield "a,b\n"
+
+    command.stream_factory = blocked
+    mocker.patch(f"{MODULE}._soft_time_limit", return_value=0.05)
+
+    _run()
+
+    assert command.cancels, "the blocked query was never cancelled"
+
+
+def test_the_query_is_cancelled_once_however_many_paths_reach_it(
+    worker: dict[str, Any], mocker: MockerFixture
+) -> None:
+    """The timer and the soft-limit handler both cancel; a session that is
+    already gone must not be cancelled twice."""
+    mocker.patch(f"{MODULE}._soft_time_limit", return_value=0)
+    worker["command"].error = SoftTimeLimitExceeded()
+
+    with pytest.raises(SoftTimeLimitExceeded):
+        _run()
+
+    assert len(worker["command"].cancels) == 1
 
 
 def test_a_failure_landing_after_the_upload_keeps_the_download_link(
