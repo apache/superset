@@ -1202,6 +1202,12 @@
             "format": "uuid",
             "nullable": true,
             "type": "string"
+          },
+          "viewers": {
+            "items": {
+              "$ref": "#/components/schemas/CanvasRestApi.get_list.Subject1"
+            },
+            "type": "array"
           }
         },
         "required": [
@@ -1210,6 +1216,25 @@
         "type": "object"
       },
       "CanvasRestApi.get_list.Subject": {
+        "properties": {
+          "id": {
+            "type": "integer"
+          },
+          "label": {
+            "maxLength": 255,
+            "type": "string"
+          },
+          "type": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "label",
+          "type"
+        ],
+        "type": "object"
+      },
+      "CanvasRestApi.get_list.Subject1": {
         "properties": {
           "id": {
             "type": "integer"

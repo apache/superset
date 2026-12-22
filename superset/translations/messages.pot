@@ -35,6 +35,10 @@ msgstr ""
 "Generated-By: Babel 2.17.0\n"
 
 #, python-format
+msgid "Changed access to: %s"
+msgstr ""
+
+#, python-format
 msgid "Column %(column)s: invalid python_date_format for this database. Use an ISO 8601 format such as %%Y-%%m-%%d or an epoch format"
 msgstr ""
 
@@ -7116,6 +7120,9 @@ msgid "Editor"
 msgstr ""
 
 msgid "Editors"
+msgstr ""
+
+msgid "Editors is a list of subjects who can alter the canvas. Searchable by name."
 msgstr ""
 
 msgid "Editors is a list of subjects who can alter the dashboard."
@@ -15092,6 +15099,9 @@ msgstr ""
 msgid "Share"
 msgstr ""
 
+msgid "Share canvas"
+msgstr ""
+
 msgid "Share chart by email"
 msgstr ""
 
@@ -15383,6 +15393,9 @@ msgstr ""
 
 #, python-format
 msgid "Showing %s of %s items"
+msgstr ""
+
+msgid "Showing access as it was last loaded"
 msgstr ""
 
 msgid "Shows a list of all series available at that point in time"
@@ -16513,6 +16526,9 @@ msgstr ""
 
 #, python-format
 msgid "The canvas will be restored to %s."
+msgstr ""
+
+msgid "The canvas' current access could not be read, so this may be out of date. Reopen to try again."
 msgstr ""
 
 #, python-format
@@ -17681,6 +17697,10 @@ msgid "There was an issue cancelling the task: %s"
 msgstr ""
 
 #, python-format
+msgid "There was an issue changing access to %s: %s"
+msgstr ""
+
+#, python-format
 msgid "There was an issue creating the canvas: %s"
 msgstr ""
 
@@ -17801,6 +17821,10 @@ msgstr ""
 
 #, python-format
 msgid "There was an issue fetching your saved queries: %s"
+msgstr ""
+
+#, python-format
+msgid "There was an issue loading access for %s: %s"
 msgstr ""
 
 #, python-format
@@ -19849,6 +19873,9 @@ msgid "Viewers"
 msgstr ""
 
 msgid "Viewers cannot be added while the ENABLE_VIEWERS feature flag is disabled"
+msgstr ""
+
+msgid "Viewers is a list of subjects who can view the canvas. Editors and admins can always view it."
 msgstr ""
 
 msgid "Viewers is a list of subjects who can view the dashboard. If no viewers are defined, the dashboard is accessible to all users with appropriate datasource permissions."
