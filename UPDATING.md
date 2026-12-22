@@ -77,8 +77,7 @@ assists people when migrating to a new version.
   (`dictGet` and its variants, `dictHas`, `dictIsIn`) are outside this check: a
   dictionary is an object defined on the ClickHouse server, not a table
   registered as a dataset, so there is no dataset to match it to. It is read
-  with the grants of the database connection, which are the same for every
-  viewer.
+  with the grants of the database connection.
 - GTF tasks (`/api/v1/task/`) now store `changed_on` as naive UTC, like
   `started_at` and `ended_at`, instead of the writing host's local time. It is
   read from the metastore's clock. `created_on` is unchanged. On hosts whose time zone
