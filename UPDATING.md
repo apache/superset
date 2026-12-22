@@ -60,9 +60,9 @@ assists people when migrating to a new version.
   sub-query: `x IN table`, `x IN (table)` with a single name in the parentheses,
   the function spellings of `IN` such as `notIn(x, table)` and
   `globalIn(x, table)`, `joinGet(table, ...)` and
-  `hasColumnInTable(..., 'database', 'table', 'column')`. So does a table
-  function after `IN`, such as `x IN remote(...)`, `x IN numbers(10)` or
-  `notIn(x, url(...))`. This applies whether or not
+  `hasColumnInTable(..., 'database', 'table', 'column')`. So does one of
+  ClickHouse's documented table functions after `IN`, such as
+  `x IN remote(...)`, `x IN numbers(10)` or `notIn(x, url(...))`. This applies whether or not
   `ALLOW_ADHOC_SUBQUERY` is enabled, and to calculated columns and metrics saved
   on a dataset as well. With the flag off, which is the default, such an
   expression is refused with "Custom SQL fields cannot contain sub-queries";
@@ -70,13 +70,15 @@ assists people when migrating to a new version.
   or of several names, such as `x IN (1, 2)` or `x IN (a, b)`, is unaffected.
   `x IN (y)` with a single column name is read as a table; write `x = y`. To
   keep reading a table this way, enable `ALLOW_ADHOC_SUBQUERY` and write
-  `x IN (SELECT ... FROM table)`. A table function after `IN` and
-  `hasColumnInTable` are refused with the flag on as well, since neither names
-  its table in a `FROM` clause. `x IN tuple(...)`, `x IN array(...)` and other
+  `x IN (SELECT ... FROM table)`. In a chart's custom SQL, a
+  table function after `IN` and `hasColumnInTable` are refused with the flag on
+  as well, since neither names its table in a `FROM` clause. `x IN tuple(...)`, `x IN array(...)` and other
   function calls that build a value are unaffected. Dictionary reads
   (`dictGet` and its variants, `dictHas`, `dictIsIn`) are outside this check: a
-  dictionary is defined on the ClickHouse server and is not a table a dataset
-  can cover, so access to it is governed by ClickHouse grants.
+  dictionary is an object defined on the ClickHouse server, not a table
+  registered as a dataset, so there is no dataset to match it to. It is read
+  with the grants of the database connection, which are the same for every
+  viewer.
 - GTF tasks (`/api/v1/task/`) now store `changed_on` as naive UTC, like
   `started_at` and `ended_at`, instead of the writing host's local time. It is
   read from the metastore's clock. `created_on` is unchanged. On hosts whose time zone
