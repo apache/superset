@@ -45,6 +45,19 @@ assists people when migrating to a new version.
   request may send no other filter clause. An embedded
   integration that builds its own chart-data payloads with SQL of its own gets
   a 403; save the SQL on a chart or native filter on the dashboard instead.
+
+- GTF tasks (`/api/v1/task/`) now store `changed_on` as naive UTC, like
+  `started_at` and `ended_at`, instead of the writing host's local time. It is
+  read from the metastore's clock. `created_on` is unchanged. On hosts whose time zone
+  isn't UTC, a task's `changed_on` in the API now differs from earlier values
+  by the host's UTC offset. The async status poll compares it with a cursor in
+  the same convention, so web and worker hosts in different time zones agree.
+  Existing rows are not converted. With `GLOBAL_TASK_FRAMEWORK` enabled on hosts
+  whose time zone isn't UTC, drain the workers before upgrading the web tier:
+  until the UTC offset has passed, a poll can miss a completion written by a
+  worker that isn't upgraded yet (west of UTC) or return recently finished tasks
+  again (east of UTC), and sorting tasks by `changed_on` is off across the
+  upgrade. Hosts on UTC are unaffected.
 - Datasource-info responses add optional `capabilities.operations` metadata.
   An absent list preserves legacy behavior; an empty list explicitly declares
   no host operations. Existing sample, drill-to-detail and ad-hoc metric flags
@@ -56,6 +69,20 @@ assists people when migrating to a new version.
   SQL Superset executes is no longer collapsed to `%` by the driver. Saved
   queries, datasets or charts that wrote `%%` to get a single `%` (for example
   `FORMAT_DATE('%%Y', d)`) should change it to `%`.
+- PostgreSQL installs already stamped at migration `88a01c781622`
+  (`ix_ab_user_lower_username`), including 7.0.0rc1 to rc3, may have kept an
+  INVALID index if an earlier concurrent build of it failed and `db upgrade` was
+  re-run. Alembic won't run that migration again, so check by hand with
+  `SELECT indexrelid::regclass FROM pg_index WHERE NOT indisvalid`, while no
+  `superset db upgrade` is in progress (an index whose concurrent build is
+  still running also shows as not valid). If `ix_ab_user_lower_username` is
+  listed, run `DROP INDEX CONCURRENTLY ix_ab_user_lower_username` and then
+  `CREATE INDEX CONCURRENTLY ix_ab_user_lower_username ON ab_user (lower(username))`.
+  Both statements must run outside a transaction block, one at a time with
+  autocommit on, so turn off any client setting that opens a transaction
+  automatically. If the metadata tables aren't on the default `search_path`,
+  use the schema-qualified name the check prints in the `DROP`, and
+  `ON <schema>.ab_user` in the `CREATE`.
 - Import failures on the chart, dataset, database and saved-query
   `/api/v1/*/import/` endpoints, and for annotation layers imported as part of
   one of those bundles, are reported the way dashboard imports have been since
