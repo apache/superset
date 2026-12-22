@@ -232,9 +232,10 @@ function fakeGitHub({
   after = [CONFIG_CHANGE],
   runs = [OLD_HEAD],
   statuses = { [OLD_HEAD]: [applied(47531)] },
+  authorPermission = 'read',
   fail = null,
 } = {}) {
-  const calls = { compare: [], statuses: [] };
+  const calls = { compare: [], statuses: [], permission: [] };
   const github = {
     graphql: async () => {
       if (fail === 'graphql') throw new Error('graphql down');
@@ -273,6 +274,11 @@ function fakeGitHub({
         },
       },
       repos: {
+        getCollaboratorPermissionLevel: async ({ username }) => {
+          calls.permission.push(username);
+          if (fail === 'permission') throw new Error('permission down');
+          return { data: { permission: authorPermission } };
+        },
         listCommitStatusesForRef: async ({ ref }) => {
           calls.statuses.push(ref);
           if (fail === 'statuses') throw new Error('statuses down');
@@ -294,7 +300,8 @@ function fakeGitHub({
 
 const quietCore = { info() {}, warning() {} };
 // `reviewer` is on the wiki's reviewer list for both holds; so is `author`,
-// which must not let the PR's author clear a hold on their own PR.
+// which must not let a PR author without write access clear a hold on their
+// own PR.
 const REVIEWERS = new Map([
   ['hold:audit-config', ['reviewer', 'author']],
   ['hold:audit-gha', ['reviewer']],
@@ -385,6 +392,14 @@ test('removedHolds: the latest removal decides', async () => {
   assert.deepEqual(await removedHoldsFor(github), []);
 });
 
+test('removedHolds: a later non-committer author removal replaces a reviewer removal', async () => {
+  const { github, calls } = fakeGitHub({
+    removals: [['hold:audit-config'], ['hold:audit-config', 'User', '2026-12-14T21:00:00Z', 'author']],
+  });
+  assert.deepEqual(await removedHoldsFor(github), []);
+  assert.deepEqual(calls.permission, ['author']);
+});
+
 test('removedHolds: no push since the removal leaves the hold off without a compare', async () => {
   const { github, calls } = fakeGitHub({
     removals: [['hold:audit-config']],
@@ -426,10 +441,38 @@ test('removedHolds: only a marker for this PR, set by the removal, counts as lab
   assert.deepEqual(await removedHoldsFor(github), []);
 });
 
-test('removedHolds: a hold the PR author removed comes back', async () => {
-  const { github, calls } = fakeGitHub({ removals: [['hold:audit-config', 'User', REMOVED_AT, 'author']] });
+test('removedHolds: a hold a non-committer PR author removed comes back', async () => {
+  for (const options of [{ authorPermission: 'read' }, { authorPermission: 'none' }, { fail: 'permission' }]) {
+    const { github, calls } = fakeGitHub({ removals: [['hold:audit-config', 'User', REMOVED_AT, 'author']], ...options });
+    assert.deepEqual(await removedHoldsFor(github), []);
+    assert.deepEqual(calls.permission, ['author']);
+    assert.deepEqual(calls.compare, []);
+  }
+});
+
+test('removedHolds: a hold a committer PR author removed stays off', async () => {
+  for (const authorPermission of ['write', 'admin']) {
+    const { github, calls } = fakeGitHub({
+      removals: [['hold:audit-config', 'User', REMOVED_AT, 'author'], ['hold:audit-gha', 'User', REMOVED_AT, 'author']],
+      authorPermission,
+    });
+    assert.deepEqual(await removedHoldsFor(github), ['hold:audit-config', 'hold:audit-gha']);
+    // One permission lookup per pass, however many holds the author removed.
+    assert.deepEqual(calls.permission, ['author']);
+  }
+  // Their own PR's change under the hold's paths still brings it back.
+  const { github } = fakeGitHub({
+    removals: [['hold:audit-config', 'User', REMOVED_AT, 'author']],
+    authorPermission: 'write',
+    after: [{ ...CONFIG_CHANGE, patch: `${CONFIG_CHANGE.patch}\n+NEW = 3` }],
+  });
   assert.deepEqual(await removedHoldsFor(github), []);
-  assert.deepEqual(calls.compare, []);
+});
+
+test('removedHolds: a reviewer removal needs no permission lookup', async () => {
+  const { github, calls } = fakeGitHub({ removals: [['hold:audit-config']] });
+  assert.deepEqual(await removedHoldsFor(github), ['hold:audit-config']);
+  assert.deepEqual(calls.permission, []);
 });
 
 test('removedHolds: a line moved to another function brings it back', async () => {
@@ -449,21 +492,34 @@ for (const fail of ['graphql', 'runs', 'statuses', 'compare']) {
 }
 
 test('removedHolds: a hold removed by someone not on its reviewer list comes back', async () => {
-  const { github, calls } = fakeGitHub({ removals: [['hold:audit-config', 'User', REMOVED_AT, 'stranger']] });
+  // Write access counts for the PR's author only, so it is not looked up.
+  const { github, calls } = fakeGitHub({ removals: [['hold:audit-config', 'User', REMOVED_AT, 'stranger']], authorPermission: 'write' });
   assert.deepEqual(await removedHoldsFor(github), []);
   assert.deepEqual(calls.compare, []);
+  assert.deepEqual(calls.permission, []);
   // Handles on the wiki are lowercase; the login's case does not matter.
   const mixedCase = fakeGitHub({ removals: [['hold:audit-config', 'User', REMOVED_AT, 'Reviewer']] }).github;
   assert.deepEqual(await removedHoldsFor(mixedCase), ['hold:audit-config']);
-  // A section with no reviewers listed can't be cleared.
+  // A section with no reviewers listed can be cleared only by an author
+  // with write access.
   const unlisted = fakeGitHub({ removals: [['hold:audit-config']] }).github;
   assert.deepEqual(await removedHoldsFor(unlisted, new Map()), []);
+  const ownPr = fakeGitHub({ removals: [['hold:audit-config', 'User', REMOVED_AT, 'author']], authorPermission: 'write' }).github;
+  assert.deepEqual(await removedHoldsFor(ownPr, new Map()), ['hold:audit-config']);
 });
 
-test('mayClear: a listed reviewer who is not the author, and only a person', () => {
+test('mayClear: a listed reviewer or an author with write access, and only a person', () => {
   const user = login => ({ __typename: 'User', login });
   assert.equal(wiki.mayClear(REVIEWERS, 'hold:audit-config', user('Reviewer'), 'author'), true);
+  // The author: write access decides, whether or not the wiki lists them.
   assert.equal(wiki.mayClear(REVIEWERS, 'hold:audit-config', user('author'), 'Author'), false);
+  assert.equal(wiki.mayClear(REVIEWERS, 'hold:audit-config', user('author'), 'Author', false), false);
+  assert.equal(wiki.mayClear(REVIEWERS, 'hold:audit-config', user('author'), 'Author', true), true);
+  assert.equal(wiki.mayClear(REVIEWERS, 'hold:audit-gha', user('author'), 'author', true), true);
+  assert.equal(wiki.mayClear(new Map(), 'hold:audit-gha', user('author'), 'author', true), true);
+  // Anyone else must be listed, write access or not.
+  assert.equal(wiki.mayClear(REVIEWERS, 'hold:audit-gha', user('stranger'), 'author', true), false);
+  assert.equal(wiki.mayClear(REVIEWERS, 'hold:audit-config', { __typename: 'Bot', login: 'author' }, 'author', true), false);
   assert.equal(wiki.mayClear(REVIEWERS, 'hold:audit-gha', user('stranger'), 'author'), false);
   assert.equal(wiki.mayClear(REVIEWERS, 'hold:audit-other', user('reviewer'), 'author'), false);
   assert.equal(wiki.mayClear(REVIEWERS, 'hold:audit-config', { __typename: 'Bot', login: 'reviewer' }, 'author'), false);
@@ -520,8 +576,9 @@ function fakeUncleared({
   page = HOLD_PAGE,
   fail = null,
   events = null,
+  authorPermission = 'read',
 } = {}) {
-  const calls = { files: 0, wiki: 0 };
+  const calls = { files: 0, wiki: 0, permission: [] };
   const github = {
     graphql: async () => {
       if (fail === 'graphql') throw new Error('graphql down');
@@ -548,7 +605,16 @@ function fakeUncleared({
       if (fail === 'files') throw new Error('files down');
       return files.map(file => (typeof file === 'string' ? { filename: file } : file));
     },
-    rest: { pulls: { listFiles: () => {} } },
+    rest: {
+      pulls: { listFiles: () => {} },
+      repos: {
+        getCollaboratorPermissionLevel: async ({ username }) => {
+          calls.permission.push(username);
+          if (fail === 'permission') throw new Error('permission down');
+          return { data: { permission: authorPermission } };
+        },
+      },
+    },
   };
   // `options.page` hands unclearedHolds the parsed page, as a full pass does.
   const run = (options = {}) => withWiki({ page, fail: fail === 'wiki', calls }, () =>
@@ -564,17 +630,43 @@ test('unclearedHolds: a hold cleared by a listed reviewer passes', async () => {
   assert.deepEqual(await run({ page: PARSED_PAGE }), []);
 });
 
-test('unclearedHolds: a hold the author or an unlisted person removed is reported, with who can clear it', async () => {
-  const byAuthor = fakeUncleared({ removals: [['hold:audit-config', 'author']] });
-  assert.deepEqual(await byAuthor.run(), [{
-    label: 'hold:audit-config',
-    reason: 'removed by @author, the PR author',
-    reviewers: ['reviewer', 'author'],
-  }]);
-  const byStranger = fakeUncleared({ removals: [['hold:audit-config', 'stranger']] });
+test('unclearedHolds: a hold an author without write access or an unlisted person removed is reported, with who can clear it', async () => {
+  for (const options of [{ authorPermission: 'read' }, { authorPermission: 'none' }, { fail: 'permission' }]) {
+    const byAuthor = fakeUncleared({ removals: [['hold:audit-config', 'author']], ...options });
+    assert.deepEqual(await byAuthor.run(), [{
+      label: 'hold:audit-config',
+      reason: 'removed by @author, the PR author, without write access',
+      reviewers: ['reviewer', 'author'],
+    }]);
+    assert.deepEqual(byAuthor.calls.permission, ['Author']);
+  }
+  // Write access counts for the PR's author only, so it is not looked up.
+  const byStranger = fakeUncleared({ removals: [['hold:audit-config', 'stranger']], authorPermission: 'write' });
   assert.deepEqual(reasons(await byStranger.run()), [['hold:audit-config', 'removed by @stranger, not a listed reviewer']]);
+  assert.deepEqual(byStranger.calls.permission, []);
   const byGhost = fakeUncleared({ removals: [['hold:audit-config', null]] });
   assert.deepEqual(reasons(await byGhost.run()), [['hold:audit-config', 'removed by an unknown account']]);
+});
+
+test('unclearedHolds: a hold an author with write access removed from their own PR passes', async () => {
+  for (const authorPermission of ['write', 'admin']) {
+    // `author` is listed for hold:audit-config and not for hold:audit-gha.
+    const { run, calls } = fakeUncleared({
+      removals: [['hold:audit-config', 'author'], ['hold:audit-gha', 'author']],
+      files: ['superset/config.py', '.github/x.yml'],
+      authorPermission,
+    });
+    assert.deepEqual(await run(), []);
+    // One permission lookup per PR, however many holds the author removed.
+    assert.deepEqual(calls.permission, ['Author']);
+  }
+  // A reviewer's removal needs no lookup.
+  const byReviewer = fakeUncleared({ removals: [['hold:audit-config', 'reviewer']] });
+  assert.deepEqual(await byReviewer.run(), []);
+  assert.deepEqual(byReviewer.calls.permission, []);
+  // A full pass still reports their hold when their change under its paths moved on.
+  const changed = fakeUncleared({ removals: [['hold:audit-config', 'author']], authorPermission: 'write' });
+  assert.equal((await changed.run({ page: PARSED_PAGE, keptOff: [] })).length, 1);
 });
 
 test('unclearedHolds: a removal by any bot, the workflow token included, does not clear a hold', async () => {
@@ -718,7 +810,7 @@ test('holdStatus: an uncleared hold fails, and the description keeps its marker 
 
 // A github-script stand-in for setHoldCheck: PR 47531 at NEW_HEAD, whose
 // labels start as `labels`; label removals as in fakeUncleared.
-function fakeHoldCheck({ labels = [], removals = [], events = null, files = ['superset/config.py'], head = NEW_HEAD, others = [], fail = null } = {}) {
+function fakeHoldCheck({ labels = [], removals = [], events = null, files = ['superset/config.py'], head = NEW_HEAD, others = [], fail = null, page = HOLD_PAGE, authorPermission = 'read' } = {}) {
   const onPr = new Set(labels);
   const calls = { statuses: [], added: [], comments: [], failed: [], wiki: 0 };
   const github = {
@@ -761,6 +853,7 @@ function fakeHoldCheck({ labels = [], removals = [], events = null, files = ['su
         },
       },
       repos: {
+        getCollaboratorPermissionLevel: async () => ({ data: { permission: authorPermission } }),
         createCommitStatus: async ({ sha, state, description, context }) => {
           assert.equal(context, 'check-hold-label');
           assert.ok(description.length <= 140);
@@ -770,7 +863,7 @@ function fakeHoldCheck({ labels = [], removals = [], events = null, files = ['su
     },
   };
   const core = { ...quietCore, notice() {}, setFailed: message => calls.failed.push(message) };
-  const run = (options = {}) => withWiki({ calls }, () =>
+  const run = (options = {}) => withWiki({ page, calls }, () =>
     wiki.setHoldCheck({ github, context: CONTEXT, core }, { number: 47531, sha: NEW_HEAD, labeled: true, ...options }));
   return { run, calls };
 }
@@ -812,6 +905,19 @@ test('setHoldCheck: a hold the wrong person removed fails, goes back on the PR, 
   assert.match((await run()).description, /hold label present \(hold:audit-config\)/);
   assert.equal(calls.added.length, 1);
   assert.equal(calls.comments.length, 1);
+});
+
+test('setHoldCheck: an author clears a hold on their own PR only with write access', async () => {
+  const committer = fakeHoldCheck({ removals: [['hold:audit-config', 'author']], authorPermission: 'write' });
+  assert.deepEqual(await committer.run(), { state: 'success', description: 'Wiki labels applied to #47531, no hold label' });
+  assert.deepEqual(committer.calls.added, []);
+  const other = fakeHoldCheck({ removals: [['hold:audit-config', 'author']] });
+  assert.deepEqual(await other.run(), {
+    state: 'failure',
+    description: 'Wiki labels applied to #47531, hold:audit-config removed by @author, the PR author, without write access; a listed reviewer must clear it',
+  });
+  assert.deepEqual(other.calls.added, [[47531, ['hold:audit-config']]]);
+  assert.match(other.calls.comments[0][1], /so can the PR's author when they have write access/);
 });
 
 test('setHoldCheck: a full pass applies a hold the labeler missed, from the page it was given', async () => {

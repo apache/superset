@@ -330,6 +330,41 @@ def test_containers_that_draw_their_own_chrome_reserve_a_row_for_it() -> None:
         assert widget.ui.chrome_rows == 1, widget_type
 
 
+def test_filter_time_range_without_a_column_reaches_every_chart() -> None:
+    assert FilterTimeRange.validate_control_values({}) == []
+    assert (
+        FilterTimeRange.validate_control_values({"defaultTimeRange": "Last week"}) == []
+    )
+
+
+@pytest.mark.parametrize(
+    "values",
+    [{"datasetId": 1}, {"column": "order_date"}, {"datasetId": 1, "column": ""}],
+)
+def test_filter_time_range_takes_dataset_and_column_together(
+    values: dict[str, object],
+) -> None:
+    errors = FilterTimeRange.validate_control_values(values)
+    assert len(errors) == 1
+    assert "together" in errors[0]["message"]
+
+
+@pytest.mark.parametrize(
+    "values",
+    [
+        {"dataset_id": 1},
+        {"dataset_id": 1, "column": "order_date"},
+        {"default_time_range": "Last week"},
+    ],
+)
+def test_filter_time_range_refuses_python_field_names(
+    values: dict[str, object],
+) -> None:
+    errors = FilterTimeRange.validate_control_values(values)
+    assert [error["loc"] for error in errors] == [[next(iter(values))]]
+    assert "Unknown field" in errors[0]["message"]
+
+
 def _semantic_layers(mocker, enabled: bool) -> None:
     mocker.patch(
         "superset.semantic_layers.access.is_semantic_layers_enabled",

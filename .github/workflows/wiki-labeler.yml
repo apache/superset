@@ -17,17 +17,18 @@ name: "Wiki Labeler"
 #   commit that has not been labeled successfully yet;
 # - a status-only pass for a label added or removed on a commit this
 #   workflow already labeled, which runs no labeler and only recomputes the
-#   hold status (putting back a hold nobody listed for it cleared, see
+#   hold status (putting back a hold nobody who may clear it cleared, see
 #   below). Running the labelers there would put back a `hold:audit-*` label
 #   a reviewer just removed.
 # A full pass also leaves off a hold label that a reviewer listed for it on
-# the wiki (other than the PR's author) removed, unless the PR's own change
-# to a file under that label's paths differs from what it was at the last
-# commit labeled before the removal (see `removedHolds` in wiki-labels.js).
-# A pass that ran late, a commit elsewhere, or a merge of master doesn't
-# bring the hold back. Both passes put back a hold that is off the PR while
-# the PR changes its paths, unless such a reviewer's removal is the latest
-# one on record (see `unclearedHolds`), and check-hold-label fails for it.
+# the wiki removed, or the PR's author when they have write access to the
+# repository (a committer), unless the PR's own change to a file under that
+# label's paths differs from what it was at the last commit labeled before
+# the removal (see `removedHolds` in wiki-labels.js). A pass that ran late, a
+# commit elsewhere, or a merge of master doesn't bring the hold back. Both
+# passes put back a hold that is off the PR while the PR changes its paths,
+# unless such a removal is the latest one on record (see `unclearedHolds`),
+# and check-hold-label fails for it.
 # "Already labeled" means the commit's latest `check-hold-label` status
 # starts with "Wiki labels applied to #<this PR>,", which only the hold step
 # writes, and only after the wiki path labels were applied to that PR on that
@@ -229,9 +230,9 @@ jobs:
 
     # https://github.com/apache/superset/wiki/Audit-Hold-Paths
     # Fails if the page cannot be read: these labels gate merges. Leaves out
-    # the hold labels a listed reviewer (not the author) removed whose paths
-    # have not changed since, and the holds the labeler can't decide (a
-    # renamed file's old path), which the hold step applies.
+    # the hold labels a listed reviewer, or an author with write access,
+    # removed whose paths have not changed since, and the holds the labeler
+    # can't decide (a renamed file's old path), which the hold step applies.
     - name: Read the path rules from the wiki
       id: paths
       if: steps.pr.outputs.mode == 'full'
@@ -286,8 +287,8 @@ jobs:
 
     # Required in .asf.yaml. Fails while the PR carries any label containing
     # "hold", while a `hold:audit-*` label whose paths the PR changes is off
-    # the PR without a reviewer listed for it on the wiki (other than the
-    # PR's author) having removed it, and also when the wiki labels were not
+    # the PR without a reviewer listed for it on the wiki, or the PR's author
+    # with write access, having removed it, and also when the wiki labels were not
     # applied, since then the hold labels were not evaluated. A hold that was
     # not cleared that way is put back on the PR, with a comment saying who
     # can clear it. The logic is `setHoldCheck` in wiki-labels.js.

@@ -65,7 +65,8 @@ const PAGES = {
     entries: 'globs',
     prefixes: ['hold:audit-'],
     allows: 'labels starting with `hold:audit-`',
-    // Only a listed reviewer can clear one of these (see `mayClear`).
+    // A listed reviewer clears one of these, or the PR's author when they
+    // have write access (see `mayClear`).
     needsReviewers: true,
   },
 };
@@ -355,16 +356,36 @@ const REMOVALS_QUERY = `
     }
   }`;
 
+/** Whether `actor` (a timeline event's actor) is the person `author`. */
+function isAuthor(actor, author) {
+  return actor?.__typename === 'User' && !!actor.login && actor.login.toLowerCase() === author?.toLowerCase();
+}
+
 /**
  * Whether `actor` (a timeline event's actor) may take `label` off a PR by
- * `author`: a person listed under the label's reviewers on the wiki who is
- * not the PR's author. A label with no reviewers listed can't be cleared.
+ * `author`. The PR's author may when `authorCanWrite` says they have write
+ * access to the repository (a committer). Anyone else must be a person
+ * listed under the label's reviewers on the wiki, so a label with no
+ * reviewers listed can be cleared only by such an author.
  */
-function mayClear(reviewers, label, actor, author) {
+function mayClear(reviewers, label, actor, author, authorCanWrite = false) {
   if (actor?.__typename !== 'User' || !actor.login) return false;
-  const login = actor.login.toLowerCase();
-  if (login === author?.toLowerCase()) return false;
-  return (reviewers.get(label) ?? []).includes(login);
+  if (isAuthor(actor, author)) return authorCanWrite === true;
+  return (reviewers.get(label) ?? []).includes(actor.login.toLowerCase());
+}
+
+/**
+ * `mayClear` for one PR, as an async `(label, actor) => boolean`. The
+ * author's write access is looked up once, and only if the author removed a
+ * hold.
+ */
+function clearances({ github, context, core }, reviewers, author) {
+  let authorCanWrite;
+  return async (label, actor) => {
+    const byAuthor = isAuthor(actor, author);
+    if (byAuthor) authorCanWrite ??= hasWriteAccess({ github, context, core }, author);
+    return mayClear(reviewers, label, actor, author, byAuthor ? await authorCanWrite : false);
+  };
 }
 
 /**
@@ -388,12 +409,13 @@ function latestRemovals(pr, holds) {
  * nothing since brings back, so a full pass leaves them off. A label comes
  * back only if the PR's own change to a file under its paths differs between
  * the head a reviewer saw at the removal and `sha`: merging or rebasing onto
- * the base branch does not count. Only a removal by someone `mayClear`
- * accepts (on the label's wiki reviewer list, and not the PR's author) keeps
- * a label off. A label stays eligible (the labeler re-adds it as before) when
- * it is on the PR, was never removed, was last removed by a bot, by the PR's
- * author or by anyone not on its reviewer list, or when any lookup fails: a
- * hold is the safe default.
+ * the base branch does not count. Only a removal `mayClear` accepts keeps a
+ * label off: by a reviewer listed for the label on the wiki, or by the PR's
+ * author when they have write access to the repository (a committer). A
+ * label stays eligible (the labeler re-adds it as before) when it is on the
+ * PR, was never removed, was last removed by a bot, by an author without
+ * write access or by anyone else not on its reviewer list, or when any lookup
+ * fails: a hold is the safe default.
  *
  * The head a reviewer saw is the newest head a labeling pass had evaluated
  * before the removal (see `reviewedHead`), not just the newest one pushed:
@@ -410,9 +432,9 @@ async function removedHolds({ github, context, core }, { number, sha, rules, rev
     const pr = repository.pullRequest;
     const author = pr.author?.login;
     const removedAt = new Map();
-    // Only a listed reviewer other than the author signing off keeps a hold off.
+    const cleared = clearances({ github, context, core }, reviewers, author);
     for (const [label, { actor, createdAt }] of latestRemovals(pr, holds)) {
-      removedAt.set(label, mayClear(reviewers, label, actor, author) ? createdAt : null);
+      removedAt.set(label, (await cleared(label, actor)) ? createdAt : null);
     }
 
     // Lookups shared between labels: the reviewed head at each removal time,
@@ -447,6 +469,24 @@ async function removedHolds({ github, context, core }, { number, sha, rules, rev
     return [];
   }
   return keepOff;
+}
+
+/**
+ * Whether `login` can push to this repository (write, maintain or admin),
+ * i.e. is a committer. The PR's `authorAssociation` can't tell: it says
+ * MEMBER for anyone in the apache organization, committers of other ASF
+ * projects included. False when the lookup fails, so the hold comes back.
+ */
+async function hasWriteAccess({ github, context, core }, login) {
+  if (!login) return false;
+  try {
+    const { data } = await github.rest.repos.getCollaboratorPermissionLevel({ ...context.repo, username: login });
+    // `permission` reports maintain as write and triage as read.
+    return ['admin', 'write'].includes(data.permission);
+  } catch (error) {
+    core.warning(`Could not read ${login}'s permission on the repository (${error.message}); so holds they removed come back.`);
+    return false;
+  }
 }
 
 /**
@@ -577,9 +617,9 @@ const AGED_OUT = "no removal among the PR's latest";
  * when the PR changes a file under its paths (renamed-from paths included;
  * every hold, past the files API's limit), the label is off the PR, and its
  * latest removal is not one `mayClear` accepts: by a reviewer listed for the
- * label, other than the PR's author. A hold that was never applied, or
- * whose removal is not among the latest REMOVALS_WINDOW, counts too, since
- * nothing shows that a reviewer cleared it.
+ * label, or by the PR's author when they have write access. A hold that was
+ * never applied, or whose removal is not among the latest REMOVALS_WINDOW,
+ * counts too, since nothing shows that anyone who may clear it did.
  *
  * `page` is the parsed Audit-Hold-Paths page ({ rules, reviewers }) when the
  * caller has read it (a full pass). Without it (a status-only pass) this
@@ -615,6 +655,7 @@ async function unclearedHolds({ github, context, core }, { number, page = null, 
   const needed = off.filter(label => capped || anyMatch(hold.rules.get(label), [...current, ...previous]));
   const author = pr.author?.login;
   const removals = latestRemovals(pr, needed);
+  const cleared = clearances({ github, context, core }, hold.reviewers, author);
   const uncleared = [];
   for (const label of needed) {
     const removal = removals.get(label);
@@ -623,10 +664,10 @@ async function unclearedHolds({ github, context, core }, { number, page = null, 
       reason = windowFull
         ? `${AGED_OUT} ${REMOVALS_WINDOW} label removals (an earlier clearance may be too old to see)`
         : 'never applied';
-    } else if (!mayClear(hold.reviewers, label, removal.actor, author)) {
+    } else if (!(await cleared(label, removal.actor))) {
       const by = removal.actor?.login;
       if (!by) reason = 'removed by an unknown account';
-      else if (by.toLowerCase() === author?.toLowerCase()) reason = `removed by @${by}, the PR author`;
+      else if (isAuthor(removal.actor, author)) reason = `removed by @${by}, the PR author, without write access`;
       else reason = `removed by @${by}, not a listed reviewer`;
     } else if (keptOff && !keptOff.includes(label)) {
       // `removedHolds` also leaves a hold out when it could not look the
@@ -732,10 +773,10 @@ async function putBackHolds({ github, context, core }, { number, uncleared }) {
     '',
     ...lines,
     '',
-    `Only a reviewer listed for a label on the [${PAGES.holds.page}](https://github.com/${owner}/${repo}/wiki/${PAGES.holds.page}) wiki page, other than the PR's author, can clear it by removing the label.`,
+    `Only a reviewer listed for a label on the [${PAGES.holds.page}](https://github.com/${owner}/${repo}/wiki/${PAGES.holds.page}) wiki page can clear it by removing the label, and so can the PR's author when they have write access to the repository.`,
     // CI reads the latest REMOVALS_WINDOW label removals only.
     ...(uncleared.some(({ reason }) => reason.startsWith(AGED_OUT))
-      ? ['', 'If a listed reviewer cleared it before, that removal is now too old for CI to see, and removing the label again clears it.']
+      ? ['', 'If it was cleared before, that removal is now too old for CI to see, and removing the label again clears it.']
       : []),
   ].join('\n');
   try {
@@ -843,12 +884,12 @@ async function labelRosterAuthor({ github, context, core }) {
  * skipping an optional page removes nothing.
  *
  * With `pull` ({ number, sha }), leaves out the hold labels `removedHolds`
- * finds a listed reviewer took off that PR (`keptOff`), so the labeler does
- * not put them back. It also leaves out a hold the labeler can't decide: one
+ * finds were cleared on that PR (`keptOff`), so the labeler does not put
+ * them back. It also leaves out a hold the labeler can't decide: one
  * that matches the PR only through a renamed file's old name, which the
  * labeler does not read, and every hold when the PR's file list is capped.
  * The labeler then neither adds nor removes those, and `setHoldCheck`
- * applies them unless a listed reviewer cleared them.
+ * applies them unless someone who may clear them did.
  */
 async function writePathConfig({ github, context, core }, { required = ['holds'], optional = [], pull = null } = {}) {
   const rules = new Map();
@@ -889,8 +930,8 @@ async function writePathConfig({ github, context, core }, { required = ['holds']
 /**
  * wiki-labeler.yml: set the `check-hold-label` status on commit `sha`, the
  * head of PR `number`. Fails while a PR of that commit carries any label
- * containing "hold", while a hold it needs was not cleared by a listed
- * reviewer (`unclearedHolds`; those labels are put back on the PR), and when
+ * containing "hold", while a hold it needs was not cleared by someone who
+ * may clear it (`unclearedHolds`; those labels are put back on the PR), and when
  * `labeled` is false, since then the hold labels were not evaluated. Labels
  * are read live, after the labelers ran.
  *
@@ -971,7 +1012,7 @@ async function setHoldCheck({ github, context, core }, { number, sha, labeled, h
     const status = holdStatus({ number, labeled, held, uncleared });
     await setStatus(status.state, status.description);
     if (uncleared.length) {
-      core.notice(`${uncleared.map(({ label, reason }) => `${label} ${reason}`).join('; ')}. Only a reviewer listed for the label on https://github.com/${owner}/${repo}/wiki/${PAGES.holds.page}, other than the PR's author, can clear a hold.`);
+      core.notice(`${uncleared.map(({ label, reason }) => `${label} ${reason}`).join('; ')}. A reviewer listed for the label on https://github.com/${owner}/${repo}/wiki/${PAGES.holds.page} can clear a hold, and so can the PR's author when they have write access.`);
     }
     // An ordinary hold is carried by check-hold-label; failing this
     // job for it would add a failed check to the default branch's
