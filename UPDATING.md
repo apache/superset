@@ -101,6 +101,12 @@ assists people when migrating to a new version.
   `AnnotationLayerImportError`, and also instead of `ForbiddenError` for a
   refused import (the status is still 403). All of them except `ForbiddenError`
   subclass `ImportFailedError`.
+- `PUT /api/v1/dataset/<pk>/refresh` returns 422 instead of 500 when the
+  dataset's own SQL can't run: a parse error, a driver `ProgrammingError` or
+  `DataError` (#47356), or a driver error the database's engine spec maps to an
+  unknown column, table, schema or object or a syntax error, such as SQLite's
+  `no such column` (#47987). The 422 body carries the driver's message.
+  Connection and other server-side failures still return 500.
 - Strict table-name matching (SQL Lab, alert/report SQL, MCP `execute_sql` and
   the Superset meta database) now considers only physical datasets. A role
   whose only grant on a table is `datasource_access` on a virtual (SQL-backed)
