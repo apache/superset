@@ -234,6 +234,9 @@ without rebuilding the frontend.
 
 ### Backup, restore, and volume persistence
 
+If you lose the `db_home` volume without a backup, you lose your Superset charts, dashboards,
+and user accounts. For production, use a managed PostgreSQL database with regular backups.
+
 The commands below use `docker-compose-non-dev.yml` and the default credentials from
 `docker/.env`. Adjust the file name, user and database name if you changed them, for example in
 `docker/.env-local`.
@@ -262,14 +265,15 @@ in the metadata database, so a restored database is only fully usable with the s
 #### Restore the metadata database
 
 Stop the services that use the database, then restore the dump. `-v ON_ERROR_STOP=1` makes `psql`
-stop at the first failed statement and exit with a non-zero status. Without it, `psql` keeps going
-after errors and still exits with `0`, so a partial restore can look successful.
+stop at the first failed statement and return a nonzero exit status. The `&&` operators ensure
+that the restore runs only if the services stop successfully and that Superset restarts only
+if the restore succeeds.
 
 ```bash
-docker compose -f docker-compose-non-dev.yml stop superset superset-worker superset-worker-beat
+docker compose -f docker-compose-non-dev.yml stop superset superset-worker superset-worker-beat &&
 docker compose -f docker-compose-non-dev.yml exec -T db \
   psql -v ON_ERROR_STOP=1 --username superset --dbname superset \
-  < superset-metadata.sql
+  < superset-metadata.sql &&
 docker compose -f docker-compose-non-dev.yml up -d
 ```
 
