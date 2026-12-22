@@ -21,7 +21,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Superset VERSION\n"
 "Report-Msgid-Bugs-To: EMAIL@ADDRESS\n"
-"POT-Creation-Date: 2026-12-10 10:36+0100\n"
+"POT-Creation-Date: 2026-12-22 21:50+0000\n"
 "PO-Revision-Date: 2026-06-14 13:20+0200\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language: sr\n"
@@ -247,6 +247,40 @@ msgid "% of total"
 msgstr "% од укупног"
 
 #, python-format
+msgid "%(chart)s (%(range)s)"
+msgstr ""
+
+#, python-format
+msgid "%(chart)s (%(range)s): %(message)s"
+msgstr ""
+
+#, python-format
+msgid "%(chart)s: %(message)s"
+msgstr ""
+
+#, python-format
+msgid "%(chart)s: Time range limits could not be checked for this chart."
+msgstr ""
+
+#, python-format
+msgid "%(charts)s can't be limited: its dataset has no time column."
+msgid_plural "%(charts)s can't be limited: their datasets have no time column."
+msgstr[0] ""
+msgstr[1] ""
+msgstr[2] ""
+
+#, python-format
+msgid ""
+"%(charts)s uses its own time range, longer than %(limit)s. Viewers see "
+"\"Waiting for a valid time range\" on it until you change it."
+msgid_plural ""
+"%(charts)s use their own time range, longer than %(limit)s. Viewers see "
+"\"Waiting for a valid time range\" on them until you change it."
+msgstr[0] ""
+msgstr[1] ""
+msgstr[2] ""
+
+#, python-format
 msgid "%(children)s of %(parent)s %(id)s"
 msgstr ""
 
@@ -284,6 +318,17 @@ msgstr[0] "%(count)s зависно средство је архивирано."
 msgstr[1] "%(count)s зависна средства су архивирана."
 msgstr[2] "%(count)s зависних средстава је архивирано."
 
+#, python-format
+msgid "%(count)s more"
+msgid_plural "%(count)s more"
+msgstr[0] ""
+msgstr[1] ""
+msgstr[2] ""
+
+#, python-format
+msgid "%(dataset)s: %(rules)s"
+msgstr ""
+
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
 #, python-format
 msgid "%(dialect)s cannot be used as a data source for security reasons."
@@ -292,13 +337,55 @@ msgstr ""
 "разлога."
 
 #, python-format
+msgid "%(duration)s after %(time)s"
+msgstr ""
+
+#, python-format
+msgid "%(duration)s ago"
+msgstr ""
+
+#, python-format
+msgid "%(duration)s before %(time)s"
+msgstr ""
+
+#, python-format
+msgid "%(duration)s from now"
+msgstr ""
+
+#, python-format
 msgid ""
 "%(engine)s doesn't support partition filter mapping, so charts won't "
 "mirror filters onto the partition column."
 msgstr ""
 
 #, python-format
+msgid ""
+"%(fields)s can't be combined with the other selected fields. Remove it, "
+"or choose fields the semantic view relates."
+msgid_plural ""
+"%(fields)s can't be combined with the other selected fields. Remove them,"
+" or choose fields the semantic view relates."
+msgstr[0] ""
+msgstr[1] ""
+msgstr[2] ""
+
+#, python-format
+msgid ""
+"%(fields)s can't be reached from the selected metrics. Remove it, or "
+"choose a dimension these metrics share."
+msgid_plural ""
+"%(fields)s can't be reached from the selected metrics. Remove them, or "
+"choose dimensions these metrics share."
+msgstr[0] ""
+msgstr[1] ""
+msgstr[2] ""
+
+#, python-format
 msgid "%(file)s (database \"%(name)s\")"
+msgstr ""
+
+#, python-format
+msgid "%(first)s and %(last)s"
 msgstr ""
 
 #. i18n: %(firstSuggestions)s is a comma-separated list of every suggested
@@ -311,10 +398,18 @@ msgstr ""
 "%(firstSuggestions)s или %(lastSuggestion)s уместо "
 "„%(undefinedParameter)s“?"
 
+#, python-format
+msgid "%(global)s and %(dashboard)s; both enforced"
+msgstr ""
+
 # fr, ja, lv, mi, ru, sk, uk]
 #, python-format
 msgid "%(label)s file"
 msgstr "%(label)s датотека"
+
+#, python-format
+msgid "%(length)s, longer than this dashboard allows (%(limit)s)"
+msgstr ""
 
 #, python-format
 msgid "%(loaded)s of %(total)s %(children)s"
@@ -392,6 +487,62 @@ msgstr[1] "%(num)d секунде"
 msgstr[2] "%(num)d секунди"
 
 #, python-format
+msgid "%(num)s day"
+msgid_plural "%(num)s days"
+msgstr[0] ""
+msgstr[1] ""
+msgstr[2] ""
+
+#, python-format
+msgid "%(num)s hour"
+msgid_plural "%(num)s hours"
+msgstr[0] ""
+msgstr[1] ""
+msgstr[2] ""
+
+#, python-format
+msgid "%(num)s minute"
+msgid_plural "%(num)s minutes"
+msgstr[0] ""
+msgstr[1] ""
+msgstr[2] ""
+
+#, python-format
+msgid "%(num)s month"
+msgid_plural "%(num)s months"
+msgstr[0] ""
+msgstr[1] ""
+msgstr[2] ""
+
+#, python-format
+msgid "%(num)s quarter"
+msgid_plural "%(num)s quarters"
+msgstr[0] ""
+msgstr[1] ""
+msgstr[2] ""
+
+#, python-format
+msgid "%(num)s second"
+msgid_plural "%(num)s seconds"
+msgstr[0] ""
+msgstr[1] ""
+msgstr[2] ""
+
+#, python-format
+msgid "%(num)s week"
+msgid_plural "%(num)s weeks"
+msgstr[0] ""
+msgstr[1] ""
+msgstr[2] ""
+
+#, python-format
+msgid "%(num)s year"
+msgid_plural "%(num)s years"
+msgstr[0] ""
+msgstr[1] ""
+msgstr[2] ""
+
+#, python-format
 msgid "%(number)s %(name)s"
 msgstr ""
 
@@ -436,7 +587,31 @@ msgid "%(rows)d rows returned"
 msgstr "Враћено %(rows)d редова"
 
 #, python-format
+msgid "%(rule)s %(limit)s"
+msgstr ""
+
+#, python-format
+msgid "%(rule)s %(limit)s (both limits apply)"
+msgstr ""
+
+#, python-format
+msgid "%(rule)s quantity"
+msgstr ""
+
+#, python-format
+msgid "%(rule)s unit"
+msgstr ""
+
+#, python-format
+msgid "%(start)s to %(end)s"
+msgstr ""
+
+#, python-format
 msgid "%(start)s to %(end)s of %(total)s"
+msgstr ""
+
+#, python-format
+msgid "%(start)s to %(end)s of %(total)s+"
 msgstr ""
 
 #. i18n: %(suggestion)s is one quoted parameter name.
@@ -454,6 +629,10 @@ msgid ""
 " the account."
 msgstr ""
 
+#, python-format
+msgid "%(username)s was changed while it was being deleted; reload and try again."
+msgstr ""
+
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
 #, python-format
 msgid ""
@@ -468,6 +647,10 @@ msgstr ""
 #, python-format
 msgid "%s %s"
 msgstr "%s %s"
+
+#, python-format
+msgid "%s (%s → %s)"
+msgstr ""
 
 #, python-format
 msgid "%s (Bot installation required)"
@@ -493,6 +676,14 @@ msgstr ""
 #, fuzzy, python-format
 msgid "%s (copy from %s)"
 msgstr "%s (копија од %s)"
+
+#, python-format
+msgid "%s (missing)"
+msgstr ""
+
+#, python-format
+msgid "%s (now temporal)"
+msgstr ""
 
 #, python-format
 msgid "%s (semantic view, not selectable)"
@@ -605,7 +796,15 @@ msgid "%s aggregates(s)"
 msgstr "%s агрегатне функције"
 
 #, python-format
+msgid "%s bytes"
+msgstr ""
+
+#, python-format
 msgid "%s change(s)"
+msgstr ""
+
+#, python-format
+msgid "%s change(s) no longer apply to the latest canvas and were left out: %s"
 msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
@@ -654,6 +853,10 @@ msgstr[2] "%s колона"
 #, python-format
 msgid "%s column(s)"
 msgstr "%s колона(е)"
+
+#, python-format
+msgid "%s created, %s skipped, %s failed"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
@@ -786,6 +989,10 @@ msgstr[0] "Пре %s мин"
 msgstr[1] "Пре %s мин"
 msgstr[2] "Пре %s мин"
 
+#, python-format
+msgid "%s ms"
+msgstr ""
+
 # de, es, fa, fr, it, ja, lv, mi, nl, pl, pt, pt_BR, ru, sk, sl, uk, zh,
 # zh_TW]
 #, python-format
@@ -861,6 +1068,10 @@ msgid_plural "%s seconds"
 msgstr[0] "%s секунда"
 msgstr[1] "%s секунде"
 msgstr[2] "%s секунди"
+
+#, python-format
+msgid "%s selected"
+msgstr ""
 
 #, python-format
 msgid "%s semantic view(s) added"
@@ -1227,10 +1438,6 @@ msgstr "пре 2 године"
 msgid "2/98 percentiles"
 msgstr "2/98 перцентила"
 
-# de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk]
-msgid "22"
-msgstr "22"
-
 # ru, sk, uk]
 msgid "24 hours"
 msgstr "24 сата"
@@ -1512,6 +1719,24 @@ msgstr ""
 "dok je kontrolna tabla vraćana, pa ništa nije promenjeno. Pokušajte "
 "ponovo."
 
+#, python-format
+msgid ""
+"A chart on this dashboard uses a time range longer than this dashboard "
+"allows (%(limit)s)."
+msgstr ""
+
+#, python-format
+msgid ""
+"A chart on this dashboard uses a time range that ends later than this "
+"dashboard allows (%(limit)s)."
+msgstr ""
+
+#, python-format
+msgid ""
+"A chart on this dashboard uses a time range that starts earlier than this"
+" dashboard allows (%(limit)s)."
+msgstr ""
+
 # ru, sk, uk]
 msgid "A comma separated list of columns that should be parsed as dates"
 msgstr "Листа колона раздвојених запетама које треба тумачити као датуме"
@@ -1538,6 +1763,9 @@ msgstr ""
 "druge filtere ili kontrole, resetujte i ponovo izaberite polja ili "
 "sačuvane vrednosti. Ako cilja drugi semantički prikaz, uklonite ovaj "
 "dijagram iz njegovog opsega."
+
+msgid "A database error occurred. Please try again shortly."
+msgstr ""
 
 msgid ""
 "A database operation failed. Test the destination database connection and"
@@ -1602,6 +1830,23 @@ msgstr ""
 "oko toga kako je upisati u upit, pa bi se transformacija izračunala za "
 "vrednost koju filter ne poredi. Filteri čije vrednosti ne sadrže nijedno "
 "od to dvoje i dalje se preslikavaju."
+
+msgid "A formula cannot be used with contribution mode."
+msgstr ""
+
+msgid "A formula cannot be used with dimensions (group by)."
+msgstr ""
+
+msgid ""
+"A formula cannot be used with stacked series. Turn off stacking or the "
+"formula, then click Update chart."
+msgstr ""
+
+msgid "A formula cannot be used with time comparison."
+msgstr ""
+
+msgid "A formula needs exactly one metric in Query A and Query B."
+msgstr ""
 
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
 msgid ""
@@ -2054,9 +2299,8 @@ msgstr "Приступни токен"
 msgid "Accessible"
 msgstr ""
 
-# ru, uk]
-msgid "Account"
-msgstr "Налог"
+msgid "Account identifier"
+msgstr ""
 
 # de, es, fa, fr, it, ja, ko, lv, mi, nl, pl, pt, pt_BR, ru, sk, sl, tr, uk,
 # zh, zh_TW]
@@ -2198,9 +2442,10 @@ msgstr "Додај нову картицу"
 msgid "Add a new tab to create SQL Query"
 msgstr "Додај нову картицу за креирање SQL упита"
 
-# de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
-msgid "Add additional custom parameters"
-msgstr "Додај додатне прилагођене параметре"
+msgid ""
+"Add a series computed from Query A and Query B, for example A - B. Needs "
+"a second dataset."
+msgstr ""
 
 # ru, uk]
 msgid "Add alert"
@@ -2400,6 +2645,12 @@ msgstr "Додај обавезне вредности контрола за п�
 msgid "Add required control values to save chart"
 msgstr "Додај обавезне вредности контрола за чување графикона"
 
+msgid "Add semantic views"
+msgstr ""
+
+msgid "Add semantic views to chart its metrics and dimensions."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, fr, it,
 # ja, pt, pt_BR, sl, zh]
 #, fuzzy
@@ -2500,13 +2751,9 @@ msgstr[0] "Додато на %s контролну таблу"
 msgstr[1] "Додато на %s контролне табле"
 msgstr[2] "Додато на %s контролних табли"
 
-# de, es, fa, fr, ja, lv, mi, nl, pt_BR, ru, sk, sl, tr, uk, zh, zh_TW]
-msgid "Additional Parameters"
-msgstr "Додатни параметри"
-
-# de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, tr, uk, zh, zh_TW]
-msgid "Additional fields may be required"
-msgstr "Можда ће бити потребна додатна поља"
+#, python-format
+msgid "Added: %s"
+msgstr ""
 
 # de, es, fa, fr, ja, ko, lv, mi, nl, pl, pt_BR, ru, sk, sl, tr, uk, zh,
 # zh_TW]
@@ -2553,6 +2800,17 @@ msgstr "SQL izraz ad hoc metrike nije važeći"
 msgid "Adhoc metric aggregate is invalid"
 msgstr "Agregacija ad hoc metrike nije važeća"
 
+msgid "Adjust and copy"
+msgstr ""
+
+msgid "Adjust and import"
+msgstr ""
+
+msgid ""
+"Adjust and import to import with these changes, or cancel to import "
+"nothing."
+msgstr ""
+
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
 msgid "Adjust how this database will interact with SQL Lab."
 msgstr "Прилагодите начин на који ова база података комуницира са SQL Lab-ом."
@@ -2560,6 +2818,13 @@ msgstr "Прилагодите начин на који ова база пода
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
 msgid "Adjust performance settings of this database."
 msgstr "Прилагодите подешавања перформанси ове базе података."
+
+msgid "Adjust time ranges?"
+msgstr ""
+
+#, python-format
+msgid "Admin limit: %(limits)s."
+msgstr ""
 
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt, pt_BR, ru, sk, sl, uk, zh, zh_TW]
 msgid "Advanced"
@@ -2625,6 +2890,13 @@ msgid ""
 msgstr ""
 "Након извршених промена, копирајте упит и налепите га у подешавања SQL "
 "исечка виртуелног скупа података."
+
+#, python-format
+msgid "After the latest end allowed (%(date)s)"
+msgstr ""
+
+msgid "After today"
+msgstr ""
 
 # de, es, fa, fr, ja, lv, mi, nl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
 msgid "Aggregate"
@@ -2692,6 +2964,9 @@ msgstr "Упозорење"
 msgid "Alert \"%(alertName)s\" triggered successfully"
 msgstr ""
 
+msgid "Alert History Chart"
+msgstr ""
+
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
 msgid "Alert Triggered, In Grace Period"
 msgstr "Упозорење активирано, у периоду толеранције"
@@ -2737,6 +3012,9 @@ msgstr "Minimalni interval upozorenja"
 # zh_TW]
 msgid "Alert name"
 msgstr "Назив упозорења"
+
+msgid "Alert name is required"
+msgstr ""
 
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
 msgid "Alert on grace period"
@@ -2900,10 +3178,16 @@ msgstr "Сви панели"
 msgid "All records"
 msgstr "Сви записи"
 
+msgid "All selected tables already have datasets."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, it, zh]
 #, fuzzy
 msgid "All time"
 msgstr "Цео период"
+
+msgid "All users"
+msgstr ""
 
 # de, es, fa, fr, it, ja, lv, mi, nl, pl, pt, pt_BR, ru, sk, sl, uk, zh,
 # zh_TW]
@@ -2978,6 +3262,9 @@ msgstr ""
 "TRUNCATE, итд.) и DML (језик за измену података: INSERT, UPDATE, DELETE, "
 "итд.)"
 
+msgid "Allow these addresses in your firewall or network policy."
+msgstr ""
+
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
 msgid "Allow this database to be explored"
 msgstr "Дозволи истраживање ове базе података"
@@ -3002,6 +3289,9 @@ msgstr "Дозвољени домени е-поште"
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, tr, uk, zh, zh_TW]
 msgid "Alphabetical"
 msgstr "По алфабетском реду"
+
+msgid "Already a dataset (will be skipped)"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -3071,6 +3361,9 @@ msgstr ""
 "Затворен временски опсег (и почетак и крај) мора бити наведен приликом "
 "коришћења временског поређења."
 
+msgid "An end date is required."
+msgstr ""
+
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
 msgid ""
 "An engine must be specified when passing individual parameters to a "
@@ -3086,6 +3379,10 @@ msgstr "Дошло је до грешке"
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, tr, uk, zh, zh_TW]
 msgid "An error occurred"
 msgstr "Дошло је до грешке"
+
+#, python-format
+msgid "An error occurred (status %s)"
+msgstr ""
 
 # de, es, fa, fr, it, ja, lv, mi, nl, pl, pt, pt_BR, ru, sk, sl, tr, uk, zh,
 # zh_TW]
@@ -3675,6 +3972,9 @@ msgstr "Анотације није могуће обрисати."
 msgid "Another save is in progress for this dataset. Retry the same request."
 msgstr "Друго чување је у току за овај скуп података. Поновите исти захтев."
 
+msgid "Another tab at this level already uses this URL name."
+msgstr ""
+
 # lv, ru, sk, uk]
 msgid "Ant Design Theme Editor"
 msgstr "Едитор тема Ant Design"
@@ -3709,19 +4009,8 @@ msgstr ""
 "Сви контролни панели који користе ову тему ће аутоматски бити одвојени од"
 " ње."
 
-# de, es, fa, fr, ja, lv, mi, nl, ru, sk, sl, uk, zh, zh_TW]
-msgid "Any databases that allow connections via SQL Alchemy URIs can be added. "
+msgid "Any database with a SQLAlchemy URI can be added."
 msgstr ""
-"Могу се додати све базе података које дозвољавају повезивање путем SQL "
-"Alchemy УРИ-ја. "
-
-# de, es, fa, fr, ja, lv, mi, nl, pl, ru, sk, sl, uk, zh, zh_TW]
-msgid ""
-"Any databases that allow connections via SQL Alchemy URIs can be added. "
-"Learn about how to connect a database driver "
-msgstr ""
-"Могу се додати све базе података које дозвољавају повезивање путем SQL "
-"Alchemy УРИ-ја. Сазнајте како повезати управљачки програм базе података "
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -3759,13 +4048,10 @@ msgid "Applied filters: %s"
 msgstr "Примењени филтери: %s"
 
 msgid ""
-"Applies only when \"Cell bars\" formatting is selected: the background of"
-" the histogram columns is displayed if the \"Show cell bars\" flag is "
-"enabled."
+"Applies only when \"Cell bars\" formatting is selected: cells matching "
+"the rule draw a bar even with \"Show cell bars\" off; enabling that flag "
+"also draws bars for the whole column."
 msgstr ""
-"Примењује се само када је изабрано форматирање „Траке у ћелијама“: "
-"позадина колона хистограма се приказује ако је омогућена опција „Прикажи "
-"траке у ћелијама“."
 
 # de, es, fa, fr, it, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, tr, uk, zh,
 # zh_TW]
@@ -3813,6 +4099,9 @@ msgstr "Примени филтере"
 # de, es, fa, fr, ja, lv, mi, nl, pl, ru, sk, sl, uk, zh, zh_TW]
 msgid "Apply metrics on"
 msgstr "Примени метрике на"
+
+msgid "Apply or Discard the changes from \"Sync columns from source\" first."
+msgstr ""
 
 msgid "Apply the level 1 date range to this level's time column."
 msgstr ""
@@ -4076,9 +4365,6 @@ msgstr "Стрелица"
 msgid "Ask an administrator to grant you %(permission)s on %(resource)s."
 msgstr ""
 
-msgid "Ask the chat to add widgets to it."
-msgstr ""
-
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk]
 msgid "Assign a set of parameters as"
 msgstr "Додели скуп параметара као"
@@ -4095,6 +4381,9 @@ msgstr "Повезана упозорења и извештаји"
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
 msgid "Asynchronous query execution"
 msgstr "Асинхроно извршавање упита"
+
+msgid "At least one editor is required"
+msgstr ""
 
 msgid "Athena work group to run queries against"
 msgstr ""
@@ -4147,6 +4436,9 @@ msgstr "Аутоматско освежавање подешено на %s се�
 msgid "Auto-detect"
 msgstr "Аутоматско препознавање"
 
+msgid "Auto-select when only one value is available"
+msgstr ""
+
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, tr, uk, zh, zh_TW]
 msgid "Autocomplete"
 msgstr "Аутоматско довршавање"
@@ -4158,6 +4450,9 @@ msgstr "Филтери за аутоматско довршавање"
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
 msgid "Autocomplete query predicate"
 msgstr "Предикат упита за аутоматско довршавање"
+
+msgid "Automatic selection cleared: more than one option is available"
+msgstr ""
 
 # lv, ru, sk, uk]
 msgid "Automatically adjust column width based on available space"
@@ -4256,6 +4551,9 @@ msgid "Back to all"
 msgstr "Назад на све"
 
 msgid "Back to current"
+msgstr ""
+
+msgid "Back to execution log"
 msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
@@ -4374,6 +4672,13 @@ msgstr "Будите опрезни."
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
 msgid "Before"
 msgstr "Пре"
+
+#, python-format
+msgid "Before the earliest start allowed (%(date)s)"
+msgstr ""
+
+msgid "Before you save"
+msgstr ""
 
 # de, es, fa, fr, it, ja, lv, mi, nl, pl, pt, pt_BR, ru, sk, sl, uk, zh,
 # zh_TW]
@@ -4778,6 +5083,9 @@ msgstr ""
 "дозвола за приступ подацима. Када је онемогућено, користиће се "
 "јединствени кеш за све кориснике."
 
+msgid "Cache hits"
+msgstr ""
+
 # de, es, fa, fr, it, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, tr, uk, zh,
 # zh_TW]
 msgid "Cache timeout"
@@ -4820,6 +5128,10 @@ msgstr "Израчунај од првог корака"
 msgid "Calculate from previous step"
 msgstr "Израчунај од претходног корака"
 
+#, python-format
+msgid "Calculated column \"%s\" (%s)"
+msgstr ""
+
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
 #, python-format
 msgid "Calculated column [%s] requires an expression"
@@ -4850,6 +5162,9 @@ msgid ""
 "Bar chart."
 msgstr ""
 
+msgid "Can make limits stricter, never looser"
+msgstr ""
+
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
 msgid "Can not move top level tab into nested tabs"
 msgstr "Није могуће преместити картицу највишег нивоа у угнежђене картице"
@@ -4857,6 +5172,18 @@ msgstr "Није могуће преместити картицу највише
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, tr, uk]
 msgid "Can select multiple values"
 msgstr "Могуће је изабрати више вредности"
+
+#, python-format
+msgid "Can't be earlier than the admin limit (%(limit)s)"
+msgstr ""
+
+#, python-format
+msgid "Can't be later than the admin limit (%(limit)s)"
+msgstr ""
+
+#, python-format
+msgid "Can't be longer than the admin limit (%(limit)s)"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -4974,6 +5301,12 @@ msgstr "Није могуће угнездити фасцикле у подра�
 #, python-format
 msgid "Cannot parse time string [%(human_readable)s]"
 msgstr "Није могуће рашчланити временски низ [%(human_readable)s]"
+
+#, python-format
+msgid ""
+"Cannot sort by metric %(metric)s because it is not among the chart's "
+"metrics. Add it to the chart's metrics or change the sort."
+msgstr ""
 
 msgid "Canvas"
 msgstr ""
@@ -5185,6 +5518,10 @@ msgstr "Промењен је филтер"
 msgid "Changed a metric"
 msgstr "Промењена је метрика"
 
+#, python-format
+msgid "Changed access to: %s"
+msgstr ""
+
 # de, es, fa, fr, ja, lv, mi, nl, pl, ru, sk, sl, uk]
 msgid "Changed by"
 msgstr "Променио/ла"
@@ -5221,6 +5558,16 @@ msgstr "Промењен временски опсег"
 #, fuzzy, python-format
 msgid "Changed time range to '%s'"
 msgstr "Временски опсег промењен на '%s'"
+
+#, python-format
+msgid "Changed: %s"
+msgstr ""
+
+msgid "Changes discarded"
+msgstr ""
+
+msgid "Changes saved"
+msgstr ""
 
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
 msgid "Changes saved."
@@ -5325,6 +5672,10 @@ msgid "Chart \"%(chart)s\" is used by alerts or reports: %(names)s."
 msgstr "Графикон \"%(chart)s\" користе упозорења или извештаји: %(names)s."
 
 #, python-format
+msgid "Chart \"%s\" (%s)"
+msgstr ""
+
+#, python-format
 msgid "Chart %(chart_id)s is not on dashboard %(dashboard_id)s"
 msgstr "Графикон %(chart_id)s није на контролној табли %(dashboard_id)s"
 
@@ -5395,6 +5746,9 @@ msgstr ""
 msgid "Chart cache timeout"
 msgstr "Временско ограничење кеша графикона"
 
+msgid "Chart changed since you opened it"
+msgstr ""
+
 # de, es, fa, fr, it, ja, lv, mi, nl, pl, pt, pt_BR, ru, sk, sl, uk, zh,
 # zh_TW]
 msgid "Chart changes"
@@ -5447,6 +5801,9 @@ msgstr "Висина графикона"
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, tr, uk]
 msgid "Chart imported"
 msgstr "Графикон увезен"
+
+msgid "Chart load time"
+msgstr ""
 
 # de, es, fa, fr, it, ja, ko, lv, mi, nl, pl, pt, pt_BR, ru, sk, sl, tr, uk,
 # zh, zh_TW]
@@ -5541,9 +5898,17 @@ msgstr "Графикони"
 msgid "Charts could not be deleted."
 msgstr "Графикони нису могли бити обрисани."
 
+msgid "Charts on these datasets are held to the dataset's limit."
+msgstr ""
+
 # lv, ru, sk, uk]
 msgid "Charts per row"
 msgstr "Графикони по реду"
+
+msgid ""
+"Charts that use two datasets cannot be exported or imported yet. Dataset "
+"B is stored as a numeric id and would not remap on another instance."
+msgstr ""
 
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt, pt_BR, ru, sk, sl, uk, zh, zh_TW]
 msgid "Check for sorting ascending"
@@ -5600,6 +5965,9 @@ msgstr "Провера графикона и контролних табли к�
 msgid "Checking for affected charts and dashboards…"
 msgstr "Провера захваћених графикона и контролних табли…"
 
+msgid "Checking what uses these columns..."
+msgstr ""
+
 msgid "Checking which charts will be removed…"
 msgstr ""
 
@@ -5632,6 +6000,9 @@ msgstr "Изаберите графикон или контролну таблу
 msgid "Choose a data connection to browse schemas, tables, and views."
 msgstr ""
 
+msgid "Choose a database"
+msgstr ""
+
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, tr, uk, zh, zh_TW]
 msgid "Choose a database..."
 msgstr "Изаберите базу података..."
@@ -5657,16 +6028,12 @@ msgstr "Изаберите нову лозинку"
 msgid "Choose a number format"
 msgstr "Изаберите формат броја"
 
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [no refs]
-#, fuzzy
-msgid "Choose a semantic layer type to see its setup information."
-msgstr ""
-"Изаберите тип семантичког слоја да бисте видели информације о његовој "
-"поставци."
-
 # de, es, fa, fr, ja, lv, mi, nl, pt_BR, ru, sk, sl, tr, uk, zh, zh_TW]
 msgid "Choose a source"
 msgstr "Изаберите извор"
+
+msgid "Choose a start and an end date. Time range limits are on."
+msgstr ""
 
 # de, es, fa, fr, ja, lv, mi, nl, pt_BR, ru, sk, sl, tr, uk, zh, zh_TW]
 msgid "Choose a target"
@@ -5870,6 +6237,9 @@ msgstr "Обриши све податке"
 msgid "Clear all filters"
 msgstr "Обриши све филтере"
 
+msgid "Clear cached metadata so it is fetched again on next use."
+msgstr ""
+
 # ru, uk]
 msgid "Clear default dark theme"
 msgstr "Обриши подразумевану тамну тему"
@@ -5891,6 +6261,9 @@ msgstr "Обриши локалну тему"
 #, fuzzy
 msgid "Clear search"
 msgstr "Обриши претрагу"
+
+msgid "Clear selection"
+msgstr ""
 
 # lv, ru, sk, uk]
 msgid "Clear the selection to revert to the system default theme"
@@ -6241,6 +6614,9 @@ msgid ""
 "comparison value. Defaults to green."
 msgstr ""
 
+msgid "Color used to fill every feature."
+msgstr ""
+
 msgid ""
 "Color used when the close value is greater than or equal to the open "
 "value."
@@ -6277,6 +6653,16 @@ msgid ""
 "Column \"%(column)s\" is not numeric or does not exists in the query "
 "results."
 msgstr "Колона \"%(column)s\" није нумеричка или не постоји у резултатима упита."
+
+#, python-format
+msgid "Column \"%s\" was not found in Dataset B."
+msgstr ""
+
+#, python-format
+msgid ""
+"Column %(column)s: invalid python_date_format for this database. Use an "
+"ISO 8601 format such as %%Y-%%m-%%d or an epoch format"
+msgstr ""
 
 # de, es, fa, fr, ja, lv, mi, nl, pt_BR, ru, sk, sl, uk]
 msgid "Column Configuration"
@@ -6330,6 +6716,21 @@ msgstr "Назив колоне"
 #, python-format
 msgid "Column name [%s] is duplicated"
 msgstr "Назив колоне [%s] је дупликат"
+
+msgid ""
+"Column of the Query B dataset aligned with the shared X-axis. A temporal "
+"X-axis lists Dataset B time columns; a categorical one lists columns of "
+"the same type, same name first."
+msgstr ""
+
+msgid ""
+"Column or metric used to order the X-axis categories. Pick a dedicated "
+"sort column to control the category order — for example, to drive a "
+"waterfall movement narrative. A column that is not the X-axis or the "
+"breakdown is ordered by its lowest value within each category, so the "
+"sort never changes what the bars aggregate. Leave empty to sort by the "
+"X-axis value."
+msgstr ""
 
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
 #, python-format
@@ -6518,6 +6919,9 @@ msgstr "Уобичајено (јединица по пикселу при зум
 msgid "Comparator option"
 msgstr "Опција поређења"
 
+msgid "Compare"
+msgstr ""
+
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
 msgid ""
 "Compare multiple time series charts (as sparklines) and related metrics "
@@ -6603,10 +7007,6 @@ msgstr "Интервал поверења мора бити између 0 и 1 
 msgid "Configuration"
 msgstr "Конфигурација"
 
-#, python-format
-msgid "Configure %s"
-msgstr "Конфигуриши %s"
-
 # de, es, fa, fr, ja, lv, mi, nl, pl, ru, sk, sl, uk, zh, zh_TW]
 msgid "Configure Advanced Time Range "
 msgstr "Конфигуриши напредни временски опсег "
@@ -6674,6 +7074,12 @@ msgstr "Подесите овде како се приказује ваш пре
 msgid "Configured"
 msgstr ""
 
+#, python-format
+msgid ""
+"Configured time grain %(value)s is no longer available. Select a "
+"supported unit."
+msgstr ""
+
 # ru, uk]
 msgid "Confirm"
 msgstr "Потврди"
@@ -6724,9 +7130,18 @@ msgstr "Повежи Google табеле као табеле са овом ба�
 msgid "Connect a database"
 msgstr "Повежи базу података"
 
+msgid "Connect a semantic layer"
+msgstr ""
+
+msgid "Connect data"
+msgstr ""
+
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, tr, uk, zh, zh_TW]
 msgid "Connect database"
 msgstr "Повежи базу података"
+
+msgid "Connect null values"
+msgstr ""
 
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
 msgid "Connect this database using the dynamic form instead"
@@ -6859,6 +7274,10 @@ msgstr ""
 msgid "Copied"
 msgstr "Копирано"
 
+#, python-format
+msgid "Copied link to the \"%s\" tab"
+msgstr ""
+
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
 msgid "Copied to clipboard!"
 msgstr "Копирано у клипборд!"
@@ -6869,6 +7288,9 @@ msgstr "Копирано!"
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, tr, uk, zh, zh_TW]
 msgid "Copy"
 msgstr "Копирај"
+
+msgid "Copy IP addresses"
+msgstr ""
 
 # fr, ja, lv, mi, pt_BR, ru, sk, uk]
 msgid "Copy SELECT statement"
@@ -6893,6 +7315,12 @@ msgstr "Копирај кôд у клипборд"
 
 msgid "Copy column name"
 msgstr "Копирај назив колоне"
+
+msgid "Copy link to this tab"
+msgstr ""
+
+msgid "Copy link with current filters"
+msgstr ""
 
 # de, es, fa, fr, it, ja, lv, mi, nl, pl, pt, pt_BR, ru, sk, sl, tr, uk, zh,
 # zh_TW]
@@ -6924,6 +7352,9 @@ msgstr "Копирај URL упита"
 msgid "Copy query link to your clipboard"
 msgstr "Копирај везу упита у клипборд"
 
+msgid "Copy the HTTP path of your cluster."
+msgstr ""
+
 # fr, ja, lv, mi, pt_BR, ru, sk, uk]
 msgid "Copy the current data"
 msgstr "Копирај тренутне податке"
@@ -6931,14 +7362,6 @@ msgstr "Копирај тренутне податке"
 # de, es, fa, ja, lv, mi, nl, ru, sk, sl, uk]
 msgid "Copy the identifier of the account you are trying to connect to."
 msgstr "Копирајте идентификатор налога са којим покушавате да се повежете."
-
-# de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk]
-msgid "Copy the name of the HTTP Path of your cluster."
-msgstr "Копирајте назив HTTP путање вашег кластера."
-
-# de, es, fa, fr, ja, lv, mi, nl, pt_BR, ru, sk, sl, uk]
-msgid "Copy the name of the database you are trying to connect to."
-msgstr "Копирајте назив базе података са којом покушавате да се повежете."
 
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, tr, uk, zh, zh_TW]
 msgid "Copy to Clipboard"
@@ -6983,6 +7406,12 @@ msgid ""
 msgstr ""
 "Аутоматско преузимање није успело: %s. Ово често блокира удаљени сервер "
 "(CORS); уместо тога ручно копирајте његов садржај."
+
+msgid "Could not check the Query B dataset."
+msgstr ""
+
+msgid "Could not check what uses these columns."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
@@ -7046,6 +7475,10 @@ msgstr ""
 msgid "Could not load SQL Lab"
 msgstr "Није могуће учитати SQL Lab"
 
+#, python-format
+msgid "Could not load TileJSON: %s. Showing dataset columns instead."
+msgstr ""
+
 # de, es, fa, fr, it, ja, ko, lv, mi, nl, pl, pt, pt_BR, ru, sk, sl, tr, uk,
 # zh, zh_TW]
 msgid "Could not load database driver"
@@ -7064,6 +7497,12 @@ msgid ""
 msgstr ""
 "Није могуће учитати метаподатке за ову конфигурацију; приказује се "
 "подразумевани образац. Погледајте логове сервера за детаље."
+
+msgid "Could not load the metadata of Dataset A."
+msgstr ""
+
+msgid "Could not load the metadata of Dataset B."
+msgstr ""
 
 #, python-format
 msgid "Could not load the stored secrets: %s"
@@ -7118,7 +7557,18 @@ msgstr ""
 "димензије."
 
 #, python-format
+msgid "Couldn't connect to %(name)s: %(reason)s"
+msgstr ""
+
+#, python-format
+msgid "Couldn't connect to the database: %(reason)s"
+msgstr ""
+
+#, python-format
 msgid "Couldn't load %s —"
+msgstr ""
+
+msgid "Couldn't validate the selected fields. Check the selection and try again."
 msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
@@ -7246,6 +7696,9 @@ msgstr "Креирај индекс dataframe-а"
 msgid "Create dataset"
 msgstr "Креирај скуп података"
 
+msgid "Create datasets"
+msgstr ""
+
 # de, es, fa, fr, it, ja, ko, lv, mi, nl, pl, pt, pt_BR, ru, sk, sl, tr, uk,
 # zh, zh_TW]
 msgid "Create new chart"
@@ -7254,11 +7707,6 @@ msgstr "Креирај нови графикон"
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
 msgid "Create or select schema..."
 msgstr "Креирај или изабери шему..."
-
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [no refs]
-#, fuzzy
-msgid "Create semantic layer"
-msgstr "Направи семантички слој"
 
 # de, es, fa, fr, it, ja, ko, lv, mi, nl, pl, pt, pt_BR, ru, sk, sl, tr, uk,
 # zh, zh_TW]
@@ -7467,6 +7915,9 @@ msgstr "Прилагођена поља нису доступна у агрег�
 msgid "Custom time filter plugin"
 msgstr "Прилагођени додатак за филтер времена"
 
+msgid "Custom time presets"
+msgstr ""
+
 # de, es, fa, fr, ja, lv, mi, nl, pl, ru, sk, sl, uk]
 msgid "Custom width of the screenshot in pixels"
 msgstr "Прилагођена ширина снимка екрана у пикселима"
@@ -7626,6 +8077,9 @@ msgstr "Тамна"
 msgid "Dark (Carto)"
 msgstr "Тамна (Carto)"
 
+msgid "Dark (inactive)"
+msgstr ""
+
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk]
 msgid "Dark Cyan"
 msgstr "Тамно цијан"
@@ -7635,14 +8089,47 @@ msgid "Dark mode"
 msgstr "Тамни режим"
 
 msgid ""
-"Dark mode is turned off by the THEME_DARK configuration setting, so a "
-"system dark theme would have no effect"
+"Dark mode is turned off for this deployment, so a dark theme cannot be "
+"applied"
+msgstr ""
+
+msgid ""
+"Dark mode is turned off for this deployment, so a system dark theme would"
+" have no effect"
 msgstr ""
 
 # de, es, fa, fr, it, ja, ko, lv, mi, nl, pl, pt, pt_BR, ru, sk, sl, tr, uk,
 # zh, zh_TW]
 msgid "Dashboard"
 msgstr "Контролна табла"
+
+#, python-format
+msgid "Dashboard \"%(dashboard)s\": %(rule)s %(old)s → %(new)s"
+msgstr ""
+
+#, python-format
+msgid ""
+"Dashboard \"%(dashboard)s\": time range filter \"%(name)s\" applied range"
+" \"%(old)s\" → \"%(new)s\""
+msgstr ""
+
+#, python-format
+msgid ""
+"Dashboard \"%(dashboard)s\": time range filter \"%(name)s\" default "
+"\"%(old)s\" → \"%(new)s\""
+msgstr ""
+
+#, python-format
+msgid "Dashboard \"%s\""
+msgstr ""
+
+#, python-format
+msgid "Dashboard \"%s\" (%s)"
+msgstr ""
+
+#, python-format
+msgid "Dashboard \"%s\", filters %s (%s)"
+msgstr ""
 
 #, python-format
 msgid "Dashboard %(dashboard_id)s not found"
@@ -7688,6 +8175,9 @@ msgstr ""
 msgid "Dashboard cannot be unfavorited."
 msgstr "Контролна табла не може бити уклоњена из омиљених."
 
+msgid "Dashboard changed since you opened it"
+msgstr ""
+
 # uk]
 msgid "Dashboard chart customizations could not be updated."
 msgstr "Прилагођавања графикона контролне табле није могуће ажурирати."
@@ -7724,6 +8214,9 @@ msgstr "Подаци контролне табле извезени у Excel"
 msgid "Dashboard does not exist"
 msgstr "Контролна табла не постоји"
 
+msgid "Dashboard editors"
+msgstr ""
+
 # uk]
 msgid "Dashboard exported as example successfully"
 msgstr "Контролна табла је успешно извезена као пример"
@@ -7740,6 +8233,21 @@ msgstr "Контролна табла нема графиконе за изво�
 # de, es, fa, ja, lv, mi, nl, pt_BR, ru, sk, sl, tr, uk]
 msgid "Dashboard imported"
 msgstr "Контролна табла је увезена"
+
+msgid "Dashboard limits will be removed when you save."
+msgstr ""
+
+#, python-format
+msgid "Dashboard maximum look-back must be %(limit)s or less."
+msgstr ""
+
+#, python-format
+msgid "Dashboard maximum look-forward must be %(limit)s or less."
+msgstr ""
+
+#, python-format
+msgid "Dashboard maximum span must be %(limit)s or less."
+msgstr ""
 
 # uk]
 msgid "Dashboard name and URL configuration"
@@ -7793,6 +8301,9 @@ msgstr ""
 "филтере\n"
 "          графикона да би овај филтер контролне табле утицао на те "
 "графиконе."
+
+msgid "Dashboard time range limits could not be saved."
+msgstr ""
 
 # de, es, fa, fr, ja, lv, mi, nl, pt_BR, ru, sk, sl, tr, uk]
 msgid "Dashboard title"
@@ -7918,6 +8429,9 @@ msgstr "Валидација података захтева физичке ко
 msgid "DataFrame include at least one series"
 msgstr "DataFrame мора садржати најмање једну серију"
 
+msgid "DataFrame must include at least one numeric series"
+msgstr ""
+
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
 msgid "DataFrame must include temporal column"
 msgstr "DataFrame мора садржати временску колону"
@@ -7930,10 +8444,6 @@ msgstr "База података"
 # de, es, fa, fr, ja, lv, mi, nl, pt_BR, ru, sk, sl, uk]
 msgid "Database Connections"
 msgstr "Везе са базом података"
-
-# de, es, fa, fr, ja, lv, mi, nl, pt_BR, ru, sk, sl, tr, uk, zh, zh_TW]
-msgid "Database Creation Error"
-msgstr "Грешка при креирању базе података"
 
 # de, es, fa, fr, ja, lv, mi, nl, pt_BR, ru, sk, sl, tr, uk]
 msgid "Database connected"
@@ -8062,9 +8572,18 @@ msgstr ""
 msgid "Dataset %(table)s already exists"
 msgstr "Скуп података %(table)s већ постоји"
 
+#, python-format
+msgid ""
+"Dataset B already has a column named \"%s\", which is the X-axis label of"
+" Query A. Rename the column or pick a different X-axis."
+msgstr ""
+
 # de, es, fa, fr, ja, lv, mi, nl, pt_BR, ru, sk, sl, tr, uk]
 msgid "Dataset Name"
 msgstr "Назив скупа података"
+
+msgid "Dataset already exists."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ja]
 #, fuzzy
@@ -8114,9 +8633,27 @@ msgstr "Скуп података није могао бити ажуриран.
 msgid "Dataset does not exist"
 msgstr "Скуп података не постоји"
 
+msgid "Dataset for Query B"
+msgstr ""
+
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, tr, uk, zh, zh_TW]
 msgid "Dataset is required"
 msgstr "Скуп података је обавезан"
+
+msgid "Dataset limits will be removed when you save."
+msgstr ""
+
+#, python-format
+msgid "Dataset maximum look-back must be %(limit)s or less."
+msgstr ""
+
+#, python-format
+msgid "Dataset maximum look-forward must be %(limit)s or less."
+msgstr ""
+
+#, python-format
+msgid "Dataset maximum span must be %(limit)s or less."
+msgstr ""
 
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
 msgid "Dataset metric delete failed."
@@ -8135,6 +8672,9 @@ msgstr "Назив скупа података"
 msgid "Dataset parameters are invalid."
 msgstr "Параметри скупа података нису ваљани."
 
+msgid "Dataset registration results"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid "Dataset renamed"
@@ -8149,6 +8689,14 @@ msgstr "Скуп података преименован у „%s“"
 #, python-format
 msgid "Dataset schema is invalid, caused by: %(error)s"
 msgstr "Шема скупа података није ваљана, узрок: %(error)s"
+
+msgid ""
+"Dataset that Query B metrics, dimensions and filters are based on. The "
+"chart dataset is used for Query A."
+msgstr ""
+
+msgid "Dataset time range limits could not be saved."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
@@ -8184,6 +8732,9 @@ msgstr "Скупови података нису могли бити обрис�
 msgid "Datasets do not contain a temporal column"
 msgstr "Скупови података не садрже временску колону"
 
+msgid "Datasets with stricter limits"
+msgstr ""
+
 # de, es, fa, fr, it, ja, ko, lv, mi, nl, pl, pt, pt_BR, ru, sk, sl, uk, zh,
 # zh_TW]
 msgid "Datasource"
@@ -8218,6 +8769,13 @@ msgstr "Извори података"
 # de, es, fa, fr, ja, lv, mi, nl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
 msgid "Date Time Format"
 msgstr "Формат датума и времена"
+
+msgid "Date arithmetic out of range"
+msgstr ""
+
+#, python-format
+msgid "Date arithmetic out of range: %(phrase)s"
+msgstr ""
 
 # de, es, fa, fr, ja, lv, mi, nl, pt_BR, ru, sk, sl, tr, uk, zh, zh_TW]
 msgid "Date format"
@@ -8278,6 +8836,10 @@ msgstr "Одређује по којој колони или мери се со�
 # fr, ja, lv, mi, ru, sk, uk]
 msgid "Decimal character"
 msgstr "Децимални знак"
+
+#, python-format
+msgid "Decimal degrees, %s to %s"
+msgstr ""
 
 # uk]
 msgid "Deck.gl Layer Visibility"
@@ -8982,6 +9544,12 @@ msgstr "Поништи избор свих"
 msgid "Deselect the items you cannot modify and try again."
 msgstr ""
 
+msgid "Deselected series"
+msgstr ""
+
+msgid "Deselected series opacity"
+msgstr ""
+
 # uk]
 msgid "Design with"
 msgstr "Дизајнирајте са"
@@ -9113,6 +9681,13 @@ msgstr ""
 "откривање детаља у вашим подацима. Димензије утичу на ниво детаља у "
 "приказу."
 
+#, python-format
+msgid ""
+"Dimensions not in this semantic view: %(names)s. They may have been "
+"removed or renamed in the semantic layer. Select available dimensions or "
+"remove them."
+msgstr ""
+
 # de, es, fa, ja, lv, mi, nl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
 msgid "Directional"
 msgstr "Усмерен"
@@ -9150,6 +9725,13 @@ msgstr "Онемогућава функцију преласка на детаљ
 # de, es, fa, fr, ja, lv, mi, nl, pt_BR, ru, sk, sl, uk]
 msgid "Discard"
 msgstr "Одбаци"
+
+#, python-format
+msgid "Discard %s change(s)?"
+msgstr ""
+
+msgid "Discard changes?"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [no refs]
 #, fuzzy
@@ -9408,15 +9990,6 @@ msgstr "Нацрт"
 msgid "Draft dashboard access"
 msgstr ""
 
-msgid "Draft discarded"
-msgstr ""
-
-msgid "Draft published"
-msgstr ""
-
-msgid "Draft. Only you can see these changes."
-msgstr ""
-
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
 msgid "Drag %s folder"
@@ -9469,9 +10042,17 @@ msgstr "Нацртај разделне линије за споредне оз�
 msgid "Draw split lines for the main value axis ticks."
 msgstr "Нацртај линије поделе за главне ознаке на оси вредности."
 
+msgid "Draw the line through missing values instead of leaving a gap"
+msgstr ""
+
 msgid ""
 "Draws a narrow box plot inside each violin to mark the median and "
 "quartiles."
+msgstr ""
+
+msgid ""
+"Draws vector tiles (MVT) fetched directly from a tile server. Only the "
+"tiles visible on screen are loaded."
 msgstr ""
 
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
@@ -9714,12 +10295,6 @@ msgstr "EMAIL_REPORTS_CTA"
 msgid "ERROR"
 msgstr "ГРЕШКА"
 
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, fr, it,
-# ja, pt, pt_BR, sl, zh]
-#, fuzzy, python-format
-msgid "ERROR: %s"
-msgstr "ГРЕШКА: %s"
-
 msgid "Each level needs an id_column"
 msgstr ""
 
@@ -9727,6 +10302,12 @@ msgstr ""
 #, fuzzy
 msgid "Each metric's own"
 msgstr "Сопствена вредност сваке метрике"
+
+msgid "Earliest start"
+msgstr ""
+
+msgid "Earliest start from now."
+msgstr ""
 
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
 msgid "Edge length"
@@ -9820,9 +10401,6 @@ msgstr "Уреди слој анотације"
 msgid "Edit annotation layer properties"
 msgstr "Уреди својства слоја анотације"
 
-msgid "Edit canvas"
-msgstr ""
-
 # de, es, fa, fr, ja, lv, mi, nl, pt_BR, ru, sk, sl, tr, uk]
 msgid "Edit chart"
 msgstr "Уреди графикон"
@@ -9853,6 +10431,9 @@ msgstr "Уреди форматизатор"
 msgid "Edit group"
 msgstr "Уреди групу"
 
+msgid "Edit in dashboard properties"
+msgstr ""
+
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt, pt_BR, ru, sk, sl, tr, uk, zh,
 # zh_TW]
 msgid "Edit properties"
@@ -9871,6 +10452,9 @@ msgstr "Уреди извештај"
 # ja, lv, mi, ru, sk, uk]
 msgid "Edit role"
 msgstr "Уреди улогу"
+
+msgid "Edit semantic layer"
+msgstr ""
 
 # uk]
 msgid "Edit tag"
@@ -9923,15 +10507,26 @@ msgstr[2] ""
 msgid "Edited widget content"
 msgstr ""
 
+msgid "Editing"
+msgstr ""
+
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
 msgid "Editing 1 filter:"
 msgstr "Измена 1 филтера:"
+
+msgid "Editing could not be started."
+msgstr ""
 
 msgid "Editor"
 msgstr "Уредник"
 
 msgid "Editors"
 msgstr "Уредници"
+
+msgid ""
+"Editors is a list of subjects who can alter the canvas. Searchable by "
+"name."
+msgstr ""
 
 msgid "Editors is a list of subjects who can alter the dashboard."
 msgstr "Уредници су листа субјеката који могу да измене контролну таблу."
@@ -9942,6 +10537,9 @@ msgid ""
 msgstr ""
 "Уредници су листа субјеката који могу да измене контролну таблу. Могу се "
 "претраживати по имену."
+
+msgid "Effective"
+msgstr ""
 
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
 msgid "Either the database is spelled incorrectly or does not exist."
@@ -10153,6 +10751,9 @@ msgstr "Омогући проширивање редова у шемама"
 msgid "Enable server side pagination of results (experimental feature)"
 msgstr "Омогући пагинацију резултата на страни сервера (експериментална функција)"
 
+msgid "Enable the Highlight button in the legend."
+msgstr ""
+
 # pt_BR, ru, sk, uk]
 msgid "Enables rendering of icons for GeoJSON points"
 msgstr "Омогућава приказ икона за GeoJSON тачке"
@@ -10167,9 +10768,6 @@ msgid "Encrypted extra field must be a mapping from string keys to values."
 msgstr ""
 "Шифровано додатно поље мора бити мапа од текстуалних кључева ка "
 "вредностима."
-
-msgid "Encrypted extra fields"
-msgstr "Шифрована додатна поља"
 
 # de, es, fa, fr, ja, ko, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
 msgid "End"
@@ -10195,6 +10793,10 @@ msgstr "Време завршетка"
 msgid "End angle"
 msgstr "Крајњи угао"
 
+#, python-format
+msgid "End can't be later than %(date)s."
+msgstr ""
+
 # de, es, fa, fr, ja, lv, mi, nl, pt_BR, ru, sk, sl, tr, uk]
 msgid "End date"
 msgstr "Датум завршетка"
@@ -10207,6 +10809,9 @@ msgstr "Датум завршетка је искључен из временс�
 # zh_TW]
 msgid "End date must be after start date"
 msgstr "Датум завршетка мора бити после датума почетка"
+
+msgid "End is required on this dashboard"
+msgstr ""
 
 # uk]
 msgid "Ends With"
@@ -10266,9 +10871,29 @@ msgstr ""
 msgid "Enter a value transform before validating against data."
 msgstr "Унесите трансформацију вредности пре провере у односу на податке."
 
+#, python-format
+msgid "Enter a whole number from %(low)s to %(high)s."
+msgstr ""
+
 # es, fa, fr, ja, lv, mi, ru, sk, sl, uk]
 msgid "Enter alert name"
 msgstr "Унесите назив упозорења"
+
+msgid ""
+"Enter custom relative time ranges (e.g., \"Last 5 minutes\", \"Last 2 "
+"hours\"). The number can be up to 4 digits (1 to 9999), and the range "
+"cannot reach before year 1."
+msgstr ""
+
+msgid ""
+"Enter decimal degrees (for example 40.7128), not degrees, minutes and "
+"seconds. Latitude ranges from -90 to 90."
+msgstr ""
+
+msgid ""
+"Enter decimal degrees (for example 40.7128), not degrees, minutes and "
+"seconds. Longitude ranges from -180 to 180."
+msgstr ""
 
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
 msgid "Enter duration in seconds"
@@ -10298,6 +10923,9 @@ msgstr "Унесите назив извештаја"
 #, fuzzy
 msgid "Enter stored epoch partition keys, not timestamps"
 msgstr "Унесите сачуване епох кључеве партиције, а не временске ознаке"
+
+msgid "Enter the database passwords to import them."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -10332,10 +10960,6 @@ msgid ""
 msgstr ""
 
 # fr, ja, lv, mi, pt_BR, ru, sk, uk]
-msgid "Enter the unique project id for your database."
-msgstr "Унесите јединствени ИД пројекта за вашу базу података."
-
-# fr, ja, lv, mi, pt_BR, ru, sk, uk]
 msgid "Enter the user's email"
 msgstr "Унесите е-пошту корисника"
 
@@ -10355,6 +10979,9 @@ msgstr "Унесите лозинку корисника"
 msgid "Enter the user's username"
 msgstr "Унесите корисничко име корисника"
 
+msgid "Enter the values that were masked on export to import this database."
+msgstr ""
+
 # uk]
 msgid "Enter theme name"
 msgstr "Унесите назив теме"
@@ -10363,6 +10990,14 @@ msgstr "Унесите назив теме"
 #, fuzzy
 msgid "Enter values"
 msgstr "Унесите вредности"
+
+#, python-format
+msgid "Enter your %(dbModelName)s database connection details"
+msgstr ""
+
+#, python-format
+msgid "Enter your %(provider)s connection details"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -10449,6 +11084,12 @@ msgstr "Грешка при преузимању графикона"
 #, fuzzy
 msgid "Error handling"
 msgstr "Руковање грешкама"
+
+msgid "Error importing dashboard"
+msgstr ""
+
+msgid "Error importing dataset"
+msgstr ""
 
 # lv, ru, sk, uk]
 msgid "Error importing theme."
@@ -10584,6 +11225,9 @@ msgstr "Процени трошак изабраног упита"
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
 msgid "Estimate the cost before running a query"
 msgstr "Процени трошак пре извршавања упита"
+
+msgid "Estimated output rows"
+msgstr ""
 
 # de, es, fa, fr, ja, lv, mi, nl, pt_BR, ru, sk, sl, uk]
 msgid "Event"
@@ -10798,6 +11442,9 @@ msgstr ""
 " или двосмислене вредности доводе до грешке уместо приказивања празних "
 "региона."
 
+msgid "Explicit grain required"
+msgstr ""
+
 # de, es, fa, fr, it, ja, lv, mi, nl, pl, pt, pt_BR, ru, sk, sl, uk, zh,
 # zh_TW]
 msgid "Explore"
@@ -11011,6 +11658,10 @@ msgstr "Екстензије"
 msgid "Extensions are not enabled on this server"
 msgstr "Проширења нису омогућена на овом серверу"
 
+#, python-format
+msgid "Extensions failed to load: %s"
+msgstr ""
+
 # fr, ja, lv, mi, ru, sk, uk]
 msgid "Extent"
 msgstr "Опсег"
@@ -11046,6 +11697,9 @@ msgstr ""
 #, fuzzy
 msgid "Extra field must be a mapping from string keys to values."
 msgstr "Додатно поље мора бити мапирање из низова кључева у вредности."
+
+msgid "Extra must be a JSON object to keep the time range limits."
+msgstr ""
 
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
 msgid "Extra parameters for use in jinja templated queries"
@@ -11425,6 +12079,12 @@ msgstr ""
 "Рад са датотекама није подржан у овом прегледачу. Молимо користите "
 "модеран прегледач као Chrome или Edge."
 
+msgid "File name"
+msgstr ""
+
+msgid "File name (optional)"
+msgstr ""
+
 # ja, lv, mi, ru, sk, uk]
 msgid "File settings"
 msgstr "Подешавања датотеке"
@@ -11517,6 +12177,9 @@ msgstr ""
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, tr, uk, zh, zh_TW]
 msgid "Filter has default value"
 msgstr "Филтер има подразумевану вредност"
+
+msgid "Filter has default value (required while time range limits are on)"
+msgstr ""
 
 # de, es, fa, fr, ja, lv, mi, nl, pt_BR, ru, sk, sl, uk]
 msgid "Filter menu"
@@ -11810,13 +12473,10 @@ msgstr "Величина фонта за највећу вредност на л
 msgid "Font size for the smallest value in the list"
 msgstr "Величина фонта за најмању вредност на листи"
 
-# de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
 msgid ""
-"For Bigquery, Presto, Postgres and Oracle, shows a button to compute cost"
-" before running a query."
+"For BigQuery, Presto, Trino, Postgres, Oracle, Snowflake and Redshift, "
+"shows a button to compute cost before running a query."
 msgstr ""
-"За Bigquery, Presto и Postgres и Oracle, приказује дугме за израчунавање "
-"трошка пре извршавања упита."
 
 # de, es, fa, fr, ja, lv, mi, nl, pl, ru, sk, sl, uk, zh, zh_TW]
 msgid ""
@@ -12018,6 +12678,13 @@ msgstr "Објекат за форматирање"
 msgid "Formula"
 msgstr "Формула"
 
+#, python-format
+msgid "Formula is invalid: %s"
+msgstr ""
+
+msgid "Formula series name"
+msgstr ""
+
 # de, es, fa, ja, lv, mi, nl, pt_BR, ru, sk, sl, uk]
 msgid "Forward values"
 msgstr "Вредности унапред"
@@ -12050,6 +12717,9 @@ msgstr "Петак"
 # zh_TW]
 msgid "From date cannot be larger than to date"
 msgstr "Датум од не може бити већи од датума до"
+
+msgid "From now to the end of the current hour"
+msgstr ""
 
 # de, es, fa, fr, ja, lv, mi, nl, pt_BR, ru, sk, sl, uk]
 msgid "Full name"
@@ -12155,6 +12825,9 @@ msgstr "Добавља одређени датум за празник"
 msgid "Give access to multiple catalogs in a single database connection."
 msgstr "Омогућава приступ више каталога у једној вези са базом података."
 
+msgid "Global"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid ""
@@ -12185,12 +12858,12 @@ msgstr "Златна"
 msgid "Google Sheet Name and URL"
 msgstr "Назив и URL Google табеле"
 
+msgid "Got it"
+msgstr ""
+
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
 msgid "Grace period"
 msgstr "Период одгоде"
-
-msgid "Grain"
-msgstr "Грануларност"
 
 # de, es, fa, ja, lv, mi, nl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
 msgid "Graph Chart"
@@ -12275,6 +12948,11 @@ msgid ""
 "Group remaining as \"Others\" cannot be calculated for this metric on a "
 "semantic view. Turn it off, or choose a sum, count, minimum, or maximum "
 "metric."
+msgstr ""
+
+msgid ""
+"Group remaining as \"Others\" is not supported on this semantic view. "
+"Turn it off to continue."
 msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
@@ -12434,6 +13112,14 @@ msgstr "Највиша цена"
 msgid "Highest value for each period."
 msgstr "Највиша вредност за сваки период."
 
+msgid ""
+"Highest zoom level the tile server has tiles for. When zoomed in further,"
+" these tiles are enlarged instead of fetching new ones."
+msgstr ""
+
+msgid "Highlight"
+msgstr ""
+
 msgid "Histogram"
 msgstr "Хистограм"
 
@@ -12547,7 +13233,20 @@ msgstr ""
 msgid "Huge"
 msgstr "Огроман"
 
+msgid "ID"
+msgstr ""
+
 msgid "ID column"
+msgstr ""
+
+#, python-format
+msgid "ID: %s"
+msgstr ""
+
+msgid "IP addresses"
+msgstr ""
+
+msgid "IP addresses to allow"
 msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
@@ -13128,6 +13827,9 @@ msgstr "Неважећи кумулативни оператор: %(operator)s"
 msgid "Invalid currency code in saved metrics"
 msgstr "Неважећи код валуте у сачуваним мерама"
 
+msgid "Invalid custom time preset"
+msgstr ""
+
 #, python-format
 msgid "Invalid dashboard id: %(id)s"
 msgstr ""
@@ -13257,6 +13959,12 @@ msgstr "Неважећи ИД-ови картица: %(tab_ids)s"
 msgid "Invalid temporal filter value for column %(column)s"
 msgstr "Неважећа вредност временског филтера за колону %(column)s"
 
+#, python-format
+msgid ""
+"Invalid time preset: %s. Use the format \"Last <number> <unit>\", e.g. "
+"\"Last 5 minutes\"."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
 msgid "Invalid time range boundary for resample: %(value)s"
@@ -13358,9 +14066,6 @@ msgstr "Проблем 1000 - Скуп података је превише ве
 # de, es, fa, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
 msgid "Issue 1001 - The database is under an unusual load."
 msgstr "Проблем 1001 - База података је под необичним оптерећењем."
-
-msgid "It was published, discarded or expired, or it belongs to someone else."
-msgstr ""
 
 # ru, sk, uk]
 msgid ""
@@ -13608,6 +14313,10 @@ msgstr "Велико"
 msgid "Last"
 msgstr "Последњи"
 
+#, python-format
+msgid "Last %(duration)s"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, it, zh]
 #, fuzzy
 msgid "Last 30 days"
@@ -13698,6 +14407,12 @@ msgstr "Последња година"
 msgid "Lat"
 msgstr "Гео. шир."
 
+msgid "Latest end"
+msgstr ""
+
+msgid "Latest end from now."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid "Latest save"
@@ -13727,6 +14442,9 @@ msgstr "URL слоја"
 msgid "Layer configuration"
 msgstr "Конфигурација слоја"
 
+msgid "Layer style"
+msgstr ""
+
 # ja, lv, mi, ru, sk, uk]
 msgid "Layer title"
 msgstr "Наслов слоја"
@@ -13754,6 +14472,9 @@ msgstr "Тип распореда графа"
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
 msgid "Layout type of tree"
 msgstr "Тип распореда стабла"
+
+msgid "Learn how to connect a database driver"
+msgstr ""
 
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
 msgid "Least recently modified"
@@ -13968,10 +14689,28 @@ msgstr "Like (без обзира на велика и мала слова)"
 msgid "Limit"
 msgstr "Ограничење"
 
+msgid "Limit how wide a time range any chart on this dashboard can query"
+msgstr ""
+
+#, python-format
+msgid "Limit on this dashboard: %(limits)s"
+msgstr ""
+
+#, python-format
+msgid "Limit on this dashboard: %(limits)s."
+msgstr ""
+
+#, python-format
+msgid "Limit on this dataset: %(limits)s."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid "Limit recipients to users"
 msgstr "Ограничи примаоце на кориснике"
+
+msgid "Limit time ranges on all dashboards"
+msgstr ""
 
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk]
 msgid "Limit type"
@@ -13988,6 +14727,11 @@ msgstr ""
 "опсези не ограничавају REST API захтеве и никада не дају дозволе које "
 "корисник већ нема. Оставите празно за застарело понашање засновано само "
 "на RBAC-у."
+
+msgid ""
+"Limits of a day or longer count whole calendar days, from midnight in the"
+" server's time zone."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, it, zh]
 #, fuzzy
@@ -14111,6 +14855,17 @@ msgid "Linked to %(parent)s by"
 msgstr ""
 
 msgid "Linked to parent by"
+msgstr ""
+
+#, python-format
+msgid ""
+"Linking dataset %(table_name)s to row level security rules %(rule_names)s"
+" requires can_write on Row Level Security. Ask a user who can manage row "
+"level security rules to run this import."
+msgstr ""
+
+#, python-format
+msgid "Links to this tab use ?active_tabs=%s"
 msgstr ""
 
 # uk]
@@ -14313,6 +15068,17 @@ msgstr "Гео. шир."
 msgid "Long dashed"
 msgstr "Дуга црткана"
 
+#, python-format
+msgid "Longer than %(limit)s"
+msgstr ""
+
+#, python-format
+msgid "Longer than this dashboard allows (%(limit)s)"
+msgstr ""
+
+msgid "Longest range"
+msgstr ""
+
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
 msgid "Longitude"
 msgstr "Географска дужина"
@@ -14332,6 +15098,9 @@ msgstr "Географска дужина и ширина"
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
 msgid "Longitude of default viewport"
 msgstr "Географска дужина подразумеваног приказа"
+
+msgid "Look-back and look-forward can't both be 0: no time range would fit."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -14367,6 +15136,9 @@ msgstr "Доњи праг мора бити мањи од горњег праг�
 
 msgid "Lowest value for each period."
 msgstr "Најнижа вредност за сваки период."
+
+msgid "Lowest zoom level the tile server has tiles for."
+msgstr ""
 
 msgid "MAR"
 msgstr "МАР"
@@ -14476,6 +15248,9 @@ msgstr "Мапирај колону →"
 #, fuzzy
 msgid "Map a different column instead →"
 msgstr "Мапирај другу колону уместо тога →"
+
+msgid "Map shared X-axis to"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -14598,6 +15373,11 @@ msgstr ""
 msgid "Matrixify"
 msgstr "Matrixify"
 
+msgid ""
+"Matrixify is not available for charts that use two datasets. Turn off "
+"Matrixify or the second dataset."
+msgstr ""
+
 # de, es, fa, fr, it, ja, lv, mi, nl, pl, pt, pt_BR, ru, sk, sl, uk, zh,
 # zh_TW]
 msgid "Max"
@@ -14628,6 +15408,9 @@ msgstr ""
 # uk]
 msgid "Max value"
 msgstr "Макс. вредност"
+
+msgid "Max zoom"
+msgstr ""
 
 # fr, ja, lv, mi, pt_BR, ru, sk, uk]
 msgid "Max. features"
@@ -14662,6 +15445,12 @@ msgstr "Maksimalna veličina tačke"
 msgid "Maximum folder nesting depth reached"
 msgstr "Достигнута максимална дубина угњеждавања фолдера"
 
+msgid "Maximum look-back"
+msgstr ""
+
+msgid "Maximum look-forward"
+msgstr ""
+
 # fr, ja, lv, mi, pt_BR, ru, sk, uk]
 msgid "Maximum number of features to fetch from service"
 msgstr "Максималан број објеката за преузимање из сервиса"
@@ -14678,6 +15467,9 @@ msgid ""
 msgstr ""
 "Максимална величина радијуса круга, у пикселима. Како се ниво зумирања "
 "мења, ово осигурава да круг поштује овај максимални радијус."
+
+msgid "Maximum span"
+msgstr ""
 
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk]
 msgid "Maximum value"
@@ -14700,6 +15492,9 @@ msgstr "Максимална ширина путање, у пикселима и
 # zh, zh_TW]
 msgid "May"
 msgstr "Мај"
+
+msgid "May be affected:"
+msgstr ""
 
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
 msgid "Mean of values over specified period"
@@ -14799,6 +15594,10 @@ msgstr ""
 # zh_TW]
 msgid "Metric"
 msgstr "Метрика"
+
+#, python-format
+msgid "Metric \"%s\" (%s)"
+msgstr ""
 
 # de, es, fa, fr, ja, ko, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
 #, python-format
@@ -14936,6 +15735,13 @@ msgstr "Метрике се не могу користити истовреме�
 msgid "Metrics folder can only contain metric items"
 msgstr "Фолдер метрика може садржати само ставке метрика"
 
+#, python-format
+msgid ""
+"Metrics not in this semantic view: %(names)s. They may have been removed "
+"or renamed in the semantic layer. Select available metrics or remove "
+"them."
+msgstr ""
+
 msgid "Metrics should be inside folders"
 msgstr "Метрике треба да буду унутар фолдера"
 
@@ -15006,6 +15812,9 @@ msgstr "Минимална вредност не може бити већа од
 # uk]
 msgid "Min value should be smaller or equal to max value"
 msgstr "Минимална вредност треба да буде мања или једнака максималној вредности"
+
+msgid "Min zoom"
+msgstr ""
 
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
 msgid "Min/max (no outliers)"
@@ -15124,6 +15933,10 @@ msgstr "Недостаје URL параметар"
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk]
 msgid "Missing URL parameters"
 msgstr "Недостају URL параметри"
+
+#, python-format
+msgid "Missing time range limits key(s): %(keys)s"
+msgstr ""
 
 # de, es, fa, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk]
 msgid "Mixed Chart"
@@ -15407,12 +16220,17 @@ msgstr "Назив табеле која ће бити креирана"
 msgid "Name of the column containing the id of the parent node"
 msgstr "Назив колоне која садржи id родитељског чвора"
 
+msgid "Name of the formula series. Defaults to the formula."
+msgstr ""
+
 # de, es, fa, ja, lv, mi, nl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
 msgid "Name of the id column"
 msgstr "Назив колоне id"
 
-msgid "Name of the semantic layer"
-msgstr "Назив семантичког слоја"
+msgid ""
+"Name of the layer inside each tile to draw. Leave empty to draw every "
+"layer."
+msgstr ""
 
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
 msgid "Name of the source nodes"
@@ -15449,6 +16267,12 @@ msgid ""
 " port the instance listens on, or connect with a SQLAlchemy URI instead."
 msgstr ""
 
+msgid "Native"
+msgstr ""
+
+msgid "Native allowed"
+msgstr ""
+
 # uk]
 msgid "Native filter column is required"
 msgstr "Колона за уграђени филтер је обавезна"
@@ -15457,13 +16281,16 @@ msgstr "Колона за уграђени филтер је обавезна"
 msgid "Native filter values has no values"
 msgstr "Уграђени филтер нема вредности"
 
+msgid "Native grain"
+msgstr ""
+
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
 msgid "Need help? Learn how to connect your database"
 msgstr "Треба ли вам помоћ? Сазнајте како да повежете своју базу података"
 
-# de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
-msgid "Need help? Learn more about"
-msgstr "Треба ли вам помоћ? Сазнајте више о"
+#, python-format
+msgid "Need help? Read the %(dbModelName)s setup guide"
+msgstr ""
 
 # ja, lv, mi, ru, sk, uk]
 msgid "Network Error"
@@ -15494,9 +16321,6 @@ msgstr "Mrežna propusnost u bajtovima/s izražena u bitovima (1000000 => 8 Mbps
 # ru, sk, uk]
 msgid "New"
 msgstr "Ново"
-
-msgid "New Semantic Layer"
-msgstr "Нови семантички слој"
 
 # de, es, fa, fr, it, ja, ko, lv, mi, nl, pl, pt, pt_BR, ru, sk, sl, tr, uk,
 # zh, zh_TW]
@@ -15536,6 +16360,10 @@ msgstr "Нова картица (Ctrl + т)"
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, tr, uk, zh, zh_TW]
 msgid "Next"
 msgstr "Следеће"
+
+#, python-format
+msgid "Next %(duration)s"
+msgstr ""
 
 msgid "Nightingale"
 msgstr "Nightingale"
@@ -15706,6 +16534,9 @@ msgstr "Нема података у фајлу"
 msgid "No description available."
 msgstr "Опис није доступан."
 
+msgid "No eligible time grains configured"
+msgstr ""
+
 msgid "No ending is available for this secret."
 msgstr ""
 
@@ -15732,6 +16563,9 @@ msgstr ""
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, tr, uk, zh, zh_TW]
 msgid "No filter is selected."
 msgstr "Ниједан филтер није изабран."
+
+msgid "No filter isn't offered while time range limits are on."
+msgstr ""
 
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, tr, uk]
 msgid "No filters"
@@ -15772,6 +16606,9 @@ msgstr "Još nema istorije"
 msgid "No items"
 msgstr "Нема ставки"
 
+msgid "No limit"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid "No mapping"
@@ -15798,6 +16635,11 @@ msgstr ""
 msgid "No partition column is set."
 msgstr "Kolona particije nije postavljena."
 
+msgid ""
+"No past runs with a numeric value yet. The chart appears once the alert "
+"has run a few times."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid "No provider query is available for this run."
@@ -15808,9 +16650,15 @@ msgstr "Za ovo izvršavanje nije dostupan upit provajdera."
 msgid "No records found"
 msgstr "Нису пронађени записи"
 
+msgid "No response data is available yet."
+msgstr ""
+
 # de, es, fa, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, tr, uk]
 msgid "No results"
 msgstr "Нема резултата"
+
+msgid "No results for the current filters"
+msgstr ""
 
 # de, es, fa, fr, it, ja, lv, mi, nl, pl, pt, pt_BR, ru, sk, sl, tr, uk, zh,
 # zh_TW]
@@ -15878,16 +16726,11 @@ msgstr ""
 "Nisu dostupni tipovi semantičkog sloja. Zamolite administratora da "
 "proveri podešavanje semantičkog sloja za ovu instalaciju."
 
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [no refs]
-#, fuzzy
 msgid ""
 "No semantic layers are available to you. A semantic layer connects your "
-"data to its business definitions. Create a semantic layer before adding a"
-" semantic view."
+"data to its business definitions. Connect a semantic layer before adding "
+"a semantic view."
 msgstr ""
-"Nijedan semantički sloj nije vam dostupan. Semantički sloj povezuje vaše "
-"podatke sa njihovim poslovnim definicijama. Kreirajte semantički sloj pre"
-" dodavanja semantičkog prikaza."
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [no refs]
 #, fuzzy
@@ -15904,6 +16747,9 @@ msgstr ""
 
 #, python-format
 msgid "No semantic views were deleted because other assets depend on %s."
+msgstr ""
+
+msgid "No series available"
 msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
@@ -15935,6 +16781,13 @@ msgstr "Нису пронађене временске колоне"
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
 msgid "No time columns"
 msgstr "Нема временских колона"
+
+#, python-format
+msgid ""
+"No time range fits the limits: the earliest start (%(earliest)s) is not "
+"before the latest end (%(latest)s). Ask an editor or admin to fix the "
+"limits."
+msgstr ""
 
 # lv, ru, sk, uk]
 msgid "No user registrations yet"
@@ -15975,6 +16828,11 @@ msgstr ""
 "Није подешена трансформација вредности, па се ниједан филтер неће "
 "пресликати на колону партиције."
 
+msgid ""
+"No viewers are defined, so this is accessible to all users with "
+"appropriate datasource permissions."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid "No views provided"
@@ -16003,6 +16861,12 @@ msgstr "Ништа -> Стрелица"
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
 msgid "None -> None"
 msgstr "Ништа -> Ништа"
+
+#, python-format
+msgid ""
+"None of the %(parents)s on this page has %(children)s. Check the \"Linked"
+" to %(parent)s by\" column of the %(children)s level."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -16071,6 +16935,9 @@ msgstr ""
 msgid "Not a valid ZIP file"
 msgstr "Није важећа ZIP датотека"
 
+msgid "Not a valid mapping type."
+msgstr ""
+
 # de, es, fa, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk]
 msgid "Not added to any dashboard"
 msgstr "Није додато на ниједну контролну таблу"
@@ -16087,6 +16954,14 @@ msgid "Not available"
 msgstr "Није доступно"
 
 msgid "Not available while editing. Save or discard your changes to export."
+msgstr ""
+
+msgid ""
+"Not available with \"Inverse selection\" or \"Select first filter value "
+"by default\"."
+msgstr ""
+
+msgid "Not available yet"
 msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
@@ -16276,6 +17151,9 @@ msgstr ""
 msgid "Number of rows to skip at start of file."
 msgstr "Број редова који се прескачу на почетку датотеке."
 
+msgid "Number of runs"
+msgstr ""
+
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
 msgid "Number of split segments on the axis"
 msgstr "Број подељених сегмената на оси"
@@ -16300,6 +17178,9 @@ msgstr "Бројеви морају бити у опсегу од %(min)s до %
 # es, fa, ja, lv, mi, pl, ru, sk, sl, uk]
 msgid "Numeric column used to calculate the histogram."
 msgstr "Бројевна колона која се користи за израчунавање хистограма."
+
+msgid "Numeric tile property whose value picks each feature's breakpoint."
+msgstr ""
 
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
 msgid "Numerical range"
@@ -16361,6 +17242,9 @@ msgstr "Офлајн"
 msgid "Older history exists but is beyond what can be shown here."
 msgstr "Постоји старија историја, али је изван онога што се овде може приказати."
 
+msgid "Omitted grain"
+msgstr ""
+
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
 msgid "On Grace"
 msgstr "У периоду толеранције"
@@ -16368,6 +17252,9 @@ msgstr "У периоду толеранције"
 # fr, ja, lv, mi, pl, ru, sl, uk]
 msgid "On dashboards"
 msgstr "На контролним таблама"
+
+msgid "On semantic views you can sort only by metrics on the chart."
+msgstr ""
 
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
 msgid ""
@@ -16519,6 +17406,13 @@ msgstr "За ову везу је подржан само подразумева
 msgid "Only the ending of secrets with at least %s characters is shown."
 msgstr ""
 
+#, python-format
+msgid "Only the first %(count)s chart was checked."
+msgid_plural "Only the first %(count)s charts were checked."
+msgstr[0] ""
+msgstr[1] ""
+msgstr[2] ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
 msgid "Only the first %s values are listed."
@@ -16566,9 +17460,15 @@ msgstr "Провидност графикона површине."
 msgid "Opacity of bubbles, 0 means completely transparent, 1 means opaque"
 msgstr "Провидност балончића, 0 значи потпуно провидно, 1 значи непровидно"
 
+msgid "Opacity of deselected series."
+msgstr ""
+
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk]
 msgid "Opacity, expects values between 0 and 100"
 msgstr "Провидност, очекује вредности између 0 и 100"
+
+msgid "Open AI assistant"
+msgstr ""
 
 # de, es, fa, fr, it, ja, ko, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk, zh,
 # zh_TW]
@@ -16697,8 +17597,19 @@ msgid "Optional if your workgroup sets a result location."
 msgstr ""
 
 msgid ""
+"Optional maximum width in pixels for row header labels. Long labels will "
+"be truncated with an ellipsis and shown in a tooltip on hover."
+msgstr ""
+
+msgid ""
 "Optional metric drawn as a target tick on each row, using that row's own "
 "value, e.g. a per-region quota."
+msgstr ""
+
+msgid ""
+"Optional metric that scales each arc between the minimum and maximum "
+"width. Rows are grouped by start and end point, plus the dimension and "
+"tooltip columns."
 msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, it, zh]
@@ -16731,6 +17642,12 @@ msgstr "Опциони назив колоне са подацима."
 msgid "Optional warning about use of this metric"
 msgstr "Опционо упозорење о коришћењу ове мере"
 
+msgid ""
+"Optional. Address of the tile server's TileJSON, e.g. "
+"http://localhost:3000/places. Used to list the properties the tiles "
+"contain; without it, the dataset's columns are listed."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, no-python-format
 msgid ""
@@ -16754,9 +17671,17 @@ msgstr ""
 msgid "Options"
 msgstr "Опције"
 
-# de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
-msgid "Or choose from a list of other databases we support:"
-msgstr "Или изаберите са листе других база података које подржавамо:"
+msgid "Options outside the time range limit are disabled."
+msgstr ""
+
+msgid "Options unavailable: the semantic view has changed"
+msgstr ""
+
+msgid "Or choose from all databases"
+msgstr ""
+
+msgid "Or choose from all semantic layer types"
+msgstr ""
 
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
 msgid "Order results by selected columns"
@@ -17140,7 +18065,7 @@ msgstr "Налепи"
 msgid "Paste Private Key here"
 msgstr "Налепите приватни кључ овде"
 
-msgid "Paste a new token into Secure extra and click Finish."
+msgid "Paste a new token into Secure extra and click Save."
 msgstr ""
 
 # de, es, fa, ja, lv, mi, nl, pt_BR, ru, sk, sl, uk]
@@ -17150,10 +18075,6 @@ msgstr "Налепите овде садржај JSON датотеке са ак
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
 msgid "Paste the shareable Google Sheet URL here"
 msgstr "Налепите овде URL адресу Google табеле за дељење"
-
-# es, fa, fr, ja, lv, mi, ru, sk, sl, uk]
-msgid "Paste your access token here"
-msgstr "Налепите овде ваш приступни токен"
 
 msgid "Path Color"
 msgstr "Боја путање"
@@ -17255,6 +18176,11 @@ msgid ""
 " pagination."
 msgstr ""
 
+msgid ""
+"Percentages over the row limit on this datasource need every page of the "
+"request to select the same metrics."
+msgstr ""
+
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
 msgid "Performance"
 msgstr "Перформансе"
@@ -17328,9 +18254,8 @@ msgstr "Изаберите димензију из које се дефиниш�
 msgid "Pick a name to help you identify this database."
 msgstr "Изаберите назив који ће вам помоћи да идентификујете ову базу података."
 
-# de, es, fa, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk]
-msgid "Pick a nickname for how the database will display in Superset."
-msgstr "Изаберите надимак за приказ ове базе података у Superset-у."
+msgid "Pick a range"
+msgstr ""
 
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
 msgid "Pick a title for you annotation."
@@ -17449,6 +18374,11 @@ msgstr ""
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
 msgid "Plain"
 msgstr "Обичан"
+
+msgid ""
+"Please check your connection details and database settings, and ensure "
+"that your database is accepting connections, then try connecting again."
+msgstr ""
 
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
 msgid ""
@@ -17958,6 +18888,22 @@ msgstr "Упити"
 msgid "Query"
 msgstr "Упит"
 
+#, python-format
+msgid "Query %s failed: %s"
+msgstr ""
+
+#, python-format
+msgid "Query %s must have exactly one metric to use a formula."
+msgstr ""
+
+#, python-format
+msgid "Query %s returned an unexpected number of results."
+msgstr ""
+
+#, python-format
+msgid "Query %s returned no data."
+msgstr ""
+
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
 #, python-format
 msgid "Query %s: %s"
@@ -17967,9 +18913,31 @@ msgstr "Упит %s: %s"
 msgid "Query A"
 msgstr "Упит A"
 
+msgid ""
+"Query A and Query B share no time buckets, so the formula has no values. "
+"Buckets may start on different days (for example week start) or use "
+"different time zones."
+msgstr ""
+
+msgid ""
+"Query A reached its row limit, so the formula may be missing buckets. "
+"Raise the row limit of Query A."
+msgstr ""
+
+msgid "Query A returned more than one row for the same X-axis value."
+msgstr ""
+
 # de, es, fa, fr, ja, lv, mi, nl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
 msgid "Query B"
 msgstr "Упит B"
+
+msgid ""
+"Query B reached its row limit, so the formula may be missing buckets. "
+"Raise the row limit of Query B."
+msgstr ""
+
+msgid "Query B returned more than one row for the same X-axis value."
+msgstr ""
 
 # de, es, fa, fr, ja, ko, lv, mi, nl, pl, pt, pt_BR, ru, sk, sl, tr, uk, zh,
 # zh_TW]
@@ -18001,6 +18969,9 @@ msgstr "Упит увезен"
 # zh_TW]
 msgid "Query in a new tab"
 msgstr "Упит у новој картици"
+
+msgid "Query inspector"
+msgstr ""
 
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
 msgid "Query is too complex and takes too long to run."
@@ -18094,6 +19065,10 @@ msgstr "Уноси опсега"
 msgid "Range Type"
 msgstr "Тип опсега"
 
+#, python-format
+msgid "Range can't be longer than %(limit)s. This one is %(length)s."
+msgstr ""
+
 msgid "Range colors"
 msgstr ""
 
@@ -18108,6 +19083,9 @@ msgstr "Додатак за филтер опсега коришћењем AntD"
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
 msgid "Range labels"
 msgstr "Ознаке опсега"
+
+msgid "Range not applied. Correct the highlighted dates."
+msgstr ""
 
 # ru, sl, uk]
 msgid "Range type"
@@ -18144,7 +19122,13 @@ msgstr ""
 msgid "Raw records"
 msgstr "Сирови записи"
 
+msgid "Re-enter the access token to test this connection"
+msgstr ""
+
 msgid "Re-enter the access token when changing the connection destination."
+msgstr ""
+
+msgid "Re-enter the password to test this connection"
 msgstr ""
 
 msgid ""
@@ -18162,6 +19146,13 @@ msgstr "Поново изабери поља"
 msgid "Re-pick fields for this chart"
 msgstr "Поново изабери поља за овај графикон"
 
+msgid "Re-select fields"
+msgstr ""
+
+#, python-format
+msgid "Re-select fields for %s"
+msgstr ""
+
 msgid "Read from the token's exp claim."
 msgstr ""
 
@@ -18173,6 +19164,9 @@ msgstr ""
 msgid ""
 "Read ranges as percentages of each row's target, e.g. 50,90,120, so the "
 "bands scale with each row. Requires Target from metric."
+msgstr ""
+
+msgid "Ready to create"
 msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
@@ -18432,6 +19426,12 @@ msgstr "Уклони укрсни филтер"
 msgid "Remove customization"
 msgstr "Уклони прилагођавање"
 
+msgid "Remove dashboard limits"
+msgstr ""
+
+msgid "Remove dataset limits"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, fr, it,
 # ja, pt, pt_BR, sl, zh]
 #, fuzzy
@@ -18491,6 +19491,11 @@ msgstr "Уклони упит из дневника"
 #, fuzzy
 msgid "Remove sheet"
 msgstr "Уклони лист"
+
+msgid ""
+"Remove the time_range_limits key. Set the limits in the Time range limits"
+" section."
+msgstr ""
 
 msgid "Remove widget"
 msgstr ""
@@ -18553,6 +19558,10 @@ msgstr "Уклоњена је метрика"
 msgid "Removed filter on '%s'"
 msgstr "Уклоњен филтер за '%s'"
 
+#, python-format
+msgid "Removed: %s"
+msgstr ""
+
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt, pt_BR, ru, sk, sl, uk, zh, zh_TW]
 msgid "Rename tab"
 msgstr "Преименуј картицу"
@@ -18564,6 +19573,11 @@ msgstr "Графикон је преименован"
 
 #, python-format
 msgid "Renamed to “%s”"
+msgstr ""
+
+msgid ""
+"Renaming the tab keeps its URL name. Links that use a previous URL name "
+"keep working."
 msgstr ""
 
 # es, fa, fr, ja, lv, mi, pl, ru, sk, sl, uk]
@@ -18750,6 +19764,9 @@ msgstr "Минимални интервал извештаја"
 msgid "Report name"
 msgstr "Назив извештаја"
 
+msgid "Report name is required"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ja]
 #, fuzzy
 msgid "Report not yet run"
@@ -18826,6 +19843,9 @@ msgstr "Затражите нови линк за ресетовање лози�
 #, fuzzy
 msgid "Request access"
 msgstr "Затражи приступ"
+
+msgid "Request failed. Check the dataset list before retrying."
+msgstr ""
 
 # de, es, fa, fr, ja, ko, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
 #, python-format
@@ -18911,6 +19931,11 @@ msgstr ""
 "Правило ресамплирања би пројектовало %(rows)s редова, чиме се премашује "
 "ограничење од %(max)s редова"
 
+msgid ""
+"Resample rule: a number and a unit, such as 1H, 1D, 7D, 1W (weeks end on "
+"Sunday), 1M, 1MS, 1Q or 1AS"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid "Reselect saved filter values"
@@ -18988,6 +20013,15 @@ msgstr "Ресурс није пронађен."
 msgid "Resource was removed before editorship could be verified"
 msgstr "Ресурс је уклоњен пре него што је могло бити верификовано право уређивања"
 
+msgid "Response"
+msgstr ""
+
+msgid "Response size"
+msgstr ""
+
+msgid "Restore default values"
+msgstr ""
+
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt, pt_BR, ru, sk, sl, uk, zh, zh_TW]
 msgid "Restore filter"
 msgstr "Враћање филтера"
@@ -19054,8 +20088,8 @@ msgstr ""
 "бити изгубљена."
 
 msgid ""
-"Restoring saves a new version, so no history is lost. Drafts started "
-"before the restore can no longer be published."
+"Restoring saves a new version, so no history is lost. Unsaved changes "
+"made before the restore can no longer be saved."
 msgstr ""
 
 #, python-format
@@ -19097,6 +20131,9 @@ msgstr ""
 msgid "Resume auto-refresh"
 msgstr "Настави аутоматско освежавање"
 
+msgid "Resume editing"
+msgstr ""
+
 # ru, uk]
 msgid "Retry"
 msgstr "Покушај поново"
@@ -19130,6 +20167,9 @@ msgstr "Повратак на Superset"
 msgid "Return to specific datetime."
 msgstr "Повратак на одређени датум и време."
 
+msgid "Returned rows"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
 msgid "Reused by 1 other submission"
@@ -19145,6 +20185,9 @@ msgstr "Обрни географску ширину и дужину"
 # de, es, fa, fr, ja, lv, mi, nl, pl, ru, sk, sl, uk, zh, zh_TW]
 msgid "Reverse lat/long "
 msgstr "Обрни географску ширину/дужину "
+
+msgid "Review the changes from the source before applying them"
+msgstr ""
 
 msgid "Revoke"
 msgstr "Опозови"
@@ -19315,6 +20358,9 @@ msgstr ""
 msgid "Row height"
 msgstr "Висина реда"
 
+msgid "Row label max width (px)"
+msgstr ""
+
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt, pt_BR, ru, sk, sl, uk, zh, zh_TW]
 msgid "Row limit"
 msgstr "Ограничење редова"
@@ -19386,6 +20432,11 @@ msgstr "Правило додато"
 msgid "Run"
 msgstr "Изврши"
 
+msgid ""
+"Run Query B against a different dataset. When off, Query B uses the chart"
+" dataset."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, it, zh]
 #, fuzzy
 msgid "Run a new query using the \"Update chart\" button or"
@@ -19447,6 +20498,9 @@ msgstr "Изврши упит у новој картици"
 msgid "Run selection"
 msgstr "Изврши избор"
 
+msgid "Run the chart to load series"
+msgstr ""
+
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, tr, uk, zh, zh_TW]
 msgid "Running"
 msgstr "Извршава се"
@@ -19474,6 +20528,9 @@ msgstr "СЕП"
 
 msgid "SQL"
 msgstr "SQL"
+
+msgid "SQL Editor"
+msgstr ""
 
 msgid "SQL Lab"
 msgstr "SQL Lab"
@@ -19654,6 +20711,9 @@ msgstr "Узорци за скуп података нису могли бити
 msgid "Samples for datasource could not be retrieved."
 msgstr "Узорци за извор података нису могли бити преузети."
 
+msgid "Samples show Dataset A only. This chart also queries Dataset B."
+msgstr ""
+
 # es, fa, fr, ja, lv, mi, ru, sk, sl, uk]
 msgid "Sankey Chart"
 msgstr "Sankey дијаграм"
@@ -19746,6 +20806,9 @@ msgstr "Сачувај контролну таблу"
 # de, es, fa, fr, ja, lv, mi, nl, pt_BR, ru, sk, sl, tr, uk]
 msgid "Save dataset"
 msgstr "Сачувај скуп података"
+
+msgid "Save fields"
+msgstr ""
 
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
 msgid "Save for this session"
@@ -19861,6 +20924,9 @@ msgstr ""
 "захтеве изаберите тренутне ИД-ове чланова и наведите "
 "semantic_selection_version из метаподатака извора података или MCP "
 "list_metrics."
+
+msgid "Saved when you apply, separately from the dashboard."
+msgstr ""
 
 msgid "Saving your changes…"
 msgstr ""
@@ -20223,6 +21289,12 @@ msgstr "Изабери све"
 msgid "Select Database and Schema"
 msgstr "Изаберите базу података и шему"
 
+msgid "Select Dataset A"
+msgstr ""
+
+msgid "Select Dataset B"
+msgstr ""
+
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
 msgid "Select Delivery Method"
 msgstr "Изаберите метод достављања"
@@ -20267,6 +21339,9 @@ msgstr ""
 msgid "Select a database"
 msgstr "Изаберите базу података"
 
+msgid "Select a database or semantic layer to connect"
+msgstr ""
+
 # de, es, fa, ja, lv, mi, nl, pt_BR, ru, sk, sl, uk]
 msgid "Select a database table and create dataset"
 msgstr "Изаберите табелу базе података и креирајте скуп података"
@@ -20286,6 +21361,9 @@ msgstr "Изаберите базу података у коју ће се от�
 # de, es, fa, ja, lv, mi, nl, pt_BR, ru, sk, sl, tr, uk, zh, zh_TW]
 msgid "Select a database to write a query"
 msgstr "Изаберите базу података за писање упита"
+
+msgid "Select a dataset"
+msgstr ""
 
 # es, fa, ja, lv, mi, ru, sk, sl, uk]
 msgid "Select a delimiter for this data"
@@ -20325,6 +21403,9 @@ msgstr "Изаберите шему ако база података то под
 msgid "Select a semantic layer"
 msgstr "Изаберите семантички слој"
 
+msgid "Select a semantic layer to connect"
+msgstr ""
+
 msgid "Select a semantic layer type"
 msgstr "Изаберите тип семантичког слоја"
 
@@ -20348,6 +21429,12 @@ msgstr ""
 "Изаберите временску грануларност за визуализацију. Грануларност је "
 "временски интервал представљен једном тачком на графику."
 
+msgid "Select a time range within this dashboard's limits."
+msgstr ""
+
+msgid "Select a unit."
+msgstr ""
+
 # de, es, fa, fr, it, ja, lv, mi, nl, pl, pt, pt_BR, ru, sk, sl, uk, zh,
 # zh_TW]
 msgid "Select a visualization type"
@@ -20368,6 +21455,18 @@ msgstr "Изабери све податке"
 # de, es, fa, fr, ja, lv, mi, nl, ru, sk, sl, uk]
 msgid "Select all items"
 msgstr "Изабери све ставке"
+
+#, python-format
+msgid ""
+"Select all tables in the loaded schemas that match your search, up to %s "
+"tables."
+msgstr ""
+
+msgid "Select an X-axis for Query A"
+msgstr ""
+
+msgid "Select an X-axis for Query B"
+msgstr ""
 
 msgid "Select an approved Teams channel"
 msgstr ""
@@ -20446,16 +21545,6 @@ msgstr "Изаберите контролне табле"
 msgid "Select database"
 msgstr "Изаберите базу података"
 
-# de, es, fa, fr, ja, lv, mi, nl, pl, ru, sk, sl, uk, zh, zh_TW]
-msgid ""
-"Select databases require additional fields to be completed in the "
-"Advanced tab to successfully connect the database. Learn what "
-"requirements your databases has "
-msgstr ""
-"Изабране базе података захтевају попуњавање додатних поља на картици "
-"Напредно да би се успешно повезала база података. Сазнајте које захтеве "
-"има ваша база података "
-
 # de, es, fa, ja, lv, mi, nl, pt_BR, ru, sk, sl, tr, uk]
 msgid "Select dataset source"
 msgstr "Изаберите извор скупа података"
@@ -20479,6 +21568,9 @@ msgstr "Изаберите димензију за Топ N"
 # uk]
 msgid "Select dimension values"
 msgstr "Изаберите вредности димензије"
+
+msgid "Select each table only once."
+msgstr ""
 
 msgid "Select editors"
 msgstr "Изабери уреднике"
@@ -20528,6 +21620,9 @@ msgstr ""
 # uk]
 msgid "Select layers to hide"
 msgstr "Изаберите слојеве за сакривање"
+
+msgid "Select multiple tables"
+msgstr ""
 
 msgid "Select object name"
 msgstr "Изаберите назив објекта"
@@ -20622,6 +21717,9 @@ msgstr "Изаберите шему"
 msgid "Select semantic views"
 msgstr "Изаберите семантичке погледе"
 
+msgid "Select series"
+msgstr ""
+
 # fr, ja, lv, mi, ru, sk, uk]
 msgid ""
 "Select shape for computing values. \"FIXED\" sets all zoom levels to the "
@@ -20641,6 +21739,10 @@ msgstr "Изаберите предмет"
 msgid "Select tab"
 msgstr "Изаберите картицу"
 
+#, python-format
+msgid "Select table %s.%s"
+msgstr ""
+
 # de, es, fa, ja, lv, mi, nl, pt_BR, ru, sk, sl, tr, uk]
 msgid "Select table or type to search tables"
 msgstr "Изаберите табелу или унесите текст за претрагу табела"
@@ -20648,6 +21750,9 @@ msgstr "Изаберите табелу или унесите текст за п
 # de, es, fa, ja, lv, mi, nl, pt_BR, ru, sk, sl, uk]
 msgid "Select the Annotation Layer you would like to use."
 msgstr "Изаберите слој за напомене који желите да користите."
+
+msgid "Select the Dataset B column for the X-axis."
+msgstr ""
 
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
 msgid ""
@@ -20715,6 +21820,9 @@ msgstr "Изаберите фиксну боју"
 msgid "Select the geojson column"
 msgstr "Изаберите geojson колону"
 
+msgid "Select the legend series to fade."
+msgstr ""
+
 msgid ""
 "Select the map tile provider. MapLibre is open-source and requires no API"
 " key. Mapbox requires MAPBOX_API_KEY to be configured in Superset."
@@ -20733,6 +21841,9 @@ msgstr ""
 # uk]
 msgid "Select the type of color scheme to use."
 msgstr "Изаберите тип шеме боја коју желите да користите."
+
+msgid "Select up to 100 tables per request."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -20769,6 +21880,12 @@ msgstr ""
 msgid "Selected"
 msgstr "Изабрано"
 
+msgid "Selected automatically (only option)"
+msgstr ""
+
+msgid "Selected table or view"
+msgstr ""
+
 # es, fa, ja, lv, mi, ru, sk, sl, uk]
 msgid "Selecting a database is required"
 msgstr "Избор базе података је обавезан"
@@ -20797,17 +21914,11 @@ msgstr "Семантички кеш"
 msgid "Semantic colors"
 msgstr ""
 
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
-#, fuzzy, python-format
-msgid ""
-"Semantic dimension '%(name)s' has ambiguous variants for grain "
-"'%(grain)s'. Use one dimension per name and grain."
-msgstr ""
-"Семантичка димензија „%(name)s“ има вишезначне варијанте за грануларност "
-"„%(grain)s“. Користите једну димензију по називу и грануларности."
-
 msgid "Semantic layer"
 msgstr "Семантички слој"
+
+msgid "Semantic layer connected"
+msgstr ""
 
 msgid "Semantic layer could not be created."
 msgstr "Семантички слој није могао бити креиран."
@@ -20837,6 +21948,9 @@ msgstr "Тип семантичког слоја"
 
 msgid "Semantic layer updated"
 msgstr "Семантички слој ажуриран"
+
+msgid "Semantic layers"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
@@ -20869,6 +21983,15 @@ msgstr "Семантички преглед није могуће ажурира
 
 msgid "Semantic view does not exist"
 msgstr "Семантички преглед не постоји"
+
+msgid "Semantic view fields could not be updated"
+msgstr ""
+
+msgid "Semantic view fields could not be updated. Please try again."
+msgstr ""
+
+msgid "Semantic view fields updated"
+msgstr ""
 
 msgid "Semantic view parameters are invalid."
 msgstr "Параметри семантичког прегледа су неважећи."
@@ -21049,6 +22172,11 @@ msgstr "Постави као подразумевану светлу тему"
 msgid "Set auto-refresh"
 msgstr "Подеси аутоматско ажурирање"
 
+msgid ""
+"Set default time ranges that fit this dashboard's limits. Viewers see "
+"\"Waiting for a valid time range\" until you do."
+msgstr ""
+
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
 msgid "Set filter mapping"
 msgstr "Подеси мапирање филтера"
@@ -21061,6 +22189,9 @@ msgid ""
 msgstr ""
 "Подешено из горње подразумеване колоне датума и времена, па померање те "
 "колоне помера и мапирање."
+
+msgid "Set in the deployment configuration. Changing it needs a restart."
+msgstr ""
 
 # ru, sk, uk]
 msgid "Set local theme for testing"
@@ -21131,6 +22262,9 @@ msgstr "Облик"
 # zh_TW]
 msgid "Share"
 msgstr "Подели"
+
+msgid "Share canvas"
+msgstr ""
 
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, tr, uk, zh, zh_TW]
 msgid "Share chart by email"
@@ -21209,11 +22343,6 @@ msgstr[0] "Прикажи још %s измену"
 msgstr[1] "Прикажи још %s измене"
 msgstr[2] "Прикажи још %s измена"
 
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
-#, fuzzy
-msgid "Show All/Invert buttons in legend"
-msgstr "Прикажи дугмад „Прикажи све/Обрни“ у легенди"
-
 # de, es, fa, fr, ja, lv, mi, nl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
 msgid "Show Bubbles"
 msgstr "Прикажи балончиће"
@@ -21226,6 +22355,9 @@ msgstr "Прикажи CREATE VIEW израз"
 # zh_TW]
 msgid "Show Dashboard"
 msgstr "Прикажи контролну таблу"
+
+msgid "Show Highlight button in legend"
+msgstr ""
 
 # de, es, fa, fr, ja, lv, mi, nl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
 msgid "Show Labels"
@@ -21333,6 +22465,9 @@ msgstr "Прикажи све"
 msgid "Show all columns"
 msgstr "Прикажи све колоне"
 
+msgid "Show axis labels"
+msgstr ""
+
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
 msgid "Show axis line ticks"
 msgstr "Прикажи ознаке на линији осе"
@@ -21365,6 +22500,9 @@ msgstr "Прикажи резимее колона"
 msgid "Show columns subtotal"
 msgstr "Прикажи подзбир колона"
 
+msgid "Show control buttons in legend"
+msgstr ""
+
 # de, es, fa, fr, ja, lv, mi, nl, pt_BR, ru, sk, sl, uk]
 msgid "Show empty columns"
 msgstr "Прикажи празне колоне"
@@ -21377,6 +22515,9 @@ msgstr "Прикажи број ставки по страници"
 #, fuzzy
 msgid "Show fewer"
 msgstr "Прикажи мање"
+
+msgid "Show formula series"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, fr, it,
 # ja, pt, pt_BR, sl, zh]
@@ -21501,6 +22642,9 @@ msgstr "Прикажи линије поделе"
 msgid "Show summary"
 msgstr "Прикажи сажетак"
 
+msgid "Show the IP addresses to allow"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid "Show the main ticks on axes."
@@ -21511,7 +22655,7 @@ msgstr "Прикажи главне ознаке поделе на осама."
 msgid "Show the numbers along the value axis."
 msgstr "Прикажи бројеве дуж осе вредности."
 
-msgid "Show the published canvas"
+msgid "Show the saved canvas"
 msgstr ""
 
 # fr, ja, lv, mi, ru, sk, uk]
@@ -21595,6 +22739,9 @@ msgstr ""
 #, python-format
 msgid "Showing %s of %s items"
 msgstr "Приказано %s од %s ставки"
+
+msgid "Showing access as it was last loaded"
+msgstr ""
 
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
 msgid "Shows a list of all series available at that point in time"
@@ -21690,6 +22837,9 @@ msgstr "Прескочи размаке после раздвајача"
 msgid "Skip to main content"
 msgstr ""
 
+msgid "Skipped"
+msgstr ""
+
 # lv, ru, sk, uk]
 #, python-format
 msgid "Skipped %d system themes that cannot be deleted"
@@ -21769,6 +22919,10 @@ msgid ""
 msgstr ""
 "Нека постојећа упозорења/извештаји су у сукобу са новом конфигурацијом. "
 "Прво их ажурирајте."
+
+#, python-format
+msgid "Some extensions failed to load: %s"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -21893,6 +23047,9 @@ msgstr "Жао нам је, дошло је до грешке. Уграђива�
 msgid "Sorry, something went wrong. Please try again."
 msgstr "Жао нам је, дошло је до грешке. Покушајте поново."
 
+msgid "Sorry, something went wrong. The changes could not be saved."
+msgstr ""
+
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
 msgid "Sorry, something went wrong. Try again later."
 msgstr "Жао нам је, дошло је до грешке. Покушајте поново касније."
@@ -21971,6 +23128,11 @@ msgstr "Сортирај по подацима"
 msgid "Sort by metric"
 msgstr "Сортирај по метрици"
 
+msgid ""
+"Sort by must be one of the chart's metrics on this semantic view. Choose "
+"one or clear it."
+msgstr ""
+
 msgid "Sort by original table order"
 msgstr "Сортирај по оригиналном редоследу табеле"
 
@@ -21999,6 +23161,13 @@ msgstr "Сортирај вредности филтера"
 # ru, uk]
 msgid "Sort legend"
 msgstr "Сортирај легенду"
+
+#, python-format
+msgid ""
+"Sort members not in this semantic view: %(names)s. They may have been "
+"removed or renamed in the semantic layer. Choose another sort or remove "
+"it."
+msgstr ""
 
 # de, es, fa, fr, it, ja, ko, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk, zh,
 # zh_TW]
@@ -22047,6 +23216,9 @@ msgstr "Изворни SQL"
 # de, es, fa, fr, ja, lv, mi, nl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
 msgid "Source category"
 msgstr "Категорија извора"
+
+msgid "Source layer"
+msgstr ""
 
 msgid "Source location"
 msgstr "Локација извора"
@@ -22169,6 +23341,10 @@ msgstr "Почетни угао"
 msgid "Start at (UTC)"
 msgstr "Почетак у (UTC)"
 
+#, python-format
+msgid "Start can't be earlier than %(date)s."
+msgstr ""
+
 # de, es, fa, fr, ja, lv, mi, nl, pt_BR, ru, sk, sl, tr, uk]
 msgid "Start date"
 msgstr "Датум почетка"
@@ -22214,6 +23390,12 @@ msgstr ""
 "Почни Y-осу од нуле. Уклоните ознаку да би Y-оса почела од минималне "
 "вредности у подацима."
 
+msgid "Start-to-end duration."
+msgstr ""
+
+msgid "Start-up cost"
+msgstr ""
+
 # de, es, fa, fr, ja, lv, mi, nl, pt_BR, ru, sk, sl, uk]
 msgid "Started"
 msgstr "Покренуто"
@@ -22238,6 +23420,9 @@ msgstr "Стање"
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
 msgid "Statistical"
 msgstr "Статистички"
+
+msgid "Stats"
+msgstr ""
 
 # de, es, fa, fr, ja, ko, lv, mi, nl, pl, pt, pt_BR, ru, sk, sl, tr, uk, zh,
 # zh_TW]
@@ -22546,9 +23731,8 @@ msgid ""
 "one."
 msgstr ""
 
-# de, es, fa, fr, ja, lv, mi, nl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
-msgid "Supported databases"
-msgstr "Подржане базе података"
+msgid "Supported grains"
+msgstr ""
 
 #, python-format
 msgid "Swap %s"
@@ -22650,6 +23834,11 @@ msgstr "TEMPORAL_RANGE"
 msgid "THU"
 msgstr "ЧЕТ"
 
+msgid ""
+"TIME_RANGE_LIMITS_GLOBAL: max_look_back and max_look_forward can't both "
+"be 0"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, it, zh]
 #, fuzzy
 msgid "TTL must be a positive integer."
@@ -22673,6 +23862,9 @@ msgstr "Назив картице"
 #, python-format
 msgid "Tab schema is invalid, caused by: %(error)s"
 msgstr "Шема картице није исправна, узрок: %(error)s"
+
+msgid "Tab settings"
+msgstr ""
 
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, tr, uk, zh, zh_TW]
 msgid "Tab title"
@@ -22739,6 +23931,9 @@ msgstr "Назив табеле није дефинисан"
 #, python-format
 msgid "Table or View \"%(table)s\" does not exist."
 msgstr "Табела или преглед \"%(table)s\" не постоји."
+
+msgid "Table or view"
+msgstr ""
 
 msgid "Table side"
 msgstr "Страна табеле"
@@ -22905,6 +24100,9 @@ msgstr ""
 msgid "Teams recipients require disabled attachments (NONE format)"
 msgstr ""
 
+msgid "Tell the AI assistant what you want to see."
+msgstr ""
+
 # es, fa, ja, lv, mi, ru, sk, sl, uk]
 msgid "Template"
 msgstr "Шаблон"
@@ -22999,9 +24197,6 @@ msgid "That change could not be saved."
 msgstr ""
 
 msgid "That change could not be undone."
-msgstr ""
-
-msgid "That draft could not be started."
 msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
@@ -23173,6 +24368,12 @@ msgstr ""
 msgid "The URL is missing the dataset_id or slice_id parameters."
 msgstr "URL адреси недостају параметри датасет_ид или слице_ид."
 
+#, python-format
+msgid ""
+"The X-axis columns \"%s\" in Dataset A and \"%s\" in Dataset B have "
+"different data types, so their values cannot line up."
+msgstr ""
+
 msgid ""
 "The X-axis is a SQL expression, so time range filtering is not applied "
 "automatically. Without a time filter, queries may scan the entire table. "
@@ -23193,6 +24394,14 @@ msgstr ""
 "X-оса није на листи филтера, што ће спречити њено коришћење у филтерима "
 "временског опсега у контролним таблама. Желите ли да је додате на листу "
 "филтера?"
+
+#, python-format
+msgid "The X-axis of Query A is temporal but \"%s\" in Dataset B is not."
+msgstr ""
+
+#, python-format
+msgid "The X-axis of Query B (\"%s\") is temporal but \"%s\" in Dataset A is not."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
@@ -23253,14 +24462,32 @@ msgid ""
 "version, then retry."
 msgstr ""
 
-msgid "The canvas changed since this draft started; start a new draft."
+msgid ""
+"The canvas changed since this draft started, so your changes were "
+"reapplied to the latest version. Review them, then save."
+msgstr ""
+
+msgid ""
+"The canvas changed since this draft started; rebase the draft onto it to "
+"keep its changes."
 msgstr ""
 
 msgid "The canvas changed too much since your revision; reload it."
 msgstr ""
 
+msgid ""
+"The canvas was replaced since this draft started, so all your changes "
+"were reapplied to it without checking what they overwrite. Review them, "
+"then save."
+msgstr ""
+
 #, python-format
 msgid "The canvas will be restored to %s."
+msgstr ""
+
+msgid ""
+"The canvas' current access could not be read, so this may be out of date."
+" Reopen to try again."
 msgstr ""
 
 #, python-format
@@ -23279,6 +24506,14 @@ msgid ""
 msgstr ""
 "Категорија изворних чворова која се користи за додељивање боја. Ако је "
 "чвор повезан са више од једне категорије, користиће се само прва."
+
+msgid ""
+"The changes needed changed since you reviewed them. No changes are needed"
+" any more."
+msgstr ""
+
+msgid "The changes needed changed since you reviewed them. Review the new list."
+msgstr ""
 
 msgid "The chart could not be loaded."
 msgstr ""
@@ -23304,6 +24539,12 @@ msgid ""
 msgstr ""
 "Графикон на који овај извештај циља је обрисан. Вратите графикон или "
 "ажурирајте извештај да показује на активни графикон."
+
+msgid ""
+"The chart was changed by another user or browser tab after you opened it."
+" Reopen it to pick up the latest version, then choose the version to "
+"restore again."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, fr, it,
 # ja, pt, pt_BR, sl, zh]
@@ -23422,6 +24663,11 @@ msgstr ""
 msgid "The configuration for the map layers"
 msgstr "Конфигурација слојева мапе"
 
+msgid ""
+"The copy's time ranges don't fit the time range limits. Saving the copy "
+"makes these changes:"
+msgstr ""
+
 # fr, ja, lv, mi, ru, sk, uk]
 msgid "The corner radius of the chart background"
 msgstr "Радијус закривљености углова позадине графикона"
@@ -23452,6 +24698,9 @@ msgstr ""
 msgid "The dashboard has been saved"
 msgstr "Контролна табла је сачувана"
 
+msgid "The dashboard layout (position_json) is not a JSON object"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ja]
 #, fuzzy
 msgid ""
@@ -23460,6 +24709,19 @@ msgid ""
 msgstr ""
 "Контролна табла на коју овај извештај циља је обрисана. Вратите контролну"
 " таблу или ажурирајте извештај да показује на активну контролну таблу."
+
+#, python-format
+msgid ""
+"The dashboard time ranges don't fit the time range limits. To apply these"
+" changes, send the request again with adjust_time_ranges set to true: "
+"%(changes)s"
+msgstr ""
+
+msgid ""
+"The dashboard was changed by another user or browser tab after you opened"
+" it. Reopen it to pick up the latest version, then choose the version to "
+"restore again."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, fr, it,
 # ja, pt, pt_BR, sl, zh]
@@ -23516,6 +24778,12 @@ msgstr "База података тренутно извршава превиш
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
 msgid "The database is under an unusual load."
 msgstr "База података је под необичним оптерећењем."
+
+#, python-format
+msgid ""
+"The database of Dataset B does not support the time grain \"%s\". Pick a "
+"time grain that both datasets support."
+msgstr ""
 
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
 msgid ""
@@ -23607,6 +24875,12 @@ msgid ""
 " the required catalog."
 msgstr ""
 
+msgid ""
+"The dataset was changed by another user or browser tab after you opened "
+"it. Reopen it to pick up the latest version, then choose the version to "
+"restore again."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid ""
@@ -23626,13 +24900,17 @@ msgstr "Извор података није могуће учитати"
 msgid "The datasource is too large to query."
 msgstr "Извор података је превише велики за извршавање упита."
 
-# es, fa, fr, ja, lv, mi, pl, pt_BR, ru, sk, sl, uk]
-msgid "The default catalog that should be used for the connection."
-msgstr "Подразумевани каталог који треба користити за везу."
+#, python-format
+msgid ""
+"The default datetime column \"%s\" is not a column of this dataset. "
+"Choose another default datetime column."
+msgstr ""
 
-# es, fa, fr, ja, lv, mi, pl, pt_BR, ru, sk, sl, uk]
-msgid "The default schema that should be used for the connection."
-msgstr "Подразумевана шема која треба да се користи за везу."
+#, python-format
+msgid ""
+"The default datetime column \"%s\" will be removed. Choose another "
+"default datetime column."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -23732,6 +25010,12 @@ msgid ""
 msgstr "Следећи графикони су изостављени јер је током извоза дошло до грешке:"
 
 msgid ""
+"The following charts were omitted because of the time range limits an "
+"administrator set: their time range is too wide, or the limits could not "
+"be checked."
+msgstr ""
+
+msgid ""
 "The following charts were omitted because their chart type is not yet "
 "supported on semantic views. To include them, switch each chart to a "
 "supported type such as Table, Bar or Line."
@@ -23758,6 +25042,11 @@ msgstr ""
 "бисте их укључили, отворите сваки графикон у Explore и поново га "
 "сачувајте."
 
+msgid ""
+"The following charts were omitted because they query two datasets. Excel "
+"export currently includes Query A only."
+msgstr ""
+
 # de, es, fa, fr, ja, lv, mi, nl, pl, ru, sk, sl, uk, zh, zh_TW]
 #, python-format
 msgid ""
@@ -23765,25 +25054,14 @@ msgid ""
 "%(columns)s. "
 msgstr "Следећи уноси у `сериес_columns` недостају у `columns`: %(columns)s. "
 
-msgid ""
-"The following fields contain sensitive information that was masked during"
-" export. Please provide the values to import this database."
-msgstr ""
-"Следећа поља садрже осетљиве информације које су маскиране приликом "
-"извоза. Унесите вредности да бисте увезли ову базу података."
-
-# es, fa, fr, ja, lv, mi, pl, ru, sk, sl, uk]
 #, python-format
 msgid ""
 "The following filters have the 'Select first filter value by default'\n"
-"                    option checked and could not be loaded, which is "
-"preventing the dashboard\n"
+"                    or 'Auto-select when only one value is available' "
+"option checked and could not be loaded, which is preventing the dashboard"
+"\n"
 "                    from rendering: %s"
 msgstr ""
-"Следећи филтери имају означену опцију 'Изабери подразумевано прву "
-"вредност филтера'\n"
-"                    и није их могуће учитати, што спречава приказивање\n"
-"                    контролне табле: %s"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
@@ -23797,6 +25075,14 @@ msgstr ""
 # uk]
 msgid "The font size of the point labels"
 msgstr "Величина фонта ознака тачака"
+
+#, python-format
+msgid "The formula label \"%s\" is already used by a column of Query A."
+msgstr ""
+
+#, python-format
+msgid "The formula label \"%s\" matches a metric name. Choose another label."
+msgstr ""
 
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk]
 msgid "The function to use when aggregating points into groups"
@@ -23922,6 +25208,11 @@ msgid ""
 msgstr ""
 "Параметар метадата_парамс у пољу Extra није правилно конфигурисан. Кључ "
 "%(key)s је неважећи."
+
+msgid ""
+"The metadata_params in Extra field must be a mapping from string keys to "
+"values."
+msgstr ""
 
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
 msgid ""
@@ -24053,6 +25344,11 @@ msgstr "Број секунди пре истицања кеша"
 msgid "The object does not exist in the given database."
 msgstr "Објекат не постоји у датој бази података."
 
+msgid ""
+"The original dashboard is not changed. Adjust and copy to save the copy "
+"with these changes, or cancel to copy nothing."
+msgstr ""
+
 # es, fr, ja, lv, mi, nl, pl, ru, sk, sl, uk, zh, zh_TW]
 #, python-format
 msgid "The parameter %(parameters)s in your query is undefined."
@@ -24128,23 +25424,21 @@ msgid ""
 " should be added manually after the import if it is needed."
 msgstr ""
 
-msgid "The passwords for the databases below are needed in order to import them."
-msgstr "Лозинке за базе података испод су потребне да би се увезле."
-
 #. i18n: translate the whole sentence, including the link
 #. text; keep the [text](%(…)s) link syntax, the backticks
 #. and both placeholders unchanged
 #, python-format
 msgid ""
 "The pattern of timestamp format. For strings use [Python datetime string "
-"pattern](%(python_url)s) expression which needs to adhere to the [ISO "
-"8601](%(iso_url)s) standard to ensure that the lexicographical ordering "
-"coincides with the chronological ordering. If the timestamp format does "
-"not adhere to the ISO 8601 standard you will need to define an expression"
-" and type for transforming the string into a date or timestamp. Note "
-"currently time zones are not supported. If time is stored in epoch "
-"format, put `epoch_s`, `epoch_ms` or `epoch_us`. If no pattern is "
-"specified we fall back to using the optional defaults on a per "
+"pattern](%(python_url)s) expression. A pattern that adheres to the [ISO "
+"8601](%(iso_url)s) standard works on every database, since its "
+"lexicographical ordering coincides with the chronological ordering. Other"
+" patterns, such as day/month/year, work on string columns in databases "
+"that can parse them, such as PostgreSQL; elsewhere you will need to "
+"define an expression and type for transforming the string into a date or "
+"timestamp. Note currently time zones are not supported. If time is stored"
+" in epoch format, put `epoch_s`, `epoch_ms` or `epoch_us`. If no pattern "
+"is specified we fall back to using the optional defaults on a per "
 "database/column name level via the extra parameter."
 msgstr ""
 
@@ -24342,6 +25636,9 @@ msgstr ""
 msgid "The report will be sent to your email at"
 msgstr "Извештај ће бити послат на ваш имејл на"
 
+msgid "The restored time range limits are invalid."
+msgstr ""
+
 # es, fa, fr, ja, lv, mi, pl, pt_BR, ru, sk, sl, uk]
 msgid ""
 "The result of this query must be a value capable of numeric "
@@ -24383,6 +25680,12 @@ msgstr "Улога је успешно дуплирана."
 # uk]
 msgid "The role has been updated successfully."
 msgstr "Улога је успешно ажурирана."
+
+#, python-format
+msgid ""
+"The row limit of %s was reached, so more rows may match. Filter by ID to "
+"find a specific row, or raise the row limit."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -24563,6 +25866,16 @@ msgstr "Послати садржај (payload) има неисправан фо
 msgid "The submitted payload has the incorrect schema."
 msgstr "Послати садржај (payload) има неисправну шему."
 
+msgid ""
+"The tab in this link no longer exists, so the dashboard opened on its "
+"first tab."
+msgstr ""
+
+msgid ""
+"The tab in this link no longer exists, so the dashboard opened on the "
+"closest available tab."
+msgstr ""
+
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
 #, python-format
 msgid ""
@@ -24630,6 +25943,16 @@ msgstr ""
 "грануларност. Опције овде су дефинисане за сваки механизам базе података "
 "посебно у изворном коду Superset-а."
 
+msgid ""
+"The time range changes you agreed to are no longer needed. To continue "
+"without changes, send the request again with the new "
+"time_range_adjustments_fingerprint."
+msgstr ""
+
+#, python-format
+msgid "The time range ends later than this dashboard allows (%(limit)s)."
+msgstr ""
+
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
 msgid ""
 "The time range for the visualization. All relative times, e.g. \"Last "
@@ -24647,6 +25970,37 @@ msgstr ""
 "ознаке затим обрађује база података користећи локалну временску зону "
 "механизма. Имајте на уму да се временска зона може изричито поставити по "
 "ISO 8601 формату ако се наводи почетно и/или крајње време."
+
+msgid "The time range has no start or end date."
+msgstr ""
+
+#, python-format
+msgid "The time range is longer than this dashboard allows (%(limit)s)."
+msgstr ""
+
+msgid "The time range is outside the allowed limits"
+msgstr ""
+
+msgid ""
+"The time range is outside the allowed limits, or the limits can't be "
+"verified."
+msgstr ""
+
+#, python-format
+msgid ""
+"The time range on '%(column)s' can't be combined with the selected "
+"metrics and dimensions. Remove the time range, use a different time "
+"column, or choose fields that share '%(column)s'."
+msgstr ""
+
+#, python-format
+msgid "The time range starts earlier than this dashboard allows (%(limit)s)."
+msgstr ""
+
+msgid ""
+"The time ranges in this file don't fit the time range limits. Importing "
+"it makes these changes:"
+msgstr ""
 
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
 msgid ""
@@ -25200,6 +26554,10 @@ msgid "There was an issue cancelling the task: %s"
 msgstr "Дошло је до проблема при отказивању задатка: %s"
 
 #, python-format
+msgid "There was an issue changing access to %s: %s"
+msgstr ""
+
+#, python-format
 msgid "There was an issue creating the canvas: %s"
 msgstr ""
 
@@ -25351,6 +26709,10 @@ msgstr "Дошло је до проблема при преузимању ваш
 msgid "There was an issue fetching your saved queries: %s"
 msgstr "Дошло је до проблема при преузимању ваших сачуваних упита: %s"
 
+#, python-format
+msgid "There was an issue loading access for %s: %s"
+msgstr ""
+
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
 #, python-format
 msgid "There was an issue previewing the selected query %s"
@@ -25400,6 +26762,48 @@ msgstr ""
 # de, es, fa, fr, ja, lv, mi, nl, ru, sk, sl, uk]
 msgid "These are the datasets this filter will be applied to."
 msgstr "Ово су скупови података на које ће се овај филтер применити."
+
+msgid "These changes are no longer available"
+msgstr ""
+
+msgid ""
+"These changes are no longer available. They were saved, discarded or "
+"expired elsewhere."
+msgstr ""
+
+msgid ""
+"These charts on this dataset use their own time range, which these limits"
+" don't allow. Their queries stop until you change it."
+msgstr ""
+
+msgid ""
+"These charts use their own time range, which this dashboard's limits "
+"don't allow. Viewers see \"Waiting for a valid time range\" on them until"
+" you change it."
+msgstr ""
+
+msgid ""
+"These databases already exist. Overwriting them may lose some of your "
+"work."
+msgstr ""
+
+msgid ""
+"These limits apply to every temporal chart query on this dataset, in "
+"Explore and on dashboards."
+msgstr ""
+
+msgid ""
+"These limits apply to every time range filter and temporal chart query on"
+" this dashboard."
+msgstr ""
+
+msgid ""
+"These time ranges don't fit this dashboard's limits. Viewers see "
+"\"Waiting for a valid time range\" until you change them."
+msgstr ""
+
+msgid "They were saved, discarded or expired, or they belong to someone else."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
@@ -25487,6 +26891,16 @@ msgstr ""
 " или преписивање у приказу контролне табле. Овде је приказан за референцу"
 " и за напредне кориснике који можда желе да промене одређене параметре."
 
+msgid ""
+"This Mixed Chart needs results from both Query A and Query B. The second "
+"dataset result is missing."
+msgstr ""
+
+msgid ""
+"This Snowflake account is suspended due to a lack of payment method. "
+"Please contact your Snowflake account administrator."
+msgstr ""
+
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, tr, uk, zh, zh_TW]
 #, python-format
 msgid "This action will permanently delete %s."
@@ -25558,10 +26972,12 @@ msgstr "Ово се не може опозвати."
 msgid "This canvas changed while you were editing, so your change was undone."
 msgstr ""
 
-msgid "This canvas does not exist, or you do not have access to it"
+msgid ""
+"This canvas changed while you were editing, so your changes couldn't be "
+"saved."
 msgstr ""
 
-msgid "This canvas is empty"
+msgid "This canvas does not exist, or you do not have access to it"
 msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [no refs]
@@ -25590,8 +27006,7 @@ msgid ""
 "up for embedded dashboards. Please contact the dashboard's owner."
 msgstr ""
 
-#, python-format
-msgid "This chart could not be drawn: %s"
+msgid "This chart couldn't be drawn."
 msgstr ""
 
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
@@ -25635,6 +27050,11 @@ msgid "This chart only"
 msgstr "Само овај графикон"
 
 msgid ""
+"This chart requires a bounded time range. Ask a dashboard editor to add "
+"or scope a time range filter."
+msgstr ""
+
+msgid ""
 "This chart uses legacy color positions past the end of the selected color"
 " scheme, so its band colors cannot be previewed or edited here."
 msgstr ""
@@ -25642,6 +27062,16 @@ msgstr ""
 msgid ""
 "This chart uses the Tree query mode, which is not enabled on this "
 "Superset instance."
+msgstr ""
+
+msgid ""
+"This chart uses two datasets and cannot be loaded as a single query. Open"
+" it in Explore or on a dashboard."
+msgstr ""
+
+msgid ""
+"This chart uses two datasets and cannot be served as a single result. "
+"Query A and Query B run against different datasets."
 msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
@@ -25839,6 +27269,10 @@ msgstr ""
 "Ова контролна табла је спремна за уграђивање. У вашој апликацији, "
 "проследите следећи ID SDK-у:"
 
+#, python-format
+msgid "This dashboard limits time ranges to %(limit)s."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid "This dashboard only"
@@ -25853,6 +27287,18 @@ msgstr "Ова контролна табла је успешно сачуван�
 #, fuzzy
 msgid "This dashboard will be restored to the following version:"
 msgstr "Ова контролна табла ће бити враћена на следећу верзију:"
+
+msgid ""
+"This dashboard's time range filter defaults to a range these limits don't"
+" allow. Viewers see \"Waiting for a valid time range\" until you change "
+"it."
+msgid_plural ""
+"This dashboard's time range filters default to ranges these limits don't "
+"allow. Viewers see \"Waiting for a valid time range\" until you change "
+"them."
+msgstr[0] ""
+msgstr[1] ""
+msgstr[2] ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -25903,6 +27349,9 @@ msgstr ""
 "лични приступни токен ће бити сачуван у шифрованом облику и користиће се "
 "само за упите које ви покрећете."
 
+msgid "This dataset has no time column, so time range limits don't apply."
+msgstr ""
+
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk]
 msgid "This dataset is managed externally, and can't be edited in Superset"
 msgstr ""
@@ -25935,12 +27384,6 @@ msgid ""
 msgstr ""
 "Ова димензија није компатибилна са тренутним избором. Изаберите "
 "компатибилну димензију."
-
-msgid "This draft is no longer available"
-msgstr ""
-
-msgid "This draft was published, discarded or expired elsewhere."
-msgstr ""
 
 # ru, uk]
 msgid ""
@@ -26020,6 +27463,13 @@ msgstr "Овај филтер још није примењен ни на јед�
 msgid "This filter might be incompatible with current %s"
 msgstr "Овај филтер можда није компатибилан са тренутним %s"
 
+#, python-format
+msgid "This filter needs a value before the changes can be applied: %s"
+msgid_plural "These filters need a value before the changes can be applied: %s"
+msgstr[0] ""
+msgstr[1] ""
+msgstr[2] ""
+
 # ru, sk, uk]
 msgid "This folder is currently empty"
 msgstr "Ова фасцикла је тренутно празна"
@@ -26072,6 +27522,11 @@ msgstr ""
 msgid "This is the default dark theme"
 msgstr "Ово је подразумевана тамна тема"
 
+msgid ""
+"This is the default dark theme, which has no effect while dark mode is "
+"turned off for this deployment"
+msgstr ""
+
 # uk]
 msgid "This is the default folder"
 msgstr "Ово је подразумевана фасцикла"
@@ -26084,6 +27539,12 @@ msgid "This is the only time you will see this key. Store it securely."
 msgstr ""
 "Ово је једини пут када ћете видети овај кључ. Чувајте га на безбедном "
 "месту."
+
+msgid ""
+"This item was changed by another user or browser tab after you opened it."
+" Reopen it to pick up the latest version, then choose the version to "
+"restore again."
+msgstr ""
 
 # de, es, fa, fr, it, ja, lv, mi, nl, pl, pt, pt_BR, ru, sk, sl, uk, zh,
 # zh_TW]
@@ -26111,6 +27572,27 @@ msgstr "Овај линк не може бити праћен јер је њег
 msgid "This link expires in %(duration)s (%(when)s UTC)."
 msgstr "Ова веза истиче за %(duration)s (%(when)s UTC)."
 
+#, python-format
+msgid ""
+"This link opened a time range longer than this dashboard allows "
+"(%(limit)s)."
+msgstr ""
+
+#, python-format
+msgid ""
+"This link opened a time range that ends later than this dashboard allows "
+"(%(limit)s)."
+msgstr ""
+
+#, python-format
+msgid ""
+"This link opened a time range that starts earlier than this dashboard "
+"allows (%(limit)s)."
+msgstr ""
+
+msgid "This link opened a time range with no start or end date."
+msgstr ""
+
 msgid ""
 "This link will take you to an external website. We cannot guarantee the "
 "safety of external destinations."
@@ -26137,6 +27619,15 @@ msgstr ""
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
 msgid "This may be triggered by:"
 msgstr "Ово може бити изазвано следећим:"
+
+msgid ""
+"This metric can only be filtered on whole time periods, such as whole "
+"days or months. Choose a time range that starts and ends on those period "
+"boundaries, for example a calendar range such as \"previous calendar "
+"month\" or \"previous calendar year\", or remove the time range. A filter"
+" with <= or > on a date or time must use >= and < on period starts "
+"instead, for example < 2024-02-01 rather than <= 2024-01-31."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -26220,6 +27711,11 @@ msgstr ""
 "прихватите ово обавештење или сачувајте графикон."
 
 msgid "This placement has no data binding."
+msgstr ""
+
+msgid ""
+"This query asks for more rows than this semantic provider can return. "
+"Request fewer rows, add filters, or go back to an earlier page."
 msgstr ""
 
 #, python-format
@@ -26366,6 +27862,12 @@ msgstr ""
 "Овај семантички провајдер не подржава овај упит. Уклоните неподржане "
 "филтере или груписање и покушајте поново."
 
+msgid ""
+"This semantic view configuration version or its selected fields are no "
+"longer supported. Ask the semantic view's owner to open it, click Re-"
+"select fields and save."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid "This semantic view does not support server pagination."
@@ -26380,6 +27882,9 @@ msgstr ""
 "Ова сесија је имала прекид, и неке контроле можда неће функционисати како"
 " је предвиђено. Ако сте програмер ове апликације, проверите да ли се "
 "токен госта генерише исправно."
+
+msgid "This storage entry cannot be changed through the REST API."
+msgstr ""
 
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
 msgid "This table already has a dataset"
@@ -26429,6 +27934,9 @@ msgstr ""
 "алгоритмом, па њене боје можда неће изгледати како је замишљено."
 
 msgid "This time range is empty. Choose an end time later than the start time."
+msgstr ""
+
+msgid "This unit is no longer available."
 msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
@@ -26481,6 +27989,12 @@ msgstr "Овај тип визуализације не подржава укр�
 msgid "This visualization type is not supported."
 msgstr "Овај тип визуализације није подржан."
 
+msgid ""
+"This was saved after the version history loaded, so the restore was "
+"cancelled to keep that save. Reopen or refresh the version history to see"
+" the latest version, then choose the version to restore again."
+msgstr ""
+
 # fa, ja, lv, mi, ru, sl, uk]
 msgid "This was triggered by:"
 msgid_plural "This may be triggered by:"
@@ -26489,6 +28003,12 @@ msgstr[1] "Ово може бити покренуто следећим:"
 msgstr[2] "Ово може бити покренуто следећим:"
 
 msgid "This widget is unavailable"
+msgstr ""
+
+msgid "This widget names no chart."
+msgstr ""
+
+msgid "This widget's data couldn't be loaded."
 msgstr ""
 
 #, python-format
@@ -26544,10 +28064,33 @@ msgstr "Сличице"
 msgid "Thursday"
 msgstr "Четвртак"
 
+msgid "Tidy up layout"
+msgstr ""
+
+msgid "Tile URL"
+msgstr ""
+
+msgid ""
+"Tile properties to list in the tooltip, in this order. To place them "
+"yourself, write {{ name }} in the template below."
+msgstr ""
+
+msgid "Tile property whose values decide each feature's color."
+msgstr ""
+
+msgid "Tile source"
+msgstr ""
+
+msgid "TileJSON URL"
+msgstr ""
+
 # de, es, fa, fr, it, ja, lv, mi, nl, pl, pt, pt_BR, ru, sk, sl, tr, uk, zh,
 # zh_TW]
 msgid "Time"
 msgstr "Време"
+
+msgid "Time (UTC)"
+msgstr ""
 
 # de, es, fa, fr, ja, lv, mi, nl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
 msgid "Time Column"
@@ -26632,6 +28175,10 @@ msgstr "Временска колона на коју се примењује в
 msgid "Time comparison"
 msgstr "Временско поређење"
 
+#, python-format
+msgid "Time comparison \"%(offset)s\": %(message)s"
+msgstr ""
+
 msgid ""
 "Time comparison is not yet supported on semantic views. Remove the time "
 "shift and try again."
@@ -26662,9 +28209,18 @@ msgstr "Временски филтер"
 msgid "Time format"
 msgstr "Формат времена"
 
+msgid ""
+"Time from chart update start until rendering completes; this is not query"
+" execution time."
+msgstr ""
+
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt, pt_BR, ru, sk, sl, uk, zh, zh_TW]
 msgid "Time grain"
 msgstr "Временска грануларност"
+
+#, python-format
+msgid "Time grain %(value)s is not available. Select a supported unit."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -26703,6 +28259,63 @@ msgstr "Временско кашњење"
 # zh_TW]
 msgid "Time range"
 msgstr "Временски распон"
+
+msgid "Time range could not be checked."
+msgstr ""
+
+#, python-format
+msgid "Time range filter \"%(filter)s\" defaults to %(range)s: %(message)s"
+msgstr ""
+
+#, python-format
+msgid "Time range filter \"%(filter)s\" has no default range."
+msgstr ""
+
+#, python-format
+msgid "Time range filter \"%s\": applied range \"%s\" → \"%s\""
+msgstr ""
+
+#, python-format
+msgid "Time range filter \"%s\": default \"%s\" → \"%s\""
+msgstr ""
+
+#, python-format
+msgid "Time range limit \"%s\": \"%s\" → \"%s\""
+msgstr ""
+
+#, python-format
+msgid "Time range limit: %(limits)s."
+msgstr ""
+
+msgid "Time range limits"
+msgstr ""
+
+msgid ""
+"Time range limits are on. Save the filter to load its values here, or set"
+" a pre-filter time range."
+msgstr ""
+
+msgid ""
+"Time range limits could not be checked for some charts. Only those charts"
+" are paused."
+msgstr ""
+
+msgid "Time range limits could not be checked for this chart."
+msgstr ""
+
+msgid ""
+"Time range limits could not be loaded. Queries are paused to protect the "
+"database."
+msgstr ""
+
+msgid "Time range limits could not be verified. Retry the request."
+msgstr ""
+
+msgid "Time range limits must be an object"
+msgstr ""
+
+msgid "Time range not allowed"
+msgstr ""
 
 msgid ""
 "Time range of the time filters Explore adds for this dataset, such as on "
@@ -26778,6 +28391,10 @@ msgstr ""
 msgid "Timeout error"
 msgstr "Грешка услед прекорачења времена"
 
+#, python-format
+msgid "Times in %(timezone)s."
+msgstr ""
+
 # de, es, fa, fr, ja, lv, mi, nl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
 msgid "Timestamp format"
 msgstr "Формат временске ознаке"
@@ -26819,19 +28436,6 @@ msgstr "Наслов или слуг"
 msgid "Title template"
 msgstr ""
 
-# ru, sk, uk]
-msgid ""
-"To begin using your Google Sheets, you need to create a database first. "
-"Databases are used as a way to identify your data so that it can be "
-"queried and visualized. This database will hold all of your individual "
-"Google Sheets you choose to connect here."
-msgstr ""
-"Да бисте почели да користите Google Sheets, прво морате да направите базу"
-" података. Базе података се користе као начин идентификације ваших "
-"података, тако да се могу претраживати и визуализовати. Ова база података"
-" ће садржати све појединачне Google Sheets табеле које одаберете да "
-"повежете овде."
-
 # fr, ja, lv, mi, ru, sk, uk]
 msgid ""
 "To enable multiple column sorting, hold down the ⇧ Shift key while "
@@ -26862,16 +28466,20 @@ msgstr[0] "Да бисте затражили приступ, обратите �
 msgstr[1] "Да бисте затражили приступ, обратите се власницима графикона: %s."
 msgstr[2] "Да бисте затражили приступ, обратите се власницима графикона: %s."
 
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
-#, fuzzy
-msgid "Toggle to show/hide the \"All/Invert\" buttons in the legend."
-msgstr "Пребаците да бисте приказали/сакрили дугмад „Све/Инвертуј“ у легенди."
+msgid "Today"
+msgstr ""
+
+msgid "Toggle to show/hide the All, Invert, and Highlight buttons in the legend."
+msgstr ""
 
 # ru, sk, uk]
 msgid "Token Request URI"
 msgstr "URI захтева за токен"
 
 msgid "Tokens expired or expiring soon"
+msgstr ""
+
+msgid "Too many custom time presets"
 msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
@@ -26897,6 +28505,10 @@ msgid ""
 msgstr ""
 "Затражено је превише подисечака. Максималан дозвољени број је %(max)s, "
 "али је затражено %(count)s."
+
+#, python-format
+msgid "Too many time presets: %s. A dashboard can have at most %s."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
@@ -26936,6 +28548,9 @@ msgstr "Садржај облачића"
 # ru, uk]
 msgid "Tooltip contents"
 msgstr "Садржај облачића"
+
+msgid "Tooltip properties"
+msgstr ""
 
 # de, es, fa, fr, ja, lv, mi, nl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
 msgid "Tooltip sort by metric"
@@ -26989,6 +28604,9 @@ msgstr ""
 # uk]
 msgid "Total color"
 msgstr "Боја укупног"
+
+msgid "Total cost"
+msgstr ""
 
 # uk]
 msgid "Total label"
@@ -27195,6 +28813,12 @@ msgstr "Tukey"
 msgid "Turn off server pagination"
 msgstr "Isključi straničenje na serveru"
 
+msgid "Turn off stacking on Query A and Query B to use a formula."
+msgstr ""
+
+msgid "Turn off the formula to stack series."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid "Turn off the logarithmic axis before stacking bars"
@@ -27272,9 +28896,18 @@ msgstr "URL параметри"
 msgid "URL Slug"
 msgstr "URL слаг"
 
+msgid "URL name"
+msgstr ""
+
 # de, es, fa, fr, it, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
 msgid "URL parameters"
 msgstr "URL параметри"
+
+#, python-brace-format
+msgid ""
+"URL template of the vector tile server, e.g. "
+"http://localhost:3000/places/{z}/{x}/{y}"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, fr, it,
 # ja, pt, pt_BR, sl, zh]
@@ -27439,6 +29072,9 @@ msgstr "Nije moguće učitati kolone za izabranu tabelu."
 # fa, ja, lv, mi, ru, sl, uk]
 msgid "Unable to load dashboard"
 msgstr "Није могуће учитати контролну таблу"
+
+msgid "Unable to load databases. Try again or ask your administrator for help."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [no refs]
 #, fuzzy
@@ -27618,6 +29254,10 @@ msgstr "Непозната грешка"
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
 msgid "Unknown input format"
 msgstr "Непознат формат уноса"
+
+#, python-format
+msgid "Unknown time range limits key(s): %(keys)s"
+msgstr ""
 
 msgid "Unknown tokens will be highlighted as warnings."
 msgstr "Непознати токени ће бити означени као упозорења."
@@ -27886,6 +29526,11 @@ msgstr "Upotrebite 0 ili ostavite prazno da biste dozvolili bilo koji raspored."
 msgid "Use :value for the filter bound."
 msgstr "Upotrebite :value za granicu filtera."
 
+msgid ""
+"Use A and B for the metric of Query A and Query B. Allowed: numbers, + - "
+"* /, parentheses."
+msgstr ""
+
 # de, es, fa, fr, ja, lv, mi, nl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
 msgid "Use Area Proportions"
 msgstr "Користи пропорције површине"
@@ -27897,6 +29542,9 @@ msgid ""
 msgstr ""
 "Користите Handlebars синтаксу да бисте креирали прилагођене облачиће. "
 "Доступне променљиве зависе од избора садржаја облачића изабраног изнад."
+
+msgid "Use a different dataset"
+msgstr ""
 
 msgid "Use a dynamic title"
 msgstr ""
@@ -27910,6 +29558,9 @@ msgid "Use a log scale for the Y-axis"
 msgstr "Користи логаритамску скалу за Y-осу"
 
 msgid "Use a logarithmic scale for the Y axis"
+msgstr ""
+
+msgid "Use a unit shorter than a day."
 msgstr ""
 
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
@@ -27977,6 +29628,14 @@ msgstr "Користи градијент"
 msgid "Use instance default"
 msgstr ""
 
+#, python-format
+msgid "Use last %(limit)s"
+msgstr ""
+
+#, python-format
+msgid "Use lowercase letters, numbers and single hyphens, up to %s characters."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid "Use metric definition"
@@ -27991,6 +29650,10 @@ msgid "Use only a single value."
 msgstr "Користи само једну вредност."
 
 msgid "Use scheme colors"
+msgstr ""
+
+#, python-format
+msgid "Use suggested slug: %s"
 msgstr ""
 
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
@@ -28010,6 +29673,12 @@ msgid "Use this to define a static color for all circles"
 msgstr "Користите ово да бисте дефинисали статичну боју за све кругове"
 
 msgid "Use tokens in the format {{filter_name}}."
+msgstr ""
+
+msgid "Use whole seconds in Workers Analytics Engine timestamp filters."
+msgstr ""
+
+msgid "Used by:"
 msgstr ""
 
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
@@ -28141,6 +29810,9 @@ msgstr ""
 
 msgid "Uses the first 25 values if the dimension has more."
 msgstr "Користи првих 25 вредности ако димензија садржи више."
+
+msgid "Using a firewall?"
+msgstr ""
 
 # uk]
 msgid "Valid SQL expression"
@@ -28309,6 +29981,9 @@ msgstr "Вредности зависе од"
 msgid "Values less than this percentage will be grouped into the Other category."
 msgstr "Вредности мање од овог процента биће груписане у категорију „Остало“."
 
+msgid "Values load after you save"
+msgstr ""
+
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk]
 msgid ""
 "Values selected in other filters will affect the filter options to only "
@@ -28372,6 +30047,9 @@ msgstr "Прикажи све графиконе"
 msgid "View as table"
 msgstr "Прикажи као табелу"
 
+msgid "View datasets"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid "View in Recently Archived →"
@@ -28412,6 +30090,11 @@ msgid "Viewers"
 msgstr "Гледаоци"
 
 msgid "Viewers cannot be added while the ENABLE_VIEWERS feature flag is disabled"
+msgstr ""
+
+msgid ""
+"Viewers is a list of subjects who can view the canvas. Editors and admins"
+" can always view it."
 msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ca, cs, de,
@@ -28609,6 +30292,9 @@ msgstr "WFS"
 msgid "WMS"
 msgstr "WMS"
 
+msgid "Waiting for a valid time range"
+msgstr ""
+
 msgid "Waiting for first refresh"
 msgstr "Чека се прво освежавање"
 
@@ -28625,10 +30311,6 @@ msgstr "Чека се завршетак %s претходних задатак�
 # es, fa, fr, ja, lv, mi, ru, sk, sl, uk]
 msgid "Waiting on database..."
 msgstr "Чека се база података..."
-
-# de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
-msgid "Want to add a new database?"
-msgstr "Желите да додате нову базу података?"
 
 # ru, sk, uk]
 msgid "Warehouse"
@@ -28665,10 +30347,6 @@ msgstr "Није било могуће провери ти ваш упит"
 # de, es, fa, fr, ja, lv, mi, nl, ru, sk, sl, uk]
 msgid "Waterfall Chart"
 msgstr "Водопадни графикон"
-
-# uk]
-msgid "We are unable to connect to your database."
-msgstr "Не можемо да се повежемо са вашом базом података."
 
 # uk]
 msgid "We are working on your query"
@@ -28895,6 +30573,13 @@ msgstr ""
 "вашем скупу података ће бити синхронизоване приликом чувања скупа "
 "података."
 
+msgid ""
+"When the filter has no value and its options narrow to a single value, "
+"for example after a parent filter changes or because of data access "
+"rules, that value is selected automatically. Saved, shared and default "
+"values are never replaced."
+msgstr ""
+
 # es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
 msgid ""
 "When the secondary temporal columns are filtered, apply the same filter "
@@ -28973,6 +30658,11 @@ msgstr ""
 "Одређује где се поставља елипса када је ознака објашњења предугачка. "
 "Изаберите „Искључено“ да се увек приказује цела ознака, или „Почетак“ "
 "када ознаке имају заједнички префикс."
+
+msgid ""
+"Whether the X-axis categories are ordered ascending or descending by the "
+"selected sort field."
+msgstr ""
 
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
 msgid "Whether the progress bar overlaps when there are multiple groups of data"
@@ -29152,6 +30842,9 @@ msgstr "Да ли попунити опције филтера за аутома
 msgid "Whether to show as Nightingale chart."
 msgstr "Да ли приказати као Nightingale графикон."
 
+msgid "Whether to show axis labels on the gauge"
+msgstr ""
+
 # ja, lv, mi, ru, sk, sl, uk]
 msgid ""
 "Whether to show extra controls or not. Extra controls include things like"
@@ -29218,9 +30911,6 @@ msgstr "Опције за усове/екстремне вредности"
 msgid "Why are you downloading this data?"
 msgstr ""
 
-msgid "Why do I need to create a database?"
-msgstr "Зашто треба да направим базу података?"
-
 msgid "Widget could not be created."
 msgstr ""
 
@@ -29233,13 +30923,29 @@ msgstr ""
 msgid "Widget parameters are invalid."
 msgstr ""
 
-msgid "Widgets this draft changes were changed since; start a new draft."
+msgid ""
+"Widgets this draft changes were saved since; rebase the draft onto the "
+"canvas to keep its other changes."
+msgstr ""
+
+msgid "Widgets you changed say this about what they ask of viewers."
 msgstr ""
 
 # de, es, fa, fr, it, ja, lv, mi, nl, pl, pt, pt_BR, ru, sk, sl, uk, zh,
 # zh_TW]
 msgid "Width"
 msgstr "Ширина"
+
+msgid "Width metric"
+msgstr ""
+
+msgid "Width of the arc with the highest width metric value, in pixels."
+msgstr ""
+
+msgid ""
+"Width of the arc with the lowest width metric value, in pixels. Arcs with"
+" no value use this width."
+msgstr ""
 
 # de, es, fa, ja, lv, mi, nl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
 msgid "Width of the confidence interval. Should be between 0 and 1"
@@ -29496,6 +31202,11 @@ msgstr "Да, препиши измене"
 msgid "You"
 msgstr ""
 
+msgid ""
+"You already had unsaved changes to this canvas, so they were reopened. "
+"Discard them to start over."
+msgstr ""
+
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
 #, python-format
 msgid "You are adding tags to %s %ss"
@@ -29533,16 +31244,6 @@ msgid ""
 msgstr ""
 "Увозите једну или више контролних табли које већ постоје. Преписивање "
 "може довести до губитка дела вашег рада. Да ли сте сигурни да желите да "
-"препишете?"
-
-# de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
-msgid ""
-"You are importing one or more databases that already exist. Overwriting "
-"might cause you to lose some of your work. Are you sure you want to "
-"overwrite?"
-msgstr ""
-"Увозите једну или више база података које већ постоје. Преписивање може "
-"довести до губитка дела вашег рада. Да ли сте сигурни да желите да "
 "препишете?"
 
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
@@ -29679,6 +31380,9 @@ msgstr ""
 msgid "You can't apply cross-filter on this data point."
 msgstr "Не можете применити укрштени филтер на ову тачку података."
 
+msgid "You can't undo this."
+msgstr ""
+
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk]
 msgid ""
 "You cannot delete the last temporal filter as it's used for time range "
@@ -29704,6 +31408,11 @@ msgstr "Немате приступ следећим табелама: %s."
 #, fuzzy
 msgid "You do not have permission to access this datasource"
 msgstr "Немате дозволу за приступ овом извору података"
+
+msgid ""
+"You do not have permission to change the embedded configuration for this "
+"dashboard. Only dashboard editors and admins can make this change."
+msgstr ""
 
 msgid "You do not have permission to change this layout."
 msgstr ""
@@ -29873,6 +31582,9 @@ msgstr "Уклонили сте овај филтер."
 msgid "You have unsaved changes"
 msgstr "Имате несачуване измене"
 
+msgid "You have unsaved changes to this canvas."
+msgstr ""
+
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt, pt_BR, ru, sk, sl, tr, uk, zh,
 # zh_TW]
 msgid "You have unsaved changes."
@@ -30033,6 +31745,16 @@ msgstr ""
 "Бићете уклоњени из овог задатка. Наставиће да се извршава за %s других "
 "претплатника."
 
+msgid ""
+"You're editing. Only you can see changes until you save. You can also ask"
+" the AI assistant or use MCP to make changes."
+msgstr ""
+
+msgid ""
+"You're editing. Only you can see changes until you save. You can also use"
+" MCP to make changes."
+msgstr ""
+
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk]
 msgid ""
 "You've changed datasets. Any controls with data (columns, metrics) that "
@@ -30044,7 +31766,42 @@ msgstr ""
 msgid "Your account is activated. You can sign in with your credentials."
 msgstr "Ваш налог је активиран. Можете се пријавити користећи своје акредитиве."
 
+#, python-format
+msgid "Your admin changed time range limits: %(limits)s."
+msgstr ""
+
+#, python-format
+msgid "Your admin turned on time range limits: %(limits)s."
+msgstr ""
+
+#, python-format
+msgid ""
+"Your admin's limit (%(global)s) and this dashboard's limit (%(level)s) "
+"both apply."
+msgstr ""
+
+#, python-format
+msgid ""
+"Your admin's limit (%(global)s) and this dataset's limit (%(level)s) both"
+" apply."
+msgstr ""
+
+#, python-format
+msgid ""
+"Your admin's limit (%(global)s) is stricter than %(level)s, so %(global)s"
+" applies."
+msgstr ""
+
+msgid "Your canvas is empty"
+msgstr ""
+
+msgid "Your changes could not be reapplied to the latest canvas."
+msgstr ""
+
 msgid "Your changes were accepted but are not live yet."
+msgstr ""
+
+msgid "Your changes were saved, discarded or expired elsewhere."
 msgstr ""
 
 # ru, sk, uk]
@@ -30349,9 +32106,24 @@ msgstr "скуп података"
 msgid "a few seconds"
 msgstr "неколико секунди"
 
+msgid "a move"
+msgstr ""
+
+msgid "a new widget"
+msgstr ""
+
+msgid "a removal"
+msgstr ""
+
+msgid "a resize"
+msgstr ""
+
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt, pt_BR, ru, sk, sl, uk, zh, zh_TW]
 msgid "aggregate"
 msgstr "агрегат"
+
+msgid "ago"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [no refs]
 #, fuzzy
@@ -30374,9 +32146,19 @@ msgstr "све"
 msgid "also copy (duplicate) charts"
 msgstr "такође копирај (дуплирај) графике"
 
+msgid "an edit"
+msgstr ""
+
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
 msgid "ancestor"
 msgstr "предак"
+
+#, python-format
+msgid "and %(count)s more"
+msgid_plural "and %(count)s more"
+msgstr[0] ""
+msgstr[1] ""
+msgstr[2] ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [no refs]
 #, fuzzy, python-format
@@ -30544,11 +32326,6 @@ msgstr "тип боје"
 msgid "column"
 msgstr "колона"
 
-# es, fa, fr, ja, lv, mi, ru, sk, sl, uk]
-#, python-format
-msgid "connecting to %(dbModelName)s"
-msgstr "повезивање са %(dbModelName)s"
-
 # lv, ru, sk, uk]
 msgid "containing"
 msgstr "садржи"
@@ -30652,6 +32429,9 @@ msgstr "дан у месецу"
 msgid "day of the week"
 msgstr "дан у недељи"
 
+msgid "days"
+msgstr ""
+
 # de, es, fa, ja, lv, mi, nl, pt_BR, ru, sk, sl, uk]
 msgid "deck.gl 3D Hexagon"
 msgstr "deck.gl 3D хексагон"
@@ -30698,6 +32478,9 @@ msgstr "deck.gl дијаграм расејања"
 # de, es, fa, ja, lv, mi, nl, pt_BR, ru, sk, sl, uk]
 msgid "deck.gl Screen Grid"
 msgstr "deck.gl мрежа екрана"
+
+msgid "deck.gl Vector Tiles"
+msgstr ""
 
 # uk]
 msgid "deck.gl layers (charts)"
@@ -30747,15 +32530,18 @@ msgstr "документација"
 msgid "dttm"
 msgstr "dttm"
 
-# de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
-msgid "e.g. ********"
-msgstr "нпр. ********"
+#, python-format
+msgid "e.g. %(example)s"
+msgstr ""
 
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
 msgid "e.g. 127.0.0.1"
 msgstr "нпр. 127.0.0.1"
 
 msgid "e.g. 1433"
+msgstr ""
+
+msgid "e.g. 22"
 msgstr ""
 
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
@@ -30771,13 +32557,12 @@ msgstr ""
 msgid "e.g. AKIAIOSFODNN7EXAMPLE"
 msgstr ""
 
-# de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
-msgid "e.g. AccountAdmin"
-msgstr "нпр. AccountAdmin"
-
 # de, es, fa, fr, ja, lv, mi, nl, ru, sk, sl, uk, zh, zh_TW]
 msgid "e.g. Analytics"
 msgstr "нпр. Analytics"
+
+msgid "e.g. analyst"
+msgstr ""
 
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
 msgid "e.g. compute_wh"
@@ -30797,6 +32582,9 @@ msgstr ""
 msgid "e.g. hive_metastore"
 msgstr "нпр. hive_metastore"
 
+msgid "e.g. myorg-myaccount"
+msgstr ""
+
 # es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
 msgid "e.g. param1=value1&param2=value2"
 msgstr "нпр. param1=value1&param2=value2"
@@ -30810,6 +32598,9 @@ msgstr ""
 msgid "e.g. s3://my-bucket/athena-results/"
 msgstr ""
 
+msgid "e.g. schema1,schema2"
+msgstr ""
+
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
 msgid "e.g. sql/protocolv1/o/12345"
 msgstr "нпр. sql/protocolv1/o/12345"
@@ -30821,12 +32612,14 @@ msgstr ""
 msgid "e.g. world_population"
 msgstr "нпр. world_population"
 
-# de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
-msgid "e.g. xy12345.us-east-2.aws"
-msgstr "нпр. xy12345.us-east-2.aws"
+msgid "e.g. your-project-1234-a1"
+msgstr ""
 
 msgid "e.g., CI/CD Pipeline, Analytics Script"
 msgstr "нпр. CI/CD Pipeline, Analytics Script"
+
+msgid "e.g., Last 5 minutes"
+msgstr ""
 
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, tr, uk]
 msgid "edit mode"
@@ -30894,19 +32687,10 @@ msgstr "прошири"
 msgid "extra.dashboard must be an object"
 msgstr "extra.dashboard мора бити објекат"
 
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
-#, fuzzy
-msgid "extra.dashboard.position_json is not valid JSON"
-msgstr "extra.dashboard.position_json није исправан JSON"
-
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
-#, fuzzy
 msgid ""
-"extra.nativeFilters could not be validated: dashboard metadata is not "
-"valid JSON"
+"extra.nativeFilters could not be validated: dashboard metadata is not a "
+"valid JSON object"
 msgstr ""
-"extra.nativeFilters није могао бити валидиран: метаподаци контролне табле"
-" нису исправан JSON"
 
 # de, es, fa, fr, ja, lv, mi, nl, pt_BR, ru, sk, sl, uk]
 msgid "failed"
@@ -30935,6 +32719,12 @@ msgstr "за више информација о томе како да стру�
 
 msgid "formatted"
 msgstr "форматирано"
+
+msgid "from now"
+msgstr ""
+
+msgid "from today"
+msgstr ""
 
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk]
 msgid "function type icon"
@@ -30979,6 +32769,9 @@ msgstr "овде"
 # zh, zh_TW]
 msgid "hour"
 msgstr "сат"
+
+msgid "hours"
+msgstr ""
 
 # de, es, fa, fr, it, ja, lv, mi, nl, pl, pt, pt_BR, ru, sk, sl, uk, zh,
 # zh_TW]
@@ -31050,6 +32843,10 @@ msgstr "је null"
 msgid "is true"
 msgstr "је тачно"
 
+#, python-format
+msgid "it has no layer named \"%s\""
+msgstr ""
+
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
 msgid "key a-z"
 msgstr "кључ a-z"
@@ -31099,6 +32896,15 @@ msgstr "Markdown"
 msgid "max"
 msgstr "макс."
 
+msgid "maximum look-back"
+msgstr ""
+
+msgid "maximum look-forward"
+msgstr ""
+
+msgid "maximum span"
+msgstr ""
+
 # de, es, fa, fr, ja, lv, mi, nl, pt_BR, ru, sk, sl, uk]
 msgid "mean"
 msgstr "средња вредност"
@@ -31141,6 +32947,9 @@ msgstr "минута"
 msgid "month"
 msgstr "месец"
 
+msgid "month to date"
+msgstr ""
+
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk]
 #, python-brace-format
 msgid "more than {max} {name}"
@@ -31151,8 +32960,22 @@ msgstr "више од {max} {name}"
 msgid "multi-value type icon"
 msgstr "икона типа са више вредности"
 
+msgid "must be 1"
+msgstr ""
+
+#, python-format
+msgid "must be a whole number from %(low)s to %(high)s"
+msgstr ""
+
 #, python-format
 msgid "must be at least %s"
+msgstr ""
+
+msgid "must be null or an object with exactly quantity and time_grain"
+msgstr ""
+
+#, python-brace-format
+msgid "must contain {z}, {x} and {y}"
 msgstr ""
 
 # de, es, fa, fr, ja, lv, mi, nl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
@@ -31202,9 +33025,15 @@ msgstr "ниједан SQL валидатор није конфигурисан"
 msgid "no SQL validator is configured for %(engine_spec)s"
 msgstr "ниједан SQL валидатор није конфигурисан за %(engine_spec)s"
 
+msgid "no future dates"
+msgstr ""
+
 # lv, ru, sk, uk]
 msgid "not containing"
 msgstr "не садржи"
+
+msgid "now"
+msgstr ""
 
 msgid "numeric"
 msgstr "нумерички"
@@ -31269,6 +33098,9 @@ msgstr ""
 msgid "p99"
 msgstr ""
 
+msgid "pages"
+msgstr ""
+
 # de, es, fa, fr, ja, lv, mi, nl, pt_BR, ru, sk, sl, uk]
 msgid "pending"
 msgstr "на чекању"
@@ -31315,6 +33147,9 @@ msgstr "обезбедите овлашћење"
 # de, es, fa, fr, ja, lv, mi, nl, pt_BR, ru, sk, sl, uk]
 msgid "quarter"
 msgstr "квартал"
+
+msgid "quarter to date"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, fr, it,
 # ja, pt, pt_BR, sl, zh]
@@ -31397,6 +33232,9 @@ msgstr "ред"
 msgid "rowlevelsecurity"
 msgstr "безбедност_на_нивоу_редова"
 
+msgid "rows"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid "run as"
@@ -31414,11 +33252,6 @@ msgstr "сачувај"
 #, fuzzy, python-format
 msgid "schedule \"%s\" runs more often than the minimum interval"
 msgstr "распоред „%s“ се покреће чешће од минималног интервала"
-
-# sk, uk]
-#. do-not-translate
-msgid "schema1,schema2"
-msgstr ""
 
 # de, es, fa, fr, ja, lv, mi, nl, pt_BR, ru, sk, sl, tr, uk]
 msgid "seconds"
@@ -31562,6 +33395,24 @@ msgstr "текстуелно поље"
 msgid "the Handlebars chart documentation"
 msgstr "документацију Handlebars графикона"
 
+msgid "the URL must start with http:// or https://"
+msgstr ""
+
+msgid "the response has no vector_layers"
+msgstr ""
+
+msgid "the response is not valid JSON"
+msgstr ""
+
+msgid ""
+"the server could not be reached, or it does not allow requests from "
+"Superset (CORS)"
+msgstr ""
+
+#, python-format
+msgid "the server responded with status %s"
+msgstr ""
+
 # ru, uk]
 msgid "theme"
 msgstr "тема"
@@ -31574,6 +33425,9 @@ msgstr "временска ознака"
 
 msgid "to"
 msgstr "до"
+
+msgid "today"
+msgstr ""
 
 # de, es, fa, ja, lv, mi, nl, pt_BR, ru, sk, sl, uk]
 msgid "top"
@@ -31600,6 +33454,17 @@ msgstr ""
 # ja, lv, mi, ru, sk, uk]
 msgid "unset"
 msgstr "није постављено"
+
+#, python-format
+msgid "up to %(limit)s"
+msgstr ""
+
+#, python-format
+msgid "up to %(limit)s ahead"
+msgstr ""
+
+msgid "up to now"
+msgstr ""
 
 # ja, lv, mi, ru, sk, uk]
 msgid "updated"
@@ -31666,6 +33531,13 @@ msgstr "недеља која се завршава суботом"
 msgid "week starting Sunday"
 msgstr "недеља која почиње недељом"
 
+msgid "week to date"
+msgstr ""
+
+#, python-format
+msgid "within the last %(limit)s"
+msgstr ""
+
 # es, fa, fr, lv, mi, ru, sk, sl, uk]
 msgid "working timeout"
 msgstr "временско ограничење рада"
@@ -31689,12 +33561,10 @@ msgstr "y: вредности су нормализоване у оквиру с
 msgid "year"
 msgstr "година"
 
-msgid "you do not have permission to edit this dashboard."
+msgid "year to date"
 msgstr ""
 
-# sk, uk]
-#. do-not-translate
-msgid "your-project-1234-a1"
+msgid "you do not have permission to edit this dashboard."
 msgstr ""
 
 # es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
