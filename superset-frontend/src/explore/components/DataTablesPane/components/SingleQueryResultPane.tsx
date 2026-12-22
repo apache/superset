@@ -64,6 +64,7 @@ export const SingleQueryResultPane = ({
   onReload,
   onServerSort,
   defaultSort,
+  gridResetKey,
   isLoading = false,
 }: SingleQueryResultPaneProp) => {
   const [filterText, setFilterText] = useState('');
@@ -109,6 +110,7 @@ export const SingleQueryResultPane = ({
             showRowNumber
             onServerSort={onServerSort}
             defaultSort={defaultSort}
+            key={gridResetKey}
           />
         </GridSizer>
       </GridContainer>

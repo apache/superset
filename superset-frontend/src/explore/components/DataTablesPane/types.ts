@@ -123,6 +123,9 @@ export interface SingleQueryResultPaneProp
   // The order rows arrive in with no sort applied, shown as the grid's
   // initial sort state.
   defaultSort?: [string, boolean][];
+  // Changing it remounts only the grid, resetting its sort state while the
+  // search text and measured height are kept.
+  gridResetKey?: number;
   // True while a re-sort/refetch is in flight; surfaced in-place so the grid
   // stays mounted (and keeps its sort state) instead of being replaced.
   isLoading?: boolean;

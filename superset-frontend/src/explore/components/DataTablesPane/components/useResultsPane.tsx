@@ -380,7 +380,7 @@ export const useResultsPane = ({
     : resultResp.slice(0, queryCount);
 
   return resultRespToDisplay.map((result, idx) => (
-    <StyledDiv key={`${idx}-${gridEpoch}`}>
+    <StyledDiv key={idx}>
       <SingleQueryResultPane
         data={result.data}
         colnames={result.colnames}
@@ -396,6 +396,7 @@ export const useResultsPane = ({
         limitReachedMessage={limitReachedMessage}
         onRowLimitChange={handleRowLimitChange}
         isLoading={isLoading}
+        gridResetKey={gridEpoch}
         // Post-processing reorders rows after the SQL `orderby`, so that order
         // isn't what the grid shows.
         defaultSort={hasPostProcessing ? undefined : defaultSorts[idx]}

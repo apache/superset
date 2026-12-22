@@ -383,3 +383,64 @@ test('drops a server-side sort once the chart query changes', async () => {
     ).toBeFalsy();
   });
 });
+
+test('keeps the search text when a server-side sort is dropped', async () => {
+  mockedGetChartDataRequest.mockReset();
+  mockedGetChartDataRequest.mockResolvedValue({
+    json: {
+      result: [
+        {
+          colnames: ['genre'],
+          coltypes: [1],
+          data: [{ genre: 'Western' }, { genre: 'Thriller' }],
+          rowcount: 2,
+        },
+      ],
+    },
+  });
+  const props = createResultsPaneOnDashboardProps({
+    sliceId: 211,
+    rowLimit: 2,
+    queriesResponse: [
+      {
+        colnames: ['genre'],
+        coltypes: [1],
+        data: [{ genre: 'Action' }, { genre: 'Horror' }, { genre: 'Comedy' }],
+        rowcount: 3,
+      },
+    ],
+  });
+
+  const { container, rerender } = render(
+    <ResultsPaneOnDashboard {...props} />,
+    { useRedux: true },
+  );
+
+  expect(await screen.findByText('Action')).toBeVisible();
+  const header = await waitFor(() => {
+    const label = container.querySelector('.ag-header-cell-label');
+    expect(label).toBeInTheDocument();
+    return label as HTMLElement;
+  });
+  await userEvent.click(header);
+  expect(await screen.findByText('Western')).toBeInTheDocument();
+  await userEvent.type(screen.getByPlaceholderText('Search'), 'dra');
+
+  rerender(
+    <ResultsPaneOnDashboard
+      {...props}
+      queryFormData={{ ...props.queryFormData, row_limit: 3 }}
+      queriesResponse={[
+        {
+          colnames: ['genre'],
+          coltypes: [1],
+          data: [{ genre: 'Drama' }, { genre: 'Mystery' }],
+          rowcount: 2,
+        },
+      ]}
+    />,
+  );
+
+  expect(await screen.findByText('Drama')).toBeInTheDocument();
+  expect(screen.getByPlaceholderText('Search')).toHaveValue('dra');
+});
