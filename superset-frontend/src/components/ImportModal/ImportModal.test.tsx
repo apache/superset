@@ -18,9 +18,11 @@
  */
 import { useState } from 'react';
 import thunk from 'redux-thunk';
-import configureStore from 'redux-mock-store';
+import createMockStore from 'redux-mock-store';
 import { fireEvent, render, waitFor } from 'spec/helpers/testing-library';
 import fetchMock from 'fetch-mock';
+import { ADD_TOAST } from 'src/components/MessageToasts/actions';
+import { ToastType } from 'src/components/MessageToasts/types';
 import {
   FileEncryptedExtraFields,
   ImportResourceName,
@@ -28,7 +30,7 @@ import {
 import type { ImportModelsModalProps } from './types';
 import { ImportModal } from '.';
 
-const mockStore = configureStore([thunk]);
+const mockStore = createMockStore([thunk]);
 const store = mockStore({});
 
 const DATABASE_IMPORT_URL = 'glob:*/api/v1/database/import/';
@@ -57,6 +59,7 @@ afterEach(() => {
     { result: 'OK' },
     { name: 'database-import-default' },
   );
+  store.clearActions();
   jest.clearAllMocks();
 });
 
@@ -269,6 +272,275 @@ test('shows recovery instructions and permits retry after an import failure', as
   expect(queryByText(/test-reference/)).not.toBeInTheDocument();
 });
 
+const adjustmentsPrompt = (weeks = 12, fingerprint = 'fingerprint-12') => {
+  const identity = {
+    dashboard: 'Sales',
+    dashboard_key: 'sales-uuid',
+    file: 'dashboards/sales.yaml',
+  };
+  return {
+    errors: [
+      {
+        message: "The dashboard time ranges don't fit the time range limits.",
+        error_type: 'GENERIC_COMMAND_ERROR',
+        extra: {
+          'dashboards/sales.yaml': {
+            time_range_adjustments: [
+              {
+                ...identity,
+                kind: 'time_range_limit',
+                name: 'Sales',
+                filter_id: null,
+                field: 'max_span',
+                old: { quantity: 20, time_grain: 'P1W' },
+                new: { quantity: weeks, time_grain: 'P1W' },
+                old_label: '20 weeks',
+                new_label: `${weeks} weeks`,
+              },
+              {
+                ...identity,
+                kind: 'filter_default',
+                name: 'Date',
+                filter_id: 'NATIVE_FILTER-date',
+                field: 'default',
+                old: null,
+                new: 'DATEADD(DATETIME("today"), -14, day) : today',
+                old_label: 'No filter',
+                new_label: 'Last 14 days',
+              },
+            ],
+          },
+          time_range_adjustments_fingerprint: fingerprint,
+        },
+      },
+    ],
+  };
+};
+const ADJUSTMENTS_PROMPT = adjustmentsPrompt();
+
+const selectDashboardFile = async (
+  getByTestId: (id: string) => HTMLElement,
+  getByRole: (role: string, options: { name: string }) => HTMLElement,
+) => {
+  fireEvent.change(getByTestId('model-file-input'), {
+    target: { files: [new File(['bundle'], 'dashboard.zip')] },
+  });
+  await waitFor(() =>
+    expect(getByRole('button', { name: 'Import' })).toBeEnabled(),
+  );
+};
+
+test('asks before adjusting time ranges and imports with the adjustments on confirm', async () => {
+  const endpoint = 'glob:*/api/v1/dashboard/import/';
+  fetchMock.postOnce(endpoint, { status: 422, body: ADJUSTMENTS_PROMPT });
+  const onModelImport = jest.fn();
+  const { getByTestId, getByRole, findByRole, getByText, queryByText } = setup({
+    resourceName: 'dashboard',
+    resourceLabel: 'dashboard',
+    onModelImport,
+  });
+  await selectDashboardFile(getByTestId, getByRole);
+
+  fireEvent.click(getByRole('button', { name: 'Import' }));
+
+  const confirm = await findByRole('button', { name: 'Adjust and import' });
+  expect(
+    getByText('Dashboard "Sales" (dashboards/sales.yaml)'),
+  ).toBeInTheDocument();
+  expect(
+    getByText('Time range limit "Maximum span": "20 weeks" → "12 weeks"'),
+  ).toBeInTheDocument();
+  expect(
+    getByText('Time range filter "Date": default "No filter" → "Last 14 days"'),
+  ).toBeInTheDocument();
+  expect(queryByText(/An error occurred/)).not.toBeInTheDocument();
+  expect(queryByText(/changed since you reviewed/)).not.toBeInTheDocument();
+  expect(onModelImport).not.toHaveBeenCalled();
+  const first = fetchMock.callHistory.lastCall(endpoint)?.options
+    .body as FormData;
+  expect(first.get('adjust_time_ranges')).toBeNull();
+
+  fetchMock.postOnce(endpoint, { result: 'OK' });
+  fireEvent.click(confirm);
+
+  await waitFor(() => expect(onModelImport).toHaveBeenCalledTimes(1));
+  expect(fetchMock.callHistory.calls(endpoint)).toHaveLength(2);
+  const second = fetchMock.callHistory.lastCall(endpoint)?.options
+    .body as FormData;
+  expect(second.get('adjust_time_ranges')).toBe('true');
+  expect(second.get('time_range_adjustments_fingerprint')).toBe(
+    'fingerprint-12',
+  );
+});
+
+test('shows the new list when the changes differ from the reviewed ones', async () => {
+  const endpoint = 'glob:*/api/v1/dashboard/import/';
+  fetchMock.postOnce(endpoint, { status: 422, body: ADJUSTMENTS_PROMPT });
+  const onModelImport = jest.fn();
+  const { getByTestId, getByRole, findByRole, findByText, queryByText } = setup(
+    {
+      resourceName: 'dashboard',
+      resourceLabel: 'dashboard',
+      onModelImport,
+    },
+  );
+  await selectDashboardFile(getByTestId, getByRole);
+  fireEvent.click(getByRole('button', { name: 'Import' }));
+  fetchMock.postOnce(endpoint, {
+    status: 422,
+    body: adjustmentsPrompt(10, 'fingerprint-10'),
+  });
+
+  fireEvent.click(await findByRole('button', { name: 'Adjust and import' }));
+
+  expect(
+    await findByText(
+      'Time range limit "Maximum span": "20 weeks" → "10 weeks"',
+    ),
+  ).toBeInTheDocument();
+  expect(
+    queryByText('Time range limit "Maximum span": "20 weeks" → "12 weeks"'),
+  ).not.toBeInTheDocument();
+  expect(
+    queryByText(
+      'The changes needed changed since you reviewed them. Review the new list.',
+    ),
+  ).toBeInTheDocument();
+  expect(onModelImport).not.toHaveBeenCalled();
+  fetchMock.postOnce(endpoint, { result: 'OK' });
+
+  fireEvent.click(getByRole('button', { name: 'Adjust and import' }));
+
+  await waitFor(() => expect(onModelImport).toHaveBeenCalledTimes(1));
+  const fingerprints = fetchMock.callHistory
+    .calls(endpoint)
+    .map(call =>
+      (call.options.body as FormData).get('time_range_adjustments_fingerprint'),
+    );
+  expect(fingerprints).toEqual([null, 'fingerprint-12', 'fingerprint-10']);
+});
+
+test('imports nothing when the time range adjustments are cancelled', async () => {
+  const endpoint = 'glob:*/api/v1/dashboard/import/';
+  fetchMock.postOnce(endpoint, { status: 422, body: ADJUSTMENTS_PROMPT });
+  const onModelImport = jest.fn();
+  const onHide = jest.fn();
+  const { getByTestId, getByRole, findByRole } = setup({
+    resourceName: 'dashboard',
+    resourceLabel: 'dashboard',
+    onModelImport,
+    onHide,
+  });
+  await selectDashboardFile(getByTestId, getByRole);
+  fireEvent.click(getByRole('button', { name: 'Import' }));
+  await findByRole('button', { name: 'Adjust and import' });
+
+  fireEvent.click(getByRole('button', { name: 'Cancel' }));
+
+  expect(onHide).toHaveBeenCalledTimes(1);
+  expect(onModelImport).not.toHaveBeenCalled();
+  expect(fetchMock.callHistory.calls(endpoint)).toHaveLength(1);
+});
+
+test('asks for the overwrite first and keeps it when asking for the adjustments', async () => {
+  const endpoint = 'glob:*/api/v1/dashboard/import/';
+  fetchMock.postOnce(endpoint, {
+    status: 422,
+    body: {
+      errors: [
+        {
+          message: 'Error importing dashboard',
+          error_type: 'GENERIC_COMMAND_ERROR',
+          extra: {
+            'dashboards/sales.yaml':
+              'Dashboard already exists and `overwrite=true` was not passed',
+          },
+        },
+      ],
+    },
+  });
+  const onModelImport = jest.fn();
+  const { getByTestId, getByRole, findByRole, findByTestId } = setup({
+    resourceName: 'dashboard',
+    resourceLabel: 'dashboard',
+    onModelImport,
+  });
+  await selectDashboardFile(getByTestId, getByRole);
+  fireEvent.click(getByRole('button', { name: 'Import' }));
+  fireEvent.change(await findByTestId('overwrite-modal-input'), {
+    target: { value: 'OVERWRITE' },
+  });
+  fetchMock.postOnce(endpoint, { status: 422, body: ADJUSTMENTS_PROMPT });
+  fireEvent.click(getByRole('button', { name: 'Overwrite' }));
+  const confirm = await findByRole('button', { name: 'Adjust and import' });
+  fetchMock.postOnce(endpoint, { result: 'OK' });
+
+  fireEvent.click(confirm);
+
+  await waitFor(() => expect(onModelImport).toHaveBeenCalledTimes(1));
+  const bodies = fetchMock.callHistory
+    .calls(endpoint)
+    .map(call => call.options.body as FormData);
+  expect(bodies.map(body => body.get('overwrite'))).toEqual([
+    null,
+    'true',
+    'true',
+  ]);
+  expect(bodies.map(body => body.get('adjust_time_ranges'))).toEqual([
+    null,
+    null,
+    'true',
+  ]);
+});
+
+test('lets the import continue when the reviewed changes are no longer needed', async () => {
+  const endpoint = 'glob:*/api/v1/dashboard/import/';
+  fetchMock.postOnce(endpoint, { status: 422, body: ADJUSTMENTS_PROMPT });
+  const onModelImport = jest.fn();
+  const { getByTestId, getByRole, findByRole, findByText, queryByText } = setup(
+    {
+      resourceName: 'dashboard',
+      resourceLabel: 'dashboard',
+      onModelImport,
+    },
+  );
+  await selectDashboardFile(getByTestId, getByRole);
+  fireEvent.click(getByRole('button', { name: 'Import' }));
+  fetchMock.postOnce(endpoint, {
+    status: 422,
+    body: {
+      errors: [
+        {
+          message: 'The time range changes you agreed to are no longer needed.',
+          error_type: 'GENERIC_COMMAND_ERROR',
+          extra: { time_range_adjustments_fingerprint: 'fingerprint-empty' },
+        },
+      ],
+    },
+  });
+
+  fireEvent.click(await findByRole('button', { name: 'Adjust and import' }));
+
+  expect(
+    await findByText(
+      'The changes needed changed since you reviewed them. No changes are needed any more.',
+    ),
+  ).toBeInTheDocument();
+  expect(queryByText(/An error occurred/)).not.toBeInTheDocument();
+  expect(queryByText(/Time range limit/)).not.toBeInTheDocument();
+  fetchMock.postOnce(endpoint, { result: 'OK' });
+
+  fireEvent.click(getByRole('button', { name: 'Import' }));
+
+  await waitFor(() => expect(onModelImport).toHaveBeenCalledTimes(1));
+  const last = fetchMock.callHistory.lastCall(endpoint)?.options
+    .body as FormData;
+  expect(last.get('adjust_time_ranges')).toBe('true');
+  expect(last.get('time_range_adjustments_fingerprint')).toBe(
+    'fingerprint-empty',
+  );
+});
+
 function StatefulImportModal() {
   const [passwordFields, setPasswordFields] = useState<string[]>([]);
   const [sshTunnelPasswordFields, setSSHTunnelPasswordFields] = useState<
@@ -406,7 +678,40 @@ test.each(['replace', 'remove'])(
   },
 );
 
-test.each(['database', 'dataset', 'saved_query'] as ImportResourceName[])(
+test.each([
+  'chart',
+  'database',
+  'dataset',
+  'saved_query',
+] as ImportResourceName[])(
+  'does not add generic recovery guidance to the server message for %s imports',
+  async resourceName => {
+    const endpoint = `glob:*/api/v1/${resourceName}/import/`;
+    const message =
+      'Could not import charts/a.yaml. Ask the asset owner or an administrator for the required access, then retry. Reference: abc123';
+    fetchMock.removeRoute('database-import-default');
+    fetchMock.postOnce(endpoint, {
+      status: 403,
+      body: { errors: [{ message, extra: {} }] },
+    });
+    const { getByTestId, getByRole, findByText, queryByText } = setup({
+      resourceName,
+    });
+    fireEvent.change(getByTestId('model-file-input'), {
+      target: { files: [new File(['bundle'], 'bundle.zip')] },
+    });
+    await waitFor(() =>
+      expect(getByRole('button', { name: 'Import' })).toBeEnabled(),
+    );
+    fireEvent.click(getByRole('button', { name: 'Import' }));
+    await findByText(/Reference: abc123/);
+    expect(
+      queryByText(/Check the import file and destination connection settings/),
+    ).not.toBeInTheDocument();
+  },
+);
+
+test.each(['theme'] as ImportResourceName[])(
   'keeps recovery guidance for %s imports',
   async resourceName => {
     const endpoint = `glob:*/api/v1/${resourceName}/import/`;
@@ -430,3 +735,218 @@ test.each(['database', 'dataset', 'saved_query'] as ImportResourceName[])(
     );
   },
 );
+
+const DASHBOARD_IMPORT_URL = 'glob:*/api/v1/dashboard/import/';
+const UNKNOWN_FIELD_ERRORS = {
+  errors: [
+    {
+      message: 'Error importing dashboard',
+      error_type: 'GENERIC_COMMAND_ERROR',
+      extra: {
+        'dashboards/example.yaml':
+          'Dashboard already exists and `overwrite=true` was not passed',
+        unknown_fields: ['databases/examples.yaml: cluster'],
+        issue_codes: [{ code: 1010, message: 'Issue 1010' }],
+      },
+    },
+  ],
+};
+
+const selectAndImport = async (
+  utils: ReturnType<typeof render>,
+  fileName = 'dashboard.zip',
+) => {
+  fireEvent.change(utils.getByTestId('model-file-input'), {
+    target: { files: [new File(['bundle'], fileName)] },
+  });
+  await waitFor(() =>
+    expect(utils.getByRole('button', { name: 'Import' })).toBeEnabled(),
+  );
+  fireEvent.click(utils.getByRole('button', { name: 'Import' }));
+};
+
+const importDashboard = async (props: Partial<ImportModelsModalProps> = {}) => {
+  const utils = setup({
+    resourceName: 'dashboard',
+    resourceLabel: 'dashboard',
+    ...props,
+  });
+  await selectAndImport(utils);
+  return utils;
+};
+
+test('shows unknown fields, the overwrite prompt and password fields from one response', async () => {
+  fetchMock.postOnce(DASHBOARD_IMPORT_URL, {
+    status: 422,
+    body: {
+      errors: [
+        {
+          ...UNKNOWN_FIELD_ERRORS.errors[0],
+          extra: {
+            ...UNKNOWN_FIELD_ERRORS.errors[0].extra,
+            'databases/examples.yaml': {
+              _schema: ['Must provide a password for the database'],
+            },
+          },
+        },
+      ],
+    },
+  });
+  // Password fields live in the parent's state, so render the stateful wrapper.
+  const utils = render(<StatefulImportModal />, { store });
+  await selectAndImport(utils);
+  const { findByTestId, getByTestId, getByRole, getByText, queryByText } =
+    utils;
+
+  expect(await findByTestId('unknown-fields-list')).toHaveTextContent(
+    'databases/examples.yaml: cluster',
+  );
+  expect(
+    getByText(
+      'This file contains fields this version of Superset does not recognize',
+    ),
+  ).toBeInTheDocument();
+  expect(
+    getByRole('checkbox', { name: /Ignore unrecognized fields/ }),
+  ).toBeInTheDocument();
+  expect(getByTestId('overwrite-modal-input')).toBeInTheDocument();
+  expect(getByText('Database passwords')).toBeInTheDocument();
+  expect(
+    document.querySelector('input[name="password-databases/examples.yaml"]'),
+  ).toBeInTheDocument();
+  expect(
+    queryByText(/An error occurred while importing/),
+  ).not.toBeInTheDocument();
+});
+
+test('keeps the button disabled until unknown fields are ignored and OVERWRITE is typed, then resubmits with both flags', async () => {
+  fetchMock.postOnce(DASHBOARD_IMPORT_URL, {
+    status: 422,
+    body: UNKNOWN_FIELD_ERRORS,
+  });
+  const { findByTestId, getByTestId, getByRole } = await importDashboard();
+  await findByTestId('unknown-fields-list');
+  const overwriteButton = () => getByRole('button', { name: 'Overwrite' });
+  expect(overwriteButton()).toBeDisabled();
+
+  fireEvent.change(getByTestId('overwrite-modal-input'), {
+    target: { value: 'OVERWRITE' },
+  });
+  expect(overwriteButton()).toBeDisabled();
+
+  fireEvent.click(
+    getByRole('checkbox', { name: /Ignore unrecognized fields/ }),
+  );
+  expect(overwriteButton()).toBeEnabled();
+
+  fetchMock.postOnce(DASHBOARD_IMPORT_URL, { message: 'OK', warnings: [] });
+  fireEvent.click(overwriteButton());
+  await waitFor(() =>
+    expect(fetchMock.callHistory.calls(DASHBOARD_IMPORT_URL)).toHaveLength(2),
+  );
+  const body = fetchMock.callHistory.lastCall(DASHBOARD_IMPORT_URL)?.options
+    .body as FormData;
+  expect(body.get('ignore_unknown_fields')).toBe('true');
+  expect(body.get('overwrite')).toBe('true');
+});
+
+test.each([
+  { warnings: [], toasts: [] },
+  {
+    warnings: [
+      'databases/examples.yaml: cluster',
+      'databases/examples.yaml: python_date_format_by_column_name',
+    ],
+    toasts: [
+      'Imported, but skipped fields not recognized by this version of Superset: databases/examples.yaml: cluster, databases/examples.yaml: python_date_format_by_column_name',
+    ],
+  },
+])(
+  'shows a warning toast only for skipped fields: $warnings',
+  async ({ warnings, toasts }) => {
+    const onModelImport = jest.fn();
+    fetchMock.postOnce(DASHBOARD_IMPORT_URL, { message: 'OK', warnings });
+    await importDashboard({ onModelImport });
+    await waitFor(() => expect(onModelImport).toHaveBeenCalledTimes(1));
+
+    const added = store
+      .getActions()
+      .filter(action => action.type === ADD_TOAST)
+      .map(action => action.payload);
+    expect(added.map(toast => toast.text)).toEqual(toasts);
+    added.forEach(toast => expect(toast.toastType).toBe(ToastType.Warning));
+  },
+);
+
+test('treats unknown fields alongside a real error in a file as fatal', async () => {
+  fetchMock.postOnce(DASHBOARD_IMPORT_URL, {
+    status: 422,
+    body: {
+      errors: [
+        {
+          message: 'Error importing dashboard',
+          error_type: 'GENERIC_COMMAND_ERROR',
+          extra: {
+            'databases/examples.yaml': { uuid: ['Not a valid UUID.'] },
+            unknown_fields: ['databases/examples.yaml: cluster'],
+          },
+        },
+      ],
+    },
+  });
+  const { findByText, queryByTestId } = await importDashboard();
+  expect(
+    await findByText(/An error occurred while importing dashboard/),
+  ).toBeInTheDocument();
+  expect(queryByTestId('unknown-fields-list')).not.toBeInTheDocument();
+});
+
+test('clears the unknown fields and overwrite prompt when the modal is closed and reopened', async () => {
+  fetchMock.postOnce(DASHBOARD_IMPORT_URL, {
+    status: 422,
+    body: UNKNOWN_FIELD_ERRORS,
+  });
+  const props = {
+    ...requiredProps,
+    resourceName: 'dashboard' as ImportResourceName,
+    resourceLabel: 'dashboard',
+  };
+  const utils = render(<ImportModal {...props} />, { store });
+  await selectAndImport(utils);
+  const { findByTestId, getByRole, queryByTestId, queryByRole, rerender } =
+    utils;
+  await findByTestId('unknown-fields-list');
+
+  fireEvent.click(getByRole('button', { name: 'Cancel' }));
+  rerender(<ImportModal {...props} show={false} />);
+  rerender(<ImportModal {...props} show />);
+
+  expect(queryByTestId('unknown-fields-list')).not.toBeInTheDocument();
+  expect(
+    queryByRole('checkbox', { name: /Ignore unrecognized fields/ }),
+  ).not.toBeInTheDocument();
+  expect(queryByTestId('overwrite-modal-input')).not.toBeInTheDocument();
+});
+
+test('clears the ignore checkbox when a different file is selected', async () => {
+  fetchMock.postOnce(DASHBOARD_IMPORT_URL, {
+    status: 422,
+    body: UNKNOWN_FIELD_ERRORS,
+  });
+  const utils = await importDashboard();
+  const { findByTestId, getByRole, queryByTestId } = utils;
+  await findByTestId('unknown-fields-list');
+  fireEvent.click(
+    getByRole('checkbox', { name: /Ignore unrecognized fields/ }),
+  );
+
+  fetchMock.postOnce(DASHBOARD_IMPORT_URL, { message: 'OK' });
+  await selectAndImport(utils, 'other.zip');
+  expect(queryByTestId('unknown-fields-list')).not.toBeInTheDocument();
+  await waitFor(() =>
+    expect(fetchMock.callHistory.calls(DASHBOARD_IMPORT_URL)).toHaveLength(2),
+  );
+  const body = fetchMock.callHistory.lastCall(DASHBOARD_IMPORT_URL)?.options
+    .body as FormData;
+  expect(body.get('ignore_unknown_fields')).toBeNull();
+});

@@ -91,17 +91,18 @@ charts. The host refuses these queries before reading cached chart results to
 avoid showing incorrect comparison values. SQL dataset comparisons and semantic
 queries without time shifts are unaffected.
 
-## Resampling of dates
+## Resampling and forecasting of dates
 
 Semantic views can resample a DATE axis, for example to fill daily gaps between
-observations. DATE series labels, raw results and exports without resampling keep their
-date-only representation. Resampled results use the same datetime representation
+observations, or forecast it with **Enable forecast** under Predictive Analytics when Prophet is installed.
+DATE series labels, raw results and exports without resampling or forecasting keep
+their date-only representation. Resampled and forecast results use the same datetime representation
 as ordinary dataset time-series charts: CSV shows calendar dates for daily
 buckets, while XLSX cells include the midnight time component.
 
-As with ordinary datasets, a NULL time-axis bucket cannot be resampled; filter out
-NULL dates before applying resampling. Resampling does not enable time comparison
-on semantic views. Forecasting on a DATE axis is not addressed by this conversion.
+As with ordinary datasets, a NULL time-axis bucket cannot be resampled or forecast;
+filter out NULL dates before applying either. Resampling does not enable time comparison
+on semantic views.
 
 ## Clearing dashboard filters
 
@@ -188,3 +189,16 @@ remove the constraint unless **Filter value is required** is enabled.
 The minimum cannot exceed the maximum. Negative values and decimals are
 supported, and existing minimum, maximum, and exact single-value modes remain
 available. SQL dataset filters retain their discovered bounds and slider options.
+
+## Compatibility freshness
+
+Semantic providers can supply time-limited evidence for the metric and dimension
+picker suggestions. Complete profiles can narrow choices; missing profiles do not
+prove a choice is invalid. When evidence expires, Explore restores member choices
+without polling or removing your selections. A later selection change requests
+fresh guidance. Run remains the final validation of the query.
+
+Member compatibility does not grant additional time grains. If member evidence
+expires, the dimension's reported grain choices and clearability remain unchanged.
+Saved selections keep their existing validation rules. Providers that do not
+supply freshness evidence retain their existing compatibility behavior.

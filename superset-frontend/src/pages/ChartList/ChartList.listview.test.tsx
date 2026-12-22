@@ -23,6 +23,7 @@ import userEvent from '@testing-library/user-event';
 import rison from 'rison';
 import type { TagType } from 'src/types/TagType';
 import {
+  Behavior,
   ChartMetadata,
   getChartMetadataRegistry,
   isFeatureEnabled,
@@ -81,6 +82,9 @@ afterEach(() => {
   fetchMock.clearHistory().removeRoutes();
   fetchMock.removeRoutes();
   mockIsFeatureEnabled.mockReset();
+  // BrowserRouter keeps the URL between tests; a view toggle writes viewMode
+  // to it, so start each test from a bare URL.
+  window.history.replaceState(null, '', '/');
 });
 
 test('renders table in list view', async () => {
@@ -221,7 +225,6 @@ test('renders all required column headers', async () => {
   // Add one extra column header for favorite stars
   expect(columnHeaders).toHaveLength(expectedHeaders.length + 1);
 
-  // Verify all expected headers are present
   expectedHeaders.forEach(headerText => {
     expect(within(table).getByTitle(headerText)).toBeInTheDocument();
   });
@@ -354,6 +357,70 @@ test('sends display-ordered chart type slugs only for Type sorting', async () =>
   }
 });
 
+test('Type filter excludes chart customizations but keeps interactive native filters', async () => {
+  const registry = getChartMetadataRegistry();
+  const testVizTypes: Record<string, { name: string; behaviors: Behavior[] }> =
+    {
+      test_filter_timecolumn: {
+        name: 'Test Time column',
+        behaviors: [Behavior.InteractiveChart, Behavior.NativeFilter],
+      },
+      test_customization_timecolumn: {
+        name: 'Test Time column',
+        behaviors: [Behavior.InteractiveChart, Behavior.ChartCustomization],
+      },
+      test_filter_timegrain: {
+        name: 'Test Time grain',
+        behaviors: [Behavior.InteractiveChart, Behavior.NativeFilter],
+      },
+      test_customization_timegrain: {
+        name: 'Test Time grain',
+        behaviors: [Behavior.InteractiveChart, Behavior.ChartCustomization],
+      },
+      test_customization_only: {
+        name: 'Test Customization only',
+        behaviors: [Behavior.ChartCustomization],
+      },
+      test_native_filter_only: {
+        name: 'Test Native filter only',
+        behaviors: [Behavior.NativeFilter],
+      },
+      test_shared_name_a: { name: 'Test Shared name', behaviors: [] },
+      test_shared_name_b: { name: 'Test Shared name', behaviors: [] },
+    };
+  Object.entries(testVizTypes).forEach(([vizType, { name, behaviors }]) =>
+    registry.registerValue(
+      vizType,
+      new ChartMetadata({ name, thumbnail: '', behaviors }),
+    ),
+  );
+
+  try {
+    renderChartList(mockUser);
+
+    await userEvent.click(await screen.findByRole('button', { name: 'Type' }));
+    const listbox = await screen.findByRole('listbox', {
+      name: 'Filter options',
+    });
+    const optionLabels = within(listbox)
+      .getAllByRole('option')
+      .map(option => option.textContent?.trim());
+    const countOf = (label: string) =>
+      optionLabels.filter(optionLabel => optionLabel === label).length;
+
+    // Native filter counterparts stay; customizations with the same name do not
+    expect(countOf('Test Time column')).toBe(1);
+    expect(countOf('Test Time grain')).toBe(1);
+    expect(countOf('Test Customization only')).toBe(0);
+    // Existing nativeFilterGate behavior is preserved
+    expect(countOf('Test Native filter only')).toBe(0);
+    // Distinct chart types are not collapsed just because labels match
+    expect(countOf('Test Shared name')).toBe(2);
+  } finally {
+    Object.keys(testVizTypes).forEach(vizType => registry.remove(vizType));
+  }
+});
+
 test('displays chart data correctly in table rows', async () => {
   /**
    * @todo Implement test logic for tagging.
@@ -367,7 +434,7 @@ test('displays chart data correctly in table rows', async () => {
   });
 
   const table = screen.getByTestId('listview-table');
-  const testChart = mockCharts[0];
+  const [testChart] = mockCharts;
 
   await waitFor(() => {
     expect(within(table).getByText(testChart.slice_name)).toBeInTheDocument();
@@ -385,14 +452,12 @@ test('displays chart data correctly in table rows', async () => {
   expect(favoriteButton).toBeInTheDocument();
   expect(favoriteButton.tagName).toBe('BUTTON');
 
-  // Check chart name link within the specific row
   const chartLink = within(chartRow).getByTestId(
     `${testChart.slice_name}-list-chart-title`,
   );
   expect(chartLink).toBeInTheDocument();
   expect(chartLink).toHaveAttribute('href', testChart.url);
 
-  // Check viz type within the specific row
   expect(within(chartRow).getByText(testChart.viz_type)).toBeInTheDocument();
 
   // Check dataset name and link within the specific row
@@ -427,7 +492,7 @@ test('displays chart data correctly in table rows', async () => {
 
   // Verify action buttons exist within the specific row
   expect(within(chartRow).getByTestId('delete')).toBeInTheDocument();
-  expect(within(chartRow).getByTestId('upload')).toBeInTheDocument();
+  expect(within(chartRow).getByTestId('download')).toBeInTheDocument();
   expect(within(chartRow).getByTestId('edit-alt')).toBeInTheDocument();
 });
 
@@ -443,9 +508,8 @@ test('calls export API when export button is clicked', async () => {
     expect(screen.getByText(mockCharts[1].slice_name)).toBeInTheDocument();
   });
 
-  // Click first export button
   const table = screen.getByTestId('listview-table');
-  const exportButtons = within(table).getAllByTestId('upload');
+  const exportButtons = within(table).getAllByTestId('download');
   await userEvent.click(exportButtons[0]);
 
   // Verify export functionality is triggered - check if handleResourceExport was called
@@ -474,7 +538,6 @@ test('opens edit properties modal on edit button click', async () => {
   const editButtons = within(table).getAllByTestId('edit-alt');
   await userEvent.click(editButtons[0]);
 
-  // Verify edit modal opens
   await waitFor(() => {
     const editModal = screen.getByRole('dialog');
     expect(editModal).toBeInTheDocument();
@@ -508,9 +571,9 @@ test('opens delete confirmation on delete button click', async () => {
 
 test('displays certified badge only for certified charts', async () => {
   // Test certified chart (mockCharts[1] has certification)
-  const certifiedChart = mockCharts[1];
+  const [, certifiedChart] = mockCharts;
   // Test uncertified chart (mockCharts[0] has no certification)
-  const uncertifiedChart = mockCharts[0];
+  const [uncertifiedChart] = mockCharts;
 
   renderChartList(mockUser);
 
@@ -547,9 +610,9 @@ test('displays certified badge only for certified charts', async () => {
 
 test('displays info icon only for charts with descriptions', async () => {
   // Test chart with description (mockCharts[0] has description)
-  const chartWithDesc = mockCharts[0];
+  const [chartWithDesc] = mockCharts;
   // Test chart without description (mockCharts[2] has description: null)
-  const chartNoDesc = mockCharts[2];
+  const [, , chartNoDesc] = mockCharts;
 
   renderChartList(mockUser);
 
@@ -738,7 +801,7 @@ test('shows tag column when TAGGING_SYSTEM is enabled', async () => {
     expect(screen.getByTestId('listview-table')).toBeInTheDocument();
   });
 
-  const testChart = mockCharts[0];
+  const [testChart] = mockCharts;
   const table = screen.getByTestId('listview-table');
   expect(within(table).getByTitle('Tags')).toBeInTheDocument();
 
@@ -787,7 +850,7 @@ test('supports bulk select and deselect all', async () => {
   });
 
   // Use the header checkbox to select all
-  const selectAllCheckbox = screen.getAllByLabelText('Select all')[0];
+  const [selectAllCheckbox] = screen.getAllByLabelText('Select current page');
   expect(selectAllCheckbox).not.toBeChecked();
 
   await userEvent.click(selectAllCheckbox);
@@ -846,7 +909,7 @@ test('supports bulk export of selected charts', async () => {
   });
 
   // Use select all to select multiple charts
-  const selectAllCheckbox = screen.getAllByLabelText('Select all')[0];
+  const [selectAllCheckbox] = screen.getAllByLabelText('Select current page');
   await userEvent.click(selectAllCheckbox);
 
   await waitFor(() => {
@@ -855,14 +918,12 @@ test('supports bulk export of selected charts', async () => {
     );
   });
 
-  // Click bulk export button
   const bulkActions = screen.getAllByTestId('bulk-select-action');
   const exportButton = bulkActions.find(btn => btn.textContent === 'Export');
   expect(exportButton).toBeInTheDocument();
 
   await userEvent.click(exportButton!);
 
-  // Verify export function was called with all chart IDs
   await waitFor(() => {
     expect(mockHandleResourceExport).toHaveBeenCalledWith(
       'chart',
@@ -893,7 +954,7 @@ test('supports bulk delete of selected charts', async () => {
   });
 
   // Use select all to select multiple charts
-  const selectAllCheckbox = screen.getAllByLabelText('Select all')[0];
+  const [selectAllCheckbox] = screen.getAllByLabelText('Select current page');
   await userEvent.click(selectAllCheckbox);
 
   await waitFor(() => {
@@ -902,7 +963,6 @@ test('supports bulk delete of selected charts', async () => {
     );
   });
 
-  // Click bulk delete button
   const bulkActions = screen.getAllByTestId('bulk-select-action');
   const deleteButton = bulkActions.find(btn => btn.textContent === 'Delete');
   expect(deleteButton).toBeInTheDocument();

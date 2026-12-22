@@ -31,6 +31,7 @@ from fastmcp import Context
 from sqlalchemy.exc import SQLAlchemyError
 from superset_core.mcp.decorators import tool, ToolAnnotations
 
+from superset.commands.exceptions import CommandInvalidError
 from superset.daos.dashboard import _layout_chart_id
 from superset.extensions import event_logger
 from superset.mcp_service.dashboard.layout_validation import rebuild_parent_chains
@@ -41,7 +42,12 @@ from superset.mcp_service.dashboard.schemas import (
     serialize_chart_summary,
 )
 from superset.mcp_service.privacy import user_can_view_data_model_metadata
+from superset.mcp_service.utils.tool_errors import (
+    internal_error_response,
+    report_tool_error,
+)
 from superset.mcp_service.utils.url_utils import get_superset_base_url
+from superset.time_range_limits.policy import TimeRangeLimitsUnavailableError
 from superset.utils import json
 
 logger = logging.getLogger(__name__)
@@ -275,6 +281,50 @@ async def _resolve_source(
             )
 
 
+def _invalid_copy_response(exc: CommandInvalidError) -> DuplicateDashboardResponse:
+    """The tool error for a copy the command refused as invalid. A refused time
+    range limits value carries field-keyed messages, and a copy whose time
+    ranges would change lists the changes."""
+    from superset.time_range_limits.adjustments import (
+        TimeRangeAdjustmentsRequiredError,
+    )
+
+    if isinstance(exc, TimeRangeAdjustmentsRequiredError):
+        changes = "; ".join(item.describe() for item in exc.adjustments)
+        return DuplicateDashboardResponse(
+            error=(
+                "The copy's time ranges don't fit the time range limits. Copying "
+                f"would change: {changes}. Use Save as in Superset to review and "
+                "apply these changes."
+            ),
+        )
+    if messages := exc.normalized_messages():
+        return DuplicateDashboardResponse(
+            error=f"Dashboard duplication parameters were invalid: {messages}",
+        )
+    return DuplicateDashboardResponse(
+        error=(
+            "Dashboard duplication parameters were invalid. "
+            "Provide a non-empty dashboard_title."
+        ),
+    )
+
+
+def _refused_copy_response(
+    exc: CommandInvalidError | TimeRangeLimitsUnavailableError,
+) -> DuplicateDashboardResponse:
+    """The tool error for a copy the command refused. Limits that can't be
+    loaded ask for a retry; an invalid copy goes to ``_invalid_copy_response``."""
+    if isinstance(exc, TimeRangeLimitsUnavailableError):
+        return DuplicateDashboardResponse(
+            error=(
+                "The time range limits could not be checked, so the dashboard "
+                "was not duplicated. Try again later."
+            ),
+        )
+    return _invalid_copy_response(exc)
+
+
 @tool(
     tags=["mutate"],
     class_permission_name="Dashboard",
@@ -313,6 +363,9 @@ async def duplicate_dashboard(
         DashboardForbiddenError,
         DashboardInvalidError,
         DashboardLayoutInvalidError,
+    )
+    from superset.time_range_limits.adjustments import (
+        TimeRangeAdjustmentsRequiredError,
     )
 
     try:
@@ -399,18 +452,22 @@ async def duplicate_dashboard(
                 "Repair the source layout before duplicating the dashboard."
             ),
         )
-    except DashboardInvalidError:
-        return DuplicateDashboardResponse(
-            error=(
-                "Dashboard duplication parameters were invalid. "
-                "Provide a non-empty dashboard_title."
-            ),
-        )
+    except (
+        DashboardInvalidError,
+        TimeRangeAdjustmentsRequiredError,
+        TimeRangeLimitsUnavailableError,
+    ) as exc:
+        return _refused_copy_response(exc)
     except DashboardCopyError as exc:
         _safe_rollback("dashboard duplication")
-        await ctx.error("Dashboard duplication failed: %s" % (str(exc),))
-        return DuplicateDashboardResponse(
-            error=f"Failed to duplicate dashboard: {exc}",
+        await report_tool_error(
+            ctx,
+            "Failed to duplicate dashboard",
+            exc,
+            dashboard_id=request.dashboard_id,
+        )
+        return internal_error_response(
+            DuplicateDashboardResponse, "Failed to duplicate dashboard", exc, log=False
         )
     except (ValueError, TypeError, KeyError) as exc:
         # Malformed stored metadata surfaces as a parse error from
@@ -420,10 +477,11 @@ async def duplicate_dashboard(
         # SQLAlchemyError, so ValueError/TypeError/KeyError escape unhandled.
         # Return a structured response instead of a hard tool failure.
         _safe_rollback("dashboard duplication")
-        await ctx.error(
-            "Dashboard duplication failed parsing source metadata for "
-            "dashboard_id=%s: %s: %s"
-            % (request.dashboard_id, type(exc).__name__, str(exc))
+        await report_tool_error(
+            ctx,
+            "Dashboard duplication failed parsing source metadata",
+            exc,
+            dashboard_id=request.dashboard_id,
         )
         return DuplicateDashboardResponse(
             error=(
@@ -433,8 +491,10 @@ async def duplicate_dashboard(
             ),
         )
     except Exception as exc:
-        await ctx.error(
-            "Unexpected error duplicating dashboard: %s: %s"
-            % (type(exc).__name__, str(exc))
+        await report_tool_error(
+            ctx,
+            "Unexpected error duplicating dashboard",
+            exc,
+            dashboard_id=request.dashboard_id,
         )
         raise

@@ -18,7 +18,7 @@
  */
 // Type augmentation for dayjs plugins
 import 'dayjs/plugin/utc';
-import { Metric } from '@superset-ui/chart-controls';
+import { DEFAULT_NUMBER_FORMAT, Metric } from '@superset-ui/chart-controls';
 import {
   ChartProps,
   getMetricLabel,
@@ -175,7 +175,9 @@ export default function transformProps(chartProps: ChartProps) {
     metric,
     currencyFormats,
     columnFormats,
-    metricEntry?.d3format || yAxisFormat,
+    (yAxisFormat && yAxisFormat !== DEFAULT_NUMBER_FORMAT
+      ? yAxisFormat
+      : metricEntry?.d3format || yAxisFormat) || undefined,
     currencyFormat,
     undefined,
     data,

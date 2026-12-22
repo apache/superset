@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import atexit
 import logging
+import threading
 import time
 from abc import ABC, abstractmethod
 from enum import Enum
@@ -35,6 +36,7 @@ from superset.utils.report_execution import (
 )
 from superset.utils.screenshot_utils import (
     _stable_readiness_js,
+    BrowserCrashedError,
     CHART_CONTAINER_HAS_RENDERED_CONTENT_JS,
     CHART_CONTAINER_READY_JS,
     CHART_CONTAINER_STATE_JS,
@@ -51,6 +53,7 @@ from superset.utils.screenshot_utils import (
     FIND_CHART_HOLDER_STATES_JS,
     FORCE_ALL_CHART_HOLDERS_IN_VIEW_JS,
     get_screenshot_blankness_metrics,
+    is_browser_crash,
     raise_if_dashboard_crashed,
     REPORT_CAPTURE_READINESS_STABILITY_MS,
     REPORT_HAS_RENDERED_CHART_HOLDERS_JS,
@@ -65,9 +68,11 @@ from superset.utils.screenshot_utils import (
     STABLE_DASHBOARD_ALL_CHART_HOLDERS_READY_JS,
     take_tiled_screenshot,
     TILED_SCREENSHOT_MAX_CAPTURE_ATTEMPTS,
+    trim_report_screenshot_to_content,
     validate_report_screenshot,
     wait_for_stable_readiness,
 )
+from superset.utils.urls import sanitize_url_for_logging
 
 WindowSize = tuple[int, int]
 logger = logging.getLogger(__name__)
@@ -129,39 +134,90 @@ class _PlaywrightBrowserManager:
     so a single browser instance per process is safe and avoids the overhead
     of launching/destroying Chromium on every screenshot task. Each task
     creates a lightweight, isolated browser context instead of a full browser.
+
+    Playwright's sync API drives one asyncio event loop per OS thread and this
+    manager keeps one Playwright instance per process, so neither tolerates
+    concurrent use. On green-thread pools (gevent, eventlet) every task shares
+    the thread, and without serialization a second screenshot fails at once
+    with "Playwright Sync API inside the asyncio loop", or a cache warmup's
+    cleanup closes the browser under a report that is still capturing. The
+    lock below makes those callers wait for each other; on the prefork pool it
+    is never contended.
     """
 
     def __init__(self) -> None:
         self._playwright: Any = None
         self._browser: Any = None
+        self._lock = threading.RLock()
+        # Greenlet that started Playwright: only it can stop it (see _cleanup).
+        self._owner: Any = None
+
+    def exclusive(self) -> threading.RLock:
+        """Lock to hold around any use of the browser or of Playwright."""
+        return self._lock
+
+    def _start_playwright(self) -> Any:
+        """Start the driver before launching a browser, allowing lifecycle hooks."""
+        return sync_playwright().start()
 
     def get_browser(self, browser_args: list[str]) -> Any:
         """Return a reusable browser, creating one if needed."""
-        if self._browser is not None and self._browser.is_connected():
+        with self._lock:
+            if self._browser is not None and self._browser.is_connected():
+                return self._browser
+
+            self._cleanup()
+            if self._playwright is not None:
+                # Kept by a cleanup from another greenlet; reuse the driver.
+                try:
+                    self._browser = self._playwright.chromium.launch(args=browser_args)
+                    return self._browser
+                except Exception:  # noqa: BLE001
+                    self._playwright = None
+            from greenlet import getcurrent
+
+            self._playwright = self._start_playwright()
+            self._owner = getcurrent()
+            self._browser = self._playwright.chromium.launch(args=browser_args)
             return self._browser
 
-        self._cleanup()
-        self._playwright = sync_playwright().start()
-        self._browser = self._playwright.chromium.launch(args=browser_args)
-        return self._browser
-
     def _cleanup(self) -> None:
-        if self._browser is not None:
-            try:
-                self._browser.close()
-            except Exception:  # noqa: S110
-                pass
-            self._browser = None
-        if self._playwright is not None:
-            try:
-                self._playwright.stop()
-            except Exception:  # noqa: S110
-                pass
-            self._playwright = None
+        with self._lock:
+            if self._browser is not None:
+                try:
+                    self._browser.close()
+                except Exception:  # noqa: S110
+                    pass
+                self._browser = None
+            if self._playwright is not None:
+                from greenlet import getcurrent
+
+                # stop() returns through the greenlet that started Playwright.
+                # On green-thread pools that is usually a finished task, so a
+                # stop() from any other greenlet never returns and this lock
+                # stays held. Only the starting greenlet stops the driver;
+                # get_browser reuses a kept one.
+                if self._owner is getcurrent():
+                    try:
+                        self._playwright.stop()
+                    except Exception:  # noqa: S110
+                        pass
+                    self._playwright = None
+                    self._owner = None
+
+    def _cleanup_at_exit(self, timeout: float = 30) -> None:
+        """Cleanup for interpreter shutdown: never hang on a lock that an
+        abandoned task still holds; the OS reclaims the browser anyway."""
+        if not self._lock.acquire(timeout=timeout):
+            return
+        try:
+            self._cleanup()
+        finally:
+            self._lock.release()
 
 
 _browser_manager = _PlaywrightBrowserManager()
-atexit.register(_browser_manager._cleanup)
+atexit.register(_browser_manager._cleanup_at_exit)
 
 
 class DashboardStandaloneMode(Enum):
@@ -213,11 +269,13 @@ class WebDriverPlaywright(WebDriverProxy):
         window: WindowSize | None = None,
         *,
         require_complete_capture: bool = False,
+        trim_to_content: bool = False,
         browser_manager: _PlaywrightBrowserManager | None = None,
     ) -> None:
         super().__init__(driver_type, window)
         self._browser_manager = browser_manager or _browser_manager
         self._require_complete_capture = require_complete_capture
+        self._trim_to_content = trim_to_content
 
     @staticmethod
     def auth(user: User, context: BrowserContext) -> BrowserContext:
@@ -452,6 +510,12 @@ class WebDriverPlaywright(WebDriverProxy):
                     )
                 )
             except PlaywrightError as ex:
+                if is_browser_crash(ex):
+                    first_line = str(ex).partition("\n")[0]
+                    raise BrowserCrashedError(
+                        "Browser crashed while checking the rendered content "
+                        f"(possibly out of memory): {first_line}"
+                    ) from ex
                 has_rendered_content = False
                 logger.warning(
                     "report_capture_content_state_failed capture=standard%s",
@@ -1018,7 +1082,40 @@ class WebDriverPlaywright(WebDriverProxy):
                 context_suffix,
             )
 
-    def get_screenshot(  # pylint: disable=too-many-locals, too-many-statements  # noqa: C901
+    def get_screenshot(
+        self,
+        url: str,
+        element_name: str,
+        user: User | None = None,
+        log_context: str | None = None,
+        report_execution_context: ReportExecutionContext | None = None,
+    ) -> bytes | None:
+        # One screenshot at a time per browser manager; see the manager's doc.
+        # The clock is only read when the lock is contended, so an uncontended
+        # capture (the prefork pool) runs exactly as before.
+        lock = self._browser_manager.exclusive()
+        waited_from: float | None = None
+        if not lock.acquire(blocking=False):
+            waited_from = time.monotonic()
+            lock.acquire()
+        try:
+            if waited_from is not None:
+                logger.info(
+                    "Waited %.1fs for another screenshot in this process to finish%s",
+                    time.monotonic() - waited_from,
+                    f" [{log_context}]" if log_context else "",
+                )
+            return self._get_screenshot_locked(
+                url,
+                element_name,
+                user=user,
+                log_context=log_context,
+                report_execution_context=report_execution_context,
+            )
+        finally:
+            lock.release()
+
+    def _get_screenshot_locked(  # pylint: disable=too-many-locals, too-many-statements  # noqa: C901
         self,
         url: str,
         element_name: str,
@@ -1064,6 +1161,10 @@ class WebDriverPlaywright(WebDriverProxy):
         viewport_width = self._window[0]
         context = browser.new_context(
             bypass_csp=True,
+            # Requests sent through the context (``route.fetch``) do not go
+            # through Chromium, so they only skip certificate checks when the
+            # context is told to, as Chromium is by this flag.
+            ignore_https_errors="--ignore-certificate-errors" in browser_args,
             viewport={
                 "height": viewport_height,
                 "width": viewport_width,
@@ -1097,13 +1198,16 @@ class WebDriverPlaywright(WebDriverProxy):
                     ),
                 )
             except PlaywrightTimeout:
-                logger.exception(
+                # Navigation tracebacks contain the original URL's credentials.
+                logger.warning(
                     "Web event %s not detected. Page %s might not have been fully loaded%s",  # noqa: E501
                     app.config["SCREENSHOT_PLAYWRIGHT_WAIT_EVENT"],
-                    url,
+                    sanitize_url_for_logging(url),
                     context_suffix,
                 )
 
+            # Only navigation needs the original URL; subsequent uses are diagnostics.
+            url = sanitize_url_for_logging(url)
             selenium_headstart = app.config["SCREENSHOT_SELENIUM_HEADSTART"]
             if report_execution_context:
                 selenium_headstart = min(
@@ -1532,14 +1636,40 @@ class WebDriverPlaywright(WebDriverProxy):
                         context_suffix,
                     )
 
-            except PlaywrightTimeout:
+                # A full-page capture is never shorter than the capture window,
+                # so a dashboard that ends above the window bottom comes with a
+                # band of empty page background. Runs after the capture and its
+                # validation, for the tiled and both standard branches alike.
+                if self._trim_to_content and img:
+                    img = trim_report_screenshot_to_content(
+                        page,
+                        img,
+                        report_execution_context=report_execution_context,
+                        log_context=log_context,
+                    )
+
+            except (PlaywrightTimeout, BrowserCrashedError):
                 raise
-            except PlaywrightError:
+            except PlaywrightError as ex:
                 logger.exception(
                     "Encountered an unexpected error when requesting url %s%s",
                     url,
                     context_suffix,
                 )
+                if is_browser_crash(ex):
+                    raise BrowserCrashedError(
+                        f"Browser crashed while taking a screenshot "
+                        f"(possibly out of memory): {ex}"
+                    ) from ex
+        except PlaywrightError as ex:
+            # Navigation and the headstart wait run outside the handler above.
+            if isinstance(ex, BrowserCrashedError) or not is_browser_crash(ex):
+                raise
+            first_line = str(ex).partition("\n")[0]
+            raise BrowserCrashedError(
+                "Browser crashed while loading the page (possibly out of memory): "
+                f"{first_line}"
+            ) from ex
         finally:
             context.close()
         return img

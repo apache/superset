@@ -217,7 +217,7 @@ openapi_spec_methods_override = {
 
 def sqlalchemy_uri_validator(value: str) -> str:
     """
-    Validate if it's a valid SQLAlchemy URI and refuse SQLLite by default
+    Validate if it's a valid SQLAlchemy URI and refuse SQLite by default
     """
     try:
         uri = make_url_safe(value.strip())
@@ -317,8 +317,24 @@ def extra_validator(value: str) -> str:  # noqa: C901
                 [_("Extra field must be a mapping from string keys to values.")]
             )
 
+        # ``metadata_params`` is unpacked into ``MetaData(**metadata_params)``,
+        # so when present it must be a mapping. Without this check a scalar
+        # (``null``, a number, a boolean) raises a ``TypeError`` in the loop
+        # below, and a string or list is iterated item by item and reported as
+        # an invalid key.
+        metadata_params = extra_.get("metadata_params", {})
+        if not isinstance(metadata_params, dict):
+            raise ValidationError(
+                [
+                    _(
+                        "The metadata_params in Extra field must be a mapping "
+                        "from string keys to values."
+                    )
+                ]
+            )
+
         metadata_signature = inspect.signature(MetaData)
-        for key in extra_.get("metadata_params", {}):
+        for key in metadata_params:
             if key not in metadata_signature.parameters:
                 raise ValidationError(
                     [
@@ -428,9 +444,7 @@ class DatabaseParametersSchemaMixin:  # pylint: disable=too-few-public-methods
     )
 
     @pre_load
-    def build_sqlalchemy_uri(
-        self, data: dict[str, Any], **kwargs: Any
-    ) -> dict[str, Any]:
+    def build_sqlalchemy_uri(self, data: Any, **kwargs: Any) -> Any:
         """
         Build SQLAlchemy URI from separate parameters.
 
@@ -438,7 +452,19 @@ class DatabaseParametersSchemaMixin:  # pylint: disable=too-few-public-methods
         parameters (eg, username, password, host, etc.), instead of requiring
         the constructed SQLAlchemy URI to be passed.
         """
+        if not isinstance(data, dict):
+            # Not a mapping (eg. the client sent a JSON list/string/etc as
+            # the request body). Let marshmallow's own type validation
+            # raise the usual "Invalid input type" error instead of
+            # crashing here with a TypeError.
+            return data
         parameters = data.pop("parameters", {})
+        if not isinstance(parameters, dict):
+            # `parameters` is a client-controlled nested payload; if it's
+            # not a mapping (eg. a list or string), raise a normal
+            # validation error instead of crashing with
+            # "TypeError: pop expected at most 1 argument, got 2" below.
+            raise ValidationError({"parameters": [_("Not a valid mapping type.")]})
         # TODO(AAfghahi) standardize engine.
         engine = (
             data.pop("engine", None)
@@ -811,7 +837,7 @@ def rename_encrypted_extra(
     PR #21248 changed the database schema for security reasons. This pre-loader keeps
     Superset backwards compatible with older clients.
     """
-    if "encrypted_extra" in data:
+    if isinstance(data, dict) and "encrypted_extra" in data:
         data["masked_encrypted_extra"] = data.pop("encrypted_extra")
     return data
 
@@ -1504,6 +1530,7 @@ class ImportV1DatabaseSchema(Schema):
     allow_cvas = fields.Boolean()
     allow_dml = fields.Boolean(required=False)
     allow_csv_upload = fields.Boolean()
+    force_ctas_schema = fields.String(allow_none=True, validate=Length(0, 250))
     impersonate_user = fields.Boolean()
     extra = fields.Nested(ImportV1DatabaseExtraSchema)
     uuid = fields.UUID(required=True)
@@ -1739,6 +1766,23 @@ class EngineInformationSchema(Schema):
         IdentifierQuoteSchema,
         metadata={
             "description": "Characters used to quote identifiers for this dialect"
+        },
+    )
+    supports_partition_filter_mapping = fields.Boolean(
+        metadata={
+            "description": (
+                "The dataset editor offers partition filter mapping on this "
+                "database's datasets"
+            )
+        }
+    )
+    partition_value_transform_default = fields.String(
+        allow_none=True,
+        metadata={
+            "description": (
+                "Default partition value transform the dataset editor offers, "
+                "or null for none"
+            )
         },
     )
     encrypted_extra_sensitive_fields = fields.Dict(

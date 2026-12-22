@@ -81,6 +81,7 @@ from superset.commands.dashboard.exceptions import (
     DashboardNotFoundError,
     DashboardRestoreFailedError,
     DashboardSlugConflictError,
+    DashboardTimeRangeLimitsShapeError,
     DashboardUpdateFailedError,
 )
 from superset.commands.dashboard.export import ExportDashboardsCommand
@@ -93,6 +94,9 @@ from superset.commands.dashboard.importers.dispatcher import ImportDashboardsCom
 from superset.commands.dashboard.permalink.create import CreateDashboardPermalinkCommand
 from superset.commands.dashboard.permalink.get import GetDashboardPermalinkCommand
 from superset.commands.dashboard.restore import RestoreDashboardCommand
+from superset.commands.dashboard.time_range_limits import (
+    UpdateDashboardTimeRangeLimitsCommand,
+)
 from superset.commands.dashboard.unfave import DelFavoriteDashboardCommand
 from superset.commands.dashboard.update import (
     UpdateDashboardChartCustomizationsCommand,
@@ -104,7 +108,7 @@ from superset.commands.database.exceptions import DatasetValidationError
 from superset.commands.dataset.exceptions import DatasetNotFoundError
 from superset.commands.distributed_lock.acquire import AcquireDistributedLock
 from superset.commands.distributed_lock.release import ReleaseDistributedLock
-from superset.commands.exceptions import TagForbiddenError
+from superset.commands.exceptions import CommandException, TagForbiddenError
 from superset.commands.importers.exceptions import NoValidFilesFoundError
 from superset.commands.importers.v1.utils import (
     get_contents_from_bundle,
@@ -162,6 +166,7 @@ from superset.dashboards.schemas import (
     DashboardPostSchema,
     DashboardPutSchema,
     DashboardScreenshotPostSchema,
+    DashboardTimeRangeLimitsPutSchema,
     EmbeddedDashboardConfigSchema,
     EmbeddedDashboardResponseSchema,
     get_delete_ids_schema,
@@ -172,6 +177,8 @@ from superset.dashboards.schemas import (
     screenshot_query_schema,
     TabsPayloadSchema,
     thumbnail_query_schema,
+    TimeRangeAdjustmentsImportErrorSchema,
+    TimeRangeAdjustmentsResponseSchema,
 )
 from superset.distributed_lock import DistributedLock
 from superset.exceptions import (
@@ -188,10 +195,11 @@ from superset.security.guest_token import GuestToken
 from superset.security.manager import (
     attach_extra_editors,
     attach_extra_editors_to_rows,
+    remember_view_access,
 )
 from superset.semantic_layers.access import (
     is_semantic_image_unavailable,
-    SemanticLayersDisabledError,
+    semantic_image_refusal_message,
 )
 from superset.semantic_layers.import_export import SemanticReferenceError
 from superset.semantic_layers.models import SemanticView
@@ -212,13 +220,49 @@ from superset.tasks.thumbnails import (
     cache_dashboard_thumbnail,
 )
 from superset.tasks.utils import get_current_user
+from superset.time_range_limits.adjustments import TimeRangeAdjustmentsRequiredError
+from superset.time_range_limits.policy import (
+    dashboard_limits_payload,
+    FEATURE_FLAG,
+    readable_dataset_policies,
+    TimeRangeLimitsUnavailableError,
+    with_unit_repair_details,
+    without_stored_value,
+)
+from superset.time_range_limits.save_check import (
+    chart_datasets,
+    dashboard_save_check,
+    DATASET_SAVE_CHECK_MAX_CHARTS,
+    editor_fields,
+    load_stored_levels,
+    proposed_policy,
+    ProposedPolicyError,
+    stored_dashboard_limits,
+    unchecked_save_check,
+)
+from superset.time_range_limits.schemas import (
+    get_time_range_limits_charts_schema,
+    TimeRangeLimitsChartsSchema,
+    TimeRangeLimitsDashboardSchema,
+)
+from superset.time_range_limits.telemetry import limit_scope
+from superset.utils import json
 from superset.utils.core import (
     get_user_id,
     parse_boolean_string,
     send_export_zip,
     write_zip_entry,
 )
+from superset.utils.download_reason import (
+    check_download_reason,
+    DownloadReasonRequiredError,
+)
 from superset.utils.file import get_filename
+from superset.utils.hashing import hash_from_str
+from superset.utils.i18n import (
+    is_asset_translation_enabled,
+    translate_many,
+)
 from superset.utils.pdf import build_pdf_from_screenshots
 from superset.utils.screenshots import (
     DashboardScreenshot,
@@ -246,7 +290,12 @@ from superset.views.base_api import (
     validate_feature_flags,
 )
 from superset.views.custom_tags_api_mixin import CustomTagsOptimizationMixin
-from superset.views.error_handling import handle_api_exception
+from superset.views.error_handling import (
+    command_exception_response,
+    handle_api_exception,
+    handle_metadata_db_error,
+    json_error_response,
+)
 from superset.views.filters import (
     BaseFilterRelatedUsers,
     FilterRelatedUsers,
@@ -344,6 +393,7 @@ BASE_LIST_COLUMNS = [
     "created_by.id",
     "created_by.last_name",
     "dashboard_title",
+    "localized_title",
     "editors.id",
     "editors.label",
     "editors.type",
@@ -457,6 +507,9 @@ class DashboardRestApi(
         "put_filters",
         "put_chart_customizations",
         "put_colors",
+        "get_time_range_limits",
+        "get_time_range_limits_charts",
+        "put_time_range_limits",
         "export_as_example",
         "export_xlsx",
         "export_xlsx_status",
@@ -582,7 +635,7 @@ class DashboardRestApi(
         "created_by.first_name",
         "dashboard_title",
         # Exposed so the Recently-Deleted view can sort archived dashboards by
-        # deletion time (sc-111760).
+        # deletion time.
         "deleted_at",
         "published",
         "changed_on",
@@ -617,7 +670,7 @@ class DashboardRestApi(
         "slug",
         "description",
         # Exposed so the Recently-Deleted view can filter archived dashboards by
-        # a deletion-time cutoff (e.g. ``deleted_at`` ``gt`` cutoff) — sc-111760.
+        # a deletion-time cutoff (e.g. ``deleted_at`` ``gt`` cutoff).
         "deleted_at",
         "tags",
         "uuid",
@@ -708,6 +761,8 @@ class DashboardRestApi(
         DashboardCopySchema,
         DashboardGetResponseSchema,
         DashboardDatasetSchema,
+        TimeRangeAdjustmentsImportErrorSchema,
+        TimeRangeAdjustmentsResponseSchema,
         DashboardExportXlsxPostSchema,
         DashboardExportXlsxResponseSchema,
         TabsPayloadSchema,
@@ -718,12 +773,16 @@ class DashboardRestApi(
         DashboardChartCustomizationsConfigUpdateSchema,
         DashboardColorsConfigUpdateSchema,
         DashboardNativeFiltersConfigUpdateSchema,
+        DashboardTimeRangeLimitsPutSchema,
+        TimeRangeLimitsChartsSchema,
+        TimeRangeLimitsDashboardSchema,
     )
     apispec_parameter_schemas = {
         "get_delete_ids_schema": get_delete_ids_schema,
         "get_export_ids_schema": get_export_ids_schema,
         "thumbnail_query_schema": thumbnail_query_schema,
         "get_fav_star_ids_schema": get_fav_star_ids_schema,
+        "get_time_range_limits_charts_schema": (get_time_range_limits_charts_schema),
     }
     openapi_spec_methods = openapi_spec_methods_override
     """ Overrides GET methods OpenApi descriptions """
@@ -740,8 +799,11 @@ class DashboardRestApi(
     @protect()
     @safe
     @statsd_metrics
+    @remember_view_access
+    @handle_metadata_db_error
     @with_dashboard
     @event_logger.log_this_with_extra_payload
+    @handle_metadata_db_error
     # pylint: disable=arguments-differ,arguments-renamed
     def get(
         self,
@@ -825,15 +887,16 @@ class DashboardRestApi(
         add_extra_log_payload(
             dashboard_id=dash.id, action=f"{self.__class__.__name__}.get"
         )
-        return set_version_etag(
-            self.response(200, result=result),
-            current_entity_etag_uuid(Dashboard, dash.id, dash.uuid),
-        )
+        etag = current_entity_etag_uuid(Dashboard, dash.id, dash.uuid)
+        if etag and "charts" in result:
+            etag = f"{etag}-{hash_from_str(json.dumps(result['charts']))}"
+        return set_version_etag(self.response(200, result=result), etag)
 
     @expose("/<id_or_slug>/datasets", methods=("GET",))
     @protect()
     @handle_api_exception
     @statsd_metrics
+    @remember_view_access
     @event_logger.log_this_with_context(
         action=lambda self, *args, **kwargs: f"{self.__class__.__name__}.get_datasets",
         log_to_statsd=False,
@@ -935,6 +998,7 @@ class DashboardRestApi(
     @protect()
     @safe
     @statsd_metrics
+    @remember_view_access
     @event_logger.log_this_with_context(
         action=lambda self, *args, **kwargs: f"{self.__class__.__name__}.get_tabs",
         log_to_statsd=False,
@@ -997,10 +1061,12 @@ class DashboardRestApi(
     @protect()
     @safe
     @statsd_metrics
+    @remember_view_access
     @event_logger.log_this_with_context(
         action=lambda self, *args, **kwargs: f"{self.__class__.__name__}.get_charts",
         log_to_statsd=False,
     )
+    @handle_metadata_db_error
     def get_charts(self, id_or_slug: str) -> Response:
         """Get a dashboard's chart definitions.
         ---
@@ -1037,6 +1103,16 @@ class DashboardRestApi(
             dashboard_grant = security_manager.has_promiscuous_dashboard_access(
                 DashboardDAO.get_by_id_or_slug(id_or_slug)
             )
+            # This is the payload the dashboard actually renders from, so it is
+            # where batching has to happen: resolve every chart name up front and
+            # the per-chart ``localized_name`` lookups below read from the request
+            # memo instead of calling the translation hook once per chart.
+            if is_asset_translation_enabled():
+                translate_many(
+                    (chart.slice_name for chart in charts),
+                    model_name="Slice",
+                    field_name="slice_name",
+                )
             result = [
                 self._serialize_dashboard_chart(chart, dashboard_grant=dashboard_grant)
                 for chart in charts
@@ -1092,6 +1168,8 @@ class DashboardRestApi(
               $ref: '#/components/responses/404'
             500:
               $ref: '#/components/responses/500'
+            503:
+              $ref: '#/components/responses/503'
         """
         try:
             item = self.add_model_schema.load(request.json)
@@ -1104,8 +1182,12 @@ class DashboardRestApi(
             # logger cannot derive it from the route.
             add_extra_log_payload(dashboard_id=new_model.id)
             return self.response(201, id=new_model.id, result=item, uuid=new_model.uuid)
+        except DashboardTimeRangeLimitsShapeError as ex:
+            return self.response_400(message=ex.normalized_messages())
         except DashboardInvalidError as ex:
             return self.response_422(message=ex.normalized_messages())
+        except TimeRangeLimitsUnavailableError as ex:
+            return json_error_response([ex.error], status=ex.status)
         except DashboardCreateFailedError as ex:
             logger.error(
                 "Error creating model %s: %s",
@@ -1209,6 +1291,8 @@ class DashboardRestApi(
               $ref: '#/components/responses/422'
             500:
               $ref: '#/components/responses/500'
+            503:
+              $ref: '#/components/responses/503'
         """
         try:
             item = self.edit_model_schema.load(request.json)
@@ -1247,8 +1331,12 @@ class DashboardRestApi(
             response = self.response_403()
         except TagForbiddenError as ex:
             response = self.response(403, message=str(ex))
+        except DashboardTimeRangeLimitsShapeError as ex:
+            return self.response_400(message=ex.normalized_messages())
         except DashboardInvalidError as ex:
             return self.response_422(message=ex.normalized_messages())
+        except TimeRangeLimitsUnavailableError as ex:
+            return json_error_response([ex.error], status=ex.status)
         except DashboardUpdateFailedError as ex:
             logger.error(
                 "Error updating model %s: %s",
@@ -1308,6 +1396,8 @@ class DashboardRestApi(
               $ref: '#/components/responses/422'
             500:
               $ref: '#/components/responses/500'
+            503:
+              $ref: '#/components/responses/503'
         """
         try:
             item = self.update_filters_model_schema.load(request.json, partial=True)
@@ -1328,6 +1418,10 @@ class DashboardRestApi(
             response = self.response(403, message=str(ex))
         except DashboardInvalidError as ex:
             return self.response_422(message=ex.normalized_messages())
+        except TimeRangeLimitsUnavailableError as ex:
+            return json_error_response(
+                [without_stored_value(ex.error)], status=ex.status
+            )
         except DashboardNativeFiltersUpdateFailedError as ex:
             logger.error(
                 "Error changing native filters for dashboard %s: %s",
@@ -1503,6 +1597,264 @@ class DashboardRestApi(
             )
             response = self.response_422(message=str(ex))
         return response
+
+    @expose("/<id_or_slug>/time_range_limits/", methods=("GET",))
+    @validate_feature_flags([FEATURE_FLAG])
+    @protect()
+    @safe
+    @statsd_metrics
+    @event_logger.log_this_with_context(
+        action=lambda self, *args, **kwargs: (
+            f"{self.__class__.__name__}.get_time_range_limits"
+        ),
+        log_to_statsd=False,
+    )
+    @with_dashboard
+    def get_time_range_limits(self, dash: Dashboard) -> Response:
+        """Get the time range limits that apply to a dashboard.
+        ---
+        get:
+          summary: Get the time range limits of a dashboard
+          parameters:
+          - in: path
+            schema:
+              type: string
+            name: id_or_slug
+            description: Either the id of the dashboard, or its slug
+          responses:
+            200:
+              description: The global, dashboard and effective time range limits
+              content:
+                application/json:
+                  schema:
+                    type: object
+                    properties:
+                      result:
+                        $ref: '#/components/schemas/TimeRangeLimitsDashboardSchema'
+            401:
+              $ref: '#/components/responses/401'
+            403:
+              $ref: '#/components/responses/403'
+            404:
+              $ref: '#/components/responses/404'
+            503:
+              $ref: '#/components/responses/503'
+        """
+        try:
+            with limit_scope(dashboard_id=dash.id):
+                return self.response(
+                    200, result=dashboard_limits_payload(dash, datetime.now())
+                )
+        except TimeRangeLimitsUnavailableError as ex:
+            return json_error_response(
+                [
+                    with_unit_repair_details(
+                        without_stored_value(
+                            ex.error, keep_for_level_editor=True, dashboard=dash
+                        ),
+                        dash,
+                    )
+                ],
+                status=ex.status,
+            )
+
+    @expose("/<id_or_slug>/time_range_limits/charts/", methods=("GET",))
+    @validate_feature_flags([FEATURE_FLAG])
+    @protect()
+    @safe
+    @statsd_metrics
+    @event_logger.log_this_with_context(
+        action=lambda self, *args, **kwargs: (
+            f"{self.__class__.__name__}.get_time_range_limits_charts"
+        ),
+        log_to_statsd=False,
+    )
+    @with_dashboard
+    @parse_rison(get_time_range_limits_charts_schema)
+    def get_time_range_limits_charts(self, dash: Dashboard, **kwargs: Any) -> Response:
+        """List the charts and filter defaults a dashboard policy would refuse.
+        ---
+        get:
+          summary: List the charts and filter defaults a dashboard policy would refuse
+          description: >-
+            Checks the dashboard's saved charts and time range filter defaults
+            against a proposed dashboard policy, as chart data queries are
+            checked. Also answers what the editor shows for the policy: field
+            errors, what it enforces with the global policy, and the dataset
+            rules that are stricter. A policy with field errors (one the
+            limits PUT refuses with 422) checks no chart. Writes nothing and
+            runs no data query.
+          parameters:
+          - in: path
+            schema:
+              type: string
+            name: id_or_slug
+            description: Either the id of the dashboard, or its slug
+          - in: query
+            name: q
+            content:
+              application/json:
+                schema:
+                  $ref: '#/components/schemas/get_time_range_limits_charts_schema'
+          responses:
+            200:
+              description: The charts and filter defaults the policy would refuse
+              content:
+                application/json:
+                  schema:
+                    type: object
+                    properties:
+                      result:
+                        $ref: '#/components/schemas/TimeRangeLimitsChartsSchema'
+            400:
+              $ref: '#/components/responses/400'
+            401:
+              $ref: '#/components/responses/401'
+            403:
+              $ref: '#/components/responses/403'
+            404:
+              $ref: '#/components/responses/404'
+            503:
+              $ref: '#/components/responses/503'
+        """
+        try:
+            security_manager.raise_for_editorship(dash)
+        except SupersetSecurityException:
+            return self.response_403()
+        try:
+            with limit_scope(dashboard_id=dash.id):
+                slices = dash.slices
+                DashboardDAO.prefetch_chart_access(dash)
+                charts = [
+                    chart
+                    for chart in slices
+                    if security_manager.can_access_chart(chart)
+                ]
+                charts.sort(key=lambda chart: chart.id)
+                truncated = len(charts) > DATASET_SAVE_CHECK_MAX_CHARTS
+                charts = charts[:DATASET_SAVE_CHECK_MAX_CHARTS]
+                levels = load_stored_levels(chart_datasets(charts))
+                policy, field_errors = proposed_policy(
+                    kwargs["rison"],
+                    dash.json_metadata,
+                    "dashboard",
+                    lambda: stored_dashboard_limits(dash),
+                    levels.global_limits,
+                )
+                fields = editor_fields(
+                    policy,
+                    field_errors,
+                    levels.global_limits,
+                    "dashboard",
+                    readable_dataset_policies(dash),
+                )
+                # A policy the PUT would refuse checks no chart, so its field
+                # errors come back at once.
+                result = (
+                    unchecked_save_check()
+                    if field_errors
+                    else dashboard_save_check(
+                        dash,
+                        levels,
+                        policy,
+                        datetime.now(),
+                        charts,
+                    )
+                )
+        except TimeRangeLimitsUnavailableError as ex:
+            return json_error_response(
+                [
+                    without_stored_value(
+                        ex.error, keep_for_level_editor=True, dashboard=dash
+                    )
+                ],
+                status=ex.status,
+            )
+        except ProposedPolicyError as ex:
+            return self.response_400(message=ex.messages)
+        return self.response(200, result={**result, "truncated": truncated, **fields})
+
+    @expose("/<id_or_slug>/time_range_limits/", methods=("PUT",))
+    @validate_feature_flags([FEATURE_FLAG])
+    @protect()
+    @safe
+    @statsd_metrics
+    @event_logger.log_this_with_context(
+        action=lambda self, *args, **kwargs: (
+            f"{self.__class__.__name__}.put_time_range_limits"
+        ),
+        log_to_statsd=False,
+    )
+    @requires_json
+    @with_dashboard
+    def put_time_range_limits(self, dash: Dashboard) -> Response:
+        """Replace or remove the time range limits of a dashboard.
+        ---
+        put:
+          summary: Replace or remove the time range limits of a dashboard
+          parameters:
+          - in: path
+            schema:
+              type: string
+            name: id_or_slug
+            description: Either the id of the dashboard, or its slug
+          requestBody:
+            description: The dashboard's time range limits
+            required: true
+            content:
+              application/json:
+                schema:
+                  $ref: '#/components/schemas/DashboardTimeRangeLimitsPutSchema'
+          responses:
+            200:
+              description: The global, dashboard and effective time range limits
+              content:
+                application/json:
+                  schema:
+                    type: object
+                    properties:
+                      result:
+                        $ref: '#/components/schemas/TimeRangeLimitsDashboardSchema'
+            400:
+              $ref: '#/components/responses/400'
+            401:
+              $ref: '#/components/responses/401'
+            403:
+              $ref: '#/components/responses/403'
+            404:
+              $ref: '#/components/responses/404'
+            422:
+              $ref: '#/components/responses/422'
+            503:
+              $ref: '#/components/responses/503'
+        """
+        try:
+            item = DashboardTimeRangeLimitsPutSchema().load(request.json)
+        except ValidationError as error:
+            return self.response_400(message=error.messages)
+
+        try:
+            with limit_scope(dashboard_id=dash.id):
+                result = UpdateDashboardTimeRangeLimitsCommand(
+                    dash, item["policy"]
+                ).run()
+        except DashboardForbiddenError:
+            return self.response_403()
+        except DashboardInvalidError as ex:
+            return self.response_422(message=ex.normalized_messages())
+        except TimeRangeLimitsUnavailableError as ex:
+            return json_error_response(
+                [without_stored_value(ex.error)], status=ex.status
+            )
+        except DashboardUpdateFailedError as ex:
+            logger.error(
+                "Error updating time range limits for dashboard %s: %s",
+                dash.id,
+                str(ex),
+                exc_info=True,
+            )
+            return self.response_422(message=str(ex))
+        return self.response(200, result=result)
 
     @expose("/<pk>", methods=("DELETE",))
     @protect()
@@ -1796,7 +2148,6 @@ class DashboardRestApi(
     @expose("/<pk>/export_as_example/", methods=("GET",))
     @protect()
     @safe
-    @permission_name("export")
     @statsd_metrics
     @event_logger.log_this_with_context(
         action=lambda self, *args, **kwargs: (
@@ -1850,7 +2201,8 @@ class DashboardRestApi(
             500:
               $ref: '#/components/responses/500'
         """
-        # Same permission and the same audience as the bundle export.
+        # Gated by its own ``can_export_as_example`` permission. Like the bundle
+        # export, it is refused for sessions with no user id.
         if get_user_id() is None:
             return self.response_403()
 
@@ -1911,6 +2263,14 @@ class DashboardRestApi(
               type: integer
             name: pk
             description: The dashboard id
+          - in: query
+            name: download_reason
+            description: >-
+              Why the data is being downloaded. Required when the
+              REQUIRE_DOWNLOAD_REASON setting is enabled; recorded in the
+              event log.
+            schema:
+              type: string
           requestBody:
             content:
               application/json:
@@ -1952,6 +2312,14 @@ class DashboardRestApi(
             )
         except ValidationError as error:
             return self.response_400(message=error.messages)
+
+        # Dashboard-wide Excel export is a data download like any other.
+        # ``@safe`` would turn the 400 SupersetErrorException into a generic 500,
+        # so render the SIP-40 envelope directly (same as ``requires_json``).
+        try:
+            check_download_reason()
+        except DownloadReasonRequiredError as ex:
+            return json_error_response([ex.error], status=ex.status)
 
         # Image exports require the screenshot feature flags; data exports do not.
         if payload.get("mode") == "images" and not (
@@ -2425,7 +2793,7 @@ class DashboardRestApi(
         if not dashboard:
             return self.response_404()
         if is_semantic_image_unavailable(dashboard):
-            return self.response(404, message=SemanticLayersDisabledError.message)
+            return self.response(404, message=semantic_image_refusal_message(dashboard))
 
         window_size = (
             kwargs["rison"].get("window_size") or DEFAULT_DASHBOARD_WINDOW_SIZE
@@ -2439,6 +2807,8 @@ class DashboardRestApi(
             "anchor": payload.get("anchor", ""),
             "urlParams": payload.get("urlParams", []),
         }
+        if payload.get("chartStates"):
+            dashboard_state["chartStates"] = payload["chartStates"]
 
         # if the permalink key is provided, dashboard_state will be ignored
         # else, create a permalink key from the dashboard_state
@@ -2850,7 +3220,7 @@ class DashboardRestApi(
         if not dashboard:
             return self.response_404()
         if is_semantic_image_unavailable(dashboard):
-            return self.response(404, message=SemanticLayersDisabledError.message)
+            return self.response(404, message=semantic_image_refusal_message(dashboard))
 
         download_format = request.args.get("download_format", "png")
 
@@ -2957,7 +3327,7 @@ class DashboardRestApi(
         if not dashboard:
             return self.response_404()
         if is_semantic_image_unavailable(dashboard):
-            return self.response(404, message=SemanticLayersDisabledError.message)
+            return self.response(404, message=semantic_image_refusal_message(dashboard))
 
         current_user = get_current_user()
         dashboard_url = get_url_path(
@@ -3231,6 +3601,20 @@ class DashboardRestApi(
                       description: >-
                         overwrite all existing assets within the dashboard?
                       type: boolean
+                    adjust_time_ranges:
+                      description: >-
+                        apply the changes a dashboard's time ranges need to fit
+                        the time range limits? Without it, an import that needs
+                        them answers 422 listing the changes, and nothing is
+                        imported.
+                      type: boolean
+                    time_range_adjustments_fingerprint:
+                      description: >-
+                        the time_range_adjustments_fingerprint of the 422 the
+                        caller agreed to. With it, adjust_time_ranges applies
+                        only those changes and answers a new 422 if they changed
+                        since; without it, whatever changes are needed.
+                      type: string
                     ssh_tunnel_passwords:
                       description: >-
                         JSON map of passwords for each ssh_tunnel associated to a
@@ -3262,6 +3646,11 @@ class DashboardRestApi(
                         "databases/db.yaml") and values are JSON objects mapping
                         JSONPath expressions to secrets.
                       type: string
+                    ignore_unknown_fields:
+                      description: >-
+                        skip fields this Superset version doesn't recognise;
+                        skipped fields are returned in `warnings`
+                      type: boolean
           responses:
             200:
               description: Dashboard import result
@@ -3272,12 +3661,28 @@ class DashboardRestApi(
                     properties:
                       message:
                         type: string
+                      warnings:
+                        description: >-
+                          fields skipped because this Superset version doesn't
+                          recognise them, as `<file>: <field path>`
+                        type: array
+                        items:
+                          type: string
             400:
               $ref: '#/components/responses/400'
             401:
               $ref: '#/components/responses/401'
             422:
-              $ref: '#/components/responses/422'
+              description: >-
+                The file is invalid or needs confirmation from the caller (an
+                overwrite, a password, or time range changes). Nothing is
+                imported. For time range changes, errors[0].extra maps each
+                dashboard file to {"time_range_adjustments": [...]} and holds
+                time_range_adjustments_fingerprint.
+              content:
+                application/json:
+                  schema:
+                    $ref: '#/components/schemas/TimeRangeAdjustmentsImportErrorSchema'
             500:
               $ref: '#/components/responses/500'
         """
@@ -3296,6 +3701,9 @@ class DashboardRestApi(
 
         passwords = parse_json_form_field("passwords")
         overwrite = request.form.get("overwrite") == "true"
+        ignore_unknown_fields = parse_boolean_string(
+            request.form.get("ignore_unknown_fields", "false")
+        )
         overwrite_all = parse_boolean_string(request.form.get("overwrite_all", "false"))
 
         ssh_tunnel_passwords = parse_json_form_field("ssh_tunnel_passwords")
@@ -3309,14 +3717,24 @@ class DashboardRestApi(
             contents,
             passwords=passwords,
             overwrite=overwrite,
+            ignore_unknown_fields=ignore_unknown_fields,
             overwrite_all=overwrite_all,
+            adjust_time_ranges=request.form.get("adjust_time_ranges") == "true",
+            time_range_adjustments_fingerprint=request.form.get(
+                "time_range_adjustments_fingerprint"
+            ),
             ssh_tunnel_passwords=ssh_tunnel_passwords,
             ssh_tunnel_private_keys=ssh_tunnel_private_keys,
             ssh_tunnel_priv_key_passwords=ssh_tunnel_priv_key_passwords,
             encrypted_extra_secrets=encrypted_extra_secrets,
         )
-        command.run()
-        return self.response(200, message="OK")
+        try:
+            command.run()
+        except CommandException as ex:
+            # Return the same well-formed error body as the global
+            # CommandException handler for expected, client-caused failures.
+            return command_exception_response(ex)
+        return self.response(200, message="OK", warnings=command.warnings)
 
     @expose("/<id_or_slug>/embedded", methods=("GET",))
     @protect()
@@ -3374,6 +3792,10 @@ class DashboardRestApi(
         ---
         post:
           summary: Set a dashboard's embedded configuration
+          description: >-
+            Sets a dashboard's embedded configuration. Requires the
+            can_set_embedded permission and editorship of the dashboard;
+            dashboard view access alone is not sufficient.
           parameters:
           - in: path
             schema:
@@ -3398,11 +3820,15 @@ class DashboardRestApi(
                         $ref: '#/components/schemas/EmbeddedDashboardResponseSchema'
             401:
               $ref: '#/components/responses/401'
+            403:
+              $ref: '#/components/responses/403'
             500:
               $ref: '#/components/responses/500'
         put:
           description: >-
-            Sets a dashboard's embedded configuration.
+            Sets a dashboard's embedded configuration. Requires the
+            can_set_embedded permission and editorship of the dashboard;
+            dashboard view access alone is not sufficient.
           parameters:
           - in: path
             schema:
@@ -3427,9 +3853,19 @@ class DashboardRestApi(
                         $ref: '#/components/schemas/EmbeddedDashboardResponseSchema'
             401:
               $ref: '#/components/responses/401'
+            403:
+              $ref: '#/components/responses/403'
             500:
               $ref: '#/components/responses/500'
         """
+        # The can_set_embedded permission alone is not enough: changing the
+        # embedded configuration of a dashboard requires editorship of that
+        # dashboard, matching delete_embedded. Admins are deemed editors
+        # of every dashboard.
+        try:
+            security_manager.raise_for_editorship(dashboard)
+        except SupersetSecurityException:
+            return self.response_403()
         try:
             body = self.embedded_config_schema.load(request.json)
 
@@ -3541,9 +3977,19 @@ class DashboardRestApi(
             404:
               $ref: '#/components/responses/404'
             422:
-              $ref: '#/components/responses/422'
+              description: >-
+                Invalid parameters, with message mapping fields to errors, or
+                time ranges that need changes to fit the time range limits and
+                that the request has not agreed to: message describes them,
+                time_range_adjustments lists them, and nothing is copied.
+              content:
+                application/json:
+                  schema:
+                    $ref: '#/components/schemas/TimeRangeAdjustmentsResponseSchema'
             500:
               $ref: '#/components/responses/500'
+            503:
+              $ref: '#/components/responses/503'
         """
         try:
             data = DashboardCopySchema().load(request.json)
@@ -3556,8 +4002,19 @@ class DashboardRestApi(
             dash = CopyDashboardCommand(original_dash, data).run()
         except DashboardForbiddenError:
             return self.response_403()
+        except DashboardTimeRangeLimitsShapeError as ex:
+            return self.response_400(message=ex.normalized_messages())
         except DashboardInvalidError as ex:
             return self.response_422(message=ex.normalized_messages())
+        except TimeRangeAdjustmentsRequiredError as ex:
+            return self.response(
+                422,
+                message=ex.message,
+                time_range_adjustments=ex.payload(),
+                time_range_adjustments_fingerprint=ex.fingerprint,
+            )
+        except TimeRangeLimitsUnavailableError as ex:
+            return json_error_response([ex.error], status=ex.status)
         except DashboardCopyError:
             logger.error("Error copying dashboard %s", source_id, exc_info=True)
             return self.response_400()
@@ -3812,6 +4269,17 @@ class DashboardRestApi(
             description: >-
               Version UUID as returned by the list-versions endpoint.
               Stable across retention pruning.
+          - in: header
+            schema:
+              type: string
+            name: If-Match
+            required: false
+            description: >-
+              Optional optimistic-concurrency guard. Pass the ``ETag``
+              returned by a prior read of this dashboard (or of its version
+              list); the restore is refused with 412 if the dashboard has
+              changed since. Without the header the restore runs
+              unconditionally.
           responses:
             200:
               description: Dashboard was restored
@@ -3842,8 +4310,24 @@ class DashboardRestApi(
                     properties:
                       message:
                         type: string
+            412:
+              description: >-
+                The dashboard changed since the version identified by the
+                request's ``If-Match`` header; nothing was restored. The
+                response's ``ETag`` carries the live version: refetch the
+                dashboard before retrying, since the same request will fail
+                again.
+              content:
+                application/json:
+                  schema:
+                    type: object
+                    properties:
+                      message:
+                        type: string
             422:
               $ref: '#/components/responses/422'
+            503:
+              $ref: '#/components/responses/503'
         """
         # pylint: disable=import-outside-toplevel
         # Local import: the command module transitively imports the

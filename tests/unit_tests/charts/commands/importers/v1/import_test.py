@@ -40,6 +40,7 @@ from superset.models.slice import Slice
 from superset.tags.models import TaggedObject
 from superset.utils import json
 from superset.utils.core import override_user
+from tests.fixtures.time_range_policy import DEMO_GLOBAL, set_limits_flag
 from tests.integration_tests.fixtures.importexport import chart_config
 
 
@@ -100,7 +101,6 @@ def test_import_chart(mocker: MockerFixture, session_with_schema: Session) -> No
     assert chart.is_managed_externally is False
     assert chart.external_url is None
 
-    # Assert that the can write to chart was checked
     mock_can_access.assert_called_once_with("can_write", "Chart")
 
 
@@ -124,7 +124,6 @@ def test_import_chart_managed_externally(
     assert chart.is_managed_externally is True
     assert chart.external_url == "https://example.org/my_chart"
 
-    # Assert that the can write to chart was checked
     mock_can_access.assert_called_once_with("can_write", "Chart")
 
 
@@ -149,7 +148,6 @@ def test_import_chart_without_permission(
         str(excinfo.value)
         == "Chart doesn't exist and user doesn't have permission to create charts"
     )
-    # Assert that the can write to chart was checked
     mock_can_access.assert_called_once_with("can_write", "Chart")
 
 
@@ -281,7 +279,6 @@ def test_import_existing_chart_without_permission(
             == "A chart already exists and user doesn't have permissions to overwrite it"  # noqa: E501
         )
 
-    # Assert that the can write to chart was checked
     mock_can_access.assert_called_once_with("can_write", "Chart")
     mock_can_access_chart.assert_called_once_with(slice)
 
@@ -322,7 +319,6 @@ def test_import_existing_chart_without_owner_permission(
             == "A chart already exists and user doesn't have permissions to overwrite it"  # noqa: E501
         )
 
-    # Assert that the can write to chart was checked
     mock_can_access.assert_called_once_with("can_write", "Chart")
     mock_can_access_chart.assert_called_once_with(slice)
 
@@ -361,7 +357,6 @@ def test_import_existing_chart_with_permission(
 
     with override_user(admin):
         import_chart(config, overwrite=True)
-    # Assert that the can write to chart was checked
     mock_can_access.assert_called_once_with("can_write", "Chart")
     mock_can_access_chart.assert_called_once_with(slice)
 
@@ -546,6 +541,233 @@ def test_import_existing_active_chart_overwrite_without_can_write_returns_existi
     assert result.deleted_at is None
 
 
+def test_import_chart_synthesizes_query_context(
+    mocker: MockerFixture, session_with_schema: Session
+) -> None:
+    """
+    #33615: importing a derivable chart that arrives WITHOUT a
+    query_context persists a synthesized one naming the resolved datasource.
+    """
+    mocker.patch.object(security_manager, "can_access", return_value=True)
+
+    config = copy.deepcopy(chart_config)
+    config["datasource_id"] = 1
+    config["datasource_type"] = "table"
+    # Make the chart derivable and strip its persisted context.
+    config["viz_type"] = "table"
+    config["params"]["viz_type"] = "table"
+    config["params"]["metrics"] = ["count"]
+    config["params"]["groupby"] = ["gender"]
+    config.pop("query_context", None)
+
+    chart = import_chart(config)
+
+    # --- a synthesized context is persisted ---
+    assert chart.query_context is not None
+    query_context = json.loads(chart.query_context)
+    # --- datasource taken from resolved id, not params ---
+    assert query_context["datasource"] == {"id": 1, "type": "table"}
+    assert query_context["queries"][0]["metrics"] == ["count"]
+
+
+def test_import_chart_preserves_existing_query_context(
+    mocker: MockerFixture, session_with_schema: Session
+) -> None:
+    """
+    An imported chart that already carries a query_context is
+    left untouched — synthesis is non-destructive (absent-guard).
+
+    The chart is a *derivable* viz (``table`` with metrics/groupby) carrying a
+    deliberately distinctive context, so synthesis WOULD produce one here if the
+    absent-guard were removed; the assertion then fails instead of silently
+    passing (as it would for a non-derivable viz that synthesis never touches).
+    """
+    mocker.patch.object(security_manager, "can_access", return_value=True)
+
+    config = copy.deepcopy(chart_config)
+    config["datasource_id"] = 1
+    config["datasource_type"] = "table"
+    config["viz_type"] = "table"
+    config["params"]["viz_type"] = "table"
+    config["params"]["metrics"] = ["count"]
+    config["params"]["groupby"] = ["name"]
+    # A sentinel context the synthesizer would never emit, so an overwrite shows.
+    original_query_context = json.dumps(
+        {
+            "datasource": {"id": 1, "type": "table"},
+            "queries": [{"metrics": ["sentinel_preserved"]}],
+            "form_data": {"viz_type": "table"},
+        }
+    )
+    config["query_context"] = original_query_context
+
+    chart = import_chart(config)
+
+    # --- existing context is preserved verbatim (idempotent) ---
+    assert chart.query_context is not None
+    assert json.loads(chart.query_context) == json.loads(original_query_context)
+
+
+def test_synthesis_runs_after_migration_for_legacy_viz(
+    mocker: MockerFixture, session_with_schema: Session
+) -> None:
+    """
+    #33615 review: query_context synthesis must run AFTER ``migrate_chart`` so a
+    legacy viz type (``dual_line`` -> ``mixed_timeseries``) derives its context
+    from the MIGRATED viz_type/params, not the pre-migration form data. Otherwise
+    the persisted context describes a chart shape that no longer exists.
+    """
+    mocker.patch.object(security_manager, "can_access", return_value=True)
+    # Capture the viz_type handed to the synthesis builder.
+    builder = mocker.patch(
+        "superset.commands.chart.importers.v1.utils.build_query_context_config",
+        return_value=None,
+    )
+
+    config = copy.deepcopy(chart_config)
+    config["datasource_id"] = 1
+    config["datasource_type"] = "table"
+    config["viz_type"] = "dual_line"
+    config["params"]["viz_type"] = "dual_line"
+    config.pop("query_context", None)
+
+    chart = import_chart(config)
+
+    # The chart is migrated to the modern viz type ...
+    assert chart.viz_type == "mixed_timeseries"
+    # ... and synthesis saw the MIGRATED viz type, never "dual_line".
+    assert builder.call_args is not None
+    passed_viz_type = builder.call_args.args[1]
+    assert passed_viz_type == "mixed_timeseries"
+
+
+def test_synthesis_drops_foreign_slice_id_and_binds_local(
+    mocker: MockerFixture, session_with_schema: Session
+) -> None:
+    """
+    #33615 review: the exported ``slice_id`` must never survive into the
+    synthesized context. If that id named an unrelated chart in the destination,
+    ``QueryContextFactory`` would resolve that foreign chart from the context,
+    changing its cache/guest-access behavior. It is dropped before building, and
+    the imported chart's OWN id is bound afterwards (``import_from_dict`` assigns
+    it), so the stored context resolves THIS chart — its cache timeout / guest
+    access follow the imported chart live, and later ``cache_timeout`` edits take
+    effect the same as for a non-imported chart (no frozen import-time value).
+    """
+    mocker.patch.object(security_manager, "can_access", return_value=True)
+
+    config = copy.deepcopy(chart_config)
+    config["datasource_id"] = 1
+    config["datasource_type"] = "table"
+    config["viz_type"] = "table"
+    config["params"]["viz_type"] = "table"
+    config["params"]["metrics"] = ["count"]
+    config["params"]["slice_id"] = 999999  # a foreign id from the source export
+    config.pop("query_context", None)
+
+    chart = import_chart(config)
+
+    assert chart.query_context is not None
+    form_data = json.loads(chart.query_context)["form_data"]
+    # The foreign id never survives; the context binds to this chart's own id.
+    assert form_data.get("slice_id") == chart.id
+    assert form_data.get("slice_id") != 999999
+
+
+def test_import_non_derivable_chart_leaves_query_context_null(
+    mocker: MockerFixture, session_with_schema: Session
+) -> None:
+    """
+    A non-derivable chart (datasource-less viz) imports with a NULL
+    query_context — no fabricated context, and no crash.
+    """
+    mocker.patch.object(security_manager, "can_access", return_value=True)
+
+    config = copy.deepcopy(chart_config)
+    config["datasource_id"] = 1
+    config["datasource_type"] = "table"
+    config["viz_type"] = "markup"
+    config["params"]["viz_type"] = "markup"
+    config.pop("query_context", None)
+
+    chart = import_chart(config)
+
+    # --- honest-fail leaves NULL, import still succeeds ---
+    assert chart.query_context is None
+
+
+def test_import_existing_chart_reuse_requires_read_access(
+    mocker: MockerFixture,
+    session_with_data: Session,
+) -> None:
+    """
+    Reusing an existing chart matched by UUID (the non-overwrite path that
+    returns the existing row unchanged for the bundle to attach) must apply
+    the same read-access check the create / update paths enforce: a user who
+    cannot read the referenced chart is refused rather than handed the row.
+    """
+    mock_can_access = mocker.patch.object(
+        security_manager, "can_access", return_value=True
+    )
+    mock_can_access_chart = mocker.patch.object(
+        security_manager, "can_access_chart", return_value=False
+    )
+
+    slice = (
+        session_with_data.query(Slice)
+        .filter(Slice.uuid == chart_config["uuid"])
+        .one_or_none()
+    )
+
+    user = User(
+        first_name="Bob",
+        last_name="Roe",
+        email="bob@example.org",
+        username="bob",
+        roles=[Role(name="Gamma")],
+    )
+
+    with override_user(user):
+        with pytest.raises(ForbiddenError) as excinfo:
+            import_chart(chart_config)
+    assert "permission to read it" in str(excinfo.value)
+
+    mock_can_access.assert_called_once_with("can_write", "Chart")
+    mock_can_access_chart.assert_called_once_with(slice)
+
+
+def test_import_existing_chart_reuse_allows_reader(
+    mocker: MockerFixture,
+    session_with_data: Session,
+) -> None:
+    """
+    A user who can read the existing chart still gets the row back unchanged
+    on the non-overwrite reuse path, so legitimate imports keep working.
+    """
+    mocker.patch.object(security_manager, "can_access", return_value=True)
+    mock_can_access_chart = mocker.patch.object(
+        security_manager, "can_access_chart", return_value=True
+    )
+
+    existing = (
+        session_with_data.query(Slice).filter(Slice.uuid == chart_config["uuid"]).one()
+    )
+
+    reader = User(
+        first_name="Carol",
+        last_name="Lee",
+        email="carol@example.org",
+        username="carol",
+        roles=[Role(name="Gamma")],
+    )
+
+    with override_user(reader):
+        result = import_chart(chart_config)
+
+    assert result.id == existing.id
+    mock_can_access_chart.assert_called_once_with(existing)
+
+
 def test_import_tag_logic_for_charts(session_with_schema: Session):
     contents = {
         "tags.yaml": yaml.dump(
@@ -652,3 +874,262 @@ def test_import_tag_savepoint_keeps_session_usable(
     assert len(new_tag_ids) == 1
     # The session is still usable — no PendingRollbackError.
     assert session_with_schema.query(TaggedObject).count() == 1
+
+
+def _chart_bundle_configs() -> dict[str, Any]:
+    from tests.unit_tests.fixtures.assets_configs import (
+        charts_config_1,
+        databases_config,
+        datasets_config,
+    )
+
+    return {
+        **copy.deepcopy(databases_config),
+        **copy.deepcopy(datasets_config),
+        **copy.deepcopy(charts_config_1),
+    }
+
+
+def test_import_charts_command_names_failing_database(
+    mocker: MockerFixture, session: Session
+) -> None:
+    """A recognized database failure is a 400 that names the file, not a 500."""
+    from sqlalchemy.exc import OperationalError
+
+    from superset.commands.chart.importers.v1 import ImportChartsCommand
+    from superset.commands.importers.v1.errors import ImportAssetError
+
+    Database.metadata.create_all(session.get_bind())  # pylint: disable=no-member
+    configs = _chart_bundle_configs()
+    configs["databases/examples.yaml"]["sqlalchemy_uri"] = "postgresql://user@host/db"
+    mocker.patch(
+        "superset.commands.chart.importers.v1.import_database",
+        side_effect=OperationalError(
+            None,
+            None,
+            Exception('password authentication failed for user "hidden-user"'),
+        ),
+    )
+
+    with pytest.raises(ImportAssetError) as caught:
+        ImportChartsCommand._import(configs)
+
+    assert caught.value.status == 400
+    assert "databases/examples.yaml" in caught.value.message
+    assert "credentials" in caught.value.message
+    assert "Reference:" in caught.value.message
+    assert "hidden-user" not in caught.value.message
+
+
+def test_import_charts_command_security_failure_is_403(
+    mocker: MockerFixture, session: Session
+) -> None:
+    """A security failure importing a dataset is a 403 that names the file."""
+    from superset.commands.chart.importers.v1 import ImportChartsCommand
+    from superset.commands.importers.v1.errors import ImportAssetError
+    from superset.errors import ErrorLevel, SupersetError, SupersetErrorType
+    from superset.exceptions import SupersetSecurityException
+
+    Database.metadata.create_all(session.get_bind())  # pylint: disable=no-member
+    configs = _chart_bundle_configs()
+    database = mocker.MagicMock(uuid=configs["databases/examples.yaml"]["uuid"], id=1)
+    mocker.patch(
+        "superset.commands.chart.importers.v1.import_database",
+        return_value=database,
+    )
+    mocker.patch(
+        "superset.commands.chart.importers.v1.import_dataset",
+        side_effect=SupersetSecurityException(
+            SupersetError(
+                message="internal-detail",
+                error_type=SupersetErrorType.DATASOURCE_SECURITY_ACCESS_ERROR,
+                level=ErrorLevel.ERROR,
+            )
+        ),
+    )
+
+    with pytest.raises(ImportAssetError) as caught:
+        ImportChartsCommand._import(configs)
+
+    assert caught.value.status == 403
+    assert "datasets/examples/video_game_sales.yaml" in caught.value.message
+    assert "internal-detail" not in caught.value.message
+
+
+def test_import_charts_command_unexpected_chart_failure_has_reference(
+    mocker: MockerFixture, session: Session
+) -> None:
+    """An unexpected chart failure stays a 500 but carries a log reference."""
+    from superset.commands.chart.importers.v1 import ImportChartsCommand
+    from superset.commands.importers.v1.errors import ImportAssetError
+
+    Database.metadata.create_all(session.get_bind())  # pylint: disable=no-member
+    configs = _chart_bundle_configs()
+    mocker.patch(
+        "superset.commands.chart.importers.v1.import_database",
+        return_value=mocker.MagicMock(
+            uuid=configs["databases/examples.yaml"]["uuid"], id=1
+        ),
+    )
+    mocker.patch(
+        "superset.commands.chart.importers.v1.import_dataset",
+        return_value=mocker.MagicMock(id=1, table_name="video_game_sales"),
+    )
+    mocker.patch(
+        "superset.commands.chart.importers.v1.get_default_viewers_for_current_user",
+        return_value=[],
+    )
+    mocker.patch(
+        "superset.commands.chart.importers.v1.import_charts",
+        side_effect=RuntimeError("internal-secret"),
+    )
+
+    with pytest.raises(ImportAssetError) as caught:
+        ImportChartsCommand._import(configs)
+
+    assert caught.value.status == 500
+    assert "chart bundle" in caught.value.message
+    assert "Reference:" in caught.value.message
+    assert "internal-secret" not in caught.value.message
+
+
+DATASET_FILE = "datasets/imported_dataset.yaml"
+
+
+def chart_bundle(max_span_weeks: int) -> dict[str, str]:
+    from tests.integration_tests.fixtures.importexport import (
+        database_config,
+        dataset_config,
+        metadata_files,
+    )
+
+    dataset = copy.deepcopy(dataset_config)
+    dataset["extra"] = {
+        "time_range_limits": {
+            "schema_version": 1,
+            "max_span": {"quantity": max_span_weeks, "time_grain": "P1W"},
+            "max_look_back": None,
+            "max_look_forward": None,
+        }
+    }
+    return {
+        "metadata.yaml": yaml.safe_dump(metadata_files["chart"]),
+        "databases/imported_database.yaml": yaml.safe_dump(database_config),
+        DATASET_FILE: yaml.safe_dump(dataset),
+        "charts/imported_chart.yaml": yaml.safe_dump(chart_config),
+    }
+
+
+@pytest.fixture
+def limits(mocker: MockerFixture, session_with_schema: Session) -> None:
+    from flask import current_app
+
+    set_limits_flag(mocker)
+    mocker.patch.dict(current_app.config, {"TIME_RANGE_LIMITS_GLOBAL": DEMO_GLOBAL})
+    mocker.patch.object(security_manager, "can_access", return_value=True)
+    mocker.patch("superset.commands.database.importers.v1.utils.add_permissions")
+
+
+def count_rows(session: Session) -> tuple[int, int, int]:
+    return (
+        session.query(Database).count(),
+        session.query(SqlaTable).count(),
+        session.query(Slice).count(),
+    )
+
+
+def test_import_v1_chart_bundle_rejects_a_looser_dataset_extra(
+    limits: None, session_with_schema: Session
+) -> None:
+    """Reject a looser dataset atomically, then import a valid bundle."""
+    from superset.commands.chart.importers.v1 import ImportChartsCommand
+    from superset.commands.exceptions import CommandInvalidError
+
+    with pytest.raises(CommandInvalidError) as excinfo:
+        ImportChartsCommand(chart_bundle(13)).run()
+
+    assert excinfo.value.normalized_messages()[DATASET_FILE] == {
+        "extra": {
+            "time_range_limits.max_span.quantity": [
+                "Dataset maximum span must be 12 weeks or less."
+            ]
+        }
+    }
+    assert count_rows(session_with_schema) == (0, 0, 0)
+
+    ImportChartsCommand(chart_bundle(12)).run()
+    assert count_rows(session_with_schema) == (1, 1, 1)
+
+
+def test_import_v1_chart_bundle_bad_global_is_unavailable(
+    limits: None, session_with_schema: Session, mocker: MockerFixture
+) -> None:
+    """Reject an invalid global policy without persisting bundle objects."""
+    from flask import current_app
+
+    from superset.commands.chart.importers.dispatcher import ImportChartsCommand
+    from superset.time_range_limits.policy import TimeRangeLimitsUnavailableError
+
+    mocker.patch.dict(current_app.config, {"TIME_RANGE_LIMITS_GLOBAL": {}})
+
+    with pytest.raises(TimeRangeLimitsUnavailableError):
+        ImportChartsCommand(chart_bundle(12)).run()
+    assert count_rows(session_with_schema) == (0, 0, 0)
+
+
+@pytest.mark.parametrize("physical_identity", [False, True])
+def test_chart_import_reuses_dataset_without_validating_unwritten_policy(
+    limits: None, session_with_schema: Session, physical_identity: bool
+) -> None:
+    """A reused dataset retains its own policy despite a looser bundled value."""
+    from uuid import uuid4
+
+    from superset.commands.chart.importers.v1 import ImportChartsCommand
+
+    ImportChartsCommand(chart_bundle(6)).run()
+    dataset = session_with_schema.query(SqlaTable).one()
+    original_extra = dataset.extra
+    session_with_schema.query(Slice).delete()
+    session_with_schema.flush()
+    contents = chart_bundle(13)
+    if physical_identity:
+        config = yaml.safe_load(contents[DATASET_FILE])
+        config["uuid"] = str(uuid4())
+        contents[DATASET_FILE] = yaml.safe_dump(config)
+        chart = yaml.safe_load(contents["charts/imported_chart.yaml"])
+        chart["dataset_uuid"] = config["uuid"]
+        contents["charts/imported_chart.yaml"] = yaml.safe_dump(chart)
+    ImportChartsCommand(contents).run()
+    session_with_schema.refresh(dataset)
+    assert dataset.extra == original_extra
+    assert count_rows(session_with_schema) == (1, 1, 1)
+
+
+@pytest.mark.parametrize("operation", ["create", "overwrite", "restore"])
+def test_dataset_import_still_checks_policies_it_writes(
+    limits: None, session_with_schema: Session, operation: str
+) -> None:
+    """Skipping a reused policy must not exempt creation or mutation."""
+    from superset.commands.chart.importers.v1 import ImportChartsCommand
+    from superset.commands.dataset.importers.v1 import ImportDatasetsCommand
+    from superset.commands.exceptions import CommandInvalidError
+    from tests.integration_tests.fixtures.importexport import metadata_files
+
+    if operation != "create":
+        ImportChartsCommand(chart_bundle(6)).run()
+        dataset = session_with_schema.query(SqlaTable).one()
+        if operation == "restore":
+            dataset.deleted_at = datetime(2026, 10, 21, tzinfo=timezone.utc)
+            session_with_schema.commit()
+    contents = chart_bundle(13)
+    contents.pop("charts/imported_chart.yaml")
+    contents["metadata.yaml"] = yaml.safe_dump(metadata_files["dataset"])
+    with pytest.raises(CommandInvalidError) as excinfo:
+        ImportDatasetsCommand(contents, overwrite=operation == "overwrite").run()
+    assert excinfo.value.normalized_messages()[DATASET_FILE] == {
+        "extra": {
+            "time_range_limits.max_span.quantity": [
+                "Dataset maximum span must be 12 weeks or less."
+            ]
+        }
+    }

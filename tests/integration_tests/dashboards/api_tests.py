@@ -1081,7 +1081,7 @@ class TestDashboardApi(ApiEditorsTestCaseMixin, InsertChartMixin, SupersetTestCa
         response = self.get_assert_metric(uri, "get_datasets")
         assert response.status_code == 404
         logger_mock.warning.assert_called_once_with(
-            "Dashboard not found.", exc_info=True
+            "Dashboard not found.", exc_info=False
         )
 
     @pytest.mark.usefixtures("load_world_bank_dashboard_with_slices")
@@ -1096,7 +1096,7 @@ class TestDashboardApi(ApiEditorsTestCaseMixin, InsertChartMixin, SupersetTestCa
         response = self.get_assert_metric(uri, "get_datasets")
         assert response.status_code == 422
         logger_mock.warning.assert_called_once_with(
-            "Dataset schema is invalid, caused by: Invalid schema", exc_info=True
+            "Dataset schema is invalid, caused by: Invalid schema", exc_info=False
         )
 
     @pytest.mark.usefixtures("create_dashboards")
@@ -1182,6 +1182,7 @@ class TestDashboardApi(ApiEditorsTestCaseMixin, InsertChartMixin, SupersetTestCa
             "form_data",
             "id",
             "slice_name",
+            "localized_name",
             "slice_url",
         }
         assert result["id"] == dashboard.slices[0].id
@@ -1414,6 +1415,8 @@ class TestDashboardApi(ApiEditorsTestCaseMixin, InsertChartMixin, SupersetTestCa
                 "uuid": str(dashboard.uuid),
                 "css": "",
                 "dashboard_title": "title",
+                "localized_title": "title",
+                "localized_native_filter_names": None,
                 "datasources": [],
                 "json_metadata": "",
                 "editors": [
@@ -1455,7 +1458,7 @@ class TestDashboardApi(ApiEditorsTestCaseMixin, InsertChartMixin, SupersetTestCa
     def test_get_dashboard_derives_stale_filter_scope(self):
         """
         Dashboard API: ``chartsInScope`` is derived from the layout, not read
-        back from the stored cache (sc-116923).
+        back from the stored cache.
         """
         admin = self.get_user("admin")
         slices = db.session.query(Slice).limit(2).all()
@@ -2768,7 +2771,7 @@ class TestDashboardApi(ApiEditorsTestCaseMixin, InsertChartMixin, SupersetTestCa
         db.session.commit()
 
     def test_create_dashboard_slug_held_by_soft_deleted(self) -> None:
-        """sc-107581: a slug held by a soft-deleted dashboard is actionable.
+        """A slug held by a soft-deleted dashboard is actionable.
 
         Whether a soft-deleted dashboard still reserves its slug depends on
         the schema, not the code: migration 9e1f3b8c4d2a gives PostgreSQL and
@@ -2802,7 +2805,7 @@ class TestDashboardApi(ApiEditorsTestCaseMixin, InsertChartMixin, SupersetTestCa
         )
         test_index: str | None = None
         if not slug_reserved_by_deleted and db.engine.dialect.name == "sqlite":
-            test_index = "uq_test_sc107581_dashboards_slug"
+            test_index = "uq_test_dashboards_slug"
             with db.engine.connect() as conn:
                 conn.execute(
                     text(f"CREATE UNIQUE INDEX {test_index} ON dashboards (slug)")
@@ -2813,7 +2816,7 @@ class TestDashboardApi(ApiEditorsTestCaseMixin, InsertChartMixin, SupersetTestCa
         uri: str = "api/v1/dashboard/"
         try:
             first: TestResponse = self.post_assert_metric(
-                uri, {"dashboard_title": "held", "slug": "sc107581-held"}, "post"
+                uri, {"dashboard_title": "held", "slug": "slug-reuse-held"}, "post"
             )
             assert first.status_code == 201
             first_id: int = json.loads(first.data.decode("utf-8"))["id"]
@@ -2823,7 +2826,7 @@ class TestDashboardApi(ApiEditorsTestCaseMixin, InsertChartMixin, SupersetTestCa
             db.session.commit()
 
             rv: TestResponse = self.post_assert_metric(
-                uri, {"dashboard_title": "reclaim", "slug": "sc107581-held"}, "post"
+                uri, {"dashboard_title": "reclaim", "slug": "slug-reuse-held"}, "post"
             )
 
             if slug_reserved_by_deleted:
@@ -2839,7 +2842,7 @@ class TestDashboardApi(ApiEditorsTestCaseMixin, InsertChartMixin, SupersetTestCa
             with skip_visibility_filter(db.session, Dashboard):
                 rows: list[Dashboard] = (
                     db.session.query(Dashboard)
-                    .filter(Dashboard.slug == "sc107581-held")
+                    .filter(Dashboard.slug == "slug-reuse-held")
                     .all()
                 )
             row: Dashboard
@@ -2858,8 +2861,8 @@ class TestDashboardApi(ApiEditorsTestCaseMixin, InsertChartMixin, SupersetTestCa
         # UUID uniqueness on SQLite; no test-created index is needed here.
         self.login(ADMIN_USERNAME)
         uri: str = "api/v1/dashboard/"
-        archived_slug: str = "sc107581-uuid-archived"
-        live_slug: str = "sc107581-uuid-live"
+        archived_slug: str = "slug-reuse-uuid-archived"
+        live_slug: str = "slug-reuse-uuid-live"
         try:
             first: TestResponse = self.post_assert_metric(
                 uri,
@@ -3252,7 +3255,7 @@ class TestDashboardApi(ApiEditorsTestCaseMixin, InsertChartMixin, SupersetTestCa
 
     def test_update_dashboard_reconciles_dangling_position_json(self) -> None:
         """PUT: a raw ``position_json`` layout node referencing a chart absent
-        from every Slice row is persisted as a markdown placeholder (sc-115325).
+        from every Slice row is persisted as a markdown placeholder.
 
         Pins that ``UpdateDashboardCommand.run`` actually invokes
         ``reconcile_position_json`` on the raw-``position_json`` path — the DAO
@@ -3576,28 +3579,55 @@ class TestDashboardApi(ApiEditorsTestCaseMixin, InsertChartMixin, SupersetTestCa
         db.session.delete(db.session.query(Slice).get(chart_id))
         db.session.commit()
 
-    def test_update_dashboard_position_json_non_object_is_left_intact(self) -> None:
+    def test_update_dashboard_position_json_non_object_is_rejected(self) -> None:
         """A raw ``position_json`` that is valid JSON but not an object
-        (``"[]"``, ``"null"``, a scalar) must survive the PUT unchanged, not
-        500 (sc-115325 python-review: the reconcile guard and the tab-diff
-        guard both tolerate a non-dict layout). Exercises the whole command,
-        where tab-diff processing runs before reconciliation."""
+        (``"[]"``, ``"null"``, a scalar) is rejected with a 400 and the stored
+        layout is left as it was."""
         admin: User = self.get_user("admin")
         self.login(ADMIN_USERNAME)
+        original_position: str = json.dumps({"ROOT_ID": {"type": "ROOT"}})
         payload: str
         for payload in ("[]", "null", "5", '"just a string"'):
             dashboard_id: int = self.insert_dashboard(
-                f"nonobj-{payload!r}", None, [admin.id]
+                f"nonobj-{payload!r}", None, [admin.id], position_json=original_position
             ).id
             rv: TestResponse = self.put_assert_metric(
                 f"api/v1/dashboard/{dashboard_id}",
                 {"position_json": payload},
                 "put",
             )
-            assert rv.status_code == 200, (payload, rv.data)
+            assert rv.status_code == 400, (payload, rv.data)
+            assert "position_json" in json.loads(rv.data)["message"]
             model: Dashboard | None = db.session.query(Dashboard).get(dashboard_id)
             assert model is not None
-            assert json.loads(model.position_json) == json.loads(payload)
+            assert model.position_json == original_position
+            db.session.delete(model)
+            db.session.commit()
+
+    def test_update_dashboard_stored_non_object_position_json_is_tolerated(
+        self,
+    ) -> None:
+        """A dashboard already stored with a non-object ``position_json``
+        (older rows, imports) can still be updated without a 500: the
+        reconcile guard and the tab-diff guard both tolerate a non-dict
+        layout. Exercises the whole command, where tab-diff processing runs
+        before reconciliation."""
+        admin: User = self.get_user("admin")
+        self.login(ADMIN_USERNAME)
+        stored: str
+        for stored in ("[]", "null", "5", '"just a string"'):
+            dashboard_id: int = self.insert_dashboard(
+                f"nonobj-{stored!r}", None, [admin.id], position_json=stored
+            ).id
+            rv: TestResponse = self.put_assert_metric(
+                f"api/v1/dashboard/{dashboard_id}",
+                {"dashboard_title": f"renamed-{stored!r}"},
+                "put",
+            )
+            assert rv.status_code == 200, (stored, rv.data)
+            model: Dashboard | None = db.session.query(Dashboard).get(dashboard_id)
+            assert model is not None
+            assert model.position_json == stored
             db.session.delete(model)
             db.session.commit()
 
@@ -4732,7 +4762,7 @@ class TestDashboardApi(ApiEditorsTestCaseMixin, InsertChartMixin, SupersetTestCa
         response = json.loads(rv.data.decode("utf-8"))
 
         assert rv.status_code == 200
-        assert response == {"message": "OK"}
+        assert response == {"message": "OK", "warnings": []}
 
         dashboard = (
             db.session.query(Dashboard).filter_by(uuid=dashboard_config["uuid"]).one()
@@ -4857,7 +4887,7 @@ class TestDashboardApi(ApiEditorsTestCaseMixin, InsertChartMixin, SupersetTestCa
         response = json.loads(rv.data.decode("utf-8"))
 
         assert rv.status_code == 200
-        assert response == {"message": "OK"}
+        assert response == {"message": "OK", "warnings": []}
 
         # import again without overwrite flag
         buf = self.create_import_v1_zip_file("dashboard")
@@ -4889,7 +4919,7 @@ class TestDashboardApi(ApiEditorsTestCaseMixin, InsertChartMixin, SupersetTestCa
         response = json.loads(rv.data.decode("utf-8"))
 
         assert rv.status_code == 200
-        assert response == {"message": "OK"}
+        assert response == {"message": "OK", "warnings": []}
 
         # cleanup
         dashboard = (
@@ -4904,6 +4934,87 @@ class TestDashboardApi(ApiEditorsTestCaseMixin, InsertChartMixin, SupersetTestCa
         db.session.delete(dataset)
         db.session.delete(database)
         db.session.commit()
+
+    @patch("superset.commands.database.importers.v1.utils.add_permissions")
+    def test_import_dashboard_unknown_field(self, mock_add_permissions):
+        """
+        Dashboard API: an unknown field in an export is reported together with
+        the "already exists" error, and can be skipped with ignore_unknown_fields
+        """
+        self.login(ADMIN_USERNAME)
+        uri = "api/v1/dashboard/import/"
+
+        buf = self.create_import_v1_zip_file("dashboard")
+        rv = self.client.post(
+            uri,
+            data={"formData": (buf, "dashboard_export.zip")},
+            content_type="multipart/form-data",
+        )
+        assert rv.status_code == 200
+
+        # an export from a Superset version with a field this one doesn't know
+        database_file = "databases/dashboard_1.yaml"
+        databases = [{**database_config, "cluster": "test"}]
+        dashboards = [{**dashboard_config, "dashboard_title": "Updated dash"}]
+
+        try:
+            buf = self.create_import_v1_zip_file(
+                "dashboard", databases=databases, dashboards=dashboards
+            )
+            rv = self.client.post(
+                uri,
+                data={"formData": (buf, "dashboard_export.zip")},
+                content_type="multipart/form-data",
+            )
+            response = json.loads(rv.data.decode("utf-8"))
+
+            assert rv.status_code == 422
+            extra = response["errors"][0]["extra"]
+            assert extra["unknown_fields"] == [f"{database_file}: cluster"]
+            assert database_file not in extra
+            assert "already exists" in str(extra["dashboards/dashboard_1.yaml"])
+
+            buf = self.create_import_v1_zip_file(
+                "dashboard", databases=databases, dashboards=dashboards
+            )
+            rv = self.client.post(
+                uri,
+                data={
+                    "formData": (buf, "dashboard_export.zip"),
+                    "overwrite": "true",
+                    "ignore_unknown_fields": "true",
+                },
+                content_type="multipart/form-data",
+            )
+            response = json.loads(rv.data.decode("utf-8"))
+
+            assert rv.status_code == 200
+            assert response == {
+                "message": "OK",
+                "warnings": [f"{database_file}: cluster"],
+            }
+            dashboard = (
+                db.session.query(Dashboard)
+                .filter_by(uuid=dashboard_config["uuid"])
+                .one()
+            )
+            assert dashboard.dashboard_title == "Updated dash"
+        finally:
+            db.session.rollback()
+            dashboard = (
+                db.session.query(Dashboard)
+                .filter_by(uuid=dashboard_config["uuid"])
+                .one()
+            )
+            chart = dashboard.slices[0]
+            dataset = chart.table
+            database = dataset.database
+
+            db.session.delete(dashboard)
+            db.session.delete(chart)
+            db.session.delete(dataset)
+            db.session.delete(database)
+            db.session.commit()
 
     def test_import_dashboard_invalid(self):
         """
@@ -6133,6 +6244,81 @@ class TestDashboardApi(ApiEditorsTestCaseMixin, InsertChartMixin, SupersetTestCa
         # get returns 404
         resp = self.get_assert_metric(uri, "get_embedded")
         assert resp.status_code == 404
+
+    def test_set_embedded_requires_editorship(self):
+        """
+        Dashboard API: setting the embedded config requires editorship
+
+        ``can_set_embedded`` is admin-only in the stock roles, but an
+        operator can grant it to a custom role. Holding the permission must
+        not be enough to change the embedded configuration (allowed
+        domains) of a dashboard the user can merely view: deleting the
+        embedded config already requires editorship, and setting it is at
+        least as sensitive.
+        """
+        admin = self.get_user(ADMIN_USERNAME)
+        alpha = self.get_user(ALPHA_USERNAME)
+        # Published dashboard edited by admin only; alpha can view it but
+        # is not an editor.
+        dashboard = self.insert_dashboard(
+            "embedded editorship",
+            "embedded-editorship",
+            [admin.id],
+            published=True,
+        )
+        uri = f"api/v1/dashboard/{dashboard.id}/embedded"
+
+        # Simulate a custom role explicitly granted can_set_embedded.
+        alpha_role = security_manager.find_role("Alpha")
+        pvm = security_manager.add_permission_view_menu("can_set_embedded", "Dashboard")
+        alpha_role.permissions.append(pvm)
+        db.session.commit()
+        try:
+            self.login(ALPHA_USERNAME)
+            # Alpha can view the dashboard, so the 403 below comes from the
+            # editorship check rather than from dashboard access.
+            resp = self.get_assert_metric(f"api/v1/dashboard/{dashboard.id}", "get")
+            assert resp.status_code == 200
+
+            resp = self.post_assert_metric(
+                uri,
+                {"allowed_domains": ["other.example.com"]},
+                "set_embedded",
+            )
+            assert resp.status_code == 403
+
+            # The embedded config must be untouched.
+            self.login(ADMIN_USERNAME)
+            resp = self.get_assert_metric(uri, "get_embedded")
+            assert resp.status_code == 404
+
+            # An editor holding the permission can still set it.
+            dashboard = db.session.query(Dashboard).filter_by(id=dashboard.id).one()
+            alpha_subject = (
+                db.session.query(Subject)
+                .filter_by(user_id=alpha.id, type=SubjectType.USER)
+                .one()
+            )
+            dashboard.editors.append(alpha_subject)
+            db.session.commit()
+
+            self.login(ALPHA_USERNAME)
+            resp = self.post_assert_metric(
+                uri,
+                {"allowed_domains": ["embedded.example"]},
+                "set_embedded",
+            )
+            assert resp.status_code == 200
+            result = json.loads(resp.data.decode("utf-8"))["result"]
+            assert result["allowed_domains"] == ["embedded.example"]
+        finally:
+            alpha_role.permissions.remove(pvm)
+            dashboard = (
+                db.session.query(Dashboard).filter_by(id=dashboard.id).one_or_none()
+            )
+            if dashboard is not None:
+                db.session.delete(dashboard)
+            db.session.commit()
 
     @pytest.mark.usefixtures("create_created_by_gamma_dashboards")
     def test_gets_created_by_user_dashboards_filter(self):

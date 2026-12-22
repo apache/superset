@@ -40,7 +40,7 @@ Learn how to create and submit high-quality pull requests to Apache Superset.
 
 - [ ] Code follows [coding guidelines](../guidelines/design-guidelines.md)
 - [ ] Tests are passing locally
-- [ ] Linting passes (`pre-commit run --all-files`)
+- [ ] Linting passes (`prek run --all-files`)
 - [ ] Documentation is updated if needed
 
 ## Creating Your Pull Request
@@ -69,7 +69,7 @@ pytest tests/unit_tests/
 cd superset-frontend && npm run test
 
 # Run linting
-pre-commit run --all-files
+prek run --all-files
 
 # Commit with conventional format
 git add .
@@ -225,14 +225,7 @@ test('renders new component', () => {
 
 ### Required Checks
 
-All PRs must pass:
-
-- `Python Tests` - Backend unit/integration tests
-- `Frontend Tests` - JavaScript/TypeScript tests
-- `Linting` - Code style checks
-- `Type Checking` - MyPy and TypeScript
-- `License Check` - Apache license headers
-- `Documentation Build` - Docs compile successfully
+The required checks are set in `.asf.yaml`. Which suites run depends on the files your PR changes, and any label containing `hold` blocks the merge until it is removed. [CI and Merge Labels](./ci-and-labels.md) lists the checks and explains the hold labels, first-time contributor approvals and re-runs.
 
 ### Common CI Failures
 
@@ -255,7 +248,7 @@ npm run test -- --coverage
 
 ```bash
 # Auto-fix many issues
-pre-commit run --all-files
+prek run --all-files
 
 # Manual fixes may be needed for:
 # - MyPy type errors

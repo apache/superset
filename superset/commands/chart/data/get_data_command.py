@@ -33,7 +33,7 @@ from superset.exceptions import (
     CacheLoadError,
     QueryObjectValidationMessage,
 )
-from superset.semantic_layers.chart_types import validate_semantic_chart_type
+from superset.semantic_layers.chart_types import validate_query_context_chart_type
 
 logger = logging.getLogger(__name__)
 
@@ -48,7 +48,7 @@ class ChartDataCommand(BaseCommand):
     def query_context(self) -> QueryContext:
         return self._query_context
 
-    def _query_failed(self, ex: SQLAlchemyError) -> ChartDataQueryFailedError:
+    def _query_failed(self, ex: Exception) -> ChartDataQueryFailedError:
         """
         Report a database error raised while the query is being built, not run.
 
@@ -64,6 +64,29 @@ class ChartDataCommand(BaseCommand):
         )
         return ChartDataQueryFailedError(_("Error: %(error)s", error=message))
 
+    @staticmethod
+    def _is_mssql_resource_governor_error(ex: Exception) -> bool:
+        """
+        Recognize SQL Server error 10928: the database's own resource governor
+        rejected a connection because it hit its configured request limit.
+
+        pymssql's ``rollback()`` re-raises its own ``_mssql`` exception, which
+        is not a DBAPI ``Error``, so SQLAlchemy passes it through unwrapped from
+        ``Connection._rollback_impl`` and ``first_connect`` (a rollback-on-checkin
+        in ``Pool._reset`` is only logged by the pool). It would otherwise
+        propagate past the ``SQLAlchemyError`` handling above as an unhandled
+        500. It's matched by class module and error number rather than a hard
+        ``import pymssql``, since that driver is an optional extra.
+        """
+        module_root = type(ex).__module__.split(".", 1)[0]
+        if module_root not in ("pymssql", "_mssql"):
+            return False
+        code = getattr(ex, "number", None)
+        if not code and ex.args:
+            first = ex.args[0]
+            code = first[0] if isinstance(first, tuple) and first else first
+        return code == 10928 or "request limit for the database" in str(ex)
+
     def run(self, **kwargs: Any) -> dict[str, Any]:
         # caching is handled in query_context.get_df_payload
         # (also evals `force` property)
@@ -76,6 +99,15 @@ class ChartDataCommand(BaseCommand):
         except CacheLoadError as ex:
             raise ChartDataCacheLoadError(ex.message) from ex
         except SQLAlchemyError as ex:
+            raise self._query_failed(ex) from ex
+        except Exception as ex:
+            if not self._is_mssql_resource_governor_error(ex):
+                raise
+            logger.warning(
+                "MSSQL resource governor rejected a connection (error 10928); "
+                "the database hit its own request limit, not a Superset error: %s",
+                ex,
+            )
             raise self._query_failed(ex) from ex
 
         for query in payload["queries"]:
@@ -102,6 +134,15 @@ class ChartDataCommand(BaseCommand):
         except CacheLoadError as ex:
             raise ChartDataCacheLoadError(ex.message) from ex
         except SQLAlchemyError as ex:
+            raise self._query_failed(ex) from ex
+        except Exception as ex:
+            if not self._is_mssql_resource_governor_error(ex):
+                raise
+            logger.warning(
+                "MSSQL resource governor rejected a connection (error 10928); "
+                "the database hit its own request limit, not a Superset error: %s",
+                ex,
+            )
             raise self._query_failed(ex) from ex
 
         for query in result.queries:
@@ -131,9 +172,4 @@ class ChartDataCommand(BaseCommand):
 
     def validate(self) -> None:
         self._query_context.raise_for_access()
-        if self._query_context.datasource.type != "semantic_view":
-            return
-        viz_type: object = (self._query_context.form_data or {}).get("viz_type")
-        if not viz_type and self._query_context.slice_ is not None:
-            viz_type = self._query_context.slice_.viz_type
-        validate_semantic_chart_type(self._query_context.datasource.type, viz_type)
+        validate_query_context_chart_type(self._query_context)
