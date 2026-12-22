@@ -73,7 +73,10 @@ assists people when migrating to a new version.
   `x IN (SELECT ... FROM table)`. A table function after `IN` and
   `hasColumnInTable` are refused with the flag on as well, since no dataset
   covers what they read. `x IN tuple(...)`, `x IN array(...)` and other
-  function calls that build a value are unaffected.
+  function calls that build a value are unaffected. Dictionary reads
+  (`dictGet` and its variants, `dictHas`, `dictIsIn`) are outside this check: a
+  dictionary is defined on the ClickHouse server and is not a table a dataset
+  can cover, so access to it is governed by ClickHouse grants.
 - Datasource-info responses add optional `capabilities.operations` metadata.
   An absent list preserves legacy behavior; an empty list explicitly declares
   no host operations. Existing sample, drill-to-detail and ad-hoc metric flags
