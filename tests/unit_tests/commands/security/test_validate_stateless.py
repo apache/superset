@@ -140,7 +140,7 @@ def test_update_rls_rule_validate_does_not_mutate_state() -> None:
     assert submitted["tables"] == [1]
 
 
-def test_update_rls_rule_validate_restores_state_when_rule_is_missing() -> None:
+def test_update_rls_rule_validate_raises_when_rule_is_missing() -> None:
     command = UpdateRLSRuleCommand(1, {"name": "renamed"})
     before = copy.deepcopy(command.__dict__)
 
@@ -177,7 +177,7 @@ def test_delete_rls_rule_validate_does_not_mutate_state() -> None:
         _assert_unchanged(command)
 
 
-def test_delete_rls_rule_validate_restores_state_when_rule_is_missing() -> None:
+def test_delete_rls_rule_validate_raises_when_rule_is_missing() -> None:
     command = DeleteRLSRuleCommand([1])
     before = copy.deepcopy(command.__dict__)
 
