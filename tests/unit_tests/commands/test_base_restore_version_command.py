@@ -114,9 +114,20 @@ def _restore_context(entity: MagicMock) -> Iterator[None]:
     query.filter_by.return_value = query
     query.with_for_update.return_value = query
     query.one_or_none.return_value = entity
-    # The snapshot-identity check queries the version row through
-    # filter(...).one_or_none(); no snapshot row means nothing to refuse.
-    query.filter.return_value.one_or_none.return_value = None
+    # The base fetches the target snapshot once through
+    # filter(...).one_or_none() and hands it to the identity check and
+    # the engine. Give it the live entity's own identity so the check
+    # is a no-op here (the restore does not move the entity); the
+    # refusal itself is covered by the dedicated tests below.
+    snapshot = MagicMock()
+    snapshot.operation_type = 1
+    snapshot.slug = entity.slug
+    snapshot.database_id = entity.database_id
+    snapshot.catalog = entity.catalog
+    snapshot.schema = entity.schema
+    snapshot.table_name = entity.table_name
+    query.filter.return_value.one_or_none.return_value = snapshot
+    entity._snapshot = snapshot
     with (
         _validate_context(entity),
         patch("superset.commands.version_restore.db.session.query", return_value=query),
@@ -155,7 +166,9 @@ def test_registry_lookup_error_maps_to_failed_exc(
             cmd.run()
 
     assert excinfo.value.__cause__ is lookup
-    restore.assert_called_once_with(cmd.model_cls, cmd._uuid, 123, entity=entity)
+    restore.assert_called_once_with(
+        cmd.model_cls, cmd._uuid, 123, entity=entity, target_version=entity._snapshot
+    )
 
 
 @pytest.mark.parametrize("command_cls", _COMMAND_CLASSES)
@@ -184,7 +197,9 @@ def test_other_exceptions_still_pass_through_untranslated(
             cmd.run()
 
     assert excinfo.value is error
-    restore.assert_called_once_with(cmd.model_cls, cmd._uuid, 123, entity=entity)
+    restore.assert_called_once_with(
+        cmd.model_cls, cmd._uuid, 123, entity=entity, target_version=entity._snapshot
+    )
 
 
 _LIMITS_GLOBAL = span_policy(12)
@@ -304,36 +319,39 @@ def test_restore_checks_no_time_range_limits_while_the_flag_is_off(
 ) -> None:
     _restore_to(command_cls, _limits_text(9), _limits_text(13))
 
+
 @pytest.mark.parametrize(
-    "command_cls, module, dao_name",
+    "command_cls, module, dao_name, dao_method, claimed",
     [
         (
             RestoreDashboardVersionCommand,
             "superset.commands.dashboard.restore_version",
             "DashboardDAO",
+            "validate_update_slug_uniqueness",
+            False,
         ),
         (
             RestoreDatasetVersionCommand,
             "superset.commands.dataset.restore_version",
             "DatasetDAO",
+            "validate_update_uniqueness",
+            False,
         ),
     ],
     ids=["dashboard", "dataset"],
 )
-def test_validate_snapshot_skips_delete_version(
+def test_validate_snapshot_refuses_claimed_identity(
     command_cls: type[BaseRestoreVersionCommand],
     module: str,
     dao_name: str,
+    dao_method: str,
+    claimed: bool,
     app_context: None,
 ) -> None:
-    """A DELETE version row is never a valid restore target — the restore
-    engine reports it as not-found. The snapshot-identity check must not
-    pre-empt that with a 422 conflict when the deleted row's slug/table
-    has since been claimed by another active row."""
-    from superset.versioning.baseline import OPERATION_DELETE
-
+    """A snapshot whose identity another row has since claimed is refused
+    with the command's conflict error — the check must actually run, not
+    merely be skippable."""
     snapshot = MagicMock()
-    snapshot.operation_type = OPERATION_DELETE
     snapshot.slug = "claimed-slug"
     snapshot.database_id = 1
     snapshot.catalog = None
@@ -342,20 +360,77 @@ def test_validate_snapshot_skips_delete_version(
 
     entity = MagicMock()
     entity.id = 1
-    entity.uuid = uuid4()
+    entity.slug = "live-slug"
+    entity.database_id = 1
+    entity.catalog = None
+    entity.schema = None
+    entity.table_name = "live_table"
 
     with (
         patch(f"{module}.db") as mock_db,
         patch(f"{module}.{dao_name}") as mock_dao,
     ):
-        query = mock_db.session.query.return_value
-        query.filter.return_value.one_or_none.return_value = snapshot
+        mock_db.session.get.return_value = MagicMock()
+        getattr(mock_dao, dao_method).return_value = claimed
+
+        with pytest.raises(command_cls.conflict_exc):
+            command_cls(uuid4(), uuid4())._validate_snapshot(entity, snapshot)
+
+        getattr(mock_dao, dao_method).assert_called_once()
+
+
+@pytest.mark.parametrize(
+    "command_cls, module, dao_name, dao_method",
+    [
+        (
+            RestoreDashboardVersionCommand,
+            "superset.commands.dashboard.restore_version",
+            "DashboardDAO",
+            "validate_update_slug_uniqueness",
+        ),
+        (
+            RestoreDatasetVersionCommand,
+            "superset.commands.dataset.restore_version",
+            "DatasetDAO",
+            "validate_update_uniqueness",
+        ),
+    ],
+    ids=["dashboard", "dataset"],
+)
+def test_validate_snapshot_skips_identity_unchanged_restore(
+    command_cls: type[BaseRestoreVersionCommand],
+    module: str,
+    dao_name: str,
+    dao_method: str,
+    app_context: None,
+) -> None:
+    """When the snapshot identity equals the live one the restore moves
+    nothing, so it cannot reclaim anything: the probe is skipped even
+    if a twin already shares the identity, keeping content-only
+    reverts possible."""
+    snapshot = MagicMock()
+    snapshot.slug = "same-slug"
+    snapshot.database_id = 1
+    snapshot.catalog = None
+    snapshot.schema = None
+    snapshot.table_name = "same_table"
+
+    entity = MagicMock()
+    entity.id = 1
+    entity.slug = "same-slug"
+    entity.database_id = 1
+    entity.catalog = None
+    entity.schema = None
+    entity.table_name = "same_table"
+
+    with (
+        patch(f"{module}.db") as mock_db,
+        patch(f"{module}.{dao_name}") as mock_dao,
+    ):
         mock_db.session.get.return_value = MagicMock()
         # The identity is claimed, so the check would refuse if it ran.
-        mock_dao.validate_update_slug_uniqueness.return_value = False
-        mock_dao.has_active_logical_duplicate.return_value = True
+        getattr(mock_dao, dao_method).return_value = False
 
-        command_cls(uuid4(), uuid4())._validate_snapshot(entity, 42)
+        command_cls(uuid4(), uuid4())._validate_snapshot(entity, snapshot)
 
-        mock_dao.validate_update_slug_uniqueness.assert_not_called()
-        mock_dao.has_active_logical_duplicate.assert_not_called()
+        getattr(mock_dao, dao_method).assert_not_called()

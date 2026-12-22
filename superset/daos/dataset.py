@@ -481,11 +481,13 @@ class DatasetDAO(BaseDAO[SqlaTable]):
             or default_catalog
         )
         # This is a best-effort read for a friendly early error; it does not
-        # lock, so two concurrent creates could both pass it. That race is
-        # benign: the DB-level UniqueConstraint on
-        # (database_id, catalog, schema, table_name) (see SqlaTable.__table_args__)
-        # is the real guard — the losing commit fails with IntegrityError rather
-        # than landing a second active dataset over the same physical table.
+        # lock, so two concurrent creates could both pass it. There is no
+        # physical unique constraint on (database_id, catalog, schema,
+        # table_name) to catch the loser — the UniqueConstraint in
+        # SqlaTable.__table_args__ exists only for ``import_from_dict``
+        # filter matching and is absent from the migrations — so this
+        # application-level check is the only guard, and the residual
+        # race stays open until a partial unique index lands.
         return (
             db.session.query(SqlaTable.id)
             .filter(

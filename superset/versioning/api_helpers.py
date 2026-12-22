@@ -648,7 +648,14 @@ def restore_version_endpoint(
         # child; the entity was left unchanged. The
         # exception's message is user-facing. Passes through the
         # command's @transaction untouched (on_error re-raises
-        # non-SQLAlchemy exceptions as-is).
+        # non-SQLAlchemy exceptions as-is). Log it: a false refusal here
+        # would otherwise be invisible in the field.
+        logger.warning(
+            "Refused %s version restore for %s: %s",
+            model_cls.__name__,
+            entity_uuid,
+            ex,
+        )
         return api.response_422(message=str(ex))
     except ChartPurgedDuringRestoreError as ex:
         # A chart the restore was linking or unlinking was purged concurrently;

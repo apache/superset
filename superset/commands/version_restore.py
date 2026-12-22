@@ -40,12 +40,14 @@ from uuid import UUID
 
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
+from sqlalchemy_continuum import version_class
 
 from superset import security_manager
 from superset.commands.base import BaseCommand
 from superset.exceptions import SupersetSecurityException
 from superset.extensions import db
 from superset.utils.decorators import on_error, transaction
+from superset.versioning.baseline import OPERATION_DELETE
 from superset.versioning.etag import raise_for_stale_write
 from superset.versioning.queries import find_active_by_uuid, resolve_version
 from superset.versioning.restore import restore_version, RestoreResult
@@ -203,7 +205,28 @@ class BaseRestoreVersionCommand(BaseCommand):
         if resolved is None:
             raise self.not_found_exc()
         version_number, transaction_id = resolved
-        self._validate_snapshot(entity, transaction_id)
+        # Fetch the target snapshot once, here, and hand the same row to
+        # both the identity check and the restore engine — neither should
+        # re-query it. ``resolve_version`` matched a row on the same
+        # ``(id, uuid)`` predicate, so a missing row here means it was
+        # pruned in between: fail closed with not-found rather than
+        # skipping the check. A DELETE row is never a valid target; the
+        # engine reports it as not-found, so the identity check must not
+        # pre-empt that with a conflict.
+        ver_cls = version_class(self.model_cls)
+        snapshot = (
+            db.session.query(ver_cls)
+            .filter(
+                ver_cls.id == entity.id,
+                ver_cls.uuid == self._uuid,
+                ver_cls.transaction_id == transaction_id,
+            )
+            .one_or_none()
+        )
+        if snapshot is None:
+            raise self.not_found_exc()
+        if snapshot.operation_type != OPERATION_DELETE:
+            self._validate_snapshot(entity, snapshot)
 
         # Stamp the transaction so the change-record listener writes
         # ``action_kind='restore'`` and the ``__meta__`` headline — the
@@ -236,7 +259,11 @@ class BaseRestoreVersionCommand(BaseCommand):
             )
 
         result = restore_version(
-            self.model_cls, self._uuid, transaction_id, entity=entity
+            self.model_cls,
+            self._uuid,
+            transaction_id,
+            entity=entity,
+            target_version=snapshot,
         )
         if result is None:
             # Race: the target version row was pruned, or the entity deleted,
@@ -247,7 +274,7 @@ class BaseRestoreVersionCommand(BaseCommand):
         self._after_revert(entity, live)
         return result
 
-    def _validate_snapshot(self, entity: Any, transaction_id: int) -> None:
+    def _validate_snapshot(self, entity: Any, snapshot: Any) -> None:
         """Refuse the restore based on the snapshot about to be applied.
 
         Runs after the version resolves and before anything is written, so
@@ -256,7 +283,8 @@ class BaseRestoreVersionCommand(BaseCommand):
         table, a dashboard's slug); the default checks nothing. The check
         belongs here rather than in ``_after_revert``: the revert flushes,
         so a colliding identity would surface as an opaque IntegrityError
-        before any post-revert check could run.
+        before any post-revert check could run. ``snapshot`` is the target
+        version row, fetched once by the base and shared with the engine.
         """
 
     def _before_revert(self, entity: Any) -> Any:

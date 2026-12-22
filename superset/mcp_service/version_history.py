@@ -540,8 +540,10 @@ def _restore_refusal(obj: VersionedObject, ex: Exception) -> Refusal | None:
         )
     conflict_exc = getattr(obj.command_cls, "conflict_exc", None)
     if isinstance(conflict_exc, type) and isinstance(ex, conflict_exc):
-        # The reverted identity was claimed by another active row since
-        # the snapshot; the domain message is user-facing.
+        # The reverted identity was claimed by another row since the
+        # snapshot; the domain message is user-facing. Log it, as the
+        # REST endpoint does, so a false refusal is visible in the field.
+        logger.warning("Refused %s version restore: %s", obj.noun, ex)
         return Refusal("RestoreConflict", str(ex))
     if isinstance(ex, TimeRangeLimitsRestoreError):
         return Refusal(

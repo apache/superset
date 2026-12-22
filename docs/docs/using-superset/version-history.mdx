@@ -350,6 +350,14 @@ Restoring is offered to the same users who may edit the entity, and is withheld
 from externally managed entities, whose source of truth lives outside Superset
 and would overwrite the restore on the next sync.
 
+A restore is also refused when the version's identity has been claimed since:
+if another dashboard now uses the slug the version would bring back, or
+another dataset now references the physical table (database, catalog, schema
+and table name) the version would point at again, nothing changes and
+Superset explains the conflict. Rename or delete the claiming dashboard or
+dataset, then retry. A restore that does not change the slug or physical
+table is never refused for this reason.
+
 API clients can guard a restore against edits they haven't seen: send the
 `ETag` from an earlier read of the entity (or of its version list) as an
 `If-Match` header on `POST /api/v1/{chart,dashboard,dataset,canvas}/<uuid>/versions/<version_uuid>/restore`.

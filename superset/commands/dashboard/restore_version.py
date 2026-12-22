@@ -19,10 +19,10 @@
 from __future__ import annotations
 
 import logging
+from typing import Any
 
 import sqlalchemy as sa
 from sqlalchemy.exc import SQLAlchemyError
-from sqlalchemy_continuum import version_class
 
 from superset.commands.dashboard.exceptions import (
     DashboardForbiddenError,
@@ -36,7 +36,6 @@ from superset.extensions import db
 from superset.models.dashboard import Dashboard
 from superset.models.slice import Slice
 from superset.time_range_limits.policy import check_restored_limits
-from superset.versioning.baseline import OPERATION_DELETE
 from superset.versioning.restore import ChartPurgedDuringRestoreError, RestoreResult
 
 logger: logging.Logger = logging.getLogger(__name__)
@@ -60,27 +59,18 @@ class RestoreDashboardVersionCommand(BaseRestoreVersionCommand):
     failed_exc = DashboardUpdateFailedError
     conflict_exc = DashboardSlugConflictError
 
-    def _validate_snapshot(self, entity: Dashboard, transaction_id: int) -> None:
-        # The snapshot carries the slug, and another active dashboard may
-        # have claimed it since. The update path and soft-delete restore
-        # both refuse that twin; a version restore must too, rather than
-        # landing two active dashboards on one slug (or surfacing the
-        # partial unique index as an opaque IntegrityError where one
-        # applies).
-        ver_cls = version_class(Dashboard)
-        snapshot = (
-            db.session.query(ver_cls)
-            .filter(
-                ver_cls.id == entity.id,
-                ver_cls.uuid == self._uuid,
-                ver_cls.transaction_id == transaction_id,
-            )
-            .one_or_none()
-        )
-        if snapshot is None or snapshot.operation_type == OPERATION_DELETE:
-            # No snapshot row, or a DELETE version (never a valid restore
-            # target): the restore engine reports not-found, so the
-            # identity check must not pre-empt it with a conflict.
+    def _validate_snapshot(self, entity: Dashboard, snapshot: Any) -> None:
+        # The snapshot carries the slug, and another dashboard may have
+        # claimed it since. The update path and soft-delete restore both
+        # refuse that twin; a version restore must too, rather than
+        # landing two active dashboards on one slug. On the partial-index
+        # dialects this is what stands between the user and an opaque
+        # IntegrityError at flush; on the full-constraint dialects a
+        # soft-deleted claimant can still surface that way (see
+        # ``DashboardDAO.validate_update_slug_uniqueness``).
+        if snapshot.slug == entity.slug:
+            # The restore does not move the dashboard, so it cannot
+            # reclaim anything.
             return
         if not DashboardDAO.validate_update_slug_uniqueness(entity.id, snapshot.slug):
             raise DashboardSlugConflictError()

@@ -666,6 +666,7 @@ def restore_version(
     transaction_id: int,
     *,
     entity: Any | None = None,
+    target_version: Any | None = None,
 ) -> RestoreResult | None:
     """Restore the entity identified by *entity_uuid* to the state captured
     at *transaction_id* (the stable identifier resolved from a
@@ -678,6 +679,9 @@ def restore_version(
 
     Pass *entity* to skip the ``find_active_by_uuid`` lookup when the
     caller has already loaded the row (the command's ``validate()`` has).
+    Pass *target_version* when the caller already fetched the version row
+    at *transaction_id* for this entity (the command's identity check
+    has), so it is not queried a second time.
 
     Uses SQLAlchemy-Continuum's native ``version_obj.revert(relations=...)``
     and delegates commit to the caller (expected to be a command decorated
@@ -706,8 +710,9 @@ def restore_version(
             "identified by entity_uuid"
         )
 
-    target_version: Any | None = _find_target_version(model_cls, entity, transaction_id)
     if target_version is None:
+        target_version = _find_target_version(model_cls, entity, transaction_id)
+    if target_version is None or target_version.operation_type == OPERATION_DELETE:
         return None
 
     relations = _RESTORE_RELATIONS.get(model_cls.__name__)
