@@ -132,7 +132,12 @@ const GENERATORS = [
         path: path.join(DOCS_DIR, 'scripts/generate-api-tag-pages.mjs'),
       },
     ],
-    outputs: [path.join(DOCS_DIR, 'docs/api.mdx')],
+    // api.mdx is committed, so it exists in every checkout; sidebar.js is
+    // generated and gitignored, so its absence means the step has to run.
+    outputs: [
+      path.join(DOCS_DIR, 'developer_docs/api.mdx'),
+      path.join(DOCS_DIR, 'developer_docs/api/sidebar.js'),
+    ],
   },
 ];
 
