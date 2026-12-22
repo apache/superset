@@ -16,33 +16,29 @@
  * specific language governing permissions and limitations
  * under the License.
  */
+import { t } from '@apache-superset/core/translation';
+import { Label, Tooltip } from '@superset-ui/core/components';
+import type Subject from 'src/types/Subject';
+import { SubjectPile } from 'src/features/subjects/SubjectPile';
 
-import { isNil } from 'lodash-es';
-
-export default function extent<T = number | string | Date | undefined | null>(
-  values: T[],
-) {
-  let min: T | undefined;
-  let max: T | undefined;
-  // eslint-disable-next-line no-restricted-syntax
-  for (const value of values) {
-    if (value !== null) {
-      if (isNil(min)) {
-        if (value !== undefined) {
-          min = value;
-          max = value;
-        }
-      } else if (value !== undefined) {
-        if (min > value) {
-          min = value;
-        }
-        if (!isNil(max)) {
-          if (max < value) {
-            max = value;
-          }
-        }
-      }
-    }
-  }
-  return [min, max];
+export function ViewersCell({
+  viewers = [],
+  published = true,
+}: {
+  viewers?: Subject[];
+  published?: boolean;
+}) {
+  if (viewers.length > 0) return <SubjectPile subjects={viewers} />;
+  // Only published dashboards fall back to everyone with datasource access;
+  // a draft without viewers stays limited to its editors.
+  if (!published) return null;
+  return (
+    <Tooltip
+      title={t(
+        'No viewers are defined, so this is accessible to all users with appropriate datasource permissions.',
+      )}
+    >
+      <Label>{t('All users')}</Label>
+    </Tooltip>
+  );
 }

@@ -69,6 +69,7 @@ import {
   ImportModal as ImportModelsModal,
   ModifiedInfo,
   ListView,
+  getListViewStateKey,
   ListViewFilterOperator as FilterOperator,
   type ListViewProps,
   type ListViewColumn,
@@ -2250,6 +2251,7 @@ const DatasetList: FunctionComponent<DatasetListProps> = ({
           }
           return (
             <ListView<Dataset>
+              stateStorageKey={getListViewStateKey('dataset', user?.userId)}
               className="dataset-list-view"
               columns={columns}
               data={datasets}

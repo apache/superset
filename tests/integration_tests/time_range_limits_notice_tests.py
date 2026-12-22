@@ -160,7 +160,7 @@ class TestEditorNotice(LimitsTestCase):
             db.session.query(KeyValueEntry)
             .filter(
                 KeyValueEntry.resource == "app",
-                KeyValueEntry.uuid.in_(self.notice_keys()),
+                KeyValueEntry.__table__.c.uuid.in_(self.notice_keys()),
             )
             .all()
         )

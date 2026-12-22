@@ -430,6 +430,9 @@ def test_cache_hit_is_bounded_by_current_evidence(
     if served == "hit":
         assert provider.get_compatible_metrics.call_count == 1
         assert 0 < evidence["valid_for_ms"] <= current.valid_for_ms
+    elif current.quality == "unknown":
+        # Unknown evidence lists every metric without asking the provider.
+        assert provider.get_compatible_metrics.call_count == 1
     else:
         assert provider.get_compatible_metrics.call_count == 2
 
@@ -686,6 +689,7 @@ def test_evidence_fault_keeps_advisory_choices_and_grain_restrictions(
         assert cached_response.json["result"]["compatible_dimensions"] == ["time"]
         setup.cache.get.return_value = setup.cache.set.call_args.args[1]
         setup.cache.set.reset_mock()
+        setup.provider.get_compatible_metrics.reset_mock()
 
     marker: str = "provider-private-evidence-detail"
     setup.provider.get_compatibility_evidence.side_effect = fault_type(marker)
@@ -706,9 +710,8 @@ def test_evidence_fault_keeps_advisory_choices_and_grain_restrictions(
         "omitted_grain": "reject",
         "ungrained_filter": "reject",
     }
-    assert setup.provider.get_compatible_metrics.call_args.args[1] == {
-        DimensionSelection(setup.region)
-    }
+    # Unknown evidence lists every metric, so the metrics lookup is skipped.
+    setup.provider.get_compatible_metrics.assert_not_called()
     assert setup.provider.get_compatible_dimensions.call_args.args[1] == {
         DimensionSelection(setup.region)
     }
@@ -717,6 +720,60 @@ def test_evidence_fault_keeps_advisory_choices_and_grain_restrictions(
     assert marker not in caplog.text
     assert "Semantic provider compatibility evidence unavailable" in caplog.text
     assert fault_type.__name__ in caplog.text
+
+
+@pytest.mark.parametrize(
+    "evidence, metrics_lookups",
+    [
+        (CompatibilityEvidence("unknown", 60_000), 0),
+        (CompatibilityEvidence("known", 0), 0),
+        (CompatibilityEvidence("partial", 0), 0),
+        (RuntimeError("evidence fault"), 0),
+        (CompatibilityEvidence("known", 60_000), 1),
+    ],
+)
+def test_cold_path_skips_metrics_lookup_that_unknown_evidence_discards(
+    client: FlaskClient,
+    full_api_access: None,
+    mocker: MockerFixture,
+    evidence: CompatibilityEvidence | Exception,
+    metrics_lookups: int,
+) -> None:
+    """Unknown evidence lists every metric, so the provider lookup is not made."""
+    setup: _RejectView = _reject_view(mocker)
+    narrowed: Metric = Metric("n", "n", pa.int64(), "SUM(x)")
+    setup.provider.get_metrics.return_value = {
+        Metric("m", "m", pa.int64(), "COUNT(*)"),
+        narrowed,
+    }
+    setup.provider.get_compatible_metrics.return_value = {narrowed}
+    setup.provider.get_compatible_dimensions.return_value = {setup.time}
+    if isinstance(evidence, Exception):
+        setup.provider.get_compatibility_evidence.side_effect = evidence
+    else:
+        setup.provider.get_compatibility_evidence.return_value = evidence
+
+    response: TestResponse = client.post(
+        "/api/v1/datasource/semantic_view/73/compatible",
+        json={"selected_dimensions": ["time", "region"]},
+    )
+
+    assert response.status_code == 200
+    assert response.json is not None
+    result: dict[str, Any] = response.json["result"]
+    assert setup.provider.get_compatible_metrics.call_count == metrics_lookups
+    # The dimension lookup still feeds dimension_support on every path.
+    assert setup.provider.get_compatible_dimensions.call_count == 1
+    assert result["dimension_support"]["time"]["grains"] == ["P1M"]
+    if metrics_lookups:
+        assert result["compatibility_evidence"]["quality"] == "known"
+        assert result["compatible_metrics"] == ["n"]
+        assert result["compatible_dimensions"] == ["time"]
+    else:
+        assert result["compatibility_evidence"]["quality"] == "unknown"
+        assert result["compatible_metrics"] == ["m", "n"]
+        assert result["compatible_dimensions"] == ["region", "time"]
+        setup.cache.set.assert_not_called()
 
 
 def test_compatible_skips_unpinned_reject_dimension(
