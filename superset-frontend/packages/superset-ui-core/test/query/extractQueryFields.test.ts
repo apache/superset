@@ -204,8 +204,50 @@ describe('extractQueryFields', () => {
   test('should throw error if parse orderby failed', () => {
     expect(() => {
       extractQueryFields({
-        orderby: ['ccc'],
+        order_by_cols: ['ccc'],
       });
     }).toThrow('invalid orderby');
+  });
+
+  test('should throw error for a broken serialized option', () => {
+    expect(() => {
+      extractQueryFields({
+        order_by_cols: ['["foo", false]', '["bar", true'],
+      });
+    }).toThrow('invalid orderby');
+  });
+
+  test('should throw error for a broken option in an aliased field', () => {
+    expect(() => {
+      extractQueryFields({ my_sort: ['ccc'] }, { my_sort: 'orderby' });
+    }).toThrow('invalid orderby');
+  });
+
+  test.each([
+    'my_metric',
+    'SUM(sales)',
+    '[KPI] Revenue',
+    '2024',
+    'true',
+    '{"a": 1}',
+    ' padded ',
+  ])('should keep the saved metric name %j from a sort-by control', name => {
+    expect(extractQueryFields({ orderby: name }).orderby).toEqual([name]);
+    expect(extractQueryFields({ orderby: [name] }).orderby).toEqual([name]);
+  });
+
+  test('should keep an ad-hoc metric from a sort-by control', () => {
+    expect(extractQueryFields({ orderby: NUM_METRIC }).orderby).toEqual([
+      NUM_METRIC,
+    ]);
+  });
+
+  test('should keep the field order of column options and a sort metric', () => {
+    expect(
+      extractQueryFields({
+        order_by_cols: ['["foo", false]'],
+        orderby: 'my_metric',
+      }).orderby,
+    ).toEqual([['foo', false], 'my_metric']);
   });
 });

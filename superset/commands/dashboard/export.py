@@ -38,6 +38,7 @@ from superset.dashboards.dataset_references import (
     coerce_dataset_id as _coerce_dataset_id,
     dashboard_dataset_ids,
 )
+from superset.dashboards.filter_scope import remap_selected_layers
 from superset.models.dashboard import Dashboard
 from superset.models.slice import Slice
 from superset.semantic_layers.import_export import export_dashboard_references
@@ -272,17 +273,18 @@ def _stabilize_chart_ids(payload: dict[str, Any]) -> None:
             )
 
     def remap_scope(container: Any) -> None:
-        """Remap ``scope.excluded`` and ``chartsInScope`` of a filter container.
+        """Remap the chart ids a filter container holds in its scope.
 
         Shared by native filters, display controls and (global) cross-filter
-        configuration, which all denormalize the charts they apply to into these
-        two lists.
+        configuration, which all keep them in ``scope.excluded``,
+        ``scope.selectedLayers`` and ``chartsInScope``.
         """
         if not isinstance(container, dict):
             return
         scope = container.get("scope")
         if isinstance(scope, dict) and isinstance(scope.get("excluded"), list):
             scope["excluded"] = remap_ids(scope["excluded"])
+        remap_selected_layers(container, id_map)
         if isinstance(container.get("chartsInScope"), list):
             container["chartsInScope"] = remap_ids(container["chartsInScope"])
 
@@ -352,8 +354,8 @@ class ExportDashboardsCommand(ExportModelsCommand):
 
         # Extract all native filter datasets and replace native
         # filter dataset references with uuid
-        for native_filter in metadata.get("native_filter_configuration", []):
-            for target in native_filter.get("targets", []):
+        for native_filter in metadata.get("native_filter_configuration") or []:
+            for target in native_filter.get("targets") or []:
                 dataset_id = _coerce_dataset_id(target.pop("datasetId", None))
                 if dataset_id is not None and (
                     dataset := datasets_by_id.get(dataset_id)
@@ -479,8 +481,8 @@ class ExportDashboardsCommand(ExportModelsCommand):
 
             # Extract all native filter datasets and export referenced datasets
             referenced_dataset_ids: set[int] = set()
-            for native_filter in metadata.get("native_filter_configuration", []):
-                for target in native_filter.get("targets", []):
+            for native_filter in metadata.get("native_filter_configuration") or []:
+                for target in native_filter.get("targets") or []:
                     dataset_id = _coerce_dataset_id(target.pop("datasetId", None))
                     if dataset_id is not None:
                         referenced_dataset_ids.add(dataset_id)

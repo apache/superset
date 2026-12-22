@@ -18,20 +18,8 @@
  */
 
 /**
- * E2E migration of the Cypress "Dashboard load" suite (dashboard/load.test.ts).
- *
- * Only the "should load dashboard" case is a genuine end-to-end test: it loads a
- * multi-chart dashboard and proves every chart renders by issuing real backend
- * queries. The remaining legacy cases (edit/standalone URL-param rendering,
- * send-log-data) only assert DOM/URL state with no backend round-trip and belong
- * in component/RTL coverage instead.
- *
- * The dashboard and charts are built via the API and cleaned up by the fixture;
- * the chart queries use the repository's read-only birth_names example dataset.
- *
- * CI green => the dashboard route mounts, every chart POSTs /api/v1/chart/data
- *             successfully, and each chart paints its expected output.
- * CI red   => the dashboard failed to load or a chart never rendered.
+ * The fixture creates the dashboard and charts through the API. Chart queries
+ * run against the read-only birth_names example dataset.
  */
 import type { Locator } from '@playwright/test';
 import { testWithAssets, expect } from '../../helpers/fixtures';
