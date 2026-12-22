@@ -2480,10 +2480,18 @@ def _is_conjunction_of(clause: str, is_allowed: Callable[[str], bool]) -> bool:
     """
     Whether ``clause`` is ``(p1) AND (p2) ...`` as ``processFilters`` composes
     it, with every part allowed. Each ``) AND (`` is tried as a boundary, so
-    one inside a quoted value neither splits nor unbalances its filter.
+    one inside a quoted value neither splits nor unbalances its filter. A part
+    holding ``--`` arrives with the newline ``processFilters`` adds after it,
+    so it also matches without that newline.
     """
     if not (clause.startswith("(") and clause.endswith(")")):
         return False
+
+    def part_allowed(part: str) -> bool:
+        return is_allowed(part) or (
+            "--" in part and part.endswith("\n") and is_allowed(part[:-1])
+        )
+
     body = clause[1:-1]
     cuts = [m.span() for m in re.finditer(r"\)\s+AND\s+\(", body, re.IGNORECASE)]
     if len(cuts) > _MAX_CLAUSE_BOUNDARIES:
@@ -2494,7 +2502,7 @@ def _is_conjunction_of(clause: str, is_allowed: Callable[[str], bool]) -> bool:
     rest = [False] * len(starts) + [True]
     for i in reversed(range(len(starts))):
         rest[i] = any(
-            rest[j + 1] and is_allowed(body[starts[i] : ends[j]])
+            rest[j + 1] and part_allowed(body[starts[i] : ends[j]])
             for j in range(i, len(ends))
         )
     return rest[0]

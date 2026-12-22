@@ -30,6 +30,7 @@ from tests.unit_tests.security.manager_test import (
     _chartless_extras_ctx,
     _dashboard_stub,
     _saved_chart,
+    _sql_adhoc_filter,
 )
 
 _SAVED_COLUMN = {
@@ -184,5 +185,36 @@ def test_stored_query_context_terms_allowed(mocker: MockerFixture) -> None:
         columns=[_UNSAVED_COLUMN],
         orderby=[[_UNSAVED_METRIC, False]],
         charts=[chart],
+    )
+    assert not query_context_modified(qc)
+
+
+@pytest.mark.parametrize(
+    "saved",
+    [
+        ["label = 'north--west('"],
+        ["num > 100", "label = 'north--west('"],
+        ["label = 'a' -- note", "num > 100"],
+    ],
+)
+def test_saved_filter_with_double_dash_allowed(
+    mocker: MockerFixture, saved: list[str]
+) -> None:
+    """
+    ``processFilters`` ends a filter holding ``--`` with a newline, so a
+    comment inside it cannot swallow what follows; the saved filter still
+    matches.
+    """
+    where = " AND ".join(f"({sql}\n)" if "--" in sql else f"({sql})" for sql in saved)
+    qc = _chartless_extras_ctx(
+        mocker,
+        [SimpleNamespace(columns=[], metrics=[], extras={"where": where})],
+        form_data={"dashboardId": 10, "viz_type": "table"},
+        dashboard=_dashboard_stub(
+            mocker,
+            native_filters=[
+                {"adhoc_filters": [_sql_adhoc_filter(sql) for sql in saved]}
+            ],
+        ),
     )
     assert not query_context_modified(qc)
