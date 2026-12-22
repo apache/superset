@@ -278,10 +278,11 @@ class DatasetSoftDeletedTwinExistsError(CommandException):
 class DatasetLogicalDuplicateError(CommandException):
     status = 422
     message = _(
-        "Dataset cannot be restored because another active dataset already "
+        "Dataset cannot be restored because another dataset already "
         "references the same physical table (same database, catalog, schema, "
-        "and table name). Delete the duplicate or rename the table before "
-        "restoring."
+        "and table name). Rename the duplicate's table, or delete it "
+        "permanently — an archived dataset still holds its table until "
+        "then — before restoring."
     )
 
 

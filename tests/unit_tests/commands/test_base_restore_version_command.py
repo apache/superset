@@ -434,3 +434,31 @@ def test_validate_snapshot_skips_identity_unchanged_restore(
         command_cls(uuid4(), uuid4())._validate_snapshot(entity, snapshot)
 
         getattr(mock_dao, dao_method).assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "command_cls", [RestoreDashboardVersionCommand, RestoreDatasetVersionCommand]
+)
+@pytest.mark.parametrize("operation_type, checked", [(1, True), (2, False)])
+def test_run_checks_identity_except_for_delete_versions(
+    command_cls: type[BaseRestoreVersionCommand],
+    operation_type: int,
+    checked: bool,
+    app_context: None,
+) -> None:
+    """run() refuses a claimed identity, but a DELETE version stays not-found."""
+    entity = MagicMock(is_managed_externally=False)
+    cmd = command_cls(uuid4(), uuid4())
+    assert command_cls.conflict_exc is not None
+    expected = command_cls.conflict_exc if checked else command_cls.not_found_exc
+    with (
+        _restore_context(entity),
+        patch(
+            "superset.commands.version_restore.resolve_version", return_value=(0, 123)
+        ),
+        patch("superset.commands.version_restore.restore_version", return_value=None),
+        patch.object(cmd, "_validate_snapshot", side_effect=command_cls.conflict_exc()),
+    ):
+        entity._snapshot.operation_type = operation_type
+        with pytest.raises(expected):
+            cmd.run()

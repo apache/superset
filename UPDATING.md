@@ -249,7 +249,8 @@ assists people when migrating to a new version.
   generic update error, and the dataset restore could succeed and leave
   two datasets referencing the same physical table). The MCP version
   restore tools report the same refusal as `RestoreConflict`. Rename or
-  delete the claiming row, then retry the restore.
+  delete the claiming row, then retry the restore. An archived dataset still
+  holds its physical table until it is deleted permanently.
 - **Breaking:** Import failures on the chart, dataset, database and saved-query
   `/api/v1/*/import/` endpoints, and for annotation layers imported as part of
   one of those bundles, are reported the way dashboard imports have been since
