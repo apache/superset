@@ -73,11 +73,48 @@ const SAMPLE_DASHBOARDS: SampleDashboard[] = [
       },
     ],
   },
+  {
+    // One example per viz type that has no chart on any other sample dashboard.
+    title: 'Misc Charts',
+    charts: [
+      { name: 'Population Time Series' },
+      { name: 'Population Smooth Line' },
+      { name: 'Population Step Line' },
+      { name: 'Population Nightingale Rose' },
+      { name: 'Total Sales Bullet' },
+      { name: 'Sales Period Pivot' },
+      { name: 'Sales Calendar Heatmap' },
+      { name: 'Population Partition' },
+      { name: 'Population Paired t-Test' },
+      { name: 'Product Line Time Table' },
+      { name: 'Sales Handlebars List' },
+      { name: 'Point Cluster Map' },
+      { name: 'Deck.gl Contour' },
+      { name: 'Deck.gl Heatmap' },
+      { name: 'Deck.gl GeoJson' },
+    ],
+  },
 ];
+
+// Viz types that draw to SVG or HTML instead of a canvas, mapped to the element
+// that shows they rendered.
+const NON_CANVAS_OUTPUT: Record<string, string> = {
+  cal_heatmap: 'svg',
+  partition: 'svg',
+  paired_ttest: 'table',
+  time_table: 'table',
+  handlebars: 'li',
+};
 
 function chartOutput(chart: Locator, vizType: string): Locator {
   if (vizType.startsWith('big_number')) {
     return chart.locator('.header-line');
+  }
+  if (vizType in NON_CANVAS_OUTPUT) {
+    return chart
+      .locator('[data-test="chart-container"]')
+      .locator(NON_CANVAS_OUTPUT[vizType])
+      .first();
   }
   return chart.locator('canvas').first();
 }
