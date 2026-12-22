@@ -55,6 +55,7 @@ from superset.security.guest_token import (
     GuestTokenResourceType,
     GuestUser,
 )
+from superset.semantic_layers.exceptions import provider_code
 from superset.semantic_layers.models import SemanticView
 from superset.subjects.models import Subject
 from superset.subjects.types import SubjectType
@@ -347,6 +348,38 @@ def test_dashboard_datasets_provider_discovery_fault_logs_no_detail(
     )
     assert "secret-provider-url" not in caplog.text
     assert all(record.exc_info is None for record in caplog.records)
+
+
+def test_dashboard_datasets_provider_bind_fault_is_classified(
+    semantic_view: SemanticView,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """A view that fails to bind is logged as a classified discovery fault."""
+    chart: Slice = Slice(
+        datasource_id=semantic_view.id, datasource_type="semantic_view"
+    )
+    chart.semantic_view = semantic_view
+    dashboard: Dashboard = Dashboard(slices=[chart])
+
+    def bind() -> None:
+        # Binding runs the provider's view lookup inside provider_code().
+        with provider_code():
+            raise ValueError("secret-provider-url")
+
+    with patch.object(
+        SemanticView,
+        "implementation",
+        new_callable=PropertyMock,
+        side_effect=bind,
+    ):
+        assert dashboard.datasets_trimmed_for_slices() == []
+    assert "Semantic provider metadata discovery failed" in caplog.text
+    assert any(
+        f"id={semantic_view.id}" in record.getMessage()
+        and "error=SemanticLayerExecutionError" in record.getMessage()
+        for record in caplog.records
+    )
+    assert "secret-provider-url" not in caplog.text
 
 
 def test_dashboard_table_serialization_includes_capabilities_and_parent() -> None:
