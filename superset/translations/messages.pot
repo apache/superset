@@ -25,7 +25,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Superset VERSION\n"
 "Report-Msgid-Bugs-To: EMAIL@ADDRESS\n"
-"POT-Creation-Date: 2026-12-21 11:44-0800\n"
+"POT-Creation-Date: 2026-12-22 11:25+0530\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -33,10 +33,6 @@ msgstr ""
 "Content-Type: text/plain; charset=utf-8\n"
 "Content-Transfer-Encoding: 8bit\n"
 "Generated-By: Babel 2.17.0\n"
-
-#, python-format
-msgid "Column %(column)s: invalid python_date_format for this database. Use an ISO 8601 format such as %%Y-%%m-%%d or an epoch format"
-msgstr ""
 
 #, python-format
 msgid ""
@@ -3492,10 +3488,16 @@ msgstr ""
 msgid "Calculation type"
 msgstr ""
 
+msgid "Calendar"
+msgstr ""
+
 msgid "Calendar Heatmap"
 msgstr ""
 
 msgid "Calendar Heatmap is not yet supported on semantic views. Use a Line or Bar chart."
+msgstr ""
+
+msgid "Calendar date picker"
 msgstr ""
 
 msgid "Can make limits stricter, never looser"
@@ -4550,6 +4552,10 @@ msgstr ""
 msgid "Column \"%(column)s\" is not numeric or does not exists in the query results."
 msgstr ""
 
+#, python-format
+msgid "Column %(column)s: invalid python_date_format for this database. Use an ISO 8601 format such as %%Y-%%m-%%d or an epoch format"
+msgstr ""
+
 msgid "Column Configuration"
 msgstr ""
 
@@ -4763,6 +4769,9 @@ msgid "Configuration"
 msgstr ""
 
 msgid "Configure Advanced Time Range "
+msgstr ""
+
+msgid "Configure Time Range: Calendar..."
 msgstr ""
 
 msgid "Configure Time Range: Current..."
@@ -5486,10 +5495,10 @@ msgstr ""
 msgid "Dark (Carto)"
 msgstr ""
 
-msgid "Dark Cyan"
+msgid "Dark (inactive)"
 msgstr ""
 
-msgid "Dark (inactive)"
+msgid "Dark Cyan"
 msgstr ""
 
 msgid "Dark mode"
@@ -15191,6 +15200,9 @@ msgstr ""
 msgid "Show a draggable slider to control the visible range of the Y-axis."
 msgstr ""
 
+msgid "Show a plain date range picker that selects whole days, with the end date included, instead of all time range options. The default value is still set with all options."
+msgstr ""
+
 msgid "Show a summary row of total aggregations: the selected metrics in aggregate mode, or an aggregation of numeric columns in raw records mode. Note that row limit does not apply to the result."
 msgstr ""
 
@@ -15761,6 +15773,9 @@ msgid "Start Longitude & Latitude"
 msgstr ""
 
 msgid "Start Time"
+msgstr ""
+
+msgid "Start and end date (end date included)"
 msgstr ""
 
 msgid "Start angle"
@@ -18292,6 +18307,9 @@ msgid "This placement has no data binding."
 msgstr ""
 
 msgid "This query asks for more rows than this semantic provider can return. Request fewer rows, add filters, or go back to an earlier page."
+msgstr ""
+
+msgid "This range includes a time of day, so it is not made of whole days. Pick dates to use whole days."
 msgstr ""
 
 #, python-format

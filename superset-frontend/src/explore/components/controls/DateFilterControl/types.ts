@@ -30,6 +30,7 @@ export type FrameType =
   | 'Common'
   | 'Calendar'
   | 'Current'
+  | 'DateRange'
   | 'Custom'
   | 'Advanced'
   | 'No filter';
@@ -174,6 +175,13 @@ export interface DateFilterControlProps {
    */
   partitionMapping?: PartitionFilterMapping | null;
   displayFormat?: string;
+  /**
+   * Whether a fixed whole-day value opens on the Calendar frame and is shown as the
+   * days the user picked. Off by default: such a value is also what the Advanced frame
+   * saves, so existing values keep opening where they always did. Only the native filter
+   * with the calendar option on passes `true`.
+   */
+  calendarFrame?: boolean;
   timeRangeLimits?: TimeRangeLimits;
   /**
    * With limits on: called with `true` while the open picker's draft is

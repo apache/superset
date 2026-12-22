@@ -30,6 +30,7 @@ import { PluginFilterHooks, PluginFilterStylesProps } from '../types';
 interface PluginFilterTimeCustomizeProps {
   defaultValue?: string | null;
   displayFormat?: string;
+  calendarPicker?: boolean;
   timeRangeLimits?: TimeRangeLimits;
 }
 
@@ -49,4 +50,5 @@ export type PluginFilterTimeProps = PluginFilterStylesProps & {
 
 export const DEFAULT_FORM_DATA: PluginFilterTimeCustomizeProps = {
   defaultValue: null,
+  calendarPicker: false,
 };
