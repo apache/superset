@@ -30,6 +30,7 @@ from flask import (
     Response,
     send_file,
 )
+from flask_appbuilder.exceptions import ApplyFilterException
 from flask_babel import gettext as _
 from flask_babel.speaklater import LazyString
 from flask_jwt_extended.exceptions import NoAuthorizationError
@@ -264,6 +265,13 @@ def handle_api_exception(  # noqa: C901
             return json_error_response(utils.error_msg_from_exception(ex), status=422)
         except sshtunnel.BaseSSHTunnelForwarderError as ex:
             return handle_ssh_tunnel_error(ex)
+        except ApplyFilterException as ex:
+            # Raised by Flask-AppBuilder when a list-filter value doesn't
+            # match the filtered column's type (e.g. a non-numeric id in a
+            # relation filter). This is a malformed request, not a server
+            # fault, so it must not fall through to the 500 handler below.
+            logger.warning("ApplyFilterException", exc_info=True)
+            return json_error_response(utils.error_msg_from_exception(ex), status=400)
         except NoAuthorizationError as ex:
             logger.warning("Api failed- no authorization", exc_info=True)
             return json_error_response(str(ex), status=401)
