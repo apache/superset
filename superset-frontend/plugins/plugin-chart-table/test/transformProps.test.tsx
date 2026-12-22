@@ -23,6 +23,10 @@ import {
   TimeGranularity,
 } from '@superset-ui/core';
 import { supersetTheme } from '@apache-superset/core/theme';
+import {
+  ColorSchemeEnum,
+  getBasicColorStyle,
+} from '@superset-ui/chart-controls';
 import { render, screen } from '@superset-ui/core/spec';
 import { withChartDisplayLabels } from 'src/dashboard/util/withChartDisplayLabels';
 import TableChart from '../src/TableChart';
@@ -98,3 +102,21 @@ test.each([
     expect(String(transformed.data[0].__timestamp)).toBe(expected);
   },
 );
+
+test('time-comparison cell backgrounds come from the theme', () => {
+  const props = transformProps(testData.comparison);
+  const green = transformProps({
+    ...testData.comparison,
+    theme: { ...supersetTheme, colorSuccess: '#00ff00' },
+  });
+  // metric_1 went from 10 to 100, an increase, with the Green scheme
+  expect(props.basicColorFormatters?.[0]?.metric_1).toEqual({
+    backgroundColor: getBasicColorStyle(1, ColorSchemeEnum.Green, supersetTheme)
+      .backgroundColor,
+    arrowColor: 'Green',
+    mainArrow: '↑',
+  });
+  expect(green.basicColorFormatters?.[0]?.metric_1?.backgroundColor).toBe(
+    'rgba(0, 255, 0, 0.3)',
+  );
+});

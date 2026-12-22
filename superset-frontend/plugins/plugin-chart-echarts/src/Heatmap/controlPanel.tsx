@@ -22,6 +22,7 @@ import {
   ControlPanelConfig,
   formatSelectOptionsForRange,
   getStandardizedControls,
+  sections,
 } from '@superset-ui/chart-controls';
 import { xAxisLabelRotation } from '../controls';
 import { SORT_Y_AXIS_NONE } from './types';
@@ -115,6 +116,7 @@ const config: ControlPanelConfig = {
         ],
       ],
     },
+    sections.titleControls,
     {
       label: t('Chart Options'),
       expanded: true,

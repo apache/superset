@@ -2387,3 +2387,70 @@ def test_adhoc_column_granularity_is_skipped_not_a_crash() -> None:
             dashboard_constraints(scope, dataset_ids={3})
         except MCPDashboardScopeError:
             pass
+
+
+def test_query_dataset_time_grain_refuses_dashboard_time_column_conflict() -> None:
+    """Dashboard time_column rewrite must not steal time_grain from another column."""
+    dataset = SimpleNamespace(
+        id=3,
+        table_name="orders",
+        main_dttm_col="ds",
+        columns=[
+            SimpleNamespace(column_name="ds", is_dttm=True),
+            SimpleNamespace(column_name="ship_date", is_dttm=True),
+            SimpleNamespace(column_name="client", is_dttm=False),
+        ],
+    )
+    request = QueryDatasetRequest(
+        dataset_id=3,
+        metrics=["count"],
+        columns=["ship_date"],
+        time_grain="P1M",
+    )
+    with (
+        scope_header(encode(CHART_SCOPE)),
+        dashboard([11]),
+        patch(
+            "superset.mcp_service.dataset.dataset_utils.resolve_dataset",
+            return_value=dataset,
+        ),
+        pytest.raises(
+            MCPDashboardScopeError,
+            match=(
+                "time_grain on 'ship_date' conflicts with the "
+                "dashboard's time filter on 'ds'"
+            ),
+        ),
+    ):
+        _rewrite("query_dataset", request)
+
+
+def test_query_dataset_time_grain_allows_matching_dashboard_time_column() -> None:
+    """Grouping by the same datetime column as the dashboard time filter succeeds."""
+    dataset = SimpleNamespace(
+        id=3,
+        table_name="orders",
+        main_dttm_col="ds",
+        columns=[
+            SimpleNamespace(column_name="ds", is_dttm=True),
+            SimpleNamespace(column_name="ship_date", is_dttm=True),
+            SimpleNamespace(column_name="client", is_dttm=False),
+        ],
+    )
+    request = QueryDatasetRequest(
+        dataset_id=3,
+        metrics=["count"],
+        columns=["ds"],
+        time_grain="P1M",
+    )
+    with (
+        scope_header(encode(CHART_SCOPE)),
+        dashboard([11]),
+        patch(
+            "superset.mcp_service.dataset.dataset_utils.resolve_dataset",
+            return_value=dataset,
+        ),
+    ):
+        rewritten = _rewrite("query_dataset", request)
+    assert rewritten.time_column == "ds"
+    assert rewritten.time_grain == "P1M"

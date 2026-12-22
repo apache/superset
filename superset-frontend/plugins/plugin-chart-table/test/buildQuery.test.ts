@@ -1022,6 +1022,16 @@ describe('plugin-chart-table', () => {
         );
       });
 
+      test('keeps the requested page while a search is active', () => {
+        const formData = { ...baseFormDataWithServerPagination, slice_id: 108 };
+        const request = (currentPage: number) =>
+          buildQueryCached(formData, {
+            ownState: { ...ownState, currentPage, pageSize: 20 },
+          }).queries[0].row_offset;
+
+        expect([request(0), request(1), request(2)]).toEqual([0, 20, 40]);
+      });
+
       test('does not include search filter when not provided', () => {
         const { queries } = buildQueryCached(
           {

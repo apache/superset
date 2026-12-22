@@ -1485,6 +1485,7 @@ def _bound_value_lists(
                 query_object.granularity = column
                 query_object.from_dttm, query_object.to_dttm = since, until
                 query_object.time_range = f"{since.isoformat()} : {until.isoformat()}"
+                query_object.folded_time_range_filters = []
                 query_context.limit_value_list_window = True
                 ranges = get_query_ranges(datasource, query_object, result_type)
                 check = (query_object, result_type, ranges, is_totals)

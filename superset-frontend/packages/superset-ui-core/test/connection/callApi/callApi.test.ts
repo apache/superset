@@ -116,6 +116,13 @@ describe('callApi()', () => {
       expect(fetchParams.signal).toBe(mockRequest.signal);
       expect(fetchParams.body).toBe(mockRequest.body);
     });
+
+    test('passes along keepalive so a request can outlive the page', async () => {
+      await callApi({ url: mockPostUrl, method: 'POST', keepalive: true });
+      const fetchParams = fetchMock.callHistory.calls(mockPostUrl)[0]
+        .options as RequestInit;
+      expect(fetchParams.keepalive).toBe(true);
+    });
   });
 
   describe('POST requests', () => {
