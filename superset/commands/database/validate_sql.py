@@ -29,7 +29,6 @@ from superset.commands.database.exceptions import (
     NoValidatorFoundError,
     ValidatorSQL400Error,
     ValidatorSQLError,
-    ValidatorSQLUnexpectedError,
 )
 from superset.daos.database import DatabaseDAO
 from superset.errors import ErrorLevel, SupersetError, SupersetErrorType
@@ -59,13 +58,11 @@ class ValidateSQLCommand(BaseCommand):
 
         :return: A List of SQLValidationAnnotation
         :raises: DatabaseNotFoundError, NoValidatorConfigFoundError
-          NoValidatorFoundError, ValidatorSQLUnexpectedError, ValidatorSQLError
-          ValidatorSQL400Error. Non-template errors from rendering or the access
-          check propagate unchanged.
+          NoValidatorFoundError, ValidatorSQLError, ValidatorSQL400Error.
+          Non-template errors from rendering or the access check propagate
+          unchanged.
         """
         model, validator = self._load_model_and_validator()
-        if not validator or not model:
-            raise ValidatorSQLUnexpectedError()
         sql = self._properties["sql"]
         catalog = self._properties.get("catalog")
         schema = self._properties.get("schema")
@@ -170,7 +167,7 @@ class ValidateSQLCommand(BaseCommand):
                 "%(validator)s was unable to check your query.\n"
                 "Please recheck your query.\n"
                 "Exception: %(ex)s",
-                validator=validator.name if validator else "",
+                validator=validator.name,
                 ex=ex,
             ),
             error_type=SupersetErrorType.GENERIC_DB_ENGINE_ERROR,

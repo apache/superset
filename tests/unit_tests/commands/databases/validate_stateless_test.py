@@ -188,6 +188,34 @@ def test_sync_permissions_validate_is_stateless(
     assert "_user_id" not in command.__dict__
 
 
+def test_sync_permissions_validate_is_stateless_without_injected_connection(
+    app_context: None, mocker: MockerFixture
+) -> None:
+    # The dedicated endpoint (and the update command) build this command
+    # without a db_connection, so validate() must resolve it into a local and
+    # leave self untouched, rather than caching it onto self via the
+    # db_connection property.
+    from superset.commands.database.sync_permissions import SyncPermissionsCommand
+    from superset.extensions import security_manager
+
+    mocker.patch(
+        "superset.commands.database.sync_permissions.DatabaseDAO.find_by_id",
+        return_value=MagicMock(),
+    )
+    mocker.patch.object(
+        security_manager, "get_user_by_username", return_value=MagicMock(id=101)
+    )
+    mocker.patch("superset.commands.database.sync_permissions.ping", return_value=True)
+
+    command = SyncPermissionsCommand(1, "admin")
+    before = dict(command.__dict__)
+    command.validate()
+    assert command.__dict__ == before
+    # the connection is resolved into a local, not cached onto self
+    assert command._db_connection is None
+    assert "_user_id" not in command.__dict__
+
+
 def test_upload_validate_is_stateless(app_context: None, mocker: MockerFixture) -> None:
     from superset.commands.database.uploaders.base import UploadCommand
 

@@ -97,8 +97,16 @@ class SyncPermissionsCommand(BaseCommand):
 
     def _validate_and_resolve_user(self) -> int:
         # Resolve the connection first (raising DatabaseNotFoundError when it is
-        # missing) so its precedence over the user check is preserved.
-        db_connection = self.db_connection
+        # missing) so its precedence over the user check is preserved. Resolve
+        # into a local rather than through the ``db_connection`` property: the
+        # property caches the loaded model on ``self``, which would make
+        # validate() mutate state on the endpoint path (built without an
+        # injected connection).
+        db_connection = self._db_connection or DatabaseDAO.find_by_id(
+            self.db_connection_id
+        )
+        if not db_connection:
+            raise DatabaseNotFoundError()
 
         # Need user info to impersonate for OAuth2 connections. The id is
         # resolved here, at validation/enqueue time, so that an async run of
