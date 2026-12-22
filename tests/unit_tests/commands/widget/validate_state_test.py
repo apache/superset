@@ -47,7 +47,7 @@ def test_create_validate_does_not_mutate_state(mocker: MockerFixture) -> None:
     dao.create.return_value = MagicMock()
     mocker.patch("superset.commands.widget.create.populate_subjects")
     mocker.patch(
-        "superset.commands.widget.create.entity_props",
+        "superset.commands.widget.utils.entity_props",
         return_value=({"content": "Hi"}, 1),
     )
     submitted = {"widget_type": "markdown", "name": "Notes", "props": {"content": "Hi"}}
@@ -72,7 +72,7 @@ def test_create_validate_leaves_state_unchanged_when_props_are_invalid(
 ) -> None:
     mocker.patch("superset.commands.widget.create.populate_subjects")
     mocker.patch(
-        "superset.commands.widget.create.entity_props",
+        "superset.commands.widget.utils.entity_props",
         side_effect=WidgetContentError("props", {"/props": ["nope"]}),
     )
     command = CreateWidgetCommand({"widget_type": "markdown", "props": {}})
@@ -99,7 +99,7 @@ def test_update_validate_does_not_mutate_state(mocker: MockerFixture) -> None:
 
     mocker.patch("superset.commands.widget.update.compute_subjects", side_effect=fill)
     mocker.patch(
-        "superset.commands.widget.update.entity_props",
+        "superset.commands.widget.utils.entity_props",
         return_value=({"content": "Hello"}, 2),
     )
     submitted = {"name": "Renamed", "props": {"content": "Hello"}}
