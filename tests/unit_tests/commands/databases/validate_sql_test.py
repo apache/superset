@@ -718,8 +718,8 @@ def test_validate_sql_raw_jinja_error_is_a_400_with_line(
         ),
         pytest.param(
             'SELECT {{ "{a}".format() }}',
-            KeyError,
-            id="untranslated-error-propagates",
+            ValidatorSQL400Error,
+            id="lookup-error-is-a-query-error",
         ),
     ],
 )
