@@ -50,9 +50,9 @@ assists people when migrating to a new version.
   Owning a dataset is not enough without a grant. Embedded (guest) users may
   read only the chart's own dataset table. A chart on a virtual dataset has no
   table of its own, so every table its sub-query reads must be an accessible
-  physical dataset, and embedded users cannot use a sub-query there. Calculated
-  columns and metrics saved on a dataset are not checked against the viewer, as
-  before. Charts using such sub-queries are refused, for admins too. Where the
+  physical dataset, and embedded users cannot use a sub-query that reads a table
+  there. Calculated columns and metrics saved on a dataset are not checked
+  against the viewer, as before. Charts using such sub-queries are refused, for admins too. Where the
   table is not registered, registering it as a physical dataset and granting
   access restores the chart; the other cases need the SQL rewritten as noted
   above.
@@ -65,7 +65,9 @@ assists people when migrating to a new version.
   expression is refused with "Custom SQL fields cannot contain sub-queries";
   with it on, the entry above applies to a chart's custom SQL. A list of values
   or of several names, such as `x IN (1, 2)` or `x IN (a, b)`, is unaffected.
-  `x IN (y)` with a single column name is read as a table; write `x = y`.
+  `x IN (y)` with a single column name is read as a table; write `x = y`. To
+  keep reading a table this way, enable `ALLOW_ADHOC_SUBQUERY` and write
+  `x IN (SELECT ... FROM table)`.
 - Datasource-info responses add optional `capabilities.operations` metadata.
   An absent list preserves legacy behavior; an empty list explicitly declares
   no host operations. Existing sample, drill-to-detail and ad-hoc metric flags
