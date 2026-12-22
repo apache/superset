@@ -86,7 +86,7 @@
     "test": "cross-env NODE_ENV=test NODE_OPTIONS=\"--max-old-space-size=8192\" jest --silent",
     "test-loud": "cross-env NODE_ENV=test NODE_OPTIONS=\"--max-old-space-size=8192\" jest",
     "type": "cross-env NODE_OPTIONS=\"--max-old-space-size=8192\" tsc --noEmit",
-    "update-maps": "cd plugins/plugin-chart-country-map/scripts && jupyter nbconvert --to notebook --execute --inplace --allow-errors --ExecutePreprocessor.timeout=1200 'Country Map GeoJSON Generator.ipynb'",
+    "update-maps": "cd plugins/plugin-chart-country-map/scripts && python3 build_maps.py",
     "validate-release": "../RELEASING/validate_this_release.sh"
   },
   "dependencies": {
@@ -154,7 +154,7 @@
     "@visx/xychart": "^4.0.0",
     "ag-grid-community": "36.3.0",
     "ag-grid-react": "36.3.0",
-    "antd": "^6.7.3",
+    "antd": "^6.7.4",
     "chrono-node": "^2.10.3",
     "classnames": "^2.5.1",
     "colord": "^2.14.0",
@@ -252,8 +252,8 @@
     "@storybook/react-webpack5": "10.6.9",
     "@svgr/webpack": "^8.1.0",
     "@swc/core": "^1.16.30",
-    "@swc/plugin-emotion": "^20.0.4",
-    "@swc/plugin-transform-imports": "^18.0.4",
+    "@swc/plugin-emotion": "^20.0.5",
+    "@swc/plugin-transform-imports": "^18.0.5",
     "@testing-library/dom": "^10.4.2",
     "@testing-library/jest-dom": "^8.0.0",
     "@testing-library/react": "^16.3.3",
