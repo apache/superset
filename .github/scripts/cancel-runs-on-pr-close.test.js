@@ -216,7 +216,7 @@ test('a second close on the same head spares the runs the first close started', 
 
 // `closed` in a `types:` list, inline (`[opened, closed]`) or one per line.
 const RUNS_ON_CLOSED =
-  /^\s+types:\s*(?:\[[^\]]*\bclosed\b|(?:#.*)?\n(?:\s*(?:#.*|-.*)?\n)*\s*-\s*["']?closed\b)/m;
+  /^[ \t]+types:(?:\s*\[[^\]]*\bclosed\b|[ \t]*(?:#.*)?\n(?:[ \t]*(?:#.*|-.*)?\n)*[ \t]*-[ \t]*["']?closed\b)/m;
 
 test('finds `closed` in an inline and in a block-style types list', () => {
   assert.match('    types: [opened, closed]\n', RUNS_ON_CLOSED);
@@ -230,6 +230,15 @@ test('finds `closed` in an inline and in a block-style types list', () => {
     '    types:\n      - opened\n    paths:\n      - closed\n',
     RUNS_ON_CLOSED,
   );
+});
+
+test('gives up quickly on a long types list without `closed`', () => {
+  // Each line can match in one way only, so a failed match doesn't retry
+  // every way of splitting the blank lines.
+  const start = performance.now();
+  assert.doesNotMatch(` types:\n${'\n'.repeat(500)}`, RUNS_ON_CLOSED);
+  assert.doesNotMatch(` types:\n${'  - opened\n\n'.repeat(500)}`, RUNS_ON_CLOSED);
+  assert.ok(performance.now() - start < 1000);
 });
 
 test('every workflow that runs on a PR close is on the list of runs to spare', () => {
