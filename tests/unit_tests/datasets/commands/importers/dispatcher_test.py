@@ -52,3 +52,36 @@ def test_dataset_import_dispatcher_propagates_refusal_without_error_log(
         dispatcher.ImportDatasetsCommand({}).run()
 
     mock_logger.exception.assert_not_called()
+
+
+def test_dataset_import_dispatcher_logs_access_denied_as_warning(
+    mocker: MockerFixture,
+) -> None:
+    """A bundle referencing a table the caller cannot access is a permission
+    failure: it propagates (and maps to a 403) without an error-level log."""
+    from superset.commands.dataset.exceptions import DatasetAccessDeniedError
+    from superset.commands.dataset.importers import dispatcher
+
+    command = mocker.MagicMock()
+    command.return_value.run.side_effect = DatasetAccessDeniedError()
+    mocker.patch.object(dispatcher, "command_versions", [command])
+    mock_logger = mocker.patch.object(dispatcher, "logger")
+
+    with pytest.raises(DatasetAccessDeniedError):
+        dispatcher.ImportDatasetsCommand({}).run()
+
+    mock_logger.exception.assert_not_called()
+    mock_logger.warning.assert_called_once()
+
+
+def test_dataset_import_api_returns_403_for_access_denied(
+    mocker: MockerFixture,
+) -> None:
+    """The error response for a denied import is a structured 403."""
+    from superset.commands.dataset.exceptions import DatasetAccessDeniedError
+    from superset.views.error_handling import command_exception_response
+
+    response = command_exception_response(DatasetAccessDeniedError())
+
+    assert response.status_code == 403
+    assert "You don't have access to this dataset." in response.get_data(as_text=True)

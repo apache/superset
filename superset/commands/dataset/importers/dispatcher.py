@@ -22,7 +22,11 @@ from marshmallow.exceptions import ValidationError
 
 from superset.commands.base import BaseCommand
 from superset.commands.dataset.importers import v1
-from superset.commands.exceptions import CommandInvalidError, ImportRefusedError
+from superset.commands.exceptions import (
+    CommandInvalidError,
+    ForbiddenError,
+    ImportRefusedError,
+)
 from superset.commands.importers.exceptions import IncorrectVersionError
 
 logger = logging.getLogger(__name__)
@@ -70,6 +74,11 @@ class ImportDatasetsCommand(BaseCommand):
                 raise
             except ImportRefusedError:
                 # the bundle itself was refused; the handler logs it as a warning
+                raise
+            except ForbiddenError:
+                # the caller lacks access to something the bundle references;
+                # a client-side permission failure, not a server fault
+                logger.warning("Dataset import denied", exc_info=True)
                 raise
             except Exception:
                 # validation succeeded but something went wrong
