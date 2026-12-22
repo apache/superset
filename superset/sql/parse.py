@@ -58,6 +58,7 @@ from superset.sql.dialects import (
     Databend,
     DB2,
     Dremio,
+    Firebird,
     Firebolt,
     Hana,
     OpenSearch,
@@ -203,7 +204,7 @@ SQLGLOT_DIALECTS = {
     # "dynamodb": ???
     # "elasticsearch": ???
     # "exa": ???
-    # "firebird": ???
+    "firebird": Firebird,
     "firebolt": Firebolt,
     "gsheets": Dialects.SQLITE,
     "greenplum": Dialects.POSTGRES,
@@ -4577,6 +4578,21 @@ class SQLScript:
             self._opaque_bigquery_source
             and SQLStatement._bigquery_body_has_mutation(self._opaque_bigquery_source)
         )
+
+    def mutation_count(self) -> int:
+        """
+        Count the mutating statements in the script.
+
+        :return: The number of statements that mutate state
+        """
+        count = sum(statement.is_mutating() for statement in self.statements)
+        # ``has_mutation`` also flags an opaque BigQuery scripting body that no
+        # individual statement reports as mutating (e.g. an ``INSERT`` inside an
+        # ``IF ... END IF``). Keep the count in step with it so such a body
+        # still counts as at least one mutation and the two never contradict.
+        if count == 0 and self.has_mutation():
+            return 1
+        return count
 
     def get_client_file_transfer_commands(self) -> list[str]:
         """

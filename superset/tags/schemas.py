@@ -59,6 +59,7 @@ class TaggedObjectEntityResponseSchema(Schema):
     viewers = fields.List(
         fields.Nested(SubjectResponseSchema(only=("id", "label", "img", "type")))
     )
+    published = fields.Boolean()
 
 
 objects_to_tag_field = fields.List(

@@ -6245,6 +6245,81 @@ class TestDashboardApi(ApiEditorsTestCaseMixin, InsertChartMixin, SupersetTestCa
         resp = self.get_assert_metric(uri, "get_embedded")
         assert resp.status_code == 404
 
+    def test_set_embedded_requires_editorship(self):
+        """
+        Dashboard API: setting the embedded config requires editorship
+
+        ``can_set_embedded`` is admin-only in the stock roles, but an
+        operator can grant it to a custom role. Holding the permission must
+        not be enough to change the embedded configuration (allowed
+        domains) of a dashboard the user can merely view: deleting the
+        embedded config already requires editorship, and setting it is at
+        least as sensitive.
+        """
+        admin = self.get_user(ADMIN_USERNAME)
+        alpha = self.get_user(ALPHA_USERNAME)
+        # Published dashboard edited by admin only; alpha can view it but
+        # is not an editor.
+        dashboard = self.insert_dashboard(
+            "embedded editorship",
+            "embedded-editorship",
+            [admin.id],
+            published=True,
+        )
+        uri = f"api/v1/dashboard/{dashboard.id}/embedded"
+
+        # Simulate a custom role explicitly granted can_set_embedded.
+        alpha_role = security_manager.find_role("Alpha")
+        pvm = security_manager.add_permission_view_menu("can_set_embedded", "Dashboard")
+        alpha_role.permissions.append(pvm)
+        db.session.commit()
+        try:
+            self.login(ALPHA_USERNAME)
+            # Alpha can view the dashboard, so the 403 below comes from the
+            # editorship check rather than from dashboard access.
+            resp = self.get_assert_metric(f"api/v1/dashboard/{dashboard.id}", "get")
+            assert resp.status_code == 200
+
+            resp = self.post_assert_metric(
+                uri,
+                {"allowed_domains": ["other.example.com"]},
+                "set_embedded",
+            )
+            assert resp.status_code == 403
+
+            # The embedded config must be untouched.
+            self.login(ADMIN_USERNAME)
+            resp = self.get_assert_metric(uri, "get_embedded")
+            assert resp.status_code == 404
+
+            # An editor holding the permission can still set it.
+            dashboard = db.session.query(Dashboard).filter_by(id=dashboard.id).one()
+            alpha_subject = (
+                db.session.query(Subject)
+                .filter_by(user_id=alpha.id, type=SubjectType.USER)
+                .one()
+            )
+            dashboard.editors.append(alpha_subject)
+            db.session.commit()
+
+            self.login(ALPHA_USERNAME)
+            resp = self.post_assert_metric(
+                uri,
+                {"allowed_domains": ["embedded.example"]},
+                "set_embedded",
+            )
+            assert resp.status_code == 200
+            result = json.loads(resp.data.decode("utf-8"))["result"]
+            assert result["allowed_domains"] == ["embedded.example"]
+        finally:
+            alpha_role.permissions.remove(pvm)
+            dashboard = (
+                db.session.query(Dashboard).filter_by(id=dashboard.id).one_or_none()
+            )
+            if dashboard is not None:
+                db.session.delete(dashboard)
+            db.session.commit()
+
     @pytest.mark.usefixtures("create_created_by_gamma_dashboards")
     def test_gets_created_by_user_dashboards_filter(self):
         expected_models = (
