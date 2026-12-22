@@ -56,6 +56,7 @@ from superset.widgets.controls import (
     TabControls,
     TabsControls,
 )
+from superset.widgets.filter_bar_layout import vertical_bar_rows
 
 if TYPE_CHECKING:
     from superset.connectors.sqla.models import SqlaTable
@@ -519,13 +520,19 @@ class FilterSelect(Widget):
 @widget(
     widget_type="filter.time_range",
     name="Time range filter",
-    description="A time range dashboard filter on one temporal column.",
+    description=(
+        "A time range dashboard filter on one temporal column, or on each "
+        "saved chart's own time column when it names no dataset and column."
+    ),
 )
 class FilterTimeRange(Widget):
     """
     A leaf ``filter.*`` widget the viewer picks a time range with. As with
     ``filter.select``, the live range travels over the filter bus, and reaches
     the widgets in its scope as a ``TEMPORAL_RANGE`` filter on ``column``.
+    Without a dataset and column it reaches saved charts as their
+    ``time_range``, on each chart's own time column, as a dashboard's time
+    range filter does; widgets querying a ``dataBinding`` ignore it then.
     """
 
     controls_class = FilterTimeRangeControls
@@ -558,23 +565,73 @@ class FilterTimeRange(Widget):
         "column": _populate_columns,
     }
 
+    @classmethod
+    def validate_control_values(
+        cls, control_values: dict[str, Any] | None
+    ) -> list[dict[str, Any]]:
+        """
+        The schema's errors, plus one for a dataset without its column or a
+        column without its dataset. Checked on every write, drafts included,
+        so a dataset is set together with its column.
+
+        Props are stored as written and the renderer reads the aliases, so a
+        field's Python name (``dataset_id``) is refused rather than accepted
+        and stored where the renderer would not see it.
+        """
+        errors = super().validate_control_values(control_values)
+        if errors or not control_values:
+            return errors
+        fields = cls.controls_class.model_fields
+        errors.extend(
+            {"loc": [name], "message": f"Unknown field; use {field.alias!r}"}
+            for name, field in fields.items()
+            if field.alias and field.alias != name and name in control_values
+        )
+        if errors:
+            return errors
+        parsed = cls.controls_class.model_validate(control_values)
+        if (getattr(parsed, "dataset_id", None) is None) != (
+            not getattr(parsed, "column", "")
+        ):
+            errors.append(
+                {
+                    "loc": ["column"],
+                    "message": (
+                        "A time range filter takes a dataset and a column "
+                        "together, or neither to reach every saved chart's own "
+                        "time column"
+                    ),
+                }
+            )
+        return errors
+
 
 @widget(
     widget_type="filter.bar",
     name="Filter Bar",
-    description="A plain arranging container for filter.* children.",
+    description=(
+        "An arranging container for filter.* children, with markdown for "
+        "section titles; can apply its filters together."
+    ),
 )
 class FilterBar(Widget):
     controls_class = FilterBarControls
     behavior = WidgetBehavior(
         container=True,
         grid_columns=24,
-        accepted_children=frozenset({"filter.select", "filter.time_range"}),
+        accepted_children=frozenset({"filter.select", "filter.time_range", "markdown"}),
         # Filters in the bar drive the canvas, not just the bar.
         bounds_filter_scope=False,
         structural=True,
     )
     ui = WidgetUi(default_size=(24, 2))
+
+    @classmethod
+    def content_rows(cls, props: dict[str, Any] | None, rows: int) -> int:
+        props = props or {}
+        if props.get("orientation") != "vertical":
+            return super().content_rows(props, rows)
+        return vertical_bar_rows(rows, props.get("applyMode") == "manual")
 
 
 @widget(

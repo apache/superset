@@ -24,7 +24,8 @@ content, so most of a dashboard maps one to one:
 
 - a ``ROW`` becomes a band of the parent grid, each child ``width`` (of 12)
   scaled to the grid's columns and each ``height`` (in 8px units) to rows;
-- a ``COLUMN`` becomes a ``group`` with its children on the group's grid;
+- a ``COLUMN`` is a stack: its children go in the column's columns, one band
+  under another, on the same grid;
 - ``TABS`` and ``TAB`` become ``tabs`` and ``tab``;
 - a ``CHART`` becomes a ``chart`` widget holding the saved chart, ``MARKDOWN``,
   ``HEADER`` and ``DIVIDER`` become ``markdown``;
@@ -47,6 +48,7 @@ from typing import Any
 
 from superset.canvas.definition.placements import new_placement_id
 from superset.canvas.definition.schemas import ROOT_ID
+from superset.widgets.filter_bar_layout import vertical_bar_rows
 
 # Dashboard layout: 12 columns, heights in 8px units (``GRID_BASE_UNIT``).
 DASHBOARD_COLUMNS = 12
@@ -57,12 +59,16 @@ DASHBOARD_DEFAULT_HEIGHT = 50
 CANVAS_COLUMNS = 24
 CANVAS_ROW_UNIT = 40
 CANVAS_GAP = 16
-# Containers whose title row the canvas adds above their children.
-GROUP_CHROME_ROWS = 1
+# The tab bar the canvas adds above a tabs container's children.
 TABS_CHROME_ROWS = 1
 # Filters on the bar: the ``filter.select`` default size.
 FILTER_COL_SPAN = 6
 FILTER_ROW_SPAN = 2
+# A vertical bar, as the dashboard's left panel: its width on the root grid,
+# about the panel's 250px on a typical screen.
+FILTER_BAR_COLUMNS = 4
+# The row a manual bar keeps for its Apply and Clear all buttons.
+FILTER_BAR_BUTTON_ROWS = 1
 
 HEADER_LEVELS = {"LARGE_HEADER": "#", "MEDIUM_HEADER": "##", "SMALL_HEADER": "###"}
 
@@ -186,17 +192,22 @@ class _Converter:
                 top.extend(self.children(child))
             else:
                 top.append(child_id)
-        row = 1
-        if filters := self.filter_bar():
-            row += filters
-        self.place_band_children(
+        bar = self.filter_bar()
+        vertical = bar is not None and bar["props"]["orientation"] == "vertical"
+        # A vertical bar is the dashboard's left panel: it takes the first
+        # columns for the content's full height, and the bands lay out beside
+        # it. A horizontal bar is a band of its own above the content.
+        start_row = 1 if vertical or bar is None else 1 + bar["layout"]["rowSpan"]
+        content_rows = self.place_band_children(
             top,
             parent=ROOT_ID,
-            columns=CANVAS_COLUMNS,
+            columns=CANVAS_COLUMNS - FILTER_BAR_COLUMNS if vertical else CANVAS_COLUMNS,
             width_units=DASHBOARD_COLUMNS,
-            start_row=row,
+            start_row=start_row,
             path=["ROOT_ID", "GRID_ID"],
+            col_offset=FILTER_BAR_COLUMNS if vertical else 0,
         )
+        del content_rows
         self.filter_scopes()
         self.cross_filter_scopes()
         self.settings()
@@ -212,11 +223,13 @@ class _Converter:
         width_units: int,
         start_row: int,
         path: list[str],
+        col_offset: int = 0,
     ) -> int:
         """
         Place a grid container's children: each dashboard row becomes a band
-        of ``columns``, each other child a band of its own. Returns the rows
-        used, so the caller can size the container.
+        of ``columns``, each other child a band of its own, starting after
+        ``col_offset`` columns. Returns the rows used, so the caller can size
+        the container.
         """
         row = start_row
         for child_id in children:
@@ -225,11 +238,23 @@ class _Converter:
                 continue
             if child.get("type") == "ROW":
                 rows = self.place_row(
-                    child, parent, columns, width_units, row, [*path, child_id]
+                    child,
+                    parent,
+                    columns,
+                    width_units,
+                    row,
+                    [*path, child_id],
+                    col_offset,
                 )
             else:
                 rows = self.place_component(
-                    child, parent, columns, width_units, col=1, row=row, path=path
+                    child,
+                    parent,
+                    columns,
+                    width_units,
+                    col=1 + col_offset,
+                    row=row,
+                    path=path,
                 )
                 rows = rows or 0
             row += rows
@@ -243,20 +268,32 @@ class _Converter:
         width_units: int,
         row: int,
         path: list[str],
+        col_offset: int = 0,
     ) -> int:
         start = row
-        col = 1
+        # Children are placed by their cumulative dashboard width, so rounding
+        # never drifts a row past the grid: each child ends where the next
+        # begins, as on the dashboard.
+        used = 0.0
         tallest = 0
         for child_id in self.children(row_component):
             child = self.component(child_id)
             if child is None:
                 continue
             meta = child.get("meta") or {}
-            span = span_for_width(meta.get("width"), columns, width_units)
-            if col + span - 1 > columns:
+            width = meta.get("width")
+            units = (
+                width
+                if isinstance(width, (int, float)) and width > 0
+                else DASHBOARD_DEFAULT_WIDTH
+            )
+            if used + units > width_units:
                 # Over-full rows wrap, as the grid would make them anyway.
-                col, row = 1, row + max(tallest, 1)
+                used, row = 0.0, row + max(tallest, 1)
                 tallest = 0
+            col = col_offset + 1 + round(used * columns / width_units)
+            end = col_offset + round((used + units) * columns / width_units)
+            span = max(1, min(columns, end - col + 1))
             rows = self.place_component(
                 child,
                 parent,
@@ -268,7 +305,7 @@ class _Converter:
                 span=span,
             )
             if rows:
-                col += span
+                used += units
                 tallest = max(tallest, rows)
         return row - start + tallest
 
@@ -399,31 +436,25 @@ class _Converter:
         layout: dict[str, Any],
         path: list[str],
     ) -> int:
+        """
+        A dashboard column is a vertical stack inside a row. The grid's explicit
+        positions express that directly: its children go on the parent grid,
+        in the column's columns, one band under another. A ``group`` would add
+        a title row the column never had.
+        """
         meta = column.get("meta") or {}
-        group_id = self.new_id("column")
-        # Added before its children so they can name it as their parent; its
-        # height is set once they are known.
-        op: dict[str, Any] = {
-            "id": group_id,
-            "widgetType": "group",
-            "props": {},
-            "layout": dict(layout),
-            "parent": parent,
-        }
-        self.add(op)
         width = meta.get("width")
         width_units = width if isinstance(width, int) and width > 0 else 1
         rows = self.place_band_children(
             self.children(column),
-            parent=group_id,
-            columns=DASHBOARD_COLUMNS,
+            parent=parent,
+            columns=layout["colSpan"],
             width_units=width_units,
-            start_row=1,
+            start_row=layout["row"],
             path=path,
+            col_offset=layout["col"] - 1,
         )
-        total = max(rows, 1) + GROUP_CHROME_ROWS
-        op["layout"]["rowSpan"] = total
-        return total
+        return rows
 
     def place_tabs(
         self,
@@ -476,54 +507,97 @@ class _Converter:
         configured = self.metadata.get("native_filter_configuration")
         return [f for f in configured if isinstance(f, dict)] if configured else []
 
-    def filter_bar(self) -> int:
-        """Place the filter bar and its filters; returns the rows it takes."""
+    def filter_bar(self) -> dict[str, Any] | None:
+        """
+        Place the filter bar and its filters, as the dashboard's bar was: a
+        vertical panel on the left unless the dashboard laid its bar out
+        horizontally, applying its filters together on Apply, with its
+        dividers as section titles. A vertical bar is as tall as its filters
+        and buttons. Returns the bar's add operation, or ``None`` with nothing
+        to place.
+        """
         filters = self.native_filters()
         if not filters:
-            return 0
+            return None
+        vertical = self.metadata.get("filter_bar_orientation") != "HORIZONTAL"
         bar_id = self.new_id("filters")
-        placed = 0
         ops: list[dict[str, Any]] = []
         for config in filters:
-            if op := self.filter_widget(config, bar_id):
+            if config.get("type") == "DIVIDER":
+                ops.append(self.filter_divider(config, bar_id, vertical))
+            elif op := self.filter_widget(config, bar_id, vertical):
                 ops.append(op)
-                placed += 1
-        if not placed:
+        if not any(op["widgetType"] != "markdown" for op in ops):
+            # Titles with no filters under them are not a bar.
             self.taken.discard(bar_id)
-            return 0
-        per_row = CANVAS_COLUMNS // FILTER_COL_SPAN
-        rows = math.ceil(placed / per_row) * FILTER_ROW_SPAN
-        self.add(
-            {
-                "id": bar_id,
-                "widgetType": "filter.bar",
-                "props": {"orientation": "horizontal"},
-                "layout": {
-                    "col": 1,
-                    "row": 1,
-                    "colSpan": CANVAS_COLUMNS,
-                    "rowSpan": rows,
-                },
-                "parent": ROOT_ID,
+            for op in ops:
+                self.taken.discard(op["id"])
+            return None
+        props = {
+            "orientation": "vertical" if vertical else "horizontal",
+            "applyMode": "manual",
+        }
+        if vertical:
+            # As tall as the bar's own accounting makes it: one filter per
+            # row, the buttons and padding under them.
+            layout = {
+                "col": 1,
+                "row": 1,
+                "colSpan": FILTER_BAR_COLUMNS,
+                "rowSpan": vertical_bar_rows(len(ops), manual=True),
             }
-        )
+        else:
+            per_row = CANVAS_COLUMNS // FILTER_COL_SPAN
+            placed = sum(1 for op in ops if op["widgetType"] != "markdown")
+            rows = math.ceil(placed / per_row) * FILTER_ROW_SPAN
+            layout = {
+                "col": 1,
+                "row": 1,
+                "colSpan": CANVAS_COLUMNS,
+                "rowSpan": rows + FILTER_BAR_BUTTON_ROWS,
+            }
+        bar: dict[str, Any] = {
+            "id": bar_id,
+            "widgetType": "filter.bar",
+            "props": props,
+            "layout": layout,
+            "parent": ROOT_ID,
+        }
+        self.add(bar)
         for op in ops:
             self.add(op)
-        return rows
+        # The dict the add took, so the caller's sizing lands in the op.
+        return self.result.ops[-len(ops) - 1]
+
+    def filter_divider(
+        self, config: dict[str, Any], bar_id: str, vertical: bool
+    ) -> dict[str, Any]:
+        title = str(config.get("title") or "").strip()
+        description = str(config.get("description") or "").strip()
+        parts = [
+            part for part in (f"**{title}**" if title else "", description) if part
+        ]
+        return {
+            "id": self.new_id(f"section-{title}" if title else "section"),
+            "widgetType": "markdown",
+            "props": {"content": "\n\n".join(parts) or "---"},
+            "layout": {
+                "colSpan": CANVAS_COLUMNS if vertical else FILTER_COL_SPAN,
+                "rowSpan": 1,
+            },
+            "parent": bar_id,
+        }
 
     def filter_widget(
-        self, config: dict[str, Any], bar_id: str
+        self, config: dict[str, Any], bar_id: str, vertical: bool
     ) -> dict[str, Any] | None:
         filter_id = str(config.get("id") or "")
         name = str(config.get("name") or "Filter")
-        if config.get("type") == "DIVIDER":
-            self.report(
-                "unsupported_filter",
-                f"Filter divider {name!r} was left out: the filter bar holds "
-                "filters only.",
-                filter_id or None,
-            )
-            return None
+        layout = (
+            {"colSpan": CANVAS_COLUMNS, "rowSpan": 1}
+            if vertical
+            else {"colSpan": FILTER_COL_SPAN, "rowSpan": FILTER_ROW_SPAN}
+        )
         filter_type = config.get("filterType")
         targets = [t for t in config.get("targets") or [] if isinstance(t, dict)]
         target = targets[0] if targets else {}
@@ -560,20 +634,18 @@ class _Converter:
                 "widgetType": "filter.select",
                 "name": name,
                 "props": props,
-                "layout": {"colSpan": FILTER_COL_SPAN, "rowSpan": FILTER_ROW_SPAN},
+                "layout": layout,
                 "parent": bar_id,
             }
         if filter_type == "filter_time":
-            if not isinstance(dataset_id, int) or not isinstance(column, str):
-                self.report(
-                    "unsupported_filter",
-                    f"Time range filter {name!r} applies to each chart's own time "
-                    "column; a canvas time range filter needs one dataset column, "
-                    "so it was left out.",
-                    filter_id or None,
-                )
-                return None
-            props = {"datasetId": dataset_id, "column": column}
+            # A dashboard's time range filter names no column: it reaches each
+            # chart's own time column, which the canvas filter does too when
+            # it has no dataset and column.
+            props = (
+                {"datasetId": dataset_id, "column": column}
+                if isinstance(dataset_id, int) and isinstance(column, str)
+                else {}
+            )
             default = (
                 (config.get("defaultDataMask") or {}).get("filterState") or {}
             ).get("value")
@@ -586,7 +658,7 @@ class _Converter:
                 "widgetType": "filter.time_range",
                 "name": name,
                 "props": props,
-                "layout": {"colSpan": FILTER_COL_SPAN, "rowSpan": FILTER_ROW_SPAN},
+                "layout": layout,
                 "parent": bar_id,
             }
         self.report(

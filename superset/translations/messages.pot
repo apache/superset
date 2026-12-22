@@ -25,7 +25,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Superset VERSION\n"
 "Report-Msgid-Bugs-To: EMAIL@ADDRESS\n"
-"POT-Creation-Date: 2026-12-20 10:12-0800\n"
+"POT-Creation-Date: 2026-12-21 11:44-0800\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -2158,6 +2158,9 @@ msgid "All selected tables already have datasets."
 msgstr ""
 
 msgid "All time"
+msgstr ""
+
+msgid "All users"
 msgstr ""
 
 msgid "Allow CREATE TABLE AS"
@@ -11447,6 +11450,9 @@ msgstr ""
 msgid "No value transform is set, so no filter will be mirrored onto the partition column."
 msgstr ""
 
+msgid "No viewers are defined, so this is accessible to all users with appropriate datasource permissions."
+msgstr ""
+
 msgid "No views provided"
 msgstr ""
 
@@ -12316,6 +12322,9 @@ msgid "Percentages over the row limit of a paged table can be computed for at mo
 msgstr ""
 
 msgid "Percentages over the row limit of a paged table cannot be combined with time comparison. Compute percentages over all records, or turn off server pagination."
+msgstr ""
+
+msgid "Percentages over the row limit on this datasource need every page of the request to select the same metrics."
 msgstr ""
 
 msgid "Performance"
@@ -15548,6 +15557,9 @@ msgstr ""
 msgid "Sorry, something went wrong. Please try again."
 msgstr ""
 
+msgid "Sorry, something went wrong. The changes could not be saved."
+msgstr ""
+
 msgid "Sorry, something went wrong. Try again later."
 msgstr ""
 
@@ -18360,6 +18372,9 @@ msgstr ""
 msgid "This session has encountered an interruption, and some controls may not work as intended. If you are the developer of this app, please check that the guest token is being generated correctly."
 msgstr ""
 
+msgid "This Snowflake account is suspended due to a lack of payment method. Please contact your Snowflake account administrator."
+msgstr ""
+
 msgid "This storage entry cannot be changed through the REST API."
 msgstr ""
 
@@ -20590,6 +20605,9 @@ msgid "You do not have access to the following tables: %s."
 msgstr ""
 
 msgid "You do not have permission to access this datasource"
+msgstr ""
+
+msgid "You do not have permission to change the embedded configuration for this dashboard. Only dashboard editors and admins can make this change."
 msgstr ""
 
 msgid "You do not have permission to change this layout."
