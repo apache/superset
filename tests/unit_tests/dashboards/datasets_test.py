@@ -431,6 +431,16 @@ def test_dashboard_table_serialization_includes_capabilities_and_parent() -> Non
         "partition_filter_mapping",
         "column_types",
         "column_names",
+        "capabilities",
+    }
+    assert serialized["capabilities"] == {
+        "operations": [
+            "ADHOC_METRICS",
+            "FILTERED_ROWS",
+            "RAW_ROWS",
+            "ROW_SAMPLE",
+            "SQL_HANDOFF",
+        ]
     }
     assert serialized["parent"] == {"name": "Warehouse"}
     assert serialized["database"]["name"] == "Warehouse"
@@ -1396,6 +1406,7 @@ def test_inaccessible_fields_keep_every_entry_and_exclude_labels() -> None:
         "database",
         "parent",
         "semantic_view_features",
+        "capabilities",
         "columns",
         "column_names",
         "column_types",
@@ -2408,3 +2419,45 @@ def test_dashboard_datasets_non_guest_semantic_labels_unchanged(
     else:
         assert "verbose_map" not in payload
         mock_implementation.get_dimensions.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("payload_capabilities", "can_access", "expected"),
+    [
+        ({"operations": []}, True, {"operations": []}),
+        ({"operations": ["ADHOC_METRICS"]}, True, {"operations": ["ADHOC_METRICS"]}),
+        (None, True, None),
+        ({"operations": ["ADHOC_METRICS"]}, False, None),
+    ],
+)
+def test_dashboard_dataset_operations_survive_serialization(
+    payload_capabilities: dict[str, Any] | None,
+    can_access: bool,
+    expected: dict[str, Any] | None,
+) -> None:
+    """The declared list reaches the dashboard, empty included, for readers only.
+
+    A missing list stays missing so clients keep treating it as unknown, and
+    placeholders for inaccessible datasets keep only their host-safe flags.
+    """
+    payload: dict[str, Any] = {"id": 7, "uid": "7__table", "supports_samples": True}
+    if payload_capabilities is not None:
+        payload["capabilities"] = payload_capabilities
+    with (
+        patch(
+            "superset.dashboards.api.security_manager.can_access_datasource",
+            return_value=can_access,
+        ),
+        patch(
+            "superset.dashboards.schemas.security_manager.is_guest_user",
+            return_value=False,
+        ),
+    ):
+        serialized: dict[str, Any] = DashboardRestApi()._serialize_dashboard_dataset(
+            SqlaTable(id=7, table_name="orders"), payload
+        )
+    if expected is None:
+        assert "capabilities" not in serialized
+    else:
+        assert serialized["capabilities"] == expected
+    assert serialized["supports_samples"] is True

@@ -535,6 +535,19 @@ class DatabaseSchema(Schema):
     explore_database_id = fields.Int()
 
 
+class DashboardDatasetCapabilitiesSchema(Schema):
+    """Declared host operations for a dashboard dataset (SIP-246)."""
+
+    operations: fields.List = fields.List(
+        fields.Str(),
+        metadata={
+            "description": "Optional declared host operations, not access grants. "
+            "Absent preserves legacy behavior; an empty list declares no "
+            "operations. Clients must ignore unrecognized values."
+        },
+    )
+
+
 class DashboardDatasetSchema(Schema):
     metadata_error: fields.String = fields.String(
         metadata={"description": "Validation error for this dataset only."}
@@ -543,6 +556,7 @@ class DashboardDatasetSchema(Schema):
     supports_samples: fields.Bool = fields.Bool()
     parent: fields.Dict = fields.Dict()
     semantic_view_features: fields.List = fields.List(fields.Str())
+    capabilities: fields.Nested = fields.Nested(DashboardDatasetCapabilitiesSchema)
     id = fields.Int()
     uid = fields.Str()
     column_formats = fields.Dict()

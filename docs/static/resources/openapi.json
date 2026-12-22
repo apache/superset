@@ -4935,6 +4935,18 @@
         ],
         "type": "object"
       },
+      "DashboardDatasetCapabilities": {
+        "properties": {
+          "operations": {
+            "description": "Optional declared host operations, not access grants. Absent preserves legacy behavior; an empty list declares no operations. Clients must ignore unrecognized values.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "type": "object"
+      },
       "DashboardDatasetSchema": {
         "properties": {
           "always_filter_main_dttm": {
@@ -4942,6 +4954,9 @@
           },
           "cache_timeout": {
             "type": "integer"
+          },
+          "capabilities": {
+            "$ref": "#/components/schemas/DashboardDatasetCapabilities"
           },
           "chart_display_labels": {
             "additionalProperties": {

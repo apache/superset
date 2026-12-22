@@ -54,6 +54,23 @@ function declaredOperations(
 }
 
 /**
+ * Whether the source lets users define metrics at query time.
+ *
+ * A declared operation list is authoritative, including an empty one. When
+ * the server sends no list, the source kind decides, as it did before
+ * sources declared operations.
+ */
+export function allowsAdhocMetrics(
+  datasource?: PickerCapabilityDatasource | null,
+): boolean {
+  const operations = declaredOperations(datasource?.capabilities?.operations);
+  if (operations === undefined) {
+    return datasource?.type !== DatasourceType.SemanticView;
+  }
+  return operations.includes('ADHOC_METRICS');
+}
+
+/**
  * Translate datasource metadata into provider-neutral picker capabilities.
  *
  * This adapter is the single interpretation point (anti-corruption boundary)

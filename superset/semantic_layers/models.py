@@ -67,6 +67,7 @@ from superset.explorables.base import TimeGrainDict
 from superset.explorables.capabilities import (
     declared_capabilities,
     ExplorableCapabilities,
+    operations_payload,
     project_operation_flags,
 )
 from superset.extensions import db, encrypted_field_factory
@@ -744,7 +745,8 @@ class SemanticView(SoftDeleteMixin, AuditMixinNullable, Model):
             "supports_samples": self.supports_samples,
             "supports_drill_to_detail": self.supports_drill_to_detail,
         }
-        project_operation_flags(flags, declared_capabilities(self))
+        declaration = declared_capabilities(self)
+        project_operation_flags(flags, declaration)
         verbose_map = {
             **{metric.name: metric.verbose_name or metric.name for metric in metrics},
             **{
@@ -756,7 +758,7 @@ class SemanticView(SoftDeleteMixin, AuditMixinNullable, Model):
             metric.name: metric.d3format for metric in metrics if metric.d3format
         }
 
-        return {
+        data: ExplorableData = {
             # core
             "id": self.id,
             "uid": self.uid,
@@ -865,6 +867,9 @@ class SemanticView(SoftDeleteMixin, AuditMixinNullable, Model):
             "folders": [],
             "health_check_message": None,
         }
+        if (capabilities := operations_payload(declaration)) is not None:
+            data["capabilities"] = capabilities
+        return data
 
     def data_for_slices(self, slices: list[Any]) -> ExplorableData:
         return self.data

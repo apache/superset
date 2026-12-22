@@ -116,6 +116,7 @@ from superset.explorables.base import TimeGrainDict
 from superset.explorables.capabilities import (
     declared_capabilities,
     ExplorableCapabilities,
+    operations_payload,
     project_operation_flags,
     sql_capabilities,
 )
@@ -689,9 +690,10 @@ class BaseDatasource(
             "supports_samples": self.supports_samples,
             "supports_drill_to_detail": self.supports_drill_to_detail,
         }
-        project_operation_flags(flags, declared_capabilities(self))
+        declaration = declared_capabilities(self)
+        project_operation_flags(flags, declaration)
         database_data = self.database.data  # pylint: disable=no-member
-        return {
+        data: ExplorableData = {
             # simple fields
             "id": self.id,
             "uid": self.uid,
@@ -726,6 +728,9 @@ class BaseDatasource(
             "supports_samples": flags["supports_samples"],
             "supports_drill_to_detail": flags["supports_drill_to_detail"],
         }
+        if (capabilities := operations_payload(declaration)) is not None:
+            data["capabilities"] = capabilities
+        return data
 
     @staticmethod
     def _extract_query_columns(query: dict[str, Any]) -> set[str] | None:
