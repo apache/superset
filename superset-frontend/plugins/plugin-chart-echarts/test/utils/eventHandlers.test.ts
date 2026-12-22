@@ -23,11 +23,10 @@ import {
 } from '../../src/types';
 import { allEventHandlers } from '../../src/utils/eventHandlers';
 
-function buildProps(
-  overrides: Partial<
-    BaseTransformedProps<QueryFormData> & CrossFilterTransformedProps
-  >,
-): BaseTransformedProps<QueryFormData> & CrossFilterTransformedProps {
+type EventHandlerProps = BaseTransformedProps<QueryFormData> &
+  CrossFilterTransformedProps<string[] | string[][]>;
+
+function buildProps(overrides: Partial<EventHandlerProps>): EventHandlerProps {
   return {
     formData: {} as QueryFormData,
     height: 400,
@@ -42,7 +41,7 @@ function buildProps(
     selectedValues: {},
     coltypeMapping: {},
     ...overrides,
-  } as BaseTransformedProps<QueryFormData> & CrossFilterTransformedProps;
+  } as EventHandlerProps;
 }
 
 test('cross-filter emits dimension value, not metric label, for single-metric chart', () => {
@@ -274,8 +273,11 @@ test('cross-filter emits aggregated rows when pie Other slice is clicked with is
 
   const handlers = allEventHandlers(props);
   // Simulate ECharts click event on the aggregated Other slice.
-  // The pie chart sets data.isOther = true for this slice.
-  handlers.click({ name: 'Other', data: { isOther: true } });
+  // The pie chart attaches the slice's labelMap key as data.selectionKey.
+  handlers.click({
+    name: 'Other',
+    data: { isOther: true, selectionKey: '__other__Other' },
+  });
 
   expect(setDataMask).toHaveBeenCalledWith(
     expect.objectContaining({
@@ -292,7 +294,7 @@ test('cross-filter emits aggregated rows when pie Other slice is clicked with is
   );
 });
 
-test('cross-filter emits correct filter for real data row named "Other" (no isOther flag)', () => {
+test('cross-filter emits correct filter for real data row named "Other" (no selectionKey)', () => {
   const setDataMask = jest.fn();
   const props = buildProps({
     groupby: ['category'],
@@ -308,7 +310,7 @@ test('cross-filter emits correct filter for real data row named "Other" (no isOt
   });
 
   const handlers = allEventHandlers(props);
-  // Clicking a real "Other" row — no isOther flag, so it uses the plain key.
+  // Clicking a real "Other" row — no selectionKey, so it uses the plain name.
   handlers.click({ name: 'Other' });
 
   expect(setDataMask).toHaveBeenCalledWith(
@@ -339,10 +341,75 @@ test('cross-filter does not emit when isOther slice has no labelMap entry', () =
   });
 
   const handlers = allEventHandlers(props);
-  handlers.click({ name: 'Other', data: { isOther: true } });
+  handlers.click({
+    name: 'Other',
+    data: { isOther: true, selectionKey: '__other__Other' },
+  });
 
   expect(setDataMask).not.toHaveBeenCalled();
 });
+
+test('cross-filter does not emit for an aggregated slice with multiple groupby columns', () => {
+  // Independent per-column IN filters would also match (US, B) and (CA, A),
+  // which can be visible slices of their own.
+  const setDataMask = jest.fn();
+  const onContextMenu = jest.fn();
+  const props = buildProps({
+    groupby: ['country', 'category'],
+    labelMap: {
+      'US, B': ['US', 'B'],
+      __other__Other: [
+        ['US', 'A'],
+        ['CA', 'B'],
+      ],
+    },
+    selectedValues: {},
+    setDataMask,
+    onContextMenu,
+  });
+  const data = { isOther: true, selectionKey: '__other__Other' };
+
+  const handlers = allEventHandlers(props);
+  handlers.click({ name: 'Other', data });
+  handlers.contextmenu({
+    name: 'Other',
+    data,
+    event: {
+      stop: jest.fn(),
+      event: { clientX: 1, clientY: 2 } as unknown as PointerEvent,
+    },
+  });
+
+  expect(setDataMask).not.toHaveBeenCalled();
+  expect(onContextMenu).toHaveBeenCalledWith(1, 2, {
+    drillToDetail: [],
+    crossFilter: undefined,
+    drillBy: { filters: [], groupbyFieldName: 'groupby' },
+  });
+});
+
+test.each([[['category']], [['country', 'category']]])(
+  'cross-filter deselects an aggregated slice grouped by %j',
+  groupby => {
+    const setDataMask = jest.fn();
+    const props = buildProps({
+      groupby,
+      labelMap: { __other__Other: [groupby.map(() => 'SmallA')] },
+      selectedValues: { 0: '__other__Other' },
+      setDataMask,
+    });
+
+    allEventHandlers(props).click({
+      name: 'Other',
+      data: { isOther: true, selectionKey: '__other__Other' },
+    });
+
+    expect(setDataMask).toHaveBeenCalledWith({
+      extraFormData: { filters: [] },
+      filterState: { value: null, selectedValues: null },
+    });
+  },
+);
 
 test('cross-filter ignores a click with an empty name (#42340)', () => {
   const setDataMask = jest.fn();

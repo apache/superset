@@ -35,6 +35,8 @@ import transformProps, {
 } from '../../src/Pie/transformProps';
 import { EchartsPieChartProps, PieChartDataItem } from '../../src/Pie/types';
 import { LegendOrientation, LegendType } from '../../src/types';
+import { OpacityEnum } from '../../src/constants';
+import { allEventHandlers } from '../../src/utils/eventHandlers';
 import { measureTextWidth } from '../../src/utils/series';
 
 const getGraphic = (transformed: ReturnType<typeof transformProps>) =>
@@ -519,6 +521,92 @@ describe('Other category', () => {
     expect(data[3].isOther).toBe(true);
   });
 });
+
+const getOtherCollisionProps = (selectedValues?: string[]) => {
+  const setDataMask = jest.fn();
+  const transformed = transformProps(
+    new ChartProps({
+      formData: {
+        colorScheme: 'bnbColors',
+        datasource: '3__table',
+        granularity_sqla: 'ds',
+        metric: 'metric',
+        groupby: ['category'],
+        viz_type: 'pie',
+        threshold_for_other: 10,
+      } as SqlaFormData,
+      width: 800,
+      height: 600,
+      emitCrossFilters: true,
+      hooks: { setDataMask },
+      filterState: selectedValues ? { selectedValues } : {},
+      queriesData: [
+        {
+          data: [
+            // Real categories spelled like keys of the aggregated slice
+            ['__other__Other', 40],
+            ['__other____other__Other', 30],
+            ['Other', 20],
+            ['SmallA', 5],
+            ['SmallB', 5],
+          ].map(([category, metric]) => ({
+            category,
+            metric,
+            metric__contribution: Number(metric) / 100,
+          })),
+        },
+      ],
+      theme: supersetTheme,
+    }) as EchartsPieChartProps,
+  );
+  const [{ data }] = transformed.echartOptions.series as {
+    data: PieChartDataItem[];
+  }[];
+  return { transformed, data, setDataMask };
+};
+
+test.each([
+  [0, ['__other__Other']],
+  [1, ['__other____other__Other']],
+  [2, ['Other']],
+  [3, ['SmallA', 'SmallB']],
+])(
+  'pie slice %i keeps its own cross-filter identity next to the Other slice',
+  (sliceIndex, expectedCategories) => {
+    const { transformed, data, setDataMask } = getOtherCollisionProps();
+    const slice = data[sliceIndex];
+    allEventHandlers(transformed).click({ name: slice.name, data: slice });
+
+    expect(setDataMask).toHaveBeenCalledTimes(1);
+    const [{ extraFormData, filterState }] = setDataMask.mock.calls[0];
+    expect(extraFormData.filters).toEqual([
+      { col: 'category', op: 'IN', val: expectedCategories },
+    ]);
+
+    // Feeding the emitted state back in restores exactly the clicked slice
+    const restored = getOtherCollisionProps(filterState.selectedValues);
+    expect(Object.keys(restored.transformed.selectedValues)).toEqual([
+      String(sliceIndex),
+    ]);
+    expect(restored.data.map(({ itemStyle }) => itemStyle.opacity)).toEqual(
+      data.map((_, index) =>
+        index === sliceIndex
+          ? OpacityEnum.NonTransparent
+          : OpacityEnum.SemiTransparent,
+      ),
+    );
+
+    // Clicking the restored slice again clears the cross-filter
+    allEventHandlers(restored.transformed).click({
+      name: slice.name,
+      data: restored.data[sliceIndex],
+    });
+    expect(restored.setDataMask).toHaveBeenCalledWith({
+      extraFormData: { filters: [] },
+      filterState: { value: null, selectedValues: null },
+    });
+  },
+);
 
 describe('legend sorting', () => {
   const defaultFormData: SqlaFormData = {

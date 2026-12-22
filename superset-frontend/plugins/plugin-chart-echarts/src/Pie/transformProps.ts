@@ -56,7 +56,7 @@ import { defaultGrid } from '../defaults';
 import { convertInteger } from '../utils/convertInteger';
 import { getDefaultTooltip } from '../utils/tooltip';
 import { LegendOrientation, Refs } from '../types';
-import { getContributionLabel } from './utils';
+import { getContributionLabel, getSliceKey } from './utils';
 import { applyLabelOverflow } from './labelOverflow';
 
 // Upper bound for a single legend item's text, so one long name can't take a
@@ -345,6 +345,7 @@ export default function transformProps(
       return false;
     });
     const otherName = t('Other');
+    const otherKey = getSliceKey(otherName, true);
     otherTooltipData.push([
       t('Total'),
       numberFormatter(otherSum),
@@ -358,11 +359,12 @@ export default function transformProps(
           color: theme.colorText,
           opacity:
             filterState.selectedValues &&
-            !filterState.selectedValues.includes(`__other__${otherName}`)
+            !filterState.selectedValues.includes(otherKey)
               ? OpacityEnum.SemiTransparent
               : OpacityEnum.NonTransparent,
         },
         isOther: true,
+        selectionKey: otherKey,
       };
     }
   }
@@ -377,14 +379,14 @@ export default function transformProps(
       });
       return {
         ...acc,
-        [label]: groupbyLabels.map(col => datum[col] as string),
+        [getSliceKey(label)]: groupbyLabels.map(col => datum[col] as string),
       };
     },
     {},
   );
 
   if (otherDatum && otherRows.length > 0) {
-    labelMap[`__other__${otherDatum.name}`] = otherRows.map(row =>
+    labelMap[otherDatum.selectionKey] = otherRows.map(row =>
       groupbyLabels.map(col => row[col] as string),
     );
   }
@@ -409,8 +411,10 @@ export default function transformProps(
       timeFormatter: getTimeFormatter(dateFormat),
     });
 
+    const selectionKey = getSliceKey(name);
     const isFiltered =
-      filterState.selectedValues && !filterState.selectedValues.includes(name);
+      filterState.selectedValues &&
+      !filterState.selectedValues.includes(selectionKey);
     const value = datum[metricLabel];
 
     if (typeof value === 'number' || typeof value === 'string') {
@@ -422,6 +426,7 @@ export default function transformProps(
       // string when the backend serialises numeric columns as text).
       value: Number(value),
       name,
+      selectionKey,
       itemStyle: {
         color: colorFn(name, sliceId),
         opacity: isFiltered
@@ -438,8 +443,7 @@ export default function transformProps(
   const selectedValues = (filterState.selectedValues || []).reduce(
     (acc: Record<string, number>, selectedValue: string) => {
       const index = transformedData.findIndex(
-        ({ name, isOther }) =>
-          (isOther ? `__other__${name}` : name) === selectedValue,
+        ({ selectionKey }) => selectionKey === selectedValue,
       );
       return {
         ...acc,
@@ -620,7 +624,7 @@ export default function transformProps(
           backgroundColor: theme.colorBgContainer,
         },
       },
-      data: transformedData as any,
+      data: transformedData,
     },
   ];
 

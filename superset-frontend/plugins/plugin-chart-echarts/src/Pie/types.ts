@@ -116,4 +116,6 @@ export interface PieChartDataItem {
     opacity: number;
   };
   isOther?: boolean;
+  /** Key of the slice in `labelMap` and `filterState.selectedValues`. */
+  selectionKey: string;
 }
