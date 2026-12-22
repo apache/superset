@@ -277,7 +277,7 @@ jobs:
             const pr = context.payload.pull_request;
             const sha = pr.head.sha;
 
-            // Check that no other hold* labels remain on the PR. Read
+            // Check that no other hold label keeps CI cancelled. Read
             // live, like cancel-on-hold does: the event's labels are as
             // old as this run's time in the queue.
             const { data: live } = await github.rest.pulls.get({
@@ -285,7 +285,15 @@ jobs:
               repo,
               pull_number: pr.number,
             });
-            const stillHeld = live.labels.some(l => l.name.startsWith('hold'));
+            // Taking off a hold that isn't hold:audit-* re-runs CI even if
+            // audit holds stay: cancel-on-hold ignores those on a push, so
+            // it was the other hold that cancelled the runs. Taking off an
+            // audit hold waits for every hold to go.
+            const isAudit = name => name.startsWith('hold:audit-');
+            const auditRemoved = isAudit(context.payload.label.name);
+            const stillHeld = live.labels.some(({ name }) =>
+              name.startsWith('hold') && (auditRemoved || !isAudit(name))
+            );
             if (stillHeld) {
               core.info('PR still has a hold label — skipping re-run.');
               return;

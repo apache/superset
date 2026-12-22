@@ -93,6 +93,7 @@ const workflowRun = (fields = {}) => {
 // Runs one of the scripts for PR #1.
 //   labels      the PR's labels when the API is asked
 //   payload     the labels in the event payload (default: `labels`)
+//   label       the label the event is about (default: `hold!`)
 //   runs        the runs at SHA
 //   others      other open PRs, as pulls.list returns them
 //   failCancel  run id -> list of errors, one per cancel attempt
@@ -172,6 +173,7 @@ async function run(script, options) {
     runId: 2,
     payload: {
       action: options.action,
+      label: { name: options.label ?? 'hold!' },
       pull_request: {
         number: 1,
         head: { sha: SHA, ref: 'feature', repo: BASE },
@@ -472,6 +474,23 @@ test('the re-run goes by the labels on the PR, not the ones in the event', async
     runs: [cancelled],
   });
   assert.deepEqual(clear.rerun, [cancelled.id]);
+});
+
+test('hold:audit-* labels that stay do not stop the re-run when another hold comes off', async () => {
+  const cancelled = workflowRun({ status: 'completed', conclusion: 'cancelled' });
+  const unhold = (label, labels) =>
+    run(rerunScript, { action: 'unlabeled', label, labels, runs: [cancelled] });
+
+  const auditStays = await unhold('hold!', ['hold:audit-gha']);
+  assert.deepEqual(auditStays.rerun, [cancelled.id]);
+  // Another manual hold still keeps CI cancelled.
+  const manualStays = await unhold('hold!', ['hold:audit-gha', 'hold:testing!']);
+  assert.deepEqual(manualStays.rerun, []);
+  // An audit hold that comes off waits for the rest.
+  const auditOff = await unhold('hold:audit-gha', ['hold:audit-config']);
+  assert.deepEqual(auditOff.rerun, []);
+  const lastAuditOff = await unhold('hold:audit-gha', []);
+  assert.deepEqual(lastAuditOff.rerun, [cancelled.id]);
 });
 
 test('a re-run that fails fails the job, and a read-only token explains itself', async () => {
