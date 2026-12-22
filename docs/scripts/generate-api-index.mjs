@@ -247,7 +247,25 @@ curl -H "Authorization: Bearer YOUR_ACCESS_TOKEN" \\
     renderedTags.add('Security');
   }
 
-  mdx += `---\n\n### API Endpoints\n\n`;
+  // Hand-written notes that apply to many endpoints. Keep them here rather
+  // than only in api.mdx, which this script overwrites.
+  mdx += `---
+
+### Filtering list endpoints
+
+List endpoints such as \`GET /api/v1/dashboard/\` take a [Rison](https://github.com/Nanonid/rison)-encoded
+\`q\` parameter. The \`in\` operator takes a Rison list, \`!(...)\`, not a comma-separated string:
+
+\`\`\`
+/api/v1/dashboard/?q=(filters:!((col:id,opr:in,value:!(4,5,6))))
+\`\`\`
+
+All filters in \`filters\` must match: there is no way to combine filters on different columns
+with OR. URL-encode the \`q\` value when building it in code.
+
+### API Endpoints
+
+`;
 
   // Render each category group
   for (const [groupName, groupTags] of Object.entries(CATEGORY_GROUPS)) {
