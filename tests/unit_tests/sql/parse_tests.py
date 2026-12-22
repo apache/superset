@@ -10707,13 +10707,18 @@ def test_rls_subquery_predicates_lateral(sql: str, engine: str) -> None:
             "CREATE TABLE t AS VALUES ((SELECT x FROM b WHERE b.r = 1 AND b.g = 1))",
             id="ctas",
         ),
+        pytest.param(
+            "VALUES ((SELECT x FROM b))",
+            "VALUES ((SELECT x FROM b WHERE b.r = 1 AND b.g = 1))",
+            id="values",
+        ),
     ],
 )
 def test_rls_subquery_predicates_values_rows(sql: str, expected: str) -> None:
     """
     A table read by a sub-query in a ``VALUES`` row of a ``LATERAL``, an
-    ``INSERT`` or a ``CREATE TABLE ... AS`` is a sub-query read like any other,
-    so it gets ``subquery_predicates``.
+    ``INSERT``, a ``CREATE TABLE ... AS`` or a bare ``VALUES`` statement is a
+    sub-query read like any other, so it gets ``subquery_predicates``.
     """
     statement = SQLStatement(sql, "postgresql")
     assert statement.apply_rls(
