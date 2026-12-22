@@ -7478,16 +7478,16 @@ def test_advanced_data_type_filters_with_unchanged_null_semantics(
 @pytest.mark.usefixtures("advanced_data_types")
 def test_ip_not_in_cidr_range_non_null_rows_unchanged(database: Database) -> None:
     """
-    Pins the current behavior for the non-NULL rows of a CIDR-range ``NOT IN``:
-    the range conjunction ``(col > end) AND (col < start)`` can never hold, so no
-    non-NULL row matches. Only the NULL row handling is meant to change.
+    A CIDR-range ``NOT IN`` matches the non-NULL rows outside the range: the
+    range exclusion is ``(col > end) OR (col < start)``, so the rows below and
+    above ``192.168.1.0/24`` match and only the row inside the range is excluded.
     """
     flt: QueryObjectFilterClause = {
         "col": "ip",
         "op": "NOT IN",
         "val": ["192.168.1.0/24"],
     }
-    assert _states_matching_filter(database, flt) - {None} == set()
+    assert _states_matching_filter(database, flt) - {None} == {"CA", "TX"}
 
 
 @pytest.fixture
@@ -8741,3 +8741,238 @@ def test_group_others_respects_supports_offset_flag(
     # SQLite always renders OFFSET 0 after LIMIT; check the statement itself
     assert sqla_query.sqla_query._offset_clause is None, sql
     assert "OFFSET 10" not in outer_tail, sql
+
+
+def _build_sqlite_orders_table(db_path: str) -> SqlaTable:
+    import sqlite3
+
+    from superset.connectors.sqla.models import SqlaTable, SqlMetric, TableColumn
+    from superset.models.core import Database as DatabaseModel
+
+    conn = sqlite3.connect(db_path)
+    try:
+        conn.execute("CREATE TABLE orders (ds TEXT, region TEXT, amount INTEGER)")
+        conn.executemany(
+            "INSERT INTO orders VALUES (?, ?, ?)",
+            [
+                ("2026-04-25", "US", 777),  # 1 week before custom date range
+                ("2026-05-02", "US", 500),  # custom date range 2026-05-01 : 2026-05-08
+                ("2026-06-12", "US", 999),  # 1 month + 1 week before main range
+                ("2026-06-19", "US", 200),  # 1 month before main range
+                ("2026-07-12", "US", 10),  # 1 week before main range
+                ("2026-07-19", "US", 100),  # main range 2026-07-18 : 2026-07-25
+            ],
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+    sqlite_db = DatabaseModel(
+        database_name="tmp_sqlite_offsets",
+        sqlalchemy_uri=f"sqlite:///{db_path}",
+    )
+    return SqlaTable(
+        id=1,
+        table_name="orders",
+        database=sqlite_db,
+        columns=[
+            TableColumn(column_name="ds", type="DATE", is_dttm=True),
+            TableColumn(column_name="region", type="TEXT", is_dttm=False),
+        ],
+        metrics=[SqlMetric(metric_name="sales", expression="SUM(amount)")],
+        main_dttm_col="ds",
+    )
+
+
+@pytest.mark.parametrize("granularity", ["ds", None])
+def test_processing_time_offsets_multiple_relative_offsets_do_not_compound(
+    tmp_path: Any,
+    granularity: str | None,
+) -> None:
+    """Each relative offset shifts the original filter independently."""
+    from unittest.mock import Mock
+
+    from superset.common.chart_data import ChartDataResultType
+    from superset.common.query_object_factory import QueryObjectFactory
+
+    tbl = _build_sqlite_orders_table(str(tmp_path / "orders.db"))
+    factory = QueryObjectFactory(
+        app_configurations={"ROW_LIMIT": 100},
+        _datasource_dao=Mock(get_datasource=Mock(return_value=tbl)),
+    )
+    original_filter = [
+        {
+            "col": "ds",
+            "op": FilterOperator.TEMPORAL_RANGE,
+            "val": "2026-07-18 : 2026-07-25",
+        }
+    ]
+    qo = factory.create(
+        parent_result_type=ChartDataResultType.FULL,
+        datasource={"type": "table", "id": 1},
+        granularity=granularity,
+        columns=["region"],
+        metrics=["sales"],
+        filters=copy.deepcopy(original_filter),
+        time_offsets=["1 week ago", "1 month ago"],
+    )
+
+    main_result = tbl.query(qo.to_dict())
+    offsets_result = tbl.processing_time_offsets(main_result.df.copy(), qo)
+    records = offsets_result["df"].to_dict(orient="records")
+
+    assert records == [
+        {
+            "region": "US",
+            "sales": 100,
+            "sales__1 week ago": 10,
+            "sales__1 month ago": 200,
+        }
+    ]
+    assert qo.filter == original_filter
+
+
+@with_feature_flags(DATE_RANGE_TIMESHIFTS_ENABLED=True)
+def test_processing_time_offsets_mixed_date_range_and_relative_stay_independent(
+    tmp_path: Any,
+) -> None:
+    """A preceding date-range offset must not alter a later relative offset."""
+    from unittest.mock import Mock
+
+    from superset.common.chart_data import ChartDataResultType
+    from superset.common.query_object_factory import QueryObjectFactory
+
+    tbl = _build_sqlite_orders_table(str(tmp_path / "orders.db"))
+    factory = QueryObjectFactory(
+        app_configurations={"ROW_LIMIT": 100},
+        _datasource_dao=Mock(get_datasource=Mock(return_value=tbl)),
+    )
+    qo = factory.create(
+        parent_result_type=ChartDataResultType.FULL,
+        datasource={"type": "table", "id": 1},
+        granularity="ds",
+        columns=["region"],
+        metrics=["sales"],
+        filters=[
+            {
+                "col": "ds",
+                "op": FilterOperator.TEMPORAL_RANGE,
+                "val": "2026-07-18 : 2026-07-25",
+            }
+        ],
+        time_offsets=["2026-05-01 : 2026-05-08", "1 week ago"],
+    )
+
+    main_result = tbl.query(qo.to_dict())
+    offsets_result = tbl.processing_time_offsets(main_result.df.copy(), qo)
+    records = offsets_result["df"].to_dict(orient="records")
+
+    assert records == [
+        {
+            "region": "US",
+            "sales": 100,
+            "sales__2026-05-01 : 2026-05-08": 500,
+            "sales__1 week ago": 10,
+        }
+    ]
+
+
+@with_feature_flags(DATE_RANGE_TIMESHIFTS_ENABLED=True)
+def test_processing_time_offsets_date_range_does_not_drop_secondary_temporal_filter(
+    database: Database,
+) -> None:
+    """Date-range filter replacement keeps temporal filters for later offsets."""
+    from datetime import timedelta
+    from unittest.mock import Mock
+
+    import pandas as pd
+
+    from superset.common.chart_data import ChartDataResultType
+    from superset.common.query_object_factory import QueryObjectFactory
+    from superset.connectors.sqla.models import SqlaTable, SqlMetric, TableColumn
+    from superset.models.helpers import QueryResult
+
+    tbl = SqlaTable(
+        id=1,
+        database=database,
+        table_name="events",
+        columns=[
+            TableColumn(column_name="ds", is_dttm=True, type="TIMESTAMP"),
+            TableColumn(column_name="updated_at", is_dttm=True, type="TIMESTAMP"),
+        ],
+        metrics=[SqlMetric(metric_name="sales", expression="COUNT(*)")],
+        main_dttm_col="ds",
+    )
+    factory = QueryObjectFactory(
+        app_configurations={"ROW_LIMIT": 100},
+        _datasource_dao=Mock(get_datasource=Mock(return_value=tbl)),
+    )
+    qo = factory.create(
+        parent_result_type=ChartDataResultType.FULL,
+        datasource={"type": "table", "id": 1},
+        columns=[
+            {
+                "label": "ds",
+                "sqlExpression": "ds",
+                "columnType": "BASE_AXIS",
+                "timeGrain": "P1D",
+            }
+        ],
+        metrics=["sales"],
+        filters=[
+            {
+                "col": "ds",
+                "op": FilterOperator.TEMPORAL_RANGE,
+                "val": "2026-07-18 : 2026-07-25",
+            },
+            {
+                "col": "updated_at",
+                "op": FilterOperator.TEMPORAL_RANGE,
+                "val": "2026-07-01 : 2026-08-01",
+            },
+        ],
+        time_offsets=["2026-05-01 : 2026-05-08", "1 week ago"],
+    )
+
+    main_df = pd.DataFrame(
+        {"ds": pd.date_range("2026-07-18", periods=2, freq="D"), "sales": [1, 2]}
+    )
+    captured_filters: list[list[dict[str, Any]]] = []
+
+    def stub_query(qo_dict: dict[str, Any]) -> QueryResult:
+        captured_filters.append(copy.deepcopy(qo_dict["filter"]))
+        return QueryResult(
+            df=pd.DataFrame(
+                {
+                    "ds": pd.date_range("2026-07-11", periods=2, freq="D"),
+                    "sales": [3, 4],
+                }
+            ),
+            query="SELECT 1",
+            duration=timedelta(0),
+            sql_shifted_temporal_labels=set(),
+        )
+
+    with patch.object(tbl, "query", side_effect=stub_query):
+        tbl.processing_time_offsets(main_df, qo)
+
+    assert len(captured_filters) == 2
+    assert captured_filters[0] == [
+        {
+            "col": "ds",
+            "op": FilterOperator.TEMPORAL_RANGE,
+            "val": "2026-05-01 00:00:00 : 2026-05-08 00:00:00",
+        }
+    ]
+    assert captured_filters[1] == [
+        {
+            "col": "ds",
+            "op": FilterOperator.TEMPORAL_RANGE,
+            "val": "2026-07-11 00:00:00 : 2026-07-18 00:00:00",
+        },
+        {
+            "col": "updated_at",
+            "op": FilterOperator.TEMPORAL_RANGE,
+            "val": "2026-07-01 : 2026-08-01",
+        },
+    ]
