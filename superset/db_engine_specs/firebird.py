@@ -90,7 +90,7 @@ class FirebirdEngineSpec(BaseEngineSpec):
 
     @classmethod
     def epoch_to_dttm(cls) -> str:
-        return "DATEADD(second, {col}, CAST('00:00:00' AS TIMESTAMP))"
+        return "DATEADD(second, {col}, CAST('1970-01-01 00:00:00' AS TIMESTAMP))"
 
     @classmethod
     def convert_dttm(

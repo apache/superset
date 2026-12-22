@@ -80,7 +80,7 @@ def test_epoch_to_dttm() -> None:
 
     assert (
         FirebirdEngineSpec.epoch_to_dttm().format(col="timestamp_column")
-        == "DATEADD(second, timestamp_column, CAST('00:00:00' AS TIMESTAMP))"
+        == "DATEADD(second, timestamp_column, CAST('1970-01-01 00:00:00' AS TIMESTAMP))"
     )
 
 
