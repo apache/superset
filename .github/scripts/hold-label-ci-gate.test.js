@@ -200,6 +200,7 @@ test('a hold label added by hand cancels the active runs in one pass', async () 
   const gate = workflowRun({ path: '.github/workflows/hold-label-ci-gate.yml' });
   const log = await run(cancelScript, {
     action: 'labeled',
+    label: 'hold:audit-gha',
     labels: ['hold:audit-gha'],
     runs: [frontend, rerunByHand, finished, labeler, gate],
   });
@@ -214,6 +215,17 @@ test('nothing is cancelled when the hold is already off the PR', async () => {
     labels: [],
     payload: ['hold!'],
     runs: [workflowRun()],
+  });
+  assert.deepEqual(log.cancelled, []);
+});
+
+test('a label run that starts after its hold came off leaves the re-run alone', async () => {
+  const rerun = workflowRun({ status: 'in_progress', run_attempt: 2 });
+  const log = await run(cancelScript, {
+    action: 'labeled',
+    label: 'hold!',
+    labels: ['hold:audit-gha'],
+    runs: [rerun],
   });
   assert.deepEqual(log.cancelled, []);
 });

@@ -97,7 +97,14 @@ jobs:
                 repo,
                 pull_number: pr.number,
               });
-              return data.labels.map(l => l.name).filter(isGateHold);
+              const names = data.labels.map(l => l.name);
+              // On a label event, act only while that label is still on
+              // the PR: a run that waited in the queue past its unhold must
+              // not cancel what the unhold re-ran.
+              if (!onPush && !names.includes(context.payload.label.name)) {
+                return [];
+              }
+              return names.filter(isGateHold);
             }
 
             // The wiki labeler trigger starts the run that turns the
@@ -287,8 +294,10 @@ jobs:
             });
             // Taking off a hold that isn't hold:audit-* re-runs CI even if
             // audit holds stay: cancel-on-hold ignores those on a push, so
-            // it was the other hold that cancelled the runs. Taking off an
-            // audit hold waits for every hold to go.
+            // it was the other hold that cancelled the runs (or an audit
+            // hold added by hand, whose runs the next push would start
+            // again anyway). Taking off an audit hold waits for every hold
+            // to go.
             const isAudit = name => name.startsWith('hold:audit-');
             const auditRemoved = isAudit(context.payload.label.name);
             const stillHeld = live.labels.some(({ name }) =>
