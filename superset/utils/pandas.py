@@ -19,6 +19,18 @@
 import pandas as pd
 
 
+class AmbiguousDatetimeFormatError(ValueError):
+    """
+    Raised when values fit both a month-first and a day-first format.
+
+    :param formats: The formats that fit, month-first before day-first
+    """
+
+    def __init__(self, formats: list[str]) -> None:
+        super().__init__(f"Values fit more than one datetime format: {formats}")
+        self.formats = formats
+
+
 def detect_datetime_format(
     series: pd.Series,
     sample_size: int = 100,
@@ -34,9 +46,11 @@ def detect_datetime_format(
     :param series: The pandas Series to analyze
     :param sample_size: Number of rows to sample for format detection
     :param allow_ambiguous: Whether to return the month-first format when the
-        whole series fits both. Pass False to get None instead, for example
+        whole series fits both. Pass False to raise instead, for example
         before storing the format for values that are not known yet.
     :return: Detected format string or None if no consistent format found
+    :raises AmbiguousDatetimeFormatError: If the whole series fits both formats
+        and allow_ambiguous is False
     """
     # Most common formats first for performance
     common_formats = [
@@ -75,6 +89,9 @@ def detect_datetime_format(
             pd.to_datetime(test_sample, format=fmt, errors="raise")
             # If successful, verify on larger sample
             pd.to_datetime(sample, format=fmt, errors="raise")
+            # Only month-first and day-first formats can both fit the same values
+            if not fmt.startswith(("%m", "%d")):
+                return fmt
             matches.append(fmt)
         except (ValueError, TypeError):
             continue
@@ -92,4 +109,7 @@ def detect_datetime_format(
         most_parsed = max(parsed.values())
         matches = [fmt for fmt in matches if parsed[fmt] == most_parsed]
 
-    return matches[0] if len(matches) == 1 or allow_ambiguous else None
+    if len(matches) > 1 and not allow_ambiguous:
+        raise AmbiguousDatetimeFormatError(matches)
+
+    return matches[0]

@@ -25,6 +25,7 @@ import pytest
 
 from superset.connectors.sqla.models import SqlaTable, TableColumn
 from superset.datasets.datetime_format_detector import DatetimeFormatDetector
+from superset.utils.pandas import AmbiguousDatetimeFormatError
 
 
 @pytest.fixture
@@ -109,14 +110,70 @@ def test_detect_column_format_success(
 def test_detect_column_format_ambiguous_day_month_order(
     mock_dataset: MagicMock, mock_column: MagicMock
 ) -> None:
-    """A sample that fits both month-first and day-first stores no format."""
+    """A sample that fits both month-first and day-first is not a failure."""
     mock_dataset.database.get_df.return_value = pd.DataFrame(
         {"date_column": ["01/02/2026", "02/02/2026"]}
     )
 
     detector = DatetimeFormatDetector(sample_size=100)
 
-    assert detector.detect_column_format(mock_dataset, mock_column) is None
+    with pytest.raises(AmbiguousDatetimeFormatError):
+        detector.detect_column_format(mock_dataset, mock_column)
+
+
+@pytest.mark.parametrize(
+    "stored,expected",
+    [
+        # Nothing stored: the guess is not stored either
+        (None, None),
+        # May have been a guess
+        ("%m/%d/%Y", None),
+        # Doesn't fit the sample
+        ("%Y-%m-%d", None),
+        ("%d-%m-%Y", None),
+        # Only stored when month-first didn't fit
+        ("%d/%m/%Y", "%d/%m/%Y"),
+    ],
+)
+def test_detect_all_formats_force_ambiguous(
+    mock_dataset: MagicMock,
+    mock_column: MagicMock,
+    stored: str | None,
+    expected: str | None,
+) -> None:
+    """A forced run clears a stored format that an ambiguous sample can't confirm."""
+    mock_column.datetime_format = stored
+    mock_dataset.columns = [mock_column]
+    mock_dataset.database.get_df.return_value = pd.DataFrame(
+        {"date_column": ["01/02/2026", "02/02/2026"]}
+    )
+
+    results = DatetimeFormatDetector().detect_all_formats(mock_dataset, force=True)
+
+    assert mock_column.datetime_format == expected
+    assert results == {"date_column": expected}
+
+
+@pytest.mark.parametrize(
+    "query_result",
+    [
+        Exception("connection lost"),
+        [pd.DataFrame({"date_column": []})],
+        [pd.DataFrame({"date_column": ["n/a", "unknown"]})],
+    ],
+    ids=["query failed", "no rows", "no format fits"],
+)
+def test_detect_all_formats_force_keeps_format_without_result(
+    mock_dataset: MagicMock, mock_column: MagicMock, query_result: Any
+) -> None:
+    """A forced run that detects nothing leaves the stored format alone."""
+    mock_column.datetime_format = "%m/%d/%Y"
+    mock_dataset.columns = [mock_column]
+    mock_dataset.database.get_df.side_effect = query_result
+
+    DatetimeFormatDetector().detect_all_formats(mock_dataset, force=True)
+
+    assert mock_column.datetime_format == "%m/%d/%Y"
 
 
 def test_detect_column_format_non_temporal(

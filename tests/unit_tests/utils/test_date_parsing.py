@@ -18,6 +18,7 @@
 
 import warnings
 from datetime import datetime
+from unittest.mock import patch
 
 import pandas as pd
 import pytest
@@ -25,7 +26,10 @@ import pytz
 
 from superset.utils.core import DateColumn, normalize_dttm_col
 from superset.utils.dates import datetime_to_epoch
-from superset.utils.pandas import detect_datetime_format
+from superset.utils.pandas import (
+    AmbiguousDatetimeFormatError,
+    detect_datetime_format,
+)
 
 
 def capture_warnings(func, *args, **kwargs):
@@ -180,12 +184,24 @@ def test_detect_datetime_format_settles_day_month_order(
 
 
 def test_detect_datetime_format_disallow_ambiguous() -> None:
-    """No format is returned for a series that fits both orders."""
+    """A series that fits both orders raises instead of returning a guess."""
     ambiguous = pd.Series(["01/02/2026", "03/04/2026"])
-    assert detect_datetime_format(ambiguous, allow_ambiguous=False) is None
+    with pytest.raises(AmbiguousDatetimeFormatError) as excinfo:
+        detect_datetime_format(ambiguous, allow_ambiguous=False)
+    assert excinfo.value.formats == ["%m/%d/%Y", "%d/%m/%Y"]
 
     day_first = pd.Series(["01/02/2026", "13/02/2026"])
     assert detect_datetime_format(day_first, allow_ambiguous=False) == "%d/%m/%Y"
+
+
+def test_detect_datetime_format_stops_at_unambiguous_match() -> None:
+    """A format that no other format overlaps with ends the search."""
+    series = pd.Series(["2026-01-02", "2026-01-03"])
+    with patch("superset.utils.pandas.pd.to_datetime", wraps=pd.to_datetime) as parse:
+        assert detect_datetime_format(series) == "%Y-%m-%d"
+
+    tried = {call.kwargs["format"] for call in parse.call_args_list}
+    assert tried == {"%Y-%m-%d %H:%M:%S", "%Y-%m-%d"}
 
 
 def test_normalize_dttm_col_day_first_year() -> None:
