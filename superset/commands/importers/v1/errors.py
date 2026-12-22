@@ -364,7 +364,7 @@ def _asset_error(
     # 4xx cases are expected user/permission/config errors already surfaced
     # with actionable text below; only genuinely unexpected failures (5xx)
     # need ERROR-level logging, since that's what external log-based alerting
-    # (e.g. Sentry's logging integration) treats as a reportable event. The
+    # (e.g. an error monitor's log handler) treats as a reportable event. The
     # exception is a 4xx whose cause is server-side (pool exhaustion, or an
     # unclassified database error): the client text is kept, but it is logged
     # at ERROR so it stays visible to that alerting.

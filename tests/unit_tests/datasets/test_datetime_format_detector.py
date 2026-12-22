@@ -140,7 +140,7 @@ def test_detect_column_format_error_handling(
     A failure while querying the target database (bad connection config,
     transient outage, permission errors, etc.) is expected and already
     fully handled -- it must not be captured as an ERROR-level exception,
-    since that floods Sentry with noise for every sample query a
+    since that floods error monitoring with noise for every sample query a
     misconfigured/unreachable database rejects.
     """
     # Simulate database error
