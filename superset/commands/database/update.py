@@ -80,20 +80,7 @@ class UpdateDatabaseCommand(BaseCommand):
 
         self.validate()
 
-        if "masked_encrypted_extra" in self._properties:
-            # unmask ``encrypted_extra``
-            self._properties["encrypted_extra"] = (
-                self._model.db_engine_spec.unmask_encrypted_extra(
-                    self._model.encrypted_extra,
-                    self._properties.pop("masked_encrypted_extra"),
-                )
-            )
-
-            # Depending on the changes to the OAuth2 configuration we may need to purge
-            # existing personal tokens.
-            self._handle_oauth2()
-        elif self._auth_parameters:
-            self._apply_auth_parameters(self._auth_parameters)
+        self._update_credentials()
 
         # The DAO updates the model in place, so compare settings before applying them.
         can_skip_failed_sync = self._can_skip_failed_sync()
@@ -308,6 +295,23 @@ class UpdateDatabaseCommand(BaseCommand):
     def validate(self) -> None:
         if self._model:
             self._check_no_unsafe_secret_rebind()
+
+    def _update_credentials(self) -> None:
+        assert self._model is not None
+        if "masked_encrypted_extra" in self._properties:
+            # unmask ``encrypted_extra``
+            self._properties["encrypted_extra"] = (
+                self._model.db_engine_spec.unmask_encrypted_extra(
+                    self._model.encrypted_extra,
+                    self._properties.pop("masked_encrypted_extra"),
+                )
+            )
+
+            # Depending on the changes to the OAuth2 configuration we may need to purge
+            # existing personal tokens.
+            self._handle_oauth2()
+        elif self._auth_parameters:
+            self._apply_auth_parameters(self._auth_parameters)
 
     def _apply_auth_parameters(self, parameters: dict[str, Any]) -> None:
         """
