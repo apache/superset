@@ -863,6 +863,11 @@ DEFAULT_FEATURE_FLAGS: dict[str, bool] = {
     # Shows the Tree query mode in Table V2 (AG Grid table)
     # @lifecycle: development
     "TABLE_V2_TREE_MODE_ENABLED": False,
+    # Enforce the time range limits (see TIME_RANGE_LIMITS_GLOBAL) on
+    # chart data queries
+    # @lifecycle: development
+    # @docs: https://superset.apache.org/admin-docs/configuration/time-range-limits
+    "TIME_RANGE_LIMITS": False,
     # Enables chart and dashboard version history panels and their supporting
     # API endpoints.
     # History only accrues while ``ENABLE_VERSIONING_CAPTURE`` is also on;
@@ -927,7 +932,7 @@ DEFAULT_FEATURE_FLAGS: dict[str, bool] = {
     # @docs: https://superset.apache.org/user-docs/databases/supported/superset-meta-database
     "ENABLE_SUPERSET_META_DB": False,
     # Enable query cost estimation.
-    # Supported in Presto, Postgres, BigQuery, Oracle, and Snowflake.
+    # Supported in Presto, Postgres, BigQuery, Oracle, Snowflake, and Redshift.
     # Requires `cost_estimate_enabled: true` in database `extra` attribute.
     # @lifecycle: testing
     "ESTIMATE_QUERY_COST": False,
@@ -3257,6 +3262,13 @@ SEMANTIC_LAYER_DOCUMENTATION_URL: str | None = None
 # the query issue time.
 DEFAULT_RELATIVE_START_TIME = "today"
 DEFAULT_RELATIVE_END_TIME = "today"
+
+# Global time range limits, enforced with the TIME_RANGE_LIMITS feature flag.
+# Dataset extra and dashboard json_metadata can tighten them via time_range_limits.
+# Use schema_version=1 and max_span, max_look_back, max_look_forward rules; each is
+# None or {"quantity": int, "time_grain": str}. Invalid policies fail queries closed.
+# Configuration and rule formulas: docs/admin_docs/configuration/time-range-limits.mdx
+TIME_RANGE_LIMITS_GLOBAL: dict[str, Any] | None = None
 
 # Configure which SQL validator to use for each engine
 SQL_VALIDATORS_BY_ENGINE = {

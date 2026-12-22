@@ -164,13 +164,11 @@ test('should switch between edit and preview modes', async () => {
 
   expect(await screen.findByRole('textbox')).toBeInTheDocument();
 
-  // Find and click edit dropdown by role
   const editButton = screen.getByRole('button', { name: /edit/i });
   await act(async () => {
     fireEvent.click(editButton);
   });
 
-  // Click preview option in dropdown
   const previewOption = await screen.findByText(/preview/i);
   await act(async () => {
     fireEvent.click(previewOption);
@@ -199,7 +197,6 @@ test('should call updateComponents when switching from edit to preview with chan
     fireEvent.click(markdownHolder);
   });
 
-  // Wait for the editor textarea to appear
   const editor = await screen.findByRole('textbox');
 
   // Change content
@@ -207,7 +204,6 @@ test('should call updateComponents when switching from edit to preview with chan
     fireEvent.change(editor, { target: { value: mockCode } });
   });
 
-  // Click the Edit dropdown button
   const editDropdown = screen.getByText('Edit');
   await act(async () => {
     fireEvent.click(editDropdown);
@@ -395,7 +391,6 @@ test('should re-enter edit mode on a single click after clicking outside', async
     'dashboard-component-chart-holder',
   );
 
-  // Click to enter edit mode
   await userEvent.click(markdownContainer);
   expect(await screen.findByRole('textbox')).toBeInTheDocument();
 

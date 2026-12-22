@@ -18,7 +18,7 @@
  */
 import { useEffect } from 'react';
 import { useDispatch, useStore } from 'react-redux';
-import isEqual from 'lodash/isEqual';
+import { isEqual } from 'lodash-es';
 import { t } from '@apache-superset/core/translation';
 import {
   addSuccessToast,
