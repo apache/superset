@@ -20,6 +20,7 @@ import {
   AppSection,
   Behavior,
   ChartProps,
+  DataMask,
   DataRecord,
   FilterState,
   JsonObject,
@@ -76,6 +77,7 @@ export type PluginFilterSelectProps = PluginFilterStylesProps & {
   inputRef?: RefObject<any>;
   filterBarOrientation?: FilterBarOrientation;
   isOverflowingFilterBar?: boolean;
+  restoredDataMask?: DataMask;
   clearAllTrigger?: Record<string, boolean>;
   cascadeReinitPending?: number;
   cascadeReinitTrigger?: number;
