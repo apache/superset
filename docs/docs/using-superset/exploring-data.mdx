@@ -609,6 +609,9 @@ With a dataset timezone set:
 - Time range boundaries without an explicit UTC offset, such as `Last week` or
   `2024-03-01 : 2024-04-01`, are read as local times in that zone and converted
   to UTC before they are compared with the stored values.
+- Relative ranges such as `Current day`, `Last week` or `now` are resolved on
+  that zone's clock, so "today" is the local date even when the server's date
+  has already changed.
 - Timestamps in the results are shown in that zone. Values stored without a
   timezone are treated as UTC.
 - Charts with a time grain still group in UTC, and only the bucket labels move

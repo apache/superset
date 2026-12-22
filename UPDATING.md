@@ -24,6 +24,16 @@ assists people when migrating to a new version.
 
 ## Next
 
+- [48373](https://github.com/apache/superset/pull/48373): On a dataset with a
+  timezone (`"timezone"` in its extra settings), relative time ranges such as
+  `Current day`, `Last week` or `now` are now resolved on that timezone's clock
+  instead of the server's, before the bounds are converted to UTC. Before, the
+  server's date and time were read as the dataset's local ones. So during the
+  hours when the dataset's date differs from the server's, saved charts returned
+  the wrong day's rows, and ranges ending at `now` were shifted by the zone's UTC
+  offset. In those hours, such charts now return different rows than before.
+  Time comparisons and time range limits use the same clock. Datasets without a
+  timezone are unaffected.
 - [47805](https://github.com/apache/superset/pull/47805): An overwrite import
   that changes a database's OAuth2 endpoints (authorization request, token
   request or redirect URI) while leaving the client secret masked is now
