@@ -100,13 +100,18 @@ def calculate_database_breakdown(
     time_metrics: Dict[str, Dict[str, int]],
     dao_classes: Dict[str, Any],
 ) -> DatabaseBreakdown:
-    """Calculate database type breakdown."""
+    """Calculate database type breakdown.
+
+    The query goes through the DAO's base filter, so ``by_type`` covers the same
+    databases as ``total_databases``.
+    """
     try:
         from superset.extensions import db
         from superset.models.core import Database
 
-        db_types = db.session.query(
-            Database.database_name, Database.sqlalchemy_uri
+        database_dao = dao_classes["databases"]
+        db_types = database_dao._apply_base_filter(  # pylint: disable=protected-access
+            db.session.query(Database.database_name, Database.sqlalchemy_uri)
         ).all()
 
         type_counts: Dict[str, int] = {}

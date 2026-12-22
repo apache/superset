@@ -32,7 +32,7 @@ import msgpack
 from celery.exceptions import SoftTimeLimitExceeded
 from flask import current_app as app, has_app_context, has_request_context
 from flask_babel import gettext as __
-from sqlalchemy.exc import PendingRollbackError
+from sqlalchemy.exc import InvalidRequestError, PendingRollbackError
 
 from superset import (
     db,
@@ -381,6 +381,8 @@ def _execute_query(
     """Run a statement inside the engine's interruption-safe cursor scope."""
     database = query.database
     db_engine_spec = database.db_engine_spec
+    # Read now: once the row is deleted, even `query.id` can't be loaded.
+    query_id = query.id
     try:
         log_query = app.config["QUERY_LOGGER"]
         if log_query:
@@ -456,7 +458,17 @@ def _execute_query(
     except Exception as ex:
         # query is stopped in another thread/worker
         # stopping raises expected exceptions which we should skip
-        refresh_query_recovering_session(query)
+        try:
+            refresh_query_recovering_session(query)
+        except InvalidRequestError:
+            # Removing a running query from SQL Lab stops it, then deletes the
+            # row, so a row that's gone was stopped too.
+            if (
+                db.session.query(Query.id).filter_by(id=query_id).one_or_none()
+                is not None
+            ):
+                raise
+            raise SqlLabQueryStoppedException() from ex
         if query.status == QueryStatus.STOPPED:
             raise SqlLabQueryStoppedException() from ex
 

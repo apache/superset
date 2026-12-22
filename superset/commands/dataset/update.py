@@ -50,7 +50,11 @@ from superset.commands.dataset.exceptions import (
     TemplateParamsInvalidValidationError,
 )
 from superset.commands.utils import compute_subjects, raise_if_managed_externally
-from superset.connectors.sqla.models import SqlaTable, validate_stored_expression
+from superset.connectors.sqla.models import (
+    MAIN_DTTM_COL_CLEARED_KEY,
+    SqlaTable,
+    validate_stored_expression,
+)
 from superset.connectors.sqla.partition_mapping import (
     follow_partition_column_renames,
     is_unfinished,
@@ -82,6 +86,7 @@ from superset.time_range_limits.policy import (
     TIME_RANGE_LIMITS_KEY,
     validate_extra_time_range_limits,
 )
+from superset.utils import json
 from superset.utils.decorators import on_error, transaction
 
 logger = logging.getLogger(__name__)
@@ -196,6 +201,71 @@ class UpdateDatasetCommand(UpdateMixin, BaseCommand):
 
         if exceptions:
             raise DatasetInvalidError(exceptions=exceptions)
+
+        self._mark_cleared_main_dttm_col()
+
+    def _mark_cleared_main_dttm_col(self) -> None:
+        """
+        Record an explicit clear of the default datetime column in ``extra``.
+
+        A cleared default and one that was never set are both stored as NULL, so
+        without a marker the next metadata sync would pick a date column again.
+        The marker is merged into the ``extra`` this request sends (or the
+        stored one), never replacing its other keys. Setting a column again
+        removes it. Saving NULL over NULL is not a clear: the editor echoes the
+        field back on every save. It does keep an existing marker when the
+        request replaces ``extra``, including a request that sends ``extra``
+        without ``main_dttm_col``. An ``extra`` that isn't a JSON object can't
+        hold the marker: it is saved as sent, and a warning is logged.
+
+        The marker is managed by the server: removing it from ``extra`` by hand
+        while the column is still empty has no effect, since the next save
+        that carries ``extra`` writes it back.
+        """
+        assert self._model
+        if "main_dttm_col" not in self._properties and "extra" not in self._properties:
+            return
+        stored_extra = self._model.extra_dict
+        if not isinstance(stored_extra, dict):
+            stored_extra = {}
+        # A request without main_dttm_col keeps the stored one.
+        cleared = not self._properties.get("main_dttm_col", self._model.main_dttm_col)
+        if cleared and not self._model.main_dttm_col:
+            # Already cleared (or never set): only carry an existing marker
+            # into an `extra` the request replaces.
+            if "extra" not in self._properties or not stored_extra.get(
+                MAIN_DTTM_COL_CLEARED_KEY
+            ):
+                return
+
+        extra = self._extra_to_store(stored_extra)
+        if not isinstance(extra, dict):
+            if cleared:
+                logger.warning(
+                    "The extra sent for dataset %s is not a JSON object, so it "
+                    "can't record that the default datetime column was cleared; "
+                    "the next metadata sync may set one again",
+                    self._model_id,
+                )
+            return
+
+        if cleared:
+            extra[MAIN_DTTM_COL_CLEARED_KEY] = True
+        elif extra.pop(MAIN_DTTM_COL_CLEARED_KEY, None) is None:
+            return
+        self._properties["extra"] = json.dumps(extra)
+
+    def _extra_to_store(self, stored_extra: dict[str, Any]) -> Any:
+        """
+        The ``extra`` the dataset has after this request: the parsed one it sends
+        (None if that isn't valid JSON), or a copy of the stored one.
+        """
+        if "extra" not in self._properties:
+            return dict(stored_extra)
+        try:
+            return json.loads(self._properties["extra"] or "{}")
+        except (TypeError, json.JSONDecodeError):
+            return None
 
     def _validate_time_range_limits(self, exceptions: list[ValidationError]) -> None:
         if "extra" not in self._properties:

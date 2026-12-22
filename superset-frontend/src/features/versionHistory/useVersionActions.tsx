@@ -22,6 +22,7 @@ import { useAppDispatch } from 'src/views/store';
 import { t } from '@apache-superset/core/translation';
 import { useToasts } from 'src/components/MessageToasts/withToasts';
 import { getClientErrorObject } from '@superset-ui/core';
+import { Modal } from '@superset-ui/core/components';
 import {
   closeOpenedTab,
   navigateOpenedTab,
@@ -41,7 +42,9 @@ import {
 } from './api';
 import {
   clearVersionPreview,
+  selectVersionEtag,
   selectVersionSessionLog,
+  versionActivityStale,
   versionRestored,
   type VersionHistoryRootState,
 } from './reducer';
@@ -120,6 +123,12 @@ export function useVersionActions(
   const [isCreating, setIsCreating] = useState(false);
   const [forkAdjust, setForkAdjust] = useState<DashboardForkAdjust | null>(
     null,
+  );
+  const [modal, contextHolder] = Modal.useModal();
+  // The live version the history was read against; the server refuses the
+  // restore with 412 if the entity has moved on since.
+  const etag = useSelector<VersionHistoryRootState, string | undefined>(state =>
+    selectVersionEtag(state, uuid),
   );
 
   // A restore rehydrates the page from the server, which silently wipes
@@ -219,6 +228,7 @@ export function useVersionActions(
         entityType,
         uuid,
         restoreTarget.versionUuid,
+        etag,
       );
       // Stop live color writes as soon as the restore succeeds. The activity
       // read below only determines which confirmation to show.
@@ -245,6 +255,29 @@ export function useVersionActions(
       }
       setRestoreTarget(null);
     } catch (error) {
+      if ((error as Response)?.status === 412) {
+        // A save landed after the history was loaded: another user, another
+        // tab, or a write from this page that doesn't refresh the history
+        // (the dashboard publish toggle). Reload the history so the label
+        // and the ETag a retry sends are current. The 412's own ETag is not
+        // adopted, or a blind retry would overwrite the save just reported.
+        setRestoreTarget(null);
+        dispatch(versionActivityStale(uuid));
+        modal.error({
+          title:
+            entityType === 'chart'
+              ? t('Chart changed since you opened it')
+              : t('Dashboard changed since you opened it'),
+          okButtonProps: { danger: true, className: 'btn-danger' },
+          content: t(
+            'This was saved after the version history loaded, so the ' +
+              'restore was cancelled to keep that save. Reopen or refresh ' +
+              'the version history to see the latest version, then choose ' +
+              'the version to restore again.',
+          ),
+        });
+        return;
+      }
       const { error: errMsg } = await getClientErrorObject(error);
       addDangerToast(
         errMsg
@@ -262,8 +295,10 @@ export function useVersionActions(
     addWarningToast,
     dispatch,
     entityType,
+    etag,
     hasUnsavedChanges,
     latestTransactionId,
+    modal,
     restoreTarget,
     uuid,
   ]);
@@ -398,15 +433,18 @@ export function useVersionActions(
   }, []);
 
   const restoreModal = (
-    <RestoreConfirmModal
-      key={`${entityType}:${uuid}:${restoreTarget?.versionUuid ?? ''}`}
-      entityType={entityType}
-      entityUuid={uuid}
-      target={restoreTarget}
-      isRestoring={isRestoring}
-      onCancel={cancelRestore}
-      onConfirm={confirmRestore}
-    />
+    <>
+      <RestoreConfirmModal
+        key={`${entityType}:${uuid}:${restoreTarget?.versionUuid ?? ''}`}
+        entityType={entityType}
+        entityUuid={uuid}
+        target={restoreTarget}
+        isRestoring={isRestoring}
+        onCancel={cancelRestore}
+        onConfirm={confirmRestore}
+      />
+      {contextHolder}
+    </>
   );
 
   const refreshAdjustModal = forkAdjust ? (
