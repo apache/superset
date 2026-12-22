@@ -681,11 +681,13 @@ FROM apache/superset:7.0.0-lean
 # from a release before 7.0.0, so install it from the Superset source shipped in
 # /app. `-e` keeps the image's editable install. The dependencies (fastmcp, mcp,
 # authlib, httpx, ...) resolve to the newest versions the image's own Superset
-# allows at build time; pin them yourself if you need reproducible builds. The
-# default image (e.g. apache/superset:7.0.0) already has the extra and doesn't
-# need this step.
+# allows at build time; pin them yourself if you need reproducible builds.
+# The lean images also have no metadata database driver; `postgres` adds the
+# psycopg2 driver for the postgresql:// URI in superset_config.py. The default
+# image (e.g. apache/superset:7.0.0) already has both extras and doesn't need
+# this step.
 USER root
-RUN uv pip install -e "/app[fastmcp]"
+RUN uv pip install -e "/app[fastmcp,postgres]"
 USER superset
 
 # Copy production config
