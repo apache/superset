@@ -112,7 +112,7 @@ dashboard viewer assignments, you do not need to set `PUBLIC_ROLE_LIKE`.
   role permissions, you can either:
   - Edit the Public role directly and avoid setting `PUBLIC_ROLE_LIKE` (permissions won't be
     overwritten by `superset init`)
-  - Copy the Public role via "Copy Role" in the Superset web UI, save it under a different name
+  - Copy the Public role via **Duplicate role** in **List Roles**, save it under a different name
     (e.g., "Public_Custom"), customize the permissions, then update **both** configs:
     `PUBLIC_ROLE_LIKE = "Public_Custom"` and `AUTH_ROLE_PUBLIC = "Public_Custom"`
 
@@ -130,6 +130,31 @@ You can then confirm with users assigned to the **Gamma** role that they see the
 objects (dashboards and slices) associated with the tables you just extended them.
 
 Saving a dataset or becoming its editor does not by itself make it appear in the **Datasets** list. Register a table as a dataset before granting its individual `datasource_access` permission. To cover datasets saved later, grant `schema_access` on the schema your SQL Lab users work in, or `database_access` if they should see datasets throughout that database.
+
+#### Schema permissions and new schemas
+
+The schema list in the role editor shows the `schema_access` permissions Superset has stored, not
+a live list from the database. Superset adds permissions for new schemas when a database
+connection is saved, or when you click **Sync Permissions** on the database in the **Databases**
+list. Syncing only adds. Renaming the database connection carries its catalog and schema
+permissions, with their grants, to the new name. Renaming a schema in the database does not: the
+new name gets a new permission that no role has yet, and the old one stays behind. Permissions
+for schemas that were dropped or renamed in the database stay in the list until you delete them.
+A connection rename only moves the permissions of schemas the database still has, so those
+leftovers also keep the old connection name.
+
+### A view-only dashboard role
+
+To let users view dashboards without editing charts, start from a copy of **Gamma** (**Duplicate
+role** in **List Roles**) and remove the write and Explore permissions from the copy:
+
+- `can write on Chart` and `can write on Dashboard`
+- `can explore on Superset` and `can read on Explore`. A role that keeps them still lets users
+  open a chart in Explore from **Edit chart** and change it there, even though they can't save it.
+
+Give users this role plus a role with the data source permissions they need. To limit which
+dashboards they see, rather than every published dashboard that uses those datasets, assign
+viewers on each dashboard (see [Dashboard Access Control](#dashboard-access-control)).
 
 ### Actionable Access-Denied Messages
 
@@ -530,6 +555,35 @@ Superset 6.0 enables Flask-AppBuilder's security APIs by default. If the endpoin
 
 Superset also has a role search of its own, which doesn't depend on `FAB_ADD_SECURITY_API` and is limited to Admin by default. In Superset 6.0 and later, `GET /api/v1/security/roles/search/?q=(filters:!((col:name,opr:ct,value:Gamma)))` finds roles whose names contain `Gamma`, ignoring case. The rison schema requires `opr` even though this endpoint ignores its value. Each result includes its `user_ids` and `permission_ids`.
 
+### Logging in to the REST API with OAuth or SSO
+
+`POST /api/v1/security/login` takes a username and password for the `db` or `ldap` provider. By
+default, it only accepts the provider that matches `AUTH_TYPE`, so with `AUTH_TYPE = AUTH_OAUTH`
+(or another SSO type) every login is rejected with `Alternative authentication provider is not
+allowed`. Scripts and backends that need a token, such as the one that requests embedded guest
+tokens, have two options:
+
+- Use an [API key](#api-key-authentication).
+- Allow API logins for local database users, and create a service account in **List Users**:
+
+  ```python
+  AUTH_API_LOGIN_ALLOW_MULTIPLE_PROVIDERS = True
+  ```
+
+  ```bash
+  curl -X POST https://superset.example.com/api/v1/security/login \
+    -H "Content-Type: application/json" \
+    -d '{"username": "svc_embed", "password": "...", "provider": "db"}'
+  ```
+
+  This setting applies to the whole instance, not only to the service account: every active
+  user with a local password can then log in through `/api/v1/security/login` without going
+  through your identity provider, and so without its MFA or access policies. Check which
+  accounts have local passwords before turning it on, and use an API key instead if logins have
+  to stay SSO-only.
+
+  To request guest tokens, the account's role needs `can grant guest token on SecurityRestApi`, plus access to each dashboard it requests tokens for. Unless the account is an Admin, one of the dashboard's editors, or one of its viewers (for a published dashboard), it also needs access to every dataset the dashboard's charts use. When the token request includes a `datasets` list, only the datasets on that list are checked.
+
 ### API Key Authentication
 
 Superset supports long-lived API keys for service accounts, CI/CD pipelines, and programmatic integrations (including MCP clients).
@@ -830,6 +884,34 @@ the physical datasets referenced in the virtual dataset's SQL, since their RLS f
 are applied at query time too.
 :::
 
+### Serving several customers from one deployment
+
+A common setup for serving several customers or organizations from one Superset deployment:
+
+- **One role per customer.** Give each customer's users a role holding that customer's data
+  source permissions, on top of a base role such as Gamma.
+- **Rows:** a [Row Level Security](#row-level-security) filter per customer role on shared
+  datasets, for example `customer_id = 42`, all with the same group key (such as `customer`).
+- **Dashboards:** with `ENABLE_VIEWERS`, put the customer's users in a group and add that group
+  as a viewer on the dashboards it should see (see
+  [Dashboard and Chart-Level Access](#dashboard-and-chart-level-access)). The viewers picker
+  offers users and groups by default; to pick the customer's role there instead, set
+  `SUBJECTS_RELATED_TYPES_DASHBOARDS` to the full list you want, such as
+  `[SubjectType.USER, SubjectType.GROUP, SubjectType.ROLE]` (see [Subjects](#subjects)). The
+  setting replaces the default list, so `[SubjectType.ROLE]` alone would drop users and groups
+  from the picker.
+  Before 7.0 this was the `DASHBOARD_RBAC` feature flag with dashboard roles.
+
+Things to plan around:
+
+- Superset has no way to switch between organizations within one login. A user with two
+  customers' roles gets the permissions of both at once, and their RLS filters combine as
+  described in [Group Keys and Filter Combination](#group-keys-and-filter-combination): with a
+  shared group key the user sees both customers' rows, without one they see none. Use separate
+  accounts when people need to work as one customer at a time.
+- For dashboards embedded in your own application, guest tokens carry the dashboards and RLS
+  clauses per request instead (see [Embedding Superset](/user-docs/using-superset/embedding)).
+
 ### User Sessions
 
 Superset uses [Flask](https://pypi.org/project/Flask/)
@@ -883,6 +965,45 @@ that moment is signed out on its next request. This works with both cookie-based
 sessions. Turning the account back on doesn't restore those sessions; the user signs in again.
 If Superset can't read the account's state, for example while the metadata database is
 unreachable, the request isn't signed out.
+
+### Deleting users
+
+An Admin can delete a user from the user list or with the user REST API
+(`DELETE /api/v1/security/users/<pk>`), including a user who has created or changed charts,
+dashboards, datasets or other objects. If you only want to stop someone from signing in,
+disabling the account (above) keeps the user and everything that refers to it.
+
+When a user is deleted:
+
+- **Personal state is deleted with the user:** their favorites, SQL Lab tabs, user attributes
+  and favorite tags.
+- **Audit references are cleared and the rows are kept.** The objects the user created or
+  changed stay, but their created by, changed by and last saved by fields become empty.
+  The same goes for the user's entries in the action log and query history, and for the owner
+  of their saved queries.
+- **The user is removed as an editor** of the charts, dashboards, datasets, alerts, reports
+  and themes they were on, and **as a viewer** of the charts and dashboards they were on.
+  Only charts and dashboards have viewer lists.
+- **The user is removed from row level security rules** that named them as a subject. The
+  rules stay, with their other subjects.
+- **Saved queries with no owner can be edited and deleted by Admins**, so the deleted user's
+  saved queries remain manageable.
+- **Alerts and reports are checked.** An active alert or report that would have nobody left
+  to run as is deactivated. One that can still resolve an executor stays active and may run
+  as a different user from then on, such as its creator. Review the alerts and reports the
+  user was involved in after deleting the account.
+
+A delete is refused, with HTTP 422 from the API and a message that gives the reason, for:
+
+- Your own account.
+- The last active administrator. An inactive administrator can be deleted, since that
+  doesn't change how many active administrators there are.
+- An account named as a `FixedExecutor` in `ALERT_REPORTS_EXECUTORS`, `THUMBNAIL_EXECUTORS`
+  or `CACHE_WARMUP_EXECUTORS`, or as `SUPERSET_CACHE_WARMUP_USER`. Change the setting first.
+  Usernames are compared without regard to case unless `AUTH_USERNAME_CI` is `False`.
+
+Deleting several users at once from the user list deletes them one at a time. A user whose
+delete is refused is reported with its reason, and the others are still deleted.
 
 ### Reset a user password from the command line
 
