@@ -379,6 +379,56 @@ def _validate_explicit_grains(
     return None
 
 
+def _default_time_column(
+    view: "SemanticView",
+    temporal: set[str],
+    supported: set[str],
+    display_name: str,
+) -> str | SemanticLayerError:
+    """Choose the dimension a time range applies to when none was named.
+
+    The view's declared default comes first, then the only temporal
+    dimension the selected metrics can reach. Anything else is refused, so a
+    range is never placed on a dimension the metrics are not measured by.
+    """
+    if not temporal:
+        return SemanticLayerError.create(
+            error=(
+                "A time range (time_range or start_date/end_date) was "
+                f"provided but view '{display_name}' has no temporal "
+                "dimension. Set time_column explicitly or omit the "
+                "time range."
+            ),
+            error_type="ValidationError",
+        )
+    reachable: list[str] = sorted(temporal & supported)
+    declared: str | None = view.main_dttm_col
+    if declared in reachable:
+        return declared
+    if len(reachable) == 1:
+        return reachable[0]
+    if not reachable:
+        return SemanticLayerError.create(
+            error=(
+                "A time range (time_range or start_date/end_date) was "
+                f"provided, but no temporal dimension on view '{display_name}' "
+                "can be reached from the selected metrics. Remove the time "
+                "range, or choose metrics that share a temporal dimension."
+            ),
+            error_type="ValidationError",
+        )
+    choices: str = ", ".join(f"'{name}'" for name in reachable)
+    return SemanticLayerError.create(
+        error=(
+            "A time range (time_range or start_date/end_date) was provided, "
+            f"but view '{display_name}' has more than one temporal dimension "
+            f"for the selected metrics: {choices}. Set time_column to the one "
+            "the range applies to."
+        ),
+        error_type="ValidationError",
+    )
+
+
 def _resolve_external_view_metadata(
     request: GetTableRequest, view: "SemanticView"
 ) -> _ResolvedDatasource | SemanticLayerError:
@@ -390,20 +440,6 @@ def _resolve_external_view_metadata(
 
     warnings: list[str] = []
     time_col: str | None = request.time_column
-    if time_col is None and request.time_range:
-        dttm_cols: list[str] = [c.column_name for c in view.columns if c.is_dttm]
-        if dttm_cols:
-            time_col = dttm_cols[0]
-        else:
-            return SemanticLayerError.create(
-                error=(
-                    "A time range (time_range or start_date/end_date) was "
-                    f"provided but view '{display_name}' has no temporal "
-                    "dimension. Set time_column explicitly or omit the "
-                    "time range."
-                ),
-                error_type="ValidationError",
-            )
     if time_col is not None and time_col not in valid_dttm_columns:
         return SemanticLayerError.create(
             error=_time_column_error(time_col, valid_columns, display_name, "view"),
@@ -450,6 +486,13 @@ def _resolve_external_view_metadata(
             return error
         # time_column controls both filtering and the grain axis in the mapper.
         time_col = grain_column
+    if time_col is None and request.time_range:
+        default_or_error: str | SemanticLayerError = _default_time_column(
+            view, valid_dttm_columns, set(catalog), display_name
+        )
+        if isinstance(default_or_error, SemanticLayerError):
+            return default_or_error
+        time_col = default_or_error
 
     return _ResolvedDatasource(
         display_name,
