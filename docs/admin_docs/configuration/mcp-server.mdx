@@ -2227,6 +2227,47 @@ failure such as a warehouse timeout is not replayed after it clears. Dashboard
 results where every chart reports an error are also excluded from caching,
 unless every error is `NoData` (the chart's query ran and matched no rows).
 
+### Result evidence in the other data tools
+
+`get_table`, `get_chart_data`, `get_chart_preview` and `get_dashboard_data`
+report evidence the same way `query_dataset` does:
+
+- `truncated`, `row_limit` and `total_rows` follow the rules above. Chart
+  queries take the probe row only when their post-processing cannot be changed
+  by it (no pivot, aggregation, sorting, ranking, contribution or time
+  comparison); otherwise a result that fills its limit reports `truncated:
+  null`. Multi-query charts report `truncated` per query in `query_results` and
+  overall at the top level. `execute_sql` probes past an explicit `limit` and
+  reports `truncated` for the last statement and at the top level.
+- `filter_status` lists each requested filter (for charts, each
+  `extra_form_data` filter; an extra `time_range` is reported as
+  `__time_range`) as `applied`, `rejected` or `unresolved` from the engine
+  payload, never from the request. A chart is only as filtered as its worst
+  query reports. `strict_filters: true` returns `FilterNotApplied` instead of
+  rows when any filter is not `applied`.
+- `apply_dashboard_filters` lists each filter's `chart_scope`: `in_scope`,
+  `out_of_scope` or `excluded`, from the filter's saved scope. An in-scope
+  chart still filters only if its dataset has the column; `get_dashboard_data`
+  reports what the engine applied.
+- `from_dttm` is inclusive and `to_dttm` exclusive. `timezone` names the zone
+  of the bounds; when `naive_time_bounds` is `true` the bounds carry no offset,
+  relative ranges were resolved on the server clock in that zone, and the
+  bounds are compared with column values as wall-clock literals. For a report
+  period pass `start_date`/`end_date` (both inclusive) to `query_dataset` or
+  `get_table`; an explicit range ending on the last day of a month warns that
+  the day is excluded.
+- `query_dataset` and `get_table` return `metric_definitions` (each requested
+  metric's SQL expression when the source exposes it). `cache_status.cache_key`
+  binds the query, the datasource version and the caller's security context:
+  compare two results only when their keys match. `cache_status.queried_at` is
+  when the rows were fetched, which is query freshness, not source-data
+  freshness. Multi-query charts report `cache_status` per query.
+- When the response size guard cuts a list in an info tool,
+  `_truncated_lists` names it with `returned`, `total` and a `continuation`
+  tool call; `get_dataset_info` also reports `total_column_count`,
+  `total_metric_count`, `columns_truncated` and `metrics_truncated`, and
+  `get_dashboard_info` reports `native_filter_count`.
+
 ### Overriding a saved chart's time grain
 
 Pass `extra_form_data={"time_grain_sqla": "P1M"}` to `get_chart_data` or

@@ -24,6 +24,40 @@ assists people when migrating to a new version.
 
 ## Next
 
+- MCP data tools report what the query engine did, as `query_dataset` already
+  does. `get_table`, `get_chart_data` and `execute_sql` ask for one row past the
+  limit and report `truncated` (`true`, `false`, or `null` when a server row
+  cap leaves no room to check), the effective `row_limit`, and `total_rows`
+  only when known: `total_rows` is no longer the engine row count, which counts
+  rows already cut at the limit. `get_chart_data` `row_count` now counts the
+  rows it returns. `execute_sql` runs an explicit `limit` as `limit + 1` (the
+  extra row is never returned), so query history shows that limit. Probed
+  chart and table queries miss the chart-data cache once after upgrading.
+- MCP `get_table`, `get_chart_data`, `get_chart_preview` and
+  `get_dashboard_data` report `filter_status` per requested filter from the
+  engine payload and accept `strict_filters`. `get_dashboard_data`
+  `charts[].filtered` now means the engine applied at least one of the chart's
+  filters instead of echoing the request. `apply_dashboard_filters` reports
+  each filter's per-chart scope (`in_scope`, `out_of_scope`, `excluded`).
+- MCP `get_dataset_info` reports `total_column_count`, `total_metric_count`,
+  `columns_truncated` and `metrics_truncated`; `get_dashboard_info` reports
+  `native_filter_count`. When the response size guard cuts a list it names the
+  list in `_truncated_lists` with its counts and the tool call that returns
+  the rest. An oversized `get_dashboard_layout` is now truncated like the other
+  info tools instead of failing.
+- MCP data tools report `timezone` and `naive_time_bounds` with their time
+  bounds; `get_chart_data` and `get_dashboard_data` charts also return
+  `from_dttm`/`to_dttm`. `query_dataset` accepts inclusive `start_date` and
+  `end_date`, and an explicit range ending on the last day of a month warns
+  that the day is excluded.
+- MCP `query_dataset` and `get_table` return `metric_definitions`, and
+  `get_table` its `applied_filters`. `cache_status` carries the query
+  `cache_key` (it binds the caller's security context) and `queried_at`;
+  multi-query charts report cache status per query, and a naive cache
+  timestamp is read as UTC instead of reporting no age. Chart, dataset and
+  dashboard links are omitted for objects in the trash, and dashboard chart
+  links for charts the caller cannot open.
+
 - GTF tasks (`/api/v1/task/`) now store `changed_on` as naive UTC, like
   `started_at` and `ended_at`, instead of the writing host's local time. It is
   read from the metastore's clock. `created_on` is unchanged. On hosts whose time zone
