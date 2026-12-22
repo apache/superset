@@ -21,6 +21,7 @@ import { useSelector } from 'react-redux';
 import { DataMaskState, DataMaskStateWithId } from '@superset-ui/core';
 import {
   useAllAppliedDataMask,
+  useFilters,
   useFilterUpdates,
   useInitialization,
   useNativeFiltersDataMask,
@@ -43,6 +44,63 @@ afterEach(() => {
   document
     .querySelectorAll('[data-ui-anchor="chart"]')
     .forEach(node => node.remove());
+});
+
+// SIP-161: useFilters is the seam the filter bar and filter cards render from.
+// It overlays the API's localized_native_filter_names (keyed by filter id) onto
+// a display-only `localizedName`, leaving the canonical `name` untouched.
+const filterConfigState = (
+  nativeFilterConfiguration: object[],
+  localizedNativeFilterNames?: Record<string, string> | null,
+) => ({
+  dashboardState: { preselectNativeFilters: {} },
+  dashboardInfo: {
+    metadata: { native_filter_configuration: nativeFilterConfiguration },
+    localized_native_filter_names: localizedNativeFilterNames,
+  },
+});
+
+test('useFilters overlays localized names by id without touching the canonical name', () => {
+  mockUseSelector(
+    filterConfigState(
+      [
+        { id: 'NATIVE_FILTER-1', name: 'Region', filterType: 'filter_select' },
+        { id: 'NATIVE_FILTER-2', name: 'Sales', filterType: 'filter_select' },
+      ],
+      { 'NATIVE_FILTER-1': 'Région' },
+    ),
+  );
+
+  const { result } = renderHook(() => useFilters());
+
+  // Translated filter: display name overlaid, canonical name preserved.
+  expect(
+    (result.current['NATIVE_FILTER-1'] as { localizedName?: string | null })
+      .localizedName,
+  ).toBe('Région');
+  expect(result.current['NATIVE_FILTER-1'].name).toBe('Region');
+  // Untranslated filter: no localizedName, canonical name intact.
+  expect(
+    (result.current['NATIVE_FILTER-2'] as { localizedName?: string | null })
+      .localizedName,
+  ).toBeUndefined();
+  expect(result.current['NATIVE_FILTER-2'].name).toBe('Sales');
+});
+
+test('useFilters leaves filters canonical when no localized map is present', () => {
+  mockUseSelector(
+    filterConfigState([
+      { id: 'NATIVE_FILTER-1', name: 'Region', filterType: 'filter_select' },
+    ]),
+  );
+
+  const { result } = renderHook(() => useFilters());
+
+  expect(
+    (result.current['NATIVE_FILTER-1'] as { localizedName?: string | null })
+      .localizedName,
+  ).toBeUndefined();
+  expect(result.current['NATIVE_FILTER-1'].name).toBe('Region');
 });
 
 test('useNativeFiltersDataMask keeps only entries whose id carries the native filter prefix', () => {
@@ -160,6 +218,26 @@ test('useInitialization is true immediately when a filter requires first-load', 
   expect(result.current).toBe(true);
 });
 
+test('useInitialization does not treat a non-boolean requiredFirst as required first', () => {
+  jest.useFakeTimers();
+  mockUseSelector({
+    dashboardState: { preselectNativeFilters: {} },
+    dashboardInfo: {
+      metadata: {
+        native_filter_configuration: [
+          { id: 'NATIVE_FILTER-1', name: 'F1', requiredFirst: {} },
+        ],
+      },
+    },
+    charts: {},
+  });
+
+  const { result } = renderHook(() => useInitialization());
+
+  // Falls through to the no-charts timeout instead of initializing at once.
+  expect(result.current).toBe(false);
+});
+
 test('useInitialization becomes true once every loading chart on the page finishes loading', () => {
   document.body.innerHTML =
     '<div data-ui-anchor="chart"></div><div data-ui-anchor="chart"></div>';
@@ -177,7 +255,7 @@ test('useInitialization becomes true once every loading chart on the page finish
   expect(result.current).toBe(true);
 });
 
-test('useInitialization stays false while charts are still loading', () => {
+test('useInitialization stops waiting after 1s even while charts are still loading', () => {
   jest.useFakeTimers();
   document.body.innerHTML =
     '<div data-ui-anchor="chart"></div><div data-ui-anchor="chart"></div>';
@@ -193,12 +271,12 @@ test('useInitialization stays false while charts are still loading', () => {
   const { result } = renderHook(() => useInitialization());
   expect(result.current).toBe(false);
 
-  // The no-charts fallback timer must not flip it while a chart is loading.
+  // A stalled chart must not prevent users from changing filters.
   act(() => {
     jest.advanceTimersByTime(1000);
   });
 
-  expect(result.current).toBe(false);
+  expect(result.current).toBe(true);
 });
 
 test('useInitialization falls back to true after a 1s timeout when there are no charts on the page', () => {
@@ -217,4 +295,60 @@ test('useInitialization falls back to true after a 1s timeout when there are no 
   });
 
   expect(result.current).toBe(true);
+});
+
+test('useInitialization does not restart its deadline when chart state changes', () => {
+  jest.useFakeTimers();
+  document.body.innerHTML = '<div data-ui-anchor="chart"></div>';
+  const state = {
+    dashboardState: { preselectNativeFilters: {} },
+    dashboardInfo: { metadata: { native_filter_configuration: [] } },
+    charts: { 1: { chartStatus: 'loading', queryStartTime: 1 } },
+  };
+  mockUseSelector(state);
+  const { result, rerender } = renderHook(() => useInitialization());
+  act(() => {
+    jest.advanceTimersByTime(500);
+  });
+  mockUseSelector({
+    ...state,
+    charts: { 1: { chartStatus: 'loading', queryStartTime: 2 } },
+  });
+  rerender();
+  act(() => {
+    jest.advanceTimersByTime(500);
+  });
+  expect(result.current).toBe(true);
+});
+
+test('useInitialization cancels its fallback when unmounted', () => {
+  jest.useFakeTimers();
+  mockUseSelector({
+    dashboardState: { preselectNativeFilters: {} },
+    dashboardInfo: { metadata: { native_filter_configuration: [] } },
+    charts: {},
+  });
+  const { unmount } = renderHook(() => useInitialization());
+  expect(jest.getTimerCount()).toBe(1);
+  unmount();
+  expect(jest.getTimerCount()).toBe(0);
+});
+
+test('useInitialization cancels its fallback when charts finish before the deadline', () => {
+  jest.useFakeTimers();
+  document.body.innerHTML = '<div data-ui-anchor="chart"></div>';
+  const state = {
+    dashboardState: { preselectNativeFilters: {} },
+    dashboardInfo: { metadata: { native_filter_configuration: [] } },
+    charts: { 1: { chartStatus: 'loading' } },
+  };
+  mockUseSelector(state);
+  const { result, rerender } = renderHook(() => useInitialization());
+  act(() => {
+    jest.advanceTimersByTime(100);
+  });
+  mockUseSelector({ ...state, charts: { 1: { chartStatus: 'rendered' } } });
+  rerender();
+  expect(result.current).toBe(true);
+  expect(jest.getTimerCount()).toBe(0);
 });

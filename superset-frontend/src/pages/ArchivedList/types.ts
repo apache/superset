@@ -20,21 +20,21 @@ import { ListViewFilterOperator } from 'src/components/ListView/types';
 
 /**
  * Per-type configuration for the Archive (Recently-Archived) view. Only the
- * three archiving-capable entity types are supported in this iteration
- * (sc-111760); the view shows one type at a time, sourced from that type's
+ * three archiving-capable entity types are supported in this iteration;
+ * the view shows one type at a time, sourced from that type's
  * existing list endpoint with the soft-delete `<type>_deleted_state:only`
  * filter. (The backend soft-delete contract — the `*_deleted_state` operators
  * and the `deleted_at` column — keeps its original naming; only the
  * user-facing terminology is "archived".)
  */
 
-export type ArchivedType = 'chart' | 'dashboard' | 'dataset';
+export type ArchivedType = 'chart' | 'dashboard' | 'dataset' | 'semantic_view';
 
 export interface ArchivedTypeConfig {
   /** REST resource segment: `/api/v1/<resource>/`. */
   resource: string;
   /** The row's name field per type. */
-  nameField: 'slice_name' | 'dashboard_title' | 'table_name';
+  nameField: 'slice_name' | 'dashboard_title' | 'table_name' | 'name';
   /** The rison filter operator that returns only soft-deleted (archived) rows. */
   deletedStateOperator: ListViewFilterOperator;
   /** Rison operator for the archived-within-N-days preset filter. */
@@ -44,7 +44,7 @@ export interface ArchivedTypeConfig {
    * Used to offer only the types the viewer can actually load; the APIs
    * remain the enforcement point.
    */
-  permissionResource: 'Chart' | 'Dashboard' | 'Dataset';
+  permissionResource: 'Chart' | 'Dashboard' | 'Dataset' | 'SemanticView';
 }
 
 /**
@@ -56,6 +56,7 @@ export const ARCHIVED_TYPES: readonly ArchivedType[] = [
   'chart',
   'dashboard',
   'dataset',
+  'semantic_view',
 ];
 
 export const ARCHIVED_TYPE_CONFIG: Record<ArchivedType, ArchivedTypeConfig> = {
@@ -79,6 +80,13 @@ export const ARCHIVED_TYPE_CONFIG: Record<ArchivedType, ArchivedTypeConfig> = {
     deletedStateOperator: ListViewFilterOperator.DatasetDeletedState,
     deletedRecencyOperator: ListViewFilterOperator.DatasetDeletedRecency,
     permissionResource: 'Dataset',
+  },
+  semantic_view: {
+    resource: 'semantic_view',
+    nameField: 'name',
+    deletedStateOperator: ListViewFilterOperator.SemanticViewDeletedState,
+    deletedRecencyOperator: ListViewFilterOperator.SemanticViewDeletedRecency,
+    permissionResource: 'SemanticView',
   },
 };
 

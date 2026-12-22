@@ -16,6 +16,8 @@
 # under the License.
 
 
+from csv import QUOTE_NONE
+from decimal import Decimal
 from typing import Any
 from unittest import mock
 
@@ -29,6 +31,7 @@ from pytest_mock import MockerFixture
 from superset.utils import csv, json
 from superset.utils.core import GenericDataType
 from superset.utils.csv import (
+    chart_data_to_dataframe,
     df_to_escaped_csv,
     get_chart_csv_data,
     get_chart_dataframe,
@@ -217,7 +220,7 @@ def test_df_to_escaped_csv():
         ["col_a"],
         ["'=func()"],
         ["-10"],
-        [r"'=cmd\\|' /C calc'!A0"],
+        [r"'=cmd\|' /C calc'!A0"],
         ['"\'""""=b"'],
         ["' =a"],
         ["\x00"],
@@ -225,6 +228,24 @@ def test_df_to_escaped_csv():
 
     df = pa.array([1, None]).to_pandas(integer_object_nulls=True).to_frame()
     assert df_to_escaped_csv(df, encoding="utf8", index=False) == '0\n1\n""\n'
+
+
+def test_df_to_escaped_csv_keeps_backslashes():
+    """
+    Backslashes are written as they are, and QUOTE_NONE still gets an escape
+    character for its delimiters.
+    """
+    df = pd.DataFrame(data={"path": ["C:\\Users\\ann", "a\\b, c"], "n": [1, 2]})
+
+    assert df_to_escaped_csv(df, index=False) == (
+        'path,n\nC:\\Users\\ann,1\n"a\\b, c",2\n'
+    )
+    assert df_to_escaped_csv(df, index=False, quoting=QUOTE_NONE) == (
+        "path,n\nC:\\\\Users\\\\ann,1\na\\\\b\\, c,2\n"
+    )
+    assert df_to_escaped_csv(
+        df, index=False, quoting=QUOTE_NONE, escapechar=None
+    ) == df_to_escaped_csv(df, index=False, quoting=QUOTE_NONE)
 
 
 def test_df_to_escaped_csv_preserves_numeric_columns():
@@ -266,6 +287,69 @@ def test_df_to_escaped_csv_object_big_integers(scalar: type) -> None:
 
     assert df_to_escaped_csv(df, encoding="utf8", index=False) == (
         "value,label\n9007199254740993,a\n,b\n7,c\n,d\n-9223372036854775808,e\n"
+    )
+
+
+@pytest.mark.parametrize(
+    "dtype",
+    [object, "str", "string[python]", "string[pyarrow]"],
+    ids=["object", "str", "string-python", "string-pyarrow"],
+)
+def test_df_to_escaped_csv_string_column_dtypes(dtype: Any) -> None:
+    """Every string dtype is escaped, and its missing values stay blank."""
+    df = pd.DataFrame(
+        {
+            "value": pd.Series(["=cmd()", None, "safe"], dtype=dtype),
+            "row": [1, 2, 3],
+        }
+    )
+
+    assert df_to_escaped_csv(df, encoding="utf8", index=False) == (
+        "value,row\n'=cmd(),1\n,2\nsafe,3\n"
+    )
+
+
+def test_df_to_escaped_csv_categorical_column() -> None:
+    """String categories are escaped like any other string cell."""
+    df = pd.DataFrame(
+        {
+            "category": pd.Categorical(["=cmd()", None, "safe", "=cmd()"]),
+            "collides": pd.Categorical(["=a", "'=a", "b", "=a"]),
+            "number": pd.Categorical([1, 2, 1, None]),
+        }
+    )
+
+    assert df_to_escaped_csv(df, encoding="utf8", index=False) == (
+        "category,collides,number\n'=cmd(),'=a,1\n,'=a,2\nsafe,b,1\n'=cmd(),'=a,\n"
+    )
+
+
+def test_df_to_escaped_csv_categorical_without_strings_is_untouched() -> None:
+    """
+    Categorical columns with nothing to escape are written as before.
+
+    Mapping the categories re-infers their dtype, which would turn object
+    categories holding a big integer into a rounded float and drop the time
+    from timestamps.
+    """
+
+    def object_categorical(values: list[Any]) -> pd.Categorical:
+        categories = pd.Index(values, dtype=object)
+        return pd.Categorical.from_codes(
+            range(len(values)), dtype=pd.CategoricalDtype(categories)
+        )
+
+    df = pd.DataFrame(
+        {
+            "number": object_categorical([2**53 + 1, 0.5]),
+            "moment": object_categorical(
+                [pd.Timestamp("2024-01-01"), pd.Timestamp("2024-01-02")]
+            ),
+        }
+    )
+
+    assert df_to_escaped_csv(df, encoding="utf8", index=False) == (
+        "number,moment\n9007199254740993,2024-01-01 00:00:00\n0.5,2024-01-02 00:00:00\n"
     )
 
 
@@ -785,3 +869,238 @@ def test_get_chart_csv_data_closes_response(
             == b"csv"
         )
     response.close.assert_called_once()
+
+
+@pytest.mark.parametrize("decimal_separator", [".", ","])
+@pytest.mark.parametrize("amount", ["12.3400", "-1.25", "0E-18"])
+def test_csv_export_honors_decimal_separator_for_exact_values(
+    decimal_separator: str, amount: str
+) -> None:
+    """Typed decimals keep their scale and match the float column's separator."""
+    frame = pd.DataFrame(
+        {"amount": [Decimal(amount)], "float": [1.25], "text": ["keep.this"]}
+    )
+    expected_amount = format(Decimal(amount), "f").replace(".", decimal_separator)
+    expected_float = "1.25".replace(".", decimal_separator)
+    result = df_to_escaped_csv(frame, index=False, sep=";", decimal=decimal_separator)
+    assert (
+        result == f"amount;float;text\n{expected_amount};{expected_float};keep.this\n"
+    )
+
+
+@pytest.mark.parametrize("decimal_separator", [".", ","])
+def test_csv_export_honors_decimal_separator_for_mixed_numbers(
+    decimal_separator: str,
+) -> None:
+    """Mixed numeric cells match streaming exports without localizing strings."""
+    frame = pd.DataFrame(
+        {"mixed": [Decimal("-12.3400"), 1.25, True, "1.25", "=formula", None]},
+        dtype=object,
+    )
+    amount = "-12.3400".replace(".", decimal_separator)
+    number = "1.25".replace(".", decimal_separator)
+    assert df_to_escaped_csv(
+        frame, index=False, decimal=decimal_separator, sep=";"
+    ) == (f'mixed\n{amount}\n{number}\nTrue\n1.25\n\'=formula\n""\n')
+
+
+@pytest.mark.parametrize("decimal_separator", [".", ","])
+@pytest.mark.parametrize(
+    "duplicate_axis", ["unique", "index", "columns", "both", "multiindex"]
+)
+def test_csv_export_preserves_duplicate_labels(
+    decimal_separator: str, duplicate_axis: str
+) -> None:
+    """Formatting a cell must not overwrite another row or column with its label."""
+    frame = pd.DataFrame(
+        [
+            [Decimal("1.2500"), Decimal("3.7500")],
+            [Decimal("2.5000"), Decimal("4.2500")],
+        ],
+        columns=["amount", "amount"]
+        if duplicate_axis in {"columns", "both"}
+        else ["first", "second"],
+        index=["group", "group"]
+        if duplicate_axis in {"index", "both"}
+        else ["first", "second"],
+    )
+    if duplicate_axis == "multiindex":
+        frame.index = pd.MultiIndex.from_tuples([("group", 1), ("group", 1)])
+    original = frame.copy(deep=True)
+    expected_values = "1.2500;3.7500\n2.5000;4.2500\n".replace(".", decimal_separator)
+    expected_header = ";".join(frame.columns)
+
+    assert (
+        df_to_escaped_csv(frame, index=False, sep=";", decimal=decimal_separator)
+        == f"{expected_header}\n{expected_values}"
+    )
+    pd.testing.assert_frame_equal(frame, original)
+
+
+@pytest.mark.parametrize("decimal_separator", [".", ","])
+@pytest.mark.parametrize("null_value", [None, np.nan], ids=["none", "nan"])
+def test_csv_export_duplicate_labels_preserve_mixed_types(
+    decimal_separator: str,
+    null_value: Any,
+) -> None:
+    """Duplicate labels preserve exact numbers, nulls, bools and formula escaping."""
+    frame = pd.DataFrame(
+        [
+            [Decimal("-1.2500"), 1.5, True, 7, "=1+2"],
+            [Decimal("2.5000"), null_value, False, 8, "keep.this"],
+        ],
+        columns=["value"] * 5,
+        index=[0, 0],
+        dtype=object,
+    )
+    original = frame.copy(deep=True)
+    amount = "-1.2500".replace(".", decimal_separator)
+    number = "1.5".replace(".", decimal_separator)
+    second_amount = "2.5000".replace(".", decimal_separator)
+
+    assert df_to_escaped_csv(
+        frame, index=False, sep=";", decimal=decimal_separator
+    ) == (
+        f"value;value;value;value;value\n{amount};{number};True;7;'=1+2\n"
+        f"{second_amount};;False;8;keep.this\n"
+    )
+    pd.testing.assert_frame_equal(frame, original)
+
+
+def test_chart_data_to_dataframe_hierarchical_temporal_columns() -> None:
+    """Hierarchical columns with GenericDataType.TEMPORAL are cast correctly."""
+    payload = json.dumps(
+        {
+            "result": [
+                {
+                    "data": [
+                        {"dept": "Sales", "hire_date": "2024-01-01", "salary": 50000},
+                        {
+                            "dept": "Engineering",
+                            "hire_date": "2024-02-01",
+                            "salary": 60000,
+                        },
+                    ],
+                    "colnames": [
+                        ["Employee Info", "dept"],
+                        ["Employee Info", "hire_date"],
+                        ["Metrics", "salary"],
+                    ],
+                    "coltypes": [
+                        GenericDataType.STRING,
+                        GenericDataType.TEMPORAL,
+                        GenericDataType.NUMERIC,
+                    ],
+                    "indexnames": [0, 1],
+                }
+            ]
+        }
+    ).encode("utf-8")
+
+    df = chart_data_to_dataframe(payload)
+    assert df is not None
+    assert isinstance(df.columns, pd.MultiIndex)
+    assert df.columns.tolist() == [
+        ("Employee Info", "dept"),
+        ("Employee Info", "hire_date"),
+        ("Metrics", "salary"),
+    ]
+    assert df[("Employee Info", "hire_date")].dtype == "datetime64[ms]"
+    assert df[("Employee Info", "hire_date")].iloc[0] == pd.Timestamp("2024-01-01")
+
+
+def test_chart_data_to_dataframe_missing_indexnames() -> None:
+    """Missing or empty indexnames does not raise KeyError and keeps default index."""
+    payload = json.dumps(
+        {
+            "result": [
+                {
+                    "data": [{"a": 1, "d": "2024-01-01"}],
+                    "colnames": ["a", "d"],
+                    "coltypes": [GenericDataType.NUMERIC, GenericDataType.TEMPORAL],
+                }
+            ]
+        }
+    ).encode("utf-8")
+
+    df = chart_data_to_dataframe(payload)
+    assert df is not None
+    assert df[("d",)].dtype == "datetime64[ms]"
+    assert isinstance(df.index, pd.RangeIndex)
+
+
+def test_chart_data_to_dataframe_isolated_temporal_parse_failure() -> None:
+    """An unparseable date in one column does not abort conversion of other columns."""
+    payload = json.dumps(
+        {
+            "result": [
+                {
+                    "data": [
+                        {"d1": "not-a-valid-date", "d2": "2024-01-01", "d3": 10**20}
+                    ],
+                    "colnames": ["d1", "d2", "d3"],
+                    "coltypes": [
+                        GenericDataType.TEMPORAL,
+                        GenericDataType.TEMPORAL,
+                        GenericDataType.TEMPORAL,
+                    ],
+                    "indexnames": [0],
+                }
+            ]
+        }
+    ).encode("utf-8")
+
+    df = chart_data_to_dataframe(payload)
+    assert df is not None
+    assert df[("d2",)].dtype == "datetime64[ms]"
+    assert df[("d1",)].dtype != "datetime64[ms]"
+    assert df[("d3",)].dtype != "datetime64[ms]"
+
+
+def test_chart_data_to_dataframe_duplicate_colnames_positional_casting() -> None:
+    """Duplicate column names are cast positionally without touching other columns."""
+    payload = json.dumps(
+        {
+            "result": [
+                {
+                    "data": [{"created": "2024-01-01", "created_1": "not_temporal"}],
+                    "colnames": ["created", "created"],
+                    "coltypes": [
+                        GenericDataType.TEMPORAL,
+                        GenericDataType.STRING,
+                    ],
+                    "indexnames": [0],
+                }
+            ]
+        }
+    ).encode("utf-8")
+
+    df = chart_data_to_dataframe(payload)
+    assert df is not None
+    assert df.iloc[:, 0].dtype == "datetime64[ms]"
+    assert df.iloc[:, 1].dtype != "datetime64[ms]"
+
+
+def test_chart_data_to_dataframe_empty_result_list() -> None:
+    """Empty result list returns None safely."""
+    assert chart_data_to_dataframe(b'{"result": []}') is None
+
+
+def test_chart_data_to_dataframe_does_not_mutate_float_format() -> None:
+    """Calling chart_data_to_dataframe must not mutate pd float_format."""
+    orig_format = pd.get_option("display.float_format")
+    payload = json.dumps(
+        {
+            "result": [
+                {
+                    "data": [{"val": 1.2345}],
+                    "colnames": ["val"],
+                    "coltypes": [GenericDataType.NUMERIC],
+                    "indexnames": [0],
+                }
+            ]
+        }
+    ).encode("utf-8")
+
+    chart_data_to_dataframe(payload)
+    assert pd.get_option("display.float_format") == orig_format

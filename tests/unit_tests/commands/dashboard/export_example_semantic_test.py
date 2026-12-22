@@ -137,8 +137,11 @@ def test_example_export_rejects_semantic_assets(
     dashboard_builder.assert_not_called()
 
 
-def test_table_only_example_bundle_is_unchanged(example_dashboard: Dashboard) -> None:
+def test_table_only_example_bundle_is_unchanged(
+    example_dashboard: Dashboard, mocker: MockerFixture
+) -> None:
     """Keep the ordinary dataset/chart/filter UUID mapping and bundle layout."""
+    mocker.patch("superset.security_manager.raise_for_access")
     files: dict[str, Callable[[], bytes]] = dict(
         ExportExampleCommand(1, export_data=False).run()
     )
@@ -173,3 +176,32 @@ def test_example_route_rejects_semantic_assets(
     assert response.status_code == 422
     assert response.is_json
     assert "semantic views" in response.json["message"]
+
+
+@pytest.mark.parametrize(
+    "native_filters,expected",
+    [
+        pytest.param(None, [], id="null-filter-list"),
+        pytest.param(
+            [{"id": "NATIVE_FILTER-1", "targets": None}],
+            [{"id": "NATIVE_FILTER-1", "targets": []}],
+            id="null-targets",
+        ),
+    ],
+)
+def test_example_bundle_accepts_null_native_filters(
+    example_dashboard: Dashboard,
+    mocker: MockerFixture,
+    native_filters: list[dict[str, Any]] | None,
+    expected: list[dict[str, Any]],
+) -> None:
+    """A null filter list or null filter targets export as empty lists."""
+    mocker.patch("superset.security_manager.raise_for_access")
+    example_dashboard.json_metadata = json.dumps(
+        {"native_filter_configuration": native_filters}
+    )
+    files: dict[str, Callable[[], bytes]] = dict(
+        ExportExampleCommand(1, export_data=False).run()
+    )
+    dashboard: dict[str, Any] = yaml.safe_load(files["dashboard.yaml"]())
+    assert dashboard["metadata"]["native_filter_configuration"] == expected

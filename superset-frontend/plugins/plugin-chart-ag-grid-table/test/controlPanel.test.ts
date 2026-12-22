@@ -22,6 +22,7 @@ import {
 } from '@superset-ui/chart-controls';
 import {
   ComparisonType,
+  DatasourceType,
   QueryMode,
   TimeGranularity,
   VizType,
@@ -81,7 +82,7 @@ test.each(['country', 'metric_time', 'unknown'])(
       temporal_columns_lookup: initializeTemporalLookup(),
     };
     const original = structuredClone(form);
-    const query = buildQueryUncached(form).queries[0];
+    const [query] = buildQueryUncached(form).queries;
     if (column === 'country') {
       expect(query.extras).not.toHaveProperty('time_grain_sqla');
     } else {
@@ -419,4 +420,163 @@ test('zebra_striping defaults to false and has no visibility gate', () => {
   expect(control.config.default).toBe(false);
   expect(control.config.renderTrigger).toBe(true);
   expect(control.config.visibility).toBeUndefined();
+});
+
+const PAGED_ROW_LIMIT_PERCENTAGES = {
+  query_mode: { value: QueryMode.Aggregate },
+  groupby: { value: ['region'] },
+  metrics: { value: ['revenue'] },
+  percent_metrics: { value: ['revenue'] },
+  server_pagination: { value: true },
+  percent_metric_calculation: { value: 'row_limit' },
+  row_limit: { value: 1000 },
+  time_compare: { value: [] },
+  comparison_type: { value: 'values' },
+};
+
+function percentMetricsWarning(
+  controls: Record<string, unknown>,
+): string | undefined {
+  const control = findControl(config, 'percent_metrics');
+  const mapStateToProps = control.config.mapStateToProps!;
+  return mapStateToProps(
+    {
+      controls,
+      datasource: { columns: [], metrics: [] },
+    } as unknown as ControlPanelState,
+    {
+      value: (controls.percent_metrics as ControlState)?.value,
+    } as ControlState,
+  ).warning;
+}
+
+test('percent_metrics warns that time comparison fails with paged row-limit percentages', () => {
+  expect(
+    percentMetricsWarning({
+      ...PAGED_ROW_LIMIT_PERCENTAGES,
+      time_compare: { value: ['1 year ago'] },
+    }),
+  ).toMatch(/time comparison, so this chart will show an error/);
+});
+
+test('percent_metrics does not claim an error when time comparison has no metric to compare', () => {
+  // The chart compares only its regular metrics, so with none the request
+  // carries no time offsets and the backend does not refuse it.
+  expect(
+    percentMetricsWarning({
+      ...PAGED_ROW_LIMIT_PERCENTAGES,
+      metrics: { value: [] },
+      time_compare: { value: ['1 year ago'] },
+    }),
+  ).toMatch(/Some data sources and databases can't compute this/);
+});
+
+test('percent_metrics notes that some sources cannot compute paged row-limit percentages', () => {
+  expect(percentMetricsWarning(PAGED_ROW_LIMIT_PERCENTAGES)).toMatch(
+    /Some data sources and databases can't compute this/,
+  );
+});
+
+test('percent_metrics warns about paged row-limit percentages with a row limit of 0', () => {
+  expect(
+    percentMetricsWarning({
+      ...PAGED_ROW_LIMIT_PERCENTAGES,
+      row_limit: { value: 0 },
+    }),
+  ).toMatch(/not just the current page/);
+});
+
+test.each([
+  ['server pagination is off', { server_pagination: { value: false } }],
+  [
+    'percentages use all records',
+    { percent_metric_calculation: { value: 'all_records' } },
+  ],
+  ['there are no percentage metrics', { percent_metrics: { value: [] } }],
+])('percent_metrics has no warning when %s', (_, override) => {
+  expect(
+    percentMetricsWarning({ ...PAGED_ROW_LIMIT_PERCENTAGES, ...override }),
+  ).toBeUndefined();
+});
+
+test('percent_metrics recomputes its warning at render, from the current controls', () => {
+  const { shouldMapStateToProps } = findControl(
+    config,
+    'percent_metrics',
+  ).config;
+  expect(
+    shouldMapStateToProps?.(
+      {} as ControlPanelState,
+      {} as ControlPanelState,
+      {} as ControlState,
+    ),
+  ).toBe(true);
+});
+
+function findOrderByColsControl(): CustomControlItem {
+  const item = (config.controlPanelSections || [])
+    .flatMap(section => section?.controlSetRows || [])
+    .flat()
+    .find(
+      c =>
+        typeof c === 'object' &&
+        c !== null &&
+        'name' in c &&
+        (c as { name: string }).name === 'order_by_cols',
+    ) as CustomControlItem | undefined;
+  if (!item) {
+    throw new Error('order_by_cols control not found');
+  }
+  return item;
+}
+
+const semanticViewOrderingState = (controls: Record<string, unknown>) =>
+  ({
+    datasource: { type: DatasourceType.SemanticView, columns: [] },
+    controls,
+  }) as unknown as ControlPanelState;
+
+test("order_by_cols on a semantic view offers only the AG Grid Table's own Columns", () => {
+  const { mapStateToProps } = findOrderByColsControl().config;
+  const agGridControls = {
+    viz_type: { value: VizType.TableAgGrid },
+    all_columns: { value: ['state'] },
+  };
+
+  expect(
+    mapStateToProps?.(
+      semanticViewOrderingState(agGridControls),
+      {} as ControlState,
+    ).choices,
+  ).toEqual([
+    [JSON.stringify(['state', true]), expect.any(String)],
+    [JSON.stringify(['state', false]), expect.any(String)],
+  ]);
+  // A viz switch first passes the previous chart's controls.
+  expect(
+    mapStateToProps?.(
+      semanticViewOrderingState({ viz_type: { value: VizType.Bar } }),
+      {} as ControlState,
+    ).choices,
+  ).toBeUndefined();
+  expect(
+    mapStateToProps?.(
+      semanticViewOrderingState({
+        viz_type: { value: VizType.Table },
+        all_columns: { value: ['name'] },
+      }),
+      {} as ControlState,
+    ).choices,
+  ).toBeUndefined();
+});
+
+test('order_by_cols recomputes its choices at render, from the current controls', () => {
+  const { shouldMapStateToProps } = findOrderByColsControl().config;
+  expect(
+    shouldMapStateToProps?.(
+      {} as ControlPanelState,
+      {} as ControlPanelState,
+      {} as ControlState,
+    ),
+  ).toBe(true);
 });

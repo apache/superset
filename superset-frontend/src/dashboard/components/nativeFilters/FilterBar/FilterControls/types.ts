@@ -54,5 +54,7 @@ export interface FilterControlProps extends BaseFilterProps {
   setFilterActive?: (isActive: boolean) => void;
   validateStatus?: string;
   clearAllTrigger?: boolean;
+  cascadeReinitTrigger?: number;
   onClearAllComplete?: () => void;
+  onCascadeReinitComplete?: () => void;
 }

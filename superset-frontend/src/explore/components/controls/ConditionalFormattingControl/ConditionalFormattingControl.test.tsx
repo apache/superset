@@ -16,7 +16,9 @@
  * specific language governing permissions and limitations
  * under the License.
  */
+/// <reference types="@emotion/jest" />
 import { ComponentProps } from 'react';
+import { supersetTheme } from '@apache-superset/core/theme';
 import {
   render,
   screen,
@@ -24,9 +26,11 @@ import {
   waitFor,
   within,
 } from 'spec/helpers/testing-library';
-import { Comparator } from '@superset-ui/chart-controls';
+import { Comparator, ConditionJoin } from '@superset-ui/chart-controls';
 import { GenericDataType } from '@apache-superset/core/common';
-import ConditionalFormattingControl from './ConditionalFormattingControl';
+import ConditionalFormattingControl, {
+  CloseButton,
+} from './ConditionalFormattingControl';
 import { ConditionalFormattingConfig } from './types';
 
 const columnOptions = [
@@ -436,4 +440,39 @@ test('reports adding and then removing a formatter on an unset value', async () 
   );
   await userEvent.click(screen.getByLabelText('close'));
   expect(lastChange(onChange)).toEqual([]);
+});
+
+test('close button shows a visible focus ring when focused with the keyboard', () => {
+  render(<CloseButton aria-label="Remove" />);
+  expect(screen.getByRole('button', { name: 'Remove' })).toHaveStyleRule(
+    'outline',
+    `2px solid ${supersetTheme.colorPrimary}`,
+    { target: ':focus-visible' },
+  );
+});
+
+const aOrB: ConditionalFormattingConfig = {
+  ...greaterThanA,
+  additionalCondition: {
+    column: 'col_b',
+    operator: Comparator.LessThan,
+    targetValue: 2,
+  },
+  conditionJoin: ConditionJoin.Or,
+};
+
+test('shows both conditions in the label of a two-condition formatter', () => {
+  renderCrud({ value: [aOrB] });
+  expect(screen.getByText('col_a > 1 OR col_b < 2')).toBeInTheDocument();
+});
+
+test('drops only the second condition when its column leaves the column options', async () => {
+  const { onChange } = renderCrud({
+    value: [aOrB],
+    columnOptions: [numericColumns[0]],
+    removeIrrelevantConditions: true,
+  });
+
+  await waitFor(() => expect(lastChange(onChange)).toEqual([greaterThanA]));
+  expect(screen.getByText('col_a > 1')).toBeInTheDocument();
 });

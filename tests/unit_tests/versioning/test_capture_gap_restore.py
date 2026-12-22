@@ -63,7 +63,8 @@ def history_counts(session: Session) -> dict[str, int]:
         table.name: session.scalar(sa.select(sa.func.count()).select_from(table))
         for table in Model.metadata.tables.values()
         if table.name.endswith("_version")
-        or table.name in {"version_transaction", "version_changes"}
+        or table.name
+        in {"version_transaction", "version_changes", "version_chart_archive_scope"}
     }
 
 
@@ -236,7 +237,10 @@ def test_dashboard_restores_complete_post_gap_membership(
     capture_session.commit()
     dashboard_uuid = dashboard.uuid
     assert dashboard_uuid is not None
-    with patch.object(security_manager, "raise_for_editorship"):
+    with (
+        patch.object(security_manager, "raise_for_editorship"),
+        patch.object(security_manager, "is_admin", return_value=True),
+    ):
         RestoreDashboardVersionCommand(dashboard_uuid, target).run()
     capture_session.expire_all()
     assert [c.id for c in dashboard.slices] == expected_ids
@@ -422,7 +426,10 @@ def test_post_gap_reattach_across_flushes(
     assert dashboard.slices == []
     dashboard_uuid = dashboard.uuid
     assert dashboard_uuid is not None
-    with patch.object(security_manager, "raise_for_editorship"):
+    with (
+        patch.object(security_manager, "raise_for_editorship"),
+        patch.object(security_manager, "is_admin", return_value=True),
+    ):
         RestoreDashboardVersionCommand(dashboard_uuid, target).run()
     capture_session.expire(dashboard, ["slices"])
     assert dashboard.slices == [chart]
@@ -496,7 +503,10 @@ def test_commit_reconciles_native_detach_with_same_transaction_reattach(
     assert dashboard.slices == []
     dashboard_uuid = dashboard.uuid
     assert dashboard_uuid is not None
-    with patch.object(security_manager, "raise_for_editorship"):
+    with (
+        patch.object(security_manager, "raise_for_editorship"),
+        patch.object(security_manager, "is_admin", return_value=True),
+    ):
         RestoreDashboardVersionCommand(dashboard_uuid, target).run()
     capture_session.expire(dashboard, ["slices"])
     assert dashboard.slices == [chart]

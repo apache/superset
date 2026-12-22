@@ -14,21 +14,44 @@ on:
   pull_request:
     types: [synchronize, opened, reopened, ready_for_review]
 
-# cancel previous workflow jobs for PRs
+# A newer push to a PR cancels that PR's run. Pushes to master and release
+# branches share one group per branch without cancelling: the running run
+# always finishes, and GitHub keeps only the newest pending run, so commits
+# that merged while the queue was backed up collapse into one run instead of
+# each taking a full set of runners.
+# The surviving run's change detector diffs from the last run that wasn't
+# cancelled, so replaced pushes stay covered.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
-  cancel-in-progress: true
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || (github.event_name == 'push' && github.ref) || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   changes:
-    runs-on: ubuntu-26.04
+    # Draft PRs skip this workflow's jobs; marking the PR ready for review
+    # (`ready_for_review`) starts a full run. A job skipped by its `if:` takes
+    # no runner, and the jobs that `needs` it are skipped with it.
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    runs-on: ubuntu-slim
     timeout-minutes: 10
     permissions:
       contents: read
+      actions: read
       pull-requests: read
     outputs:
       python: ${{ steps.check.outputs.python }}
     steps:
+      # Uploads the raw pull_request event payload so the "Python Unit Test
+      # Results" workflow (running via workflow_run, in base-branch context)
+      # can look up which PR/commit to annotate without checking out
+      # untrusted code. A step here rather than its own job, which took a
+      # runner and a queue wait for a few seconds of work. First, so it
+      # uploads even when change detection fails.
+      - name: Upload event file
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: Event File
+          path: ${{ github.event_path }}
+          retention-days: 7
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -38,10 +61,25 @@ jobs:
         uses: $/.github/actions/change-detector/
         with:
           token: ${{ secrets.GITHUB_TOKEN }}
+          # Covers pushes whose queued runs were replaced (see concurrency).
+          since-last-run: true
 
+  # Reports the required `unit-tests-required` context itself (`name:`), so
+  # no separate aggregator job is needed: unlike a matrix job, a plain job
+  # skipped by its `if:` still reports its context, and GitHub counts a
+  # skipped check as passing. The change detector writes `python=true` only
+  # when Python files changed (nothing otherwise), so the gate runs the tests
+  # on `true`, and also when `changes` itself failed: a broken detector runs
+  # the suite rather than letting the required check pass unseen.
   unit-tests:
+    name: unit-tests-required
     needs: changes
-    if: needs.changes.outputs.python == 'true'
+    if: >-
+      ${{
+        !cancelled() &&
+        (needs.changes.result == 'failure' ||
+         needs.changes.outputs.python == 'true')
+      }}
     runs-on: ubuntu-26.04
     # The full suite takes about 42 minutes on two-worker runners. Leave
     # headroom for setup, scoped coverage gates, uploads, and runner variance.
@@ -51,12 +89,6 @@ jobs:
       # need read access wherever the repository is not public.
       contents: read
       id-token: write
-    strategy:
-      matrix:
-        # Just "current" here, on both push and PR — the "next" Python minor is
-        # exercised separately by the nightly canary (python-nightly-canary.yml)
-        # so cross-version breaks don't cost a runner on every push/PR.
-        python-version: ["current"]
     env:
       PYTHONPATH: ${{ github.workspace }}
     steps:
@@ -68,7 +100,13 @@ jobs:
       - name: Setup Python
         uses: $/.github/actions/setup-backend/
         with:
-          python-version: ${{ matrix.python-version }}
+          # Just "current" here, on both push and PR: the "next" Python minor
+          # is exercised separately by the nightly canary
+          # (python-nightly-canary.yml) so cross-version breaks don't cost a
+          # runner on every push/PR.
+          python-version: current
+      - name: Verify Teams SDK is available for authentication and delivery tests
+        run: python -c "import microsoft_teams.apps"
       - name: Install HiveServer2 transport test dependencies
         run: uv pip install --system -e ".[hive,impala]"
       - name: SDK unit tests
@@ -80,7 +118,7 @@ jobs:
       # The babel_update.sh tests run the script's msgcat step and fail on CI
       # when gettext is missing (tests/unit_tests/scripts/translations).
       - name: Install gettext tools
-        uses: awalsh128/cache-apt-pkgs-action@553a35bb8ebd9fcabcb1c9451aa4c98e1b4ca8a9 # v1.6.3
+        uses: awalsh128/cache-apt-pkgs-action@9b0ebd2696a96af6cadc7d8863f1facc97353a82 # v2.0.4
         with:
           packages: gettext
           version: 1.0
@@ -134,49 +172,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: junit-results-${{ matrix.python-version }}
+          # Matches the report workflow's "junit-results-*" pattern.
+          name: junit-results-current
           path: test-results/
           retention-days: 7
-
-  # Uploads the raw pull_request event payload so the "Python Unit Test
-  # Results" workflow (running via workflow_run, in base-branch context) can
-  # look up which PR/commit to annotate without checking out untrusted code.
-  event-file:
-    runs-on: ubuntu-26.04
-    timeout-minutes: 5
-    steps:
-      - name: Upload event file
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: Event File
-          path: ${{ github.event_path }}
-          retention-days: 7
-
-  # Stable required-status-check anchor. `unit-tests` is a matrix job gated on
-  # change detection, so on non-Python PRs it is skipped and never produces its
-  # `unit-tests (current)` context (a job-level skip happens before matrix
-  # expansion). This always-running job reports a single context that branch
-  # protection can require: it passes when unit-tests succeeded or was skipped,
-  # and fails only on a real failure.
-  unit-tests-required:
-    needs: [changes, unit-tests]
-    if: always()
-    runs-on: ubuntu-slim
-    timeout-minutes: 5
-    permissions:
-      contents: read
-      actions: read
-    steps:
-      - uses: Kesin11/actions-timeline@460b1f8a750077029ad3589824d371b200e91dcf # v3.2.1
-        with:
-          expand-composite-actions: true
-
-      - name: Check unit-tests result
-        env:
-          RESULT: ${{ needs.unit-tests.result }}
-        run: |
-          if [ "$RESULT" != "success" ] && [ "$RESULT" != "skipped" ]; then
-            echo "unit-tests did not pass (result: $RESULT)"
-            exit 1
-          fi
-          echo "unit-tests result: $RESULT"
