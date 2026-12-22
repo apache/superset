@@ -1991,6 +1991,31 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
                 "SYSTEM$CANCEL_QUERY",
                 "SYSTEM$ABORT_SESSION",
                 "SYSTEM$CANCEL_ALL_QUERIES",
+                "SYSTEM$ABORT_TRANSACTION",
+                # Task and pipe control.
+                "SYSTEM$PIPE_FORCE_RESUME",
+                "SYSTEM$USER_TASK_CANCEL_ONGOING_EXECUTIONS",
+                "SYSTEM$TASK_DEPENDENTS_ENABLE",
+                "SYSTEM$CANCEL_TASK_GRAPH",
+                # Log, trace and event writes.
+                "SYSTEM$LOG",
+                "SYSTEM$LOG_TRACE",
+                "SYSTEM$LOG_DEBUG",
+                "SYSTEM$LOG_INFO",
+                "SYSTEM$LOG_WARN",
+                "SYSTEM$LOG_ERROR",
+                "SYSTEM$LOG_FATAL",
+                "SYSTEM$ADD_EVENT",
+                "SYSTEM$SET_RETURN_VALUE",
+                "SYSTEM$SET_SPAN_ATTRIBUTES",
+                "SYSTEM$REPORT_HEALTH_STATUS",
+                "SYSTEM$CREATE_BILLING_EVENT",
+                "SYSTEM$CREATE_BILLING_EVENTS",
+                # Native app references.
+                "SYSTEM$ADD_REFERENCE",
+                "SYSTEM$REMOVE_REFERENCE",
+                "SYSTEM$REMOVE_ALL_REFERENCES",
+                "SYSTEM$SET_REFERENCE",
                 # `TABLE(GETNEXTVAL(seq))` advances the sequence.
                 "GETNEXTVAL",
             }
