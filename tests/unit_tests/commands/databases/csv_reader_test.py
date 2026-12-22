@@ -1624,3 +1624,123 @@ def test_csv_reader_guesses_date_format_after_empty_first_chunk(small_chunks):
     assert pd.api.types.is_datetime64_any_dtype(df["day"])
     assert df["day"].iloc[:10].isna().all()
     assert [d.strftime("%d/%m/%Y") for d in df["day"].iloc[10:]] == days
+
+
+@pytest.mark.parametrize(
+    "values, expected",
+    [
+        (pd.Series([True, False]), "bool"),
+        (pd.Series([1, 2]), "number"),
+        (pd.Series([1.5, None]), "number"),
+        (pd.Series([None, None], dtype="float64"), None),
+        (pd.Series(pd.to_datetime(["2024-01-01", "2024-01-02"])), "date"),
+        (pd.Series([True, None, False], dtype="object"), "bool"),
+        (pd.Series([None, None], dtype="object"), None),
+        (pd.Series(["a", "b"]), "text"),
+        (pd.Series(["a", None], dtype="object"), "text"),
+    ],
+)
+def test_csv_reader_column_kind(values, expected):
+    """
+    Each column of each chunk gets one kind. A column with no values in a
+    chunk gets none, and True/False with blanks still counts as bool.
+    """
+    assert CSVReader._column_kind(values) == expected
+
+
+def test_csv_reader_reads_bool_column_with_blanks_once(small_chunks):
+    """
+    True/False is read as bool in a full chunk and as object in a chunk with
+    blanks. Both are bool, so the file must not be read a second time.
+    """
+    from unittest.mock import patch
+
+    data = [["id", "flag"]]
+    for i in range(25):
+        data.append([str(i), "" if i == 15 else ("True" if i % 2 else "False")])
+
+    with patch(
+        "superset.commands.database.uploaders.csv_reader.pd.read_csv",
+        wraps=pd.read_csv,
+    ) as mock_read_csv:
+        df = CSVReader(options=CSVReaderOptions()).file_to_dataframe(
+            create_csv_file(data)
+        )
+
+    assert mock_read_csv.call_count == 1
+    assert df["flag"].tolist()[:2] == [False, True]
+    assert pd.isna(df["flag"].iloc[15])
+
+
+def test_csv_reader_read_chunks_stops_at_row_limit():
+    """
+    If a chunk would go past ``nrows``, only the rows needed from it are kept
+    and reading stops there.
+    """
+    from unittest.mock import patch
+
+    chunks = [pd.DataFrame({"a": range(10)}), pd.DataFrame({"a": range(10, 20)})]
+    with patch(
+        "superset.commands.database.uploaders.csv_reader.pd.read_csv",
+        return_value=iter(chunks + [pd.DataFrame({"a": [99]})]),
+    ):
+        result = CSVReader._read_chunks(
+            create_csv_file([["a"]]), {"chunksize": 10, "nrows": 15}
+        )
+
+    assert [len(chunk) for chunk in result] == [10, 5]
+    assert pd.concat(result)["a"].tolist() == list(range(15))
+
+
+def test_csv_reader_respects_rows_limit_across_chunks(small_chunks):
+    """Chunked reading stops at rows_to_read, also after a second read."""
+    data = [["code"]] + [["007"]] * 30 + [["A07"]] + [["007"]] * 9
+
+    df = CSVReader(
+        options=CSVReaderOptions(rows_to_read=35),
+    ).file_to_dataframe(create_csv_file(data))
+
+    assert len(df) == 35
+    assert df["code"].tolist() == ["007"] * 30 + ["A07"] + ["007"] * 4
+
+
+def test_csv_reader_date_column_empty_in_whole_file(small_chunks):
+    """A date column with no value anywhere in the file is read as empty."""
+    data = [["value", "day"]] + [[str(i), ""] for i in range(25)]
+
+    df = CSVReader(
+        options=CSVReaderOptions(column_dates=["day"]),
+    ).file_to_dataframe(create_csv_file(data))
+
+    assert len(df) == 25
+    assert df["day"].isna().all()
+    assert df["value"].tolist() == list(range(25))
+
+
+def test_csv_reader_date_column_without_date_format(small_chunks):
+    """
+    If no date format can be guessed from a date column's first value, no
+    format is forced on the chunks, and the values are kept as they are.
+    """
+    data = [["day"]] + [["unknown"]] * 25
+
+    df = CSVReader(
+        options=CSVReaderOptions(column_dates=["day"]),
+    ).file_to_dataframe(create_csv_file(data))
+
+    assert df["day"].tolist() == ["unknown"] * 25
+
+
+def test_csv_reader_missing_date_column_across_chunks(small_chunks):
+    """
+    A date column that isn't in the file gives the usual parsing error,
+    not an error while guessing date formats.
+    """
+    data = [["value"]] + [[str(i)] for i in range(25)]
+
+    with pytest.raises(DatabaseUploadFailed) as ex:
+        CSVReader(
+            options=CSVReaderOptions(column_dates=["day"]),
+        ).file_to_dataframe(create_csv_file(data))
+
+    assert "day" in str(ex.value)
