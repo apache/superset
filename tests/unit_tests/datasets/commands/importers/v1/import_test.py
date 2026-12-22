@@ -3133,6 +3133,7 @@ def test_import_blocked_by_soft_deleted_logical_duplicate_with_new_uuid(
     with pytest.raises(ImportFailedError) as excinfo:
         import_dataset(config)
     assert "same physical table" in str(excinfo.value)
+    assert excinfo.value.status == 409
 
 
 def test_import_soft_deleted_dataset_restore_removes_orphan_children(
@@ -3616,6 +3617,9 @@ def test_import_overwrite_rename_onto_soft_deleted_twin_blocked(
         import_dataset(config, overwrite=True)
     assert "cannot be overwritten" in str(excinfo.value)
     assert config["uuid"] in str(excinfo.value)
+    # A client-caused naming conflict must surface as 409, not a 500 that
+    # looks like a server bug to Sentry.
+    assert excinfo.value.status == 409
     # The alive row keeps its original identity.
     assert existing.table_name == "original_tbl"
 

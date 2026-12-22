@@ -120,6 +120,12 @@ class ImportRefusedError(ImportFailedError):
     status = 400
 
 
+class ImportDatasetConflictError(ImportFailedError):
+    """An import's target table collides with another (often soft-deleted) dataset."""
+
+    status = 409
+
+
 class DatasourceTypeInvalidError(ValidationError):
     status = 422
 

@@ -52,3 +52,24 @@ def test_dataset_import_dispatcher_propagates_refusal_without_error_log(
         dispatcher.ImportDatasetsCommand({}).run()
 
     mock_logger.exception.assert_not_called()
+
+
+def test_dataset_import_dispatcher_logs_conflict_as_warning_not_exception(
+    mocker: MockerFixture,
+) -> None:
+    """A client-caused naming conflict (e.g. overwrite onto a soft-deleted
+    twin) must be logged as a warning, not an unhandled exception, so it
+    doesn't look like a server bug to error tracking."""
+    from superset.commands.dataset.importers import dispatcher
+    from superset.commands.exceptions import ImportDatasetConflictError
+
+    command = mocker.MagicMock()
+    command.return_value.run.side_effect = ImportDatasetConflictError("conflict")
+    mocker.patch.object(dispatcher, "command_versions", [command])
+    mock_logger = mocker.patch.object(dispatcher, "logger")
+
+    with pytest.raises(ImportDatasetConflictError):
+        dispatcher.ImportDatasetsCommand({}).run()
+
+    mock_logger.exception.assert_not_called()
+    mock_logger.warning.assert_called_once()

@@ -58,6 +58,7 @@ from superset.commands.dataset.exceptions import (
 )
 from superset.commands.exceptions import (
     ForbiddenError,
+    ImportDatasetConflictError,
     ImportFailedError,
     ImportRefusedError,
 )
@@ -947,7 +948,7 @@ def _import_dataset(  # noqa: C901
                 )
             if has_duplicate:
                 duplicate_kind = "dataset" if changing_database else "active dataset"
-                raise ImportFailedError(
+                raise ImportDatasetConflictError(
                     f"Dataset {existing.table_name!r} (uuid {config['uuid']}) "
                     "cannot be restored via re-import because another "
                     f"{duplicate_kind} already references the same physical table "
@@ -1021,7 +1022,7 @@ def _import_dataset(  # noqa: C901
             if not DatasetDAO.validate_update_uniqueness(
                 target_database, overwrite_identity, dataset_id=existing.id
             ):
-                raise ImportFailedError(
+                raise ImportDatasetConflictError(
                     f"Dataset {existing.table_name!r} (uuid {config['uuid']}) "
                     "cannot be overwritten: another dataset (possibly "
                     "soft-deleted) already references the target table "
@@ -1053,7 +1054,7 @@ def _import_dataset(  # noqa: C901
                 ),
             )
         ):
-            raise ImportFailedError(
+            raise ImportDatasetConflictError(
                 f"Dataset {config['table_name']!r} cannot be imported because "
                 f"a soft-deleted dataset (uuid {soft_twin.uuid}) already "
                 "references the same physical table; restore that dataset "
