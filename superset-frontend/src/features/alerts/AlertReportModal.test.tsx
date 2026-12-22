@@ -4070,6 +4070,111 @@ test('tabs metadata overwrites seeded filter options', async () => {
   ).not.toBeInTheDocument();
 });
 
+// A filter the report still stores after it was deleted from the dashboard:
+// the dashboard's filter list comes back without it.
+const deletedFilterTabs = {
+  result: {
+    all_tabs: { TAB_1: 'Tab 1' },
+    tab_tree: [{ title: 'Tab 1', value: 'TAB_1' }],
+    native_filters: { all: [], TAB_1: [] },
+  },
+};
+
+test('a filter deleted from the dashboard keeps its saved name in the row', async () => {
+  fetchMock.removeRoute(tabsEndpoint);
+  fetchMock.get(tabsEndpoint, deletedFilterTabs, { name: tabsEndpoint });
+
+  const props = generateMockedProps(true, true);
+  render(<AlertReportModal {...props} alert={{ ...validAlert, id: 3 }} />, {
+    useRedux: true,
+  });
+
+  await userEvent.click(screen.getByTestId('contents-panel'));
+
+  await waitFor(() => {
+    expect(
+      document.querySelector(selectedValueSelector('Country (deleted)')),
+    ).toBeInTheDocument();
+  });
+  // The raw id is what the row showed before, with nothing to explain it.
+  expect(
+    document.querySelector(selectedValueSelector('NATIVE_FILTER-abc123')),
+  ).not.toBeInTheDocument();
+});
+
+test('a filter deleted from the dashboard is explained, naming the filter', async () => {
+  fetchMock.removeRoute(tabsEndpoint);
+  fetchMock.get(tabsEndpoint, deletedFilterTabs, { name: tabsEndpoint });
+
+  const store = createStore({}, reducerIndex);
+  const props = generateMockedProps(true, true);
+  render(<AlertReportModal {...props} alert={{ ...validAlert, id: 3 }} />, {
+    store,
+  });
+
+  await userEvent.click(screen.getByTestId('contents-panel'));
+
+  await waitFor(() => {
+    const toasts = (store.getState() as Record<string, unknown>)
+      .messageToasts as { text: string }[];
+    expect(
+      toasts.some(
+        toast =>
+          toast.text.includes('Country') &&
+          toast.text.includes('no longer exists'),
+      ),
+    ).toBe(true);
+  });
+});
+
+test('a filter the dashboard still has is not called deleted', async () => {
+  // The options a row is offered are scoped to the selected tab, so a filter
+  // missing from them is not necessarily gone from the dashboard.
+  fetchMock.removeRoute(tabsEndpoint);
+  fetchMock.get(
+    tabsEndpoint,
+    {
+      result: {
+        all_tabs: { TAB_1: 'Tab 1' },
+        tab_tree: [{ title: 'Tab 1', value: 'TAB_1' }],
+        native_filters: {
+          all: [
+            {
+              id: 'NATIVE_FILTER-abc123',
+              name: 'Country',
+              filterType: 'filter_select',
+              targets: [{ column: { name: 'country' }, datasetId: 1 }],
+              adhoc_filters: [],
+            },
+          ],
+          TAB_1: [],
+        },
+      },
+    },
+    { name: tabsEndpoint },
+  );
+
+  const store = createStore({}, reducerIndex);
+  const props = generateMockedProps(true, true);
+  render(<AlertReportModal {...props} alert={{ ...validAlert, id: 3 }} />, {
+    store,
+  });
+
+  await userEvent.click(screen.getByTestId('contents-panel'));
+  await screen.findByText(/test dashboard/i);
+
+  await waitFor(() => {
+    expect(
+      document.querySelector(selectedValueSelector('Country')),
+    ).toBeInTheDocument();
+  });
+  const toasts = (store.getState() as Record<string, unknown>)
+    .messageToasts as { text: string }[];
+  expect(toasts.some(toast => toast.text.includes('no longer exists'))).toBe(
+    false,
+  );
+});
+
 const semanticViewFilter = {
   id: 'NATIVE_FILTER-abc123',
   name: 'Semantic Country',

@@ -666,6 +666,9 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
   const [nativeFilterOptions, setNativeFilterOptions] = useState<
     NativeFilterOption[]
   >([]);
+  // Deleted filters already warned about in this modal, so an edit that
+  // refetches the dashboard's filters does not warn about them again.
+  const warnedDeletedFiltersRef = useRef<Set<string>>(new Set());
   const [tabNativeFilters, setTabNativeFilters] = useState<
     Partial<Record<string, NativeFilterObject[]>>
   >({});
@@ -1061,14 +1064,94 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
     });
   };
 
-  const filterNativeFilterOptions = (currentIdx?: number) =>
-    nativeFilterOptions.filter(
+  // Every filter the dashboard has. The options a row is offered can be scoped
+  // to the selected tab, so an id missing from them is not proof the filter is
+  // gone; only its absence from this list is. ``undefined`` while the
+  // dashboard's filters are unknown, which settles nothing either way.
+  const liveFilterIds = useMemo(
+    () =>
+      tabNativeFilters.all
+        ? new Set(tabNativeFilters.all.map(({ id }) => id))
+        : undefined,
+    [tabNativeFilters],
+  );
+
+  // A filter deleted from the dashboard after the report was saved, under the
+  // name the report saved for it.
+  const deletedFilterAt = (
+    idx: number,
+  ): { id: string; name: string } | undefined => {
+    const { nativeFilterId, filterName } = nativeFilterData[idx] ?? {};
+    if (
+      !nativeFilterId ||
+      !liveFilterIds ||
+      liveFilterIds.has(nativeFilterId)
+    ) {
+      return undefined;
+    }
+    return { id: nativeFilterId, name: filterName || t('Unnamed filter') };
+  };
+
+  const filterNativeFilterOptions = (currentIdx?: number) => {
+    const options = nativeFilterOptions.filter(
       option =>
         !nativeFilterData.some(
           (filter, idx) =>
             filter.nativeFilterId === option.value && idx !== currentIdx,
         ),
     );
+    // A deleted filter matches no live option, and with none the Select falls
+    // back to rendering the raw id -- all the row used to say about it. Give
+    // it back the saved name, disabled so it cannot be picked again, and only
+    // on its own row so it stays out of the other pickers. The marker stays
+    // short because the control is 174px wide: a longer one ellipsizes away
+    // on any but the shortest filter name. The toast carries the rest.
+    const deleted =
+      currentIdx === undefined ? undefined : deletedFilterAt(currentIdx);
+    return deleted
+      ? [
+          ...options,
+          {
+            value: deleted.id,
+            label: t('%s (deleted)', deleted.name),
+            disabled: true,
+          },
+        ]
+      : options;
+  };
+
+  // Naming the filter in its row is not enough on its own: the report keeps
+  // sending until it is removed or replaced, and the save is refused while it
+  // is there. One warning per filter -- the dashboard's filters are refetched
+  // whenever the form changes.
+  useEffect(() => {
+    if (!filtersEnabled || contentType !== ContentType.Dashboard) {
+      return;
+    }
+    const unwarned = nativeFilterData
+      .map((_filter, idx) => deletedFilterAt(idx))
+      .filter(
+        (deleted): deleted is { id: string; name: string } =>
+          !!deleted && !warnedDeletedFiltersRef.current.has(deleted.id),
+      );
+    if (!unwarned.length) {
+      return;
+    }
+    unwarned.forEach(({ id }) => warnedDeletedFiltersRef.current.add(id));
+    addDangerToast(
+      t(
+        'A dashboard filter this report uses no longer exists: %(filters)s. Remove or replace it before saving, or the report will send unfiltered data.',
+        { filters: unwarned.map(({ name }) => name).join(', ') },
+      ),
+    );
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [
+    liveFilterIds,
+    nativeFilterData,
+    filtersEnabled,
+    contentType,
+    addDangerToast,
+  ]);
 
   const updateNotificationSetting = (
     index: number,

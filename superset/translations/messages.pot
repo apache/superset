@@ -496,6 +496,10 @@ msgid "%s (copy from %s)"
 msgstr ""
 
 #, python-format
+msgid "%s (deleted)"
+msgstr ""
+
+#, python-format
 msgid "%s (missing)"
 msgstr ""
 
@@ -1272,6 +1276,10 @@ msgid "A dashboard filter or display control has incompatible semantic selection
 msgstr ""
 
 msgid "A dashboard filter or tab this report refers to no longer exists. Update the report to refer to active filters and tabs."
+msgstr ""
+
+#, python-format
+msgid "A dashboard filter this report uses no longer exists: %(filters)s. Remove or replace it before saving, or the report will send unfiltered data."
 msgstr ""
 
 msgid "A database error occurred. Please try again shortly."
@@ -19256,6 +19264,9 @@ msgid "Unknown user"
 msgstr ""
 
 msgid "Unknown value"
+msgstr ""
+
+msgid "Unnamed filter"
 msgstr ""
 
 msgid "Unpin"
