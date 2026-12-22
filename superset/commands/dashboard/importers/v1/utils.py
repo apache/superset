@@ -298,16 +298,23 @@ def _remap_chart_ids(
 
     Handles both the standard import format (integer IDs) and the example-export
     format (UUID strings produced by export_example.remap_chart_configuration).
+
+    Each item is looked up in ``id_map`` as it is first, so an ID stored as an
+    integral float (``101.0``), or as a string that matches a string position
+    ``chartId``, resolves like the int does. A string that is not an old ID
+    falls back to the UUID map. Anything else, including an unhashable item,
+    is dropped.
     """
     result = []
     for item in id_list:
-        if isinstance(item, int):
-            if item in id_map:
-                result.append(id_map[item])
-        elif isinstance(item, str) and uuid_to_new_id:
+        try:
+            new_id = id_map.get(item)
+        except TypeError:
+            continue
+        if new_id is None and isinstance(item, str) and uuid_to_new_id:
             new_id = uuid_to_new_id.get(item)
-            if new_id is not None:
-                result.append(new_id)
+        if new_id is not None:
+            result.append(new_id)
     return result
 
 

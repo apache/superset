@@ -1405,6 +1405,83 @@ def test_update_id_refs_native_filter_scope_excluded_resolves_uuid() -> None:
     assert native_filter["scope"]["excluded"] == [99]
 
 
+@pytest.mark.parametrize(
+    "chart_id, excluded",
+    [
+        (101, [101.0]),
+        (101.0, [101]),
+        (101.0, [101.0]),
+        ("101", ["101"]),
+    ],
+)
+def test_update_id_refs_native_filter_scope_excluded_keeps_non_int_ids(
+    chart_id: Any, excluded: list[Any]
+) -> None:
+    """
+    ``scope.excluded`` on a native filter keeps an ID stored as an integral
+    float or as a string when it matches the position ``chartId``, since both
+    are valid keys of the old => new ID map.
+    """
+    from superset.commands.dashboard.importers.v1.utils import update_id_refs
+
+    config = {
+        "position": {
+            "CHART-1": {"type": "CHART", "meta": {"uuid": "u", "chartId": chart_id}}
+        },
+        "metadata": {
+            "native_filter_configuration": [
+                {
+                    "scope": {"rootPath": ["ROOT_ID"], "excluded": excluded},
+                    "targets": [],
+                }
+            ],
+        },
+    }
+    fixed = update_id_refs(config, {"u": 99}, {})
+
+    native_filter = fixed["metadata"]["native_filter_configuration"][0]
+    assert native_filter["scope"]["excluded"] == [99]
+
+
+def test_update_id_refs_native_filter_scope_excluded_drops_malformed_ids() -> None:
+    """
+    Unhashable, unknown and otherwise malformed ``scope.excluded`` entries are
+    dropped rather than failing the import, and the valid ones are kept.
+    """
+    from superset.commands.dashboard.importers.v1.utils import update_id_refs
+
+    config = {
+        "position": {
+            "CHART-1": {"type": "CHART", "meta": {"uuid": "u", "chartId": 101}}
+        },
+        "metadata": {
+            "native_filter_configuration": [
+                {
+                    "scope": {
+                        "rootPath": ["ROOT_ID"],
+                        "excluded": [
+                            [101],
+                            {"id": 101},
+                            None,
+                            "101",
+                            "not-a-chart",
+                            101.5,
+                            float("nan"),
+                            999,
+                            101,
+                        ],
+                    },
+                    "targets": [],
+                }
+            ],
+        },
+    }
+    fixed = update_id_refs(config, {"u": 99}, {})
+
+    native_filter = fixed["metadata"]["native_filter_configuration"][0]
+    assert native_filter["scope"]["excluded"] == [99]
+
+
 def test_update_id_refs_logs_malformed_chart_nodes_once(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
