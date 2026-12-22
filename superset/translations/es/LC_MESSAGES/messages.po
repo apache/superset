@@ -142,9 +142,8 @@ msgstr " uno nuevo"
 msgid " at line %(line)d"
 msgstr " en la línea %(line)d"
 
-#, fuzzy
 msgid " for details."
-msgstr "Detalles"
+msgstr " para más detalles."
 
 #, python-format
 msgid " near '%(highlight)s'"
@@ -927,7 +926,7 @@ msgid "+ %s more"
 msgstr "+ %s más"
 
 msgid ", then paste the JSON below. See our"
-msgstr ", luego pega el JSON a continuación. Consulta nuestro"
+msgstr ", luego pega el JSON a continuación. Consulta nuestra"
 
 msgid ""
 "-- Note: Unless you save your query, these tabs will NOT persist if you "
@@ -1829,7 +1828,6 @@ msgstr "Acción"
 msgid "Action Log"
 msgstr "Registro de acciones"
 
-#, fuzzy
 msgid "Action Logs"
 msgstr "Registro de acciones"
 
@@ -1882,9 +1880,8 @@ msgstr "Añadir plantilla CSS"
 msgid "Add Dashboard"
 msgstr "Añadir panel de control"
 
-#, fuzzy
 msgid "Add Group"
-msgstr "Añadir regla"
+msgstr "Añadir grupo"
 
 msgid "Add Layer"
 msgstr "Añadir capa"
@@ -1933,7 +1930,6 @@ msgstr "Añadir una nueva pestaña para crear una consulta SQL"
 msgid "Add additional custom parameters"
 msgstr "Añadir más parámetros personalizados"
 
-#, fuzzy
 msgid "Add alert"
 msgstr "Añadir alerta"
 
@@ -2090,7 +2086,6 @@ msgstr "Añadir o editar filtros y controles"
 msgid "Add ranges above to configure their colors here."
 msgstr ""
 
-#, fuzzy
 msgid "Add report"
 msgstr "Añadir informe"
 
@@ -2122,9 +2117,8 @@ msgstr "Añadir el nombre del gráfico"
 msgid "Add the name of the dashboard"
 msgstr "Añadir el nombre del panel de control"
 
-#, fuzzy
 msgid "Add theme"
-msgstr "Añadir elemento"
+msgstr "Añadir tema"
 
 msgid "Add to dashboard"
 msgstr "Añadir al panel de control"
@@ -2768,9 +2762,9 @@ msgstr ""
 msgid "An error occurred while fetching connections"
 msgstr "Se ha producido un error al recuperar los nombres de las funciones."
 
-#, fuzzy, python-format
+#, python-format
 msgid "An error occurred while fetching created by values: %s"
-msgstr "Se ha producido un error al recuperar los valores del esquema: %s"
+msgstr "Se ha producido un error al recuperar los valores de los creadores: %s"
 
 #, python-format
 msgid "An error occurred while fetching dashboard editor values: %s"
@@ -2876,11 +2870,11 @@ msgstr "Se ha producido un error al recuperar la capa semántica"
 msgid "An error occurred while fetching the semantic view structure"
 msgstr "Se ha producido un error al recuperar la estructura de la vista semántica"
 
-#, fuzzy, python-format
+#, python-format
 msgid "An error occurred while fetching theme datasource values: %s"
 msgstr ""
 "Se ha producido un error al recuperar los valores de la fuente de datos "
-"del conjunto de datos: %s"
+"del tema: %s"
 
 #, fuzzy
 msgid "An error occurred while fetching usage data"
@@ -3236,9 +3230,8 @@ msgstr "Aplicar"
 msgid "Apply Filter"
 msgstr "Aplicar filtro"
 
-#, fuzzy
 msgid "Apply another dashboard filter"
-msgstr "No se puede cargar el filtro"
+msgstr "Aplicar otro filtro del panel de control"
 
 msgid "Apply conditional color formatting to columns"
 msgstr ""
@@ -3391,9 +3384,8 @@ msgstr "¿Seguro que quieres eliminar los gráficos seleccionados?"
 msgid "Are you sure you want to delete the selected dashboards?"
 msgstr "¿Seguro que quieres eliminar los paneles de control seleccionados?"
 
-#, fuzzy
 msgid "Are you sure you want to delete the selected groups?"
-msgstr "¿Seguro que quieres eliminar las reglas seleccionadas?"
+msgstr "¿Seguro que quieres eliminar los grupos seleccionados?"
 
 msgid "Are you sure you want to delete the selected layers?"
 msgstr "¿Seguro que quieres eliminar las capas seleccionadas?"
@@ -3413,9 +3405,8 @@ msgstr "¿Seguro que quieres eliminar las etiquetas seleccionadas?"
 msgid "Are you sure you want to delete the selected templates?"
 msgstr "¿Seguro que quieres eliminar las plantillas seleccionadas?"
 
-#, fuzzy
 msgid "Are you sure you want to delete the selected themes?"
-msgstr "¿Seguro que quieres eliminar las plantillas seleccionadas?"
+msgstr "¿Seguro que quieres eliminar los temas seleccionados?"
 
 msgid "Are you sure you want to delete the selected users?"
 msgstr "¿Seguro que quieres eliminar los usuarios seleccionados?"
@@ -3574,14 +3565,14 @@ msgid "Autocomplete query predicate"
 msgstr "Autocompletar predicado de consulta"
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: fr, ru]
-#, fuzzy
 msgid "Automatically adjust column width based on available space"
-msgstr "Ajustar automáticamente el ancho de columna según el espacio disponible"
+msgstr ""
+"Ajustar automáticamente la anchura de las columnas según el espacio "
+"disponible"
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: fr, ru]
-#, fuzzy
 msgid "Automatically adjust column width based on content"
-msgstr "Ajustar automáticamente el ancho de columna según el contenido"
+msgstr "Ajustar automáticamente la anchura de las columnas según el contenido"
 
 #, fuzzy
 msgid "Automatically sync columns"
@@ -4176,9 +4167,8 @@ msgstr "No se puede analizar la transformación"
 msgid "Cancel"
 msgstr "Cancelar"
 
-#, fuzzy
 msgid "Cancel Task"
-msgstr "Cancelar"
+msgstr "Cancelar tarea"
 
 msgid "Cancel query on window unload event"
 msgstr "Cancelar consulta en el evento de descarga de la ventana"
@@ -4240,9 +4230,8 @@ msgstr ""
 msgid "Cannot delete semantic views"
 msgstr ""
 
-#, fuzzy
 msgid "Cannot delete system themes"
-msgstr "No se puede acceder a la consulta"
+msgstr "No se pueden eliminar los temas del sistema"
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: fr, ru]
 #, fuzzy
@@ -4298,9 +4287,8 @@ msgstr ""
 msgid "Canvases"
 msgstr ""
 
-#, fuzzy
 msgid "Captcha"
-msgstr "Crear gráfico"
+msgstr "Captcha"
 
 msgid "Cartodiagram"
 msgstr "Cartodiagrama"
@@ -5020,9 +5008,8 @@ msgstr "Borrar todos los datos"
 msgid "Clear all filters"
 msgstr "borrar todos los filtros"
 
-#, fuzzy
 msgid "Clear default dark theme"
-msgstr "Fecha y hora predeterminadas"
+msgstr "Borrar tema oscuro predeterminado"
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: fr, ru]
 #, fuzzy
@@ -5705,7 +5692,6 @@ msgstr "Confirmar la nueva contraseña"
 msgid "Confirm overwrite"
 msgstr "Confirmar sobrescritura"
 
-#, fuzzy
 msgid "Confirm password"
 msgstr "Confirmar contraseña"
 
@@ -6509,9 +6495,8 @@ msgstr "No se ha encontrado el panel de control %(dashboard_id)s"
 msgid "Dashboard %(id)s not found"
 msgstr ""
 
-#, fuzzy
 msgid "Dashboard Filter"
-msgstr "Titulo del panel de control"
+msgstr "Filtro del panel de control"
 
 msgid "Dashboard Id"
 msgstr "ID del panel de control"
@@ -7012,9 +6997,8 @@ msgstr "Color de disminución"
 msgid "Decrease label"
 msgstr "Etiqueta de disminución"
 
-#, fuzzy
 msgid "Default"
-msgstr "predeterminado"
+msgstr "Predeterminado"
 
 msgid "Default Catalog"
 msgstr "Catálogo predeterminado"
@@ -7125,9 +7109,8 @@ msgstr ""
 "Define la base de datos, la consulta SQL y las condiciones de activación "
 "de la alerta."
 
-#, fuzzy
 msgid "Defined through system configuration."
-msgstr "Configuración de lat./long. no válida."
+msgstr "Definido en la configuración del sistema."
 
 msgid ""
 "Defines a rolling window function to apply, works along with the "
@@ -7213,9 +7196,8 @@ msgstr "¿Eliminar %s?"
 msgid "Delete Annotation?"
 msgstr "¿Eliminar la anotación?"
 
-#, fuzzy
 msgid "Delete Group?"
-msgstr "¿Eliminar el rol?"
+msgstr "¿Eliminar el grupo?"
 
 msgid "Delete Layer?"
 msgstr "¿Eliminar la capa?"
@@ -7247,9 +7229,8 @@ msgstr "¿Eliminar la vista semántica?"
 msgid "Delete Template?"
 msgstr "¿Eliminar la plantilla?"
 
-#, fuzzy
 msgid "Delete Theme?"
-msgstr "¿Eliminar la plantilla?"
+msgstr "¿Eliminar el tema?"
 
 msgid "Delete User?"
 msgstr "¿Eliminar usuario?"
@@ -7300,9 +7281,8 @@ msgstr "¿Eliminar la pestaña del panel de control?"
 msgid "Delete email report"
 msgstr "Eliminar informe de correo electrónico"
 
-#, fuzzy
 msgid "Delete group"
-msgstr "Eliminar rol"
+msgstr "Eliminar grupo"
 
 #, fuzzy
 msgid "Delete item"
@@ -7349,9 +7329,8 @@ msgstr[1] ""
 msgid "Delete the other semantic views?"
 msgstr ""
 
-#, fuzzy
 msgid "Delete theme"
-msgstr "Eliminar plantilla"
+msgstr "Eliminar tema"
 
 msgid "Delete this container and save to remove this message."
 msgstr "Borra este contenedor y guarda para eliminar este mensaje."
@@ -7362,9 +7341,8 @@ msgstr "Eliminar usuario"
 msgid "Delete user registration"
 msgstr "Eliminar el registro de usuario"
 
-#, fuzzy
 msgid "Delete user registration?"
-msgstr "¿Eliminar la anotación?"
+msgstr "¿Eliminar el registro de usuario?"
 
 msgid "Deleted"
 msgstr "Eliminado"
@@ -7455,13 +7433,13 @@ msgid_plural "Deleted %s semantic views"
 msgstr[0] ""
 msgstr[1] ""
 
-#, fuzzy, python-format
+#, python-format
 msgid "Deleted group: %s"
-msgstr "Rol eliminado: %s"
+msgstr "Grupo eliminado: %s"
 
-#, fuzzy, python-format
+#, python-format
 msgid "Deleted groups: %s"
-msgstr "Roles eliminados: %s"
+msgstr "Grupos eliminados: %s"
 
 #, python-format
 msgid "Deleted role: %s"
@@ -7471,9 +7449,9 @@ msgstr "Rol eliminado: %s"
 msgid "Deleted roles: %s"
 msgstr "Roles eliminados: %s"
 
-#, fuzzy, python-format
+#, python-format
 msgid "Deleted user registration for user: %s"
-msgstr "Usuarios eliminados: %s"
+msgstr "Se ha eliminado el registro del usuario: %s"
 
 #, python-format
 msgid "Deleted user: %s"
@@ -7582,9 +7560,8 @@ msgstr "Deseleccionar todo"
 msgid "Deselect the items you cannot modify and try again."
 msgstr ""
 
-#, fuzzy
 msgid "Design with"
-msgstr "Anchura mínima"
+msgstr "Diseña con el"
 
 msgid "Detach or delete them first."
 msgstr "Desvincúlalos o elimínalos primero."
@@ -8076,9 +8053,8 @@ msgstr ""
 msgid "Drop columns/metrics here or click"
 msgstr "Suelta las columnas/métricas aquí o haz clic"
 
-#, fuzzy
 msgid "Dttm"
-msgstr "dttm"
+msgstr "Dttm"
 
 msgid "Duplicate"
 msgstr "Duplicar"
@@ -8155,9 +8131,8 @@ msgstr ""
 "las tablas de esta base de datos. Si no se establece, el caché nunca "
 "caduca. "
 
-#, fuzzy
 msgid "Duration Ms"
-msgstr "Duración"
+msgstr "Duración (ms)"
 
 msgid "Duration in ms (1.40008 => 1ms 400µs 80ns)"
 msgstr "Duración en ms (1,40008 => 1 ms 400 µs 80 ns)"
@@ -8266,9 +8241,8 @@ msgstr "Editar panel de control"
 msgid "Edit Dataset "
 msgstr "Editar conjunto de datos "
 
-#, fuzzy
 msgid "Edit Group"
-msgstr "Editar regla"
+msgstr "Editar grupo"
 
 msgid "Edit Log"
 msgstr "Editar registro"
@@ -8288,7 +8262,6 @@ msgstr "Editar etiqueta"
 msgid "Edit User"
 msgstr "Editar usuario"
 
-#, fuzzy
 msgid "Edit alert"
 msgstr "Editar alerta"
 
@@ -8323,9 +8296,8 @@ msgstr "Editar informe de correo electrónico"
 msgid "Edit formatter"
 msgstr "Editar formateador"
 
-#, fuzzy
 msgid "Edit group"
-msgstr "Editar regla"
+msgstr "Editar grupo"
 
 msgid "Edit properties"
 msgstr "Editar propiedades"
@@ -8335,7 +8307,6 @@ msgstr "Editar propiedades"
 msgid "Edit query"
 msgstr "Editar consulta"
 
-#, fuzzy
 msgid "Edit report"
 msgstr "Editar informe"
 
@@ -8356,9 +8327,8 @@ msgstr "Editar parámetros de plantilla"
 msgid "Edit the dashboard"
 msgstr "Editar el panel de control"
 
-#, fuzzy
 msgid "Edit theme properties"
-msgstr "Editar propiedades"
+msgstr "Editar propiedades del tema"
 
 msgid "Edit time range"
 msgstr "Editar intervalo de tiempo"
@@ -8679,9 +8649,8 @@ msgid "Enter group name"
 msgstr "Introducir el nombre del grupo"
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ru]
-#, fuzzy
 msgid "Enter minimum and maximum values for the range filter"
-msgstr "Introduce los valores mínimo y máximo para el filtro de rango"
+msgstr "Introduce los valores mínimo y máximo del filtro de intervalo"
 
 msgid "Enter one to three existing partition keys."
 msgstr "Introduce de una a tres claves de partición existentes."
@@ -8699,17 +8668,14 @@ msgstr ""
 "Introduce la dirección de correo electrónico de tu cuenta y te enviaremos"
 " un enlace para restablecer tu contraseña."
 
-#, fuzzy
 msgid "Enter the group's description"
-msgstr "Introduce el nombre de usuario"
+msgstr "Introduce la descripción del grupo"
 
-#, fuzzy
 msgid "Enter the group's label"
-msgstr "Introduce el correo electrónico del usuario"
+msgstr "Introduce la etiqueta del grupo"
 
-#, fuzzy
 msgid "Enter the group's name"
-msgstr "Introduce el nombre de usuario"
+msgstr "Introduce el nombre del grupo"
 
 #, python-format
 msgid "Enter the required %(dbModelName)s credentials"
@@ -8733,16 +8699,14 @@ msgstr "Introduce el nombre del usuario"
 msgid "Enter the user's last name"
 msgstr "Introduce los apellidos del usuario"
 
-#, fuzzy
 msgid "Enter the user's password"
-msgstr "Confirmar la contraseña del usuario"
+msgstr "Introduce la contraseña del usuario"
 
 msgid "Enter the user's username"
 msgstr "Introduce el nombre de usuario"
 
-#, fuzzy
 msgid "Enter theme name"
-msgstr "Introduce el nombre de la alerta"
+msgstr "Introduce el nombre del tema"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 msgid "Enter values"
@@ -8896,9 +8860,8 @@ msgstr "Error al recuperar los gráficos"
 msgid "Error while fetching data: %s"
 msgstr "Error al recuperar los datos: %s"
 
-#, fuzzy
 msgid "Error while fetching groups"
-msgstr "Error al recuperar los roles"
+msgstr "Error al recuperar los grupos"
 
 msgid "Error while fetching roles"
 msgstr "Error al recuperar los roles"
@@ -8986,9 +8949,8 @@ msgstr "Subida de Excel"
 msgid "Exclude selected values"
 msgstr "Excluir valores seleccionados"
 
-#, fuzzy
 msgid "Excluded subjects"
-msgstr "Seleccionar asunto"
+msgstr "Sujetos excluidos"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 msgid "Execute using my permissions"
@@ -9377,9 +9339,8 @@ msgstr "Error al aplicar el tema: JSON no válido"
 msgid "Failed to copy API key to clipboard"
 msgstr "No se ha podido copiar la clave API al portapapeles"
 
-#, fuzzy
 msgid "Failed to copy stack trace to clipboard"
-msgstr "Copiar al portapapeles"
+msgstr "No se ha podido copiar el seguimiento de la pila al portapapeles"
 
 msgid "Failed to create API key"
 msgstr "No se ha podido crear la clave API"
@@ -9495,9 +9456,9 @@ msgstr "Error al recargar la versión restaurada"
 msgid "Failed to remove system dark theme: %s"
 msgstr "Error al eliminar el tema oscuro del sistema: %s"
 
-#, fuzzy, python-format
+#, python-format
 msgid "Failed to remove system default theme: %s"
-msgstr "No se han podido verificar las opciones de selección: %s"
+msgstr "Error al eliminar el tema predeterminado del sistema: %s"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, it, zh]
 #, python-format
@@ -9542,9 +9503,9 @@ msgstr "Error al establecer el tema local: configuración JSON no válida"
 msgid "Failed to set system dark theme: %s"
 msgstr "Error al establecer el tema oscuro del sistema: %s"
 
-#, fuzzy, python-format
+#, python-format
 msgid "Failed to set system default theme: %s"
-msgstr "No se han podido verificar las opciones de selección: %s"
+msgstr "Error al establecer el tema predeterminado del sistema: %s"
 
 msgid "Failed to start remote query on a worker."
 msgstr "No se ha podido iniciar la consulta remota en un trabajador."
@@ -9682,9 +9643,8 @@ msgstr ""
 "datos empiezan tarde o terminan pronto."
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: fr, ru]
-#, fuzzy
 msgid "Fill out the registration form"
-msgstr "Complete el formulario de registro"
+msgstr "Completa el formulario de registro"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 msgid "Fill the entire time range"
@@ -9898,7 +9858,6 @@ msgstr "Finalizar"
 msgid "First"
 msgstr "Primero"
 
-#, fuzzy
 msgid "First Name"
 msgstr "Nombre"
 
@@ -9992,16 +9951,15 @@ msgstr ""
 msgid "For further instructions, consult the"
 msgstr "Para obtener más instrucciones, consulta el"
 
-#, fuzzy
 msgid ""
 "For regular filters, these are the subjects (users, roles, groups) this "
 "filter will be applied to. For base filters, these are the subjects that "
 "the filter DOES NOT apply to, e.g. Admin if admin should see all data."
 msgstr ""
-"Para los filtros regulares, estos son los roles a los que se aplicará "
-"este filtro. Para los filtros base, estos son los roles a los que el "
-"filtro NO se aplica; por ejemplo, «Admin» si el administrador debe ver "
-"todos los datos."
+"Para los filtros regulares, estos son los sujetos (usuarios, roles y "
+"grupos) a los que se aplicará este filtro. Para los filtros base, estos "
+"son los sujetos a los que el filtro NO se aplica; por ejemplo, «Admin» si"
+" el administrador debe ver todos los datos."
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: fr, ru]
 #, fuzzy
@@ -10094,13 +10052,11 @@ msgstr ""
 "Los datos del formulario no se encuentran en el caché, por lo que se "
 "volverá a los metadatos del conjunto de datos."
 
-#, fuzzy
 msgid "Format"
-msgstr "Fecha formateada"
+msgstr "Formatear"
 
-#, fuzzy
 msgid "Format JSON configuration"
-msgstr "Configuración de la columna"
+msgstr "Formatear la configuración JSON"
 
 msgid "Format SQL"
 msgstr "Formato SQL"
@@ -10773,9 +10729,8 @@ msgstr ""
 "La importación de la consulta guardada ha fallado por una razón "
 "desconocida."
 
-#, fuzzy
 msgid "Import themes"
-msgstr "Importar consultas  "
+msgstr "Importar temas"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 msgid "Imported"
@@ -10796,9 +10751,8 @@ msgstr ""
 msgid "In"
 msgstr "En"
 
-#, fuzzy
 msgid "In Progress"
-msgstr "Progreso"
+msgstr "En curso"
 
 msgid "In Range"
 msgstr "En el intervalo"
@@ -11001,9 +10955,8 @@ msgstr ""
 msgid "Invalid JSON"
 msgstr "JSON no válido"
 
-#, fuzzy
 msgid "Invalid JSON configuration"
-msgstr "Configuración de lat./long. no válida."
+msgstr "Configuración JSON no válida"
 
 msgid "Invalid JSON metadata"
 msgstr "Metadatos JSON no válidos"
@@ -11213,7 +11166,6 @@ msgstr "Selección inversa"
 msgid "Invert current page"
 msgstr "Invertir página actual"
 
-#, fuzzy
 msgid "Is Active?"
 msgstr "¿Está activo?"
 
@@ -11299,9 +11251,8 @@ msgstr "ENE"
 msgid "JSON"
 msgstr "JSON"
 
-#, fuzzy
 msgid "JSON Configuration"
-msgstr "Configuración de la columna"
+msgstr "Configuración JSON"
 
 msgid "JSON Metadata"
 msgstr "Metadatos JSON"
@@ -11387,10 +11338,9 @@ msgstr "Accesos rápidos de teclado"
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: de, sr,
 # sr_Latn]
-#, fuzzy
 msgid "Keys are shown only once at creation. Store them securely."
 msgstr ""
-"Las claves se muestran solo una vez al crearlas. Guárdelas de forma "
+"Las claves se muestran solo una vez al crearlas. Guárdalas de forma "
 "segura."
 
 msgid "Kilometers"
@@ -11497,7 +11447,6 @@ msgstr "Últimos 7 días"
 msgid "Last 90 days"
 msgstr "Últimos 90 días"
 
-#, fuzzy
 msgid "Last Name"
 msgstr "Apellido(s)"
 
@@ -11899,9 +11848,8 @@ msgstr ""
 msgid "List"
 msgstr "Lista"
 
-#, fuzzy
 msgid "List Groups"
-msgstr "Listar roles"
+msgstr "Listar grupos"
 
 msgid "List Roles"
 msgstr "Listar roles"
@@ -12000,9 +11948,8 @@ msgstr "Cargando..."
 msgid "Loading..."
 msgstr "Cargando..."
 
-#, fuzzy
 msgid "Local"
-msgstr "Escala logarítmica"
+msgstr "Local"
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: fr, ru]
 #, fuzzy
@@ -12019,7 +11966,6 @@ msgstr "Localizar el gráfico"
 
 #. i18n: the record of user actions listed in the Action Log view; not a
 #. logarithm and not a login
-#, fuzzy
 msgid "Log"
 msgstr "registro"
 
@@ -13033,13 +12979,11 @@ msgid ""
 " port the instance listens on, or connect with a SQLAlchemy URI instead."
 msgstr ""
 
-#, fuzzy
 msgid "Native filter column is required"
-msgstr "El valor del filtro es obligatorio"
+msgstr "La columna del filtro nativo es obligatoria"
 
-#, fuzzy
 msgid "Native filter values has no values"
-msgstr "Valores disponibles del filtro previo"
+msgstr "El filtro nativo no tiene valores"
 
 msgid "Need help? Learn how to connect your database"
 msgstr "¿Necesitas ayuda? Aprende a conectar tu base de datos."
@@ -13289,9 +13233,8 @@ msgstr "Actualmente no se han añadido filtros globales"
 msgid "No groups"
 msgstr "Sin grupos"
 
-#, fuzzy
 msgid "No groups yet"
-msgstr "Todavía no hay reglas"
+msgstr "Todavía no hay grupos"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 msgid "No history yet"
@@ -13353,9 +13296,8 @@ msgstr ""
 "correctamente y que la fuente de datos contenga datos para el intervalo "
 "de tiempo seleccionado."
 
-#, fuzzy
 msgid "No roles"
-msgstr "Todavía no hay roles"
+msgstr "Sin roles"
 
 msgid "No roles yet"
 msgstr "Todavía no hay roles"
@@ -13439,9 +13381,8 @@ msgstr "No se han encontrado columnas temporales"
 msgid "No time columns"
 msgstr "No hay columnas de tiempo"
 
-#, fuzzy
 msgid "No user registrations yet"
-msgstr "Todavía no hay usuarios"
+msgstr "Todavía no hay registros de usuarios"
 
 msgid "No users yet"
 msgstr "Todavía no hay usuarios"
@@ -14440,9 +14381,8 @@ msgstr "La contraseña es obligatoria"
 msgid "Password must be at least %(min_length)s characters long."
 msgstr "La contraseña debe tener al menos %(min_length)s caracteres."
 
-#, fuzzy
 msgid "Password:"
-msgstr "Contraseña"
+msgstr "Contraseña:"
 
 msgid "Passwords do not match!"
 msgstr "Las contraseñas no coinciden"
@@ -14483,9 +14423,8 @@ msgstr "Pausar la actualización automática si la pestaña está inactiva"
 msgid "Pause auto-refresh"
 msgstr "Pausar la actualización automática"
 
-#, fuzzy
 msgid "Pending"
-msgstr "pendiente"
+msgstr "Pendiente"
 
 msgid "Per user caching"
 msgstr "Caché por usuario"
@@ -14767,7 +14706,6 @@ msgstr "Introduce un URI de SQLAlchemy que quieras probar"
 msgid "Please enter a new password"
 msgstr "Introduce una nueva contraseña"
 
-#, fuzzy
 msgid "Please enter a valid email"
 msgstr "Introduce una dirección de correo electrónico válida"
 
@@ -14777,25 +14715,20 @@ msgstr "Introduce una dirección de correo electrónico válida"
 msgid "Please enter valid text. Spaces alone are not permitted."
 msgstr "Introduce un texto válido. No se permiten solo espacios."
 
-#, fuzzy
 msgid "Please enter your email"
-msgstr "Introduce una dirección de correo electrónico válida"
+msgstr "Introduce tu correo electrónico"
 
-#, fuzzy
 msgid "Please enter your first name"
-msgstr "Introduce el nombre del usuario"
+msgstr "Introduce tu nombre"
 
-#, fuzzy
 msgid "Please enter your last name"
-msgstr "Introduce los apellidos del usuario"
+msgstr "Introduce tus apellidos"
 
-#, fuzzy
 msgid "Please enter your password"
-msgstr "Confirma tu contraseña"
+msgstr "Introduce tu contraseña"
 
-#, fuzzy
 msgid "Please enter your username"
-msgstr "Introduce el nombre de usuario"
+msgstr "Introduce tu nombre de usuario"
 
 msgid "Please fix the following errors"
 msgstr "Corrige los siguientes errores"
@@ -14824,9 +14757,8 @@ msgstr ""
 "Guarda primero tu panel de control y, a continuación, intenta crear un "
 "nuevo informe de correo electrónico."
 
-#, fuzzy
 msgid "Please select at least one role or group"
-msgstr "Elige al menos un «groupby»"
+msgstr "Selecciona al menos un rol o un grupo"
 
 #, python-format
 msgid "Please select both a %s and a Chart type to proceed"
@@ -15051,9 +14983,8 @@ msgstr ""
 "Imprimir las etiquetas de rango y de marcador en el gráfico en lugar de "
 "mostrar información sobre herramientas al pasar el cursor"
 
-#, fuzzy
 msgid "Private"
-msgstr "Clave privada"
+msgstr "Privado"
 
 msgid "Private Key"
 msgstr "Clave privada"
@@ -15432,13 +15363,11 @@ msgstr "Nombre de la región"
 msgid "Region value format"
 msgstr "Formato del valor de la región"
 
-#, fuzzy
 msgid "Register"
-msgstr "Filtro previo"
+msgstr "Registrarse"
 
-#, fuzzy
 msgid "Registration date"
-msgstr "Fecha de inicio"
+msgstr "Fecha de registro"
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: fr, ru]
 #, fuzzy
@@ -16700,9 +16629,8 @@ msgstr "Escalar y mover"
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: de, sr,
 # sr_Latn]
-#, fuzzy
 msgid "Scale factor applied to metric-driven line widths"
-msgstr "Factor de escala aplicado a los anchos de línea basados en métricas"
+msgstr "Factor de escala que se aplica a las anchuras de línea basadas en métricas"
 
 msgid "Scale only"
 msgstr "Solo escalar"
@@ -16993,7 +16921,6 @@ msgstr "Seleccionar base de datos"
 msgid "Select Delivery Method"
 msgstr "Selecciona el método de entrega"
 
-#, fuzzy
 msgid "Select Filter"
 msgstr "Seleccionar filtro"
 
@@ -17003,9 +16930,8 @@ msgstr "Selecciona los ámbitos de recursos de MCP (opcional)"
 msgid "Select Tags"
 msgstr "Seleccionar etiquetas"
 
-#, fuzzy
 msgid "Select Value"
-msgstr "Valor izquierdo"
+msgstr "Seleccionar valor"
 
 #, python-format
 msgid "Select a %s"
@@ -17225,9 +17151,8 @@ msgstr "Seleccionar el primer valor de filtro por defecto"
 msgid "Select format"
 msgstr "Seleccionar formato"
 
-#, fuzzy
 msgid "Select groups"
-msgstr "Seleccionar roles"
+msgstr "Seleccionar grupos"
 
 msgid ""
 "Select layers in the order you want them stacked. First selected appears "
@@ -17296,9 +17221,8 @@ msgstr "Selecciona o escribe destinatarios de correo electrónico"
 msgid "Select page size"
 msgstr "Selecciona el tamaño de la página"
 
-#, fuzzy
 msgid "Select permissions"
-msgstr "Sincronizar permisos"
+msgstr "Seleccionar permisos"
 
 msgid "Select roles"
 msgstr "Seleccionar roles"
@@ -17430,9 +17354,8 @@ msgstr "Selecciona el tipo de esquema de color que quieres usar."
 msgid "Select user"
 msgstr "Seleccionar usuario"
 
-#, fuzzy
 msgid "Select users"
-msgstr "Seleccionar propietarios"
+msgstr "Seleccionar usuarios"
 
 msgid "Select values"
 msgstr "Selecciona valores"
@@ -17710,17 +17633,14 @@ msgstr "Se estableció '%s'"
 msgid "Set System Dark Theme"
 msgstr "Establecer tema oscuro del sistema"
 
-#, fuzzy
 msgid "Set System Default Theme"
-msgstr "Fecha y hora predeterminadas"
+msgstr "Establecer tema predeterminado del sistema"
 
-#, fuzzy
 msgid "Set as default dark theme"
-msgstr "Fecha y hora predeterminadas"
+msgstr "Establecer como tema oscuro predeterminado"
 
-#, fuzzy
 msgid "Set as default light theme"
-msgstr "El filtro tiene un valor predeterminado"
+msgstr "Establecer como tema claro predeterminado"
 
 msgid "Set auto-refresh"
 msgstr "Configurar la actualización automática"
@@ -17737,9 +17657,8 @@ msgstr ""
 "indicada arriba, de modo que, si se cambia esa columna, la asignación se "
 "mueve con ella."
 
-#, fuzzy
 msgid "Set local theme for testing"
-msgstr "Habilitar previsión"
+msgstr "Establecer tema local para pruebas"
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: fr, ru]
 #, fuzzy
@@ -17810,9 +17729,8 @@ msgstr "Compartir gráfico por correo electrónico"
 msgid "Share permalink by email"
 msgstr "Compartir enlace permanente por correo electrónico"
 
-#, fuzzy
 msgid "Shared"
-msgstr "Compartir"
+msgstr "Compartido"
 
 msgid "Shared query"
 msgstr "Consulta compartida"
@@ -18193,7 +18111,6 @@ msgstr "Muestra u oculta marcadores para la serie temporal"
 msgid "Sign in"
 msgstr "Iniciar sesión"
 
-#, fuzzy
 msgid "Sign in with"
 msgstr "Iniciar sesión con"
 
@@ -18401,9 +18318,8 @@ msgstr ""
 "Algo salió mal al cargar el panel. Consulta la consola de desarrollo para"
 " obtener más detalles."
 
-#, fuzzy
 msgid "Something went wrong while saving the user info"
-msgstr "Lo sentimos, se ha producido un error. Inténtalo de nuevo."
+msgstr "Se ha producido un error al guardar la información del usuario"
 
 msgid ""
 "Something went wrong with embedded authentication. Check the dev console "
@@ -18850,9 +18766,8 @@ msgstr "Subdominio"
 msgid "Subgroup %s"
 msgstr "Subgrupo %s"
 
-#, fuzzy
 msgid "Subject"
-msgstr "asunto del correo"
+msgstr "Sujeto"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, it, zh]
 msgid "Subject list"
@@ -18862,9 +18777,8 @@ msgstr "Lista de sujetos"
 msgid "Subject type"
 msgstr "Tipo de paso"
 
-#, fuzzy
 msgid "Subjects"
-msgstr "asunto del correo"
+msgstr "Sujetos"
 
 #, fuzzy
 msgid "Subjects are invalid"
@@ -18873,9 +18787,8 @@ msgstr "Los propietarios no son válidos"
 msgid "Submit"
 msgstr "Enviar"
 
-#, fuzzy
 msgid "Subscribers"
-msgstr "Categoría"
+msgstr "Suscriptores"
 
 msgid "Subtitle"
 msgstr "Subtítulo"
@@ -19214,9 +19127,8 @@ msgstr ""
 msgid "Target value"
 msgstr "Valor de destino"
 
-#, fuzzy
 msgid "Task"
-msgstr "etiquetas"
+msgstr "Tarea"
 
 #, python-format
 msgid "Task cancelled: %s"
@@ -19252,9 +19164,8 @@ msgstr ""
 msgid "Task parameters are invalid."
 msgstr "Los parámetros de la etiqueta no son válidos."
 
-#, fuzzy
 msgid "Tasks"
-msgstr "etiquetas"
+msgstr "Tareas"
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: de, sr,
 # sr_Latn]
@@ -20125,13 +20036,11 @@ msgstr "El tamaño de fuente de las etiquetas de los puntos"
 msgid "The function to use when aggregating points into groups"
 msgstr "La función a utilizar al agregar puntos en grupos"
 
-#, fuzzy
 msgid "The group has been created successfully."
-msgstr "El informe se ha creado"
+msgstr "El grupo se ha creado correctamente."
 
-#, fuzzy
 msgid "The group has been updated successfully."
-msgstr "La anotación se ha actualizado"
+msgstr "El grupo se ha actualizado correctamente."
 
 msgid "The height of the current zoom level to compute all heights from"
 msgstr ""
@@ -20400,9 +20309,8 @@ msgstr ""
 "La contraseña proporcionada al conectarte a una base de datos no es "
 "válida."
 
-#, fuzzy
 msgid "The password reset was successful"
-msgstr "Este panel de control se ha guardado correctamente."
+msgstr "La contraseña se ha restablecido correctamente"
 
 msgid ""
 "The passwords for the databases below are needed in order to import them "
@@ -20679,17 +20587,14 @@ msgstr ""
 "La información sobre herramientas mejorada muestra una lista de todas las"
 " series para ese momento"
 
-#, fuzzy
 msgid "The role has been created successfully."
-msgstr "El informe se ha creado"
+msgstr "El rol se ha creado correctamente."
 
-#, fuzzy
 msgid "The role has been duplicated successfully."
-msgstr "El informe se ha creado"
+msgstr "El rol se ha duplicado correctamente."
 
-#, fuzzy
 msgid "The role has been updated successfully."
-msgstr "La anotación se ha actualizado"
+msgstr "El rol se ha actualizado correctamente."
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 msgid ""
@@ -21040,7 +20945,6 @@ msgid ""
 "partition filter was generated."
 msgstr ""
 
-#, fuzzy
 msgid "The two passwords that you entered do not match!"
 msgstr "Las contraseñas no coinciden"
 
@@ -21069,13 +20973,11 @@ msgstr "La unidad de medida para el radio de punto especificado"
 msgid "The upper limit of the threshold range of the Isoband"
 msgstr "El límite superior del intervalo del umbral de la isobanda"
 
-#, fuzzy
 msgid "The user has been created successfully."
-msgstr "Este panel de control se ha guardado correctamente."
+msgstr "El usuario se ha creado correctamente."
 
-#, fuzzy
 msgid "The user has been updated successfully."
-msgstr "Este panel de control se ha guardado correctamente."
+msgstr "El usuario se ha actualizado correctamente."
 
 #, python-format
 msgid ""
@@ -21088,9 +20990,8 @@ msgstr ""
 "acceder o pide a un administrador que cambie el usuario con el que se "
 "ejecuta el informe."
 
-#, fuzzy
 msgid "The user was updated successfully"
-msgstr "Este panel de control se ha guardado correctamente."
+msgstr "El usuario se ha actualizado correctamente"
 
 msgid ""
 "The user whose database credentials are used to run the alert condition "
@@ -21250,9 +21151,8 @@ msgstr "No se pudo actualizar el tema."
 msgid "Theme does not exist"
 msgstr ""
 
-#, fuzzy
 msgid "Theme imported"
-msgstr "Datos importados"
+msgstr "Tema importado"
 
 #, fuzzy
 msgid "Theme not found."
@@ -21328,21 +21228,17 @@ msgstr ""
 msgid "There was an error connecting to the database"
 msgstr ""
 
-#, fuzzy
 msgid "There was an error creating the group. Please, try again."
-msgstr "Se ha producido un error al generar el enlace permanente."
+msgstr "Se ha producido un error al crear el grupo. Inténtalo de nuevo."
 
-#, fuzzy
 msgid "There was an error creating the role. Please, try again."
-msgstr "Se ha producido un error al generar el enlace permanente."
+msgstr "Se ha producido un error al crear el rol. Inténtalo de nuevo."
 
-#, fuzzy
 msgid "There was an error creating the user. Please, try again."
-msgstr "Se ha producido un error al generar el enlace permanente."
+msgstr "Se ha producido un error al crear el usuario. Inténtalo de nuevo."
 
-#, fuzzy
 msgid "There was an error duplicating the role. Please, try again."
-msgstr "Ha habido un problema al duplicar el conjunto de datos."
+msgstr "Se ha producido un error al duplicar el rol. Inténtalo de nuevo."
 
 msgid "There was an error fetching dataset"
 msgstr "Se ha producido un error al recuperar el conjunto de datos"
@@ -21364,13 +21260,11 @@ msgstr "Se ha producido un error al recuperar los gráficos y paneles filtrados:
 msgid "There was an error generating the permalink."
 msgstr "Se produjo un error al generar el enlace permanente."
 
-#, fuzzy
 msgid "There was an error loading groups."
-msgstr "Se ha producido un error al cargar las tablas"
+msgstr "Se ha producido un error al cargar los grupos."
 
-#, fuzzy
 msgid "There was an error loading permissions."
-msgstr "Se ha producido un error al cargar las tablas"
+msgstr "Se ha producido un error al cargar los permisos."
 
 msgid "There was an error loading the catalogs"
 msgstr "Se ha producido un error al cargar los catálogos"
@@ -21384,9 +21278,8 @@ msgstr "Se ha producido un error al cargar los esquemas"
 msgid "There was an error loading the tables"
 msgstr "Se ha producido un error al cargar las tablas"
 
-#, fuzzy
 msgid "There was an error loading users."
-msgstr "Se ha producido un error al cargar las tablas"
+msgstr "Se ha producido un error al cargar los usuarios."
 
 msgid "There was an error retrieving dashboard tabs."
 msgstr ""
@@ -21397,29 +21290,23 @@ msgstr ""
 msgid "There was an error saving the favorite status: %s"
 msgstr "Se ha producido un error al guardar el estado de favorito: %s"
 
-#, fuzzy
 msgid "There was an error updating the group. Please, try again."
-msgstr "Se ha producido un error al generar el enlace permanente."
+msgstr "Se ha producido un error al actualizar el grupo. Inténtalo de nuevo."
 
-#, fuzzy
 msgid "There was an error updating the role. Please, try again."
-msgstr "Se ha producido un error al generar el enlace permanente."
+msgstr "Se ha producido un error al actualizar el rol. Inténtalo de nuevo."
 
-#, fuzzy
 msgid "There was an error updating the user. Please, try again."
-msgstr "Se ha producido un error al generar el enlace permanente."
+msgstr "Se ha producido un error al actualizar el usuario. Inténtalo de nuevo."
 
-#, fuzzy
 msgid "There was an error while fetching groups"
-msgstr "Se ha producido un error al recuperar el conjunto de datos"
+msgstr "Se ha producido un error al recuperar los grupos"
 
-#, fuzzy
 msgid "There was an error while fetching permissions"
-msgstr "Se ha producido un error al recuperar el conjunto de datos"
+msgstr "Se ha producido un error al recuperar los permisos"
 
-#, fuzzy
 msgid "There was an error while fetching users"
-msgstr "Se ha producido un error al recuperar el conjunto de datos"
+msgstr "Se ha producido un error al recuperar los usuarios"
 
 msgid "There was an error with your request"
 msgstr "Ha habido un error al procesar tu solicitud"
@@ -21464,9 +21351,9 @@ msgstr "Ha habido un problema al eliminar %s"
 msgid "There was an issue deleting %s: %s"
 msgstr "Ha habido un problema al eliminar %s: %s"
 
-#, fuzzy, python-format
+#, python-format
 msgid "There was an issue deleting registration for user: %s"
-msgstr "Hubo un problema eliminando las reglas: %s"
+msgstr "Ha habido un problema al eliminar el registro del usuario: %s"
 
 #, python-format
 msgid "There was an issue deleting rules: %s"
@@ -21511,9 +21398,9 @@ msgstr "Hubo un problema al eliminar las consultas seleccionadas: %s"
 msgid "There was an issue deleting the selected templates: %s"
 msgstr "Ha habido un problema al eliminar las plantillas seleccionadas: %s"
 
-#, fuzzy, python-format
+#, python-format
 msgid "There was an issue deleting the selected themes: %s"
-msgstr "Ha habido un problema al eliminar las plantillas seleccionadas: %s"
+msgstr "Ha habido un problema al eliminar los temas seleccionados: %s"
 
 #, python-format
 msgid "There was an issue deleting: %s"
@@ -21706,9 +21593,8 @@ msgstr ""
 msgid "This action will permanently delete %s."
 msgstr "Esta acción eliminará permanentemente %s."
 
-#, fuzzy
 msgid "This action will permanently delete the group."
-msgstr "Esta acción eliminará permanentemente el rol."
+msgstr "Esta acción eliminará permanentemente el grupo."
 
 msgid "This action will permanently delete the layer."
 msgstr "Esta acción eliminará permanentemente la capa."
@@ -21722,13 +21608,11 @@ msgstr "Esta acción eliminará permanentemente la consulta guardada."
 msgid "This action will permanently delete the template."
 msgstr "Esta acción eliminará permanentemente la plantilla."
 
-#, fuzzy
 msgid "This action will permanently delete the theme."
-msgstr "Esta acción eliminará permanentemente la plantilla."
+msgstr "Esta acción eliminará permanentemente el tema."
 
-#, fuzzy
 msgid "This action will permanently delete the user registration."
-msgstr "Esta acción eliminará permanentemente el usuario."
+msgstr "Esta acción eliminará permanentemente el registro de usuario."
 
 msgid "This action will permanently delete the user."
 msgstr "Esta acción eliminará permanentemente el usuario."
@@ -22117,11 +22001,10 @@ msgstr ""
 msgid "This draft was published, discarded or expired elsewhere."
 msgstr ""
 
-#, fuzzy
 msgid ""
 "This email is already associated with an account. Please choose another "
 "one."
-msgstr "Este correo electrónico ya está asociado con una cuenta."
+msgstr "Este correo electrónico ya está asociado a una cuenta. Elige otro."
 
 #, python-format
 msgid ""
@@ -22169,9 +22052,8 @@ msgid ""
 "from a compatible Superset version, then retry with the new ZIP file."
 msgstr ""
 
-#, fuzzy
 msgid "This filter already exist on the report"
-msgstr "La lista de valores del filtro no puede estar vacía"
+msgstr "Este filtro ya existe en el informe"
 
 msgid "This filter cannot be saved until you start field selection."
 msgstr ""
@@ -22235,9 +22117,8 @@ msgstr ""
 "fila, a menos que un usuario pertenezca a un rol de filtro RLS, se puede "
 "crear un filtro base con la cláusula «1 = 0» (siempre falso)."
 
-#, fuzzy
 msgid "This is the default dark theme"
-msgstr "Fecha y hora predeterminadas"
+msgstr "Este es el tema oscuro predeterminado"
 
 #, fuzzy
 msgid "This is the default folder"
@@ -22336,9 +22217,8 @@ msgid ""
 "end date, then try again."
 msgstr ""
 
-#, fuzzy
 msgid "This name is already taken. Please choose another one."
-msgstr "Este nombre de usuario ya está en uso. Elige uno distinto."
+msgstr "Este nombre ya está en uso. Elige uno distinto."
 
 msgid "This option has been disabled by the administrator."
 msgstr "Esta opción ha sido deshabilitada por el administrador."
@@ -22833,9 +22713,8 @@ msgid ""
 "chart with an explicit time dimension."
 msgstr ""
 
-#, fuzzy
 msgid "Timed Out"
-msgstr "Formato de hora/fecha"
+msgstr "Tiempo agotado"
 
 msgid "Timeline"
 msgstr "Cronología"
@@ -23383,7 +23262,7 @@ msgstr "No se ha podido encontrar el festivo en cuestión: [%(holiday)s]"
 
 #, -ERR:PROP-NOT-FOUND-
 msgid "Unable to generate download payload"
-msgstr "No se ha podido preparar la descarga"
+msgstr "No se han podido generar los datos de la descarga"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, fr, it,
 # ja, pt, pt_BR, sl, zh]
@@ -23931,13 +23810,11 @@ msgstr ""
 msgid "User"
 msgstr "Usuario"
 
-#, fuzzy
 msgid "User Name"
 msgstr "Nombre de usuario"
 
-#, fuzzy
 msgid "User Registrations"
-msgstr "Usar proporciones de área"
+msgstr "Registros de usuarios"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 msgid "User does not exist or is inactive"
@@ -23946,9 +23823,8 @@ msgstr "El usuario no existe o está inactivo"
 msgid "User doesn't have the proper permissions."
 msgstr "El usuario no tiene los permisos adecuados."
 
-#, fuzzy
 msgid "User info"
-msgstr "Usuario"
+msgstr "Información del usuario"
 
 msgid "User must select a value before applying the chart customization"
 msgstr ""
@@ -23964,9 +23840,8 @@ msgstr "El usuario debe seleccionar un valor antes de aplicar el filtro"
 msgid "User query"
 msgstr "Consulta de usuario"
 
-#, fuzzy
 msgid "User registrations"
-msgstr "Usar proporciones de área"
+msgstr "Registros de usuarios"
 
 msgid "Username"
 msgstr "Nombre de usuario"
@@ -23974,9 +23849,8 @@ msgstr "Nombre de usuario"
 msgid "Username is required"
 msgstr "El nombre de usuario es obligatorio"
 
-#, fuzzy
 msgid "Username:"
-msgstr "Nombre de usuario"
+msgstr "Nombre de usuario:"
 
 msgid "Users"
 msgstr "Usuarios"
@@ -24221,9 +24095,8 @@ msgstr "Ver en SQL Lab"
 msgid "View query"
 msgstr "Ver consulta"
 
-#, fuzzy
 msgid "View theme properties"
-msgstr "Editar propiedades"
+msgstr "Ver propiedades del tema"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 msgid "View version history"
@@ -24504,7 +24377,6 @@ msgid ""
 " view."
 msgstr ""
 
-#, fuzzy
 msgid "We were unable to activate or deactivate this report."
 msgstr "No hemos podido activar o desactivar este informe."
 
@@ -25145,7 +25017,6 @@ msgstr "Años %s"
 msgid "Yes"
 msgstr "Sí"
 
-#, fuzzy
 msgid "Yes, Cancel"
 msgstr "Sí, cancelar"
 
@@ -25735,9 +25606,8 @@ msgstr ""
 msgid "Your session has ended. Please sign in again."
 msgstr "Tu sesión ha finalizado. Vuelve a iniciar sesión."
 
-#, fuzzy
 msgid "Your user information"
-msgstr "Información general"
+msgstr "Tu información de usuario"
 
 msgid "Z-A"
 msgstr "Z-A"
@@ -26179,9 +26049,8 @@ msgstr ""
 msgid "divider"
 msgstr "divisor"
 
-#, fuzzy
 msgid "documentation"
-msgstr "Documentación"
+msgstr "documentación"
 
 #. do-not-translate
 msgid "dttm"
@@ -26870,9 +26739,8 @@ msgstr "pestañas"
 msgid "tag"
 msgstr "etiqueta"
 
-#, fuzzy
 msgid "task"
-msgstr "etiquetas"
+msgstr "tarea"
 
 msgid "temporal type icon"
 msgstr "icono de tipo temporal"
