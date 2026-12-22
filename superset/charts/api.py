@@ -1352,6 +1352,18 @@ class ChartRestApi(SoftDeleteApiMixin, BaseSupersetModelRestApi):
             "ChartRestApi.screenshot", pk=chart.id, digest=cache_key
         )
 
+        # The screenshot endpoint only serves an entry whose stored digest
+        # matches the chart's current digest, and entries written before the
+        # digest was recorded have none. Re-render such a finished entry instead
+        # of returning an image_url that cannot be served. In-progress entries
+        # are not forced, so polling does not restart a render that is already
+        # running; the worker stamps the current digest when it renders.
+        if (
+            not cache_payload.is_in_progress()
+            and cache_payload.get_digest() != screenshot_obj.digest
+        ):
+            force = True
+
         def build_response(status_code: int) -> WerkzeugResponse:
             return self.response(
                 status_code,

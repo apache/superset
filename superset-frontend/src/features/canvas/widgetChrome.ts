@@ -38,3 +38,10 @@ export const CanvasWidgetChromeContext = createContext<HTMLElement | null>(
 
 /** A leaf widget card's padding, in size units; matches dashboard tiles. */
 export const CARD_PADDING_UNITS = 4;
+
+/**
+ * True inside a container that draws one panel for all of its leaf children,
+ * such as a vertical filter bar, so the children render without cards of
+ * their own.
+ */
+export const CanvasBareCardsContext = createContext(false);

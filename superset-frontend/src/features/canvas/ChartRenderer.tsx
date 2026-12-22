@@ -27,7 +27,7 @@ import {
 } from '@superset-ui/core';
 import AssetChart from 'src/core/charts/AssetChart';
 import { applyDefaultFormData } from 'src/explore/store';
-import { runtimeFilters } from './echarts/chartData';
+import { globalTimeRange, runtimeFilters } from './echarts/chartData';
 import { dataFilters } from './useWidgetRows';
 import { WidgetError, WidgetSkeleton } from './WidgetStates';
 
@@ -100,11 +100,19 @@ export function chartFilters(
  * identity its record carries (`slice_id` lets the server use the chart's
  * cache timeout), the canvas's colors, and the canvas's filters as
  * `extra_form_data`, the way a dashboard hands native filters to its charts.
+ * A global `timeRange` becomes the chart's `time_range`, on its own time
+ * column, as a dashboard's time range filter does, unless a time range
+ * filter on the chart's dataset already applies: the server rewrites every
+ * TEMPORAL_RANGE filter to `time_range`, so the global one would override it.
  */
 export function chartFormData(
   chart: SavedChart,
   filters: QueryObjectFilterClause[],
-  { chartId, colors }: { chartId?: number; colors?: CanvasColors } = {},
+  {
+    chartId,
+    colors,
+    timeRange,
+  }: { chartId?: number; colors?: CanvasColors; timeRange?: string } = {},
 ): QueryFormData {
   const saved = applyDefaultFormData({
     ...chart.params,
@@ -127,7 +135,13 @@ export function chartFormData(
     ...(Object.keys(labelColors).length
       ? { label_colors: { ...savedLabelColors, ...labelColors } }
       : {}),
-    extra_form_data: filters.length ? { ...extra, filters } : extra,
+    extra_form_data: {
+      ...extra,
+      ...(filters.length ? { filters } : {}),
+      ...(timeRange && !filters.some(({ op }) => op === 'TEMPORAL_RANGE')
+        ? { time_range: timeRange }
+        : {}),
+    },
   } as QueryFormData;
 }
 
@@ -175,7 +189,8 @@ export default function ChartRenderer(widget: CanvasRendererProps) {
   }, [chartId, attempt]);
 
   const filters = dataFilters(widget);
-  const filtersKey = JSON.stringify(runtimeFilters(filters));
+  const timeRange = globalTimeRange(filters);
+  const filtersKey = JSON.stringify([runtimeFilters(filters), timeRange]);
   const colorsKey = JSON.stringify(colors ?? null);
   const chart = state.chartId === chartId ? state.chart : undefined;
   // Identity is the signal `AssetChart` queries on: a new object per filter
@@ -186,6 +201,7 @@ export default function ChartRenderer(widget: CanvasRendererProps) {
         ? chartFormData(chart, chartFilters(filters, chart), {
             chartId,
             colors,
+            timeRange,
           })
         : null,
     // eslint-disable-next-line react-hooks/exhaustive-deps

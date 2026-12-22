@@ -212,6 +212,7 @@ from superset.utils.date_parser import (
 from superset.utils.dates import (
     datetime_to_epoch,
     is_date_only_format,
+    is_iso_python_date_format,
     normalize_time_bound,
 )
 from superset.utils.jinja_blocks import strip_delimited
@@ -3617,8 +3618,6 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
         # pylint: disable=import-outside-toplevel
         from superset.common.utils.query_cache_manager import QueryCacheManager
 
-        # ensure query_object is immutable
-        query_object_clone = copy.copy(query_object)
         queries: list[str] = []
         cache_keys: list[str | None] = []
         offset_dfs: dict[str, pd.DataFrame] = {}
@@ -3646,6 +3645,11 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
         sql_buckets = df.attrs.get("_sql_time_columns", {}).get(index)
 
         for offset in query_object.time_offsets:
+            # Clone per offset so filter and time-bound mutations never leak
+            # across offsets.
+            query_object_clone = copy.copy(query_object)
+            query_object_clone.filter = copy.deepcopy(query_object.filter)
+            temporal_col: str | None = None
             try:
                 original_offset = offset
                 is_date_range_offset = self.is_valid_date_range(offset)
@@ -3722,9 +3726,6 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
             if is_date_range_offset and feature_flag_manager.is_feature_enabled(
                 "DATE_RANGE_TIMESHIFTS_ENABLED"
             ):
-                # Create a completely new filter list to preserve original filters
-                query_object_clone.filter = copy.deepcopy(query_object_clone.filter)
-
                 # Remove any existing temporal filters that might conflict
                 query_object_clone.filter = [
                     flt
@@ -3763,8 +3764,6 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
                 # The comparison is not using a temporal column so we need to modify
                 # the temporal filter so we run the query with the correct time range
                 if not dataframe_utils.is_datetime_series(df.get(index)):
-                    query_object_clone.filter = copy.deepcopy(query_object_clone.filter)
-
                     # Find and update temporal filters
                     for flt in query_object_clone.filter:
                         if flt.get(
@@ -3796,9 +3795,6 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
                             )
                             flt["val"] = f"{new_outer_from_dttm} : {new_outer_to_dttm}"
                 else:
-                    # If it IS a datetime series, we still need to clear conflicts
-                    query_object_clone.filter = copy.deepcopy(query_object_clone.filter)
-
                     # Match against the column of the existing TEMPORAL_RANGE
                     # filter rather than the X-axis label so adhoc Custom SQL
                     # x-axes (label != underlying time column) still get shifted.
@@ -6804,6 +6800,12 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
         mapped_col = next(
             (col for col in self.columns if col.column_name == column_name), None
         )
+        # The probe is the bound in the column's stored text, which describes a
+        # text comparison. Where `get_time_filter` parses the column instead,
+        # that text doesn't stand for the predicate, so don't mirror (no
+        # pruning, no dropped rows).
+        if mapped_col is not None and self.string_time_filter_template(mapped_col):
+            return
         start_dttm, end_dttm = self.adjust_time_bounds(start_dttm, end_dttm, mapped_col)
 
         # Adjust first, then widen. `adjust_time_bounds` moves the naive UI
@@ -7225,24 +7227,68 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
 
         start_dttm, end_dttm = self.adjust_time_bounds(start_dttm, end_dttm, time_col)
 
+        literal = self.dttm_sql_literal
+        if string_to_timestamp := self.string_time_filter_template(time_col):
+            # The grain path has already parsed the column; without a grain,
+            # parse it here. Either way the bounds are timestamps too.
+            if not time_grain:
+                col = TimestampExpression(string_to_timestamp, col, type_=sa.DateTime())
+            literal = self._timestamp_sql_literal
+
         l = []  # noqa: E741
         if start_dttm:
             l.append(
                 col
-                >= self.db_engine_spec.get_text_clause(
-                    self.dttm_sql_literal(start_dttm, time_col)
-                )
+                >= self.db_engine_spec.get_text_clause(literal(start_dttm, time_col))
             )
         if end_dttm:
             l.append(
-                col
-                < self.db_engine_spec.get_text_clause(
-                    self.dttm_sql_literal(end_dttm, time_col)
-                )
+                col < self.db_engine_spec.get_text_clause(literal(end_dttm, time_col))
             )
         if not l:
             return None
         return and_(True, *l)
+
+    def string_time_filter_template(self, time_col: "TableColumn") -> str | None:
+        """
+        The engine's conversion for a time range filter on ``time_col``, when it
+        is a string column whose ``python_date_format`` doesn't sort as text.
+
+        Text in a non-ISO format such as ``%d/%m/%Y`` doesn't sort in date
+        order, so comparing it against bounds rendered in that format matches
+        rows from other years. Where the engine can parse the column
+        (`BaseEngineSpec.get_string_to_timestamp_template`), the filter compares
+        timestamps instead. ISO formats, epoch formats and non-string columns
+        keep the plain comparison, as do engines without a conversion.
+        """
+        pdf = time_col.python_date_format
+        if not pdf or pdf in EPOCH_FORMATS or is_iso_python_date_format(pdf):
+            return None
+        # The same test the grain path uses before parsing the column.
+        if not self.db_engine_spec.is_string_column_type(
+            time_col.type, db_extra=self.db_extra
+        ):
+            return None
+        return self.db_engine_spec.get_string_to_timestamp_template(pdf)
+
+    def _timestamp_sql_literal(self, dttm: datetime, col: "TableColumn") -> str:
+        """
+        ``dttm`` as a ``TIMESTAMP`` (without time zone) literal, the type the
+        parsed column has. A ``TIMESTAMP WITH TIME ZONE`` bound would make the
+        engine compare both in the session time zone, where a DST gap can
+        collapse a range.
+        """
+        if is_date_only_format(col.python_date_format):
+            # The parsed value starts the finest unit the format holds (day, month
+            # or year); cut the bound to it, as the text comparison of an ISO
+            # column in that layout does.
+            held = set(re.findall(r"%(.)", col.python_date_format or ""))
+            dttm = dttm.replace(hour=0, minute=0, second=0, microsecond=0)
+            if not held & set("djV"):
+                dttm = dttm.replace(day=1)
+                if not held & set("mbB"):
+                    dttm = dttm.replace(month=1)
+        return f"""CAST('{dttm.strftime("%Y-%m-%d %H:%M:%S.%f")}' AS TIMESTAMP)"""
 
     def _where_time_window(
         self,

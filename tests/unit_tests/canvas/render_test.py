@@ -169,10 +169,8 @@ def test_layout_constraints_carry_declared_span_limits() -> None:
 
     context = render_context(definition, rules, resolver)
 
-    assert context["layoutConstraints"] == {
-        "tile": {"minColSpan": 4, "maxRowSpan": 8},
-        "inner": {"minColSpan": 4, "maxRowSpan": 8},
-    }
+    sized = {"minColSpan": 4, "maxRowSpan": 8, "defaultColSpan": 6, "defaultRowSpan": 4}
+    assert context["layoutConstraints"] == {"tile": sized, "inner": sized}
 
 
 def test_a_container_reports_the_row_minimum_its_content_imposes() -> None:

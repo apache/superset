@@ -90,6 +90,25 @@ test('filters on the chart dataset become query filters; others are left out', (
   ]);
 });
 
+test("a global time range becomes the chart's own time_range", () => {
+  const formData = chartFormData(chart, [], { timeRange: 'Last year' });
+  expect(formData.extra_form_data).toEqual({ time_range: 'Last year' });
+  // A time range on the chart's own dataset wins over the global one.
+  expect(
+    chartFormData(
+      chart,
+      [{ col: 'ds', op: 'TEMPORAL_RANGE', val: 'Last week' }],
+      { timeRange: 'Last year' },
+    ).extra_form_data,
+  ).toEqual({
+    filters: [{ col: 'ds', op: 'TEMPORAL_RANGE', val: 'Last week' }],
+  });
+  // The column-less value is not a column filter for the chart's dataset.
+  expect(
+    chartFilters([filter('when', { timeRange: 'Last year' })], chart),
+  ).toEqual([]);
+});
+
 test('the form data keeps the saved params, fills control defaults and names the chart and dataset', () => {
   const formData = chartFormData(chart, [
     { col: 'region', op: 'IN', val: ['EU'] },
