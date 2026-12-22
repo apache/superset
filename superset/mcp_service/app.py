@@ -393,6 +393,18 @@ To create a chart:
      "config": {{...}}, "save_chart": true
    }}) -> save permanently
 
+To filter a chart or query on a text column (==, !=, IN, NOT IN):
+1. Look up the values the column really holds before writing the filter. Do NOT
+   guess casing, spelling, abbreviations or labels from the column name or the
+   user's wording ("enterprise" may be stored as "ENTERPRISE" or "Ent").
+   - query_dataset(request={{"dataset_id": <id>, "columns": ["<column>"], "metrics": ["count"], "row_limit": 50}})
+   - query_dataset groups by the column only with a metric (any saved metric)
+   - query_dataset without a metric returns raw rows, so values repeat
+   - or execute_sql with SELECT DISTINCT "<column>" FROM ... LIMIT 50
+2. Use the returned value exactly as shown in the filter.
+3. If no returned value matches what the user asked for, tell the user and ask
+   which value to use instead of filtering on a guess.
+
 To find your own charts/dashboards/datasets/databases:
 - list_charts(request={{"created_by_me": true}})      — items you created
 - list_dashboards(request={{"created_by_me": true}})  — items you created
