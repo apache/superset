@@ -24,6 +24,21 @@ assists people when migrating to a new version.
 
 ## Next
 
+- Chart data requests made from a dashboard without a chart (`/api/v1/chart/data`
+  with a `dashboardId` but no `slice_id`/`chart_id`, as the drill-to-detail
+  CSV/XLSX download sends) now require the `can samples on Datasource`
+  permission, the same one `/datasource/samples` requires, when the dataset is
+  reachable only through the dashboard (embedded guests, and listed viewers
+  under `ENABLE_VIEWERS` with `VIEWER_PROMISCUOUS_MODE`). Roles without it,
+  including the default embedded guest role (`GUEST_ROLE_NAME`, `Public` by
+  default), get a 403 on these requests; grant `can samples on Datasource` to
+  keep them working. Native filters are not affected, and embedded guests can
+  still load the column and time grain options of display controls (dynamic
+  group by, time column, time grain). For non-guest viewers who reach the
+  dataset only through the dashboard, those display controls now need
+  `can samples on Datasource` as well: without it (`Gamma` does not include
+  it) they show "Cannot load filter". A later change is expected to lift that
+  for column and time grain options.
 - GTF tasks (`/api/v1/task/`) now store `changed_on` as naive UTC, like
   `started_at` and `ended_at`, instead of the writing host's local time. It is
   read from the metastore's clock. `created_on` is unchanged. On hosts whose time zone

@@ -44,6 +44,7 @@ from superset.common.chart_data_timing import (
     QueryTiming,
 )
 from superset.common.query_context_factory import QueryContextFactory
+from superset.common.query_object import QueryObject
 from superset.connectors.sqla.models import SqlaTable, SqlMetric, TableColumn
 from superset.constants import CACHE_DISABLED_TIMEOUT
 from superset.exceptions import QueryObjectValidationError, SupersetException
@@ -1748,7 +1749,10 @@ def _csv_export_command(
     command.query_context.result_format = result_format
     command.query_context.result_type = result_type
     command.query_context.slice_ = None
-    command.query_context.queries = [MagicMock() for _ in range(num_queries)]
+    # Queries that leave their own result type unset take the context's.
+    command.query_context.queries = [
+        MagicMock(result_type=None) for _ in range(num_queries)
+    ]
     command.query_context.form_data = form_data or {}
     return command
 
@@ -1873,6 +1877,91 @@ def test_get_data_response_executes_when_not_streaming_up_front(
     assert response is sent
     command.execute.assert_called_once()
     mock_stream.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "query_result_type",
+    [
+        ChartDataResultType.COLUMNS,
+        ChartDataResultType.TIMEGRAINS,
+        ChartDataResultType.SAMPLES,
+        ChartDataResultType.DRILL_DETAIL,
+        ChartDataResultType.QUERY,
+        ChartDataResultType.RESULTS,
+        ChartDataResultType.POST_PROCESSED,
+    ],
+)
+@pytest.mark.parametrize("via", ["expected_rows", "row_limit"])
+def test_get_data_response_never_streams_a_query_with_its_own_result_type(
+    app: SupersetApp,
+    query_result_type: ChartDataResultType,
+    via: str,
+) -> None:
+    """
+    A CSV request whose context asks for ``full`` but whose query carries a
+    result type of its own (e.g. ``columns``, as a guest's dashboard display
+    control sends) is never handed to the streaming command, which would
+    compile the query as a row query whatever its type. It takes the regular
+    path, which dispatches on the query's result type.
+    """
+    form_data: dict[str, Any] = {"row_limit": 380273} if via == "row_limit" else {}
+    command = _csv_export_command(form_data=form_data)
+    command.query_context.queries = [
+        QueryObject(result_type=query_result_type, columns=["name"])
+    ]
+    api = ChartDataRestApi()
+    sent = MagicMock()
+
+    with (
+        app.test_request_context("/api/v1/chart/data"),
+        patch.dict(app.config, {"CSV_STREAMING_ROW_THRESHOLD": 100000}),
+        patch(
+            "superset.charts.data.api.security_manager", new_callable=MagicMock
+        ) as mock_security_manager,
+        patch("superset.charts.data.api.is_feature_enabled", return_value=False),
+        patch(
+            "superset.charts.data.api.StreamingCSVExportCommand"
+        ) as mock_streaming_command,
+        patch.object(api, "_send_chart_response", return_value=sent),
+    ):
+        mock_security_manager.is_guest_user.return_value = True
+        mock_security_manager.can_access.return_value = True
+        response = api._get_data_response(
+            command,
+            form_data=form_data,
+            expected_rows=380273 if via == "expected_rows" else None,
+        )
+
+    assert response is sent
+    command.execute.assert_called_once()
+    mock_streaming_command.assert_not_called()
+
+
+def test_should_stream_before_execution_reads_each_query_result_type(
+    app: SupersetApp,
+) -> None:
+    """A query typed ``full`` streams; the same query typed otherwise does not."""
+    query_context = MagicMock()
+    query_context.result_format = ChartDataResultFormat.CSV
+    query_context.result_type = ChartDataResultType.FULL
+    query_context.datasource.type = DatasourceType.TABLE
+    query_context.form_data = {}
+
+    with (
+        app.app_context(),
+        patch.dict(app.config, {"CSV_STREAMING_ROW_THRESHOLD": 100000}),
+    ):
+        for result_type, expected in [
+            (ChartDataResultType.FULL, True),
+            (None, True),
+            (ChartDataResultType.COLUMNS, False),
+            (ChartDataResultType.SAMPLES, False),
+        ]:
+            query_context.queries = [QueryObject(result_type=result_type)]
+            assert (
+                ChartDataRestApi._should_stream_before_execution(query_context, 150000)
+                is expected
+            )
 
 
 @pytest.mark.parametrize(
@@ -2015,7 +2104,7 @@ def test_should_stream_before_execution_excludes_semantic_view(
     expected: bool,
 ) -> None:
     query_context = MagicMock()
-    query_context.queries = [MagicMock()]
+    query_context.queries = [MagicMock(result_type=None)]
     query_context.result_format = ChartDataResultFormat.CSV
     query_context.result_type = ChartDataResultType.FULL
     query_context.datasource.type = datasource_type

@@ -7481,7 +7481,14 @@ def test_raise_for_access_dashboard_final_check_never_reads_queries_for_non_gues
 
     sm: SupersetSecurityManager = SupersetSecurityManager(appbuilder)
     mocker.patch.object(sm, "is_guest_user", return_value=False)
-    mocker.patch.object(sm, "can_access", return_value=False)
+    # ``can_samples``/``Datasource`` is the permission ``/datasource/samples``
+    # requires for the chartless drill-to-detail rows; grant only that so the
+    # drill-to-detail branch is reached while every other grant stays denied.
+    mocker.patch.object(
+        sm,
+        "can_access",
+        side_effect=lambda perm, view: (perm, view) == ("can_samples", "Datasource"),
+    )
     mocker.patch.object(sm, "can_access_schema", return_value=False)
     mocker.patch.object(sm, "_semantic_layer_grant_allows", return_value=False)
     mocker.patch.object(sm, "is_editor", return_value=False)
@@ -7559,6 +7566,264 @@ def test_raise_for_access_dashboard_final_check_never_reads_queries_for_non_gues
     else:
         dashboard.has_member_datasource.assert_called_once_with(datasource)
     final_check.assert_called_once_with(dashboard)
+
+
+@pytest.mark.parametrize("has_samples_permission", [True, False])
+def test_has_drill_access_chartless_requires_samples_permission(
+    mocker: MockerFixture,
+    app_context: None,
+    has_samples_permission: bool,
+) -> None:
+    """
+    The chartless drill-to-detail branch returns the member datasource's rows
+    only to a principal that also holds ``can_samples`` on ``Datasource`` -- the
+    permission ``/datasource/samples`` enforces for the same data (its
+    ``@has_access_api`` decorator). A dashboard member datasource alone is not
+    sufficient: the chartless ``/api/v1/chart/data`` path requires the same
+    ``can_samples`` permission ``/datasource/samples`` enforces.
+
+    A principal without the permission is refused; one with it keeps working.
+    """
+    sm: SupersetSecurityManager = SupersetSecurityManager(appbuilder)
+    can_access: MagicMock = mocker.patch.object(
+        sm,
+        "can_access",
+        side_effect=lambda perm, view: (
+            (perm, view) == ("can_samples", "Datasource") and has_samples_permission
+        ),
+    )
+
+    dashboard: MagicMock = mocker.MagicMock()
+    dashboard.has_member_datasource.return_value = True
+    datasource: MagicMock = mocker.MagicMock()
+
+    # Chartless drill-to-detail: no slice_id / chart_id, only the dashboard id.
+    form_data: dict[str, Any] = {"dashboardId": _DASHBOARD_ID}
+
+    assert (
+        sm.has_drill_access(form_data, dashboard, datasource) is has_samples_permission
+    )
+    dashboard.has_member_datasource.assert_called_once_with(datasource)
+    can_access.assert_any_call("can_samples", "Datasource")
+
+
+@pytest.mark.parametrize(
+    ("queries", "default_result_type", "expected"),
+    [
+        # Dashboard display controls (dynamic group by, time column, time grain)
+        # only ask for the datasource's column or time grain options, with
+        # empty columns/metrics/orderby.
+        ([{"result_type": "columns"}], None, True),
+        ([{"result_type": "timegrains"}], None, True),
+        ([{"result_type": "columns"}, {"result_type": "timegrains"}], None, True),
+        ([{"result_type": "columns"}], "full", True),
+        # A query typed as metadata that also selects something is a selection.
+        ([{"result_type": "columns", "columns": ["name"]}], None, False),
+        ([{"result_type": "columns", "metrics": ["count"]}], None, False),
+        ([{"result_type": "timegrains", "orderby": [("name", True)]}], None, False),
+        (
+            [
+                {
+                    "result_type": "columns",
+                    "filters": [{"col": "name", "op": "==", "val": "a"}],
+                }
+            ],
+            None,
+            False,
+        ),
+        ([{"result_type": "columns", "granularity": "ds"}], None, False),
+        ([{"result_type": "columns", "series_columns": ["name"]}], None, False),
+        (
+            [{"result_type": "columns"}, {"result_type": "columns", "columns": ["a"]}],
+            None,
+            False,
+        ),
+        # A query that leaves its own result type unset is not metadata-only,
+        # whatever its context asks for.
+        ([{"result_type": None}], "columns", False),
+        # Anything that returns rows still needs ``can_samples``.
+        ([{"result_type": "drill_detail"}], None, False),
+        ([{"result_type": "samples"}], None, False),
+        ([{"result_type": "full"}], None, False),
+        ([{"result_type": None}], "full", False),
+        ([{"result_type": "columns"}, {"result_type": "drill_detail"}], None, False),
+        ([], "columns", False),
+    ],
+)
+def test_has_drill_access_chartless_metadata_request_skips_samples_permission(
+    mocker: MockerFixture,
+    app_context: None,
+    queries: list[dict[str, Any]],
+    default_result_type: str | None,
+    expected: bool,
+) -> None:
+    """
+    A guest's chartless request whose every query asks only for datasource
+    metadata and selects nothing (``QueryObject.is_datasource_metadata_request``)
+    does not need ``can_samples`` on ``Datasource``; any other chartless request
+    on a member datasource still does, including a query typed as metadata
+    that names columns, metrics, filters, ordering or a time column.
+    """
+    sm: SupersetSecurityManager = SupersetSecurityManager(appbuilder)
+    mocker.patch.object(sm, "can_access", return_value=False)
+    mocker.patch.object(sm, "is_guest_user", return_value=True)
+
+    dashboard: MagicMock = mocker.MagicMock()
+    dashboard.has_member_datasource.return_value = True
+    datasource: MagicMock = mocker.MagicMock()
+    query_context: SimpleNamespace = SimpleNamespace(
+        result_type=default_result_type,
+        queries=[
+            QueryObject(
+                **{
+                    **query,
+                    "result_type": query["result_type"]
+                    and ChartDataResultType(query["result_type"]),
+                }
+            )
+            for query in queries
+        ],
+    )
+    form_data: dict[str, Any] = {
+        "dashboardId": _DASHBOARD_ID,
+        "type": "CHART_CUSTOMIZATION",
+    }
+
+    assert (
+        sm.has_drill_access(
+            form_data,
+            dashboard,
+            datasource,
+            query_context=query_context,  # type: ignore[arg-type]
+        )
+        is expected
+    )
+
+
+def test_has_drill_access_chartless_without_query_context_needs_samples(
+    mocker: MockerFixture,
+    app_context: None,
+) -> None:
+    """
+    Without a query context there is nothing to show the request is
+    metadata-only, so a guest's chartless request needs ``can_samples``.
+    """
+    sm: SupersetSecurityManager = SupersetSecurityManager(appbuilder)
+    mocker.patch.object(sm, "can_access", return_value=False)
+    mocker.patch.object(sm, "is_guest_user", return_value=True)
+
+    dashboard: MagicMock = mocker.MagicMock()
+    dashboard.has_member_datasource.return_value = True
+
+    assert not sm.has_drill_access(
+        {"dashboardId": _DASHBOARD_ID, "type": "CHART_CUSTOMIZATION"},
+        dashboard,
+        mocker.MagicMock(),
+    )
+
+
+def test_has_datasource_access_passes_query_context_to_drill_access(
+    mocker: MockerFixture,
+    app_context: None,
+) -> None:
+    """
+    The dashboard leg of ``has_datasource_access`` hands the request's query
+    context to ``has_drill_access``, so the display-control case is decided
+    from the request's own queries; without one it passes ``None``.
+    """
+    sm: SupersetSecurityManager = SupersetSecurityManager(appbuilder)
+    mocker.patch.object(sm, "can_access_schema", return_value=False)
+    mocker.patch.object(sm, "can_access", return_value=False)
+    mocker.patch.object(sm, "_semantic_layer_grant_allows", return_value=False)
+    mocker.patch.object(sm, "is_editor", return_value=False)
+    mocker.patch.object(sm, "is_guest_user", return_value=True)
+    mocker.patch.object(sm, "can_access_dashboard", return_value=True)
+    mocker.patch.object(sm, "_promiscuous_mode_applies", return_value=False)
+    mocker.patch("superset.is_feature_enabled", return_value=True)
+    dashboard: MagicMock = mocker.MagicMock()
+    dashboard.json_metadata = None
+    session: MagicMock = mocker.MagicMock()
+    session.query.return_value.filter.return_value.one_or_none.return_value = dashboard
+    mocker.patch.object(
+        type(sm), "session", new_callable=mocker.PropertyMock, return_value=session
+    )
+    has_drill_access: MagicMock = mocker.patch.object(
+        sm, "has_drill_access", return_value=True
+    )
+    datasource: MagicMock = mocker.MagicMock()
+    form_data: dict[str, Any] = {
+        "dashboardId": _DASHBOARD_ID,
+        "type": "CHART_CUSTOMIZATION",
+    }
+    query_context: MagicMock = mocker.MagicMock()
+
+    assert sm.has_datasource_access(datasource, form_data, query_context=query_context)
+    has_drill_access.assert_called_once_with(
+        form_data, dashboard, datasource, query_context=query_context
+    )
+
+    has_drill_access.reset_mock()
+    assert sm.has_datasource_access(datasource, form_data)
+    has_drill_access.assert_called_once_with(
+        form_data, dashboard, datasource, query_context=None
+    )
+
+
+def test_raise_for_access_passes_query_context_to_has_datasource_access(
+    mocker: MockerFixture,
+    app_context: None,
+) -> None:
+    """
+    ``raise_for_access`` hands the query context it was given to
+    ``has_datasource_access``, along with the context's datasource and form
+    data.
+    """
+    sm: SupersetSecurityManager = SupersetSecurityManager(appbuilder)
+    mocker.patch.object(sm, "is_guest_user", return_value=False)
+    mocker.patch.object(sm, "get_current_guest_user_if_guest", return_value=None)
+    mocker.patch.object(sm, "raise_for_unsupported_guest_rls")
+    has_datasource_access: MagicMock = mocker.patch.object(
+        sm, "has_datasource_access", return_value=True
+    )
+    query_context: MagicMock = mocker.MagicMock()
+    query_context.form_data = {"dashboardId": _DASHBOARD_ID}
+
+    sm.raise_for_access(query_context=query_context)
+
+    has_datasource_access.assert_called_once_with(
+        query_context.datasource,
+        query_context.form_data,
+        allow_editorship=True,
+        query_context=query_context,
+    )
+
+
+def test_has_drill_access_chartless_metadata_request_non_guest_needs_samples(
+    mocker: MockerFixture,
+    app_context: None,
+) -> None:
+    """
+    For a non-guest caller the chartless leg is decided from the datasource and
+    form data alone: a metadata-only request still needs ``can_samples`` and the
+    request's queries are never read.
+    """
+    sm: SupersetSecurityManager = SupersetSecurityManager(appbuilder)
+    mocker.patch.object(sm, "can_access", return_value=False)
+    mocker.patch.object(sm, "is_guest_user", return_value=False)
+
+    dashboard: MagicMock = mocker.MagicMock()
+    dashboard.has_member_datasource.return_value = True
+    query_context: MagicMock = mocker.MagicMock()
+    type(query_context).queries = mocker.PropertyMock(
+        side_effect=AssertionError("has_drill_access read query_context.queries")
+    )
+
+    assert not sm.has_drill_access(
+        {"dashboardId": _DASHBOARD_ID},
+        dashboard,
+        mocker.MagicMock(),
+        query_context=query_context,
+    )
 
 
 def test_dataset_delete_uses_stored_permission_identity(

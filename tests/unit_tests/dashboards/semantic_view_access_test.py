@@ -1055,9 +1055,14 @@ def test_has_drill_access_drill_to_detail_semantic_member(
     """Drill to Detail's dashboard-membership leg recognizes a member
     semantic view (no slice context in the form data)."""
     sm: SupersetSecurityManager = _gate_sm()
-    assert sm.has_drill_access(
-        {}, access_fixtures.semantic_dashboard, access_fixtures.view
-    )
+    with patch.object(
+        sm,
+        "can_access",
+        side_effect=lambda perm, view: (perm, view) == ("can_samples", "Datasource"),
+    ):
+        assert sm.has_drill_access(
+            {}, access_fixtures.semantic_dashboard, access_fixtures.view
+        )
 
 
 def test_has_drill_access_rejects_colliding_non_member(
