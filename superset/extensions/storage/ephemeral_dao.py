@@ -217,8 +217,11 @@ def _rest_shared_index(extension_id: str) -> Iterator[dict[str, float]]:
 
     The index maps each key to the time its entry expires, so keys drop out
     as their TTL runs out. Entries the cache evicts early stay counted until
-    that time: the count is an upper bound. The index is written back when
-    the block changes it and exits without raising.
+    that time, so the count is normally an upper bound. If the cache evicts
+    the index itself, counting starts over while the stored values live on:
+    each is counted again only when the frontend next updates it, so until
+    then the count can be too low. The index is written back when the block
+    changes it and exits without raising.
     """
     with DistributedLock(
         namespace="extension_ephemeral_shared_index",
