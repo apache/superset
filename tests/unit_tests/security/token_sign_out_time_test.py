@@ -283,6 +283,52 @@ def test_mcp_jwt_issued_after_reenable_is_accepted(user: User) -> None:
     assert _resolve_mcp_jwt_user(user, LATER) == user
 
 
+def _resolve_mcp_jwt_user_with_iat(user: User, iat: Any) -> Any:
+    token: MagicMock = _mcp_access_token({"sub": user.username, "iat": iat})
+    with (
+        freeze_time(LATER),
+        patch("fastmcp.server.dependencies.get_access_token", return_value=token),
+        patch(
+            "superset.mcp_service.auth.load_user_with_relationships",
+            return_value=user,
+        ),
+    ):
+        return _resolve_user_from_jwt_context(current_app)
+
+
+@pytest.mark.parametrize(
+    "iat",
+    [
+        int(LATER.timestamp()) * 1000,  # milliseconds rather than seconds
+        int(LATER.timestamp()) + 3600,
+        int(LATER.timestamp()) + 31,  # just past the clock skew
+        10**400,
+    ],
+)
+def test_mcp_jwt_with_future_iat_is_rejected_after_reenable(
+    user: User, iat: int
+) -> None:
+    """An ``iat`` later than now is not a usable issue time, like a missing one."""
+    _disable_and_reenable(user)
+
+    with pytest.raises(ValueError, match="in the future"):
+        _resolve_mcp_jwt_user_with_iat(user, iat)
+
+
+def test_mcp_jwt_with_future_iat_of_user_never_disabled_is_accepted(
+    user: User,
+) -> None:
+    assert _resolve_mcp_jwt_user_with_iat(user, int(LATER.timestamp()) * 1000) == user
+
+
+@pytest.mark.parametrize("skew", [10, 30])
+def test_mcp_jwt_with_iat_within_clock_skew_is_accepted(user: User, skew: int) -> None:
+    _disable_and_reenable(user)
+
+    iat = int(LATER.timestamp()) + skew
+    assert _resolve_mcp_jwt_user_with_iat(user, iat) == user
+
+
 def test_mcp_jwt_of_user_never_disabled_is_accepted(user: User) -> None:
     assert _resolve_mcp_jwt_user(user, ISSUED) == user
 

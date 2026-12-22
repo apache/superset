@@ -7955,7 +7955,10 @@ class SupersetSecurityManager(  # pylint: disable=too-many-public-methods
             raise
         # FAB already marked the request as authenticated by this key; undo it.
         self._restore_request_user(previous)
-        logger.info("API key was created before the user's sign-out time")
+        logger.info(
+            "API key '%s' was created before the user's sign-out time",
+            getattr(api_key, "name", None),
+        )
         return None
 
     def get_api_key_scopes(self, api_key_string: str) -> Optional[str]:

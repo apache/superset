@@ -24,6 +24,14 @@ assists people when migrating to a new version.
 
 ## Next
 
+- [47807](https://github.com/apache/superset/pull/47807): JWT access and
+  refresh tokens, API keys and MCP bearer tokens follow a user's sign-out time
+  the way browser sessions do: after a password change or reset, an admin
+  ending the user's sessions, or a disable, a credential issued before that
+  moment is refused. Token issue times are in whole seconds and the sign-out
+  time is rounded up to the next second, so a token from a login in the same
+  second as the sign-out is refused too. Scripts that change a password and log
+  straight back in may need to wait one second before logging in.
 - MCP `get_dashboard_layout` chart positions include `component_id` for moves.
   Optional chart-position and component-placement fields with no value are
   omitted rather than serialized as null. Opt-in component text and
