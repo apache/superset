@@ -60,6 +60,10 @@ class FakeCommand:
         # requester inside a request context from one that merely ran.
         self.cancels: list[dict[str, Any]] = []
         self.on_cancel: Callable[[], None] | None = None
+        # What the cancel reports back: False stands for "nothing was
+        # running", which is what a timer firing before the statement was
+        # submitted sees.
+        self.cancel_result = True
         self.stream_factory: Callable[[], Iterator[str]] | None = None
 
     def validate(self) -> None:
@@ -71,7 +75,7 @@ class FakeCommand:
         )
         if self.on_cancel is not None:
             self.on_cancel()
-        return True
+        return self.cancel_result
 
     def run(self) -> Any:
         if self.stream_factory is not None:
@@ -416,6 +420,32 @@ def test_a_query_blocked_past_the_soft_limit_is_still_cancelled(
     _run()
 
     assert command.cancels, "the blocked query was never cancelled"
+
+
+def test_a_cancel_that_found_nothing_leaves_the_other_path_its_turn(
+    worker: dict[str, Any],
+) -> None:
+    """The timer is armed when the job starts, so a warehouse that takes the
+    whole limit to connect leaves it firing before there is any query to
+    cancel. Treating that no-op as the one cancel would leave the statement
+    submitted afterwards running until the hard limit killed the worker."""
+    from superset.tasks.export_full_data import _cancel_export_query
+
+    command = worker["command"]
+    command.cancel_result = False
+    done = threading.Event()
+    app = current_app._get_current_object()  # noqa: SLF001
+
+    _cancel_export_query(worker["source"], 7, app, done)
+    assert not done.is_set()
+
+    command.cancel_result = True
+    _cancel_export_query(worker["source"], 7, app, done)
+    assert done.is_set()
+
+    # And once one landed, no further path cancels a query that is gone.
+    _cancel_export_query(worker["source"], 7, app, done)
+    assert len(command.cancels) == 2
 
 
 def test_the_query_is_cancelled_once_however_many_paths_reach_it(

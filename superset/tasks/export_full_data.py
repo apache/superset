@@ -276,17 +276,20 @@ def _cancel_export_query(
     soft-limit handler, so it pushes contexts of its own rather than assuming
     the caller's.
 
-    ``done`` keeps the two paths from both cancelling. It is set without
-    locking: the race only costs a second cancel of a session that is already
-    gone, which the engine declines and the call logs.
+    ``done`` keeps the two paths from both cancelling a query that is already
+    gone. Only a cancel that reached one sets it: the timer is armed when the
+    job starts, so a warehouse that takes the whole limit to connect leaves it
+    firing with nothing to cancel, and that must not use up the soft-limit
+    handler's turn. It is set without locking, which at worst costs a second
+    cancel -- declined by the engine and logged.
     """
     if done.is_set():
         return
-    done.set()
     with contextlib.suppress(Exception):
         with app.app_context(), app.test_request_context():
             with override_user(_resolve_user(user_id), force=True):
-                source.command.cancel_running_query()
+                if source.command.cancel_running_query():
+                    done.set()
 
 
 @celery_app.task(

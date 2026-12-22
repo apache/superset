@@ -125,6 +125,27 @@ def _reload_if_detached(instance: _T) -> _T:
     return reloaded
 
 
+def _reload_on_this_session(instance: _T) -> _T:
+    """Return ``instance`` loaded again on the calling context's own session.
+
+    Unconditional, unlike ``_reload_if_detached``: an instance that is still
+    attached stays bound to the session that loaded it, so reading an attribute
+    that session has expired lazily loads it *through that session*. The
+    export's cancel runs on the task's timer thread while the export is still
+    using its own session on another, and a ``Session`` is not safe to use from
+    two threads at once.
+
+    Falls back to ``instance`` when there is nothing to load it by, or when the
+    row is gone: the cancel is best effort, and a database that was deleted
+    mid-export has nothing left to cancel against.
+    """
+    state = inspect(instance, raiseerr=False)
+    if not isinstance(state, InstanceState) or state.identity is None:
+        return instance
+    reloaded = db.session.get(state.class_, state.identity)
+    return instance if reloaded is None else reloaded
+
+
 def _reload_detached_acting_user() -> None:
     """
     Point ``g.user`` at the acting user loaded again if it was detached.
@@ -594,10 +615,12 @@ class BaseStreamingCSVExportCommand(BaseCommand):
         running = self._running_query
         if running is None:
             return False
-        # The export's session is gone by the time whoever gave up gets here,
-        # so the Database it captured is detached and expired: every attribute
-        # the cancel reads would raise. Load it again on the caller's session.
-        database = _reload_if_detached(running.database)
+        # Loaded again on the caller's own session: by the time whoever gave up
+        # gets here the export's session may be gone (detached and expired, so
+        # every attribute the cancel reads would raise) or may still be open on
+        # another thread, which is worse -- a lazy load from here would use that
+        # session concurrently with the export itself.
+        database = _reload_on_this_session(running.database)
         return cancel_chart_query(
             database,
             running.cancel_query_id,
