@@ -186,8 +186,18 @@ def validate_json_metadata(value: Union[bytes, bytearray, str]) -> None:
 # styling (including ``url(...)`` referencing relative paths or ``data:`` image
 # URIs) is left untouched.
 _CSS_SCRIPT_SCHEME = r"(?:javascript|vbscript|livescript|mocha)\s*:"
-# An absolute (``scheme://host``) or protocol-relative (``//host``) target.
-_CSS_EXTERNAL_TARGET = r"(?:[a-z][a-z0-9+.\-]*:)?//"
+# The start of an absolute or protocol-relative target: ``scheme://host``,
+# ``//host`` (URL parsing reads ``\`` as ``/`` there), or one of the special
+# schemes, which resolve to a host with or without the slashes
+# (``http:host``, ``http:/host``).
+_CSS_EXTERNAL_TARGET = (
+    r"(?:(?:https?|wss?|ftp|file):|(?:[a-z][a-z0-9+.\-]*:)?//|[/\\]{2})"
+)
+# ``url(`` up to its target. The optional quote owns the whitespace after it,
+# so a long run of whitespace is only ever scanned once.
+_CSS_URL_OPEN = r"url\(\s*(?:['\"]\s*)?"
+_CSS_EXTERNAL_URL = re.compile(_CSS_URL_OPEN + _CSS_EXTERNAL_TARGET, re.IGNORECASE)
+_CSS_EXTERNAL_REFERENCE = re.compile(_CSS_EXTERNAL_TARGET, re.IGNORECASE)
 _DANGEROUS_CSS_PATTERNS: tuple[tuple[str, "re.Pattern[str]"], ...] = (
     # Legacy IE dynamic expressions, e.g. ``width: expression(alert(1))``.
     ("expression(", re.compile(r"expression\s*\(", re.IGNORECASE)),
@@ -199,31 +209,29 @@ _DANGEROUS_CSS_PATTERNS: tuple[tuple[str, "re.Pattern[str]"], ...] = (
     # are intentionally not matched here.
     (
         "url() with script scheme",
-        re.compile(r"url\(\s*['\"]?\s*" + _CSS_SCRIPT_SCHEME, re.IGNORECASE),
+        re.compile(_CSS_URL_OPEN + _CSS_SCRIPT_SCHEME, re.IGNORECASE),
     ),
     # url(...) pointing at an absolute or protocol-relative location (e.g.
     # ``http://host/...`` or ``//host/...``). Such references are resolved by
     # the rendering browser, so custom css is restricted to relative paths and
     # ``data:`` URIs, consistent with the ``@import`` restriction above.
     # Relative paths (``/static/...``) and ``data:`` URIs stay allowed.
-    (
-        "url() with external reference",
-        re.compile(r"url\(\s*['\"]?\s*" + _CSS_EXTERNAL_TARGET, re.IGNORECASE),
-    ),
-    # image-set(...) also takes bare string URLs, e.g.
-    # ``image-set("https://host/a.png" 1x)``.
-    (
-        "image-set() with external reference",
-        re.compile(
-            r"image-set\([^;{}]*?['\"]\s*" + _CSS_EXTERNAL_TARGET, re.IGNORECASE
-        ),
-    ),
+    ("url() with external reference", _CSS_EXTERNAL_URL),
 )
-_CSS_COMMENT = re.compile(r"/\*.*?\*/", re.DOTALL)
 _CSS_ESCAPE = re.compile(
     r"\\(?:([0-9a-fA-F]{1,6})(?:\r\n|[ \t\r\n\f])?|(\r\n|[\r\n\f])|(.))",
     re.DOTALL,
 )
+_CSS_NEWLINE = re.compile(r"\r\n?|\f")
+# URL parsing drops tabs and newlines anywhere in a URL, and leading control
+# characters and spaces.
+_URL_IGNORED = re.compile(r"[\t\n\r]")
+_URL_LEADING = "".join(map(chr, range(0x21)))
+_CSS_NAME_CHARS = frozenset(
+    "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-"
+)
+# Longest function name the scanner needs to tell apart.
+_CSS_NAME_WINDOW = 32
 
 
 def _decode_css_escape(match: "re.Match[str]") -> str:
@@ -238,10 +246,186 @@ def _decode_css_escape(match: "re.Match[str]") -> str:
     return match.group(3)
 
 
-def _normalize_css(text: str) -> str:
-    """Drop comments and expand escape sequences the way a CSS tokenizer does,
-    so the patterns above see what the browser will actually parse."""
-    return _CSS_ESCAPE.sub(_decode_css_escape, _CSS_COMMENT.sub("", text))
+def _read_css_string(text: str, start: int) -> tuple[str, int]:
+    """Read the quoted string opening at ``start``.
+
+    Returns its value with escapes expanded, and the index just past it. As in
+    a CSS tokenizer, the string ends at the matching quote, at an unescaped
+    newline (which is left in place), or at the end of the input.
+    """
+    quote = text[start]
+    value: list[str] = []
+    pos = start + 1
+    while pos < len(text):
+        char = text[pos]
+        if char == quote:
+            return "".join(value), pos + 1
+        if char == "\n":
+            break
+        if char == "\\" and (match := _CSS_ESCAPE.match(text, pos)):
+            value.append(_decode_css_escape(match))
+            pos = match.end()
+            continue
+        if char != "\\":
+            value.append(char)
+        pos += 1
+    return "".join(value), pos
+
+
+def _read_css_unquoted_url(text: str, start: int) -> tuple[str, int]:
+    """Read an unquoted ``url(...)`` target starting at ``start``.
+
+    Returns its value with escapes expanded, and the index of the closing
+    ``)`` (or the end of the input). Quotes and comment delimiters have no
+    special meaning in here.
+    """
+    value: list[str] = []
+    pos = start
+    while pos < len(text) and (char := text[pos]) != ")":
+        if char == "\\":
+            match = _CSS_ESCAPE.match(text, pos)
+            if match and not match.group(2):
+                value.append(_decode_css_escape(match))
+                pos = match.end()
+                continue
+        else:
+            value.append(char)
+        pos += 1
+    return "".join(value), pos
+
+
+class _CSSScanner:
+    """Reads CSS the way a CSS tokenizer does.
+
+    ``out`` collects the text with comments dropped and escape sequences
+    expanded, so the patterns above see what the browser will actually parse.
+    ``targets`` collects a ``(function, target)`` pair for every ``url(...)``
+    target and every string inside an ``image-set(...)``.
+
+    Strings and unquoted ``url(...)`` targets are read as units: comment
+    delimiters inside them are content, not comments, and a ``;`` inside one
+    does not end the declaration it sits in.
+    """
+
+    def __init__(self, text: str) -> None:
+        self.text = _CSS_NEWLINE.sub("\n", text).replace("\x00", "\ufffd")
+        self.pos = 0
+        self.out: list[str] = []
+        self.targets: list[tuple[str, str]] = []
+        # The identifier that ends right before the current position, if any.
+        self.name = ""
+        self.in_image_set = False
+
+    def scan(self) -> None:
+        text = self.text
+        while self.pos < len(text):
+            char = text[self.pos]
+            if char == "\\" and (match := _CSS_ESCAPE.match(text, self.pos)):
+                self._escape(match)
+            elif char in "\"'":
+                value = self._string()
+                if self.in_image_set:
+                    self.targets.append(("image-set()", value))
+            elif char == "/" and text.startswith("/*", self.pos):
+                self._comment()
+            elif char == "<" and text.startswith("<!--", self.pos):
+                self.out.append("<!--")
+                self.name = ""
+                self.pos += 4
+            elif char == "(":
+                self._open_paren()
+            else:
+                self._other(char)
+
+    def _escape(self, match: "re.Match[str]") -> None:
+        decoded = _decode_css_escape(match)
+        self.out.append(decoded)
+        # An escaped character is part of a name; a backslash-newline is not an
+        # escape outside a string.
+        self.name = (self.name + decoded)[-_CSS_NAME_WINDOW:] if decoded else ""
+        self.pos = match.end()
+
+    def _string(self) -> str:
+        quote = self.text[self.pos]
+        value, self.pos = _read_css_string(self.text, self.pos)
+        self.out.append(quote + value + quote)
+        self.name = ""
+        return value
+
+    def _comment(self) -> None:
+        end = self.text.find("*/", self.pos + 2)
+        if end == -1:
+            # An unterminated comment: keep the rest visible to the patterns
+            # rather than dropping it.
+            rest = self.text[self.pos :]
+            self.out.append(_CSS_ESCAPE.sub(_decode_css_escape, rest))
+            self.pos = len(self.text)
+            return
+        self.name = ""
+        self.pos = end + 2
+
+    def _open_paren(self) -> None:
+        function, self.name = self.name.lower(), ""
+        self.out.append("(")
+        self.pos += 1
+        if function == "url":
+            self._url_target()
+        elif function.endswith("image-set"):
+            self.in_image_set = True
+
+    def _url_target(self) -> None:
+        text = self.text
+        start = self.pos
+        while self.pos < len(text) and text[self.pos] in " \t\n":
+            self.pos += 1
+        self.out.append(text[start : self.pos])
+        if self.pos < len(text) and text[self.pos] in "\"'":
+            value = self._string()
+        else:
+            value, self.pos = _read_css_unquoted_url(text, self.pos)
+            self.out.append(value)
+        self.targets.append(("url()", value))
+
+    def _other(self, char: str) -> None:
+        if char in ";{}":
+            self.in_image_set = False
+        # ``#`` and ``@`` start hash and at-keyword tokens, so a name that
+        # follows one is not a function name.
+        if char in _CSS_NAME_CHARS or char in "#@" or char >= "\x80":
+            self.name = (self.name + char)[-_CSS_NAME_WINDOW:]
+        else:
+            self.name = ""
+        self.out.append(char)
+        self.pos += 1
+
+
+def _normalize_css(text: str) -> tuple[str, list[tuple[str, str]]]:
+    """Return ``text`` as a CSS tokenizer reads it, and the targets it holds.
+
+    See ``_CSSScanner``.
+    """
+    scanner = _CSSScanner(text)
+    scanner.scan()
+    return "".join(scanner.out), scanner.targets
+
+
+def _strip_css_comments(text: str) -> str:
+    """Drop every ``/* ... */`` run, wherever it sits."""
+    parts: list[str] = []
+    pos = 0
+    while (start := text.find("/*", pos)) != -1:
+        end = text.find("*/", start + 2)
+        if end == -1:
+            break
+        parts.append(text[pos:start])
+        pos = end + 2
+    parts.append(text[pos:])
+    return "".join(parts)
+
+
+def _is_external_reference(target: str) -> bool:
+    target = _URL_IGNORED.sub("", target).lstrip(_URL_LEADING)
+    return _CSS_EXTERNAL_REFERENCE.match(target) is not None
 
 
 def validate_css(value: Union[bytes, bytearray, str, None]) -> None:
@@ -253,7 +437,8 @@ def validate_css(value: Union[bytes, bytearray, str, None]) -> None:
     referencing a script scheme, and ``url(...)`` pointing at an absolute or
     protocol-relative location, while leaving ordinary styling (relative paths
     and ``data:`` URIs) intact. Comments are dropped and escape sequences
-    expanded before matching.
+    expanded before matching, and ``url(...)`` targets and the strings inside
+    ``image-set(...)`` are checked the way URL parsing reads them.
     """
     if not value:
         return
@@ -261,10 +446,26 @@ def validate_css(value: Union[bytes, bytearray, str, None]) -> None:
         text = value.decode("utf-8", errors="ignore")
     else:
         text = value
-    text = _normalize_css(text)
-    for label, pattern in _DANGEROUS_CSS_PATTERNS:
-        if pattern.search(text):
-            raise ValidationError(f"CSS contains a disallowed construct ({label}).")
+    normalized, targets = _normalize_css(text)
+    # Also match with every ``/* ... */`` run dropped, in a string or not, so
+    # text that only lines up once such a run is removed is still caught.
+    loose = _CSS_ESCAPE.sub(_decode_css_escape, _strip_css_comments(text))
+    for candidate in (normalized, loose):
+        for label, pattern in _DANGEROUS_CSS_PATTERNS:
+            if pattern.search(candidate):
+                raise ValidationError(f"CSS contains a disallowed construct ({label}).")
+        # Tabs and newlines don't survive URL parsing, so look again without
+        # them.
+        if _CSS_EXTERNAL_URL.search(_URL_IGNORED.sub("", candidate)):
+            raise ValidationError(
+                "CSS contains a disallowed construct (url() with external reference)."
+            )
+    for function, target in targets:
+        if _is_external_reference(target):
+            raise ValidationError(
+                f"CSS contains a disallowed construct ({function} with external "
+                "reference)."
+            )
 
 
 class SharedLabelsColorsField(fields.Field):
