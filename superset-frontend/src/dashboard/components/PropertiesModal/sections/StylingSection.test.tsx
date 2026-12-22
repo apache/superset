@@ -348,6 +348,30 @@ test('converting warns instead of reporting success when external urls remain', 
   expect(message).not.toHaveTextContent('Review the result before saving');
 });
 
+test('converting lists external urls alongside unresolved imports', async () => {
+  const onCustomCssChange = jest.fn();
+  mockResolveCssImports.mockResolvedValue({
+    css: "@font-face { src: url('https://fonts.gstatic.com/x.woff2'); }\n@import url('https://no-cors.example.com/x.css');",
+    resolvedCount: 1,
+    unresolvedUrls: ['https://no-cors.example.com/x.css'],
+    externalUrls: ['https://fonts.gstatic.com/x.woff2'],
+  });
+  render(
+    <StylingSection
+      {...defaultProps}
+      customCss="@import url('https://fonts.googleapis.com/css2?family=Inter');\n@import url('https://no-cors.example.com/x.css');"
+      onCustomCssChange={onCustomCssChange}
+    />,
+  );
+  await userEvent.click(screen.getByTestId('convert-css-import-button'));
+  await waitFor(() => {
+    expect(onCustomCssChange).toHaveBeenCalled();
+  });
+  const message = screen.getByTestId('css-import-conversion-result');
+  expect(message).toHaveTextContent('no-cors.example.com/x.css');
+  expect(message).toHaveTextContent('fonts.gstatic.com/x.woff2');
+});
+
 test('converting surfaces a warning instead of an unhandled rejection on parse failure', async () => {
   const onCustomCssChange = jest.fn();
   mockResolveCssImports.mockRejectedValue(new Error('CssSyntaxError'));

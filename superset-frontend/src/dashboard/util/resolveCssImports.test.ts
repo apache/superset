@@ -158,6 +158,40 @@ test('lists each external url once and leaves unresolved @import urls out', asyn
   expect(result.externalUrls).toEqual(['https://cdn.example.com/a.png']);
 });
 
+test('reports an @import nested in a fetched stylesheet and at-rule params', async () => {
+  const url = 'https://cdn.example.com/theme.css';
+  fetchMock.get(url, {
+    status: 200,
+    body: [
+      "@import url('https://fonts.googleapis.com/css2?family=Lato');",
+      '@namespace svg url(http://www.w3.org/2000/svg);',
+    ].join('\n'),
+    headers: { 'content-type': 'text/css' },
+  });
+
+  const result = await resolveCssImports(`@import url('${url}');`);
+
+  expect(result.resolvedCount).toBe(1);
+  expect(result.unresolvedUrls).toEqual([]);
+  expect(result.externalUrls).toEqual([
+    'https://fonts.googleapis.com/css2?family=Lato',
+    'http://www.w3.org/2000/svg',
+  ]);
+});
+
+test('reports an image-set string that follows a data: uri containing ";"', async () => {
+  const url = 'https://cdn.example.com/theme.css';
+  fetchMock.get(url, {
+    status: 200,
+    body: '.a { background-image: image-set("data:image/png;base64,AAAA" 1x, "https://cdn.example.com/x.png" 2x); }',
+    headers: { 'content-type': 'text/css' },
+  });
+
+  const result = await resolveCssImports(`@import url('${url}');`);
+
+  expect(result.externalUrls).toEqual(['https://cdn.example.com/x.png']);
+});
+
 test('leaves an @import unresolved and reports it when the fetch fails', async () => {
   const brokenUrl = 'https://no-cors.example.com/branding.css';
   fetchMock.get(brokenUrl, { throws: new TypeError('Failed to fetch') });
