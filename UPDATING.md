@@ -36,8 +36,11 @@ assists people when migrating to a new version.
     `CROSS APPLY`. Snowflake `FLATTEN`, `SPLIT_TO_TABLE`, `STRTOK_SPLIT_TO_TABLE`
     and `GENERATOR` (unquoted, with no sub-query in their arguments) and Hive or
     Spark `LATERAL VIEW EXPLODE` are still allowed;
-  - a table named outside a sub-query's `FROM` clause, such as in a function's
-    argument or, on ClickHouse, as `x IN table` (write `x IN (SELECT ...)`);
+  - a table the query names where it cannot be matched to a dataset: one whose
+    alias another source of the same query reuses; one read by a sub-query
+    passed directly to some functions, such as `UNNEST((SELECT ...))`; and, on
+    ClickHouse, a table named without a `FROM` (see the next entry; write
+    `x IN (SELECT ... FROM table)`);
   - a table whose name is computed when the query runs, such as `IDENTIFIER()`
     given anything but one plain name, in any part of the table's name (write
     the name, or `IDENTIFIER('<name>')`);
@@ -45,10 +48,24 @@ assists people when migrating to a new version.
     resolves them through a search path; qualify them with their schema.
 
   Owning a dataset is not enough without a grant. Embedded (guest) users may
-  read only the chart's own dataset table. Calculated columns and metrics saved
-  on a dataset are not checked against the viewer, as before. Charts using such
-  sub-queries fail with a table access error, for admins too; registering the
-  tables as datasets and granting access to them restores those charts.
+  read only the chart's own dataset table. A chart on a virtual dataset has no
+  table of its own, so every table its sub-query reads must be an accessible
+  physical dataset, and embedded users cannot use a sub-query there. Calculated
+  columns and metrics saved on a dataset are not checked against the viewer, as
+  before. Charts using such sub-queries are refused, for admins too. Where the
+  table is not registered, registering it as a physical dataset and granting
+  access restores the chart; the other cases need the SQL rewritten as noted
+  above.
+- On ClickHouse, a table named without a `FROM` in custom SQL now counts as a
+  sub-query: `x IN table`, `x IN (table)` with a single name in the parentheses,
+  the function spellings of `IN` such as `notIn(x, table)` and
+  `globalIn(x, table)`, and `joinGet(table, ...)`. This applies whether or not
+  `ALLOW_ADHOC_SUBQUERY` is enabled, and to calculated columns and metrics saved
+  on a dataset as well. With the flag off, which is the default, such an
+  expression is refused with "Custom SQL fields cannot contain sub-queries";
+  with it on, the entry above applies to a chart's custom SQL. A list of values
+  or of several names, such as `x IN (1, 2)` or `x IN (a, b)`, is unaffected.
+  `x IN (y)` with a single column name is read as a table; write `x = y`.
 - Datasource-info responses add optional `capabilities.operations` metadata.
   An absent list preserves legacy behavior; an empty list explicitly declares
   no host operations. Existing sample, drill-to-detail and ad-hoc metric flags
