@@ -37,7 +37,21 @@ JSON_KEYS = {"position": "position_json", "metadata": "json_metadata"}
 
 
 def find_chart_uuids(position: dict[str, Any]) -> set[str]:
-    return set(build_uuid_to_id_map(position))
+    """
+    Return the UUID of every chart in the layout.
+
+    A chart node needs only a ``uuid`` to be found here, with or without a
+    ``chartId``; ``update_id_refs`` sets ``chartId`` from the imported chart.
+    """
+    return {
+        child["meta"]["uuid"]
+        for child in position.values()
+        if (
+            isinstance(child, dict)
+            and child["type"] == "CHART"
+            and "uuid" in child["meta"]
+        )
+    }
 
 
 def find_native_filter_datasets(metadata: dict[str, Any]) -> set[str]:

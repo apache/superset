@@ -15,7 +15,11 @@
 # specific language governing permissions and limitations
 # under the License.
 
-from superset.commands.dashboard.importers.v1.utils import build_uuid_to_id_map
+from superset.commands.dashboard.importers.v1.utils import (
+    build_uuid_to_id_map,
+    find_chart_uuids,
+    update_id_refs,
+)
 
 
 def test_build_uuid_to_id_map_skips_chart_missing_chart_id() -> None:
@@ -35,3 +39,59 @@ def test_build_uuid_to_id_map_skips_chart_missing_chart_id() -> None:
     }
 
     assert build_uuid_to_id_map(position) == {"uuid-1": 1}
+
+
+def test_find_chart_uuids_includes_chart_missing_chart_id() -> None:
+    """
+    A chart node with a uuid but no chartId is still discovered.
+    """
+    position = {
+        "CHART-1": {
+            "type": "CHART",
+            "meta": {"uuid": "uuid-1", "chartId": 1},
+        },
+        "CHART-2": {
+            "type": "CHART",
+            "meta": {"uuid": "uuid-2"},
+        },
+        "CHART-3": {
+            "type": "CHART",
+            "meta": {"chartId": 3},
+        },
+        "ROOT": {
+            "type": "ROOT",
+            "meta": {},
+        },
+        "DASHBOARD_VERSION_KEY": "v2",
+    }
+
+    assert find_chart_uuids(position) == {"uuid-1", "uuid-2"}
+
+
+def test_update_id_refs_sets_chart_id_on_chart_missing_chart_id() -> None:
+    """
+    A chart node with only a uuid gets its chartId from the imported chart.
+    """
+    config = {
+        "position": {
+            "CHART-1": {
+                "type": "CHART",
+                "meta": {"uuid": "uuid-1", "chartId": 1},
+            },
+            "CHART-2": {
+                "type": "CHART",
+                "meta": {"uuid": "uuid-2"},
+            },
+        },
+        "metadata": {},
+    }
+    chart_ids = {"uuid-1": 101, "uuid-2": 102}
+
+    fixed = update_id_refs(config, chart_ids, {})
+
+    assert fixed["position"]["CHART-1"]["meta"]["chartId"] == 101
+    assert fixed["position"]["CHART-2"]["meta"]["chartId"] == 102
+    assert {chart_ids[uuid] for uuid in find_chart_uuids(fixed["position"])} == {
+        101,
+        102,
+    }
