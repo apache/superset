@@ -1634,6 +1634,7 @@ def test_csv_reader_guesses_date_format_after_empty_first_chunk(small_chunks):
         (pd.Series([1.5, None]), "number"),
         (pd.Series([None, None], dtype="float64"), None),
         (pd.Series(pd.to_datetime(["2024-01-01", "2024-01-02"])), "date"),
+        (pd.Series(pd.to_datetime(["2024-01-01 10:00+01:00"])), "date UTC+01:00"),
         (pd.Series([True, None, False], dtype="object"), "bool"),
         (pd.Series([None, None], dtype="object"), None),
         (pd.Series(["a", "b"]), "text"),
@@ -1744,3 +1745,31 @@ def test_csv_reader_missing_date_column_across_chunks(small_chunks):
         ).file_to_dataframe(create_csv_file(data))
 
     assert "day" in str(ex.value)
+
+
+def test_csv_reader_keeps_dates_with_different_offsets_as_text(small_chunks):
+    """
+    A file that spans a daylight saving change has dates with one UTC offset
+    in some chunks and another offset in later chunks. pandas reads each chunk
+    with its own time zone, so the chunks disagree and the column is read as
+    text, as a single read gives, instead of a mix of two time zones.
+    """
+    from unittest.mock import patch
+
+    days = [f"2024-03-{day:02d} 10:00:00+01:00" for day in range(20, 30)]
+    days += [f"2024-04-{day:02d} 10:00:00+02:00" for day in range(1, 11)]
+    data = [["day", "value"]] + [[day, str(i)] for i, day in enumerate(days)]
+    file = create_csv_file(data)
+    expected = pd.read_csv(io.BytesIO(file.stream.getvalue()), parse_dates=["day"])
+
+    with patch(
+        "superset.commands.database.uploaders.csv_reader.pd.read_csv",
+        wraps=pd.read_csv,
+    ) as mock_read_csv:
+        df = CSVReader(
+            options=CSVReaderOptions(column_dates=["day"]),
+        ).file_to_dataframe(file)
+
+    assert mock_read_csv.call_args[1]["dtype"]["day"] == "str"
+    assert df["day"].tolist() == days == expected["day"].tolist()
+    assert df["value"].tolist() == list(range(20))

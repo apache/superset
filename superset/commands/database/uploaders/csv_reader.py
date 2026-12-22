@@ -399,7 +399,8 @@ class CSVReader(BaseDataReader):
                 return None
             return "number"
         if pd.api.types.is_datetime64_any_dtype(dtype):
-            return "date"
+            tz = getattr(dtype, "tz", None)
+            return f"date {tz}" if tz else "date"
         if pd.api.types.is_object_dtype(dtype):
             # True/False with blanks is read as an object column
             inferred = pd.api.types.infer_dtype(values, skipna=True)
