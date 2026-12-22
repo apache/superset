@@ -455,8 +455,9 @@ export default function transformProps(
 
     return {
       // Number() coerces the value at runtime (datum[metricLabel] may be a
-      // string when the backend serialises numeric columns as text).
-      value: Number(value),
+      // string when the backend serialises numeric columns as text). NULL
+      // stays NULL rather than becoming 0.
+      value: value === null || value === undefined ? null : Number(value),
       name,
       selectionKey,
       itemStyle: {
@@ -698,7 +699,8 @@ export default function transformProps(
           backgroundColor: theme.colorBgContainer,
         },
       },
-      data: transformedData,
+      // ECharts draws a null value as missing data, but its types leave null out.
+      data: transformedData as PieSeriesOption['data'],
     },
   ];
 

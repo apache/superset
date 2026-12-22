@@ -110,7 +110,7 @@ export type PieChartTransformedProps =
 
 export interface PieChartDataItem {
   name: string;
-  value: number;
+  value: number | null;
   itemStyle: {
     color: string;
     opacity: number;

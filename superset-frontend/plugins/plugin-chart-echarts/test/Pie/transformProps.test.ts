@@ -607,6 +607,42 @@ test.each([
   },
 );
 
+test('keeps a NULL metric as NULL while converting numeric strings', () => {
+  const transformed = transformProps(
+    new ChartProps({
+      formData: {
+        colorScheme: 'bnbColors',
+        datasource: '3__table',
+        granularity_sqla: 'ds',
+        metric: 'metric',
+        groupby: ['category'],
+        viz_type: 'pie',
+      } as SqlaFormData,
+      width: 800,
+      height: 600,
+      queriesData: [
+        {
+          data: [
+            { category: 'A', metric: '7' },
+            { category: 'B', metric: null },
+            { category: 'C', metric: 3 },
+          ],
+        },
+      ],
+      theme: supersetTheme,
+    }) as EchartsPieChartProps,
+  );
+  const [{ data }] = transformed.echartOptions.series as {
+    data: PieChartDataItem[];
+  }[];
+
+  expect(data.map(({ name, value }) => [name, value])).toEqual([
+    ['A', 7],
+    ['B', null],
+    ['C', 3],
+  ]);
+});
+
 describe('legend sorting', () => {
   const defaultFormData: SqlaFormData = {
     colorScheme: 'bnbColors',

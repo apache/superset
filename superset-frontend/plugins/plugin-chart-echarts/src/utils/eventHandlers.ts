@@ -205,7 +205,10 @@ export const contextMenuEventHandler =
         drillToDetail: drillFilters,
         crossFilter:
           groupby.length > 0 ? getCrossFilterDataMask(key) : undefined,
-        drillBy: { filters: drillFilters, groupbyFieldName: 'groupby' },
+        // Without filters, drilling by an aggregated item would cover the whole chart.
+        drillBy: isAggregatedEntry(labelMap[key])
+          ? undefined
+          : { filters: drillFilters, groupbyFieldName: 'groupby' },
       });
     }
   };

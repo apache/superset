@@ -218,7 +218,6 @@ test('cross-filter does not emit when pie Other slice is clicked (name not in la
   handlers.click({ name: 'Other' });
 
   expect(setDataMask).not.toHaveBeenCalled();
-  expect(setDataMask).not.toHaveBeenCalled();
 });
 
 test('cross-filter ignores a click on a name absent from labelMap (#42340)', () => {
@@ -243,30 +242,39 @@ test('cross-filter ignores a click on a name absent from labelMap (#42340)', () 
 test('cross-filter still deselects a previously selected value that is missing from labelMap', () => {
   const setDataMask = jest.fn();
   const props = buildProps({
-    groupby: ['category'],
-    labelMap: { Electronics: ['Electronics'] },
-    selectedValues: {},
+    groupby: ['topics'],
+    labelMap: {
+      cancellations: ['cancellations'],
+    },
+    // "Other" was selected before it dropped out of labelMap (e.g. a stale
+    // cross-filter from an earlier render or dashboard state).
+    selectedValues: { 0: 'Other' },
     setDataMask,
   });
 
   const handlers = allEventHandlers(props);
-  handlers.click({ name: '' });
+  handlers.click({ name: 'Other' });
 
-  expect(setDataMask).not.toHaveBeenCalled();
+  expect(setDataMask).toHaveBeenCalledWith(
+    expect.objectContaining({
+      extraFormData: {
+        filters: [],
+      },
+    }),
+  );
 });
 
 test('cross-filter emits aggregated rows when pie Other slice is clicked with isOther flag', () => {
   const setDataMask = jest.fn();
   const props = buildProps({
     groupby: ['category'],
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
     labelMap: {
       Electronics: ['Electronics'],
       Clothing: ['Clothing'],
       // The aggregated "Other" slice is stored under the __other__ prefix
       // to avoid colliding with any real data row named "Other".
       __other__Other: [['SmallA'], ['SmallB']],
-    } as any,
+    },
     selectedValues: {},
     setDataMask,
   });
@@ -298,13 +306,12 @@ test('cross-filter emits correct filter for real data row named "Other" (no sele
   const setDataMask = jest.fn();
   const props = buildProps({
     groupby: ['category'],
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
     labelMap: {
       // A real data row whose category value is literally "Other"
       Other: ['Other'],
       // The aggregated slice is stored separately under the __other__ prefix
       __other__Other: [['SmallA'], ['SmallB']],
-    } as any,
+    },
     selectedValues: {},
     setDataMask,
   });
@@ -384,7 +391,7 @@ test('cross-filter does not emit for an aggregated slice with multiple groupby c
   expect(onContextMenu).toHaveBeenCalledWith(1, 2, {
     drillToDetail: [],
     crossFilter: undefined,
-    drillBy: { filters: [], groupbyFieldName: 'groupby' },
+    drillBy: undefined,
   });
 });
 
@@ -410,6 +417,34 @@ test.each([[['category']], [['country', 'category']]])(
     });
   },
 );
+
+test('context menu on an aggregated slice offers no Drill By', () => {
+  const onContextMenu = jest.fn();
+  const props = buildProps({
+    groupby: ['category'],
+    labelMap: {
+      Electronics: ['Electronics'],
+      __other__Other: [['SmallA'], ['SmallB']],
+    },
+    selectedValues: {},
+    onContextMenu,
+  });
+
+  allEventHandlers(props).contextmenu({
+    name: 'Other',
+    data: { isOther: true, selectionKey: '__other__Other' },
+    event: {
+      stop: jest.fn(),
+      event: { clientX: 1, clientY: 2 } as unknown as PointerEvent,
+    },
+  });
+
+  expect(onContextMenu).toHaveBeenCalledWith(
+    1,
+    2,
+    expect.objectContaining({ drillToDetail: [], drillBy: undefined }),
+  );
+});
 
 test('cross-filter ignores a click with an empty name (#42340)', () => {
   const setDataMask = jest.fn();
