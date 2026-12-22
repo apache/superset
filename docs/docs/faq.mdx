@@ -350,7 +350,8 @@ Series can't be dragged into a manual order. To control the order, set **Sort Se
 **Category name** in a time-series chart's controls, and if the values don't sort the way you
 want, prefix them (for example `1 black`, `2 blue`) in the dataset or the query. The categories
 along a bar chart's x-axis are separate from the series: **X-Axis Sort By** can order those by a
-metric.
+metric. See [Categorical time-series axes](/user-docs/using-superset/exploring-data#categorical-time-series-axes)
+for a custom category order.
 
 ## How do I expand all chart descriptions on a dashboard by default?
 
@@ -455,7 +456,7 @@ Additional opt-out instructions are available on the [Docker Compose](/admin-doc
 
 No. Currently, there is no way to recover a deleted Superset dashboard/chart/dataset/database from the UI. However, there is an [ongoing discussion](https://github.com/apache/superset/discussions/18386) about implementing such a feature.
 
-Hence, it is recommended to take periodic backups of the metadata database. For recovery, you can launch a recovery instance of a Superset server with the backed-up copy of the DB attached and use the Export Dashboard button in the Superset UI (or the `superset export-dashboards` CLI command). Then, take the .zip file and import it into the current Superset instance.
+Hence, it is recommended to take periodic backups of the metadata database. For recovery, you can launch a recovery instance of a Superset server with the backed-up copy of the DB attached and use the Export Dashboard button in the Superset UI (or the `superset export-dashboards` CLI command). The CLI command exports only what the user it runs as (`--username`, `admin` by default) can access, and prints how many dashboards it exported and, if any, how many that user can see but it skipped. Dashboards the user can't see at all aren't counted, so check that output, and which user it ran as, before relying on the file as a complete backup. Then, take the .zip file and import it into the current Superset instance.
 
 Alternatively, you can programmatically take regular exports of the assets as a backup.
 

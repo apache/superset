@@ -3924,6 +3924,9 @@ msgstr ""
 msgid "Chart cache timeout"
 msgstr ""
 
+msgid "Chart changed since you opened it"
+msgstr ""
+
 msgid "Chart changes"
 msgstr ""
 
@@ -4859,6 +4862,9 @@ msgstr ""
 msgid "Connect database"
 msgstr ""
 
+msgid "Connect null values"
+msgstr ""
+
 msgid "Connect this database using the dynamic form instead"
 msgstr ""
 
@@ -5556,6 +5562,9 @@ msgid "Dashboard cannot be restored because its slug is now used by another acti
 msgstr ""
 
 msgid "Dashboard cannot be unfavorited."
+msgstr ""
+
+msgid "Dashboard changed since you opened it"
 msgstr ""
 
 msgid "Dashboard chart customizations could not be updated."
@@ -6772,6 +6781,9 @@ msgid "Draw split lines for minor y-axis ticks"
 msgstr ""
 
 msgid "Draw split lines for the main value axis ticks."
+msgstr ""
+
+msgid "Draw the line through missing values instead of leaving a gap"
 msgstr ""
 
 msgid "Draws a narrow box plot inside each violin to mark the median and quartiles."
@@ -10086,6 +10098,10 @@ msgid "Linked to %(parent)s by"
 msgstr ""
 
 msgid "Linked to parent by"
+msgstr ""
+
+#, python-format
+msgid "Linking dataset %(table_name)s to row level security rules %(rule_names)s requires can_write on Row Level Security. Ask a user who can manage row level security rules to run this import."
 msgstr ""
 
 #, python-format
@@ -13564,6 +13580,9 @@ msgid "Response"
 msgstr ""
 
 msgid "Response size"
+msgstr ""
+
+msgid "Restore default values"
 msgstr ""
 
 msgid "Restore filter"
@@ -18427,6 +18446,9 @@ msgid "This visualization type does not support cross-filtering."
 msgstr ""
 
 msgid "This visualization type is not supported."
+msgstr ""
+
+msgid "This was saved after the version history loaded, so the restore was cancelled to keep that save. Reopen or refresh the version history to see the latest version, then choose the version to restore again."
 msgstr ""
 
 msgid "This was triggered by:"
