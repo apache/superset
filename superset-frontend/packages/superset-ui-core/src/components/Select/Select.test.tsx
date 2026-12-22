@@ -1198,6 +1198,74 @@ test('"Select all" does not count null-valued options', async () => {
   expect(values[0]).toHaveTextContent(`+ ${localOptions.length} ...`);
 });
 
+test('"Select all" counts and selects an option with numeric value 0', async () => {
+  const onChange = jest.fn();
+  render(
+    <Select
+      {...defaultProps}
+      labelInValue={false}
+      options={[
+        { label: 'Zero', value: 0 },
+        { label: 'One', value: 1 },
+        { label: 'Two', value: 2 },
+      ]}
+      mode="multiple"
+      onChange={onChange}
+    />,
+  );
+  await open();
+  await userEvent.click(await screen.findByText(selectAllButtonText(3)));
+  await waitFor(() => expect(onChange).toHaveBeenCalled());
+  expect([...onChange.mock.calls.at(-1)?.[0]].sort()).toEqual([0, 1, 2]);
+});
+
+test('stableSelectAll shows "Select all" for a boolean column of false and true', async () => {
+  const onChange = jest.fn();
+  const booleanOptions = [
+    { label: 'false', value: false },
+    { label: 'true', value: true },
+  ] as unknown as { label: string; value: number }[];
+  render(
+    <Select
+      {...defaultProps}
+      labelInValue={false}
+      options={booleanOptions}
+      mode="multiple"
+      stableSelectAll
+      onChange={onChange}
+    />,
+  );
+  await open();
+  await userEvent.click(await screen.findByText(selectAllButtonText(2)));
+  await waitFor(() => expect(onChange).toHaveBeenCalled());
+  expect(onChange.mock.calls.at(-1)?.[0]).toEqual(
+    expect.arrayContaining([false, true]),
+  );
+  expect(onChange.mock.calls.at(-1)?.[0]).toHaveLength(2);
+});
+
+test('stableSelectAll counts and selects an empty-string option', async () => {
+  const onChange = jest.fn();
+  render(
+    <Select
+      {...defaultProps}
+      labelInValue={false}
+      options={[
+        { label: 'Empty', value: '' },
+        { label: 'A', value: 'a' },
+        { label: 'B', value: 'b' },
+      ]}
+      mode="multiple"
+      stableSelectAll
+      onChange={onChange}
+    />,
+  );
+  await open();
+  await userEvent.click(await screen.findByText(selectAllButtonText(3)));
+  await waitFor(() => expect(onChange).toHaveBeenCalled());
+  expect([...onChange.mock.calls.at(-1)?.[0]].sort()).toEqual(['', 'a', 'b']);
+});
+
 test('"Deselect all" counts all selected options', async () => {
   render(<Select {...defaultProps} allowNewOptions mode="multiple" />);
   await open();

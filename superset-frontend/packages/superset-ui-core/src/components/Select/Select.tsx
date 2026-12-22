@@ -33,7 +33,12 @@ import {
 
 import { t } from '@apache-superset/core/translation';
 import { ConfigProvider } from 'antd';
-import { ensureIsArray, formatNumber, usePrevious } from '@superset-ui/core';
+import {
+  ensureIsArray,
+  formatNumber,
+  isDefined,
+  usePrevious,
+} from '@superset-ui/core';
 import { Constants } from '@superset-ui/core/components';
 import {
   BaseOptionType,
@@ -82,11 +87,11 @@ import {
 } from './constants';
 import { Button } from '../Button';
 
-// An option is eligible for a bulk "Select all" when it carries a truthy value
+// An option is eligible for a bulk "Select all" when it has a non-null value
 // and is neither disabled nor the transient "create new option" entry. Shared
 // by the count, the visibility gate, and the click handler so they cannot drift.
 const isBulkSelectable = (option: SelectOptionsType[number]): boolean =>
-  Boolean(option.value) && !option.disabled && !option.isNewOption;
+  isDefined(option.value) && !option.disabled && !option.isNewOption;
 
 // Grouped option lists nest their selectable entries under `.options`; the group
 // headers themselves carry no `value`. Flatten one level so the bulk "Select
@@ -391,11 +396,11 @@ const Select = forwardRef(
       const selectable = countSource.reduce((acc, option) => {
         // "Select all" only adds, so the post-click count is every eligible
         // option plus any already-selected option that will remain selected
-        // (a selected disabled/new option is not toggled off). Falsy-valued
+        // (a selected disabled/new option is not toggled off). Nullish-valued
         // options (e.g. the <NULL> option) are never bulk-selectable.
         const willBeSelected =
           isBulkSelectable(option) ||
-          (Boolean(option.value) && selectedValuesSet.has(option.value));
+          (isDefined(option.value) && selectedValuesSet.has(option.value));
         return willBeSelected ? acc + 1 : acc;
       }, 0);
       const deselectable = countSource.reduce((acc, option) => {
@@ -679,7 +684,7 @@ const Select = forwardRef(
       const newValues = [...currentValues] as RawValue[];
       optionsToSelect.forEach(option => {
         if (
-          option.value &&
+          isDefined(option.value) &&
           !option.disabled &&
           !currentValuesSet.has(option.value)
         ) {
