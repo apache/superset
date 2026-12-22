@@ -80,7 +80,8 @@ PATTERNS = {
         r"^\.github/workflows/.*python",
         r"^\.github/workflows/frontend-bundle-size-nightly\.yml$",
         # tests/unit_tests/scripts/change_detector_test.py reads these
-        # workflows to pin their gates, so a change to one runs Python-Unit.
+        # workflows to pin their gates, so a change to one runs Python-Unit. They
+        # land in "python-app" too, so it also starts the app suites.
         r"^\.github/workflows/superset-(translations|e2e|app-cli)\.yml$",
         r"^docker-compose-image-tag\.yml$",
         r"^tests/",

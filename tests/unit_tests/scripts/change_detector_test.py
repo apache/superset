@@ -1336,8 +1336,9 @@ def _imports(source: str, package: tuple[str, ...] = ()) -> set[str]:
     imports resolved against ``package`` (the package the source sits in),
     and the names pytest loads from ``pytest_plugins``.
 
-    Not seen: imports built at run time (``importlib``, ``__import__``), and
-    files read by path rather than imported, such as JSON or YAML fixtures.
+    Not seen: imports built at run time (``importlib``, ``__import__``),
+    names added with ``pytest_plugins += [...]``, and files read by path rather
+    than imported, such as JSON or YAML fixtures.
     """
     # pylint: disable=import-outside-toplevel
     import ast
@@ -1525,7 +1526,17 @@ def test_babel_extract_runs_on_translation_changes() -> None:
         "Check for translation regression",
     } <= set(gated)
     for name, condition in gated.items():
-        assert "steps.check.outputs.translations == 'true'" in condition, name
+        if name == "Catalog unit tests":
+            # Runs only when Python-Unit doesn't.
+            assert condition == (
+                "steps.check.outputs.translations == 'true' && "
+                "steps.check.outputs.python != 'true'"
+            )
+            continue
+        # A term of its own: joined to another one by &&, it would not run the
+        # step on "translations" alone.
+        terms = [term.strip() for term in condition.split("||")]
+        assert "steps.check.outputs.translations == 'true'" in terms, name
 
 
 def test_catalog_unit_tests_cover_every_test_that_reads_a_catalog() -> None:
@@ -1589,3 +1600,21 @@ def test_app_suites_gate_on_python_app(workflow_file: str) -> None:
         assert len(re.findall(r"outputs\.python-app", condition)) == len(
             re.findall(r"outputs\.python-app == 'true'", condition)
         ), condition
+
+
+@pytest.mark.parametrize(
+    "workflow_file,job",
+    [
+        ("superset-python-integrationtest.yml", "test-mysql"),
+        ("superset-python-integrationtest.yml", "test-postgres"),
+        ("superset-python-integrationtest.yml", "test-sqlite"),
+        ("superset-e2e.yml", "testdata"),
+        ("superset-e2e.yml", "playwright-tests"),
+        ("superset-e2e.yml", "playwright-tests-gaq"),
+    ],
+)
+def test_app_suite_job_runs_on_python_app(workflow_file: str, job: str) -> None:
+    """A skipped job counts as passing, so each suite is pinned by name: one
+    gated on another group, or on nothing, would go unnoticed otherwise."""
+    condition = str(_workflow(workflow_file)["jobs"][job].get("if", ""))
+    assert "needs.changes.outputs.python-app == 'true'" in condition
