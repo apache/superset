@@ -16,6 +16,7 @@
  * specific language governing permissions and limitations
  * under the License.
  */
+import type Subject from 'src/types/Subject';
 import type { VersionMeta } from 'src/features/versionHistory/types';
 
 export interface GridPlacement {
@@ -56,6 +57,9 @@ export interface SpanConstraints {
   maxColSpan?: number;
   minRowSpan?: number;
   maxRowSpan?: number;
+  /** The widget's natural size, for a move onto a differently laid out grid. */
+  defaultColSpan?: number;
+  defaultRowSpan?: number;
 }
 
 interface CanvasNodeBase {
@@ -188,6 +192,16 @@ export interface DraftChange {
   by: 'user' | 'ai';
 }
 
+/**
+ * `GET /api/v1/canvas/draft/notes` -- what a widget the draft would save asks
+ * its editor to know before saving, as its widget type words it. Plain text.
+ */
+export interface DraftSaveNotes {
+  widgetId: string;
+  name: string;
+  notes: string[];
+}
+
 /** A widget entity's content, as a canvas renders it. */
 export interface StoredWidget {
   widgetType: string;
@@ -257,7 +271,8 @@ export interface CanvasObject {
   certification_details?: string | null;
   changed_on_delta_humanized?: string;
   changed_by?: { id: number; first_name: string; last_name: string } | null;
-  editors?: { id: number; label: string; type: number }[];
+  editors?: Subject[];
+  viewers?: Subject[];
 }
 
 /** `GET /api/v1/canvas/<id>`. */
@@ -271,6 +286,8 @@ export interface CanvasMetadata {
   certified_by?: string | null;
   certification_details?: string | null;
   theme?: { id: number; theme_name: string; json_data: string } | null;
+  editors?: Subject[];
+  viewers?: Subject[];
 }
 
 /** `GET /api/v1/canvas/<uuid>/versions/<version_uuid>/` */

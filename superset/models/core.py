@@ -104,7 +104,7 @@ from superset.constants import (
 )
 from superset.databases.error_provenance import mark_database_engine_error
 from superset.databases.utils import make_url_safe
-from superset.db_engine_specs.base import MetricType, TimeGrain
+from superset.db_engine_specs.base import BaseEngineSpec, MetricType, TimeGrain
 from superset.errors import ErrorLevel, SupersetError, SupersetErrorType
 from superset.exceptions import SupersetErrorException, SupersetGenericDBErrorException
 from superset.extensions import (
@@ -116,7 +116,7 @@ from superset.extensions import (
 )
 from superset.models.helpers import AuditMixinNullable, ImportExportMixin, UUIDMixin
 from superset.result_set import SupersetResultSet
-from superset.sql.parse import SQLScript, Table
+from superset.sql.parse import process_jinja_sql, SQLScript, Table
 from superset.superset_typing import (
     DbapiDescription,
     OAuth2ClientConfig,
@@ -297,6 +297,16 @@ def _run_default_schema_cache_operation(
         try:
             with application.app_context():
                 flight.result = operation()
+        except Exception:  # pylint: disable=broad-except
+            # Backstop for unexpected worker failures (app context setup or
+            # teardown, bookkeeping bugs): cache I/O errors are caught and
+            # logged inside the operations themselves. Waiters see
+            # ``result is None`` and fall back to the uncached path; logging
+            # here routes the traceback through the logger, not the thread
+            # excepthook.
+            logger.warning(
+                "Unexpected failure in the default schema cache worker", exc_info=True
+            )
         finally:
             finish()
 
@@ -540,24 +550,6 @@ class Theme(AuditMixinNullable, ImportExportMixin, Model):
     )
 
     export_fields = ["theme_name", "json_data"]
-
-
-# Event listeners to clear the memoized bootstrap data cache when a theme is modified
-@sqla.event.listens_for(Theme, "after_insert")
-@sqla.event.listens_for(Theme, "after_update")
-@sqla.event.listens_for(Theme, "after_delete")
-def clear_bootstrap_cache(
-    _mapper: sqla.orm.Mapper,
-    _connection: sqla.engine.Connection,
-    _target: Theme,
-) -> None:
-    from superset.extensions import cache_manager
-    from superset.views.base import cached_common_bootstrap_data
-
-    try:
-        cache_manager.cache.delete_memoized(cached_common_bootstrap_data)
-    except Exception as ex:  # pylint: disable=broad-except
-        logger.warning("Failed to clear theme bootstrap cache: %s", ex)
 
 
 class ConfigurationMethod(StrEnum):
@@ -1432,7 +1424,7 @@ class Database(CoreDatabase, AuditMixinNullable, ImportExportMixin):  # pylint: 
                         # SQLAlchemy 2 doesn't dispatch ``handle_error`` for a
                         # failed ``raw_connection()``, which is how chart data on
                         # a physical table connects, so log a rejected embedded
-                        # sign-in here too (sc-127710).
+                        # sign-in here too.
                         if engine in _EMBEDDED_FALLBACK_ENGINES:
                             _log_embedded_rejection(self.id, self.database_name, ex)
                         raise
@@ -1593,7 +1585,11 @@ class Database(CoreDatabase, AuditMixinNullable, ImportExportMixin):  # pylint: 
         return self.db_engine_spec.get_search_path(self, catalog, tables)
 
     def get_default_schema_for_query(
-        self, query: Query, template_params: Optional[dict[str, Any]] = None
+        self,
+        query: Query,
+        template_params: Optional[dict[str, Any]] = None,
+        *,
+        rendered: bool = False,
     ) -> str | None:
         """
         Return the default schema for a given query.
@@ -1607,10 +1603,35 @@ class Database(CoreDatabase, AuditMixinNullable, ImportExportMixin):  # pylint: 
         can change the default schema on a per-query basis; in other DB engine specs the
         default schema is defined in the SQLAlchemy URI; and in others the default schema
         might be determined by the database itself (like `public` for Postgres).
+
+        Before resolving, the engine's ``raise_for_default_schema_change`` checks
+        the statements, so a query cannot rebind the schema the result describes.
+
+        Pass ``rendered=True`` when ``query.sql`` is already rendered: it is then
+        read as-is, never rendered again, so it describes the text that runs, and
+        ``template_params`` is not used.
         """  # noqa: E501
-        return self.db_engine_spec.get_default_schema_for_query(
-            self, query, template_params
-        )
+        engine_spec = self.db_engine_spec
+        if rendered:
+            template_params = None
+        if not self._allows_default_schema_change():
+            script = (
+                SQLScript(query.sql, engine=engine_spec.engine)
+                if rendered
+                else process_jinja_sql(query.sql, self, template_params).script
+            )
+            engine_spec.raise_for_default_schema_change(script)
+        return engine_spec.get_default_schema_for_query(self, query, template_params)
+
+    def _allows_default_schema_change(self) -> bool:
+        """
+        Whether the engine spec keeps the base ``raise_for_default_schema_change``,
+        which allows everything. Those engines skip the render and parse the
+        check would need.
+        """
+        return getattr(
+            self.db_engine_spec.raise_for_default_schema_change, "__func__", None
+        ) is getattr(BaseEngineSpec.raise_for_default_schema_change, "__func__", None)
 
     def resolve_query_default_schema(
         self,
@@ -1618,6 +1639,8 @@ class Database(CoreDatabase, AuditMixinNullable, ImportExportMixin):  # pylint: 
         schema: str | None,
         catalog: str | None,
         template_params: Optional[dict[str, Any]] = None,
+        *,
+        rendered: bool = False,
     ) -> str | None:
         """
         Resolve the effective per-query default schema for a SQL string through
@@ -1633,10 +1656,13 @@ class Database(CoreDatabase, AuditMixinNullable, ImportExportMixin):  # pylint: 
         so the schema-resolution behavior stays in sync across these
         security-sensitive paths.
 
-        :param sql: Original (pre-render) SQL the query will execute
+        :param sql: SQL the query will execute: its Jinja source, or the
+            rendered text when ``rendered`` is True
         :param schema: Explicit per-query schema, if any
         :param catalog: Resolved catalog
         :param template_params: Jinja template parameters, if any
+        :param rendered: Whether ``sql`` is already rendered, in which case it is
+            read as-is rather than rendered again
         :returns: The runtime-resolved default schema, or None
         """
         from superset.models.sql_lab import Query
@@ -1649,7 +1675,9 @@ class Database(CoreDatabase, AuditMixinNullable, ImportExportMixin):  # pylint: 
             user_id=utils.get_user_id(),
         )
         set_committed_value(probe_query, "database", self)
-        return self.get_default_schema_for_query(probe_query, template_params)
+        return self.get_default_schema_for_query(
+            probe_query, template_params, rendered=rendered
+        )
 
     @staticmethod
     def post_process_df(df: pd.DataFrame) -> pd.DataFrame:
@@ -1747,7 +1775,7 @@ class Database(CoreDatabase, AuditMixinNullable, ImportExportMixin):  # pylint: 
         with self._timed_raw_connection(
             engine_suffix, catalog=catalog, schema=schema
         ) as conn:
-            cursor = conn.cursor()
+            cursor = self.db_engine_spec.get_chart_cursor(conn, self)
             rows = None
             description = None
 
@@ -1935,21 +1963,19 @@ class Database(CoreDatabase, AuditMixinNullable, ImportExportMixin):  # pylint: 
     ) -> str:
         """Cap SQL for callers that do not enforce a separate cursor row budget.
 
-        Preserve smaller fixed limits unless forced. For SQL Server, retain the
-        legacy replacement of non-fixed limits: safely wrapping arbitrary output
-        columns is impossible, and these callers cannot rely on SQLExecutor's
-        bounded cursor to enforce the cap.
+        Preserve smaller fixed limits unless forced. When a non-fixed limit
+        cannot be wrapped safely, replace it with the cap: these callers
+        cannot rely on SQLExecutor's bounded cursor to enforce it.
         """
         script = SQLScript(sql, self.db_engine_spec.engine)
         statement = script.statements[-1]
         limit_method = self.db_engine_spec.get_limit_method(self)
-        if force or (
-            self.db_engine_spec.engine == "mssql"
-            and statement.get_limit_value() is None
-        ):
+        if force:
             statement.set_limit_value(limit, limit_method)
         else:
             statement.cap_limit_value(limit, limit_method)
+            if statement.get_limit_value() is None:
+                statement.set_limit_value(limit, limit_method)
 
         return script.format()
 
@@ -2223,6 +2249,11 @@ class Database(CoreDatabase, AuditMixinNullable, ImportExportMixin):  # pylint: 
             pk_constraint = inspector.get_pk_constraint(table.table, table.schema) or {}
 
             def _convert(value: Any) -> Any:
+                # base_json_conv only handles types json can't serialize natively
+                if value is None or isinstance(
+                    value, (str, int, float, bool, list, dict)
+                ):
+                    return value
                 try:
                     return json.base_json_conv(value)
                 except TypeError:

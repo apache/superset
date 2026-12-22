@@ -88,6 +88,7 @@ jobs:
     if: needs.config.outputs.tag && needs.config.outputs.has-secrets
     name: Publish npm packages for ${{ needs.config.outputs.tag }}
     runs-on: ubuntu-26.04
+    timeout-minutes: 60
     permissions:
       contents: read
     defaults:
@@ -102,7 +103,7 @@ jobs:
       # No npm cache here: a publishing workflow should not restore caches
       # that other workflows can write.
       - name: Install Node.js
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: "./superset-frontend/.nvmrc"
           registry-url: "https://registry.npmjs.org"

@@ -997,6 +997,28 @@ def test_structured_literal_search_never_executes_jinja(
     assert "ESCAPE '/'" in compiled
 
 
+@with_feature_flags(TIME_RANGE_LIMITS=True)
+def test_time_range_limits_keep_the_probe_out_of_jinja_form_data(
+    native_query: dict[str, Any],
+) -> None:
+    """The limits check leaves the dropdown's form data to the discovery query."""
+    seen: list[list[dict[str, Any]]] = []
+
+    def execute(command: ChartDataCommand, **kwargs: Any) -> dict[str, Any]:
+        seen.append(g.form_data["queries"][0]["filters"])
+        return {"queries": [{"data": [{"region": "Bikes"}]}]}
+
+    native_query["run"].side_effect = execute
+    choices.discover_filter_values(
+        _dashboard(),
+        _request(
+            filter_value_requests=[{"filter_id": "region", "exact_value": "Bikes"}]
+        ),
+    )
+    assert seen
+    assert not any(f.get("is_literal") for f in seen[0])
+
+
 @pytest.mark.parametrize(
     ("value", "parent_sql"),
     [
@@ -4520,3 +4542,74 @@ def test_unresolved_empty_parent_evidence_cannot_broaden_descendant_choices(
     )
     assert metadata.query_count == 0
     restricted_parent_query["run"].assert_not_called()
+
+
+@pytest.mark.parametrize("state", [{}, {"autoSelectPending": True}])
+def test_auto_select_parent_without_resolved_state_is_unavailable(
+    native_query: dict[str, Any], state: dict[str, Any]
+) -> None:
+    """Discovery must not query a child before an automatic parent settles."""
+    summaries, meta = choices.discover_filter_values(
+        _dashboard(
+            _filter(
+                controlValues={"autoSelectSingleValue": True},
+                defaultDataMask={"filterState": state},
+            ),
+            _filter("country", cascadeParentIds=["region"]),
+        ),
+        _request(filter_value_requests=[{"filter_id": "country"}]),
+    )
+    assert _available(summaries[0]).reason == "parent_unresolved"
+    assert meta.query_count == 0
+
+
+@pytest.mark.parametrize("state", [{}, {"autoSelectPending": True}])
+def test_null_operator_auto_select_parent_is_unavailable(
+    native_query: dict[str, Any], state: dict[str, Any]
+) -> None:
+    """A null operator falls back to exact, matching the UI readiness guard."""
+    summaries, meta = choices.discover_filter_values(
+        _dashboard(
+            _filter(
+                controlValues={"autoSelectSingleValue": True, "operatorType": None},
+                defaultDataMask={"filterState": state},
+            ),
+            _filter("country", cascadeParentIds=["region"]),
+        ),
+        _request(filter_value_requests=[{"filter_id": "country"}]),
+    )
+    assert _available(summaries[0]).reason == "parent_unresolved"
+    assert meta.query_count == 0
+
+
+def test_null_operator_auto_select_parent_contributes_exact_predicate(
+    native_query: dict[str, Any],
+) -> None:
+    """Settled null-operator parents narrow child discovery with an IN predicate."""
+    native_query["rows"][:] = [{"country": "France"}]
+    summaries, meta = choices.discover_filter_values(
+        _dashboard(
+            _filter(
+                controlValues={"autoSelectSingleValue": True, "operatorType": None}
+            ),
+            _filter("country", cascadeParentIds=["region"]),
+        ),
+        _request(filter_value_requests=[{"filter_id": "country"}]),
+        snapshot_state={"dataMask": {"region": _mask(["EMEA"])}},
+    )
+    assert _available(summaries[0]).values == ["France"]
+    assert meta.query_count == 1
+    assert native_query["contexts"][0].queries[0].filter == [
+        {"col": "region", "op": "IN", "val": ["EMEA"]}
+    ]
+
+
+def test_null_operator_filter_supports_direct_discovery(
+    native_query: dict[str, Any],
+) -> None:
+    """The same exact fallback applies when querying the filter itself."""
+    summaries, meta = choices.discover_filter_values(
+        _dashboard(_filter(controlValues={"operatorType": None})), _request()
+    )
+    assert _available(summaries[0]).values == ["Bikes"]
+    assert meta.query_count == 1

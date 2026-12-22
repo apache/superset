@@ -402,3 +402,19 @@ test('Escape in the menu returns focus to the trigger and closes the popover', a
   expect(props.setPopoverVisible).toHaveBeenLastCalledWith(false);
   expect(props.onHighlightFilterSource).not.toHaveBeenCalled();
 });
+
+test('keeps the popover between 200px and 300px wide', async () => {
+  const props = createProps();
+
+  render(
+    <DetailsPanel {...props}>
+      <div>Content</div>
+    </DetailsPanel>,
+    { useRedux: true },
+  );
+
+  const overlay = (await screen.findByRole('menu')).closest(
+    '.ant-dropdown',
+  ) as HTMLElement;
+  expect(overlay).toHaveStyle({ minWidth: '200px', maxWidth: '300px' });
+});

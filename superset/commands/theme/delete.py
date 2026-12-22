@@ -89,7 +89,9 @@ class DeleteThemeCommand(BaseCommand):
         # Lock the rows and reload their committed state: a dashboard switched
         # to another theme by a concurrent save then drops out of the result
         # instead of having its new theme cleared, and its version is built
-        # from current values. Eager loaders are disabled because Postgres
+        # from current values. The lock is key-share (FOR NO KEY UPDATE on
+        # Postgres) so it does not block the foreign-key checks of concurrent
+        # dashboard edits. Eager loaders are disabled because Postgres
         # rejects FOR UPDATE on the queries some of them emit.
         dashboards = (
             db.session.query(Dashboard)
@@ -97,7 +99,7 @@ class DeleteThemeCommand(BaseCommand):
             .populate_existing()
             .enable_eagerloads(False)
             .filter(Dashboard.theme_id.in_(theme_ids))
-            .with_for_update()
+            .with_for_update(key_share=True)
             .all()
         )
 

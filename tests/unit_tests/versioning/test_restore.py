@@ -37,6 +37,7 @@ from sqlalchemy.exc import IntegrityError, PendingRollbackError
 from sqlalchemy.orm import registry, Session
 from sqlalchemy.orm.exc import StaleDataError
 
+from superset.app import SupersetApp
 from superset.versioning.baseline import OPERATION_DELETE, OPERATION_INSERT
 from superset.versioning.restore import (
     _child_state_provable_at,
@@ -263,7 +264,7 @@ def test_born_after_proof_uses_earliest_transaction(
     ("rows", "target_tx", "expected", "case"),
     [
         # A surviving closed terminal DELETE proves absence
-        # UNCONDITIONALLY (ratified, sc-120012): retention cannot erase
+        # UNCONDITIONALLY: retention cannot erase
         # its closer without erasing the DELETE row itself (the pruner's
         # close-tx predicate), and purge never touches the live parent's
         # rows — so the missing closer is a purged foreign incarnation
@@ -306,7 +307,7 @@ def test_child_state_absence_and_refusal_rules(
     expected: bool,
     case: str,
 ) -> None:
-    """sc-120012 ratified semantics after the #44251 CI rounds: closed
+    """Ratified semantics after the #44251 CI rounds: closed
     terminal DELETEs are absence; expired non-DELETE intervals refuse."""
     assert _child_state_provable_at(rows, target_tx) is expected, case
 
@@ -319,7 +320,7 @@ def test_child_state_absence_and_refusal_rules(
         ([_Row(5, 20, _UPDATE)], 10, True, "closed row covers"),
         # [tx, end) includes a child changed in the target transaction.
         ([_Row(10, None, _UPDATE)], 10, True, "row created at target covers"),
-        # Headline sc-120012 case: the covering closed row was pruned and
+        # Headline case: the covering closed row was pruned and
         # its successor survives — contiguity hole → refuse.
         ([_Row(20, None, _UPDATE)], 10, False, "pruned cover, survivor update"),
         (
@@ -350,7 +351,7 @@ def test_child_state_absence_and_refusal_rules(
             True,
             "deleted before target, re-born after it",
         ),
-        # RATIFIED REVERSAL (sc-120012, after the #44251 CI rounds): a
+        # REVERSAL (after the #44251 CI rounds): a
         # surviving closed terminal DELETE is provable absence even when
         # its closer row is gone — retention cannot erase the closer
         # without erasing this DELETE row too (close-tx predicate), and
@@ -363,8 +364,8 @@ def test_child_state_absence_and_refusal_rules(
         ),
         # DOCUMENTED LIMITATION: an erased same-parent re-birth (8,15)
         # and its closing DELETE (15,20) look like a purged foreign
-        # incarnation. The ratified rule accepts absence, not refusal.
-        # sc-120945 is the separate post-GA retention-policy follow-up.
+        # incarnation. The rule accepts absence, not refusal.
+        # The retention policy itself is a separate concern.
         (
             [_Row(2, 5, _INSERT), _Row(5, 8, _DELETE), _Row(20, None, _INSERT)],
             10,
@@ -402,7 +403,7 @@ def test_child_state_absence_and_refusal_rules(
 def test_child_state_provable_case_algebra(
     rows: list[_Row], target_tx: int, expected: bool, case: str
 ) -> None:
-    """sc-120012 fail-closed algebra: covered / provably-absent pass,
+    """Fail-closed algebra: covered / provably-absent pass,
     every detectable pruning hole refuses."""
     assert _provable(rows, target_tx) is expected, case
 
@@ -453,7 +454,7 @@ def test_documented_limitation_rebirth_looks_like_first_birth() -> None:
 
 
 def test_restore_endpoint_maps_recycled_child_identity_to_422(
-    app_context: None,
+    app: SupersetApp,
 ) -> None:
     """The child-identity refusal surfaces as a user-facing 422 like the
     pruned-history refusal; both leave the entity unchanged."""
@@ -470,7 +471,7 @@ def test_restore_endpoint_maps_recycled_child_identity_to_422(
         forbidden_exc: type[Exception] = PermissionError
         failed_exc: type[Exception] = RuntimeError
 
-        def __init__(self, *_args: object) -> None:
+        def __init__(self, *_args: object, **_kwargs: object) -> None:
             pass
 
         def run(self) -> None:
@@ -479,20 +480,21 @@ def test_restore_endpoint_maps_recycled_child_identity_to_422(
     api: MagicMock = MagicMock()
     api.response_422.return_value = "resp-422"
 
-    response: Any = restore_version_endpoint(
-        api,
-        Dashboard,
-        _Command,
-        "00000000-0000-0000-0000-000000000001",
-        "00000000-0000-0000-0000-000000000002",
-    )
+    with app.test_request_context():
+        response: Any = restore_version_endpoint(
+            api,
+            Dashboard,
+            _Command,
+            "00000000-0000-0000-0000-000000000001",
+            "00000000-0000-0000-0000-000000000002",
+        )
 
     assert response == "resp-422"
     api.response_422.assert_called_once_with(message=str(error))
     assert "left unchanged" in str(error)
 
 
-def test_restore_endpoint_maps_pruned_history_to_422(app_context: None) -> None:
+def test_restore_endpoint_maps_pruned_history_to_422(app: SupersetApp) -> None:
     """The fail-closed refusal surfaces as a user-facing 422, not a 500.
 
     PrunedChildHistoryError passes through the command's @transaction
@@ -511,7 +513,7 @@ def test_restore_endpoint_maps_pruned_history_to_422(app_context: None) -> None:
         forbidden_exc: type[Exception] = PermissionError
         failed_exc: type[Exception] = RuntimeError
 
-        def __init__(self, *_args: object) -> None:
+        def __init__(self, *_args: object, **_kwargs: object) -> None:
             pass
 
         def run(self) -> None:
@@ -520,13 +522,14 @@ def test_restore_endpoint_maps_pruned_history_to_422(app_context: None) -> None:
     api: MagicMock = MagicMock()
     api.response_422.return_value = "resp-422"
 
-    response: Any = restore_version_endpoint(
-        api,
-        Dashboard,
-        _Command,
-        "00000000-0000-0000-0000-000000000001",
-        "00000000-0000-0000-0000-000000000002",
-    )
+    with app.test_request_context():
+        response: Any = restore_version_endpoint(
+            api,
+            Dashboard,
+            _Command,
+            "00000000-0000-0000-0000-000000000001",
+            "00000000-0000-0000-0000-000000000002",
+        )
 
     assert response == "resp-422"
     api.response_422.assert_called_once_with(message=str(error))
@@ -551,9 +554,9 @@ def test_restore_endpoint_maps_pruned_history_to_422(app_context: None) -> None:
     ],
 )
 def test_restore_endpoint_maps_missing_datasource_to_422(
-    app_context: None, datasource_label: str, expected_message: str
+    app: SupersetApp, datasource_label: str, expected_message: str
 ) -> None:
-    """sc-123446: a chart snapshot whose datasource was permanently deleted
+    """A chart snapshot whose datasource was permanently deleted
     surfaces as a 422 whose message says so and what to do instead."""
     from superset.models.slice import Slice
     from superset.versioning.api_helpers import restore_version_endpoint
@@ -566,7 +569,7 @@ def test_restore_endpoint_maps_missing_datasource_to_422(
         forbidden_exc: type[Exception] = PermissionError
         failed_exc: type[Exception] = RuntimeError
 
-        def __init__(self, *_args: object) -> None:
+        def __init__(self, *_args: object, **_kwargs: object) -> None:
             pass
 
         def run(self) -> None:
@@ -575,13 +578,14 @@ def test_restore_endpoint_maps_missing_datasource_to_422(
     api: MagicMock = MagicMock()
     api.response_422.return_value = "resp-422"
 
-    response: Any = restore_version_endpoint(
-        api,
-        Slice,
-        _Command,
-        "00000000-0000-0000-0000-000000000001",
-        "00000000-0000-0000-0000-000000000002",
-    )
+    with app.test_request_context():
+        response: Any = restore_version_endpoint(
+            api,
+            Slice,
+            _Command,
+            "00000000-0000-0000-0000-000000000001",
+            "00000000-0000-0000-0000-000000000002",
+        )
 
     assert response == "resp-422"
     api.response_422.assert_called_once_with(message=expected_message)
