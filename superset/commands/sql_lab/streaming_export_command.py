@@ -81,7 +81,7 @@ class StreamingSqlResultExportCommand(BaseStreamingCSVExportCommand):
             )
 
         try:
-            self._query.raise_for_access()
+            self._query.raise_for_results_access()
         except SupersetSecurityException as ex:
             raise SupersetErrorException(
                 SupersetError(

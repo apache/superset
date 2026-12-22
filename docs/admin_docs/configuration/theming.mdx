@@ -39,6 +39,7 @@ When `ENABLE_UI_THEME_ADMINISTRATION = True` is configured, administrators can m
 - **System Default Theme**: Click the sun icon on any theme to set it as the system-wide default
 - **System Dark Theme**: Click the moon icon on any theme to set it as the system dark mode theme
 - **Automatic OS Detection**: When both default and dark themes are set, Superset automatically detects and applies the appropriate theme based on OS preferences
+- **Dark mode disabled in configuration**: A system dark theme has no effect while `THEME_DARK = None` is configured; see [Python Configuration](#python-configuration) for forcing a single theme on all users
 
 #### Managing System Themes
 
@@ -83,10 +84,48 @@ THEME_DARK = {
 }
 
 # To force a single theme on all users, set THEME_DARK = None
-# When both themes are defined (via UI or config):
+# When both themes are defined (dark via config, optionally replaced in the UI):
 # - Users can manually switch between themes
 # - OS preference detection is automatically enabled
 ```
+
+Setting `THEME_DARK = None`, or to an empty dict, leaves no dark theme to switch
+to, so the theme mode selector (Light / Dark / Match system) disappears from the
+navigation bar, OS preference detection is disabled, and a user who had
+previously selected dark mode is served light on their next page load. Their
+choice is kept rather than discarded, so defining `THEME_DARK` again restores
+it. This takes precedence over a system dark theme set through the UI, so dark
+mode stays off even on a deployment where one was designated earlier.
+
+Applying a theme locally, from the lightning bolt on the Themes page, bypasses
+the theme mode, so while dark mode is off a dark theme cannot be applied that
+way either, and one applied earlier is dropped on the next page load. The
+"Clear local theme" entry stays available for any other local theme, which is
+otherwise unreachable once the theme menu is gone.
+
+### Custom Theme Tokens
+
+The theme editor checks every key under `token` against the Ant Design and
+Superset token names it knows, and shows an "Unknown token" warning for anything
+else. If your deployment or a custom plugin reads its own tokens through
+`useTheme`, register their names with `EXTRA_THEME_TOKENS` so they validate
+cleanly:
+
+```python
+# superset_config.py
+EXTRA_THEME_TOKENS = ["myPluginAccent", "myPluginHeaderHeight"]
+
+THEME_DEFAULT = {
+    "token": {
+        "colorPrimary": "#2893B3",
+        "myPluginAccent": "#E04355",
+        "myPluginHeaderHeight": 48,
+    }
+}
+```
+
+The default is an empty list. The names are sent to the frontend with the rest of
+the bootstrap data, so a change takes effect after a restart and a page reload.
 
 ### Default Theme Mode
 
@@ -150,11 +189,46 @@ HIDE_NAVBAR_LOGO = True
 `HIDE_NAVBAR_LOGO` is a Python config flag rather than a theme token, so it
 cannot be set through the theme CRUD UI or `THEME_DEFAULT`/`THEME_DARK`.
 
+#### Logo and Loading Spinner
+
+The navbar logo and the loading spinner come from these theme tokens:
+
+| Token | Default | Purpose |
+|-------|---------|---------|
+| `brandLogoUrl` | `APP_ICON` (`/static/assets/images/superset-logo-horiz.png`) | Image shown as the navbar logo |
+| `brandLogoHref` | `LOGO_TARGET_PATH`, or `/` when that is unset | Where clicking the logo goes; a relative path or a full URL |
+| `brandSpinnerUrl` | unset | URL of an image (for example a GIF) used as the loading spinner |
+| `brandSpinnerSvg` | unset | SVG markup used as the loading spinner |
+
+`brandLogoUrl` is filled from `APP_ICON` when the built-in theme is defined,
+before `superset_config.py` is read, so changing only `APP_ICON` in
+`superset_config.py` doesn't change the logo. Set the `brandLogoUrl` token instead.
+
+`LOGO_TARGET_PATH` is different: setting it in `superset_config.py` is enough
+to change where the logo links, and it overrides any `brandLogoHref` set in
+`THEME_DEFAULT` or `THEME_DARK`:
+
+```python
+LOGO_TARGET_PATH = "/dashboard/list/"
+```
+
+When both spinner tokens are set, `brandSpinnerSvg` is used. With neither set,
+Superset shows its default spinner:
+
+```python
+THEME_DEFAULT = {
+    "token": {
+        "brandLogoUrl": "/static/assets/images/acme-logo.png",
+        "brandSpinnerUrl": "/static/assets/images/acme-loading.gif",
+    }
+}
+```
+
 ### Migration from Configuration to UI
 
 When `ENABLE_UI_THEME_ADMINISTRATION = True`:
 
-1. System themes set via the UI take precedence over configuration file settings
+1. System themes set via the UI take precedence over configuration file settings, except that `THEME_DARK = None` keeps dark mode off whatever the UI says
 2. The UI shows which themes are currently set as system defaults
 3. Administrators can change system themes without restarting Superset
 4. Configuration file themes serve as fallbacks when no UI themes are set
@@ -170,6 +244,26 @@ The fallback order is:
 3. **Built-in Superset default theme** (always present as a safety net)
 
 If you see unexpected styling after a config change, check the Superset server logs for theme validation warnings.
+
+### Partial Theme Overrides
+
+`THEME_DEFAULT` and `THEME_DARK` from `superset_config.py` are deep-merged over
+Superset's built-in light and dark themes. A theme that sets only a few tokens
+overrides just those tokens and keeps the built-in values for everything else:
+
+```python
+# Only the primary color changes; fonts, other colors and brand tokens keep their defaults
+THEME_DEFAULT = {
+    "token": {
+        "colorPrimary": "#ff0000",
+    }
+}
+```
+
+Nested dictionaries are merged key by key, while lists and other values replace
+the built-in value. This also applies to a theme that spells out every token:
+leaving a token out keeps the built-in value rather than removing it, so to
+change a default, set that token explicitly.
 
 ### Copying Themes Between Systems
 
@@ -342,7 +436,7 @@ Or directly via the CRUD interface on the Themes page.
 ## ECharts Configuration Overrides
 
 :::note
-Available since Superset 6.0
+Available since Superset 6.1
 :::
 
 Superset provides fine-grained control over ECharts visualizations through theme-level configuration overrides. This allows you to customize the appearance and behavior of all ECharts-based charts without modifying individual chart configurations.
@@ -392,7 +486,7 @@ THEME_DEFAULT = {
         # ... other tokens
     },
     "echartsOptionsOverridesByChartType": {
-        "echarts_pie": {
+        "pie": {
             "legend": {
                 "orient": "vertical",
                 "right": 10,
@@ -413,7 +507,7 @@ THEME_DEFAULT = {
                 "end": 100
             }]
         },
-        "echarts_bubble": {
+        "bubble_v2": {
             "grid": {
                 "left": "15%",
                 "bottom": "20%"
@@ -422,6 +516,40 @@ THEME_DEFAULT = {
     }
 }
 ```
+
+### Accessible Chart Descriptions (ARIA)
+
+:::note
+ARIA support landed after the Superset 6.1 release and first ships in 7.0. On
+6.0 and 6.1, setting `aria.enabled` has no effect.
+:::
+
+ECharts can generate a text description of each chart (chart type, series and
+data values) and expose it to screen readers through an `aria-label`. Superset
+registers this feature but leaves it off by default (`aria.enabled: false`), so
+existing deployments see no change. A few charts turn it on for themselves, such
+as the Big Number with Trendline and the Pie chart when its legend is shown.
+
+To turn it on for every ECharts chart, add it to the global overrides:
+
+```python
+THEME_DEFAULT = {
+    "token": {
+        "colorPrimary": "#2893B3",
+    },
+    "echartsOptionsOverrides": {
+        "aria": {
+            "enabled": True
+        }
+    }
+}
+```
+
+To turn it on for some chart types only, put the same `aria` block under
+`echartsOptionsOverridesByChartType` (for example under `"echarts_timeseries"`).
+The block accepts the rest of ECharts'
+[`aria` options](https://echarts.apache.org/en/option.html#aria) too, such as
+`label.description` or `label.data.maxCount`.
 
 ### UI Configuration
 
@@ -442,7 +570,7 @@ You can also configure ECharts overrides through the theme CRUD interface:
     }
   },
   "echartsOptionsOverridesByChartType": {
-    "echarts_pie": {
+    "pie": {
       "legend": {
         "orient": "vertical",
         "right": 10
@@ -468,18 +596,18 @@ This ensures chart-specific overrides take precedence over global ones.
 Available chart types for `echartsOptionsOverridesByChartType`:
 
 - `echarts_timeseries` - Time series/line charts
-- `echarts_pie` - Pie and donut charts
-- `echarts_bubble` - Bubble/scatter charts
-- `echarts_funnel` - Funnel charts
-- `echarts_gauge` - Gauge charts
-- `echarts_radar` - Radar charts
-- `echarts_boxplot` - Box plot charts
-- `echarts_treemap` - Treemap charts
-- `echarts_sunburst` - Sunburst charts
-- `echarts_graph` - Network/graph charts
-- `echarts_sankey` - Sankey diagrams
-- `echarts_heatmap` - Heatmaps
-- `echarts_mixed_timeseries` - Mixed time series
+- `pie` - Pie and donut charts
+- `bubble_v2` - Bubble/scatter charts
+- `funnel` - Funnel charts
+- `gauge_chart` - Gauge charts
+- `radar` - Radar charts
+- `box_plot` - Box plot charts
+- `treemap_v2` - Treemap charts
+- `sunburst_v2` - Sunburst charts
+- `graph_chart` - Network/graph charts
+- `sankey_v2` - Sankey diagrams
+- `heatmap_v2` - Heatmaps
+- `mixed_timeseries` - Mixed time series
 
 ### Array Property Overrides
 
@@ -539,7 +667,7 @@ THEME_DEFAULT = {
                 }
             }
         },
-        "echarts_pie": {
+        "pie": {
             "legend": {
                 "textStyle": {
                     "fontSize": 12
@@ -661,6 +789,38 @@ THEME_DEFAULT = {
         "dashboardTileBorder": "1px solid #e0e0e0",
         "dashboardTileBorderRadius": 8,
         "dashboardTileBoxShadow": "0 1px 2px rgba(0, 0, 0, 0.08)",
+    }
+}
+```
+
+### Status and dataset-type labels
+
+The `Published`/`Draft` status label on dashboards and the `Physical`/`Virtual`
+dataset type label can be restyled with `label*` tokens, four per label
+variant (16 in total). Each variant takes `Color`, `Bg`, `BorderColor`, and
+`IconColor`:
+
+| Token prefix | Styles | Default text color | Default icon color |
+| --- | --- | --- | --- |
+| `labelPublished` | "Published" dashboard status label | `colorSuccessText` | `colorSuccess` |
+| `labelDraft` | "Draft" dashboard status label | `colorPrimaryText` | `colorPrimary` |
+| `labelDatasetPhysical` | "Physical" dataset type label | `colorPrimaryText` | `colorPrimary` |
+| `labelDatasetVirtual` | "Virtual" dataset type label | `colorPrimary` | the icon's own default |
+
+For example, `labelPublishedColor`, `labelPublishedBg`, `labelPublishedBorderColor`,
+and `labelPublishedIconColor` are the four Published tokens.
+
+The `Bg` and `BorderColor` tokens have no default value: when unset, the label
+keeps the background and border of its built-in style. All 16 tokens are
+optional.
+
+```python
+THEME_DEFAULT = {
+    "token": {
+        "labelPublishedColor": "#1b6e3c",
+        "labelPublishedBg": "#e6f4ea",
+        "labelDraftColor": "#8a5a00",
+        "labelDraftBg": "#fff4e0",
     }
 }
 ```

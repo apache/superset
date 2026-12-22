@@ -9,15 +9,23 @@ on:
   pull_request:
     paths:
       - "superset-websocket/**"
-    types: [synchronize, opened, reopened, ready_for_review]
+    # Not on ready_for_review: no job here skips drafts, and results stay
+    # on the commit, so marking a draft ready has nothing to re-check.
+    types: [synchronize, opened, reopened]
 
 permissions:
   contents: read
 
-# cancel previous workflow jobs for PRs
+# A newer push to a PR cancels that PR's run. Pushes to master and release
+# branches share one group per branch without cancelling: the running run
+# always finishes, and GitHub keeps only the newest pending run, so commits
+# that merged while the queue was backed up collapse into one run instead of
+# each taking a full set of runners.
+# The job checks the tree at the pushed commit, so the surviving run also
+# covers the replaced pushes.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
-  cancel-in-progress: true
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || (github.event_name == 'push' && github.ref) || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   app-checks:
@@ -29,7 +37,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Setup Node.js
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: './superset-websocket/.nvmrc'
       - name: Install dependencies

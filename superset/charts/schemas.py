@@ -149,6 +149,13 @@ def validate_prophet_periods(value: int) -> None:
 MAX_VIZ_TYPE_ORDER_LENGTH = 256
 MAX_VIZ_TYPE_LENGTH = 250
 
+
+def validate_chart_name(value: str) -> None:
+    """Reject chart names that contain only whitespace."""
+    if value and not value.replace("\ufeff", "").strip():
+        raise ValidationError([_("Name cannot consist of whitespace only.")])
+
+
 chart_get_list_schema = {
     **get_list_schema,
     "properties": {
@@ -324,7 +331,7 @@ class ChartPostSchema(Schema):
     slice_name = fields.String(
         metadata={"description": slice_name_description},
         required=True,
-        validate=Length(1, 250),
+        validate=[Length(1, 250), validate_chart_name],
     )
     description = fields.String(
         metadata={"description": description_description}, allow_none=True
@@ -391,7 +398,7 @@ class ChartPutSchema(utils.DiscardIsManagedExternallyMixin, Schema):
     slice_name = fields.String(
         metadata={"description": slice_name_description},
         allow_none=True,
-        validate=Length(0, 250),
+        validate=[Length(0, 250), validate_chart_name],
     )
     description = fields.String(
         metadata={"description": description_description}, allow_none=True
@@ -1224,9 +1231,11 @@ class ChartDataFilterSchema(Schema):
     )
     grain = fields.String(
         metadata={
-            "description": "Optional time grain for temporal filters",
+            "description": "Optional time grain for temporal filters. Omit it to "
+            "use the dimension's default; null compares the native value.",
             "example": "PT1M",
         },
+        allow_none=True,
     )
     isExtra = fields.Boolean(  # noqa: N815
         metadata={
@@ -1237,6 +1246,13 @@ class ChartDataFilterSchema(Schema):
 
 
 class ChartDataExtrasSchema(Schema):
+    dimension_grains: fields.Dict = fields.Dict(
+        keys=fields.String(),
+        values=fields.String(allow_none=True),
+        metadata={
+            "description": "Explicit semantic dimension grains; null selects native."
+        },
+    )
     semantic_selection_version: fields.String = fields.String(
         allow_none=True,
         metadata={
@@ -1426,6 +1442,7 @@ class ChartDataDatasourceSchema(Schema):
     )
     type = fields.String(
         metadata={"description": "Datasource type"},
+        required=True,
         validate=validate.OneOf(choices=[ds.value for ds in DatasourceType]),
     )
 
@@ -1523,8 +1540,10 @@ class ChartDataQueryObjectSchema(Schema):
     )
     time_shift = fields.String(
         metadata={
-            "description": "A human-readable date/time string. "
-            "Please refer to [parsdatetime](https://github.com/bear/parsedatetime) "
+            "description": "A human-readable date/time shift, applied per row "
+            "as calendar arithmetic (e.g. `1 month ago`). An empty value "
+            "applies no shift. Please refer to "
+            "[parsedatetime](https://github.com/bear/parsedatetime) "
             "documentation for details on valid values."
         },
         allow_none=True,
@@ -1979,6 +1998,10 @@ class ChartDataResponseResult(Schema):
     colnames = fields.List(
         fields.String(), metadata={"description": "A list of column names"}
     )
+    collabels = fields.List(
+        fields.String(),
+        metadata={"description": "A list of column labels, for display purposes"},
+    )
     coltypes = fields.List(
         fields.Integer(),
         metadata={"description": "A list of generic data types of each column"},
@@ -2177,6 +2200,12 @@ class ChartCacheWarmUpResponseSingleSchema(Schema):
     viz_status = fields.String(
         metadata={"description": "Status of the underlying query for the viz"}
     )
+    errors = fields.List(
+        fields.Dict(),
+        metadata={
+            "description": "SIP-40 errors, when the chart breaks the time range limits"
+        },
+    )
 
 
 class ChartCacheWarmUpResponseSchema(Schema):
@@ -2231,7 +2260,15 @@ class ChartGetResponseSchema(Schema):
     datasource_name_text = fields.Function(lambda obj: obj.datasource_name_text())
     datasource_type = fields.String()
     datasource_url = fields.Function(lambda obj: obj.datasource_url())
-    datasource_uuid = fields.UUID(attribute="table.uuid")
+    datasource_uuid = fields.Function(
+        lambda obj: (
+            str(datasource_uuid)
+            if (datasource_uuid := getattr(obj._display_datasource(), "uuid", None))
+            else None
+        ),
+        allow_none=True,
+        metadata={"type": "string", "format": "uuid"},
+    )
 
 
 CHART_SCHEMAS = (

@@ -77,6 +77,7 @@ export interface UseDownloadMenuItemsProps {
   disabled?: boolean;
   userCanExport?: boolean;
   canExportImage?: boolean;
+  canExportAsExample?: boolean;
   editMode?: boolean;
 }
 
@@ -93,6 +94,7 @@ export const useDownloadMenuItems = (
     title,
     userCanExport,
     canExportImage,
+    canExportAsExample,
     editMode,
   } = props;
 
@@ -206,6 +208,9 @@ export const useDownloadMenuItems = (
           Accept: 'application/zip',
         },
         parseMethod: 'raw',
+        // The export queries every dataset for its Parquet data; a retry
+        // would run those queries again.
+        fetchRetryOptions: { retries: 0 },
       });
 
       const blob = await response.blob();
@@ -517,7 +522,7 @@ export const useDownloadMenuItems = (
           },
         ]
       : []),
-    ...(userCanExport && !isGuestSession
+    ...(canExportAsExample && !isGuestSession
       ? [
           {
             key: 'export-as-example',

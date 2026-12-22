@@ -17,7 +17,7 @@
  * under the License.
  */
 
-import { useMemo, useState } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import { t } from '@apache-superset/core/translation';
 import { SupersetClient } from '@superset-ui/core';
 import { useListViewResource } from 'src/views/CRUD/hooks';
@@ -42,6 +42,30 @@ export type UserRegistration = {
   email: string;
   registration_date: string;
 };
+
+// Defined at module scope so the actions cell keeps a stable component type
+// across renders; a nested definition would remount the cell on every render
+// (see #45312).
+function UserRegistrationActionsCell({
+  registration,
+  onDelete,
+}: {
+  registration: UserRegistration;
+  onDelete: (registration: UserRegistration) => void;
+}) {
+  const actions = [
+    {
+      label: 'registrations-list-delete-action',
+      tooltip: t('Delete user registration'),
+      placement: 'bottom',
+      icon: 'DeleteOutlined',
+      onClick: () => {
+        onDelete(registration);
+      },
+    },
+  ];
+  return <ActionsBar actions={actions as ActionProps[]} />;
+}
 
 export default function UserRegistrations() {
   const { addSuccessToast, addDangerToast } = useToasts();
@@ -84,6 +108,17 @@ export default function UserRegistrations() {
 
   const initialSort = [{ id: 'registration_date', desc: true }];
 
+  // Stable across renders so the actions cell is not recreated (see #45312).
+  const renderActionsCell = useCallback(
+    ({ row: { original } }: any) => (
+      <UserRegistrationActionsCell
+        registration={original}
+        onDelete={setUserRegistrationCurrentlyDeleting}
+      />
+    ),
+    [],
+  );
+
   const columns = useMemo<ListViewColumn<UserRegistration>[]>(
     () => [
       {
@@ -124,20 +159,7 @@ export default function UserRegistrations() {
       {
         id: 'actions',
         Header: t('Actions'),
-        Cell: ({ row: { original } }: any) => {
-          const actions = [
-            {
-              label: 'registrations-list-delete-action',
-              tooltip: t('Delete user registration'),
-              placement: 'bottom',
-              icon: 'DeleteOutlined',
-              onClick: () => {
-                setUserRegistrationCurrentlyDeleting(original);
-              },
-            },
-          ];
-          return <ActionsBar actions={actions as ActionProps[]} />;
-        },
+        Cell: renderActionsCell,
         hidden: false,
         disableSortBy: true,
         layout: 'actions',
