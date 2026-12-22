@@ -3109,7 +3109,16 @@ def test_is_mutating_function_names_scoped_to_postgres(engine: str, sql: str) ->
         ("snowflake", "SELECT SYSTEM$PIPE_FORCE_RESUME('db.s.p')"),
         ("snowflake", "SELECT SYSTEM$USER_TASK_CANCEL_ONGOING_EXECUTIONS('t')"),
         ("snowflake", "SELECT SYSTEM$TASK_DEPENDENTS_ENABLE('db.s.t')"),
-        ("snowflake", "SELECT SYSTEM$CANCEL_TASK_GRAPH('db.s.t')"),
+        ("snowflake", "SELECT SYSTEM$CANCEL_TASK_GRAPH(ROOT_NAME => 'db.s.t')"),
+        ("snowflake", "SELECT SYSTEM$CANCEL_TASK_GRAPH(GRAPH_NAME => 'g')"),
+        (
+            "snowflake",
+            "SELECT SYSTEM$SNOWPIPE_STREAMING_UPDATE_CHANNEL_OFFSET_TOKEN("
+            "'db.s.t', 'c', 'tok')",
+        ),
+        ("snowflake", "SELECT SYSTEM$PIPE_REBINDING_WITH_NOTIFICATION_CHANNEL('p')"),
+        ("snowflake", "SELECT SYSTEM$INGEST_REBIND_PIPE('p')"),
+        ("snowflake", "SELECT SYSTEM$CONVERT_PIPES_SQS_TO_SNS('b', 'arn')"),
         # Log, trace and event writes.
         ("snowflake", "SELECT SYSTEM$LOG('info', 'm')"),
         ("snowflake", "SELECT SYSTEM$LOG_TRACE('m')"),
