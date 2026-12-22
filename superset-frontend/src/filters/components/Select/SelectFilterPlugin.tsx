@@ -68,6 +68,7 @@ import {
 } from './types';
 
 type DataMaskAction =
+  | { type: 'restore'; dataMask: DataMask }
   | { type: 'ownState'; ownState: JsonObject }
   | {
       type: 'filterState';
@@ -84,6 +85,10 @@ type DataMaskAction =
 
 function reducer(draft: DataMask, action: DataMaskAction) {
   switch (action.type) {
+    case 'restore':
+      draft.filterState = action.dataMask.filterState;
+      draft.extraFormData = action.dataMask.extraFormData;
+      return draft;
     case 'ownState':
       draft.ownState = {
         ...draft.ownState,
@@ -182,6 +187,7 @@ export default function PluginFilterSelect(props: PluginFilterSelectProps) {
     inputRef,
     filterBarOrientation,
     clearAllTrigger,
+    restoredDataMask,
     onClearAllComplete,
     cascadeReinitPending,
     cascadeReinitTrigger,
@@ -315,6 +321,7 @@ export default function PluginFilterSelect(props: PluginFilterSelectProps) {
       {
         autoSelected = false,
         autoSelectEvaluated = filterState.autoSelectEvaluated,
+        exclude = excludeFilterValues,
       } = {},
     ) => {
       emptyDefaultRef.current = false;
@@ -328,7 +335,7 @@ export default function PluginFilterSelect(props: PluginFilterSelectProps) {
           col,
           values,
           emptyFilter,
-          excludeFilterValues && inverseSelection,
+          exclude && inverseSelection,
           operatorType,
         ),
         filterState: {
@@ -342,7 +349,7 @@ export default function PluginFilterSelect(props: PluginFilterSelectProps) {
             appSection === AppSection.FilterConfigModal && defaultToFirstItem
               ? undefined
               : values,
-          excludeFilterValues,
+          excludeFilterValues: exclude,
           // Undefined rather than false so a filter that never used the
           // option keeps the same state shape as before.
           autoSelected: autoSelected && values?.length ? true : undefined,
@@ -834,16 +841,37 @@ export default function PluginFilterSelect(props: PluginFilterSelectProps) {
   }, [settleLikeValue, settleSearch]);
 
   useEffect(() => {
-    if (clearAllTrigger) {
-      resetSearchState();
-      setShowAutoPickCleared(false);
+    if (!restoredDataMask && !clearAllTrigger) return;
+    resetSearchState();
+    setShowAutoPickCleared(false);
+    if (restoredDataMask) {
+      const restoredState = restoredDataMask.filterState;
+      const exclude = restoredState?.excludeFilterValues ?? true;
+      prevExcludeFilterValues.current = exclude;
+      setExcludeFilterValues(exclude);
+      setLikeInputValue(String(restoredState?.value?.[0] ?? ''));
+      userClearedRef.current = false;
+      if (restoredState?.value === undefined && defaultToFirstItem) {
+        // The saved default has no value: the first option is the default, and
+        // the defaults effect has selected it. Only its exclude mode, which
+        // that effect read before the reset above, is left to restore.
+        if (data[0]?.[col] !== undefined) {
+          updateDataMask(groupby.map(col => data[0][col]) as string[], {
+            exclude,
+          });
+        }
+      } else {
+        dispatchDataMask({ type: 'restore', dataMask: restoredDataMask });
+      }
+    } else {
       clearFilterState();
       updateDataMask(null);
-      onClearAllComplete?.(formData.nativeFilterId);
     }
+    onClearAllComplete?.(formData.nativeFilterId);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [
     clearAllTrigger,
+    restoredDataMask,
     clearFilterState,
     formData.nativeFilterId,
     onClearAllComplete,

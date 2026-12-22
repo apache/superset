@@ -152,6 +152,17 @@ def _database_error_type(
         return None
 
 
+def _forbidden_message(ex: ForbiddenError) -> str:
+    """Return the refusal's reason, followed by exactly one recovery step."""
+    if ex.includes_recovery:
+        return ex.message
+    return _(
+        "%(reason)s Ask the asset owner or an administrator for the required "
+        "access, then retry.",
+        reason=ex.message,
+    )
+
+
 def _recovery_message(ex: Exception, config: dict[str, Any]) -> str | None:
     """Return a fixed recovery message for a recognized failure."""
     if isinstance(ex, NoSuchModuleError) or (
@@ -162,11 +173,7 @@ def _recovery_message(ex: Exception, config: dict[str, Any]) -> str | None:
             " install the required driver, then retry the import."
         )
     if isinstance(ex, ForbiddenError):
-        return _(
-            "%(reason)s Ask the asset owner or an administrator for the required "
-            "access, then retry.",
-            reason=ex.message,
-        )
+        return _forbidden_message(ex)
     if isinstance(ex, SupersetSecurityException):
         return _(
             "You do not have permission to import this asset. Ask its owner "
