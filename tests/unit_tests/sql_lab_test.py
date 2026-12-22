@@ -3351,7 +3351,6 @@ def test_execute_query_recovers_from_dropped_connection(
 )
 def test_apply_limit_preserves_non_fixed_sql_limit(
     app: SupersetApp,
-    caplog: pytest.LogCaptureFixture,
     sql: str,
     engine: str,
     preserved: str,
@@ -3376,12 +3375,10 @@ def test_apply_limit_preserves_non_fixed_sql_limit(
     )
     statement = SQLStatement(sql, engine)
 
-    with caplog.at_level("WARNING", logger="superset.sql_lab"):
-        apply_limit(query, statement)
+    apply_limit(query, statement)
 
     assert preserved in statement.format()
     assert statement.get_limit_value() == 1001
-    assert "non-fixed limit" not in caplog.text
 
 
 @pytest.mark.parametrize(
@@ -3401,7 +3398,6 @@ def test_apply_limit_preserves_non_fixed_sql_limit(
 )
 def test_apply_limit_mssql_non_fixed_limit_is_capped(
     app: SupersetApp,
-    caplog: pytest.LogCaptureFixture,
     sql: str,
     query_limit: int,
     expected: int,
@@ -3419,13 +3415,11 @@ def test_apply_limit_mssql_non_fixed_limit_is_capped(
     )
     statement = SQLStatement(sql, "mssql")
 
-    with caplog.at_level("WARNING", logger="superset.sql_lab"):
-        apply_limit(query, statement)
+    apply_limit(query, statement)
 
     assert statement.get_limit_value() == expected
     assert "PERCENT" not in statement.format()
     assert "WITH TIES" not in statement.format()
-    assert "non-fixed limit" not in caplog.text
 
 
 @pytest.mark.parametrize(
@@ -3445,7 +3439,6 @@ def test_apply_limit_mssql_non_fixed_limit_is_capped(
 )
 def test_apply_limit_fixed_sql_limit(
     app: SupersetApp,
-    caplog: pytest.LogCaptureFixture,
     sql: str,
     query_limit: int,
     expected: int,
@@ -3461,11 +3454,9 @@ def test_apply_limit_fixed_sql_limit(
     )
     statement = SQLStatement(sql, "postgres")
 
-    with caplog.at_level("WARNING", logger="superset.sql_lab"):
-        apply_limit(query, statement)
+    apply_limit(query, statement)
 
     assert statement.get_limit_value() == expected
-    assert "non-fixed limit" not in caplog.text
 
 
 @with_feature_flags(ENABLE_TEMPLATE_PROCESSING=True)

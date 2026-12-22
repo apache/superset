@@ -380,21 +380,6 @@ def apply_limit(query: Query, parsed_statement: BaseSQLStatement[Any]) -> None:
             # the query asks for. This matches the unified SQL executor
             # and ``Database.apply_limit_to_sql``.
             parsed_statement.cap_limit_value(cap, method)
-            if (
-                current_limit is None
-                and parsed_statement.get_limit_value() is None
-                and parsed_statement.is_select()
-            ):
-                # The cap could not be expressed in SQL at all, so it is
-                # a no-op on the statement as written. Say so rather than
-                # silently pretending the dropdown cap was applied.
-                logger.warning(
-                    "Query %s: statement has a non-fixed limit, so the "
-                    "%d-row cap could not be applied in SQL; the limit is "
-                    "preserved as written instead",
-                    query.id,
-                    cap,
-                )
 
 
 def execute_query(  # pylint: disable=too-many-statements, too-many-locals  # noqa: C901
