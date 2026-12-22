@@ -15,7 +15,7 @@
 # specific language governing permissions and limitations
 # under the License.
 
-"""SC-119500 regression tests: the chart list for non-table datasource types.
+"""Regression tests: the chart list for non-table datasource types.
 
 ``ChartFilter``'s dataset-access fallback (branch C, the sole reachable
 path) inner-joined ``Slice.datasource_id == SqlaTable.id`` with no
@@ -29,8 +29,7 @@ non-table datasource types (semantic views foremost):
   unrelated table sharing its numeric id, listing the chart to a user
   entitled only to the colliding table's database.
 
-The tests pin the grant×type contract in
-``specs/sc-119500-chartfilter-datasource-parity/contracts/chart-list-access.md``,
+The tests pin the grant×type contract for the chart list,
 mirroring the dashboard-side tests shipped with apache/superset#43781.
 """
 
@@ -162,7 +161,8 @@ def chart_fixtures(session: Session) -> SimpleNamespace:
     # Core inserts bypass the ORM listener. The query-typed chart carries the
     # Query row's perm explicitly (``set_related_perm`` cannot denormalize a
     # Query source: it reads ``catalog_perm``, which Query lacks — the same
-    # unguarded-source class as SC-119782); a saved-query-backed chart (its
+    # unguarded-source class as an unknown datasource type); a
+    # saved-query-backed chart (its
     # source model carries no perm) and an unknown-type chart keep NULL perm
     # columns, and a chart with no datasource reference must never be
     # listed by the fallback nor error.
@@ -278,7 +278,7 @@ def test_list_hides_everything_without_grants(
 def test_list_shows_semantic_chart_to_entitled_user(
     chart_fixtures: SimpleNamespace, app_context: None
 ) -> None:
-    """SC-119500 fail-closed case: a user with the semantic view's grant must
+    """Fail-closed case: a user with the semantic view's grant must
     see the view's chart in the list (the inner SqlaTable join used to drop
     it). Uses the NON-colliding view (id 2, no table with that id) so the
     assertion discriminates: under the old unconstrained join this chart had
@@ -326,7 +326,7 @@ def test_list_database_grant_does_not_leak_colliding_semantic_chart(
 def test_list_layer_grant_lists_all_layer_charts(
     chart_fixtures: SimpleNamespace, app_context: None
 ) -> None:
-    """sc-119501 mirror (FR-002): a datasource_access grant on the PARENT
+    """Dashboard-side mirror: a datasource_access grant on the PARENT
     LAYER surfaces every chart built on the layer's views, matching the
     dashboard list and both object gates."""
     names: set[str] = _apply_chart_filter(
@@ -376,7 +376,7 @@ def test_list_all_datasource_access_lists_everything(
 def test_hard_deleted_dataset_hides_orphaned_chart_for_every_grant(
     chart_fixtures: SimpleNamespace, grant: str
 ) -> None:
-    """sc-119912: ORM deletion removes the dataset grant, and the orphaned
+    """ORM deletion removes the dataset grant, and the orphaned
     chart's perm columns are cleared, so no grant lists it; the list stays
     consistent with the object gate, which denies it."""
     from flask_appbuilder.security.sqla.models import PermissionView, Role, User
@@ -522,3 +522,80 @@ def test_chart_all_text_semantic_view_name_is_type_guarded(
         "semantic chart 2",
     }
     assert _search_chart_names(chart_fixtures.session, "birth_names") == {"table chart"}
+
+
+def test_chart_all_text_table_name_without_table_join(
+    chart_fixtures: SimpleNamespace,
+) -> None:
+    """Match a dataset name on a query that does not join ``Slice.table``.
+
+    Requests that narrow ``select_columns`` to chart fields never join the
+    dataset, so the dataset-name term must be self-contained rather than turn
+    the query into a cartesian product that returns every chart.
+    """
+    # pylint: disable=import-outside-toplevel
+    from superset.charts.filters import ChartAllTextFilter
+    from superset.models.slice import Slice
+
+    query: ORMQuery = chart_fixtures.session.query(Slice.slice_name)
+    names: set[str] = {
+        row.slice_name
+        for row in ChartAllTextFilter("slice_name", MagicMock()).apply(
+            query, "birth_names"
+        )
+    }
+    assert names == {"table chart"}
+
+
+def test_chart_all_text_skips_archived_dataset_name(
+    chart_fixtures: SimpleNamespace,
+) -> None:
+    """A soft-deleted dataset's name does not match its charts.
+
+    The soft-delete listener does not reach the ``has()`` subquery, so the
+    ``where_not_deleted()`` predicate must be explicit.
+    """
+    # pylint: disable=import-outside-toplevel
+    from datetime import datetime
+
+    from superset.connectors.sqla.models import SqlaTable
+    from superset.models.slice import Slice
+
+    session: Session = chart_fixtures.session
+    archived: SqlaTable = SqlaTable(
+        table_name="archived_names",
+        database_id=10,
+        deleted_at=datetime(2026, 1, 1),
+    )
+    session.add(archived)
+    session.flush()
+    session.add(
+        Slice(
+            slice_name="archived chart",
+            datasource_id=archived.id,
+            datasource_type="table",
+            viz_type="table",
+        )
+    )
+    session.flush()
+
+    assert _search_chart_names(session, "archived_names") == set()
+
+
+def test_chart_all_text_skips_archived_semantic_view(
+    chart_fixtures: SimpleNamespace,
+) -> None:
+    """An archived (soft-deleted) semantic view's name no longer matches its
+    charts, while a live view's name still does."""
+    # pylint: disable=import-outside-toplevel
+    from superset.semantic_layers.models import SemanticView
+
+    session: Session = chart_fixtures.session
+    assert _search_chart_names(session, "view_2") == {"semantic chart 2"}
+
+    view2: SemanticView = session.query(SemanticView).filter_by(id=2).one()
+    view2.soft_delete()
+    session.flush()
+
+    assert _search_chart_names(session, "view_2") == set()
+    assert _search_chart_names(session, "test_view") == {"semantic chart"}

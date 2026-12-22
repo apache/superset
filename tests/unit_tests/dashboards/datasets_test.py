@@ -55,6 +55,7 @@ from superset.security.guest_token import (
     GuestTokenResourceType,
     GuestUser,
 )
+from superset.semantic_layers.exceptions import provider_code
 from superset.semantic_layers.models import SemanticView
 from superset.subjects.models import Subject
 from superset.subjects.types import SubjectType
@@ -335,6 +336,38 @@ def test_dashboard_datasets_provider_discovery_fault_logs_no_detail(
     assert all(record.exc_info is None for record in caplog.records)
 
 
+def test_dashboard_datasets_provider_bind_fault_is_classified(
+    semantic_view: SemanticView,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """A view that fails to bind is logged as a classified discovery fault."""
+    chart: Slice = Slice(
+        datasource_id=semantic_view.id, datasource_type="semantic_view"
+    )
+    chart.semantic_view = semantic_view
+    dashboard: Dashboard = Dashboard(slices=[chart])
+
+    def bind() -> None:
+        # Binding runs the provider's view lookup inside provider_code().
+        with provider_code():
+            raise ValueError("secret-provider-url")
+
+    with patch.object(
+        SemanticView,
+        "implementation",
+        new_callable=PropertyMock,
+        side_effect=bind,
+    ):
+        assert dashboard.datasets_trimmed_for_slices() == []
+    assert "Semantic provider metadata discovery failed" in caplog.text
+    assert any(
+        f"id={semantic_view.id}" in record.getMessage()
+        and "error=SemanticLayerExecutionError" in record.getMessage()
+        for record in caplog.records
+    )
+    assert "secret-provider-url" not in caplog.text
+
+
 def test_dashboard_table_serialization_includes_capabilities_and_parent() -> None:
     """Real table payloads expose their capabilities and database parent."""
     database: Database = Database(
@@ -435,8 +468,12 @@ def test_dashboard_datasets_isolate_ambiguous_view(
     )
     implementation: MagicMock = MagicMock()
     implementation.get_dimensions.return_value = {
-        Dimension("one", "event_time", pa.timestamp("us"), grain=Grains.MONTH),
-        Dimension("two", "event_time", pa.timestamp("us"), grain=Grains.MONTH),
+        Dimension(
+            "one", "event_time", pa.timestamp("us"), grains=frozenset({Grains.MONTH})
+        ),
+        Dimension(
+            "two", "event_time", pa.timestamp("us"), grains=frozenset({Grains.MONTH})
+        ),
     }
     implementation.get_metrics.return_value = []
     implementation.features = frozenset()
@@ -499,8 +536,7 @@ def test_dashboard_datasets_isolate_ambiguous_view(
     assert "columns" not in datasets["2__semantic_view"]
     if can_access_ambiguous:
         assert datasets["2__semantic_view"]["metadata_error"] == (
-            "Semantic dimension 'event_time' has ambiguous variants for grain 'P1M'. "
-            "Use one dimension per name and grain."
+            "Semantic dimension 'event_time' has ambiguous definitions."
         )
     else:
         assert "metadata_error" not in datasets["2__semantic_view"]

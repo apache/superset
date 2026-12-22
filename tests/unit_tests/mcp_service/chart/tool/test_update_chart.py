@@ -361,6 +361,89 @@ async def test_semantic_reselection_refuses_before_publication(
     )
 
 
+@pytest.mark.asyncio
+async def test_semantic_update_refuses_off_chart_sort_metric(
+    mocker: MockerFixture,
+) -> None:
+    """An update whose series ranking metric is off the chart is not written."""
+    existing: dict[str, Any] = {
+        "viz_type": "echarts_timeseries_line",
+        "datasource": "7__semantic_view",
+        "x_axis": "metric_time",
+        "groupby": ["region"],
+        "metrics": ["revenue"],
+    }
+    chart: Mock = Mock(
+        id=12,
+        uuid=None,
+        slice_name="Revenue",
+        viz_type="echarts_timeseries_line",
+        datasource_id=7,
+        datasource_type="semantic_view",
+        params=json.dumps(existing),
+    )
+    target: ChartDatasource = ChartDatasource(
+        Mock(
+            columns=[
+                Mock(column_name="region", type="STRING", is_dttm=False),
+                Mock(column_name="metric_time", type="TIMESTAMP", is_dttm=True),
+            ],
+            metrics=[
+                Mock(metric_name=name, expression=name, description=None, **extra)
+                for name, extra in (
+                    ("revenue", {"verbose_name": None}),
+                    ("orders", {"verbose_name": "Order count"}),
+                )
+            ],
+            implementation=Mock(selection_identity_version=None),
+        ),
+        DatasourceType.SEMANTIC_VIEW,
+        7,
+        "Revenue",
+    )
+    mocker.patch.object(
+        update_chart_module, "find_chart_by_identifier", return_value=chart
+    )
+    mocker.patch.object(
+        update_chart_module, "resolve_semantic_view", return_value=target
+    )
+    mocker.patch("superset.utils.log.DBEventLogger.log")
+    write: MagicMock = mocker.patch("superset.commands.chart.update.UpdateChartCommand")
+    compile_query: MagicMock = mocker.patch.object(
+        update_chart_module, "_compile_chart", return_value=CompileResult(success=True)
+    )
+    response: GenerateChartResponse = await update_chart_module.update_chart(
+        UpdateChartRequest(
+            identifier=12,
+            generate_preview=False,
+            config=XYChartConfig(
+                chart_type="xy",
+                kind="line",
+                x=ColumnRef(name="metric_time"),
+                y=[ColumnRef(name="revenue", saved_metric=True)],
+                group_by=[ColumnRef(name="region")],
+                series_limit=5,
+                series_limit_metric=ColumnRef(name="orders", saved_metric=True),
+            ),
+        ),
+        ctx=MagicMock(
+            info=AsyncMock(),
+            debug=AsyncMock(),
+            warning=AsyncMock(),
+            error=AsyncMock(),
+            report_progress=AsyncMock(),
+        ),
+    )
+    assert not response.success
+    assert response.error is not None
+    assert response.error.message == (
+        "Cannot sort by metric Order count because it is not among the chart's "
+        "metrics. Add it to the chart's metrics or change the sort."
+    )
+    compile_query.assert_not_called()
+    write.assert_not_called()
+
+
 @pytest.mark.parametrize("operation", ["rename", "add_columns", "config"])
 @pytest.mark.parametrize("saved_version", [None, "older-format"])
 def test_existing_semantic_updates_do_not_stamp_selection_version(
@@ -2525,6 +2608,66 @@ class TestUpdateChartValidationGate:
         assert "boom" in error["details"]
         update.assert_not_called()
 
+    @pytest.mark.asyncio
+    async def test_persist_path_limit_rejection_skips_db_write(self, mcp_server):
+        """A compile check outside the time range limits blocks the update
+        with the limit error."""
+        from superset.time_range_limits.policy import TimeRangeLimitError
+
+        message = "Range can't be longer than 7 days. This one is 30 days."
+        chart = self._mock_chart_with_dataset(chart_id=42)
+        chart.datasource.id = 10
+        access = DatasetValidationResult(
+            is_valid=True, dataset_id=10, dataset_name="ds", warnings=[]
+        )
+
+        with (
+            patch("superset.db.session"),
+            patch("superset.daos.chart.ChartDAO.find_by_id", return_value=chart),
+            patch(
+                "superset.mcp_service.auth.check_chart_data_access",
+                return_value=access,
+            ),
+            patch(
+                "superset.mcp_service.chart.compile.build_dataset_context_from_orm",
+                return_value=None,
+            ),
+            patch(
+                "superset.mcp_service.chart.compile."
+                "DatasetValidator.validate_against_dataset",
+                return_value=(True, None),
+            ),
+            patch(
+                "superset.common.query_context_factory.QueryContextFactory"
+            ) as factory,
+            patch(
+                "superset.commands.chart.data.get_data_command.ChartDataCommand"
+            ) as chart_data_command,
+            patch("superset.commands.chart.update.UpdateChartCommand") as update,
+        ):
+            factory.return_value.create.return_value = Mock()
+            chart_data_command.return_value.validate.side_effect = TimeRangeLimitError(
+                "MAX_SPAN_EXCEEDED", message, {"rule": "max_span"}
+            )
+            request = {
+                "identifier": 42,
+                "generate_preview": False,
+                "config": {
+                    "chart_type": "table",
+                    "columns": [{"name": "region"}],
+                },
+            }
+
+            async with Client(mcp) as client:
+                result = await client.call_tool("update_chart", {"request": request})
+
+        assert result.structured_content["success"] is False
+        error = result.structured_content["error"]
+        assert error["error_type"] == "TIME_RANGE_LIMIT_ERROR"
+        assert error["message"] == message
+        chart_data_command.return_value.run.assert_not_called()
+        update.assert_not_called()
+
 
 # ---------------------------------------------------------------------------
 # Column normalization in update_chart
@@ -4055,7 +4198,7 @@ def _case_collision_columns() -> list[Mock]:
 
 
 _AMBIGUOUS_COLUMN_GUIDANCE = (
-    "reference 'sales' is ambiguous because the dataset contains names that "
+    "reference 'sales' is ambiguous because it matches multiple names that "
     "differ only by case: 'SALES', 'Sales'."
 )
 

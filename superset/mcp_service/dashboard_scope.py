@@ -1174,16 +1174,37 @@ def _rewrite_dataset_request(
         return cast(datetime, bound)
 
     request_filters = list(_field(request, "filters") or [])
+    original_time_column = _field(request, "time_column")
+    temporal_columns = {c.column_name for c in dataset.columns if c.is_dttm}
     filters, time_range, time_column = scoped_dataset_query(
         constraints,
         subject=f"dataset {getattr(dataset, 'table_name', dataset.id)!r}",
         columns={column.column_name for column in dataset.columns},
-        temporal_columns={c.column_name for c in dataset.columns if c.is_dttm},
+        temporal_columns=temporal_columns,
         filters=[_as_clause(f) for f in request_filters],
         time_range=_field(request, "time_range"),
-        time_column=_field(request, "time_column"),
+        time_column=original_time_column,
         normalize_bound=normalize_bound,
     )
+    if (
+        _field(request, "time_grain")
+        and original_time_column is None
+        and time_column is not None
+    ):
+        requested_cols = _field(request, "columns") or []
+        requested_dttm = next(
+            (col for col in requested_cols if col in temporal_columns),
+            None,
+        )
+        if requested_dttm is not None and requested_dttm != time_column:
+            raise MCPDashboardScopeError(
+                f"time_grain on {requested_dttm!r} conflicts with the "
+                f"dashboard's time filter on {time_column!r}: rewriting "
+                f"time_column to {time_column!r} would bucket {time_column!r} "
+                f"instead of {requested_dttm!r}.",
+                f"Group by {time_column!r} instead, omit time_grain, or use "
+                "the dashboard's charts.",
+            )
     scope_filters = [make_filter(clause) for clause in filters[len(request_filters) :]]
     return _with_fields(
         request,
@@ -1363,6 +1384,7 @@ SCOPE_NEUTRAL_TOOLS = frozenset(
         "generate_explore_link",
         "get_annotation_layer_info",
         "get_catalog",
+        "get_chart_performance",
         "get_chart_type_schema",
         "get_compatible_dimensions",
         "get_compatible_metrics",
@@ -1407,6 +1429,7 @@ SCOPE_NEUTRAL_TOOLS = frozenset(
         "list_widgets",
         "manage_dashboard_certification",
         "manage_dashboard_markdown",
+        "move_dashboard_component",
         "manage_dashboard_owners",
         "manage_dashboard_roles",
         "manage_native_filters",

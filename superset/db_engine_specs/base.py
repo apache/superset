@@ -610,10 +610,14 @@ class BaseEngineSpec:  # pylint: disable=too-many-public-methods
             types.Date(),
             GenericDataType.TEMPORAL,
         ),
+        # TIME (time of day, with or without a time zone) has no date part, so
+        # a date range filter on it never matches. Keep the SQLAlchemy
+        # ``Time`` type for literal handling but don't classify it as temporal.
+        # ``^timestamp`` above claims the TIMESTAMP family first.
         (
             re.compile(r"^time", re.IGNORECASE),
             types.Time(),
-            GenericDataType.TEMPORAL,
+            GenericDataType.STRING,
         ),
         (
             re.compile(r"^interval", re.IGNORECASE),
@@ -645,6 +649,13 @@ class BaseEngineSpec:  # pylint: disable=too-many-public-methods
     supports_temporal_column_shift: bool = False
     allows_joins = True
     allows_subqueries = True
+    # Whether the series-limit ranking subquery may be joined a second time
+    # with a NULL-safe (``= OR both IS NULL``) condition so that a top series
+    # containing NULL is matched. Engines whose join support is limited to
+    # plain equalities set this to False; the query then keeps the single
+    # plain-equality join, and a NULL-containing top series is dropped (or
+    # folded into "Others") as it was before the second join existed.
+    supports_series_limit_null_join = True
     allows_alias_in_select = True
     # Appended to a ``SELECT`` that has no ``FROM`` -- evaluating expressions
     # and nothing else. Most engines accept a bare ``SELECT 1``; Oracle, DB2
@@ -1679,7 +1690,15 @@ class BaseEngineSpec:  # pylint: disable=too-many-public-methods
         :return: TimestampExpression object
         """
         if time_grain:
-            type_ = str(getattr(col, "type", ""))
+            # An epoch column's raw type is numeric, but the epoch conversion
+            # applied below yields a timestamp, and it is that converted
+            # value the grain expression truncates. Resolve ``{func}`` and
+            # ``{type}`` from the converted type, or engines keying those
+            # placeholders by temporal type (e.g. BigQuery) leave them
+            # unsubstituted in the generated SQL.
+            type_ = (
+                "TIMESTAMP" if pdf in EPOCH_FORMATS else str(getattr(col, "type", ""))
+            )
             time_expr = cls.get_time_grain_expressions().get(time_grain)
             if not time_expr:
                 raise NotImplementedError(
@@ -1713,6 +1732,36 @@ class BaseEngineSpec:  # pylint: disable=too-many-public-methods
             time_expr = cls._apply_year_to_dttm(time_expr)
 
         return TimestampExpression(time_expr, col, type_=col.type)
+
+    @classmethod
+    def get_string_to_timestamp_template(cls, pdf: str | None) -> str | None:
+        """
+        SQL template converting a temporal string column (``{col}``) stored in
+        the ``python_date_format`` ``pdf`` to a timestamp, or ``None`` when the
+        engine has no conversion for that format.
+
+        Where this answers, a column may use a non-ISO ``python_date_format``
+        (e.g. ``%d/%m/%Y``), and time range filters compare it through this
+        conversion instead of as text. Elsewhere only formats that render ISO
+        8601, whose text sorts in date order, are accepted.
+        """
+        return None
+
+    @classmethod
+    def is_string_column_type(
+        cls, native_type: str | None, db_extra: dict[str, Any] | None = None
+    ) -> bool:
+        """
+        Whether ``native_type`` is a string type, the columns
+        `get_string_to_timestamp_template` converts.
+        """
+        column_spec = (
+            cls.get_column_spec(native_type, db_extra=db_extra) if native_type else None
+        )
+        sqla_type = column_spec.sqla_type if column_spec else None
+        return isinstance(sqla_type, types.String) or (
+            isinstance(sqla_type, type) and issubclass(sqla_type, types.String)
+        )
 
     @classmethod
     def get_temporal_column_shift_expr(
@@ -1983,7 +2032,7 @@ class BaseEngineSpec:  # pylint: disable=too-many-public-methods
 
         :return: SQL Expression
         """
-        return cls.epoch_to_dttm().replace("{col}", "({col}/1000)")
+        return cls.epoch_to_dttm().replace("{col}", "(({col})/1000)")
 
     @classmethod
     def epoch_us_to_dttm(cls) -> str:
@@ -2000,7 +2049,7 @@ class BaseEngineSpec:  # pylint: disable=too-many-public-methods
 
         :return: SQL Expression
         """
-        return cls.epoch_ms_to_dttm().replace("{col}", "({col}/1000)")
+        return cls.epoch_ms_to_dttm().replace("{col}", "(({col})/1000)")
 
     @classmethod
     def year_to_dttm(cls) -> str:
@@ -2161,6 +2210,23 @@ class BaseEngineSpec:  # pylint: disable=too-many-public-methods
             return sql
 
         return _TRAILING_LIMIT_OFFSET.sub(r" OFFSET \2 LIMIT \1\3", sql, count=1)
+
+    @classmethod
+    def alias_unnamed_projections(cls, sql: str) -> str:
+        """
+        Make the auto-generated names of unaliased projections referenceable.
+
+        Called on a virtual dataset's rendered SQL before it is wrapped in a
+        subquery. Some engines report an unaliased expression (e.g. ``count(*)``)
+        under a display-only name such as ``_col0`` that an outer query can't
+        reference, so a dataset column synced from that name breaks every chart.
+        Engines with that behavior override this to alias such expressions with
+        the reported name. The default returns the SQL unchanged.
+
+        :param sql: The rendered SQL of a virtual dataset
+        :return: The SQL to wrap as the virtual table
+        """
+        return sql
 
     @classmethod
     def get_cte_query(cls, sql: str) -> str | None:
@@ -2465,7 +2531,16 @@ class BaseEngineSpec:  # pylint: disable=too-many-public-methods
             if match := regex.search(raw_message):
                 params = {**context, **match.groupdict()}
                 extra["engine_name"] = cls.engine_name
-                formatted_message = (message % params) if message else raw_message
+                formatted_message = raw_message
+                if message:
+                    try:
+                        formatted_message = message % params
+                    except KeyError:
+                        # The template needs a placeholder (e.g. hostname or
+                        # port) that neither the context nor the regex groups
+                        # supply; keep the typed error but show the driver's
+                        # own message instead of crashing.
+                        formatted_message = raw_message
                 return [
                     SupersetError(
                         error_type=error_type,
@@ -2858,7 +2933,12 @@ class BaseEngineSpec:  # pylint: disable=too-many-public-methods
                 qry = partition_query
         sql = database.compile_sqla_query(qry, table.catalog, table.schema)
         if indent:
-            sql = SQLScript(sql, engine=cls.engine).format()
+            try:
+                sql = SQLScript(sql, engine=cls.engine).format()
+            except SupersetParseError:
+                # Indenting is cosmetic. When sqlglot can't parse the dialect's own
+                # SQL (e.g. Firebird's ``ROWS 1 TO 100``), keep it as compiled.
+                pass
         return sql
 
     @classmethod
@@ -3098,6 +3178,11 @@ class BaseEngineSpec:  # pylint: disable=too-many-public-methods
         :param access_token: Personal access token for OAuth2
         :return: None
         """
+
+    @classmethod
+    def get_chart_cursor(cls, connection: Any, database: Database) -> Any:
+        """Open the cursor used by chart-data execution."""
+        return connection.cursor()
 
     @classmethod
     def execute(  # pylint: disable=unused-argument

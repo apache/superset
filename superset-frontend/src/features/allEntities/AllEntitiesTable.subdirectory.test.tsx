@@ -20,7 +20,7 @@ import { render } from 'spec/helpers/testing-library';
 import type { TaggedObjects } from 'src/types/TaggedObject';
 import AllEntitiesTable from './AllEntitiesTable';
 
-// Regression for the tag list page (sc-108439): backend `.url` properties on
+// Regression for the tag list page: backend `.url` properties on
 // Dashboard / Slice / SavedQuery are router-relative by contract
 // (see `superset/models/dashboard.py` `dashboard_link` docstring: "`Dashboard.url`
 // itself stays router-relative so frontend callers can apply ensureAppRoot
