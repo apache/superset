@@ -143,12 +143,11 @@ def chromium() -> Iterator[Any]:
         playwright.stop()
 
 
-class _BrowserManager:
-    def __init__(self, browser: Any) -> None:
-        self._browser = browser
-
-    def get_browser(self, args: Any) -> Any:
-        return self._browser
+def _browser_manager(browser: Any) -> MagicMock:
+    """Hand the real browser to every capture, whatever else the manager offers."""
+    manager = MagicMock()
+    manager.get_browser.return_value = browser
+    return manager
 
 
 def _write_page(tmp_path: Path, html: str, name: str = "dashboard.html") -> str:
@@ -206,25 +205,17 @@ def _capture(
             SCREENSHOT_TILED_HEIGHT_THRESHOLD=5000,
             SCREENSHOT_TILED_VIEWPORT_HEIGHT=2000,
         )
-    options: dict[str, Any] = {}
-    if trim:
-        options["trim_to_content"] = True
-    try:
-        screenshot = DashboardScreenshot(
-            url,
-            "digest",
-            window_size=WINDOW,
-            require_complete_capture=tiled and context is None,
-            **options,
-        )
-    except TypeError as ex:
-        raise AssertionError(
-            f"DashboardScreenshot has no trim_to_content opt-in ({ex})"
-        ) from ex
+    screenshot = DashboardScreenshot(
+        url,
+        "digest",
+        window_size=WINDOW,
+        require_complete_capture=tiled and context is None,
+        trim_to_content=trim,
+    )
     with (
         patch.dict(app.config, config),
         patch("superset.utils.webdriver.PLAYWRIGHT_AVAILABLE", True),
-        patch("superset.utils.webdriver._browser_manager", _BrowserManager(chromium)),
+        patch("superset.utils.webdriver._browser_manager", _browser_manager(chromium)),
     ):
         png = screenshot.get_screenshot(user=None, report_execution_context=context)
     assert png
@@ -279,6 +270,21 @@ def test_themed_dashboard_capture_ends_at_the_content(
         ),
     )
     assert _size(_capture(app, chromium, url, trim=True)) == (1600, 432)
+
+
+def test_translucent_shell_is_not_trusted_to_nominate_the_colour(
+    app: Any, chromium: Any, tmp_path: Path
+) -> None:
+    translucent = ".ant-layout,.dashboard-content"
+    url = _write_page(
+        tmp_path,
+        _dashboard_page(
+            _chart_row(1, 400, BLUE),
+            body_bg=GREY,
+            extra_css=f"{translucent}{{background:rgba(245,245,245,0.99)}}",
+        ),
+    )
+    assert _size(_capture(app, chromium, url, trim=True)) == (1600, 2000)
 
 
 _FIXED = "position:fixed;left:0;width:100%"
@@ -595,16 +601,14 @@ def test_only_a_missing_executable_skips_the_browser_tests() -> None:
 
 
 def test_report_opt_in_reaches_the_driver() -> None:
-    try:
-        options: dict[str, Any] = {"trim_to_content": True}
-        screenshot = DashboardScreenshot(URL, "digest", **options)
-    except TypeError as ex:
-        raise AssertionError(
-            f"DashboardScreenshot has no trim_to_content opt-in ({ex})"
-        ) from ex
+    screenshot = DashboardScreenshot(URL, "digest", trim_to_content=True)
     driver = screenshot.driver()
     assert isinstance(driver, WebDriverPlaywright)
     assert getattr(driver, "_trim_to_content", None) is True
+
+
+def test_driver_does_not_trim_by_default() -> None:
+    assert WebDriverPlaywright("chrome")._trim_to_content is False
 
 
 def test_other_captures_never_opt_in() -> None:
@@ -660,13 +664,7 @@ def test_driver_trims_the_finished_capture_only_when_asked(
     mock_user = MagicMock()
     mock_user.username = "test_user"
 
-    options: dict[str, Any] = {"trim_to_content": True} if opt_in else {}
-    try:
-        driver = WebDriverPlaywright("chrome", **options)
-    except TypeError as ex:
-        raise AssertionError(
-            f"WebDriverPlaywright has no trim_to_content opt-in ({ex})"
-        ) from ex
+    driver = WebDriverPlaywright("chrome", trim_to_content=opt_in)
 
     with (
         patch.object(WebDriverPlaywright, "auth", return_value=mock_context),
@@ -675,7 +673,6 @@ def test_driver_trims_the_finished_capture_only_when_asked(
         ),
         patch(
             "superset.utils.webdriver.trim_report_screenshot_to_content",
-            create=True,
             return_value=b"trimmed",
         ) as trim,
     ):

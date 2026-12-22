@@ -133,7 +133,6 @@ def _generate_horizontal_bar_chart(
         else:
             bar_length = 1
 
-        # Create bar with gradient effect
         bar = _create_gradient_bar(bar_length, value, max_val)
 
         # Format value
@@ -163,7 +162,6 @@ def _generate_vertical_bar_chart(  # noqa: C901
     min_val = min(values) if values else 0
     chart_height = min(15, height - 8)  # Leave space for title and labels
 
-    # Create the chart grid
     grid = []
     for _ in range(chart_height):
         grid.append([" "] * len(values))
@@ -333,7 +331,6 @@ def _create_enhanced_line_chart(
     max_val = max(values)
     val_range = max_val - min_val if max_val != min_val else 1
 
-    # Create chart grid
     grid = [[" " for _ in range(chart_width)] for _ in range(chart_height)]
 
     # Plot the line with connecting segments
@@ -535,7 +532,6 @@ def _generate_ascii_scatter_chart(data: list[Any], width: int, height: int) -> s
     # Add axis info
     lines.extend(_create_axis_info(x_values, y_values, x_column, y_column))
 
-    # Create and render grid
     grid = _create_scatter_grid(x_values, y_values, width, height)
     lines.extend(_render_scatter_grid(grid, x_values, y_values, width, height))
 
@@ -613,7 +609,6 @@ def _create_scatter_grid(
     x_range = x_max - x_min if x_max != x_min else 1
     y_range = y_max - y_min if y_max != y_min else 1
 
-    # Create grid
     grid = [[" " for _ in range(plot_width)] for _ in range(plot_height)]
 
     # Plot points
@@ -693,11 +688,9 @@ def generate_ascii_table(data: list[Any], width: int) -> str:
         # Calculate optimal column widths
         col_widths = _calculate_column_widths(headers, data, width)
 
-        # Create enhanced header
         lines.append(_create_table_header(headers, col_widths))
         lines.append(_create_table_separator(col_widths))
 
-        # Add data rows with better formatting
         row_count = min(15, len(data))  # Show more rows
         for i, row in enumerate(data[:row_count]):
             formatted_row = _format_table_row(row, headers, col_widths)
@@ -707,11 +700,9 @@ def generate_ascii_table(data: list[Any], width: int) -> str:
             if i > 0 and (i + 1) % 5 == 0 and i < row_count - 1:
                 lines.append(_create_light_separator(col_widths))
 
-        # Add footer with stats
         lines.append(_create_table_separator(col_widths))
         lines.append(f"📊 Showing {row_count} of {len(data)} rows")
 
-        # Add column summaries for numeric columns
         numeric_summaries = _create_numeric_summaries(data, headers)
         if numeric_summaries:
             lines.append("")

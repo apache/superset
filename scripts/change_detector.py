@@ -68,6 +68,10 @@ PATTERNS = {
         r"^requirements/.+\.txt",
         r"^pyproject\.toml",
         r"^.pylintrc",
+        # Cases shared by a Python and a frontend test suite, kept in the
+        # frontend tree; a change to one must run the Python side too.
+        r"^superset-frontend/src/features/canvas/gridCases\.json$",
+        r"^superset-frontend/src/dashboard/util/tabUrlNamesCases\.json$",
         # See the note in "frontend": setup-backend/change-detector are this
         # group's own setup.
         r"^\.github/actions/",
@@ -95,19 +99,161 @@ PATTERNS = {
         r"^tests/unit_tests/semantic_layers/",
         r"^tests/integration_tests/semantic_layers/",
     ],
+    # Scopes the Presto/Hive legs on pull requests to changes that can affect
+    # them: the engine specs, SQL parsing, the models and connectors, and the
+    # chart-data and SQL Lab flows those legs run (`-m 'chart_data_flow or
+    # sql_json_flow or hive_engine_spec'`), plus dependencies and CI setup.
+    # Pushes still run both legs on any "python" change.
+    "db-engines": [
+        r"^\.github/workflows/superset-python-presto-hive\.yml$",
+        r"^\.github/workflows/bashlib\.sh$",
+        r"^\.github/actions/",
+        r"^scripts/change_detector\.py$",
+        r"^scripts/python_tests\.sh$",
+        r"^scripts/databases/hive/",
+        r"^requirements/.+\.txt$",
+        r"^pyproject\.toml$",
+        r"^setup\.py$",
+        r"^superset/config\.py$",
+        r"^superset/db_engine_specs/",
+        r"^superset/sql_validators/",
+        r"^superset/jinja_context\.py$",
+        r"^superset/commands/(chart/data|sql_lab)/",
+        r"^superset/commands/chart/query_context_builder\.py$",
+        r"^superset/commands/database/validate_sql\.py$",
+        r"^superset/databases/api\.py$",
+        r"^superset/sql/",
+        r"^superset/models/",
+        r"^superset/connectors/",
+        r"^superset/sql_lab\.py$",
+        r"^superset/sqllab/",
+        r"^superset/common/",
+        r"^superset/charts/data/",
+        r"^superset/result_set\.py$",
+        r"^tests/integration_tests/(conftest|superset_test_config|sqllab_tests)\.py$",
+        r"^tests/integration_tests/charts/data/",
+        # Test support the marked tests run through: example-table setup and
+        # loading, query-context builders and the SQL Lab helpers.
+        r"^tests/conftest\.py$",
+        r"^tests/(common|example_data)/",
+        r"^tests/integration_tests/(base_tests|test_app|constants)\.py$",
+        r"^tests/integration_tests/fixtures/",
+        r"^tests/integration_tests/databases/api_tests\.py$",
+        r"^tests/integration_tests/db_engine_specs/hive_tests\.py$",
+    ],
     "docker": [
         r"^Dockerfile$",
         r"^docker.*",
         r"^\.github/workflows/docker\.yml$",
         r"^\.grype\.yaml$",
     ],
+    # Files outside the "docker" group that can still break an image build:
+    # the Python and npm dependency manifests the Dockerfile installs from,
+    # the build context filter, the frontend build configuration the webpack
+    # build reads, and the scripts and setup actions the docker.yml build
+    # runs through.
+    # Pull requests build images only for "docker" or "docker-deps" changes;
+    # pushes build for any python/frontend/docker/docker-deps change.
+    "docker-deps": [
+        # "^docker.*" above does not match the leading dot.
+        r"^\.dockerignore$",
+        r"^requirements/.+\.txt$",
+        r"^pyproject\.toml$",
+        r"^setup\.py$",
+        r"^MANIFEST\.in$",
+        r"^superset-core/pyproject\.toml$",
+        r"^superset-extensions-cli/pyproject\.toml$",
+        r"^superset-frontend/(.+/)?package(-lock)?\.json$",
+        r"^superset-frontend/\.npmrc$",
+        # webpack.config.js imports webpack.proxy-config.js unconditionally.
+        r"^superset-frontend/(webpack\.config|webpack\.proxy-config|babel\.config)\.js$",
+        r"^superset-frontend/tsconfig\.json$",
+        r"^superset-websocket/package(-lock)?\.json$",
+        r"^scripts/docker-(build-plan|build-extra-flags|publish-guard)\.sh$",
+        r"^\.github/actions/setup-(docker|supersetbot)/",
+    ],
+    # Scopes E2E's Global Async Queries suite on pull requests. Pushes run it
+    # on any Python or frontend change, so a regression from outside these
+    # paths still shows up on master.
+    "e2e-async-queries": [
+        r"^\.github/workflows/(superset-e2e\.yml|bashlib\.sh)$",
+        r"^\.github/actions/",
+        r"^scripts/change_detector\.py$",
+        r"^requirements/.+\.txt$",
+        r"^pyproject\.toml$",
+        r"^superset/config\.py$",
+        r"^superset/initialization/",
+        r"^superset/realtime/",
+        r"^superset/websocket/",
+        r"^superset/tasks/",
+        r"^superset/commands/(tasks|distributed_lock|sql_lab)/",
+        r"^superset/distributed_lock/",
+        r"^superset/(daos|models)/task(s|_subscribers|_dependencies)\.py$",
+        r"^superset/coordination/",
+        r"^superset/utils/cache_manager\.py$",
+        r"^superset-core/src/superset_core/tasks/",
+        r"^superset/common/query_(context|serialization)",
+        r"^superset/charts/data/",
+        r"^superset/charts/schemas\.py$",
+        r"^superset/commands/chart/data/",
+        r"^superset/sql_lab\.py$",
+        r"^superset/sqllab/",
+        r"^superset/views/base\.py$",
+        r"^tests/integration_tests/superset_test_config(_gaq)?\.py$",
+        r"^superset-frontend/package(-lock)?\.json$",
+        r"^superset-frontend/playwright\.config\.ts$",
+        r"^superset-frontend/playwright/tests/.*global-async-query",
+        # What the GAQ specs import: fixtures, page objects and helpers.
+        r"^superset-frontend/playwright/(global-setup\.ts|helpers/|pages/|"
+        r"components/|utils/|tests/dashboard/dashboard-test-helpers\.ts$)",
+        r"^superset-frontend/src/middleware/",
+        r"^superset-frontend/src/utils/asyncMode\.ts$",
+        r"^superset-frontend/src/explore/exploreUtils/",
+        r"^superset-frontend/src/components/Chart/",
+        r"^superset-frontend/src/SqlLab/actions/",
+        r"^superset-frontend/src/hooks/useTabId\.ts$",
+        r"^superset-frontend/src/dashboard/components/nativeFilters/"
+        r"FilterBar/FilterControls/FilterValue\.tsx$",
+        r"^superset-frontend/packages/superset-ui-core/src/(chart|connection)/",
+    ],
     "docs": [
         r"^docs/",
     ],
     "superset-extensions-cli": [
-        r"^\.github/workflows/superset-extensions-cli\.yml",
+        r"^\.github/workflows/superset-python-checks\.yml$",
         r"^superset-extensions-cli/",
         r"^superset-core/",
+    ],
+    # Scopes E2E's `/app/prefix` leg (subdirectory deployment) on pull
+    # requests. Pushes run it on any Python or frontend change, so a
+    # regression from outside these paths still shows up on master.
+    "e2e-app-root": [
+        r"^\.github/workflows/(superset-e2e\.yml|bashlib\.sh)$",
+        r"^\.github/actions/",
+        r"^scripts/change_detector\.py$",
+        r"^requirements/.+\.txt$",
+        r"^pyproject\.toml$",
+        r"^superset/(app|config)\.py$",
+        r"^superset/initialization/",
+        r"^superset/middleware/",
+        r"^superset/templates/",
+        r"^superset/extensions/__init__\.py$",
+        r"^superset/utils/urls\.py$",
+        r"^superset/views/(base|pwa_manifest)\.py$",
+        r"^tests/integration_tests/superset_test_config\.py$",
+        r"^superset-frontend/package(-lock)?\.json$",
+        r"^superset-frontend/webpack\.config\.js$",
+        r"^superset-frontend/playwright\.config\.ts$",
+        # The leg runs the whole suite, so any test, page object or helper
+        # change can break it under the prefix.
+        r"^superset-frontend/playwright/",
+        r"^superset-frontend/src/(preamble\.ts|setup/|views/|embedded/)",
+        r"^superset-frontend/src/pages/Login/",
+        r"^superset-frontend/src/utils/navigationUtils\.ts$",
+        r"^superset-frontend/src/explore/exploreUtils/",
+        r"^superset-frontend/src/SqlLab/components/ResultSet/index\.tsx$",
+        r"^superset-frontend/src/utils/(pathUtils|getBootstrapData)\.ts$",
+        r"^superset-frontend/packages/superset-ui-core/src/connection/",
     ],
 }
 GITHUB_TOKEN = os.environ.get("GITHUB_TOKEN")
