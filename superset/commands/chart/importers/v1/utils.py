@@ -418,7 +418,7 @@ def migrate_chart(config: dict[str, Any]) -> dict[str, Any]:
     migrator_class = migrators[config["viz_type"]]
     required_flag = migrator_class.requires_feature_flag
     # Importing a chart isn't itself an opt-in to a target viz type that's
-    # still gated off by default (see MigrateViz.requires_feature_flag) --
+    # gated off (see MigrateViz.requires_feature_flag) --
     # leave the chart as its original viz_type rather than silently handing
     # back one the frontend may not have registered.
     if required_flag and not feature_flag_manager.is_feature_enabled(required_flag):

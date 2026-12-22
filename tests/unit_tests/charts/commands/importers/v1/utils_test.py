@@ -248,13 +248,13 @@ def _table_chart_config() -> dict[str, Any]:
     }
 
 
-def test_migrate_chart_table_leaves_viz_type_unchanged_by_default(
+def test_migrate_chart_table_leaves_viz_type_unchanged_when_flag_disabled(
     mocker: MockerFixture,
 ) -> None:
     """
-    Table V2 (``ag-grid-table``) is gated behind ``AG_GRID_TABLE_ENABLED``,
-    off by default. Importing a ``table`` chart -- e.g. ``load_examples`` on
-    a fresh install -- must not silently hand back an ag-grid-table chart
+    Table V2 (``ag-grid-table``) is gated behind ``AG_GRID_TABLE_ENABLED``.
+    With the flag turned off, importing a ``table`` chart -- e.g.
+    ``load_examples`` -- must not silently hand back an ag-grid-table chart
     the frontend hasn't registered the plugin for.
     """
     mocker.patch.object(

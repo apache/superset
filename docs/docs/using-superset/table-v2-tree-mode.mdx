@@ -18,7 +18,8 @@ the last level can open to show its detail fields without another table.
 
 ### Enable Tree mode
 
-An operator must enable both flags in `superset_config.py`:
+An operator must enable Tree mode in `superset_config.py` (`AG_GRID_TABLE_ENABLED`
+is already on by default, so this only matters if you turned it off):
 
 ```python
 FEATURE_FLAGS = {
@@ -27,8 +28,8 @@ FEATURE_FLAGS = {
 }
 ```
 
-Merge these entries into your deployment's existing feature flags. Both flags
-are off by default. After restarting Superset, choose **Table V2** and set
+Merge these entries into your deployment's existing feature flags.
+`TABLE_V2_TREE_MODE_ENABLED` is off by default. After restarting Superset, choose **Table V2** and set
 **Query mode** to **Tree**. Aggregate and Raw records keep their existing behavior.
 
 ### Prepare one dataset

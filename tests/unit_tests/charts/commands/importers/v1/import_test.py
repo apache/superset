@@ -583,6 +583,15 @@ def test_import_chart_preserves_existing_query_context(
     passing (as it would for a non-derivable viz that synthesis never touches).
     """
     mocker.patch.object(security_manager, "can_access", return_value=True)
+    # Keep the chart a `table`: with AG_GRID_TABLE_ENABLED on (the default),
+    # the import would migrate it to ag-grid-table and rebuild its context,
+    # which is the migration's doing, not synthesis.
+    is_enabled = feature_flag_manager.is_feature_enabled
+    mocker.patch.object(
+        feature_flag_manager,
+        "is_feature_enabled",
+        side_effect=lambda flag: flag != "AG_GRID_TABLE_ENABLED" and is_enabled(flag),
+    )
 
     config = copy.deepcopy(chart_config)
     config["datasource_id"] = 1

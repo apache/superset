@@ -766,9 +766,6 @@ DEFAULT_FEATURE_FLAGS: dict[str, bool] = {
     # These features are considered unfinished and should only be used
     # on development environments.
     # -----------------------------------------------------------------
-    # Enables Table V2 (AG Grid) viz plugin
-    # @lifecycle: development
-    "AG_GRID_TABLE_ENABLED": False,
     # Enables the per-schedule "Run As" fields in Alerts & Reports (SIP-209).
     # When enabled, each alert/report records which user's credentials (RBAC,
     # database OAuth2 tokens) are used at execution time, and alerts can specify
@@ -974,6 +971,11 @@ DEFAULT_FEATURE_FLAGS: dict[str, bool] = {
     # These flags are stable and on path to becoming default behavior,
     # after which the flag will be deprecated.
     # -----------------------------------------------------------------
+    # Enables the Table V2 (AG Grid) viz plugin. The legacy Table chart stays
+    # registered alongside it; set this to False to hide Table V2.
+    # @lifecycle: stable
+    # @category: path_to_deprecation
+    "AG_GRID_TABLE_ENABLED": True,
     # Enables dashboard virtualization for improved performance
     # @lifecycle: stable
     # @category: path_to_deprecation

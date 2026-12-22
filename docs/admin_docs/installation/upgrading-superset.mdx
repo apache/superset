@@ -110,8 +110,9 @@ How it behaves:
 Moving `table` charts to Table V2 (`ag-grid-table`) is opt-in: no database migration does it, so
 run `superset migrate-viz upgrade --viz_type table` when you're ready. Table V2 charts only render
 with the `AG_GRID_TABLE_ENABLED` [feature flag](/admin-docs/configuration/feature-flags) turned on,
-so enable it before migrating. With the flag on, importing a `table` chart also converts it, and
-the import keeps no backup, so `migrate-viz downgrade` can't revert it. Two differences to expect:
+which is the default. With the flag on, importing a `table` chart also converts it, and the import
+keeps no backup, so `migrate-viz downgrade` can't revert it. Set the flag to `False` to keep
+imported `table` charts as they are. Two differences to expect:
 Matrixify settings on a `table` chart are dropped, since Table V2 doesn't support them, and metric
 columns are placed after dimension columns.
 
