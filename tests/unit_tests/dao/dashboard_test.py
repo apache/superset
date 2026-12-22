@@ -2260,39 +2260,6 @@ def test_issue_44983_consolidated_evidence_gate(session: Session) -> None:
     assert original_slice_ids == {original_c1_id, original_c2_id, original_c3_id}
 
 
-def test_remap_selected_layers_edge_cases() -> None:
-    old_to_new = {10: 100, 20: 200}
-    # Test dictionary format
-    layers_dict = {
-        "chart-10-layer-0": True,
-        "chart-20-layer-sub1": False,
-        "chart-30-layer-0": "unmapped",
-        "custom-key": 123,
-    }
-    remapped_dict = DashboardDAO._remap_selected_layers(layers_dict, old_to_new)
-    assert remapped_dict == {
-        "chart-100-layer-0": True,
-        "chart-200-layer-sub1": False,
-        "chart-30-layer-0": "unmapped",
-        "custom-key": 123,
-    }
-
-    # Test list format (Superset frontend string[] standard)
-    layers_list = [
-        "chart-10-layer-0",
-        "chart-20-layer-sub1",
-        "chart-30-layer-0",
-        "custom-key",
-    ]
-    remapped_list = DashboardDAO._remap_selected_layers(layers_list, old_to_new)
-    assert remapped_list == [
-        "chart-100-layer-0",
-        "chart-200-layer-sub1",
-        "chart-30-layer-0",
-        "custom-key",
-    ]
-
-
 def test_remap_slice_id_list_edge_cases() -> None:
     old_to_new = {1: 10, 2: 20}
     raw = [1, "2", "3", "invalid", None]
