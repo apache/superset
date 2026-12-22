@@ -6299,7 +6299,7 @@ def test_sanitize_clause_wraps_bare_tokenizer_exceptions(
     mocker: MockerFixture,
 ) -> None:
     """
-    Regression test for a Sentry-reported 500: some dialect tokenizers (e.g.
+    Regression test for a 500: some dialect tokenizers (e.g.
     Athena's, composed from Trino's and Hive's) can raise bare exceptions
     like ``NameError`` instead of a ``SqlglotError`` subclass. Those must be
     wrapped into ``QueryClauseValidationException`` rather than propagating
