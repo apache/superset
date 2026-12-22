@@ -1440,13 +1440,18 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
             native_filters: nativeFilters,
           }: DashboardTabsResponse = response.json.result;
           const allTabsWithOrder = collectTabValues(tabTree);
+          // select tree only works with string value
+          const allTabsAnchor = JSON.stringify(allTabsWithOrder);
+          // What an "All Tabs" report saved before nested sub-tabs were
+          // collected holds in its anchor: the top-level ids alone. Read
+          // before the synthetic node below joins the tree.
+          const topLevelTabs = tabTree.map(tab => tab.value);
 
           // Only show all tabs when there are more than one tab
           if (allTabsWithOrder.length > 1) {
             tabTree.push({
               title: 'All Tabs',
-              // select tree only works with string value
-              value: JSON.stringify(allTabsWithOrder),
+              value: allTabsAnchor,
             });
           }
 
@@ -1479,11 +1484,29 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
                 );
               }
               if (Array.isArray(parsedAnchor)) {
-                // Check if all elements in parsedAnchor list are in allTabs
-                const isValidSubset =
-                  allTabs && parsedAnchor.every(tab => tab in allTabs);
-                if (!isValidSubset) {
-                  updateAnchorState(undefined);
+                // An "All Tabs" report saved before nested sub-tabs were
+                // collected still names real tabs, so it passes the subset
+                // check below while matching no option in the tree: the
+                // picker would show a raw value and re-saving would keep the
+                // nested tabs out. Carry it over to the expanded list.
+                // The length guard matters twice over: it keeps this a no-op
+                // for a dashboard with no nested tabs, where the two lists
+                // are already equal, and it stops the rewrite from matching
+                // its own result, which would re-trigger this effect for as
+                // long as the modal stayed open.
+                const isLegacyAllTabs =
+                  allTabsWithOrder.length > topLevelTabs.length &&
+                  parsedAnchor.length === topLevelTabs.length &&
+                  parsedAnchor.every((tab, i) => tab === topLevelTabs[i]);
+                if (isLegacyAllTabs) {
+                  updateAnchorState(allTabsAnchor);
+                } else {
+                  // Check if all elements in parsedAnchor list are in allTabs
+                  const isValidSubset =
+                    allTabs && parsedAnchor.every(tab => tab in allTabs);
+                  if (!isValidSubset) {
+                    updateAnchorState(undefined);
+                  }
                 }
               } else {
                 throw new Error('Parsed value is not an array');

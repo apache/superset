@@ -402,6 +402,10 @@ afterEach(() => {
     'put-no-recipients',
     'put-all-tabs-nested',
     'put-single-top-level',
+    'put-legacy-all-tabs',
+    'put-partial-anchor',
+    'get-legacy-all-tabs',
+    'get-partial-anchor',
     'put-include-cta',
     'get-report-cta-false',
     'get-report-cta-absent',
@@ -6484,6 +6488,9 @@ test('"All Tabs" anchors every tab including nested sub-tabs', async () => {
   // Open the tab tree and pick the aggregate option.
   const treeSelect = document.querySelector('.ant-tree-select') as HTMLElement;
   expect(treeSelect).toBeInTheDocument();
+  await waitFor(() =>
+    expect(treeSelect).not.toHaveClass('ant-select-disabled'),
+  );
   fireEvent.mouseDown(treeSelect);
   await userEvent.click(await screen.findByText('All Tabs'));
 
@@ -6572,6 +6579,9 @@ test('"All Tabs" is offered when a single top-level tab holds sub-tabs', async (
   });
 
   const treeSelect = document.querySelector('.ant-tree-select') as HTMLElement;
+  await waitFor(() =>
+    expect(treeSelect).not.toHaveClass('ant-select-disabled'),
+  );
   fireEvent.mouseDown(treeSelect);
   await userEvent.click(await screen.findByText('All Tabs'));
 
@@ -6603,4 +6613,122 @@ test('"All Tabs" is offered when a single top-level tab holds sub-tabs', async (
     { result: { all_tabs: {}, tab_tree: [] } },
     { name: tabsEndpoint },
   );
+});
+
+// A report saved before nested sub-tabs were collected holds the top-level ids
+// alone in its anchor. Reopening it has to land on the expanded list, or the
+// picker shows a raw value and re-saving keeps the nested tabs out.
+// Ids 102/103: 1-9 already carry module-level fixtures, and fetch-mock serves
+// whichever route for a URL was registered first.
+const LEGACY_ALL_TABS_REPORT = 'glob:*/api/v1/report/102';
+const PARTIAL_ANCHOR_REPORT = 'glob:*/api/v1/report/103';
+
+const savedReportResult = (id: number, anchor: string[]) => ({
+  result: {
+    ...generateMockPayload(true),
+    id,
+    type: 'Report',
+    extra: { dashboard: { anchor: JSON.stringify(anchor), nativeFilters: [] } },
+  },
+});
+
+const openSavedReport = async (id: number) => {
+  fetchMock.removeRoute(tabsEndpoint);
+  fetchMock.get(tabsEndpoint, nestedTabsResponse, { name: tabsEndpoint });
+
+  render(
+    <AlertReportModal
+      {...generateMockedProps(true, true)}
+      alert={{ ...validAlert, id }}
+    />,
+    { useRedux: true },
+  );
+
+  await userEvent.click(screen.getByTestId('contents-panel'));
+  await screen.findByText(/test dashboard/i);
+  await waitFor(() =>
+    expect(fetchMock.callHistory.calls(tabsEndpoint).length).toBeGreaterThan(0),
+  );
+};
+
+const saveAndReadAnchor = async (endpoint: string) => {
+  await waitFor(() =>
+    expect(screen.getByRole('button', { name: /save/i })).toBeEnabled(),
+  );
+  await userEvent.click(screen.getByRole('button', { name: /save/i }));
+
+  await waitFor(() =>
+    expect(
+      fetchMock.callHistory.calls(endpoint, { method: 'PUT' }).length,
+    ).toBeGreaterThan(0),
+  );
+
+  const calls = fetchMock.callHistory.calls(endpoint, { method: 'PUT' });
+  const body = JSON.parse(calls[calls.length - 1].options.body as string);
+  return JSON.parse(body.extra.dashboard.anchor);
+};
+
+const restoreEmptyTabsEndpoint = () => {
+  fetchMock.removeRoute(tabsEndpoint);
+  fetchMock.get(
+    tabsEndpoint,
+    { result: { all_tabs: {}, tab_tree: [] } },
+    { name: tabsEndpoint },
+  );
+};
+
+test('reopening a legacy "All Tabs" report carries it onto the nested tabs', async () => {
+  fetchMock.get(
+    LEGACY_ALL_TABS_REPORT,
+    savedReportResult(102, ['TAB_GAMES', 'TAB_SUMMARY']),
+    { name: 'get-legacy-all-tabs' },
+  );
+  fetchMock.put(
+    LEGACY_ALL_TABS_REPORT,
+    { id: 102, result: {} },
+    { name: 'put-legacy-all-tabs' },
+  );
+
+  await openSavedReport(102);
+
+  // The picker resolves the option again rather than showing a raw value.
+  await waitFor(() =>
+    expect(
+      document.querySelector(selectedValueSelector('All Tabs')),
+    ).toBeInTheDocument(),
+  );
+
+  expect(await saveAndReadAnchor(LEGACY_ALL_TABS_REPORT)).toEqual([
+    'TAB_GAMES',
+    'TAB_TOP_GAMES',
+    'TAB_OTHER_GAMES',
+    'TAB_DEEP',
+    'TAB_DEEP_COUNT',
+    'TAB_SUMMARY',
+  ]);
+
+  fetchMock.removeRoute('get-legacy-all-tabs');
+  fetchMock.removeRoute('put-legacy-all-tabs');
+  restoreEmptyTabsEndpoint();
+});
+
+test('an anchor naming some of the tabs is left as it was saved', async () => {
+  // Only the exact legacy "All Tabs" list is carried over; a deliberate
+  // selection of a few tabs must survive a reopen untouched.
+  fetchMock.get(PARTIAL_ANCHOR_REPORT, savedReportResult(103, ['TAB_GAMES']), {
+    name: 'get-partial-anchor',
+  });
+  fetchMock.put(
+    PARTIAL_ANCHOR_REPORT,
+    { id: 103, result: {} },
+    { name: 'put-partial-anchor' },
+  );
+
+  await openSavedReport(103);
+
+  expect(await saveAndReadAnchor(PARTIAL_ANCHOR_REPORT)).toEqual(['TAB_GAMES']);
+
+  fetchMock.removeRoute('get-partial-anchor');
+  fetchMock.removeRoute('put-partial-anchor');
+  restoreEmptyTabsEndpoint();
 });
