@@ -85,7 +85,9 @@ def test_update_validate_does_not_mutate_state(mocker: MockerFixture) -> None:
     dao = mocker.patch("superset.commands.canvas.update.CanvasDAO")
     dao.find_by_id.return_value = model
     dao.update.return_value = model
-    mocker.patch("superset.commands.canvas.update.security_manager")
+    mocker.patch(
+        "superset.commands.canvas.update.security_manager", new_callable=MagicMock
+    )
     mocker.patch("superset.commands.canvas.update.raise_if_managed_externally")
     mocker.patch("superset.commands.canvas.update.validate_metadata")
 
@@ -127,7 +129,9 @@ def test_delete_validate_does_not_mutate_state(mocker: MockerFixture) -> None:
     models = [MagicMock(), MagicMock()]
     dao = mocker.patch("superset.commands.canvas.delete.CanvasDAO")
     dao.find_by_ids.return_value = models
-    mocker.patch("superset.commands.canvas.delete.security_manager")
+    mocker.patch(
+        "superset.commands.canvas.delete.security_manager", new_callable=MagicMock
+    )
     command = DeleteCanvasCommand([1, 2])
 
     _assert_validate_leaves_state_unchanged(command)
@@ -197,7 +201,10 @@ def test_restore_validate_does_not_mutate_state(mocker: MockerFixture) -> None:
     )
     dao = mocker.patch("superset.commands.canvas.restore_version.CanvasDAO")
     dao.find_by_id_or_uuid.return_value = canvas
-    mocker.patch("superset.commands.canvas.restore_version.security_manager")
+    mocker.patch(
+        "superset.commands.canvas.restore_version.security_manager",
+        new_callable=MagicMock,
+    )
     command = RestoreCanvasVersionCommand(uuid4(), uuid4())
 
     _assert_validate_leaves_state_unchanged(command)

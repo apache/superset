@@ -57,13 +57,14 @@ def test_create_defaults_to_an_empty_definition(create_deps: None) -> None:
 
 def test_create_normalizes_a_given_definition(create_deps: None) -> None:
     submitted = {"title": "x", "definition": canvas({"g": node("group")})}
+    expected = {"title": "x", "definition": canvas({"g": node("group")})}
     command = create_command(submitted)
 
     command.validate()
     properties = command._validated_properties()  # noqa: SLF001
 
     assert json.loads(properties["definition"])["nodes"]["g"]["children"] == []
-    assert command._properties == submitted  # noqa: SLF001
+    assert command._properties == expected  # noqa: SLF001
 
 
 @pytest.mark.parametrize("widget", ["missing-1", "chart-secret"])
