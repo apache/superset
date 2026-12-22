@@ -4822,13 +4822,6 @@ def _find_table_sources(
         # so the target table is read directly off the node.
         return list(statement.find_all(exp.Table))
     if isinstance(statement, exp.Values):
-        # A top-level ``VALUES`` clause (e.g.
-        # ``VALUES ((SELECT ... FROM t))``) is not a query sqlglot builds a
-        # scope for, so ``traverse_scope`` returns nothing and the tables read
-        # by any scalar sub-query nested inside it stay invisible to the
-        # per-table check. The engine still runs those sub-queries, so walk
-        # each nested query's own scopes and read its tables through the same
-        # CTE-aware path a normal statement uses.
         try:
             return [
                 source
