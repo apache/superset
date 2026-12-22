@@ -948,6 +948,8 @@ def test_reused_alias_does_not_hide_a_table(
         ("clickhouse", "countIf(globalNullIn(user_id, members))"),
         ("clickhouse", "countIf(globalNotNullIn(user_id, members))"),
         ("clickhouse", "countIf(NOTIN(user_id, members))"),
+        ("clickhouse", "countIf(notIn(user_id, sch_b.members AS m))"),
+        ("clickhouse", "countIf(globalIn(user_id, (members) AS m))"),
         ("clickhouse", "max(joinGet(sch_b.members, 'v', user_id))"),
         ("clickhouse", "max(joinGetOrNull('sch_b.members', 'v', user_id))"),
         (
@@ -1034,6 +1036,7 @@ def test_unlisted_table_refused(
         "countIf(notIn(user_id, sch_b.members))",
         "countIf(globalNotNullIn(user_id, (members)))",
         "countIf(NotIn(user_id, members))",
+        "countIf(notIn(user_id, (members AS m)))",
         "max(joinGet(sch_b.members, 'v', user_id))",
     ],
 )

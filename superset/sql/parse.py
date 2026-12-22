@@ -5123,7 +5123,7 @@ def _find_named_table_argument_reads(statement: exp.Expression) -> list[Table]:
             or not node.expressions
         ):
             continue
-        name: exp.Expression = node.expressions[0].unnest()
+        name: exp.Expression = _unwrap_argument(node.expressions[0])
         if isinstance(name, exp.Column):
             tables.append(_column_as_table(name))
         elif isinstance(name, exp.Literal) and name.is_string:
@@ -5132,6 +5132,16 @@ def _find_named_table_argument_reads(statement: exp.Expression) -> list[Table]:
         else:
             tables.append(Table(name.sql(dialect=Dialects.CLICKHOUSE)))
     return tables
+
+
+def _unwrap_argument(node: exp.Expression) -> exp.Expression:
+    """
+    Strip the parentheses and aliases around an argument, in any order, as in
+    ``(t AS a)`` or ``(t) AS a``: neither changes what ClickHouse reads it as.
+    """
+    while isinstance(node, (exp.Paren, exp.Alias)):
+        node = node.this
+    return node
 
 
 def _column_as_table(column: exp.Column) -> Table:
@@ -5150,7 +5160,7 @@ def _find_column_table_reads(statement: exp.Expression) -> list[Table]:
     or of values reads no table.
 
     The function spellings of the operator, such as ``notIn(x, t)`` and
-    ``globalIn(x, t)``, read their second argument the same way, and
+    ``globalIn(x, t)``, read their second argument the same way, aliased or not, and
     ``joinGet(t, ...)`` reads the table it names. Their names are matched in any
     case.
 
@@ -5166,7 +5176,7 @@ def _find_column_table_reads(statement: exp.Expression) -> list[Table]:
             in_names.append(node.expressions[0].unnest())
     for call in statement.find_all(exp.Anonymous):
         if call.name.lower() in CLICKHOUSE_IN_FUNCTIONS and len(call.expressions) == 2:
-            in_names.append(call.expressions[1].unnest())
+            in_names.append(_unwrap_argument(call.expressions[1]))
     columns: list[exp.Column] = [
         name for name in in_names if isinstance(name, exp.Column)
     ] + [

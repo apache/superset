@@ -9691,7 +9691,10 @@ def test_has_subquery(sql: str, engine: str, expected: bool) -> None:
         ("countIf(globalNotNullIn(x, members))", True),
         ("countIf(NOTIN(x, members))", True),
         ("countIf(`In`(x, members))", True),
+        ("countIf(notIn(x, members AS m))", True),
+        ("countIf(notIn(x, (members) AS m))", True),
         ("countIf(notIn(x, (1, 2)))", False),
+        ("countIf(notIn(x AS y, (1, 2) AS s))", False),
         ("countIf(notIn(x, [1, 2]))", False),
         ("countIf(`in`(x, 1))", False),
         ("countIf(has(x, y))", False),
@@ -11591,6 +11594,17 @@ def test_cte_in_table_function_argument_is_not_a_table() -> None:
             "(SELECT y FROM t WHERE globalIn(y, sch_b.members)))",
             {Table("members", "sch_b")},
         ),
+        # ... with an alias as well, inside or outside the parentheses
+        ("clickhouse", "SELECT countIf(notIn(x, members AS m))", {Table("members")}),
+        ("clickhouse", "SELECT countIf(notIn(x, (members AS m)))", {Table("members")}),
+        ("clickhouse", "SELECT countIf(notIn(x, (members) AS m))", {Table("members")}),
+        (
+            "clickhouse",
+            "SELECT countIf(globalIn(x, ((sch_b.members AS m) AS n)))",
+            {Table("members", "sch_b")},
+        ),
+        ("clickhouse", "SELECT max(joinGet(members AS m, 'v', x))", {Table("members")}),
+        ("clickhouse", "SELECT max(joinGet((members), 'v', x))", {Table("members")}),
         # joinGet names the table it reads as an identifier or as a string
         (
             "clickhouse",
@@ -11639,6 +11653,9 @@ def test_cte_in_table_function_argument_is_not_a_table() -> None:
         ("clickhouse", "SELECT countIf(x IN [1, 2])", set()),
         ("clickhouse", "SELECT countIf(notIn(x, (1, 2)))", set()),
         ("clickhouse", "SELECT countIf(notIn(x, (a, b)))", set()),
+        ("clickhouse", "SELECT countIf(notIn(x AS y, (1, 2) AS s))", set()),
+        ("clickhouse", "SELECT countIf(notIn(x))", set()),
+        ("clickhouse", "SELECT countIf(notIn(x, a, b))", set()),
         ("clickhouse", "SELECT countIf(globalIn(x, [1, 2]))", set()),
         ("clickhouse", "SELECT countIf(`in`(x, 'a'))", set()),
         ("clickhouse", "SELECT countIf(nullIn(x, y + 1))", set()),
