@@ -18450,6 +18450,9 @@ msgstr[1] ""
 msgid "This widget is unavailable"
 msgstr ""
 
+msgid "This widget names no chart."
+msgstr ""
+
 msgid "This widget's data couldn't be loaded."
 msgstr ""
 
