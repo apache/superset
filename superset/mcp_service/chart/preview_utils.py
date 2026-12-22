@@ -132,8 +132,8 @@ def _build_query_columns(form_data: Dict[str, Any]) -> list[str]:
     return columns_from_form_data(form_data)
 
 
-def _two_dataset_preview_error(form_data: dict[str, Any]) -> ChartError | None:
-    """Refuse a two-dataset preview that would otherwise query Dataset A only."""
+def two_dataset_preview_error(form_data: dict[str, Any]) -> ChartError | None:
+    """Refuse a two-dataset chart that MCP would otherwise serve as one result."""
     if form_data_queries_two_datasets(form_data):
         return ChartError(
             error=TWO_DATASET_SINGLE_RESULT_ERROR,
@@ -157,7 +157,7 @@ def _preview_query_form_data(
         datasource_id=dataset_id,
         datasource_type=datasource_type,
     )
-    if two_dataset_error := _two_dataset_preview_error(query_form_data):
+    if two_dataset_error := two_dataset_preview_error(query_form_data):
         return two_dataset_error
     return query_form_data
 

@@ -2196,6 +2196,8 @@ def _two_dataset_form_data_b(form_data: dict[str, Any]) -> dict[str, Any]:
         data["x_axis"] = x_axis_b
     if "adhoc_filters_b" in data:
         data["adhoc_filters"] = data.get("adhoc_filters_b") or []
+    if "time_compare_b" in data:
+        data["time_compare"] = data["time_compare_b"]
     if datasource_b := data.get("datasource_b"):
         data["datasource"] = datasource_b
     return data

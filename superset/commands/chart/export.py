@@ -21,9 +21,10 @@ from collections.abc import Iterator
 from typing import Any, Callable
 
 import yaml
+from flask_babel import _
 
 from superset.commands.annotation_layer.export import ExportAnnotationLayersCommand
-from superset.commands.chart.exceptions import ChartNotFoundError
+from superset.commands.chart.exceptions import ChartInvalidError, ChartNotFoundError
 from superset.daos.chart import ChartDAO
 from superset.commands.dataset.export import ExportDatasetsCommand
 from superset.commands.export.models import (
@@ -33,6 +34,9 @@ from superset.commands.export.models import (
 from superset.commands.tag.export import ExportTagsCommand
 from superset.connectors.sqla.models import SqlaTable
 from superset.daos.dataset import DatasetDAO
+from superset.dashboards.excel_export.multi_dataset import (
+    chart_queries_two_datasets,
+)
 from superset.models.annotations import AnnotationLayer
 from superset.models.slice import Slice
 from superset.models.helpers import skip_visibility_filter
@@ -284,6 +288,15 @@ class ExportChartsCommand(ExportModelsCommand):
         if model.id in _chart_seen:
             return
         _chart_seen.add(model.id)
+
+        if chart_queries_two_datasets(model):
+            raise ChartInvalidError(
+                _(
+                    "Charts that use two datasets cannot be exported or imported yet. "
+                    "Dataset B is stored as a numeric id and would not remap "
+                    "on another instance."
+                )
+            )
 
         yield (
             ExportChartsCommand._file_name(model),

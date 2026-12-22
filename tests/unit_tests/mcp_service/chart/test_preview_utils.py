@@ -30,7 +30,10 @@ import pytest
 from wcwidth import wcswidth
 
 from superset.mcp_service.chart import preview_utils
-from superset.mcp_service.chart.preview_utils import _canonical_preview_value
+from superset.mcp_service.chart.preview_utils import (
+    _canonical_preview_value,
+    two_dataset_preview_error,
+)
 from superset.mcp_service.chart.query_result import MAX_RESULT_VALUE_DEPTH
 from superset.mcp_service.chart.schemas import ChartError, TablePreview, VegaLitePreview
 from tests.unit_tests.mcp_service.chart.query_result_fixtures import (
@@ -774,3 +777,10 @@ def test_generate_preview_hides_semantic_provider_text() -> None:
     assert isinstance(result, ChartError)
     assert "hunter2" not in result.error
     assert "Failed to generate preview" in result.error
+
+
+def test_two_dataset_preview_error_refuses_a_two_dataset_chart() -> None:
+    error = two_dataset_preview_error({"use_secondary_dataset": True})
+    assert isinstance(error, ChartError)
+    assert "two datasets" in error.error
+    assert two_dataset_preview_error({"use_secondary_dataset": False}) is None

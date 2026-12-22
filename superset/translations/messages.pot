@@ -4065,6 +4065,9 @@ msgstr ""
 msgid "Charts per row"
 msgstr ""
 
+msgid "Charts that use two datasets cannot be exported or imported yet. Dataset B is stored as a numeric id and would not remap on another instance."
+msgstr ""
+
 msgid "Check for sorting ascending"
 msgstr ""
 
@@ -10531,6 +10534,9 @@ msgstr ""
 msgid "Matrixify"
 msgstr ""
 
+msgid "Matrixify is not available for charts that use two datasets. Turn off Matrixify or the second dataset."
+msgstr ""
+
 msgid "Max"
 msgstr ""
 
@@ -14142,6 +14148,9 @@ msgid "Samples for dataset could not be retrieved."
 msgstr ""
 
 msgid "Samples for datasource could not be retrieved."
+msgstr ""
+
+msgid "Samples show Dataset A only. This chart also queries Dataset B."
 msgstr ""
 
 msgid "Sankey Chart"
@@ -18066,6 +18075,9 @@ msgstr ""
 msgid "This JSON object is generated dynamically when clicking the save or overwrite button in the dashboard view. It is exposed here for reference and for power users who may want to alter specific parameters."
 msgstr ""
 
+msgid "This Mixed Chart needs results from both Query A and Query B. The second dataset result is missing."
+msgstr ""
+
 msgid "This Snowflake account is suspended due to a lack of payment method. Please contact your Snowflake account administrator."
 msgstr ""
 
@@ -18168,7 +18180,10 @@ msgstr ""
 msgid "This chart uses the Tree query mode, which is not enabled on this Superset instance."
 msgstr ""
 
-msgid "This chart uses two datasets. This result includes Query A only; Query B and any formula series are omitted."
+msgid "This chart uses two datasets and cannot be loaded as a single query. Open it in Explore or on a dashboard."
+msgstr ""
+
+msgid "This chart uses two datasets and cannot be served as a single result. Query A and Query B run against different datasets."
 msgstr ""
 
 msgid "This chart version can't be restored because the dataset it used has been permanently deleted. Restore a version that uses an existing dataset, or recreate the chart."

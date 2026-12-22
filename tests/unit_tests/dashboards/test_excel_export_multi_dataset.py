@@ -17,6 +17,7 @@
 from types import SimpleNamespace
 
 from superset.dashboards.excel_export.multi_dataset import (
+    chart_config_queries_two_datasets,
     chart_queries_two_datasets,
     chart_single_result_error,
     form_data_queries_two_datasets,
@@ -40,6 +41,16 @@ def test_chart_params_drive_the_two_dataset_check() -> None:
     assert chart_queries_two_datasets(chart)
     chart.params = "{"
     assert not chart_queries_two_datasets(chart)
+
+
+def test_import_export_config_detects_a_two_dataset_chart() -> None:
+    config = {
+        "params": {"use_secondary_dataset": True, "datasource_b": "2__table"},
+    }
+    assert chart_config_queries_two_datasets(config)
+    assert chart_config_queries_two_datasets({"params": json.dumps(config["params"])})
+    assert not chart_config_queries_two_datasets({"params": {"datasource": "1__table"}})
+    assert not chart_config_queries_two_datasets(None)
 
 
 def test_unstamped_two_dataset_request_is_refused() -> None:

@@ -53,9 +53,34 @@ def chart_queries_two_datasets(chart: Any) -> bool:
     return form_data_queries_two_datasets(chart_form_data(chart))
 
 
+def chart_config_form_data(config: Mapping[str, Any] | None) -> dict[str, Any]:
+    """Return an import/export chart config's form data, or an empty dict."""
+    if not isinstance(config, Mapping):
+        return {}
+    params = config.get("params") or {}
+    if isinstance(params, str):
+        try:
+            params = json.loads(params)
+        except (TypeError, ValueError):
+            params = {}
+    if not isinstance(params, dict):
+        return {}
+    return params
+
+
+def chart_config_queries_two_datasets(config: Mapping[str, Any] | None) -> bool:
+    """Return whether an import/export chart config uses two datasets."""
+    return form_data_queries_two_datasets(chart_config_form_data(config))
+
+
 TWO_DATASET_SINGLE_RESULT_ERROR = (
     "This chart uses two datasets and cannot be served as a single result. "
     "Query A and Query B run against different datasets."
+)
+
+TWO_DATASET_PORTABILITY_ERROR = (
+    "Charts that use two datasets cannot be exported or imported yet. "
+    "Dataset B is stored as a numeric id and would not remap on another instance."
 )
 
 _MIXED_TARGET_FIELD = "_mixed_target"

@@ -351,9 +351,13 @@ function hasNoRule(
   ) {
     return false;
   }
-  // Unknown dataset policy: do not skip. Dataset B may not be a chart of
-  // this dashboard, so its policy might be absent from the payload.
-  if (datasetIds.some(datasetId => !datasets.some(d => d.id === datasetId))) {
+  // Dataset B may not be used by a chart of this dashboard, so its policy might
+  // be absent from the payload. For the chart's own dataset, absent means no rule.
+  if (
+    datasetIds
+      .slice(1)
+      .some(datasetId => !datasets.some(d => d.id === datasetId))
+  ) {
     return false;
   }
   return datasetIds.every(

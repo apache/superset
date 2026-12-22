@@ -24,7 +24,10 @@ from typing import Any
 import pytest
 from pytest_mock import MockerFixture
 
-from superset.time_range_limits.enforcement import _chart_sources
+from superset.time_range_limits.enforcement import (
+    _chart_sources,
+    _two_dataset_form_data_b,
+)
 from superset.utils import json
 from tests.fixtures.time_range_enforcement import make_dataset
 
@@ -81,6 +84,23 @@ def test_two_dataset_chart_sources_use_both_datasets(
     assert sources[0].datasource.id == dataset_a.id
     assert sources[1].datasource.id == dataset_b.id
     assert sources[1].queries[0].granularity == "other_ts"
+
+
+def test_two_dataset_form_data_b_maps_query_b_time_compare() -> None:
+    mapped = _two_dataset_form_data_b(
+        {
+            "x_axis": "ds",
+            "x_axis_b": "other_ts",
+            "time_compare": ["1 year ago"],
+            "time_compare_b": ["2 years ago"],
+            "datasource": "7__table",
+            "datasource_b": "8__table",
+        }
+    )
+
+    assert mapped["time_compare"] == ["2 years ago"]
+    assert mapped["x_axis"] == "other_ts"
+    assert mapped["datasource"] == "8__table"
 
 
 def test_two_dataset_chart_without_dataset_b_cannot_be_checked(

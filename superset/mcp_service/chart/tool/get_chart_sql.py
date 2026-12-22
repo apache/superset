@@ -34,10 +34,6 @@ if TYPE_CHECKING:
 from superset.charts.data.form_data import set_query_context_form_data
 from superset.commands.exceptions import CommandException
 from superset.commands.explore.form_data.parameters import CommandParameters
-from superset.dashboards.excel_export.multi_dataset import (
-    form_data_queries_two_datasets,
-    TWO_DATASET_SINGLE_RESULT_ERROR,
-)
 from superset.exceptions import SupersetException, SupersetSecurityException
 from superset.extensions import event_logger
 from superset.mcp_service.chart.chart_helpers import (
@@ -51,6 +47,7 @@ from superset.mcp_service.chart.chart_helpers import (
     resolve_metrics_and_groupby,
 )
 from superset.mcp_service.chart.chart_utils import validate_chart_dataset
+from superset.mcp_service.chart.preview_utils import two_dataset_preview_error
 from superset.mcp_service.chart.query_result import (
     _bounded_utf8_length,
     MAX_QUERY_RESULT_VALUE_BYTES,
@@ -656,16 +653,6 @@ def _chart_sql_access_error() -> ChartError | None:
     return None
 
 
-def _two_dataset_sql_error(form_data: dict[str, Any]) -> ChartError | None:
-    """Refuse SQL for a chart whose Query A and Query B use different datasets."""
-    if form_data_queries_two_datasets(form_data):
-        return ChartError(
-            error=TWO_DATASET_SINGLE_RESULT_ERROR,
-            error_type="Unsupported",
-        )
-    return None
-
-
 async def _chart_sql_form_data(
     chart: "Slice",
     form_data_key: str | None,
@@ -687,7 +674,7 @@ async def _chart_sql_form_data(
     effective_form_data, using_unsaved_state = _resolve_effective_form_data(
         chart, form_data_key
     )
-    if two_dataset_error := _two_dataset_sql_error(effective_form_data):
+    if two_dataset_error := two_dataset_preview_error(effective_form_data):
         return two_dataset_error
     return effective_form_data, using_unsaved_state
 
@@ -822,7 +809,7 @@ async def _handle_unsaved_chart_sql(
                 error="Cached form_data is not a valid JSON object.",
                 error_type="ParseError",
             )
-        if two_dataset_error := _two_dataset_sql_error(form_data):
+        if two_dataset_error := two_dataset_preview_error(form_data):
             return two_dataset_error
 
         try:

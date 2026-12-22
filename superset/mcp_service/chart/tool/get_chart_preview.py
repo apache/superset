@@ -37,10 +37,6 @@ from superset_core.mcp.decorators import tool, ToolAnnotations
 
 from superset import security_manager
 from superset.commands.exceptions import CommandException
-from superset.dashboards.excel_export.multi_dataset import (
-    form_data_queries_two_datasets,
-    TWO_DATASET_SINGLE_RESULT_ERROR,
-)
 from superset.exceptions import (
     OAuth2Error,
     OAuth2RedirectError,
@@ -74,6 +70,7 @@ from superset.mcp_service.chart.preview_utils import (
     plugin_table_preview,
     plugin_unsupported_preview,
     plugin_vega_lite_preview,
+    two_dataset_preview_error,
 )
 from superset.mcp_service.chart.query_result import (
     first_query_data,
@@ -258,16 +255,6 @@ def _build_chart_description(chart: ChartLike) -> str:
     return base
 
 
-def _two_dataset_preview_error(form_data: dict[str, Any]) -> ChartError | None:
-    """Refuse a preview that would query a two-dataset chart as one result."""
-    if form_data_queries_two_datasets(form_data):
-        return ChartError(
-            error=TWO_DATASET_SINGLE_RESULT_ERROR,
-            error_type="Unsupported",
-        )
-    return None
-
-
 class PreviewFormatStrategy:
     """Base class for preview format strategies."""
 
@@ -374,7 +361,7 @@ class ASCIIPreviewStrategy(PreviewFormatStrategy):
         form_data = self._canonical_form_data(
             utils_json.loads(self.chart.params) if self.chart.params else {}
         )
-        if two_dataset_error := _two_dataset_preview_error(form_data):
+        if two_dataset_error := two_dataset_preview_error(form_data):
             return two_dataset_error
 
         logger.info("Chart form_data keys: %s", list(form_data.keys()))
@@ -485,7 +472,7 @@ class TablePreviewStrategy(PreviewFormatStrategy):
             form_data = self._canonical_form_data(
                 utils_json.loads(self.chart.params) if self.chart.params else {}
             )
-            if two_dataset_error := _two_dataset_preview_error(form_data):
+            if two_dataset_error := two_dataset_preview_error(form_data):
                 return two_dataset_error
 
             if self.chart.datasource_id is None:
@@ -623,7 +610,7 @@ class VegaLitePreviewStrategy(PreviewFormatStrategy):
                 form_data = self._canonical_form_data(
                     utils_json.loads(self.chart.params) if self.chart.params else {}
                 )
-            if two_dataset_error := _two_dataset_preview_error(form_data):
+            if two_dataset_error := two_dataset_preview_error(form_data):
                 return two_dataset_error
 
             query_context = build_query_context_from_form_data(

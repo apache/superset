@@ -518,8 +518,8 @@ function createSecondaryDatasetRows(): ControlSetRow[] {
               ? [validateNonEmpty]
               : [],
           }),
-          visibility: ({ controls }: ControlPanelsContainerProps) =>
-            Boolean(controls?.[USE_SECONDARY_DATASET]?.value),
+          visibility: (props: ControlPanelsContainerProps) =>
+            isSecondaryDatasetEnabled(props),
         },
       },
     ],
