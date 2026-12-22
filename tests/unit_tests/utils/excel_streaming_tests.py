@@ -398,10 +398,24 @@ def test_add_summary_sheet_with_sheet_links(tmp_path: Path) -> None:
 
     sheets = _read_workbook(path)
     assert "Export Summary" in sheets
-    summary_rows = sheets["Export Summary"]
-    assert summary_rows[0] == ["Exported at (UTC): 2026-12-15 00:00:00 UTC"]
-    assert summary_rows[2] == ["Chart", "Sheet", "Rows"]
-    assert summary_rows[3][0] == "Quarterly Revenue: Men's Clothing"
-    assert summary_rows[3][2] == 2
-    assert summary_rows[4][0] == "Chart Image"
-    assert summary_rows[4][2] == "image"
+    # The table of contents makes the sheet three columns wide, so every row
+    # read back is padded to three cells.
+    assert sheets["Export Summary"] == [
+        ["Exported at (UTC): 2026-12-15 00:00:00 UTC", None, None],
+        [None, None, None],
+        ["Chart", "Sheet", "Rows"],
+        [
+            "Quarterly Revenue: Men's Clothing",
+            "Quarterly Revenue_ Men's Clothi",
+            2,
+        ],
+        ["Chart Image", "Chart Image", "image"],
+    ]
+
+    # Each title links to its sheet, with the apostrophe in the name doubled.
+    openpyxl = pytest.importorskip("openpyxl")
+    workbook = openpyxl.load_workbook(path)
+    summary = workbook["Export Summary"]
+    assert summary["A4"].hyperlink.location == "'Quarterly Revenue_ Men''s Clothi'!A1"
+    assert summary["A5"].hyperlink.location == "'Chart Image'!A1"
+    workbook.close()

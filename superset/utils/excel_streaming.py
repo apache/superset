@@ -309,7 +309,11 @@ class StreamingXlsxWriter:
                     row_idx,
                     0,
                     f"internal:'{escaped_sheet}'!A1",
-                    string=str(_sanitize_cell(title)),
+                    string=re.sub(
+                        r"[\x00-\x08\x0b\x0c\x0e-\x1f]",
+                        "",
+                        str(_sanitize_cell(title)),
+                    ),
                 )
                 worksheet.write_string(row_idx, 1, target_sheet)
                 if row_count is None:
