@@ -66,7 +66,7 @@ def test_favorite_status_returns_typed_503_on_statement_timeout(
         ),
     )
 
-    response = client.get("/api/v1/chart/favorite_status/?q=(ids:!(1))")
+    response = client.get("/api/v1/chart/favorite_status/?q=!(1)")
 
     assert response.status_code == 503
     body = json.loads(response.data)

@@ -885,7 +885,9 @@ def test_get_data_response_redacts_a_real_engine_error_for_guests(
     )
 
 
-def test_data_returns_typed_503_on_statement_timeout(app: SupersetApp) -> None:
+def test_data_returns_typed_503_on_statement_timeout(
+    client: Any, full_api_access: None
+) -> None:
     """A statement-timeout `OperationalError` raised while building the data
     response (e.g. a slow row-level-access predicate re-raised as a
     metadata-DB fault by ``_get_data_response``'s own ``DBAPIError`` handling)
@@ -894,27 +896,16 @@ def test_data_returns_typed_503_on_statement_timeout(app: SupersetApp) -> None:
     """
     from sqlalchemy.exc import OperationalError
 
-    api = ChartDataRestApi()
-    query_context = MagicMock()
-    command = MagicMock()
+    body = {
+        "datasource": {"id": 1, "type": "table"},
+        "queries": [],
+        "result_format": "json",
+        "result_type": "full",
+    }
 
     with (
-        app.test_request_context(
-            "/api/v1/chart/data",
-            method="POST",
-            json={"datasource": {"id": 1, "type": "table"}, "queries": []},
-        ),
-        patch.object(
-            ChartDataRestApi,
-            "_create_query_context_from_form",
-            return_value=query_context,
-        ),
-        patch.object(ChartDataCommand, "validate", return_value=None),
-        patch.object(ChartDataRestApi, "_should_run_async", return_value=False),
-        patch(
-            "superset.charts.data.api.ChartDataCommand",
-            return_value=command,
-        ),
+        patch("superset.daos.datasource.DatasourceDAO.get_datasource"),
+        patch("superset.charts.data.api.ChartDataCommand"),
         patch.object(
             ChartDataRestApi,
             "_get_data_response",
@@ -925,7 +916,7 @@ def test_data_returns_typed_503_on_statement_timeout(app: SupersetApp) -> None:
             ),
         ),
     ):
-        response = api.data()
+        response = client.post("/api/v1/chart/data", json=body)
 
     assert response.status_code == 503
 
