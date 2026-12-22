@@ -968,6 +968,145 @@ class TestTagApi(InsertChartMixin, SupersetTestCase):
             ).delete(synchronize_session=False)
             db.session.commit()
 
+    def test_put_tag_unchanged_details_by_another_user(self):
+        """
+        Tag API: a user who did not create a tag may resubmit its name and
+        description unchanged (as the Edit Tag modal does) to edit their own
+        associations, but may not change either field.
+        """
+        tag = Tag(
+            name="put_details_kept",
+            description="admin description",
+            type=TagType.custom,
+            created_by_fk=self.get_user(ADMIN_USERNAME).id,
+        )
+        db.session.add(tag)
+        db.session.commit()
+        tag_id = tag.id
+
+        try:
+            self.login(GAMMA_USERNAME)
+            payload = {
+                "name": "put_details_kept",
+                "description": "admin description",
+                "objects_to_tag": [],
+            }
+            rv = self.client.put(f"api/v1/tag/{tag_id}", json=payload)
+            assert rv.status_code == 200
+            assert rv.json == {"id": tag_id, "result": payload}
+
+            rv = self.client.put(
+                f"api/v1/tag/{tag_id}",
+                json={**payload, "description": "gamma description"},
+            )
+            assert rv.status_code == 422
+            assert rv.json == {
+                "message": {"tags": ["Access denied to tag put_details_kept"]}
+            }
+
+            db.session.expire_all()
+            unchanged = db.session.query(Tag).filter(Tag.id == tag_id).one()
+            assert unchanged.name == "put_details_kept"
+            assert unchanged.description == "admin description"
+        finally:
+            db.session.query(Tag).filter(Tag.id == tag_id).delete()
+            db.session.commit()
+
+    def test_put_tag_duplicate_name(self):
+        """
+        Tag API: renaming a tag to a name that is taken returns a 422.
+        """
+        self.login(ADMIN_USERNAME)
+        first = Tag(name="put_duplicate_first", type=TagType.custom)
+        second = Tag(name="put_duplicate_second", type=TagType.custom)
+        db.session.add_all([first, second])
+        db.session.commit()
+        first_id, second_id = first.id, second.id
+
+        try:
+            rv = self.client.put(
+                f"api/v1/tag/{second_id}", json={"name": "put_duplicate_first"}
+            )
+            assert rv.status_code == 422
+            assert rv.json == {"message": "Tag could not be updated."}
+            db.session.expire_all()
+            assert (
+                db.session.query(Tag).filter(Tag.id == second_id).one().name
+                == "put_duplicate_second"
+            )
+        finally:
+            db.session.query(Tag).filter(Tag.id.in_([first_id, second_id])).delete(
+                synchronize_session=False
+            )
+            db.session.commit()
+
+    def test_post_tag_existing_name_keeps_description(self):
+        """
+        Tag API: posting a name that already exists reuses the tag. Its
+        description changes only for an admin or the tag's creator, on both
+        ``POST /api/v1/tag/`` and ``POST /api/v1/tag/bulk_create``.
+        """
+        tag = Tag(
+            name="post_details_kept",
+            description="admin description",
+            type=TagType.custom,
+            created_by_fk=self.get_user(ADMIN_USERNAME).id,
+        )
+        db.session.add(tag)
+        db.session.commit()
+        tag_id = tag.id
+
+        def description() -> str:
+            db.session.expire_all()
+            return db.session.query(Tag).filter(Tag.id == tag_id).one().description
+
+        try:
+            self.login(GAMMA_USERNAME)
+            rv = self.client.post(
+                "api/v1/tag/",
+                json={"name": "post_details_kept", "description": "gamma description"},
+            )
+            assert rv.status_code == 201
+            assert description() == "admin description"
+
+            rv = self.client.post(
+                "api/v1/tag/bulk_create",
+                json={"tags": [{"name": "post_details_kept"}]},
+            )
+            assert rv.status_code == 200
+            assert description() == "admin description"
+
+            self.logout()
+            self.login(ADMIN_USERNAME)
+            rv = self.client.post(
+                "api/v1/tag/",
+                json={"name": "post_details_kept", "description": "new description"},
+            )
+            assert rv.status_code == 201
+            assert description() == "new description"
+
+            # Without a description in the request, the admin (who is also
+            # the creator here) keeps the existing one on all three routes.
+            rv = self.client.post(
+                "api/v1/tag/bulk_create",
+                json={"tags": [{"name": "post_details_kept"}]},
+            )
+            assert rv.status_code == 200
+            assert description() == "new description"
+
+            rv = self.client.post("api/v1/tag/", json={"name": "post_details_kept"})
+            assert rv.status_code == 201
+            assert description() == "new description"
+
+            rv = self.client.put(
+                f"api/v1/tag/{tag_id}", json={"name": "post_details_kept"}
+            )
+            assert rv.status_code == 200
+            assert description() == "new description"
+        finally:
+            db.session.query(Tag).filter(Tag.id == tag_id).delete()
+            db.session.commit()
+
     def test_put_tag_unknown_object_type(self):
         """
         Tag API: an unknown object type in ``objects_to_tag`` returns a 422

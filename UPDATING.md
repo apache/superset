@@ -29,15 +29,29 @@ assists people when migrating to a new version.
   queries, datasets or charts that wrote `%%` to get a single `%` (for example
   `FORMAT_DATE('%%Y', d)`) should change it to `%`.
 - `PUT /api/v1/tag/<pk>` (and the Edit Tag modal, which calls it) now follows
-  the same rules as tag deletion. Through this endpoint, a custom tag can be
-  changed only by an admin or by the user who created it: anyone else used to
-  get a `200` and now gets a `422` with an `Access denied to tag <name>`
-  message. System tags (`type:*`, `editor:*`, `favorited_by:*`) are refused
-  with a `422` for everyone, admins included. A custom tag with no recorded creator (an empty
-  `created_by_fk`) can be changed only by an admin. A missing tag id returns `404`
-  rather than `500`, and an unknown object type in `objects_to_tag` returns a
-  `422` that names each bad value. Integrations that edit tags with a non-admin
-  service account should use the account that created the tags, or an admin.
+  the same rules as tag deletion for a tag's name and description. Only an
+  admin or the user who created a custom tag can change them: anyone else
+  used to get a `200` and now gets a `422` with an `Access denied to tag
+  <name>` message. Other users can still send the name and description
+  unchanged to add or remove their own objects, which are checked per object
+  as before. System tags (`type:*`, `editor:*`, `favorited_by:*`) are refused
+  with a `422` for everyone, admins included. On a custom tag with no recorded
+  creator (an empty `created_by_fk`), only an admin can change the name or
+  description. A missing tag id returns `404` rather than `500`, an unknown
+  object type in `objects_to_tag` returns a `422` that names each bad value, and a
+  database error such as renaming to a name that is taken returns a `422`
+  rather than a `500`. Integrations that rename or re-describe tags with a
+  non-admin service account should use the account that created the tags, or
+  an admin.
+- `POST /api/v1/tag/` and `POST /api/v1/tag/bulk_create` with the name of a
+  tag that already exists still reuse that tag and attach the listed objects,
+  but they now change its description only for an admin or the tag's creator.
+  For anyone else the request succeeds as before and the existing description
+  is kept. A request that leaves `description` out no longer clears it, on
+  those two routes and on `PUT /api/v1/tag/<pk>`: send `"description": null`
+  (or an empty string) to clear it. A new tag created through `bulk_create`
+  without a description gets an empty one, like one created through
+  `POST /api/v1/tag/`, rather than null.
 - Import failures on the chart, dataset, database and saved-query
   `/api/v1/*/import/` endpoints, and for annotation layers imported as part of
   one of those bundles, are reported the way dashboard imports have been since
