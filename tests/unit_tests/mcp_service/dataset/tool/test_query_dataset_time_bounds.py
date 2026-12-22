@@ -29,7 +29,7 @@ import importlib
 from collections.abc import Generator, Iterator
 from contextlib import contextmanager
 from datetime import datetime
-from typing import Any
+from typing import Any, cast
 from unittest.mock import Mock, patch
 
 import pytest
@@ -38,6 +38,7 @@ from fastmcp import Client
 from superset.connectors.sqla.models import SqlaTable, SqlMetric, TableColumn
 from superset.mcp_service.app import mcp
 from superset.models.core import Database
+from superset.superset_typing import QueryObjectDict
 from superset.utils import json
 from superset.utils.date_parser import get_since_until
 from tests.unit_tests.mcp_service.chart.query_result_fixtures import (
@@ -111,7 +112,11 @@ def _engine(dataset: SqlaTable) -> Iterator[list[str]]:
             "columns": query["columns"],
             "row_limit": query["row_limit"],
         }
-        compiled.append(dataset.get_query_str_extended(query_obj, mutate=False).sql)
+        compiled.append(
+            dataset.get_query_str_extended(
+                cast(QueryObjectDict, query_obj), mutate=False
+            ).sql
+        )
         result = chart_data_command_result([{"region": "east", "count": 3}])
         payload = result["queries"][0]
         payload["from_dttm"], payload["to_dttm"] = from_dttm, to_dttm

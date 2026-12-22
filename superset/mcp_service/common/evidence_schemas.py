@@ -23,9 +23,9 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
-FILTER_APPLIED = "applied"
-FILTER_REJECTED = "rejected"
-FILTER_UNRESOLVED = "unresolved"
+FILTER_APPLIED: Literal["applied"] = "applied"
+FILTER_REJECTED: Literal["rejected"] = "rejected"
+FILTER_UNRESOLVED: Literal["unresolved"] = "unresolved"
 
 
 class FilterStatus(BaseModel):

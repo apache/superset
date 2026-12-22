@@ -396,11 +396,10 @@ def _resolve_row_probe(
         statement.row_count = limit
         statement.truncated = True
         return True
-    sql_max_row = _sql_max_row()
     # The executor caps the SQL at min(probe limit, SQL_MAX_ROW). When the
     # server cap is at or below the caller's limit it absorbs the probe row.
     reachable = limit + 1 if probed else limit
-    if sql_max_row is not None:
+    if (sql_max_row := _sql_max_row()) is not None:
         reachable = min(reachable, sql_max_row)
     if reachable <= limit and rows >= reachable:
         return None

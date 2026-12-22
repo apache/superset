@@ -1048,7 +1048,8 @@ def _chart_scopes(conf: dict[str, Any], dashboard: Any) -> list[FilterChartScope
     charts = getattr(dashboard, "slices", None)
     if not isinstance(charts, (list, tuple)):
         charts = []
-    scope = conf.get("scope") if isinstance(conf.get("scope"), dict) else {}
+    raw_scope = conf.get("scope")
+    scope: dict[str, Any] = raw_scope if isinstance(raw_scope, dict) else {}
     excluded = set(scope.get("excluded") or [])
     scopes: list[FilterChartScope] = []
     for chart in sorted(charts, key=lambda slc: slc.id):
