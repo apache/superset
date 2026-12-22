@@ -46,6 +46,14 @@ _SAVED_METRIC = {
 }
 _UNSAVED_COLUMN = {"expressionType": "SQL", "sqlExpression": "ssn", "label": "x"}
 _UNSAVED_METRIC = {"expressionType": "SQL", "sqlExpression": "MAX(ssn)", "label": "m"}
+#: A simple metric as the frontend sends it: ``sqlExpression`` is null.
+_SIMPLE_METRIC = {
+    "expressionType": "SIMPLE",
+    "aggregate": "SUM",
+    "column": {"column_name": "num"},
+    "sqlExpression": None,
+    "label": "SUM(num)",
+}
 
 
 def _request(
@@ -55,6 +63,7 @@ def _request(
     metrics: Optional[list[Any]] = None,
     orderby: Optional[list[Any]] = None,
     series_limit_metric: Any = None,
+    filter: Optional[list[Any]] = None,  # noqa: A002
     charts: Optional[list[Any]] = None,
     form_data: Optional[dict[str, Any]] = None,
 ) -> Any:
@@ -65,7 +74,7 @@ def _request(
         orderby=orderby or [],
         series_limit_metric=series_limit_metric,
         extras={},
-        filter=[],
+        filter=filter or [],
     )
     qc = _chartless_extras_ctx(
         mocker,
@@ -156,6 +165,11 @@ def test_dataset_columns_and_count_need_no_dashboard(mocker: MockerFixture) -> N
             ]
         },
         {"metrics": [{"expressionType": "SIMPLE", "aggregate": "MAX", "column": {}}]},
+        {"metrics": [_SIMPLE_METRIC]},
+        {"orderby": [[_SIMPLE_METRIC, False]]},
+        {"series_limit_metric": _SIMPLE_METRIC},
+        {"columns": [{"label": "name", "sqlExpression": None}]},
+        {"columns": ["name"], "filter": [{"col": {"sqlExpression": None}}]},
     ],
 )
 def test_saved_or_plain_terms_allowed(

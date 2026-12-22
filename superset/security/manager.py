@@ -2545,6 +2545,9 @@ def _query_sql_terms(query: Any) -> list[Any]:
     string, which is compiled as SQL unless it names a dataset column. Metric,
     order-by and filter-column strings are references (to a column, verbose
     name, metric or ad hoc column label) that the query resolves or refuses.
+    A null ``sqlExpression``, which simple metrics and columns carry, holds no
+    SQL and is read like a missing one; any other non-string value is returned
+    so the caller refuses it.
     """
     string_positions = [
         *(getattr(query, "columns", None) or []),
@@ -2567,7 +2570,7 @@ def _query_sql_terms(query: Any) -> list[Any]:
     return [
         term["sqlExpression"]
         for term in [*string_positions, *named_positions]
-        if isinstance(term, dict) and "sqlExpression" in term
+        if isinstance(term, dict) and term.get("sqlExpression") is not None
     ] + [term for term in string_positions if isinstance(term, str) and term]
 
 
