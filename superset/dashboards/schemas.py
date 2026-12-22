@@ -857,10 +857,12 @@ class TimeRangeAdjustmentsImportErrorSchema(Schema):
 class DashboardPutSchema(
     TimeRangeLimitsMixin, DiscardIsManagedExternallyMixin, BaseDashboardSchema
 ):
+    # Whitespace-only titles are not rejected here, for the same reason as css
+    # below: UpdateDashboardCommand checks the title only when it changes.
     dashboard_title = fields.String(
         metadata={"description": dashboard_title_description},
         allow_none=True,
-        validate=[Length(0, 500), validate_dashboard_title],
+        validate=Length(0, 500),
     )
     description = fields.String(
         metadata={"description": description_description},

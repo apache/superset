@@ -461,7 +461,6 @@ def test_export_status_is_never_cached(
     "method, path, command_name",
     [
         ("post", "/api/v1/dashboard/", "CreateDashboardCommand"),
-        ("put", "/api/v1/dashboard/1", "UpdateDashboardCommand"),
         ("post", "/api/v1/dashboard/1/copy/", "CopyDashboardCommand"),
     ],
 )
@@ -474,7 +473,7 @@ def test_dashboard_api_rejects_whitespace_title_before_running_command(
     mock_dashboard: MagicMock,
     mocker: MockerFixture,
 ) -> None:
-    """All three routes return a complete field error before attempting a write."""
+    """Create and copy return a complete field error before attempting a write."""
     command = mocker.patch(f"superset.dashboards.api.{command_name}")
     mocker.patch(
         "superset.dashboards.api.DashboardDAO.get_by_id_or_slug",
