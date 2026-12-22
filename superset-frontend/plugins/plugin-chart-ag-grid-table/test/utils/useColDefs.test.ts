@@ -1306,3 +1306,48 @@ test('valueGetter handles missing node or rowIndex gracefully', () => {
   expect(serverGetter({})).toBe(2 * 5 + 1);
   expect(serverGetter({ node: {} })).toBe(11);
 });
+
+test('a Cell bars rule gets a value range even with the general cell bars toggle off', () => {
+  const salesCol = makeColumn({
+    key: 'sales',
+    label: 'Sales',
+    dataType: GenericDataType.Numeric,
+    isNumeric: true,
+    isMetric: true,
+  });
+  const otherCol = makeColumn({
+    key: 'other',
+    label: 'Other',
+    dataType: GenericDataType.Numeric,
+    isNumeric: true,
+    isMetric: true,
+  });
+  const cellBarFormatter = {
+    column: 'sales',
+    objectFormatting: ObjectFormattingEnum.CELL_BAR,
+    getColorFromValue: () => '#FF0000',
+  };
+
+  const { result } = renderHook(
+    () =>
+      useColDefs({
+        ...defaultProps,
+        showCellBars: false,
+        columns: [salesCol, otherCol],
+        data: [
+          { sales: 10, other: 1 },
+          { sales: '40', other: 2 },
+        ],
+        columnColorFormatters: [cellBarFormatter],
+      }),
+    { wrapper: defaultThemeWrapper },
+  );
+
+  const [salesDef, otherDef] = result.current;
+  expect(salesDef.cellRendererParams.cellBarFormatters).toEqual([
+    cellBarFormatter,
+  ]);
+  expect(salesDef.cellRendererParams.cellBarValueRange).toEqual([10, 40]);
+  expect(otherDef.cellRendererParams.cellBarFormatters).toEqual([]);
+  expect(otherDef.cellRendererParams.cellBarValueRange).toBeNull();
+});

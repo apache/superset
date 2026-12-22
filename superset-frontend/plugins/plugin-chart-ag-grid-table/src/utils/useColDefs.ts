@@ -41,6 +41,8 @@ import {
   nestColDefsInHeaderGroups,
   type HeaderGroupConfig,
   ConditionalFormattingConfig,
+  ObjectFormattingEnum,
+  parseNumericValue,
 } from '@superset-ui/chart-controls';
 import { extent as d3Extent, max as d3Max } from 'd3-array';
 import {
@@ -102,10 +104,12 @@ function getValueRange(
   key: string,
   alignPositiveNegative: boolean,
   data: InputData[],
+  coerceNumeric = false,
 ) {
   const nums = data
     .map(row => {
       const raw = row[key];
+      if (coerceNumeric) return parseNumericValue(raw);
       return raw instanceof Number ? raw.valueOf() : raw;
     })
     .filter(
@@ -338,6 +342,33 @@ export const useColDefs = ({
         (isMetric || isRawRecords || isPercentMetric) &&
         getValueRange(originalKey, alignPN || alignPositiveNegative, data);
 
+      // A "Cell bars" conditional-formatting rule draws its own bar on the
+      // cells it matches, whether or not the general "Show cell bars" toggle
+      // is on. Its range parses numeric strings ("1.00") the same way the
+      // renderer does, so the bar is measured against the values it draws.
+      const cellBarFormatters = Array.isArray(columnColorFormatters)
+        ? columnColorFormatters.filter(formatter => {
+            if (formatter.objectFormatting !== ObjectFormattingEnum.CELL_BAR) {
+              return false;
+            }
+            const target = formatter.columnFormatting || formatter.column;
+            if (target === ObjectFormattingEnum.ENTIRE_ROW) return false;
+            const targetKey = isMainComparisonKey(target)
+              ? stripMainComparisonPrefix(target)
+              : target;
+            return targetKey === colId;
+          })
+        : [];
+      const cellBarValueRange =
+        cellBarFormatters.length > 0
+          ? getValueRange(
+              originalKey,
+              alignPN || alignPositiveNegative,
+              data,
+              true,
+            )
+          : null;
+
       const filter = getFilterType(col);
 
       return {
@@ -450,6 +481,8 @@ export const useColDefs = ({
                 col,
                 basicColorFormatters,
                 valueRange,
+                cellBarFormatters,
+                cellBarValueRange,
                 alignPositiveNegative: alignPN || alignPositiveNegative,
                 colorPositiveNegative,
               },

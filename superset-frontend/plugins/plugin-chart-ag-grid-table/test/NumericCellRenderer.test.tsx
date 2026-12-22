@@ -27,7 +27,10 @@ import {
   ThemeProvider,
 } from '@apache-superset/core/theme';
 import { colord } from 'colord';
-import { ColorSchemeEnum } from '@superset-ui/chart-controls';
+import {
+  ColorSchemeEnum,
+  ObjectFormattingEnum,
+} from '@superset-ui/chart-controls';
 import { NumericCellRenderer } from '../src/renderers/NumericCellRenderer';
 
 const renderCell = (horizontalAlign?: string) => {
@@ -175,4 +178,85 @@ test('positive/negative bars keep their tint for non-hex theme colors', () => {
 
   expect(bar(10)).toHaveStyle({ backgroundColor: 'rgba(0, 170, 0, 0.314)' });
   expect(bar(-10)).toHaveStyle({ backgroundColor: 'rgba(200, 0, 0, 0.314)' });
+});
+
+const renderCellBarRuleCell = (
+  value: number | string,
+  overrides: Record<string, unknown> = {},
+) => {
+  const params = {
+    value,
+    valueFormatted: String(value),
+    node: { rowPinned: undefined, rowIndex: 0, data: { sales: value } },
+    hasBasicColorFormatters: false,
+    basicColorFormatters: [],
+    col: { key: 'sales', isNumeric: true, config: {} },
+    valueRange: null,
+    alignPositiveNegative: false,
+    colorPositiveNegative: false,
+    cellBarFormatters: [
+      {
+        column: 'sales',
+        objectFormatting: ObjectFormattingEnum.CELL_BAR,
+        getColorFromValue: (v: number) => (v > 50 ? '#FF0000' : undefined),
+      },
+    ],
+    cellBarValueRange: [0, 200],
+    ...overrides,
+  } as unknown as Parameters<typeof NumericCellRenderer>[0];
+  return render(<NumericCellRenderer {...params} />);
+};
+
+test('a Cell bars rule draws a bar on the cells it matches', () => {
+  const { container } = renderCellBarRuleCell(100);
+  const bar = container.firstElementChild?.firstElementChild as HTMLElement;
+  expect(bar).toHaveStyle({ width: '50%', left: '0%' });
+  expect(bar).toHaveStyle({ backgroundColor: 'rgba(255, 0, 0, 0.6)' });
+  expect(screen.getByText('100')).toBeInTheDocument();
+});
+
+test('a Cell bars rule draws nothing on the cells it does not match', () => {
+  const { container } = renderCellBarRuleCell(10);
+  expect(container.firstElementChild?.children).toHaveLength(1);
+  expect(container.firstElementChild?.firstElementChild).toHaveTextContent(
+    '10',
+  );
+});
+
+test('a Cell bars rule reads a numeric string as a magnitude', () => {
+  const { container } = renderCellBarRuleCell('150.00', {
+    cellBarFormatters: [
+      {
+        column: 'sales',
+        objectFormatting: ObjectFormattingEnum.CELL_BAR,
+        operator: '>',
+        targetValue: 50,
+        getColorFromValue: (v: unknown) =>
+          typeof v === 'number' && v > 50 ? '#FF0000' : undefined,
+      },
+    ],
+  });
+  const bar = container.firstElementChild?.firstElementChild as HTMLElement;
+  expect(bar).toHaveStyle({ width: '75%' });
+});
+
+test('a Cell bars rule with a second condition is matched against the row', () => {
+  const { container } = renderCellBarRuleCell(100, {
+    node: {
+      rowPinned: undefined,
+      rowIndex: 0,
+      data: { sales: 100, region: 'EU' },
+    },
+    cellBarFormatters: [
+      {
+        column: 'sales',
+        objectFormatting: ObjectFormattingEnum.CELL_BAR,
+        getColorFromValue: () => undefined,
+        getColorFromRow: (row: Record<string, unknown>) =>
+          row.region === 'EU' ? '#FF0000' : undefined,
+      },
+    ],
+  });
+  const bar = container.firstElementChild?.firstElementChild as HTMLElement;
+  expect(bar).toHaveStyle({ width: '50%' });
 });

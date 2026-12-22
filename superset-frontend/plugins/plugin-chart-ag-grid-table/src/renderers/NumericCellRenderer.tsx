@@ -23,10 +23,20 @@ import {
 } from '@apache-superset/core/theme';
 import { colord, extend } from 'colord';
 import namesPlugin from 'colord/plugins/names';
-import { ColorSchemeEnum } from '@superset-ui/chart-controls';
+import {
+  ColorFormatters,
+  ColorSchemeEnum,
+  comparesNumerically,
+  parseNumericValue,
+} from '@superset-ui/chart-controls';
+import { DataRecord, forceHexAlpha } from '@superset-ui/core';
 import { CustomCellRendererProps } from '@superset-ui/core/components/ThemedAgGridReact';
 import { BasicColorFormatterType, InputColumn, ValueRange } from '../types';
 import getRowBasicColorFormatter from '../utils/getRowBasicColorFormatter';
+import {
+  isMainComparisonKey,
+  stripMainComparisonPrefix,
+} from '../utils/mainComparison';
 
 const StyledTotalCell = styled.div`
   ${() => `
@@ -146,6 +156,45 @@ function cellBackground({
     .toRgbString();
 }
 
+const resolveColumnKey = (columnKey: string) =>
+  isMainComparisonKey(columnKey)
+    ? stripMainComparisonPrefix(columnKey)
+    : columnKey;
+
+/**
+ * The color a "Cell bars" conditional-formatting rule paints this cell with,
+ * or undefined when no rule matches it. Later rules win, as they do for
+ * background and text color rules.
+ */
+function cellBarRuleColor(
+  formatters: ColorFormatters | undefined,
+  value: unknown,
+  row: DataRecord | undefined,
+) {
+  let color: string | undefined;
+  formatters?.forEach(formatter => {
+    let result: string | undefined;
+    if (formatter.getColorFromRow) {
+      result = row ? formatter.getColorFromRow(row) : undefined;
+    } else {
+      // A rule whose formatting target is another column reads its own
+      // (source) column's value from the row.
+      let valueToFormat = formatter.columnFormatting
+        ? row?.[resolveColumnKey(formatter.column)]
+        : value;
+      if (comparesNumerically(formatter)) {
+        valueToFormat = parseNumericValue(valueToFormat) ?? valueToFormat;
+      }
+      result =
+        valueToFormat || valueToFormat === 0
+          ? formatter.getColorFromValue(valueToFormat as number)
+          : undefined;
+    }
+    if (result) color = result;
+  });
+  return color;
+}
+
 /**
  * Map a time-comparison arrow color (a ColorSchemeEnum value) to the theme's
  * success / error color, so it reads in both light and dark mode.
@@ -170,6 +219,8 @@ export const NumericCellRenderer = (
       [Key: string]: BasicColorFormatterType;
     }[];
     valueRange: ValueRange;
+    cellBarFormatters?: ColorFormatters;
+    cellBarValueRange?: ValueRange;
     alignPositiveNegative: boolean;
     colorPositiveNegative: boolean;
   },
@@ -182,6 +233,8 @@ export const NumericCellRenderer = (
     col,
     basicColorFormatters,
     valueRange,
+    cellBarFormatters,
+    cellBarValueRange,
     alignPositiveNegative,
     colorPositiveNegative,
   } = params;
@@ -205,6 +258,34 @@ export const NumericCellRenderer = (
 
   const alignment =
     col?.config?.horizontalAlign || (col?.isNumeric ? 'right' : 'left');
+
+  // A "Cell bars" rule is decided per cell: it can match some cells of a
+  // column and not others. A matching cell with no numeric reading (null,
+  // or text such as "N/A") has no magnitude, so it draws no bar.
+  if (cellBarFormatters?.length && cellBarValueRange) {
+    const ruleColor = cellBarRuleColor(cellBarFormatters, value, node?.data);
+    const numericValue = parseNumericValue(value);
+    if (ruleColor && numericValue !== undefined) {
+      return (
+        <div>
+          <Bar
+            offset={cellOffset({
+              value: numericValue,
+              valueRange: cellBarValueRange,
+              alignPositiveNegative,
+            })}
+            percentage={cellWidth({
+              value: numericValue,
+              valueRange: cellBarValueRange,
+              alignPositiveNegative,
+            })}
+            background={forceHexAlpha(ruleColor)}
+          />
+          {valueFormatted ?? value}
+        </div>
+      );
+    }
+  }
 
   if (!valueRange) {
     return (

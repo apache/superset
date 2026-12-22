@@ -63,8 +63,11 @@ const getCellStyle = (params: CellStyleParams) => {
       formatter: ColorFormatters[number],
       valueToFormat: typeof value,
     ) => {
-      const formatterResult =
-        valueToFormat || valueToFormat === 0
+      // A rule with a second condition reads more than one column, so it
+      // is matched against the whole row rather than a single value.
+      const formatterResult = formatter.getColorFromRow
+        ? node?.data && formatter.getColorFromRow(node.data)
+        : valueToFormat || valueToFormat === 0
           ? formatter.getColorFromValue(valueToFormat)
           : false;
       if (formatterResult) {

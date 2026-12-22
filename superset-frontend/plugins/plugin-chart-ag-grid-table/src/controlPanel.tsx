@@ -1082,10 +1082,28 @@ const config: ControlPanelConfig = {
                     },
                   );
                 }
-                const { colnames, coltypes } =
+                const { colnames: queryColnames, coltypes: queryColtypes } =
                   chart?.queriesResponse?.[0] ?? {};
-                const hasColumns =
-                  Array.isArray(colnames) && Array.isArray(coltypes);
+                const hasQueryColumns =
+                  Array.isArray(queryColnames) &&
+                  Array.isArray(queryColtypes) &&
+                  queryColnames.length > 0;
+                // Fall back to the dataset's columns when the query hasn't
+                // returned any (not run yet, failed, or came back empty), so
+                // the column picker isn't left blank.
+                const datasourceColumns = ensureIsArray(
+                  (explore?.datasource as Dataset)?.columns,
+                );
+                const colnames: string[] = hasQueryColumns
+                  ? queryColnames
+                  : datasourceColumns.map((col: ColumnMeta) => col.column_name);
+                const coltypes: GenericDataType[] = hasQueryColumns
+                  ? queryColtypes
+                  : datasourceColumns.map(
+                      (col: ColumnMeta) =>
+                        col.type_generic ?? GenericDataType.String,
+                    );
+                const hasColumns = colnames.length > 0;
                 const allColumns = hasColumns
                   ? [
                       {
@@ -1143,6 +1161,7 @@ const config: ControlPanelConfig = {
                   serverPagination: Boolean(
                     explore?.controls?.server_pagination?.value,
                   ),
+                  allowAdditionalCondition: true,
                 };
               },
             },

@@ -188,3 +188,36 @@ test('applies a legacy v1 toAllRow formatter to every cell in the row', () => {
   );
   expect(sourceColumnStyle.backgroundColor).toBe('#ff0000');
 });
+
+test('a rule with a second condition is matched against the whole row', () => {
+  const getColorFromRow = jest.fn((row: Record<string, unknown>) =>
+    (row.metric_b as number) > 10 ? '#00ff00' : undefined,
+  );
+  const formatter = {
+    column: 'metric_a',
+    // getColorFormatters disables the single-value matcher for such rules
+    getColorFromValue: () => undefined,
+    getColorFromRow,
+  };
+  const matching = getCellStyle(
+    buildParams({
+      hasColumnColorFormatters: true,
+      columnColorFormatters: [formatter],
+      node: { rowPinned: undefined, data: { metric_a: 100, metric_b: 20 } },
+    }),
+  );
+  expect(matching.backgroundColor).toBe('#00ff00');
+  expect(getColorFromRow).toHaveBeenCalledWith({
+    metric_a: 100,
+    metric_b: 20,
+  });
+
+  const notMatching = getCellStyle(
+    buildParams({
+      hasColumnColorFormatters: true,
+      columnColorFormatters: [formatter],
+      node: { rowPinned: undefined, data: { metric_a: 100, metric_b: 5 } },
+    }),
+  );
+  expect(notMatching.backgroundColor).toBe('');
+});
