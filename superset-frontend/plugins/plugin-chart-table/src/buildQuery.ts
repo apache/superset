@@ -329,6 +329,11 @@ export const buildQuery: BuildQuery<TableChartFormData> = (
       updateTableOwnState(options?.hooks?.setDataMask, modifiedOwnState);
     }
 
+    // Because we use same buildQuery for all table on the page we need split them by id
+    options?.hooks?.setCachedChanges({
+      [formData.slice_id]: queryObject.filters,
+    });
+
     if (formData.server_pagination) {
       // Add search filter if search text exists
       if (ownState.searchText && ownState?.searchColumn) {
@@ -345,11 +350,6 @@ export const buildQuery: BuildQuery<TableChartFormData> = (
         };
       }
     }
-
-    // Because we use same buildQuery for all table on the page we need split them by id
-    options?.hooks?.setCachedChanges({
-      [formData.slice_id]: queryObject.filters,
-    });
 
     const extraQueries: QueryObject[] = [];
 
