@@ -1429,3 +1429,42 @@ test.each([
 ])('average line is not drawn when %s', (_, rows, formData) => {
   expect(getAverageLine(rows, formData)).toBeUndefined();
 });
+
+test('stacked average line does not count missing values as empty bars', () => {
+  const markLine = getAverageLine(
+    [
+      { month: 'Jan', East: 10, West: 20 },
+      { month: 'Feb', East: null, West: 30 },
+      { month: 'Mar', East: 30, West: 40 },
+    ],
+    { groupby: ['region'], stack: StackControlsValue.Stack },
+    { legendState: { East: true, West: false } },
+  );
+
+  expect(markLine.data).toEqual([{ yAxis: 20 }]);
+});
+
+test('split stack average line does not count a missing stack as an empty bar', () => {
+  const markLine = getAverageLine(
+    [
+      { month: 'Jan', 'A, East': 10, 'B, East': 30, 'A, West': 40 },
+      { month: 'Feb', 'A, East': 10, 'B, East': 30, 'A, West': null },
+      { month: 'Mar', 'A, East': 10, 'B, East': 30, 'A, West': 120 },
+    ],
+    {
+      groupby: ['product', 'region'],
+      stack: StackControlsValue.Stack,
+      stackDimension: 'region',
+    },
+    {
+      labelMap: {
+        'A, East': ['A', 'East'],
+        'B, East': ['B', 'East'],
+        'A, West': ['A', 'West'],
+      },
+    },
+  );
+
+  // East totals 40 every month, West totals 40 and 120
+  expect(markLine.data).toEqual([{ yAxis: 56 }]);
+});

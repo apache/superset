@@ -1068,24 +1068,35 @@ export default function transformProps(
   const xAxisSortSeries = resolveXAxisSortSeries();
 
   const fillStackedGaps = Boolean(stack) && !forecastEnabled;
+  const extractSeriesOptions = {
+    fillNeighborValue: fillStackedGaps ? 0 : undefined,
+    xAxis: xAxisLabel,
+    extraMetricLabels,
+    stack,
+    totalStackedValues,
+    isHorizontal,
+    sortSeriesType,
+    sortSeriesAscending,
+    xAxisSortSeries,
+    xAxisSortSeriesAscending: isDefined(xAxisSortSeries)
+      ? xAxisSortAsc
+      : undefined,
+    xAxisType,
+  };
   const [allRawSeries, sortedTotalValues, minPositiveValue] = extractSeries(
     rebasedData,
-    {
-      fillNeighborValue: fillStackedGaps ? 0 : undefined,
-      xAxis: xAxisLabel,
-      extraMetricLabels,
-      stack,
-      totalStackedValues,
-      isHorizontal,
-      sortSeriesType,
-      sortSeriesAscending,
-      xAxisSortSeries,
-      xAxisSortSeriesAscending: isDefined(xAxisSortSeries)
-        ? xAxisSortAsc
-        : undefined,
-      xAxisType,
-    },
+    extractSeriesOptions,
   );
+  // Stacking fills some missing values with 0, which would count as bars.
+  const unfilledData =
+    showAverageLine && stack
+      ? new Map(
+          extractSeries(rebasedData, {
+            ...extractSeriesOptions,
+            fillNeighborValue: undefined,
+          })[0].map(({ name, data: values }) => [name, values]),
+        )
+      : undefined;
   // thresholdValues was computed from the pre-sort row order above; once
   // xAxisSortSeries reorders the rows (sortedTotalValues carries that same
   // permutation), a percentage-threshold label would otherwise be checked
@@ -1710,7 +1721,7 @@ export default function transformProps(
     ) {
       averagedBars.push({
         key: stack ? seriesStackIds[seriesIdx] : entryName,
-        data: entry.data,
+        data: unfilledData?.get(entry.name) ?? entry.data,
       });
     }
     if (transformedSeries) {

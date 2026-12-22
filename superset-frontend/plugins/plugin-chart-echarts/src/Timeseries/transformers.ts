@@ -1003,8 +1003,6 @@ export function getBarsAverage(
   bars.forEach(({ key, data }) => {
     const heights = heightsByKey.get(key) ?? [];
     heightsByKey.set(key, heights);
-    // shortcut: extractSeries fills some missing stacks with 0, so they count
-    // as bars; pass it the raw nulls if split stacks need an exact mean
     (data as [unknown, unknown][]).forEach((datum, index) => {
       const value = datum[isHorizontal ? 0 : 1];
       if (typeof value === 'number' && Number.isFinite(value)) {
