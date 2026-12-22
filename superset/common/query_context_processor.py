@@ -31,6 +31,7 @@ from flask_babel import gettext as _
 from jinja2.exceptions import TemplateError
 from pandas.api.types import infer_dtype
 
+from superset.charts.data.form_data import set_checked_form_data
 from superset.common.chart_data import ChartDataResultFormat, ChartDataResultType
 from superset.common.chart_data_timing import (
     QueryAcquisitionResult,
@@ -71,7 +72,7 @@ from superset.exceptions import (
     SupersetTemplateException,
 )
 from superset.explorables.base import Explorable
-from superset.extensions import cache_manager, security_manager
+from superset.extensions import cache_manager, feature_flag_manager, security_manager
 from superset.models.core import track_default_schema_cache_reads
 from superset.models.helpers import ExploreMixin, QueryResult
 from superset.models.sql_lab import Query
@@ -86,6 +87,18 @@ from superset.tasks.query_cancel import (
     chart_query_cancel_requested,
     chart_query_run,
 )
+from superset.time_range_limits.enforcement import (
+    apply_request_dashboard,
+    check_query_context_date_ranges,
+    mark_interval_overlap,
+    request_dashboard,
+)
+from superset.time_range_limits.policy import (
+    FEATURE_FLAG,
+    TimeRangeLimitError,
+    TimeRangeLimitsUnavailableError,
+)
+from superset.time_range_limits.telemetry import limit_scope
 from superset.utils import csv, excel, json
 from superset.utils.cache import (
     default_data_cache_timeout,
@@ -125,6 +138,8 @@ if TYPE_CHECKING:
     from superset.common.query_object import QueryObject
     from superset.daos.datasource import Datasource
     from superset.db_engine_specs.base import BaseEngineSpec
+    from superset.models.dashboard import Dashboard
+    from superset.models.slice import Slice
 
 logger = logging.getLogger(__name__)
 
@@ -171,15 +186,43 @@ def _wire_window_totals(
     shares were computed over -- also when a caller overrode the limits or the
     server capped them.
 
-    With ``select_page_metrics``, the window also selects every metric of its
-    pages, on the ``QueryObject`` and in its ``cache_values`` entry: where the
-    groups a read returns depend on the metrics it selects (a semantic view
-    over several facts), only the page's metrics give the page's groups.
+    With ``select_page_metrics``, the window also selects its pages' metrics,
+    on the ``QueryObject`` and in its ``cache_values`` entry: where the groups
+    a read returns depend on the metrics it selects (a semantic view over
+    several facts), only the page's metrics give the page's groups. One window
+    serves every page of a request, so pages that select different metrics are
+    refused: any one page's metrics would give another page the wrong groups.
+    Pages are compared by metric definition, since different metrics can share
+    a label. The window takes the last page's metric order, so the same pages
+    in another order can read it under another cache key.
     """
     window = queries[window_idx]
     limit = window.row_limit
     raw_queries = cache_values.get("queries", [])
     raw_window = raw_queries[window_idx] if window_idx < len(raw_queries) else None
+    if select_page_metrics:
+        page_metric_sets = {
+            frozenset(
+                json.dumps(metric, sort_keys=True) for metric in query.metrics or []
+            )
+            for index, query in enumerate(queries)
+            if index != window_idx and declares_window(query)
+        }
+        if len(page_metric_sets) > 1:
+            raise QueryObjectValidationError(
+                _(
+                    "Percentages over the row limit on this datasource need "
+                    "every page of the request to select the same metrics."
+                )
+            )
+    # The window's metrics before this call widens them. Normalization runs
+    # more than once per request, so on a later run they already hold the
+    # page's metrics; widening again gives the same window.
+    base_metrics = (
+        list(zip(window.metrics or [], window.metric_names, strict=True))
+        if select_page_metrics
+        else []
+    )
     pages: list[int] = []
     for index, query in enumerate(queries):
         if index == window_idx or not declares_window(query):
@@ -199,13 +242,7 @@ def _wire_window_totals(
             page_labels = set(query.metric_names)
             window.metrics = [
                 *(query.metrics or []),
-                *(
-                    metric
-                    for metric, label in zip(
-                        window.metrics or [], window.metric_names, strict=True
-                    )
-                    if label not in page_labels
-                ),
+                *(metric for metric, label in base_metrics if label not in page_labels),
             ]
             if isinstance(raw_window, dict):
                 raw_window["metrics"] = list(window.metrics)
@@ -487,6 +524,7 @@ def _apply_interval_overlap(
             }
         )
     query_object.from_dttm = query_object.to_dttm = None
+    mark_interval_overlap(query_object, start_column, end_column, since, until)
 
 
 def _apply_time_grain(query_context: QueryContext, time_grain: str) -> None:
@@ -1747,15 +1785,23 @@ class QueryContextProcessor:
 
     def get_annotation_data(self, query_obj: QueryObject) -> dict[str, Any]:
         annotation_data: dict[str, Any] = self.get_native_annotation_data(query_obj)
-        for annotation_layer in [
+        chart_layers = [
             layer
             for layer in query_obj.annotation_layers
             if layer["sourceType"] in ANNOTATION_SOURCE_TYPES_WITH_CHART_REFERENCE
-        ]:
+        ]
+        dashboard = request_dashboard(self._query_context) if chart_layers else None
+        for annotation_layer in chart_layers:
             name = annotation_layer["name"]
             annotation_data[name] = self.get_viz_annotation_data(
-                annotation_layer, self._query_context.force, host_query=query_obj
+                annotation_layer,
+                self._query_context.force,
+                dashboard,
+                host_query=query_obj,
             )
+        if chart_layers and feature_flag_manager.is_feature_enabled(FEATURE_FLAG):
+            # Each layer's chart query set its own checked form data.
+            set_checked_form_data(self._query_context)
         return annotation_data
 
     @staticmethod
@@ -1805,20 +1851,75 @@ class QueryContextProcessor:
             annotation_data[layer_name] = result
         return annotation_data
 
+    def check_annotation_layers(self) -> None:
+        """
+        Check the charts behind the chart-referencing annotation layers of every
+        query that loads them against the time range limits, without SQL. A
+        layer whose chart can't be built is skipped. A layer the user can't access
+        raises the error its load would raise.
+        """
+        if not feature_flag_manager.is_feature_enabled(FEATURE_FLAG):
+            return
+        chart_layers = [
+            (query_obj, annotation_layer)
+            for query_obj in self._query_context.queries
+            if (query_obj.result_type or self._query_context.result_type)
+            not in (
+                ChartDataResultType.QUERY,
+                ChartDataResultType.COLUMNS,
+                ChartDataResultType.TIMEGRAINS,
+            )
+            for annotation_layer in query_obj.annotation_layers
+            if annotation_layer.get("sourceType")
+            in ANNOTATION_SOURCE_TYPES_WITH_CHART_REFERENCE
+        ]
+        if not chart_layers:
+            return
+        dashboard = request_dashboard(self._query_context)
+        for query_obj, annotation_layer in chart_layers:
+            self.check_annotation_layer(
+                annotation_layer,
+                self._query_context.force,
+                dashboard,
+                host_query=query_obj,
+            )
+
     @staticmethod
-    def get_viz_annotation_data(
+    def check_annotation_layer(
         annotation_layer: dict[str, Any],
         force: bool,
+        dashboard: Dashboard | None = None,
         host_query: QueryObject | None = None,
-    ) -> dict[str, Any]:
-        """Run the chart an annotation layer is sourced from and return its rows.
-
-        ``host_query`` is the query of the chart drawing the layer; the layer's
-        ``overrides`` may inherit its time range and time grain.
+    ) -> None:
         """
-        # pylint: disable=import-outside-toplevel
-        from superset.commands.chart.data.get_data_command import ChartDataCommand
+        Check the chart behind one annotation layer against the time range
+        limits, without SQL, as ``get_viz_annotation_data`` would check it
+        when it loads the layer. ``dashboard`` is the one whose limits apply to
+        the chart that shows the layer, ``host_query`` the query that draws it.
+        """
+        try:
+            chart = QueryContextProcessor._annotation_chart(annotation_layer)
+            query_context = QueryContextProcessor._annotation_query_context(
+                chart, annotation_layer, force, dashboard, host_query
+            )
+            with limit_scope(chart_id=chart.id):
+                query_context.raise_for_access()
+        except (TimeRangeLimitError, TimeRangeLimitsUnavailableError):
+            raise
+        except SupersetSecurityException as ex:
+            if (
+                ex.error.error_type
+                == SupersetErrorType.SEMANTIC_EXECUTION_REFUSED_ERROR
+            ):
+                raise
+            raise QueryObjectValidationError(error_msg_from_exception(ex)) from ex
+        except Exception:  # pylint: disable=broad-except
+            logger.debug(
+                "Annotation layer %s not checked", annotation_layer.get("name")
+            )
 
+    @staticmethod
+    def _annotation_chart(annotation_layer: dict[str, Any]) -> Slice:
         if not (chart := ChartDAO.find_by_id(annotation_layer["value"])):
             raise QueryObjectValidationError(
                 _(
@@ -1829,34 +1930,74 @@ class QueryContextProcessor:
                     layer_name=annotation_layer["name"],
                 )
             )
+        return chart
 
-        try:
-            if not (query_context := chart.get_query_context()):
-                raise QueryObjectValidationError(
-                    _(
-                        "The query context for chart ID %(chart_id)s (referenced "
-                        "by annotation layer '%(layer_name)s') was not found. "
-                        "Please ensure the chart is properly configured and has a "
-                        "valid query context.",
-                        chart_id=chart.id,
-                        layer_name=annotation_layer["name"],
-                    )
+    @staticmethod
+    def _annotation_query_context(
+        chart: Slice,
+        annotation_layer: dict[str, Any],
+        force: bool,
+        dashboard: Dashboard | None = None,
+        host_query: QueryObject | None = None,
+    ) -> QueryContext:
+        """
+        Build the query context an annotation layer runs: the source chart's
+        query context with the layer's overrides applied, checked against the
+        limits of ``dashboard``. ``host_query`` is the query of the chart drawing
+        the layer; the overrides may inherit its time range and time grain.
+        """
+        if not (query_context := chart.get_query_context()):
+            raise QueryObjectValidationError(
+                _(
+                    "The query context for chart ID %(chart_id)s (referenced "
+                    "by annotation layer '%(layer_name)s') was not found. "
+                    "Please ensure the chart is properly configured and has a "
+                    "valid query context.",
+                    chart_id=chart.id,
+                    layer_name=annotation_layer["name"],
                 )
+            )
 
-            # Only the source chart's rows are used. Dropping its own annotation
-            # layers also stops charts that annotate each other (A -> B -> A)
-            # from recursing.
-            for query_object in query_context.queries:
-                query_object.annotation_layers = []
+        # Only the source chart's rows are used. Dropping its own annotation
+        # layers also stops charts that annotate each other (A -> B -> A)
+        # from recursing.
+        for query_object in query_context.queries:
+            query_object.annotation_layers = []
 
-            _apply_annotation_overrides(query_context, annotation_layer, host_query)
+        _apply_annotation_overrides(query_context, annotation_layer, host_query)
 
-            query_context.force = force
-            command = ChartDataCommand(query_context)
-            command.validate()
-            payload = command.run()
+        query_context.force = force
+        apply_request_dashboard(query_context, dashboard)
+        return query_context
+
+    @staticmethod
+    def get_viz_annotation_data(
+        annotation_layer: dict[str, Any],
+        force: bool,
+        dashboard: Dashboard | None = None,
+        host_query: QueryObject | None = None,
+    ) -> dict[str, Any]:
+        """Run the chart an annotation layer is sourced from and return its rows.
+
+        ``host_query`` is the query of the chart drawing the layer; the layer's
+        ``overrides`` may inherit its time range and time grain.
+        """
+        # pylint: disable=import-outside-toplevel
+        from superset.commands.chart.data.get_data_command import ChartDataCommand
+
+        chart = QueryContextProcessor._annotation_chart(annotation_layer)
+        try:
+            query_context = QueryContextProcessor._annotation_query_context(
+                chart, annotation_layer, force, dashboard, host_query
+            )
+            with limit_scope(chart_id=chart.id):
+                command = ChartDataCommand(query_context)
+                command.validate()
+                payload = command.run()
             return {"records": payload["queries"][0]["data"]}
         except (
+            TimeRangeLimitError,
+            TimeRangeLimitsUnavailableError,
             SemanticLayerQueryRejectedError,
             SemanticLayerExecutionError,
             SemanticResultCompletenessError,
@@ -1903,3 +2044,8 @@ class QueryContextProcessor:
 
         for query in self._query_context.queries:
             query.validate()
+
+        check_query_context_date_ranges(self._query_context)
+        self.check_annotation_layers()
+        if feature_flag_manager.is_feature_enabled(FEATURE_FLAG):
+            set_checked_form_data(self._query_context)

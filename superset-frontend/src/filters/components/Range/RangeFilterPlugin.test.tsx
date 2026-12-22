@@ -450,7 +450,6 @@ test('should handle decimal ranges correctly (0.03 to 1.08)', () => {
   expect(inputs[0]).toHaveValue('0.5');
   expect(inputs[1]).toHaveValue('0.8');
 
-  // Verify the slider exists and can handle decimal values
   const sliders = screen.getAllByRole('slider');
   expect(sliders.length).toBeGreaterThan(0);
 });
