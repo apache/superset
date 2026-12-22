@@ -75,7 +75,12 @@ beforeEach(() => {
   );
 });
 
-afterEach(() => fetchMock.clearHistory().removeRoutes());
+afterEach(() => {
+  fetchMock.clearHistory().removeRoutes();
+  // BrowserRouter keeps the URL between tests; a view toggle writes viewMode
+  // to it, so start each test from a bare URL.
+  window.history.replaceState(null, '', '/');
+});
 
 test('renders ChartList in card view', async () => {
   renderChartList(mockUser);

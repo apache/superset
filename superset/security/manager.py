@@ -1694,12 +1694,14 @@ def _collect_stored_orderby_entries(
             freeze_value(entry)
             for entry in stored_chart.params_dict.get("tree_orderby") or []
         )
-    order_desc = stored_chart.params_dict.get("order_desc")
-    # An unsaved order_desc has no single default direction, so allow either.
-    directions = [not order_desc] if isinstance(order_desc, bool) else [True, False]
+    # The frontend fills a missing ``order_desc`` with its control default
+    # (descending) before building the query, for every chart type. It leaves
+    # a saved ``null`` as is, and the query builders negate it by truthiness,
+    # so ``null``, ``0`` and ``""`` all sort ascending.
+    order_desc = bool(stored_chart.params_dict.get("order_desc", True))
     for key in ("series_limit_metric", "timeseries_limit_metric"):
         for metric in _metric_control_values(stored_chart.params_dict.get(key)):
-            allowed.update(freeze_value([metric, asc]) for asc in directions)
+            allowed.add(freeze_value([metric, not order_desc]))
     if stored_query_context:
         for query in stored_query_context.get("queries") or []:
             allowed.update(freeze_value(entry) for entry in query.get("orderby") or [])
@@ -7067,8 +7069,7 @@ class SupersetSecurityManager(  # pylint: disable=too-many-public-methods
                     # directly, so only a physical dataset describes the same
                     # object. A virtual (SQL-backed) dataset merely shares the
                     # name while wrapping its own stored query, so it is skipped
-                    # here, keeping this loop consistent with the physical-only
-                    # write-target lookup (``physical_datasets``).
+                    # here.
                     if force_dataset_match and datasource_.is_virtual:
                         continue
                     # ``datasource_access`` on a registered dataset is always
