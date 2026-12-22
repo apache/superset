@@ -4093,8 +4093,66 @@ def test_time_range_without_time_column_refuses_an_ambiguous_choice(
     )
     assert isinstance(resolved, SemanticLayerError)
     assert resolved.error_type == "ValidationError"
+    assert resolved.error_code == "INVALID_QUERY"
     assert "'first_order_date', 'metric_time'" in resolved.error
     assert "time_column" in resolved.error
+
+
+@pytest.mark.parametrize("time_grain", [None, "P1M"])
+def test_time_range_without_time_column_follows_the_selected_dimension(
+    temporal_view: MagicMock, time_grain: str | None
+) -> None:
+    """A single selected temporal dimension takes the range over the default,
+    with or without time_grain, so adding a grain never moves the filter."""
+    _add_temporal_dimension(temporal_view, "first_order_date")
+    temporal_view.main_dttm_col = "metric_time"
+    resolved: Any = get_table_module._resolve_external_view(
+        GetTableRequest(
+            view_id=5,
+            metrics=["bookings"],
+            dimensions=["first_order_date"],
+            time_grain=time_grain,
+            time_range="Last year",
+        )
+    )
+    assert not isinstance(resolved, SemanticLayerError)
+    assert resolved.time_col == "first_order_date"
+
+
+def test_time_range_without_time_column_refuses_an_unreachable_selection(
+    temporal_view: MagicMock,
+) -> None:
+    """A selected temporal dimension the metrics can't reach is refused rather
+    than swapped for the default."""
+    _add_temporal_dimension(temporal_view, "first_order_date")
+    temporal_view.main_dttm_col = "metric_time"
+    temporal_view.get_compatible_dimension_metadata.side_effect = None
+    temporal_view.get_compatible_dimension_metadata.return_value = {
+        Dimension("metric_time", "metric_time", pa.timestamp("us")),
+    }
+    resolved: Any = get_table_module._resolve_external_view(
+        GetTableRequest(
+            view_id=5,
+            metrics=["bookings"],
+            dimensions=["first_order_date"],
+            time_range="Last year",
+        )
+    )
+    assert isinstance(resolved, SemanticLayerError)
+    assert resolved.error_code == "UNRELATED_FIELDS"
+    assert "'first_order_date'" in resolved.error
+
+
+def test_inferred_time_column_is_reported(temporal_view: MagicMock) -> None:
+    """The response says which dimension an inferred range was applied to."""
+    resolved: Any = get_table_module._resolve_external_view(
+        GetTableRequest(view_id=5, metrics=["bookings"], time_range="Last year")
+    )
+    assert not isinstance(resolved, SemanticLayerError)
+    assert resolved.warnings == [
+        "time_range was applied to 'metric_time'. Set time_column to filter "
+        "on a different temporal dimension."
+    ]
 
 
 def test_time_range_without_time_column_refuses_an_unreachable_default(
@@ -4111,8 +4169,27 @@ def test_time_range_without_time_column_refuses_an_unreachable_default(
     )
     assert isinstance(resolved, SemanticLayerError)
     assert resolved.error_type == "ValidationError"
-    assert "selected metrics" in resolved.error
+    assert resolved.error_code == "UNRELATED_FIELDS"
     assert "time range" in resolved.error
+    assert "get_compatible_dimensions" in resolved.error
+
+
+def test_time_range_without_time_column_skips_an_unreachable_default(
+    temporal_view: MagicMock,
+) -> None:
+    """When the declared default can't be reached but exactly one other
+    temporal dimension can, the range goes on that one."""
+    _add_temporal_dimension(temporal_view, "first_order_date")
+    temporal_view.main_dttm_col = "metric_time"
+    temporal_view.get_compatible_dimension_metadata.side_effect = None
+    temporal_view.get_compatible_dimension_metadata.return_value = {
+        Dimension("first_order_date", "first_order_date", pa.timestamp("us")),
+    }
+    resolved: Any = get_table_module._resolve_external_view(
+        GetTableRequest(view_id=5, metrics=["bookings"], time_range="Last year")
+    )
+    assert not isinstance(resolved, SemanticLayerError)
+    assert resolved.time_col == "first_order_date"
 
 
 def test_explicit_time_column_still_wins_over_the_default(
@@ -4131,6 +4208,7 @@ def test_explicit_time_column_still_wins_over_the_default(
     )
     assert not isinstance(resolved, SemanticLayerError)
     assert resolved.time_col == "first_order_date"
+    assert resolved.warnings == []
 
 
 @pytest.mark.usefixtures("semantic_layers_enabled")
