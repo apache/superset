@@ -24,6 +24,18 @@ assists people when migrating to a new version.
 
 ## Next
 
+- GTF tasks (`/api/v1/task/`) now store `changed_on` as naive UTC, like
+  `started_at` and `ended_at`, instead of the writing host's local time. It is
+  read from the metastore's clock. `created_on` is unchanged. On hosts whose time zone
+  isn't UTC, a task's `changed_on` in the API now differs from earlier values
+  by the host's UTC offset. The async status poll compares it with a cursor in
+  the same convention, so web and worker hosts in different time zones agree.
+  Existing rows are not converted. With `GLOBAL_TASK_FRAMEWORK` enabled on hosts
+  whose time zone isn't UTC, drain the workers before upgrading the web tier:
+  until the UTC offset has passed, a poll can miss a completion written by a
+  worker that isn't upgraded yet (west of UTC) or return recently finished tasks
+  again (east of UTC), and sorting tasks by `changed_on` is off across the
+  upgrade. Hosts on UTC are unaffected.
 - Datasource-info responses add optional `capabilities.operations` metadata.
   An absent list preserves legacy behavior; an empty list explicitly declares
   no host operations. Existing sample, drill-to-detail and ad-hoc metric flags
@@ -35,6 +47,44 @@ assists people when migrating to a new version.
   SQL Superset executes is no longer collapsed to `%` by the driver. Saved
   queries, datasets or charts that wrote `%%` to get a single `%` (for example
   `FORMAT_DATE('%%Y', d)`) should change it to `%`.
+- `PUT /api/v1/tag/<pk>` (and the Edit Tag modal, which calls it) now follows
+  the same rules as tag deletion for a tag's name and description. Only an
+  admin or the user who created a custom tag can change them: anyone else
+  used to get a `200` and now gets a `422` with an `Access denied to tag
+  <name>` message. Other users can still send the name and description
+  unchanged to add or remove their own objects, which are checked per object
+  as before. System tags (`type:*`, `editor:*`, `favorited_by:*`) are refused
+  with a `422` for everyone, admins included. On a custom tag with no recorded
+  creator (an empty `created_by_fk`), only an admin can change the name or
+  description. A missing tag id returns `404` rather than `500`, an unknown
+  object type in `objects_to_tag` returns a `422` that names each bad value, and a
+  database error such as renaming to a name that is taken returns a `422`
+  rather than a `500`. Integrations that rename or re-describe tags with a
+  non-admin service account should use the account that created the tags, or
+  an admin.
+- `POST /api/v1/tag/` and `POST /api/v1/tag/bulk_create` with the name of a
+  tag that already exists still reuse that tag and attach the listed objects,
+  but they now change its description only for an admin or the tag's creator.
+  For anyone else the request succeeds as before and the existing description
+  is kept. A request that leaves `description` out no longer clears it, on
+  those two routes and on `PUT /api/v1/tag/<pk>`: send `"description": null`
+  (or an empty string) to clear it. A new tag created through `bulk_create`
+  without a description gets an empty one, like one created through
+  `POST /api/v1/tag/`, rather than null.
+- PostgreSQL installs already stamped at migration `88a01c781622`
+  (`ix_ab_user_lower_username`), including 7.0.0rc1 to rc3, may have kept an
+  INVALID index if an earlier concurrent build of it failed and `db upgrade` was
+  re-run. Alembic won't run that migration again, so check by hand with
+  `SELECT indexrelid::regclass FROM pg_index WHERE NOT indisvalid`, while no
+  `superset db upgrade` is in progress (an index whose concurrent build is
+  still running also shows as not valid). If `ix_ab_user_lower_username` is
+  listed, run `DROP INDEX CONCURRENTLY ix_ab_user_lower_username` and then
+  `CREATE INDEX CONCURRENTLY ix_ab_user_lower_username ON ab_user (lower(username))`.
+  Both statements must run outside a transaction block, one at a time with
+  autocommit on, so turn off any client setting that opens a transaction
+  automatically. If the metadata tables aren't on the default `search_path`,
+  use the schema-qualified name the check prints in the `DROP`, and
+  `ON <schema>.ab_user` in the `CREATE`.
 - Import failures on the chart, dataset, database and saved-query
   `/api/v1/*/import/` endpoints, and for annotation layers imported as part of
   one of those bundles, are reported the way dashboard imports have been since
@@ -119,9 +169,10 @@ assists people when migrating to a new version.
 - Changing a chart's datasource with `PUT /api/v1/chart/<id>` without supplying
   `query_context` clears its saved query context. Send a context for the new
   datasource in the same request, or re-save the chart in Explore before using
-  saved chart-data requests or reports. Concurrent updates that change the
-  datasource after validation are rejected with "Chart changed; reload before
-  retrying." Reload the chart before retrying the save.
+  saved chart-data requests or reports. A `PUT` that sets `query_context`,
+  `datasource_id` or `datasource_type` is rejected with "Chart changed; reload
+  before retrying." if another request changed the chart's datasource after it
+  was validated. Reload the chart before retrying the save.
 
 - `PUT /api/v1/chart/<id>` now rejects (422) a `query_context` whose
   `datasource` does not match the chart's datasource, or the datasource the same
@@ -277,6 +328,11 @@ assists people when migrating to a new version.
   an account named as a `FixedExecutor` in `ALERT_REPORTS_EXECUTORS`,
   `THUMBNAIL_EXECUTORS` or `CACHE_WARMUP_EXECUTORS`, or as
   `SUPERSET_CACHE_WARMUP_USER`.
+
+- [47734](https://github.com/apache/superset/pull/47734): `POST /api/v1/security/guest_token/`
+  now returns 400 when an `rls` entry has an empty or whitespace-only `clause`.
+  Earlier versions accepted these, so drop or fill in any blank clauses before
+  upgrading.
 
 - [47078](https://github.com/apache/superset/pull/47078): `THEME_DARK = None`,
   or an empty dict, now disables dark mode even when a theme has been
@@ -2712,9 +2768,11 @@ frontend explicitly excluded them — so the generation added continuous
 write overhead (13 SQLAlchemy event listeners across 5 models) with no
 user-visible benefit. That generation is removed.
 
-Manually-created (custom) tags are unaffected: creating, editing,
+Manually-created (custom) tags are unaffected by this change: creating,
 listing, and filtering tags still works exactly as before, including the
 `custom_tag` API filter used to distinguish custom from implicit tags.
+Editing a tag through `PUT /api/v1/tag/<pk>` now follows the same ownership
+rules as deleting one; see that entry under "Next".
 
 Deployments already running with `TAGGING_SYSTEM` enabled keep any
 `type:`/`editor:`/`favorited_by:` tag rows created before upgrading — they
