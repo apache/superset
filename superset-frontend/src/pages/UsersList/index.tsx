@@ -73,6 +73,141 @@ const isActiveOptions = [
   },
 ];
 
+// Defined at module scope so the cells keep a stable component type across
+// renders; nested definitions would remount the cells on every render
+// (see #45312).
+function UserFirstNameCell({
+  row: {
+    original: { first_name },
+  },
+}: {
+  row: { original: UserObject };
+}) {
+  return <span>{first_name}</span>;
+}
+
+function UserLastNameCell({
+  row: {
+    original: { last_name },
+  },
+}: {
+  row: { original: UserObject };
+}) {
+  return <span>{last_name}</span>;
+}
+
+function UserUsernameCell({
+  row: {
+    original: { username },
+  },
+}: {
+  row: { original: UserObject };
+}) {
+  return <span>{username}</span>;
+}
+
+function UserEmailCell({
+  row: {
+    original: { email },
+  },
+}: {
+  row: { original: UserObject };
+}) {
+  return <span>{email}</span>;
+}
+
+function UserActiveCell({
+  row: {
+    original: { active },
+  },
+}: {
+  row: { original: UserObject };
+}) {
+  return <span>{active ? 'Yes' : 'No'}</span>;
+}
+
+function UserRolesCell({
+  row: {
+    original: { roles },
+  },
+}: {
+  row: { original: UserObject };
+}) {
+  return (
+    <Tooltip
+      title={roles?.map((role: Role) => role.name).join(', ') || t('No roles')}
+    >
+      <span>{roles?.map((role: Role) => role.name).join(', ')}</span>
+    </Tooltip>
+  );
+}
+
+function UserGroupsCell({
+  row: {
+    original: { groups },
+  },
+}: {
+  row: { original: UserObject };
+}) {
+  return (
+    <Tooltip
+      title={
+        groups?.map((group: Group) => group.name).join(', ') || t('No groups')
+      }
+    >
+      <span>{groups?.map((group: Group) => group.name).join(', ')}</span>
+    </Tooltip>
+  );
+}
+
+function UserActionsCell({
+  user,
+  isAdmin,
+  passwordRecoveryEnabled,
+  onEdit,
+  onDelete,
+  onResetPassword,
+}: {
+  user: UserObject;
+  isAdmin: boolean;
+  passwordRecoveryEnabled: boolean;
+  onEdit: (user: UserObject) => void;
+  onDelete: (user: UserObject) => void;
+  onResetPassword: (user: UserObject) => void;
+}) {
+  const actions = isAdmin
+    ? [
+        {
+          label: 'user-list-edit-action',
+          tooltip: t('Edit user'),
+          placement: 'bottom',
+          icon: 'EditOutlined',
+          onClick: () => onEdit(user),
+        },
+        ...(passwordRecoveryEnabled
+          ? [
+              {
+                label: 'user-list-reset-password-action',
+                tooltip: t('Send password reset email'),
+                placement: 'bottom',
+                icon: 'KeyOutlined',
+                onClick: () => onResetPassword(user),
+              },
+            ]
+          : []),
+        {
+          label: 'role-list-delete-action',
+          tooltip: t('Delete user'),
+          placement: 'bottom',
+          icon: 'DeleteOutlined',
+          onClick: () => onDelete(user),
+        },
+      ]
+    : [];
+
+  return <ActionsBar actions={actions as ActionProps[]} />;
+}
+
 function UsersList({ user }: UsersListProps) {
   const { addDangerToast, addSuccessToast } = useToasts();
   const {
@@ -94,10 +229,12 @@ function UsersList({ user }: UsersListProps) {
     edit: false,
     add: false,
   });
-  const openModal = (type: ModalType) =>
+  const openModal = useCallback((type: ModalType) => {
     setModalState(prev => ({ ...prev, [type]: true }));
-  const closeModal = (type: ModalType) =>
+  }, []);
+  const closeModal = useCallback((type: ModalType) => {
     setModalState(prev => ({ ...prev, [type]: false }));
+  }, []);
 
   const [currentUser, setCurrentUser] = useState<UserObject | null>(null);
   const [userCurrentlyDeleting, setUserCurrentlyDeleting] =
@@ -244,6 +381,29 @@ function UsersList({ user }: UsersListProps) {
   };
 
   const initialSort = [{ id: 'username', desc: true }];
+
+  const handleEditUser = useCallback(
+    (user: UserObject) => {
+      setCurrentUser(user);
+      openModal(ModalType.EDIT);
+    },
+    [openModal],
+  );
+
+  const renderActionsCell = useCallback(
+    ({ row: { original } }: { row: { original: UserObject } }) => (
+      <UserActionsCell
+        user={original}
+        isAdmin={isAdmin}
+        passwordRecoveryEnabled={passwordRecoveryEnabled}
+        onEdit={handleEditUser}
+        onDelete={setUserCurrentlyDeleting}
+        onResetPassword={setUserCurrentlyResetting}
+      />
+    ),
+    [isAdmin, handleEditUser, passwordRecoveryEnabled],
+  );
+
   const columns = useMemo<ListViewColumn<UserObject>[]>(
     () => [
       {
@@ -251,74 +411,42 @@ function UsersList({ user }: UsersListProps) {
         id: 'first_name',
         Header: t('First name'),
         layout: 'text',
-        Cell: ({
-          row: {
-            original: { first_name },
-          },
-        }: any) => <span>{first_name}</span>,
+        Cell: UserFirstNameCell,
       },
       {
         accessor: 'last_name',
         id: 'last_name',
         Header: t('Last name'),
         layout: 'text',
-        Cell: ({
-          row: {
-            original: { last_name },
-          },
-        }: any) => <span>{last_name}</span>,
+        Cell: UserLastNameCell,
       },
       {
         accessor: 'username',
         id: 'username',
         Header: t('Username'),
         layout: 'title',
-        Cell: ({
-          row: {
-            original: { username },
-          },
-        }: any) => <span>{username}</span>,
+        Cell: UserUsernameCell,
       },
       {
         accessor: 'email',
         id: 'email',
         Header: t('Email'),
         layout: 'text',
-        Cell: ({
-          row: {
-            original: { email },
-          },
-        }: any) => <span>{email}</span>,
+        Cell: UserEmailCell,
       },
       {
         accessor: 'active',
         id: 'active',
         Header: t('Is active?'),
         layout: 'flag',
-        Cell: ({
-          row: {
-            original: { active },
-          },
-        }: any) => <span>{active ? 'Yes' : 'No'}</span>,
+        Cell: UserActiveCell,
       },
       {
         accessor: 'roles',
         id: 'roles',
         Header: t('Roles'),
         layout: 'tags',
-        Cell: ({
-          row: {
-            original: { roles },
-          },
-        }: any) => (
-          <Tooltip
-            title={
-              roles?.map((role: Role) => role.name).join(', ') || t('No roles')
-            }
-          >
-            <span>{roles?.map((role: Role) => role.name).join(', ')}</span>
-          </Tooltip>
-        ),
+        Cell: UserRolesCell,
         disableSortBy: true,
       },
       {
@@ -326,20 +454,7 @@ function UsersList({ user }: UsersListProps) {
         Header: t('Groups'),
         id: 'groups',
         layout: 'tags',
-        Cell: ({
-          row: {
-            original: { groups },
-          },
-        }: any) => (
-          <Tooltip
-            title={
-              groups?.map((group: Group) => group.name).join(', ') ||
-              t('No groups')
-            }
-          >
-            <span>{groups?.map((group: Group) => group.name).join(', ')}</span>
-          </Tooltip>
-        ),
+        Cell: UserGroupsCell,
         disableSortBy: true,
       },
       {
@@ -395,45 +510,7 @@ function UsersList({ user }: UsersListProps) {
         }: any) => last_login,
       },
       {
-        Cell: ({ row: { original } }: any) => {
-          const handleEdit = () => {
-            setCurrentUser(original);
-            openModal(ModalType.EDIT);
-          };
-          const handleDelete = () => setUserCurrentlyDeleting(original);
-          const handleResetPassword = () => setUserCurrentlyResetting(original);
-          const actions = isAdmin
-            ? [
-                {
-                  label: 'user-list-edit-action',
-                  tooltip: t('Edit user'),
-                  placement: 'bottom',
-                  icon: 'EditOutlined',
-                  onClick: handleEdit,
-                },
-                ...(passwordRecoveryEnabled
-                  ? [
-                      {
-                        label: 'user-list-reset-password-action',
-                        tooltip: t('Send password reset email'),
-                        placement: 'bottom',
-                        icon: 'KeyOutlined',
-                        onClick: handleResetPassword,
-                      },
-                    ]
-                  : []),
-                {
-                  label: 'role-list-delete-action',
-                  tooltip: t('Delete user'),
-                  placement: 'bottom',
-                  icon: 'DeleteOutlined',
-                  onClick: handleDelete,
-                },
-              ]
-            : [];
-
-          return <ActionsBar actions={actions as ActionProps[]} />;
-        },
+        Cell: renderActionsCell,
         Header: t('Actions'),
         id: 'actions',
         disableSortBy: true,
@@ -441,7 +518,7 @@ function UsersList({ user }: UsersListProps) {
         layout: 'actions',
       },
     ],
-    [isAdmin, passwordRecoveryEnabled],
+    [isAdmin, renderActionsCell],
   );
 
   const subMenuButtons: SubMenuProps['buttons'] = [];

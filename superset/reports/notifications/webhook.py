@@ -20,7 +20,9 @@ from typing import Any
 from urllib.parse import urlparse
 
 import backoff
+import pandas as pd
 import requests
+from celery.exceptions import SoftTimeLimitExceeded
 from flask import current_app
 from flask_babel import gettext as __
 from urllib3.exceptions import NewConnectionError
@@ -83,6 +85,43 @@ def _delivery_may_have_happened(ex: Exception) -> bool:
     return False
 
 
+def _flatten_label(label: Any) -> Any:
+    """Join a multi-level (tuple) row or column label with spaces, as Slack does."""
+    if isinstance(label, tuple):
+        return " ".join(str(part) for part in label).strip()
+    return label
+
+
+def _serialize_embedded_data(df: pd.DataFrame | None) -> dict[str, Any] | None:
+    """
+    Turn the table that email and Slack embed for TEXT-format reports into a
+    JSON-safe ``{"columns": [...], "index": [...], "data": [[...], ...]}`` object
+    (pandas' "split" layout). Multi-level labels are flattened the same way the
+    Slack message does it, nulls become ``null`` and dates become ISO strings.
+    Floats keep 15 decimal places, the most ``to_json`` supports (it rounds to
+    10 by default), so longer ones are still rounded.
+
+    :raises NotificationParamException: if the table can't be serialized. The
+        report command records it for this recipient and goes on to the others.
+    """
+    if df is None:
+        return None
+    try:
+        df = df.copy()
+        df.columns = [_flatten_label(column) for column in df.columns]
+        df.index = [_flatten_label(index) for index in df.index]
+        return json.loads(
+            df.to_json(orient="split", date_format="iso", double_precision=15)
+        )
+    except SoftTimeLimitExceeded:
+        raise
+    except Exception as ex:
+        logger.exception("Could not serialize the embedded table for the webhook")
+        raise NotificationParamException(
+            "Webhook failed: the report's table could not be serialized."
+        ) from ex
+
+
 class WebhookNotification(BaseNotification):
     """
     Sends a post request to a webhook url
@@ -125,6 +164,9 @@ class WebhookNotification(BaseNotification):
             ),
             "description": self._content.description,
             "url": self._content.url,
+            # The table that email and Slack embed for TEXT-format reports;
+            # null when the report has none.
+            "embedded_data": _serialize_embedded_data(self._content.embedded_data),
         }
         return content
 
@@ -235,7 +277,9 @@ class WebhookNotification(BaseNotification):
             if files:
                 data = {}
                 for key, value in payload.items():
-                    if isinstance(value, (dict, list)):
+                    # requests drops None form fields, so embedded_data is
+                    # always JSON-encoded ("null" when there is no table).
+                    if key == "embedded_data" or isinstance(value, (dict, list)):
                         data[key] = json.dumps(value)
                     else:
                         data[key] = value
