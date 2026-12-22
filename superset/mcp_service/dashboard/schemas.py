@@ -128,7 +128,10 @@ from superset.mcp_service.common.pagination_schemas import (
     PaginatedListRequest,
     PaginatedResponse,
 )
-from superset.mcp_service.common.time_range_validation import validate_time_range
+from superset.mcp_service.common.time_range_validation import (
+    EXPLICIT_RANGE_EXAMPLE,
+    validate_time_range,
+)
 from superset.mcp_service.common.version_schemas import (
     ListVersionsRequestFields,
     RestoreVersionRequestFields,
@@ -282,13 +285,13 @@ class ListDashboardsRequest(
         Field(
             default=None,
             description=(
-                "Surface soft-deleted (trashed) dashboards: 'only' returns "
-                "just trashed dashboards, 'include' returns live and trashed "
-                "together. Omit for live dashboards only (default). Trashed "
-                "rows carry a non-null deleted_at and are limited to "
-                "dashboards the caller can edit (admins see all); some "
-                "restorable dashboards may be missing. Requires the "
-                "SOFT_DELETE feature flag to have produced trashed rows."
+                "Find soft-deleted dashboards in Recently archived (trash). "
+                "Use 'only' for archived dashboards or 'include' for live and "
+                "archived dashboards. Omit for live dashboards only (default). "
+                "Archived rows have a non-null deleted_at and are limited to "
+                "dashboards the caller can edit (admins see all). Some restorable "
+                "dashboards may be missing. Only dashboards deleted with SOFT_DELETE "
+                "enabled can appear in trash."
             ),
         ),
     ]
@@ -970,9 +973,19 @@ class DashboardInfo(BaseModel):
         return build_tab_url(self.url, path) if self.url and path else None
 
     def active_tabs_url(self, active_tabs: list[str]) -> str | None:
-        """Return the dashboard URL opening on the given active tab IDs."""
+        """Return the dashboard URL opening on the given active tab IDs.
+
+        The IDs are resolved the way the browser resolves a permalink's, so a
+        lone nested tab ID also opens the tabs enclosing it.
+        """
         position = _parse_position_json(self._position_json)
-        param = build_active_tabs_param(position, active_tabs) if position else None
+        param = (
+            build_active_tabs_param(
+                position, resolve_active_tabs(position, active_tabs).tab_ids
+            )
+            if position
+            else None
+        )
         return build_tab_url(self.url, param) if self.url and param else None
 
     @model_serializer(mode="wrap")
@@ -2450,15 +2463,9 @@ def _extract_layout_from_position(
                 if isinstance(child_id, str):
                     stack.append((child_id, next_ancestry))
 
-    tab_order = [
-        node_id
-        for node_id in position
-        if isinstance(position.get(node_id), dict)
-        and position[node_id].get("type") == "TAB"
-        and node_id in tabs_by_id
-    ]
-    tabs = [tabs_by_id[node_id] for node_id in tab_order]
-    return tabs, charts
+    # Recorded depth first in ``children`` order, the order the dashboard shows
+    # its tabs in; position_json's key order is not.
+    return list(tabs_by_id.values()), charts
 
 
 def _build_omitted_fields(
@@ -3068,7 +3075,7 @@ class FilterTimeSpec(BaseNewFilterSpec):
         None,
         description=(
             "Default time range value, e.g. 'Last week', 'Last month', "
-            "'2024-01-01 : 2024-12-31'. When omitted the filter has no default."
+            f"{EXPLICIT_RANGE_EXAMPLE}. When omitted the filter has no default."
         ),
     )
 
@@ -3727,7 +3734,7 @@ class ApplyFilterValueSpec(BaseModel):
         None,
         description=(
             "Time range to apply, for a filter_time filter, e.g. "
-            "'Last week', 'Last month', '2024-01-01 : 2024-12-31'. Pass "
+            f"'Last week', 'Last month', {EXPLICIT_RANGE_EXAMPLE}. Pass "
             "'No filter' to clear the filter."
         ),
     )
@@ -4386,6 +4393,13 @@ class DashboardChartData(BaseModel):
     chart_name: str = Field(..., description="Chart name")
     chart_type: str = Field(..., description="Chart viz type")
     columns: list[str] = Field(default_factory=list, description="Result column names")
+    column_labels: dict[str, str] = Field(
+        default_factory=dict,
+        description=(
+            "Display label for each returned column that has one; "
+            "use these names when talking to the user"
+        ),
+    )
     sample_data: JsonSafeRows = Field(
         default_factory=list, description="A few example data rows"
     )
@@ -4433,6 +4447,12 @@ class DashboardChartData(BaseModel):
     )
     filtered: bool = Field(
         False, description="Whether active filters were applied to this chart"
+    )
+    ignored_extra_form_data_keys: list[str] = Field(
+        default_factory=list,
+        description=(
+            "applied_filters keys that were accepted but not applied to the query"
+        ),
     )
     error: str | None = Field(
         None, description="Set when this chart's data could not be retrieved"

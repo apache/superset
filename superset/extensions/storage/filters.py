@@ -30,11 +30,16 @@ class ExtensionStorageFilter(BaseFilter):  # pylint: disable=too-few-public-meth
     Filter for ExtensionStorage that scopes every query to the extension
     currently executing, resolved from ambient context.
 
-    This is the isolation boundary for ExtensionStorageDAO: extension_id is
-    never a caller-supplied parameter, so an extension cannot query or
-    modify another extension's storage through this DAO even if it tried.
-    Queries made outside an extension context (no ambient context set) match
-    nothing, rather than falling through to an unscoped query.
+    It applies to the methods `ExtensionStorageDAO` inherits from `BaseDAO`
+    (`find_all`, `filter_by`, `update`, ...), which is how backend extension
+    code reaches its rows through `superset_core.extensions.storage.dao`:
+    there extension_id is never a caller-supplied parameter. Queries made
+    outside an extension context (no ambient context set) match nothing,
+    rather than falling through to an unscoped query.
+
+    The DAO's static `get`/`set`/`delete_by_key`/`list_entries` take
+    extension_id as an argument and do not go through this filter; see the
+    `ExtensionStorageDAO` docstring.
     """
 
     def apply(self, query: Query, value: Any) -> Query:

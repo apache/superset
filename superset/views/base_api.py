@@ -161,7 +161,7 @@ def requires_json(f: Callable[..., Any]) -> Callable[..., Any]:
     most call sites stack FAB's ``@safe`` outside this decorator, and
     ``safe`` converts any non-``BadRequest`` exception — including a
     status-400 ``SupersetErrorException`` — into a generic 500 "Fatal
-    error" before the app-level error handler can render it (sc-120966:
+    error" before the app-level error handler can render it (so
     every body-less POST to such an endpoint 500'd). Building the
     response with the same serializer the app handler uses keeps the
     error envelope byte-identical for the call sites without ``@safe``.
@@ -377,6 +377,30 @@ class BaseSupersetApiMixin:
         "422": {
             "description": "Could not process entity",
             "content": error_payload_content,
+        },
+        "503": {
+            "description": "The time range limits could not be loaded",
+            "content": {
+                "application/json": {
+                    "schema": {
+                        "type": "object",
+                        "properties": {
+                            "errors": {
+                                "type": "array",
+                                "items": {
+                                    "type": "object",
+                                    "properties": {
+                                        "message": {"type": "string"},
+                                        "error_type": {"type": "string"},
+                                        "level": {"type": "string"},
+                                        "extra": {"type": "object"},
+                                    },
+                                },
+                            }
+                        },
+                    }
+                }
+            },
         },
         "500": {"description": "Fatal error", "content": error_payload_content},
     }

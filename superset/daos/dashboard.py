@@ -20,13 +20,13 @@ import logging
 import re
 from collections import defaultdict
 from datetime import datetime
-from typing import Any, Callable, Dict, List, TYPE_CHECKING
+from typing import Any, Callable, cast, Dict, List, TYPE_CHECKING
 
 from flask import g
 from flask_appbuilder.models.sqla.interface import SQLAInterface
 from marshmallow import ValidationError
-from sqlalchemy import inspect as sa_inspect, or_, select
-from sqlalchemy.engine import Row
+from sqlalchemy import inspect as sa_inspect, or_, select, Table
+from sqlalchemy.engine import CursorResult, Row
 from sqlalchemy.orm import lazyload, Query, selectinload
 from sqlalchemy.orm.attributes import set_committed_value
 from sqlalchemy.orm.state import InstanceState
@@ -56,6 +56,7 @@ from superset.models.dashboard import (
 from superset.models.embedded_dashboard import EmbeddedDashboard
 from superset.models.helpers import skip_visibility_filter
 from superset.models.slice import Slice
+from superset.time_range_limits.policy import TIME_RANGE_LIMITS_KEY
 from superset.utils import json
 from superset.utils.core import DatasourceType, get_user_id
 from superset.utils.dashboard_filter_scopes_converter import copy_filter_scopes
@@ -200,8 +201,8 @@ def _repair_dangling_chart_nodes(
     ``position_json`` is a plain column with no coordination against
     ``dashboard_slices``: a chart hard-deleted while it was a live member
     leaves a layout node referencing an id that no longer resolves to any
-    ``Slice`` row, and a restore-with-skips reproduces the same divergence
-    (sc-115325). Left alone, such a slot silently accumulates
+    ``Slice`` row, and a restore-with-skips reproduces the same divergence.
+    Left alone, such a slot silently accumulates
     ``meta.uuid = None`` on every save.
 
     The repair mirrors the frontend ``swapUnreachableChartSlots`` (#41551):
@@ -556,6 +557,17 @@ def _remap_copy_scope(config: Any, key_map: dict[str, int]) -> None:
         config["chartsInScope"] = _remap_copy_chart_ids(
             config["chartsInScope"], key_map
         )
+
+
+def _copy_limits(params: dict[str, Any], metadata: dict[str, Any]) -> dict[str, Any]:
+    """Keep inherited limits unless the body explicitly replaces them."""
+    if TIME_RANGE_LIMITS_KEY not in metadata:
+        return params
+    if (limits := metadata.get(TIME_RANGE_LIMITS_KEY)) is not None:
+        params[TIME_RANGE_LIMITS_KEY] = limits
+    else:
+        params.pop(TIME_RANGE_LIMITS_KEY, None)
+    return params
 
 
 def _copy_chart_metadata(
@@ -1017,6 +1029,52 @@ class DashboardDAO(BaseDAO[Dashboard]):
         )
 
     @staticmethod
+    def lock_metadata(dashboard: Dashboard) -> None:
+        """Lock a saved dashboard and refresh the state used by metadata merges.
+
+        A Core no-op UPDATE also acquires a write lock on SQLite. Pin audit
+        defaults so taking the lock creates neither an edit nor a version.
+        Pending values belong to this transaction (including copy/create
+        seeding and repeated merges) and must not be discarded by refresh.
+        See docs/decisions/dashboard-metadata-merge-locking.md for the invariant.
+        """
+        state: InstanceState[Dashboard] | None = sa_inspect(dashboard, raiseerr=False)
+        if state is None or not state.persistent:
+            return
+        table: Table = Dashboard.__table__
+        values: dict[Any, Any] = {
+            column: column for column in table.c if column.onupdate is not None
+        }
+        values[table.c.json_metadata] = table.c.json_metadata
+        with db.session.no_autoflush:
+            result: CursorResult = cast(
+                CursorResult,
+                db.session.execute(
+                    table.update()
+                    .where(
+                        table.c.uuid == dashboard.uuid,
+                        table.c.deleted_at.is_(None),
+                        table.c.id == dashboard.id,
+                    )
+                    .values(values)
+                ),
+            )
+            if result.rowcount != 1:
+                raise DashboardNotFoundError()
+            refresh: list[str] = [
+                name
+                for name in ("json_metadata", "changed_on", "is_managed_externally")
+                if not state.attrs[name].history.has_changes()
+            ]
+            if refresh:
+                # A locking read sees committed state under MySQL REPEATABLE READ.
+                db.session.refresh(
+                    dashboard,
+                    attribute_names=refresh,
+                    with_for_update={"key_share": True},
+                )
+
+    @staticmethod
     def set_dash_metadata(  # noqa: C901
         dashboard: Dashboard,
         data: dict[Any, Any],
@@ -1033,6 +1091,7 @@ class DashboardDAO(BaseDAO[Dashboard]):
         cannot read before this call. Any other chart's tile becomes the
         missing-chart placeholder.
         """
+        DashboardDAO.lock_metadata(dashboard)
         new_filter_scopes = {}
         md = dashboard.params_dict
 
@@ -1125,7 +1184,7 @@ class DashboardDAO(BaseDAO[Dashboard]):
             # filter bypassed, so a soft-deleted member stays valid and is
             # preserved; only genuinely-absent references become placeholders.
             # Done before the loop below so a repaired (now MARKDOWN) node is
-            # skipped there instead of getting ``meta.uuid = None`` (sc-115325).
+            # skipped there instead of getting ``meta.uuid = None``.
             _repair_dangling_chart_nodes(positions, set(uuid_map), dashboard.id)
             for obj in positions.values():
                 if (chart_id := _layout_chart_id(obj)) is not None:
@@ -1417,7 +1476,7 @@ class DashboardDAO(BaseDAO[Dashboard]):
                     )
                 )
             _replace_archived_copy_slots(metadata.get("positions"), archived_ids)
-            # Reconcile before cloning (sc-115325, reviewer finding in #44028):
+            # Reconcile before cloning (reviewer finding in #44028):
             # a chart hard-deleted while a member has no clone, so remapping
             # its layout ID would write None and fail strict save validation.
             # The old IDs still identify the original rows here, and no clone
@@ -1497,7 +1556,7 @@ class DashboardDAO(BaseDAO[Dashboard]):
             else {chart_id: chart_id for chart_id in copied_ids}
         )
         dash.json_metadata = json.dumps(
-            _copy_chart_metadata(dash.params_dict, chart_id_map)
+            _copy_limits(_copy_chart_metadata(dash.params_dict, chart_id_map), metadata)
         )
         db.session.add(dash)
         # Flush so the returned dashboard always has a real, persisted
@@ -1519,7 +1578,7 @@ class DashboardDAO(BaseDAO[Dashboard]):
         metadata = derive_metadata_scopes(
             dashboard, json.loads(dashboard.json_metadata or "{}")
         )
-        native_filter_configuration = metadata.get("native_filter_configuration", [])
+        native_filter_configuration = metadata.get("native_filter_configuration") or []
 
         tab_filters = defaultdict(list)
         for filter in native_filter_configuration:
@@ -1545,8 +1604,8 @@ class DashboardDAO(BaseDAO[Dashboard]):
             except (json.JSONDecodeError, TypeError):
                 _parsed = {}
             metadata = _parsed if isinstance(_parsed, dict) else {}
-            native_filter_configuration = metadata.get(
-                "native_filter_configuration", []
+            native_filter_configuration = (
+                metadata.get("native_filter_configuration") or []
             )
             reordered_filter_ids: list[int] = attributes.get("reordered", [])
             deleted_ids = set(attributes.get("deleted", []))
@@ -1668,7 +1727,14 @@ class DashboardDAO(BaseDAO[Dashboard]):
     def update_colors_config(
         cls, dashboard: Dashboard, attributes: dict[str, Any]
     ) -> None:
-        metadata = json.loads(dashboard.json_metadata or "{}")
+        """Merge color keys while retaining the row lock until the caller commits."""
+        cls.lock_metadata(dashboard)
+        cls.merge_colors_config(dashboard, attributes)
+
+    @staticmethod
+    def merge_colors_config(dashboard: Dashboard, attributes: dict[str, Any]) -> None:
+        """Merge color keys after the caller has locked and validated the dashboard."""
+        metadata: dict[str, Any] = json.loads(dashboard.json_metadata or "{}")
 
         for key in [
             "color_scheme_domain",
@@ -1680,6 +1746,22 @@ class DashboardDAO(BaseDAO[Dashboard]):
             if key in attributes:
                 metadata[key] = attributes[key]
 
+        dashboard.json_metadata = json.dumps(metadata)
+
+    @staticmethod
+    def update_time_range_limits(
+        dashboard: Dashboard, policy: dict[str, Any] | None
+    ) -> None:
+        try:
+            metadata = dashboard.params_dict
+        except (TypeError, ValueError):
+            metadata = {}
+        if not isinstance(metadata, dict):
+            metadata = {}
+        if policy is None:
+            metadata.pop(TIME_RANGE_LIMITS_KEY, None)
+        else:
+            metadata[TIME_RANGE_LIMITS_KEY] = policy
         dashboard.json_metadata = json.dumps(metadata)
 
     @staticmethod
