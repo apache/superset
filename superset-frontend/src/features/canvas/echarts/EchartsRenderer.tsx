@@ -20,6 +20,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { CanvasRendererProps } from 'src/core/canvas/types';
 import { t } from '@apache-superset/core/translation';
+import { logging } from '@apache-superset/core/utils';
 import { GenericDataType } from '@apache-superset/core/common';
 import { styled, useTheme } from '@apache-superset/core/theme';
 import {
@@ -132,9 +133,12 @@ export default function EchartsRenderer(widget: CanvasRendererProps) {
         // Layout consumes the final presentation option, after temporal/number
         // formatting. It must not install a formatter that would suppress
         // temporal labels or measure their canonical values as display text.
+        // Label layout is polish on a chart that has already drawn, so a
+        // failure is logged and leaves that chart in place.
         let lastLayout = '';
         const layout = () => {
-          if (context)
+          if (!context) return;
+          try {
             lastLayout = updateCategoryLabels(
               instance,
               formatted,
@@ -145,6 +149,9 @@ export default function EchartsRenderer(widget: CanvasRendererProps) {
               unmanagedAxes,
               lastLayout,
             );
+          } catch (layoutError) {
+            logging.warn('Canvas chart label layout failed', layoutError);
+          }
         };
         layout();
         let needsResize = false;
@@ -155,7 +162,11 @@ export default function EchartsRenderer(widget: CanvasRendererProps) {
           frame = requestAnimationFrame(() => {
             frame = undefined;
             if (disposed) return;
-            if (needsResize) instance.resize();
+            try {
+              if (needsResize) instance.resize();
+            } catch (resizeError) {
+              logging.warn('Canvas chart resize failed', resizeError);
+            }
             needsResize = false;
             layout();
           });

@@ -24,6 +24,7 @@ import {
   screen,
   waitFor,
 } from 'spec/helpers/testing-library';
+import { logging } from '@apache-superset/core/utils';
 import EchartsRenderer from './EchartsRenderer';
 
 const mockRows = {
@@ -47,13 +48,14 @@ const mockSetOption = jest.fn();
 const mockResize = jest.fn();
 const mockDispose = jest.fn();
 const mockOn = jest.fn();
+const mockGetWidth = jest.fn(() => 620);
 
 jest.mock('echarts', () => ({
   init: () => ({
     setOption: mockSetOption,
     dispose: mockDispose,
     resize: mockResize,
-    getWidth: () => 620,
+    getWidth: () => mockGetWidth(),
     getHeight: () => 360,
     convertToPixel: (_finder: unknown, value: number) => value * 80,
     on: mockOn,
@@ -89,6 +91,7 @@ test('the chart opts its canvas out of the widget drag', () => {
 beforeEach(() => {
   mockSetOption.mockClear();
   mockOn.mockClear();
+  mockGetWidth.mockImplementation(() => 620);
   Object.assign(mockRows, {
     rows: [{ x: 1 }],
     loading: false,
@@ -298,3 +301,58 @@ test.each([true, false])(
     }
   },
 );
+
+test('a failed label layout is logged and leaves the drawn chart in place', async () => {
+  const context = jest
+    .spyOn(HTMLCanvasElement.prototype, 'getContext')
+    .mockReturnValue({
+      measureText: () => ({ width: 20 }),
+    } as unknown as CanvasRenderingContext2D);
+  const warn = jest.spyOn(logging, 'warn').mockImplementation(() => {});
+  let resize = () => {};
+  const observer = jest
+    .spyOn(window, 'ResizeObserver')
+    .mockImplementation(callback => {
+      const instance = {
+        observe: jest.fn(),
+        unobserve: jest.fn(),
+        disconnect: jest.fn(),
+      };
+      resize = () => callback([], instance);
+      return instance;
+    });
+  const frames: FrameRequestCallback[] = [];
+  const request = jest
+    .spyOn(window, 'requestAnimationFrame')
+    .mockImplementation(callback => frames.push(callback));
+  mockGetWidth.mockImplementation(() => {
+    throw new Error('layout broke');
+  });
+  try {
+    render(
+      <EchartsRenderer
+        {...widget}
+        props={{
+          echartsOptions: {
+            xAxis: { type: 'category', data: ['Cars', 'Trains'] },
+            yAxis: { type: 'value' },
+            series: [{ type: 'bar', data: [1, 2] }],
+          },
+        }}
+      />,
+      { useRedux: true, useRouter: true },
+    );
+    await waitFor(() => expect(warn).toHaveBeenCalledTimes(1));
+    expect(mockSetOption).toHaveBeenCalledTimes(1);
+    expect(screen.queryByText("This chart couldn't be drawn.")).toBeNull();
+    act(() => resize());
+    act(() => frames.splice(0).forEach(callback => callback(0)));
+    expect(warn).toHaveBeenCalledTimes(2);
+    expect(screen.queryByText("This chart couldn't be drawn.")).toBeNull();
+  } finally {
+    context.mockRestore();
+    warn.mockRestore();
+    observer.mockRestore();
+    request.mockRestore();
+  }
+});
