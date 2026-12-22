@@ -2149,3 +2149,209 @@ def test_epoch_column_time_grain_expressions(
         col=col, pdf=pdf, time_grain=time_grain
     )
     assert str(actual) == expected_template.format(conversion=conversion)
+
+
+def _bigquery_client_mock() -> mock.MagicMock:
+    """
+    A stand-in for the BigQuery client, so the real DB-API cursor can run.
+    """
+    client = mock.MagicMock()
+    rows = client.query_and_wait.return_value
+    rows.schema = None
+    rows.total_rows = 0
+    rows.num_dml_affected_rows = None
+    return client
+
+
+def _bigquery_engine(client: mock.MagicMock) -> Any:
+    """
+    An engine on the real dialect and DB-API, talking to a mocked client.
+    """
+    from sqlalchemy import create_engine
+
+    return create_engine(
+        "bigquery://project?user_supplied_client=True",
+        connect_args={"client": client},
+    )
+
+
+PERCENT_SQL = [
+    "SELECT '100%%'",
+    "SELECT '100%'",
+    "SELECT '%%%'",
+    "SELECT '%s', '%(value)s'",
+    "SELECT * FROM t WHERE a LIKE '%%foo%' AND MOD(b, 2) = 0",
+    "SELECT 1",
+]
+
+
+@pytest.mark.parametrize("sql", PERCENT_SQL)
+def test_execute_keeps_percent_signs(sql: str) -> None:
+    """
+    The SQL the client receives is the SQL Superset executed.
+
+    The driver's ``_format_operation`` halves ``%%`` even when ``execute`` gets
+    no parameters, so ``execute`` has to double the percent signs first. The
+    real DB-API cursor is used here, only the client is mocked.
+    """
+    from google.cloud.bigquery.dbapi import connect
+
+    from superset.db_engine_specs.bigquery import BigQueryEngineSpec
+
+    client = _bigquery_client_mock()
+    cursor = connect(client=client).cursor()
+    database = mock.MagicMock()
+
+    BigQueryEngineSpec.execute(cursor, sql, database)
+
+    assert client.query_and_wait.call_args.args[0] == sql
+
+
+def test_execute_with_cursor_keeps_percent_signs(mocker: MockerFixture) -> None:
+    """
+    SQL Lab reaches the cursor through ``execute_with_cursor``.
+    """
+    from google.cloud.bigquery.dbapi import connect
+
+    from superset.db_engine_specs.bigquery import BigQueryEngineSpec
+
+    mocker.patch("superset.db_engine_specs.base.db")
+    client = _bigquery_client_mock()
+    cursor = connect(client=client).cursor()
+    query = mock.MagicMock()
+
+    BigQueryEngineSpec.execute_with_cursor(cursor, "SELECT '100%%'", query)
+
+    assert client.query_and_wait.call_args.args[0] == "SELECT '100%%'"
+
+
+def test_compiled_query_keeps_percent_signs(mocker: MockerFixture) -> None:
+    """
+    A chart query keeps its percent signs from compilation to the client.
+
+    ``compile_sqla_query`` halves ``%%`` when the dialect doubles percent signs,
+    so the string literal processor has to double them like the rest of the
+    compiler does.
+    """
+    from google.cloud.bigquery.dbapi import connect
+    from sqlalchemy import String, text
+
+    from superset.db_engine_specs.bigquery import BigQueryEngineSpec
+    from superset.models.core import Database
+
+    client = _bigquery_client_mock()
+    engine = _bigquery_engine(client)
+    assert engine.dialect.identifier_preparer._double_percents
+
+    database = Database(database_name="bq", sqlalchemy_uri="bigquery://project")
+    get_sqla_engine = mocker.patch.object(Database, "get_sqla_engine")
+    get_sqla_engine.return_value.__enter__.return_value = engine
+
+    query = (
+        select(column("a"))
+        .where(column("a", String) == "x%%y")
+        .where(column("b", String) == "50%")
+        .where(text("c LIKE '7%%'"))
+    )
+    sql = database.compile_sqla_query(query)
+    expected = "SELECT `a` \nWHERE `a` = 'x%%y' AND `b` = '50%' AND c LIKE '7%%'"
+    assert sql == expected
+
+    cursor = connect(client=client).cursor()
+    BigQueryEngineSpec.execute(cursor, sql, database)
+
+    assert client.query_and_wait.call_args.args[0] == expected
+
+
+def test_string_literal_percent_signs_follow_the_dialect() -> None:
+    """
+    String literals double ``%`` only when the dialect doubles percent signs.
+    """
+    safe_cls = BigQueryDialect.colspecs[sqltypes.String]
+
+    plain = BigQueryDialect()
+    assert not plain.identifier_preparer._double_percents
+    assert safe_cls().literal_processor(plain)("a%%b'c") == "'a%%b\\'c'"
+
+    doubling = _bigquery_engine(_bigquery_client_mock()).dialect
+    assert doubling.identifier_preparer._double_percents
+    assert safe_cls().literal_processor(doubling)("a%%b'c") == "'a%%%%b\\'c'"
+
+
+@pytest.mark.parametrize("sql", PERCENT_SQL)
+def test_driver_sql_without_parameters_keeps_percent_signs(sql: str) -> None:
+    """
+    The streaming export runs ``exec_driver_sql`` with ``no_parameters``.
+    """
+    import superset.db_engine_specs.bigquery  # noqa: F401
+
+    client = _bigquery_client_mock()
+    with _bigquery_engine(client).connect() as connection:
+        connection.execution_options(
+            stream_results=True, no_parameters=True
+        ).exec_driver_sql(sql)
+
+    assert client.query_and_wait.call_args.args[0] == sql
+
+
+def test_driver_sql_with_parameters_is_unchanged() -> None:
+    """
+    With parameters the driver formats the statement, as before.
+    """
+    import superset.db_engine_specs.bigquery  # noqa: F401
+
+    client = _bigquery_client_mock()
+    with _bigquery_engine(client).connect() as connection:
+        connection.execution_options(no_parameters=True).exec_driver_sql(
+            "SELECT %(value)s, '100%%'", {"value": 1}
+        )
+
+    assert client.query_and_wait.call_args.args[0] == "SELECT @`value`, '100%'"
+
+
+def test_compiled_statement_without_parameters_is_unchanged() -> None:
+    """
+    A compiled statement has its percent signs doubled by the compiler already.
+    """
+    from sqlalchemy import text
+
+    import superset.db_engine_specs.bigquery  # noqa: F401
+
+    client = _bigquery_client_mock()
+    with _bigquery_engine(client).connect() as connection:
+        connection.execution_options(no_parameters=True).execute(text("SELECT '50%'"))
+
+    assert client.query_and_wait.call_args.args[0] == "SELECT '50%'"
+
+
+def test_bytes_literal_keeps_percent_signs(mocker: MockerFixture) -> None:
+    """
+    Bytes literals reach the client as written, whichever dialect compiled them.
+    """
+    from google.cloud.bigquery.dbapi import connect
+    from sqlalchemy import LargeBinary, literal
+
+    from superset.db_engine_specs.bigquery import BigQueryEngineSpec
+    from superset.models.core import Database
+
+    client = _bigquery_client_mock()
+    engine = _bigquery_engine(client)
+    database = Database(database_name="bq", sqlalchemy_uri="bigquery://project")
+    get_sqla_engine = mocker.patch.object(Database, "get_sqla_engine")
+    get_sqla_engine.return_value.__enter__.return_value = engine
+
+    query = select(literal(b"50%", LargeBinary), literal(b"a%%b", LargeBinary))
+    expected = "SELECT b'50%' AS `anon_1`, b'a%%b' AS `anon_2`"
+
+    # The way Jinja macros and RLS predicates compile: no DB-API, no doubling.
+    plain = str(
+        query.compile(dialect=BigQueryDialect(), compile_kwargs={"literal_binds": True})
+    )
+    # The way chart queries compile: doubled, then halved.
+    compiled = database.compile_sqla_query(query)
+
+    for sql in (plain, compiled):
+        assert sql == expected
+        cursor = connect(client=client).cursor()
+        BigQueryEngineSpec.execute(cursor, sql, database)
+        assert client.query_and_wait.call_args.args[0] == expected

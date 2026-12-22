@@ -29,7 +29,7 @@ import {
 } from 'src/dashboard/util/permissionUtils';
 
 const mockThemeContext = {
-  setTemporaryTheme: jest.fn(),
+  setTemporaryTheme: jest.fn(() => true),
   clearLocalOverrides: jest.fn(),
   hasDevOverride: jest.fn(() => false),
 };
@@ -890,6 +890,38 @@ test('applies theme locally when clicking Apply button', async () => {
   await userEvent.click(applyButton);
 
   expect(mockThemeContext.setTemporaryTheme).toHaveBeenCalled();
+  expect(onThemeApply).toHaveBeenCalled();
+});
+
+test('a refused theme does not count as applied', async () => {
+  // The controller refuses a dark theme where dark mode is turned off; the
+  // preview must not report success for a theme that never took effect.
+  mockThemeContext.setTemporaryTheme.mockReturnValueOnce(false);
+  const onThemeApply = jest.fn();
+
+  render(
+    <ThemeModal
+      addDangerToast={jest.fn()}
+      addSuccessToast={jest.fn()}
+      onThemeAdd={jest.fn()}
+      onHide={jest.fn()}
+      show
+      canDevelop
+      theme={mockTheme}
+      onThemeApply={onThemeApply}
+    />,
+    { useRedux: true, useRouter: true },
+  );
+
+  const applyButton = await screen.findByRole('button', { name: /apply/i });
+  expect(applyButton).toBeEnabled();
+
+  await userEvent.click(applyButton);
+
+  // withToasts supplies the toast callbacks, so the observable effect here is
+  // that the modal does not report the theme as applied.
+  expect(mockThemeContext.setTemporaryTheme).toHaveBeenCalled();
+  expect(onThemeApply).not.toHaveBeenCalled();
 });
 
 test('shows Format button when modal is in edit mode', () => {

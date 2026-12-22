@@ -30,6 +30,7 @@ from superset import is_feature_enabled, security_manager
 from superset.commands.base import BaseCommand, UpdateMixin
 from superset.commands.dataset.exceptions import (
     DatabaseNotFoundValidationError,
+    DatasetColumnDateFormatValidationError,
     DatasetColumnNotFoundValidationError,
     DatasetColumnsDuplicateValidationError,
     DatasetColumnsExistsValidationError,
@@ -50,7 +51,11 @@ from superset.commands.dataset.exceptions import (
 )
 from superset.commands.dataset.sql_location import derive_catalog_schema_from_sql
 from superset.commands.utils import compute_subjects, raise_if_managed_externally
-from superset.connectors.sqla.models import SqlaTable, validate_stored_expression
+from superset.connectors.sqla.models import (
+    MAIN_DTTM_COL_CLEARED_KEY,
+    SqlaTable,
+    validate_stored_expression,
+)
 from superset.connectors.sqla.partition_mapping import (
     follow_partition_column_renames,
     is_unfinished,
@@ -58,7 +63,7 @@ from superset.connectors.sqla.partition_mapping import (
     validate_partition_mapping,
     validate_transform,
 )
-from superset.daos.dataset import DatasetDAO
+from superset.daos.dataset import DatasetDAO, find_invalid_date_format_column
 from superset.datasets.schemas import (
     FolderSchema,
     get_default_time_filter,
@@ -82,6 +87,7 @@ from superset.time_range_limits.policy import (
     TIME_RANGE_LIMITS_KEY,
     validate_extra_time_range_limits,
 )
+from superset.utils import json
 from superset.utils.decorators import on_error, transaction
 
 logger = logging.getLogger(__name__)
@@ -194,6 +200,7 @@ class UpdateDatasetCommand(UpdateMixin, BaseCommand):
 
         self._validate_dataset_source(exceptions)
         self._validate_semantics(exceptions)
+        self._validate_date_formats(exceptions)
         self._validate_default_time_filter(exceptions)
         if (
             self._delete_metric_ids is not None
@@ -206,6 +213,71 @@ class UpdateDatasetCommand(UpdateMixin, BaseCommand):
 
         if exceptions:
             raise DatasetInvalidError(exceptions=exceptions)
+
+        self._mark_cleared_main_dttm_col()
+
+    def _mark_cleared_main_dttm_col(self) -> None:
+        """
+        Record an explicit clear of the default datetime column in ``extra``.
+
+        A cleared default and one that was never set are both stored as NULL, so
+        without a marker the next metadata sync would pick a date column again.
+        The marker is merged into the ``extra`` this request sends (or the
+        stored one), never replacing its other keys. Setting a column again
+        removes it. Saving NULL over NULL is not a clear: the editor echoes the
+        field back on every save. It does keep an existing marker when the
+        request replaces ``extra``, including a request that sends ``extra``
+        without ``main_dttm_col``. An ``extra`` that isn't a JSON object can't
+        hold the marker: it is saved as sent, and a warning is logged.
+
+        The marker is managed by the server: removing it from ``extra`` by hand
+        while the column is still empty has no effect, since the next save
+        that carries ``extra`` writes it back.
+        """
+        assert self._model
+        if "main_dttm_col" not in self._properties and "extra" not in self._properties:
+            return
+        stored_extra = self._model.extra_dict
+        if not isinstance(stored_extra, dict):
+            stored_extra = {}
+        # A request without main_dttm_col keeps the stored one.
+        cleared = not self._properties.get("main_dttm_col", self._model.main_dttm_col)
+        if cleared and not self._model.main_dttm_col:
+            # Already cleared (or never set): only carry an existing marker
+            # into an `extra` the request replaces.
+            if "extra" not in self._properties or not stored_extra.get(
+                MAIN_DTTM_COL_CLEARED_KEY
+            ):
+                return
+
+        extra = self._extra_to_store(stored_extra)
+        if not isinstance(extra, dict):
+            if cleared:
+                logger.warning(
+                    "The extra sent for dataset %s is not a JSON object, so it "
+                    "can't record that the default datetime column was cleared; "
+                    "the next metadata sync may set one again",
+                    self._model_id,
+                )
+            return
+
+        if cleared:
+            extra[MAIN_DTTM_COL_CLEARED_KEY] = True
+        elif extra.pop(MAIN_DTTM_COL_CLEARED_KEY, None) is None:
+            return
+        self._properties["extra"] = json.dumps(extra)
+
+    def _extra_to_store(self, stored_extra: dict[str, Any]) -> Any:
+        """
+        The ``extra`` the dataset has after this request: the parsed one it sends
+        (None if that isn't valid JSON), or a copy of the stored one.
+        """
+        if "extra" not in self._properties:
+            return dict(stored_extra)
+        try:
+            return json.loads(self._properties["extra"] or "{}")
+        except (TypeError, json.JSONDecodeError):
+            return None
 
     def _validate_time_range_limits(self, exceptions: list[ValidationError]) -> None:
         if "extra" not in self._properties:
@@ -599,6 +671,31 @@ class UpdateDatasetCommand(UpdateMixin, BaseCommand):
             except ValidationError as ex:
                 exceptions.append(ex)
 
+    def _validate_date_formats(self, exceptions: list[ValidationError]) -> None:
+        """
+        Check column date formats against the dataset's database.
+
+        The request schema has no database, so it accepts any well-formed
+        ``python_date_format``; a non-ISO one is only valid on a string column
+        whose engine parses it. The database is the one this update moves the
+        dataset to, if any. A request without ``columns`` keeps the stored
+        ones, which then move with it and are checked too; a ``columns`` list
+        replaces them.
+        """
+        model = cast(SqlaTable, self._model)
+        new_database = self._properties.get("database")
+        has_columns = "columns" in self._properties
+        if not has_columns and new_database is None:
+            return
+        if name := find_invalid_date_format_column(
+            model,
+            self._properties.get("columns") or [],
+            new_database or model.database,
+            include_stored=not has_columns,
+            match_by_id=not self.override_columns,
+        ):
+            exceptions.append(DatasetColumnDateFormatValidationError(name))
+
     def _validate_columns(
         self, columns: list[dict[str, Any]], exceptions: list[ValidationError]
     ) -> None:
@@ -660,7 +757,9 @@ class UpdateDatasetCommand(UpdateMixin, BaseCommand):
         # to the resolved `Database` model when the user is repointing the
         # dataset; otherwise the key is absent and we fall back to the
         # currently-bound database on the model.
-        database = self._properties.get("database") or self._model.database
+        database = (
+            self._properties.get("database") or cast(SqlaTable, self._model).database
+        )
         catalog = self._properties.get("catalog", self._model.catalog)
         schema = self._properties.get("schema", self._model.schema)
 
@@ -777,7 +876,9 @@ class UpdateDatasetCommand(UpdateMixin, BaseCommand):
             ):
                 partition_mapped_column = None
 
-        database = self._properties.get("database") or self._model.database
+        database = (
+            self._properties.get("database") or cast(SqlaTable, self._model).database
+        )
         catalog = self._properties.get("catalog", self._model.catalog)
         schema = self._properties.get("schema", self._model.schema)
 
@@ -1037,7 +1138,9 @@ class UpdateDatasetCommand(UpdateMixin, BaseCommand):
         validator used for stored column and metric expressions.
         """
         self._model = cast(SqlaTable, self._model)
-        database = self._properties.get("database") or self._model.database
+        database = (
+            self._properties.get("database") or cast(SqlaTable, self._model).database
+        )
         catalog = self._properties.get("catalog", self._model.catalog)
         schema = self._properties.get("schema", self._model.schema)
         try:

@@ -82,6 +82,9 @@ afterEach(() => {
   fetchMock.clearHistory().removeRoutes();
   fetchMock.removeRoutes();
   mockIsFeatureEnabled.mockReset();
+  // BrowserRouter keeps the URL between tests; a view toggle writes viewMode
+  // to it, so start each test from a bare URL.
+  window.history.replaceState(null, '', '/');
 });
 
 test('renders table in list view', async () => {
