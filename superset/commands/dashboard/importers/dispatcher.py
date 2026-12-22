@@ -71,10 +71,9 @@ class ImportDashboardsCommand(BaseCommand):
                 raise
             except CommandException as ex:
                 # already classified by the inner command (e.g. a 403
-                # ForbiddenError wrapped as ImportAssetError); only
-                # re-escalate to Sentry-triggering ERROR level for true
-                # 5xx failures, matching the status-based logging in
-                # superset/commands/importers/v1/errors.py
+                # ForbiddenError wrapped as ImportAssetError); only log at
+                # ERROR level for true 5xx failures, matching the
+                # status-based logging in superset/commands/importers/v1/errors.py
                 if getattr(ex, "status", 500) >= 500:
                     logger.exception("Error running import command")
                 else:

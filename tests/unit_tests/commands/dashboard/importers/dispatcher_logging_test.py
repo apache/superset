@@ -17,8 +17,8 @@
 """
 A CommandException already classified as a 4xx (e.g. ForbiddenError wrapped
 as ImportAssetError, status=403) must not be re-logged at ERROR level by the
-dispatcher, since that unconditionally pages Sentry even though the HTTP
-response sent back to the client is already a clean 403.
+dispatcher, since the HTTP response sent back to the client is already a
+clean 403.
 """
 
 from unittest.mock import patch
