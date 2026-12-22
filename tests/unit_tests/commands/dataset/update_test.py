@@ -15,6 +15,7 @@
 # specific language governing permissions and limitations
 # under the License.
 
+import logging
 from typing import Any, cast
 from unittest.mock import MagicMock
 
@@ -38,6 +39,7 @@ from superset.commands.dataset.update import (
     UpdateDatasetCommand,
     validate_folders,
 )
+from superset.connectors.sqla.models import MAIN_DTTM_COL_CLEARED_KEY, SqlaTable
 from superset.datasets.schemas import FolderSchema
 from superset.errors import ErrorLevel, SupersetError, SupersetErrorType
 from superset.exceptions import SupersetSecurityException
@@ -3186,3 +3188,222 @@ def test_update_dataset_validates_a_new_default_time_filter(
     command._validate_default_time_filter(exceptions)
 
     assert [exc.field_name for exc in exceptions] == field_names
+
+
+def _dttm_marker_command(
+    mocker: MockerFixture,
+    properties: dict[str, Any],
+    *,
+    stored_main_dttm_col: str | None = "event_time",
+    stored_extra: dict[str, Any] | None = None,
+) -> UpdateDatasetCommand:
+    mock_dataset = mocker.MagicMock(is_managed_externally=False)
+    mock_dataset.main_dttm_col = stored_main_dttm_col
+    mock_dataset.extra_dict = stored_extra or {}
+    command = UpdateDatasetCommand(1, properties)
+    command._model = mock_dataset
+    return command
+
+
+def test_clearing_the_default_datetime_column_marks_the_stored_extra(
+    mocker: MockerFixture,
+) -> None:
+    """A clear with no `extra` in the request merges into the stored one."""
+    stored_extra = {"warning_markdown": "careful"}
+    command = _dttm_marker_command(
+        mocker, {"main_dttm_col": None}, stored_extra=stored_extra
+    )
+
+    command._mark_cleared_main_dttm_col()
+
+    assert json.loads(command._properties["extra"]) == {
+        "warning_markdown": "careful",
+        MAIN_DTTM_COL_CLEARED_KEY: True,
+    }
+    assert stored_extra == {"warning_markdown": "careful"}
+
+
+def test_clearing_the_default_datetime_column_keeps_the_requested_extra(
+    mocker: MockerFixture,
+) -> None:
+    """The `extra` the request sends wins over the stored one, keys and all."""
+    command = _dttm_marker_command(
+        mocker,
+        {"main_dttm_col": None, "extra": json.dumps({"certified_by": "Ana"})},
+        stored_extra={"warning_markdown": "stale"},
+    )
+
+    command._mark_cleared_main_dttm_col()
+
+    assert json.loads(command._properties["extra"]) == {
+        "certified_by": "Ana",
+        MAIN_DTTM_COL_CLEARED_KEY: True,
+    }
+
+
+@pytest.mark.parametrize("echo_extra", [False, True])
+def test_setting_the_default_datetime_column_again_removes_the_marker(
+    mocker: MockerFixture,
+    echo_extra: bool,
+) -> None:
+    """Whether the request echoes the stored `extra` back or leaves it out."""
+    stored_extra = {"certified_by": "Ana", MAIN_DTTM_COL_CLEARED_KEY: True}
+    properties: dict[str, Any] = {"main_dttm_col": "event_time"}
+    if echo_extra:
+        properties["extra"] = json.dumps(stored_extra)
+    command = _dttm_marker_command(
+        mocker,
+        properties,
+        stored_main_dttm_col=None,
+        stored_extra=stored_extra,
+    )
+
+    command._mark_cleared_main_dttm_col()
+
+    assert json.loads(command._properties["extra"]) == {"certified_by": "Ana"}
+
+
+@pytest.mark.parametrize(
+    ("properties", "stored_main_dttm_col"),
+    [
+        # The editor echoes a default that was never set: nothing was cleared.
+        ({"main_dttm_col": None}, None),
+        # A column set while no marker exists: nothing to remove.
+        ({"main_dttm_col": "event_time"}, None),
+        # The request doesn't touch the default at all.
+        ({"description": "new"}, "event_time"),
+    ],
+)
+def test_the_marker_is_left_alone_without_an_explicit_clear(
+    mocker: MockerFixture,
+    properties: dict[str, Any],
+    stored_main_dttm_col: str | None,
+) -> None:
+    command = _dttm_marker_command(
+        mocker, properties, stored_main_dttm_col=stored_main_dttm_col
+    )
+
+    command._mark_cleared_main_dttm_col()
+
+    assert "extra" not in command._properties
+
+
+def test_an_unparseable_requested_extra_is_not_overwritten(
+    mocker: MockerFixture,
+) -> None:
+    command = _dttm_marker_command(mocker, {"main_dttm_col": None, "extra": "not json"})
+
+    command._mark_cleared_main_dttm_col()
+
+    assert command._properties["extra"] == "not json"
+
+
+def test_clearing_over_null_keeps_the_marker_when_the_request_replaces_extra(
+    mocker: MockerFixture,
+) -> None:
+    """
+    An API client that re-sends `main_dttm_col: null` on an already cleared
+    dataset, with its own `extra`, keeps the clear: otherwise the next sync
+    would pick a date column again.
+    """
+    command = _dttm_marker_command(
+        mocker,
+        {"main_dttm_col": None, "extra": json.dumps({"certified_by": "Ana"})},
+        stored_main_dttm_col=None,
+        stored_extra={MAIN_DTTM_COL_CLEARED_KEY: True},
+    )
+
+    command._mark_cleared_main_dttm_col()
+
+    assert json.loads(command._properties["extra"]) == {
+        "certified_by": "Ana",
+        MAIN_DTTM_COL_CLEARED_KEY: True,
+    }
+
+
+@pytest.mark.parametrize("stored_extra", ["null", "42", "[]"])
+def test_clearing_with_a_non_object_stored_extra_does_not_raise(
+    stored_extra: str,
+) -> None:
+    command = UpdateDatasetCommand(1, {"main_dttm_col": None})
+    command._model = SqlaTable(
+        table_name="web_events", main_dttm_col="event_time", extra=stored_extra
+    )
+
+    command._mark_cleared_main_dttm_col()
+
+    assert json.loads(command._properties["extra"]) == {MAIN_DTTM_COL_CLEARED_KEY: True}
+
+
+def test_an_extra_only_request_keeps_the_marker(mocker: MockerFixture) -> None:
+    command = _dttm_marker_command(
+        mocker,
+        {"extra": json.dumps({"certified_by": "Ana"})},
+        stored_main_dttm_col=None,
+        stored_extra={MAIN_DTTM_COL_CLEARED_KEY: True},
+    )
+
+    command._mark_cleared_main_dttm_col()
+
+    assert json.loads(command._properties["extra"]) == {
+        "certified_by": "Ana",
+        MAIN_DTTM_COL_CLEARED_KEY: True,
+    }
+
+
+def test_an_extra_only_request_does_not_mark_a_never_set_column(
+    mocker: MockerFixture,
+) -> None:
+    extra = json.dumps({"certified_by": "Ana"})
+    command = _dttm_marker_command(mocker, {"extra": extra}, stored_main_dttm_col=None)
+
+    command._mark_cleared_main_dttm_col()
+
+    assert command._properties["extra"] == extra
+
+
+def test_an_extra_only_request_leaves_a_set_column_unmarked(
+    mocker: MockerFixture,
+) -> None:
+    """The common case: the dataset has a datetime column and keeps it."""
+    extra = json.dumps({"certified_by": "Ana"})
+    command = _dttm_marker_command(mocker, {"extra": extra})
+
+    command._mark_cleared_main_dttm_col()
+
+    assert command._properties["extra"] == extra
+
+
+@pytest.mark.parametrize("extra", ["{oops", "null", "[]"])
+def test_losing_the_marker_to_an_unusable_extra_is_logged(
+    mocker: MockerFixture,
+    caplog: pytest.LogCaptureFixture,
+    extra: str,
+) -> None:
+    """An `extra` that isn't a JSON object can't hold the marker."""
+    command = _dttm_marker_command(
+        mocker,
+        {"extra": extra},
+        stored_main_dttm_col=None,
+        stored_extra={MAIN_DTTM_COL_CLEARED_KEY: True},
+    )
+
+    with caplog.at_level(logging.WARNING, logger="superset.commands.dataset.update"):
+        command._mark_cleared_main_dttm_col()
+
+    assert command._properties["extra"] == extra
+    assert "is not a JSON object" in caplog.text
+
+
+def test_an_unusable_extra_is_not_logged_when_the_column_is_set(
+    mocker: MockerFixture,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """There is no clear to lose, so nothing to warn about."""
+    command = _dttm_marker_command(mocker, {"extra": "{oops"})
+
+    with caplog.at_level(logging.WARNING, logger="superset.commands.dataset.update"):
+        command._mark_cleared_main_dttm_col()
+
+    assert command._properties["extra"] == "{oops"
+    assert not caplog.records
