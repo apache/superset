@@ -17,7 +17,6 @@
  * under the License.
  */
 import { clamp, max, mean, min } from 'lodash-es';
-import { t } from '@apache-superset/core/translation';
 import {
   AnnotationData,
   AnnotationOpacity,
@@ -1026,9 +1025,8 @@ export function getBarsAverage(
 export function transformAverageLine(
   average: number,
   isHorizontal: boolean,
-  formatter: ValueFormatter,
   theme: SupersetTheme,
-  showLabel: boolean,
+  label: { text: string; show: boolean; isBesidePlot: boolean },
 ): SeriesOption {
   return {
     id: 'average-line',
@@ -1041,14 +1039,16 @@ export function transformAverageLine(
       precision: -1,
       lineStyle: { type: 'dashed', width: 2, color: theme.colorText },
       label: {
-        show: showLabel,
+        show: label.show,
         // inside a vertical line the text would be rotated and cover the bars
-        position: isHorizontal ? 'end' : 'insideEndTop',
+        position:
+          isHorizontal || label.isBesidePlot ? 'end' : 'insideEndTop',
         color: theme.colorText,
+        fontSize: theme.fontSizeSM,
         backgroundColor: theme.colorBgContainer,
         padding: [2, 4],
         fontWeight: 'bold',
-        formatter: `${t('Average')}: ${formatter(average)}`,
+        formatter: label.text,
       },
       data: [isHorizontal ? { xAxis: average } : { yAxis: average }],
     },

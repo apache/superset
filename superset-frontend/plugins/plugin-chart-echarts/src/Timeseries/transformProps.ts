@@ -1829,17 +1829,24 @@ export default function transformProps(
   const average = getBarsAverage(averagedBars, isHorizontal);
   // a logarithmic axis has no position for zero or negative values
   const hasAverageLine = average !== undefined && !(logAxis && average <= 0);
+  // beside the plot the label does not cover the value of the last bar
+  const isAverageLabelBesidePlot =
+    hasAverageLine &&
+    Boolean(showValue) &&
+    !isHorizontal &&
+    height > TIMESERIES_CONSTANTS.compactChartHeight;
+  let averageLabelLines: string[] = [];
   if (hasAverageLine) {
+    const averageFormatter = forcePercentFormatter
+      ? percentFormatter
+      : (getCustomFormatter(customFormatters, metrics) ?? defaultFormatter);
+    averageLabelLines = [`${t('Average')}:`, averageFormatter(average)];
     series.push(
-      transformAverageLine(
-        average,
-        isHorizontal,
-        forcePercentFormatter
-          ? percentFormatter
-          : (getCustomFormatter(customFormatters, metrics) ?? defaultFormatter),
-        theme,
-        height > TIMESERIES_CONSTANTS.compactChartHeight,
-      ),
+      transformAverageLine(average, isHorizontal, theme, {
+        text: averageLabelLines.join(isAverageLabelBesidePlot ? '\n' : ' '),
+        show: height > TIMESERIES_CONSTANTS.compactChartHeight,
+        isBesidePlot: isAverageLabelBesidePlot,
+      }),
     );
   }
 
@@ -2537,6 +2544,10 @@ export default function transformProps(
         TIMESERIES_CONSTANTS.horizontalBarLabelRightPadding,
       );
     }
+  } else if (isAverageLabelBesidePlot) {
+    padding.right =
+      (padding.right || 0) +
+      Math.max(...averageLabelLines.map(line => measureTextWidth(line, theme)));
   }
 
   // Looked up per tooltip row; built once since the formatter runs on every mousemove.

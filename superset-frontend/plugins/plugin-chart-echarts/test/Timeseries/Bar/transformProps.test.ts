@@ -45,6 +45,7 @@ import {
   OrientationType,
   EchartsTimeseriesSeriesType,
 } from '../../../src/Timeseries/types';
+import { measureTextWidth } from '../../../src/utils/series';
 import { createEchartsTimeseriesTestChartProps } from '../../helpers';
 
 function createTestQueryData(
@@ -1269,7 +1270,14 @@ test('temporal bar chart keeps a Time axis with the bar control defaults', () =>
   ).toBe(AxisType.Time);
 });
 
-const getAverageLine = (
+type AverageLine = {
+  precision: number;
+  data: { xAxis?: number; yAxis?: number }[];
+  lineStyle: { type: string };
+  label: { show: boolean; position: string; formatter: string };
+};
+
+const getAverageOptions = (
   rows: DataRecord[],
   formData: Partial<EchartsTimeseriesFormData> = {},
   {
@@ -1307,10 +1315,16 @@ const getAverageLine = (
       }),
     ],
   });
-  const { echartOptions } = transformProps({ ...chartProps, legendState });
-  const lines = (echartOptions.series as any[]).filter(s => s.markLine);
+  return transformProps({ ...chartProps, legendState }).echartOptions;
+};
+
+const getAverageLine = (...args: Parameters<typeof getAverageOptions>) => {
+  const series = getAverageOptions(...args).series as {
+    markLine?: AverageLine;
+  }[];
+  const lines = series.filter(({ markLine }) => markLine);
   expect(lines.length).toBeLessThanOrEqual(1);
-  return lines[0]?.markLine;
+  return lines[0]?.markLine as AverageLine;
 };
 
 const salesByMonth = [
@@ -1535,4 +1549,26 @@ test.each([
   [320, true],
 ])('average line label on a %ipx high chart: %s', (height, show) => {
   expect(getAverageLine(salesByMonth, {}, { height }).label.show).toBe(show);
+});
+
+test('average label moves beside the plot when vertical bars show their values', () => {
+  const { label } = getAverageLine(salesByMonth, { showValue: true });
+
+  expect(label.position).toBe('end');
+  expect(label.formatter).toBe('Average:\n300');
+});
+
+test('the plot leaves room for the whole average label beside it', () => {
+  const getRight = (showAverageLine: boolean) => {
+    const { grid } = getAverageOptions([{ month: 'Jan', sales: 3230275 }], {
+      showValue: true,
+      showAverageLine,
+      yAxisFormat: '$,.2f',
+    });
+    return Number((grid as GridComponentOption).right);
+  };
+
+  expect(getRight(true) - getRight(false)).toBeGreaterThanOrEqual(
+    measureTextWidth('$3,230,275.00', supersetTheme),
+  );
 });
