@@ -107,9 +107,9 @@ def convert_dashboard_to_canvas(
 
     The layout maps one to one: rows, columns and tabs keep their places,
     native select and time range filters become filter widgets, and
-    cross-filter scopes and settings carry over. ``report`` lists what the
-    canvas does not model and was left out, such as other filter types or
-    charts the caller cannot read; tell the person about each entry. Pass
+    settings carry over. ``report`` lists what the canvas does not model and
+    was left out, such as cross-filtering, other filter types or charts the
+    caller cannot read; tell the person about each entry. Pass
     ``title`` to name the canvas (the dashboard's title by default) and
     ``slug`` for a readable URL. Edit the result with ``create_canvas_draft``.
     The canvas is published as it is created, so this tool is available only
