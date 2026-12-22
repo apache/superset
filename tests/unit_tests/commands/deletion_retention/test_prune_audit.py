@@ -24,12 +24,12 @@ invariants) is covered by
 from __future__ import annotations
 
 import sqlite3
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from datetime import datetime
 from decimal import Decimal
 from functools import partial
-from typing import Any, Iterator
+from typing import Any
 from unittest.mock import MagicMock, patch
 from uuid import UUID, uuid4
 

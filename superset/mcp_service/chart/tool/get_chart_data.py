@@ -23,7 +23,7 @@ import datetime as dt
 import logging
 import math
 import time
-from typing import Any, Dict, List, NamedTuple
+from typing import Any, NamedTuple
 from uuid import UUID
 
 import pandas as pd
@@ -1495,7 +1495,7 @@ async def _get_chart_data(  # noqa: C901
 
 
 async def _query_from_form_data(  # noqa: C901
-    form_data: Dict[str, Any],
+    form_data: dict[str, Any],
     request: GetChartDataRequest,
     ctx: Context,
 ) -> ChartData | ChartError:
@@ -1713,8 +1713,8 @@ async def _query_from_form_data(  # noqa: C901
 
 def _export_data_as_csv(
     chart: "_ChartFacts",
-    data: List[Dict[str, Any]],
-    columns: List[str],
+    data: list[dict[str, Any]],
+    columns: list[str],
     cache_status: Any,
     performance: Any,
     *,
@@ -1774,8 +1774,8 @@ def _export_data_as_csv(
 
 def _export_data_as_excel(
     chart: "_ChartFacts",
-    data: List[Dict[str, Any]],
-    columns: List[str],
+    data: list[dict[str, Any]],
+    columns: list[str],
     cache_status: Any,
     performance: Any,
     temporal_columns: frozenset[str] = frozenset(),
@@ -1811,8 +1811,8 @@ def _export_data_as_excel(
 
 def _create_excel_with_openpyxl(
     chart: "_ChartFacts",
-    data: List[Dict[str, Any]],
-    columns: List[str],
+    data: list[dict[str, Any]],
+    columns: list[str],
     temporal_columns: frozenset[str] = frozenset(),
 ) -> str:
     """Create Excel file using openpyxl."""
@@ -1837,7 +1837,7 @@ def _create_excel_with_openpyxl(
     return base64.b64encode(output.read()).decode()
 
 
-def _write_excel_headers(ws: Any, columns: List[str]) -> None:
+def _write_excel_headers(ws: Any, columns: list[str]) -> None:
     """Write headers to Excel worksheet."""
     for idx, col in enumerate(columns, 1):
         _set_openpyxl_cell(ws, 1, idx, col)
@@ -1945,8 +1945,8 @@ def _excel_scalar(value: Any, temporal: bool) -> Any:
 
 def _write_excel_data(
     ws: Any,
-    data: List[Dict[str, Any]],
-    columns: List[str],
+    data: list[dict[str, Any]],
+    columns: list[str],
     temporal_columns: frozenset[str] = frozenset(),
 ) -> None:
     """Write data to Excel worksheet."""
@@ -1962,8 +1962,8 @@ def _write_excel_data(
 
 def _try_xlsxwriter_fallback(
     chart: "_ChartFacts",
-    data: List[Dict[str, Any]],
-    columns: List[str],
+    data: list[dict[str, Any]],
+    columns: list[str],
     cache_status: Any,
     performance: Any,
     temporal_columns: frozenset[str] = frozenset(),
@@ -1999,8 +1999,8 @@ def _try_xlsxwriter_fallback(
 
 def _create_excel_with_xlsxwriter(
     chart: "_ChartFacts",
-    data: List[Dict[str, Any]],
-    columns: List[str],
+    data: list[dict[str, Any]],
+    columns: list[str],
     temporal_columns: frozenset[str] = frozenset(),
 ) -> str:
     """Create Excel file using xlsxwriter."""
@@ -2035,10 +2035,10 @@ def _create_excel_with_xlsxwriter(
 
 def _write_xlsxwriter_data(
     worksheet: Any,
-    data: List[Dict[str, Any]],
-    columns: List[str],
+    data: list[dict[str, Any]],
+    columns: list[str],
     temporal_columns: frozenset[str] = frozenset(),
-    temporal_formats: Dict[type, Any] | None = None,
+    temporal_formats: dict[type, Any] | None = None,
 ) -> None:
     """Write data to xlsxwriter worksheet."""
     # Write headers
@@ -2073,7 +2073,7 @@ def _write_xlsxwriter_cell(worksheet: Any, row: int, col: int, value: Any) -> No
 
 def _create_excel_chart_data(
     chart: "_ChartFacts",
-    data: List[Dict[str, Any]],
+    data: list[dict[str, Any]],
     excel_b64: str,
     performance: Any,
     cache_status: Any,
@@ -2113,7 +2113,7 @@ def _create_excel_chart_data(
 
 def _create_excel_chart_data_xlsxwriter(
     chart: "_ChartFacts",
-    data: List[Dict[str, Any]],
+    data: list[dict[str, Any]],
     excel_b64: str,
     performance: Any,
     cache_status: Any,

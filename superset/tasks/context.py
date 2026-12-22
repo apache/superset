@@ -20,8 +20,9 @@ import logging
 import threading
 import time
 import traceback
+from collections.abc import Callable
 from contextlib import nullcontext
-from typing import Any, Callable, cast, TYPE_CHECKING, TypeVar
+from typing import Any, cast, TYPE_CHECKING, TypeVar
 
 from flask import current_app, has_app_context
 from superset_core.tasks.types import (

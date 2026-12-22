@@ -20,9 +20,10 @@ import logging
 import math
 import re
 import uuid
+from collections.abc import Callable
 from datetime import date, datetime, time, timedelta, timezone
 from functools import lru_cache
-from typing import Any, Callable, Dict, Optional, Union
+from typing import Any, Optional, Union
 
 import jwt
 import numpy as np
@@ -219,7 +220,7 @@ def dumps(  # pylint: disable=too-many-arguments
     """
 
     results_string = ""
-    dumps_kwargs: Dict[str, Any] = {
+    dumps_kwargs: dict[str, Any] = {
         "default": default,
         "allow_nan": allow_nan,
         "ignore_nan": ignore_nan,

@@ -24,7 +24,8 @@ to be used with direct imports while maintaining loose coupling.
 """
 
 import logging
-from typing import Any, Callable, TYPE_CHECKING, TypeVar
+from collections.abc import Callable
+from typing import Any, TYPE_CHECKING, TypeVar
 
 from sqlalchemy.orm import scoped_session
 

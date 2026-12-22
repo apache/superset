@@ -16,11 +16,12 @@
 # under the License.
 import logging
 import time
+from collections.abc import Callable
 from copy import copy
 from dataclasses import replace
 from datetime import datetime
 from functools import partial
-from typing import Any, Callable, Optional
+from typing import Any, Optional
 
 from flask_babel import lazy_gettext as _
 from marshmallow import ValidationError

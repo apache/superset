@@ -19,13 +19,14 @@
 import base64
 import gc
 import sqlite3
+from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import nullcontext
 from datetime import datetime
 from decimal import Decimal
 from pathlib import Path
 from threading import Barrier, Event, Thread
-from typing import Any, Callable, Iterator
+from typing import Any
 
 import pandas as pd
 import pytest

@@ -30,11 +30,12 @@ import logging
 import threading
 import time
 import uuid
+from collections.abc import Callable, Coroutine, Iterator
 from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import contextmanager
 from contextvars import ContextVar, copy_context
 from inspect import iscoroutinefunction
-from typing import Any, Callable, Coroutine, Iterator, ParamSpec, TYPE_CHECKING, TypeVar
+from typing import Any, ParamSpec, TYPE_CHECKING, TypeVar
 from weakref import WeakKeyDictionary
 
 from fastmcp.exceptions import ToolError

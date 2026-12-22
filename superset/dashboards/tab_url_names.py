@@ -31,8 +31,9 @@ from __future__ import annotations
 
 import re
 import unicodedata
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
-from typing import Any, Mapping, Sequence, TypeGuard
+from typing import Any, TypeGuard
 from urllib.parse import quote
 
 ACTIVE_TABS_PARAM = "active_tabs"

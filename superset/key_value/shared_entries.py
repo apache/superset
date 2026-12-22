@@ -16,7 +16,8 @@
 # under the License.
 
 import logging
-from typing import Any, Callable, Optional
+from collections.abc import Callable
+from typing import Any, Optional
 from uuid import uuid3
 
 from sqlalchemy.exc import IntegrityError

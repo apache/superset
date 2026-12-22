@@ -27,7 +27,7 @@ import logging
 import math
 import re
 import uuid
-from collections.abc import Hashable, Iterable, Iterator
+from collections.abc import Callable, Hashable, Iterable, Iterator
 from contextlib import contextmanager
 from datetime import datetime, time, timedelta, timezone
 from decimal import Decimal
@@ -35,7 +35,6 @@ from enum import Enum
 from functools import cache, partial
 from typing import (
     Any,
-    Callable,
     cast,
     ClassVar,
     Literal,
@@ -5630,10 +5629,9 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
             if discovery:
                 return processor.render_for_discovery(
                     raw_sql,
-                    overrides={
-                        name: stub
-                        for name in JinjaTemplateProcessor.REQUEST_CONTROLLABLE_MACROS
-                    },
+                    overrides=dict.fromkeys(
+                        JinjaTemplateProcessor.REQUEST_CONTROLLABLE_MACROS, stub
+                    ),
                 )
             return processor.process_template(raw_sql)
         except Exception:  # pylint: disable=broad-except  # noqa: BLE001

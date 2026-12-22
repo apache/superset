@@ -26,10 +26,11 @@ import re
 import time
 import traceback
 from abc import abstractmethod
+from collections.abc import Callable, Generator, Iterable, Iterator
 from contextvars import copy_context
 from decimal import Decimal
 from numbers import Real
-from typing import Any, Callable, Generator, Iterable, Iterator, TypeVar
+from typing import Any, TypeVar
 
 from flask import current_app as app, g
 from flask.globals import _cv_app, _cv_request

@@ -19,8 +19,9 @@ from __future__ import annotations
 import logging
 import re
 from collections import defaultdict
+from collections.abc import Callable
 from datetime import datetime
-from typing import Any, Callable, cast, Dict, List, TYPE_CHECKING
+from typing import Any, cast, TYPE_CHECKING
 
 from flask import g
 from flask_appbuilder.models.sqla.interface import SQLAInterface
@@ -742,7 +743,7 @@ class DashboardDAO(BaseDAO[Dashboard]):
         return query
 
     @classmethod
-    def get_filterable_columns_and_operators(cls) -> Dict[str, List[str]]:
+    def get_filterable_columns_and_operators(cls) -> dict[str, list[str]]:
         filterable = super().get_filterable_columns_and_operators()
         # Add custom fields for dashboards
         filterable.update(DASHBOARD_CUSTOM_FIELDS)

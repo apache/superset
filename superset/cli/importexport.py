@@ -16,9 +16,10 @@
 # under the License.
 import logging
 import sys
+from collections.abc import Iterator
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Iterator, Optional
+from typing import Any, Optional
 from zipfile import is_zipfile, ZipFile
 
 import click

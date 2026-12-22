@@ -21,17 +21,15 @@ from __future__ import annotations
 import logging
 import re
 import warnings
-from collections.abc import Collection, Iterator
-from contextlib import contextmanager
+from collections.abc import Callable, Collection, Iterator
+from contextlib import AbstractContextManager, contextmanager
 from contextvars import ContextVar
 from datetime import datetime, timedelta
 from inspect import signature
 from re import Match, Pattern
 from typing import (
     Any,
-    Callable,
     cast,
-    ContextManager,
     NamedTuple,
     Optional,
     TYPE_CHECKING,
@@ -1663,7 +1661,7 @@ class BaseEngineSpec:  # pylint: disable=too-many-public-methods
         catalog: str | None = None,
         schema: str | None = None,
         source: utils.QuerySource | None = None,
-    ) -> ContextManager[Engine]:
+    ) -> AbstractContextManager[Engine]:
         """
         Return an engine context manager.
 

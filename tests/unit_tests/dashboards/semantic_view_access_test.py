@@ -34,9 +34,10 @@ dashboards of semantic-view charts:
 from __future__ import annotations
 
 import uuid as uuid_lib
+from collections.abc import Iterator
 from contextlib import contextmanager, ExitStack
 from types import SimpleNamespace
-from typing import Any, cast, Iterator, TYPE_CHECKING
+from typing import Any, cast, TYPE_CHECKING
 from unittest.mock import MagicMock, patch
 
 import pytest

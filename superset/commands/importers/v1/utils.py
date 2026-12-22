@@ -17,9 +17,10 @@ import copy
 import logging
 import lzma
 import zlib
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from pathlib import Path, PurePosixPath
-from typing import Any, Callable, Dict, IO, Iterator, Optional, Type, Union
+from typing import Any, IO, Optional, Union
 from zipfile import BadZipFile, ZipFile
 
 import yaml
@@ -876,10 +877,10 @@ def _prime_versioning_unit_of_work() -> None:
 
 
 def get_resource_mappings_batched(
-    model_class: Type[Any],
+    model_class: type[Any],
     batch_size: int = 1000,
     value_func: Callable[[Any], Any] = lambda x: x.id,
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     offset = 0
     mapping = {}
     while True:

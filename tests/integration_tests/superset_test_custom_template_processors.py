@@ -18,7 +18,7 @@
 import re
 from datetime import datetime, timedelta
 from functools import partial
-from typing import Any, Dict, SupportsInt  # noqa: F401
+from typing import Any, SupportsInt
 
 from superset.jinja_context import PrestoTemplateProcessor
 from superset.tasks.utils import naive_utcnow
@@ -41,7 +41,7 @@ class CustomPrestoTemplateProcessor(PrestoTemplateProcessor):
     def process_template(self, sql: str, /, **kwargs) -> str:
         """Processes a sql template with $ style macro using regex."""
         # Add custom macros functions.
-        macros = {"DATE": partial(DATE, naive_utcnow())}  # type: Dict[str, Any]
+        macros: dict[str, Any] = {"DATE": partial(DATE, naive_utcnow())}
         # Update with macros defined in context and kwargs.
         macros.update(self._context)
         macros.update(kwargs)

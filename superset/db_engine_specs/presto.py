@@ -23,10 +23,11 @@ import re
 import time
 from abc import ABCMeta
 from collections import defaultdict, deque
+from collections.abc import Callable
 from datetime import datetime
 from re import Pattern
 from textwrap import dedent
-from typing import Any, Callable, cast, Optional, TYPE_CHECKING
+from typing import Any, cast, Optional, TYPE_CHECKING
 from urllib import parse
 
 import pandas as pd

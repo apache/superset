@@ -18,9 +18,9 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from datetime import datetime, timedelta
 from threading import Event, Thread
-from typing import Callable
 from unittest.mock import MagicMock, patch
 from uuid import UUID
 
