@@ -10095,6 +10095,10 @@ msgid "Linked to parent by"
 msgstr ""
 
 #, python-format
+msgid "Linking dataset %(table_name)s to row level security rules %(rule_names)s requires can_write on Row Level Security. Ask a user who can manage row level security rules to run this import."
+msgstr ""
+
+#, python-format
 msgid "Links to this tab use ?active_tabs=%s"
 msgstr ""
 
