@@ -21,6 +21,7 @@ import { graphic, init } from 'echarts';
 import { getTimeFormatter } from '@superset-ui/core';
 import type { SupersetTheme } from '@apache-superset/core/theme';
 import {
+  axisNamePatch,
   categoryLabelPatch,
   unmanagedCategoryAxes,
   updateCategoryLabels,
@@ -901,3 +902,177 @@ test.each([320, 620])(
     }
   },
 );
+
+// A 6px-per-character metric keeps the name geometry below easy to follow.
+const nameContext = {
+  width: 320,
+  height: 360,
+  plots: [{ left: 40, right: 300, top: 20, bottom: 320 }],
+  measure: (text: string) => text.length * 6,
+};
+const longName = 'Revenue (currency unspecified)'; // 180px
+
+test('an x-axis end name that fits beside the plot is left alone', () => {
+  expect(
+    axisNamePatch(
+      { grid: { bottom: 20 }, xAxis: { name: 'Units' }, yAxis: {} },
+      {
+        ...nameContext,
+        plots: [{ left: 40, right: 200, top: 20, bottom: 320 }],
+      },
+    ),
+  ).toEqual({});
+});
+
+test('an x-axis end name without room moves below the labels, whole', () => {
+  expect(
+    axisNamePatch(
+      { grid: { bottom: 20 }, xAxis: { name: longName }, yAxis: {} },
+      nameContext,
+    ),
+  ).toEqual({
+    // Centred on the plot (170px) with 150px to the right edge.
+    xAxis: { nameLocation: 'middle', nameTruncate: { maxWidth: 300 } },
+  });
+});
+
+test('a name longer than the centred room truncates and becomes hoverable', () => {
+  expect(
+    axisNamePatch(
+      { grid: { bottom: 20 }, xAxis: { name: longName.repeat(2) } },
+      nameContext,
+    ),
+  ).toEqual({
+    xAxis: {
+      nameLocation: 'middle',
+      nameTruncate: { maxWidth: 300 },
+      triggerEvent: true,
+    },
+  });
+});
+
+test('with too little room below the labels, an x-axis end name truncates in place', () => {
+  expect(
+    axisNamePatch(
+      { grid: { bottom: 12 }, xAxis: { name: longName } },
+      nameContext,
+    ),
+  ).toEqual({
+    // 320 - 300 - the 15px name gap.
+    xAxis: { nameTruncate: { maxWidth: 5 }, triggerEvent: true },
+  });
+});
+
+test('a y axis at the end side leaves no room there, so the name moves', () => {
+  // ECharts would push the name past the right axis' labels.
+  expect(
+    axisNamePatch(
+      {
+        grid: { bottom: 20 },
+        xAxis: { name: 'Units' },
+        yAxis: [{}, { type: 'value' }],
+      },
+      {
+        ...nameContext,
+        plots: [{ left: 40, right: 200, top: 40, bottom: 320 }],
+      },
+    ),
+  ).toHaveProperty('xAxis.nameLocation', 'middle');
+});
+
+test.each([
+  ['left', 0, 'left', 280],
+  ['right', 1, 'right', 300],
+])(
+  'a %s y-axis end name that overflows centred turns toward the plot',
+  (_, index, align, maxWidth) => {
+    const yAxis = [{}, {}];
+    yAxis[index] = { name: longName };
+    const patch = axisNamePatch({ yAxis }, nameContext);
+    expect((patch.yAxis as Record<string, unknown>[])[index]).toEqual({
+      nameGap: 8,
+      nameTextStyle: { align },
+      nameTruncate: { maxWidth },
+    });
+  },
+);
+
+test('a short y-axis name only closes its gap to the chart top', () => {
+  expect(axisNamePatch({ yAxis: { name: 'Units' } }, nameContext)).toEqual({
+    yAxis: {
+      nameGap: 8,
+      nameTextStyle: { align: null },
+      nameTruncate: { maxWidth: null },
+    },
+  });
+  expect(
+    axisNamePatch(
+      { yAxis: { name: 'Units' } },
+      {
+        ...nameContext,
+        plots: [{ left: 40, right: 300, top: 40, bottom: 320 }],
+      },
+    ),
+  ).toEqual({});
+});
+
+test.each([
+  { nameLocation: 'middle' },
+  { nameLocation: 'start' },
+  { nameGap: 30 },
+  { nameRotate: 0 },
+  { nameTruncate: { maxWidth: 80 } },
+  { nameTextStyle: { align: 'right' } },
+  { nameTextStyle: { padding: 4 } },
+  { show: false },
+  { position: 'top' },
+])('authored name placement %j is left as drawn', settings => {
+  expect(
+    axisNamePatch(
+      {
+        grid: { bottom: 20 },
+        xAxis: { name: longName, ...settings },
+        yAxis: { name: longName, ...settings },
+      },
+      nameContext,
+    ),
+  ).not.toHaveProperty('xAxis');
+});
+
+test('a relocated name returns to the end once it fits again', () => {
+  const chart = init(null, null, {
+    renderer: 'svg',
+    ssr: true,
+    width: 620,
+    height: 360,
+  });
+  const input = themedOption(
+    {
+      animation: false,
+      legend: { show: false },
+      xAxis: { type: 'value', name: longName },
+      yAxis: { type: 'category', data: ['USA', 'Spain'] },
+      series: [{ type: 'bar', data: [2, 1] }],
+    },
+    theme,
+    [],
+  );
+  try {
+    chart.setOption(input);
+    const key = updateCategoryLabels(chart, input, measure);
+    expect(chart.getOption().xAxis).toEqual([
+      expect.objectContaining({ nameLocation: 'middle' }),
+    ]);
+    // The same option drawn with room beside the plot.
+    chart.setOption({ grid: { right: 240 } });
+    updateCategoryLabels(chart, input, measure, {}, key);
+    expect(chart.getOption().xAxis).toEqual([
+      expect.objectContaining({
+        nameLocation: 'end',
+        nameTruncate: expect.objectContaining({ maxWidth: null }),
+      }),
+    ]);
+  } finally {
+    chart.dispose();
+  }
+});

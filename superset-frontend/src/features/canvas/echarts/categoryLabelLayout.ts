@@ -48,6 +48,20 @@ const LAYOUT_PASSES = 2;
 // zrender's parseText).
 const ALPHABETIC = /[\u0020-\u024F\u0370-\u10FF\u1200-\u13FF\u1E00-\u206F]/u;
 const BREAK_CHARACTERS = new Set(',&?/;]');
+// ECharts' gap between an axis and its name when the axis sets none.
+const DEFAULT_NAME_GAP = 15;
+// Room ECharts leaves between the tick-label box and a name centred below it.
+const NAME_MARGIN = 8;
+// Name settings that make the author's placement authoritative. A
+// `nameLocation` of 'end', ECharts' default, is not a placement choice.
+const NAME_POLICY_KEYS = ['nameGap', 'nameRotate', 'nameTruncate'];
+const NAME_STYLE_POLICY_KEYS = [
+  'align',
+  'verticalAlign',
+  'width',
+  'overflow',
+  'padding',
+];
 const MONTH_NAME =
   /^(jan(uary)?|feb(ruary)?|mar(ch)?|apr(il)?|may|jun(e)?|jul(y)?|aug(ust)?|sep(tember)?|oct(ober)?|nov(ember)?|dec(ember)?)$/i;
 // ISO dates and bucket labels from formatTemporal, not arbitrary browser dates.
@@ -312,12 +326,16 @@ export function categoryLabelPatch(
 
 /**
  * ECharts' values for the keys a patch owns. Eligible axes author none of
- * the label keys, so their defaults are the values to restore.
+ * the label or name keys, so their defaults are the values to restore.
  */
 const resetValues = (axis: Option, owned: string): unknown =>
   ({
     axisLabel: { interval: 'auto', rotate: 0, width: null, overflow: 'none' },
     triggerEvent: axis.triggerEvent === true,
+    nameLocation: 'end',
+    nameGap: DEFAULT_NAME_GAP,
+    nameTruncate: { maxWidth: null },
+    nameTextStyle: { align: null },
   })[owned];
 
 /**
@@ -348,11 +366,212 @@ function withResets(option: Option, previous: Option, next: Option): Option {
   return result;
 }
 
-/** Read bands from the drawn axes, including inverse axes and boundaryGap:false. */
+interface PlotRect {
+  left: number;
+  right: number;
+  top: number;
+  bottom: number;
+}
+
+interface NameContext {
+  width: number;
+  height: number;
+  /** The drawn plot area of each grid, by grid index. */
+  plots: (PlotRect | undefined)[];
+  measure: MeasureLabel;
+}
+
+/**
+ * Names at ECharts' default end location yield when they don't fit there,
+ * rather than shrinking the plot: an x-axis name beside the axis end moves
+ * to the middle, below the tick labels, and a y-axis name over the axis
+ * turns toward the plot and closes its gap to the chart top. Both truncate,
+ * keeping the full name in a tooltip, when even that is too long. Other
+ * authored placements are left as drawn.
+ */
+export function axisNamePatch(option: Option, context: NameContext): Option {
+  const { width, height, plots, measure } = context;
+  const patch: Option = {};
+  if (
+    !(width > 0 && height > 0) ||
+    option.baseOption ||
+    option.media ||
+    option.timeline
+  )
+    return patch;
+  const root = record(option.textStyle);
+  const grids = axes(option.grid);
+  for (const dimension of AXES) {
+    let changed = false;
+    const horizontal = dimension === 'xAxis';
+    const updates = axes(option[dimension]).map((axis, index) => {
+      const { name } = axis;
+      const style = record(axis.nameTextStyle);
+      const gridIndex = typeof axis.gridIndex === 'number' ? axis.gridIndex : 0;
+      const plot = plots[gridIndex];
+      const position =
+        axis.position ??
+        (horizontal
+          ? index === 0
+            ? 'bottom'
+            : 'top'
+          : index === 0
+            ? 'left'
+            : 'right');
+      if (
+        typeof name !== 'string' ||
+        !name.trim() ||
+        axis.show === false ||
+        !plot ||
+        (axis.nameLocation !== undefined && axis.nameLocation !== 'end') ||
+        NAME_POLICY_KEYS.some(key => axis[key] !== undefined) ||
+        NAME_STYLE_POLICY_KEYS.some(key => style[key] !== undefined) ||
+        (horizontal
+          ? position !== 'bottom'
+          : axis.inverse === true ||
+            (position !== 'left' && position !== 'right'))
+      )
+        return {};
+      const font = labelFont(style, root);
+      const lineHeight =
+        typeof style.lineHeight === 'number' ? style.lineHeight : font.size;
+      const length = Math.max(
+        ...name.split('\n').map(line => measure(line, font.css)),
+      );
+      if (!Number.isFinite(length) || length <= 0) return {};
+      let update: Option;
+      let maxWidth: number | null;
+      if (horizontal) {
+        const end = axis.inverse === true ? 'left' : 'right';
+        // ECharts moves an end name past the labels of a y axis on that
+        // side, so the gap beside the plot is not room it can use.
+        const blocked = axes(option.yAxis).some(
+          (other, otherIndex) =>
+            other.show !== false &&
+            (typeof other.gridIndex === 'number' ? other.gridIndex : 0) ===
+              gridIndex &&
+            (other.position ?? (otherIndex === 0 ? 'left' : 'right')) === end,
+        );
+        const room = blocked
+          ? 0
+          : Math.floor(
+              end === 'left'
+                ? plot.left - DEFAULT_NAME_GAP
+                : width - plot.right - DEFAULT_NAME_GAP,
+            );
+        if (length <= room) return {};
+        const { bottom } = grids[gridIndex] ?? {};
+        const below =
+          typeof bottom === 'number'
+            ? bottom
+            : typeof bottom === 'string' && bottom.endsWith('%')
+              ? (parseFloat(bottom) / 100) * height
+              : 0;
+        if (below >= lineHeight + NAME_MARGIN) {
+          const center = (plot.left + plot.right) / 2;
+          maxWidth = Math.floor(2 * Math.min(center, width - center));
+          update = { nameLocation: 'middle', nameTruncate: { maxWidth } };
+        } else {
+          maxWidth = Math.max(0, room);
+          update = { nameTruncate: { maxWidth } };
+        }
+      } else {
+        const offset = typeof axis.offset === 'number' ? axis.offset : 0;
+        const x =
+          position === 'left' ? plot.left - offset : plot.right + offset;
+        const centered = length / 2 <= Math.min(x, width - x);
+        const gap = Math.min(
+          DEFAULT_NAME_GAP,
+          Math.max(0, Math.floor(plot.top - lineHeight)),
+        );
+        if (centered && gap === DEFAULT_NAME_GAP) return {};
+        maxWidth = centered
+          ? null
+          : Math.max(0, Math.floor(position === 'left' ? width - x : x));
+        update = {
+          nameGap: gap,
+          nameTextStyle: { align: centered ? null : position },
+          nameTruncate: { maxWidth },
+        };
+      }
+      changed = true;
+      return {
+        ...(typeof axis.id === 'string' ? { id: axis.id } : {}),
+        ...update,
+        // A truncated name keeps its full text in a tooltip only when the
+        // axis triggers events.
+        ...(maxWidth !== null && maxWidth < length
+          ? { triggerEvent: true }
+          : {}),
+      };
+    });
+    if (changed)
+      patch[dimension] = Array.isArray(option[dimension])
+        ? updates
+        : updates[0];
+  }
+  return patch;
+}
+
+/** The plot area of a grid, found with ECharts' public containPixel. */
+function plotRect(
+  chart: Pick<EChartsType, 'containPixel'>,
+  gridIndex: number,
+  width: number,
+  height: number,
+): PlotRect | undefined {
+  const finder = { gridIndex };
+  const x = width / 2;
+  const y = height / 2;
+  if (!chart.containPixel(finder, [x, y])) return undefined;
+  // Bisect between a point inside the plot and the chart's edge, keeping
+  // the outer end so the room measured beyond the plot is never too large.
+  const edge = (from: number, to: number, inside: (at: number) => boolean) => {
+    let within = from;
+    let beyond = to;
+    while (Math.abs(beyond - within) > 0.25) {
+      const middle = (within + beyond) / 2;
+      if (inside(middle)) within = middle;
+      else beyond = middle;
+    }
+    return beyond;
+  };
+  const row = (at: number) => chart.containPixel(finder, [at, y]);
+  const column = (at: number) => chart.containPixel(finder, [x, at]);
+  return {
+    left: edge(x, 0, row),
+    right: edge(x, width, row),
+    top: edge(y, 0, column),
+    bottom: edge(y, height, column),
+  };
+}
+
+/** Label and name updates for the same axis, merged into one patch. */
+function combine(option: Option, labels: Option, names: Option): Option {
+  const result: Option = {};
+  for (const dimension of AXES) {
+    if (!(dimension in labels) && !(dimension in names)) continue;
+    const first = axes(labels[dimension]);
+    const second = axes(names[dimension]);
+    const merged = axes(option[dimension]).map((_, index) => {
+      const label = first[index] ?? {};
+      const name = second[index] ?? {};
+      const update = { ...label, ...name };
+      if ('triggerEvent' in label || 'triggerEvent' in name)
+        update.triggerEvent =
+          label.triggerEvent === true || name.triggerEvent === true;
+      return update;
+    });
+    result[dimension] = Array.isArray(option[dimension]) ? merged : merged[0];
+  }
+  return result;
+}
+
+/** Read bands and plot areas from the drawn chart, including inverse axes and boundaryGap:false. */
 export function updateCategoryLabels(
   chart: Pick<
     EChartsType,
-    'convertToPixel' | 'getWidth' | 'getHeight' | 'setOption'
+    'containPixel' | 'convertToPixel' | 'getWidth' | 'getHeight' | 'setOption'
   >,
   option: Option,
   measure: MeasureLabel,
@@ -377,13 +596,24 @@ export function updateCategoryLabels(
           : 0;
       });
     }
-    const patch = categoryLabelPatch(option, {
-      width,
-      height,
-      bands,
-      measure,
-      unmanagedAxes,
-    });
+    const patch = combine(
+      option,
+      categoryLabelPatch(option, {
+        width,
+        height,
+        bands,
+        measure,
+        unmanagedAxes,
+      }),
+      axisNamePatch(option, {
+        width,
+        height,
+        plots: axes(option.grid).map((_, index) =>
+          plotRect(chart, index, width, height),
+        ),
+        measure,
+      }),
+    );
     const key = JSON.stringify(patch);
     if (key === (previous || '{}')) break;
     chart.setOption(

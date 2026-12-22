@@ -58,6 +58,7 @@ jest.mock('echarts', () => ({
     getWidth: () => mockGetWidth(),
     getHeight: () => 360,
     convertToPixel: (_finder: unknown, value: number) => value * 80,
+    containPixel: () => false,
     on: mockOn,
     off: jest.fn(),
   }),
