@@ -51,6 +51,27 @@ def test_non_mapped_viz_type_is_non_derivable(viz_type: str) -> None:
 
 
 @pytest.mark.parametrize(
+    "nodes",
+    [
+        {},
+        {"source": "origin_country"},
+        {"target": "destination_country"},
+    ],
+)
+def test_sankey_v2_without_both_nodes_is_non_derivable(
+    app_context: None, nodes: dict[str, str]
+) -> None:
+    """
+    A ``sankey_v2`` chart missing its source or target control is left NULL.
+
+    The canonical builder would group by whichever node columns exist, giving an
+    aggregate (one row, or one per node) instead of source-to-target edges.
+    """
+    params = {"viz_type": "sankey_v2", "metric": "count", "row_limit": 100, **nodes}
+    assert build_query_context_config(params, "sankey_v2", 1, "table") is None
+
+
+@pytest.mark.parametrize(
     "params",
     [
         {"viz_type": "table", "extra_filters": [{"col": "country", "val": "US"}]},

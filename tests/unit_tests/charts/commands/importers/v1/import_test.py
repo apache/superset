@@ -712,8 +712,8 @@ def test_import_sankey_v2_chart_synthesizes_query_context(
     config["viz_type"] = "sankey_v2"
     config["params"] = {
         "viz_type": "sankey_v2",
-        "source": "source",
-        "target": "target",
+        "source": "origin_country",
+        "target": "destination_country",
         "metric": "count",
         "sort_by_metric": True,
         "row_limit": 100,
@@ -724,9 +724,13 @@ def test_import_sankey_v2_chart_synthesizes_query_context(
 
     assert chart.query_context is not None
     query = json.loads(chart.query_context)["queries"][0]
-    assert query["columns"] == ["source", "target"]
+    assert query["columns"] == ["origin_country", "destination_country"]
     assert query["metrics"] == ["count"]
-    assert query["orderby"] == [["count", False], ["source", True], ["target", True]]
+    assert query["orderby"] == [
+        ["count", False],
+        ["origin_country", True],
+        ["destination_country", True],
+    ]
 
 
 def test_import_legacy_sankey_chart_synthesizes_query_context(
@@ -744,7 +748,7 @@ def test_import_legacy_sankey_chart_synthesizes_query_context(
     config["viz_type"] = "sankey"
     config["params"] = {
         "viz_type": "sankey",
-        "groupby": ["source", "target"],
+        "groupby": ["origin_country", "destination_country"],
         "metric": "count",
         "row_limit": 100,
     }
@@ -755,8 +759,40 @@ def test_import_legacy_sankey_chart_synthesizes_query_context(
     assert chart.viz_type == "sankey_v2"
     assert chart.query_context is not None
     query = json.loads(chart.query_context)["queries"][0]
-    assert query["columns"] == ["source", "target"]
+    assert query["columns"] == ["origin_country", "destination_country"]
     assert query["metrics"] == ["count"]
+    assert query["orderby"] == [
+        ["origin_country", True],
+        ["destination_country", True],
+    ]
+
+
+def test_import_legacy_sankey_with_one_groupby_leaves_query_context_null(
+    mocker: MockerFixture, session_with_schema: Session
+) -> None:
+    """
+    ``MigrateSankey`` sets source/target only when the legacy ``groupby`` has two
+    or more entries, so a single-column chart migrates to an incomplete
+    ``sankey_v2`` and must keep a NULL query_context.
+    """
+    mocker.patch.object(security_manager, "can_access", return_value=True)
+
+    config = copy.deepcopy(chart_config)
+    config["datasource_id"] = 1
+    config["datasource_type"] = "table"
+    config["viz_type"] = "sankey"
+    config["params"] = {
+        "viz_type": "sankey",
+        "groupby": ["origin_country"],
+        "metric": "count",
+        "row_limit": 100,
+    }
+    config.pop("query_context", None)
+
+    chart = import_chart(config)
+
+    assert chart.viz_type == "sankey_v2"
+    assert chart.query_context is None
 
 
 def test_import_existing_chart_reuse_requires_read_access(
