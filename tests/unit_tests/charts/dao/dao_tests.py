@@ -133,7 +133,9 @@ def test_add_favorite_twice_keeps_one_row(
     session_with_data.commit()
 
     assert _favstar_rows(session_with_data) == 1
-    assert ChartDAO.find_by_id(1, skip_base_filter=True).slice_name == "renamed"
+    reloaded = ChartDAO.find_by_id(1, skip_base_filter=True)
+    assert reloaded is not None
+    assert reloaded.slice_name == "renamed"
 
 
 def test_add_favorite_without_user_is_a_noop(session_with_data: Session) -> None:

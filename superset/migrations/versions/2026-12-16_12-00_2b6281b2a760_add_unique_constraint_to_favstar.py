@@ -42,7 +42,7 @@ import sqlalchemy as sa
 from alembic import op
 from sqlalchemy.engine import Connection
 
-from superset.migrations.shared.utils import create_index
+from superset.migrations.shared.utils import create_index, is_mysql
 
 # revision identifiers, used by Alembic.
 revision = "2b6281b2a760"
@@ -145,7 +145,7 @@ def downgrade() -> None:
     # key once another index with user_id as its first column exists, and
     # then refuses to drop that index (error 1553). Make sure an index for
     # the foreign key survives the drop.
-    if bind.dialect.name == "mysql" and not _has_other_user_id_index(bind):
+    if is_mysql() and not _has_other_user_id_index(bind):
         create_index(TABLE_NAME, USER_ID_INDEX_NAME, ["user_id"])
 
     with op.batch_alter_table(TABLE_NAME) as batch_op:

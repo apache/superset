@@ -122,9 +122,9 @@ def test_add_favorite_twice_keeps_one_row(
     session_with_data.commit()
 
     assert _favstar_rows(session_with_data) == 1
-    assert (
-        DashboardDAO.find_by_id(100, skip_base_filter=True).dashboard_title == "renamed"
-    )
+    reloaded = DashboardDAO.find_by_id(100, skip_base_filter=True)
+    assert reloaded is not None
+    assert reloaded.dashboard_title == "renamed"
 
 
 def test_add_favorite_without_user_is_a_noop(session_with_data: Session) -> None:
