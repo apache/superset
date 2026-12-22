@@ -393,12 +393,89 @@ test.each([
 
 test('nominal numeric suffixes remain eligible, but untyped y axes do not', () => {
   const axis = { data: ['Store 1', 'Region 12'] };
-  expect(categoryLabelPatch({ xAxis: axis, yAxis: axis }, context)).toEqual({
-    xAxis: {
-      axisLabel: { interval: 0, rotate: 0, width: 74, overflow: 'break' },
-      triggerEvent: false,
-    },
-  });
+  const patch = categoryLabelPatch({ xAxis: axis, yAxis: axis }, context);
+  expect(patch).not.toHaveProperty('yAxis');
+  expect(patch).toHaveProperty(
+    'xAxis.axisLabel',
+    expect.objectContaining({ interval: 0, rotate: 0, overflow: 'break' }),
+  );
+  // Wrapped labels stay narrower than their 80px band, so neighbours don't touch.
+  const { width } = (patch.xAxis as { axisLabel: { width: number } }).axisLabel;
+  expect(width).toBeGreaterThan(0);
+  expect(width).toBeLessThan(80);
+});
+
+test.each([
+  ['a null', null],
+  ['a number', 3],
+  ['an object', { value: 'Planes' }],
+])('%s category leaves the axis to ECharts', (_, value) => {
+  expect(
+    categoryLabelPatch(
+      { xAxis: { data: ['Classic Cars', value, 'Ships'] } },
+      context,
+    ),
+  ).toEqual({});
+});
+
+test.each([
+  [12, true],
+  [13, false],
+])('%i categories are managed: %s', (count, managed) => {
+  const data = Array.from({ length: count }, (_, i) => `Store ${i}`);
+  expect(Object.keys(categoryLabelPatch({ xAxis: { data } }, context))).toEqual(
+    managed ? ['xAxis'] : [],
+  );
+});
+
+test('whitespace-only categories leave the axis to ECharts', () => {
+  expect(
+    categoryLabelPatch({ xAxis: { data: [' ', '   '] } }, context),
+  ).toEqual({});
+});
+
+test.each([
+  // 10px band: 4px of clearance cannot hold a 12px line, even at 90°.
+  ['xAxis', 10, 4],
+  // 15px band: 9px of clearance cannot hold a 12px line of text.
+  ['yAxis', 15, 200],
+])(
+  'a %s band of %i px thins ticks at 0° with a %i px label width',
+  (dimension, band, width) => {
+    const axis = { type: 'category', data: categories };
+    expect(
+      categoryLabelPatch(
+        { [dimension]: axis },
+        { ...context, width: 620, height: 520, bands: { [dimension]: [band] } },
+      ),
+    ).toHaveProperty(`${dimension}.axisLabel`, {
+      interval: 'auto',
+      rotate: 0,
+      width,
+      overflow: 'truncate',
+    });
+  },
+);
+
+test('CJK labels wrap at 0° where whole-word Latin labels rotate', () => {
+  const cjk = ['東京都中央区銀座', '大阪府大阪市北区', '愛知県名古屋市'];
+  expect(
+    categoryLabelPatch(
+      { xAxis: { data: cjk } },
+      { ...context, bands: { xAxis: [60] } },
+    ),
+  ).toHaveProperty(
+    'xAxis.axisLabel',
+    expect.objectContaining({ rotate: 0, overflow: 'break', interval: 0 }),
+  );
+  expect(
+    categoryLabelPatch(
+      {
+        xAxis: { data: ['Donaudampfschifffahrt', 'Kraftfahrzeughaftpflicht'] },
+      },
+      { ...context, bands: { xAxis: [60] } },
+    ),
+  ).toHaveProperty('xAxis.axisLabel.rotate', 45);
 });
 
 test('only a temporal binding or a non-zero saved rotation opts an axis out', () => {

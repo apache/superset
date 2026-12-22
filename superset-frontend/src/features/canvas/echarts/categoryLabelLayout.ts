@@ -29,6 +29,21 @@ export type MeasureLabel = (text: string, font: string) => number;
 const MAX_CATEGORIES = 12;
 // ECharts' axis-label font size when the label sets none.
 const DEFAULT_FONT_SIZE = 12;
+// Clear space kept between neighbouring labels along the axis.
+const LABEL_GAP = 6;
+// Most of the chart an x axis' labels may take vertically, in px and as a
+// share of the chart height; y-axis labels likewise take width.
+const MAX_X_LABEL_HEIGHT = 120;
+const X_LABEL_HEIGHT_SHARE = 0.3;
+const MAX_Y_LABEL_WIDTH = 200;
+const Y_LABEL_WIDTH_SHARE = 0.35;
+// The second pass sees the room ECharts reserved for the first pass' labels.
+const LAYOUT_PASSES = 2;
+// zrender's `overflow: 'break'` keeps runs of these letters whole and breaks
+// anywhere else, CJK included (`isAlphabeticLetter`/`isWordBreakChar` in
+// zrender's parseText).
+const ALPHABETIC = /[\u0020-\u024F\u0370-\u10FF\u1200-\u13FF\u1E00-\u206F]/u;
+const BREAK_CHARACTERS = new Set(',&?/;]');
 const MONTH_NAME =
   /^(jan(uary)?|feb(ruary)?|mar(ch)?|apr(il)?|may|jun(e)?|jul(y)?|aug(ust)?|sep(tember)?|oct(ober)?|nov(ember)?|dec(ember)?)$/i;
 // ISO dates and bucket labels from formatTemporal, not arbitrary browser dates.
@@ -88,7 +103,39 @@ export function unmanagedCategoryAxes(
   );
 }
 
-/** Conservative word packing: include trailing spaces and explicit line breaks. */
+interface BreakUnit {
+  text: string;
+  spaced: boolean;
+}
+
+/**
+ * The pieces `overflow: 'break'` keeps on one line: whitespace-separated
+ * words, further split after break characters and around letters zrender
+ * may break between, such as CJK. Extra whitespace adds no pieces.
+ */
+function breakUnits(text: string): BreakUnit[] {
+  return text
+    .split(/\s+/u)
+    .filter(Boolean)
+    .flatMap(word => {
+      const pieces: string[] = [];
+      let piece = '';
+      for (const character of word) {
+        piece += character;
+        if (!ALPHABETIC.test(character) || BREAK_CHARACTERS.has(character)) {
+          pieces.push(piece);
+          piece = '';
+        }
+      }
+      if (piece) pieces.push(piece);
+      return pieces.map((value, index) => ({
+        text: value,
+        spaced: index === pieces.length - 1,
+      }));
+    });
+}
+
+/** Conservative greedy packing: counts the space after words and explicit line breaks. */
 function wrappedLines(
   text: string,
   width: number,
@@ -98,8 +145,8 @@ function wrappedLines(
   return text.split('\n').reduce((total, paragraph) => {
     let lines = 1;
     let used = 0;
-    for (const word of paragraph.split(/\s+/u)) {
-      const length = measure(`${word} `, font);
+    for (const unit of breakUnits(paragraph)) {
+      const length = measure(unit.spaced ? `${unit.text} ` : unit.text, font);
       if (used && used + length > width) {
         lines += 1;
         used = 0;
@@ -180,11 +227,11 @@ export function categoryLabelPatch(
       );
       const lengths = text.map(value => measure(value, font.css));
       const words = text
-        .flatMap(value => value.split(/\s+/u))
-        // Padded values split into empty tokens, which measure as zero.
-        .filter(Boolean)
-        .map(value => measure(value, font.css));
+        .flatMap(breakUnits)
+        .map(unit => measure(unit.text, font.css));
+      // Whitespace-only labels leave nothing to measure.
       if (
+        !words.length ||
         ![...lengths, ...words, lineHeight].every(
           value => Number.isFinite(value) && value > 0,
         )
@@ -193,9 +240,11 @@ export function categoryLabelPatch(
       const longestWord = Math.max(...words);
       const vertical = dimension === 'xAxis';
       const budget = Math.floor(
-        vertical ? Math.min(120, height * 0.3) : Math.min(200, width * 0.35),
+        vertical
+          ? Math.min(MAX_X_LABEL_HEIGHT, height * X_LABEL_HEIGHT_SHARE)
+          : Math.min(MAX_Y_LABEL_WIDTH, width * Y_LABEL_WIDTH_SHARE),
       );
-      const available = Math.max(1, Math.floor(band - 6));
+      const available = Math.max(1, Math.floor(band - LABEL_GAP));
       let rotate = 0;
       let labelWidth = vertical ? available : budget;
       let overflow = 'break';
@@ -224,9 +273,12 @@ export function categoryLabelPatch(
       ) {
         overflow = 'truncate';
       }
-      if (lineHeight > (vertical ? available : band) || budget < lineHeight) {
+      // Too little room for even one line: thin ticks at 0° rather than mix
+      // in the width chosen for wrapping or rotation above.
+      if (lineHeight > available || budget < lineHeight) {
         interval = 'auto';
         rotate = 0;
+        labelWidth = vertical ? available : budget;
         overflow = 'truncate';
       }
       changed = true;
@@ -264,8 +316,7 @@ export function updateCategoryLabels(
   // Also rejects NaN sizes from a chart that has not been measured.
   if (!(width > 0 && height > 0)) return previousPatch;
   let previous = previousPatch;
-  // A second pass accounts for the space ECharts reserves for the new labels.
-  for (let pass = 0; pass < 2; pass += 1) {
+  for (let pass = 0; pass < LAYOUT_PASSES; pass += 1) {
     const bands: LayoutContext['bands'] = {};
     for (const dimension of AXES) {
       bands[dimension] = axes(option[dimension]).map((axis, index) => {
