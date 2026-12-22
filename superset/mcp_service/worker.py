@@ -33,6 +33,7 @@ import uuid
 from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import contextmanager
 from contextvars import ContextVar, copy_context
+from inspect import iscoroutinefunction
 from typing import Any, Callable, Coroutine, Iterator, ParamSpec, TYPE_CHECKING, TypeVar
 from weakref import WeakKeyDictionary
 
@@ -485,7 +486,7 @@ class TransportContext:
 
     def __getattr__(self, name: str) -> Any:
         value = getattr(self.context, name)
-        if not asyncio.iscoroutinefunction(value):
+        if not iscoroutinefunction(value):
             return value
 
         @functools.wraps(value)
