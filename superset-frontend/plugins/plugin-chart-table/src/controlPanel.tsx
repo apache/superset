@@ -691,6 +691,20 @@ const config: ControlPanelConfig = {
         ],
         [
           {
+            name: 'show_total_records',
+            config: {
+              type: 'CheckboxControl',
+              label: t('Show total records'),
+              renderTrigger: true,
+              default: false,
+              description: t(
+                'Show the number of records that match the current filters at the top right of the table',
+              ),
+            },
+          },
+        ],
+        [
+          {
             name: 'allow_rearrange_columns',
             config: {
               type: 'CheckboxControl',

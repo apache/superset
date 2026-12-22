@@ -840,6 +840,14 @@ msgid "%s tab selected"
 msgstr ""
 
 #, python-format
+msgid "%s total records"
+msgstr ""
+
+#, python-format
+msgid "%s total records (downloads include the first %s)"
+msgstr ""
+
+#, python-format
 msgid "%s updated"
 msgstr ""
 
@@ -15326,6 +15334,9 @@ msgstr ""
 msgid "Show the main ticks on axes."
 msgstr ""
 
+msgid "Show the number of records that match the current filters at the top right of the table"
+msgstr ""
+
 msgid "Show the numbers along the value axis."
 msgstr ""
 
@@ -15336,6 +15347,9 @@ msgid "Show total"
 msgstr ""
 
 msgid "Show total aggregations of selected metrics. Note that row limit does not apply to the result."
+msgstr ""
+
+msgid "Show total records"
 msgstr ""
 
 msgid "Show value"

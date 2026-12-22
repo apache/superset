@@ -429,6 +429,55 @@ test.each([DatasourceType.Table, DatasourceType.SemanticView])(
   },
 );
 
+test.each([
+  [
+    'the limited download when there are more records than the row limit',
+    { show_total_records: true },
+    { rowcount: 100000, total_rowcount: 312400 },
+    '312,400 total records (downloads include the first 100,000)',
+  ],
+  [
+    'only the total when every record fits the row limit',
+    { show_total_records: true },
+    { rowcount: 2591, total_rowcount: 2591 },
+    '2,591 total records',
+  ],
+  [
+    'the limited count when the source returns no total',
+    { show_total_records: true },
+    { rowcount: 2591 },
+    '2,591 total records',
+  ],
+  [
+    'nothing when the setting is off',
+    {},
+    { rowcount: 2591, total_rowcount: 2591 },
+    null,
+  ],
+])('total records shows %s', (_, formData, count, expected) => {
+  const props = transformProps({
+    ...testData.basic,
+    rawFormData: {
+      ...testData.basic.rawFormData,
+      server_pagination: true,
+      server_page_length: 10,
+      ...formData,
+    },
+    queriesData: [
+      testData.basic.queriesData[0],
+      { ...testData.basic.queriesData[0], data: [count] },
+    ],
+  });
+  const { container } = render(
+    <ProviderWrapper>
+      <TableChart {...props} sticky={false} />
+    </ProviderWrapper>,
+  );
+  expect(
+    container.querySelector('.dt-total-records')?.textContent ?? null,
+  ).toBe(expected);
+});
+
 test('sanitizeHeaderId should sanitize percent sign', () => {
   expect(sanitizeHeaderId('%pct_nice')).toBe('percentpct_nice');
 });

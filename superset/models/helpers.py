@@ -9329,7 +9329,9 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
             select_exprs,
             orderby_exprs,
             orderby,
-            row_limit,
+            # A row count applies the limit to its result below instead, so it can
+            # return the true total next to the limited one.
+            None if is_rowcount else row_limit,
             row_offset,
             use_grouping_sets,
             quote,
@@ -9343,10 +9345,20 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
                 raise QueryObjectValidationError(
                     _("Database does not support subqueries")
                 )
-            label = "rowcount"
-            col = self.make_sqla_column_compatible(literal_column("COUNT(*)"), label)
-            qry = sa.select(col).select_from(qry.alias("rowcount_qry"))
-            labels_expected = [label]
+            total = literal_column("COUNT(*)")
+            limited = (
+                sa.case(
+                    (total > literal_column(str(int(row_limit))), int(row_limit)),
+                    else_=total,
+                )
+                if row_limit
+                else total
+            )
+            labels_expected = ["rowcount", "total_rowcount"]
+            qry = sa.select(
+                self.make_sqla_column_compatible(limited, labels_expected[0]),
+                self.make_sqla_column_compatible(total, labels_expected[1]),
+            ).select_from(qry.order_by(None).alias("rowcount_qry"))
         elif is_window_totals:
             # The denominators of "Row limit" percentages on a paged chart: each
             # metric summed over the same ordered, limited rows the pages are

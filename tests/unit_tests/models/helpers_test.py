@@ -3003,6 +3003,47 @@ def test_get_sqla_query_allows_jinja_templated_custom_sql_metric_with_columns(
     assert "{{" not in sql
 
 
+@pytest.mark.parametrize(
+    "row_limit, expected", [(2, (2, 3)), (3, (3, 3)), (100, (3, 3)), (None, (3, 3))]
+)
+def test_get_sqla_query_rowcount_returns_limited_and_total(
+    database: Database, row_limit: int | None, expected: tuple[int, int]
+) -> None:
+    """A row count returns the count within the row limit and the true total."""
+    from superset.connectors.sqla.models import SqlaTable, TableColumn
+
+    table = SqlaTable(
+        database=database,
+        schema=None,
+        table_name="t",
+        sql="SELECT 1 AS a UNION ALL SELECT 2 UNION ALL SELECT 3",
+        columns=[TableColumn(column_name="a", type="INTEGER")],
+    )
+    result = table.get_sqla_query(
+        columns=["a"],
+        metrics=[],
+        extras={},
+        filter=[],
+        granularity=None,
+        is_timeseries=False,
+        orderby=[("a", True)],
+        row_limit=row_limit,
+        is_rowcount=True,
+    )
+    assert result.labels_expected == ["rowcount", "total_rowcount"]
+
+    with database.get_sqla_engine() as engine:
+        sql = str(
+            result.sqla_query.compile(
+                dialect=engine.dialect, compile_kwargs={"literal_binds": True}
+            )
+        )
+        with engine.connect() as connection:
+            row = connection.exec_driver_sql(sql).fetchone()
+    assert tuple(row) == expected
+    assert "ORDER BY" not in sql
+
+
 def test_get_sqla_query_virtual_dataset_filter_values_drill_to_detail(
     database: Database,
 ) -> None:
