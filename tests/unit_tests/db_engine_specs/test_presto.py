@@ -1415,6 +1415,36 @@ def test_handle_cursor_cancels_when_user_stops_query(
     assert cursor.poll.call_count == 1
 
 
+def test_handle_cursor_cancels_when_query_row_was_deleted(
+    mocker: MockerFixture,
+) -> None:
+    """
+    Removing a running query from SQL Lab's history stops it and then deletes
+    its row. If the delete lands before the next poll, the worker can't read
+    STOPPED anymore, so a missing row has to cancel the query too.
+    """
+    from sqlalchemy.exc import NoResultFound
+
+    from superset.db_engine_specs.presto import PrestoEngineSpec
+
+    mock_db, query = _handle_cursor_query(mocker)
+    mock_db.session.query.return_value.filter_by.return_value.one.side_effect = (
+        NoResultFound()
+    )
+    cursor = _presto_cursor()
+    cursor.poll.side_effect = [
+        {"stats": {"state": "RUNNING", "completedSplits": 5, "totalSplits": 10}},
+    ]
+
+    # Raising (not just leaving the loop) sends every case through
+    # ``_execute_query``'s handler, which turns the missing row into a stop.
+    with pytest.raises(NoResultFound):
+        PrestoEngineSpec.handle_cursor(cursor, query)
+
+    cursor.cancel.assert_called_once_with()
+    assert cursor.poll.call_count == 1
+
+
 def test_handle_cursor_ignores_empty_stats(mocker: MockerFixture) -> None:
     from superset.db_engine_specs.presto import PrestoEngineSpec
 
