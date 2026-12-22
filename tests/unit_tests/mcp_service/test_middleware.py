@@ -1920,6 +1920,41 @@ class TestToolResultWrapping:
         )
 
     @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "name", ["get_dashboard_info", "get_chart_data", "query_dataset"]
+    )
+    async def test_truncation_keeps_structured_and_text_content_in_sync(
+        self, name: str
+    ) -> None:
+        from superset.utils import json
+
+        middleware = ResponseSizeGuardMiddleware()
+        context = MagicMock()
+        context.message.name = name
+        context.message.arguments = {}
+        payload = (
+            {"id": 1, "description": "x" * 60_000}
+            if name == "get_dashboard_info"
+            else {"data": [{"value": "x" * 300}] * 200, "row_count": 200}
+        )
+        original = self._make_tool_result(payload, meta={"request_id": "abc"})
+        original.structured_content = payload
+
+        with (
+            patch("superset.mcp_service.middleware.get_user_id", return_value=1),
+            patch("superset.mcp_service.middleware.event_logger"),
+        ):
+            result = await middleware.on_call_tool(
+                context, AsyncMock(return_value=original)
+            )
+
+        truncated = json.loads(result.content[0].text)
+        assert truncated["_response_truncated"] is True
+        assert get_response_size_bytes(truncated) < get_response_size_bytes(payload)
+        assert result.structured_content == truncated
+        assert result.meta == original.meta
+
+    @pytest.mark.asyncio
     async def test_info_tool_result_is_truncated_and_rewrapped(self) -> None:
         """Truncate a ToolResult-wrapped info response and return a ToolResult."""
         from fastmcp.tools import ToolResult
@@ -1943,6 +1978,7 @@ class TestToolResultWrapping:
 
         # Must return a ToolResult, not a raw dict
         assert isinstance(result, ToolResult)
+        assert result.structured_content is None
         reparsed = json.loads(result.content[0].text)
         assert reparsed["id"] == 1
         assert reparsed["_response_truncated"] is True

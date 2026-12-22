@@ -49,9 +49,9 @@ logger = logging.getLogger(__name__)
 _T = TypeVar("_T")
 
 # Substrings of DBAPI error messages that indicate the failure is caused by
-# the customer's own warehouse/account (billing, suspension, access), not a
-# Superset or query bug. These are downgraded to a warning so they don't page
-# as unhandled application errors.
+# the database account's own state (billing, suspension), not a Superset or
+# query bug. These are downgraded to a warning so they don't page as
+# unhandled application errors.
 _CUSTOMER_CAUSED_DB_ERROR_PATTERNS = (
     re.compile(r"account is suspended", re.IGNORECASE),
     re.compile(r"lack of payment", re.IGNORECASE),
@@ -59,7 +59,7 @@ _CUSTOMER_CAUSED_DB_ERROR_PATTERNS = (
 
 
 def _is_customer_caused_db_error(ex: Exception) -> bool:
-    """Whether a DB error was caused by the customer's own account/warehouse."""
+    """Whether a DB error was caused by the database account's own state."""
     if not isinstance(ex, DBAPIError):
         return False
     message = str(getattr(ex, "orig", ex))
@@ -122,7 +122,7 @@ def _classify_stream_error(e: Exception, database: Any) -> str:
     to the client.
 
     A classified, customer-caused error (e.g. a suspended Snowflake account
-    for lack of payment) is expected and noisy in Sentry; it's logged at
+    for lack of payment) is expected noise for error monitoring; it's logged at
     warning level with its specific message. Only a truly unclassified
     failure is logged at error level with a traceback.
     """
