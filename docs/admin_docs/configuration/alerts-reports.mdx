@@ -315,7 +315,7 @@ ALERT_REPORTS_SFTP_SERVERS = [
 | `password` | One of the two | Password login. |
 | `private_key` | One of the two | Contents of the private key, not a path to it. Add `private_key_passphrase` if it has one. |
 | `host_key` | Yes | The server's public key. Nothing is sent to a server that presents another key. |
-| `base_path` | Yes | Absolute path that every upload goes under. |
+| `base_path` | Yes | Absolute path that every upload goes under. It must already exist and be writable by `username`: Superset only creates the folders below it. |
 
 If any entry is invalid, the editor leaves SFTP out, saving or sending to an SFTP server fails with "Invalid SFTP server configuration", and the web server logs the reason.
 
@@ -344,7 +344,7 @@ Through the API, use recipient type `SFTP` with the server's key as `target`:
 
 Files are named after the report and its scheduled time in the report's timezone, for example `Daily_sales_20260105T080000+0300.csv`. Spaces become `_`. If the name has other characters that aren't safe in a file name, or is too long, it's cleaned up and the report's ID is added, for example `Sales_EU_42_20260105T080000+0300.csv` for `Sales/EU`. Data from more than one query is uploaded as a ZIP archive, and a report with several screenshots adds `_1`, `_2` and so on.
 
-Each file is uploaded under a temporary `.superset-*.part` name and renamed once it is complete, so a job that picks up files should ignore names starting with a dot.
+Each file is uploaded under a temporary `.superset-*.part` name and renamed once it is complete, so a job that picks up files should ignore names starting with a dot. Files that are already there with the same names, for example from a retried run, are replaced only when every new file is in place. If one can't be, the previous files are kept.
 
 #### Failed uploads
 

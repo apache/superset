@@ -24,6 +24,7 @@ from io import BytesIO, StringIO
 from pathlib import Path
 from threading import Event, Thread
 from typing import Any
+from uuid import uuid4
 from zipfile import ZipFile
 
 import paramiko
@@ -40,9 +41,9 @@ from paramiko.sftp import (
     SFTP_FAILURE,
     SFTP_NO_SUCH_FILE,
     SFTP_OK,
-    SFTP_OP_UNSUPPORTED,
     SFTP_PERMISSION_DENIED,
 )
+from pytest_mock import MockerFixture
 
 from superset.reports.notifications.exceptions import (
     NotificationAuthorizationException,
@@ -146,15 +147,6 @@ class _Files(paramiko.SFTPServerInterface):
         self.server.pause(f"rename {self.server.renames}")
         return status
 
-    def posix_rename(self, oldpath: str, newpath: str) -> int:
-        if not self.server.posix_rename:
-            return SFTP_OP_UNSUPPORTED
-        if self.server.rename_status is not None or self._path(newpath).is_dir():
-            return SFTP_PERMISSION_DENIED
-        status = self._run(lambda: self._path(oldpath).replace(self._path(newpath)))
-        self.server.pause("rename")
-        return status
-
 
 class _Ssh(paramiko.ServerInterface):
     def __init__(self, server: "SftpTestServer") -> None:
@@ -183,7 +175,6 @@ class _Ssh(paramiko.ServerInterface):
 class SftpTestServer:
     def __init__(self, root: Path) -> None:
         self.root = root
-        self.posix_rename = True
         self.rename_status: int | None = None
         self.failing_renames: set[int] = set()
         self.renames = 0
@@ -200,15 +191,20 @@ class SftpTestServer:
         self.logins: list[str] = []
         self.opened: list[str] = []
         self.transport: paramiko.Transport
+        self.closing = False
         self.socket = socket.create_server(("127.0.0.1", 0))
         self.port = self.socket.getsockname()[1]
-        Thread(target=self._serve, daemon=True).start()
+        self.thread = Thread(target=self._serve, daemon=True)
+        self.thread.start()
 
     def _serve(self) -> None:
         while True:
             try:
                 connection, _ = self.socket.accept()
             except OSError:
+                return
+            if self.closing:
+                connection.close()
                 return
             self.connections += 1
             if self.connections <= self.drop_connections:
@@ -225,6 +221,12 @@ class SftpTestServer:
 
     def pause(self, action: str) -> None:
         Event().wait(self.pauses.pop(action, 0))
+
+    def close(self) -> None:
+        self.closing = True
+        socket.create_connection(("127.0.0.1", self.port)).close()
+        self.thread.join()
+        self.socket.close()
 
     def files(self) -> dict[str, bytes]:
         return {
@@ -244,7 +246,7 @@ def server(
     _configure(monkeypatch, server)
     monkeypatch.setattr("backoff._sync.time.sleep", lambda _seconds: None)
     yield server
-    server.socket.close()
+    server.close()
 
 
 def _configure(
@@ -410,22 +412,16 @@ def test_send_keeps_files_of_similar_names_apart(
     assert sorted(server.files().values()) == [b"first", b"second"]
 
 
-@pytest.mark.parametrize("posix_rename", [True, False])
-def test_send_again_replaces_the_file(
-    server: SftpTestServer, posix_rename: bool
-) -> None:
-    server.posix_rename = posix_rename
+def test_send_again_replaces_the_file(server: SftpTestServer) -> None:
     _notification(csv=b"first").send()
     _notification(csv=b"second").send()
     assert server.files() == {f"incoming/{FILE_NAME}": b"second"}
 
 
-@pytest.mark.parametrize("posix_rename", [True, False])
 @pytest.mark.parametrize("status", [SFTP_PERMISSION_DENIED, SFTP_FAILURE])
 def test_send_keeps_the_previous_file_when_renames_fail(
-    server: SftpTestServer, posix_rename: bool, status: int
+    server: SftpTestServer, status: int
 ) -> None:
-    server.posix_rename = posix_rename
     _notification(csv=b"first").send()
     server.rename_status = status
     with pytest.raises(NotificationParamException, match="refused the upload"):
@@ -434,9 +430,8 @@ def test_send_keeps_the_previous_file_when_renames_fail(
 
 
 def test_send_puts_the_previous_file_back(server: SftpTestServer) -> None:
-    server.posix_rename = False
     _notification(csv=b"first").send()
-    server.failing_renames = {server.renames + 3}
+    server.failing_renames = {server.renames + 2}
     with pytest.raises(NotificationParamException, match="refused the upload"):
         _notification(csv=b"second").send()
     assert server.files() == {f"incoming/{FILE_NAME}": b"first"}
@@ -445,7 +440,6 @@ def test_send_puts_the_previous_file_back(server: SftpTestServer) -> None:
 def test_send_survives_a_slow_replacement(
     server: SftpTestServer, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    server.posix_rename = False
     _notification(csv=b"first").send()
     monkeypatch.setitem(current_app.config, "ALERT_REPORTS_SFTP_TIMEOUT", 1)
     server.pauses[f"rename {server.renames + 2}"] = 1.5
@@ -455,7 +449,6 @@ def test_send_survives_a_slow_replacement(
 
 
 def test_send_without_permission_to_delete(server: SftpTestServer) -> None:
-    server.posix_rename = False
     server.remove_denied = True
     _notification(csv=b"first").send()
     assert server.files() == {f"incoming/{FILE_NAME}": b"first"}
@@ -467,7 +460,7 @@ def test_send_survives_a_slow_rename(
     server: SftpTestServer, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setitem(current_app.config, "ALERT_REPORTS_SFTP_TIMEOUT", 1)
-    server.pauses["rename"] = 2
+    server.pauses["rename 1"] = 2
     _notification().send()
     assert server.connections == 2
     assert server.files() == {f"incoming/{FILE_NAME}": b"a,b\n1,2\n"}
@@ -488,6 +481,21 @@ def test_send_removes_renamed_screenshots_when_a_later_rename_fails(
     with pytest.raises(NotificationParamException, match="refused the upload"):
         _notification("PNG", csv=None, screenshots=[b"one", b"two"]).send()
     assert server.files() == {}
+    assert (server.root / "incoming" / f"{stem}_2.png").is_dir()
+
+
+@pytest.mark.parametrize("failing", [1, 2, 3, 4])
+def test_send_keeps_the_previous_screenshots_when_a_rename_fails(
+    server: SftpTestServer, failing: int
+) -> None:
+    stem = f"incoming/{FILE_NAME.removesuffix('.csv')}"
+    previous = {f"{stem}_1.png": b"old one", f"{stem}_2.png": b"old two"}
+    for name, data in previous.items():
+        (server.root / name).write_bytes(data)
+    server.failing_renames = {failing}
+    with pytest.raises(NotificationParamException, match="refused the upload"):
+        _notification("PNG", csv=None, screenshots=[b"one", b"two"]).send()
+    assert server.files() == previous
 
 
 def test_send_writes_to_a_temporary_name(server: SftpTestServer) -> None:
@@ -597,8 +605,7 @@ def test_send_to_a_server_with_several_host_keys(
         {"read_only": True},
         {"disk_full": True},
         {"rename_status": SFTP_PERMISSION_DENIED},
-        {"rename_status": SFTP_PERMISSION_DENIED, "posix_rename": False},
-        {"rename_status": SFTP_FAILURE, "posix_rename": False},
+        {"rename_status": SFTP_FAILURE},
     ],
 )
 @pytest.mark.parametrize("folder", ["", "new"])
@@ -621,10 +628,14 @@ def test_send_without_base_path(
         _notification().send()
 
 
-def test_send_stops_at_a_folder_without_access(server: SftpTestServer) -> None:
+@pytest.mark.parametrize("folder", ["", "new"])
+def test_send_stops_at_a_folder_without_access(
+    server: SftpTestServer, folder: str
+) -> None:
     server.missing_status = SFTP_PERMISSION_DENIED
     with pytest.raises(NotificationParamException, match="refused the upload"):
-        _notification(config='{"target": "finance", "path": "new"}').send()
+        _notification(config=f'{{"target": "finance", "path": "{folder}"}}').send()
+    assert server.files() == {}
     assert not (server.root / "incoming" / "new").exists()
 
 
@@ -676,13 +687,58 @@ def test_send_respects_the_delivery_deadline(server: SftpTestServer) -> None:
     assert server.connections == 1
 
 
+def test_send_keeps_other_errors_before_the_deadline(
+    server: SftpTestServer, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _configure(monkeypatch, server, password=PASSWORD.upper())
+    with pytest.raises(NotificationAuthorizationException, match="Login"):
+        _notification(delivery_deadline=time.monotonic() + 60).send()
+
+
 def test_send_leaves_time_for_other_recipients(server: SftpTestServer) -> None:
     server.pauses["write"] = 10
     started = time.monotonic()
-    with pytest.raises(NotificationTransientError, match="was lost"):
+    with pytest.raises(NotificationTransientError, match="ran out of time"):
         _notification(delivery_deadline=started + 4).send()
     assert time.monotonic() - started < 3
     assert f"incoming/{FILE_NAME}" not in server.files()
+
+
+def test_send_moves_on_when_the_deadline_cuts_the_connection(
+    server: SftpTestServer, monkeypatch: pytest.MonkeyPatch, mocker: MockerFixture
+) -> None:
+    from superset.commands.report.exceptions import (
+        ReportScheduleSystemErrorsException,
+    )
+    from superset.commands.report.execute import BaseReportState
+    from superset.reports.models import ReportRecipients, ReportSchedule
+
+    open_sftp = paramiko.SSHClient.open_sftp
+
+    def open_after_the_deadline(client: paramiko.SSHClient) -> paramiko.SFTPClient:
+        for _ in range(300):
+            if client.get_transport() is None:
+                break
+            Event().wait(0.01)
+        return open_sftp(client)
+
+    monkeypatch.setattr(paramiko.SSHClient, "open_sftp", open_after_the_deadline)
+    monkeypatch.setitem(current_app.config, "ALERT_REPORTS_NOTIFICATION_DRY_RUN", False)
+    sftp = _notification(delivery_deadline=time.monotonic() + 1)
+    email = mocker.Mock()
+    mocker.patch(
+        "superset.commands.report.execute.create_notification",
+        side_effect=[sftp, email],
+    )
+    state = BaseReportState(mocker.Mock(spec=ReportSchedule), SCHEDULED, uuid4())
+    with pytest.raises(ReportScheduleSystemErrorsException) as excinfo:
+        state._send(
+            sftp._content, [mocker.Mock(spec=ReportRecipients) for _ in range(2)]
+        )
+    assert [error.message for error in excinfo.value.errors] == [
+        "SFTP delivery ran out of time"
+    ]
+    email.send.assert_called_once()
 
 
 @pytest.mark.parametrize(

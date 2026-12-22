@@ -25,7 +25,8 @@ from collections.abc import Iterator
 from contextlib import contextmanager, suppress
 from datetime import datetime, timezone
 from io import BytesIO
-from threading import Timer
+from stat import S_ISDIR
+from threading import Event, Timer
 from uuid import uuid4
 
 import backoff
@@ -90,6 +91,10 @@ def _get_private_key(server: SftpServer) -> PKey | None:
         ) from None
 
 
+def _is_missing(ex: OSError) -> bool:
+    return not isinstance(ex, TimeoutError) and ex.errno in (None, errno.ENOENT)
+
+
 def _ensure_folder(sftp: SFTPClient, base_path: str, folder: str) -> str:
     path = base_path
     for part in filter(None, folder.split("/")):
@@ -97,7 +102,7 @@ def _ensure_folder(sftp: SFTPClient, base_path: str, folder: str) -> str:
         try:
             sftp.stat(path)
         except OSError as ex:
-            if isinstance(ex, TimeoutError) or ex.errno not in (None, errno.ENOENT):
+            if not _is_missing(ex):
                 raise
             with suppress(OSError):
                 sftp.mkdir(path)
@@ -105,29 +110,32 @@ def _ensure_folder(sftp: SFTPClient, base_path: str, folder: str) -> str:
     return path
 
 
-def _replace(sftp: SFTPClient, source: str, target: str) -> None:
-    for rename in (sftp.posix_rename, sftp.rename):
-        try:
-            rename(source, target)
-            return
-        except OSError as ex:
-            if isinstance(ex, TimeoutError) or ex.errno is not None:
-                raise
-    previous = f"{source}.old"
+def _exists(sftp: SFTPClient, path: str) -> bool:
     try:
-        sftp.rename(target, previous)
-        sftp.rename(source, target)
-    except BaseException:
+        attributes = sftp.stat(path)
+    except OSError as ex:
+        if not _is_missing(ex):
+            raise
+        return False
+    if attributes.st_mode is not None and S_ISDIR(attributes.st_mode):
+        raise IsADirectoryError(errno.EISDIR, "Is a directory", path)
+    return True
+
+
+def _set_timeout(sftp: SFTPClient, timeout: float) -> None:
+    if channel := sftp.get_channel():
+        channel.settimeout(timeout)
+
+
+def _roll_back(sftp: SFTPClient, renames: list[tuple[str, str]]) -> None:
+    _set_timeout(sftp, CLEANUP_TIMEOUT)
+    for source, target in reversed(renames):
         with suppress(OSError, *CONNECTION_ERRORS):
-            sftp.rename(previous, target)
-        raise
-    with suppress(OSError, *CONNECTION_ERRORS):
-        sftp.remove(previous)
+            sftp.rename(source, target)
 
 
 def _remove_files(sftp: SFTPClient, paths: list[str]) -> None:
-    if channel := sftp.get_channel():
-        channel.settimeout(CLEANUP_TIMEOUT)
+    _set_timeout(sftp, CLEANUP_TIMEOUT)
     with suppress(OSError, *CONNECTION_ERRORS):
         for path in paths:
             with suppress(FileNotFoundError):
@@ -216,11 +224,23 @@ class SftpNotification(BaseNotification):
         if remaining is None:
             yield
             return
-        timer = Timer(remaining, client.close)
+        expired = Event()
+
+        def close() -> None:
+            expired.set()
+            client.close()
+
+        timer = Timer(remaining, close)
         timer.daemon = True
         timer.start()
         try:
             yield
+        except Exception:
+            if expired.is_set():
+                raise NotificationTransientError(
+                    "SFTP delivery ran out of time"
+                ) from None
+            raise
         finally:
             timer.cancel()
 
@@ -268,8 +288,7 @@ class SftpNotification(BaseNotification):
                 raise NotificationTransientError(
                     f"SFTP server {server.label} can't be reached"
                 ) from None
-            if channel := sftp.get_channel():
-                channel.settimeout(timeout)
+            _set_timeout(sftp, timeout)
             yield sftp
 
     def _upload(
@@ -307,14 +326,21 @@ class SftpNotification(BaseNotification):
             posixpath.join(path, f"{temporary_prefix}-{index}.part"): name
             for index, name in enumerate(files)
         }
-        renamed: list[str] = []
+        undo: list[tuple[str, str]] = []
+        previous: list[str] = []
         try:
             for temporary, name in temporaries.items():
                 sftp.putfo(BytesIO(files[name]), temporary)
             for temporary, name in temporaries.items():
                 target = posixpath.join(path, name)
-                _replace(sftp, temporary, target)
-                renamed.append(target)
+                if _exists(sftp, target):
+                    undo.append((f"{temporary}.old", target))
+                    sftp.rename(target, f"{temporary}.old")
+                    previous.append(f"{temporary}.old")
+                undo.append((target, temporary))
+                sftp.rename(temporary, target)
         except BaseException:
-            _remove_files(sftp, [*temporaries, *renamed])
+            _roll_back(sftp, undo)
+            _remove_files(sftp, list(temporaries))
             raise
+        _remove_files(sftp, previous)
