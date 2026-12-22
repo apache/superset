@@ -24,6 +24,67 @@ assists people when migrating to a new version.
 
 ## Next
 
+- GTF tasks (`/api/v1/task/`) now store `changed_on` as naive UTC, like
+  `started_at` and `ended_at`, instead of the writing host's local time. It is
+  read from the metastore's clock. `created_on` is unchanged. On hosts whose time zone
+  isn't UTC, a task's `changed_on` in the API now differs from earlier values
+  by the host's UTC offset. The async status poll compares it with a cursor in
+  the same convention, so web and worker hosts in different time zones agree.
+  Existing rows are not converted. With `GLOBAL_TASK_FRAMEWORK` enabled on hosts
+  whose time zone isn't UTC, drain the workers before upgrading the web tier:
+  until the UTC offset has passed, a poll can miss a completion written by a
+  worker that isn't upgraded yet (west of UTC) or return recently finished tasks
+  again (east of UTC), and sorting tasks by `changed_on` is off across the
+  upgrade. Hosts on UTC are unaffected.
+- Datasource-info responses add optional `capabilities.operations` metadata.
+  An absent list preserves legacy behavior; an empty list explicitly declares
+  no host operations. Existing sample, drill-to-detail and ad-hoc metric flags
+  are projected from the same declaration wherever those keys are returned in
+  authorized metadata. This metadata does not grant access or change query
+  validation.
+- [47929](https://github.com/apache/superset/pull/47929): Database exports, and the database files bundled with dataset, chart, dashboard and saved-query exports, now include the database ID in their file names (`databases/<name>_<id>.yaml`, `datasets/<name>_<id>/...`). If you pass `passwords` or other secrets to the import API keyed by file name, use the new names. If managing assets as code, rename existing database YAMLs and dataset folders to match (and avoid duplicated files).
+- [47982](https://github.com/apache/superset/pull/47982): On BigQuery, `%%` in
+  SQL Superset executes is no longer collapsed to `%` by the driver. Saved
+  queries, datasets or charts that wrote `%%` to get a single `%` (for example
+  `FORMAT_DATE('%%Y', d)`) should change it to `%`.
+- `PUT /api/v1/tag/<pk>` (and the Edit Tag modal, which calls it) now follows
+  the same rules as tag deletion for a tag's name and description. Only an
+  admin or the user who created a custom tag can change them: anyone else
+  used to get a `200` and now gets a `422` with an `Access denied to tag
+  <name>` message. Other users can still send the name and description
+  unchanged to add or remove their own objects, which are checked per object
+  as before. System tags (`type:*`, `editor:*`, `favorited_by:*`) are refused
+  with a `422` for everyone, admins included. On a custom tag with no recorded
+  creator (an empty `created_by_fk`), only an admin can change the name or
+  description. A missing tag id returns `404` rather than `500`, an unknown
+  object type in `objects_to_tag` returns a `422` that names each bad value, and a
+  database error such as renaming to a name that is taken returns a `422`
+  rather than a `500`. Integrations that rename or re-describe tags with a
+  non-admin service account should use the account that created the tags, or
+  an admin.
+- `POST /api/v1/tag/` and `POST /api/v1/tag/bulk_create` with the name of a
+  tag that already exists still reuse that tag and attach the listed objects,
+  but they now change its description only for an admin or the tag's creator.
+  For anyone else the request succeeds as before and the existing description
+  is kept. A request that leaves `description` out no longer clears it, on
+  those two routes and on `PUT /api/v1/tag/<pk>`: send `"description": null`
+  (or an empty string) to clear it. A new tag created through `bulk_create`
+  without a description gets an empty one, like one created through
+  `POST /api/v1/tag/`, rather than null.
+- PostgreSQL installs already stamped at migration `88a01c781622`
+  (`ix_ab_user_lower_username`), including 7.0.0rc1 to rc3, may have kept an
+  INVALID index if an earlier concurrent build of it failed and `db upgrade` was
+  re-run. Alembic won't run that migration again, so check by hand with
+  `SELECT indexrelid::regclass FROM pg_index WHERE NOT indisvalid`, while no
+  `superset db upgrade` is in progress (an index whose concurrent build is
+  still running also shows as not valid). If `ix_ab_user_lower_username` is
+  listed, run `DROP INDEX CONCURRENTLY ix_ab_user_lower_username` and then
+  `CREATE INDEX CONCURRENTLY ix_ab_user_lower_username ON ab_user (lower(username))`.
+  Both statements must run outside a transaction block, one at a time with
+  autocommit on, so turn off any client setting that opens a transaction
+  automatically. If the metadata tables aren't on the default `search_path`,
+  use the schema-qualified name the check prints in the `DROP`, and
+  `ON <schema>.ab_user` in the `CREATE`.
 - Import failures on the chart, dataset, database and saved-query
   `/api/v1/*/import/` endpoints, and for annotation layers imported as part of
   one of those bundles, are reported the way dashboard imports have been since
@@ -40,6 +101,12 @@ assists people when migrating to a new version.
   `AnnotationLayerImportError`, and also instead of `ForbiddenError` for a
   refused import (the status is still 403). All of them except `ForbiddenError`
   subclass `ImportFailedError`.
+- `PUT /api/v1/dataset/<pk>/refresh` returns 422 instead of 500 when the
+  dataset's own SQL can't run: a parse error, a driver `ProgrammingError` or
+  `DataError` (#47356), or a driver error the database's engine spec maps to an
+  unknown column, table, schema or object or a syntax error, such as SQLite's
+  `no such column` (#47987). The 422 body carries the driver's message.
+  Connection and other server-side failures still return 500.
 - Strict table-name matching (SQL Lab, alert/report SQL, MCP `execute_sql` and
   the Superset meta database) now considers only physical datasets. A role
   whose only grant on a table is `datasource_access` on a virtual (SQL-backed)
@@ -108,9 +175,10 @@ assists people when migrating to a new version.
 - Changing a chart's datasource with `PUT /api/v1/chart/<id>` without supplying
   `query_context` clears its saved query context. Send a context for the new
   datasource in the same request, or re-save the chart in Explore before using
-  saved chart-data requests or reports. Concurrent updates that change the
-  datasource after validation are rejected with "Chart changed; reload before
-  retrying." Reload the chart before retrying the save.
+  saved chart-data requests or reports. A `PUT` that sets `query_context`,
+  `datasource_id` or `datasource_type` is rejected with "Chart changed; reload
+  before retrying." if another request changed the chart's datasource after it
+  was validated. Reload the chart before retrying the save.
 
 - `PUT /api/v1/chart/<id>` now rejects (422) a `query_context` whose
   `datasource` does not match the chart's datasource, or the datasource the same
@@ -136,6 +204,15 @@ assists people when migrating to a new version.
   `Admin` role by default, so Alpha, Gamma and other roles that could export a
   dashboard as YAML can no longer export it as an example. Run `superset init`
   to create the permission, and grant it to additional roles if needed.
+
+- Setting a dashboard's embedded configuration (`POST`/`PUT
+  /api/v1/dashboard/<id>/embedded`) now also requires editorship of that
+  dashboard, matching the existing check on deleting it. `can_set_embedded`
+  is granted only to the `Admin` role by default, so stock roles see no
+  change; operators who granted `can_set_embedded` to a custom role will now
+  get a 403 for dashboards the user does not edit. To keep that workflow,
+  make those users editors of the dashboards they embed (admins are deemed
+  editors of every dashboard).
 
 - Semantic-layer providers may now refuse a grained query they cannot answer
   exactly instead of approximating it: for example an equality or membership
@@ -257,6 +334,11 @@ assists people when migrating to a new version.
   an account named as a `FixedExecutor` in `ALERT_REPORTS_EXECUTORS`,
   `THUMBNAIL_EXECUTORS` or `CACHE_WARMUP_EXECUTORS`, or as
   `SUPERSET_CACHE_WARMUP_USER`.
+
+- [47734](https://github.com/apache/superset/pull/47734): `POST /api/v1/security/guest_token/`
+  now returns 400 when an `rls` entry has an empty or whitespace-only `clause`.
+  Earlier versions accepted these, so drop or fill in any blank clauses before
+  upgrading.
 
 - [47078](https://github.com/apache/superset/pull/47078): `THEME_DARK = None`,
   or an empty dict, now disables dark mode even when a theme has been
@@ -504,6 +586,16 @@ assists people when migrating to a new version.
   `@apache-superset/core` and `@apache-superset/core/components` are shared;
   see [the extensions architecture guide](docs/developer_docs/extensions/architecture.md)
   for why other subpaths must not be listed.
+
+- On databases configured to disallow DML, SQL Lab now re-checks the statement
+  text it regenerates for execution against the statement-type policy, in
+  addition to the up-front check on the parsed query. The re-check runs on
+  Superset's own regenerated text before `SQL_QUERY_MUTATOR` is applied, and it
+  gives the same result across the whole `MUTATE_AFTER_SPLIT` matrix. A
+  statement that a `SQL_QUERY_MUTATOR` adds (for example a prepended
+  `SET ROLE`) is not affected by this check. What it catches is Superset's own
+  regeneration turning an approved read into a data-modifying statement; such a
+  query is now rejected on a DML-disabled database instead of being executed.
 
 - MCP `get_table` query failures now populate `error_code`. Untyped dataset
   engine failures use `GENERIC_DB_ENGINE_ERROR`; signed-in users retain the
@@ -970,6 +1062,13 @@ assists people when migrating to a new version.
   `'WW'` aligned weeks to the weekday of January 1. Existing Week-grain charts
   on Teradata will regroup, and cached results may show the old buckets until
   they expire.
+
+- The `Week` time grain for Denodo now uses `TRUNC(..., 'IW')`, so weeks
+  always start on Monday, as they do for Oracle and Teradata above. Previously
+  `'W'` aligned weeks to the weekday of the 1st of each month, so the week
+  start changed every month and each month ended with a 1–3 day stub week.
+  Existing Week-grain charts on Denodo will regroup, and cached results may
+  show the old buckets until they expire.
 
 - The `Week starting Sunday` and `Week starting Monday` time grains for Amazon
   DynamoDB and MongoDB now keep the first day of a week in that week. SQLite's
@@ -2682,9 +2781,11 @@ frontend explicitly excluded them — so the generation added continuous
 write overhead (13 SQLAlchemy event listeners across 5 models) with no
 user-visible benefit. That generation is removed.
 
-Manually-created (custom) tags are unaffected: creating, editing,
+Manually-created (custom) tags are unaffected by this change: creating,
 listing, and filtering tags still works exactly as before, including the
 `custom_tag` API filter used to distinguish custom from implicit tags.
+Editing a tag through `PUT /api/v1/tag/<pk>` now follows the same ownership
+rules as deleting one; see that entry under "Next".
 
 Deployments already running with `TAGGING_SYSTEM` enabled keep any
 `type:`/`editor:`/`favorited_by:` tag rows created before upgrading — they
@@ -2734,6 +2835,7 @@ the old counter to use the outcome-specific replacements.
 - [42930](https://github.com/apache/superset/pull/42930): Dataset import data-URI fetches no longer honor an HTTP(S) proxy when `DATASET_IMPORT_ALLOW_INTERNAL_DATA_URLS` is `False` (the default): the connection is now made directly to the destination so the peer-address check validates the real target instead of a proxy's. Deployments that require an egress proxy to reach legitimate external data URLs for dataset import should set `DATASET_IMPORT_ALLOW_INTERNAL_DATA_URLS = True` or otherwise ensure those URLs resolve without one.
 - [42935](https://github.com/apache/superset/pull/42935): The MCP service now refuses to start (`MCPAuthConfigError`) when `MCP_JWT_ISSUER` trusts more than one issuer and no `MCP_USER_RESOLVER` is configured, instead of only logging a warning. This was already a documented misconfiguration (the default resolver isn't issuer-scoped, so distinct trusted issuers minting the same username/email would resolve to the same Superset user); deployments trusting multiple issuers must configure an `MCP_USER_RESOLVER` that derives its identity from the token's `iss` claim before upgrading. Single-issuer deployments are unaffected.
 - [42429](https://github.com/apache/superset/pull/42429): The Country Map chart's Iran GeoJSON now gives Alborz province its own ISO 3166-2 code, `IR-32`, instead of `IR-30`. `ISO` is the join key used to color/filter provinces on this chart, so any existing dataset keyed on `IR-30` for Alborz will silently stop matching after upgrading; re-key that data to `IR-32`.
+- [45607](https://github.com/apache/superset/pull/45607): The Country Map chart's Philippines GeoJSON now comes from a corrected 83-province source. The `PH-MAG`, `PH-BCD`, `PH-LAP` and `PH-MDE` codes are no longer present, and `PH-MGN`, `PH-MGS`, `PH-DIN` and `PH-DVO` are new. `ISO` is the join key used to color/filter provinces, so any dataset keyed on the removed codes will silently stop matching; re-key it to the new codes.
 - [43388](https://github.com/apache/superset/pull/43388): The MCP service now refuses to start (`MCPAuthConfigError`) if `MCP_DEV_USERNAME` and `MCP_AUTH_ENABLED = True` are both set, and separately if `MCP_AUTH_ENABLED = True` but no usable JWT key material is configured (RSA key/JWKS, or an explicit `MCP_JWT_SECRET` for HMAC) — both previously started with authentication silently weaker than configured. Deployments combining a dev-mode username with JWT auth enabled, or enabling JWT auth without key material, must pick one before upgrading: unset `MCP_DEV_USERNAME` for a real auth deployment, or unset `MCP_AUTH_ENABLED` (or configure the key material) for a dev-mode one. Response caching (`MCP_CACHE_CONFIG["enabled"] = True`) now also excludes every tool with a side effect by default, not only a partial list, so a previously-cached mutating tool call is no longer served from cache; no config change is needed to pick this up.
 - [42393](https://github.com/apache/superset/pull/42393): Exported dataset YAML now carries a `uuid` for each metric and column so that custom folder assignments (which reference metrics/columns by UUID) survive an import into another workspace. This affects any export bundle that contains datasets, not just a dataset export: chart, dashboard, database and full-asset exports all embed the same dataset YAML, so a dashboard exported from this release also fails to import into an older one even though no dataset was exported directly. As with `folders` and `currency_code_column`, the affected `datasets/` files fail schema validation (`Unknown field: uuid`) when imported into Superset releases that predate this change; regenerate or hand-edit exports for older targets in mixed-version fleets.
 - [42300](https://github.com/apache/superset/pull/42300): Timeseries charts (line/area/bar) with a Y-axis bound in effect — either an explicit `yAxisBounds` or one derived from `truncateYAxis` — now clamp out-of-range data points to that bound instead of letting ECharts drop the point (and the line segments around it) entirely. Any existing chart with a configured Y-axis bound and data outside it will look different after upgrading: a gap becomes a point pinned to the boundary. The clamp also rewrites the value ECharts reads for that point's tooltip and data label, so the displayed value is the bound rather than the true observation.
@@ -3688,7 +3790,7 @@ The migration is transactional (all-or-nothing) and idempotent — it can be saf
 
 **Flag-toggle caveat:** the soft-delete visibility filter is evaluated per query while the flag is on. If datasets are soft-deleted during a flag-on window and the flag is later turned **off**, those rows reappear as live datasets in all lists, lookups, and relationship loads (including charts that reference them). The `POST /<uuid>/restore` endpoint and the `dataset_deleted_state` list filter remain functional regardless of the flag, deliberately, so rows soft-deleted during a flag-on window stay discoverable and restorable after a rollback of the flag.
 
-**Flag-independent parts of this work** (active even with `SOFT_DELETE` off): the restore endpoint and deleted-state filter (above); the database-deletion guard counting soft-deleted datasets; the `get_or_create_dataset` soft-deleted-twin pre-check; the combined datasource listing (`GET /api/v1/datasource/...`) always excluding soft-deleted datasets; and the two uniqueness-validation changes documented at the end of this section. Everything else — the soft DELETE itself and the visibility filtering — is flag-gated.
+**Flag-independent parts of this work** (active even with `SOFT_DELETE` off): the restore endpoint and deleted-state filter (above); the database-deletion guard counting soft-deleted datasets; the `get_or_create_dataset` soft-deleted-twin pre-check; the combined datasource listing (`GET /api/v1/datasource/...`) always excluding soft-deleted datasets; the chart list's text search (`chart_all_text`) never matching a chart by the name of an archived semantic view (so after turning the flag off, an archived view reappears in lists but searching charts by its name does not find them); and the two uniqueness-validation changes documented at the end of this section. Everything else — the soft DELETE itself and the visibility filtering — is flag-gated.
 
 With the flag enabled: `DELETE /api/v1/dataset/<id>` no longer hard-deletes the dataset (the bulk-delete endpoint behaves the same way). The row is marked with a `deleted_at` timestamp and hidden from all list, detail, and lookup endpoints. Datasets in this state are excluded from default queries and from relationship loads (e.g. `database.tables`).
 

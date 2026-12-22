@@ -55,7 +55,10 @@ import {
 
 import ThemeModal from 'src/features/themes/ThemeModal';
 import { ThemeObject } from 'src/features/themes/types';
-import { hasConflictingAlgorithm } from 'src/features/themes/utils';
+import {
+  hasConflictingAlgorithm,
+  isDarkTheme,
+} from 'src/features/themes/utils';
 import { QueryObjectColumns } from 'src/views/CRUD/types';
 import { Icons } from '@superset-ui/core/components/Icons';
 import { useConfirmModal } from 'src/hooks/useConfirmModal';
@@ -229,7 +232,14 @@ function ThemesList({
           const themeConfig = JSON.parse(themeObj.json_data);
           const themeId = themeObj.id || null;
 
-          setTemporaryTheme(themeConfig, themeId);
+          if (!setTemporaryTheme(themeConfig, themeId)) {
+            addDangerToast(
+              t(
+                'Dark mode is turned off for this deployment, so a dark theme cannot be applied',
+              ),
+            );
+            return;
+          }
           setLocalAppliedThemeId(themeId);
 
           addSuccessToast(t('Local theme set to "%s"', themeObj.theme_name));
@@ -473,9 +483,17 @@ function ThemesList({
                     </Tooltip>
                   )}
                   {original.is_system_dark && (
-                    <Tooltip title={t('This is the default dark theme')}>
+                    <Tooltip
+                      title={
+                        darkModeAvailable
+                          ? t('This is the default dark theme')
+                          : t(
+                              'This is the default dark theme, which has no effect while dark mode is turned off for this deployment',
+                            )
+                      }
+                    >
                       <IconTag color="default" icon={<Icons.MoonOutlined />}>
-                        {t('Dark')}
+                        {darkModeAvailable ? t('Dark') : t('Dark (inactive)')}
                       </IconTag>
                     </Tooltip>
                   )}
@@ -568,9 +586,16 @@ function ThemesList({
             canApply
               ? {
                   label: 'apply-action',
-                  tooltip: t('Set local theme for testing'),
+                  tooltip:
+                    darkModeAvailable || !isDarkTheme(original.json_data)
+                      ? t('Set local theme for testing')
+                      : t(
+                          'Dark mode is turned off for this deployment, so a dark theme cannot be applied',
+                        ),
                   placement: 'bottom',
                   icon: 'ThunderboltOutlined',
+                  disabled:
+                    !darkModeAvailable && isDarkTheme(original.json_data),
                   onClick: handleApply,
                 }
               : null,
@@ -607,7 +632,7 @@ function ThemesList({
                   tooltip: darkModeAvailable
                     ? t('Set as default dark theme')
                     : t(
-                        'Dark mode is turned off by the THEME_DARK configuration setting, so a system dark theme would have no effect',
+                        'Dark mode is turned off for this deployment, so a system dark theme would have no effect',
                       ),
                   placement: 'bottom',
                   icon: 'MoonOutlined',

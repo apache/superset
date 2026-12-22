@@ -55,11 +55,16 @@ from superset.canvas.filters import (
 )
 from superset.canvas.query_errors import CanvasQueryFailedError
 from superset.canvas.schemas import (
+    CanvasFromDashboardSchema,
     CanvasPostSchema,
     CanvasPutSchema,
     get_delete_ids_schema,
 )
 from superset.canvas.versions import version_snapshot
+from superset.commands.canvas.convert_dashboard import (
+    ConvertDashboardToCanvasCommand,
+    report_payload,
+)
 from superset.commands.canvas.create import CreateCanvasCommand
 from superset.commands.canvas.delete import DeleteCanvasCommand
 from superset.commands.canvas.draft import (
@@ -90,6 +95,10 @@ from superset.commands.canvas.exceptions import (
 from superset.commands.canvas.placement_data import GetPlacementDataCommand
 from superset.commands.canvas.restore_version import RestoreCanvasVersionCommand
 from superset.commands.canvas.update import UpdateCanvasCommand
+from superset.commands.dashboard.exceptions import (
+    DashboardAccessDeniedError,
+    DashboardNotFoundError,
+)
 from superset.constants import MODEL_API_RW_METHOD_PERMISSION_MAP, RouteMethod
 from superset.daos.canvas import CanvasDAO
 from superset.exceptions import SupersetSecurityException
@@ -339,6 +348,7 @@ class CanvasRestApi(BaseSupersetModelRestApi):
     include_route_methods = RouteMethod.REST_MODEL_VIEW_CRUD_SET | {
         RouteMethod.RELATED,
         "bulk_delete",
+        "from_dashboard",
         "get_definition",
         "get_definition_changes",
         "get_schema",
@@ -360,6 +370,7 @@ class CanvasRestApi(BaseSupersetModelRestApi):
     class_permission_name = "Canvas"
     method_permission_name = {
         **MODEL_API_RW_METHOD_PERMISSION_MAP,
+        "from_dashboard": "write",
         "get_definition": "read",
         "get_definition_changes": "read",
         "get_schema": "read",
@@ -375,6 +386,7 @@ class CanvasRestApi(BaseSupersetModelRestApi):
         "restore_version": "write",
     }
     openapi_spec_tag = "Canvases"
+    openapi_spec_component_schemas = (CanvasFromDashboardSchema,)
 
     base_filters = [["id", CanvasAccessFilter, lambda: []]]
 
@@ -424,6 +436,7 @@ class CanvasRestApi(BaseSupersetModelRestApi):
         "certification_details",
         "changed_on",
         *_subject_columns,
+        *_viewer_columns,
         *_audit_columns,
     ]
     list_select_columns = list_columns + ["changed_by_fk", "created_on"]
@@ -517,6 +530,92 @@ class CanvasRestApi(BaseSupersetModelRestApi):
         canvas = CreateCanvasCommand(item).run()
         add_extra_log_payload(canvas_id=canvas.id)
         return self.response(201, id=canvas.id, uuid=str(canvas.uuid))
+
+    @expose("/from_dashboard/<id_or_slug>", methods=("POST",))
+    @protect()
+    @safe
+    @statsd_metrics
+    @event_logger.log_this_with_context(
+        action=lambda self, *args, **kwargs: (
+            f"{self.__class__.__name__}.from_dashboard"
+        ),
+        log_to_statsd=False,
+    )
+    @_handle_canvas_errors
+    def from_dashboard(self, id_or_slug: str) -> Response:
+        """Create a canvas from a dashboard.
+        ---
+        post:
+          summary: Create a canvas showing what a dashboard shows
+          description: >-
+            Copies the dashboard's layout, charts, native filters, cross-filter
+            scopes and settings into a new canvas and leaves the dashboard as it
+            is. The charts stay the same saved charts. Anything the canvas does
+            not model is listed in `report` rather than blocking the conversion.
+          parameters:
+          - in: path
+            schema:
+              type: string
+            name: id_or_slug
+            description: The dashboard id or slug
+          requestBody:
+            required: false
+            content:
+              application/json:
+                schema:
+                  $ref: '#/components/schemas/CanvasFromDashboardSchema'
+          responses:
+            201:
+              description: The new canvas and the conversion report
+              content:
+                application/json:
+                  schema:
+                    type: object
+                    properties:
+                      id:
+                        type: integer
+                      uuid:
+                        type: string
+                      report:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            code:
+                              type: string
+                            message:
+                              type: string
+                            source:
+                              type: string
+            400:
+              $ref: '#/components/responses/400'
+            401:
+              $ref: '#/components/responses/401'
+            403:
+              $ref: '#/components/responses/403'
+            404:
+              $ref: '#/components/responses/404'
+            422:
+              $ref: '#/components/responses/422'
+        """
+        try:
+            item = CanvasFromDashboardSchema().load(request.get_json(silent=True) or {})
+        except ValidationError as error:
+            return self.response_400(message=error.messages)
+        try:
+            converted = ConvertDashboardToCanvasCommand(
+                id_or_slug, item.get("title"), item.get("slug")
+            ).run()
+        except DashboardNotFoundError:
+            return self.response_404()
+        except DashboardAccessDeniedError:
+            return self.response_403()
+        return self.response(
+            201,
+            id=converted.canvas.id,
+            uuid=str(converted.canvas.uuid),
+            report=report_payload(converted.report),
+        )
 
     @expose("/<int:pk>", methods=("PUT",))
     @protect()
@@ -1173,7 +1272,7 @@ class CanvasRestApi(BaseSupersetModelRestApi):
           summary: Get a placement's data
           description: >-
             Runs the query the placement's stored `dataBinding` describes, as
-            the caller, narrowed by `runtime_filters` on the binding's dataset.
+            the caller, narrowed by `runtime_filters` on the binding's source.
             With the `X-Canvas-Draft` header, reads the placement from the
             caller's draft of this canvas; with `X-Canvas-Version`, from that
             version of it, which only its editors can read. Each dataset
@@ -1198,12 +1297,18 @@ class CanvasRestApi(BaseSupersetModelRestApi):
                       type: array
                       items:
                         type: object
-                        required: [datasetId, column]
-                        oneOf:
-                          - required: [values]
-                          - required: [timeRange]
+                        required: [column]
+                        allOf:
+                          - oneOf:
+                              - required: [datasetId]
+                              - required: [semanticViewId]
+                          - oneOf:
+                              - required: [values]
+                              - required: [timeRange]
                         properties:
                           datasetId:
+                            type: integer
+                          semanticViewId:
                             type: integer
                           column:
                             type: string
