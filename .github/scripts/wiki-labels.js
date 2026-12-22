@@ -30,7 +30,8 @@
 //   - entry             one of its entries (a handle, or a path pattern)
 //   Reviewers:          the list under this line names reviewers instead
 //   - @handle
-// Any other line is prose and is not read.
+// Any other heading below the rule line (`# x`, `### x`) is one CI can't
+// use, and is reported. Any other line is prose and is not read.
 
 const fs = require('fs');
 const path = require('path');
@@ -130,15 +131,41 @@ function hasWhitespace(text) {
   return text.includes(' ') || text.includes('\t');
 }
 
-/** What one line of a page is: a label heading, a list item, a list name, or prose. */
+// A run of `#` with a space after it, or alone on its line, however the
+// line is indented. "#123" starts no heading.
+const HEADING = /^\s*#+(\s|$)/;
+
+// What a path pattern has and a GitHub handle never does.
+const PATH_CHARACTERS = ['/', '.', '*', '?'];
+
+/**
+ * Whether a list item that is no handle was meant as a path pattern: its
+ * leading code span when it has one, else the whole item unless it has
+ * spaces, holds a character only a path has.
+ */
+function looksLikePath(value, quoted) {
+  const text = value.startsWith('`') ? value.slice(1).split('`')[0] : value;
+  if (!quoted && hasWhitespace(text)) return false;
+  return PATH_CHARACTERS.some(char => text.includes(char));
+}
+
+/**
+ * What one line of a page is: a label heading, another heading, a list
+ * item, a list name, or prose.
+ */
 function readLine(line) {
   const text = line.trim();
   if (line.startsWith('## ')) {
     return { type: 'label', value: unquote(line.slice(3)) };
   }
+  if (HEADING.test(line)) {
+    return { type: 'heading', value: text };
+  }
   if (text.startsWith('- ') || text.startsWith('* ')) {
     const raw = text.slice(2).trim();
-    return { type: 'item', value: unquote(raw), quoted: unquote(raw) !== raw };
+    // Quoted when it starts with a code span, so a pattern with a remark
+    // after it is not taken for a note.
+    return { type: 'item', value: unquote(raw), quoted: raw.startsWith('`') };
   }
   // "Reviewers:", or "**Reviewers:**" for editors who like it bold.
   const plain = text.split('*').join('').trim();
@@ -158,8 +185,9 @@ function readLine(line) {
  * `problems`, a list of `{ line, message }` for everything an editor most
  * likely got wrong; and `dropped`, a Set of the headings of the sections
  * that are not in `rules` as written: a heading CI ignores, a section a
- * path pattern was left out of, or one with no entries at all. Applying labels uses `rules` and carries on
- * past the problems; the lint job fails on them. A page whose labels gate
+ * path pattern was left out of, or one with no entries at all. Applying
+ * labels uses `rules` and carries on past the problems; the lint job fails
+ * on them. A page whose labels gate
  * merges is refused when anything was dropped (see `refuseUnreadable`).
  */
 function parse(kind, text) {
@@ -181,6 +209,12 @@ function parse(kind, text) {
       section = { label: value, line: number, values: [], reviewers: [], lost: false };
       sections.push(section);
       listingReviewers = false;
+    } else if (type === 'heading') {
+      // Its own section, so what is listed under it does not join the
+      // section above.
+      section = { label: value, line: number, values: [], reviewers: [], lost: true, unusable: true };
+      sections.push(section);
+      listingReviewers = false;
     } else if (type === 'list') {
       listingReviewers = reviewers;
     } else if (type === 'item' && section) {
@@ -188,7 +222,14 @@ function parse(kind, text) {
       const isReviewer = listingReviewers || (entries === 'globs' && value.startsWith('@'));
       if (isReviewer || entries === 'handles') {
         const handle = toHandle(value);
-        if (!handle) {
+        if (!handle && entries === 'globs' && looksLikePath(value, quoted)) {
+          // A path listed under "Reviewers:", or one starting with "@".
+          section.lost = true;
+          problems.push({
+            line: number,
+            message: `"${value}" is read as a reviewer, not as a path pattern, and is not a GitHub handle. List path patterns above "Reviewers:"; one can't start with "@".`,
+          });
+        } else if (!handle) {
           problems.push({
             line: number,
             message: `"${value}" is not a GitHub handle. Put one handle on each list item.`,
@@ -233,8 +274,15 @@ function parse(kind, text) {
   const reviewers = new Map();
   const firstLine = new Map();
   const dropped = new Set();
-  for (const { label, line, values, reviewers: people, lost } of sections) {
+  for (const { label, line, values, reviewers: people, lost, unusable } of sections) {
     if (lost) dropped.add(label);
+    if (unusable) {
+      problems.push({
+        line,
+        message: `"${label}" is not a label heading, so CI ignores this section. A label heading starts the line with "## "; keep other headings above the "---" line.`,
+      });
+      continue;
+    }
     if (UNSAFE_IN_LABEL.test(label)) {
       dropped.add(label);
       problems.push({
@@ -277,7 +325,7 @@ function parse(kind, text) {
       if (reviewers.has(label)) continue;
       problems.push({
         line: firstLine.get(label),
-        message: `"${label}" lists no reviewers, so nobody can clear it from a PR. Add a "Reviewers:" list.`,
+        message: `"${label}" lists no reviewers, so only a PR author with write access can clear it. Add a "Reviewers:" list.`,
       });
     }
   }

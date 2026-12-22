@@ -84,7 +84,7 @@ test('reports empty and duplicate sections, and an empty page', () => {
   assert.equal(wiki.parse('holds', 'just prose').problems.length, 1);
 });
 
-test('reports a hold section with no reviewers, since nobody could clear it', () => {
+test('reports a hold section with no reviewers, since only an author with write access could clear it', () => {
   const { rules, problems } = wiki.parse(
     'holds',
     '## hold:audit-a\n- `a/**`\n## hold:audit-b\n- `b/**`\n## hold:audit-b\n- `c/**`\nReviewers:\n- @someone\n',
@@ -92,6 +92,7 @@ test('reports a hold section with no reviewers, since nobody could clear it', ()
   assert.deepEqual([...rules.keys()], ['hold:audit-a', 'hold:audit-b']);
   // hold:audit-b has reviewers in its second section; it is reported once, as a duplicate.
   assert.deepEqual(problems.map(({ line, message }) => [line, /lists no reviewers/.test(message)]), [[5, false], [1, true]]);
+  assert.equal(problems[1].message, '"hold:audit-a" lists no reviewers, so only a PR author with write access can clear it. Add a "Reviewers:" list.');
   // A roster needs none.
   assert.deepEqual(wiki.parse('rosters', '## utsc2026\n- student\n').problems, []);
 });
@@ -817,14 +818,19 @@ test('holdStatus: an uncleared hold fails, and the description keeps its marker 
 // A github-script stand-in for setHoldCheck: PR 47531 at NEW_HEAD, whose
 // labels start as `labels`; label removals as in fakeUncleared.
 function fakeHoldCheck({ labels = [], removals = [], events = null, files = ['superset/config.py'], head = NEW_HEAD, others = [], fail = null, page = HOLD_PAGE, authorPermission = 'read' } = {}) {
-  const onPr = new Set(labels);
+  // Each PR of the commit starts with `labels` and keeps its own from there.
+  const labelsOn = new Map();
+  const onPr = number => {
+    if (!labelsOn.has(number)) labelsOn.set(number, new Set(labels));
+    return labelsOn.get(number);
+  };
   const calls = { statuses: [], added: [], comments: [], failed: [], wiki: 0 };
   const github = {
-    graphql: async () => ({
+    graphql: async (query, { number }) => ({
       repository: {
         pullRequest: {
           author: { login: 'author' },
-          labels: { nodes: [...onPr].map(name => ({ name })) },
+          labels: { nodes: [...onPr(number)].map(name => ({ name })) },
           timelineItems: {
             nodes: events ?? removals.map(([name, login, actor = 'User']) => ({
               createdAt: REMOVED_AT,
@@ -835,11 +841,11 @@ function fakeHoldCheck({ labels = [], removals = [], events = null, files = ['su
         },
       },
     }),
-    paginate: async method => {
+    paginate: async (method, params) => {
       if (method === github.rest.pulls.list) return [{ number: 47531, head: { sha: head } }, ...others];
       if (method === github.rest.pulls.listFiles) return files.map(filename => ({ filename }));
       if (fail === 'labels') throw new Error('labels down');
-      return [...onPr].map(name => ({ name }));
+      return [...onPr(params.issue_number)].map(name => ({ name }));
     },
     rest: {
       pulls: {
@@ -852,7 +858,7 @@ function fakeHoldCheck({ labels = [], removals = [], events = null, files = ['su
         addLabels: async ({ issue_number, labels: added }) => {
           if (fail === 'addLabels') throw new Error('cannot label');
           calls.added.push([issue_number, added]);
-          added.forEach(label => onPr.add(label));
+          added.forEach(label => onPr(issue_number).add(label));
         },
         createComment: async ({ issue_number, body }) => {
           calls.comments.push([issue_number, body]);
@@ -1266,10 +1272,89 @@ test('setHoldCheck: a status-only pass reads the page once, however many open PR
   });
   const status = await run();
   assert.equal(status.state, 'failure');
-  assert.deepEqual(calls.added, [[47531, ['hold:audit-gha']]]);
+  assert.deepEqual(calls.added, [47531, 9, 10].map(number => [number, ['hold:audit-gha']]));
   assert.equal(calls.wiki, 1);
   // Not at all when the labels were not applied: nothing is evaluated then.
   const unlabeled = fakeHoldCheck({ files: ['.github/workflows/x.yml'] });
   await unlabeled.run({ labeled: false });
   assert.equal(unlabeled.calls.wiki, 0);
+});
+
+test('parse: a path under Reviewers:, after an @, or followed by a remark counts as dropped', () => {
+  const section = '## hold:audit-x\n- `a/**`\nReviewers:\n- @someone\n';
+  for (const entry of [
+    // Listed after the section's reviewers.
+    '- `superset/config.py`',
+    '- superset/**',
+    '- `setup.py`',
+    '- `superset/config.py` and a remark',
+  ]) {
+    const { rules, reviewers, problems, dropped } = wiki.parse('holds', `${section}${entry}\n`);
+    assert.deepEqual(rules.get('hold:audit-x'), ['a/**'], entry);
+    assert.deepEqual(reviewers.get('hold:audit-x'), ['someone'], entry);
+    assert.deepEqual(problems.map(problem => problem.line), [5], entry);
+    assert.deepEqual([...dropped], ['hold:audit-x'], entry);
+  }
+  for (const entry of [
+    // Among the paths: one that starts with an @, and one with a remark after it.
+    '- `@scope/package/**`',
+    '- @types/*.d.ts',
+    '- `superset/config.py` (the main configuration)',
+    '- `superset/config.py`, `superset/app.py`',
+  ]) {
+    const { rules, problems, dropped } = wiki.parse('holds', `## hold:audit-x\n- \`a/**\`\n${entry}\nReviewers:\n- @someone\n`);
+    assert.deepEqual(rules.get('hold:audit-x'), ['a/**'], entry);
+    assert.deepEqual(problems.map(problem => problem.line), [3], entry);
+    assert.deepEqual([...dropped], ['hold:audit-x'], entry);
+  }
+  // A mistyped handle, or a note among the reviewers, is reported and nothing more.
+  for (const entry of ['- not a handle', '- some_one', '- `@some_one`', '- `@carol` (on leave)', '- see the wiki for who to ask']) {
+    const { problems, dropped } = wiki.parse('holds', `${section}${entry}\n`);
+    assert.deepEqual(problems.map(problem => problem.line), [5], entry);
+    assert.deepEqual([...dropped], [], entry);
+  }
+});
+
+test('parse: any other # heading below the rule line is a section CI can\'t use', () => {
+  for (const heading of ['### hold:audit-config', '# hold:audit-config', '#### `hold:audit-config`', ' ## hold:audit-config', '##\thold:audit-config', '###']) {
+    const page = `---\n## hold:audit-gha\n- \`.github/**\`\nReviewers:\n- @reviewer\n${heading}\n- \`superset/config.py\`\nReviewers:\n- @other\n`;
+    const { rules, reviewers, problems, dropped } = wiki.parse('holds', page);
+    // Its paths and reviewers do not join the section above.
+    assert.deepEqual([...rules], [['hold:audit-gha', ['.github/**']]], heading);
+    assert.deepEqual([...reviewers], [['hold:audit-gha', ['reviewer']]], heading);
+    assert.deepEqual(problems.map(problem => problem.line), [6], heading);
+    assert.deepEqual([...dropped], [heading.trim()], heading);
+  }
+  // Above the rule line a heading is an editing note, and a "#" that starts no heading is prose.
+  const fine = wiki.parse('holds', '# Audit Hold Paths\n### Notes\n---\n## hold:audit-x\n#47790 added this section.\n- `a/**`\nReviewers:\n- @someone\n');
+  assert.deepEqual(fine.problems, []);
+  assert.deepEqual([...fine.dropped], []);
+});
+
+test('setHoldCheck: a holds page with a "###" section heading ends in "Not evaluated"', async () => {
+  const page = HOLD_PAGE.replace('## hold:audit-config', '### hold:audit-config');
+  assert.notEqual(page, HOLD_PAGE);
+  const { run, calls } = fakeHoldCheck({ removals: [['hold:audit-config', 'author']], page });
+  assert.deepEqual(await run(), {
+    state: 'failure',
+    description: 'Not evaluated: could not read the hold labels; re-run the Wiki Labeler',
+  });
+  assert.match(calls.failed[0], /### hold:audit-config/);
+  assert.deepEqual(calls.added, []);
+});
+
+test('setHoldCheck: a full pass puts nothing back on another open PR whose hold a listed reviewer removed', async () => {
+  // #9 shares the head commit, and a listed reviewer took the hold off both.
+  const { run, calls } = fakeHoldCheck({
+    removals: [['hold:audit-config', 'reviewer']],
+    others: [{ number: 9, head: { sha: NEW_HEAD } }],
+  });
+  // The pass kept no hold off, and that is about #47531 alone.
+  const status = await run({ holds: HOLDS_OUTPUT([]) });
+  assert.equal(status.state, 'failure');
+  assert.match(status.description, /not cleared: hold:audit-config;/);
+  assert.doesNotMatch(status.description, /#9/);
+  assert.deepEqual(calls.added, [[47531, ['hold:audit-config']]]);
+  assert.deepEqual(calls.comments.map(([number]) => number), [47531]);
+  assert.equal(calls.wiki, 0);
 });
