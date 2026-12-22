@@ -25,14 +25,19 @@ assists people when migrating to a new version.
 ## Next
 
 - [48318](https://github.com/apache/superset/pull/48318): The keys of
-  `encrypted_extra_secrets` on the import endpoints must each name one field.
-  A key with a wildcard (`$.*`, `$.a[*]`) or a descendant step (`$..secret`) is
-  no longer accepted: that file fails with a validation error on
-  `encrypted_extra_secrets` instead of the value being written to every match.
-  Scripts that pass such a key should send one key per field instead, for
-  example `$.credentials_info.private_key`, the form the `Must provide value
-  for masked_encrypted_extra field` error names. Keys longer than 256
-  characters are refused the same way.
+  `encrypted_extra_secrets` on the import endpoints must each name one field,
+  using only field names and single list positions (`$.a.b`, `$.a[0].b`). A
+  key with any other step is no longer accepted: a wildcard (`$.*`, `$.a[*]`),
+  a descendant step (`$..secret`), a slice (`$.a[0:2].b`), several names or
+  positions in one step (`$.a,b`, `$.a[0,1].b`) or a union (`$.a|b`). That
+  file fails with a validation error on `encrypted_extra_secrets` instead of
+  the value being written to every match. Scripts that pass such a key should
+  send one key per field instead, for example
+  `$.credentials_info.private_key`, the form the `Must provide value for
+  masked_encrypted_extra field` error names. Keys longer than 256 characters
+  are refused the same way. The validation error for a refused key now says
+  what is wrong with it, in place of the fixed `Each key must be a JSONPath to
+  an object field.`
 - GTF tasks (`/api/v1/task/`) now store `changed_on` as naive UTC, like
   `started_at` and `ended_at`, instead of the writing host's local time. It is
   read from the metastore's clock. `created_on` is unchanged. On hosts whose time zone

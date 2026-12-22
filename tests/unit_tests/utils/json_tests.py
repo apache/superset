@@ -28,7 +28,7 @@ import pandas as pd
 import pytest
 import pytz
 from freezegun import freeze_time
-from jsonpath_ng.jsonpath import Descendants, Wildcard
+from jsonpath_ng.jsonpath import Descendants, Root, Wildcard
 from pytest_mock import MockerFixture
 
 from superset.constants import PASSWORD_MASK
@@ -316,9 +316,25 @@ def test_json_int_dttm_ser():
         # A quoted field name may contain the characters of a wildcard or a
         # descendant step; it still names one field.
         (
-            {"a*b": "XXXXXXXXXX", "a..b": {"c": "XXXXXXXXXX"}, "*": "XXXXXXXXXX"},
-            {'$."a*b"': "one", "$['a..b'].c": "two", '$."*"': "three"},
-            {"a*b": "one", "a..b": {"c": "two"}, "*": "three"},
+            {"a*b": "XXXXXXXXXX", "a..b": {"c": "XXXXXXXXXX"}},
+            {'$."a*b"': "one", "$['a..b'].c": "two"},
+            {"a*b": "one", "a..b": {"c": "two"}},
+        ),
+        # A single list position on the way to a field names one location.
+        (
+            {"a": [{"b": "XXXXXXXXXX"}, {"b": "XXXXXXXXXX"}], "b": "XXXXXXXXXX"},
+            {"$.a[0].b": "one", "$.a.[1].b": "two", "b": "three"},
+            {"a": [{"b": "one"}, {"b": "two"}], "b": "three"},
+        ),
+        (
+            {"a": [{"b": "XXXXXXXXXX"}, {"b": "XXXXXXXXXX"}]},
+            {"$.a[-1].b": "last", "$.a[5].b": "skipped"},
+            {"a": [{"b": "XXXXXXXXXX"}, {"b": "last"}]},
+        ),
+        (
+            {"d": {"e": {"b": "XXXXXXXXXX"}, "f": {"b": "XXXXXXXXXX"}}},
+            {"$.d.e.b": "one", "$.d.(f).b": "two"},
+            {"d": {"e": {"b": "one"}, "f": {"b": "two"}}},
         ),
     ],
 )
@@ -341,10 +357,6 @@ def test_set_masked_fields(
         "",
         "$",
         "$.items[0]",
-        "$.nested.`parent`",
-        "$.`parent`",
-        "$.foo & $.foo",
-        "$..`parent`",
         "$" + ".a" * 1500,
         "$." + "a" * 300,
     ],
@@ -353,10 +365,6 @@ def test_set_masked_fields(
         "empty",
         "root",
         "list-index",
-        "parent-of-root-child",
-        "parent-of-root",
-        "intersect",
-        "descendant-parent",
         "deep-key",
         "over-length",
     ],
@@ -425,6 +433,91 @@ def test_set_masked_fields_rejects_wildcard_and_descendant_paths(
     descendants_find.assert_not_called()
 
 
+SEVERAL_FIELDS_PAYLOAD: dict[str, Any] = {
+    "a": [{"b": "XXXXXXXXXX"}, {"b": "XXXXXXXXXX"}, {"b": "XXXXXXXXXX"}],
+    "b": "XXXXXXXXXX",
+    "secret": "XXXXXXXXXX",
+    "d": {"e": {"b": "XXXXXXXXXX"}, "f": {"b": "XXXXXXXXXX"}},
+    "*": "XXXXXXXXXX",
+}
+
+
+@pytest.mark.parametrize(
+    "json_path",
+    [
+        "$.a[:].b",
+        "$.a[0:2].b",
+        "$.a[0:1].b",
+        "$.a[0,1].b",
+        "$.a[0,0].b",
+        "$.b,secret",
+        "$['b','secret']",
+        "$.b,b",
+        "$.b|secret",
+        "$.d.(e|f).b",
+        "$.b|b",
+        "$.*",
+        "$.a[*].b",
+        "$..b",
+        '$."*"',
+        "$.b & $.b",
+        "$.d.`parent`",
+        "$.`parent`",
+        "$..`parent`",
+        "$.d.`this`.e.b",
+        "$.b where $.secret",
+        "$.b wherenot $.secret",
+    ],
+    ids=[
+        "unbounded-slice",
+        "slice",
+        "one-item-slice",
+        "multi-index",
+        "repeated-index",
+        "multi-name",
+        "multi-name-bracketed",
+        "repeated-name",
+        "union",
+        "nested-union",
+        "self-union",
+        "wildcard",
+        "list-wildcard",
+        "descendant",
+        "quoted-star-name",
+        "intersect",
+        "parent",
+        "parent-of-root",
+        "parent-after-descendant",
+        "this",
+        "where",
+        "wherenot",
+    ],
+)
+def test_set_masked_fields_rejects_steps_that_can_name_several_fields(
+    json_path: str,
+    mocker: MockerFixture,
+) -> None:
+    """
+    A path is only accepted when every step is a single field name or a single
+    list position. Any other step (a slice, several names or positions, a
+    union, a wildcard, a descendant, an intersection, a parent or ``this``
+    step, a ``where`` clause) raises ``JSONPathFieldError`` before the path is
+    evaluated, and nothing is written.
+    """
+    root_find = mocker.spy(Root, "find")
+    payload = copy.deepcopy(SEVERAL_FIELDS_PAYLOAD)
+
+    with pytest.raises(json.JSONPathFieldError) as excinfo:
+        json.set_masked_fields(payload, {json_path: "new_value"})
+
+    assert str(excinfo.value) == (
+        "The JSONPath can only use field names and single list positions, "
+        "for example `$.a.b` or `$.a[0].b`."
+    )
+    assert payload == SEVERAL_FIELDS_PAYLOAD
+    root_find.assert_not_called()
+
+
 def test_set_masked_fields_rejects_non_string_path() -> None:
     """
     A path that isn't a string raises ``JSONPathFieldError``.
@@ -435,11 +528,14 @@ def test_set_masked_fields_rejects_non_string_path() -> None:
 
 def test_set_masked_fields_accepts_path_at_the_length_limit() -> None:
     """
-    A path exactly ``MAX_JSONPATH_LENGTH`` characters long is still applied.
+    A path exactly 256 characters long is still applied.
+
+    The number is written out, not read from ``MAX_JSONPATH_LENGTH``:
+    ``UPDATING.md`` documents 256, so changing the constant has to fail here.
     """
-    key = "a" * (json.MAX_JSONPATH_LENGTH - 2)
+    key = "a" * 254
     path = f"$.{key}"
-    assert len(path) == json.MAX_JSONPATH_LENGTH
+    assert len(path) == 256
 
     assert json.set_masked_fields({key: "XXXXXXXXXX"}, {path: "new_value"}) == {
         key: "new_value"
@@ -448,28 +544,16 @@ def test_set_masked_fields_accepts_path_at_the_length_limit() -> None:
 
 def test_set_masked_fields_rejects_path_over_the_length_limit() -> None:
     """
-    A path one character longer than ``MAX_JSONPATH_LENGTH`` is rejected.
+    A path of 257 characters, one over the documented limit, is rejected.
     """
-    key = "a" * (json.MAX_JSONPATH_LENGTH - 1)
+    key = "a" * 255
     path = f"$.{key}"
-    assert len(path) == json.MAX_JSONPATH_LENGTH + 1
+    assert len(path) == 257
 
-    with pytest.raises(json.JSONPathFieldError):
+    with pytest.raises(json.JSONPathFieldError) as excinfo:
         json.set_masked_fields({key: "XXXXXXXXXX"}, {path: "new_value"})
 
-
-def test_set_masked_fields_rejects_empty_match(mocker: MockerFixture) -> None:
-    """
-    A ``None`` match raises ``JSONPathFieldError``.
-
-    ``python -O`` strips the assertion jsonpath-ng relies on for a parent step
-    with nothing above it, so ``find`` returns ``None`` among its matches.
-    """
-    parse = mocker.patch("superset.utils.json.parse")
-    parse.return_value.find.return_value = [None]
-
-    with pytest.raises(json.JSONPathFieldError):
-        json.set_masked_fields({"foo": "XXXXXXXXXX"}, {"$..`parent`": "new_value"})
+    assert str(excinfo.value) == "A JSONPath can be at most 256 characters long."
 
 
 def test_set_masked_fields_checks_every_path_before_writing() -> None:

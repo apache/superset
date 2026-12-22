@@ -33,11 +33,10 @@ from jsonpath_ng import parse
 from jsonpath_ng.exceptions import JSONPathError
 from jsonpath_ng.jsonpath import (
     Child,
-    Descendants,
     Fields,
+    Index,
     JSONPath,
     Root,
-    Wildcard,
 )
 from simplejson import JSONDecodeError
 
@@ -629,30 +628,45 @@ class JSONPathFieldError(ValueError):
     A JSONPath that can't be used to set a field of an object.
 
     Raised when the path is not a string, is longer than
-    ``MAX_JSONPATH_LENGTH``, doesn't parse, uses a wildcard (``*``) or a
-    descendant step (``..``), can't be evaluated, or matches something other
-    than a field of an object (the root, a list item).
+    ``MAX_JSONPATH_LENGTH``, doesn't parse, has a step other than a single
+    field name or a single list position, or matches something other than a
+    field of an object (the root, a list item).
     """
 
 
-def _selects_by_wildcard(expression: JSONPath) -> bool:
+def _names_one_location(expression: JSONPath) -> bool:
     """
-    Whether a parsed JSONPath has a wildcard (``*``) or descendant (``..``) step.
+    Whether a parsed JSONPath can match one location at most.
+
+    Only four node types are accepted: the root (``$``), a child step, a single
+    field name and a single list position. Every other step is refused,
+    including the ones that can match several locations or the same location
+    more than once: a wildcard (``*``), a descendant step (``..``), a slice
+    (``[0:2]``), several names (``a,b``) or positions (``[0,1]``) in one step,
+    a union (``a|b``) and a ``where`` clause. An intersection and the
+    ``parent`` and ``this`` steps are refused as well.
 
     The parsed expression is walked rather than the text, so a quoted field
-    name that merely contains those characters (``$."a*b"``) doesn't count.
+    name that merely contains those characters (``$."a*b"``) is accepted. The
+    one exception is a field named exactly ``*``, which is refused however it
+    is written.
     """
     nodes = [expression]
     while nodes:
         node = nodes.pop()
-        if isinstance(node, (Descendants, Wildcard)):
-            return True
-        nodes.extend(
-            child
-            for child in (getattr(node, "left", None), getattr(node, "right", None))
-            if isinstance(child, JSONPath)
-        )
-    return False
+        # Exact types: a subclass could evaluate differently from its base.
+        node_type = type(node)
+        if node_type is Child:
+            nodes.extend((node.left, node.right))
+        elif node_type is Fields:
+            if len(node.fields) != 1 or node.fields[0] == "*":
+                return False
+        elif node_type is Index:
+            if len(node.indices) != 1:
+                return False
+        elif node_type is not Root:
+            return False
+    return True
 
 
 def set_masked_fields(
@@ -662,16 +676,18 @@ def set_masked_fields(
     """
     Sets values at JSONPath locations in a payload.
 
-    Each path names the field to set: wildcards (``*``) and descendant steps
-    (``..``) are refused, unlike in the paths engine specs declare as sensitive,
-    which :func:`get_masked_fields` expands to concrete paths. A path that
-    matches nothing is skipped.
+    Each path names the one field to set, using only field names and single
+    list positions (``$.a.b``, ``$.a[0].b``). Wildcards (``*``), descendant
+    steps (``..``), slices, unions and steps with several names or positions
+    are refused, unlike in the paths engine specs declare as sensitive, which
+    :func:`get_masked_fields` expands to concrete paths. A path that matches
+    nothing is skipped.
 
     :param payload: The payload to modify
     :param path_values: A dict mapping JSONPath expressions to values
     :returns: The modified payload (copy)
-    :raises JSONPathFieldError: If a path is unusable or one of its matches is
-        not a field of an object. The payload passed in is never modified.
+    :raises JSONPathFieldError: If a path is unusable or its match is not a
+        field of an object. The payload passed in is never modified.
     """
     result = copy.deepcopy(payload)
 
@@ -686,26 +702,25 @@ def set_masked_fields(
             expression = parse(json_path)
         except JSONPathError as ex:
             raise JSONPathFieldError("The JSONPath could not be parsed.") from ex
-        # A wildcard or descendant step selects fields by position rather than
-        # by name, and chaining them multiplies the matches ``find`` builds.
-        if _selects_by_wildcard(expression):
-            raise JSONPathFieldError("The JSONPath can't use `*` or `..`.")
-        try:
-            matches = expression.find(result)
-        except (NotImplementedError, AssertionError) as ex:
-            # jsonpath-ng parses some expressions it can't evaluate: an
-            # intersection raises NotImplementedError from ``find``, and a
-            # parent step with nothing above it trips an assertion.
-            raise JSONPathFieldError("The JSONPath could not be evaluated.") from ex
+        # A key names one location. Any step that can match several, or the
+        # same one more than once, is refused before ``find`` runs, so the
+        # list of matches it builds never holds more than one. The steps
+        # jsonpath-ng parses but can't evaluate (an intersection, a parent step
+        # with nothing above it) are not accepted either, so ``find`` has
+        # nothing to raise.
+        if not _names_one_location(expression):
+            raise JSONPathFieldError(
+                "The JSONPath can only use field names and single list positions, "
+                "for example `$.a.b` or `$.a[0].b`."
+            )
 
-        # Check every match before writing any of them: a match is only
-        # writable when it is a named field (not the root, not a list index)
-        # of an object. A match can be ``None``: ``python -O`` strips the
-        # assertion caught above, and ``find`` then returns the missing parent.
+        # An accepted path can still end somewhere a value can't be written:
+        # the root (``$``) or a list item (``$.a[0]``). Check before writing:
+        # a match is only writable when it is a named field of an object.
+        matches = expression.find(result)
         for match in matches:
             if (
-                match is None
-                or match.context is None
+                match.context is None
                 or not isinstance(match.path, Fields)
                 or not isinstance(match.context.value, dict)
             ):

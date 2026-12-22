@@ -34,6 +34,11 @@ from sqlalchemy.orm import Session
 
 from superset.utils import json
 
+ONE_LOCATION_MESSAGE = (
+    "The JSONPath can only use field names and single list positions, "
+    "for example `$.a.b` or `$.a[0].b`."
+)
+
 
 class TestConvertTemporalColumns:
     def test_normal_dates_converted(self) -> None:
@@ -463,24 +468,38 @@ class TestLoadConfigs:
         assert not [r for r in caplog.records if r.levelno >= logging.ERROR]
 
     @pytest.mark.parametrize(
-        "json_path",
+        "json_path,message",
         [
-            "$.foo & $.foo",
-            "$" + ".a" * 1500,
-            "$..`parent`",
-            "$.nested.`parent`",
-            "$.`parent`",
-            "$.*",
-            "$..foo",
+            ("$" + ".a" * 1500, "A JSONPath can be at most 256 characters long."),
+            ("$.foo & $.foo", ONE_LOCATION_MESSAGE),
+            ("$..`parent`", ONE_LOCATION_MESSAGE),
+            ("$.nested.`parent`", ONE_LOCATION_MESSAGE),
+            ("$.`parent`", ONE_LOCATION_MESSAGE),
+            ("$.*", ONE_LOCATION_MESSAGE),
+            ("$..foo", ONE_LOCATION_MESSAGE),
+            ("$.items[:].foo", ONE_LOCATION_MESSAGE),
+            ("$.items[0:2].foo", ONE_LOCATION_MESSAGE),
+            ("$.items[0,1].foo", ONE_LOCATION_MESSAGE),
+            ("$.foo,bar", ONE_LOCATION_MESSAGE),
+            ("$['foo','bar']", ONE_LOCATION_MESSAGE),
+            ("$.foo|bar", ONE_LOCATION_MESSAGE),
+            ("$.nested.(foo|bar)", ONE_LOCATION_MESSAGE),
         ],
         ids=[
-            "intersect",
             "over-length",
-            "descendant-parent",
-            "parent-of-root-child",
+            "intersect",
+            "parent-after-descendant",
+            "parent",
             "parent-of-root",
             "wildcard",
             "descendant",
+            "unbounded-slice",
+            "slice",
+            "multi-index",
+            "multi-name",
+            "multi-name-bracketed",
+            "union",
+            "nested-union",
         ],
     )
     @patch("superset.commands.importers.v1.utils.db")
@@ -488,13 +507,16 @@ class TestLoadConfigs:
         self,
         mock_db: object,
         json_path: str,
+        message: str,
         caplog: pytest.LogCaptureFixture,
     ) -> None:
-        """A key that parses but can't be used to set object fields (an
-        intersection, a key over the length limit, a parent step with nothing
-        above it, a wildcard or a descendant step) is a ValidationError for
-        that file, not a raw NotImplementedError or AssertionError out of
-        ``load_configs``, and a wildcard key no longer writes to every match.
+        """A key that parses but doesn't name one field (a key over the length
+        limit, or one with any step other than a field name or a single list
+        position: an intersection, a parent step, a wildcard, a descendant
+        step, a slice, several names or positions, a union) is a
+        ValidationError for that file, not a raw NotImplementedError or
+        AssertionError out of ``load_configs``, and it is never written to
+        several fields. The error says what is wrong with the key.
 
         This is about keys only: ``set_masked_fields`` deep-copies the payload
         first, and ``copy.deepcopy`` can still raise RecursionError on a very
@@ -513,8 +535,11 @@ class TestLoadConfigs:
                 file_name: (
                     "uuid: abc-123\n"
                     "password: secret\n"
-                    "masked_encrypted_extra: "
-                    '\'{"foo": "XXXXXXXXXX", "nested": {"foo": "XXXXXXXXXX"}}\'\n'
+                    "masked_encrypted_extra: '"
+                    '{"foo": "XXXXXXXXXX", "bar": "XXXXXXXXXX", '
+                    '"nested": {"foo": "XXXXXXXXXX", "bar": "XXXXXXXXXX"}, '
+                    '"items": [{"foo": "XXXXXXXXXX"}, {"foo": "XXXXXXXXXX"}]}'
+                    "'\n"
                 ),
                 other_file: "uuid: def-456\npassword: secret\n",
             },
@@ -531,7 +556,9 @@ class TestLoadConfigs:
         assert file_name not in configs
         assert other_file in configs
         assert len(exceptions) == 1
-        assert "encrypted_extra_secrets" in exceptions[0].messages[file_name]
+        assert exceptions[0].messages[file_name] == {
+            "encrypted_extra_secrets": [message]
+        }
         assert "actual_secret" not in str(exceptions[0].messages)
         assert "actual_secret" not in caplog.text
         assert not [r for r in caplog.records if r.levelno >= logging.ERROR]

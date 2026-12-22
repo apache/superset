@@ -45,9 +45,10 @@ masked secret in `masked_encrypted_extra`. Through the API, send the masked secr
 `encrypted_extra_secrets` form field, next to `passwords` and the `ssh_tunnel_*` fields: a JSON
 object mapping each database file name to an object of JSONPath and value pairs, for example
 `{"databases/my_db.yaml": {"$.credentials_info.private_key": "<value>"}}`. Each JSONPath names
-one field: wildcards (`*`) and descendant steps (`..`) are not accepted. If a masked secret
-is not provided, the import fails with a `Must provide value for masked_encrypted_extra field`
-error naming the field.
+one field, using only field names and single list positions (`$.a.b`, `$.a[0].b`): wildcards
+(`*`), descendant steps (`..`), slices (`[0:2]`), unions (`a|b`) and steps with several names or
+positions (`a,b`, `[0,1]`) are not accepted. If a masked secret is not provided, the import
+fails with a `Must provide value for masked_encrypted_extra field` error naming the field.
 
 When the import overwrites an existing connection, Superset reuses the secrets already stored
 for it and asks only for those it does not have, or for all of them if the import changes the
