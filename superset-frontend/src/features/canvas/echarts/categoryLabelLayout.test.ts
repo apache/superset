@@ -661,13 +661,23 @@ test.each([
   );
 });
 
-test('truncated labels are hoverable for their full-text tooltip', () => {
-  const chart = init(null, null, {
-    renderer: 'svg',
-    ssr: true,
-    width: 320,
-    height: 360,
-  });
+type ModelView = {
+  getModel(): {
+    getComponent(
+      type: string,
+      index?: number,
+    ): {
+      get(path: string[]): unknown;
+      coordSysAxesInfo?: { axesInfo: Record<string, unknown> };
+    };
+  };
+};
+const model = (chart: ReturnType<typeof init>) =>
+  (chart as unknown as ModelView).getModel();
+
+test('truncated labels are hoverable and show their full-text tooltip', () => {
+  const open = () =>
+    init(null, null, { renderer: 'svg', ssr: true, width: 320, height: 360 });
   const long = categories.map(
     label => `${label} commercial distribution operations`,
   );
@@ -676,20 +686,29 @@ test('truncated labels are hoverable for their full-text tooltip', () => {
       ...option,
       animation: false,
       legend: { show: false },
+      tooltip: { trigger: 'axis' },
       xAxis: { type: 'category', data: long },
     },
     theme,
     [],
   );
+  const plain = open();
+  const chart = open();
   try {
+    plain.setOption(input);
     chart.setOption(input);
     updateCategoryLabels(chart, input, measure);
     expect(chart.getOption().xAxis).toEqual([
       expect.objectContaining({
         triggerEvent: true,
+        tooltip: expect.objectContaining({ show: true }),
         axisLabel: expect.objectContaining({ overflow: 'truncate' }),
       }),
     ]);
+    // ECharts reads the axis model's tooltip.show to show the label tooltip.
+    expect(model(chart).getComponent('xAxis').get(['tooltip', 'show'])).toBe(
+      true,
+    );
     chart.renderToSVGString();
     const truncated = chart
       .getZr()
@@ -701,19 +720,36 @@ test('truncated labels are hoverable for their full-text tooltip', () => {
       );
     expect(truncated.length).toBeGreaterThan(0);
     truncated.forEach(span => expect(span.parent?.silent).toBe(false));
+    // The series' axis tooltip comes from the grid and global tooltip, so the
+    // axis-level tooltip leaves its trigger axes and settings unchanged.
+    const tooltipAxes = (drawn: ReturnType<typeof init>) =>
+      Object.keys(
+        model(drawn).getComponent('axisPointer').coordSysAxesInfo?.axesInfo ??
+          {},
+      );
+    expect(tooltipAxes(chart)).toEqual(tooltipAxes(plain));
+    expect(tooltipAxes(chart).length).toBeGreaterThan(0);
+    expect(chart.getOption().tooltip).toEqual(plain.getOption().tooltip);
   } finally {
+    plain.dispose();
     chart.dispose();
   }
-  expect(categoryLabelPatch(option, context)).toHaveProperty(
-    'xAxis.triggerEvent',
-    false,
-  );
+  expect(categoryLabelPatch(option, context)).toMatchObject({
+    xAxis: { triggerEvent: false, tooltip: { show: false } },
+  });
   expect(
     categoryLabelPatch(
-      { ...option, xAxis: { ...option.xAxis, triggerEvent: true } },
+      {
+        ...option,
+        xAxis: {
+          ...option.xAxis,
+          triggerEvent: true,
+          tooltip: { show: true },
+        },
+      },
       context,
     ),
-  ).toHaveProperty('xAxis.triggerEvent', true);
+  ).toMatchObject({ xAxis: { triggerEvent: true, tooltip: { show: true } } });
 });
 
 test('a 240px chart with 12 countries still draws thinned, whole labels', () => {
@@ -1003,6 +1039,7 @@ test('a name longer than the centred room truncates and becomes hoverable', () =
       nameLocation: 'middle',
       nameTruncate: { maxWidth: 300 },
       triggerEvent: true,
+      tooltip: { show: true },
     },
   });
 });
@@ -1015,7 +1052,11 @@ test('with too little room below the labels, an x-axis end name truncates in pla
     ),
   ).toEqual({
     // 320 - 300 - the 15px name gap.
-    xAxis: { nameTruncate: { maxWidth: 5 }, triggerEvent: true },
+    xAxis: {
+      nameTruncate: { maxWidth: 5 },
+      triggerEvent: true,
+      tooltip: { show: true },
+    },
   });
 });
 

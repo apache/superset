@@ -88,6 +88,9 @@ const record = (value: unknown): Option =>
   isPlainObject(value) ? (value as Option) : {};
 const axes = (value: unknown): Option[] =>
   (Array.isArray(value) ? value : [value]).map(record);
+/** Whether the axis itself asks for its label and name tooltip. */
+const ownTooltip = (axis: Option): boolean =>
+  record(axis.tooltip).show === true;
 
 interface LayoutContext {
   width: number;
@@ -313,9 +316,10 @@ export function categoryLabelPatch(
       return {
         ...(typeof axis.id === 'string' ? { id: axis.id } : {}),
         axisLabel: { interval, rotate, width: labelWidth, overflow },
-        // ECharts keeps axis labels silent, without their full-text tooltip,
-        // unless the axis triggers events.
+        // ECharts keeps axis labels silent unless the axis triggers events,
+        // and shows their full-text tooltip only with an axis-level tooltip.
         triggerEvent: overflow === 'truncate' || axis.triggerEvent === true,
+        tooltip: { show: overflow === 'truncate' || ownTooltip(axis) },
       };
     });
     if (changed)
@@ -334,6 +338,7 @@ const resetValues = (axis: Option, owned: string): unknown =>
   ({
     axisLabel: { interval: 'auto', rotate: 0, width: null, overflow: 'none' },
     triggerEvent: axis.triggerEvent === true,
+    tooltip: { show: ownTooltip(axis) },
     nameLocation: 'end',
     nameGap: DEFAULT_NAME_GAP,
     nameTruncate: { maxWidth: null },
@@ -500,10 +505,10 @@ export function axisNamePatch(option: Option, context: NameContext): Option {
       return {
         ...(typeof axis.id === 'string' ? { id: axis.id } : {}),
         ...update,
-        // A truncated name keeps its full text in a tooltip only when the
-        // axis triggers events.
+        // A truncated name shows its full text on hover only when the axis
+        // triggers events and has an axis-level tooltip.
         ...(maxWidth !== null && maxWidth < length
-          ? { triggerEvent: true }
+          ? { triggerEvent: true, tooltip: { show: true } }
           : {}),
       };
     });
@@ -562,6 +567,12 @@ function combine(option: Option, labels: Option, names: Option): Option {
       if ('triggerEvent' in label || 'triggerEvent' in name)
         update.triggerEvent =
           label.triggerEvent === true || name.triggerEvent === true;
+      if ('tooltip' in label || 'tooltip' in name)
+        update.tooltip = {
+          show:
+            record(label.tooltip).show === true ||
+            record(name.tooltip).show === true,
+        };
       return update;
     });
     result[dimension] = Array.isArray(option[dimension]) ? merged : merged[0];
