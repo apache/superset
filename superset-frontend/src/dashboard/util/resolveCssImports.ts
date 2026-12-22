@@ -33,6 +33,13 @@ export interface ResolveCssImportsResult {
   css: string;
   resolvedCount: number;
   unresolvedUrls: string[];
+  /**
+   * Absolute or protocol-relative URLs still referenced in `css` (e.g. font
+   * files from a converted Google Fonts import), plus the target of any
+   * `@import` nested in a fetched stylesheet. The backend rejects these on
+   * save, so the caller should warn about them.
+   */
+  externalUrls: string[];
 }
 
 /**
@@ -155,6 +162,43 @@ function rebaseCssUrls(css: string, baseUrl: string): string {
   });
 }
 
+// Approximates the external-reference checks of validate_css in
+// superset/dashboards/schemas.py: an absolute (`scheme://host`) or
+// protocol-relative (`//host`) target. The backend also catches escaped and
+// slashless forms (`http:host`), which aren't detected here.
+const EXTERNAL_TARGET = String.raw`(?:[a-z][a-z0-9+.-]*:)?\/\/`;
+const EXTERNAL_URL_PATTERN = new RegExp(
+  String.raw`url\(\s*['"]?\s*(${EXTERNAL_TARGET}[^'")\s]*)`,
+  'gi',
+);
+// Inside a declaration value a `;` can only sit in a string (e.g. a `data:`
+// URI), so every string after `image-set(` is checked, as the backend does
+// until the end of the declaration.
+const IMAGE_SET_PATTERN = /image-set\(/i;
+const IMAGE_SET_EXTERNAL_STRING_PATTERN = new RegExp(
+  String.raw`(['"])\s*(${EXTERNAL_TARGET}[^'"]*)\1`,
+  'gi',
+);
+
+/**
+ * Lists the absolute and protocol-relative URLs referenced in a declaration
+ * value, through `url(...)` or a string inside `image-set(...)`.
+ */
+function findExternalUrls(value: string): string[] {
+  const urls = [...value.matchAll(EXTERNAL_URL_PATTERN)].map(m => m[1]);
+  const imageSetStart = value.search(IMAGE_SET_PATTERN);
+  if (imageSetStart !== -1) {
+    urls.push(
+      ...[
+        ...value
+          .slice(imageSetStart)
+          .matchAll(IMAGE_SET_EXTERNAL_STRING_PATTERN),
+      ].map(m => m[2]),
+    );
+  }
+  return urls;
+}
+
 /**
  * Replaces every top-level `@import url(...)` in `css` with the fetched
  * target stylesheet's own contents, so the result can be saved without
@@ -189,7 +233,7 @@ export async function resolveCssImports(
   css: string,
 ): Promise<ResolveCssImportsResult> {
   if (!hasCssImport(css)) {
-    return { css, resolvedCount: 0, unresolvedUrls: [] };
+    return { css, resolvedCount: 0, unresolvedUrls: [], externalUrls: [] };
   }
 
   const postcss = (await import('postcss')).default;
@@ -276,5 +320,27 @@ export async function resolveCssImports(
     }),
   );
 
-  return { css: root.toString(), resolvedCount, unresolvedUrls };
+  // A top-level @import left unresolved is already reported in
+  // unresolvedUrls. One nested in a fetched stylesheet was never fetched and
+  // still fails the save, so it is listed here, as are external urls in other
+  // at-rule params (e.g. `@namespace`).
+  const externalUrls = new Set<string>();
+  root.walk(node => {
+    if (node.type === 'decl') {
+      findExternalUrls(node.value).forEach(url => externalUrls.add(url));
+    } else if (node.type === 'atrule') {
+      if (node.name.toLowerCase() !== 'import') {
+        findExternalUrls(node.params).forEach(url => externalUrls.add(url));
+      } else if (!importRules.includes(node)) {
+        externalUrls.add(parseImportParams(node.params)?.url ?? node.params);
+      }
+    }
+  });
+
+  return {
+    css: root.toString(),
+    resolvedCount,
+    unresolvedUrls,
+    externalUrls: [...externalUrls],
+  };
 }
