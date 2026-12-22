@@ -37,6 +37,7 @@ from superset.commands.importers.v1.utils import (
 )
 from superset.commands.query.delete import DeleteSavedQueryCommand
 from superset.commands.query.exceptions import (
+    SavedQueryDatabaseAccessError,
     SavedQueryDeleteFailedError,
     SavedQueryLabelDuplicateError,
     SavedQueryNotFoundError,
@@ -44,6 +45,7 @@ from superset.commands.query.exceptions import (
 from superset.commands.query.export import ExportSavedQueriesCommand
 from superset.commands.query.importers.dispatcher import ImportSavedQueriesCommand
 from superset.constants import MODEL_API_RW_METHOD_PERMISSION_MAP, RouteMethod
+from superset.daos.database import DatabaseDAO
 from superset.daos.query import SavedQueryDAO
 from superset.databases.filters import DatabaseFilter
 from superset.extensions import db, event_logger
@@ -216,7 +218,34 @@ class SavedQueryRestApi(BaseSupersetModelRestApi):
         item.user = g.user
         if item.label:
             item.label = item.label.strip()
+        self._validate_database_access(item)
         self._validate_label_uniqueness(item)
+
+    def _validate_database_access(self, item: SavedQuery) -> None:
+        """
+        Reject a database the caller cannot access.
+
+        ``db_id`` is client-writable, while the related-field endpoint only
+        ever offers databases the caller has a database, catalog, schema, or
+        datasource grant for (``DatabaseFilter``). Resolving through
+        ``DatabaseDAO`` applies that same scope, so a direct API call cannot
+        attach a saved query to an inaccessible database and then read its
+        configuration back through list/show/export. Updates that leave the
+        database untouched are not checked, so a saved query whose database
+        access was revoked remains editable. A nonexistent id gets the same
+        response as an inaccessible one.
+        """
+        if item.db_id is None:
+            return
+        if item.id is not None and not inspect(item).attrs.db_id.history.has_changes():
+            return
+        with db.session.no_autoflush:
+            database = DatabaseDAO.find_by_id(item.db_id)
+        if database is None:
+            # Discard the rejected values so a later commit on this session
+            # (e.g. event logging) cannot persist them.
+            db.session.rollback()  # pylint: disable=consider-using-transaction
+            raise SavedQueryDatabaseAccessError()
 
     def _validate_label_uniqueness(self, item: SavedQuery) -> None:
         """

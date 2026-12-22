@@ -24,6 +24,13 @@ assists people when migrating to a new version.
 
 ## Next
 
+- Creating or updating a saved query through `POST /api/v1/saved_query/` or
+  `PUT /api/v1/saved_query/<id>` now requires access to the referenced
+  database (a database, catalog, schema, or datasource grant, matching the
+  databases the related-field endpoint offers). A `db_id` the caller cannot
+  access, or that does not exist, is rejected with 422 instead of being
+  stored. Updates that do not change the database are unaffected, so saved
+  queries whose database access was revoked remain editable.
 - GTF tasks (`/api/v1/task/`) now store `changed_on` as naive UTC, like
   `started_at` and `ended_at`, instead of the writing host's local time. It is
   read from the metastore's clock. `created_on` is unchanged. On hosts whose time zone
