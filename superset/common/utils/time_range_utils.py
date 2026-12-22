@@ -20,6 +20,7 @@ from collections.abc import Callable, Mapping, Sequence
 from datetime import datetime
 from functools import partial
 from typing import Any, cast
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from flask import current_app
 from flask_babel import gettext as _
@@ -39,6 +40,7 @@ from superset.utils.date_parser import (
     get_past_or_future,
     get_since_until,
     is_parseable_human_timedelta,
+    reference_now,
 )
 
 
@@ -62,6 +64,25 @@ def get_time_range_normalizer(
             time_column = filter_column
     time_col = next((col for col in columns if col.column_name == time_column), None)
     return partial(normalize, time_col=time_col)
+
+
+def get_dataset_now(datasource: Any) -> datetime | None:
+    """
+    The current wall-clock time in the dataset's timezone, or ``None`` to use
+    the server clock when the dataset has no timezone or it does not resolve.
+
+    Time filters read naive bounds as wall time in the dataset timezone, so
+    "today" and "now" have to be read on that same clock.
+    """
+    get_timezone = getattr(datasource, "get_dataset_timezone", None)
+    name = get_timezone() if callable(get_timezone) else None
+    if not name or not isinstance(name, str):
+        return None
+    try:
+        zone = ZoneInfo(name)
+    except (ZoneInfoNotFoundError, ValueError):
+        return None
+    return datetime.now(zone).replace(tzinfo=None)
 
 
 def get_time_range_from_filters(
@@ -103,21 +124,23 @@ def get_since_until_from_time_range(
     *,
     time_range_normalizer: Callable[[datetime, datetime], tuple[datetime, datetime]]
     | None = None,
+    now: datetime | None = None,
 ) -> tuple[datetime | None, datetime | None]:
-    return get_since_until(
-        relative_start=(extras or {}).get(
-            "relative_start", current_app.config["DEFAULT_RELATIVE_START_TIME"]
-        ),
-        relative_end=(extras or {}).get(
-            "relative_end", current_app.config["DEFAULT_RELATIVE_END_TIME"]
-        ),
-        time_range=time_range,
-        time_shift=time_shift,
-        instant_time_comparison_range=(extras or {}).get(
-            "instant_time_comparison_range"
-        ),
-        time_range_normalizer=time_range_normalizer,
-    )
+    with reference_now(now):
+        return get_since_until(
+            relative_start=(extras or {}).get(
+                "relative_start", current_app.config["DEFAULT_RELATIVE_START_TIME"]
+            ),
+            relative_end=(extras or {}).get(
+                "relative_end", current_app.config["DEFAULT_RELATIVE_END_TIME"]
+            ),
+            time_range=time_range,
+            time_shift=time_shift,
+            instant_time_comparison_range=(extras or {}).get(
+                "instant_time_comparison_range"
+            ),
+            time_range_normalizer=time_range_normalizer,
+        )
 
 
 def is_valid_date(date_string: str) -> bool:
@@ -227,6 +250,7 @@ def get_since_until_from_temporal_filter(
     *,
     time_range_normalizer: Callable[[datetime, datetime], tuple[datetime, datetime]]
     | None = None,
+    now: datetime | None = None,
 ) -> tuple[datetime | None, datetime | None]:
     """Parse one temporal filter's range, reporting a bad range as a bad request.
 
@@ -242,6 +266,7 @@ def get_since_until_from_temporal_filter(
     :param time_shift: An offset to apply to the parsed range.
     :param extras: Query extras holding the relative-date anchors.
     :param time_range_normalizer: Destination column's SQL time semantics.
+    :param now: Wall-clock time to resolve relative dates against.
     :return: The parsed bounds
     :raises QueryObjectValidationError: If the range is unusable
     """
@@ -251,6 +276,7 @@ def get_since_until_from_temporal_filter(
             time_shift=time_shift,
             extras=extras,
             time_range_normalizer=time_range_normalizer,
+            now=now,
         )
     except (ValidationError, ValueError) as ex:
         # ``TimeRangeParseFailError`` and ``TimeRangeAmbiguousError`` are
@@ -287,4 +313,5 @@ def get_since_until_from_query_object(
             query_object.granularity,
             filter_column=selected.get("col") if selected is not None else None,
         ),
+        now=get_dataset_now(query_object.datasource),
     )

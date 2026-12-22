@@ -28,6 +28,7 @@ from unittest.mock import MagicMock
 import pandas as pd
 import pytest
 from flask import Flask
+from freezegun import freeze_time
 from pytest_mock import MockerFixture
 from sqlalchemy import create_engine
 from sqlalchemy.engine import Engine
@@ -655,6 +656,58 @@ def test_timestamp_column_query_still_uses_dataset_timezone(
         pd.Timestamp("2026-09-21 08:00:00"),
         pd.Timestamp("2026-09-21 22:00:00"),
     ]
+
+
+# 2026-07-02 00:30 UTC is still July 1, 19:30 in Chicago.
+@freeze_time("2026-07-02T00:30:00Z")
+@pytest.mark.parametrize(
+    ("dataset_timezone", "time_range", "since", "until"),
+    [
+        (
+            "America/Chicago",
+            "Current day",
+            "2026-07-01 05:00:00",
+            "2026-07-02 05:00:00",
+        ),
+        (
+            "America/Chicago",
+            'DATEADD(DATETIME("now"), -1, hour) : now',
+            "2026-07-01 23:30:00",
+            "2026-07-02 00:30:00",
+        ),
+        # A timezone that does not resolve keeps using the server clock.
+        ("Invalid/Zone", "Current day", "2026-07-02 00:00:00", "2026-07-03 00:00:00"),
+    ],
+)
+def test_relative_range_resolves_in_dataset_timezone(
+    mocker: MockerFixture,
+    request: pytest.FixtureRequest,
+    dataset_timezone: str,
+    time_range: str,
+    since: str,
+    until: str,
+) -> None:
+    """
+    "today" and "now" are read on the dataset timezone's clock before the bounds
+    are converted to UTC, so a relative range covers the dataset's current day
+    and the last hour really ends now, whatever the server clock says.
+    """
+    table = _sqlite_dataset(
+        mocker, request, "TIMESTAMP", ["2026-07-01 12:00:00"], dataset_timezone
+    )
+    query = QueryObject(
+        datasource=table,
+        metrics=[{"expressionType": "SQL", "sqlExpression": "COUNT(*)", "label": "ct"}],
+        columns=[],
+        filters=[{"col": "day", "op": "TEMPORAL_RANGE", "val": time_range}],
+        is_timeseries=False,
+        row_limit=100,
+    )
+
+    result = table.get_query_result(query)
+
+    assert f"day >= '{since}'" in result.query, result.query
+    assert f"day < '{until}'" in result.query, result.query
 
 
 @pytest.mark.parametrize(

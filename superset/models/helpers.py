@@ -99,6 +99,7 @@ from superset.common.grouping_sets import (
 )
 from superset.common.utils import dataframe_utils
 from superset.common.utils.time_range_utils import (
+    get_dataset_now,
     get_offset_custom_or_inherit,
     get_since_until_from_query_object,
     get_since_until_from_temporal_filter,
@@ -8903,6 +8904,7 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
                             time_range_normalizer=get_time_range_normalizer(
                                 self, col_obj.column_name
                             ),
+                            now=get_dataset_now(self),
                         )
                         _temporal_filter = self.get_time_filter(
                             time_col=col_obj,

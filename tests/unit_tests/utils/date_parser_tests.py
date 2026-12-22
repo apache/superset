@@ -38,6 +38,7 @@ from superset.utils.date_parser import (
     parse_human_datetime,
     parse_human_timedelta,
     parse_past_timedelta,
+    reference_now,
     TimeDeltaAmbiguousError,
 )
 from tests.unit_tests.conftest import with_feature_flags
@@ -1528,3 +1529,23 @@ def test_datetime_eval_overflow_raises_value_error() -> None:
         datetime_eval("DATEADD(DATETIME('2024-01-01'), -10000000000, year)")
     with pytest.raises(ValueError, match="out of range"):
         datetime_eval("LASTDAY(DATETIME('9999-12-31'), week)")
+
+
+@freezegun.freeze_time("2026-07-02T00:30:00")
+def test_reference_now_replaces_the_server_clock() -> None:
+    """Relative expressions resolve against the reference time while it is set."""
+    with reference_now(datetime(2026, 7, 1, 19, 30)):
+        assert get_since_until("Current day") == (
+            datetime(2026, 7, 1),
+            datetime(2026, 7, 2),
+        )
+        assert get_since_until("Last hour") == (
+            datetime(2026, 7, 1, 18, 30),
+            datetime(2026, 7, 1, 19, 30),
+        )
+        assert parse_human_datetime("now") == datetime(2026, 7, 1, 19, 30)
+
+    assert get_since_until("Current day") == (
+        datetime(2026, 7, 2),
+        datetime(2026, 7, 3),
+    )
