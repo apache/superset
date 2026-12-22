@@ -269,11 +269,16 @@ export const buildQuery: BuildQuery<TableChartFormData> = (
     let sortByFromOwnState: QueryFormOrderBy[] | undefined;
     if (Array.isArray(ownState?.sortBy) && ownState?.sortBy.length > 0) {
       const [{ key, desc }] = ownState.sortBy;
+      const metricLabels = ensureIsArray(metrics).map(getMetricLabel);
       const label =
-        columns.map(getColumnLabel).find(column => column === key) ??
-        ensureIsArray(metrics)
-          .map(getMetricLabel)
-          .find(metric => metric === key || `%${metric}` === key);
+        [
+          ...columns,
+          ...ensureIsArray(formData.extra_form_data?.interactive_groupby),
+        ]
+          .map(getColumnLabel)
+          .find(column => column === key) ??
+        metricLabels.find(metric => metric === key) ??
+        metricLabels.find(metric => `%${metric}` === key);
       // the chart may no longer have the column
       if (label) {
         sortByFromOwnState = [[label, !desc]];

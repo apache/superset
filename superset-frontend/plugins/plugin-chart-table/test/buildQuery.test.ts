@@ -451,8 +451,10 @@ test.each([
 );
 
 test.each([
-  ['a column', 'category', ['category', false]],
-  ['a percent metric', '%count', ['count', false]],
+  ['a column', 'category', ['category', true]],
+  ['a dynamic group by column', 'region', ['region', true]],
+  ['a percent metric', '%count', ['count', true]],
+  ['a metric with % in its label', '%margin', ['%margin', true]],
   ['a column the chart no longer has', 'removed', ['count', false]],
 ])('sorts by %s with server pagination', (_, key, expected) => {
   const [query] = buildQueryUncached(
@@ -460,11 +462,20 @@ test.each([
       ...basicFormData,
       query_mode: QueryMode.Aggregate,
       groupby: ['category'],
-      metrics: ['count'],
+      metrics: [
+        'count',
+        'margin',
+        {
+          expressionType: 'SQL',
+          sqlExpression: 'AVG(margin)',
+          label: '%margin',
+        },
+      ],
       percent_metrics: ['count'],
       server_pagination: true,
+      extra_form_data: { interactive_groupby: ['region'] },
     },
-    { ownState: { sortBy: [{ key, desc: true }] } },
+    { ownState: { sortBy: [{ key, desc: false }] } },
   ).queries;
 
   expect(query.orderby).toEqual([expected]);
