@@ -126,11 +126,14 @@ class TestExportDatabasesCommand(SupersetTestCase):
 
         # TODO: this list shouldn't depend on the order in which unit tests are run
         # or on the backend; for now use a stable subset
+        tables_by_name = {table.table_name: table for table in example_db.tables}
         core_files = {
             "metadata.yaml",
-            "databases/examples.yaml",
-            "datasets/examples/energy_usage.yaml",
-            "datasets/examples/birth_names.yaml",
+            f"databases/examples_{example_db.id}.yaml",
+            f"datasets/examples_{example_db.id}"
+            f"/energy_usage_{tables_by_name['energy_usage'].id}.yaml",
+            f"datasets/examples_{example_db.id}"
+            f"/birth_names_{tables_by_name['birth_names'].id}.yaml",
         }
         expected_extra = {
             "engine_params": {},
@@ -157,7 +160,9 @@ class TestExportDatabasesCommand(SupersetTestCase):
             big_int_type = "BIGINT(20)"
         else:
             big_int_type = "BIGINT"
-        metadata = yaml.safe_load(contents["databases/examples.yaml"]())
+        metadata = yaml.safe_load(
+            contents[f"databases/examples_{example_db.id}.yaml"]()
+        )
         assert metadata == (
             {
                 "allow_csv_upload": True,
@@ -175,7 +180,12 @@ class TestExportDatabasesCommand(SupersetTestCase):
             }
         )
 
-        metadata = yaml.safe_load(contents["datasets/examples/birth_names.yaml"]())
+        metadata = yaml.safe_load(
+            contents[
+                f"datasets/examples_{example_db.id}"
+                f"/birth_names_{tables_by_name['birth_names'].id}.yaml"
+            ]()
+        )
         metadata.pop("uuid")
 
         # Datasets in a database bundle are exported with ``export_uuids=True``,
@@ -382,7 +392,9 @@ class TestExportDatabasesCommand(SupersetTestCase):
         command = ExportDatabasesCommand([example_db.id])
         contents = dict(command.run())
 
-        metadata = yaml.safe_load(contents["databases/examples.yaml"]())
+        metadata = yaml.safe_load(
+            contents[f"databases/examples_{example_db.id}.yaml"]()
+        )
         assert list(metadata.keys()) == [
             "database_name",
             "sqlalchemy_uri",
