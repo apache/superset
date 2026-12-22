@@ -1197,13 +1197,13 @@ def test_processing_time_offsets_date_range_enabled(processor):
                             assert isinstance(result["cache_keys"], list)
 
 
-def test_processing_time_offsets_drops_chart_row_limit(processor):
-    """Offset subquery drops the chart's row_limit.
+def test_processing_time_offsets_keeps_chart_row_limit_without_dimensions(processor):
+    """Offset subquery keeps the chart's row_limit with no dimension to bound it.
 
-    Re-applying the limit would rank groups in the offset period, so a group
-    on the main page could fall outside the offset page and join to a null
-    comparison value. The offset query is instead bounded by IN filters on
-    the main page's group values.
+    With a dimension, the offset query drops the limit and is bounded by IN
+    filters on the main page's group values instead. This chart has no
+    dimension besides the time axis, so nothing can bound it that way and
+    the previous cap stays rather than pulling every bucket in the period.
     """
     from superset.common.query_object import QueryObject
     from superset.models.helpers import ExploreMixin
@@ -1272,17 +1272,17 @@ def test_processing_time_offsets_drops_chart_row_limit(processor):
         )
 
     assert len(captured) == 1
-    assert captured[0]["row_limit"] is None
+    assert captured[0]["row_limit"] == 100
     assert captured[0]["row_offset"] == 0
 
 
-def test_processing_time_offsets_drops_row_limit_and_offset(processor):
-    """Offset subquery drops both row_limit and row_offset under pagination.
+def test_processing_time_offsets_widens_row_limit_without_dimensions(processor):
+    """Offset subquery widens row_limit by row_offset with no dimension.
 
-    Widening the limit to row_limit + row_offset still ranks groups in the
-    offset period, so a dimension on the main query's page can fall outside
-    the widened window and join to a null comparison value. The subquery
-    instead runs unbounded, restricted to the main page's group values.
+    A dimension on the main page is kept by IN filters on its group values
+    with no limit at all; with no dimension besides the time axis there is
+    nothing to filter on, so the cap covering the main window
+    (row_limit + row_offset, row_offset dropped) stays as the bound.
     """
     from superset.common.query_object import QueryObject
     from superset.models.helpers import ExploreMixin
@@ -1351,15 +1351,16 @@ def test_processing_time_offsets_drops_row_limit_and_offset(processor):
         )
 
     assert len(captured) == 1
-    assert captured[0]["row_limit"] is None
+    assert captured[0]["row_limit"] == 110
     assert captured[0]["row_offset"] == 0
 
 
-def test_processing_time_offsets_ignores_config_row_limit(processor):
-    """Offset subquery does not fall back to the config ROW_LIMIT.
+def test_processing_time_offsets_uses_config_row_limit_without_dimensions(processor):
+    """Offset subquery falls back to the config ROW_LIMIT with no dimension.
 
-    A chart with row_offset but no row_limit gets no limit on the offset
-    query either; it is bounded by the main page's group values instead.
+    A chart with row_offset but no row_limit is bounded by the main page's
+    group values when it has a dimension; with no dimension besides the
+    time axis, the config ROW_LIMIT cap stays as the bound.
     """
     from superset.common.query_object import QueryObject
     from superset.models.helpers import ExploreMixin
@@ -1430,7 +1431,7 @@ def test_processing_time_offsets_ignores_config_row_limit(processor):
         )
 
     assert len(captured) == 1
-    assert captured[0]["row_limit"] is None
+    assert captured[0]["row_limit"] == 4242
     assert captured[0]["row_offset"] == 0
 
 
