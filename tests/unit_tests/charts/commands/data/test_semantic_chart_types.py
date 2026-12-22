@@ -44,6 +44,7 @@ def _context(viz_type: str, datasource_type: str = "semantic_view") -> Mock:
     """Keep query execution/cache reads observable without a provider."""
     context: Mock = Mock(spec=QueryContext)
     context.datasource = Mock(type=datasource_type)
+    context.queries = []
     context.form_data = {"viz_type": viz_type}
     context.slice_ = None
     return context

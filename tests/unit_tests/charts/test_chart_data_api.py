@@ -1095,6 +1095,63 @@ def test_get_data_response_returns_400_for_query_object_validation_error(
     )
 
 
+@pytest.mark.parametrize("forced_async", [False, True])
+def test_samples_refused_before_totals_or_async_submission(
+    app: SupersetApp, forced_async: bool
+) -> None:
+    """Validate sample capabilities before either execution path starts."""
+    queries: list[QueryObject] = [
+        QueryObject(
+            columns=["region"],
+            metrics=["count"],
+            result_type=ChartDataResultType.SAMPLES,
+            post_processing=[{"operation": "contribution"}],
+        ),
+        QueryObject(columns=[], metrics=["count"]),
+    ]
+    context: QueryContext = QueryContext(
+        datasource=SemanticView(),
+        queries=queries,
+        slice_=None,
+        form_data=None,
+        result_type=(
+            ChartDataResultType.FULL if forced_async else ChartDataResultType.SAMPLES
+        ),
+        result_format=ChartDataResultFormat.JSON,
+        cache_values={"queries": [{}, {}]},
+    )
+    api: ChartDataRestApi = ChartDataRestApi()
+    access: MagicMock
+    totals: MagicMock
+    submit: MagicMock
+    with (
+        app.test_request_context(
+            "/api/v1/chart/data",
+            method="POST",
+            json={"force": forced_async, "async_mode": forced_async},
+        ),
+        patch.object(api, "_create_query_context_from_form", return_value=context),
+        patch.object(context, "raise_for_access") as access,
+        patch.object(api, "_should_run_async", return_value=forced_async),
+        patch(
+            "superset.common.query_context_processor.QueryContextProcessor"
+            ".ensure_totals_available"
+        ) as totals,
+        patch(
+            "superset.charts.data.api.submit_chart_data_query_tasks", return_value={}
+        ) as submit,
+    ):
+        response: Response = inspect.unwrap(ChartDataRestApi.data)(api)
+
+    assert response.status_code == 400
+    assert response.json == {
+        "message": "Samples are not available for this datasource type."
+    }
+    access.assert_called_once_with()
+    totals.assert_not_called()
+    submit.assert_not_called()
+
+
 @pytest.mark.parametrize("async_request", [False, True])
 def test_semantic_samples_refusal_reaches_http_response(
     app: SupersetApp, async_request: bool

@@ -28,7 +28,9 @@ from superset.commands.chart.exceptions import (
 )
 from superset.common.chart_data import ChartDataResultType
 from superset.common.chart_data_timing import ChartDataExecutionResult
+from superset.common.query_actions import validate_samples_query
 from superset.common.query_context import QueryContext
+from superset.common.query_object import QueryObject
 from superset.exceptions import (
     CacheLoadError,
     QueryObjectValidationMessage,
@@ -172,4 +174,10 @@ class ChartDataCommand(BaseCommand):
 
     def validate(self) -> None:
         self._query_context.raise_for_access()
+        query: QueryObject
+        for query in self._query_context.queries:
+            if (
+                query.result_type or self._query_context.result_type
+            ) == ChartDataResultType.SAMPLES:
+                validate_samples_query(self._query_context, query)
         validate_query_context_chart_type(self._query_context)
