@@ -2990,28 +2990,28 @@ class DashboardRestApi(
                     # the read path keeps serving it while the refresh renders, and
                     # a failed render retains it (ERROR keeps the image) instead of
                     # leaving image_url at 404 for the error backoff. Any valid,
-                    # scope-matching retained image qualifies -- not only UPDATED --
-                    # so the image also survives a retry that rotates to a fresh
-                    # generation after a prior render failed (whose predecessor is
-                    # ERROR, still carrying the last-good bytes). The successor
-                    # stays PENDING, so concurrent producers still coalesce and the
-                    # worker still recomputes it. Skipped for an explicit force (the
-                    # caller asked to discard the capture) and for a scope mismatch
-                    # (must never serve another object's image).
+                    # scope- and digest-matching retained image qualifies -- not
+                    # only UPDATED -- so the image also survives a retry that
+                    # rotates to a fresh generation after a prior render failed
+                    # (whose predecessor is ERROR, still carrying the last-good
+                    # bytes). The successor stays PENDING, so concurrent producers
+                    # still coalesce and the worker still recomputes it. Skipped for
+                    # an explicit force (the caller asked to discard the capture),
+                    # for a scope mismatch (must never serve another object's
+                    # image), and for a digest mismatch (the worker stamps the
+                    # current digest on this entry before it renders, so only an
+                    # image produced under that same digest may be carried over).
                     if (
                         not force
                         and cached_payload is not None
                         and cached_payload.get_scope() == cache_scope
+                        and cached_payload.get_digest() == screenshot_obj.digest
                         and cached_payload.get_invalid_image_reason() is None
                     ):
                         try:
                             cache_payload.retain_image(
                                 cached_payload.get_image().read()
                             )
-                            # Keep the predecessor's digest with its retained
-                            # image until the worker picks this generation up
-                            # (compute_and_cache then stamps its own digest).
-                            cache_payload.set_digest(cached_payload.get_digest())
                         except ScreenshotImageNotAvailableException:
                             pass
                     try:

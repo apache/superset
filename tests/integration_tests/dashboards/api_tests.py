@@ -7501,14 +7501,16 @@ class TestDashboardApi(ApiEditorsTestCaseMixin, InsertChartMixin, SupersetTestCa
         uri = f"/api/v1/dashboard/{dashboard_id}/screenshot/{cache_key}/?download_format={download_format}"  # noqa: E501
         return self.client.get(uri)
 
-    def _dashboard_digest(self, dashboard):
+    def _dashboard_digest(self, dashboard: Dashboard) -> str:
         # Resolve the digest under the requesting user: THUMBNAIL_EXECUTORS
         # defaults to CURRENT_USER, so the digest is only resolvable with a user
         # in context. Mirrors the chart screenshot tests. The read path binds a
         # served entry to the digest recomputed for the current request, so a
         # served payload must carry the requester's own digest.
         with override_user(self.get_user(ADMIN_USERNAME)):
-            return dashboard.digest
+            digest = dashboard.digest
+        assert digest is not None
+        return digest
 
     @with_feature_flags(THUMBNAILS=True, ENABLE_DASHBOARD_SCREENSHOT_ENDPOINTS=True)
     @pytest.mark.usefixtures("create_dashboard_with_tag")
@@ -7647,6 +7649,7 @@ class TestDashboardApi(ApiEditorsTestCaseMixin, InsertChartMixin, SupersetTestCa
                     cache.get("next-generation")
                 )
                 assert successor.is_in_progress()
+                assert successor.to_dict()["image"] is None
             else:
                 assert response.status_code == 200
                 assert response.json["cache_key"] == "prior-generation"
@@ -9202,6 +9205,7 @@ class TestDashboardApi(ApiEditorsTestCaseMixin, InsertChartMixin, SupersetTestCa
             retained_image,
             scope=f"dashboard:{dashboard.id}",
             timestamp=stale_timestamp,
+            digest=self._dashboard_digest(dashboard),
         )
 
         cache_resp = self._cache_screenshot(dashboard.id)
@@ -9273,6 +9277,7 @@ class TestDashboardApi(ApiEditorsTestCaseMixin, InsertChartMixin, SupersetTestCa
             retained_image,
             scope=f"dashboard:{dashboard.id}",
             timestamp=stale_timestamp,
+            digest=self._dashboard_digest(dashboard),
         )
         errored.status = StatusValues.ERROR
         mock_get_from_cache_key.return_value = errored
