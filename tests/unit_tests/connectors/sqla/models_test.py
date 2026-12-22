@@ -219,6 +219,200 @@ def test_get_timestamp_expression_parses_postgres_varchar_with_date_format() -> 
     )
 
 
+def _postgres_string_time_column(
+    python_date_format: str, sqlalchemy_uri: str = "postgresql://u:p@host/db"
+) -> tuple[SqlaTable, TableColumn]:
+    table = SqlaTable(
+        table_name="events",
+        database=Database(id=1, database_name="pg", sqlalchemy_uri=sqlalchemy_uri),
+        columns=[
+            TableColumn(
+                column_name="event_date",
+                type="VARCHAR(10)",
+                is_dttm=True,
+                python_date_format=python_date_format,
+            ),
+        ],
+    )
+    time_col = table.get_column("event_date")
+    assert time_col is not None
+    return table, time_col
+
+
+def _compile_time_filter(
+    app: Flask, table: SqlaTable, time_col: TableColumn, time_grain: str | None
+) -> str:
+    from sqlalchemy.dialects import postgresql
+
+    with app.app_context():
+        clause = table.get_time_filter(
+            time_col=time_col,
+            start_dttm=datetime(2024, 12, 1),
+            end_dttm=datetime(2025, 1, 1),
+            time_grain=time_grain,
+        )
+    assert clause is not None
+    return " ".join(str(clause.compile(dialect=postgresql.dialect())).split())
+
+
+def test_get_time_filter_parses_postgres_varchar_with_date_format(
+    app: Flask,
+) -> None:
+    """
+    Without a time grain (a chart's usual time range), a non-ISO string column
+    is parsed with its format and compared against timestamp bounds, rather than
+    compared as text against bounds rendered with that format.
+    """
+    table, time_col = _postgres_string_time_column("%d/%m/%Y")
+
+    sql = _compile_time_filter(app, table, time_col, time_grain=None)
+
+    parsed = (
+        "(TO_TIMESTAMP('+00 ' || (event_date), 'TZH DD/MM/YYYY') AT TIME ZONE 'UTC')"
+    )
+    assert sql == (
+        f"{parsed} >= "
+        "CAST('2024-12-01 00:00:00.000000' AS TIMESTAMP) "
+        f"AND {parsed} < "
+        "CAST('2025-01-01 00:00:00.000000' AS TIMESTAMP)"
+    )
+    assert "01/12/2024" not in sql
+
+
+def test_get_time_filter_parses_postgres_varchar_with_date_format_and_grain(
+    app: Flask,
+) -> None:
+    """
+    With a time grain the column is already parsed; the bounds are timestamp
+    literals too, so they don't depend on the server's ``DateStyle``.
+    """
+    table, time_col = _postgres_string_time_column("%d/%m/%Y")
+
+    sql = _compile_time_filter(app, table, time_col, time_grain="P1D")
+
+    parsed = (
+        "DATE_TRUNC('day', (TO_TIMESTAMP('+00 ' || (event_date), "
+        "'TZH DD/MM/YYYY') AT TIME ZONE 'UTC'))"
+    )
+    assert sql == (
+        f"{parsed} >= "
+        "CAST('2024-12-01 00:00:00.000000' AS TIMESTAMP) "
+        f"AND {parsed} < "
+        "CAST('2025-01-01 00:00:00.000000' AS TIMESTAMP)"
+    )
+
+
+@pytest.mark.parametrize(
+    "python_date_format,start,end",
+    [
+        # Date-only: the parsed value is midnight, so the bounds keep only their
+        # day, as the text comparison of a ``%Y-%m-%d`` column does.
+        ("%d/%m/%Y", "2024-12-01 00:00:00.000000", "2025-01-01 00:00:00.000000"),
+        # With a time of day the offset still moves the bounds.
+        (
+            "%d/%m/%Y %H:%M",
+            "2024-12-01 05:00:00.000000",
+            "2025-01-01 05:00:00.000000",
+        ),
+    ],
+)
+def test_get_time_filter_parsed_varchar_bounds_with_hour_offset(
+    app: Flask, python_date_format: str, start: str, end: str
+) -> None:
+    """
+    An Hours offset shifts the bounds by some hours; on a date-only column that
+    would drop the first day of the range and add the day after it.
+    """
+    table, time_col = _postgres_string_time_column(python_date_format)
+    table.offset = -5
+
+    sql = _compile_time_filter(app, table, time_col, time_grain=None)
+
+    assert f">= CAST('{start}' AS TIMESTAMP)" in sql
+    assert f"< CAST('{end}' AS TIMESTAMP)" in sql
+
+
+@pytest.mark.parametrize(
+    "python_date_format,start,end",
+    [
+        # Day-level formats keep the day.
+        ("%d/%m/%Y", "2024-11-18 00:00:00.000000", "2024-12-18 00:00:00.000000"),
+        # Month-only formats parse to the 1st, so the bounds go to the 1st too,
+        # as the text comparison of a ``%Y-%m`` column does.
+        ("%m/%Y", "2024-11-01 00:00:00.000000", "2024-12-01 00:00:00.000000"),
+        ("%b %Y", "2024-11-01 00:00:00.000000", "2024-12-01 00:00:00.000000"),
+        # Year-only formats parse to 1 January; within one year the range is
+        # empty, as it is for a ``%Y`` column compared as text.
+        ("%y", "2024-01-01 00:00:00.000000", "2024-01-01 00:00:00.000000"),
+    ],
+)
+def test_get_time_filter_parsed_varchar_bounds_cut_to_format_unit(
+    app: Flask, python_date_format: str, start: str, end: str
+) -> None:
+    """
+    A parsed date-only value starts the finest unit its format holds, so the
+    bounds are cut to that unit: 18 Nov to 18 Dec matches 11/2024, not 12/2024.
+    """
+    from sqlalchemy.dialects import postgresql
+
+    table, time_col = _postgres_string_time_column(python_date_format)
+
+    with app.app_context():
+        clause = table.get_time_filter(
+            time_col=time_col,
+            start_dttm=datetime(2024, 11, 18, 13, 30),
+            end_dttm=datetime(2024, 12, 18, 13, 30),
+        )
+    assert clause is not None
+    sql = " ".join(str(clause.compile(dialect=postgresql.dialect())).split())
+
+    assert f">= CAST('{start}' AS TIMESTAMP)" in sql
+    assert f"< CAST('{end}' AS TIMESTAMP)" in sql
+
+
+@pytest.mark.parametrize("time_grain", [None, "P1D"])
+def test_get_time_filter_keeps_postgres_varchar_with_iso_date_format(
+    app: Flask, time_grain: str | None
+) -> None:
+    """An ISO format sorts as text, so its filter is left as it was."""
+    table, time_col = _postgres_string_time_column("%Y-%m-%d")
+
+    sql = _compile_time_filter(app, table, time_col, time_grain=time_grain)
+
+    column = (
+        "event_date"
+        if time_grain is None
+        else ("DATE_TRUNC('day', CAST(event_date AS TIMESTAMP))")
+    )
+    assert sql == (f"{column} >= '2024-12-01' AND {column} < '2025-01-01'")
+
+
+@freeze_time("2024-01-05")
+def test_get_time_filter_parses_swapped_iso_like_format_on_any_day(
+    app: Flask,
+) -> None:
+    """
+    ``%Y-%d-%m`` renders valid ISO text on days 1-12 only; whether the filter
+    parses the column can't depend on the day the chart runs.
+    """
+    table, time_col = _postgres_string_time_column("%Y-%d-%m")
+
+    sql = _compile_time_filter(app, table, time_col, time_grain=None)
+
+    assert "TO_TIMESTAMP('+00 ' || (event_date), 'TZH YYYY-DD-MM')" in sql
+
+
+def test_get_time_filter_leaves_varchar_on_other_engines(app: Flask) -> None:
+    """Engines without a conversion keep comparing the stored text."""
+    table, time_col = _postgres_string_time_column(
+        "%d/%m/%Y", sqlalchemy_uri="mysql://u:p@host/db"
+    )
+
+    sql = _compile_time_filter(app, table, time_col, time_grain=None)
+
+    assert sql == "event_date >= '01/12/2024' AND event_date < '01/01/2025'"
+
+
 def test_adhoc_metric_to_sqla_leaves_snowflake_lowercase_column_unquoted() -> None:
     """
     A SIMPLE adhoc metric on a column absent from ``columns_by_name`` falls back
