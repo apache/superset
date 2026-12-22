@@ -143,7 +143,8 @@ class QueryContextFactory:  # pylint: disable=too-few-public-methods
             result_format in ChartDataResultFormat.table_like()
             and result_type != ChartDataResultType.POST_PROCESSED
         ):
-            # Plain tabular exports hold the detail rows only, without rollups.
+            # Plain tabular exports hold the detail rows only, without rollups,
+            # and apply the query's row_limit, which grouping-sets queries skip.
             for query_object in queries_:
                 query_object.grouping_sets = []
         cache_values = {
