@@ -37,18 +37,28 @@ from __future__ import annotations
 import functools
 import logging
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, TYPE_CHECKING
 from uuid import UUID
 
 import sqlalchemy as sa
 from flask import Response
 from flask_appbuilder import Model
+from flask_babel import gettext as _
 from sqlalchemy.orm import scoped_session, Session
 
 from superset.daos.version import VersionDAO
 from superset.extensions import db, security_manager
-from superset.versioning.etag import set_version_etag_by_uuid
+from superset.versioning.etag import (
+    is_conditional_write,
+    set_version_etag,
+    set_version_etag_by_uuid,
+    StaleEntityError,
+)
 from superset.versioning.schemas import VersionListItemSchema
+
+if TYPE_CHECKING:
+    from superset.commands.exceptions import TimeRangeLimitsRestoreError
+    from superset.time_range_limits.policy import TimeRangeLimitsUnavailableError
 
 #: Serializer for version rows (list items and the ``_version`` block of a
 #: single-version snapshot — same shape). Dumping through marshmallow
@@ -323,10 +333,11 @@ def _version_endpoint_models() -> tuple[type, ...]:
     """
     # pylint: disable=import-outside-toplevel
     from superset.connectors.sqla.models import SqlaTable
+    from superset.models.canvas import Canvas
     from superset.models.dashboard import Dashboard
     from superset.models.slice import Slice
 
-    return (Slice, Dashboard, SqlaTable)
+    return (Slice, Dashboard, SqlaTable, Canvas)
 
 
 class PathEntityResponseError(Exception):
@@ -397,9 +408,8 @@ def resolve_endpoint_path_entity(
     entity = VersionDAO.find_active_by_uuid(model_cls, entity_uuid)
     if entity is None:
         raise PathEntityResponseError(api.response_404())
-    # Version history is EDIT-gated, not read-gated (sc-120001 decision,
-    # following the sc-103156 SIP): the full change log — author
-    # identities, timestamps, field-level before/after diffs — is for
+    # Version history is EDIT-gated, not read-gated: the full change
+    # log — author identities, timestamps, field-level before/after diffs — is for
     # principals who may alter the entity, matching the UI's edit-gated
     # menu and the restore command's gate. Object-level editorship
     # (owner/editor/admin via ``raise_for_editorship``) rather than
@@ -446,6 +456,8 @@ def get_version_endpoint(
     model_cls: type[Model],
     uuid_str: str,
     version_uuid_str: str,
+    *,
+    include_restore_impact: bool = False,
 ) -> Response:
     """Body of ``GET /api/v1/{resource}/<uuid>/versions/<version_uuid>/``."""
     try:
@@ -462,17 +474,93 @@ def get_version_endpoint(
         model_cls, entity_uuid, version_uuid, entity=entity
     )
     if snapshot is None:
+        logger.warning(
+            "Version snapshot not found: entity_type=%s entity_id=%s version_uuid=%s",
+            model_cls.__name__,
+            entity.id,
+            version_uuid,
+        )
         return api.response_404()
+    if include_restore_impact:
+        # Defer model imports until the app has initialized.
+        from superset.models.dashboard import Dashboard
+        from superset.versioning.membership import dashboard_restore_removal_count
+
+        if model_cls is Dashboard:
+            snapshot["_restore_impact"] = {
+                "removed_chart_count": dashboard_restore_removal_count(
+                    entity.id, snapshot["_version"]["transaction_id"]
+                )
+            }
     # Normalize the version-level block through the schema; the entity
     # scalar fields stay as the DAO shaped them (their keys are
     # entity-specific by design).
     if "_version" in snapshot:
         snapshot["_version"] = _version_item_schema.dump(snapshot["_version"])
-    return set_version_etag_by_uuid(
+    response: Response = set_version_etag_by_uuid(
         api.response(200, result=snapshot),
         model_cls,
         entity_uuid,
         entity_id=entity.id,
+    )
+    if include_restore_impact:
+        response.cache_control.no_store = True
+    return response
+
+
+def _time_range_limits_response(
+    api: Any,
+    ex: TimeRangeLimitsRestoreError | TimeRangeLimitsUnavailableError,
+) -> Response:
+    # pylint: disable=import-outside-toplevel
+    from superset.commands.exceptions import TimeRangeLimitsRestoreError
+    from superset.views.error_handling import json_error_response
+
+    if isinstance(ex, TimeRangeLimitsRestoreError):
+        return api.response_422(message=ex.normalized_messages())
+    return json_error_response([ex.error], status=ex.status)
+
+
+def _stale_restore_message(model_cls: type[Model]) -> str:
+    """User-facing 412 text for a restore refused by a stale ``If-Match``.
+
+    Whole sentences per entity, rather than one template with the noun
+    interpolated, so each translates naturally.
+    """
+    messages: dict[str, str] = {
+        "Slice": _(
+            "The chart was changed by another user or browser tab after you "
+            "opened it. Reopen it to pick up the latest version, then choose "
+            "the version to restore again."
+        ),
+        "Dashboard": _(
+            "The dashboard was changed by another user or browser tab after "
+            "you opened it. Reopen it to pick up the latest version, then "
+            "choose the version to restore again."
+        ),
+        "SqlaTable": _(
+            "The dataset was changed by another user or browser tab after you "
+            "opened it. Reopen it to pick up the latest version, then choose "
+            "the version to restore again."
+        ),
+    }
+    return messages.get(
+        model_cls.__name__,
+        _(
+            "This item was changed by another user or browser tab after you "
+            "opened it. Reopen it to pick up the latest version, then choose "
+            "the version to restore again."
+        ),
+    )
+
+
+def _restore_success_message(skipped_slice_ids: list[int]) -> str:
+    """Report any charts that could not be reattached during restore."""
+    if not skipped_slice_ids:
+        return "OK"
+    return (
+        f"OK; {len(skipped_slice_ids)} chart(s) referenced by "
+        "the snapshot are no longer available and were not reattached"
     )
 
 
@@ -505,14 +593,34 @@ def restore_version_endpoint(
     # pylint: disable=import-outside-toplevel
     # Deferred: restore.py pulls the model/versioning graph (same
     # bootstrap-cycle rationale as this module's other local imports).
+    from superset.commands.exceptions import TimeRangeLimitsRestoreError
+    from superset.time_range_limits.policy import TimeRangeLimitsUnavailableError
     from superset.versioning.restore import (
+        ChartPurgedDuringRestoreError,
         MissingDatasourceError,
         PrunedChildHistoryError,
         RecycledChildIdentityError,
     )
 
     try:
-        result = command_cls(entity_uuid, version_uuid).run()
+        result = command_cls(
+            entity_uuid,
+            version_uuid,
+            # Optional: a request without If-Match restores unconditionally,
+            # so existing clients are unaffected.
+            enforce_if_match=is_conditional_write(),
+        ).run()
+    except StaleEntityError as ex:
+        # Same contract as the dataset PUT's stale If-Match: 412, nothing
+        # written, and the live ETag so the client can refetch and decide
+        # again. (The chart and dashboard PUTs don't check If-Match yet.)
+        return set_version_etag(
+            api.response(
+                412,
+                message=_stale_restore_message(model_cls),
+            ),
+            ex.current_version_uuid,
+        )
     except command_cls.not_found_exc:
         return api.response_404()
     except command_cls.forbidden_exc:
@@ -523,23 +631,30 @@ def restore_version_endpoint(
         RecycledChildIdentityError,
     ) as ex:
         # Fail-closed refusals: a chart snapshot's datasource no longer
-        # exists, needed child history was pruned by retention
-        # (sc-120012), or a snapshot child id belongs to a different live
+        # exists, needed child history was pruned by retention,
+        # or a snapshot child id belongs to a different live
         # child; the entity was left unchanged. The
         # exception's message is user-facing. Passes through the
         # command's @transaction untouched (on_error re-raises
         # non-SQLAlchemy exceptions as-is).
         return api.response_422(message=str(ex))
+    except ChartPurgedDuringRestoreError as ex:
+        # A chart the restore was linking or unlinking was purged concurrently;
+        # the restore rolled back. Retrying is safe: the purge also removes the
+        # chart's membership history, so the retry no longer lists that chart
+        # as a snapshot member or in skipped_slice_ids. Return the retryable
+        # 409 rather than a 422. The exception's message is user-facing.
+        return api.response(409, message=str(ex))
+    except (TimeRangeLimitsRestoreError, TimeRangeLimitsUnavailableError) as ex:
+        # The restored time range limits break the global ones (422,
+        # field-keyed as the entity's own write answers) or can't be verified
+        # (503); the restore rolled back.
+        return _time_range_limits_response(api, ex)
     except command_cls.failed_exc as ex:
         logger.exception("Error restoring %s version", model_cls.__name__)
         return api.response_422(message=str(ex))
 
-    message = "OK"
-    if result.skipped_slice_ids:
-        message = (
-            f"OK; {len(result.skipped_slice_ids)} chart(s) referenced by "
-            "the snapshot no longer exist and were not reattached"
-        )
+    message = _restore_success_message(result.skipped_slice_ids)
     return set_version_etag_by_uuid(
         api.response(200, message=message),
         model_cls,

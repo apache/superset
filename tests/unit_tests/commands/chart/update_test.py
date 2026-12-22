@@ -14,7 +14,9 @@
 # KIND, either express or implied.  See the License for the
 # specific language governing permissions and limitations
 # under the License.
-from unittest.mock import Mock
+from datetime import datetime
+from typing import Any
+from unittest.mock import MagicMock, Mock
 
 import pytest
 from flask import g
@@ -24,6 +26,7 @@ from superset.charts.schemas import ChartPutSchema
 from superset.commands.chart.exceptions import (
     ChartForbiddenError,
     ChartInvalidError,
+    ChartQueryContextDatasourceMismatchValidationError,
     DatasourceTypeUpdateRequiredValidationError,
 )
 from superset.commands.chart.update import UpdateChartCommand
@@ -409,19 +412,169 @@ def test_update_chart_query_context_without_datasource_is_allowed(
     ).validate()
 
 
-@pytest.mark.parametrize("datasource_type", ["saved_query", "query", "bogus"])
+def _editor_update_chart(mocker: MockerFixture) -> MagicMock:
+    """Patch an editor-path update of a chart bound to table 42."""
+    chart: MagicMock = mocker.MagicMock(
+        is_managed_externally=False,
+        id=1,
+        tags=[],
+        dashboards=[],
+        datasource_id=42,
+        datasource_type="table",
+    )
+    mocker.patch(
+        "superset.commands.chart.update.ChartDAO.find_by_id", return_value=chart
+    )
+    mocker.patch("superset.commands.chart.update.security_manager.raise_for_editorship")
+    mocker.patch(
+        "superset.commands.chart.update.compute_subjects",
+        side_effect=lambda model, properties, exceptions: None,
+    )
+    return chart
+
+
+def test_update_chart_editor_query_context_foreign_datasource_is_rejected(
+    mocker: MockerFixture,
+) -> None:
+    """Reject an editor update whose query context targets another datasource.
+
+    The background save (``query_context_generation``) already had this check;
+    without it the stored context would run against an unrelated datasource.
+    """
+    chart: MagicMock = _editor_update_chart(mocker)
+    update: Mock = mocker.patch("superset.commands.chart.update.ChartDAO.update")
+
+    error: pytest.ExceptionInfo[ChartInvalidError]
+    with pytest.raises(ChartInvalidError) as error:
+        UpdateChartCommand(
+            chart.id,
+            {
+                "query_context": json.dumps(
+                    {"datasource": {"id": 99, "type": "table"}, "queries": []}
+                )
+            },
+        ).run()
+
+    assert any(
+        isinstance(ex, ChartQueryContextDatasourceMismatchValidationError)
+        for ex in error.value._exceptions
+    )
+    update.assert_not_called()
+
+
+def test_update_chart_editor_query_context_same_datasource_is_allowed(
+    mocker: MockerFixture,
+) -> None:
+    """An editor saving a query context for the chart's own datasource passes."""
+    chart: MagicMock = _editor_update_chart(mocker)
+
+    UpdateChartCommand(
+        chart.id,
+        {
+            "slice_name": "Renamed",
+            "query_context": json.dumps(
+                {"datasource": {"id": 42, "type": "table"}, "queries": []}
+            ),
+        },
+    ).validate()
+
+
+@pytest.mark.parametrize(
+    ("query_context_datasource", "allowed"),
+    [
+        ({"id": 7, "type": "semantic_view"}, True),  # the newly chosen source
+        ({"id": 42, "type": "table"}, False),  # the chart's previous source
+    ],
+)
+def test_update_chart_editor_query_context_follows_datasource_change(
+    mocker: MockerFixture,
+    query_context_datasource: dict[str, object],
+    allowed: bool,
+) -> None:
+    """Bind the query context to the datasource this update switches to."""
+    chart: MagicMock = _editor_update_chart(mocker)
+    datasource: MagicMock = mocker.MagicMock(spec=SemanticView)
+    datasource.name = "my_semantic_view"
+    mocker.patch(
+        "superset.commands.chart.update.get_datasource_by_id",
+        return_value=datasource,
+    )
+    mocker.patch("superset.commands.chart.update.security_manager.raise_for_access")
+    command: UpdateChartCommand = UpdateChartCommand(
+        chart.id,
+        {
+            "datasource_id": 7,
+            "datasource_type": "semantic_view",
+            "query_context": json.dumps(
+                {"datasource": query_context_datasource, "queries": []}
+            ),
+        },
+    )
+
+    if allowed:
+        command.validate()
+    else:
+        error: pytest.ExceptionInfo[ChartInvalidError]
+        with pytest.raises(ChartInvalidError) as error:
+            command.validate()
+        assert any(
+            isinstance(ex, ChartQueryContextDatasourceMismatchValidationError)
+            for ex in error.value._exceptions
+        )
+
+
+@pytest.mark.parametrize(
+    ("query_context_type", "allowed"),
+    [("semantic_view", True), ("table", False)],
+)
+def test_update_chart_editor_query_context_follows_type_only_change(
+    mocker: MockerFixture,
+    query_context_type: str,
+    allowed: bool,
+) -> None:
+    """A type-only change binds the context to the new namespace and existing id."""
+    chart: MagicMock = _editor_update_chart(mocker)
+    datasource: MagicMock = mocker.MagicMock(spec=SemanticView)
+    datasource.name = "my_semantic_view"
+    mocker.patch(
+        "superset.commands.chart.update.get_datasource_by_id",
+        return_value=datasource,
+    )
+    mocker.patch("superset.commands.chart.update.security_manager.raise_for_access")
+    command: UpdateChartCommand = UpdateChartCommand(
+        chart.id,
+        {
+            "datasource_type": "semantic_view",
+            "query_context": json.dumps(
+                {"datasource": {"id": 42, "type": query_context_type}, "queries": []}
+            ),
+        },
+    )
+
+    if allowed:
+        command.validate()
+    else:
+        error: pytest.ExceptionInfo[ChartInvalidError]
+        with pytest.raises(ChartInvalidError) as error:
+            command.validate()
+        assert any(
+            isinstance(ex, ChartQueryContextDatasourceMismatchValidationError)
+            for ex in error.value._exceptions
+        )
+
+
+@pytest.mark.parametrize("datasource_type", ["query", "bogus"])
 def test_update_chart_rejects_repointing_to_non_table_datasource(
     mocker: MockerFixture, datasource_type: str
 ) -> None:
     """Repointing a chart's datasource_id must be rejected the same way
     CreateChartCommand rejects it (apache/superset#29697): Slice.datasource
-    only ever resolves the ``table`` relationship, so repointing at a
-    saved_query or query datasource would "succeed" but leave the chart
-    permanently unable to render -- or, for saved_query specifically, crash
-    on SavedQuery's missing ``.name`` attribute before that point is even
-    reached. This is a regular (non-query-context) update, so it goes
-    through editorship + compute_subjects, unlike the query-context-only
-    tests above."""
+    only ever resolves the ``table`` relationship, so repointing at a query
+    datasource would "succeed" but leave the chart permanently unable to
+    render. (``saved_query`` is a supported chart datasource type -- see
+    ``test_access_checks.py``.) This is a regular (non-query-context)
+    update, so it goes through editorship + compute_subjects, unlike the
+    query-context-only tests above."""
     find_by_id = mocker.patch("superset.commands.chart.update.ChartDAO.find_by_id")
     find_by_id.return_value = mocker.MagicMock(
         is_managed_externally=False, id=1, tags=[], dashboards=[]
@@ -482,6 +635,100 @@ def test_update_chart_accepts_semantic_view_datasource(
     assert cmd._properties["datasource_name"] == "my_semantic_view"
 
 
+def test_update_chart_repoints_to_saved_query_datasource(
+    mocker: MockerFixture,
+) -> None:
+    """Repointing a chart's ``datasource_id`` at a real ``SavedQuery`` must
+    be accepted and use the effective (newly-supplied) id for the lookup,
+    deriving ``datasource_name`` from the query's ``label``.
+
+    Regression test for apache/superset#29697's update-command path, which
+    ``test_access_checks.py`` only covers for ``CreateChartCommand``. Uses a
+    real ``SavedQuery`` (not a mock) like ``test_access_checks.py`` does, so
+    an ``AttributeError`` from a missing ``.name`` would surface here too.
+    """
+    from superset.models.sql_lab import SavedQuery
+
+    find_by_id = mocker.patch("superset.commands.chart.update.ChartDAO.find_by_id")
+    find_by_id.return_value = mocker.MagicMock(
+        is_managed_externally=False,
+        id=1,
+        tags=[],
+        dashboards=[],
+        datasource_id=42,
+        datasource_type="table",
+    )
+    mocker.patch("superset.commands.chart.update.security_manager.raise_for_editorship")
+    mocker.patch(
+        "superset.commands.chart.update.compute_subjects",
+        side_effect=lambda model, properties, exceptions: None,
+    )
+    saved_query = SavedQuery(label="My saved query")
+    mocker.patch(
+        "superset.commands.chart.utils.security_manager.can_access_all_queries",
+        return_value=True,
+    )
+    get_datasource_by_id = mocker.patch(
+        "superset.commands.chart.update.get_datasource_by_id",
+        return_value=saved_query,
+    )
+    raise_for_access = mocker.patch(
+        "superset.commands.chart.update.security_manager.raise_for_access"
+    )
+
+    cmd = UpdateChartCommand(1, {"datasource_id": 11, "datasource_type": "saved_query"})
+    cmd.validate()
+
+    # The effective id is the newly-supplied 11, not the chart's stored 42.
+    get_datasource_by_id.assert_called_once_with(11, "saved_query")
+    raise_for_access.assert_called_once_with(
+        datasource=saved_query, allow_editorship=False
+    )
+    assert cmd._properties["datasource_name"] == "My saved query"
+
+
+def test_update_chart_rejects_access_denied_saved_query_datasource(
+    mocker: MockerFixture,
+) -> None:
+    """Repointing a chart at a saved query the user cannot access must raise
+    ``ChartForbiddenError``, same as any other datasource type.
+    """
+    from superset.models.sql_lab import SavedQuery
+
+    find_by_id = mocker.patch("superset.commands.chart.update.ChartDAO.find_by_id")
+    find_by_id.return_value = mocker.MagicMock(
+        is_managed_externally=False,
+        id=1,
+        tags=[],
+        dashboards=[],
+        datasource_id=42,
+        datasource_type="table",
+    )
+    mocker.patch("superset.commands.chart.update.security_manager.raise_for_editorship")
+    mocker.patch(
+        "superset.commands.chart.update.compute_subjects",
+        side_effect=lambda model, properties, exceptions: None,
+    )
+    saved_query = SavedQuery(label="My saved query")
+    mocker.patch(
+        "superset.commands.chart.utils.security_manager.can_access_all_queries",
+        return_value=True,
+    )
+    mocker.patch(
+        "superset.commands.chart.update.get_datasource_by_id",
+        return_value=saved_query,
+    )
+    mocker.patch(
+        "superset.commands.chart.update.security_manager.raise_for_access",
+        side_effect=_access_exc(),
+    )
+
+    with pytest.raises(ChartForbiddenError):
+        UpdateChartCommand(
+            1, {"datasource_id": 11, "datasource_type": "saved_query"}
+        ).validate()
+
+
 def test_update_chart_missing_datasource_type_keeps_required_error(
     mocker: MockerFixture,
 ) -> None:
@@ -517,7 +764,7 @@ def test_update_chart_missing_datasource_type_keeps_required_error(
     get_datasource_by_id.assert_not_called()
 
 
-@pytest.mark.parametrize("datasource_type", ["saved_query", "query", "bogus"])
+@pytest.mark.parametrize("datasource_type", ["query", "bogus"])
 def test_update_chart_rejects_type_only_non_table_datasource(
     mocker: MockerFixture, datasource_type: str
 ) -> None:
@@ -546,3 +793,321 @@ def test_update_chart_rejects_type_only_non_table_datasource(
         isinstance(ex, DatasourceTypeInvalidError) for ex in exc_info.value._exceptions
     )
     get_datasource_by_id.assert_not_called()
+
+
+def test_update_chart_touches_newly_linked_dashboards(
+    mocker: MockerFixture,
+) -> None:
+    """Issue #44305: Adding new dashboards to a chart touches audit metadata."""
+    seeded_changed_on: datetime = datetime(2020, 1, 1)
+    existing_dashboard = MagicMock(id=1, changed_on=seeded_changed_on, changed_by=None)
+    new_dashboard = MagicMock(
+        id=2,
+        is_managed_externally=False,
+        changed_on=seeded_changed_on,
+        changed_by=None,
+    )
+
+    chart = MagicMock(
+        is_managed_externally=False,
+        id=10,
+        tags=[],
+        dashboards=[existing_dashboard],
+        datasource_id=42,
+        datasource_type="table",
+    )
+    mocker.patch(
+        "superset.commands.chart.update.ChartDAO.find_by_id",
+        return_value=chart,
+    )
+
+    def _find_dashboards_by_ids(ids: list[int], **kwargs: Any) -> list[Any]:
+        lookup = {1: existing_dashboard, 2: new_dashboard}
+        return [lookup[i] for i in ids if i in lookup]
+
+    mocker.patch(
+        "superset.commands.chart.update.DashboardDAO.find_by_ids",
+        side_effect=_find_dashboards_by_ids,
+    )
+    mocker.patch(
+        "superset.commands.chart.update.security_manager.raise_for_editorship",
+    )
+    mocker.patch(
+        "superset.commands.chart.update.security_manager.is_editor",
+        return_value=True,
+    )
+    mocker.patch(
+        "superset.commands.chart.update.compute_subjects",
+        side_effect=lambda model, properties, exceptions: None,
+    )
+    mocker.patch(
+        "superset.commands.chart.update.ChartDAO.update",
+        return_value=chart,
+    )
+
+    user = MagicMock()
+    g.user = user
+
+    cmd = UpdateChartCommand(10, {"dashboards": [1, 2]})
+    cmd.run()
+
+    # The existing dashboard should NOT be touched
+    assert existing_dashboard.changed_on == seeded_changed_on
+    assert existing_dashboard.changed_by is None
+    # The newly linked dashboard MUST be touched
+    assert new_dashboard.changed_on > seeded_changed_on
+    assert new_dashboard.changed_by == user
+
+
+def test_update_chart_does_not_touch_unchanged_dashboards(
+    mocker: MockerFixture,
+) -> None:
+    """Updating a chart without changing dashboard attachments does not touch them."""
+    seeded_changed_on: datetime = datetime(2020, 1, 1)
+    existing_dashboard = MagicMock(id=1, changed_on=seeded_changed_on, changed_by=None)
+
+    chart = MagicMock(
+        is_managed_externally=False,
+        id=10,
+        tags=[],
+        dashboards=[existing_dashboard],
+        datasource_id=42,
+        datasource_type="table",
+    )
+    mocker.patch(
+        "superset.commands.chart.update.ChartDAO.find_by_id",
+        return_value=chart,
+    )
+    mocker.patch(
+        "superset.commands.chart.update.DashboardDAO.find_by_ids",
+        return_value=[existing_dashboard],
+    )
+    mocker.patch(
+        "superset.commands.chart.update.security_manager.raise_for_editorship",
+    )
+    mocker.patch(
+        "superset.commands.chart.update.compute_subjects",
+        side_effect=lambda model, properties, exceptions: None,
+    )
+    mocker.patch(
+        "superset.commands.chart.update.ChartDAO.update",
+        return_value=chart,
+    )
+
+    user = MagicMock()
+    g.user = user
+
+    cmd = UpdateChartCommand(10, {"dashboards": [1]})
+    cmd.run()
+
+    # The unchanged dashboard should remain untouched
+    assert existing_dashboard.changed_on == seeded_changed_on
+    assert existing_dashboard.changed_by is None
+
+
+def test_update_chart_touches_dashboards_when_removed(
+    mocker: MockerFixture,
+) -> None:
+    """Issue #44305: Removing a chart from a dashboard touches that dashboard."""
+    seeded_changed_on: datetime = datetime(2020, 1, 1)
+    d1 = MagicMock(id=1, changed_on=seeded_changed_on, changed_by=None)
+    d2 = MagicMock(id=2, changed_on=seeded_changed_on, changed_by=None)
+
+    chart = MagicMock(
+        is_managed_externally=False,
+        id=10,
+        tags=[],
+        dashboards=[d1, d2],
+        datasource_id=42,
+        datasource_type="table",
+    )
+    mocker.patch(
+        "superset.commands.chart.update.ChartDAO.find_by_id",
+        return_value=chart,
+    )
+    mocker.patch(
+        "superset.commands.chart.update.DashboardDAO.find_by_ids",
+        return_value=[d1],
+    )
+    mocker.patch(
+        "superset.commands.chart.update.security_manager.raise_for_editorship",
+    )
+    mocker.patch(
+        "superset.commands.chart.update.compute_subjects",
+        side_effect=lambda model, properties, exceptions: None,
+    )
+    mocker.patch(
+        "superset.commands.chart.update.ChartDAO.update",
+        return_value=chart,
+    )
+
+    user = MagicMock()
+    g.user = user
+
+    # Keep only d1, removing d2
+    cmd = UpdateChartCommand(10, {"dashboards": [1]})
+    cmd.run()
+
+    # The dashboard that keeps the chart is untouched
+    assert d1.changed_on == seeded_changed_on
+    assert d1.changed_by is None
+    # The dashboard the chart was removed from is touched
+    assert d2.changed_on > seeded_changed_on
+    assert d2.changed_by == user
+
+
+def test_update_chart_without_dashboards_in_payload_leaves_dashboards_untouched(
+    mocker: MockerFixture,
+) -> None:
+    """Updates that do not alter dashboard links do not evaluate dashboard touches."""
+    seeded_changed_on: datetime = datetime(2020, 1, 1)
+    dashboard = MagicMock(id=1, changed_on=seeded_changed_on, changed_by=None)
+    chart = MagicMock(
+        is_managed_externally=False,
+        id=10,
+        tags=[],
+        dashboards=[dashboard],
+        datasource_id=42,
+        datasource_type="table",
+    )
+    mocker.patch(
+        "superset.commands.chart.update.ChartDAO.find_by_id",
+        return_value=chart,
+    )
+    mocker.patch(
+        "superset.commands.chart.update.security_manager.raise_for_editorship",
+    )
+    mocker.patch(
+        "superset.commands.chart.update.compute_subjects",
+        side_effect=lambda model, properties, exceptions: None,
+    )
+    mocker.patch(
+        "superset.commands.chart.update.ChartDAO.update",
+        return_value=chart,
+    )
+
+    g.user = MagicMock()
+    cmd = UpdateChartCommand(10, {"slice_name": "Renamed only"})
+    cmd.run()
+
+    assert dashboard.changed_on == seeded_changed_on
+    assert dashboard.changed_by is None
+
+
+def test_update_chart_touches_dashboards_when_removed_in_no_user_context(
+    mocker: MockerFixture,
+) -> None:
+    """Issue #44305: Removing a chart without active user preserves audit metadata."""
+    seeded_changed_on: datetime = datetime(2020, 1, 1)
+    prior_user = MagicMock()
+    d1 = MagicMock(
+        id=1,
+        changed_on=seeded_changed_on,
+        changed_by=prior_user,
+        changed_by_fk=1,
+    )
+    d2 = MagicMock(
+        id=2,
+        changed_on=seeded_changed_on,
+        changed_by=prior_user,
+        changed_by_fk=2,
+    )
+
+    chart = MagicMock(
+        is_managed_externally=False,
+        id=10,
+        tags=[],
+        dashboards=[d1, d2],
+        datasource_id=42,
+        datasource_type="table",
+    )
+    mocker.patch(
+        "superset.commands.chart.update.ChartDAO.find_by_id",
+        return_value=chart,
+    )
+    mocker.patch(
+        "superset.commands.chart.update.DashboardDAO.find_by_ids",
+        return_value=[d1],
+    )
+    mocker.patch(
+        "superset.commands.chart.update.security_manager.raise_for_editorship",
+    )
+    mocker.patch(
+        "superset.commands.chart.update.compute_subjects",
+        side_effect=lambda model, properties, exceptions: None,
+    )
+    mocker.patch(
+        "superset.commands.chart.update.ChartDAO.update",
+        return_value=chart,
+    )
+
+    g.user = None
+
+    # Keep only d1, removing d2
+    cmd = UpdateChartCommand(10, {"dashboards": [1]})
+    cmd.run()
+
+    # The dashboard that keeps the chart is untouched
+    assert d1.changed_on == seeded_changed_on
+    assert d1.changed_by == prior_user
+    assert d1.changed_by_fk == 1
+    # The dashboard the chart was removed from is touched and attribution is preserved
+    assert d2.changed_on > seeded_changed_on
+    assert d2.changed_by == prior_user
+    assert d2.changed_by_fk == 2
+
+
+@pytest.mark.parametrize(
+    ("properties", "cleared"),
+    [
+        ({"datasource_id": 99, "datasource_type": "table"}, True),
+        ({"datasource_type": "semantic_view"}, True),
+        ({"datasource_id": 42, "datasource_type": "table"}, False),
+        ({"description": "A different description"}, False),
+        (
+            {"datasource_id": 99, "datasource_type": "table", "query_context": None},
+            True,
+        ),
+        (
+            {"datasource_id": 99, "datasource_type": "table", "query_context": "{}"},
+            False,
+        ),
+    ],
+)
+def test_update_clears_context_only_for_repoint_without_replacement(
+    mocker: MockerFixture, properties: dict[str, Any], cleared: bool
+) -> None:
+    """Only an omitted context on a datasource change is implicitly cleared."""
+    _editor_update_chart(mocker)
+    chart: Slice = Slice(
+        id=1,
+        datasource_id=42,
+        datasource_type="table",
+        is_managed_externally=False,
+        query_context=None,
+    )
+    mocker.patch(
+        "superset.commands.chart.update.ChartDAO.find_by_id", return_value=chart
+    )
+    mocker.patch("superset.commands.chart.update.get_datasource_by_id")
+    mocker.patch("superset.commands.chart.update.raise_for_chart_datasource_access")
+    mocker.patch("superset.commands.chart.update.raise_for_saved_query_ownership")
+    mocker.patch.object(g, "user", Mock(), create=True)
+    execute: Mock = mocker.patch(
+        "superset.db.session.execute", return_value=Mock(rowcount=1)
+    )
+    mocker.patch("superset.db.session.commit")
+    update: Mock = mocker.patch("superset.commands.chart.update.ChartDAO.update")
+    UpdateChartCommand(chart.id, properties).run()
+    saved: dict[str, Any] = update.call_args.args[1]
+    if {"datasource_id", "datasource_type", "query_context"} & properties.keys():
+        execute.assert_called_once()
+    else:
+        execute.assert_not_called()
+    if cleared:
+        assert "query_context" in saved
+        assert saved["query_context"] is None
+    elif "query_context" in properties:
+        assert saved["query_context"] == properties["query_context"]
+    else:
+        assert "query_context" not in saved

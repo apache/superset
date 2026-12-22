@@ -129,6 +129,32 @@ def _compute_new_role_ids(
     return current_role_ids, new_role_ids, None
 
 
+def _check_viewers_flag(
+    viewers_enabled: bool, current_role_ids: list[int], new_role_ids: list[int]
+) -> tuple[list[str], ManageDashboardRolesResponse | None]:
+    """Refuse role additions while ``ENABLE_VIEWERS`` is off; allow removals.
+
+    Only roles not already assigned count as additions, so re-adding an
+    assigned role stays a no-op, matching the REST update path.
+    """
+    if viewers_enabled:
+        return [], None
+    if set(new_role_ids) - set(current_role_ids):
+        return [], ManageDashboardRolesResponse(
+            viewers_enabled=False,
+            error=(
+                "The ENABLE_VIEWERS feature flag is disabled on this instance; "
+                "roles cannot be added to a dashboard until it is enabled. "
+                "Existing roles can still be removed."
+            ),
+        )
+    return [
+        "The ENABLE_VIEWERS feature flag is disabled on this instance; "
+        "dashboard access checks still restrict access to any nonempty "
+        "viewers list, so role removals take effect regardless."
+    ], None
+
+
 def _resolve_role_subjects(
     new_role_ids: list[int],
 ) -> tuple[list["Subject"], list[int]]:
@@ -165,7 +191,7 @@ def _resolve_role_subjects(
         openWorldHint=False,
     ),
 )
-def manage_dashboard_roles(
+async def manage_dashboard_roles(
     request: ManageDashboardRolesRequest, ctx: Context
 ) -> ManageDashboardRolesResponse:
     """
@@ -180,9 +206,11 @@ def manage_dashboard_roles(
     role only restores standard permissions if no USER- or GROUP-type
     viewers remain on the dashboard — ``raise_for_access`` restricts access
     whenever the ``viewers`` list is nonempty, regardless of subject type.
-    This applies regardless of the ``ENABLE_VIEWERS`` feature flag; the
-    response's ``viewers_enabled`` field reports the flag's state, and
-    ``warnings`` notes when it is disabled.
+    This applies regardless of the ``ENABLE_VIEWERS`` feature flag. While the
+    flag is disabled, roles can only be removed: adding a role not already
+    assigned is rejected, since the UI offers no way to see or undo the
+    resulting restriction. The response's ``viewers_enabled`` field reports
+    the flag's state, and ``warnings`` notes when it is disabled.
 
     Roles are the ROLE-type entries in the dashboard's Subject-based
     ``viewers`` list. Any USER- or GROUP-type viewers already on the
@@ -211,7 +239,7 @@ def manage_dashboard_roles(
     """
     from superset import is_feature_enabled
 
-    ctx.info(
+    await ctx.info(
         f"Managing dashboard roles: identifier={request.identifier} "
         f"add={request.add_role_ids} remove={request.remove_role_ids}"
     )
@@ -228,14 +256,6 @@ def manage_dashboard_roles(
         return ManageDashboardRolesResponse(managed_externally=True, error=refusal)
 
     viewers_enabled = is_feature_enabled("ENABLE_VIEWERS")
-    warnings: list[str] = []
-    if not viewers_enabled:
-        warnings.append(
-            "The ENABLE_VIEWERS feature flag is disabled on this instance; "
-            "dashboard access checks still restrict access to any nonempty "
-            "viewers list, so role changes take effect regardless."
-        )
-
     current_role_ids, new_role_ids, compute_error = _compute_new_role_ids(
         dashboard, request, viewers_enabled
     )
@@ -244,6 +264,12 @@ def manage_dashboard_roles(
     assert current_role_ids is not None  # narrows for mypy
     assert new_role_ids is not None  # narrows for mypy
 
+    warnings, flag_error = _check_viewers_flag(
+        viewers_enabled, current_role_ids, new_role_ids
+    )
+    if flag_error is not None:
+        return flag_error
+
     # No-op short-circuit: skip the DB write and, more importantly, the
     # full roles list in the response — mirrors manage_dashboard_owners.
     # The roles list is only sanctioned as confirmation of an actual change
@@ -251,7 +277,7 @@ def manage_dashboard_roles(
     # would let a caller enumerate access roles via a disguised no-op
     # (e.g. "add" a role that is already assigned).
     if set(new_role_ids) == set(current_role_ids):
-        ctx.info(f"Dashboard {dashboard.id} roles unchanged; no-op request.")
+        await ctx.info(f"Dashboard {dashboard.id} roles unchanged; no-op request.")
         return ManageDashboardRolesResponse(
             dashboard_url=dashboard_url(dashboard),
             viewers_enabled=viewers_enabled,
@@ -319,7 +345,7 @@ def manage_dashboard_roles(
             error="Failed to update dashboard roles due to a database error.",
         )
 
-    ctx.info(f"Dashboard {dashboard.id} roles updated: {sorted(final_role_ids)}")
+    await ctx.info(f"Dashboard {dashboard.id} roles updated: {sorted(final_role_ids)}")
 
     return ManageDashboardRolesResponse(
         roles=roles_response,

@@ -43,6 +43,7 @@ request-shape metrics, on the same prefix the cross-coupling test pins.
 from __future__ import annotations
 
 import contextlib
+import logging
 from collections.abc import Iterator
 from datetime import datetime, timezone
 from typing import Any
@@ -50,6 +51,7 @@ from uuid import UUID
 
 from flask import Response
 from flask_appbuilder import Model
+from flask_babel import gettext as _
 
 from superset.utils import json
 from superset.versioning.activity.kinds import EntityWindows
@@ -71,6 +73,7 @@ from superset.versioning.api_helpers import (
 _DEFAULT_PAGE_SIZE: int = 25
 _MAX_PAGE_SIZE: int = 200
 _VALID_INCLUDE_VALUES: frozenset[str] = frozenset({"self", "related", "all"})
+logger: logging.Logger = logging.getLogger(__name__)
 
 
 # Upper bound on the ``q`` search string. The search is a substring scan over
@@ -188,11 +191,13 @@ def _record_matches(record: dict[str, Any], q: str) -> bool:
     values like ``False`` / ``0`` must not collapse to unsearchable
     empty strings).
 
-    The author name comes from the projected ``changed_by`` DTO, which
-    decoration redacts to ``None`` for a tombstoned related entity
-    (whose editor identity must not be disclosed) — so a redacted
-    record contributes no author text and stays unsearchable by author,
-    preserving that security contract.
+    The author text is what the panel shows for ``changed_by``: the
+    name, "Unknown user" for a user with no name, or "System" when there
+    is no author. Decoration redacts ``changed_by`` to ``None`` for a
+    tombstoned related entity, or a related entity the requester cannot
+    edit (whose editor identity must not be disclosed), so a redacted
+    record matches only "System", as shown, and never its hidden
+    author's name.
     """
 
     def _value_text(value: Any) -> str:
@@ -203,12 +208,14 @@ def _record_matches(record: dict[str, Any], q: str) -> bool:
         except (TypeError, ValueError):
             return str(value)
 
-    changed_by = record.get("changed_by") or {}
-    author_name = " ".join(
-        str(part)
-        for part in (changed_by.get("first_name"), changed_by.get("last_name"))
-        if part
-    )
+    if (changed_by := record.get("changed_by")) is not None:
+        author_name = " ".join(
+            str(part)
+            for part in (changed_by.get("first_name"), changed_by.get("last_name"))
+            if part
+        ) or _("Unknown user")
+    else:
+        author_name = _("System")
 
     needle = q.lower()
     haystacks = (
@@ -275,7 +282,8 @@ def get_activity(
     self_start_tx = first_tracked_tx(model_cls, path_id, path_entity.uuid)
     with _phase_timer(kind_key, "relationship_resolution_ms"):
         entity_windows = resolve_scope(path_kind, path_id, include, self_start_tx)
-    if not entity_windows:
+    include_archives = path_kind == "Dashboard" and include in {"all", "related"}
+    if not entity_windows and not include_archives:
         _emit_request_shape_attributes(
             kind_key,
             include=include,
@@ -294,7 +302,16 @@ def get_activity(
     # tombstone probes + impact counts on records the requester
     # can't see (the silent-filter contract).
     with _phase_timer(kind_key, "fetch_ms"):
-        records, truncated = fetch_change_records(entity_windows, since, until)
+        if include_archives:
+            records, truncated = fetch_change_records(
+                entity_windows,
+                since,
+                until,
+                dashboard_id=path_id,
+                dashboard_uuid=path_entity.uuid,
+            )
+        else:
+            records, truncated = fetch_change_records(entity_windows, since, until)
     with _phase_timer(kind_key, "visibility_filter_ms"):
         records = filter_records_by_visibility(records)
     with _phase_timer(kind_key, "denormalize_ms"):
@@ -315,7 +332,7 @@ def get_activity(
     if q:
         records = [r for r in records if _record_matches(r, q)]
 
-    # Synthetic starting-version row (sc-120488): op=0 transactions emit
+    # Synthetic starting-version row: op=0 transactions emit
     # zero change records by design, so the entity's creation — INSERT,
     # import, or retroactive pre-tracking baseline — never rides the
     # stream above. Appended as the OLDEST entry, and only when the
@@ -362,7 +379,19 @@ def get_activity(
         path_id=path_id,
     )
 
-    return records[offset : offset + bounded_size], total, truncated
+    page_records: list[dict[str, Any]] = records[offset : offset + bounded_size]
+    missing_snapshots: int = sum(
+        record.get("version_uuid") is None for record in page_records
+    )
+    if missing_snapshots:
+        logger.debug(
+            "Activity rows without version snapshots: "
+            "entity_type=%s entity_id=%s count=%d",
+            path_kind,
+            path_id,
+            missing_snapshots,
+        )
+    return page_records, total, truncated
 
 
 def activity_endpoint(

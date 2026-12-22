@@ -16,7 +16,7 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Column,
   useFilters,
@@ -207,6 +207,8 @@ export function useListViewState<D extends object = any>({
     viewMode: StringParam,
   });
 
+  const previousQuery = useRef(query);
+
   const initialSortBy = useMemo(
     () =>
       query.sortColumn && query.sortOrder
@@ -312,6 +314,10 @@ export function useListViewState<D extends object = any>({
   }, [initialFilters]);
 
   useEffect(() => {
+    // Let URL navigation restore table state before writing or fetching it.
+    if (!isEqual(previousQuery.current, query)) {
+      return;
+    }
     // From internalFilters, produce a simplified obj
     const filterObj: Record<string, InnerFilterValue> = {};
 
@@ -347,8 +353,8 @@ export function useListViewState<D extends object = any>({
     const method =
       typeof query.pageIndex !== 'undefined' &&
       queryParams.pageIndex !== query.pageIndex
-        ? 'push'
-        : 'replace';
+        ? 'pushIn'
+        : 'replaceIn';
 
     setQuery(queryParams, method);
 
@@ -356,10 +362,39 @@ export function useListViewState<D extends object = any>({
   }, [fetchData, pageIndex, pageSize, sortBy, filters]);
 
   useEffect(() => {
+    previousQuery.current = query;
+    if (!isEqual(initialSortBy, sortBy)) {
+      setSortBy(initialSortBy);
+    }
     if (!isEqual(initialState.pageIndex, pageIndex)) {
       gotoPage(initialState.pageIndex);
     }
+    const restoredInternalFilters = mergeCreateFilterValues(
+      initialFilters,
+      query.filters || {},
+    );
+    const restoredFilters = convertFilters(restoredInternalFilters);
+    if (!isEqual(restoredFilters, filters)) {
+      setAllFilters(restoredFilters);
+    }
+    if (!isEqual(restoredInternalFilters, internalFilters)) {
+      setInternalFilters(restoredInternalFilters);
+    }
   }, [query]);
+
+  // Write a view-mode toggle to the URL right away (it otherwise waits for the
+  // next fetch), so it is kept on refresh and when navigating back. A forced
+  // view mode (mobile) is not the user's choice, so it is left out.
+  const previousViewMode = useRef(viewMode);
+  useEffect(() => {
+    if (previousViewMode.current === viewMode) return;
+    previousViewMode.current = viewMode;
+    if (renderCard && !forceViewMode && query.viewMode !== viewMode) {
+      setQuery({ viewMode }, 'replaceIn');
+    }
+    // Only react to view-mode changes.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [viewMode]);
 
   const applyFilterValue = (index: number, value: InnerFilterValue) => {
     setInternalFilters(currentInternalFilters => {

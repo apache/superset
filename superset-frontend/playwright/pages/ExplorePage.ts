@@ -17,7 +17,7 @@
  * under the License.
  */
 
-import { Page, Locator } from '@playwright/test';
+import { Download, Page, Locator } from '@playwright/test';
 import { TIMEOUT } from '../utils/constants';
 import { AgGrid } from '../components/core/AgGrid';
 import { Button, Menu } from '../components/core';
@@ -240,11 +240,51 @@ export class ExplorePage {
   }
 
   /**
+   * Opens "View query" from the chart actions menu and returns its dialog,
+   * which shows the SQL the chart's query context compiles to.
+   */
+  async openViewQuery(): Promise<Locator> {
+    await this.openActionsMenu();
+    await this.page.getByTestId('view-query-menu-item').click();
+    const dialog = this.page.getByRole('dialog', { name: 'View query' });
+    await dialog.waitFor({ state: 'visible', timeout: TIMEOUT.FORM_LOAD });
+    return dialog;
+  }
+
+  /**
+   * The glyph on a filter whose column is mirrored onto a partition column.
+   */
+  getPartitionPruningIndicator(): Locator {
+    return this.page.getByTestId('partition-pruning-indicator');
+  }
+
+  /**
    * Opens the chart actions menu and its "On dashboards" submenu, returning
    * the submenu's popup locator so callers can inspect the listed dashboards.
    */
   async openDashboardsSubmenu(): Promise<Locator> {
     await this.openActionsMenu();
     return this.actionsMenu().openSubmenu('On dashboards');
+  }
+
+  /**
+   * Selects an item under the actions menu's
+   * Data Export Options > Export All Data submenu and returns the resulting
+   * browser download.
+   *
+   * @param itemText - The export item to select (e.g., "Export screenshot (jpeg)")
+   */
+  async downloadFromExportAllData(itemText: string): Promise<Download> {
+    await this.openActionsMenu();
+    const dataExportPopup = await this.actionsMenu().openSubmenu(
+      'Data Export Options',
+      { itemText: 'Export All Data' },
+    );
+    const downloadPromise = this.page.waitForEvent('download');
+    await new Menu(this.page, dataExportPopup).selectSubmenuItem(
+      'Export All Data',
+      itemText,
+    );
+    return downloadPromise;
   }
 }

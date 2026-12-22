@@ -33,7 +33,6 @@ import {
 } from 'spec/helpers/testing-library';
 import ColorSchemeControl, { ColorSchemes } from '.';
 
-// Import Lyft color scheme for testing search functionality
 const lyftColors = {
   id: 'lyftColors',
   label: 'Lyft Colors',
@@ -151,6 +150,34 @@ test('displays color scheme options', async () => {
   });
 });
 
+test('grouped-option styles reach the popup portaled to document.body', async () => {
+  [...CategoricalD3, ...CategoricalModernSunset].forEach(scheme =>
+    getCategoricalSchemeRegistry().registerValue(scheme.id, scheme),
+  );
+  const { container } = setup();
+  await userEvent.click(
+    screen.getByLabelText('Select color scheme', { selector: 'input' }),
+  );
+  await waitFor(() => {
+    expect(screen.getByText('Featured color palettes')).toBeInTheDocument();
+  });
+  const popup = document.querySelector('.ant-select-dropdown')!;
+  expect(container.contains(popup)).toBe(false);
+  expect(document.body.contains(popup)).toBe(true);
+  // The popup lives outside the Select's css-prop scope, so the grouped
+  // styles are attached via an emotion class on the popup root instead.
+  const emotionClass = Array.from(popup.classList).find(cls =>
+    /^(superset|css)-(?!dev-only|var)/.test(cls),
+  );
+  expect(emotionClass).toBeDefined();
+  const styleText = Array.from(document.styleSheets)
+    .flatMap(sheet => Array.from(sheet.cssRules).map(rule => rule.cssText))
+    .join('\n');
+  expect(styleText).toContain(
+    `.${emotionClass} .ant-select-item-option-grouped`,
+  );
+});
+
 test('Renders control with dashboard id and dashboard color scheme', () => {
   setup({ dashboardId: 1, hasDashboardColorScheme: true });
   expect(screen.getByText('Dashboard scheme')).toBeInTheDocument();
@@ -191,12 +218,10 @@ test('should show tooltip on hover when text overflows', async () => {
 
     setup();
 
-    // Open the dropdown
     await userEvent.click(
       screen.getByLabelText('Select color scheme', { selector: 'input' }),
     );
 
-    // Find D3 Category 10 and hover over it
     const d3Category10 = await screen.findByText('D3 Category 10');
     expect(d3Category10).toBeInTheDocument();
 
@@ -254,7 +279,6 @@ test('should handle tooltip content verification for color schemes', async () =>
   getCategoricalSchemeRegistry().registerValue(testScheme.id, testScheme);
   setup();
 
-  // Open dropdown and verify our test scheme appears
   await userEvent.click(
     screen.getByLabelText('Select color scheme', { selector: 'input' }),
   );
@@ -266,7 +290,6 @@ test('should handle tooltip content verification for color schemes', async () =>
   const testOption = screen.getByTestId('testColors');
   expect(testOption).toBeInTheDocument();
 
-  // Test hover behavior
   await userEvent.hover(testColorScheme);
 
   // The tooltip behavior is controlled by text overflow conditions
@@ -291,37 +314,30 @@ test('should support search functionality for color schemes', async () => {
 
   setup();
 
-  // Open the dropdown
   const selectInput = screen.getByLabelText('Select color scheme', {
     selector: 'input',
   });
   await userEvent.click(selectInput);
 
-  // Type search term
   await userEvent.type(selectInput, 'lyftColors');
 
-  // Verify the search result appears
   await waitFor(() => {
     expect(screen.getByTestId('lyftColors')).toBeInTheDocument();
   });
 
-  // Verify the filtered result shows the correct label
   expect(screen.getByText('Lyft Colors')).toBeInTheDocument();
 });
 
 test('should NOT show tooltip for search results (original Cypress contract)', async () => {
-  // Register lyftColors for search testing
   getCategoricalSchemeRegistry().registerValue(lyftColors.id, lyftColors);
   setup();
 
-  // Open dropdown and search (matching original Cypress flow)
   const selectInput = screen.getByLabelText('Select color scheme', {
     selector: 'input',
   });
   await userEvent.click(selectInput);
   await userEvent.type(selectInput, 'lyftColors');
 
-  // Find the search result and hover (matching original Cypress)
   const lyftColorOption = await screen.findByTestId('lyftColors');
   await userEvent.hover(lyftColorOption);
 

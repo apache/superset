@@ -64,7 +64,8 @@ from flask_appbuilder.security.sqla.models import User
 from superset import is_feature_enabled, security_manager
 from superset.mcp_service.composite_token_verifier import (
     API_KEY_PASSTHROUGH_CLAIM,
-    API_KEY_VALIDATED_USERNAME_CLAIM,
+    get_verifier_client_id,
+    TransportValidatedAPIKeyToken,
 )
 from superset.mcp_service.guest_token_verifier import GUEST_TOKEN_CLAIM
 from superset.mcp_service.mcp_config import (
@@ -77,6 +78,7 @@ from superset.mcp_service.session_scope import _mcp_session_token
 from superset.mcp_service.utils.error_sanitization import (
     sanitize_for_log as _sanitize_for_log,
 )
+from superset.mcp_service.utils.tool_errors import MCPValidationError
 from superset.security.api_key_scopes import (
     get_resource_scope,
     METHOD_PERMISSION_SCOPE_ACTION,
@@ -103,6 +105,12 @@ logger = logging.getLogger(__name__)
 # audit logging can attribute the call to the right user.
 _mcp_user_id_var: ContextVar[int | None] = ContextVar("mcp_user_id", default=None)
 
+# Whether the call resolved to an embedded guest. The error middleware renders
+# the response outside the tool's app context, where ``g.user`` no longer
+# holds the guest, so this survives the pop like ``_mcp_user_id_var`` and lets
+# the response follow the same redaction rule as the tool's own messages.
+_mcp_guest_var: ContextVar[bool | None] = ContextVar("mcp_guest", default=None)
+
 # An MCP request resolves to a real DB ``User`` or, for embedded guests, a
 # ``GuestUser`` (an AnonymousUserMixin, not a ``User`` subclass). Both are valid
 # authenticated principals for tool execution.
@@ -118,14 +126,8 @@ METHOD_PERMISSION_ATTR = "_method_permission_name"
 _warned_permissionless_tools: set[str] = set()
 
 
-class MCPNoAuthSourceError(ValueError):
-    """Raised when no authentication source is configured for MCP.
-
-    Inherits from ``ValueError`` so callers can catch ``ValueError`` broadly
-    and then use ``isinstance(exc, MCPNoAuthSourceError)`` to distinguish
-    "no auth configured at all" (safe to fail open) from other value errors
-    (fail closed).
-    """
+class MCPNoAuthSourceError(MCPValidationError):
+    """Raised when no authentication source is configured for MCP."""
 
 
 # Maps a tool's method permission to the OAuth-style token scope it requires.
@@ -184,11 +186,16 @@ def _get_token_scopes() -> set[str] | None:
     if access_token is None:
         return None
 
-    scopes = getattr(access_token, "scopes", None)
-    if not scopes:
+    scopes_from_token = getattr(access_token, "scopes", None)
+    if not scopes_from_token:
         # Token present but no scopes advertised: do NOT enforce scope checks.
         return None
-    return {str(s) for s in scopes}
+    ignored_scopes = current_app.config.get("MCP_IGNORED_SCOPES", {})
+    scopes = {str(s) for s in scopes_from_token if str(s) not in ignored_scopes}
+    if not scopes:
+        # Token where all scopes advertised are ignored: do NOT enforce scope checks.
+        return None
+    return scopes
 
 
 def _token_scope_allows(
@@ -526,6 +533,16 @@ def check_tool_permission(  # noqa: C901
         return False
 
 
+def is_tool_visible_without_user(tool: Any) -> bool:
+    """Protected tools can require authentication even without an RBAC class."""
+    func = getattr(tool, "fn", None)
+    return (
+        callable(func)
+        and not getattr(func, "_mcp_auth_protected", False)
+        and not getattr(func, CLASS_PERMISSION_ATTR, None)
+    )
+
+
 def is_tool_visible_to_current_user(tool: Any) -> bool:
     """Return whether the current user can see a tool in tools/list.
 
@@ -595,6 +612,45 @@ def load_user_with_relationships(
     return security_manager.find_user_with_relationships(username=username, email=email)
 
 
+def _reverify_guest_bearer(access_token: Any) -> dict[str, Any]:
+    """Re-verify a guest-marked token's raw bearer as a Superset guest token.
+
+    The guest marker and ``client_id == "guest"`` identify a token admitted by
+    ``GuestTokenVerifier``, but neither is bound to the bearer: a token source
+    that does not strip the marker (e.g. a verifier wrapped next to the
+    ``CompositeTokenVerifier`` in a FastMCP ``MultiAuth``) can pass both through
+    from an external IdP JWT. Decoding the bearer with ``GUEST_TOKEN_JWT_SECRET``
+    binds the guest identity to a token only Superset can mint, and the decoded
+    claims (not the ``AccessToken`` copy) build the ``GuestUser``.
+
+    Raises:
+        ValueError: If the bearer is not a valid guest token (fail closed).
+    """
+    raw_token = getattr(access_token, "token", None)
+    parsed: Any = None
+    try:
+        if isinstance(raw_token, str) and raw_token:
+            parsed = security_manager.parse_jwt_guest_token(raw_token)
+        if (
+            not isinstance(parsed, dict)
+            or parsed.get("type") != "guest"
+            or parsed.get("user") is None
+            or parsed.get("resources") is None
+            or parsed.get("rls_rules") is None
+            or not parsed.get("exp")
+            or security_manager._is_guest_token_revoked(parsed)  # noqa: SLF001
+        ):
+            parsed = None
+    except Exception:  # noqa: BLE001 — verification or revocation backend failure
+        # Discovery must treat backend failures as rejected credentials, not
+        # unexpected setup errors that can expose public tools.
+        parsed = None
+    if parsed is None:
+        logger.warning("Guest-marked token is not a valid guest token; rejecting")
+        raise MCPValidationError("Guest-marked token is not a valid guest token")
+    return parsed
+
+
 def _resolve_user_from_jwt_context(app: Any) -> MCPUser | None:  # noqa: C901
     """
     Resolve the current user from the MCP SDK's per-request JWT context.
@@ -609,13 +665,15 @@ def _resolve_user_from_jwt_context(app: Any) -> MCPUser | None:  # noqa: C901
     Returns:
         User object with relationships loaded, or None if no JWT context
         (i.e. no token present — caller should fall through to next source).
-        For a verified embedded guest token (``client_id == "guest"``) returns
-        the corresponding ``GuestUser`` built from the token's resources/RLS.
+        For a verified embedded guest token (verifier ``client_id == "guest"``,
+        see ``get_verifier_client_id``) returns the corresponding ``GuestUser``
+        built from the re-verified bearer's resources/RLS.
 
     Raises:
         ValueError: If JWT resolves a username that doesn't exist in the DB,
             or a guest-marked token is presented while guest auth is disabled
-            (fail closed — do NOT fall through to weaker auth sources).
+            or its bearer is not a valid guest token (fail closed — do NOT fall
+            through to weaker auth sources).
         MCPAuthConfigError: If more than one JWT issuer is trusted
             (``MCP_JWT_ISSUER`` is a list/tuple/set) and no issuer-aware
             ``MCP_USER_RESOLVER`` is configured (fail closed — see
@@ -642,12 +700,14 @@ def _resolve_user_from_jwt_context(app: Any) -> MCPUser | None:  # noqa: C901
     # Embedded guest token (already admitted by the GuestTokenVerifier): resolve
     # as the highest-priority identity so a valid guest is never downgraded.
     # Anti-forgery: only the GuestTokenVerifier sets the marker (the composite
-    # verifier strips it from JWT tokens) and this branch requires guest auth
-    # enabled, so a crafted IdP JWT with the marker can't pose as a guest.
+    # verifier strips it from JWT tokens), this branch requires guest auth
+    # enabled, and the raw bearer is re-verified as a guest token below, so a
+    # crafted IdP JWT with the marker can't pose as a guest even when it reaches
+    # here through a token source that does not strip the marker.
     if (
         isinstance(claims, dict)
         and claims.get(GUEST_TOKEN_CLAIM)
-        and getattr(access_token, "client_id", None) == "guest"
+        and get_verifier_client_id(access_token) == "guest"
     ):
         if not (
             is_feature_enabled("EMBEDDED_SUPERSET")
@@ -662,20 +722,23 @@ def _resolve_user_from_jwt_context(app: Any) -> MCPUser | None:  # noqa: C901
             # attempt, not an absent one. Returning None here would let the
             # request degrade to weaker auth sources (API key,
             # MCP_DEV_USERNAME, or a middleware-set g.user).
-            raise ValueError(
+            raise MCPValidationError(
                 "Guest-marked token presented but embedded guest auth is not enabled"
             )
+        guest_claims = _reverify_guest_bearer(access_token)
         logger.debug("Resolving MCP request as embedded guest user")
-        # Drop the internal marker so it does not leak into GuestUser.guest_token.
-        guest_claims: dict[str, Any] = {
-            k: v for k, v in claims.items() if k != GUEST_TOKEN_CLAIM
-        }
         return security_manager.get_guest_user_from_token(
             cast("GuestToken", guest_claims)
         )
 
     if isinstance(claims, dict) and claims.get(API_KEY_PASSTHROUGH_CLAIM):
-        if getattr(access_token, "client_id", None) == "api_key":
+        if get_verifier_client_id(access_token) == "api_key":
+            if not get_mcp_api_key_enabled(app):
+                # An explicit authentication attempt must not fall through to
+                # a development or middleware identity when keys are disabled.
+                raise PermissionError(
+                    "Authentication required. No valid credentials provided."
+                )
             logger.debug(
                 "API key pass-through token detected, deferring to API key auth"
             )
@@ -706,7 +769,7 @@ def _resolve_user_from_jwt_context(app: Any) -> MCPUser | None:  # noqa: C901
     if not username:
         # Fail closed: JWT is present but identity cannot be determined.
         # Do NOT fall through to weaker auth sources.
-        raise ValueError(
+        raise MCPValidationError(
             "JWT context present but no username could be extracted from claims"
         )
 
@@ -720,7 +783,7 @@ def _resolve_user_from_jwt_context(app: Any) -> MCPUser | None:  # noqa: C901
         # Avoid echoing the JWT-extracted username in the exception message
         # (CodeQL py/clear-text-logging-sensitive-data).
         logger.debug("JWT-authenticated user not found in database (identity from JWT)")
-        raise ValueError(
+        raise MCPValidationError(
             "JWT authenticated user not found in Superset database. "
             "Ensure the user exists before granting MCP access."
         )
@@ -766,7 +829,7 @@ def _validate_api_key_fallback(app: Any, api_key_string: str | None) -> User:
 
     user = sm.validate_api_key(api_key_string)
     if not user:
-        create_url = app.config.get("MCP_API_KEY_CREATE_URL", "/profile/")
+        create_url = app.config.get("MCP_API_KEY_CREATE_URL", "/user_info/")
         raise PermissionError(
             f"Invalid or expired API key. Create a new key at {create_url}."
         )
@@ -823,17 +886,17 @@ def _resolve_user_from_api_key(app: Any) -> User | None:
         return None
     # Defense-in-depth: require client_id=="api_key" (set by CompositeTokenVerifier)
     # to guard against rogue external IdP JWTs that include the passthrough claim.
-    if getattr(access_token, "client_id", None) != "api_key":
+    if get_verifier_client_id(access_token) != "api_key":
         return None
 
-    # Fast path: transport layer already validated the key and stored the
-    # username in the claim — skip the second DB call.
-    if validated_username := claims.get(API_KEY_VALIDATED_USERNAME_CLAIM):
+    # Fast path: only our FAB-validating verifier can produce this token type.
+    # A username claim and client_id alone can both come from an external IdP.
+    if isinstance(access_token, TransportValidatedAPIKeyToken):
         _redact_access_token(access_token)
-        return _load_api_key_user_by_username(validated_username)
+        return _load_api_key_user_by_username(access_token.validated_username)
 
-    # Fallback: no transport-level validation (app=None in CompositeTokenVerifier).
-    # Validate the raw token against FAB here instead.
+    # Fallback: prefix-only acceptance, a deserialized token, or an external
+    # source's claims. Validate the raw token against FAB here instead.
     api_key_string = getattr(access_token, "token", None)
     _redact_access_token(access_token)
     return _validate_api_key_fallback(app, api_key_string)
@@ -875,7 +938,7 @@ def get_user_from_request() -> MCPUser:
     if username := current_app.config.get("MCP_DEV_USERNAME"):
         user = load_user_with_relationships(username)
         if not user:
-            raise ValueError(
+            raise MCPValidationError(
                 f"User '{username}' not found. "
                 f"Please create admin user with: superset fab create-admin"
             )
@@ -989,7 +1052,7 @@ def _assert_user_active(user: MCPUser | None) -> None:
     if user is None:
         return
     if not getattr(user, "is_active", getattr(user, "active", True)):
-        raise ValueError(
+        raise MCPValidationError(
             f"Account for user '{getattr(user, 'username', user)}' is disabled."
         )
 
@@ -1076,6 +1139,7 @@ def _setup_user_context() -> MCPUser | None:
     # (e.g. sequential calls sharing one asyncio task) so a failed/
     # unauthenticated lookup below doesn't inherit a stale value.
     _mcp_user_id_var.set(None)
+    _mcp_guest_var.set(None)
 
     user = _resolve_user_with_retry()
     if user is None:
@@ -1089,8 +1153,11 @@ def _setup_user_context() -> MCPUser | None:
         _mcp_user_id_var.set(user_id)
     from superset.mcp_service.worker import _active_call
 
+    is_guest = isinstance(user, GuestUser)
+    _mcp_guest_var.set(is_guest)
     if call := _active_call.get():
         call.user_id = _mcp_user_id_var.get()
+        call.is_guest = is_guest
     return user
 
 

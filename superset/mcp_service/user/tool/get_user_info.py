@@ -31,6 +31,7 @@ from superset.mcp_service.user.schemas import (
     UserError,
     UserInfo,
 )
+from superset.mcp_service.utils.tool_errors import report_tool_error
 
 logger = logging.getLogger(__name__)
 
@@ -68,6 +69,9 @@ async def get_user_info(
     await ctx.info("Retrieving user information: identifier=%s" % (request.identifier,))
 
     try:
+        from flask_appbuilder.security.sqla.models import Group, User
+        from sqlalchemy.orm import joinedload
+
         from superset.daos.user import UserDAO
 
         can_view_sensitive = user_can_view_data_model_metadata()
@@ -80,6 +84,17 @@ async def get_user_info(
         def _serializer(obj: object) -> UserInfo | None:
             return serialize_user_object(obj, include_sensitive=can_view_sensitive)
 
+        # Roles reported for a user include the ones held through a group, so
+        # load both relationships with the user rather than lazily per group.
+        eager_options = (
+            [
+                joinedload(User.roles),
+                joinedload(User.groups).joinedload(Group.roles),
+            ]
+            if can_view_sensitive
+            else []
+        )
+
         with event_logger.log_context(action="mcp.get_user_info.lookup"):
             get_tool = ModelGetInfoCore(
                 dao_class=UserDAO,
@@ -88,6 +103,7 @@ async def get_user_info(
                 serializer=_serializer,
                 supports_slug=False,
                 logger=logger,
+                query_options=eager_options,
             )
             result = get_tool.run_tool(request.identifier)
 
@@ -105,8 +121,7 @@ async def get_user_info(
         return result
 
     except Exception as e:
-        await ctx.error(
-            "User information retrieval failed: identifier=%s, error=%s, error_type=%s"
-            % (request.identifier, str(e), type(e).__name__)
+        await report_tool_error(
+            ctx, "Failed to get user info", e, identifier=request.identifier
         )
         raise

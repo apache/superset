@@ -30,6 +30,7 @@ import fs from 'fs';
 import path from 'path';
 import { createRequire } from 'module';
 import { fileURLToPath } from 'url';
+import kebabCase from 'lodash/kebabCase.js';
 
 const require = createRequire(import.meta.url);
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -129,12 +130,9 @@ function buildSlugMap() {
   return labelToSlug;
 }
 
-function slugify(text) {
-  return text
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/(^-|-$)/g, '');
-}
+// Same algorithm docusaurus-openapi-docs uses to name the endpoint pages, so a
+// fallback slug matches the generated page (e.g. "OAuth2" -> "o-auth-2").
+const slugify = text => kebabCase(text);
 
 function main() {
   console.log(`Reading OpenAPI spec from ${SPEC_PATH}`);
@@ -249,7 +247,25 @@ curl -H "Authorization: Bearer YOUR_ACCESS_TOKEN" \\
     renderedTags.add('Security');
   }
 
-  mdx += `---\n\n### API Endpoints\n\n`;
+  // Hand-written notes that apply to many endpoints. Keep them here rather
+  // than only in api.mdx, which this script overwrites.
+  mdx += `---
+
+### Filtering list endpoints
+
+List endpoints such as \`GET /api/v1/dashboard/\` take a [Rison](https://github.com/Nanonid/rison)-encoded
+\`q\` parameter. The \`in\` operator takes a Rison list, \`!(...)\`, not a comma-separated string:
+
+\`\`\`
+/api/v1/dashboard/?q=(filters:!((col:id,opr:in,value:!(4,5,6))))
+\`\`\`
+
+All filters in \`filters\` must match: there is no way to combine filters on different columns
+with OR. URL-encode the \`q\` value when building it in code.
+
+### API Endpoints
+
+`;
 
   // Render each category group
   for (const [groupName, groupTags] of Object.entries(CATEGORY_GROUPS)) {

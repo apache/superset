@@ -20,30 +20,47 @@
 import logging
 import re
 import sqlite3
+from typing import Any
 
 import pytest
 import sqlglot
 from pytest_mock import MockerFixture
-from sqlglot import Dialects, exp, parse_one
+from sqlglot import Dialect, Dialects, exp, parse_one
+from sqlglot.optimizer.scope import build_scope, Scope
+from sqlglot.tokens import Token, TokenType
 
 from superset.exceptions import QueryClauseValidationException, SupersetParseError
 from superset.jinja_context import JinjaTemplateProcessor
 from superset.sql.parse import (
     _check_script_length,
+    _comment_bodies,
+    _comment_table,
+    _CommentNormalizer,
+    _CommentRewriteError,
+    _CommentWriter,
     _count_weighted_table_references,
+    _EXPRESSION_CONTEXT,
     _find_last_token_node,
     _get_select_trailing_child,
+    _is_snowflake_nextval_column,
+    _projection_end,
+    _public_comment_table,
+    _token_gaps,
     BaseSQLStatement,
     count_referenced_tables,
     CTASMethod,
     extract_tables_from_statement,
+    find_unmatched_parenthesis,
     folds_unquoted_object_names,
     has_aggregate,
+    is_atomic_expression,
+    is_constant_expression,
     JinjaSQLResult,
     KQLTokenType,
     KustoKQLStatement,
     LimitMethod,
     Partition,
+    partition_macro_table,
     process_jinja_sql,
     remove_quotes,
     RLSMethod,
@@ -52,6 +69,7 @@ from superset.sql.parse import (
     SQLGLOT_DIALECTS,
     SQLScript,
     SQLStatement,
+    strip_comments,
     Table,
     tokenize_kql,
     transpile_to_dialect,
@@ -197,6 +215,59 @@ def extract_tables_from_sql(sql: str, engine: str = "postgresql") -> set[Table]:
         for statement in SQLScript(sql, engine).statements
         for table in extract_tables_from_statement(statement._parsed, dialect)
     }
+
+
+@pytest.mark.parametrize(
+    "engine,catalog,expected",
+    [
+        ("snowflake", "sales", "SALES"),
+        ("snowflake", "Sales", "SALES"),
+        ("snowflake", "SALES", "SALES"),
+        ("snowflake", '"sales"', "sales"),
+        ("snowflake", '"Sales"', "Sales"),
+        ("snowflake", '"SALES"', "SALES"),
+        ("postgresql", "sales", "sales"),
+        ("postgresql", '"Sales"', "Sales"),
+    ],
+)
+def test_extract_catalog_preserves_quoted_snowflake_case(
+    engine: str, catalog: str, expected: str
+) -> None:
+    """Only unquoted Snowflake SQL catalogs are folded."""
+    prefixes = ["SELECT * FROM"]
+    if engine == "snowflake":
+        prefixes.append("SHOW COLUMNS IN TABLE")
+    for prefix in prefixes:
+        statement = SQLStatement(f"{prefix} {catalog}.marts.orders", engine)
+        assert extract_tables_from_statement(
+            statement._parsed, SQLGLOT_DIALECTS.get(engine)
+        ) == {Table("orders", "marts", expected)}
+
+
+@pytest.mark.parametrize(
+    "catalog,expected",
+    [
+        ("sales", "SALES"),
+        ("Sales", "SALES"),
+        ("SALES", "SALES"),
+        ('"sales"', '"sales"'),
+        ('"Sales"', '"Sales"'),
+    ],
+)
+def test_snowflake_statement_spells_catalog_like_its_tables(
+    catalog: str, expected: str
+) -> None:
+    """
+    The statement itself is folded, not a copy, so the AST and ``tables`` agree.
+
+    RLS rules are keyed by ``tables`` and matched against the AST, so an AST that
+    still spells the catalog in lowercase silently drops the predicate.
+    """
+    sql = f"SELECT * FROM {catalog}.marts.orders"  # noqa: S608
+    statement = SQLStatement(sql, "snowflake")
+    assert statement._parsed.find(exp.Table).catalog == expected.strip('"')
+    assert statement.format().endswith(f"{expected}.marts.orders")
+    assert {t.catalog for t in statement.tables} == {expected.strip('"')}
 
 
 def test_extract_tables_from_sql() -> None:
@@ -621,6 +692,18 @@ def test_extract_tables_show_tables_starrocks_catalog_schema() -> None:
     ) == {Table("tbl", "schema_a", "catalog_1")}
 
 
+@pytest.mark.parametrize("clause", ["DROP KEY k", "DROP CHECK c"])
+def test_starrocks_alter_table_drop_with_explicit_kind(clause: str) -> None:
+    """
+    sqlglot routes ``ALTER TABLE ... DROP KEY|CHECK`` through ``_parse_drop``
+    with an explicit ``kind``; the StarRocks override must accept it.
+    """
+    from superset.sql.dialects.starrocks import StarRocks
+
+    ast = sqlglot.parse_one(f"ALTER TABLE t {clause}", dialect=StarRocks)
+    assert ast.find(exp.Drop) is not None
+
+
 def test_extract_tables_show_create_table() -> None:
     """
     Test `SHOW CREATE TABLE`.
@@ -641,6 +724,38 @@ def test_format_show_tables() -> None:
         SQLScript("SHOW TABLES FROM s1 like '%order%'", "mysql").format()
         == "SHOW TABLES FROM s1 LIKE '%order%'"
     )
+
+
+@pytest.mark.parametrize("engine", ["doris", "pydoris"])
+@pytest.mark.parametrize(
+    "function,expected",
+    [
+        ("VAR_SAMP", "VAR_SAMP"),
+        ("VAR_POP", "VAR_POP"),
+        ("VARIANCE", "VAR_POP"),
+        ("STDDEV_SAMP", "STDDEV_SAMP"),
+        ("STDDEV_POP", "STDDEV_POP"),
+        ("STDDEV", "STDDEV_POP"),
+    ],
+)
+def test_format_doris_statistics(engine: str, function: str, expected: str) -> None:
+    """Both Doris URI names must preserve sample and population semantics."""
+    sql = f"SELECT {function.lower()}(v_double) FROM samples"  # noqa: S608
+
+    assert (
+        SQLScript(sql, engine).format()
+        == f"SELECT\n  {expected}(v_double)\nFROM samples"
+    )
+
+
+@pytest.mark.parametrize("engine", ["doris", "pydoris"])
+def test_doris_parses_quoted_identifiers(engine: str) -> None:
+    """Resolve backtick-quoted tables and columns for both Doris URI names."""
+    sql = "SELECT `sales amount` FROM `sales db`.`order details`"
+    statement = SQLStatement(sql, engine)
+
+    assert statement.tables == {Table("order details", schema="sales db")}
+    assert " ".join(statement.format().split()) == sql
 
 
 def test_format_no_dialect() -> None:
@@ -1029,7 +1144,7 @@ def test_extract_tables_cte_name_shared_with_table() -> None:
         "WITH orders AS (SELECT 1 AS amt, 'a' AS mth) "
         "SELECT * FROM cat..orders PIVOT(SUM(amt) FOR mth IN ('a'))",
         engine="snowflake",
-    ) == {Table("orders", None, "cat")}
+    ) == {Table("orders", None, "CAT")}
 
 
 def test_extract_tables_cte_reference_not_table() -> None:
@@ -1081,20 +1196,164 @@ def test_extract_tables_aliased_cte_does_not_hide_table() -> None:
     ) == {Table("other_table")}
 
 
-def test_extract_tables_cte_reference_over_reported() -> None:
-    """Test the two shapes that over-report a CTE reference as a table.
-
-    A spurious access check, not a missing one. Pinned so a change either way is meant.
+@pytest.mark.parametrize(
+    "sql, engine, expected",
+    [
+        # PostgreSQL folds both unquoted names, so `sales` reads the CTE
+        ("WITH Sales AS (SELECT 1 AS n) SELECT * FROM sales", "postgresql", set()),
+        ("WITH sales AS (SELECT 1 AS n) SELECT * FROM SALES", "postgresql", set()),
+        ('WITH "sales" AS (SELECT 1 AS n) SELECT * FROM Sales', "postgresql", set()),
+        ("WITH Sales AS (SELECT 1 AS n) SELECT * FROM sales", "snowflake", set()),
+        ('WITH "SALES" AS (SELECT 1 AS n) SELECT * FROM sales', "snowflake", set()),
+        ("WITH Sales AS (SELECT 1 AS n) SELECT * FROM sales", "oracle", set()),
+        (
+            "WITH RECURSIVE T(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM t) "
+            "SELECT * FROM t",
+            "postgresql",
+            set(),
+        ),
+        (
+            "SELECT * FROM (WITH Sales AS (SELECT 1 AS n) SELECT * FROM sales) AS x",
+            "postgresql",
+            set(),
+        ),
+        # a quoted name keeps its case, so the folded reference reads the table
+        (
+            'WITH "Sales" AS (SELECT 1 AS n) SELECT * FROM sales',
+            "postgresql",
+            {Table("sales")},
+        ),
+        (
+            'WITH "Sales" AS (SELECT 1 AS n) SELECT * FROM Sales',
+            "postgresql",
+            {Table("Sales")},
+        ),
+        (
+            'WITH sales AS (SELECT 1 AS n) SELECT * FROM "Sales"',
+            "postgresql",
+            {Table("Sales")},
+        ),
+        (
+            'WITH "Sales" AS (SELECT 1 AS n) SELECT * FROM sales',
+            "snowflake",
+            {Table("sales")},
+        ),
+        # a CTE body reads the table its CTE shadows
+        (
+            "WITH sales AS (SELECT * FROM sales) SELECT * FROM sales",
+            "postgresql",
+            {Table("sales")},
+        ),
+        # dialects whose case rules aren't fixed keep the exact match
+        (
+            "WITH Sales AS (SELECT 1 AS n) SELECT * FROM sales",
+            "mysql",
+            {Table("sales")},
+        ),
+        (
+            "WITH Sales AS (SELECT 1 AS n) SELECT * FROM sales",
+            "mssql",
+            {Table("sales")},
+        ),
+        (
+            "WITH Sales AS (SELECT 1 AS n) SELECT * FROM sales",
+            "bigquery",
+            {Table("sales")},
+        ),
+        ("WITH Sales AS (SELECT 1 AS n) SELECT * FROM sales", "base", {Table("sales")}),
+    ],
+)
+def test_extract_tables_cte_name_folding(
+    sql: str, engine: str, expected: set[Table]
+) -> None:
     """
-    # PostgreSQL resolves `foo` to the CTE; this reports the table.
-    assert extract_tables_from_sql("WITH Foo AS (SELECT 1 AS d) SELECT * FROM foo") == {
-        Table("foo")
-    }
-    # Legal under RECURSIVE: `q2` is the CTE declared below, not a table.
-    assert extract_tables_from_sql(
+    Test that a CTE reference matches its CTE by the name the engine resolves.
+
+    On an engine that folds unquoted identifiers, a reference differing from its
+    CTE's name only in case reads the CTE, and one matching a quoted CTE name only
+    as written reads a table.
+    """
+    assert extract_tables_from_sql(sql, engine) == expected
+    assert {
+        table
+        for statement in SQLScript(sql, engine).statements
+        for table in statement.tables
+    } == expected
+
+
+@pytest.mark.parametrize(
+    "sql, engine, expected",
+    [
+        # under RECURSIVE, `sales` is the CTE declared after `a`
+        (
+            "WITH RECURSIVE a AS (SELECT n FROM sales), sales AS (SELECT 1 AS n) "
+            "SELECT * FROM a",
+            "postgresql",
+            set(),
+        ),
+        (
+            "WITH RECURSIVE a AS (SELECT n FROM Sales), sales AS (SELECT 1 AS n) "
+            "SELECT * FROM a",
+            "postgresql",
+            set(),
+        ),
+        # also from a nested CTE body inside the recursive clause
+        (
+            "WITH RECURSIVE x AS (WITH y AS (SELECT * FROM sales) SELECT * FROM y), "
+            "sales AS (SELECT 1 AS n) SELECT * FROM x",
+            "postgresql",
+            set(),
+        ),
+        # without RECURSIVE a CTE only sees the ones before it
+        (
+            "WITH a AS (SELECT n FROM sales), sales AS (SELECT 1 AS n) SELECT * FROM a",
+            "postgresql",
+            {Table("sales")},
+        ),
+        # engines not known to resolve forward references keep reporting the table
+        (
+            "WITH RECURSIVE a AS (SELECT n FROM sales), sales AS (SELECT 1 AS n) "
+            "SELECT * FROM a",
+            "cockroachdb",
+            {Table("sales")},
+        ),
+        (
+            "WITH RECURSIVE a AS (SELECT n FROM sales), sales AS (SELECT 1 AS n) "
+            "SELECT * FROM a",
+            "mysql",
+            {Table("sales")},
+        ),
+    ],
+)
+def test_extract_tables_recursive_cte_forward_reference(
+    sql: str, engine: str, expected: set[Table]
+) -> None:
+    """
+    Test that a ``WITH RECURSIVE`` CTE body can read a CTE defined after it.
+    """
+    assert {
+        table
+        for statement in SQLScript(sql, engine).statements
+        for table in statement.tables
+    } == expected
+
+
+def test_extract_tables_forward_reference_needs_engine() -> None:
+    """
+    Test that the module-level extractor resolves forward references on request.
+    """
+    sql = (
         "WITH RECURSIVE q1 AS (SELECT key FROM q2), q2 AS (SELECT 1 AS key) "
         "SELECT * FROM q1"
-    ) == {Table("q2")}
+    )
+    assert extract_tables_from_sql(sql) == {Table("q2")}
+    statement = SQLScript(sql, "postgresql").statements[0]
+    assert (
+        extract_tables_from_statement(
+            statement._parsed, Dialects.POSTGRES, cte_forward_references=True
+        )
+        == set()
+    )
 
 
 def test_extract_tables_multistatement() -> None:
@@ -1335,6 +1594,101 @@ Events | take 100""",
         "kustokql",
     )
     assert query.get_settings() == {"querytrace": True}
+
+
+@pytest.mark.parametrize("engine", ["base", "sqlite", "postgresql", "mysql"])
+@pytest.mark.parametrize(
+    "comment",
+    [
+        "--",
+        "-- trailing comment",
+        "/* trailing comment */",
+        "/* trailing comment */ ;; -- c",
+        "/* trailing comment */ ; -- c",
+        "",
+    ],
+)
+@pytest.mark.parametrize("sql", ["SELECT 1;;", ";;SELECT 1;;;", "SELECT 2;;SELECT 1;;"])
+def test_sqlscript_trailing_comments_after_empty_statements(
+    engine: str, comment: str, sql: str
+) -> None:
+    """Ignore empty statements and preserve comments on the last real statement."""
+    script = SQLScript(f"{sql}\n{comment}", engine)
+
+    assert len(script.statements) == (2 if "SELECT 2" in sql else 1)
+    assert script.statements[-1].format(comments=False) == "SELECT\n  1"
+    # Bare "--" guards against crashes; only comments with text check preservation.
+    if "trailing comment" in comment:
+        formatted = script.statements[-1].format()
+        assert "trailing comment" in formatted
+        if "-- c" in comment:
+            assert formatted.index("trailing comment") < formatted.index("/* c */")
+        if len(script.statements) == 2:
+            assert "trailing comment" not in script.statements[0].format()
+
+
+@pytest.mark.parametrize("engine", ["base", "sqlite", "postgresql", "mysql"])
+@pytest.mark.parametrize(
+    "sql, expected_sql, expected_comments",
+    [
+        ("SELECT * FROM a;; /* x */ ;; -- c", ["SELECT\n  *\nFROM a"], [["x", "c"]]),
+        ("SELECT 1; /* x */ ; -- c", ["SELECT\n  1"], [["x", "c"]]),
+        (";; -- only comment", [], []),
+        ("-- only", [], []),
+        (";;", [], []),
+        ("", [], []),
+        (
+            "SELECT 1;;; /* x */ ;; SELECT 2",
+            ["SELECT\n  1", "SELECT\n  2"],
+            [["x"], []],
+        ),
+        (
+            ";; /* x */ ; /* y */ ; SELECT 1 /* z */",
+            ["SELECT\n  1"],
+            [["x", "y", "z"]],
+        ),
+        (
+            "SELECT 1; /* x */ ; /* y */ ; SELECT 2; /* z */ ; -- c",
+            ["SELECT\n  1", "SELECT\n  2"],
+            [["x", "y"], ["z", "c"]],
+        ),
+    ],
+)
+def test_sqlscript_comment_only_segments(
+    engine: str,
+    sql: str,
+    expected_sql: list[str],
+    expected_comments: list[list[str]],
+) -> None:
+    """Keep real statements and preserve each comment's statement and order."""
+    statements = SQLScript(sql, engine).statements
+
+    # Some engines/drivers reject comment-only queries (e.g. PostgreSQL/psycopg2).
+    # Semicolon nodes are truthy, so split_script's truthiness check retains them.
+    assert not any(
+        isinstance(statement._parsed, exp.Semicolon) for statement in statements
+    )
+    assert [
+        statement.format(comments=False) for statement in statements
+    ] == expected_sql
+    for statement, comments in zip(statements, expected_comments, strict=True):
+        formatted = statement.format()
+        assert re.findall(r"/\*\s*(.*?)\s*\*/", formatted) == comments
+
+
+@pytest.mark.parametrize("engine", ["base", "unknown-engine"])
+def test_sqlscript_comment_only_segments_with_mysql_fallback(engine: str) -> None:
+    """Normalize comment-only segments after falling back to the MySQL parser."""
+    statements = SQLScript(
+        "SELECT * FROM `a`;; /* x */ ; SELECT 2; -- c", engine
+    ).statements
+
+    assert [statement.format(comments=False) for statement in statements] == [
+        'SELECT\n  *\nFROM "a"',
+        "SELECT\n  2",
+    ]
+    assert re.findall(r"/\*\s*(.*?)\s*\*/", statements[0].format()) == ["x"]
+    assert re.findall(r"/\*\s*(.*?)\s*\*/", statements[1].format()) == ["c"]
 
 
 def test_sqlscript_format_preserves_optimizer_hint_block() -> None:
@@ -1685,6 +2039,23 @@ on $left.Day1 == $right.Day
             """,
             ],
         ),
+        # text preceding a multi-line string literal must be kept
+        (
+            "print x = ```a;b```",
+            ["print x = ```a;b```"],
+        ),
+        (
+            "T | where Name == ```O'Brien``` | take 10; print 2",
+            ["T | where Name == ```O'Brien``` | take 10", " print 2"],
+        ),
+        (
+            "print ```a``````b;c```; print 2",
+            ["print ```a``````b;c```", " print 2"],
+        ),
+        (
+            "print ``````; print 2",
+            ["print ``````", " print 2"],
+        ),
     ],
 )
 def test_split_kql(kql: str, expected: list[str]) -> None:
@@ -1847,6 +2218,61 @@ def test_druid_parses_json_value_returning(sql: str) -> None:
 
 
 @pytest.mark.parametrize(
+    "path",
+    [
+        "'$.a'",
+        "CONCAT('$.', d)",
+    ],
+)
+def test_postgres_parses_json_value_returning(path: str) -> None:
+    """
+    Regression for #36954: the same ``JSON_VALUE ... RETURNING <type>`` clause
+    failed for Postgres with "Error parsing near 'returning'". sqlglot parses it
+    for the Postgres dialect since 30.23.0 and keeps the JSON path as written, so
+    this pins both against a future upgrade.
+    """
+    sql = f"SELECT JSON_VALUE(h, {path} RETURNING BIGINT) AS x FROM t"  # noqa: S608
+    formatted = SQLScript(sql, "postgresql").format()
+    assert f"JSON_VALUE(h, {path} RETURNING BIGINT)" in formatted
+
+
+@pytest.mark.parametrize(
+    "operator",
+    [
+        "MATCH",
+        "MATCH_ANY",
+        "MATCH_ALL",
+        "MATCH_PHRASE",
+        "MATCH_PHRASE_PREFIX",
+        "MATCH_PHRASE_EDGE",
+        "MATCH_REGEXP",
+    ],
+)
+@pytest.mark.parametrize("engine", ["doris", "pydoris"])
+def test_doris_parses_full_text_search_operators(operator: str, engine: str) -> None:
+    """
+    Regression for #36770: Doris full-text search operators failed in SQL Lab
+    with "Invalid expression / Unexpected token". sqlglot parses them for the
+    Doris dialect since 30.23.0, so this pins them against a future upgrade.
+    """
+    sql = f"SELECT * FROM t WHERE c {operator} 'word1 word2'"  # noqa: S608
+    assert f"c {operator} 'word1 word2'" in SQLScript(sql, engine).format()
+
+
+@pytest.mark.parametrize("engine", ["doris", "pydoris"])
+def test_doris_parses_match_with_analyzer(engine: str) -> None:
+    """
+    Doris also takes a parenthesized operand and ``USING ANALYZER`` after it.
+    """
+    sql = "SELECT * FROM t WHERE c NOT MATCH_ANY ('x') USING ANALYZER 'standard'"
+    formatted = SQLScript(sql, engine).format()
+    assert re.search(
+        r"NOT c MATCH_ANY\s*\(\s*'x'\s*\)\s*USING ANALYZER 'standard'",
+        formatted,
+    )
+
+
+@pytest.mark.parametrize(
     "engine",
     ["oracle", "postgresql", "trino", "presto", "hive", "base"],
 )
@@ -1947,7 +2373,6 @@ def test_custom_dialect(app: None) -> None:
 @pytest.mark.parametrize(
     "engine",
     [
-        "ascend",
         "awsathena",
         "base",
         "bigquery",
@@ -2069,6 +2494,90 @@ def test_is_mutating_fails_closed_on_gate_blind_spots(sql: str, engine: str) -> 
     assert SQLStatement(sql, engine).is_mutating()
 
 
+@pytest.mark.parametrize(
+    "sql, engine",
+    [
+        # Write forms that fall back to an opaque command on other dialects.
+        ("TRUNCATE TABLE t DROP STORAGE", "oracle"),
+        ("TRUNCATE TABLE t REUSE STORAGE", "oracle"),
+        ("TRUNCATE ALL TABLES FROM db", "clickhouse"),
+        ("EXCHANGE TABLES a AND b", "clickhouse"),
+        ("ATTACH TABLE t", "clickhouse"),
+        ("OPTIMIZE TABLE t FINAL DEDUPLICATE", "clickhouse"),
+        ("MSCK REPAIR TABLE t", "hive"),
+    ],
+)
+def test_has_mutation_opaque_command_writes(sql: str, engine: str) -> None:
+    """
+    A statement sqlglot cannot model is sent to the database as written, so the
+    read-only check must not treat it as a read when it carries a write.
+    """
+    assert SQLScript(sql, engine).has_mutation()
+
+
+@pytest.mark.parametrize(
+    "engine, sql, node",
+    [
+        ("oracle", "TRUNCATE TABLE t DROP STORAGE", exp.Command),
+        ("clickhouse", "TRUNCATE ALL TABLES FROM db", exp.Command),
+        ("clickhouse", "EXCHANGE TABLES a AND b", exp.Command),
+        ("clickhouse", "ATTACH TABLE t", exp.Command),
+        ("clickhouse", "DETACH TABLE t", exp.Detach),
+        ("clickhouse", "OPTIMIZE TABLE t FINAL DEDUPLICATE", exp.Command),
+        ("mysql", "OPTIMIZE TABLE t", exp.Command),
+        ("snowflake", "UNDROP TABLE t", exp.Undrop),
+        ("hive", "MSCK REPAIR TABLE t", exp.Command),
+        ("spark", "MSCK REPAIR TABLE t", exp.Command),
+        ("mysql", "LOCK TABLES t WRITE", exp.Command),
+        ("mysql", "UNLOCK TABLES", exp.Command),
+    ],
+)
+def test_is_mutating_command_heads_per_dialect(
+    engine: str, sql: str, node: type[exp.Expression]
+) -> None:
+    """
+    Each example in the comment on the table-level heads of
+    ``_MUTATING_COMMAND_NAMES`` parses to the node it names on its dialect and
+    is classified as mutating.
+    """
+    statement = SQLStatement(sql, engine)
+    assert type(statement._parsed) is node
+    assert statement.is_mutating()
+
+
+@pytest.mark.parametrize(
+    "engine, sql",
+    [
+        ("clickhouse", "UNDROP TABLE t"),
+        ("oracle", "PURGE TABLE t"),
+    ],
+)
+def test_command_heads_without_command_form(engine: str, sql: str) -> None:
+    """
+    UNDROP on ClickHouse and PURGE on Oracle do not parse in the pinned
+    sqlglot, so they raise a parse error rather than reaching the Command
+    fallback. If a sqlglot upgrade makes this fail, the statement now parses:
+    replace the case with an assertion that it is classified as mutating.
+    """
+    with pytest.raises(SupersetParseError):
+        SQLStatement(sql, engine)
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "SELECT TOP 10 * FROM t",
+        "SET NOCOUNT ON",
+        "DECLARE @x INT",
+        "WITH c AS (SELECT 1 AS a) SELECT a FROM c",
+        "SELECT * FROM t WITH (NOLOCK)",
+    ],
+)
+def test_has_mutation_tsql_reads(sql: str) -> None:
+    """T-SQL reads that sqlglot models are still reads."""
+    assert not SQLScript(sql, "mssql").has_mutation()
+
+
 @pytest.mark.parametrize("engine", ["mysql", "sqlite"])
 def test_is_mutating_replace_function_is_read(engine: str) -> None:
     """The REPLACE() string function inside a SELECT is a read; only the
@@ -2076,6 +2585,146 @@ def test_is_mutating_replace_function_is_read(engine: str) -> None:
     assert not SQLStatement(
         "SELECT REPLACE(name, 'a', 'b') FROM t", engine
     ).is_mutating()
+
+
+@pytest.mark.parametrize(
+    "sql, engine, expected",
+    [
+        # Keyword-only commands that parse as a bare column or alias.
+        ("SHUTDOWN", "mysql", True),
+        ("RESTART", "mysql", True),
+        ("FLUSH PRIVILEGES", "mysql", True),
+        ("FLUSH TABLES", "mysql", True),
+        ("RESET MASTER", "mysql", True),
+        ("CHECKPOINT", "postgresql", True),
+        ("LISTEN channel", "postgresql", True),
+        ("NOTIFY channel", "postgresql", True),
+        ("UNLISTEN channel", "postgresql", True),
+        ("CLUSTER t", "postgresql", True),
+        ("DISCARD ALL", "postgresql", True),
+        ("CHECKPOINT", "mssql", True),
+        ("SHUTDOWN", "mssql", True),
+        ("RECONFIGURE", "mssql", True),
+        ("DBCC FREEPROCCACHE", "mssql", True),
+        ("PURGE RECYCLEBIN", "oracle", True),
+        ("PURGE DBA_RECYCLEBIN", "oracle", True),
+        ("UNLOCK INSTANCE", "mysql", True),
+        ("CHECKPOINT", "snowflake", True),
+        ("CHECKPOINT", "duckdb", True),
+        # Commands that already fall back to exp.Command keep their result.
+        ("VACUUM t", "postgresql", True),
+        ("VACUUM", "sqlite", True),
+        # Queries and introspection statements stay non-mutating.
+        ("SELECT 1", "mysql", False),
+        ("SELECT col FROM t", "postgresql", False),
+        ("SELECT col AS alias FROM t", "postgresql", False),
+        ("WITH c AS (SELECT 1) SELECT * FROM c", "postgresql", False),
+        ("TABLE t", "postgresql", False),
+        ("VALUES (1)", "postgresql", False),
+        ("SHOW TABLES", "mysql", False),
+        ("SHOW search_path", "postgresql", False),
+        ("SHOW TABLES", "snowflake", False),
+        ("DESCRIBE t", "mysql", False),
+        ("DESCRIBE TABLE t", "snowflake", False),
+        ("EXPLAIN SELECT 1", "mysql", False),
+        ("EXPLAIN SELECT 1", "postgresql", False),
+        ("SELECT 1", "mssql", False),
+        ("PRAGMA database_list", "duckdb", False),
+    ],
+)
+def test_is_mutating_keyword_only_statements(
+    sql: str, engine: str, expected: bool
+) -> None:
+    """
+    A statement whose top-level expression is a bare identifier or alias
+    (e.g. ``CHECKPOINT``, ``FLUSH PRIVILEGES``) is a command, not a query, so
+    `is_mutating` classifies it as mutating. Queries keep their classification.
+    """
+    assert SQLStatement(sql, engine).is_mutating() is expected
+
+
+@pytest.mark.parametrize(
+    "sql, engine",
+    [
+        ("MOVE c", "postgresql"),
+        ("CLOSE c", "postgresql"),
+        ("DEALLOCATE x", "postgresql"),
+        ("HELP 'contents'", "mysql"),
+        ("XA RECOVER", "mysql"),
+        ("EXISTS t", "clickhouse"),
+    ],
+)
+def test_is_mutating_keyword_only_reads_are_mutating(sql: str, engine: str) -> None:
+    """
+    These statements only read, but they are keyword-only and get the same
+    treatment as other commands. This is intended: keyword-only statements are
+    treated as commands and fail closed, so don't "fix" these to non-mutating.
+    """
+    assert SQLStatement(sql, engine).is_mutating() is True
+
+
+@pytest.mark.parametrize("engine", ["hive", "spark"])
+def test_load_data_target_table_is_extracted(engine: str) -> None:
+    """
+    `LOAD DATA ... INTO TABLE <t>` (Hive/Spark) writes rows into its target
+    table but builds no SELECT scope, so the target table has to be read
+    directly off the node for the per-table extraction to see it.
+    """
+    assert SQLStatement("LOAD DATA INPATH '/tmp/x' INTO TABLE t", engine).tables == {
+        Table("t")
+    }
+    assert SQLStatement(
+        "LOAD DATA LOCAL INPATH '/tmp/x' OVERWRITE INTO TABLE db.t", engine
+    ).tables == {Table("t", "db")}
+
+
+@pytest.mark.parametrize("engine", ["hive", "spark"])
+def test_load_data_is_mutating(engine: str) -> None:
+    """
+    `LOAD DATA ... INTO TABLE` is a structured node, not an opaque command, so
+    the classifier recognizes it as a table-writing statement directly.
+    """
+    assert SQLStatement("LOAD DATA INPATH '/tmp/x' INTO TABLE t", engine).is_mutating()
+
+
+def test_import_database_pragma_is_mutating() -> None:
+    """
+    DuckDB `PRAGMA import_database('<dir>')` replays `EXPORT DATABASE` scripts,
+    writing tables into the current database, so it is classified as a
+    table-writing statement. A read-only pragma keeps its read classification.
+    """
+    assert SQLStatement("PRAGMA import_database('/tmp/db')", "duckdb").is_mutating()
+    assert not SQLStatement("PRAGMA database_list", "duckdb").is_mutating()
+
+
+def test_copy_database_pragma_is_mutating() -> None:
+    """
+    DuckDB `PRAGMA copy_database(src, dst)` copies the tables and data of one
+    attached database into another, so it is classified as a table-writing
+    statement alongside `import_database`.
+    """
+    assert SQLStatement("PRAGMA copy_database(src_db, dst_db)", "duckdb").is_mutating()
+
+
+def test_read_only_pragmas_stay_read() -> None:
+    """
+    The pragma name is what classifies it, not the node type. A bare read-only
+    pragma (`database_list`) and an argument-taking read-only pragma
+    (`table_info('t')`, which parses to the same `exp.Anonymous` body as the
+    write pragmas) both keep their read classification.
+    """
+    assert not SQLStatement("PRAGMA database_list", "duckdb").is_mutating()
+    assert not SQLStatement("PRAGMA table_info('t')", "duckdb").is_mutating()
+
+
+def test_plain_select_stays_read_and_table_correct() -> None:
+    """
+    A plain `SELECT` keeps its read classification and single-table extraction
+    alongside the added statement forms.
+    """
+    statement = SQLStatement("SELECT * FROM t", "hive")
+    assert statement.tables == {Table("t")}
+    assert not statement.is_mutating()
 
 
 @pytest.mark.parametrize(
@@ -2289,6 +2938,41 @@ def test_is_mutating_anonymous_block(sql: str, expected: bool) -> None:
         ("SELECT nextval('public.my_seq')", True),
         # currval() only reads the session's last value, so it is not mutating.
         ("SELECT currval('public.my_seq')", False),
+        # dblink functions that open remote connections or dispatch async writes.
+        ("SELECT dblink_exec('host=h dbname=d', 'DELETE FROM t')", True),
+        ("SELECT dblink_connect('myconn', 'host=h dbname=d')", True),
+        ("SELECT dblink_connect_u('myconn', 'host=h dbname=d')", True),
+        ("SELECT dblink_send_query('myconn', 'DELETE FROM t')", True),
+        ("SELECT * FROM dblink('host=h dbname=d', 'SELECT 1') AS t(c int)", True),
+        # pg_* state-mutating functions callable via SELECT.
+        ("SELECT pg_cancel_backend(1234)", True),
+        ("SELECT pg_reload_conf()", True),
+        ("SELECT pg_stat_reset()", True),
+        ("SELECT pg_switch_wal()", True),
+        ("SELECT pg_logical_emit_message(true, 'channel', 'msg')", True),
+        ("SELECT pg_create_restore_point('rp1')", True),
+        ("SELECT pg_drop_replication_slot('slot1')", True),
+        ("SELECT pg_rotate_logfile()", True),
+        # pg_terminate_backend ends another session outright (same class as
+        # pg_cancel_backend).
+        ("SELECT pg_terminate_backend(1234)", True),
+        # Advisory-lock functions acquire or release a server-side lock that
+        # outlives the statement and every other session can observe, so the
+        # call changes shared state despite reading like a boolean probe.
+        ("SELECT pg_advisory_lock(1)", True),
+        ("SELECT pg_advisory_lock_shared(1)", True),
+        ("SELECT pg_advisory_unlock(1)", True),
+        ("SELECT pg_advisory_unlock_shared(1)", True),
+        ("SELECT pg_advisory_unlock_all()", True),
+        ("SELECT pg_advisory_xact_lock(1)", True),
+        ("SELECT pg_advisory_xact_lock_shared(1)", True),
+        ("SELECT pg_try_advisory_lock(1)", True),
+        ("SELECT pg_try_advisory_lock_shared(1)", True),
+        ("SELECT pg_try_advisory_xact_lock(1)", True),
+        ("SELECT pg_try_advisory_xact_lock_shared(1)", True),
+        # pg_notify delivers a notification to every session LISTENing on the
+        # channel, so it changes shared state despite reading like a SELECT.
+        ("SELECT pg_notify('channel', 'payload')", True),
         # Read-side large-object functions are intentionally NOT classified
         # as mutating here. They are still blocked via the function denylist
         # (see DISALLOWED_SQL_FUNCTIONS) but they do not write state.
@@ -2385,6 +3069,257 @@ def test_is_mutating_function_names_scoped_to_postgres(engine: str, sql: str) ->
 
 
 @pytest.mark.parametrize(
+    "engine, sql",
+    [
+        # Server-wide and persisted system variables.
+        ("mysql", "SET GLOBAL max_connections = 100"),
+        ("mysql", "SET PERSIST max_connections = 100"),
+        ("mysql", "SET PERSIST_ONLY max_connections = 100"),
+        ("mysql", "SET @@GLOBAL.max_connections = 100"),
+        ("mysql", "SET @@persist.max_connections = 100"),
+        ("mysql", "SET @@PERSIST_ONLY.max_connections = 100"),
+        ("mysql", "SET SESSION sql_mode = '', GLOBAL max_connections = 100"),
+        ("mysql", "SET GLOBAL TRANSACTION READ ONLY"),
+        ("mysql", "SET GLOBAL TRANSACTION ISOLATION LEVEL READ COMMITTED"),
+        # Binary logging for the session.
+        ("mysql", "SET sql_log_bin = 0"),
+        ("mysql", "SET SESSION sql_log_bin = 0"),
+        ("mysql", "SET @@sql_log_bin = 0"),
+        ("mysql", "SET @@session.sql_log_bin = 0"),
+        # Replication control, matching STOP REPLICA / STOP SLAVE.
+        ("mysql", "START REPLICA"),
+        ("mysql", "START SLAVE"),
+        ("mysql", "START REPLICA SQL_THREAD"),
+        ("mysql", "START GROUP_REPLICATION"),
+        # Table locks and named locks.
+        ("mysql", "LOCK TABLES t WRITE"),
+        ("mysql", "LOCK TABLES t READ, u WRITE"),
+        ("mysql", "UNLOCK TABLES"),
+        ("mysql", "SELECT GET_LOCK('x', 0)"),
+        ("mysql", "SELECT RELEASE_LOCK('x')"),
+        ("mysql", "SELECT RELEASE_ALL_LOCKS()"),
+        ("mariadb", "SELECT GET_LOCK('x', 0)"),
+        # Query and session control.
+        ("snowflake", "SELECT SYSTEM$CANCEL_QUERY('abc')"),
+        ("snowflake", "SELECT SYSTEM$ABORT_SESSION(123)"),
+        ("snowflake", "SELECT SYSTEM$CANCEL_ALL_QUERIES(123)"),
+        ("snowflake", "SELECT system$cancel_query('abc')"),
+        # Sequence advance.
+        ("snowflake", "SELECT s.nextval"),
+        ("snowflake", "SELECT seq1.NEXTVAL, a FROM t"),
+        ("snowflake", "SELECT db.sch.s.nextval"),
+        ("snowflake", "INSERT INTO t SELECT s.nextval"),
+        ("snowflake", "SELECT * FROM TABLE(GETNEXTVAL(seq1)) s"),
+        # A sequence next to a subquery, CTE or table of another name, or one
+        # whose columns do not include that name.
+        ("snowflake", "SELECT s.nextval FROM (SELECT 1 AS nextval) t"),
+        ("snowflake", "WITH t AS (SELECT 1 AS nextval) SELECT s.nextval FROM t"),
+        ("snowflake", "WITH t AS (SELECT 1 AS nextval) SELECT t.nextval FROM t AS u"),
+        ("snowflake", "SELECT t.nextval FROM (SELECT 1 AS a) t"),
+        ("snowflake", "SELECT t.nextval FROM (SELECT 1 AS nextval) t(a)"),
+        ("snowflake", "WITH t(a) AS (SELECT 1 AS nextval) SELECT t.nextval FROM t"),
+        ("snowflake", 'SELECT t.nextval FROM (SELECT 1 AS "nextval") t'),
+        ("snowflake", "SELECT * FROM a, LATERAL (SELECT s.nextval) q"),
+        (
+            "snowflake",
+            'WITH "t" AS (SELECT 1 AS nextval), T AS (SELECT 2 AS a) '
+            "SELECT s.nextval FROM t AS s",
+        ),
+        (
+            "snowflake",
+            "WITH RECURSIVE q(a, n) AS (SELECT 1 AS nextval, 1 UNION ALL "
+            "SELECT s.nextval, n + 1 FROM q AS s WHERE n < 2) SELECT * FROM q",
+        ),
+        (
+            "snowflake",
+            "WITH q AS (SELECT 1 AS nextval) "
+            "SELECT s.nextval FROM q AS s UNPIVOT (v FOR n IN (nextval))",
+        ),
+        (
+            "snowflake",
+            "WITH q AS (SELECT 1 AS nextval, 2 AS k) "
+            "SELECT s.nextval FROM q AS s PIVOT (SUM(nextval) FOR k IN (2))",
+        ),
+        (
+            "snowflake",
+            "SELECT t.nextval FROM (SELECT 1 AS a) t "
+            'CROSS JOIN (SELECT 2 AS nextval) "t"',
+        ),
+        (
+            "snowflake",
+            "SELECT t.nextval FROM (SELECT 1 AS nextval) t "
+            "CROSS JOIN (SELECT 2 AS a) T",
+        ),
+        (
+            "snowflake",
+            "WITH t AS (SELECT 1 AS nextval) "
+            "SELECT (WITH T AS (SELECT 1 AS a) SELECT s.nextval FROM t s)",
+        ),
+        (
+            "snowflake",
+            "WITH t AS (SELECT 1 AS nextval) SELECT s.nextval FROM db..t AS s",
+        ),
+        (
+            "snowflake",
+            "WITH t AS (SELECT 1 AS nextval) SELECT s.nextval FROM db.sch.t AS s",
+        ),
+        (
+            "snowflake",
+            "SELECT t.nextval FROM (SELECT 1 AS nextval) t MATCH_RECOGNIZE ("
+            "MEASURES MATCH_NUMBER() AS n ONE ROW PER MATCH "
+            "PATTERN (A) DEFINE A AS TRUE)",
+        ),
+        (
+            "snowflake",
+            "WITH t AS (SELECT 1 AS a), t AS (SELECT 2 AS nextval) "
+            "SELECT t.nextval FROM t",
+        ),
+        (
+            "snowflake",
+            "SELECT t.nextval /* sqlglot.meta case_sensitive */ "
+            'FROM (SELECT 1 AS nextval) "t"',
+        ),
+        (
+            "snowflake",
+            "WITH t AS (SELECT 1 AS nextval) SELECT s.nextval FROM IDENTIFIER($t) AS s",
+        ),
+        (
+            "snowflake",
+            'WITH "@T" AS (SELECT 1 AS nextval) SELECT s.nextval FROM @t AS s',
+        ),
+        ("snowflake", "SELECT t.nextval FROM (SELECT * FROM x) t"),
+        ("snowflake", "SELECT t.nextval FROM (SELECT s.nextval) t"),
+        ("snowflake", "SELECT db.sch.t.nextval FROM (SELECT 1 AS nextval) t"),
+        ("snowflake", "SELECT (SELECT s.nextval) FROM (SELECT 1 AS nextval) t"),
+        # Role switches.
+        ("snowflake", "USE ROLE admin"),
+        ("snowflake", "USE SECONDARY ROLES ALL"),
+        ("snowflake", "USE SECONDARY ROLES NONE"),
+        # Restores a dropped object.
+        ("snowflake", "UNDROP TABLE t"),
+        ("snowflake", "UNDROP SCHEMA s"),
+        ("snowflake", "UNDROP DATABASE d"),
+    ],
+)
+def test_is_mutating_server_and_session_commands(engine: str, sql: str) -> None:
+    """
+    Statements that change server configuration, replication, locks, sequences,
+    other sessions or the session role are classified as mutating.
+    """
+    assert SQLScript(sql, engine).has_mutation() is True
+
+
+def test_snowflake_nextval_column_subquery_defined_elsewhere(
+    mocker: MockerFixture,
+) -> None:
+    """
+    A subquery source whose query is not the one aliased in the FROM clause is
+    left as a sequence reference.
+    """
+    scope = build_scope(
+        parse_one("SELECT S.NEXTVAL FROM (SELECT 1 AS NEXTVAL) AS S", "snowflake")
+    )
+    other = build_scope(
+        parse_one("SELECT X.NEXTVAL FROM (SELECT 1 AS NEXTVAL) AS X", "snowflake")
+    )
+    assert scope is not None
+    assert other is not None
+    column = scope.expression.find(exp.Column)
+    assert _is_snowflake_nextval_column(column, scope)
+
+    node, _ = scope.selected_sources["S"]
+    _, source = other.selected_sources["X"]
+    mocker.patch.object(
+        Scope,
+        "selected_sources",
+        new_callable=mocker.PropertyMock,
+        return_value={"S": (node, source)},
+    )
+    assert not _is_snowflake_nextval_column(column, scope)
+
+
+@pytest.mark.parametrize(
+    "engine, sql",
+    [
+        ("mysql", "SELECT 1"),
+        ("mysql", "SELECT a FROM t"),
+        ("mysql", "SET @v = 1"),
+        ("mysql", "SET NAMES utf8"),
+        ("mysql", "SET SESSION sql_mode = ''"),
+        ("mysql", "SET @@session.sql_mode = ''"),
+        ("mysql", "SET time_zone = '+00:00'"),
+        ("mysql", "START TRANSACTION"),
+        ("mysql", "SELECT IS_FREE_LOCK('x')"),
+        ("mysql", "SELECT get_lock FROM t"),
+        ("mysql", "START TRANSACTION READ ONLY"),
+        ("postgresql", "SELECT get_lock('x', 0)"),
+        ("snowflake", "SELECT SYSTEM$LAST_CHANGE_COMMIT_TIME('t')"),
+        ("snowflake", "SELECT SYSTEM$TYPEOF(1)"),
+        ("snowflake", "SELECT a FROM t"),
+        ("snowflake", "SELECT nextval FROM t"),
+        ("snowflake", 'SELECT t."nextval" FROM (SELECT 1 AS "nextval") t'),
+        ("snowflake", "SET sql_log_bin = 0"),
+        ("postgresql", "SET myapp.sql_log_bin = '0'"),
+        ("mysql", "SET TRANSACTION READ ONLY"),
+        ("mysql", "SET SESSION TRANSACTION ISOLATION LEVEL READ COMMITTED"),
+        ("snowflake", "USE DATABASE d"),
+        ("snowflake", "USE WAREHOUSE w"),
+        ("snowflake", "USE SCHEMA d.s"),
+        ("trino", "SELECT system$cancel_query('abc')"),
+        ("postgresql", "SELECT s.nextval FROM s"),
+    ],
+)
+def test_is_mutating_server_and_session_command_reads(engine: str, sql: str) -> None:
+    """
+    Reads next to those statements, and the same names on other engines, stay
+    non-mutating.
+    """
+    assert SQLScript(sql, engine).has_mutation() is False
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "SELECT t.NEXTVAL FROM (SELECT 1 AS NEXTVAL) t",
+        "SELECT t.nextval FROM (SELECT 1 AS nextval) t",
+        "SELECT t.nextval FROM (SELECT 1 AS nextval) AS t",
+        "WITH t AS (SELECT 1 AS NEXTVAL) SELECT t.NEXTVAL FROM t",
+        "WITH t AS (SELECT 1 AS nextval) SELECT u.nextval FROM t AS u",
+        'SELECT t.nextval FROM (SELECT 1 AS "NEXTVAL") t',
+        'SELECT "T".nextval FROM (SELECT a AS nextval FROM x) t',
+        "SELECT t.nextval, t.a FROM (SELECT nextval, a FROM x) t JOIN y ON y.a = t.a",
+        "SELECT t.nextval FROM (SELECT 1 AS nextval UNION ALL SELECT 2) t",
+        "WITH t AS (SELECT 1 AS nextval UNION ALL SELECT 2) SELECT t.nextval FROM t",
+        "WITH t AS (SELECT 1 AS nextval) SELECT T.nextval FROM T",
+        "WITH t AS (SELECT 1 AS nextval, 2 AS a) "
+        "SELECT t.nextval FROM t JOIN y ON y.a = t.a WHERE t.nextval > 0",
+        'WITH "t" AS (SELECT 1 AS nextval) SELECT "t".nextval FROM "t"',
+        'SELECT t.nextval FROM (SELECT 1 AS nextval) t CROSS JOIN (SELECT 2 AS a) "t"',
+    ],
+)
+def test_is_mutating_snowflake_nextval_column_of_subquery(sql: str) -> None:
+    """
+    A column named NEXTVAL that a subquery or CTE returns is an ordinary
+    column when it is read through that source's name.
+    """
+    assert SQLScript(sql, "snowflake").has_mutation() is False
+
+
+@pytest.mark.parametrize(
+    "engine, sql",
+    [
+        ("postgresql", "SELECT pg_advisory_lock(1)"),
+        ("postgresql", "SELECT nextval('s')"),
+    ],
+)
+def test_is_mutating_postgres_lock_and_sequence(engine: str, sql: str) -> None:
+    """
+    The PostgreSQL lock and sequence functions keep their classification.
+    """
+    assert SQLScript(sql, engine).has_mutation() is True
+
+
+@pytest.mark.parametrize(
     "sql, expected",
     [
         # PostgreSQL constructs that sqlglot parses as opaque exp.Command.
@@ -2445,6 +3380,43 @@ def test_is_mutating_postgres_command_constructs(sql: str, expected: bool) -> No
 
 
 @pytest.mark.parametrize(
+    "sql, engine, expected",
+    [
+        # Extension/loader statement heads that bring code or files into the
+        # engine rather than reading data. ADD JAR/FILE/ARCHIVE (Hive/Spark)
+        # register an artefact with the cluster; sqlglot has no structured
+        # node for them, so they fall back to an opaque exp.Command whose
+        # head keyword is "ADD". INSTALL (DuckDB) fetches an extension into
+        # the local extension directory and parses as a structured
+        # exp.Install. LOAD (DuckDB) activates an installed extension and
+        # falls back to an exp.Command with head "LOAD". None have a
+        # read-only form, so each is classified as mutating, consistent with
+        # the other opaque-command heads.
+        ("ADD JAR '/tmp/udf.jar'", "hive", True),
+        ("ADD FILE '/tmp/dict.txt'", "hive", True),
+        ("ADD ARCHIVE '/tmp/bundle.tgz'", "hive", True),
+        ("ADD JAR '/tmp/udf.jar'", "spark", True),
+        ("INSTALL httpfs", "duckdb", True),
+        ("LOAD httpfs", "duckdb", True),
+        # Negative controls: an ordinary read and an ALTER ... ADD COLUMN
+        # (which parses as a structured exp.Alter, already mutating as DDL)
+        # confirm the "ADD" head match does not widen to benign statements.
+        ("SELECT 1", "duckdb", False),
+        ("SELECT 1 FROM t", "hive", False),
+    ],
+)
+def test_is_mutating_extension_load_statements(
+    sql: str, engine: str, expected: bool
+) -> None:
+    """
+    Extension/loader statement heads (ADD JAR/FILE/ARCHIVE, INSTALL, LOAD)
+    load code or files into the engine instead of reading data, so
+    `is_mutating` classifies them alongside the other opaque-command heads.
+    """
+    assert SQLStatement(sql, engine).is_mutating() == expected
+
+
+@pytest.mark.parametrize(
     "sql, engine, functions, expected",
     [
         # MySQL `@@<name>` syntax parses as exp.SessionParameter, which is
@@ -2482,6 +3454,238 @@ def test_check_functions_present_session_parameter(
     `SELECT @@version` / `SELECT @@hostname` in MySQL.
     """
     assert SQLScript(sql, engine).check_functions_present(functions) == expected
+
+
+@pytest.mark.parametrize(
+    "sql, engine, functions, expected",
+    [
+        # Postgres evaluates bare ``user`` and ``current_role`` as
+        # ``current_user``; sqlglot parses them as column references.
+        ("SELECT user", "postgresql", {"current_user"}, {"current_user"}),
+        ("SELECT user", "postgresql", {"user"}, {"user"}),
+        ("SELECT USER FROM t", "postgresql", {"current_user"}, {"current_user"}),
+        (
+            "SELECT 1 FROM t WHERE owner = user",
+            "postgresql",
+            {"current_user"},
+            {"current_user"},
+        ),
+        ("SELECT current_role", "postgresql", {"current_user"}, {"current_user"}),
+        # Forms sqlglot already parses as function nodes keep matching.
+        ("SELECT current_user", "postgresql", {"current_user"}, {"current_user"}),
+        ("SELECT session_user", "postgresql", {"session_user"}, {"session_user"}),
+        ("SELECT CURRENT_USER()", "mysql", {"current_user"}, {"current_user"}),
+        # T-SQL ``USER`` is equivalent to ``USER_NAME()``.
+        ("SELECT user", "mssql", {"user_name"}, {"user_name"}),
+        ("SELECT user FROM dual", "oracle", {"user"}, {"user"}),
+        # Quoted or qualified references are columns, not functions.
+        ('SELECT "user" FROM t', "postgresql", {"current_user", "user"}, set()),
+        ("SELECT t.user FROM t", "postgresql", {"current_user", "user"}, set()),
+        ('SELECT "current_role" FROM t', "postgresql", {"current_user"}, set()),
+        ("SELECT [user] FROM t", "mssql", {"user_name"}, set()),
+        # Similarly named identifiers do not match.
+        ("SELECT user_id, username FROM t", "postgresql", {"current_user"}, set()),
+        # MySQL requires parentheses for USER(), so a bare ``user`` is a column.
+        ("SELECT user FROM t", "mysql", {"user"}, set()),
+        ("SELECT `user` FROM t", "mysql", {"user"}, set()),
+        ("SELECT user()", "mysql", {"user"}, {"user"}),
+        # Statement forms are matched by their leading keyword.
+        ("KILL 123", "mysql", {"kill"}, {"kill"}),
+        ("KILL QUERY 123", "mysql", {"kill"}, {"kill"}),
+        ("KILL CONNECTION 123", "mysql", {"kill"}, {"kill"}),
+        ("SELECT 1; KILL 123", "mysql", {"kill"}, {"kill"}),
+        ("KILL 123", "mysql", {"sleep"}, set()),
+        ("VACUUM t", "postgresql", {"vacuum"}, {"vacuum"}),
+        ("VACUUM t", "postgresql", {"pg_sleep"}, set()),
+    ],
+)
+def test_get_disallowed_functions_niladic_and_statements(
+    sql: str, engine: str, functions: set[str], expected: set[str]
+) -> None:
+    """
+    Niladic functions written without parentheses and statement forms such as
+    ``KILL`` are matched against the configured function names.
+    """
+    assert SQLScript(sql, engine).get_disallowed_functions(functions) == expected
+
+
+@pytest.mark.parametrize(
+    "sql, functions, expected",
+    [
+        # A package-qualified call parses as an `exp.Anonymous` leaf (`REQUEST`)
+        # under an `exp.Dot` carrying the package identifier. The walk also
+        # records the package token, so a denylist naming the package matches.
+        (
+            "SELECT UTL_HTTP.REQUEST('http://x') FROM dual",
+            {"utl_http"},
+            {"utl_http"},
+        ),
+        # Case-insensitivity holds for the package token too.
+        (
+            "SELECT utl_http.request('http://x') FROM dual",
+            {"utl_http"},
+            {"utl_http"},
+        ),
+        # A schema-qualified package call (`SYS.UTL_HTTP.REQUEST`) still records
+        # the immediate package token.
+        (
+            "SELECT SYS.UTL_HTTP.REQUEST('x') FROM dual",
+            {"utl_http"},
+            {"utl_http"},
+        ),
+        # The dotted `package.function` form is recorded as well, so a denylist
+        # may target a single function in the package rather than all of it.
+        (
+            "SELECT UTL_HTTP.REQUEST('x') FROM dual",
+            {"utl_http.request"},
+            {"utl_http.request"},
+        ),
+        # The leaf name is still recorded alongside the package token, so a
+        # denylist naming the bare function keeps matching (existing behavior).
+        (
+            "SELECT UTL_FILE.FOPEN('d', 'f', 'r') FROM dual",
+            {"fopen"},
+            {"fopen"},
+        ),
+        # A database link is folded into the dot chain by the parser; the
+        # chain is cut at the `@` so the package and function still match.
+        (
+            "SELECT UTL_HTTP.REQUEST@lnk('http://x') FROM dual",
+            {"utl_http", "utl_http.request", "request"},
+            {"utl_http", "utl_http.request", "request"},
+        ),
+        (
+            "SELECT UTL_HTTP.REQUEST@lnk.example.com('http://x') FROM dual",
+            {"utl_http", "utl_http.request", "request"},
+            {"utl_http", "utl_http.request", "request"},
+        ),
+        (
+            "SELECT DBMS_XMLGEN.GETXML@lnk.example.com('select 1') FROM dual",
+            {"getxml"},
+            {"getxml"},
+        ),
+        (
+            "SELECT DBURITYPE@lnk.x('/HR/EMP').getclob() FROM dual",
+            {"dburitype"},
+            {"dburitype"},
+        ),
+        (
+            "SELECT getxml@lnk('x') FROM dual",
+            {"getxml"},
+            {"getxml"},
+        ),
+        # Quoted identifiers.
+        (
+            'SELECT "UTL_HTTP"."REQUEST"(\'x\') FROM dual',
+            {"utl_http"},
+            {"utl_http"},
+        ),
+        # Parenthesis-less calls parse as a column; the package and dotted
+        # pair are recorded, never the bare leaf.
+        (
+            "SELECT UTL_INADDR.GET_HOST_NAME FROM dual",
+            {"utl_inaddr", "utl_inaddr.get_host_name", "get_host_name"},
+            {"utl_inaddr", "utl_inaddr.get_host_name"},
+        ),
+        (
+            "SELECT UTL_FILE.FCLOSE_ALL FROM dual",
+            {"utl_file"},
+            {"utl_file"},
+        ),
+        (
+            "SELECT SYS.UTL_INADDR.GET_HOST_NAME@lnk.example.com FROM dual",
+            {"utl_inaddr.get_host_name"},
+            {"utl_inaddr.get_host_name"},
+        ),
+        # Negative control: a column qualified by a table or alias in the
+        # statement is a column reference, not a package call.
+        (
+            "SELECT utl_file.col FROM files utl_file",
+            {"utl_file"},
+            set(),
+        ),
+        (
+            "WITH utl_http AS (SELECT 1 AS request FROM dual) "
+            "SELECT utl_http.request FROM utl_http",
+            {"utl_http", "utl_http.request"},
+            set(),
+        ),
+        # Negative control: a package call whose package is not denylisted does
+        # not match just because it is dotted.
+        (
+            "SELECT my_app.helper('x') FROM dual",
+            {"utl_http", "utl_file"},
+            set(),
+        ),
+        # Negative control: a dotted non-call reference (schema.table.column)
+        # has no `exp.Anonymous` node and is never flagged.
+        (
+            "SELECT my_schema.my_table.col FROM my_schema.my_table",
+            {"my_schema", "my_table"},
+            set(),
+        ),
+    ],
+)
+def test_get_disallowed_functions_package_qualified(
+    sql: str, functions: set[str], expected: set[str]
+) -> None:
+    """
+    `get_disallowed_functions` recognises Oracle-style package-qualified calls
+    (`UTL_HTTP.REQUEST(...)`) by recording the package token and the dotted
+    `package.function` form in addition to the bare leaf name, without
+    affecting ordinary non-dotted calls or dotted non-call references.
+    """
+    assert SQLStatement(sql, "oracle").get_disallowed_functions(functions) == expected
+
+
+@pytest.mark.parametrize(
+    "sql, engine",
+    [
+        ("SELECT user.f(1)", "mysql"),
+        ("SELECT version.f(1)", "postgresql"),
+        ("SELECT t.version FROM t", "postgresql"),
+    ],
+)
+def test_get_disallowed_functions_qualifier_not_recorded_off_oracle(
+    sql: str, engine: str
+) -> None:
+    """
+    Outside Oracle, a schema or table qualifier is never recorded as a package,
+    so a UDF in a schema that shares a denylisted name is not refused.
+    """
+    assert (
+        SQLStatement(sql, engine).get_disallowed_functions({"user", "version"}) == set()
+    )
+
+
+@pytest.mark.parametrize(
+    "sql, expected",
+    [
+        ("SELECT UTL_HTTP.REQUEST('http://x') FROM dual", {"utl_http"}),
+        ("SELECT DBMS_LDAP.INIT('host', 389) FROM dual", {"dbms_ldap"}),
+        (
+            "SELECT UTL_INADDR.GET_HOST_ADDRESS FROM dual",
+            {"utl_inaddr"},
+        ),
+        ("SELECT count(*) FROM my_table", set()),
+    ],
+)
+def test_get_disallowed_functions_oracle_config_default(
+    sql: str, expected: set[str]
+) -> None:
+    """
+    The shipped Oracle ``DISALLOWED_SQL_FUNCTIONS`` entry catches the file /
+    network / LDAP packages, including the parenthesis-less form, while leaving
+    a benign analytics query untouched.
+    """
+    from superset.config import DISALLOWED_SQL_FUNCTIONS
+
+    assert (
+        SQLStatement(sql, "oracle").get_disallowed_functions(
+            DISALLOWED_SQL_FUNCTIONS["oracle"]
+        )
+        == expected
+    )
 
 
 @pytest.mark.parametrize(
@@ -2762,6 +3966,40 @@ LATERAL generate_series(1, value) AS i;
         ("SELECT * FROM t ORDER BY c LIMIT 555", "clickhouse", 555),
         ("SELECT * FROM t LIMIT 5 OFFSET 3", "clickhouse", 5),
         ("SELECT * FROM t LIMIT 3, 5", "clickhouse", 5),
+        # Oracle before 12c caps rows with a `ROWNUM` filter in the outer
+        # `WHERE`, alone or `AND`-ed with other conditions.
+        ("SELECT * FROM t WHERE ROWNUM <= 5", "oracle", 5),
+        ("SELECT * FROM t WHERE rownum < 5", "oracle", 4),
+        ("SELECT * FROM t WHERE 5 >= ROWNUM", "oracle", 5),
+        ("SELECT * FROM t WHERE 5 > ROWNUM", "oracle", 4),
+        ("SELECT * FROM t WHERE (ROWNUM <= (5))", "oracle", 5),
+        ("SELECT * FROM t WHERE x = 1 AND ROWNUM <= 5", "oracle", 5),
+        ("SELECT * FROM t WHERE ROWNUM <= 9 AND x = 1 AND ROWNUM < 4", "oracle", 3),
+        ("SELECT * FROM t WHERE ROWNUM < 0", "oracle", 0),
+        ("SELECT * FROM (SELECT * FROM t) WHERE ROWNUM <= 11", "oracle", 11),
+        # A nested `AND` grouped in parentheses still bounds the result, no
+        # matter which side of the chain it is on.
+        ("SELECT * FROM t WHERE x = 1 AND (y = 2 AND ROWNUM <= 5)", "oracle", 5),
+        ("SELECT * FROM t WHERE (x = 1 AND y = 2) AND ROWNUM <= 5", "oracle", 5),
+        (
+            "SELECT * FROM t WHERE (x = 1 AND ROWNUM <= 9) AND (y = 2 AND ROWNUM < 4)",
+            "oracle",
+            3,
+        ),
+        # ... but not when the comparison doesn't bound the outer result.
+        ("SELECT * FROM t WHERE x = 1 OR ROWNUM <= 5", "oracle", None),
+        ("SELECT * FROM t WHERE x = 1 AND (y = 2 OR ROWNUM <= 5)", "oracle", None),
+        ("SELECT * FROM t WHERE ROWNUM >= 5", "oracle", None),
+        ("SELECT * FROM t WHERE ROWNUM <= :n", "oracle", None),
+        ("SELECT * FROM t WHERE t.rownum <= 5", "oracle", None),
+        # A quoted "rownum" is a column of that name, not the pseudocolumn.
+        ('SELECT * FROM t WHERE "rownum" <= 5', "oracle", None),
+        ('SELECT * FROM t WHERE "ROWNUM" <= 5', "oracle", None),
+        ("SELECT * FROM t WHERE x = 1", "oracle", None),
+        ("SELECT * FROM (SELECT * FROM t WHERE ROWNUM <= 5)", "oracle", None),
+        ("SELECT a FROM t WHERE ROWNUM <= 5 UNION SELECT a FROM u", "oracle", None),
+        # `ROWNUM` is only Oracle's pseudocolumn; elsewhere it is a plain column.
+        ("SELECT * FROM t WHERE rownum <= 5", "postgresql", None),
     ],
 )
 def test_get_limit_value(sql: str, engine: str, expected: str) -> None:
@@ -2810,6 +4048,129 @@ def test_cap_limit_preserves_tsql_restrictions(
         f"SELECT TOP {top} {projection} FROM a JOIN b ON a.id = b.id ORDER BY 1",  # noqa: S608
         "mssql",
     )
+    original = statement.format()
+
+    statement.cap_limit_value(10, method)
+
+    assert statement.format() == original
+    assert statement.get_limit_value() is None
+
+
+@pytest.mark.parametrize("method", [LimitMethod.FORCE_LIMIT, LimitMethod.WRAP_SQL])
+@pytest.mark.parametrize(
+    "fetch", ["FETCH FIRST 50 PERCENT ROWS ONLY", "FETCH FIRST 5 ROWS WITH TIES"]
+)
+@pytest.mark.parametrize(
+    "projection, renamed",
+    [
+        ("a.id, b.id", "b.id AS id_2"),
+        ("a.id AS n, b.id AS n", "b.id AS n_2"),
+        ("a.id AS n", None),
+        ("COUNT(*)", None),
+        ("*", None),
+        ("a.*", None),
+        ("*, 1 + 1", None),
+        ("1 + 1, 2 + 2", None),
+    ],
+)
+def test_cap_limit_oracle_complex_fetch_wraps_with_unique_names(
+    method: LimitMethod, fetch: str, projection: str, renamed: str | None
+) -> None:
+    """Oracle caps wrap complex FETCH limits, renaming duplicate outputs."""
+    statement = SQLStatement(
+        f"SELECT {projection} FROM a JOIN b ON a.id = b.id ORDER BY 1 {fetch}",  # noqa: S608
+        "oracle",
+    )
+    assert statement.get_limit_value() is None
+
+    statement.cap_limit_value(10, method)
+
+    rendered = statement.format(comments=False)
+    assert "__superset_limit" in rendered
+    assert fetch in rendered
+    assert statement.get_limit_value() == 10
+    if renamed:
+        assert renamed in rendered
+
+
+@pytest.mark.parametrize("method", [LimitMethod.FORCE_LIMIT, LimitMethod.WRAP_SQL])
+@pytest.mark.parametrize(
+    "fetch", ["FETCH FIRST 50 PERCENT ROWS ONLY", "FETCH FIRST 5 ROWS WITH TIES"]
+)
+@pytest.mark.parametrize("projection", ["a.*, b.*", "a.*, b.id", "1 + 1, 1 + 1"])
+def test_cap_limit_preserves_oracle_restrictions_it_cannot_wrap(
+    method: LimitMethod, fetch: str, projection: str
+) -> None:
+    """Oracle shapes whose output names can't be made unique stay unwrapped."""
+    statement = SQLStatement(
+        f"SELECT {projection} FROM a JOIN b ON a.id = b.id ORDER BY 1 {fetch}",  # noqa: S608
+        "oracle",
+    )
+    original = statement.format()
+
+    statement.cap_limit_value(10, method)
+
+    assert statement.format() == original
+    assert statement.get_limit_value() is None
+
+
+@pytest.mark.parametrize("method", [LimitMethod.FORCE_LIMIT, LimitMethod.WRAP_SQL])
+@pytest.mark.parametrize(
+    "fetch", ["FETCH FIRST 50 PERCENT ROWS ONLY", "FETCH FIRST 5 ROWS WITH TIES"]
+)
+@pytest.mark.parametrize(
+    "sql, renamed",
+    [
+        # A set operation takes its output names from its leftmost query.
+        (
+            "SELECT a.id, b.id FROM a JOIN b ON a.id = b.id "
+            "UNION ALL SELECT a.id, b.id FROM a JOIN b ON a.id = b.id ORDER BY 1",
+            "b.id AS id_2",
+        ),
+        # Parentheses around the query are looked through.
+        (
+            "(SELECT a.id, b.id FROM a JOIN b ON a.id = b.id) ORDER BY 1",
+            "b.id AS id_2",
+        ),
+        # A parenthesised VALUES query has generated names, so it wraps.
+        ("(VALUES (1), (2))", None),
+    ],
+)
+def test_cap_limit_oracle_complex_fetch_wraps_compound_queries(
+    method: LimitMethod, fetch: str, sql: str, renamed: str | None
+) -> None:
+    """Oracle caps look through set operations and parentheses to rename."""
+    statement = SQLStatement(f"{sql} {fetch}", "oracle")  # noqa: S608
+    assert statement.get_limit_value() is None
+
+    statement.cap_limit_value(10, method)
+
+    rendered = statement.format(comments=False)
+    assert "__superset_limit" in rendered
+    assert fetch in rendered
+    assert statement.get_limit_value() == 10
+    if renamed:
+        assert renamed in rendered
+
+
+@pytest.mark.parametrize("method", [LimitMethod.FORCE_LIMIT, LimitMethod.WRAP_SQL])
+@pytest.mark.parametrize(
+    "fetch", ["FETCH FIRST 50 PERCENT ROWS ONLY", "FETCH FIRST 5 ROWS WITH TIES"]
+)
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "SELECT a.*, b.* FROM a JOIN b ON a.id = b.id "
+        "UNION ALL SELECT a.*, b.* FROM a JOIN b ON a.id = b.id",
+        "SELECT 1 + 1, 1 + 1 FROM a UNION ALL SELECT 1, 2 FROM b",
+        "(SELECT a.*, b.id FROM a JOIN b ON a.id = b.id)",
+    ],
+)
+def test_cap_limit_preserves_oracle_compound_restrictions_it_cannot_wrap(
+    method: LimitMethod, fetch: str, sql: str
+) -> None:
+    """Compound Oracle shapes that can't be made unique stay unwrapped."""
+    statement = SQLStatement(f"{sql} {fetch}", "oracle")  # noqa: S608
     original = statement.format()
 
     statement.cap_limit_value(10, method)
@@ -3193,6 +4554,225 @@ def test_set_limit_value(
     assert statement.format() == expected
 
 
+@pytest.mark.parametrize(
+    "sql, expected",
+    [
+        (
+            "SELECT 1 AS col1 FROM dual",
+            """
+SELECT
+  *
+FROM (
+  SELECT
+    1 AS col1
+  FROM dual
+)
+WHERE
+  ROWNUM <= 11
+            """.strip(),
+        ),
+        # The ordering stays inside, so `ROWNUM` numbers the sorted rows.
+        (
+            "SELECT n FROM t ORDER BY n DESC FETCH FIRST 5 ROWS ONLY",
+            """
+SELECT
+  *
+FROM (
+  SELECT
+    n
+  FROM t
+  ORDER BY
+    n DESC
+  FETCH FIRST 5 ROWS ONLY
+)
+WHERE
+  ROWNUM <= 11
+            """.strip(),
+        ),
+        (
+            "WITH c AS (SELECT n FROM t) SELECT n FROM c ORDER BY n",
+            """
+WITH c AS (
+  SELECT
+    n
+  FROM t
+)
+SELECT
+  *
+FROM (
+  SELECT
+    n
+  FROM c
+  ORDER BY
+    n
+)
+WHERE
+  ROWNUM <= 11
+            """.strip(),
+        ),
+        (
+            "SELECT n FROM t UNION ALL SELECT n FROM u",
+            """
+SELECT
+  *
+FROM (
+  SELECT
+    n
+  FROM t
+  UNION ALL
+  SELECT
+    n
+  FROM u
+)
+WHERE
+  ROWNUM <= 11
+            """.strip(),
+        ),
+    ],
+)
+def test_set_limit_value_oracle_rownum(sql: str, expected: str) -> None:
+    """
+    Oracle before 12c has no `FETCH FIRST`, so the cap is a `ROWNUM` filter.
+    """
+    statement = SQLStatement(sql, "oracle")
+    statement.set_limit_value(11, LimitMethod.WRAP_ROWNUM)
+    assert statement.format() == expected
+    assert statement.get_limit_value() == 11
+
+
+@pytest.mark.parametrize(
+    "sql, expected",
+    [
+        ("SELECT a.n, b.n FROM a JOIN b ON a.n = b.n", ["n", "n_2"]),
+        ("SELECT a.n, b.N, n_2 FROM t", ["n", "N_3", "n_2"]),
+        ("SELECT a.n AS v, b.n AS v, c.n AS V FROM t", ["v", "v_2", "V_3"]),
+        # Quoted names are case-sensitive, unquoted ones are not.
+        ('SELECT 1 AS "x", 2 AS "x", 3 AS x FROM dual', ["x", "x_2", "x"]),
+        ("(SELECT a.n, b.n FROM a, b)", ["n", "n_2"]),
+        # A set operation takes its names from its leftmost query.
+        ("SELECT a.n, b.n FROM a, b UNION ALL SELECT 1, 1 FROM dual", ["n", "n_2"]),
+        # Legacy Oracle caps names at 30 bytes, suffix included.
+        (
+            "SELECT a.cccccccccccccccccccccccccccccc, "
+            "b.cccccccccccccccccccccccccccccc FROM a, b",
+            ["c" * 30, "c" * 28 + "_2"],
+        ),
+        # The limit is in bytes: "ç" takes two, so the stem keeps 14 of them.
+        (
+            "SELECT a.ççççççççççççççç, b.ççççççççççççççç FROM a, b",
+            ["ç" * 15, "ç" * 14 + "_2"],
+        ),
+        ("SELECT n FROM t", ["n"]),
+    ],
+)
+def test_set_limit_value_oracle_rownum_renames_duplicates(
+    sql: str, expected: list[str]
+) -> None:
+    """
+    Oracle rejects a wrapped query with repeated output names (ORA-00918).
+    """
+    statement = SQLStatement(sql, "oracle")
+    statement.set_limit_value(11, LimitMethod.WRAP_ROWNUM)
+
+    inner = statement._parsed.args["from_"].this.this
+    while isinstance(inner, (exp.SetOperation, exp.Subquery)):
+        inner = inner.this
+    assert [projection.alias_or_name for projection in inner.expressions] == expected
+
+
+def test_set_limit_value_oracle_rownum_keeps_unnamed_projections() -> None:
+    """
+    Star projections and unnamed expressions have no name to make unique.
+    """
+    statement = SQLStatement("SELECT a.*, b.*, 1 + 1, 1 + 1 FROM a, b", "oracle")
+    statement.set_limit_value(11, LimitMethod.WRAP_ROWNUM)
+    assert statement.format(comments=False) == (
+        "SELECT\n  *\nFROM (\n  SELECT\n    a.*,\n    b.*,\n    1 + 1,\n"
+        "    1 + 1\n  FROM a, b\n)\nWHERE\n  ROWNUM <= 11"
+    )
+
+
+def test_deduplicate_oracle_output_names_ignores_non_select() -> None:
+    """
+    Only a `SELECT` list has output names to rename.
+    """
+    from superset.sql.parse import _deduplicate_oracle_output_names
+
+    values = parse_one("VALUES (1, 1)", dialect="postgres")
+    _deduplicate_oracle_output_names(values)
+    assert values.sql() == "VALUES (1, 1)"
+
+
+@pytest.mark.parametrize(
+    "condition, expected",
+    [
+        ("x = 1", ["x = 1"]),
+        ("x = 1 AND y = 2", ["x = 1", "y = 2"]),
+        ("x = 1 AND y = 2 AND z = 3", ["x = 1", "y = 2", "z = 3"]),
+        # A nested `AND` grouped in parentheses is still unwrapped, on
+        # either side of the chain.
+        ("x = 1 AND (y = 2 AND z = 3)", ["x = 1", "y = 2", "z = 3"]),
+        ("(x = 1 AND y = 2) AND z = 3", ["x = 1", "y = 2", "z = 3"]),
+        ("(x = 1 AND (y = 2 AND z = 3))", ["x = 1", "y = 2", "z = 3"]),
+        # An `OR` is a leaf, not a chain to look through.
+        ("x = 1 OR y = 2", ["x = 1 OR y = 2"]),
+        ("x = 1 AND (y = 2 OR z = 3)", ["x = 1", "y = 2 OR z = 3"]),
+    ],
+)
+def test_flatten_and(condition: str, expected: list[str]) -> None:
+    """
+    `_flatten_and` returns every `AND`-ed leaf, regardless of grouping.
+    """
+    from superset.sql.parse import _flatten_and
+
+    parsed = parse_one(f"SELECT * FROM t WHERE {condition}", dialect="oracle")  # noqa: S608
+    leaves = _flatten_and(parsed.args["where"].this)
+    assert [leaf.sql() for leaf in leaves] == expected
+
+
+def test_flatten_and_deep_chain_does_not_recurse() -> None:
+    """
+    A parenthesized `AND` chain deeper than the recursion limit is flattened
+    iteratively, returning every leaf in order.
+    """
+    import sys
+
+    from superset.sql.parse import _flatten_and
+
+    depth = sys.getrecursionlimit() + 100
+    leaves = [
+        exp.EQ(this=exp.column(f"c{i}"), expression=exp.Literal.number(i))
+        for i in range(depth)
+    ]
+    chain: exp.Expression = leaves[0]
+    for leaf in leaves[1:]:
+        chain = exp.Paren(this=exp.And(this=chain, expression=leaf))
+
+    assert _flatten_and(chain) == leaves
+
+
+@pytest.mark.parametrize(
+    "sql, limit, expected",
+    [
+        ("SELECT n FROM t", 10, 10),
+        ("SELECT n FROM t WHERE ROWNUM <= 5", 10, 5),
+        ("SELECT n FROM t WHERE ROWNUM <= 50", 10, 10),
+        ("SELECT n FROM t WHERE x = 1 AND (y = 2 AND ROWNUM <= 5)", 10, 5),
+        ("SELECT n FROM t WHERE (ROWNUM <= 5 AND y = 2) AND x = 1", 10, 5),
+        ("SELECT * FROM (SELECT n FROM t) WHERE ROWNUM <= 11", 11, 11),
+    ],
+)
+def test_cap_limit_value_oracle_rownum(sql: str, limit: int, expected: int) -> None:
+    """
+    A `ROWNUM` cap keeps a smaller `ROWNUM` filter and isn't stacked on itself.
+    """
+    statement = SQLStatement(sql, "oracle")
+    statement.cap_limit_value(limit, LimitMethod.WRAP_ROWNUM)
+    assert statement.get_limit_value() == expected
+    if expected < limit or sql.startswith("SELECT * FROM ("):
+        assert statement.format() == SQLStatement(sql, "oracle").format()
+
+
 @pytest.mark.parametrize("engine", ["clickhouse", "clickhousedb"])
 @pytest.mark.parametrize(
     "sql",
@@ -3256,6 +4836,55 @@ def test_set_limit_value_keeps_clickhouse_top_level_modifiers() -> None:
     assert limited.endswith("LIMIT 1001\nSETTINGS extremes = 1\nFORMAT JSONCompact")
     # `WITH TOTALS` stays with the aggregation it belongs to.
     assert "WITH TOTALS\n" in limited.split("LIMIT 2 BY id")[0]
+    assert SQLStatement(limited, "clickhouse").format() == limited
+
+
+@pytest.mark.parametrize("engine", ["db2", "hana"])
+@pytest.mark.parametrize(
+    ("sql", "expected"),
+    [
+        (
+            "WITH cte AS (SELECT 1 AS x) SELECT * FROM cte",
+            "WITH cte AS (\n  SELECT\n    1 AS x\n)\n"
+            "SELECT\n  *\nFROM (\n  SELECT\n    *\n  FROM cte\n)\nLIMIT 10",
+        ),
+        (
+            "WITH cte AS (SELECT 1 AS x) SELECT * FROM cte UNION ALL SELECT 2 AS x",
+            "WITH cte AS (\n  SELECT\n    1 AS x\n)\n"
+            "SELECT\n  *\nFROM (\n  SELECT\n    *\n  FROM cte\n"
+            "  UNION ALL\n  SELECT\n    2 AS x\n)\nLIMIT 10",
+        ),
+        (
+            "WITH RECURSIVE cte AS (SELECT 1 AS x) SELECT * FROM cte",
+            "WITH RECURSIVE cte AS (\n  SELECT\n    1 AS x\n)\n"
+            "SELECT\n  *\nFROM (\n  SELECT\n    *\n  FROM cte\n)\nLIMIT 10",
+        ),
+    ],
+)
+def test_set_limit_value_wrap_sql_hoists_cte(
+    sql: str, engine: str, expected: str
+) -> None:
+    """Keep CTEs at statement level rather than inside the wrapped derived table."""
+    statement = SQLStatement(sql, engine)
+    statement.set_limit_value(10, LimitMethod.WRAP_SQL)
+
+    assert statement.format() == expected
+
+
+def test_set_limit_value_clickhouse_limit_by_hoists_cte() -> None:
+    """Hoist CTEs alongside ClickHouse top-level modifiers when wrapping LIMIT BY."""
+    statement = SQLStatement(
+        "WITH cte AS (SELECT 1 AS id, 2 AS v) "
+        "SELECT id, v FROM cte ORDER BY id LIMIT 2 BY id "
+        "SETTINGS extremes = 1 FORMAT JSONCompact",
+        "clickhouse",
+    )
+    statement.set_limit_value(1001, LimitMethod.FORCE_LIMIT)
+    limited = statement.format()
+
+    assert limited.startswith("WITH cte AS (")
+    assert limited.endswith("LIMIT 1001\nSETTINGS extremes = 1\nFORMAT JSONCompact")
+    assert "LIMIT 2 BY id" in limited
     assert SQLStatement(limited, "clickhouse").format() == limited
 
 
@@ -3404,25 +5033,21 @@ def test_show_binlog_events_in_log_name_still_parses() -> None:
         "SUBMIT TASK etl0 AS CREATE TABLE tbl1 AS SELECT * FROM src_tbl",
         "SUBMIT TASK AS INSERT OVERWRITE tbl2 SELECT * FROM src_tbl",
         "DEALLOCATE PREPARE select_by_id_stmt",
-        # StarRocks blacklist management. ADD/DELETE already mean something
-        # else in the grammar (ALTER TABLE ADD ..., the DML DELETE
-        # statement), so these need the specific-phrase peek in
-        # `_parse_statement`, not a blanket keyword remap.
+        # StarRocks blacklist management. sqlglot tokenizes these multi-word
+        # heads as a single COMMAND token.
         'ADD SQLBLACKLIST "select count(*) from .+"',
         "DELETE SQLBLACKLIST 3, 4",
         "ADD BACKEND BLACKLIST 10001",
         "DELETE BACKEND BLACKLIST 10001",
         "ADD COMPUTE NODE BLACKLIST 10005",
-        # Ordinary ADD/DELETE must be unaffected by the blacklist peek.
+        # Ordinary ADD/DELETE must be unaffected by the blacklist commands.
         "ALTER TABLE t ADD COLUMN c INT",
         "DELETE FROM my_table WHERE k1 = 3",
-        # TRANSLATE TRINO translates a Trino SELECT into StarRocks SQL. Like
-        # ADD/DELETE, TRANSLATE can't be remapped to TokenType.COMMAND
-        # outright -- it also names the ordinary TRANSLATE(string, from, to)
-        # scalar function -- so this needs the same specific-phrase peek.
+        # TRANSLATE TRINO translates a Trino SELECT into StarRocks SQL; sqlglot
+        # tokenizes the two-word head as a COMMAND.
         "TRANSLATE TRINO SELECT 1",
         "TRANSLATE TRINO SELECT id, name FROM products WHERE category = 'Electronics'",
-        # Ordinary use of the scalar function must be unaffected by the peek.
+        # Ordinary use of the scalar function must be unaffected.
         "SELECT TRANSLATE(col, 'a', 'b') FROM t",
     ],
 )
@@ -3746,12 +5371,12 @@ def test_starrocks_create_alter_table_clauses_parse(sql: str) -> None:
             'ADMIN SET FRONTEND CONFIG ("disable_balance" = "true")',
             True,
         ),
-        # StarRocks blacklist management via the ADD/DELETE peek.
+        # StarRocks blacklist management as COMMAND statements.
         ('ADD SQLBLACKLIST "select count(*) from .+"', True),
         ("DELETE SQLBLACKLIST 3, 4", True),
         ("ADD BACKEND BLACKLIST 10001", True),
         ("DELETE BACKEND BLACKLIST 10001", True),
-        # Ordinary DELETE (and the ADD/DELETE peek generally) must not
+        # Ordinary DELETE must not
         # misclassify unrelated statements.
         ("DELETE FROM my_table WHERE k1 = 3", True),
         ("DELETE FROM my_table PARTITION p1 WHERE k1 = 3", True),
@@ -4509,6 +6134,45 @@ def test_rls_subquery_filters_every_authorized_read(
         assert output.count(f"rls_{table} = 1") == count
 
 
+@pytest.mark.parametrize(
+    "sql, filtered",
+    [
+        ("WITH Sales AS (SELECT 1 AS n) SELECT * FROM sales", False),
+        (
+            "WITH RECURSIVE a AS (SELECT n FROM sales), sales AS (SELECT 1 AS n) "
+            "SELECT * FROM a",
+            False,
+        ),
+        ('WITH "Sales" AS (SELECT 1 AS n) SELECT * FROM Sales', True),
+        ('WITH "Sales" AS (SELECT 1 AS n) SELECT * FROM sales', True),
+    ],
+)
+@pytest.mark.parametrize("method", [RLSMethod.AS_PREDICATE, RLSMethod.AS_SUBQUERY])
+def test_rls_cte_reference_folded_like_the_engine(
+    sql: str, filtered: bool, method: RLSMethod
+) -> None:
+    """
+    A rule on a table filters the references the engine resolves to it.
+
+    On PostgreSQL a reference matching a CTE's name after case folding, or a CTE
+    defined later in a ``WITH RECURSIVE`` clause, reads the CTE, so the table's rule
+    stays out of it; a reference matching a quoted CTE name only as written reads
+    the table.
+    """
+    statement = SQLStatement(sql, "postgresql")
+    applied = statement.apply_rls(
+        None,
+        "public",
+        {
+            Table(table, "public"): [parse_one("region = 'east'")]
+            for table in ("sales", "Sales")
+        },
+        method,
+    )
+    assert applied is filtered
+    assert ("region = 'east'" in statement.format()) is filtered
+
+
 def test_rls_invalid_method(mocker: MockerFixture) -> None:
     """
     Test that an invalid RLS method raises an error.
@@ -4868,9 +6532,8 @@ WHERE
   tbl_a.id = 42
             """.strip(),
         ),
-        # A table heading a parenthesised join is a read, but its parent is the wrapping
-        # ``Subquery``, not a ``From``/``Join``, so the predicate method leaves it --
-        # fail-closed (the subquery method filters it). Pinned to catch a shape change.
+        # A table heading a parenthesised join group sits under the wrapping
+        # ``Subquery``; its predicate goes where the group sits.
         (
             "SELECT * FROM (some_table JOIN other_table "
             "ON some_table.id = other_table.id)",
@@ -4883,6 +6546,8 @@ FROM (
     JOIN other_table
       ON some_table.id = other_table.id
 )
+WHERE
+  some_table.id = 42
             """.strip(),
         ),
     ],
@@ -4903,6 +6568,129 @@ def test_rls_predicate_transformer(
         RLSMethod.AS_PREDICATE,
     )
     assert statement.format() == expected
+
+
+@pytest.mark.parametrize("engine", ["base", "mysql", "pinot", "couchbase"])
+@pytest.mark.parametrize(
+    "sql, expected",
+    [
+        pytest.param(
+            "SELECT * FROM (a)",
+            "SELECT * FROM (a) WHERE a.r = 1",
+            id="parenthesised-table",
+        ),
+        pytest.param(
+            "SELECT * FROM ((a))",
+            "SELECT * FROM ((a)) WHERE a.r = 1",
+            id="double-parentheses",
+        ),
+        pytest.param(
+            "SELECT * FROM (a AS t) WHERE t.v > 0",
+            "SELECT * FROM (a AS t) WHERE t.r = 1 AND (t.v > 0)",
+            id="alias-inside-parentheses",
+        ),
+        pytest.param(
+            "SELECT * FROM (a) AS t",
+            "SELECT * FROM (a) AS t WHERE t.r = 1",
+            id="alias-outside-parentheses",
+        ),
+        pytest.param(
+            "SELECT * FROM ((a AS x) AS y) AS t",
+            "SELECT * FROM ((a AS x) AS y) AS t WHERE t.r = 1",
+            id="outermost-alias",
+        ),
+        pytest.param(
+            "SELECT * FROM b JOIN (a) ON a.id = b.id",
+            "SELECT * FROM b JOIN (a) ON a.r = 1 AND (a.id = b.id)",
+            id="parenthesised-join-operand",
+        ),
+        pytest.param(
+            "SELECT * FROM (a JOIN b ON a.id = b.id)",
+            "SELECT * FROM (a JOIN b ON a.id = b.id) WHERE a.r = 1",
+            id="join-group-head",
+        ),
+        pytest.param(
+            "SELECT * FROM c JOIN (a JOIN b ON a.id = b.id) ON c.id = b.id",
+            "SELECT * FROM c JOIN (a JOIN b ON a.id = b.id) ON a.r = 1 "
+            "AND (c.id = b.id)",
+            id="join-group-operand",
+        ),
+        pytest.param(
+            "SELECT * FROM c WHERE c.id IN (SELECT id FROM (a))",
+            "SELECT * FROM c WHERE c.id IN (SELECT id FROM (a) WHERE a.r = 1)",
+            id="parenthesised-table-in-subquery",
+        ),
+        pytest.param(
+            "WITH w AS (SELECT * FROM (a)) SELECT * FROM w",
+            "WITH w AS (SELECT * FROM (a) WHERE a.r = 1) SELECT * FROM w",
+            id="parenthesised-table-in-cte",
+        ),
+    ],
+)
+def test_rls_predicate_parenthesised_table(
+    sql: str,
+    expected: str,
+    engine: str,
+) -> None:
+    """
+    ``AS_PREDICATE`` applies to a table wrapped in parentheses, and to the table
+    heading a parenthesised join group, as it does to a bare table.
+    """
+    statement = SQLStatement(sql, engine)
+    assert statement.apply_rls(
+        None,
+        None,
+        {Table("a"): [parse_one("r = 1")]},
+        RLSMethod.AS_PREDICATE,
+    )
+    assert _compact_sql(statement) == expected
+
+
+def test_rls_predicate_parenthesised_table_matches_subquery_reads() -> None:
+    """
+    ``AS_PREDICATE`` and ``AS_SUBQUERY`` filter the same parenthesised reads.
+    """
+    sql = "SELECT * FROM ((a)) JOIN (b JOIN (a) AS c ON b.id = c.id) ON a.id = b.id"
+    predicates = {Table("a"): [parse_one("r = 1")]}
+    as_predicate = SQLStatement(sql)
+    as_predicate.apply_rls(None, None, predicates, RLSMethod.AS_PREDICATE)
+    as_subquery = SQLStatement(sql)
+    as_subquery.apply_rls(None, None, predicates, RLSMethod.AS_SUBQUERY)
+
+    assert _compact_sql(as_predicate).count("r = 1") == 2
+    assert _compact_sql(as_subquery).count("r = 1") == 2
+
+
+@pytest.mark.parametrize(
+    "sql, engine, message",
+    [
+        pytest.param(
+            "SELECT * FROM (a JOIN b ON a.id = b.id) AS j",
+            "postgresql",
+            "aliased join group",
+            id="aliased-join-group-head",
+        ),
+        pytest.param(
+            "SELECT * FROM x CROSS APPLY (a)",
+            "mssql",
+            "outside FROM or JOIN",
+            id="table-under-cross-apply",
+        ),
+    ],
+)
+def test_rls_predicate_unplaceable_table(sql: str, engine: str, message: str) -> None:
+    """
+    A predicate that has no clause to go in, or no name to qualify it with, is
+    an error rather than a read left without its rule.
+    """
+    statement = SQLStatement(sql, engine)
+    with pytest.raises(ValueError, match=message):
+        statement.apply_rls(
+            None,
+            None,
+            {Table("a"): [parse_one("r = 1")]},
+            RLSMethod.AS_PREDICATE,
+        )
 
 
 @pytest.mark.parametrize(
@@ -5188,6 +6976,1077 @@ def test_sanitize_clause_preserves_aggregation_semantics_with_comment(
     )
 
 
+def _lexer_tokens(sql: str, engine: str) -> list[tuple[Any, str]]:
+    """
+    The ``(type, text)`` tokens of ``sql`` per the engine's lexer.
+
+    The lexer skips comments and whitespace, so this compares SQL syntax
+    independently of both.
+    """
+    dialect = Dialect.get_or_raise(SQLGLOT_DIALECTS.get(engine))
+    return [(token.token_type, token.text) for token in dialect.tokenize(sql)]
+
+
+COMMENTED_ENGINE_CLAUSES = [
+    pytest.param(
+        "postgresql",
+        """SUM(quantity) FILTER (
+  WHERE size IN ('Small', 'Medium') -- only small/medium
+    AND NOT ARRAY[product_line] && ARRAY['No', 'Ships']
+) > 1""",
+        """SUM(quantity) FILTER (
+  WHERE size IN ('Small', 'Medium')
+    AND NOT ARRAY[product_line] && ARRAY['No', 'Ships']
+) > 1""",
+        "only small/medium",
+        id="postgresql-array-line-comment",
+    ),
+    pytest.param(
+        "postgresql",
+        "NOT ARRAY[product_line] && ARRAY['No', 'Ships'] /* block comment */",
+        "NOT ARRAY[product_line] && ARRAY['No', 'Ships']",
+        "block comment",
+        id="postgresql-array-block-comment",
+    ),
+    pytest.param(
+        "postgresql",
+        "payload->>'key' = 'value' -- json operator",
+        "payload->>'key' = 'value'",
+        "json operator",
+        id="postgresql-json-operator",
+    ),
+    pytest.param(
+        "mysql",
+        "`my col` > 1 -- quoted identifier",
+        "`my col` > 1",
+        "quoted identifier",
+        id="mysql-quoted-identifier",
+    ),
+]
+
+
+@pytest.mark.parametrize(
+    "engine, clause, uncommented_clause, comment", COMMENTED_ENGINE_CLAUSES
+)
+def test_sanitize_clause_with_comment_preserves_engine_syntax(
+    engine: str, clause: str, uncommented_clause: str, comment: str
+) -> None:
+    """
+    A clause that contains a comment must keep its engine-specific syntax.
+
+    Comment normalization must not re-render the clause with a dialect other than
+    the engine's. Rendering with the base dialect turns Postgres ``ARRAY[...]``
+    into ``ARRAY(...)`` (a sub-query to Postgres), ``->>`` into
+    ``JSON_EXTRACT_SCALAR``, and MySQL backtick identifiers into double-quoted
+    strings.
+
+    Syntax is compared as lexer tokens, so neither the placement of comments nor
+    insignificant whitespace is pinned.
+    """
+    sanitized = sanitize_clause(clause, engine)
+    assert _lexer_tokens(sanitized, engine) == _lexer_tokens(
+        uncommented_clause, engine
+    ), f"sanitize_clause changed the syntax for engine {engine!r}: {sanitized!r}"
+
+
+@pytest.mark.parametrize(
+    "clause, expected",
+    [
+        pytest.param(
+            "EXISTS (SELECT 1 FROM sales.marts.orders) -- note",
+            "EXISTS (SELECT 1 FROM sales.marts.orders) /* note */",
+            id="lowercase-catalog",
+        ),
+        pytest.param(
+            "EXISTS (SELECT 1 FROM Sales.Marts.Orders) /* note */",
+            "EXISTS (SELECT 1 FROM Sales.Marts.Orders) /* note */",
+            id="mixed-case-catalog",
+        ),
+        pytest.param(
+            "(SELECT MAX(id) FROM sales.marts.orders) > 1 -- note",
+            "(SELECT MAX(id) FROM sales.marts.orders) > 1 /* note */",
+            id="scalar-subquery",
+        ),
+        pytest.param(
+            "EXISTS (SELECT 1 FROM SALES.marts.orders) -- note",
+            "EXISTS (SELECT 1 FROM SALES.marts.orders) /* note */",
+            id="uppercase-catalog",
+        ),
+        pytest.param(
+            'EXISTS (SELECT 1 FROM "sales".marts.orders) -- note',
+            'EXISTS (SELECT 1 FROM "sales".marts.orders) /* note */',
+            id="quoted-catalog",
+        ),
+        pytest.param(
+            "EXISTS (SELECT 1 FROM sales.marts.orders)",
+            "EXISTS (SELECT 1 FROM sales.marts.orders)",
+            id="no-comment",
+        ),
+    ],
+)
+def test_sanitize_clause_keeps_the_spelling_of_snowflake_catalogs(
+    clause: str, expected: str
+) -> None:
+    """
+    A commented clause that names a catalog keeps the catalog as written.
+
+    Building a ``SQLStatement`` folds unquoted Snowflake catalogs to uppercase in
+    its own syntax tree, which is not the tree the normalized clause is checked
+    against, and the text of the clause is not changed by that.
+    """
+    sanitized = sanitize_clause(clause, "snowflake")
+    assert sanitized == expected
+    assert _lexer_tokens(sanitized, "snowflake") == _lexer_tokens(clause, "snowflake")
+    assert sanitize_clause(sanitized, "snowflake") == sanitized
+
+
+def test_snowflake_statement_still_folds_catalogs_after_sanitize_clause() -> None:
+    """
+    Sanitizing a clause leaves how a ``SQLStatement`` spells catalogs unchanged.
+    """
+    sanitize_clause("EXISTS (SELECT 1 FROM sales.marts.orders) -- note", "snowflake")
+    statement = SQLStatement("SELECT * FROM sales.marts.orders", "snowflake")
+    assert statement._parsed.find(exp.Table).catalog == "SALES"
+    assert statement.tables == {Table("orders", "marts", "SALES")}
+
+
+@pytest.mark.parametrize(
+    "engine, clause, uncommented_clause, comment", COMMENTED_ENGINE_CLAUSES
+)
+def test_sanitize_clause_with_comment_is_safe_to_embed(
+    engine: str, clause: str, uncommented_clause: str, comment: str
+) -> None:
+    """
+    A normalized comment is retained and cannot comment out SQL after the clause.
+
+    The clause is embedded in a larger query with its closing parenthesis on the
+    same line, so a surviving line comment would swallow it.
+    """
+    sanitized = sanitize_clause(clause, engine)
+    assert comment in sanitized
+    embedded = _lexer_tokens(f"SELECT 1 WHERE ({sanitized}) AND 1 = 1", engine)
+    assert [text for _, text in embedded[-5:]] == [")", "AND", "1", "=", "1"]
+
+
+@pytest.mark.parametrize(
+    "engine, clause",
+    [
+        ("mysql", "a = 1 # note"),
+        ("mysql", "a = 1 -- note"),
+        ("postgresql", "a = 1 -- note /* nested"),
+        ("postgresql", "a = 1 -- note */ AND b = 2"),
+        ("postgresql", "a = 1 /* x */ -- y"),
+        ("base", "a = 1 -- note"),
+    ],
+)
+def test_sanitize_clause_with_line_comment_is_safe_to_embed(
+    engine: str, clause: str
+) -> None:
+    """
+    Line comments are normalized so that they cannot comment out SQL after them.
+    """
+    sanitized = sanitize_clause(clause, engine)
+    embedded = _lexer_tokens(f"SELECT 1 WHERE ({sanitized}) AND 1 = 1", engine)
+    assert [text for _, text in embedded[-5:]] == [")", "AND", "1", "=", "1"]
+    assert "--" not in sanitized
+    assert "#" not in sanitized
+
+
+@pytest.mark.parametrize(
+    "engine, clause, marker",
+    [
+        ("mysql", "a = 1 /*! + 2 */", "/*!"),
+        ("mysql", "a = 1 /*M! + 2 */", "/*M!"),
+        ("mysql", "a = 1 /*!50000 + 2 */", "/*!"),
+        ("mysql", "a = 1 /*+ SET_VAR(sql_mode='') */", "/*+"),
+        ("postgresql", "a = 1 /*+ Leading(t) */", "/*+"),
+    ],
+)
+def test_sanitize_clause_keeps_comments_inert(
+    engine: str, clause: str, marker: str
+) -> None:
+    """
+    Comments that some engines act on (version-conditional ``/*!`` and ``/*M!``
+    comments, optimizer-hint ``/*+`` comments) are normalized into plain comments.
+
+    The lexer reads all of them as comments, so they must not be passed through
+    in a form the database would execute.
+    """
+    sanitized = sanitize_clause(clause, engine)
+    assert marker not in sanitized
+    assert "/*" in sanitized
+
+
+CASE_SENSITIVE_TOKEN_TYPES = {
+    TokenType.IDENTIFIER,
+    TokenType.VAR,
+    *(token_type for token_type in TokenType if token_type.name.endswith("STRING")),
+}
+
+
+@pytest.mark.parametrize(
+    "engine, clause, uncommented_clause",
+    [
+        pytest.param(
+            "mysql",
+            "REPLACE(name, 'a', 'b') = 'c'",
+            "REPLACE(name, 'a', 'b') = 'c'",
+            id="mysql-function",
+        ),
+        pytest.param(
+            "mysql",
+            "/* note */ REPLACE(name, 'a', 'b') = 'c'",
+            "REPLACE(name, 'a', 'b') = 'c'",
+            id="mysql-function-leading-comment",
+        ),
+        pytest.param(
+            "mariadb",
+            "/* note */ REPLACE(name, 'a', 'b') = 'c'",
+            "REPLACE(name, 'a', 'b') = 'c'",
+            id="mariadb-function-leading-comment",
+        ),
+        pytest.param(
+            "postgresql",
+            "explain > 0",
+            "explain > 0",
+            id="postgresql-column",
+        ),
+        pytest.param(
+            "postgresql",
+            "/* note */ explain > 0",
+            "explain > 0",
+            id="postgresql-column-leading-comment",
+        ),
+        pytest.param(
+            "redshift",
+            "/* note */ explain > 0",
+            "explain > 0",
+            id="redshift-column-leading-comment",
+        ),
+    ],
+)
+def test_sanitize_clause_accepts_expression_that_starts_with_a_statement_keyword(
+    engine: str, clause: str, uncommented_clause: str
+) -> None:
+    """
+    An expression whose first word is also a statement keyword is a valid clause.
+
+    On its own, sqlglot reads some of these (a ``REPLACE(...)`` call in MySQL, a
+    column named ``explain`` in PostgreSQL) as an opaque command. Wherever a
+    clause is embedded they are ordinary expressions, so they must still be
+    accepted, with their syntax and any comment intact.
+
+    Keywords are compared case-insensitively; string literals, quoted
+    identifiers and names are compared as written.
+    """
+
+    def folded(sql: str) -> list[tuple[Any, str]]:
+        return [
+            (
+                token_type,
+                text if token_type in CASE_SENSITIVE_TOKEN_TYPES else text.upper(),
+            )
+            for token_type, text in _lexer_tokens(f"SELECT {sql}", engine)
+        ]
+
+    sanitized = sanitize_clause(clause, engine)
+    assert folded(sanitized) == folded(uncommented_clause)
+    assert ("note" in sanitized) == ("note" in clause)
+    embedded = _lexer_tokens(f"SELECT 1 WHERE ({sanitized}) AND 1 = 1", engine)
+    assert [text for _, text in embedded[-5:]] == [")", "AND", "1", "=", "1"]
+
+
+def _normalized(engine: str, clause: str) -> str:
+    """
+    ``sanitize_clause(clause, engine)``, after checking what holds for any clause
+    that has comments: the result has the clause's syntax (comments, whitespace
+    and trailing terminators aside), cannot comment out SQL that follows it, and
+    normalizes to itself.
+    """
+    sanitized = sanitize_clause(clause, engine)
+    _, dialect = SQLStatement._parse_with_dialect(clause, engine)
+    lexer = Dialect.get_or_raise(dialect)
+
+    def syntax(sql: str) -> list[tuple[Any, str]]:
+        tokens = lexer.tokenize(f"SELECT 1 WHERE {sql}")
+        while tokens and tokens[-1].token_type == TokenType.SEMICOLON:
+            tokens.pop()
+        return [(token.token_type, token.text) for token in tokens]
+
+    assert syntax(sanitized) == syntax(clause)
+    embedded = lexer.tokenize(f"SELECT 1 WHERE ({sanitized}) AND 1 = 1")
+    assert [token.text for token in embedded[-5:]] == [")", "AND", "1", "=", "1"]
+    assert sanitize_clause(sanitized, engine) == sanitized
+    return sanitized
+
+
+@pytest.mark.parametrize(
+    "engine, clause, expected",
+    [
+        ("base", "`my/*col*/` > 1", "`my/*col*/` > 1"),
+        ("base", "`my#col` > 1", "`my#col` > 1"),
+        ("base", "`my/*col*/` > 1 -- c", "`my/*col*/` > 1 /* c */"),
+        ("base", "`my#col` > 1 /* c */", "`my#col` > 1 /* c */"),
+        ("timescaledb", "`my/*col*/` > 1", "`my/*col*/` > 1"),
+        ("timescaledb", "`my#col` > 1", "`my#col` > 1"),
+        ("timescaledb", "`my/*col*/` > 1 -- c", "`my/*col*/` > 1 /* c */"),
+        ("timescaledb", "`my#col` > 1 /* c */", "`my#col` > 1 /* c */"),
+        ("mysql", "`my/*col*/` > 1 -- c", "`my/*col*/` > 1 /* c */"),
+        ("mysql", "`my#col` > 1 /* c */", "`my#col` > 1 /* c */"),
+        ("mysql", "`my--col` > 1 /* c */", "`my--col` > 1 /* c */"),
+        ("mysql", "`my--col` > 1\n-- c", "`my--col` > 1\n/* c */"),
+        ("bigquery", "`my/*col*/` > 1 -- c", "`my/*col*/` > 1 /* c */"),
+        ("bigquery", "`my#col` > 1 /* c */", "`my#col` > 1 /* c */"),
+        ("bigquery", "`my--col` > 1 /* c */", "`my--col` > 1 /* c */"),
+        ("bigquery", "`my--col` > 1\n-- c", "`my--col` > 1\n/* c */"),
+    ],
+)
+def test_sanitize_clause_reads_comments_with_the_dialect_that_parsed_the_clause(
+    engine: str, clause: str, expected: str
+) -> None:
+    """
+    Comment markers inside backtick identifiers are not comments, in the engines
+    whose lexer quotes with backticks and in the base dialect when it falls back
+    to MySQL to parse them.
+    """
+    assert _normalized(engine, clause) == expected
+
+
+@pytest.mark.parametrize("engine", ["base", "timescaledb"])
+@pytest.mark.parametrize("clause", ["`my--col` > 1", "`my--col` > 1 -- c"])
+def test_sanitize_clause_rejects_dashes_in_backticks_without_a_backtick_lexer(
+    engine: str, clause: str
+) -> None:
+    """
+    Where the lexer does not quote with backticks, ``--`` inside one starts a
+    comment and where that comment ends cannot be told, so the clause is rejected
+    rather than guessed at.
+    """
+    with pytest.raises(QueryClauseValidationException):
+        sanitize_clause(clause, engine)
+
+
+@pytest.mark.parametrize(
+    "engine, clause, expected",
+    [
+        ("postgresql", "col = 'foo' -- note\n'bar'", "col = 'foo' \n'bar' /* note */"),
+        ("redshift", "col = 'foo' -- note\n'bar'", "col = 'foo' \n'bar' /* note */"),
+        ("timescaledb", "col = 'foo' -- note\n'bar'", "col = 'foo' \n'bar' /* note */"),
+        ("mysql", "col = 'foo' -- note\n'bar'", "col = 'foo' \n'bar' /* note */"),
+        ("base", "col = 'foo' -- note\n'bar'", "col = 'foo' \n'bar' /* note */"),
+        ("bigquery", "col = 'foo' # note\n'bar'", "col = 'foo' \n'bar' /* note */"),
+        ("snowflake", "col = 'foo' // note\n'bar'", "col = 'foo' \n'bar' /* note */"),
+        (
+            "postgresql",
+            "col = 'foo' -- note\r\n'bar'",
+            "col = 'foo' \r\n'bar' /* note */",
+        ),
+        (
+            "postgresql",
+            "col = 'foo' /* note */\n'bar'",
+            "col = 'foo' \n'bar' /* note */",
+        ),
+        (
+            "postgresql",
+            "col = 'foo'\n/* note */ 'bar'",
+            "col = 'foo'\n 'bar' /* note */",
+        ),
+        (
+            "postgresql",
+            "col = 'foo' -- n1\n'bar' -- n2\n'baz'",
+            "col = 'foo' \n'bar' \n'baz' /* n1 */ /* n2 */",
+        ),
+        (
+            "postgresql",
+            "col = 'foo' -- n1\n'bar' -- n2\n'baz' AND x = 1",
+            "col = 'foo' \n'bar' \n'baz' /* n1 */ /* n2 */ AND x = 1",
+        ),
+        ("postgresql", "col = 'foo'/**/'bar'", "col = 'foo' 'bar' /* */"),
+        (
+            "postgresql",
+            "col IN ('a' -- x\n'b', 'c')",
+            "col IN ('a' \n'b' /* x */ , 'c')",
+        ),
+    ],
+)
+def test_sanitize_clause_moves_comments_out_of_adjacent_string_literals(
+    engine: str, clause: str, expected: str
+) -> None:
+    """
+    Adjacent string literals are one value, and PostgreSQL accepts a comment
+    between them only if it is a line comment followed by a newline. Comments in
+    such a gap move to after the last literal; whitespace stays where it was.
+    """
+    sanitized = _normalized(engine, clause)
+    assert sanitized == expected
+    dialect = Dialect.get_or_raise(SQLGLOT_DIALECTS.get(engine))
+    tokens = dialect.tokenize(sanitized)
+    for previous, token in zip(tokens, tokens[1:], strict=False):
+        if previous.token_type == token.token_type == TokenType.STRING:
+            assert "/*" not in sanitized[previous.end + 1 : token.start]
+
+
+@pytest.mark.parametrize(
+    "engine, clause, expected",
+    [
+        ("mysql", "a = 1--1", "a = 1--1"),
+        ("mysql", "a = 1-- c", "a = 1 /* c */"),
+        ("mysql", "a = 1--\tc", "a = 1 /*\tc */"),
+        ("mysql", "a = 1 # c", "a = 1 /* c */"),
+        ("mysql", "a = 1 --c", "a = 1 --c"),
+        ("snowflake", "a = 1 // c\n AND b = 2", "a = 1 /* c */\n AND b = 2"),
+        ("clickhouse", "a = 1 # c", "a = 1 /* c */"),
+        ("clickhouse", "a = 1 #! c", "a = 1 /* c */"),
+        ("postgresql", "a /* x /* y */ z */ AND b", "a /* x / * y * / z */ AND b"),
+        (
+            "clickhouse",
+            "a /* x /* y */ z */ AND b -- c",
+            "a /* x / * y * / z */ AND b /* c */",
+        ),
+        ("mysql", "a /* x /* y */ AND b", "a /* x / * y */ AND b"),
+        ("mysql", "a /* x /* y */ AND b -- c", "a /* x / * y */ AND b /* c */"),
+    ],
+)
+def test_sanitize_clause_follows_the_comment_syntax_of_the_dialect(
+    engine: str, clause: str, expected: str
+) -> None:
+    """
+    What is a comment, and where it ends, is decided by the engine's lexer: MySQL
+    needs whitespace after ``--``, Snowflake has ``//``, ClickHouse and MySQL have
+    ``#``, and only some dialects nest block comments.
+    """
+    assert _normalized(engine, clause) == expected
+
+
+@pytest.mark.parametrize(
+    "engine, clause, expected",
+    [
+        ("mysql", "x = 'it\\'s -- x' -- real", "x = 'it\\'s -- x' /* real */"),
+        ("mysql", 'x = "q\\" -- x" # real', 'x = "q\\" -- x" /* real */'),
+        ("mysql", "x = 'a\\\\' -- real", "x = 'a\\\\' /* real */"),
+        ("bigquery", "x = 'it\\'s # x' # real", "x = 'it\\'s # x' /* real */"),
+        ("postgresql", "x = '-- x'", "x = '-- x'"),
+        ("postgresql", "x = '/* x */' /* real */", "x = '/* x */' /* real */"),
+        (
+            "postgresql",
+            "x = $$ -- x /* y $$ -- real",
+            "x = $$ -- x /* y $$ /* real */",
+        ),
+        ("postgresql", '"col--x" = 1 -- c', '"col--x" = 1 /* c */'),
+    ],
+)
+def test_sanitize_clause_leaves_comment_markers_in_quoted_text_alone(
+    engine: str, clause: str, expected: str
+) -> None:
+    """
+    Comment markers inside string literals, quoted identifiers and dollar-quoted
+    strings are data, including after a backslash escape.
+    """
+    assert _normalized(engine, clause) == expected
+
+
+@pytest.mark.parametrize(
+    "engine, clause, expected",
+    [
+        ("postgresql", "a = 1 -- a\r\n  AND b = 2", "a = 1 /* a */\r\n  AND b = 2"),
+        ("postgresql", "a\t=\t1\t--\tc\n\tAND\tb", "a\t=\t1\t/*\tc */\n\tAND\tb"),
+        (
+            "postgresql",
+            "café = 'naïve ☃' -- ünicode 😀",
+            "café = 'naïve ☃' /* ünicode 😀 */",
+        ),
+        ("postgresql", "a = 1 -- x y\nAND b = 2", "a = 1 /* x y */\nAND b = 2"),
+        ("postgresql", "a = 1 --", "a = 1 /* */"),
+        ("postgresql", "a = 1 /**/", "a = 1 /* */"),
+        ("postgresql", "a/**/=/**/1", "a /* */ = /* */ 1"),
+        ("postgresql", "  a = 1 -- c  \n  ", "  a = 1 /* c  */"),
+        ("postgresql", "a = 1 -- a\rAND b = 2", "a = 1 /* a */\rAND b = 2"),
+        ("mysql", "a = 1 -- a\rAND b = 2", "a = 1 /* a\rAND b = 2 */"),
+        (
+            "postgresql",
+            "a = 1 -- a\n-- b\n/* c */ -- d",
+            "a = 1 /* a */\n/* b */\n/* c */ /* d */",
+        ),
+        ("postgresql", "-- lead\na = 1", "/* lead */\na = 1"),
+        ("postgresql", "/* lead */ a = 1", "/* lead */ a = 1"),
+        ("postgresql", "a/**/AND/**/b", "a /* */ AND /* */ b"),
+        ("postgresql", "1 -/**/- 2", "1 - /* */ - 2"),
+    ],
+)
+def test_sanitize_clause_keeps_whitespace_where_it_was(
+    engine: str, clause: str, expected: str
+) -> None:
+    """
+    Only the comments change: tabs, line breaks (including the one that ends a
+    line comment), unicode and the spacing around comments are kept, and a
+    comment never joins the tokens next to it. Whether a lone carriage return
+    ends a line comment is the lexer's call.
+    """
+    assert _normalized(engine, clause) == expected
+
+
+@pytest.mark.parametrize("engine", ["postgresql", "mysql", "base"])
+@pytest.mark.parametrize(
+    "clause",
+    ["-- only a comment", "/* only */", "a = 1 -- c\n; b = 2 -- d"],
+)
+def test_sanitize_clause_rejects_clauses_that_are_not_one_expression(
+    engine: str, clause: str
+) -> None:
+    with pytest.raises(QueryClauseValidationException):
+        sanitize_clause(clause, engine)
+
+
+@pytest.mark.parametrize(
+    "engine, clause, expected",
+    [
+        ("postgresql", "col=1;", "col=1"),
+        ("postgresql", "col=1;;", "col=1"),
+        ("postgresql", "col=1; -- c", "col=1 /* c */"),
+        ("postgresql", "col = 1 ;/*a*/;/*b*/ -- c", "col = 1 /* a */ /* b */ /* c */"),
+        ("postgresql", "col=1 -- c\n;", "col=1 /* c */"),
+        ("postgresql", "; col=1 -- c", "; col=1 /* c */"),
+        ("mysql", "col=1; # c", "col=1 /* c */"),
+    ],
+)
+def test_sanitize_clause_drops_trailing_terminators(
+    engine: str, clause: str, expected: str
+) -> None:
+    """
+    Callers embed the clause in a larger fragment, where a trailing ``;`` would
+    be a syntax error, also when comments surround it.
+    """
+    assert _normalized(engine, clause) == expected
+
+
+@pytest.mark.parametrize(
+    "engine, clause, expected",
+    [
+        (engine, clause, expected)
+        for engine in ("postgresql", "mysql")
+        for clause, expected in [
+            ("a = 1 -- note /* nested", "a = 1 /* note / * nested */"),
+            ("a = 1 -- note */ x", "a = 1 /* note * / x */"),
+            ("a = 1 -- note /* x */ y", "a = 1 /* note / * x * / y */"),
+            ("a = 1 /* x -- y */", "a = 1 /* x -- y */"),
+            ("a = 1 -- */\nAND b = 2", "a = 1 /* * / */\nAND b = 2"),
+            ("a = 1 -- /*\nAND b = 2 -- */", "a = 1 /* / * */\nAND b = 2 /* * / */"),
+        ]
+    ],
+)
+def test_sanitize_clause_neutralizes_comment_delimiters_in_comment_text(
+    engine: str, clause: str, expected: str
+) -> None:
+    """
+    The text of a line comment can contain ``*/`` or ``/*``; it is rewritten so
+    that it neither ends the new block comment early nor opens a nested one.
+    """
+    assert _normalized(engine, clause) == expected
+
+
+@pytest.mark.parametrize(
+    "clause, expected",
+    [
+        ("a = 1 /*! + 2 */", "a = 1 /* ! + 2 */"),
+        ("a = 1 /*!50000 + 2 */", "a = 1 /* !50000 + 2 */"),
+        ("a = 1 /*M! + 2 */", "a = 1 /* M! + 2 */"),
+        ("a = 1 /*T! + 2 */", "a = 1 /* T! + 2 */"),
+        ("a = 1 /*\n! + 2 */", "a = 1 /*\n! + 2 */"),
+        ("a = 1 /*!*/ AND b", "a = 1 /* ! */ AND b"),
+        ("a = 1 /*!!*/", "a = 1 /* !! */"),
+        ("a = 1 /*! + 2 */ -- c", "a = 1 /* ! + 2 */ /* c */"),
+    ],
+)
+def test_sanitize_clause_pads_version_conditional_comments(
+    clause: str, expected: str
+) -> None:
+    """
+    MySQL runs the text of ``/*!`` (and MariaDB's ``/*M!``) comments; padding the
+    start of the text turns them into plain comments.
+    """
+    assert _normalized("mysql", clause) == expected
+
+
+@pytest.mark.parametrize(
+    "engine, clause, expected",
+    [
+        ("mysql", "a = 1 /*+ x */", "a = 1 /* x */"),
+        ("mysql", "SELECT /*+ x */ a", "SELECT /*+ x */ a"),
+        ("mysql", "SELECT /*+ x */ a -- c", "SELECT /*+ x */ a /* c */"),
+        (
+            "mysql",
+            "SELECT\n-- c\n/*+ h */ a FROM t",
+            "SELECT\n/* c */\n/*+ h */ a FROM t",
+        ),
+        ("oracle", "SELECT /*+ x */ a FROM t -- c", "SELECT /*+ x */ a FROM t /* c */"),
+        ("base", "SELECT /*+ x */ a -- c", "SELECT /*+ x */ a /* c */"),
+        ("postgresql", "SELECT /*+ x */ a", "SELECT /* + x */ a"),
+    ],
+)
+def test_sanitize_clause_treats_hints_as_part_of_the_statement(
+    engine: str, clause: str, expected: str
+) -> None:
+    """
+    A hint directly after ``SELECT`` is a token of the statement and is kept as
+    written, as it always was; anywhere else ``/*+`` is an ordinary comment.
+    """
+    assert sanitize_clause(clause, engine) == expected
+
+
+@pytest.mark.parametrize(
+    "engine, clause, expected",
+    [
+        ("timescaledb", "tags = ARRAY['a','b'] -- c", "tags = ARRAY['a','b'] /* c */"),
+        ("yugabytedb", "x::int > 1 -- c", "x::int > 1 /* c */"),
+        ("postgresql", "payload->>'k' = 'v' -- c", "payload->>'k' = 'v' /* c */"),
+        ("postgresql", "x = ANY(ARRAY[1,2]) -- c", "x = ANY(ARRAY[1,2]) /* c */"),
+        (
+            "postgresql",
+            "created_at::date = '2020-01-01' -- c",
+            "created_at::date = '2020-01-01' /* c */",
+        ),
+        (
+            "snowflake",
+            "v:a.b::string = 'x' -- c",
+            "v:a.b::string = 'x' /* c */",
+        ),
+        ("bigquery", "`my col` = 1 -- c", "`my col` = 1 /* c */"),
+        ("mysql", "a / b > 1 -- c", "a / b > 1 /* c */"),
+        ("mysql", "x REGEXP '^a' -- c", "x REGEXP '^a' /* c */"),
+        (
+            "clickhouse",
+            "toStartOfMonth(ts) = '2020-01-01' -- c",
+            "toStartOfMonth(ts) = '2020-01-01' /* c */",
+        ),
+    ],
+)
+def test_sanitize_clause_keeps_engine_syntax_next_to_a_comment(
+    engine: str, clause: str, expected: str
+) -> None:
+    """
+    Engine-specific syntax is kept as written, including on engines that have no
+    sqlglot dialect of their own.
+    """
+    assert _normalized(engine, clause) == expected
+
+
+@pytest.mark.parametrize(
+    "engine, clause, rewritten",
+    [
+        ("postgresql", "a = 1 -- c", "a = 1 -- c"),
+        ("mysql", "a = 1 -- c", "a = 1 /*! c */"),
+        ("mysql", "a = 1 -- c", "a = 1 /*+ c */"),
+        ("postgresql", "a = 1 -- c", "a = 1"),
+        ("postgresql", "a = 1 -- c", "a = 1 /* c */ /* c */"),
+        ("postgresql", "a = 1 -- c", "a = 2 /* c */"),
+        ("postgresql", "a = 1 -- c", "a = 1 /* c"),
+        ("postgresql", "a = 1 -- note /* nested", "a = 1 /* note /* nested */"),
+        ("postgresql", "a/**/AND/**/b", "aANDb"),
+        ("postgresql", "a = 1 -- c\nAND b = 2", "a = 1 /* c */ AND b = 2"),
+        (
+            "postgresql",
+            "col = 'foo' -- note\n'bar'",
+            "col = 'foo' /* note */\n'bar'",
+        ),
+        ("mysql", "`my/*col*/` > 1 -- c", "`my /* col */ ` > 1 /* c */"),
+    ],
+)
+def test_sanitize_clause_rejects_a_rewrite_that_changes_more_than_comments(
+    monkeypatch: pytest.MonkeyPatch, engine: str, clause: str, rewritten: str
+) -> None:
+    """
+    The rewritten clause is checked independently of the rewrite: a live line
+    comment, a version-conditional or hint comment, a lost or added comment, a
+    changed token, an unterminated comment, tokens joined by a removed comment,
+    a lost line break, a comment between adjacent string literals, or text read
+    with the wrong dialect is an error, not a result.
+    """
+    monkeypatch.setattr(
+        _CommentNormalizer, "_rewrite", lambda self, gap_items: rewritten
+    )
+    with pytest.raises(QueryClauseValidationException):
+        sanitize_clause(clause, engine)
+
+
+def test_sanitize_clause_rejects_an_unreadable_expression_context(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """
+    A clause read after ``SELECT 1 WHERE`` is checked against that context too.
+    """
+    monkeypatch.setattr("superset.sql.parse._EXPRESSION_CONTEXT_TOKENS", 2)
+    with pytest.raises(QueryClauseValidationException):
+        sanitize_clause("/* note */ explain > 0", "postgresql")
+
+
+def test_sqlstatement_rejects_a_script_of_several_statements() -> None:
+    """
+    A single statement is required when a ``SQLStatement`` is built from text.
+    """
+    with pytest.raises(SupersetParseError, match="exactly one statement"):
+        SQLStatement("SELECT 1; SELECT 2", "postgresql")
+
+
+@pytest.mark.parametrize(
+    "statements",
+    [
+        pytest.param([exp.Command(this="SHOW")], id="command"),
+        pytest.param([parse_one("SELECT 1"), parse_one("SELECT 2")], id="several"),
+    ],
+)
+def test_sanitize_clause_reads_a_clause_as_an_expression_only_if_it_is_one(
+    monkeypatch: pytest.MonkeyPatch, statements: list[exp.Expression]
+) -> None:
+    """
+    A clause that is not read as exactly one expression after ``SELECT 1 WHERE``
+    is handled as a command, and is returned as written, with its comment
+    normalized like any other.
+    """
+    parse = SQLStatement._parse_with_dialect
+
+    def parse_with_dialect(script: str, engine: str) -> Any:
+        if script.startswith(_EXPRESSION_CONTEXT):
+            return statements, "postgres"
+        return parse(script, engine)
+
+    monkeypatch.setattr(
+        SQLStatement, "_parse_with_dialect", staticmethod(parse_with_dialect)
+    )
+    assert (
+        sanitize_clause("/* note */ EXPLAIN > 0", "postgresql")
+        == "/* note */ EXPLAIN > 0"
+    )
+
+
+def _assert_rejected_because(clause: str, engine: str, reason: str) -> None:
+    """
+    ``sanitize_clause`` rejects the clause, and the cause is the given check.
+    """
+    with pytest.raises(QueryClauseValidationException) as excinfo:
+        sanitize_clause(clause, engine)
+    assert isinstance(excinfo.value.__cause__, _CommentRewriteError)
+    assert str(excinfo.value.__cause__) == reason
+
+
+def test_sanitize_clause_rejects_a_clause_whose_normalized_form_is_too_long(
+    mocker: MockerFixture,
+) -> None:
+    """
+    The normalized clause is parsed again, so it is held to the same length cap
+    as the clause, and a comment gains characters when it becomes a block comment.
+    """
+    mocker.patch("superset.config.SQL_MAX_PARSE_LENGTH", 12)
+    mocker.patch("superset.sql.parse.has_app_context", return_value=False)
+    assert sanitize_clause("a = 1", "postgresql") == "a = 1"
+    _assert_rejected_because("a = 1 -- c", "postgresql", "output does not parse")
+
+
+def test_sanitize_clause_rejects_a_clause_that_parses_differently_when_normalized(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """
+    The normalized clause must parse to the statement the clause was validated as.
+    """
+    parse = SQLStatement._parse_statement_with_dialect
+
+    def parse_statement_with_dialect(statement: str, engine: str) -> Any:
+        return exp.Null(), parse(statement, engine)[1]
+
+    monkeypatch.setattr(
+        SQLStatement,
+        "_parse_statement_with_dialect",
+        staticmethod(parse_statement_with_dialect),
+    )
+    _assert_rejected_because("a = 1 -- c", "postgresql", "parse tree changed")
+
+
+@pytest.mark.parametrize(
+    "clause, alter, reason",
+    [
+        pytest.param(
+            "a = 1 -- c\nAND b = 2 /* d */",
+            lambda tokens, bodies: (tokens, bodies[:1]),
+            "text between tokens",
+            id="comment-not-reported",
+        ),
+        pytest.param(
+            "a = 1 -- c",
+            lambda tokens, bodies: (tokens, [*bodies, "extra"]),
+            "comment not found in the text",
+            id="comment-not-in-the-text",
+        ),
+        pytest.param(
+            "a = 1 -- c\nAND b",
+            lambda tokens, bodies: (
+                [*tokens[:-1], Token(TokenType.SEMICOLON, "b", 1, 1, 15, 15)],
+                bodies,
+            ),
+            "dropped token is not a terminator",
+            id="dropped-token-is-not-a-terminator",
+        ),
+    ],
+)
+def test_sanitize_clause_rejects_comments_that_do_not_match_the_lexer_report(
+    monkeypatch: pytest.MonkeyPatch, clause: str, alter: Any, reason: str
+) -> None:
+    """
+    The comments the lexer reports must be exactly the ones found in the text, and
+    only statement terminators may be dropped from its end. Each is rejected by
+    its own check, not by a later one that happens to reject the same output.
+    """
+    lex = _CommentNormalizer._lex
+    monkeypatch.setattr(
+        _CommentNormalizer, "_lex", lambda self, text: alter(*lex(self, text))
+    )
+    _assert_rejected_because(clause, "postgresql", reason)
+
+
+def test_comment_normalizer_rejects_a_token_that_spans_the_clause_boundary() -> None:
+    """
+    A prefix that does not end where a token ends cannot be told apart from the
+    clause that follows it.
+    """
+    with pytest.raises(_CommentRewriteError, match="token spans the clause boundary"):
+        _CommentNormalizer(
+            "explain > 0", "postgresql", "postgres", exp.Null(), "SELECT 1 WHERE"
+        )
+
+
+def test_comment_bodies_rejects_a_hint_that_is_not_a_comment_of_its_token() -> None:
+    """
+    An optimizer hint token is a comment of its own, whose body the lexer reports.
+    """
+    lexer = Dialect.get_or_raise("mysql")
+    tokens = lexer.tokenize("SELECT /*+ x */ 1")
+    hint_start = lexer.tokenizer_class.HINT_START
+    assert _comment_bodies(tokens, hint_start) == []
+    next(t for t in tokens if t.token_type == TokenType.HINT).comments = []
+    with pytest.raises(_CommentRewriteError, match="unrecognized optimizer hint"):
+        _comment_bodies(tokens, hint_start)
+
+
+@pytest.mark.parametrize("text, start", [("a = 1", 0), ("a", 2)])
+def test_token_gaps_rejects_tokens_that_do_not_tile_the_text(
+    text: str, start: int
+) -> None:
+    """
+    Tokens must follow each other in the text, and lie within it.
+    """
+    tokens = Dialect.get_or_raise("postgres").tokenize("a = 1")
+    tokens[1].start = start
+    with pytest.raises(_CommentRewriteError, match="tokens do not tile the text"):
+        _token_gaps(text, tokens)
+
+
+def test_token_gaps_rejects_a_zero_length_token() -> None:
+    """
+    A token covers at least one character: its end is inclusive, so an end just
+    before its start is an empty span that cannot occur in a tiling of the text.
+    """
+    tokens = Dialect.get_or_raise("postgres").tokenize("a = 1")
+    tokens[1].end = tokens[1].start - 1
+    with pytest.raises(_CommentRewriteError, match="tokens do not tile the text"):
+        _token_gaps("a = 1", tokens)
+
+
+def test_comment_writer_ignores_empty_text() -> None:
+    """
+    Writing nothing adds nothing, not even a separating space.
+    """
+    writer = _CommentWriter(Dialect.get_or_raise("postgres").generator())
+    writer.write("")
+    writer.write("a")
+    writer.write("", comment=True)
+    writer.write("b")
+    assert writer.text() == "ab"
+
+
+@pytest.mark.parametrize(
+    "tokenizer", [dialect.tokenizer_class for dialect in Dialect.classes.values()]
+)
+def test_comment_table_extends_the_public_comment_list(tokenizer: Any) -> None:
+    """
+    The fallback table, taken from the public ``COMMENTS`` of a tokenizer, never
+    has an opener or closer that the table the lexer uses does not have.
+    """
+    public = _public_comment_table(tokenizer)
+    assert public.items() <= _comment_table(tokenizer).items()
+
+
+@pytest.mark.parametrize(
+    "engine, clause, expected",
+    [
+        ("postgresql", "a = 1 {# note #}", "a = 1 /* note */"),
+        ("mysql", "a = 1 /*+ note */", "a = 1 /* note */"),
+    ],
+)
+def test_sanitize_clause_fails_closed_without_the_lexer_comment_table(
+    monkeypatch: pytest.MonkeyPatch, engine: str, clause: str, expected: str
+) -> None:
+    """
+    If sqlglot's table of comment openers is unavailable, the public list is used.
+    Comments it does not list (``{# ... #}``, ``/*+ ... */``) are then not found
+    in the text, and the clause is rejected instead of being rewritten wrongly;
+    comments it does list are unaffected.
+    """
+    assert sanitize_clause(clause, engine) == expected
+    assert sanitize_clause("a = 1 -- c /* d */", engine) == "a = 1 /* c / * d * / */"
+    monkeypatch.setattr("superset.sql.parse._comment_table", _public_comment_table)
+    with pytest.raises(QueryClauseValidationException):
+        sanitize_clause(clause, engine)
+    assert sanitize_clause("a = 1 -- c /* d */", engine) == "a = 1 /* c / * d * / */"
+
+
+@pytest.mark.parametrize(
+    "clause, expected",
+    [
+        pytest.param(
+            "a = 1 -- " + "x" * 100_000,
+            "a = 1 /* " + "x" * 100_000 + " */",
+            id="long-line-comment",
+        ),
+        pytest.param(
+            "a = 1 /* " + "x" * 100_000 + " */",
+            "a = 1 /* " + "x" * 100_000 + " */",
+            id="long-block-comment",
+        ),
+        pytest.param(
+            "a = 1" + " " * 100_000 + "-- c",
+            "a = 1" + " " * 100_000 + "/* c */",
+            id="long-whitespace",
+        ),
+        pytest.param(
+            " AND ".join(["a = 1 /* c */"] * 1_000),
+            " AND ".join(["a = 1 /* c */"] * 1_000),
+            id="many-comments",
+        ),
+        pytest.param(
+            "a = 1 " + "/**/ " * 20_000,
+            ("a = 1 " + "/* */ " * 20_000).rstrip(),
+            id="many-adjacent-comments",
+        ),
+    ],
+)
+def test_sanitize_clause_handles_large_comments(clause: str, expected: str) -> None:
+    assert sanitize_clause(clause, "postgresql") == expected
+
+
+@pytest.mark.parametrize(
+    "engine, clause, expected",
+    [
+        ("mysql", "REPLACE(name, 'a', 'b') = 'c'", "REPLACE(name, 'a', 'b') = 'c'"),
+        (
+            "mysql",
+            "/* note */ REPLACE(name, 'a', 'b') = 'c'",
+            "/* note */ REPLACE(name, 'a', 'b') = 'c'",
+        ),
+        (
+            "mysql",
+            "REPLACE(name, 'a', 'b') = 'c' -- c",
+            "REPLACE(name, 'a', 'b') = 'c' /* c */",
+        ),
+        (
+            "mysql",
+            "-- lead\nREPLACE(name, 'a', 'b') = 'c'",
+            "/* lead */\nREPLACE(name, 'a', 'b') = 'c'",
+        ),
+        (
+            "mysql",
+            "/*+ x */ REPLACE(name, 'a', 'b') = 'c'",
+            "/* x */ REPLACE(name, 'a', 'b') = 'c'",
+        ),
+        (
+            "mysql",
+            "REPLACE(name, 'a', 'b') = 'c'; -- c",
+            "REPLACE(name, 'a', 'b') = 'c' /* c */",
+        ),
+        (
+            "mysql",
+            "REPLACE(`my col`, 'a', 'b') = 'c' -- c",
+            "REPLACE(`my col`, 'a', 'b') = 'c' /* c */",
+        ),
+        (
+            "mariadb",
+            "/* note */ REPLACE(name, 'a', 'b') = 'c'",
+            "/* note */ REPLACE(name, 'a', 'b') = 'c'",
+        ),
+        (
+            "mariadb",
+            "REPLACE(name, 'a', 'b') = 'c' -- c",
+            "REPLACE(name, 'a', 'b') = 'c' /* c */",
+        ),
+        *[
+            (engine, clause, expected)
+            for engine in ("postgresql", "redshift", "cockroachdb", "timescaledb")
+            for clause, expected in [
+                ("explain > 0", "explain > 0"),
+                ("/* note */ explain > 0", "/* note */ explain > 0"),
+                ("explain > 0 -- c", "explain > 0 /* c */"),
+                ("-- lead\nexplain > 0", "/* lead */\nexplain > 0"),
+                ("explain > 0; -- c", "explain > 0 /* c */"),
+            ]
+        ],
+        ("postgresql", "refresh > 0 -- c", "refresh > 0 /* c */"),
+        (
+            "postgresql",
+            "/* note */ explain > 0 AND tags && ARRAY['a']",
+            "/* note */ explain > 0 AND tags && ARRAY['a']",
+        ),
+    ],
+)
+def test_sanitize_clause_normalizes_comments_of_expressions_that_start_with_a_keyword(
+    engine: str, clause: str, expected: str
+) -> None:
+    """
+    An expression that starts with a statement keyword is normalized like any
+    other: comments anywhere in it, including after the first word, are rewritten
+    and the rest is kept as written.
+    """
+    assert _normalized(engine, clause) == expected
+
+
+@pytest.mark.parametrize("engine", ["postgresql", "mysql"])
+@pytest.mark.parametrize(
+    "clause",
+    [
+        "CALL refresh_totals()",
+        "/* note */ CALL refresh_totals()",
+        "EXECUTE refresh_totals(1)",
+        "/* note */ EXECUTE refresh_totals(1)",
+        "VACUUM totals",
+    ],
+)
+def test_sanitize_clause_keeps_existing_handling_of_statement_input(
+    engine: str, clause: str
+) -> None:
+    """
+    Input that parses as a statement rather than as an expression is not read as
+    a clause: these inputs come back as written. Only these inputs are pinned;
+    nothing is promised for other statements.
+    """
+    assert sanitize_clause(clause, engine) == clause
+
+
+@pytest.mark.parametrize("engine", ["postgresql", "base", "bigquery"])
+@pytest.mark.parametrize(
+    "clause",
+    [
+        "SHOW DATABASES",
+        "RESET statement_timeout",
+        "EXPLAIN (ANALYZE, BUFFERS) DELETE FROM t",
+        "/* note */ SHOW DATABASES",
+    ],
+)
+def test_sanitize_clause_does_not_read_a_statement_as_an_expression(
+    engine: str, clause: str
+) -> None:
+    """
+    The expression context is ``SELECT 1 WHERE``, not a bare ``SELECT``: after a
+    bare ``SELECT`` these statements parse as a column and its alias.
+    """
+    assert sanitize_clause(clause, engine) == clause
+
+
 @pytest.mark.parametrize(
     "engine",
     [
@@ -5299,6 +8158,161 @@ def test_extract_tables_from_jinja_sql_fails_closed(
             sql=f"'{{{{ {engine}.{macro} }}}}'",
             database=mocker.MagicMock(backend=engine),
         )
+
+
+@with_feature_flags(ENABLE_TEMPLATE_PROCESSING=True)
+@pytest.mark.parametrize(
+    "engine",
+    [
+        "hive",
+        "presto",
+        "trino",
+    ],
+)
+@pytest.mark.parametrize(
+    "macro",
+    [
+        "latest_partition('a.b.c.d')",
+        "latest_partition('a..b')",
+        "latest_partition('')",
+    ],
+)
+def test_extract_tables_from_jinja_sql_malformed_partition_macro_name(
+    mocker: MockerFixture,
+    engine: str,
+    macro: str,
+) -> None:
+    """
+    A constant partition macro argument that is not a table name raises
+    ``SupersetParseError`` during discovery, the error callers of
+    ``process_jinja_sql`` already handle, rather than escaping as a raw
+    ``ValueError``.
+    """
+    with pytest.raises(SupersetParseError, match="Invalid table name"):
+        process_jinja_sql(
+            sql=f"'{{{{ {engine}.{macro} }}}}'",
+            database=mocker.MagicMock(backend=engine),
+        )
+
+
+@with_feature_flags(ENABLE_TEMPLATE_PROCESSING=True)
+@pytest.mark.parametrize(
+    "backend, namespace",
+    [
+        ("presto", "presto"),
+        ("hive", "hive"),
+        ("trino", "trino"),
+        # Trino and Spark also expose their macros under the engine they
+        # replace.
+        ("trino", "presto"),
+        ("spark", "spark"),
+        ("spark", "hive"),
+    ],
+)
+@pytest.mark.parametrize(
+    "macro",
+    [
+        "latest_partition",
+        "latest_partitions",
+        "first_latest_partition",
+        "latest_sub_partition",
+    ],
+)
+def test_process_jinja_sql_does_not_run_partition_macros_by_subscript(
+    mocker: MockerFixture,
+    backend: str,
+    namespace: str,
+    macro: str,
+) -> None:
+    """
+    A partition macro called through a subscript is not found by the static
+    scan, so its table is not collected. The validation render must not run
+    it, whichever namespace it is read from; it fails closed instead.
+    """
+    database = mocker.MagicMock(backend=backend)
+    database.db_engine_spec.engine = backend
+    database.db_engine_spec.latest_partition.return_value = (["ds"], ["2024-01-01"])
+    database.db_engine_spec.latest_sub_partition.return_value = "2024-01-01"
+
+    with pytest.raises(SupersetParseError):
+        process_jinja_sql(
+            sql=f"SELECT '{{{{ {namespace}['{macro}']('other.t') }}}}'",
+            database=database,
+        )
+
+    database.db_engine_spec.latest_partition.assert_not_called()
+    database.db_engine_spec.latest_sub_partition.assert_not_called()
+
+
+@with_feature_flags(ENABLE_TEMPLATE_PROCESSING=True)
+def test_process_jinja_sql_keeps_partition_named_template_params(
+    mocker: MockerFixture,
+) -> None:
+    """
+    Only callables are stubbed: a template parameter that happens to use a
+    partition macro name renders as given.
+    """
+    database = mocker.MagicMock(backend="trino")
+    database.db_engine_spec.engine = "trino"
+
+    result = process_jinja_sql(
+        sql="SELECT * FROM {{ params['latest_partition'] }}",
+        database=database,
+        template_params={"params": {"latest_partition": "t"}},
+    )
+
+    assert result.tables == {Table("t")}
+
+
+def test_sqlscript_unmodeled_sqlglot_exception_raises_parse_error(
+    mocker: MockerFixture,
+) -> None:
+    """
+    Dialect-specific sqlglot transforms can raise bare exceptions (e.g. an
+    ``AttributeError``) instead of a ``SqlglotError``; these must surface as a
+    ``SupersetParseError`` rather than an unhandled 500.
+    """
+    mocker.patch(
+        "superset.sql.parse.sqlglot.parse",
+        side_effect=AttributeError("'NoneType' object has no attribute 'is_type'"),
+    )
+    with pytest.raises(SupersetParseError, match="Unable to parse script"):
+        SQLScript("SELECT DATE_TRUNC('day', col) FROM t", "snowflake")
+
+
+def test_sqlscript_mysql_backtick_retry_unmodeled_exception_raises_parse_error(
+    mocker: MockerFixture,
+) -> None:
+    """
+    The MySQL backtick retry runs inside the ``ParseError`` handler, so a bare
+    exception raised by the retry must still surface as a ``SupersetParseError``
+    (reporting the original parse failure) rather than an unhandled 500.
+    """
+    mocker.patch(
+        "superset.sql.parse.sqlglot.parse",
+        side_effect=[
+            sqlglot.errors.ParseError("base dialect failed"),
+            AttributeError("'NoneType' object has no attribute 'is_type'"),
+        ],
+    )
+    with pytest.raises(SupersetParseError):
+        SQLScript("SELECT `a` FROM t WHERE DATE_ADD(x) > 1", "base")
+
+
+def test_parse_predicate_unmodeled_sqlglot_exception_raises_parse_error(
+    mocker: MockerFixture,
+) -> None:
+    """
+    ``SQLStatement.parse_predicate`` must convert bare exceptions raised by
+    dialect-specific sqlglot transforms into a ``SupersetParseError``.
+    """
+    statement = SQLStatement("SELECT 1 FROM t", "snowflake")
+    mocker.patch(
+        "superset.sql.parse.sqlglot.parse_one",
+        side_effect=IndexError("list index out of range"),
+    )
+    with pytest.raises(SupersetParseError, match="Unable to parse predicate"):
+        statement.parse_predicate("OBJECT_CONSTRUCT(col) = 1")
 
 
 @with_feature_flags(ENABLE_TEMPLATE_PROCESSING=False)
@@ -5415,6 +8429,161 @@ def test_process_jinja_sql_renders_exactly_once(mocker: MockerFixture) -> None:
     assert Table("granted") in result.tables
 
 
+@with_feature_flags(ENABLE_TEMPLATE_PROCESSING=True)
+def test_process_jinja_sql_parses_rendered_sql_as_is(mocker: MockerFixture) -> None:
+    """
+    With ``rendered_sql``, that text is parsed exactly as given, even when it
+    still contains Jinja syntax, and the template is not rendered.
+    """
+    database = mocker.MagicMock(backend="postgresql")
+    database.db_engine_spec.engine = "postgresql"
+    processor = JinjaTemplateProcessor(database)
+    render = mocker.patch.object(processor, "get_template_context")
+    mocker.patch(
+        "superset.jinja_context.get_template_processor",
+        return_value=processor,
+    )
+    rendered_sql = (
+        "SELECT * FROM granted /* {% if 0 %} */ "
+        "UNION SELECT * FROM restricted /* {% endif %} */"
+    )
+
+    result = process_jinja_sql(
+        sql="SELECT * FROM {{ 'granted' }}",
+        database=database,
+        rendered_sql=rendered_sql,
+    )
+
+    render.assert_not_called()
+    assert result.tables == {Table("granted"), Table("restricted")}
+
+
+@with_feature_flags(ENABLE_TEMPLATE_PROCESSING=True)
+@pytest.mark.parametrize("engine", ["hive", "presto", "trino"])
+def test_process_jinja_sql_rendered_sql_keeps_partition_macro_tables(
+    mocker: MockerFixture,
+    engine: str,
+) -> None:
+    """
+    The table a partition macro names is read from the template, since the
+    rendered text only holds the value the macro returned. An empty
+    ``rendered_sql`` yields only those tables.
+    """
+    database = mocker.MagicMock(backend=engine)
+    sql = "SELECT * FROM t WHERE ds = '{{ ENGINE.latest_partition('foo.bar') }}'"
+    sql = sql.replace("ENGINE", engine)
+
+    assert process_jinja_sql(
+        sql=sql,
+        database=database,
+        rendered_sql="SELECT * FROM t WHERE ds = '2024-01-01'",
+    ).tables == {Table("t"), Table(table="bar", schema="foo")}
+    assert process_jinja_sql(sql=sql, database=database, rendered_sql="").tables == {
+        Table(table="bar", schema="foo")
+    }
+
+
+@with_feature_flags(ENABLE_TEMPLATE_PROCESSING=True)
+@pytest.mark.parametrize("engine", ["hive", "presto", "trino"])
+def test_process_jinja_sql_partition_macros_only(
+    mocker: MockerFixture,
+    engine: str,
+) -> None:
+    """
+    ``partition_macros_only=True`` extracts only the tables named in partition
+    macros without rendering the template or parsing the SQL body.
+    """
+    database = mocker.MagicMock(backend=engine)
+    database.db_engine_spec.engine = engine
+    sql = "SELECT * FROM t WHERE ds = '{{ ENGINE.latest_partition('foo.bar') }}'"
+    sql = sql.replace("ENGINE", engine)
+
+    result = process_jinja_sql(sql=sql, database=database, partition_macros_only=True)
+
+    assert result.tables == {Table(table="bar", schema="foo")}
+    assert result.script.statements == []
+
+    for conflicting_rendered_sql in ("SELECT 1", ""):
+        with pytest.raises(ValueError, match="partition_macros_only"):
+            process_jinja_sql(
+                sql=sql,
+                database=database,
+                rendered_sql=conflicting_rendered_sql,
+                partition_macros_only=True,
+            )
+
+
+@pytest.mark.parametrize(
+    "name, engine, expected",
+    [
+        ("table", "presto", Table("table")),
+        ("schema.table", "presto", Table(table="table", schema="schema")),
+        (
+            "catalog.schema.table",
+            "presto",
+            Table(table="table", schema="schema", catalog="catalog"),
+        ),
+        (" foo . bar ", "presto", Table(table="bar", schema="foo")),
+        # A dot inside a quoted part belongs to that identifier: splitting on
+        # it read a different table than the one the macro named. Which
+        # character quotes an identifier depends on the engine.
+        ('"my.table"', "presto", Table("my.table")),
+        (
+            '"my.schema"."my.table"',
+            "trino",
+            Table(table="my.table", schema="my.schema"),
+        ),
+        ('"a""b".t', "presto", Table(table="t", schema='a"b')),
+        ("`my.table`", "hive", Table("my.table")),
+        (
+            "`my.schema`.`my.table`",
+            "spark",
+            Table(table="my.table", schema="my.schema"),
+        ),
+        ("`a``b`.t", "hive", Table(table="t", schema="a`b")),
+        # A backtick-quoted part without a dot in it has been accepted on
+        # Presto, where a backtick does not quote identifiers.
+        (" other .`t`", "presto", Table(table="t", schema="other")),
+        # Comment markers inside a quoted part belong to that identifier;
+        # only a comment sqlglot would drop from the name is rejected.
+        ('"orders--archive"', "presto", Table("orders--archive")),
+        ("`s.t/*x*/`", "hive", Table("s.t/*x*/")),
+    ],
+)
+def test_partition_macro_table_quoted_dots(
+    name: str, engine: str, expected: Table
+) -> None:
+    assert partition_macro_table(name, engine) == expected
+
+
+@pytest.mark.parametrize(
+    "name, engine",
+    [
+        ("a.b.c.d", "presto"),
+        ("a..b", "presto"),
+        ("", "presto"),
+        (" ", "presto"),
+        (".table", "presto"),
+        ("table.", "presto"),
+        ('""', "presto"),
+        # A backtick does not quote identifiers on Presto, so this is not a
+        # table named ``my.table`` there.
+        ("`my.table`", "presto"),
+        # sqlglot reads these as comments and drops them, which would read
+        # a different table than the one named.
+        ("orders--archive", "presto"),
+        ("s.t/*x*/", "presto"),
+        # The fallback split drops an empty part instead of keeping it, so
+        # this must be refused like ``a..b`` rather than read as ``a.t-x``.
+        ("a..t-x", "presto"),
+    ],
+)
+def test_partition_macro_table_rejects_invalid_names(name: str, engine: str) -> None:
+    """A name that is not ``[[catalog.]schema.]table`` is a parse error."""
+    with pytest.raises(SupersetParseError, match="Invalid table name"):
+        partition_macro_table(name, engine)
+
+
 @pytest.mark.parametrize(
     "sql, engine, expected",
     [
@@ -5488,6 +8657,7 @@ def test_remove_quotes() -> None:
     assert remove_quotes("'foo'") == "foo"
     assert remove_quotes("`foo`") == "foo"
     assert remove_quotes("'foo`") == "'foo`"
+    assert remove_quotes("") == ""
 
 
 @pytest.mark.parametrize(
@@ -5842,6 +9012,53 @@ def test_get_disallowed_tables_default_schema(
     """
     assert (
         SQLScript(sql, "postgresql").get_disallowed_tables(denylist, default_schema)
+        == expected
+    )
+
+
+@pytest.mark.parametrize(
+    "denylist, default_schema, catalog_schemas, expected",
+    [
+        # read from the schema its catalog gives it, not the query's default schema
+        ({"PUBLIC.SALES"}, "ANALYTICS", {"otherdb": "PUBLIC"}, {"PUBLIC.SALES"}),
+        ({"ANALYTICS.SALES"}, "ANALYTICS", {"otherdb": "PUBLIC"}, set()),
+        ({"X.SALES"}, "ANALYTICS", {"otherdb": "PUBLIC"}, set()),
+        # with or without its catalog
+        (
+            {"OTHERDB.PUBLIC.SALES"},
+            "ANALYTICS",
+            {"otherdb": "PUBLIC"},
+            {"OTHERDB.PUBLIC.SALES"},
+        ),
+        ({"OTHERDB.ANALYTICS.SALES"}, "ANALYTICS", {"otherdb": "PUBLIC"}, set()),
+        # a bare entry matches whatever the schema
+        ({"SALES"}, "ANALYTICS", {"otherdb": "PUBLIC"}, {"SALES"}),
+        # an unknown schema: a qualified entry matches by table name
+        ({"PUBLIC.SALES"}, "ANALYTICS", {"otherdb": None}, {"PUBLIC.SALES"}),
+        ({"ANALYTICS.SALES"}, None, {"otherdb": None}, {"ANALYTICS.SALES"}),
+        ({"ANALYTICS.SALES"}, "ANALYTICS", None, {"ANALYTICS.SALES"}),
+        ({"ANALYTICS.SALES"}, "ANALYTICS", {}, {"ANALYTICS.SALES"}),
+        ({"ANALYTICS.OTHER"}, "ANALYTICS", None, set()),
+        # another catalog's schema doesn't say anything about this one's
+        ({"ANALYTICS.SALES"}, "ANALYTICS", {"thirddb": "PUBLIC"}, {"ANALYTICS.SALES"}),
+    ],
+)
+def test_get_disallowed_tables_reference_naming_a_catalog(
+    denylist: set[str],
+    default_schema: str | None,
+    catalog_schemas: dict[str, str | None] | None,
+    expected: set[str],
+) -> None:
+    """
+    A reference naming a catalog but no schema (`OTHERDB..SALES`) isn't read from
+    the default schema of the catalog the query runs in, so `get_disallowed_tables`
+    matches it against the schema its catalog gives it, or, when that isn't known,
+    against a qualified entry's table name whatever its schema.
+    """
+    script = SQLScript("SELECT * FROM OTHERDB..SALES", "snowflake")
+
+    assert (
+        script.get_disallowed_tables(denylist, default_schema, catalog_schemas)
         == expected
     )
 
@@ -6937,6 +10154,127 @@ def test_has_aggregate_fail_closed(expression: str, expected: bool) -> None:
 
 
 @pytest.mark.parametrize(
+    "expression,engine,expected",
+    [
+        ("'Other'", "postgresql", True),
+        ("('Other')", "postgresql", True),
+        ("42", "postgresql", True),
+        ("1.5", "postgresql", True),
+        ("NULL", "postgresql", True),
+        ("TRUE", "postgresql", True),
+        ("-1", "postgresql", True),
+        ("(-1.5)", "postgresql", True),
+        ("-1", "sqlite", True),
+        ("-region", "postgresql", False),
+        ("-(1 + 1)", "postgresql", False),
+        ("- 'a'", "postgresql", False),
+        ("-TRUE", "postgresql", False),
+        ("(FALSE)", "mysql", True),
+        ("TRUE", "sqlite", False),
+        ("(FALSE)", "sqlite", False),
+        ("'Other'", "sqlite", True),
+        ("NULL", "sqlite", True),
+        ("42", "sqlite", True),
+        ('"Other"', "mysql", True),
+        ('"Other"', "postgresql", False),
+        ("region", "postgresql", False),
+        ("CASE WHEN 1=1 THEN 'x' END", "postgresql", False),
+        ("CAST('x' AS VARCHAR)", "postgresql", False),
+        ("UPPER('x')", "postgresql", False),
+        ("'a' || region", "postgresql", False),
+        ("1 + 1", "postgresql", False),
+        ("'a', 'b'", "postgresql", False),
+        (")(", "postgresql", False),
+    ],
+)
+def test_is_constant_expression(expression: str, engine: str, expected: bool) -> None:
+    """
+    Only a bare literal or ``NULL`` (optionally parenthesized) is constant; an
+    expression that merely contains one, or can't be parsed, is not. ``TRUE`` and
+    ``FALSE`` are identifiers on SQLite, so they are not constant there.
+    """
+    assert is_constant_expression(expression, engine) is expected
+
+
+@pytest.mark.parametrize(
+    "expression,engine,expected",
+    [
+        ("ds", "postgresql", True),
+        ("t.ds", "postgresql", True),
+        ('"order date"', "postgresql", True),
+        ("DATE(ds)", "sqlite", True),
+        ("from_unixtime(ds)", "mysql", True),
+        # sqlglot can't parse this on MySQL; the base dialect tells its shape.
+        ("DATE_ADD(ds, 1)", "mysql", True),
+        ("IF(a, b, c)", "mysql", True),
+        ("analytics.to_date(ds)", "postgresql", True),
+        ("db.analytics.to_date(ds)", "postgresql", True),
+        ("analytics.to_date(ds) + 1", "postgresql", False),
+        ("(a).f(x)", "postgresql", False),
+        ("f(ds) // note", "snowflake", False),
+        ("`db`.f(ds)", "mysql", True),
+        ("use_start ? start_ms : toInt64(end_ms)", "clickhouse", False),
+        ("NOT f(ds)", "postgresql", False),
+        ("NOT (ds)", "postgresql", False),
+        ("MOD(epoch_s, 60)", "mysql", True),
+        ("POWER(x, 2)", "mysql", True),
+        ("CONCAT(a, b)", "mysql", True),
+        ("f(a) + (b)", "postgresql", False),
+        ("(a + b)", "postgresql", True),
+        ("a + b", "postgresql", False),
+        ("(a) + (b)", "postgresql", False),
+        ("DATE_ADD(ds, 1) + 1", "mysql", False),
+        ("f(a) || g(b)", "postgresql", False),
+        ("a ^ (b)", "postgresql", False),
+        ("-f(a)", "postgresql", False),
+        ("x::date", "postgresql", False),
+        ("CASE WHEN a THEN b END", "postgresql", False),
+        ("CASE WHEN a THEN f(b) ELSE (c) END", "postgresql", False),
+        ("ds AS x", "postgresql", False),
+        ("ds FROM t", "postgresql", False),
+        ("f(ds) -- note", "postgresql", False),
+        ("f(ds) /* note */", "postgresql", False),
+        ("f(ds) # note", "mysql", False),
+        ("f((", "postgresql", False),
+        (")(", "postgresql", False),
+        (f"f({'a' * 100})", "postgresql", False),
+    ],
+)
+@pytest.mark.usefixtures("_small_parse_cap")
+def test_is_atomic_expression(expression: str, engine: str, expected: bool) -> None:
+    """
+    A bare column, a single function call or an already parenthesized expression
+    is atomic; a top-level operator, ``CASE``, an alias, a comment, an extra
+    clause, an unparseable expression or one past ``SQL_MAX_PARSE_LENGTH`` is
+    not.
+    """
+    assert is_atomic_expression(expression, engine) is expected
+
+
+@pytest.mark.parametrize(
+    "expression,engine,expected",
+    [
+        # An inner ``)`` doesn't close the call.
+        ("f(g(ds))", "postgresql", True),
+        ("f(g(ds)) + 1", "postgresql", False),
+        # No ``)`` matches the opening paren.
+        ("f(", "postgresql", False),
+        # Neither the engine's nor the base tokenizer reads it.
+        ("f('ds", "postgresql", False),
+    ],
+)
+def test_is_call_or_parenthesized(expression: str, engine: str, expected: bool) -> None:
+    """
+    The lexical check finds the ``)`` matching the first ``(`` through nested
+    parentheses, and is False when there is none or the expression can't be
+    tokenized.
+    """
+    from superset.sql.parse import _is_call_or_parenthesized
+
+    assert _is_call_or_parenthesized(expression, engine) is expected
+
+
+@pytest.mark.parametrize(
     "engine,expected",
     [
         ("postgresql", True),
@@ -7042,15 +10380,24 @@ def _compact_sql(statement: SQLStatement) -> str:
         ),
         pytest.param(
             "SELECT a.x, (SELECT name FROM b WHERE b.id = a.bid) AS n FROM a",
-            "SELECT a.x, (SELECT name FROM b WHERE b.r = 1 AND (b.id = a.bid)) AS n "
-            "FROM a WHERE a.r = 1",
+            "SELECT a.x, (SELECT name FROM b WHERE b.r = 1 AND b.g = 1 AND "
+            "(b.id = a.bid)) AS n FROM a WHERE a.r = 1",
             id="correlated-subquery",
         ),
         pytest.param(
             "SELECT * FROM a WHERE EXISTS (SELECT 1 FROM b WHERE b.k = a.k)",
             "SELECT * FROM a WHERE a.r = 1 AND (EXISTS(SELECT 1 FROM b "
-            "WHERE b.r = 1 AND (b.k = a.k)))",
+            "WHERE b.r = 1 AND b.g = 1 AND (b.k = a.k)))",
             id="correlated-exists",
+        ),
+        # A correlated sub-query over a table that carries no rule of its own is
+        # left as written: ``get_predicate`` returns ``None`` for it, so a lookup
+        # table whose columns a rule never names keeps working.
+        pytest.param(
+            "SELECT a.x, (SELECT name FROM lookup WHERE lookup.k = a.k) AS n FROM a",
+            "SELECT a.x, (SELECT name FROM lookup WHERE lookup.k = a.k) AS n "
+            "FROM a WHERE a.r = 1",
+            id="correlated-over-table-without-a-rule",
         ),
         pytest.param(
             "SELECT a.x, (SELECT name FROM b AS a WHERE a.id = 1) AS n FROM a",
@@ -7080,9 +10427,9 @@ def _compact_sql(statement: SQLStatement) -> str:
         pytest.param(
             "SELECT a.x, (SELECT name FROM b WHERE b.id = a.bid "
             "AND b.k IN (SELECT k FROM a)) AS n FROM a",
-            "SELECT a.x, (SELECT name FROM b WHERE b.r = 1 AND (b.id = a.bid "
-            "AND b.k IN (SELECT k FROM a WHERE a.r = 1 AND a.g = 1))) AS n "
-            "FROM a WHERE a.r = 1",
+            "SELECT a.x, (SELECT name FROM b WHERE b.r = 1 AND b.g = 1 AND "
+            "(b.id = a.bid AND b.k IN (SELECT k FROM a WHERE a.r = 1 AND a.g = 1))) "
+            "AS n FROM a WHERE a.r = 1",
             id="uncorrelated-inside-correlated",
         ),
         pytest.param(
@@ -7123,8 +10470,8 @@ def _compact_sql(statement: SQLStatement) -> str:
             "WITH c AS (SELECT * FROM a) "
             "SELECT c.x, (SELECT name FROM b WHERE b.id = c.bid) AS n FROM c",
             "WITH c AS (SELECT * FROM a WHERE a.r = 1) "
-            "SELECT c.x, (SELECT name FROM b WHERE b.r = 1 AND (b.id = c.bid)) AS n "
-            "FROM c",
+            "SELECT c.x, (SELECT name FROM b WHERE b.r = 1 AND b.g = 1 AND "
+            "(b.id = c.bid)) AS n FROM c",
             id="correlated-to-outer-cte",
         ),
         pytest.param(
@@ -7196,10 +10543,12 @@ def test_rls_subquery_predicates_as_subquery() -> None:
         ),
     ],
 )
-def test_rls_subquery_predicates_skip_lateral(sql: str, engine: str) -> None:
+def test_rls_subquery_predicates_lateral(sql: str, engine: str) -> None:
     """
-    The body of a ``LATERAL`` or ``CROSS APPLY`` feeds the statement's output like
-    a join, so its reads get ``predicates``, not ``subquery_predicates``.
+    The enclosing query's own predicates never reach a table read inside a
+    ``LATERAL``/``CROSS APPLY`` body, so that read gets ``subquery_predicates``.
+    The enclosing table the body references keeps ``predicates`` (no double
+    application), since the outer query already scopes it.
     """
     statement = SQLStatement(sql, engine)
     statement.apply_rls(
@@ -7213,8 +10562,11 @@ def test_rls_subquery_predicates_skip_lateral(sql: str, engine: str) -> None:
         },
     )
     sql = _compact_sql(statement)
-    assert "b.r = 1" in sql
-    assert "g = 1" not in sql
+    # the lateral body's read of ``b`` gets the completing predicate
+    assert "b.r = 1 AND b.g = 1" in sql
+    # the enclosing ``a`` keeps only its own predicate, applied once
+    assert "a.r = 1" in sql
+    assert "a.g = 1" not in sql
 
 
 @pytest.mark.parametrize(
@@ -7255,6 +10607,41 @@ def test_rls_returns_whether_applied(
 @pytest.mark.parametrize(
     "sql, engine, expected",
     [
+        # Hive's parser resolves the zero-argument form to CURRENT_TIMESTAMP,
+        # which is what it actually means, so that is the name reported.
+        ("SELECT unix_timestamp()", "hive", {"CURRENT_TIMESTAMP"}),
+        ("SELECT unix_timestamp( )", "hive", {"CURRENT_TIMESTAMP"}),
+        ("SELECT unix_timestamp(ds) - unix_timestamp()", "hive", {"CURRENT_TIMESTAMP"}),
+        # Dialects that do not special-case it report the name as written.
+        ("SELECT unix_timestamp()", "sqlite", {"UNIX_TIMESTAMP"}),
+        ("SELECT unix_timestamp(ds)", "hive", set()),
+        ("SELECT unix_timestamp(ds)", "sqlite", set()),
+        ("SELECT lower(country)", "hive", set()),
+        ("SELECT * FROM some_table", "hive", set()),
+        # A named node whose arguments span all three shapes sqlglot uses: a
+        # scalar (`this`), a list (`expressions`), and unset optional slots
+        # left as `None`. Reading only `this` would count this as niladic.
+        ("SELECT coalesce(a, b)", "hive", set()),
+        # `expressions` is the only argument here, so the list branch is what
+        # decides whether the call looks niladic at all.
+        ("SELECT concat(a, b)", "hive", set()),
+    ],
+)
+def test_get_niladic_functions(sql: str, engine: str, expected: set[str]) -> None:
+    """
+    Check the `get_niladic_functions` method.
+
+    Some functions mean something entirely different with no arguments -- on
+    Hive and Impala `unix_timestamp()` is the current time while
+    `unix_timestamp(x)` is a pure conversion -- so callers that care about
+    determinism need to distinguish the two by arity, not by name.
+    """
+    assert SQLStatement(sql, engine).get_niladic_functions() == expected
+
+
+@pytest.mark.parametrize(
+    "sql, engine, expected",
+    [
         ("SELECT SUM(amount), COALESCE(MAX(x), 0) FROM t", "postgresql", set()),
         (
             "SELECT query_to_xml('SELECT * FROM t', true, false, '')",
@@ -7282,6 +10669,205 @@ def test_get_unmodelled_functions(sql: str, engine: str, expected: set[str]) -> 
 @pytest.mark.parametrize(
     "sql, engine, expected",
     [
+        ("SELECT lower(country)", "hive", 1),
+        ("SELECT unix_timestamp(ds)", "hive", 1),
+        # The case this exists for: a caller wrapping a user-supplied fragment
+        # in `SELECT <fragment>` parses the same whether the fragment is one
+        # expression or a list, and the two return a different column count.
+        ("SELECT lower(country), 'x'", "hive", 2),
+        ("SELECT a, b, c", "hive", 3),
+        ("SELECT * FROM some_table", "hive", 1),
+        # Not a SELECT at all.
+        ("INSERT INTO t VALUES (1)", "hive", 0),
+    ],
+)
+def test_count_select_expressions(sql: str, engine: str, expected: int) -> None:
+    """Check the `count_select_expressions` method."""
+    assert SQLStatement(sql, engine).count_select_expressions() == expected
+
+
+@pytest.mark.parametrize(
+    "sql, expected",
+    [
+        ("SELECT (UNIX_TIMESTAMP(NULL)) -- note", True),
+        ("SELECT  unix_timestamp( NULL )", True),
+        ("SELECT floor(unix_timestamp(NULL) / 3600) * 3600", False),
+        ("SELECT unix_timestamp(NULL), 1", False),
+    ],
+)
+def test_has_same_projection(sql: str, expected: bool) -> None:
+    """Check the `has_same_projection` method."""
+    reference = SQLStatement("SELECT unix_timestamp(NULL)", "hive")
+    assert SQLStatement(sql, "hive").has_same_projection(reference) is expected
+
+
+@pytest.mark.parametrize(
+    "sql, engine, expected",
+    [
+        ("SELECT lower(country) AS v0", "hive", ["v0"]),
+        ("SELECT a AS v0, b AS v1", "hive", ["v0", "v1"]),
+        # Unaliased, which is the case the method exists to make visible: a
+        # caller that reads results back positionally needs the aliases it
+        # asked for to have survived.
+        ("SELECT lower(country)", "hive", [None]),
+        ("SELECT a AS v0, b", "hive", ["v0", None]),
+        # A comment swallows the rest of its line, alias included, and the
+        # query still returns the right number of columns -- so counting them
+        # does not notice and reading the aliases does.
+        ("SELECT 1 -- 'x' AS v0", "hive", [None]),
+        # A FROM clause is no obstacle; some engines cannot SELECT without one.
+        ("SELECT lower(country) AS v0 FROM t", "hive", ["v0"]),
+        # Not a SELECT at all.
+        ("INSERT INTO t VALUES (1)", "hive", []),
+    ],
+)
+def test_get_select_aliases(sql: str, engine: str, expected: list[str | None]) -> None:
+    """Check the `get_select_aliases` method."""
+    assert SQLStatement(sql, engine).get_select_aliases() == expected
+
+
+@pytest.mark.parametrize(
+    "sql, engine, name, expected",
+    [
+        ("SELECT lower(standin)", "hive", "standin", 1),
+        ("SELECT concat(standin, standin)", "hive", "standin", 2),
+        ("SELECT CAST(standin AS BIGINT)", "hive", "standin", 1),
+        ("SELECT lower(country)", "hive", "standin", 0),
+        # The cases the method exists for: a caller that substitutes an
+        # identifier for a placeholder learns from the count whether the
+        # placeholder landed anywhere the engine evaluates. A string literal
+        # holds no column reference...
+        ("SELECT 'standin'", "hive", "standin", 0),
+        # ...and a comment is not parsed at all.
+        ("SELECT 1 -- standin", "hive", "standin", 0),
+        ("SELECT 1 /* standin */", "hive", "standin", 0),
+        # Compared case-insensitively, since a dialect may normalize the case
+        # of an unquoted identifier.
+        ("SELECT lower(STANDIN)", "hive", "standin", 1),
+        ("SELECT lower(standin)", "snowflake", "STANDIN", 1),
+    ],
+)
+def test_count_bare_column_references(
+    sql: str, engine: str, name: str, expected: int
+) -> None:
+    """Check the `count_bare_column_references` method."""
+    assert SQLStatement(sql, engine).count_bare_column_references(name) == expected
+
+
+@pytest.mark.parametrize(
+    ("sql", "engine", "expected"),
+    [
+        # Unqualified, and qualified: the qualifier is dropped, which is what a
+        # caller asking about a sequence pseudo-column needs, since there the
+        # qualifier is the sequence's own name.
+        ("SELECT country", "hive", {"country"}),
+        ("SELECT orders_seq.NEXTVAL", "oracle", {"nextval"}),
+        ('SELECT "Schema"."Seq".NEXTVAL', "oracle", {"nextval"}),
+        ("SELECT a.x + b.y", "hive", {"x", "y"}),
+        # Lowercased, since a dialect may normalize the case of an unquoted
+        # identifier.
+        ("SELECT COUNTRY", "hive", {"country"}),
+        # Not a column reference: a string literal holds no parseable node...
+        ("SELECT 'country'", "hive", set()),
+        # ...a comment is not parsed at all...
+        ("SELECT 1 -- country", "hive", set()),
+        # ...and a function name is not a column.
+        ("SELECT lower('x')", "hive", set()),
+        ("SELECT 1", "hive", set()),
+    ],
+)
+def test_get_column_names(sql: str, engine: str, expected: set[str]) -> None:
+    """Check the `get_column_names` method."""
+    assert SQLStatement(sql, engine).get_column_names() == expected
+
+
+@pytest.mark.parametrize("engine", ["hive", "postgresql", "trino", "bigquery"])
+@pytest.mark.parametrize(
+    "sql, expected",
+    [
+        ("SELECT lower(country)", True),
+        ("SELECT lower(country) AS x", True),
+        ("SELECT CAST(ds AS DATE)", True),
+        ("SELECT NULL", True),
+        # The case this exists for. `count_select_expressions` returns 1 here,
+        # so a caller gated on that alone splices the fragment in and whatever
+        # it appends -- an alias, a suffix -- lands inside the FROM clause.
+        ("SELECT secret FROM vault", False),
+        ("SELECT 1 WHERE 1 = 1", False),
+        ("SELECT 1 GROUP BY 1", False),
+        ("SELECT 1 ORDER BY 1", False),
+        ("SELECT 1 LIMIT 1", False),
+        ("SELECT a, b", False),
+        ("SELECT 1 UNION ALL SELECT 2", False),
+        ("INSERT INTO t VALUES (1)", False),
+        # A sub-query sits inside the projection, so it is bare by this
+        # measure. Callers that care need `has_subquery` as well.
+        ("SELECT (SELECT secret FROM vault)", True),
+    ],
+)
+def test_is_bare_select_expression(sql: str, engine: str, expected: bool) -> None:
+    """
+    Check the `is_bare_select_expression` method.
+
+    Parametrized by engine because the predicate is stated as an allow-list
+    over the parsed node's arguments: a dialect that parses one of these into a
+    differently named argument has to keep failing closed.
+    """
+    assert SQLStatement(sql, engine).is_bare_select_expression() is expected
+
+
+@pytest.mark.parametrize("engine", ["hive", "postgresql", "trino", "bigquery"])
+@pytest.mark.parametrize(
+    "sql, expected",
+    [
+        ("SELECT lower(country)", set()),
+        ("SELECT a, b", set()),
+        # Reported without sqlglot's keyword-avoiding underscore, which its FROM
+        # clause carries as `from_`. A caller comparing against {"from"} should
+        # not have to know that, nor track it across releases.
+        ("SELECT 1 FROM t", {"from"}),
+        ("SELECT 1 FROM t WHERE x = 1", {"from", "where"}),
+        ("SELECT 1 GROUP BY 1", {"group"}),
+        ("SELECT 1 LIMIT 1", {"limit"}),
+        ("INSERT INTO t VALUES (1)", set()),
+    ],
+)
+def test_get_clause_names(sql: str, engine: str, expected: set[str]) -> None:
+    """
+    Check the `get_clause_names` method.
+
+    Parametrized by engine for the same reason `is_bare_select_expression` is:
+    the answer is read off the parsed node's own arguments, so a dialect that
+    names one differently has to show up in the answer rather than vanish from
+    it.
+    """
+    assert SQLStatement(sql, engine).get_clause_names() == expected
+
+
+@pytest.mark.parametrize("engine", ["hive", "postgresql", "trino", "bigquery"])
+@pytest.mark.parametrize(
+    "sql, expected",
+    [
+        ("SELECT 1", None),
+        ("SELECT 1 FROM DUAL", "FROM DUAL"),
+        ("SELECT 1 FROM SYSIBM.SYSDUMMY1", "FROM SYSIBM.SYSDUMMY1"),
+        # Rendered, so the caller's own spacing does not have to match...
+        ("SELECT 1   FROM    DUAL", "FROM DUAL"),
+        # ...while identifier case, which an engine may treat as significant,
+        # survives.
+        ("SELECT 1 FROM dual", "FROM dual"),
+        ("SELECT 1 FROM a.b AS c", "FROM a.b AS c"),
+        ("INSERT INTO t VALUES (1)", None),
+    ],
+)
+def test_get_from_clause_sql(sql: str, engine: str, expected: str | None) -> None:
+    """Check the `get_from_clause_sql` method."""
+    assert SQLStatement(sql, engine).get_from_clause_sql() == expected
+
+
+@pytest.mark.parametrize(
+    "sql, engine, expected",
+    [
         ("SELECT * FROM t JOIN s.u ON t.id = u.id", "postgresql", False),
         ('SELECT * FROM "Quoted Table"', "postgresql", False),
         ("WITH c AS (SELECT 1 AS a) SELECT * FROM c", "postgresql", False),
@@ -7297,3 +10883,614 @@ def test_has_dynamic_table_source(sql: str, engine: str, expected: bool) -> None
     name, so ``tables`` cannot report them.
     """
     assert SQLStatement(sql, engine).has_dynamic_table_source() == expected
+
+
+@pytest.mark.parametrize(
+    ("sql", "orderby", "expected"),
+    [
+        ("SELECT a, b + 1", False, "a, b + 1"),
+        ("SELECT DISTINCT a, b", False, "DISTINCT a, b"),
+        ("SELECT DISTINCT ON (a) a, b", False, "DISTINCT ON (a) a, b"),
+        ("SELECT", False, ""),
+        ("/* SELECT misleading */ SELECT a, b", False, "a /* SELECT misleading */, b"),
+        ("SELECT 1 ORDER BY a DESC, b ASC", True, "a DESC, b ASC"),
+        (
+            "/* ORDER BY misleading */ SELECT 1 ORDER BY a DESC",
+            True,
+            "a DESC /* ORDER BY misleading */",
+        ),
+    ],
+)
+def test_format_select_clause(sql: str, orderby: bool, expected: str) -> None:
+    """Extract only the requested nodes without mutating the parsed statement."""
+    statement = SQLStatement(sql, "postgresql")
+    original = statement.format()
+
+    assert statement.format_select_clause(orderby=orderby) == expected
+    assert statement.format_select_clause(orderby=orderby) == expected
+    assert statement.format() == original
+
+
+@pytest.mark.parametrize(
+    ("apply_dialect", "expected"),
+    [(True, "`column`"), (False, '"column"')],
+)
+def test_format_select_clause_dialect(apply_dialect: bool, expected: str) -> None:
+    """Use dialect quoting only when requested by the caller."""
+    statement = SQLStatement("SELECT `column`", "mysql")
+
+    assert statement.format_select_clause(apply_dialect=apply_dialect) == expected
+
+
+@pytest.mark.parametrize(
+    ("sql", "orderby"),
+    [("DELETE FROM tbl", False), ("SELECT a", True)],
+)
+def test_format_select_clause_invalid(sql: str, orderby: bool) -> None:
+    """Reject statements that do not contain the requested synthetic wrapper."""
+    with pytest.raises(SupersetParseError, match="Error parsing"):
+        SQLStatement(sql, "postgresql").format_select_clause(orderby=orderby)
+
+
+@pytest.mark.parametrize(
+    "sql, engine, expected",
+    [
+        ("SELECT 'a'", "hive", "a"),
+        # An alias is not part of what the projection denotes.
+        ("SELECT 'a' AS v0", "hive", "a"),
+        ("SELECT ''", "hive", ""),
+        # The cases the method exists for. A caller renders a value into SQL
+        # text and needs to know the engine reads it back as that same value,
+        # and whether it does is a property of the engine rather than of the
+        # renderer -- so the same rendered text has to answer differently per
+        # dialect. SQLAlchemy's default renderer doubles the apostrophe, which
+        # Postgres honours...
+        ("SELECT 'O''Brien'", "postgresql", "O'Brien"),
+        # ...and Hive does not: there it is two adjacent literals, which is not
+        # one literal, so the value is reported as not surviving the trip.
+        ("SELECT 'O''Brien'", "hive", None),
+        # The same disagreement about backslashes, in the other direction: the
+        # renderer passes one through, Postgres reads it literally and Hive
+        # reads an escape -- `a\b` comes back as `a` followed by a backspace.
+        ("SELECT 'a\\b'", "postgresql", "a\\b"),
+        ("SELECT 'a\\b'", "hive", "a\x08"),
+        # Anything that is not exactly one string literal. A value that broke
+        # out of its quotes parses as a concatenation...
+        ("SELECT 'a' || 'b'", "postgresql", None),
+        # ...or a function call, and neither is the value the caller rendered.
+        ("SELECT lower('a')", "hive", None),
+        ("SELECT 1", "hive", None),
+        ("SELECT 'a', 'b'", "hive", None),
+        # Not a SELECT at all.
+        ("INSERT INTO t VALUES (1)", "hive", None),
+    ],
+)
+def test_get_select_literal_value(sql: str, engine: str, expected: str | None) -> None:
+    """Check the `get_select_literal_value` method."""
+    assert SQLStatement(sql, engine).get_select_literal_value() == expected
+
+
+@pytest.mark.parametrize(
+    "sql, engine, expected",
+    [
+        ("SELECT 1", "hive", False),
+        ("SELECT 1 -- c", "hive", True),
+        ("SELECT 1 /* c */", "hive", True),
+        ("SELECT 1 AS v0 -- c", "postgresql", True),
+        # Read off the parse rather than the text, which is what makes it
+        # literal-aware for free: a value of `a--b` inside a string literal is
+        # data, not a comment.
+        ("SELECT 'a--b'", "hive", False),
+    ],
+)
+def test_has_comment(sql: str, engine: str, expected: bool) -> None:
+    """Check the `has_comment` method."""
+    assert SQLStatement(sql, engine).has_comment() is expected
+
+
+@pytest.mark.parametrize(
+    "sql, engine, expected",
+    [
+        (
+            "floor(:value / 3600) * 3600 -- hourly",
+            "hive",
+            "floor(:value / 3600) * 3600",
+        ),
+        ("a/* joined? */+b", "hive", "a +b"),
+        (
+            "concat('a--b', '/* c */', :value)",
+            "hive",
+            "concat('a--b', '/* c */', :value)",
+        ),
+        ("lower(:value) # trailing", "mysql", "lower(:value)"),
+        ("-- leading\nlower(:value)", "postgresql", "lower(:value)"),
+        ("lower(:value)", "base", "lower(:value)"),
+        ("lower(:value) /* unterminated", "hive", None),
+        ("-- only a comment", "hive", ""),
+        ("  ", "hive", ""),
+    ],
+)
+def test_strip_comments(sql: str, engine: str, expected: str | None) -> None:
+    """Comments go, literals and the placeholder stay exactly as written."""
+    assert strip_comments(sql, engine) == expected
+
+
+@pytest.mark.parametrize("relexed", [ValueError("no"), []])
+def test_strip_comments_refuses_what_does_not_relex_the_same(
+    mocker: MockerFixture, relexed: Exception | list[object]
+) -> None:
+    """
+    The stripped text is lexed again and must give back the same tokens; a
+    lexer that fails on it, or reads it differently, yields ``None`` rather
+    than a guess.
+    """
+    tokens = Dialect.get_or_raise("hive").tokenize("lower(:value) -- c")
+    lexer = mocker.MagicMock()
+    lexer.tokenize.side_effect = [tokens, relexed]
+    mocker.patch("superset.sql.parse.Dialect.get_or_raise", return_value=lexer)
+
+    assert strip_comments("lower(:value) -- c", "hive") is None
+
+
+@pytest.mark.parametrize(
+    ("sql", "expected"),
+    [
+        ("CAST(:value AS DATE)", None),
+        ("CAST(:value AS DATE", 5),
+        ("UPPER(:value))", 14),
+        ("CONCAT(:value, '(')", None),
+        ("UPPER(:value) -- )", None),
+        ("'unterminated", None),
+    ],
+)
+def test_find_unmatched_parenthesis(sql: str, expected: int | None) -> None:
+    """
+    Unbalanced parentheses are located, ignoring quoted text and comments.
+    """
+    assert find_unmatched_parenthesis(sql, "postgresql") == expected
+
+
+@pytest.mark.parametrize("method", [RLSMethod.AS_PREDICATE, RLSMethod.AS_SUBQUERY])
+@pytest.mark.parametrize(
+    "catalog_schemas, filtered",
+    [
+        # the catalog gives the table its own schema: the rule on that schema applies
+        ({"otherdb": "PUBLIC"}, True),
+        # the catalog doesn't say: neither a rule under the statement's schema nor a
+        # table in a schema is the one it reads
+        ({"otherdb": None}, False),
+        ({"thirddb": "PUBLIC"}, False),
+        # without the mapping the reference defaults to the statement's schema, as
+        # any table does
+        (None, False),
+    ],
+)
+def test_rls_table_naming_a_catalog_but_no_schema(
+    method: RLSMethod,
+    catalog_schemas: dict[str, str | None] | None,
+    filtered: bool,
+) -> None:
+    """
+    A table naming a catalog but no schema is looked up under the schema its catalog
+    gives it, not the statement's own, so it can't take the rules of another table
+    of its name in the statement's schema.
+    """
+    statement = SQLStatement("SELECT * FROM OTHERDB..SALES", "snowflake")
+    applied = statement.apply_rls(
+        "MAIN",
+        "ANALYTICS",
+        {Table("SALES", "PUBLIC", "OTHERDB"): [parse_one("region = 'east'")]},
+        method,
+        catalog_schemas=catalog_schemas,
+    )
+
+    assert applied is filtered
+    assert ("region = 'east'" in statement.format()) is filtered
+
+
+def test_rls_table_naming_a_catalog_and_schema_ignores_the_catalog_schemas() -> None:
+    """
+    A table naming its schema is looked up under it, whatever its catalog gives a
+    table naming no schema.
+    """
+    statement = SQLStatement("SELECT * FROM OTHERDB.ANALYTICS.SALES", "snowflake")
+    applied = statement.apply_rls(
+        "MAIN",
+        "PUBLIC",
+        {Table("SALES", "ANALYTICS", "OTHERDB"): [parse_one("region = 'east'")]},
+        RLSMethod.AS_PREDICATE,
+        catalog_schemas={"otherdb": "PUBLIC"},
+    )
+
+    assert applied
+
+
+@pytest.mark.parametrize(
+    "cte, table",
+    [("straße", "strasse"), ("ﬁle", "file"), ("ﬆuff", "stuff")],
+)
+@pytest.mark.parametrize("reverse", [False, True])
+@pytest.mark.parametrize("quoted", [False, True])
+def test_extract_tables_cte_unicode_expansion(
+    cte: str, table: str, reverse: bool, quoted: bool
+) -> None:
+    """Unicode expansions must not hide an Oracle physical table behind a CTE."""
+    if reverse:
+        cte, table = table.upper(), cte
+    if quoted:
+        cte = f'"{cte}"'
+    sql = f"WITH {cte} AS (SELECT 1 FROM dual) SELECT * FROM {table}"  # noqa: S608
+    expected = {Table("dual"), Table(table)}
+    assert SQLStatement(sql, "oracle").tables == expected
+    assert extract_tables_from_sql(sql, "oracle") == expected
+
+
+@pytest.mark.parametrize("engine", ["oracle", "snowflake", "postgresql"])
+@pytest.mark.parametrize(
+    "cte, reference, physical",
+    [
+        ("Sales", "sales", False),
+        ('"Sales"', "sales", True),
+        ("sales", '"Sales"', True),
+        ('"sales"', '"sales"', False),
+    ],
+)
+def test_extract_tables_cte_ascii_unchanged(
+    engine: str, cte: str, reference: str, physical: bool
+) -> None:
+    """ASCII folding and quoted-name distinctions remain dialect-specific."""
+    sql = f"WITH {cte} AS (SELECT 1) SELECT * FROM {reference}"  # noqa: S608
+    expected = {Table(reference.strip('"'))} if physical else set()
+    assert SQLStatement(sql, engine).tables == expected
+    assert extract_tables_from_sql(sql, engine) == expected
+
+
+@pytest.mark.parametrize(
+    "cte, table",
+    [("straße", "strasse"), ("ﬁle", "file"), ("ﬆuff", "stuff")],
+)
+@pytest.mark.parametrize("method", [RLSMethod.AS_PREDICATE, RLSMethod.AS_SUBQUERY])
+def test_rls_cte_unicode_expansion(cte: str, table: str, method: RLSMethod) -> None:
+    """Both RLS rewrites filter a Unicode CTE's distinct physical table."""
+    statement = SQLStatement(
+        f"WITH {cte} AS (SELECT 1 FROM dual) SELECT * FROM {table}",  # noqa: S608
+        "oracle",
+    )
+    assert statement.apply_rls(
+        None,
+        "public",
+        {Table(table, "public"): [parse_one("region = 'east'")]},
+        method,
+    )
+    assert statement.format().count("region = 'east'") == 1
+
+
+@pytest.mark.parametrize(
+    "cte, table",
+    [("straße", "strasse"), ("ﬁle", "file"), ("ﬆuff", "stuff")],
+)
+def test_denylist_cte_unicode_expansion(cte: str, table: str) -> None:
+    """A distinct physical table remains visible to the denylist."""
+    statement = SQLStatement(
+        f"WITH {cte} AS (SELECT 1 FROM dual) SELECT * FROM {table}",  # noqa: S608
+        "oracle",
+    )
+    assert statement.get_disallowed_tables({table}) == {table}
+
+
+@pytest.mark.parametrize(
+    "cte, reference, physical",
+    [
+        ('"straße"', "straße", True),
+        ('"STRAßE"', "straße", False),
+        ("Straße", "straße", False),
+        ('"ﬁle"', "ﬁle", True),
+        ('"ﬁLE"', "ﬁle", False),
+        ("café", "CAFÉ", True),
+    ],
+)
+def test_extract_tables_cte_folds_only_ascii(
+    cte: str, reference: str, physical: bool
+) -> None:
+    """Preserve quoting and prefer an extra table check to guessing Unicode case."""
+    sql = f"WITH {cte} AS (SELECT 1 FROM dual) SELECT * FROM {reference}"  # noqa: S608
+    expected = {Table("dual")}
+    if physical:
+        expected.add(Table(reference))
+    assert SQLStatement(sql, "oracle").tables == expected
+    assert extract_tables_from_sql(sql, "oracle") == expected
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "BEGIN INSERT INTO t VALUES (1); END;",
+        "BEGIN UPDATE t SET n=1; END;",
+        "BEGIN DELETE FROM t WHERE TRUE; END;",
+        "BEGIN MERGE t USING s ON FALSE WHEN NOT MATCHED THEN INSERT ROW; END;",
+        "BEGIN CREATE TABLE t(n INT64); END;",
+        "BEGIN ALTER TABLE t ADD COLUMN n INT64; END;",
+        "BEGIN DROP TABLE t; END;",
+        "IF TRUE THEN INSERT INTO t VALUES (1); END IF;",
+        "WHILE TRUE DO UPDATE t SET n=1; END WHILE;",
+        "LOOP DELETE FROM t WHERE TRUE; END LOOP;",
+        "BEGIN SELECT 1; EXCEPTION WHEN ERROR THEN INSERT INTO t VALUES (1); END;",
+    ],
+)
+def test_has_mutation_in_bigquery_script_blocks(sql: str) -> None:
+    """Writes inside opaque BigQuery scripting commands must not look read-only."""
+    assert SQLScript(sql, "bigquery").has_mutation()
+    assert not SQLScript(
+        "BEGIN SELECT REPLACE('INSERT', 'UPDATE', 'DELETE'), t.update, `MERGE` "
+        "FROM t; -- DELETE FROM t\nEND;",
+        "bigquery",
+    ).has_mutation()
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "IF TRUE THEN SELECT 1; ELSE INSERT INTO t VALUES (1); END IF",
+        "BEGIN INSERT INTO t VALUES (1); END;",
+        "IF TRUE THEN INSERT INTO t VALUES (1); END IF;",
+        "WHILE TRUE DO UPDATE t SET n=1; END WHILE;",
+    ],
+)
+def test_mutation_count_matches_has_mutation_in_bigquery_scripts(sql: str) -> None:
+    """``mutation_count`` must never contradict ``has_mutation``.
+
+    An opaque BigQuery scripting body (for example an ``INSERT`` inside
+    ``IF ... END IF``) reports no mutating statement individually, so the raw
+    per-statement sum is zero. ``has_mutation`` still flags it, and the two must
+    stay in step: the count is at least one.
+    """
+    script = SQLScript(sql, "bigquery")
+    assert script.has_mutation()
+    assert script.mutation_count() >= 1
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        "SELECT CASE WHEN a THEN REPLACE(b, 'x', 'y') ELSE b END FROM t",
+        "SELECT CASE a WHEN 1 THEN b ELSE REPLACE(b, 'x', 'y') END FROM t",
+        "SELECT CASE WHEN a THEN CASE WHEN b THEN REPLACE(c, 'x', 'y') "
+        "ELSE c END ELSE REPLACE(c, 'y', 'z') END FROM t",
+        "SELECT CASE WHEN a THEN (SELECT CASE WHEN b THEN REPLACE(c, 'x', 'y') "
+        "ELSE c END FROM s) ELSE b END FROM t",
+        "SELECT CASE WHEN a THEN t.case ELSE t.end END, "
+        "CASE WHEN b THEN REPLACE(c, 'x', 'y') ELSE c END FROM t",
+        "SELECT CASE WHEN a THEN 'END CASE; INSERT' "
+        "/* END IF; INSERT */ ELSE REPLACE(b, 'x', 'y') END FROM t",
+        "IF REPLACE('a', 'a', 'b') = 'b' THEN SELECT 1; END IF",
+        "WHILE REPLACE('a', 'a', 'b') = 'a' DO SELECT 1; END WHILE",
+        "CASE WHEN TRUE THEN SELECT REPLACE('a', 'a', 'b'); ELSE SELECT 2; END CASE",
+    ],
+)
+def test_bigquery_script_case_expressions_are_read_only(body: str) -> None:
+    """Expression branches and control-flow predicates are not statement heads."""
+    assert not SQLScript(f"BEGIN {body}; END;", "bigquery").has_mutation()
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        "IF TRUE THEN INSERT INTO t VALUES (1); END IF",
+        "IF CASE WHEN TRUE THEN TRUE ELSE FALSE END THEN INSERT INTO t VALUES (1); "
+        "END IF",
+        "CASE WHEN TRUE THEN INSERT INTO t VALUES (1); ELSE SELECT 1; END CASE",
+        "CASE 1 WHEN 0 THEN SELECT 1; ELSE INSERT INTO t VALUES (1); END CASE",
+        "CASE WHEN TRUE THEN CASE WHEN TRUE THEN INSERT INTO t VALUES (1); "
+        "END CASE; END CASE",
+        "CASE WHEN CASE WHEN TRUE THEN TRUE ELSE FALSE END THEN "
+        "INSERT INTO t VALUES (1); END CASE",
+        "SELECT CASE WHEN TRUE THEN 1 ELSE 2 END; INSERT INTO t VALUES (1)",
+        "IF TRUE THEN SELECT CASE WHEN TRUE THEN 1 ELSE 2 END; END IF; "
+        "INSERT INTO t VALUES (1)",
+        "LOOP SELECT CASE WHEN TRUE THEN 1 ELSE 2 END; END LOOP; "
+        "INSERT INTO t VALUES (1)",
+        "CASE WHEN TRUE THEN SELECT 1; END CASE; INSERT INTO t VALUES (1)",
+        "SELECT t.case FROM t; IF TRUE THEN INSERT INTO t VALUES (1); END IF",
+        "label: LOOP INSERT INTO t VALUES (1); END LOOP label",
+        "`case`: BEGIN INSERT INTO t VALUES (1); END `case`",
+        "CASE WHEN TRUE THEN IF TRUE THEN SELECT 1; END IF; "
+        "ELSE INSERT INTO t VALUES (1); END CASE",
+        "CASE WHEN TRUE THEN LOOP SELECT 1; END LOOP; "
+        "ELSE INSERT INTO t VALUES (1); END CASE",
+    ],
+)
+def test_bigquery_script_case_statements_preserve_mutations(body: str) -> None:
+    """CASE statements and writes after closing expressions remain mutating."""
+    assert SQLScript(f"BEGIN {body}; END;", "bigquery").has_mutation()
+
+
+@pytest.mark.parametrize(
+    "head, tail", [("IF", "THEN SELECT 1; END IF"), ("WHILE", "DO SELECT 1; END WHILE")]
+)
+def test_bigquery_script_function_predicates_are_read_only(
+    head: str, tail: str
+) -> None:
+    """A command's opaque body can start with a predicate, not a statement."""
+    assert not SQLScript(
+        f"{head} REPLACE('a', 'a', 'b') = 'b' {tail};", "bigquery"
+    ).has_mutation()
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "SHOW CREATE TABLE t;",
+        "SHOW TABLES;",
+    ],
+)
+def test_bigquery_non_scripting_command_body_is_not_scanned(sql: str) -> None:
+    """Only control-flow bodies are scanned; ``SHOW CREATE TABLE`` stays read-only."""
+    assert not SQLScript(sql, "bigquery").has_mutation()
+
+
+@pytest.mark.parametrize("operation", ["INTO", "OVERWRITE"])
+def test_has_mutation_in_bigquery_load_data(operation: str) -> None:
+    """Loading external files writes data, even without an INSERT AST node."""
+    sql = (
+        f"LOAD DATA {operation} t "
+        "FROM FILES(format='CSV', uris=['gs://bucket/data.csv']); SELECT 1;"
+    )
+    assert SQLStatement(sql.split(";")[0], "bigquery").is_mutating()
+    assert SQLScript(sql, "bigquery").has_mutation()
+
+
+@pytest.mark.parametrize(
+    "engine, sql, expected",
+    [
+        ("mssql", "BEGIN INSERT INTO log VALUES (1) END; SELECT n FROM t", True),
+        ("mssql", "BEGIN SELECT 1 END; SELECT 2", True),
+        (
+            "mysql",
+            "IF TRUE THEN SELECT 1; ELSE INSERT INTO t VALUES (1); END IF;",
+            True,
+        ),
+        ("bigquery", "BEGIN SELECT 1; END;", True),
+        ("mssql", "IF 1=1 SELECT 1 ELSE SELECT 2", False),
+        ("postgresql", "SELECT 'BEGIN INSERT' AS n; SELECT 2", False),
+        ("postgresql", "SHOW server_version", False),
+        ("mysql", "SHOW TABLES FROM some_schema", False),
+        ("kustokql", "print 1", False),
+    ],
+)
+def test_has_opaque_scripting_body(engine: str, sql: str, expected: bool) -> None:
+    """Only SQL control flow with unmodeled bodies is unsafe to inspect for reruns."""
+    assert SQLScript(sql, engine).has_opaque_scripting_body() is expected
+
+
+@pytest.mark.parametrize(
+    "sql, expected",
+    [
+        (
+            "SELECT count(*) FROM nation",
+            "SELECT count(*) AS _col0 FROM nation",
+        ),
+        (
+            "SELECT (count(*)), ((1 + 2)) FROM nation",
+            "SELECT (count(*)) AS _col0, ((1 + 2)) AS _col1 FROM nation",
+        ),
+        (
+            "SELECT name, (SELECT DISTINCT max(x) FROM t) FROM nation",
+            "SELECT name, (SELECT DISTINCT max(x) FROM t) AS _col1 FROM nation",
+        ),
+        (
+            "SELECT (SELECT 1) FROM t",
+            "SELECT (SELECT 1) AS _col0 FROM t",
+        ),
+        (
+            "SELECT 1 UNION SELECT 2",
+            "SELECT 1 AS _col0 UNION SELECT 2",
+        ),
+        (
+            "SELECT count(*) FROM t WHERE x > 0 ORDER BY 1 LIMIT 5",
+            "SELECT count(*) AS _col0 FROM t WHERE x > 0 ORDER BY 1 LIMIT 5",
+        ),
+    ],
+)
+def test_alias_unnamed_projections(sql: str, expected: str) -> None:
+    """
+    Unaliased projections of the outermost SELECT get a positional alias,
+    inserted right after the projection's last token in the original text,
+    including the parentheses and subquery keywords that open it.
+    """
+    statement = SQLStatement(sql, "trino")
+    assert statement.alias_unnamed_projections(sql, "_col") == expected
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "SELECT count(*) AS cnt, name FROM nation",
+        "SELECT *, count(*) FROM nation",
+        "SELECT count(*) FROM t GROUP BY _COL0",
+        "INSERT INTO t SELECT count(*) FROM nation",
+    ],
+)
+def test_alias_unnamed_projections_unchanged(sql: str) -> None:
+    """
+    Nothing is aliased when every projection has a name, when there's a star,
+    when a positional name is already in use (matched case-insensitively), or
+    when the statement isn't a SELECT.
+    """
+    statement = SQLStatement(sql, "trino")
+    assert statement.alias_unnamed_projections(sql, "_col") == sql
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        # the tokenizer rejects the text
+        "SELECT count(*) FROM nation WHERE name = 'unterminated",
+        # the projection's first token isn't where the parse put it
+        "SELECT  count(*) FROM nation",
+        # a parenthesis closes before the projection's own tokens end
+        "SELECT )ount(*) FROM nation",
+        # the text ends with a parenthesis still open
+        "SELECT count(*",
+        # the alias lands where the text no longer parses
+        "SELECT count(*) FROM nation WHERE (",
+        # the alias lands but the result is a different statement
+        "SELECT count(*) FROM region",
+    ],
+)
+def test_alias_unnamed_projections_text_mismatch(text: str) -> None:
+    """
+    When the text doesn't line up with the parsed statement, the aliases can't
+    be placed with certainty and the text is returned unchanged.
+    """
+    statement = SQLStatement("SELECT count(*) FROM nation", "trino")
+    assert statement.alias_unnamed_projections(text, "_col") == text
+
+
+def test_alias_unnamed_projections_unknown_engine(mocker: MockerFixture) -> None:
+    """A dialect SQLGlot can't load for tokenizing leaves the SQL unchanged."""
+    sql = "SELECT count(*) FROM nation"
+    statement = SQLStatement(sql, "trino")
+    mocker.patch(
+        "superset.sql.parse.Dialect.get_or_raise", side_effect=ValueError("nope")
+    )
+    assert statement.alias_unnamed_projections(sql, "_col") == sql
+
+
+def test_projection_end_without_positions() -> None:
+    """A projection built outside a parse has no positions to locate it by."""
+    tokens = Dialect.get_or_raise("trino").tokenize("SELECT 1")
+    assert _projection_end(tokens, exp.Literal.number(1)) is None
+
+
+def test_has_aliases_not_a_select() -> None:
+    """A statement without an outermost SELECT can't be checked for aliases."""
+    statement = SQLStatement("SHOW TABLES", "trino")
+    assert statement._has_aliases("SHOW TABLES", {0: "_col0"}) is False
+
+
+@pytest.mark.parametrize(
+    "name,expected",
+    [
+        ("t", Table("t")),
+        ("s.t", Table("t", "s")),
+        ("c.s.t", Table("t", "s", "c")),
+        (' s . "t" ', Table("t", "s")),
+    ],
+)
+def test_partition_macro_table(name: str, expected: Table) -> None:
+    """
+    A partition macro's table name is read as ``[[catalog.]schema.]table``.
+    """
+    assert partition_macro_table(name) == expected
+
+
+@pytest.mark.parametrize(
+    "name", ["", "a.b.c.d", "s.", ".t", "s..t", '""', 'x.""', '"".t']
+)
+def test_partition_macro_table_rejects_a_malformed_name(name: str) -> None:
+    """
+    A malformed partition macro table name is a parse error, not a raw
+    ``TypeError`` or ``IndexError``.
+    """
+    with pytest.raises(SupersetParseError, match="Invalid table name"):
+        partition_macro_table(name)

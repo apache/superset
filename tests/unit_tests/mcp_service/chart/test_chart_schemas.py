@@ -19,6 +19,8 @@
 Unit tests for MCP chart schema validation.
 """
 
+from typing import Any
+
 import pytest
 from pydantic import ValidationError
 
@@ -745,6 +747,83 @@ class TestUnknownFieldDetection:
             AxisConfig.model_validate({"title": "State", "sort_by": "metric"})
 
 
+class TestXAxisRouting:
+    """``x_axis`` names the x column and the axis styling; both must work.
+
+    Strict nested field checking makes the overlap load-bearing: a payload
+    routed to the wrong model is rejected rather than quietly half-applied.
+    """
+
+    XY_BASE = {"chart_type": "xy", "y": [{"name": "sales", "aggregate": "SUM"}]}
+    MIXED_BASE = {
+        "chart_type": "mixed_timeseries",
+        "metrics": [{"name": "revenue", "aggregate": "SUM"}],
+        "metrics_b": [{"name": "orders", "aggregate": "COUNT"}],
+    }
+
+    @pytest.mark.parametrize(
+        "value", [{"name": "category"}, {"column_name": "category"}, "category"]
+    )
+    def test_column_shaped_x_axis_becomes_the_x_column(self, value: Any) -> None:
+        config = XYChartConfig.model_validate({**self.XY_BASE, "x_axis": value})
+        assert config.x is not None
+        assert config.x.name == "category"
+        assert config.x_axis is None
+
+    def test_styling_shaped_x_axis_configures_the_axis(self) -> None:
+        config = XYChartConfig.model_validate(
+            {**self.XY_BASE, "x_axis": {"title": "State", "scale": "log"}}
+        )
+        assert config.x is None
+        assert config.x_axis is not None
+        assert config.x_axis.title == "State"
+        assert config.x_axis.scale == "log"
+
+    def test_column_and_styling_both_supplied(self) -> None:
+        config = XYChartConfig.model_validate(
+            {**self.XY_BASE, "x": {"name": "category"}, "x_axis": {"title": "State"}}
+        )
+        assert config.x is not None
+        assert config.x.name == "category"
+        assert config.x_axis is not None
+        assert config.x_axis.title == "State"
+
+    def test_column_named_twice_is_rejected(self) -> None:
+        """``x`` and a column-shaped ``x_axis`` together are ambiguous."""
+        with pytest.raises(ValidationError, match="Pass the column once"):
+            XYChartConfig.model_validate(
+                {**self.XY_BASE, "x": {"name": "a"}, "x_axis": {"name": "b"}}
+            )
+
+    def test_mistyped_styling_key_reported_against_the_axis(self) -> None:
+        """A styling payload stays a styling payload, typo and all."""
+        with pytest.raises(ValidationError, match="Unknown field 'sort_by'"):
+            XYChartConfig.model_validate(
+                {**self.XY_BASE, "x_axis": {"title": "State", "sort_by": "metric"}}
+            )
+
+    def test_mistyped_column_key_reported_against_the_column(self) -> None:
+        with pytest.raises(ValidationError, match="did you mean 'aggregate'"):
+            XYChartConfig.model_validate(
+                {**self.XY_BASE, "x_axis": {"name": "category", "aggregat": "SUM"}}
+            )
+
+    def test_mixed_timeseries_x_axis_becomes_the_x_column(self) -> None:
+        config = MixedTimeseriesChartConfig.model_validate(
+            {**self.MIXED_BASE, "x_axis": {"name": "ds"}}
+        )
+        assert config.x.name == "ds"
+        assert config.x_axis is None
+
+    def test_mixed_timeseries_x_axis_styling(self) -> None:
+        config = MixedTimeseriesChartConfig.model_validate(
+            {**self.MIXED_BASE, "x": {"name": "ds"}, "x_axis": {"title": "Date"}}
+        )
+        assert config.x.name == "ds"
+        assert config.x_axis is not None
+        assert config.x_axis.title == "Date"
+
+
 class TestColumnRefSavedMetric:
     """Test ColumnRef saved_metric support."""
 
@@ -1463,3 +1542,101 @@ class TestXYChartConfigSortBy:
         assert isinstance(config.sort_by, SortByConfig)
         assert config.sort_by.column == "sales"
         assert config.sort_by.ascending is True
+
+
+def test_number_format_examples_are_currency_neutral() -> None:
+    """Published number-format examples must not infer a currency."""
+    from importlib import import_module
+
+    from superset.mcp_service.chart.schemas import (
+        BigNumberChartConfig,
+        TableColumnConfig,
+    )
+
+    assert "$,.2f" not in (
+        BigNumberChartConfig.model_fields["y_axis_format"].description or ""
+    )
+    assert "$,.2f" not in (
+        TableColumnConfig.model_fields["d3_number_format"].description or ""
+    )
+    metric_module = import_module(
+        "superset.mcp_service.dataset.tool.update_dataset_metric"
+    )
+    assert "$,.2f" not in (metric_module.update_dataset_metric.__doc__ or "")
+
+
+@pytest.mark.parametrize(
+    "extra_form_data",
+    [
+        {"time_range": "2025-01-01 : 2026-01-01"},
+        {"filters": [{"col": "country", "op": "IN", "val": ["US"]}]},
+        {
+            "filters": None,
+            "adhoc_filters": [
+                {
+                    "expressionType": "SIMPLE",
+                    "clause": "WHERE",
+                    "subject": "country",
+                    "operator": "==",
+                    "comparator": "US",
+                },
+                {"expressionType": "SQL", "clause": "HAVING", "sqlExpression": "1=1"},
+            ],
+        },
+        {"granularity_sqla": "ship_date", "time_grain_sqla": "P1M"},
+    ],
+)
+def test_get_chart_data_request_accepts_supported_extra_form_data(
+    extra_form_data: dict[str, Any],
+) -> None:
+    request = GetChartDataRequest(identifier=1, extra_form_data=extra_form_data)
+
+    assert request.extra_form_data == extra_form_data
+
+
+def test_get_chart_data_request_accepts_unknown_extra_form_data_keys() -> None:
+    """Frontend-emitted keys must not fail the call; the tool reports them."""
+    payload = {"visible_deckgl_layers": [1], "time_compare": "1 year ago"}
+
+    assert (
+        GetChartDataRequest(identifier=1, extra_form_data=payload).extra_form_data
+        == payload
+    )
+
+
+@pytest.mark.parametrize(
+    "extra_form_data",
+    [
+        {"filters": [{"column": "a", "operator": "==", "value": 1}]},
+        {"filters": {"col": "a", "op": "==", "val": 1}},
+        {"filters": [{"col": None, "op": "=="}]},
+        {"filters": [{"col": "a", "op": ""}]},
+    ],
+)
+def test_get_chart_data_request_rejects_malformed_filters(
+    extra_form_data: dict[str, Any],
+) -> None:
+    with pytest.raises(ValueError, match="filters must be a list"):
+        GetChartDataRequest(identifier=1, extra_form_data=extra_form_data)
+
+
+@pytest.mark.parametrize(
+    "adhoc_filters",
+    [
+        [{"expressionType": "SIMPLE", "subject": "country", "operator": "=="}],
+        [{"expressionType": "SIMPLE", "clause": "HAVING", "subject": "country"}],
+        [{"expressionType": "SQL", "sqlExpression": "1=1"}],
+        [{"clause": "WHERE", "sqlExpression": "1=1"}],
+        ["country = 'US'"],
+        {"expressionType": "SQL", "clause": "WHERE", "sqlExpression": "1=1"},
+        [{"expressionType": ["SQL"], "clause": "WHERE", "sqlExpression": "1=1"}],
+    ],
+)
+def test_get_chart_data_request_rejects_adhoc_filters_that_would_be_dropped(
+    adhoc_filters: Any,
+) -> None:
+    """The query split keeps only SIMPLE WHERE and SQL WHERE/HAVING items."""
+    with pytest.raises(ValueError, match="adhoc_filters must be a list"):
+        GetChartDataRequest(
+            identifier=1, extra_form_data={"adhoc_filters": adhoc_filters}
+        )

@@ -29,8 +29,10 @@ from time import monotonic
 from typing import Any, TYPE_CHECKING
 
 from fastmcp import Context
+from pydantic import ValidationError
 from superset_core.mcp.decorators import tool, ToolAnnotations
 
+from superset.commands.dashboard.exceptions import DashboardNotFoundError
 from superset.extensions import event_logger
 from superset.mcp_service.chart.schemas import (
     ChartData,
@@ -38,6 +40,8 @@ from superset.mcp_service.chart.schemas import (
     GetChartDataRequest,
 )
 from superset.mcp_service.chart.tool.get_chart_data import (
+    _completeness,
+    _may_collapse_rows,
     execute_chart_data,
     get_chart_data,
 )
@@ -49,27 +53,12 @@ from superset.mcp_service.dashboard.schemas import (
     DashboardError,
     GetDashboardDataRequest,
 )
+from superset.mcp_service.utils.tool_errors import report_tool_error
 
 if TYPE_CHECKING:
     from superset.models.slice import Slice
 
 logger = logging.getLogger(__name__)
-
-
-def _completeness(
-    row_count: int, source_total: int | None, limit: int
-) -> tuple[int | None, bool]:
-    """Resolve (total_rows, truncated) for a query result. A source total is only
-    authoritative when it exceeds the returned count; a total equal to a capped
-    fetch is just the cap (the upstream rowcount is the length of the already
-    limited dataframe), so treat it as unknown (None). Truncated means fewer rows
-    were returned than exist.
-    """
-    if source_total is not None and source_total > row_count:
-        return source_total, True
-    if row_count >= limit:
-        return None, True
-    return (source_total if source_total is not None else row_count), False
 
 
 def _order_by_layout(slices: list["Slice"], position_json: str | None) -> list["Slice"]:
@@ -96,27 +85,75 @@ def _summarize_chart_data(
     multi-query charts."""
     layers = result.query_results or []
     primary = next((q for q in layers if q.data), layers[0] if layers else None)
-    limit = request.fetch_row_limit
+
+    def query_limit(query_index: int) -> int:
+        """Use the executed server-capped limit, falling back for older metadata."""
+        limits = result._query_row_limits
+        return (
+            limits[query_index] or request.fetch_row_limit
+            if query_index < len(limits)
+            else request.fetch_row_limit
+        )
+
+    limit = query_limit(primary.query_index if primary is not None else 0)
+
+    def operations(query_index: int) -> list[str]:
+        """Match metadata by query position, including empty leading layers."""
+        metadata = result._query_post_processing
+        if query_index < len(metadata):
+            return metadata[query_index]
+        # Older responses lack operations; distribution output cannot prove coverage.
+        return (
+            ["unknown_distribution"]
+            if result.chart_type in {"histogram", "histogram_v2", "box_plot"}
+            else []
+        )
+
+    def coverage(
+        row_count: int, total: int | None, limit_reached: bool, query_index: int
+    ) -> tuple[int | None, bool]:
+        """Keep the chart tool's verdict for a cut query: its null total means
+        unknown, which recomputing from the returned rows reads as complete."""
+        if limit_reached:
+            return total, True
+        return _completeness(
+            row_count, total, query_limit(query_index), operations(query_index)
+        )
+
+    has_collapsing_operations = any(
+        _may_collapse_rows(operations(index))
+        for index in range(max(len(result._query_post_processing), 1))
+    )
     if primary is not None:
         columns = primary.columns
         sample_data = primary.data[: request.sample_rows]
         row_count = primary.row_count
-        total_rows, _ = _completeness(row_count, primary.total_rows, limit)
-        # A chart is incomplete if any layer returned fewer than its total.
+        total_rows, _ = coverage(
+            row_count, primary.total_rows, primary.limit_reached, primary.query_index
+        )
+        # Any capped or unverified layer makes chart coverage unverified.
         truncated = any(
-            _completeness(lyr.row_count, lyr.total_rows, limit)[1] for lyr in layers
+            coverage(lyr.row_count, lyr.total_rows, lyr.limit_reached, lyr.query_index)[
+                1
+            ]
+            for lyr in layers
         )
     else:
         columns = [column.name for column in result.columns]
         sample_data = result.data[: request.sample_rows]
         row_count = result.row_count
-        total_rows, truncated = _completeness(row_count, result.total_rows, limit)
+        total_rows, truncated = coverage(
+            row_count, result.total_rows, result.limit_reached, 0
+        )
     queries: list[DashboardChartQueryData] | None = None
     if len(layers) > 1:
         queries = []
         for layer in layers:
-            l_total, l_truncated = _completeness(
-                layer.row_count, layer.total_rows, limit
+            l_total, l_truncated = coverage(
+                layer.row_count,
+                layer.total_rows,
+                layer.limit_reached,
+                layer.query_index,
             )
             queries.append(
                 DashboardChartQueryData(
@@ -132,14 +169,31 @@ def _summarize_chart_data(
         chart_id=result.chart_id,
         chart_name=result.chart_name,
         chart_type=result.chart_type,
+        fetch_row_limit=limit,
+        sample_rows_limit=request.sample_rows,
+        completeness_note=(
+            "After post-processing, input coverage is unverified; "
+            "check fetch_row_limit and dashboard completeness_note."
+            if has_collapsing_operations
+            else "sample_data contains example rows only; use row_count, total_rows "
+            "and truncated to assess retrieval coverage."
+        ),
         columns=columns,
+        column_labels={
+            c: label
+            for c in dict.fromkeys(
+                [*columns, *(c for layer in layers for c in layer.columns)]
+            )
+            if (label := result._display_labels.get(c))
+        },
         sample_data=sample_data,
         row_count=row_count,
         total_rows=total_rows,
         truncated=truncated,
         queries=queries,
         headline=result.headline,
-        filtered=bool(extra),
+        filtered=bool(set(extra or {}) - set(result.ignored_extra_form_data_keys)),
+        ignored_extra_form_data_keys=result.ignored_extra_form_data_keys,
     )
 
 
@@ -193,10 +247,22 @@ async def get_dashboard_data(
 
         with event_logger.log_context(action="mcp.get_dashboard_data.lookup"):
             dashboard = DashboardDAO.get_by_id_or_slug(str(request.identifier))
-    except Exception as exc:  # noqa: BLE001
+    except DashboardNotFoundError:
         await ctx.warning(
-            "Dashboard not found or inaccessible: identifier=%s, error=%s"
-            % (request.identifier, str(exc))
+            "Dashboard not found or inaccessible: identifier=%s" % (request.identifier,)
+        )
+        return DashboardError(
+            error=f"Dashboard not found or inaccessible: {request.identifier}",
+            error_type="DashboardNotFound",
+            timestamp=datetime.now(timezone.utc),
+        )
+    except Exception as exc:  # noqa: BLE001
+        await report_tool_error(
+            ctx,
+            "Dashboard not found or inaccessible",
+            exc,
+            level="warning",
+            identifier=request.identifier,
         )
         return DashboardError(
             error=f"Dashboard not found or inaccessible: {request.identifier}",
@@ -219,6 +285,7 @@ async def get_dashboard_data(
             timestamp=datetime.now(timezone.utc),
         )
 
+    dashboard_id = dashboard.id
     slices = list(dashboard.slices or [])
     applied_filters = request.applied_filters or {}
     selected = _order_by_layout(slices, dashboard.position_json)[: request.max_charts]
@@ -239,11 +306,35 @@ async def get_dashboard_data(
                 extra_form_data=extra or None,
                 limit=request.fetch_row_limit,
             )
+        except ValidationError as exc:
+            # The messages are validators' own text; show them so the caller can
+            # correct its applied_filters entry.
+            charts.append(
+                DashboardChartData(
+                    chart_id=slc.id,
+                    chart_name=slc.slice_name or "",
+                    chart_type=slc.viz_type or "unknown",
+                    filtered=bool(extra),
+                    error="; ".join(
+                        str(err["msg"]).removeprefix("Value error, ")
+                        for err in exc.errors()
+                    ),
+                    error_type="ValidationError",
+                )
+            )
+            continue
+        try:
             # Reuse get_chart_data's core so guest auth + filter handling match.
-            result = await execute_chart_data(chart_request, ctx)
+            result = await execute_chart_data(
+                chart_request, ctx, limit_dashboard_id=dashboard_id
+            )
         except Exception as exc:  # noqa: BLE001
-            await ctx.warning(
-                "Chart data failed: chart_id=%s, error=%s" % (slc.id, str(exc))
+            chart_error = await report_tool_error(
+                ctx,
+                "Chart data failed",
+                exc,
+                level="warning",
+                chart_id=slc.id,
             )
             charts.append(
                 DashboardChartData(
@@ -251,7 +342,7 @@ async def get_dashboard_data(
                     chart_name=slc.slice_name or "",
                     chart_type=slc.viz_type or "unknown",
                     filtered=bool(extra),
-                    error=str(exc),
+                    error=chart_error,
                 )
             )
             continue
@@ -266,6 +357,7 @@ async def get_dashboard_data(
                     chart_type=slc.viz_type or "unknown",
                     filtered=bool(extra),
                     error=result.message,
+                    error_type=result.error_type,
                 )
             )
 

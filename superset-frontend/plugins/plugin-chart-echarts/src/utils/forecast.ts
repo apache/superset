@@ -19,12 +19,12 @@
 import {
   DataRecord,
   DTTM_ALIAS,
+  tooltipMarker,
   truncateLabel,
   TooltipTruncationMode,
   ValueFormatter,
 } from '@superset-ui/core';
 import type { OptionName, SeriesOption } from 'echarts/types/src/util/types';
-import type { TooltipMarker } from 'echarts/types/src/util/format';
 import {
   ForecastSeriesContext,
   ForecastSeriesEnum,
@@ -45,6 +45,14 @@ export const extractForecastSeriesContext = (
     name: regexMatch[1],
     type: regexMatch[2] as ForecastSeriesEnum,
   };
+};
+
+export const isConfidenceBandSeries = (name?: OptionName): boolean => {
+  const { type } = extractForecastSeriesContext(name ?? '');
+  return (
+    type === ForecastSeriesEnum.ForecastLower ||
+    type === ForecastSeriesEnum.ForecastUpper
+  );
 };
 
 export const extractForecastSeriesContexts = (
@@ -81,14 +89,20 @@ export const extractForecastValuesFromTooltipParams = (
 ): Record<string, ForecastValue> => {
   const values: Record<string, ForecastValue> = {};
   params.forEach(param => {
-    const { marker, seriesId, value, color } = param;
+    const { seriesId, value, data, color } = param;
     const context = extractForecastSeriesContext(seriesId);
-    const numericValue = isHorizontal ? value[0] : value[1];
+    // Prefer the pre-clamp source value when the plotted point was truncated
+    // to a Y-axis bound. The plotted tuple stays at the bound so the mark
+    // is not dropped; the tooltip should still name the real observation.
+    const originalValue = data?.originalValue;
+    const numericValue =
+      typeof originalValue === 'number' && Number.isFinite(originalValue)
+        ? originalValue
+        : isHorizontal
+          ? value[0]
+          : value[1];
     if (typeof numericValue === 'number') {
-      if (!(context.name in values))
-        values[context.name] = {
-          marker: marker || '',
-        };
+      if (!(context.name in values)) values[context.name] = {};
       const forecastValues = values[context.name];
       forecastValues.color = color;
       if (context.type === ForecastSeriesEnum.Observation)
@@ -110,17 +124,20 @@ export const formatForecastTooltipSeries = ({
   forecastTrend,
   forecastLower,
   forecastUpper,
-  marker,
+  color,
+  symbol,
   formatter,
   truncation = 'end',
 }: ForecastValue & {
   seriesName: string;
-  marker: TooltipMarker;
+  symbol?: string;
   formatter: ValueFormatter;
   truncation?: TooltipTruncationMode;
 }): string[] => {
-  // Truncate before sanitizing and before the marker is prepended: slicing a
-  // string that already contains markup would cut into the marker's tag.
+  // The marker is built here rather than taken from ECharts: the sanitizer
+  // blanks ECharts' own box marker. Truncate before prepending it, since
+  // slicing a string that already contains markup would cut into the tag.
+  const marker = tooltipMarker(color, symbol);
   const name = `${marker}${sanitizeHtml(truncateLabel(seriesName, truncation))}`;
   let value = typeof observation === 'number' ? formatter(observation) : '';
   // Use finite-number checks rather than truthiness so that legitimate

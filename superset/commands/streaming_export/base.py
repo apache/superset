@@ -18,77 +18,169 @@
 
 from __future__ import annotations
 
+import codecs
 import csv
 import io
 import logging
+import re
 import time
+import traceback
 from abc import abstractmethod
-from contextlib import contextmanager
+from contextvars import copy_context
 from decimal import Decimal
 from numbers import Real
-from typing import Any, Callable, Generator
+from typing import Any, Callable, Generator, Iterable, Iterator, TypeVar
 
-from flask import current_app as app, g, has_app_context
-from sqlalchemy import text
+from flask import current_app as app, g
+from flask.globals import _cv_app, _cv_request
+from sqlalchemy import inspect
+from sqlalchemy.exc import DBAPIError
+from sqlalchemy.orm import InstanceState
 from werkzeug.local import LocalProxy
 
 from superset import db
 from superset.commands.base import BaseCommand
+from superset.errors import SupersetError, SupersetErrorType
 from superset.utils.csv import escape_value, format_decimal
+from superset.utils.error_sanitization import sanitize_superset_error
 
 logger = logging.getLogger(__name__)
 
+_T = TypeVar("_T")
 
-def capture_g_context() -> dict[str, Any]:
+# Substrings of DBAPI error messages that indicate the failure is caused by
+# the customer's own warehouse/account (billing, suspension, access), not a
+# Superset or query bug. These are downgraded to a warning so they don't page
+# as unhandled application errors.
+_CUSTOMER_CAUSED_DB_ERROR_PATTERNS = (
+    re.compile(r"account is suspended", re.IGNORECASE),
+    re.compile(r"lack of payment", re.IGNORECASE),
+)
+
+
+def _is_customer_caused_db_error(ex: Exception) -> bool:
+    """Whether a DB error was caused by the customer's own account/warehouse."""
+    if not isinstance(ex, DBAPIError):
+        return False
+    message = str(getattr(ex, "orig", ex))
+    return any(
+        pattern.search(message) for pattern in _CUSTOMER_CAUSED_DB_ERROR_PATTERNS
+    )
+
+
+def _reload_if_detached(instance: _T) -> _T:
     """
-    Snapshot ``flask.g`` so a streaming generator can replay it later.
+    Return ``instance`` loaded again by primary key if it is a detached ORM
+    instance, otherwise ``instance`` itself.
 
-    Values held on ``g`` may be request-bound ``LocalProxy`` objects rather
-    than plain values. The most important one is ``g.user``, which
-    Flask-AppBuilder's ``before_request`` sets to Flask-Login's
-    ``current_user``: that proxy resolves through ``has_request_context()``
-    and therefore evaluates to ``None`` once the request context is gone,
-    which is exactly the situation the generator runs in.
+    The WSGI server only iterates a streaming body after the view has
+    returned, and by then Flask has torn the request down, removing the
+    metadata session that loaded the instance. Any attribute that session
+    expired (the event logger commits once the view returns), even the
+    primary key, would then raise ``DetachedInstanceError``.
 
-    Copying such a proxy verbatim would hand the generator a ``g.user`` that
-    silently resolves to nobody, so resolve each proxy to the concrete object
-    it currently points at while the request context is still around.
-
-    Returns:
-        Dictionary of g attributes, with request-bound proxies resolved
+    Reloading rather than merging means values read during the request are
+    never written back over changes made since, by the commit that follows
+    building the engine.
     """
-    if not has_app_context():
-        return {}
+    state = inspect(instance, raiseerr=False)
+    if not isinstance(state, InstanceState) or not state.detached:
+        return instance
 
-    captured: dict[str, Any] = {}
-    for key, value in g._get_current_object().__dict__.items():
-        if isinstance(value, LocalProxy):
-            try:
-                value = value._get_current_object()
-            except RuntimeError:
-                # Nothing is bound to the proxy, so there is no value worth
-                # carrying into the generator.
-                continue
-        captured[key] = value
-    return captured
+    reloaded = db.session.get(state.class_, state.identity)
+    if reloaded is None:
+        # Fail closed: e.g. without the acting user, impersonation would fall
+        # back to the connection's own credentials.
+        raise RuntimeError(f"{state.class_.__name__} {state.identity} no longer exists")
+    return reloaded
 
 
-@contextmanager
-def preserve_g_context(
-    captured_g: dict[str, Any],
-) -> Generator[None, None, None]:
+def _reload_detached_acting_user() -> None:
     """
-    Context manager that restores captured flask.g attributes.
+    Point ``g.user`` at the acting user loaded again if it was detached.
 
-    This is needed for streaming responses where the generator runs in a new
-    app context but needs access to request-scoped data from the original request.
+    Users that are not ORM instances, such as embedded guest users, are left
+    as they are.
+    """
+    user = getattr(g, "user", None)
+    if isinstance(user, LocalProxy):
+        # Flask-AppBuilder sets ``g.user`` to Flask-Login's ``current_user``.
+        user = user._get_current_object()
+
+    reloaded = _reload_if_detached(user)
+    if reloaded is user:
+        return
+    g.user = reloaded
+    if getattr(g, "_login_user", None) is user:
+        # Keep Flask-Login's ``current_user`` on the same, reloaded user.
+        g._login_user = reloaded
+
+
+def _classify_stream_error(e: Exception, database: Any) -> str:
+    """
+    Classify an exception raised mid-stream and return the message to send
+    to the client.
+
+    A classified, customer-caused error (e.g. a suspended Snowflake account
+    for lack of payment) is expected noise for error monitoring; it's logged at
+    warning level with its specific message. Only a truly unclassified
+    failure is logged at error level with a traceback.
+    """
+    try:
+        # The body usually streams after the view returned, and the export's
+        # own session has been closed by now: reload what was detached.
+        database = _reload_if_detached(database)
+        _reload_detached_acting_user()
+        superset_errors = database.db_engine_spec.extract_errors(
+            e, database_name=database.database_name
+        )
+        if not isinstance(superset_errors, list):
+            superset_errors = []
+    except Exception:  # noqa: BLE001
+        superset_errors = []
+
+    known_customer_errors = [
+        error
+        for error in superset_errors
+        if isinstance(error, SupersetError)
+        and error.error_type != SupersetErrorType.GENERIC_DB_ENGINE_ERROR
+    ]
+    if known_customer_errors:
+        error = known_customer_errors[0]
+        logger.warning("Error in streaming CSV generator: %s (%s)", error.message, e)
+        # Embedded guests get the same redaction as the chart-data response.
+        return sanitize_superset_error(error).message
+
+    log = logger.warning if _is_customer_caused_db_error(e) else logger.error
+    log("Error in streaming CSV generator: %s", e)
+    log("Traceback: %s", traceback.format_exc())
+    return "Export failed. Please try again in some time."
+
+
+def encode_csv_stream(
+    chunks: Iterable[str], encoding: str
+) -> Generator[bytes, None, None]:
+    """
+    Encode streamed CSV chunks with the configured CSV_EXPORT encoding.
+
+    Werkzeug encodes ``str`` chunks of a response body as plain UTF-8, which
+    ignores the configured encoding. An incremental encoder is used so that
+    codecs with a preamble, such as the default "utf-8-sig", write the byte
+    order mark once at the start of the file rather than once per chunk.
 
     Args:
-        captured_g: Dictionary of g attributes captured by capture_g_context()
+        chunks: CSV data chunks as strings
+        encoding: Name of the codec to encode the chunks with
+
+    Yields:
+        Encoded CSV data chunks
     """
-    for key, value in captured_g.items():
-        setattr(g, key, value)
-    yield
+    encoder = codecs.getincrementalencoder(encoding)()
+    for chunk in chunks:
+        if data := encoder.encode(chunk):
+            yield data
+    if data := encoder.encode("", final=True):
+        yield data
 
 
 class BaseStreamingCSVExportCommand(BaseCommand):
@@ -114,7 +206,6 @@ class BaseStreamingCSVExportCommand(BaseCommand):
             chunk_size: Number of rows to fetch per database query (default: 1000)
         """
         self._chunk_size = chunk_size
-        self._current_app = app._get_current_object()
 
     @abstractmethod
     def _get_sql_and_database(self) -> tuple[str, Any, str | None, str | None]:
@@ -283,15 +374,17 @@ class BaseStreamingCSVExportCommand(BaseCommand):
         # superset.charts.client_processing (which builds the whole file with a
         # single DataFrame.to_csv(**CSV_EXPORT) call), this path writes rows
         # incrementally via csv.writer, so the remaining pandas to_csv kwargs
-        # (e.g. quotechar, lineterminator, encoding) do not map onto it and are
-        # intentionally not applied here.
+        # (e.g. quotechar, lineterminator) do not map onto it and are
+        # intentionally not applied here. The `encoding` key is applied by the
+        # API layer when it encodes the streamed chunks (see encode_csv_stream).
         csv_export_config = app.config["CSV_EXPORT"]
         delimiter = csv_export_config.get("sep", ",")
         decimal_separator = csv_export_config.get("decimal", ".")
 
         with db.session() as session:
-            # Merge database to prevent DetachedInstanceError
-            merged_database = session.merge(database)
+            # Load the database again rather than merging it, see
+            # _reload_if_detached.
+            merged_database = _reload_if_detached(database)
 
             # `is_split=True` mirrors the non-streaming download path exactly:
             # Database.get_df() -> _execute_sql_with_mutation_and_logging()
@@ -310,10 +403,17 @@ class BaseStreamingCSVExportCommand(BaseCommand):
             with merged_database.get_sqla_engine(
                 catalog=catalog, schema=schema
             ) as engine:
+                # Building the engine may have refreshed the user's OAuth2
+                # token, which is only staged on the session. Commit it, as the
+                # buffered export's query logging does, instead of losing it
+                # when the session closes (a single-use refresh token would be
+                # spent), and so no metadata transaction is held open while the
+                # rows stream.
+                session.commit()  # pylint: disable=consider-using-transaction
                 with engine.connect() as connection:
                     result_proxy = connection.execution_options(
-                        stream_results=True
-                    ).execute(text(mutated_sql))
+                        stream_results=True, no_parameters=True
+                    ).exec_driver_sql(mutated_sql)
 
                     columns = list(result_proxy.keys())
 
@@ -350,41 +450,86 @@ class BaseStreamingCSVExportCommand(BaseCommand):
                         total_time,
                     )
 
-    def run(self) -> Callable[[], Generator[str, None, None]]:
+    def run(self) -> Callable[[], Iterator[str]]:
         """
         Execute the streaming CSV export.
 
         Returns:
-            A callable that returns a generator yielding CSV data chunks as strings.
-            The callable is needed to maintain Flask app context during streaming.
+            A callable that returns an iterator yielding CSV data chunks as
+            strings. Call it while handling the request: the iterator then
+            runs the export inside that request's context, even though the
+            body is only streamed once the view has returned. Outside a
+            request, consume the iterator inside the caller's app context;
+            it then runs as the caller's ``g.user`` (set it with
+            ``override_user``).
         """
         # Load all needed data while session is still active
         # to avoid DetachedInstanceError
         sql, database, catalog, schema = self._get_sql_and_database()
         limit = self._get_row_limit()
-        # Capture flask.g attributes to preserve request-scoped data
-        # when the streaming generator runs in a new app context.
-        captured_g = capture_g_context()
 
         def csv_generator() -> Generator[str, None, None]:
             """Generator that yields CSV data chunks."""
-            with self._current_app.app_context():
-                with preserve_g_context(captured_g):
-                    try:
-                        yield from self._execute_query_and_stream(
-                            sql, database, limit, catalog, schema
-                        )
-                    except Exception as e:
-                        logger.error("Error in streaming CSV generator: %s", e)
-                        import traceback
+            try:
+                _reload_detached_acting_user()
+                yield from self._execute_query_and_stream(
+                    sql, database, limit, catalog, schema
+                )
+            except Exception as e:
+                yield f"__STREAM_ERROR__:{_classify_stream_error(e, database)}\n"
 
-                        logger.error("Traceback: %s", traceback.format_exc())
+        def stream() -> Iterator[str]:
+            """
+            Return the CSV iterator, bound to the current request if any.
 
-                        # Send error marker for frontend to detect
-                        error_marker = (
-                            "__STREAM_ERROR__:Export failed. "
-                            "Please try again in some time.\n"
-                        )
-                        yield error_marker
+            The export runs inside the request it belongs to, as the buffered
+            export does, not merely inside an app context. Code on the
+            connection path depends on it: Snowflake only uses the user's
+            OAuth2 token inside a request, the OAuth2 redirect URI may be
+            built from it, and the query source passed to
+            DB_CONNECTION_MUTATOR is read from it.
 
-        return csv_generator
+            The request's contexts are recorded here and pushed again only
+            while the body is iterated, as ``flask.stream_with_context`` does
+            from Flask 3.1.2. Pushing them up front, as older releases do,
+            leaves them on the worker thread when the response never reaches
+            the server (e.g. an ``after_request`` hook fails), and later
+            requests on that thread would inherit this one's ``g`` and user.
+            """
+            request_context = _cv_request.get(None)
+            if request_context is None:
+                return csv_generator()
+            app_context = _cv_app.get()
+
+            def in_request() -> Generator[str, None, None]:
+                if _cv_request.get(None) is request_context:
+                    # Pulled while the request is still being handled: its
+                    # contexts are already active, and pushing them again here
+                    # would leave a token Flask's own pop can't reset.
+                    yield from csv_generator()
+                    return
+                with app_context, request_context:
+                    yield from csv_generator()
+
+            def csv_generator_in_request() -> Generator[str, None, None]:
+                # Step the export in a contextvars Context of its own, so the
+                # request's contexts are only ever pushed there, never on the
+                # worker thread: a body the server abandons mid-stream (e.g.
+                # an error raised while encoding keeps it alive on a
+                # traceback) or closes from another thread can't leave them
+                # behind for the thread's next request to inherit.
+                context = copy_context()
+                inner = in_request()
+                try:
+                    while True:
+                        try:
+                            chunk = context.run(next, inner)
+                        except StopIteration:
+                            return
+                        yield chunk
+                finally:
+                    context.run(inner.close)
+
+            return csv_generator_in_request()
+
+        return stream

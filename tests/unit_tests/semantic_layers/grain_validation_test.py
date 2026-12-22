@@ -17,7 +17,7 @@
 
 from datetime import date
 from typing import Any
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, PropertyMock
 
 import pyarrow as pa
 import pytest
@@ -42,9 +42,11 @@ def date_view(mocker: MockerFixture) -> MagicMock:
             id="orders.ORDER_DATE",
             name="ORDER_DATE",
             type=pa.date32(),
-            grain=None,
         )
     }
+    provider.get_compatible_dimensions.side_effect = (
+        lambda selected_metrics, selected_dimensions: provider.get_dimensions()
+    )
     provider.get_metrics.return_value = {
         Metric(
             id="orders.ORDER_COUNT",
@@ -63,7 +65,9 @@ def date_view(mocker: MockerFixture) -> MagicMock:
         requests=[],
     )
     view: SemanticView = SemanticView(id=7, name="Orders", configuration="{}")
-    view.__dict__["implementation"] = provider
+    mocker.patch.object(
+        SemanticView, "implementation", new_callable=PropertyMock, return_value=provider
+    )
     mocker.patch(
         "superset.common.query_context_factory.DatasourceDAO.get_datasource",
         return_value=view,

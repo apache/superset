@@ -104,7 +104,7 @@ test('ignores allowlist entries that are not real columns', () => {
 });
 
 /**
- * Characterization tests (sc-111089 T002): pin the existing regular-dataset
+ * Characterization tests: pin the existing regular-dataset
  * behaviour BEFORE the type-aware refactor, so FR-004's "byte-identical"
  * regression guard is falsifiable. Each test uses a distinct dataset id —
  * cachedSupersetGet holds a module-level cache keyed by endpoint.
@@ -152,7 +152,7 @@ test('fetches the bare dataset endpoint with no query projection', async () => {
       fetchMock.callHistory.calls('glob:*/api/v1/dataset/301'),
     ).toHaveLength(1),
   );
-  const { url } = fetchMock.callHistory.calls('glob:*/api/v1/dataset/301')[0];
+  const [{ url }] = fetchMock.callHistory.calls('glob:*/api/v1/dataset/301');
   // Characterized: the full resource, no rison ?q= column projection.
   expect(url.endsWith('/api/v1/dataset/301')).toBe(true);
 });
@@ -225,7 +225,7 @@ test('normalizes legacy datasetId shapes: plain number, string, and {value} obje
 });
 
 /**
- * sc-111089 T010: wiring-altitude tests for the type-aware card. The hook's
+ * Wiring-altitude tests for the type-aware card. The hook's
  * branch matrix is proven in useDisplayControlDatasource.test.ts — these
  * cover the card's wiring: collision rendering, target persistence through
  * user interactions, and the error affordance.
@@ -278,10 +278,10 @@ test('selecting a dimension persists a target that still carries datasourceType'
   await userEvent.click(await screen.findByText('Orders Users City'));
 
   await waitFor(() => expect(setPendingChartCustomization).toHaveBeenCalled());
-  const persisted =
+  const [persisted] =
     setPendingChartCustomization.mock.calls[
       setPendingChartCustomization.mock.calls.length - 1
-    ][0];
+    ];
   expect(persisted.targets[0]).toMatchObject({
     datasetId: 307,
     datasourceType: DatasourceType.SemanticView,
@@ -317,10 +317,10 @@ test('clearing the selection keeps the datasource binding intact', async () => {
     await screen.findByRole('option', { name: 'Orders State' }),
   );
   await waitFor(() => expect(setPendingChartCustomization).toHaveBeenCalled());
-  const cleared =
+  const [cleared] =
     setPendingChartCustomization.mock.calls[
       setPendingChartCustomization.mock.calls.length - 1
-    ][0];
+    ];
   expect(cleared.targets[0]).toMatchObject({
     datasetId: 308,
     datasourceType: DatasourceType.SemanticView,
@@ -363,7 +363,7 @@ test('switching from a failed binding to a healthy one never toasts the healthy 
   // Regression for the toast/binding mismatch: the hook clears its error one
   // render after a binding change, so the render right after the switch pairs
   // the PREVIOUS binding's error with the NEW binding's id. Un-guarded, that
-  // fires a danger toast naming the healthy datasource (sc-111089 review).
+  // fires a danger toast naming the healthy datasource.
   fetchMock.get('glob:*/api/v1/dataset/310', 500);
   fetchMock.get('glob:*/api/v1/dataset/311', {
     result: { table_name: 'Healthy', columns: [{ column_name: 'city' }] },
@@ -410,7 +410,7 @@ test('renders the column-loading spinner small and muted', async () => {
 });
 
 /**
- * sc-119327: the builder-configured column allowlist (stored on
+ * The builder-configured column allowlist (stored on
  * controlValues.columnsAllowlist) restricts which groupable columns a viewer
  * may pick. Re-expressed in this suite's fetchMock idiom; the pure filtering
  * logic is proven by the applyColumnAllowlist unit tests above.
@@ -531,4 +531,53 @@ test('shows no message while at least one allowed column remains', async () => {
   await userEvent.click(await screen.findByRole('combobox'));
   expect(await screen.findByText('Country')).toBeInTheDocument();
   expect(screen.queryByText(allowlistGoneMessage)).not.toBeInTheDocument();
+});
+
+test('horizontal layout keeps the 200-400px popup width constraints', async () => {
+  // The popup portals to document.body, outside HorizontalFormItem's styled
+  // scope, so the width clamp must arrive as inline popup styles instead.
+  fetchMock.get('glob:*/api/v1/dataset/325', {
+    result: { table_name: 'Vehicle Sales', columns: [{ column_name: 'city' }] },
+  });
+
+  render(
+    <GroupByFilterCard
+      customizationItem={customization([{ datasetId: 325 }])}
+      orientation="horizontal"
+    />,
+    { useRedux: true, initialState },
+  );
+
+  await userEvent.click(await screen.findByRole('combobox'));
+  await waitFor(() => {
+    expect(document.querySelector('.ant-select-dropdown')).not.toBeNull();
+  });
+  expect(document.querySelector('.ant-select-dropdown')).toHaveStyle({
+    minWidth: '200px',
+    maxWidth: '400px',
+  });
+});
+
+test('horizontal layout portals the popup out of a scrollable ancestor', async () => {
+  fetchMock.get('glob:*/api/v1/dataset/326', {
+    result: { table_name: 'Vehicle Sales', columns: [{ column_name: 'city' }] },
+  });
+
+  render(
+    <div data-test="scroller" style={{ overflow: 'auto', maxHeight: 100 }}>
+      <GroupByFilterCard
+        customizationItem={customization([{ datasetId: 326 }])}
+        orientation="horizontal"
+      />
+    </div>,
+    { useRedux: true, initialState },
+  );
+
+  await userEvent.click(await screen.findByRole('combobox'));
+  await waitFor(() => {
+    expect(document.querySelector('.ant-select-dropdown')).not.toBeNull();
+  });
+  const popup = document.querySelector('.ant-select-dropdown') as HTMLElement;
+  expect(screen.getByTestId('scroller').contains(popup)).toBe(false);
+  expect(document.body.contains(popup)).toBe(true);
 });

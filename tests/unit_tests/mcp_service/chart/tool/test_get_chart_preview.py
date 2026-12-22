@@ -25,8 +25,11 @@ from typing import Any
 from unittest.mock import MagicMock, patch
 
 import pytest
+from sqlalchemy.exc import OperationalError
 
 from superset.common.db_query_status import QueryStatus
+from superset.errors import ErrorLevel, SupersetError, SupersetErrorType
+from superset.exceptions import SupersetSecurityException
 from superset.mcp_service.chart.schemas import (
     AccessibilityMetadata,
     ASCIIPreview,
@@ -565,6 +568,66 @@ def test_saved_gauge_vega_preview_surfaces_runtime_metric_error(
 
     assert isinstance(preview, ChartError)
     assert preview.error_type == "NonNumericGaugeMetric"
+
+
+@pytest.mark.parametrize("guest", [False, True], ids=["signed-in", "guest"])
+@patch("superset.commands.chart.data.get_data_command.ChartDataCommand")
+@patch(
+    "superset.mcp_service.chart.tool.get_chart_preview."
+    "build_query_context_from_form_data"
+)
+def test_late_plugin_preview_error_keeps_guidance_for_signed_in_user(
+    mock_build_query_context: MagicMock, mock_command: MagicMock, guest: bool
+) -> None:
+    """A plugin refusal found while building the spec keeps its text.
+
+    The spec builder re-resolves the plugin from the chart's own viz_type and
+    raises the plugin's message; the preview reports it like the direct path
+    does for a signed-in user, and gives an embedded guest the generic text.
+    """
+    from superset.mcp_service.chart.schemas import ChartError
+    from superset.utils.error_sanitization import GENERIC_ERROR_MESSAGE
+
+    mock_build_query_context.return_value = SimpleNamespace(
+        queries=[SimpleNamespace(metrics=["saved_sla"], columns=["team"])]
+    )
+    mock_command.return_value.validate.return_value = None
+    mock_command.return_value.run.return_value = {
+        "queries": [{"data": [{"team": "Blue", "saved_sla": 88}]}]
+    }
+    guidance = "Gauge metric 'saved_sla' must be numeric"
+    with (
+        patch(
+            "superset.mcp_service.chart.tool.get_chart_preview."
+            "plugin_vega_lite_preview",
+            side_effect=[
+                None,
+                ChartError(error=guidance, error_type="NonNumericGaugeMetric"),
+            ],
+        ),
+        patch(
+            "superset.mcp_service.chart.tool.get_chart_preview."
+            "fallback_vega_lite_preview",
+            return_value=None,
+        ),
+        patch(
+            "superset.utils.error_sanitization.is_sanitization_required",
+            return_value=guest,
+        ),
+    ):
+        preview = VegaLitePreviewStrategy(
+            _gauge_chart(), GetChartPreviewRequest(identifier=104, format="vega_lite")
+        ).generate()
+
+    assert isinstance(preview, ChartError)
+    assert preview.error_type == "VegaLiteGenerationError"
+    if guest:
+        assert guidance not in preview.error
+        assert str(GENERIC_ERROR_MESSAGE) in preview.error
+    else:
+        assert preview.error.startswith(
+            f"Failed to generate Vega-Lite preview: {guidance}"
+        )
 
 
 class TestPreviewXAxisInQueryContext:
@@ -2268,3 +2331,800 @@ def test_saved_preview_fallback_dispatch(
         assert isinstance(result, VegaLitePreview)
         if viz_type == "funnel":
             assert result.specification["encoding"]["y"]["field"] == "stage"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("user_id", [11, 29])
+async def test_png_preview_renders_as_caller_in_isolated_context(
+    png_preview_enabled, user_id
+):
+    import base64
+    import threading
+    from io import BytesIO
+
+    from flask import g
+    from PIL import Image
+
+    module = importlib.import_module(
+        "superset.mcp_service.chart.tool.get_chart_preview"
+    )
+    caller_thread = threading.get_ident()
+    g.user = SimpleNamespace(id=user_id)
+    g.request_marker = "request-only"
+    user = SimpleNamespace(id=user_id, is_active=True)
+    chart = SimpleNamespace(id=104)
+    png = BytesIO()
+    Image.new("RGB", (80, 60), "white").save(png, format="PNG")
+
+    def screenshot(url, element, *, user):
+        assert threading.get_ident() != caller_thread
+        assert g.user.id == user_id
+        assert not hasattr(g, "request_marker")
+        assert user.id == user_id
+        assert url == "http://localhost/superset/slice/104/?standalone=true"
+        assert element == "chart-container"
+        return png.getvalue()
+
+    with (
+        patch.object(module, "security_manager", new=MagicMock()) as manager,
+        patch.object(module, "find_chart_by_identifier", return_value=chart),
+        patch.object(module.guest_scope, "is_guest_read", return_value=False),
+        patch("superset.is_feature_enabled", return_value=False),
+        patch(
+            "superset.utils.urls.get_url_path",
+            return_value="http://localhost/superset/slice/104/?standalone=true",
+        ),
+        patch(
+            "superset.mcp_service.chart.png_capture.TrackedBrowserManager"
+        ) as browser_manager,
+        patch("superset.utils.webdriver.WebDriverPlaywright") as driver,
+    ):
+        manager.get_user_by_id.return_value = user
+        driver.return_value.get_screenshot.side_effect = screenshot
+        result = await module._generate_png_preview(
+            104, GetChartPreviewRequest(identifier=104, format="png")
+        )
+        assert base64.b64decode(result.data) == png.getvalue()
+        assert (result.width, result.height) == (80, 60)
+        manager.raise_for_access.assert_called_once_with(chart=chart)
+        browser_manager.return_value._cleanup.assert_called_once()
+        assert (
+            driver.call_args.kwargs["browser_manager"] is browser_manager.return_value
+        )
+        assert g.request_marker == "request-only"
+        assert g.user.id == user_id
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "guest,kwargs",
+    [
+        (True, {}),
+        (False, {"form_data_key": "unsaved"}),
+        (False, {"extra_form_data": {"filters": []}}),
+    ],
+)
+async def test_png_preview_rejects_unpropagated_context(
+    png_preview_enabled, guest, kwargs
+):
+    module = importlib.import_module(
+        "superset.mcp_service.chart.tool.get_chart_preview"
+    )
+    with (
+        patch.object(module.guest_scope, "is_guest_read", return_value=guest),
+        patch(
+            "superset.mcp_service.chart.png_capture.TrackedBrowserManager"
+        ) as manager,
+    ):
+        result = await module._generate_png_preview(
+            104, GetChartPreviewRequest(identifier=104, format="png", **kwargs)
+        )
+        assert result.error_type == "UnsupportedFormat"
+        manager.assert_not_called()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("failure", ["denied", "missing", "inactive", "export"])
+async def test_png_preview_authorizes_before_browser(png_preview_enabled, failure):
+    from flask import g
+
+    module = importlib.import_module(
+        "superset.mcp_service.chart.tool.get_chart_preview"
+    )
+    g.user = SimpleNamespace(id=11)
+    with (
+        patch.object(module, "security_manager", new=MagicMock()) as manager,
+        patch.object(
+            module,
+            "find_chart_by_identifier",
+            return_value=None if failure == "missing" else SimpleNamespace(id=104),
+        ),
+        patch.object(module.guest_scope, "is_guest_read", return_value=False),
+        patch("superset.is_feature_enabled", return_value=failure == "export"),
+        patch(
+            "superset.mcp_service.chart.png_capture.TrackedBrowserManager"
+        ) as browser,
+    ):
+        manager.get_user_by_id.return_value = SimpleNamespace(
+            id=11, is_active=failure != "inactive"
+        )
+        manager.can_access.return_value = False
+        if failure == "denied":
+            # raise_for_access raises SupersetSecurityException on denial; the
+            # message must not leak into the client-facing error.
+            manager.raise_for_access.side_effect = SupersetSecurityException(
+                SupersetError(
+                    message="secret denied URL",
+                    error_type=SupersetErrorType.GENERIC_BACKEND_ERROR,
+                    level=ErrorLevel.ERROR,
+                )
+            )
+        result = await module._generate_png_preview(
+            104, GetChartPreviewRequest(identifier=104, format="png")
+        )
+        assert isinstance(result, ChartError)
+        assert "secret" not in result.error
+        if failure == "denied":
+            # Authorization denials must surface as Forbidden, not RenderError.
+            assert result.error_type == "Forbidden"
+        browser.assert_not_called()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("image", [None, b"not an image", b"\xff\xd8\xffjpeg"])
+async def test_png_preview_cleans_up_failed_capture(png_preview_enabled, image):
+    from flask import g
+
+    module = importlib.import_module(
+        "superset.mcp_service.chart.tool.get_chart_preview"
+    )
+    g.user = SimpleNamespace(id=11)
+    with (
+        patch.object(module, "security_manager", new=MagicMock()) as manager,
+        patch.object(
+            module, "find_chart_by_identifier", return_value=SimpleNamespace(id=104)
+        ),
+        patch.object(module.guest_scope, "is_guest_read", return_value=False),
+        patch("superset.is_feature_enabled", return_value=False),
+        patch(
+            "superset.utils.urls.get_url_path",
+            return_value="http://localhost/chart/104",
+        ),
+        patch(
+            "superset.mcp_service.chart.png_capture.TrackedBrowserManager"
+        ) as browser,
+        patch("superset.utils.webdriver.WebDriverPlaywright") as driver,
+    ):
+        manager.get_user_by_id.return_value = SimpleNamespace(id=11, is_active=True)
+        driver.return_value.get_screenshot.return_value = image
+        result = await module._generate_png_preview(
+            104, GetChartPreviewRequest(identifier=104, format="png")
+        )
+        assert result.error_type == "RenderError"
+        browser.return_value._cleanup.assert_called_once()
+
+
+@pytest.mark.asyncio
+async def test_png_preview_cleans_up_browser_exception(png_preview_enabled):
+    from flask import g
+
+    module = importlib.import_module(
+        "superset.mcp_service.chart.tool.get_chart_preview"
+    )
+    g.user = SimpleNamespace(id=11)
+    with (
+        patch.object(module, "security_manager", new=MagicMock()) as manager,
+        patch.object(
+            module, "find_chart_by_identifier", return_value=SimpleNamespace(id=104)
+        ),
+        patch.object(module.guest_scope, "is_guest_read", return_value=False),
+        patch("superset.is_feature_enabled", return_value=False),
+        patch(
+            "superset.utils.urls.get_url_path",
+            return_value="http://localhost/chart/104",
+        ),
+        patch(
+            "superset.mcp_service.chart.png_capture.TrackedBrowserManager"
+        ) as browser,
+        patch("superset.utils.webdriver.WebDriverPlaywright") as driver,
+    ):
+        manager.get_user_by_id.return_value = SimpleNamespace(id=11, is_active=True)
+        driver.return_value.get_screenshot.side_effect = RuntimeError(
+            "sensitive page data"
+        )
+        result = await module._generate_png_preview(
+            104, GetChartPreviewRequest(identifier=104, format="png")
+        )
+        assert result.error_type == "RenderError"
+        assert "sensitive" not in result.error
+        browser.return_value._cleanup.assert_called_once()
+
+
+@pytest.mark.asyncio
+async def test_png_worker_preserves_parent_mcp_orm_session(png_preview_enabled):
+    from flask import g
+    from flask_appbuilder.security.sqla.models import User
+    from sqlalchemy import inspect
+
+    from superset.extensions import db
+    from superset.mcp_service.auth import _mcp_tool_call_context
+    from superset.mcp_service.session_scope import mcp_session_scopefunc
+
+    module = importlib.import_module(
+        "superset.mcp_service.chart.tool.get_chart_preview"
+    )
+    with patch.object(db.session.registry, "scopefunc", mcp_session_scopefunc):
+        with _mcp_tool_call_context():
+            g.user = SimpleNamespace(id=11)
+            parent_session = db.session()
+            parent_key = mcp_session_scopefunc()
+            parent_entity = User(username="parent-only")
+            parent_session.add(parent_entity)
+            worker_keys = []
+
+            def lookup(id):
+                worker_keys.append(mcp_session_scopefunc())
+                assert db.session() is not parent_session
+                return SimpleNamespace(id=id, is_active=False)
+
+            with (
+                patch.object(module, "security_manager", new=MagicMock()) as manager,
+                patch.object(module.guest_scope, "is_guest_read", return_value=False),
+            ):
+                manager.get_user_by_id.side_effect = lookup
+                result = await module._generate_png_preview(
+                    104, GetChartPreviewRequest(identifier=104, format="png")
+                )
+                assert worker_keys
+                assert worker_keys[0] != parent_key
+                assert result.error_type == "Forbidden"
+                assert db.session() is parent_session
+                assert inspect(parent_entity).session is parent_session
+                parent_session.expunge(parent_entity)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("dimension", [0, 63, 4097])
+@pytest.mark.parametrize("field", ["width", "height"])
+async def test_png_preview_rejects_invalid_viewport(
+    png_preview_enabled, dimension, field
+):
+    from flask import g
+
+    module = importlib.import_module(
+        "superset.mcp_service.chart.tool.get_chart_preview"
+    )
+    g.user = SimpleNamespace(id=11)
+    with (
+        patch.object(module.guest_scope, "is_guest_read", return_value=False),
+        patch(
+            "superset.mcp_service.chart.png_capture.TrackedBrowserManager"
+        ) as browser,
+    ):
+        result = await module._generate_png_preview(
+            104,
+            GetChartPreviewRequest(identifier=104, format="png", **{field: dimension}),
+        )
+        assert result.error_type == "ValidationError"
+        browser.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_png_preview_passes_default_response_size_guard():
+    import base64
+    import os
+    from io import BytesIO
+    from unittest.mock import AsyncMock
+
+    from PIL import Image
+
+    from superset.mcp_service.chart.schemas import PNGPreview
+    from superset.mcp_service.mcp_config import MCP_RESPONSE_SIZE_CONFIG
+    from superset.mcp_service.middleware import ResponseSizeGuardMiddleware
+    from superset.mcp_service.utils.response_size_utils import get_response_size_bytes
+
+    # Actual PNG bytes with enough detail to exceed the default text budget.
+    png = BytesIO()
+    Image.frombytes("L", (800, 600), os.urandom(800 * 600)).save(png, format="PNG")
+    preview = PNGPreview(
+        data=base64.b64encode(png.getvalue()).decode("ascii"), width=800, height=600
+    )
+    response = {"content": preview.model_dump()}
+    assert get_response_size_bytes(response) > MCP_RESPONSE_SIZE_CONFIG["max_bytes"]
+    context = MagicMock()
+    context.message.name = "get_chart_preview"
+    context.message.arguments = {"identifier": 104, "format": "png"}
+    call_next = AsyncMock(return_value=response)
+    middleware = ResponseSizeGuardMiddleware(
+        max_bytes=MCP_RESPONSE_SIZE_CONFIG["max_bytes"],
+        excluded_tools=MCP_RESPONSE_SIZE_CONFIG["excluded_tools"],
+    )
+    result = await middleware.on_call_tool(context, call_next)
+    assert PNGPreview.model_validate(result["content"]) == preview
+    call_next.assert_awaited_once_with(context)
+
+
+@pytest.mark.asyncio
+async def test_png_workers_do_not_starve_auth_or_release_on_cancellation():
+    import asyncio
+    import threading
+    from contextvars import ContextVar
+
+    module = importlib.import_module(
+        "superset.mcp_service.chart.tool.get_chart_preview"
+    )
+    started = [threading.Event(), threading.Event(), threading.Event()]
+    release = threading.Event()
+    marker = ContextVar("png_test_marker", default=None)
+    marker.set("caller")
+
+    def render(index):
+        assert marker.get() == "caller"
+        started[index].set()
+        assert release.wait(timeout=10)
+        return None
+
+    tasks = [
+        asyncio.create_task(module._run_png_render(lambda i=i: render(i)))
+        for i in range(3)
+    ]
+    try:
+        for event in started[:2]:
+            assert await asyncio.to_thread(event.wait, 5)
+        assert not started[2].is_set()
+        tasks[0].cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await tasks[0]
+        assert not started[2].is_set()
+        assert await asyncio.wait_for(asyncio.to_thread(lambda: "auth"), 1) == "auth"
+    finally:
+        release.set()
+        await asyncio.gather(*tasks, return_exceptions=True)
+    assert started[2].is_set()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("size", [800, 4096])
+async def test_png_response_budget_over_real_mcp_transport(size):
+    import base64
+    import os
+    from io import BytesIO
+
+    from fastmcp import Client, FastMCP
+    from fastmcp.exceptions import ToolError
+    from PIL import Image
+
+    from superset.mcp_service.middleware import ResponseSizeGuardMiddleware
+
+    png = BytesIO()
+    Image.frombytes("L", (size, size), os.urandom(size * size)).save(png, format="PNG")
+    encoded = base64.b64encode(png.getvalue()).decode("ascii")
+    server = FastMCP("PNG budget test")
+    server.add_middleware(ResponseSizeGuardMiddleware())
+
+    @server.tool
+    def get_chart_preview() -> dict:
+        return {
+            "content": {"type": "png", "data": encoded, "width": size, "height": size}
+        }
+
+    async with Client(server) as client:
+        if size == 4096:
+            with pytest.raises(ToolError, match="PNG preview.*1000000.*smaller"):
+                await client.call_tool("get_chart_preview")
+        else:
+            result = await client.call_tool("get_chart_preview")
+            assert result.data["content"]["data"] == encoded
+
+
+@pytest.mark.asyncio
+async def test_png_over_budget_rejection_is_audited():
+    from unittest.mock import AsyncMock, patch
+
+    from fastmcp.exceptions import ToolError
+
+    from superset.mcp_service.middleware import ResponseSizeGuardMiddleware
+    from superset.mcp_service.utils.response_size_utils import get_response_size_bytes
+
+    response = {"content": {"type": "png", "data": "A" * 4000}}
+    actual_bytes = get_response_size_bytes(response)
+    budget = actual_bytes - 1
+    middleware = ResponseSizeGuardMiddleware(png_max_bytes=budget)
+    context = MagicMock()
+    context.message.name = "get_chart_preview"
+    with (
+        patch("superset.mcp_service.middleware.get_user_id", return_value=7),
+        patch("superset.mcp_service.middleware.event_logger") as mock_event_logger,
+        patch(
+            "superset.mcp_service.middleware.run_in_metadata_thread",
+            new=AsyncMock(side_effect=lambda fn, *args, **kwargs: fn(*args, **kwargs)),
+        ) as mock_hop,
+        pytest.raises(ToolError, match="PNG preview"),
+    ):
+        await middleware.on_call_tool(context, AsyncMock(return_value=response))
+
+    # The audit write must hop off the transport loop rather than run inline.
+    mock_hop.assert_awaited_once()
+    assert mock_hop.await_args.args[0] is mock_event_logger.log
+    mock_event_logger.log.assert_called_once()
+    kwargs = mock_event_logger.log.call_args.kwargs
+    assert kwargs["user_id"] == 7
+    assert kwargs["action"] == "mcp_response_size_exceeded"
+    assert kwargs["curated_payload"] == {
+        "tool": "get_chart_preview",
+        "actual_bytes": actual_bytes,
+        "max_bytes": budget,
+    }
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("preview_type", ["ascii", "table", "vega_lite"])
+async def test_non_png_previews_keep_text_response_budget(preview_type):
+    from unittest.mock import AsyncMock
+
+    from fastmcp.exceptions import ToolError
+
+    from superset.mcp_service.mcp_config import MCP_RESPONSE_SIZE_CONFIG
+    from superset.mcp_service.middleware import ResponseSizeGuardMiddleware
+
+    middleware = ResponseSizeGuardMiddleware(
+        excluded_tools=MCP_RESPONSE_SIZE_CONFIG["excluded_tools"],
+    )
+    context = MagicMock()
+    context.message.name = "get_chart_preview"
+    # The returned format, not caller-supplied arguments, chooses the limit.
+    context.message.arguments = {"format": "png"}
+    response = {"content": {"type": preview_type, "data": "x" * 60_000}}
+    with pytest.raises(ToolError):
+        await middleware.on_call_tool(context, AsyncMock(return_value=response))
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("headroom", [0, -1])
+async def test_png_budget_counts_metadata_at_exact_boundary(headroom):
+    from unittest.mock import AsyncMock
+
+    from fastmcp.exceptions import ToolError
+
+    from superset.mcp_service.middleware import ResponseSizeGuardMiddleware
+    from superset.mcp_service.utils.response_size_utils import get_response_size_bytes
+
+    response = {"chart_name": "A chart", "content": {"type": "png", "data": "AAAA"}}
+    budget = get_response_size_bytes(response) + headroom
+    middleware = ResponseSizeGuardMiddleware(png_max_bytes=budget)
+    context = MagicMock()
+    context.message.name = "get_chart_preview"
+    call_next = AsyncMock(return_value=response)
+    if headroom < 0:
+        with pytest.raises(ToolError, match="PNG preview"):
+            await middleware.on_call_tool(context, call_next)
+    else:
+        assert await middleware.on_call_tool(context, call_next) is response
+
+
+@pytest.mark.parametrize(
+    "strategy_class,preview_format",
+    [
+        (ASCIIPreviewStrategy, "ascii"),
+        (TablePreviewStrategy, "table"),
+        (VegaLitePreviewStrategy, "vega_lite"),
+    ],
+)
+def test_saved_preview_returns_time_range_limit_error(
+    app: Any,
+    strategy_class: type[PreviewFormatStrategy],
+    preview_format: str,
+) -> None:
+    """A preview outside the time range limits keeps its own error type."""
+    from superset.common.query_object import QueryObject
+    from superset.time_range_limits.policy import TimeRangeLimitError
+
+    message = "Range can't be longer than 7 days. This one is 30 days."
+    query_context = SimpleNamespace(
+        queries=[QueryObject(columns=["region"], metrics=["count"])],
+        form_data={},
+    )
+
+    class ChartDataCommand:
+        def __init__(self, built_query_context: object) -> None: ...
+
+        def validate(self) -> None:
+            raise TimeRangeLimitError(
+                "MAX_SPAN_EXCEEDED", message, {"rule": "max_span"}
+            )
+
+        def run(self) -> dict[str, Any]:
+            raise AssertionError("the query must not run")
+
+    chart = SimpleNamespace(
+        id=17,
+        slice_name="Guarded chart",
+        viz_type="table",
+        datasource_id=9,
+        datasource_type="table",
+        params=utils_json.dumps(
+            {"viz_type": "table", "groupby": ["region"], "metrics": ["count"]}
+        ),
+    )
+
+    with (
+        app.app_context(),
+        patch(
+            "superset.mcp_service.chart.tool.get_chart_preview."
+            "build_query_context_from_form_data",
+            return_value=query_context,
+        ),
+        patch(
+            "superset.commands.chart.data.get_data_command.ChartDataCommand",
+            ChartDataCommand,
+        ),
+    ):
+        result = strategy_class(
+            chart,
+            GetChartPreviewRequest(identifier=17, format=preview_format),
+        ).generate()
+
+    assert isinstance(result, ChartError)
+    assert result.error_type == "TIME_RANGE_LIMIT_ERROR"
+    assert result.message == message
+
+
+@pytest.mark.parametrize(
+    ("chart_id", "identifier", "key", "expected_query"),
+    [
+        (0, None, "cached-key", "form_data_key=cached-key"),
+        (0, "legacy-cached-key", None, "form_data_key=legacy-cached-key"),
+        (42, 42, "edited-key", "form_data_key=edited-key&slice_id=42"),
+        (42, 42, None, "slice_id=42"),
+        (0, None, "key&slice_id=99", "form_data_key=key%26slice_id%3D99"),
+    ],
+)
+def test_url_preview_preserves_cached_state(
+    chart_id: int,
+    identifier: int | str | None,
+    key: str | None,
+    expected_query: str,
+) -> None:
+    from superset.mcp_service.chart.tool.get_chart_preview import URLPreviewStrategy
+
+    request = GetChartPreviewRequest(
+        identifier=identifier, form_data_key=key, format="url"
+    )
+    chart = SimpleNamespace(id=chart_id)
+    with patch(
+        "superset.mcp_service.chart.tool.get_chart_preview.get_superset_base_url",
+        return_value="https://superset.example",
+    ):
+        result = URLPreviewStrategy(chart, request).generate()
+    assert isinstance(result, URLPreview)
+    assert result.preview_url == f"https://superset.example/explore/?{expected_query}"
+
+
+@pytest.mark.asyncio
+async def test_unsaved_preview_returns_renderable_cached_state(monkeypatch) -> None:
+    from contextlib import nullcontext
+    from unittest.mock import AsyncMock
+
+    module = importlib.import_module(
+        "superset.mcp_service.chart.tool.get_chart_preview"
+    )
+    form_data = {
+        "datasource": "443__table",
+        "viz_type": "echarts_timeseries_line",
+        "metrics": ["close_rate"],
+        "x_axis": "closedate",
+        "time_range": "2024-11-23 : 2026-11-23",
+    }
+    monkeypatch.setattr(module.event_logger, "log_context", lambda **kw: nullcontext())
+    with (
+        patch(
+            "superset.commands.explore.form_data.get.GetFormDataCommand.run",
+            return_value=utils_json.dumps(form_data),
+        ),
+        patch.object(
+            module, "get_superset_base_url", return_value="https://superset.example"
+        ),
+    ):
+        result = await module._get_chart_preview_internal(
+            GetChartPreviewRequest(form_data_key="cached-key", format="url"),
+            AsyncMock(),
+        )
+    assert isinstance(result, ChartPreview), result
+    assert result.chart_id == 0
+    assert result.form_data_key == "cached-key"
+    assert (
+        result.explore_url
+        == "https://superset.example/explore/?form_data_key=cached-key"
+    )
+    assert isinstance(result.content, URLPreview)
+    assert result.content.preview_url == result.explore_url
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("cached", [None, "invalid json", "[]", ValueError("expired")])
+async def test_saved_preview_drops_unloaded_cache_key(monkeypatch, cached) -> None:
+    from contextlib import nullcontext
+    from unittest.mock import AsyncMock
+
+    module = importlib.import_module(
+        "superset.mcp_service.chart.tool.get_chart_preview"
+    )
+    params = utils_json.dumps({"viz_type": "table", "metrics": ["count"]})
+    chart = SimpleNamespace(
+        id=42,
+        slice_name="Saved chart",
+        viz_type="table",
+        params=params,
+        datasource_id=1,
+        datasource_type="table",
+    )
+    monkeypatch.setattr(module, "find_chart_by_identifier", lambda identifier: chart)
+    monkeypatch.setattr(module.db.session, "refresh", lambda chart: None)
+    monkeypatch.setattr(
+        module,
+        "validate_chart_dataset",
+        lambda *a, **kw: SimpleNamespace(is_valid=True, warnings=[]),
+    )
+    monkeypatch.setattr(module.event_logger, "log_context", lambda **kw: nullcontext())
+    request = GetChartPreviewRequest(
+        identifier=42, form_data_key="expired-key", format="url"
+    )
+    with (
+        patch("superset.commands.explore.form_data.get.GetFormDataCommand.run") as load,
+        patch.object(
+            module, "get_superset_base_url", return_value="https://superset.example"
+        ),
+    ):
+        if isinstance(cached, Exception):
+            load.side_effect = cached
+        else:
+            load.return_value = cached
+        result = await module._get_chart_preview_internal(request, AsyncMock())
+    assert isinstance(result, ChartPreview), result
+    assert result.form_data_key is None
+    assert result.explore_url == "https://superset.example/explore/?slice_id=42"
+    assert isinstance(result.content, URLPreview)
+    assert result.content.preview_url == result.explore_url
+    assert chart.params == params
+    assert request.form_data_key == "expired-key"
+
+
+def test_transient_url_preview_without_cached_state_is_rejected() -> None:
+    from superset.mcp_service.chart.tool.get_chart_preview import URLPreviewStrategy
+
+    result = URLPreviewStrategy(
+        SimpleNamespace(id=0), GetChartPreviewRequest(identifier=42, format="url")
+    ).generate()
+    assert isinstance(result, ChartError)
+    assert result.error_type == "UnsupportedFormat"
+
+
+async def _call_preview_raising(
+    exc: Exception, *, guest: bool = False
+) -> tuple[str, list[str]]:
+    """Call get_chart_preview with a preview generator that raises ``exc``.
+
+    Returns the response text and the ctx notifications the client received.
+    """
+    from contextlib import nullcontext
+
+    from fastmcp import Client
+
+    from superset.mcp_service.app import mcp
+
+    get_chart_preview_module = importlib.import_module(
+        "superset.mcp_service.chart.tool.get_chart_preview"
+    )
+    mock_chart = MagicMock(
+        id=7,
+        slice_name="Broken Chart",
+        viz_type="bar",
+        datasource_id=3,
+        datasource_type="table",
+        params="{}",
+    )
+    notifications: list[str] = []
+
+    async def log_handler(message: Any) -> None:
+        notifications.append(str(message.data))
+
+    with (
+        patch.object(
+            get_chart_preview_module,
+            "find_chart_by_identifier",
+            return_value=mock_chart,
+        ),
+        patch.object(get_chart_preview_module.db, "session"),
+        patch.object(
+            get_chart_preview_module,
+            "validate_chart_dataset",
+            return_value=MagicMock(is_valid=True, warnings=[]),
+        ),
+        patch.object(
+            get_chart_preview_module.event_logger,
+            "log_context",
+            return_value=nullcontext(),
+        ),
+        patch.object(
+            get_chart_preview_module.PreviewFormatGenerator,
+            "generate",
+            side_effect=exc,
+        ),
+        patch(
+            "superset.mcp_service.utils.url_utils.get_superset_base_url",
+            return_value="http://localhost",
+        ),
+        patch(
+            "superset.utils.error_sanitization.is_sanitization_required",
+            return_value=guest,
+        ),
+        patch("superset.mcp_service.auth.get_user_from_request") as mock_user,
+        patch("superset.mcp_service.auth.check_tool_permission", return_value=True),
+    ):
+        mock_user.return_value = MagicMock(id=1, username="admin")
+        async with Client(mcp, log_handler=log_handler) as client:
+            response = await client.call_tool(
+                "get_chart_preview",
+                {
+                    "request": GetChartPreviewRequest(
+                        identifier=7, format="ascii"
+                    ).model_dump()
+                },
+            )
+    return response.content[0].text, notifications
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("exc", "host_text"),
+    [
+        (
+            ValueError("password=hunter2 host=db.internal"),
+            "An unexpected error occurred",
+        ),
+        (
+            OperationalError(
+                "password=hunter2 host=db.internal", None, Exception("boom")
+            ),
+            "Database session error while generating chart preview",
+        ),
+    ],
+)
+async def test_chart_preview_failure_hides_exception_text(
+    exc: Exception, host_text: str
+) -> None:
+    """Non-Superset failures reach the client and ctx only as host messages."""
+    text, notifications = await _call_preview_raising(exc)
+
+    data = utils_json.loads(text)
+    assert data["error_type"] == "InternalError"
+    assert host_text in data["error"]
+    assert notifications
+    for client_text in [text, *notifications]:
+        assert "hunter2" not in client_text
+        assert "db.internal" not in client_text
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("guest", [False, True], ids=["signed-in", "guest"])
+async def test_chart_preview_engine_error_is_redacted_for_guests(
+    guest: bool,
+) -> None:
+    """Engine error text reaches a signed-in user but never an embedded guest."""
+    from superset.commands.chart.exceptions import ChartDataQueryFailedError
+    from superset.utils.error_sanitization import GENERIC_ERROR_MESSAGE
+
+    engine_text = 'relation "secret_schema.orders" does not exist'
+    text, notifications = await _call_preview_raising(
+        ChartDataQueryFailedError(f"Error: {engine_text}"), guest=guest
+    )
+
+    data = utils_json.loads(text)
+    assert data["error_type"] == "InternalError"
+    assert notifications
+    if guest:
+        assert str(GENERIC_ERROR_MESSAGE) in data["error"]
+        for client_text in [text, *notifications]:
+            assert "secret_schema" not in client_text
+    else:
+        assert engine_text in data["error"]

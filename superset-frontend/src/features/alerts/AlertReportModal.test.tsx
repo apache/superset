@@ -17,6 +17,14 @@
  * under the License.
  */
 import fetchMock from 'fetch-mock';
+import rison from 'rison';
+import { isEqual } from 'lodash-es';
+import {
+  ErrorTypeEnum,
+  FeatureFlag,
+  isFeatureEnabled,
+  type Level,
+} from '@superset-ui/core';
 import {
   act,
   render,
@@ -28,16 +36,37 @@ import {
   fireEvent,
 } from 'spec/helpers/testing-library';
 import reducerIndex from 'spec/helpers/reducerIndex';
+import {
+  CHECK_ROUTE,
+  checkedRange,
+  checkLimit,
+  checkRequestOf,
+  checkResult,
+  spanFailure,
+  spanLimits,
+  unboundedFailure,
+  type CheckAnswer,
+  type CheckRequest,
+} from 'spec/helpers/timeRangeCheck';
 import { buildErrorTooltipMessage } from './buildErrorTooltipMessage';
 import AlertReportModal, { AlertReportModalProps } from './AlertReportModal';
 import * as navigationUtils from 'src/utils/navigationUtils';
 import { AlertObject, NotificationMethodOption } from './types';
 import { SubjectType } from 'src/types/Subject';
+import {
+  getErrorMessageComponentRegistry,
+  TimeoutErrorMessage,
+  OAuth2RedirectMessage,
+} from 'src/components/ErrorMessage';
 
 jest.mock('@superset-ui/core', () => ({
   ...jest.requireActual('@superset-ui/core'),
-  isFeatureEnabled: () => true,
+  isFeatureEnabled: jest.fn(() => true),
 }));
+
+const mockedIsFeatureEnabled = isFeatureEnabled as jest.MockedFunction<
+  typeof isFeatureEnabled
+>;
 
 jest.mock('src/utils/getBootstrapData', () => ({
   __esModule: true,
@@ -51,9 +80,11 @@ jest.mock('src/utils/getBootstrapData', () => ({
   })),
 }));
 
+let mockNotificationMethods = ['Email', 'Slack', 'SlackV2'];
+
 jest.mock('src/features/databases/state.ts', () => ({
   useCommonConf: () => ({
-    ALERT_REPORTS_NOTIFICATION_METHODS: ['Email', 'Slack', 'SlackV2'],
+    ALERT_REPORTS_NOTIFICATION_METHODS: mockNotificationMethods,
   }),
 }));
 
@@ -234,6 +265,34 @@ const reportDashboardEndpoint = 'glob:*/api/v1/report/related/dashboard?*';
 const reportChartEndpoint = 'glob:*/api/v1/report/related/chart?*';
 const tabsEndpoint = 'glob:*/api/v1/dashboard/1/tabs';
 
+const span = (days: number | null) => ({
+  max_span: days === null ? null : { quantity: days, time_grain: 'P1D' },
+  max_look_back: null,
+  max_look_forward: null,
+});
+const dashboardLimits = (
+  datasets: { id: number; days: number }[] = [],
+  global: number | null = 365,
+) => ({
+  result: {
+    global: span(global),
+    dashboard: span(null),
+    datasets: datasets.map(({ id, days }) => ({
+      id,
+      name: `dataset ${id}`,
+      policy: span(days),
+    })),
+    timezone: 'UTC',
+    needs_review: [],
+    eligible_time_grains: [],
+  },
+});
+const dashboardOneEndpoint = 'glob:*/api/v1/dashboard/1';
+fetchMock.get(
+  dashboardOneEndpoint,
+  { result: { published: false } },
+  { name: dashboardOneEndpoint },
+);
 fetchMock.get(editorsEndpoint, { result: [] });
 fetchMock.get(databaseEndpoint, { result: [] });
 // Named so tests can removeRoute() + re-register an override (an unnamed route
@@ -324,6 +383,7 @@ const restoreDefaultTabsRoute = () => {
 };
 
 afterEach(() => {
+  mockNotificationMethods = ['Email', 'Slack', 'SlackV2'];
   restoreDefaultTabsRoute();
 
   // Clear call history so stale counts don't leak between tests
@@ -337,6 +397,8 @@ afterEach(() => {
     'create-post',
     'put-dashboard-payload',
     'put-report-1',
+    'get-range-report',
+    'put-range-report',
     'put-no-recipients',
     'put-include-cta',
     'get-report-cta-false',
@@ -686,6 +748,30 @@ test('opens Contents Section on click', async () => {
   ).queryByText(/contents/i);
   expect(contentsHeader).toBeInTheDocument();
 });
+
+test.each([false, true])(
+  'explains draft dashboard access for dashboard content (report: %s)',
+  async isReport => {
+    render(
+      <AlertReportModal {...generateMockedProps(isReport, true, true)} />,
+      { useRedux: true },
+    );
+    await userEvent.click(screen.getByTestId('contents-panel'));
+    await waitFor(() =>
+      expect(screen.getByText('Draft dashboard access')).toBeVisible(),
+    );
+    expect(
+      screen.getByText(/must be an Admin or an editor of this draft dashboard/),
+    ).toBeVisible();
+    await userEvent.click(
+      screen.getByRole('combobox', { name: /select content type/i }),
+    );
+    await userEvent.click(screen.getByText('Chart', { selector: 'div' }));
+    expect(
+      screen.queryByText('Draft dashboard access'),
+    ).not.toBeInTheDocument();
+  },
+);
 
 test('renders screenshot options when dashboard is selected', async () => {
   render(<AlertReportModal {...generateMockedProps(false, true, true)} />, {
@@ -1160,9 +1246,9 @@ test('removes notification method on clicking trash can', async () => {
     /add another notification method/i,
   );
   await userEvent.click(addNotificationMethod);
-  const images = screen.getAllByRole('img');
-  const trash = images[images.length - 1];
-  await userEvent.click(trash);
+  await userEvent.click(
+    screen.getByRole('button', { name: /remove notification method/i }),
+  );
   expect(
     screen.getAllByRole('combobox', { name: /delivery method/i }).length,
   ).toBe(1);
@@ -1262,7 +1348,6 @@ test('dashboard with no tabs and no filters hides filter add link', async () => 
   await userEvent.click(screen.getByTestId('contents-panel'));
   await screen.findByText(/test dashboard/i);
 
-  // Wait for tabs fetch to complete
   await waitFor(() => {
     expect(fetchMock.callHistory.calls(tabsEndpoint).length).toBeGreaterThan(0);
   });
@@ -1583,7 +1668,6 @@ test('adding and removing dashboard filter rows', async () => {
   });
   expect(initialFilterSelects).toHaveLength(1);
 
-  // Click "Apply another dashboard filter"
   const addFilterButton = screen.getByText(/apply another dashboard filter/i);
   await userEvent.click(addFilterButton);
 
@@ -1957,7 +2041,6 @@ test('create mode submits POST and calls onAdd with response', async () => {
     { timeout: 5000 },
   );
 
-  // Click Add
   await userEvent.click(screen.getByRole('button', { name: 'Add' }));
 
   // Verify POST was called (not PUT)
@@ -2001,7 +2084,6 @@ test('create mode defaults to dashboard content type with chart null', async () 
   const props = generateMockedProps(true); // isReport, create mode
   render(<AlertReportModal {...props} />, { useRedux: true });
 
-  // Open contents panel
   await userEvent.click(screen.getByTestId('contents-panel'));
   const contentTypeSelect = await screen.findByRole('combobox', {
     name: /select content type/i,
@@ -2220,6 +2302,1132 @@ test('filter reappears in dropdown after clearing with X icon', async () => {
     { timeout: 10000 },
   );
 }, 45000);
+
+test.each(['older', 'latest'] as const)(
+  'overlapping filter requests preserve the latest selection when %s finishes first',
+  async firstToFinish => {
+    fetchMock.removeRoute(tabsEndpoint);
+    fetchMock.get(tabsEndpoint, tabsWithFilters, { name: tabsEndpoint });
+
+    type Response = {
+      json: { result: { data: { country: string }[] }[] };
+    };
+    let resolveOlder!: (response: Response) => void;
+    let resolveLatest!: (response: Response) => void;
+    const olderRequest = new Promise<Response>(resolve => {
+      resolveOlder = resolve;
+    });
+    const latestRequest = new Promise<Response>(resolve => {
+      resolveLatest = resolve;
+    });
+    mockGetChartDataRequest
+      .mockReturnValueOnce(olderRequest)
+      .mockReturnValueOnce(latestRequest);
+
+    render(<AlertReportModal {...generateMockedProps(true, true)} />, {
+      useRedux: true,
+    });
+    await userEvent.click(screen.getByTestId('contents-panel'));
+    await screen.findByText(/test dashboard/i);
+
+    const filterSelect = screen.getByRole('combobox', {
+      name: /select filter/i,
+    });
+    const valueSelect = screen.getByRole('combobox', {
+      name: /select value/i,
+    });
+    const selectCountry = async () => {
+      fireEvent.mouseDown(filterSelect);
+      await userEvent.click(await screen.findByText('Country Filter'));
+    };
+    await waitFor(() => expect(filterSelect).toBeEnabled());
+    await selectCountry();
+    await waitFor(() =>
+      expect(mockGetChartDataRequest).toHaveBeenCalledTimes(1),
+    );
+    expect(valueSelect).toBeDisabled();
+
+    const clearIcon = filterSelect
+      .closest('.ant-select')!
+      .querySelector('.ant-select-clear [aria-label="close-circle"]')!;
+    await userEvent.click(clearIcon);
+    await selectCountry();
+    await waitFor(() =>
+      expect(mockGetChartDataRequest).toHaveBeenCalledTimes(2),
+    );
+
+    const olderResponse: Response = {
+      json: { result: [{ data: [{ country: 'Stale country' }] }] },
+    };
+    const latestResponse: Response = {
+      json: { result: [{ data: [{ country: 'Latest country' }] }] },
+    };
+    if (firstToFinish === 'older') {
+      await act(async () => {
+        resolveOlder(olderResponse);
+        await olderRequest;
+      });
+      expect(valueSelect).toBeDisabled();
+      expect(
+        valueSelect.closest('.ant-select')!.querySelector('[aria-busy="true"]'),
+      ).toBeInTheDocument();
+    }
+
+    await act(async () => {
+      resolveLatest(latestResponse);
+      await latestRequest;
+    });
+    await waitFor(() => expect(valueSelect).toBeEnabled());
+
+    if (firstToFinish === 'latest') {
+      await act(async () => {
+        resolveOlder(olderResponse);
+        await olderRequest;
+      });
+    }
+
+    fireEvent.mouseDown(valueSelect);
+    expect(await screen.findByText('Latest country')).toBeInTheDocument();
+    expect(screen.queryByText('Stale country')).not.toBeInTheDocument();
+    expect(
+      valueSelect.closest('.ant-select')!.querySelector('[aria-busy="true"]'),
+    ).not.toBeInTheDocument();
+  },
+);
+
+test.each(['after success', 'during body parsing'])(
+  'an older filter request rejection %s does not replace the latest options with an error',
+  async timing => {
+    fetchMock.removeRoute(tabsEndpoint);
+    fetchMock.get(tabsEndpoint, tabsWithFilters, { name: tabsEndpoint });
+
+    type ChartDataResponse = {
+      json: { result: { data: { country: string }[] }[] };
+    };
+    let rejectOlder!: (error: Error | Response) => void;
+    let resolveLatest!: (response: ChartDataResponse) => void;
+    const olderRequest = new Promise<ChartDataResponse>((_, reject) => {
+      rejectOlder = reject;
+    });
+    const latestRequest = new Promise<ChartDataResponse>(resolve => {
+      resolveLatest = resolve;
+    });
+    mockGetChartDataRequest
+      .mockReturnValueOnce(olderRequest)
+      .mockReturnValueOnce(latestRequest);
+
+    render(<AlertReportModal {...generateMockedProps(true, true)} />, {
+      useRedux: true,
+    });
+    await userEvent.click(screen.getByTestId('contents-panel'));
+    await screen.findByText(/test dashboard/i);
+
+    const filterSelect = screen.getByRole('combobox', {
+      name: /select filter/i,
+    });
+    const valueSelect = screen.getByRole('combobox', {
+      name: /select value/i,
+    });
+    const selectCountry = async () => {
+      fireEvent.mouseDown(filterSelect);
+      await userEvent.click(await screen.findByText('Country Filter'));
+    };
+    await waitFor(() => expect(filterSelect).toBeEnabled());
+    await selectCountry();
+    await waitFor(() =>
+      expect(mockGetChartDataRequest).toHaveBeenCalledTimes(1),
+    );
+
+    let resolveErrorBody!: (body: { message: string }) => void;
+    const errorBody = new Promise<{ message: string }>(resolve => {
+      resolveErrorBody = resolve;
+    });
+    const olderError = new Response('', { status: 500 });
+    const clonedError = olderError.clone();
+    const readErrorBody = jest
+      .spyOn(clonedError, 'json')
+      .mockReturnValue(errorBody);
+    jest.spyOn(olderError, 'clone').mockReturnValue(clonedError);
+    if (timing === 'during body parsing') {
+      await act(async () => {
+        rejectOlder(olderError);
+        await olderRequest.catch(() => {});
+      });
+      await waitFor(() => expect(readErrorBody).toHaveBeenCalledTimes(1));
+    }
+
+    const clearIcon = filterSelect
+      .closest('.ant-select')!
+      .querySelector('.ant-select-clear [aria-label="close-circle"]')!;
+    await userEvent.click(clearIcon);
+    await selectCountry();
+    await waitFor(() =>
+      expect(mockGetChartDataRequest).toHaveBeenCalledTimes(2),
+    );
+
+    await act(async () => {
+      resolveLatest({
+        json: { result: [{ data: [{ country: 'Latest country' }] }] },
+      });
+      await latestRequest;
+    });
+    await waitFor(() => expect(valueSelect).toBeEnabled());
+
+    await act(async () => {
+      if (timing === 'during body parsing') {
+        resolveErrorBody({ message: 'Older request failed' });
+        await errorBody;
+      } else {
+        rejectOlder(new Error('Older request failed'));
+        await olderRequest.catch(() => {});
+      }
+    });
+
+    expect(valueSelect).toBeEnabled();
+    expect(
+      valueSelect.closest('.ant-select')!.querySelector('[aria-busy="true"]'),
+    ).not.toBeInTheDocument();
+    fireEvent.mouseDown(valueSelect);
+    const latestCountryOption = await screen.findByText('Latest country');
+    expect(latestCountryOption).toBeInTheDocument();
+    await userEvent.click(latestCountryOption);
+    expect(screen.queryByText('Cannot load filter')).not.toBeInTheDocument();
+    expect(screen.queryByText('Network error')).not.toBeInTheDocument();
+  },
+);
+
+test('pending filter options follow the filter when an earlier row is deleted', async () => {
+  fetchMock.removeRoute(tabsEndpoint);
+  fetchMock.get(tabsEndpoint, tabsWithFilters, { name: tabsEndpoint });
+  let resolveCity!: (response: {
+    json: { result: { data: { city: string }[] }[] };
+  }) => void;
+  const cityRequest = new Promise<{
+    json: { result: { data: { city: string }[] }[] };
+  }>(resolve => {
+    resolveCity = resolve;
+  });
+  mockGetChartDataRequest
+    .mockResolvedValueOnce({
+      json: { result: [{ data: [{ country: 'US' }] }] },
+    })
+    .mockReturnValueOnce(cityRequest);
+
+  render(<AlertReportModal {...generateMockedProps(true, true)} />, {
+    useRedux: true,
+  });
+  await userEvent.click(screen.getByTestId('contents-panel'));
+  await screen.findByText(/test dashboard/i);
+  const countrySelect = screen.getByRole('combobox', {
+    name: /select filter/i,
+  });
+  await waitFor(() => expect(countrySelect).toBeEnabled());
+  fireEvent.mouseDown(countrySelect);
+  await userEvent.click(await screen.findByText('Country Filter'));
+  await waitFor(() =>
+    expect(
+      screen.getByRole('combobox', { name: /select value/i }),
+    ).toBeEnabled(),
+  );
+  await userEvent.click(screen.getByText(/apply another dashboard filter/i));
+  fireEvent.mouseDown(
+    screen.getAllByRole('combobox', { name: /select filter/i })[1],
+  );
+  const dropdowns = document.querySelectorAll('.ant-select-dropdown');
+  await userEvent.click(
+    await within(dropdowns[dropdowns.length - 1] as HTMLElement).findByText(
+      'City Filter',
+    ),
+  );
+  await waitFor(() => expect(mockGetChartDataRequest).toHaveBeenCalledTimes(2));
+  fireEvent.click(document.querySelectorAll('.filters-trashcan')[0]);
+  expect(
+    screen.getAllByRole('combobox', { name: /select filter/i }),
+  ).toHaveLength(1);
+  const valueSelect = screen.getByRole('combobox', { name: /select value/i });
+  expect(valueSelect).toBeDisabled();
+  expect(
+    valueSelect.closest('.ant-select')!.querySelector('[aria-busy="true"]'),
+  ).toBeInTheDocument();
+  await act(async () => {
+    resolveCity({ json: { result: [{ data: [{ city: 'London' }] }] } });
+    await cityRequest;
+  });
+  await waitFor(() => expect(valueSelect).toBeEnabled());
+  fireEvent.mouseDown(valueSelect);
+  expect(await screen.findByText('London')).toBeInTheDocument();
+});
+
+test.each(
+  ['Country', 'City'].flatMap(first =>
+    ['success', 'failure'].map(outcome => ({ first, outcome })),
+  ),
+)(
+  'concurrent filters keep independent loading states when $first finishes with $outcome',
+  async ({ first, outcome }) => {
+    fetchMock.removeRoute(tabsEndpoint);
+    fetchMock.get(tabsEndpoint, tabsWithFilters, { name: tabsEndpoint });
+    type FilterResponse = {
+      json: { result: { data: Record<string, string>[] }[] };
+    };
+    const createRequest = () => {
+      let resolve!: (response: FilterResponse) => void;
+      let reject!: (error: Error) => void;
+      const promise = new Promise<FilterResponse>(
+        (resolvePromise, rejectPromise) => {
+          resolve = resolvePromise;
+          reject = rejectPromise;
+        },
+      );
+      return { promise, resolve, reject };
+    };
+    const country = createRequest();
+    const city = createRequest();
+    mockGetChartDataRequest
+      .mockReturnValueOnce(country.promise)
+      .mockReturnValueOnce(city.promise);
+    render(<AlertReportModal {...generateMockedProps(true, true)} />, {
+      useRedux: true,
+    });
+    await userEvent.click(screen.getByTestId('contents-panel'));
+    await screen.findByText(/test dashboard/i);
+    const countrySelect = screen.getByRole('combobox', {
+      name: /select filter/i,
+    });
+    await waitFor(() => expect(countrySelect).toBeEnabled());
+    fireEvent.mouseDown(countrySelect);
+    await userEvent.click(await screen.findByText('Country Filter'));
+    await userEvent.click(screen.getByText(/apply another dashboard filter/i));
+    const [, citySelect] = screen.getAllByRole('combobox', {
+      name: /select filter/i,
+    });
+    fireEvent.mouseDown(citySelect);
+    const dropdowns = document.querySelectorAll('.ant-select-dropdown');
+    await userEvent.click(
+      await within(dropdowns[dropdowns.length - 1] as HTMLElement).findByText(
+        'City Filter',
+      ),
+    );
+    await waitFor(() =>
+      expect(mockGetChartDataRequest).toHaveBeenCalledTimes(2),
+    );
+    const [countryValue, cityValue] = screen.getAllByRole('combobox', {
+      name: /select value/i,
+    });
+    [countryValue, cityValue].forEach(select => {
+      expect(select).toBeDisabled();
+      expect(
+        select.closest('.ant-select')!.querySelector('[aria-busy="true"]'),
+      ).toBeInTheDocument();
+    });
+    const firstRequest = first === 'Country' ? country : city;
+    const remainingRequest = first === 'Country' ? city : country;
+    const firstValue = first === 'Country' ? countryValue : cityValue;
+    const remainingValue = first === 'Country' ? cityValue : countryValue;
+    const firstData: Record<string, string> =
+      first === 'Country' ? { country: 'USA' } : { city: 'London' };
+    const remainingData: Record<string, string> =
+      first === 'Country' ? { city: 'London' } : { country: 'USA' };
+    await act(async () => {
+      if (outcome === 'success') {
+        firstRequest.resolve({ json: { result: [{ data: [firstData] }] } });
+      } else {
+        firstRequest.reject(new Error(`${first} request failed`));
+      }
+      await firstRequest.promise.catch(() => {});
+    });
+    expect(remainingValue).toBeDisabled();
+    expect(
+      remainingValue
+        .closest('.ant-select')!
+        .querySelector('[aria-busy="true"]'),
+    ).toBeInTheDocument();
+    if (outcome === 'success') {
+      expect(firstValue).toBeEnabled();
+      expect(
+        firstValue.closest('.ant-select')!.querySelector('[aria-busy="true"]'),
+      ).not.toBeInTheDocument();
+      fireEvent.mouseDown(firstValue);
+      await userEvent.click(
+        await screen.findByText(first === 'Country' ? 'USA' : 'London'),
+      );
+    } else {
+      expect(screen.getByText('Cannot load filter')).toBeInTheDocument();
+      expect(firstValue).not.toBeInTheDocument();
+    }
+    await act(async () => {
+      remainingRequest.resolve({
+        json: { result: [{ data: [remainingData] }] },
+      });
+      await remainingRequest.promise;
+    });
+    expect(remainingValue).toBeEnabled();
+    expect(
+      remainingValue
+        .closest('.ant-select')!
+        .querySelector('[aria-busy="true"]'),
+    ).not.toBeInTheDocument();
+    fireEvent.mouseDown(remainingValue);
+    await userEvent.click(
+      await screen.findByText(first === 'Country' ? 'London' : 'USA'),
+    );
+    if (outcome === 'failure') {
+      expect(screen.getByText('Cannot load filter')).toBeInTheDocument();
+    } else {
+      expect(screen.queryByText('Cannot load filter')).not.toBeInTheDocument();
+    }
+  },
+);
+
+test('deleting an earlier row preserves a later filter error', async () => {
+  fetchMock.removeRoute(tabsEndpoint);
+  fetchMock.get(tabsEndpoint, tabsWithFilters, { name: tabsEndpoint });
+  mockGetChartDataRequest
+    .mockResolvedValueOnce({
+      json: { result: [{ data: [{ country: 'US' }] }] },
+    })
+    .mockRejectedValueOnce(new Error('City request failed'));
+
+  render(<AlertReportModal {...generateMockedProps(true, true)} />, {
+    useRedux: true,
+  });
+  await userEvent.click(screen.getByTestId('contents-panel'));
+  await screen.findByText(/test dashboard/i);
+  const countrySelect = screen.getByRole('combobox', {
+    name: /select filter/i,
+  });
+  await waitFor(() => expect(countrySelect).toBeEnabled());
+  fireEvent.mouseDown(countrySelect);
+  await userEvent.click(await screen.findByText('Country Filter'));
+  await waitFor(() =>
+    expect(
+      screen.getByRole('combobox', { name: /select value/i }),
+    ).toBeEnabled(),
+  );
+  await userEvent.click(screen.getByText(/apply another dashboard filter/i));
+  fireEvent.mouseDown(
+    screen.getAllByRole('combobox', { name: /select filter/i })[1],
+  );
+  const dropdowns = document.querySelectorAll('.ant-select-dropdown');
+  await userEvent.click(
+    await within(dropdowns[dropdowns.length - 1] as HTMLElement).findByText(
+      'City Filter',
+    ),
+  );
+
+  expect(await screen.findByText('Cannot load filter')).toBeInTheDocument();
+  fireEvent.click(document.querySelectorAll('.filters-trashcan')[0]);
+
+  expect(
+    screen.getAllByRole('combobox', { name: /select filter/i }),
+  ).toHaveLength(1);
+  expect(screen.getByText('Cannot load filter')).toBeInTheDocument();
+  expect(
+    screen.queryByRole('combobox', { name: /select value/i }),
+  ).not.toBeInTheDocument();
+});
+
+test.each(
+  ['filter_select', 'filter_timegrain', 'filter_timecolumn'].flatMap(
+    filterType => [
+      {
+        filterType,
+        error: new Error('Failed to load'),
+        errorTitle: 'Cannot load filter',
+      },
+      {
+        filterType,
+        error: new TypeError('Failed to fetch'),
+        errorTitle: 'Network error',
+      },
+    ],
+  ),
+)(
+  '$filterType request failure shows $errorTitle and clears it on a new selection',
+  async ({ filterType, error, errorTitle }) => {
+    const filters = tabsWithFilters.result.native_filters.all.map(filter => ({
+      ...filter,
+      filterType,
+    }));
+    fetchMock.removeRoute(tabsEndpoint);
+    fetchMock.get(
+      tabsEndpoint,
+      {
+        result: {
+          ...tabsWithFilters.result,
+          native_filters: { all: filters, TAB_1: filters, TAB_2: filters },
+        },
+      },
+      { name: tabsEndpoint },
+    );
+    mockGetChartDataRequest.mockRejectedValueOnce(error);
+    const store = createStore({}, reducerIndex);
+    render(<AlertReportModal {...generateMockedProps(true, true)} />, {
+      store,
+    });
+    await userEvent.click(screen.getByTestId('contents-panel'));
+    await screen.findByText(/test dashboard/i);
+    const filterSelect = screen.getByRole('combobox', {
+      name: /select filter/i,
+    });
+    await waitFor(() => expect(filterSelect).toBeEnabled());
+    fireEvent.mouseDown(filterSelect);
+    await userEvent.click(await screen.findByText('Country Filter'));
+    expect(await screen.findByText(errorTitle)).toBeInTheDocument();
+    expect(
+      screen.queryByRole('combobox', { name: /select value/i }),
+    ).not.toBeInTheDocument();
+    expect(
+      (store.getState() as Record<string, unknown>).messageToasts,
+    ).toHaveLength(0);
+    await userEvent.click(
+      filterSelect
+        .closest('.ant-select')!
+        .querySelector('.ant-select-clear [aria-label="close-circle"]')!,
+    );
+    mockGetChartDataRequest.mockResolvedValueOnce({
+      json: {
+        result: [
+          {
+            data:
+              filterType === 'filter_timecolumn'
+                ? [
+                    {
+                      country: 'US',
+                      duration: 'P1D',
+                      name: 'Day',
+                      dtype: 2,
+                      column_name: 'created_at',
+                      verbose_name: 'Created at',
+                    },
+                    {
+                      dtype: 1,
+                      column_name: 'country',
+                      verbose_name: 'Country text',
+                    },
+                    { dtype: 2, column_name: 'updated_at' },
+                  ]
+                : [{ country: 'US', duration: 'P1D', name: 'Day' }],
+          },
+        ],
+      },
+    });
+    expect(screen.queryByText(errorTitle)).not.toBeInTheDocument();
+    fireEvent.mouseDown(filterSelect);
+    await userEvent.click(await screen.findByText('Country Filter'));
+    await waitFor(() =>
+      expect(
+        screen.getByRole('combobox', { name: /select value/i }),
+      ).toBeEnabled(),
+    );
+    fireEvent.mouseDown(
+      screen.getByRole('combobox', { name: /select value/i }),
+    );
+    expect(
+      await screen.findByText(
+        filterType === 'filter_select'
+          ? 'US'
+          : filterType === 'filter_timegrain'
+            ? 'Day'
+            : 'Created at',
+      ),
+    ).toBeInTheDocument();
+    if (filterType === 'filter_timecolumn') {
+      expect(screen.getByText('updated_at')).toBeInTheDocument();
+      expect(screen.queryByText('Country text')).not.toBeInTheDocument();
+      await userEvent.click(screen.getByText('Created at'));
+      expect(
+        document.querySelector(selectedValueSelector('Created at')),
+      ).toBeInTheDocument();
+    }
+  },
+);
+
+test.each([
+  'new select',
+  'new timegrain',
+  'new timecolumn',
+  'saved select',
+  'moved select',
+  'removed select',
+  'cleared select',
+])('OAuth authorization respects the %s filter state', async scenario => {
+  const registry = getErrorMessageComponentRegistry();
+  registry.registerValue(ErrorTypeEnum.OAUTH2_REDIRECT, OAuth2RedirectMessage);
+  try {
+    const saved = scenario === 'saved select';
+    const moved = scenario === 'moved select';
+    const filter = {
+      ...tabsWithFilters.result.native_filters.all[0],
+      ...(saved && { id: 'NATIVE_FILTER-abc123', name: 'Country' }),
+      filterType:
+        scenario === 'new timegrain'
+          ? 'filter_timegrain'
+          : scenario === 'new timecolumn'
+            ? 'filter_timecolumn'
+            : 'filter_select',
+      adhoc_filters: [
+        { expressionType: 'SQL', sqlExpression: 'country IS NOT NULL' },
+      ],
+    };
+    const filters = moved
+      ? [tabsWithFilters.result.native_filters.all[1], filter]
+      : [filter];
+    fetchMock.removeRoute(tabsEndpoint);
+    fetchMock.get(
+      tabsEndpoint,
+      {
+        result: {
+          ...tabsWithFilters.result,
+          native_filters: { all: filters, TAB_1: filters },
+        },
+      },
+      { name: tabsEndpoint },
+    );
+    let resolveRetry!: (response: {
+      json: { result: { data: Record<string, string | number>[] }[] };
+    }) => void;
+    const retryRequest = new Promise<{
+      json: { result: { data: Record<string, string | number>[] }[] };
+    }>(resolve => {
+      resolveRetry = resolve;
+    });
+    if (moved) {
+      mockGetChartDataRequest.mockResolvedValueOnce({
+        json: { result: [{ data: [{ city: 'London' }] }] },
+      });
+    }
+    mockGetChartDataRequest
+      .mockRejectedValueOnce(
+        new Response(
+          JSON.stringify({
+            errors: [
+              {
+                error_type: ErrorTypeEnum.OAUTH2_REDIRECT,
+                message: 'Authorization required',
+                level: 'warning',
+                extra: {
+                  url: 'https://example.com/oauth',
+                  tab_id: 'filter-oauth',
+                },
+              },
+            ],
+          }),
+          { status: 401 },
+        ),
+      )
+      .mockReturnValueOnce(retryRequest);
+    render(
+      <AlertReportModal
+        {...generateMockedProps(true, true)}
+        {...(saved && { alert: { ...validAlert, id: 3 } })}
+      />,
+      {
+        useRedux: true,
+        initialState: {
+          sqlLab: { queries: {}, queryEditors: [], tabHistory: [] },
+        },
+      },
+    );
+    await userEvent.click(screen.getByTestId('contents-panel'));
+    await screen.findByText(/test dashboard/i);
+    if (!saved) {
+      let filterSelect = screen.getByRole('combobox', {
+        name: /select filter/i,
+      });
+      await waitFor(() => expect(filterSelect).toBeEnabled());
+      if (moved) {
+        fireEvent.mouseDown(filterSelect);
+        await userEvent.click(await screen.findByText('City Filter'));
+        await waitFor(() =>
+          expect(
+            screen.getByRole('combobox', { name: /select value/i }),
+          ).toBeEnabled(),
+        );
+        await userEvent.click(
+          screen.getByText(/apply another dashboard filter/i),
+        );
+        [, filterSelect] = screen.getAllByRole('combobox', {
+          name: /select filter/i,
+        });
+      }
+      fireEvent.mouseDown(filterSelect);
+      const dropdowns = document.querySelectorAll('.ant-select-dropdown');
+      await userEvent.click(
+        await within(dropdowns[dropdowns.length - 1] as HTMLElement).findByText(
+          'Country Filter',
+        ),
+      );
+    }
+    expect(await screen.findByText('Authorization needed')).toBeInTheDocument();
+    if (moved) {
+      fireEvent.click(document.querySelectorAll('.filters-trashcan')[0]);
+      expect(screen.getByText('Authorization needed')).toBeInTheDocument();
+    }
+    expect(
+      screen.queryByRole('combobox', { name: /select value/i }),
+    ).not.toBeInTheDocument();
+    const notifyAuthorization = (tabId: string) => {
+      fireEvent(
+        window,
+        new StorageEvent('storage', {
+          key: 'oauth2_auth_complete',
+          newValue: JSON.stringify({ tabId }),
+        }),
+      );
+    };
+    const initialRequests = moved ? 2 : 1;
+    expect(
+      mockGetChartDataRequest.mock.calls[initialRequests - 1][0].formData
+        .adhoc_filters,
+    ).toEqual(filter.adhoc_filters);
+    if (scenario === 'removed select' || scenario === 'cleared select') {
+      if (scenario === 'removed select') {
+        fireEvent.click(document.querySelectorAll('.filters-trashcan')[0]);
+      } else {
+        const filterSelect = screen.getByRole('combobox', {
+          name: /select filter/i,
+        });
+        await userEvent.click(
+          filterSelect
+            .closest('.ant-select')!
+            .querySelector('.ant-select-clear [aria-label="close-circle"]')!,
+        );
+      }
+      expect(
+        screen.queryByText('Authorization needed'),
+      ).not.toBeInTheDocument();
+      notifyAuthorization('filter-oauth');
+      expect(mockGetChartDataRequest).toHaveBeenCalledTimes(initialRequests);
+      return;
+    }
+    notifyAuthorization('another-filter');
+    expect(mockGetChartDataRequest).toHaveBeenCalledTimes(initialRequests);
+    notifyAuthorization('filter-oauth');
+    await waitFor(() =>
+      expect(mockGetChartDataRequest).toHaveBeenCalledTimes(
+        initialRequests + 1,
+      ),
+    );
+    expect(mockGetChartDataRequest.mock.calls[initialRequests]).toEqual(
+      mockGetChartDataRequest.mock.calls[initialRequests - 1],
+    );
+    expect(
+      mockGetChartDataRequest.mock.calls[initialRequests][0].formData
+        .adhoc_filters,
+    ).toEqual(filter.adhoc_filters);
+    expect(screen.queryByText('Authorization needed')).not.toBeInTheDocument();
+    const valueSelect = screen.getByRole('combobox', {
+      name: /select value/i,
+    });
+    expect(valueSelect).toBeDisabled();
+    expect(
+      valueSelect.closest('.ant-select')!.querySelector('[aria-busy="true"]'),
+    ).toBeInTheDocument();
+    notifyAuthorization('filter-oauth');
+    expect(mockGetChartDataRequest).toHaveBeenCalledTimes(initialRequests + 1);
+    await act(async () => {
+      resolveRetry({
+        json: {
+          result: [
+            {
+              data:
+                scenario === 'new timegrain'
+                  ? [{ duration: 'P1D', name: 'Day' }]
+                  : scenario === 'new timecolumn'
+                    ? [
+                        {
+                          dtype: 2,
+                          column_name: 'created_at',
+                          verbose_name: 'Created at',
+                        },
+                        {
+                          dtype: 1,
+                          column_name: 'country',
+                          verbose_name: 'Country text',
+                        },
+                        { dtype: 2, column_name: 'updated_at' },
+                      ]
+                    : [{ country: 'USA' }, { country: 'Canada' }],
+            },
+          ],
+        },
+      });
+      await retryRequest;
+    });
+    await waitFor(() => expect(valueSelect).toBeEnabled());
+    if (saved) expect(screen.getByText('USA')).toBeInTheDocument();
+    fireEvent.mouseDown(valueSelect);
+    const option = await screen.findByText(
+      scenario === 'new timegrain'
+        ? 'Day'
+        : scenario === 'new timecolumn'
+          ? 'Created at'
+          : 'Canada',
+    );
+    if (scenario === 'new timecolumn') {
+      expect(screen.getByText('updated_at')).toBeInTheDocument();
+      expect(screen.queryByText('Country text')).not.toBeInTheDocument();
+    }
+    await userEvent.click(option);
+    expect(screen.queryByText('Cannot load filter')).not.toBeInTheDocument();
+    expect(screen.queryByText('Authorization needed')).not.toBeInTheDocument();
+  } finally {
+    registry.remove(ErrorTypeEnum.OAUTH2_REDIRECT);
+  }
+});
+
+test('registered timeout errors for filter options cannot be dismissed', async () => {
+  const registry = getErrorMessageComponentRegistry();
+  registry.registerValue(
+    ErrorTypeEnum.FRONTEND_TIMEOUT_ERROR,
+    TimeoutErrorMessage,
+  );
+  try {
+    fetchMock.removeRoute(tabsEndpoint);
+    fetchMock.get(tabsEndpoint, tabsWithFilters, { name: tabsEndpoint });
+    mockGetChartDataRequest.mockRejectedValueOnce(
+      Object.assign(new Error('Request timed out'), {
+        statusText: 'timeout',
+        timeout: 30_000,
+      }),
+    );
+
+    render(<AlertReportModal {...generateMockedProps(true, true)} />, {
+      useRedux: true,
+    });
+    await userEvent.click(screen.getByTestId('contents-panel'));
+    await screen.findByText(/test dashboard/i);
+    const filterSelect = screen.getByRole('combobox', {
+      name: /select filter/i,
+    });
+    await waitFor(() => expect(filterSelect).toBeEnabled());
+    fireEvent.mouseDown(filterSelect);
+    await userEvent.click(await screen.findByText('Country Filter'));
+
+    const timeoutTitle = await screen.findByText('Timeout error');
+    const timeoutAlert = timeoutTitle.closest('.ant-alert');
+    expect(timeoutAlert).toBeInTheDocument();
+    expect(
+      within(timeoutAlert as HTMLElement).queryByRole('button', {
+        name: /close/i,
+      }),
+    ).not.toBeInTheDocument();
+    expect(timeoutTitle).toBeInTheDocument();
+  } finally {
+    registry.remove(ErrorTypeEnum.FRONTEND_TIMEOUT_ERROR);
+  }
+});
+
+test('filter_range request failure keeps both manual inputs editable', async () => {
+  fetchMock.get(
+    'glob:*/api/v1/report/97',
+    {
+      result: {
+        ...generateMockPayload(true),
+        id: 97,
+        type: 'Report',
+        extra: { dashboard: {} },
+      },
+    },
+    { name: 'get-range-report' },
+  );
+  fetchMock.put(
+    'glob:*/api/v1/report/97',
+    { id: 97, result: {} },
+    { name: 'put-range-report' },
+  );
+  const rangeFilter = {
+    ...tabsWithFilters.result.native_filters.all[0],
+    filterType: 'filter_range',
+  };
+  fetchMock.removeRoute(tabsEndpoint);
+  fetchMock.get(
+    tabsEndpoint,
+    {
+      result: {
+        ...tabsWithFilters.result,
+        native_filters: {
+          all: [rangeFilter],
+          TAB_1: [rangeFilter],
+          TAB_2: [rangeFilter],
+        },
+      },
+    },
+    { name: tabsEndpoint },
+  );
+  let rejectRequest!: (error: Error) => void;
+  const optionsRequest = new Promise<{
+    json: { result: { data: { country: string }[] }[] };
+  }>((_, reject) => {
+    rejectRequest = reject;
+  });
+  mockGetChartDataRequest.mockReturnValueOnce(optionsRequest);
+
+  render(
+    <AlertReportModal
+      {...generateMockedProps(true, true)}
+      alert={{ ...validAlert, id: 97 }}
+    />,
+    {
+      useRedux: true,
+    },
+  );
+  await userEvent.click(screen.getByTestId('contents-panel'));
+  await screen.findByText(/test dashboard/i);
+  const filterSelect = screen.getByRole('combobox', {
+    name: /select filter/i,
+  });
+  await waitFor(() => expect(filterSelect).toBeEnabled());
+  fireEvent.mouseDown(filterSelect);
+  await userEvent.click(await screen.findByText('Country Filter'));
+  await waitFor(() => expect(mockGetChartDataRequest).toHaveBeenCalledTimes(1));
+
+  await act(async () => {
+    rejectRequest(new Error('Failed to load range options'));
+    await optionsRequest.catch(() => {});
+    await Promise.resolve();
+  });
+
+  const rangeInputs = document.querySelectorAll(
+    '.inline-container .ant-input-number-input',
+  );
+  expect(rangeInputs).toHaveLength(2);
+  rangeInputs.forEach(input => expect(input).toBeEnabled());
+  expect(screen.queryByText('Cannot load filter')).not.toBeInTheDocument();
+  await userEvent.type(rangeInputs[0] as HTMLElement, '10');
+  await userEvent.type(rangeInputs[1] as HTMLElement, '20');
+  fireEvent.blur(rangeInputs[1]);
+  expect(rangeInputs[0]).toHaveValue('10');
+  expect(rangeInputs[1]).toHaveValue('20');
+  const save = screen.getByRole('button', { name: /save/i });
+  await waitFor(() => expect(save).toBeEnabled());
+  await userEvent.click(save);
+  await waitFor(() =>
+    expect(fetchMock.callHistory.calls('put-range-report')).toHaveLength(1),
+  );
+  const body = JSON.parse(
+    fetchMock.callHistory.calls('put-range-report')[0].options.body as string,
+  );
+  expect(body.extra.dashboard.nativeFilters).toEqual([
+    expect.objectContaining({
+      nativeFilterId: rangeFilter.id,
+      filterValues: [10, 20],
+    }),
+  ]);
+});
+
+test.each(['new', 'saved'])(
+  '%s manual time filter edits and submits without fetching options',
+  async mode => {
+    const timeFilter = {
+      ...tabsWithFilters.result.native_filters.all[0],
+      filterType: 'filter_time',
+    };
+    const reportEndpoint = 'glob:*/api/v1/report/98';
+    fetchMock.removeRoute(tabsEndpoint);
+    fetchMock.get(
+      tabsEndpoint,
+      {
+        result: {
+          ...tabsWithFilters.result,
+          native_filters: { all: [timeFilter], TAB_1: [timeFilter] },
+        },
+      },
+      { name: tabsEndpoint },
+    );
+    fetchMock.get(
+      reportEndpoint,
+      {
+        result: {
+          ...generateMockPayload(true),
+          id: 98,
+          type: 'Report',
+          extra: {
+            dashboard: {
+              nativeFilters:
+                mode === 'saved'
+                  ? [
+                      {
+                        nativeFilterId: timeFilter.id,
+                        filterType: 'filter_time',
+                        filterName: timeFilter.name,
+                        columnName: timeFilter.name,
+                        filterValues: ['Last week'],
+                      },
+                    ]
+                  : [],
+            },
+          },
+        },
+      },
+      { name: 'get-time-filter-report' },
+    );
+    fetchMock.put(
+      reportEndpoint,
+      { id: 98, result: {} },
+      { name: 'put-time-filter-report' },
+    );
+    fetchMock.get(
+      'glob:*/api/v1/time_range/*',
+      {
+        result: [
+          { since: '2026-01-01T00:00:00', until: '2026-02-01T00:00:00' },
+        ],
+      },
+      { name: 'time-filter-preview' },
+    );
+    fetchMock.get(
+      'glob:*/api/v1/dashboard/1/time_range_limits/',
+      dashboardLimits([], null),
+      { name: 'time-filter-no-limits' },
+    );
+    try {
+      render(
+        <AlertReportModal
+          {...generateMockedProps(true, true)}
+          alert={{ ...validAlert, id: 98 }}
+        />,
+        { useRedux: true },
+      );
+      await userEvent.click(screen.getByTestId('contents-panel'));
+      await screen.findByText(/test dashboard/i);
+      if (mode === 'new') {
+        await userEvent.click(
+          await screen.findByText(/apply another dashboard filter/i),
+        );
+      }
+      const filterSelect = await screen.findByRole('combobox', {
+        name: /select filter/i,
+      });
+      await waitFor(() => expect(filterSelect).toBeEnabled());
+      if (mode === 'new') {
+        fireEvent.mouseDown(filterSelect);
+        await userEvent.click(await screen.findByText('Country Filter'));
+      }
+      await userEvent.click(
+        await screen.findByText(mode === 'saved' ? 'Last week' : 'No filter'),
+      );
+      if (mode === 'new') {
+        fireEvent.mouseDown(
+          screen.getByRole('combobox', { name: /range type/i }),
+        );
+        await userEvent.click(await screen.findByText('Last'));
+      }
+      await userEvent.click(await screen.findByLabelText('Last month'));
+      await userEvent.click(screen.getByRole('button', { name: 'Apply' }));
+      expect(screen.getByText('Last month')).toBeInTheDocument();
+      expect(mockGetChartDataRequest).not.toHaveBeenCalled();
+      expect(screen.queryByText('Cannot load filter')).not.toBeInTheDocument();
+      const save = screen.getByRole('button', { name: /save/i });
+      await waitFor(() => expect(save).toBeEnabled());
+      await userEvent.click(save);
+      await waitFor(() =>
+        expect(
+          fetchMock.callHistory.calls('put-time-filter-report'),
+        ).toHaveLength(1),
+      );
+      const body = JSON.parse(
+        fetchMock.callHistory.calls('put-time-filter-report')[0].options
+          .body as string,
+      );
+      expect(body.extra.dashboard.nativeFilters).toEqual([
+        expect.objectContaining({
+          nativeFilterId: timeFilter.id,
+          filterType: 'filter_time',
+          filterValues: ['Last month'],
+        }),
+      ]);
+    } finally {
+      fetchMock.removeRoute('get-time-filter-report');
+      fetchMock.removeRoute('put-time-filter-report');
+      fetchMock.removeRoute('time-filter-preview');
+      fetchMock.removeRoute('time-filter-no-limits');
+    }
+  },
+);
+
+test.each(['success', 'failure'])(
+  'saved report filters show loading until option request %s',
+  async outcome => {
+    const savedFilter = {
+      ...tabsWithFilters.result.native_filters.all[0],
+      id: 'NATIVE_FILTER-abc123',
+      name: 'Country',
+    };
+    fetchMock.removeRoute(tabsEndpoint);
+    fetchMock.get(
+      tabsEndpoint,
+      {
+        result: {
+          ...tabsWithFilters.result,
+          native_filters: { all: [savedFilter], TAB_1: [savedFilter] },
+        },
+      },
+      { name: tabsEndpoint },
+    );
+    let resolveRequest!: (response: {
+      json: { result: { data: { country: string }[] }[] };
+    }) => void;
+    let rejectRequest!: (error: Error) => void;
+    const request = new Promise<{
+      json: { result: { data: { country: string }[] }[] };
+    }>((resolve, reject) => {
+      resolveRequest = resolve;
+      rejectRequest = reject;
+    });
+    mockGetChartDataRequest.mockReturnValueOnce(request);
+    const store = createStore({}, reducerIndex);
+    render(
+      <AlertReportModal
+        {...generateMockedProps(true, true)}
+        alert={{ ...validAlert, id: 3 }}
+      />,
+      { store },
+    );
+    await userEvent.click(screen.getByTestId('contents-panel'));
+    await waitFor(() =>
+      expect(mockGetChartDataRequest).toHaveBeenCalledTimes(1),
+    );
+    const valueSelect = screen.getByRole('combobox', { name: /select value/i });
+    expect(valueSelect).toBeDisabled();
+    expect(
+      valueSelect.closest('.ant-select')!.querySelector('[aria-busy="true"]'),
+    ).toBeInTheDocument();
+    await act(async () => {
+      if (outcome === 'success') {
+        resolveRequest({
+          json: {
+            result: [{ data: [{ country: 'USA' }, { country: 'Canada' }] }],
+          },
+        });
+      } else {
+        rejectRequest(new Error('Failed to load'));
+      }
+      await request.catch(() => {});
+    });
+    expect(
+      document.querySelector('[aria-busy="true"]'),
+    ).not.toBeInTheDocument();
+    if (outcome === 'success') {
+      expect(valueSelect).toBeEnabled();
+      expect(
+        (store.getState() as Record<string, unknown>).messageToasts,
+      ).toHaveLength(0);
+      expect(screen.getByText('USA')).toBeInTheDocument();
+      fireEvent.mouseDown(valueSelect);
+      expect(await screen.findByText('Canada')).toBeInTheDocument();
+    } else {
+      expect(
+        screen.queryByRole('combobox', { name: /select value/i }),
+      ).not.toBeInTheDocument();
+      expect(await screen.findByText('Cannot load filter')).toBeInTheDocument();
+      expect(
+        (store.getState() as Record<string, unknown>).messageToasts,
+      ).toHaveLength(0);
+    }
+  },
+);
 
 const setupAnchorMocks = (
   nativeFilters: Record<string, unknown>,
@@ -2825,6 +4033,95 @@ test('tabs metadata overwrites seeded filter options', async () => {
   ).not.toBeInTheDocument();
 });
 
+const semanticViewFilter = {
+  id: 'NATIVE_FILTER-abc123',
+  name: 'Semantic Country',
+  filterType: 'filter_select',
+  targets: [
+    {
+      column: { name: 'country' },
+      datasetId: 1,
+      datasourceType: 'semantic_view',
+    },
+  ],
+  adhoc_filters: [],
+};
+
+test('semantic view filters are not offered in the report filter picker', async () => {
+  mockGetChartDataRequest.mockReset();
+  const [datasetFilter] = tabsWithFilters.result.native_filters.all;
+  const filters = [datasetFilter, semanticViewFilter];
+  fetchMock.removeRoute(tabsEndpoint);
+  fetchMock.get(
+    tabsEndpoint,
+    {
+      result: {
+        ...tabsWithFilters.result,
+        native_filters: { all: filters, TAB_1: filters, TAB_2: [] },
+      },
+    },
+    { name: tabsEndpoint },
+  );
+
+  render(<AlertReportModal {...generateMockedProps(true, true)} />, {
+    useRedux: true,
+  });
+
+  await userEvent.click(screen.getByTestId('contents-panel'));
+  await screen.findByText(/test dashboard/i);
+  const filterSelect = screen.getByRole('combobox', {
+    name: /select filter/i,
+  });
+  await waitFor(() => expect(filterSelect).toBeEnabled());
+  fireEvent.mouseDown(filterSelect);
+
+  expect(await screen.findByText('Country Filter')).toBeInTheDocument();
+  expect(screen.queryByText(/Semantic Country/)).not.toBeInTheDocument();
+});
+
+test('a saved semantic view filter is labelled read-only and fetches no values', async () => {
+  mockGetChartDataRequest.mockReset();
+  fetchMock.removeRoute(tabsEndpoint);
+  fetchMock.get(
+    tabsEndpoint,
+    {
+      result: {
+        all_tabs: { tab1: 'Tab 1' },
+        tab_tree: [{ title: 'Tab 1', value: 'tab1' }],
+        native_filters: { all: [semanticViewFilter], tab1: [] },
+      },
+    },
+    { name: tabsEndpoint },
+  );
+
+  render(
+    <AlertReportModal
+      {...generateMockedProps(true, true)}
+      alert={{ ...validAlert, id: 5 }}
+    />,
+    { useRedux: true },
+  );
+
+  await userEvent.click(screen.getByTestId('contents-panel'));
+  const filterSelect = screen.getByRole('combobox', {
+    name: /select filter/i,
+  });
+  const selectContainer = filterSelect.closest('.ant-select') as HTMLElement;
+  await waitFor(() => {
+    expect(
+      within(selectContainer).getByTitle(
+        'Semantic Country (semantic view, not selectable)',
+      ),
+    ).toBeInTheDocument();
+  });
+  expect(mockGetChartDataRequest).not.toHaveBeenCalled();
+  fireEvent.mouseDown(filterSelect);
+  const option = await screen.findByRole('option', {
+    name: 'Semantic Country (semantic view, not selectable)',
+  });
+  expect(option).toHaveAttribute('aria-disabled', 'true');
+});
+
 test('selecting filter triggers chart data request with correct params', async () => {
   mockGetChartDataRequest.mockReset();
   fetchMock.removeRoute(tabsEndpoint);
@@ -2856,8 +4153,7 @@ test('selecting filter triggers chart data request with correct params', async (
     expect(mockGetChartDataRequest).toHaveBeenCalledTimes(1);
   });
 
-  // Verify it was called with correct datasource and groupby
-  const callArgs = mockGetChartDataRequest.mock.calls[0][0];
+  const [[callArgs]] = mockGetChartDataRequest.mock.calls;
   expect(callArgs.formData.groupby).toEqual(['country']);
   expect(callArgs.formData.datasource).toBe('1__table');
 
@@ -2890,7 +4186,6 @@ test('selected filter excluded from other row dropdowns', async () => {
     { timeout: 5000 },
   );
 
-  // Wait for filter dropdown
   const filterDropdown = await waitFor(() =>
     screen.getByRole('combobox', { name: /select filter/i }),
   );
@@ -3014,6 +4309,41 @@ test('invalid BCC email blocks submit', async () => {
   });
 });
 
+test('CC email on a dotless or IP host does not block submit', async () => {
+  render(<AlertReportModal {...generateMockedProps(false, true, false)} />, {
+    useRedux: true,
+  });
+
+  await screen.findByText('Edit alert');
+  await waitFor(
+    () => {
+      expect(screen.getByRole('button', { name: /save/i })).toBeEnabled();
+    },
+    { timeout: 5000 },
+  );
+
+  await userEvent.click(screen.getByTestId('notification-method-panel'));
+  const addCcButton = await screen.findByText(/Add CC Recipients/i);
+  await userEvent.click(addCcButton);
+
+  await addAsyncSelectValue(
+    /cc recipients/i,
+    'me@localmailserver',
+    reportUsersEndpoint,
+  );
+  await addAsyncSelectValue(
+    /cc recipients/i,
+    'me@192.168.6.7',
+    reportUsersEndpoint,
+  );
+  expect(await screen.findAllByText('me@localmailserver')).not.toHaveLength(0);
+  expect(await screen.findAllByText('me@192.168.6.7')).not.toHaveLength(0);
+
+  await waitFor(() => {
+    expect(screen.getByRole('button', { name: /save/i })).toBeEnabled();
+  });
+});
+
 test('invalid saved anchor is reset on dashboard load', async () => {
   fetchMock.removeRoute(tabsEndpoint);
   fetchMock.get(tabsEndpoint, tabsWithFilters, { name: tabsEndpoint });
@@ -3095,7 +4425,6 @@ test('modal reopen resets local state', async () => {
   await userEvent.type(nameInput, 'Temporary Report');
   expect(nameInput).toHaveValue('Temporary Report');
 
-  // Click Cancel
   await userEvent.click(screen.getByRole('button', { name: /cancel/i }));
 
   // Unmount and remount to simulate reopening
@@ -3533,4 +4862,1555 @@ test('global attachment policy hides both the alert toggle and attachment contro
       { name: configurationEndpoint },
     );
   }
+});
+
+test('Changing the first Teams method preserves the following destination', async () => {
+  mockNotificationMethods = ['Email', 'Teams'];
+  fetchMock.get('glob:*/api/v1/report/92', {
+    result: {
+      ...generateMockPayload(true),
+      id: 92,
+      report_format: 'NONE',
+      recipients: [
+        { id: 1, type: 'Teams', recipient_config_json: '{"target":"ops"}' },
+        { id: 2, type: 'Teams', recipient_config_json: '{"target":"finance"}' },
+      ],
+    },
+  });
+  fetchMock.get(
+    'glob:*/api/v1/report/teams_destinations/',
+    {
+      result: [
+        { key: 'ops', label: 'Operations', available: true },
+        { key: 'finance', label: 'Finance', available: false },
+      ],
+    },
+    { name: 'teams-destinations' },
+  );
+  fetchMock.put(
+    'glob:*/api/v1/report/92',
+    { id: 92, result: {} },
+    { name: 'save-teams' },
+  );
+  try {
+    render(
+      <AlertReportModal
+        {...generateMockedProps(false, true)}
+        alert={{ ...validAlert, id: 92 }}
+      />,
+      {
+        useRedux: true,
+        initialState: { user: adminUser },
+      },
+    );
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: /save/i })).toBeEnabled(),
+    );
+    await userEvent.click(screen.getByTestId('notification-method-panel'));
+    expect(
+      await screen.findByText('Finance (Bot installation required)'),
+    ).toBeInTheDocument();
+    expect(
+      screen.getAllByRole('combobox', { name: 'Teams destination' }),
+    ).toHaveLength(2);
+    expect(
+      screen.getByText(/Add another notification method/i),
+    ).toBeInTheDocument();
+    await userEvent.click(screen.getByTestId('contents-panel'));
+    const attachmentToggle = screen.getByRole('switch', {
+      name: 'Include attachment',
+    });
+    await userEvent.click(attachmentToggle);
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: /save/i })).toBeDisabled(),
+    );
+    await userEvent.click(attachmentToggle);
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: /save/i })).toBeEnabled(),
+    );
+    await userEvent.click(screen.getByTestId('notification-method-panel'));
+    expect(
+      screen.getByText('Finance (Bot installation required)'),
+    ).toBeInTheDocument();
+    await userEvent.click(
+      screen.getAllByRole('combobox', { name: /^Delivery method/ })[0],
+    );
+    await userEvent.click(await screen.findByText('Email'));
+    await addAsyncSelectValue(
+      /email recipients/i,
+      'owner@example.com',
+      reportUsersEndpoint,
+    );
+    await userEvent.click(screen.getByRole('button', { name: /save/i }));
+    await waitFor(() =>
+      expect(fetchMock.callHistory.calls('save-teams')).toHaveLength(1),
+    );
+    const [call] = fetchMock.callHistory.calls('save-teams');
+    expect(JSON.parse(call.options.body as string)).toMatchObject({
+      report_format: 'NONE',
+      recipients: [
+        {
+          type: 'Email',
+          recipient_config_json: {
+            target: 'owner@example.com',
+            ccTarget: '',
+            bccTarget: '',
+          },
+        },
+        { type: 'Teams', recipient_config_json: { target: 'finance' } },
+      ],
+    });
+    expect(JSON.parse(call.options.body as string).recipients).toEqual([
+      {
+        type: 'Email',
+        recipient_config_json: {
+          target: 'owner@example.com',
+          ccTarget: '',
+          bccTarget: '',
+        },
+      },
+      { type: 'Teams', recipient_config_json: { target: 'finance' } },
+    ]);
+  } finally {
+    fetchMock.removeRoute('teams-destinations');
+    fetchMock.removeRoute('save-teams');
+  }
+});
+
+test.each([
+  ['an active alert', true, false],
+  ['an inactive alert', false, false],
+  ['pausing an alert', true, true],
+])('Teams unavailable integration allows %s', async (_, active, pause) => {
+  const id = pause ? 193 : active ? 194 : 195;
+  mockNotificationMethods = ['Email', 'Slack'];
+  fetchMock.get(`glob:*/api/v1/report/${id}`, {
+    result: {
+      ...generateMockPayload(true),
+      id,
+      active,
+      report_format: 'NONE',
+      recipients: [
+        {
+          id: 1,
+          type: 'Teams',
+          recipient_config_json: '{"target":"removed-key"}',
+        },
+        { id: 2, type: 'Slack', recipient_config_json: { target: 'C123' } },
+      ],
+    },
+  });
+  fetchMock.get(
+    'glob:*/api/v1/report/teams_destinations/',
+    { result: [] },
+    { name: 'teams-unavailable' },
+  );
+  fetchMock.put(
+    `glob:*/api/v1/report/${id}`,
+    { id, result: {} },
+    {
+      name: 'teams-unavailable-save',
+    },
+  );
+  try {
+    render(
+      <AlertReportModal
+        {...generateMockedProps(false, true)}
+        alert={{ ...validAlert, id }}
+      />,
+      { useRedux: true, initialState: { user: adminUser } },
+    );
+    await userEvent.click(screen.getByTestId('notification-method-panel'));
+    expect(
+      await screen.findByText('removed-key (Unavailable)'),
+    ).toBeInTheDocument();
+    expect(
+      await screen.findByText(/Teams delivery is unavailable/),
+    ).toBeInTheDocument();
+    await userEvent.click(screen.getByTestId('general-information-panel'));
+    const description = screen.getByPlaceholderText(
+      /include description to be sent with alert/i,
+    );
+    await userEvent.clear(description);
+    await userEvent.type(description, 'Updated description');
+    if (pause) await userEvent.click(screen.getByRole('switch'));
+    const save = screen.getByRole('button', { name: /save/i });
+    await waitFor(() => expect(save).toBeEnabled());
+    await userEvent.click(screen.getByTestId('notification-method-panel'));
+    const slackTarget = screen.getByTestId('recipients');
+    fireEvent.change(slackTarget, { target: { value: 'C456' } });
+    await waitFor(() => expect(save).toBeDisabled());
+    fireEvent.change(slackTarget, { target: { value: 'C123' } });
+    await waitFor(() => expect(save).toBeEnabled());
+    await userEvent.click(save);
+    await waitFor(() =>
+      expect(
+        fetchMock.callHistory.calls('teams-unavailable-save'),
+      ).toHaveLength(1),
+    );
+    const [call] = fetchMock.callHistory.calls('teams-unavailable-save');
+    expect(JSON.parse(call.options.body as string)).toMatchObject({
+      active: pause ? false : active,
+      description: 'Updated description',
+      report_format: 'NONE',
+      recipients: [
+        { type: 'Teams', recipient_config_json: { target: 'removed-key' } },
+        {
+          type: 'Slack',
+          recipient_config_json: {
+            target: 'C123',
+            ccTarget: '',
+            bccTarget: '',
+          },
+        },
+      ],
+    });
+  } finally {
+    fetchMock.removeRoute(`glob:*/api/v1/report/${id}`);
+    fetchMock.removeRoute('teams-unavailable');
+    fetchMock.removeRoute('teams-unavailable-save');
+  }
+});
+
+test('Teams unavailable saved keys can be replaced without losing inactive state', async () => {
+  mockNotificationMethods = ['Email', 'Teams'];
+  fetchMock.get('glob:*/api/v1/report/94', {
+    result: {
+      ...generateMockPayload(true),
+      id: 94,
+      active: false,
+      report_format: 'NONE',
+      recipients: [
+        {
+          id: 1,
+          type: 'Teams',
+          recipient_config_json: { target: 'removed-key' },
+        },
+      ],
+    },
+  });
+  fetchMock.get(
+    'glob:*/api/v1/report/teams_destinations/',
+    {
+      result: [{ key: 'ops', label: 'Operations', available: false }],
+    },
+    { name: 'teams-replacement' },
+  );
+  fetchMock.put(
+    'glob:*/api/v1/report/94',
+    { id: 94, result: {} },
+    { name: 'teams-replacement-save' },
+  );
+  try {
+    render(
+      <AlertReportModal
+        {...generateMockedProps(false, true)}
+        alert={{ ...validAlert, id: 94 }}
+      />,
+      {
+        useRedux: true,
+        initialState: { user: adminUser },
+      },
+    );
+    await userEvent.click(screen.getByTestId('notification-method-panel'));
+    expect(
+      await screen.findByText('removed-key (Unavailable)'),
+    ).toBeInTheDocument();
+    await userEvent.click(
+      screen.getByRole('combobox', { name: 'Teams destination' }),
+    );
+    await userEvent.click(
+      await screen.findByText('Operations (Bot installation required)'),
+    );
+    expect(
+      screen.queryByText(/This saved Teams destination is unavailable/),
+    ).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: /save/i }));
+    await waitFor(() =>
+      expect(
+        fetchMock.callHistory.calls('teams-replacement-save'),
+      ).toHaveLength(1),
+    );
+    const [call] = fetchMock.callHistory.calls('teams-replacement-save');
+    const payload = JSON.parse(call.options.body as string);
+    expect(payload.active).toBe(false);
+    expect(payload.report_format).toBe('NONE');
+    expect(payload.recipients).toEqual([
+      { type: 'Teams', recipient_config_json: { target: 'ops' } },
+    ]);
+  } finally {
+    fetchMock.removeRoute('teams-replacement');
+    fetchMock.removeRoute('teams-replacement-save');
+  }
+});
+
+test('Teams saved recipients stay visible and replaceable when the optional SDK is unavailable', async () => {
+  mockNotificationMethods = ['Email'];
+  fetchMock.get('glob:*/api/v1/report/95', {
+    result: {
+      ...generateMockPayload(true),
+      id: 95,
+      report_format: 'NONE',
+      recipients: [
+        { id: 1, type: 'Teams', recipient_config_json: '{"target":"ops"}' },
+      ],
+    },
+  });
+  fetchMock.get(
+    'glob:*/api/v1/report/teams_destinations/',
+    { result: [] },
+    { name: 'teams-sdk-missing' },
+  );
+  try {
+    render(
+      <AlertReportModal
+        {...generateMockedProps(false, true)}
+        alert={{ ...validAlert, id: 95 }}
+      />,
+      {
+        useRedux: true,
+        initialState: { user: adminUser },
+      },
+    );
+    await userEvent.click(screen.getByTestId('notification-method-panel'));
+    expect(await screen.findByText('ops (Unavailable)')).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        /Teams delivery is unavailable.*optional Teams dependency/,
+      ),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole('combobox', { name: 'Teams destination' }),
+    ).toBeDisabled();
+    const save = screen.getByRole('button', { name: /save/i });
+    await waitFor(() => expect(save).toBeEnabled());
+    await userEvent.click(screen.getByTestId('general-information-panel'));
+    await userEvent.click(screen.getByRole('switch'));
+    await waitFor(() => expect(save).toBeDisabled());
+    await userEvent.click(screen.getByRole('switch'));
+    await waitFor(() => expect(save).toBeEnabled());
+    await userEvent.click(screen.getByTestId('notification-method-panel'));
+    await userEvent.click(
+      screen.getByRole('combobox', { name: /^Delivery method/ }),
+    );
+    await userEvent.click(await screen.findByText('Email'));
+    expect(
+      screen.queryByRole('combobox', { name: 'Teams destination' }),
+    ).not.toBeInTheDocument();
+    expect(screen.queryByText('ops (Unavailable)')).not.toBeInTheDocument();
+  } finally {
+    fetchMock.removeRoute('teams-sdk-missing');
+  }
+});
+
+test.each(['PNG', 'CSV'])(
+  'Teams edits normalize saved %s format when attachments are globally disabled',
+  async reportFormat => {
+    mockNotificationMethods = ['Email', 'Teams'];
+    fetchMock.removeRoute(configurationEndpoint);
+    fetchMock.get(
+      configurationEndpoint,
+      {
+        result: { ...mockReportConfiguration, alerts_attach_reports: false },
+      },
+      { name: configurationEndpoint },
+    );
+    fetchMock.get(
+      'glob:*/api/v1/report/96',
+      {
+        result: {
+          ...generateMockPayload(true),
+          id: 96,
+          report_format: reportFormat,
+          recipients: [
+            {
+              id: 1,
+              type: 'Email',
+              recipient_config_json: { target: 'test@example.com' },
+            },
+          ],
+        },
+      },
+      { name: 'teams-saved-format' },
+    );
+    fetchMock.get(
+      'glob:*/api/v1/report/teams_destinations/',
+      {
+        result: [{ key: 'ops', label: 'Operations', available: true }],
+      },
+      { name: 'teams-hidden-attachments' },
+    );
+    fetchMock.put(
+      'glob:*/api/v1/report/96',
+      { id: 96, result: {} },
+      { name: 'save-teams-hidden' },
+    );
+    try {
+      render(
+        <AlertReportModal
+          {...generateMockedProps(false, true)}
+          alert={{ ...validAlert, id: 96 }}
+        />,
+        {
+          useRedux: true,
+          initialState: { user: adminUser },
+        },
+      );
+      await userEvent.click(screen.getByTestId('notification-method-panel'));
+      await userEvent.click(
+        screen.getByRole('combobox', { name: /^Delivery method/ }),
+      );
+      await userEvent.click(await screen.findByText('Teams'));
+      await userEvent.click(
+        screen.getByRole('combobox', { name: 'Teams destination' }),
+      );
+      await userEvent.click(await screen.findByText('Operations'));
+      await waitFor(() =>
+        expect(screen.getByRole('button', { name: /save/i })).toBeEnabled(),
+      );
+      await userEvent.click(screen.getByRole('button', { name: /save/i }));
+      await waitFor(() =>
+        expect(fetchMock.callHistory.calls('save-teams-hidden')).toHaveLength(
+          1,
+        ),
+      );
+      const [call] = fetchMock.callHistory.calls('save-teams-hidden');
+      expect(JSON.parse(call.options.body as string)).toMatchObject({
+        report_format: 'NONE',
+        recipients: [
+          { type: 'Teams', recipient_config_json: { target: 'ops' } },
+        ],
+      });
+    } finally {
+      fetchMock.removeRoute('teams-saved-format');
+      fetchMock.removeRoute('teams-hidden-attachments');
+      fetchMock.removeRoute('save-teams-hidden');
+      fetchMock.removeRoute(configurationEndpoint);
+      fetchMock.get(
+        configurationEndpoint,
+        { result: mockReportConfiguration },
+        { name: configurationEndpoint },
+      );
+    }
+  },
+);
+
+test('A blank Teams destination blocks saving alongside a valid Email recipient', async () => {
+  mockNotificationMethods = ['Email', 'Teams'];
+  fetchMock.get(
+    'glob:*/api/v1/report/97',
+    {
+      result: { ...generateMockPayload(true), id: 97, report_format: 'NONE' },
+    },
+    { name: 'teams-blank-report' },
+  );
+  fetchMock.get(
+    'glob:*/api/v1/report/teams_destinations/',
+    {
+      result: [{ key: 'ops', label: 'Operations', available: true }],
+    },
+    { name: 'teams-blank-destinations' },
+  );
+  try {
+    render(
+      <AlertReportModal
+        {...generateMockedProps(false, true)}
+        alert={{ ...validAlert, id: 97 }}
+      />,
+      { useRedux: true, initialState: { user: adminUser } },
+    );
+    const save = screen.getByRole('button', { name: /save/i });
+    await waitFor(() => expect(save).toBeEnabled());
+    await userEvent.click(screen.getByTestId('notification-method-panel'));
+    await userEvent.click(screen.getByText(/Add another notification method/i));
+    await userEvent.click(
+      screen.getAllByRole('combobox', { name: /^Delivery method/ })[1],
+    );
+    await userEvent.click(
+      await screen.findByText('Teams', {
+        selector: '.ant-select-item-option-content',
+      }),
+    );
+    const destination = await screen.findByRole('combobox', {
+      name: 'Teams destination',
+    });
+    await waitFor(() => expect(save).toBeDisabled());
+    await userEvent.click(destination);
+    await userEvent.click(await screen.findByText('Operations'));
+    await waitFor(() => expect(save).toBeEnabled());
+  } finally {
+    fetchMock.removeRoute('teams-blank-report');
+    fetchMock.removeRoute('teams-blank-destinations');
+  }
+});
+
+test('save validation errors remain readable in the form', async () => {
+  fetchMock.get(
+    'glob:*/api/v1/report/101',
+    { result: { ...generateMockPayload(), id: 101 } },
+    { name: 'draft-save-record' },
+  );
+  fetchMock.put(
+    'glob:*/api/v1/report/101',
+    {
+      status: 422,
+      body: {
+        message: {
+          dashboard: [
+            'Publish the dashboard or add the execution account as an editor.',
+          ],
+        },
+      },
+    },
+    { name: 'draft-save-error' },
+  );
+  render(
+    <AlertReportModal
+      {...generateMockedProps(true, true)}
+      alert={{ ...validAlert, id: 101 }}
+    />,
+    {
+      useRedux: true,
+      initialState: { user: adminUser },
+    },
+  );
+  await waitFor(() =>
+    expect(screen.getByRole('button', { name: /save/i })).toBeEnabled(),
+  );
+  await userEvent.click(screen.getByRole('button', { name: /save/i }));
+  expect(await screen.findByText('Could not save this schedule')).toBeVisible();
+  expect(
+    screen.getByText(
+      'Publish the dashboard or add the execution account as an editor.',
+    ),
+  ).toBeVisible();
+  fetchMock.removeRoute('draft-save-error');
+  fetchMock.removeRoute('draft-save-record');
+});
+
+test('dashboard picker marks drafts without marking published dashboards', async () => {
+  fetchMock.removeRoute(reportDashboardEndpoint);
+  fetchMock.get(
+    reportDashboardEndpoint,
+    {
+      count: 2,
+      result: [
+        { value: 21, text: 'Unpublished example', extra: { published: false } },
+        { value: 22, text: 'Published example', extra: { published: true } },
+      ],
+    },
+    { name: reportDashboardEndpoint },
+  );
+  render(<AlertReportModal {...generateMockedProps(true, true)} />, {
+    useRedux: true,
+    initialState: { user: adminUser },
+  });
+  await userEvent.click(screen.getByTestId('contents-panel'));
+  await userEvent.click(
+    await screen.findByRole('combobox', { name: /dashboard/i }),
+  );
+  await waitFor(() =>
+    expect(screen.getByText('Unpublished example (Draft)')).toBeVisible(),
+  );
+  expect(screen.getByText('Published example')).toBeVisible();
+  expect(
+    screen.queryByText('Published example (Draft)'),
+  ).not.toBeInTheDocument();
+});
+
+const TWO_YEARS = '2024-11-23T00:00:00 : 2026-11-23T00:00:00';
+const LIMIT_ERROR_ID = 'NATIVE_FILTER-time-limit-error';
+const RESOLVED_RANGES: Record<string, { since: string; until: string }> = {
+  [TWO_YEARS]: { since: '2024-11-23T00:00:00', until: '2026-11-23T00:00:00' },
+  'Last month': { since: '2026-10-23T00:00:00', until: '2026-11-23T00:00:00' },
+};
+const YEAR_SPAN = checkLimit('global', 365, 'P1D', '365 days');
+const THIRTY_DAYS = checkLimit('dataset', 30, 'P1D', '30 days');
+const SEVEN_DAYS = checkLimit('dataset', 7, 'P1D', '7 days');
+// The server's answers at 2026-11-23 12:00 UTC, per policy. Checks sent
+// without `on_dashboard` get the other limit line.
+const LIMITED_CHECK_ANSWERS: {
+  levels: Level[];
+  dashboardLine: string;
+  line: string;
+  answer: CheckAnswer;
+}[] = [
+  {
+    levels: [
+      { source: 'global', policy: span(365) },
+      { source: 'dashboard', policy: span(null) },
+    ],
+    dashboardLine: 'Limit on this dashboard: up to 365 days',
+    line: 'Admin limit: up to 365 days.',
+    answer: {
+      limits: {
+        ...spanLimits(YEAR_SPAN),
+        line_parts: 'up to 365 days',
+      },
+      ranges: {
+        [TWO_YEARS]: checkedRange('2024-11-23', '2026-11-23', [
+          spanFailure(YEAR_SPAN, '730 days', '2025-11-23'),
+        ]),
+        'Current day': checkedRange('2026-11-23', '2026-11-24'),
+        'Current month': checkedRange('2026-11-01', '2026-12-01'),
+        'Current quarter': checkedRange('2026-10-01', '2027-01-01'),
+        'Current week': checkedRange('2026-11-23', '2026-11-30'),
+        'Current year': checkedRange('2026-01-01', '2027-01-01'),
+        'Last day': checkedRange('2026-11-22', '2026-11-23'),
+        'Last month': checkedRange('2026-10-23', '2026-11-23'),
+        'Last quarter': checkedRange('2026-08-23', '2026-11-23'),
+        'Last week': checkedRange('2026-11-16', '2026-11-23'),
+        'Last year': checkedRange('2025-11-23', '2026-11-23'),
+        'No filter': checkedRange(null, null, [
+          unboundedFailure(
+            'Choose a start and an end date. Time range limits are on.',
+          ),
+        ]),
+        'month to date': checkedRange('2026-11-01', '2026-11-24'),
+        'previous calendar month': checkedRange('2026-10-01', '2026-11-01'),
+        'previous calendar quarter': checkedRange('2026-07-01', '2026-10-01'),
+        'previous calendar week': checkedRange('2026-11-16', '2026-11-23'),
+        'previous calendar year': checkedRange('2025-01-01', '2026-01-01'),
+        'quarter to date': checkedRange('2026-10-01', '2026-11-24'),
+        'week to date': checkedRange('2026-11-23', '2026-11-24'),
+        'year to date': checkedRange('2026-01-01', '2026-11-24'),
+      },
+    },
+  },
+  {
+    levels: [
+      { source: 'global', policy: span(365) },
+      { source: 'dataset', policy: span(30) },
+      { source: 'dashboard', policy: span(null) },
+    ],
+    dashboardLine: 'Limit on this dashboard: up to 30 days',
+    line: 'Limit on this dataset: up to 30 days.',
+    answer: {
+      limits: {
+        ...spanLimits(THIRTY_DAYS),
+        line_parts: 'up to 30 days',
+      },
+      ranges: {
+        'Last month': checkedRange('2026-10-23', '2026-11-23', [
+          spanFailure(THIRTY_DAYS, '31 days', '2026-10-24'),
+        ]),
+      },
+    },
+  },
+  {
+    levels: [
+      { source: 'global', policy: span(365) },
+      { source: 'dataset', policy: span(7) },
+      { source: 'dashboard', policy: span(null) },
+    ],
+    dashboardLine: 'Limit on this dashboard: up to 7 days',
+    line: 'Limit on this dataset: up to 7 days.',
+    answer: {
+      limits: {
+        ...spanLimits(SEVEN_DAYS),
+        line_parts: 'up to 7 days',
+      },
+      ranges: {
+        'Last month': checkedRange('2026-10-23', '2026-11-23', [
+          spanFailure(SEVEN_DAYS, '31 days', '2026-11-16'),
+        ]),
+      },
+    },
+  },
+];
+const limitedCheckAnswer = (request: CheckRequest): CheckAnswer => {
+  const known = LIMITED_CHECK_ANSWERS.find(entry =>
+    isEqual(entry.levels, request.levels),
+  );
+  return known
+    ? {
+        ...known.answer,
+        limits: {
+          ...known.answer.limits,
+          line: request.on_dashboard ? known.dashboardLine : known.line,
+        },
+      }
+    : { ranges: {} };
+};
+const limitedTimeFilter = {
+  ...tabsWithFilters.result.native_filters.all[0],
+  id: 'NATIVE_FILTER-time',
+  name: 'Time range',
+  filterType: 'filter_time',
+  chartsInScope: [11],
+};
+
+type LimitedChart = { id: number; form_data: { datasource?: string } };
+type RenderedChartsAnswer = {
+  rendered: number[];
+  hidden: number[];
+  unplaced_rendered: boolean;
+};
+const RENDERED_CHARTS_ENDPOINT = 'glob:*/api/v1/report/rendered_charts/*';
+// What the server answers for a layout without tabs: every chart renders.
+const everyChartRendered: RenderedChartsAnswer = {
+  rendered: [],
+  hidden: [],
+  unplaced_rendered: true,
+};
+const renderedChartsQuery = (url: string) =>
+  rison.decode(
+    decodeURIComponent(new URL(url).searchParams.get('q') ?? ''),
+  ) as { dashboard_id: number; dashboard_state: Record<string, unknown> };
+
+async function renderLimitedTimeFilterReport({
+  stored,
+  filters = [limitedTimeFilter],
+  limits = dashboardLimits(),
+  charts = [],
+  anchor,
+  rendered = everyChartRendered,
+  isReport = true,
+}: {
+  stored: string | string[];
+  filters?: (typeof limitedTimeFilter)[];
+  limits?: ReturnType<typeof dashboardLimits> | { status: number };
+  charts?: LimitedChart[] | { status: number } | object;
+  anchor?: string;
+  rendered?:
+    | RenderedChartsAnswer
+    | ((anchor: unknown) => RenderedChartsAnswer)
+    | { status: number }
+    | object;
+  isReport?: boolean;
+}) {
+  const values = Array.isArray(stored) ? stored : [stored];
+  fetchMock.removeRoute(tabsEndpoint);
+  fetchMock.get(
+    tabsEndpoint,
+    {
+      result: {
+        ...tabsWithFilters.result,
+        native_filters: { all: filters, TAB_1: filters },
+      },
+    },
+    { name: tabsEndpoint },
+  );
+  fetchMock.get(
+    'glob:*/api/v1/report/97',
+    {
+      result: {
+        ...generateMockPayload(true),
+        id: 97,
+        type: isReport ? 'Report' : 'Alert',
+        extra: {
+          dashboard: {
+            ...(anchor && { anchor }),
+            nativeFilters: filters.map((filter, index) => ({
+              nativeFilterId: filter.id,
+              filterType: 'filter_time',
+              filterName: filter.name,
+              columnName: filter.name,
+              filterValues: [values[index]],
+            })),
+          },
+        },
+      },
+    },
+    { name: 'get-limited-report' },
+  );
+  fetchMock.get('glob:*/api/v1/dashboard/1/time_range_limits/', limits, {
+    name: 'dashboard-limits',
+  });
+  fetchMock.get(
+    'glob:*/api/v1/dashboard/1/charts',
+    Array.isArray(charts) ? { result: charts } : charts,
+    { name: 'dashboard-charts' },
+  );
+  fetchMock.get(
+    RENDERED_CHARTS_ENDPOINT,
+    ({ url }: { url: string }) => {
+      if (typeof rendered !== 'function') {
+        return 'status' in rendered || !('rendered' in rendered)
+          ? rendered
+          : { result: rendered };
+      }
+      return {
+        result: rendered(renderedChartsQuery(url).dashboard_state.anchor),
+      };
+    },
+    { name: 'rendered-charts' },
+  );
+  fetchMock.get(
+    'glob:*/api/v1/time_range/*',
+    ({ url }: { url: string }) => {
+      const query = rison.decode(
+        decodeURIComponent(new URL(url).searchParams.get('q') ?? ''),
+      ) as string | { timeRange: string }[];
+      const ranges = Array.isArray(query)
+        ? query
+        : [{ timeRange: String(query) }];
+      return {
+        result: ranges.map(
+          ({ timeRange }) =>
+            RESOLVED_RANGES[timeRange] ?? { since: '', until: '' },
+        ),
+      };
+    },
+    { name: 'limited-time-range' },
+  );
+  fetchMock.post(
+    CHECK_ROUTE,
+    ({ options }: { options: { body?: unknown } }) => {
+      const request = checkRequestOf(options);
+      return checkResult(request, limitedCheckAnswer(request));
+    },
+    { name: 'limited-time-range-check' },
+  );
+  render(
+    <AlertReportModal
+      {...generateMockedProps(isReport, true)}
+      alert={{ ...validAlert, id: 97 }}
+    />,
+    { useRedux: true, initialState: { user: adminUser } },
+  );
+  await userEvent.click(screen.getByTestId('contents-panel'));
+  await screen.findByText(/test dashboard/i);
+}
+
+const removeLimitedRoutes = () => {
+  for (const name of [
+    'get-limited-report',
+    'dashboard-limits',
+    'dashboard-charts',
+    'rendered-charts',
+    'limited-time-range',
+    'limited-time-range-check',
+    'put-limited-report',
+  ]) {
+    try {
+      fetchMock.removeRoute(name);
+    } catch {
+      // route may not exist when the test failed before adding it
+    }
+  }
+  fetchMock.removeRoute(dashboardOneEndpoint);
+  fetchMock.get(
+    dashboardOneEndpoint,
+    { result: { published: false } },
+    { name: dashboardOneEndpoint },
+  );
+  mockedIsFeatureEnabled.mockImplementation(() => true);
+};
+
+test('with limits on, a stored report time range over the limit is flagged under the picker', async () => {
+  try {
+    await renderLimitedTimeFilterReport({ stored: TWO_YEARS });
+
+    const message = await screen.findByText('Longer than 365 days');
+    expect(message).toHaveAttribute('role', 'alert');
+    expect(message).toHaveAttribute('id', LIMIT_ERROR_ID);
+    expect(
+      within(screen.getByTestId('time-range-trigger')).getByRole('button'),
+    ).toHaveAttribute(
+      'aria-describedby',
+      expect.stringContaining(LIMIT_ERROR_ID),
+    );
+  } finally {
+    removeLimitedRoutes();
+  }
+});
+
+test('with limits on, the report time range picker hides No filter and shows the dashboard limit line', async () => {
+  try {
+    await renderLimitedTimeFilterReport({ stored: 'Last month' });
+    await waitFor(() =>
+      expect(
+        fetchMock.callHistory.calls('dashboard-limits').length,
+      ).toBeGreaterThan(0),
+    );
+
+    await userEvent.click(await screen.findByTestId('time-range-trigger'));
+
+    expect(
+      await screen.findByText(
+        "No filter isn't offered while time range limits are on.",
+      ),
+    ).toBeInTheDocument();
+    expect(
+      await screen.findByText('Limit on this dashboard: up to 365 days'),
+    ).toBeInTheDocument();
+    fireEvent.mouseDown(screen.getByRole('combobox', { name: 'Range type' }));
+    expect(
+      screen.queryByRole('option', { name: 'No filter' }),
+    ).not.toBeInTheDocument();
+    expect(document.getElementById(LIMIT_ERROR_ID)).toBeNull();
+  } finally {
+    removeLimitedRoutes();
+  }
+});
+
+test('with limits on, a stored No filter is flagged under the picker', async () => {
+  try {
+    await renderLimitedTimeFilterReport({ stored: 'No filter' });
+
+    expect(
+      await screen.findByText(
+        'Choose a start and an end date. Time range limits are on.',
+      ),
+    ).toHaveAttribute('id', LIMIT_ERROR_ID);
+  } finally {
+    removeLimitedRoutes();
+  }
+});
+
+test('the report time range picker takes only the limits of datasets in the filter scope', async () => {
+  try {
+    await renderLimitedTimeFilterReport({
+      stored: 'Last month',
+      limits: dashboardLimits([
+        { id: 5, days: 30 },
+        { id: 6, days: 7 },
+      ]),
+      charts: [
+        { id: 11, form_data: { datasource: '5__table' } },
+        { id: 12, form_data: { datasource: '6__table' } },
+      ],
+    });
+
+    expect(await screen.findByText('Longer than 30 days')).toHaveAttribute(
+      'id',
+      LIMIT_ERROR_ID,
+    );
+  } finally {
+    removeLimitedRoutes();
+  }
+});
+
+test.each(['off', 'on without a rule'])(
+  'with time range limits %s, the report time range picker keeps No filter and flags nothing',
+  async mode => {
+    if (mode === 'off') {
+      mockedIsFeatureEnabled.mockImplementation(
+        flag => flag !== FeatureFlag.TimeRangeLimits,
+      );
+    }
+    try {
+      await renderLimitedTimeFilterReport({
+        stored: TWO_YEARS,
+        limits: dashboardLimits([], mode === 'off' ? 365 : null),
+      });
+
+      await userEvent.click(await screen.findByTestId('time-range-trigger'));
+      fireEvent.mouseDown(
+        await screen.findByRole('combobox', { name: 'Range type' }),
+      );
+      expect(
+        await screen.findByRole('option', { name: 'No filter' }),
+      ).toBeInTheDocument();
+      expect(
+        screen.queryByText(
+          "No filter isn't offered while time range limits are on.",
+        ),
+      ).not.toBeInTheDocument();
+      expect(document.getElementById(LIMIT_ERROR_ID)).toBeNull();
+      expect(fetchMock.callHistory.calls('dashboard-limits')).toHaveLength(
+        mode === 'off' ? 0 : 1,
+      );
+    } finally {
+      removeLimitedRoutes();
+    }
+  },
+);
+
+// The server's answer for a grid holding one tab group, chart 11 on TAB_1
+// and chart 12 on TAB_2: the anchored tab, else the first one, renders.
+const twoTabRendered = (anchor: unknown): RenderedChartsAnswer =>
+  anchor === 'TAB_2'
+    ? { rendered: [12], hidden: [11], unplaced_rendered: true }
+    : { rendered: [11], hidden: [12], unplaced_rendered: true };
+const twoTabCharts = [
+  { id: 11, form_data: { datasource: '5__table' } },
+  { id: 12, form_data: { datasource: '6__table' } },
+];
+const bothTabsFilter = { ...limitedTimeFilter, chartsInScope: [11, 12] };
+
+test.each([
+  [undefined, 'Longer than 30 days'],
+  ['TAB_1', 'Longer than 30 days'],
+  ['TAB_2', 'Longer than 7 days'],
+])(
+  'with the report on tab %s, only the charts it renders set the time range limit',
+  async (anchor, expected) => {
+    try {
+      await renderLimitedTimeFilterReport({
+        stored: 'Last month',
+        filters: [bothTabsFilter],
+        anchor,
+        rendered: twoTabRendered,
+        limits: dashboardLimits([
+          { id: 5, days: 30 },
+          { id: 6, days: 7 },
+        ]),
+        charts: twoTabCharts,
+      });
+
+      expect(await screen.findByText(expected)).toHaveAttribute(
+        'id',
+        LIMIT_ERROR_ID,
+      );
+      const [call] = fetchMock.callHistory.calls('rendered-charts');
+      expect(renderedChartsQuery(call.url)).toEqual({
+        dashboard_id: 1,
+        dashboard_state: anchor ? { anchor } : {},
+      });
+    } finally {
+      removeLimitedRoutes();
+    }
+  },
+);
+
+test('time range limits that fail to load show the unavailable alert, and Retry loads them', async () => {
+  try {
+    await renderLimitedTimeFilterReport({
+      stored: 'Last month',
+      limits: { status: 500 },
+    });
+
+    expect(
+      await screen.findByText(
+        'Time range limits could not be loaded. Queries are paused to protect the database.',
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByTestId('time-range-trigger')).not.toBeInTheDocument();
+
+    fetchMock.removeRoute('dashboard-limits');
+    fetchMock.get(
+      'glob:*/api/v1/dashboard/1/time_range_limits/',
+      dashboardLimits(),
+      { name: 'dashboard-limits' },
+    );
+    await userEvent.click(screen.getByRole('button', { name: 'Retry' }));
+
+    await userEvent.click(await screen.findByTestId('time-range-trigger'));
+    expect(
+      await screen.findByText('Limit on this dashboard: up to 365 days'),
+    ).toBeInTheDocument();
+  } finally {
+    removeLimitedRoutes();
+  }
+});
+
+const gridRendered: RenderedChartsAnswer = {
+  rendered: [11, 12],
+  hidden: [],
+  unplaced_rendered: true,
+};
+
+test.each([
+  ['the charts request fails', { charts: { status: 500 } }],
+  ['the charts answer has no result', { charts: {} }],
+  [
+    'the charts answer leaves out a rendered chart in scope',
+    {
+      charts: [{ id: 12, form_data: { datasource: '6__table' } }],
+      rendered: gridRendered,
+    },
+  ],
+  [
+    'a rendered chart in scope has no datasource',
+    {
+      charts: [
+        { id: 11, form_data: {} },
+        { id: 12, form_data: { datasource: '6__table' } },
+      ],
+    },
+  ],
+  [
+    'a rendered chart in scope has a malformed datasource',
+    {
+      charts: [
+        { id: 11, form_data: { datasource: 'table' } },
+        { id: 12, form_data: { datasource: '6__table' } },
+      ],
+    },
+  ],
+  [
+    'the rendered charts request fails',
+    { charts: twoTabCharts, rendered: { status: 500 } },
+  ],
+  [
+    'the rendered charts answer has no result',
+    { charts: twoTabCharts, rendered: {} },
+  ],
+  [
+    'the rendered charts answer is incomplete',
+    {
+      charts: twoTabCharts,
+      rendered: { result: { rendered: [11], hidden: [12] } },
+    },
+  ],
+  [
+    'the limits answer has no datasets',
+    {
+      limits: {
+        result: { global: span(365), dashboard: span(null), timezone: 'UTC' },
+      },
+    },
+  ],
+])(
+  'when %s, the report time range shows the unavailable alert',
+  async (_case, options) => {
+    try {
+      await renderLimitedTimeFilterReport({
+        stored: 'Last month',
+        limits: dashboardLimits([{ id: 6, days: 7 }]),
+        ...(options as Partial<
+          Parameters<typeof renderLimitedTimeFilterReport>[0]
+        >),
+      });
+
+      expect(
+        await screen.findByRole('button', { name: 'Retry' }),
+      ).toBeInTheDocument();
+      expect(
+        screen.queryByTestId('time-range-trigger'),
+      ).not.toBeInTheDocument();
+    } finally {
+      removeLimitedRoutes();
+    }
+  },
+);
+
+test.each([
+  [5, true],
+  [6, false],
+])(
+  'a dataset policy that failed to load on dataset %s makes the time range unavailable: %s',
+  async (failedDataset, unavailable) => {
+    const limits = dashboardLimits([
+      { id: 5, days: 30 },
+      { id: 6, days: 7 },
+    ]);
+    limits.result.datasets = limits.result.datasets.map(dataset =>
+      dataset.id === failedDataset
+        ? {
+            ...dataset,
+            policy: span(null),
+            error: {
+              message: 'Time range limits could not be verified.',
+              error_type: 'TIME_RANGE_LIMIT_ERROR',
+            },
+          }
+        : dataset,
+    );
+    try {
+      await renderLimitedTimeFilterReport({
+        stored: 'Last month',
+        limits,
+        charts: twoTabCharts,
+      });
+
+      if (unavailable) {
+        expect(
+          await screen.findByRole('button', { name: 'Retry' }),
+        ).toBeInTheDocument();
+      } else {
+        expect(await screen.findByText('Longer than 30 days')).toBeVisible();
+      }
+    } finally {
+      removeLimitedRoutes();
+    }
+  },
+);
+
+test('a scoped chart without a layout node or a charts row makes the time range unavailable', async () => {
+  try {
+    await renderLimitedTimeFilterReport({
+      stored: 'Last month',
+      limits: dashboardLimits([{ id: 5, days: 30 }], null),
+      charts: [],
+    });
+
+    expect(
+      await screen.findByRole('button', { name: 'Retry' }),
+    ).toBeInTheDocument();
+    expect(screen.queryByTestId('time-range-trigger')).not.toBeInTheDocument();
+    expect(screen.queryByText('No filter')).not.toBeInTheDocument();
+  } finally {
+    removeLimitedRoutes();
+  }
+});
+
+test('a chart on a datasource that is not a table takes no dataset limit', async () => {
+  try {
+    await renderLimitedTimeFilterReport({
+      stored: 'Last month',
+      limits: dashboardLimits([{ id: 5, days: 7 }]),
+      charts: [{ id: 11, form_data: { datasource: '5__query' } }],
+    });
+
+    await userEvent.click(await screen.findByTestId('time-range-trigger'));
+    expect(
+      await screen.findByText('Limit on this dashboard: up to 365 days'),
+    ).toBeInTheDocument();
+    expect(document.getElementById(LIMIT_ERROR_ID)).toBeNull();
+  } finally {
+    removeLimitedRoutes();
+  }
+});
+
+test('a dashboard alert with both flags on keeps the plain time range picker', async () => {
+  try {
+    await renderLimitedTimeFilterReport({
+      stored: TWO_YEARS,
+      isReport: false,
+    });
+
+    await userEvent.click(await screen.findByTestId('time-range-trigger'));
+    fireEvent.mouseDown(
+      await screen.findByRole('combobox', { name: 'Range type' }),
+    );
+    expect(
+      await screen.findByRole('option', { name: 'No filter' }),
+    ).toBeInTheDocument();
+    expect(document.getElementById(LIMIT_ERROR_ID)).toBeNull();
+    expect(fetchMock.callHistory.calls('dashboard-limits')).toHaveLength(0);
+  } finally {
+    removeLimitedRoutes();
+  }
+});
+
+test.each([
+  ['with time range limits off', false],
+  ['with an active rule the value keeps to', true],
+])('a report time range edit saves %s', async (_case, limitsOn) => {
+  if (!limitsOn) {
+    mockedIsFeatureEnabled.mockImplementation(
+      flag => flag !== FeatureFlag.TimeRangeLimits,
+    );
+  }
+  fetchMock.put(
+    'glob:*/api/v1/report/97',
+    { id: 97, result: {} },
+    { name: 'put-limited-report' },
+  );
+  try {
+    await renderLimitedTimeFilterReport({ stored: TWO_YEARS });
+
+    await userEvent.click(await screen.findByTestId('time-range-trigger'));
+    const rangeType = await screen.findByRole('combobox', {
+      name: 'Range type',
+    });
+    fireEvent.mouseDown(rangeType);
+    await userEvent.click(await screen.findByRole('option', { name: 'Last' }));
+    await userEvent.click(await screen.findByLabelText('Last month'));
+    const apply = screen.getByRole('button', { name: 'Apply' });
+    await waitFor(() => expect(apply).toBeEnabled());
+    await userEvent.click(apply);
+    await waitFor(() =>
+      expect(document.getElementById(LIMIT_ERROR_ID)).toBeNull(),
+    );
+
+    const save = screen.getByRole('button', { name: /save/i });
+    await waitFor(() => expect(save).toBeEnabled());
+    await userEvent.click(save);
+    await waitFor(() =>
+      expect(fetchMock.callHistory.calls('put-limited-report')).toHaveLength(1),
+    );
+    const body = JSON.parse(
+      fetchMock.callHistory.calls('put-limited-report')[0].options
+        .body as string,
+    );
+    expect(body.extra.dashboard.nativeFilters).toEqual([
+      expect.objectContaining({ filterValues: ['Last month'] }),
+    ]);
+    expect(fetchMock.callHistory.calls('dashboard-limits').length > 0).toBe(
+      limitsOn,
+    );
+  } finally {
+    removeLimitedRoutes();
+  }
+});
+
+test('two report time filters get their own picker names', async () => {
+  mockedIsFeatureEnabled.mockImplementation(
+    flag => flag !== FeatureFlag.TimeRangeLimits,
+  );
+  try {
+    await renderLimitedTimeFilterReport({
+      stored: ['Last month', 'Last month'],
+      filters: [
+        limitedTimeFilter,
+        { ...limitedTimeFilter, id: 'NATIVE_FILTER-time2', name: 'Time 2' },
+      ],
+    });
+
+    await waitFor(() =>
+      expect(screen.getAllByTestId('time-range-trigger')).toHaveLength(2),
+    );
+    const described = Array.from(
+      document.querySelectorAll('[aria-describedby^="date-label-"]'),
+    ).map(element => element.getAttribute('aria-describedby'));
+    expect(described).toEqual([
+      'date-label-NATIVE_FILTER-time',
+      'date-label-NATIVE_FILTER-time2',
+    ]);
+  } finally {
+    removeLimitedRoutes();
+  }
+});
+
+test('with both flags off, repeated save errors under different fields all stay', async () => {
+  mockedIsFeatureEnabled.mockImplementation(
+    flag =>
+      flag !== FeatureFlag.TimeRangeLimits &&
+      flag !== FeatureFlag.AlertReportsFilter,
+  );
+  fetchMock.put(
+    'glob:*/api/v1/report/97',
+    {
+      status: 422,
+      body: {
+        message: {
+          name: ['Field is required.'],
+          crontab: ['Field is required.'],
+        },
+      },
+    },
+    { name: 'put-limited-report' },
+  );
+  try {
+    fetchMock.get(
+      'glob:*/api/v1/report/97',
+      { result: { ...generateMockPayload(true), id: 97, type: 'Report' } },
+      { name: 'get-limited-report' },
+    );
+    render(
+      <AlertReportModal
+        {...generateMockedProps(true, true)}
+        alert={{ ...validAlert, id: 97 }}
+      />,
+      { useRedux: true, initialState: { user: adminUser } },
+    );
+    const save = screen.getByRole('button', { name: /save/i });
+    await waitFor(() => expect(save).toBeEnabled());
+    await userEvent.click(save);
+
+    expect(
+      await screen.findByText('Field is required. Field is required.'),
+    ).toBeVisible();
+  } finally {
+    removeLimitedRoutes();
+  }
+});
+
+test('a refused report save shows the time range reason in plain words', async () => {
+  fetchMock.put(
+    'glob:*/api/v1/report/97',
+    {
+      status: 422,
+      body: {
+        message: {
+          extra: ["Range can't be longer than 365 days. This one is 730 days."],
+        },
+      },
+    },
+    { name: 'put-limited-report' },
+  );
+  const addDangerToast = jest.fn();
+  try {
+    fetchMock.get(
+      'glob:*/api/v1/report/97',
+      { result: { ...generateMockPayload(true), id: 97, type: 'Report' } },
+      { name: 'get-limited-report' },
+    );
+    render(
+      <AlertReportModal
+        {...generateMockedProps(true, true)}
+        addDangerToast={addDangerToast}
+        alert={{ ...validAlert, id: 97 }}
+      />,
+      { useRedux: true, initialState: { user: adminUser } },
+    );
+    const save = screen.getByRole('button', { name: /save/i });
+    await waitFor(() => expect(save).toBeEnabled());
+    await userEvent.click(save);
+
+    expect(
+      await screen.findByText('Could not save this schedule'),
+    ).toBeVisible();
+    expect(
+      screen.getByText(
+        "Range can't be longer than 365 days. This one is 730 days.",
+      ),
+    ).toBeVisible();
+    expect(screen.queryByText(/"extra"/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/fetching/i)).not.toBeInTheDocument();
+    expect(addDangerToast).not.toHaveBeenCalled();
+  } finally {
+    removeLimitedRoutes();
+  }
+});
+
+test('does not show general errors when a new alert opens', async () => {
+  render(<AlertReportModal {...generateMockedProps(false, false, false)} />, {
+    useRedux: true,
+  });
+  await waitFor(() => {
+    expect(screen.getByRole('button', { name: /add/i })).toBeDisabled();
+  });
+  const nameInput = screen.getByPlaceholderText(/enter alert name/i);
+  expect(screen.queryByText('Alert name is required')).not.toBeInTheDocument();
+  expect(
+    screen.queryByText('At least one editor is required'),
+  ).not.toBeInTheDocument();
+  expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  expect(nameInput).not.toHaveAttribute('aria-invalid');
+  expect(nameInput).not.toHaveAttribute('aria-describedby');
+});
+
+test('does not show general errors when a new report opens', async () => {
+  render(<AlertReportModal {...generateMockedProps(true, false, false)} />, {
+    useRedux: true,
+  });
+  await waitFor(() => {
+    expect(screen.getByRole('button', { name: /add/i })).toBeDisabled();
+  });
+  const nameInput = screen.getByPlaceholderText(/enter report name/i);
+  expect(screen.queryByText('Report name is required')).not.toBeInTheDocument();
+  expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  expect(nameInput).not.toHaveAttribute('aria-invalid');
+  expect(nameInput).not.toHaveAttribute('aria-describedby');
+});
+
+test('identifies a missing alert name after the name field is blurred', async () => {
+  render(<AlertReportModal {...generateMockedProps(false, false, false)} />, {
+    useRedux: true,
+  });
+  const nameInput = screen.getByPlaceholderText(/enter alert name/i);
+  await userEvent.click(nameInput);
+  await userEvent.tab();
+
+  const error = await screen.findByText('Alert name is required');
+  expect(error).toHaveAttribute('role', 'alert');
+  expect(nameInput).toHaveAttribute('aria-invalid', 'true');
+  expect(nameInput).toHaveAttribute('aria-describedby', error.id);
+  expect(
+    screen.queryByText('At least one editor is required'),
+  ).not.toBeInTheDocument();
+
+  await userEvent.type(nameInput, 'My alert');
+  await waitFor(() => {
+    expect(
+      screen.queryByText('Alert name is required'),
+    ).not.toBeInTheDocument();
+  });
+  expect(nameInput).not.toHaveAttribute('aria-invalid');
+  expect(nameInput).not.toHaveAttribute('aria-describedby');
+});
+
+test('does not flash a name error while typing the first character', async () => {
+  render(<AlertReportModal {...generateMockedProps(false, false, false)} />, {
+    useRedux: true,
+  });
+  await waitFor(() => {
+    expect(screen.getByRole('button', { name: /add/i })).toBeDisabled();
+  });
+  const nameInput = screen.getByPlaceholderText(/enter alert name/i);
+
+  // Records every node added to the DOM, so an error that renders for a
+  // single commit and is removed by the next one is still caught.
+  const addedText: string[] = [];
+  const observer = new MutationObserver(mutations => {
+    mutations.forEach(mutation =>
+      mutation.addedNodes.forEach(node => {
+        addedText.push(node.textContent ?? '');
+      }),
+    );
+  });
+  observer.observe(document.body, { childList: true, subtree: true });
+
+  await userEvent.type(nameInput, 'M');
+  await waitFor(() => expect(nameInput).toHaveValue('M'));
+  observer.takeRecords().forEach(mutation =>
+    mutation.addedNodes.forEach(node => {
+      addedText.push(node.textContent ?? '');
+    }),
+  );
+  observer.disconnect();
+
+  expect(addedText.some(text => text.includes('Alert name is required'))).toBe(
+    false,
+  );
+  expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  expect(nameInput).not.toHaveAttribute('aria-invalid');
+});
+
+test('identifies missing editors after the pre-filled editor is removed', async () => {
+  render(<AlertReportModal {...generateMockedProps(false, false, false)} />, {
+    useRedux: true,
+  });
+  await waitFor(() => {
+    expect(screen.getByRole('button', { name: /add/i })).toBeDisabled();
+  });
+  expect(
+    screen.queryByText('At least one editor is required'),
+  ).not.toBeInTheDocument();
+
+  await removeFirstAsyncSelectValue('editors-select');
+
+  const error = await screen.findByText('At least one editor is required');
+  expect(error).toHaveAttribute('role', 'alert');
+  const editors = screen.getByRole('combobox', { name: 'Editors' });
+  expect(editors).toHaveAttribute('aria-invalid', 'true');
+  expect(editors).toHaveAttribute('aria-describedby', error.id);
+});
+
+test('identifies a cleared name on an existing alert', async () => {
+  render(<AlertReportModal {...generateMockedProps(false, true, false)} />, {
+    useRedux: true,
+  });
+  await waitFor(() => {
+    expect(
+      screen.queryAllByRole('img', { name: /check-circle/i }),
+    ).toHaveLength(5);
+  });
+  const nameInput = screen.getByPlaceholderText(/enter alert name/i);
+  await userEvent.clear(nameInput);
+
+  const error = await screen.findByText('Alert name is required');
+  expect(nameInput).toHaveAttribute('aria-describedby', error.id);
+});
+
+test('does not identify errors on a valid alert being edited', async () => {
+  render(<AlertReportModal {...generateMockedProps(false, true, false)} />, {
+    useRedux: true,
+  });
+  await waitFor(() => {
+    expect(
+      screen.queryAllByRole('img', { name: /check-circle/i }),
+    ).toHaveLength(5);
+  });
+  expect(screen.queryByText('Alert name is required')).not.toBeInTheDocument();
+  expect(
+    screen.queryByText('At least one editor is required'),
+  ).not.toBeInTheDocument();
+  expect(screen.getByPlaceholderText(/enter alert name/i)).not.toHaveAttribute(
+    'aria-invalid',
+  );
+});
+
+test('identifies missing editors on the editors select', async () => {
+  render(<AlertReportModal {...generateMockedProps(false, true, false)} />, {
+    useRedux: true,
+  });
+  await waitFor(() => {
+    expect(
+      screen.queryAllByRole('img', { name: /check-circle/i }),
+    ).toHaveLength(5);
+  });
+
+  await removeFirstAsyncSelectValue('editors-select');
+
+  const error = await screen.findByText('At least one editor is required');
+  expect(error).toHaveAttribute('role', 'alert');
+  const editors = screen.getByRole('combobox', { name: 'Editors' });
+  expect(editors).toHaveAttribute('aria-invalid', 'true');
+  expect(editors).toHaveAttribute('aria-describedby', error.id);
 });

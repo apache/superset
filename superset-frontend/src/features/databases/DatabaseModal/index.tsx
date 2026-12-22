@@ -17,7 +17,7 @@
  * under the License.
  */
 import { t } from '@apache-superset/core/translation';
-import { getExtensionsRegistry } from '@superset-ui/core';
+import { getExtensionsRegistry, JsonObject } from '@superset-ui/core';
 import { Alert } from '@apache-superset/core/components';
 import { styled, SupersetTheme } from '@apache-superset/core/theme';
 
@@ -34,10 +34,14 @@ import {
 import { CheckboxChangeEvent } from '@superset-ui/core/components/Checkbox/types';
 
 import { useHistory } from 'react-router-dom';
+import { useSelector } from 'react-redux';
+import { findPermission } from 'src/utils/findPermission';
+import type { UserRoles } from 'src/types/bootstrapTypes';
 import { setItem, LocalStorageKeys } from 'src/utils/localStorageHelpers';
 import Tabs from '@superset-ui/core/components/Tabs';
 import {
   Button,
+  Flex,
   Icons,
   LabeledErrorBoundInput as ValidatedInput,
   Modal,
@@ -48,10 +52,13 @@ import {
   Upload,
   type UploadChangeParam,
   type UploadFile,
-  FormLabel,
 } from '@superset-ui/core/components';
-import { ErrorAlert, ErrorMessageWithStackTrace } from 'src/components';
 import withToasts from 'src/components/MessageToasts/withToasts';
+import isPrivateKeyField from 'src/components/ImportModal/isPrivateKeyField';
+import {
+  ImportUnknownFields,
+  useImportWarningsToast,
+} from 'src/components/ImportModal/ImportUnknownFields';
 import {
   testDatabaseConnection,
   useSingleViewResource,
@@ -63,7 +70,7 @@ import {
 } from 'src/views/CRUD/hooks';
 import { FileEncryptedExtraFields } from 'src/views/CRUD/types';
 import { useCommonConf } from 'src/features/databases/state';
-import { isEmpty, pick } from 'lodash-es';
+import { isEmpty, isEqual, pick } from 'lodash-es';
 import { OnlyKeyWithType } from 'src/utils/types';
 import { ModalTitleWithIcon } from 'src/components/ModalTitleWithIcon';
 import {
@@ -77,6 +84,8 @@ import {
   DatabaseParameters,
 } from '../types';
 import ExtraOptions from './ExtraOptions';
+import StoredSecretExpiryAlert from './StoredSecretExpiryAlert';
+import { ReplacedTokens, replacedTokens } from './expiry';
 import SqlAlchemyForm from './SqlAlchemyForm';
 import DatabaseConnectionForm from './DatabaseConnectionForm';
 import {
@@ -103,6 +112,11 @@ import {
 import ModalHeader, { DOCUMENTATION_LINK } from './ModalHeader';
 import SSHTunnelForm from './SSHTunnelForm';
 import SSHTunnelSwitch from './SSHTunnelSwitch';
+import NetworkAccessNote from './NetworkAccessNote';
+import { driverMessage, normalizeMetadataCacheTimeouts } from './utils';
+import useSemanticLayerConnect from '../../semanticLayers/useSemanticLayerConnect';
+import semanticLayerSteps from '../../semanticLayers/SemanticLayerSteps';
+import SemanticLayerPicker from '../../semanticLayers/SemanticLayerPicker';
 
 const extensionsRegistry = getExtensionsRegistry();
 
@@ -111,19 +125,6 @@ const DEFAULT_EXTRA = JSON.stringify({ allows_virtual_table_explore: true });
 const TABS_KEYS = {
   BASIC: 'basic',
   ADVANCED: 'advanced',
-};
-
-const engineSpecificAlertMapping = {
-  [Engines.GSheet]: {
-    message: t('Why do I need to create a database?'),
-    description: t(
-      'To begin using your Google Sheets, you need to create a database first. ' +
-        'Databases are used as a way to identify ' +
-        'your data so that it can be queried and visualized. This ' +
-        'database will hold all of your individual Google Sheets ' +
-        'you choose to connect here.',
-    ),
-  },
 };
 
 const TabsStyled = styled(Tabs)`
@@ -139,7 +140,7 @@ const TabsStyled = styled(Tabs)`
 
 const ErrorAlertContainer = styled.div`
   ${({ theme }) => `
-    margin: ${theme.sizeUnit * 8}px ${theme.sizeUnit * 4}px;
+    margin: ${theme.sizeUnit * 4}px;
   `};
 `;
 
@@ -149,15 +150,71 @@ const SSHTunnelContainer = styled.div`
   `};
 `;
 
-export interface DatabaseModalProps {
+interface ConnectionModalProps {
   addDangerToast: (msg: string) => void;
   addSuccessToast: (msg: string) => void;
-  onDatabaseAdd?: (database?: DatabaseObject) => void;
   onHide: () => void;
   show: boolean;
+}
+
+/** Connects a new database, or edits one. */
+export interface DatabaseConnectionProps extends ConnectionModalProps {
+  kind?: 'database';
+  onDatabaseAdd?: (database?: DatabaseObject) => void;
   databaseId: number | undefined; // If included, will go into edit mode
   dbEngine: string | undefined; // if included goto step 2 with engine already set
+  initialType?: never;
+  semanticLayerUuid?: never;
+  onSemanticLayerChange?: never;
+  onSemanticLayerConnected?: never;
 }
+
+/** Connects a new semantic layer, or edits one. */
+export interface SemanticLayerConnectionProps extends ConnectionModalProps {
+  kind: 'semantic_layer';
+  /** Opens directly on this provider's form. */
+  initialType?: string;
+  /** Edits this semantic layer instead of connecting a new one. */
+  semanticLayerUuid?: string;
+  /** A semantic layer was created or updated, even after the modal closed. */
+  onSemanticLayerChange?: () => void;
+  /**
+   * The semantic layer finish step's Finish and "Add semantic views" actions.
+   * Without it, Finish closes and "Add semantic views" opens the datasets
+   * list with the new semantic view dialog.
+   */
+  onSemanticLayerConnected?: (layerUuid: string) => void;
+  onDatabaseAdd?: never;
+  databaseId?: never;
+  dbEngine?: never;
+}
+
+/**
+ * Connects a new database or semantic layer, chosen on one picker. The host
+ * says which of the two the user may connect; with only one, the modal
+ * behaves like that kind's own modal.
+ */
+export interface DataConnectionProps extends ConnectionModalProps {
+  kind: 'connection';
+  canConnectDatabase: boolean;
+  canConnectSemanticLayer: boolean;
+  onDatabaseAdd?: (database?: DatabaseObject) => void;
+  /** Opens directly on this database engine's form. */
+  dbEngine?: string;
+  /** Opens directly on this semantic layer provider's form. */
+  initialType?: string;
+  onSemanticLayerChange?: () => void;
+  onSemanticLayerConnected?: (layerUuid: string) => void;
+  databaseId?: never;
+  semanticLayerUuid?: never;
+}
+
+export type DatabaseModalProps =
+  | DatabaseConnectionProps
+  | SemanticLayerConnectionProps
+  | DataConnectionProps;
+
+export type ConnectionKind = NonNullable<DatabaseModalProps['kind']>;
 
 export enum ActionType {
   AddTableCatalogSheet,
@@ -199,7 +256,6 @@ export type DBReducerActionType =
       type:
         | ActionType.ExtraEditorChange
         | ActionType.ExtraInputChange
-        | ActionType.EncryptedExtraInputChange
         | ActionType.ClearEncryptedExtraKey
         | ActionType.TextChange
         | ActionType.QueryChange
@@ -210,7 +266,16 @@ export type DBReducerActionType =
       payload: DBReducerPayloadType;
     }
   | {
+      // Nested Secure Extra blocks (e.g. `embedded_credentials`) carry an
+      // object rather than a string.
+      type: ActionType.EncryptedExtraInputChange;
+      payload: Omit<DBReducerPayloadType, 'value'> & {
+        value?: string | Record<string, string>;
+      };
+    }
+  | {
       type: ActionType.Fetched;
+      isEditMode?: boolean;
       payload: Partial<DatabaseObject>;
     }
   | {
@@ -241,6 +306,8 @@ export type DBReducerActionType =
       payload: {
         database_name?: string;
         engine?: string;
+        driver?: string;
+        sqlalchemy_uri_placeholder?: string;
         configuration_method: ConfigurationMethod;
       };
     }
@@ -253,8 +320,8 @@ export type DBReducerActionType =
 
 const StyledBtns = styled.div`
   display: flex;
-  justify-content: center;
-  padding: ${({ theme }) => theme.sizeUnit * 5}px;
+  gap: ${({ theme }) => theme.sizeUnit * 2}px;
+  padding: ${({ theme }) => theme.sizeUnit * 4}px;
 `;
 
 export function dbReducer(
@@ -552,11 +619,26 @@ export function dbReducer(
       return {
         ...trimmedState,
       };
-    case ActionType.EditorChange:
-      return {
+    case ActionType.EditorChange: {
+      const edited = {
         ...trimmedState,
         [action.payload.name]: action.payload.json,
       };
+      if (
+        action.payload.name === 'masked_encrypted_extra' &&
+        edited.parameters
+      ) {
+        // `onSave` copies these typed blocks over Secure Extra, which would undo
+        // this later edit of them.
+        const {
+          embedded_credentials: _typedCredentials,
+          oauth2_client_info: _typedClientInfo,
+          ...parameters
+        } = edited.parameters;
+        return { ...edited, parameters };
+      }
+      return edited;
+    }
     case ActionType.QueryChange:
       return {
         ...trimmedState,
@@ -572,7 +654,14 @@ export function dbReducer(
         ...trimmedState,
         [action.payload.name]: action.payload.value,
       };
-    case ActionType.Fetched:
+    case ActionType.Fetched: {
+      const configurationMethod =
+        action.isEditMode &&
+        action.payload.configuration_method ===
+          ConfigurationMethod.DynamicForm &&
+        !Object.keys(action.payload.parameters_schema?.properties || {}).length
+          ? ConfigurationMethod.SqlalchemyUri
+          : action.payload.configuration_method;
       // convert query to a string and store in query_input
       query = action.payload?.parameters?.query || {};
       // eslint-disable-next-line camelcase
@@ -597,8 +686,9 @@ export function dbReducer(
 
         return {
           ...action.payload,
+          extra: normalizeMetadataCacheTimeouts(action.payload.extra),
           engine: action.payload.backend || trimmedState.engine,
-          configuration_method: action.payload.configuration_method,
+          configuration_method: configurationMethod,
           catalog: engineRootCatalog,
           parameters: {
             ...(action.payload.parameters || trimmedState.parameters),
@@ -614,9 +704,10 @@ export function dbReducer(
       }
       return {
         ...action.payload,
+        extra: normalizeMetadataCacheTimeouts(action.payload.extra),
         masked_encrypted_extra: action.payload.masked_encrypted_extra || '',
         engine: action.payload.backend || trimmedState.engine,
-        configuration_method: action.payload.configuration_method,
+        configuration_method: configurationMethod,
         parameters: action.payload.parameters || trimmedState.parameters,
         ssh_tunnel: action.payload.ssh_tunnel || trimmedState.ssh_tunnel,
         // eslint-disable-next-line camelcase
@@ -625,7 +716,7 @@ export function dbReducer(
         // eslint-disable-next-line camelcase
         query_input,
       };
-
+    }
     case ActionType.DbSelected:
       // set initial state for blank form
       return {
@@ -633,10 +724,36 @@ export function dbReducer(
         extra: DEFAULT_EXTRA,
         expose_in_sqllab: true,
       };
-    case ActionType.ConfigMethodChange:
-      return {
+    case ActionType.ConfigMethodChange: {
+      // Switching connection mode keeps everything already entered so that
+      // toggling back and forth does not discard the user's input.
+      const nextState = {
+        ...trimmedState,
         ...action.payload,
+        database_name:
+          action.payload.database_name ?? trimmedState.database_name,
+        engine: action.payload.engine ?? trimmedState.engine,
       };
+      // The dynamic form has no "Secure extra" editor, so a value that is not
+      // a JSON object could no longer be corrected there while still being
+      // sent for validation, which would reject the connection.
+      if (
+        action.payload.configuration_method ===
+          ConfigurationMethod.DynamicForm &&
+        nextState.masked_encrypted_extra
+      ) {
+        try {
+          const parsed = JSON.parse(nextState.masked_encrypted_extra);
+          if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+            nextState.masked_encrypted_extra = '';
+          }
+        } catch (e) {
+          if (!(e instanceof SyntaxError)) throw e;
+          nextState.masked_encrypted_extra = '';
+        }
+      }
+      return nextState;
+    }
 
     case ActionType.Reset:
     default:
@@ -646,21 +763,73 @@ export function dbReducer(
 
 const DEFAULT_TAB_KEY = TABS_KEYS.BASIC;
 
-const DatabaseModal: FunctionComponent<DatabaseModalProps> = ({
-  addDangerToast,
-  addSuccessToast,
-  onDatabaseAdd,
-  onHide,
-  show,
-  databaseId,
-  dbEngine,
-}) => {
+// ``error_type``, ``description`` and ``credential_required`` describe a
+// failure of the connection as a whole (shown in the form's alert); retrying
+// it needs no field change. ``connection_failed`` marks a response with only
+// connection failures (no missing or malformed values): its field messages
+// (e.g. a wrong password) say what to check, not what blocks a retry, and
+// editing any value retires all of them.
+const CONNECTION_ERROR_KEYS = [
+  'error_type',
+  'description',
+  'credential_required',
+  'connection_failed',
+];
+const hasBlockingValidationErrors = (errors: JsonObject | null) =>
+  !errors?.connection_failed &&
+  Object.keys(errors || {}).some(key => !CONNECTION_ERROR_KEYS.includes(key));
+const withoutConnectionError = (errors: JsonObject | null) => {
+  if (errors?.connection_failed) return null;
+  return errors?.error_type
+    ? Object.fromEntries(
+        Object.entries(errors).filter(
+          ([key]) => !CONNECTION_ERROR_KEYS.includes(key),
+        ),
+      )
+    : errors;
+};
+
+const DatabaseModal: FunctionComponent<DatabaseModalProps> = props => {
+  const {
+    addDangerToast,
+    addSuccessToast,
+    onDatabaseAdd,
+    onHide,
+    show,
+    databaseId,
+    dbEngine,
+    kind = 'database',
+    initialType,
+    semanticLayerUuid,
+    onSemanticLayerChange,
+    onSemanticLayerConnected,
+  } = props;
+  const offersDatabases =
+    props.kind === 'connection' ? props.canConnectDatabase : true;
+  const offersSemanticLayers =
+    props.kind === 'connection' ? props.canConnectSemanticLayer : false;
+  // An untyped host may pass only the layer to edit.
+  const isSemanticLayer =
+    kind === 'semantic_layer' ||
+    !!semanticLayerUuid ||
+    (offersSemanticLayers && !offersDatabases);
+  // One picker lists both databases and semantic layers.
+  const isSharedPicker =
+    kind === 'connection' && offersDatabases && offersSemanticLayers;
+  const connectsSemanticLayers = isSemanticLayer || isSharedPicker;
+  // A database engine opened directly skips the picker until Back. Derived
+  // during render, so the first render of an opening already knows it.
+  const [leftEngineShortcut, setLeftEngineShortcut] = useState(false);
+  useEffect(() => {
+    if (!show) setLeftEngineShortcut(false);
+  }, [show]);
+  const engineShortcut = !!dbEngine && !leftEngineShortcut;
   const [db, setDB] = useReducer<
     Reducer<Partial<DatabaseObject> | null, DBReducerActionType>
   >(dbReducer, null);
   // Database fetch logic
   const {
-    state: { loading: dbLoading, resource: dbFetched, error: dbErrors },
+    state: { resource: dbFetched, error: dbErrors },
     fetchResource,
     createResource,
     updateResource,
@@ -672,8 +841,54 @@ const DatabaseModal: FunctionComponent<DatabaseModalProps> = ({
     'connection',
   );
 
+  const databaseRequestGeneration = useRef(0);
+  const dbFetchedGeneration = useRef(0);
+
+  /** Bind resource publication and save continuations to the requesting session. */
+  const getResponseGuard = () => {
+    const generation = databaseRequestGeneration.current;
+    return () => {
+      const active = show && generation === databaseRequestGeneration.current;
+      if (active) dbFetchedGeneration.current = generation;
+      return active;
+    };
+  };
+
   const [tabKey, setTabKey] = useState<string>(DEFAULT_TAB_KEY);
-  const [availableDbs, getAvailableDbs] = useAvailableDatabases();
+  // Bumped after each successful update, so revealed secret endings reset.
+  const [secretsGeneration, setSecretsGeneration] = useState(0);
+  // Bumped to ask the Advanced tab to open and scroll to Secure extra. Never
+  // reset, so a pane that stays mounted across close and reopen sees each new
+  // request; the pending flag keeps a handled or abandoned one from replaying.
+  const [secureExtraFocusRequest, setSecureExtraFocusRequest] = useState(0);
+  const [secureExtraFocusPending, setSecureExtraFocusPending] = useState(false);
+  const onSecureExtraFocused = useCallback(
+    () => setSecureExtraFocusPending(false),
+    [],
+  );
+  // Stored tokens the Secure extra editor replaces, for the alert and the note
+  // to agree. Invalid JSON mid-paste keeps the database's last reading.
+  const editedTokens = replacedTokens(
+    dbFetched?.id === db?.id ? dbFetched?.masked_encrypted_extra : undefined,
+    db?.masked_encrypted_extra,
+    Object.keys(db?.engine_information?.encrypted_extra_expirations ?? {}),
+  );
+  const [lastEditedTokens, setLastEditedTokens] = useState<{
+    id?: number;
+    tokens: ReplacedTokens;
+  }>({ tokens: {} });
+  if (
+    editedTokens &&
+    (lastEditedTokens.id !== db?.id ||
+      !isEqual(editedTokens, lastEditedTokens.tokens))
+  ) {
+    setLastEditedTokens({ id: db?.id, tokens: editedTokens });
+  }
+  const replacedSecrets =
+    editedTokens ??
+    (lastEditedTokens.id === db?.id ? lastEditedTokens.tokens : {});
+  const [availableDbs, getAvailableDbs, availableDbsFailed] =
+    useAvailableDatabases();
   const [
     validationErrors,
     getValidation,
@@ -699,6 +914,8 @@ const DatabaseModal: FunctionComponent<DatabaseModalProps> = ({
   const [sshTunnelPrivateKeyPasswords, setSSHTunnelPrivateKeyPasswords] =
     useState<Record<string, string>>({});
   const [confirmedOverwrite, setConfirmedOverwrite] = useState<boolean>(false);
+  const [ignoreUnknownFields, setIgnoreUnknownFields] =
+    useState<boolean>(false);
   const [fileList, setFileList] = useState<UploadFile[]>([]);
   const [importingModal, setImportingModal] = useState<boolean>(false);
   const [importingErrorMessage, setImportingErrorMessage] = useState<string>();
@@ -750,25 +967,31 @@ const DatabaseModal: FunctionComponent<DatabaseModalProps> = ({
   const dbImages = getDatabaseImages();
   const connectionAlert = getConnectionAlert();
   const isEditMode = !!databaseId;
-  const hasAlert =
-    connectionAlert ||
-    !!(
-      db?.engine &&
-      engineSpecificAlertMapping[
-        db.engine as keyof typeof engineSpecificAlertMapping
-      ]
-    );
+  // Network requirements don't apply to Google Sheets.
+  const hasAlert = !!connectionAlert?.DEFAULT && db?.engine !== Engines.GSheet;
   const useSqlAlchemyForm =
     db?.configuration_method === ConfigurationMethod.SqlalchemyUri;
   const useTabLayout = isEditMode || useSqlAlchemyForm;
-  const isDynamic = (engine: string | undefined) =>
-    availableDbs?.databases?.find(
+  const isDynamic = (engine: string | undefined) => {
+    // several entries can share an engine (e.g. SQL Server and Azure Synapse
+    // are both ``mssql``), so prefer the one matching the selected driver
+    const candidates = availableDbs?.databases?.filter(
       (DB: DatabaseObject) => DB.backend === engine || DB.engine === engine,
-    )?.parameters !== undefined;
+    );
+    const match =
+      candidates?.find(
+        (DB: DatabaseForm) => DB.default_driver === db?.driver,
+      ) || candidates?.[0];
+    return match?.parameters !== undefined;
+  };
   const showDBError = validationErrors || dbErrors;
   const history = useHistory();
+  const userRoles = useSelector<
+    { user?: { roles?: UserRoles } },
+    UserRoles | undefined
+  >(state => state.user?.roles);
 
-  const dbModel: DatabaseForm =
+  const availableDbModel: DatabaseForm =
     // TODO: we need a centralized engine in one place
 
     // first try to match both engine and driver
@@ -787,7 +1010,21 @@ const DatabaseModal: FunctionComponent<DatabaseModalProps> = ({
     ) ||
     {};
 
+  // A saved driver's schema can remain usable even when that driver is no longer
+  // installed. Do not replace it with another driver's form for the same engine.
+  const dbModel: DatabaseForm =
+    isEditMode && db?.parameters_schema?.properties
+      ? {
+          ...availableDbModel,
+          parameters: db.parameters_schema as DatabaseForm['parameters'],
+        }
+      : availableDbModel;
+
+  // Bumped whenever the form's result is reset, so a Test connection response
+  // that arrives after an edit or close is ignored.
+  const testConnectionRequestRef = useRef(0);
   const handleClearValidationErrors = useCallback(() => {
+    testConnectionRequestRef.current += 1;
     setValidationErrors(null);
     setHasValidated(false);
     lastValidatedDbSnapshotRef.current = null;
@@ -818,15 +1055,23 @@ const DatabaseModal: FunctionComponent<DatabaseModalProps> = ({
           : undefined,
     };
     setTestInProgress(true);
+    const requestId = testConnectionRequestRef.current;
+    const isCurrent = () => requestId === testConnectionRequestRef.current;
     testDatabaseConnection(
       connection,
       (errorMsg: string) => {
         setTestInProgress(false);
-        addDangerToast(errorMsg);
+        if (!isCurrent()) return;
+        // Shown in the form, like a failed Connect, rather than as a toast.
+        setValidationErrors({
+          error_type: 'GENERIC_DB_ENGINE_ERROR',
+          description: errorMsg,
+        });
         setHasValidated(false);
       },
       (errorMsg: string) => {
         setTestInProgress(false);
+        if (!isCurrent()) return;
         addSuccessToast(errorMsg);
         setHasValidated(true);
       },
@@ -851,8 +1096,12 @@ const DatabaseModal: FunctionComponent<DatabaseModalProps> = ({
       payload: CustomTextType | DBReducerPayloadType,
     ) => {
       setDB({ type, payload } as DBReducerActionType);
+      // A connection error describes the values as they were; editing clears it.
+      clearError();
+      testConnectionRequestRef.current += 1;
+      setValidationErrors(errors => withoutConnectionError(errors));
     },
-    [],
+    [clearError, setValidationErrors],
   );
 
   const handleParametersChange = useCallback(
@@ -904,6 +1153,7 @@ const DatabaseModal: FunctionComponent<DatabaseModalProps> = ({
   }, [db, getValidation]);
 
   const onClose = () => {
+    databaseRequestGeneration.current += 1;
     setDB({ type: ActionType.Reset });
     setHasConnectedDb(false);
     handleClearValidationErrors(); // reset validation errors on close
@@ -923,9 +1173,68 @@ const DatabaseModal: FunctionComponent<DatabaseModalProps> = ({
     setEncryptedExtraFields([]);
     setEncryptedExtraSecrets({});
     setConfirmedOverwrite(false);
+    setIgnoreUnknownFields(false);
     setUseSSHTunneling(undefined);
+    // A request to open Secure extra belongs to this session only.
+    setSecureExtraFocusPending(false);
     onHide();
   };
+
+  const semanticLayer = useSemanticLayerConnect({
+    show,
+    // On the shared picker, semantic layer types load only while it shows.
+    enabled: isSemanticLayer || (isSharedPicker && !db && !engineShortcut),
+    onHide: onClose,
+    onCreated: onSemanticLayerChange,
+    onUpdated: onSemanticLayerChange,
+    addDangerToast,
+    addSuccessToast,
+    semanticLayerUuid,
+    initialType,
+  });
+  // Without a host callback, the Datasets list opens the semantic view
+  // dialog only for people who can create datasets.
+  const canAddViews =
+    !!onSemanticLayerConnected ||
+    findPermission('can_write', 'Dataset', userRoles);
+  const semanticSteps = semanticLayerSteps(semanticLayer, {
+    onHide: onClose,
+    onAddViews: canAddViews
+      ? layerUuid => {
+          if (onSemanticLayerConnected) {
+            onSemanticLayerConnected(layerUuid);
+            return;
+          }
+          onClose();
+          history.push(
+            `/tablemodelview/list/?create=semantic_view&semantic_layer=${encodeURIComponent(
+              layerUuid,
+            )}`,
+          );
+        }
+      : undefined,
+    onFinish: onSemanticLayerConnected,
+  });
+  // A deep link to one provider holds the shared picker until types load,
+  // so a database picked meanwhile is not replaced by that provider's form.
+  const awaitingInitialType =
+    isSharedPicker &&
+    !!initialType &&
+    !db &&
+    !engineShortcut &&
+    semanticLayer.typeStatus === 'loading';
+  const semanticLayerPicker = (
+    <SemanticLayerPicker
+      types={semanticLayer.types}
+      status={semanticLayer.typeStatus}
+      onSelect={semanticLayer.selectType}
+      onRetry={semanticLayer.fetchTypes}
+    />
+  );
+  // A failed save is shown on the form, so bring the form into view.
+  useEffect(() => {
+    if (semanticLayer.saveError) setTabKey(TABS_KEYS.BASIC);
+  }, [semanticLayer.saveError]);
 
   const redirectURL = (url: string) => {
     history.push(url);
@@ -940,6 +1249,8 @@ const DatabaseModal: FunctionComponent<DatabaseModalProps> = ({
       sshPrivateKeyNeeded,
       sshPrivateKeyPasswordNeeded,
       encryptedExtraFieldsNeeded,
+      unknownFields,
+      importWarnings,
       loading: importLoading,
       failed: importErrored,
     },
@@ -949,9 +1260,12 @@ const DatabaseModal: FunctionComponent<DatabaseModalProps> = ({
   });
 
   const onSave = async () => {
+    const shouldApplyResponse = getResponseGuard();
     let dbConfigExtraExtensionOnSaveError;
     setLoading(true);
     setHasValidated(false);
+    // An earlier failed attempt's alert must not stand in for this one's.
+    clearError();
     dbConfigExtraExtension
       ?.onSave(extraExtensionComponentState, db)
       .then(({ error }: { error: any }) => {
@@ -981,6 +1295,7 @@ const DatabaseModal: FunctionComponent<DatabaseModalProps> = ({
       }
 
       const errors = await getValidation(dbToUpdate, true);
+      if (!shouldApplyResponse()) return;
       // ``getValidation`` returns ``[]`` on success, a field-keyed object
       // for blocking errors (e.g. the duplicate ``database_name`` check),
       // and ``null`` for stale or unexpected responses. During save we
@@ -992,9 +1307,27 @@ const DatabaseModal: FunctionComponent<DatabaseModalProps> = ({
         errors === null ||
         (Array.isArray(errors) ? errors.length > 0 : !isEmpty(errors));
       if (hasReturnedErrors) {
-        addDangerToast(
-          t('Connection failed, please check your connection settings.'),
-        );
+        // ``extra`` errors (e.g. an invalid cache timeout) are not rendered
+        // anywhere in the form, so surface the server's explanation here.
+        const extraError = isEmpty(errors)
+          ? undefined
+          : (errors as JsonObject).extra;
+        // A connection-wide failure shows its reason in the form's alert
+        // (on the Basic tab when tabbed). The step-3 finish screen has no
+        // alert, so it keeps the toast.
+        const alertIsShown = useTabLayout || !hasConnectedDb;
+        if ((errors as JsonObject | null)?.error_type && alertIsShown) {
+          setTabKey(TABS_KEYS.BASIC);
+        } else {
+          const reason = (errors as JsonObject | null)?.error_type
+            ? (errors as JsonObject).description
+            : extraError;
+          addDangerToast(
+            typeof reason === 'string' && reason
+              ? reason
+              : t('Connection failed, please check your connection settings.'),
+          );
+        }
         setLoading(false);
         return;
       }
@@ -1075,9 +1408,14 @@ const DatabaseModal: FunctionComponent<DatabaseModalProps> = ({
         db.id as number,
         dbToUpdate as DatabaseObject,
         dbToUpdate.configuration_method === ConfigurationMethod.DynamicForm, // onShow toast on SQLA Forms
+        true,
+        shouldApplyResponse,
       );
+      // A completed server write must refresh the parent even after this session ends.
+      if (result) onDatabaseAdd?.();
+      if (!shouldApplyResponse()) return;
       if (result) {
-        if (onDatabaseAdd) onDatabaseAdd();
+        setSecretsGeneration(generation => generation + 1);
         dbConfigExtraExtension
           ?.onSave(extraExtensionComponentState, db)
           .then(({ error }: { error: any }) => {
@@ -1088,11 +1426,16 @@ const DatabaseModal: FunctionComponent<DatabaseModalProps> = ({
           });
         if (dbConfigExtraExtensionOnSaveError) {
           setLoading(false);
+          // The modal stays open on what the server now holds, stored
+          // secret fields included, as the create flow does on Back.
+          fetchResource(db.id as number, getResponseGuard());
           return;
         }
         if (!editNewDb) {
           onClose();
           addSuccessToast(t('Database settings updated'));
+        } else {
+          fetchResource(db.id as number, getResponseGuard());
         }
       }
     } else if (db) {
@@ -1100,10 +1443,12 @@ const DatabaseModal: FunctionComponent<DatabaseModalProps> = ({
       const dbId = await createResource(
         dbToUpdate as DatabaseObject,
         dbToUpdate.configuration_method === ConfigurationMethod.DynamicForm, // onShow toast on SQLA Forms
+        shouldApplyResponse,
       );
+      if (dbId) onDatabaseAdd?.();
+      if (!shouldApplyResponse()) return;
       if (dbId) {
         setHasConnectedDb(true);
-        if (onDatabaseAdd) onDatabaseAdd();
         dbConfigExtraExtension
           ?.onSave(extraExtensionComponentState, db)
           .then(({ error }: { error: any }) => {
@@ -1140,6 +1485,8 @@ const DatabaseModal: FunctionComponent<DatabaseModalProps> = ({
         sshTunnelPrivateKeyPasswords,
         encryptedExtraSecrets,
         confirmedOverwrite,
+        false,
+        ignoreUnknownFields,
       );
       if (dbId) {
         if (onDatabaseAdd) onDatabaseAdd();
@@ -1153,19 +1500,20 @@ const DatabaseModal: FunctionComponent<DatabaseModalProps> = ({
     setLoading(false);
   };
 
+  /** Fetch only into the modal session that requested the database. */
+  const fetchDatabase = (id: number) => fetchResource(id, getResponseGuard());
+
   // Initialize
   const fetchDB = () => {
     if (isEditMode && databaseId) {
-      if (!dbLoading) {
-        fetchResource(databaseId).catch(e =>
-          addDangerToast(
-            t(
-              'Sorry there was an error fetching database information: %s',
-              e.message,
-            ),
+      fetchDatabase(databaseId).catch(e =>
+        addDangerToast(
+          t(
+            'Sorry there was an error fetching database information: %s',
+            e.message,
           ),
-        );
-      }
+        ),
+      );
     }
   };
 
@@ -1192,7 +1540,7 @@ const DatabaseModal: FunctionComponent<DatabaseModalProps> = ({
         // eslint-disable-next-line camelcase
         (db: DatabaseObject) => db.name === database_name,
       )[0];
-      if (!selectedDbModel) return;
+      if (!selectedDbModel) return false;
       const {
         engine,
         parameters,
@@ -1227,30 +1575,70 @@ const DatabaseModal: FunctionComponent<DatabaseModalProps> = ({
         setDB({ type: ActionType.AddTableCatalogSheet });
       }
     }
+    return true;
   };
+
+  const renderAddDatabaseAlert = () => {
+    const addDatabase = connectionAlert?.ADD_DATABASE;
+    return (
+      <Alert
+        showIcon
+        closable={false}
+        css={(theme: SupersetTheme) => antDAlertStyles(theme)}
+        type="info"
+        message={
+          addDatabase ? (
+            <>
+              {addDatabase.message}{' '}
+              <a
+                href={addDatabase.contact_link}
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                {addDatabase.contact_description_link}
+              </a>{' '}
+              {addDatabase.description}
+            </>
+          ) : (
+            <>
+              {t('Any database with a SQLAlchemy URI can be added.')}{' '}
+              <a
+                href={DOCUMENTATION_LINK}
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                {t('Learn how to connect a database driver')}
+              </a>
+            </>
+          )
+        }
+      />
+    );
+  };
+
+  const databaseOptions = () => [
+    ...(availableDbs?.databases || []).map(
+      (database: DatabaseForm, index: number) => ({
+        value: database.name,
+        label: database.name,
+        // lets a search for the backend name (e.g. "mssql") find it
+        engine: database.engine,
+        key: `database-${index}`,
+      }),
+    ),
+    { value: 'Other', label: t('Other'), key: 'Other' },
+  ];
 
   const renderAvailableSelector = () => (
     <div className="available">
-      <h4 className="available-label">
-        {t('Or choose from a list of other databases we support:')}
-      </h4>
-      <FormLabel className="control-label">
-        {t('Supported databases')}
-      </FormLabel>
+      <h4 className="available-label">{t('Or choose from all databases')}</h4>
       <Select
         className="available-select"
+        ariaLabel={t('Choose a database')}
         onChange={setDatabaseModel}
         placeholder={t('Choose a database...')}
-        options={[
-          ...(availableDbs?.databases || []).map(
-            (database: DatabaseForm, index: number) => ({
-              value: database.name,
-              label: database.name,
-              key: `database-${index}`,
-            }),
-          ),
-          { value: 'Other', label: t('Other'), key: 'Other' },
-        ]}
+        options={databaseOptions()}
+        optionFilterProps={['label', 'value', 'engine']}
         showSearch
         sortComparator={(a, b) => {
           // Always put "Other" at the end
@@ -1262,47 +1650,7 @@ const DatabaseModal: FunctionComponent<DatabaseModalProps> = ({
         getPopupContainer={() => document.body}
         dropdownStyle={{ maxHeight: 400, overflow: 'auto' }}
       />
-      <Alert
-        showIcon
-        closable={false}
-        css={(theme: SupersetTheme) => antDAlertStyles(theme)}
-        type="info"
-        message={
-          connectionAlert?.ADD_DATABASE?.message ||
-          t('Want to add a new database?')
-        }
-        description={
-          connectionAlert?.ADD_DATABASE ? (
-            <>
-              {t(
-                'Any databases that allow connections via SQL Alchemy URIs can be added. ',
-              )}
-              <a
-                href={connectionAlert?.ADD_DATABASE.contact_link}
-                target="_blank"
-                rel="noopener noreferrer"
-              >
-                {connectionAlert?.ADD_DATABASE.contact_description_link}
-              </a>{' '}
-              {connectionAlert?.ADD_DATABASE.description}
-            </>
-          ) : (
-            <>
-              {t(
-                'Any databases that allow connections via SQL Alchemy URIs can be added. Learn about how to connect a database driver ',
-              )}
-              <a
-                href={DOCUMENTATION_LINK}
-                target="_blank"
-                rel="noopener noreferrer"
-              >
-                {t('here')}
-              </a>
-              .
-            </>
-          )
-        }
-      />
+      {renderAddDatabaseAlert()}
     </div>
   );
 
@@ -1324,13 +1672,16 @@ const DatabaseModal: FunctionComponent<DatabaseModalProps> = ({
 
   const handleBackButtonOnFinish = () => {
     if (dbFetched) {
-      fetchResource(dbFetched.id as number);
+      fetchDatabase(dbFetched.id as number);
     }
     setShowCTAbtns(false);
     setEditNewDb(true);
   };
 
   const handleBackButtonOnConnect = () => {
+    databaseRequestGeneration.current += 1;
+    // An abandoned save cannot reach its own loading-state reset.
+    setLoading(false);
     handleClearValidationErrors();
     if (editNewDb) setHasConnectedDb(false);
     if (importingModal) setImportingModal(false);
@@ -1350,6 +1701,7 @@ const DatabaseModal: FunctionComponent<DatabaseModalProps> = ({
     }
     setDB({ type: ActionType.Reset });
     setFileList([]);
+    setLeftEngineShortcut(true);
   };
 
   const handleDisableOnImport = () => {
@@ -1362,6 +1714,7 @@ const DatabaseModal: FunctionComponent<DatabaseModalProps> = ({
     if (
       importLoading ||
       (alreadyExists.length && !confirmedOverwrite) ||
+      (unknownFields.length && !ignoreUnknownFields) ||
       (passwordsNeeded.length && JSON.stringify(passwords) === '{}') ||
       (sshPasswordNeeded.length &&
         JSON.stringify(sshTunnelPasswords) === '{}') ||
@@ -1398,7 +1751,7 @@ const DatabaseModal: FunctionComponent<DatabaseModalProps> = ({
                 !!(
                   !hasValidated ||
                   isValidating ||
-                  (validationErrors && Object.keys(validationErrors).length > 0)
+                  hasBlockingValidationErrors(validationErrors)
                 )
               }
             >
@@ -1410,7 +1763,11 @@ const DatabaseModal: FunctionComponent<DatabaseModalProps> = ({
 
       return (
         <>
-          <StyledFooterButton key="back" onClick={handleBackButtonOnFinish}>
+          <StyledFooterButton
+            key="back"
+            onClick={handleBackButtonOnFinish}
+            buttonStyle="secondary"
+          >
             {t('Back')}
           </StyledFooterButton>
           <StyledFooterButton
@@ -1430,7 +1787,11 @@ const DatabaseModal: FunctionComponent<DatabaseModalProps> = ({
     if (importingModal) {
       return (
         <>
-          <StyledFooterButton key="back" onClick={handleBackButtonOnConnect}>
+          <StyledFooterButton
+            key="back"
+            onClick={handleBackButtonOnConnect}
+            buttonStyle="secondary"
+          >
             {t('Back')}
           </StyledFooterButton>
           <StyledFooterButton
@@ -1446,7 +1807,15 @@ const DatabaseModal: FunctionComponent<DatabaseModalProps> = ({
       );
     }
 
-    return <></>;
+    return (
+      <StyledFooterButton
+        key="cancel"
+        onClick={onClose}
+        buttonStyle="secondary"
+      >
+        {t('Cancel')}
+      </StyledFooterButton>
+    );
   };
 
   const renderEditModalFooter = (db: Partial<DatabaseObject> | null) => (
@@ -1468,7 +1837,7 @@ const DatabaseModal: FunctionComponent<DatabaseModalProps> = ({
             : ''
         }
       >
-        {t('Finish')}
+        {t('Save')}
       </StyledFooterButton>
     </>
   );
@@ -1485,6 +1854,7 @@ const DatabaseModal: FunctionComponent<DatabaseModalProps> = ({
     if (
       !importLoading &&
       !alreadyExists.length &&
+      !unknownFields.length &&
       !passwordsNeeded.length &&
       !sshPasswordNeeded.length &&
       !sshPrivateKeyNeeded.length &&
@@ -1498,6 +1868,7 @@ const DatabaseModal: FunctionComponent<DatabaseModalProps> = ({
     }
   }, [
     alreadyExists,
+    unknownFields,
     passwordsNeeded,
     importLoading,
     importErrored,
@@ -1510,24 +1881,39 @@ const DatabaseModal: FunctionComponent<DatabaseModalProps> = ({
   useEffect(() => {
     if (show) {
       setTabKey(DEFAULT_TAB_KEY);
+    }
+    // Connecting a semantic layer never lists database engines.
+    if (show && !isSemanticLayer) {
       setLoading(true);
       getAvailableDbs();
     }
     if (databaseId && show) {
       fetchDB();
     }
-  }, [show, databaseId]);
+    return () => {
+      // Closing or switching targets invalidates outstanding connection requests.
+      databaseRequestGeneration.current += 1;
+    };
+  }, [show, databaseId, isSemanticLayer]);
 
   useEffect(() => {
-    if (dbFetched) {
+    if (
+      show &&
+      dbFetched &&
+      dbFetchedGeneration.current === databaseRequestGeneration.current &&
+      (!databaseId || dbFetched.id === databaseId)
+    ) {
       setDB({
         type: ActionType.Fetched,
+        isEditMode,
         payload: dbFetched,
       });
       // keep a copy of the name separate for display purposes
       // because it shouldn't change when the form is updated
       setDbName(dbFetched.database_name);
     }
+    // Apply resource changes only while open, including multi-step creates.
+    // Opening the modal must not reapply a cached record after onClose resets it.
   }, [dbFetched]);
 
   useEffect(() => {
@@ -1535,11 +1921,32 @@ const DatabaseModal: FunctionComponent<DatabaseModalProps> = ({
       setLoading(false);
     }
 
-    if (availableDbs && dbEngine) {
-      // set model if passed into props
-      setDatabaseModel(dbEngine);
+    // Set the model passed in props; an engine that isn't available leaves
+    // the shortcut so the picker loads normally.
+    if (availableDbs && engineShortcut && !setDatabaseModel(dbEngine)) {
+      setLeftEngineShortcut(true);
     }
   }, [availableDbs]);
+
+  // Bring the connection alert into view each time a failure is reported,
+  // once its tab is showing: saving from Advanced switches to Basic, where the
+  // alert may already be rendered, or sit below the visible part of a long
+  // form. The next frame lets the tab pane finish showing (it animates in).
+  // Switching tabs by hand later leaves the scroll position alone.
+  const errorAlertRef = useRef<HTMLDivElement>(null);
+  const revealRequested = useRef(false);
+  useEffect(() => {
+    revealRequested.current = true;
+  }, [validationErrors, dbErrors]);
+  useEffect(() => {
+    if (!revealRequested.current) return undefined;
+    if (useTabLayout && tabKey !== TABS_KEYS.BASIC) return undefined;
+    const frame = requestAnimationFrame(() => {
+      revealRequested.current = false;
+      errorAlertRef.current?.scrollIntoView?.({ block: 'nearest' });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [validationErrors, dbErrors, tabKey, useTabLayout]);
 
   // This forces the modal to scroll until the importing filename is in view
   useEffect(() => {
@@ -1570,6 +1977,8 @@ const DatabaseModal: FunctionComponent<DatabaseModalProps> = ({
     setEncryptedExtraFields([...encryptedExtraFieldsNeeded]);
   }, [encryptedExtraFieldsNeeded]);
 
+  useImportWarningsToast(importWarnings);
+
   useEffect(() => {
     if (db?.parameters?.ssh !== undefined) {
       setUseSSHTunneling(db.parameters.ssh);
@@ -1588,6 +1997,7 @@ const DatabaseModal: FunctionComponent<DatabaseModalProps> = ({
     setSSHTunnelPrivateKeys({});
     setSSHTunnelPrivateKeyPasswords({});
     setEncryptedExtraSecrets({});
+    setIgnoreUnknownFields(false);
     setImportingModal(true);
     setFileList([
       {
@@ -1635,10 +2045,7 @@ const DatabaseModal: FunctionComponent<DatabaseModalProps> = ({
             css={(theme: SupersetTheme) => antDAlertStyles(theme)}
             type="info"
             showIcon
-            message="Database passwords"
-            description={t(
-              `The passwords for the databases below are needed in order to import them.`,
-            )}
+            message={t('Enter the database passwords to import them.')}
           />
         </StyledAlertMargin>
         {passwordFields?.indexOf(database) >= 0 && (
@@ -1731,9 +2138,8 @@ const DatabaseModal: FunctionComponent<DatabaseModalProps> = ({
             css={(theme: SupersetTheme) => antDAlertStyles(theme)}
             type="info"
             showIcon
-            message={t('Encrypted extra fields')}
-            description={t(
-              `The following fields contain sensitive information that was masked during export. Please provide the values to import this database.`,
+            message={t(
+              'Enter the values that were masked on export to import this database.',
             )}
           />
         </StyledAlertMargin>
@@ -1743,7 +2149,8 @@ const DatabaseModal: FunctionComponent<DatabaseModalProps> = ({
             id={`encrypted_extra_${field.path}`}
             name={`encrypted_extra_${field.path}`}
             required
-            visibilityToggle
+            visibilityToggle={!isPrivateKeyField(field.path)}
+            renderAsTextArea={isPrivateKeyField(field.path)}
             value={encryptedExtraSecrets[fileName]?.[field.path] || ''}
             onChange={(event: ChangeEvent<HTMLInputElement>) =>
               setEncryptedExtraSecrets({
@@ -1769,7 +2176,13 @@ const DatabaseModal: FunctionComponent<DatabaseModalProps> = ({
 
     return (
       <StyledAlertMargin>
-        <ErrorAlert message={importingErrorMessage} />
+        <Alert
+          type="error"
+          role="alert"
+          showIcon
+          closable={false}
+          message={importingErrorMessage}
+        />
       </StyledAlertMargin>
     );
   };
@@ -1777,6 +2190,20 @@ const DatabaseModal: FunctionComponent<DatabaseModalProps> = ({
   const confirmOverwrite = (event: ChangeEvent<HTMLInputElement>) => {
     const targetValue = (event.currentTarget?.value as string) ?? '';
     setConfirmedOverwrite(targetValue.toUpperCase() === t('OVERWRITE'));
+  };
+
+  const unknownFieldsField = () => {
+    if (!unknownFields.length) return null;
+
+    return (
+      <StyledAlertMargin>
+        <ImportUnknownFields
+          unknownFields={unknownFields}
+          ignoreUnknownFields={ignoreUnknownFields}
+          onIgnoreUnknownFieldsChange={setIgnoreUnknownFields}
+        />
+      </StyledAlertMargin>
+    );
   };
 
   const confirmOverwriteField = () => {
@@ -1790,9 +2217,8 @@ const DatabaseModal: FunctionComponent<DatabaseModalProps> = ({
             css={(theme: SupersetTheme) => antdWarningAlertStyles(theme)}
             type="warning"
             showIcon
-            message=""
-            description={t(
-              'You are importing one or more databases that already exist. Overwriting might cause you to lose some of your work. Are you sure you want to overwrite?',
+            message={t(
+              'These databases already exist. Overwriting them may lose some of your work.',
             )}
           />
         </StyledAlertMargin>
@@ -1813,36 +2239,10 @@ const DatabaseModal: FunctionComponent<DatabaseModalProps> = ({
 
   const tabChange = (key: string) => setTabKey(key);
 
-  const renderStepTwoAlert = () => {
-    const { hostname } = window.location;
-    let ipAlert = connectionAlert?.REGIONAL_IPS?.default || '';
-    const regionalIPs = connectionAlert?.REGIONAL_IPS || {};
-    Object.entries(regionalIPs).forEach(([ipRegion, ipRange]) => {
-      const regex = new RegExp(ipRegion);
-      if (hostname.match(regex)) ipAlert = ipRange;
-    });
-    return (
-      db?.engine && (
-        <StyledAlertMargin>
-          <Alert
-            closable={false}
-            css={(theme: SupersetTheme) => antDAlertStyles(theme)}
-            type="info"
-            showIcon
-            message={
-              engineSpecificAlertMapping[
-                db.engine as keyof typeof engineSpecificAlertMapping
-              ]?.message || connectionAlert?.DEFAULT?.message
-            }
-            description={
-              engineSpecificAlertMapping[
-                db.engine as keyof typeof engineSpecificAlertMapping
-              ]?.description || connectionAlert?.DEFAULT?.description + ipAlert
-            }
-          />
-        </StyledAlertMargin>
-      )
-    );
+  const goToSecureExtra = () => {
+    setTabKey(TABS_KEYS.ADVANCED);
+    setSecureExtraFocusRequest(request => request + 1);
+    setSecureExtraFocusPending(true);
   };
 
   // eslint-disable-next-line consistent-return
@@ -1855,24 +2255,56 @@ const DatabaseModal: FunctionComponent<DatabaseModalProps> = ({
           : typeof dbErrors === 'string'
             ? [dbErrors]
             : [];
-    } else if (
-      !isEmpty(validationErrors) &&
-      validationErrors?.error_type === 'GENERIC_DB_ENGINE_ERROR'
-    ) {
+    } else if (validationErrors?.error_type) {
       alertErrors = [
         validationErrors?.description || validationErrors?.message,
       ];
     }
     if (alertErrors.length) {
+      const name = dbModel.name || db?.database_name;
+      const rawReason = alertErrors[0] || validationErrors?.description || '';
+      const reason =
+        typeof rawReason === 'string' ? driverMessage(rawReason) : rawReason;
+      // The server refused to reuse a stored credential, so nothing was tried.
+      const credential = isEmpty(dbErrors)
+        ? validationErrors?.credential_required
+        : undefined;
+      if (credential) {
+        return (
+          <ErrorAlertContainer ref={errorAlertRef}>
+            <Alert
+              type="error"
+              role="alert"
+              showIcon
+              closable={false}
+              message={
+                credential === 'access_token'
+                  ? t('Re-enter the access token to test this connection')
+                  : t('Re-enter the password to test this connection')
+              }
+              description={reason}
+            />
+          </ErrorAlertContainer>
+        );
+      }
       return (
-        <ErrorAlertContainer>
-          <ErrorMessageWithStackTrace
-            title={t('Database Creation Error')}
-            subtitle={t('We are unable to connect to your database.')}
-            descriptionDetails={
-              alertErrors?.[0] || validationErrors?.description
+        <ErrorAlertContainer ref={errorAlertRef}>
+          <Alert
+            type="error"
+            role="alert"
+            showIcon
+            closable={false}
+            message={
+              // Two whole sentences, so no translated fragment is nested.
+              name
+                ? t("Couldn't connect to %(name)s: %(reason)s", {
+                    name,
+                    reason,
+                  })
+                : t("Couldn't connect to the database: %(reason)s", {
+                    reason,
+                  })
             }
-            copyText={validationErrors?.description}
           />
         </ErrorAlertContainer>
       );
@@ -1882,7 +2314,7 @@ const DatabaseModal: FunctionComponent<DatabaseModalProps> = ({
 
   const fetchAndSetDB = () => {
     setLoading(true);
-    fetchResource(dbFetched?.id as number).then(r => {
+    fetchDatabase(dbFetched?.id as number).then(r => {
       setItem(LocalStorageKeys.Database, r);
     });
   };
@@ -2042,9 +2474,76 @@ const DatabaseModal: FunctionComponent<DatabaseModalProps> = ({
     return renderDatabaseConnectionForm();
   };
 
+  if (connectsSemanticLayers && semanticSteps.active) {
+    const editing = !!semanticLayerUuid;
+    return (
+      <Modal
+        css={(theme: SupersetTheme) => [
+          ...(semanticSteps.advanced ? [antDTabsStyles] : []),
+          antDModalNoPaddingStyles,
+          antDModalStyles(theme),
+          formHelperStyles(theme),
+          formStyles(theme),
+        ]}
+        name="database"
+        data-test="database-modal"
+        onHide={onClose}
+        width="500px"
+        centered
+        show={show}
+        title={
+          <ModalTitleWithIcon
+            isEditMode={editing}
+            title={semanticSteps.title}
+            icon={
+              editing ? (
+                <Icons.EditOutlined iconSize="l" />
+              ) : (
+                <Icons.InsertRowAboveOutlined iconSize="l" />
+              )
+            }
+          />
+        }
+        footer={semanticSteps.footer}
+        maskClosable={false}
+      >
+        {semanticSteps.advanced ? (
+          <>
+            <StyledStickyHeader>
+              <TabHeader>{semanticSteps.header}</TabHeader>
+            </StyledStickyHeader>
+            <TabsStyled
+              activeKey={tabKey}
+              onTabClick={tabChange}
+              animated={{ inkBar: true, tabPane: true }}
+              items={[
+                {
+                  key: TABS_KEYS.BASIC,
+                  label: <span>{t('Basic')}</span>,
+                  children: semanticSteps.body,
+                },
+                {
+                  key: TABS_KEYS.ADVANCED,
+                  label: <span>{t('Advanced')}</span>,
+                  children: semanticSteps.advanced,
+                },
+              ]}
+            />
+          </>
+        ) : (
+          <>
+            {semanticSteps.header}
+            {semanticSteps.body}
+          </>
+        )}
+      </Modal>
+    );
+  }
+
   if (
     fileList.length > 0 &&
     (alreadyExists.length ||
+      unknownFields.length ||
       passwordFields.length ||
       sshTunnelPasswordFields.length ||
       sshTunnelPrivateKeyFields.length ||
@@ -2085,6 +2584,7 @@ const DatabaseModal: FunctionComponent<DatabaseModalProps> = ({
           isLoading={isLoading}
           useSqlAlchemyForm={useSqlAlchemyForm}
         />
+        {unknownFieldsField()}
         {confirmOverwriteField()}
         {importingErrorAlert()}
         {passwordNeededField()}
@@ -2141,6 +2641,15 @@ const DatabaseModal: FunctionComponent<DatabaseModalProps> = ({
           />
         </TabHeader>
       </StyledStickyHeader>
+      <StoredSecretExpiryAlert
+        isEditMode={isEditMode}
+        sensitiveFields={
+          db?.engine_information?.encrypted_extra_sensitive_fields
+        }
+        expirations={db?.engine_information?.encrypted_extra_expirations}
+        replacedSecrets={replacedSecrets}
+        onGoToSecureExtra={goToSecureExtra}
+      />
       <TabsStyled
         defaultActiveKey={DEFAULT_TAB_KEY}
         activeKey={tabKey}
@@ -2161,7 +2670,8 @@ const DatabaseModal: FunctionComponent<DatabaseModalProps> = ({
                       }: {
                         target: HTMLInputElement;
                       }) => {
-                        setHasValidated(false);
+                        // also drops a failed Test connection's reason
+                        handleClearValidationErrors();
                         onChange(ActionType.InputChange, {
                           type: target.type,
                           name: target.name,
@@ -2187,7 +2697,8 @@ const DatabaseModal: FunctionComponent<DatabaseModalProps> = ({
                       <div css={(theme: SupersetTheme) => infoTooltip(theme)}>
                         <Button
                           buttonStyle="link"
-                          onClick={() =>
+                          onClick={() => {
+                            handleClearValidationErrors();
                             setDB({
                               type: ActionType.ConfigMethodChange,
                               payload: {
@@ -2195,9 +2706,12 @@ const DatabaseModal: FunctionComponent<DatabaseModalProps> = ({
                                 configuration_method:
                                   ConfigurationMethod.DynamicForm,
                                 engine: db?.engine,
+                                driver: db?.driver,
+                                sqlalchemy_uri_placeholder:
+                                  db?.sqlalchemy_uri_placeholder,
                               },
-                            })
-                          }
+                            });
+                          }}
                           css={theme => alchemyButtonLinkStyles(theme)}
                         >
                           {t(
@@ -2215,33 +2729,6 @@ const DatabaseModal: FunctionComponent<DatabaseModalProps> = ({
                 ) : (
                   renderDatabaseConnectionForm()
                 )}
-                {!isEditMode && (
-                  <StyledAlertMargin>
-                    <Alert
-                      closable={false}
-                      css={(theme: SupersetTheme) => antDAlertStyles(theme)}
-                      message={t('Additional fields may be required')}
-                      showIcon
-                      description={
-                        <>
-                          {t(
-                            'Select databases require additional fields to be completed in the Advanced tab to successfully connect the database. Learn what requirements your databases has ',
-                          )}
-                          <a
-                            href={DOCUMENTATION_LINK}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="additional-fields-alert-description"
-                          >
-                            {t('here')}
-                          </a>
-                          .
-                        </>
-                      }
-                      type="info"
-                    />
-                  </StyledAlertMargin>
-                )}
                 {showDBError && errorAlert()}
               </>
             ),
@@ -2253,6 +2740,12 @@ const DatabaseModal: FunctionComponent<DatabaseModalProps> = ({
               <ExtraOptions
                 extraExtension={dbConfigExtraExtension}
                 db={db as DatabaseObject}
+                secretsGeneration={secretsGeneration}
+                replacedSecrets={replacedSecrets}
+                focusSecureExtra={
+                  secureExtraFocusPending ? secureExtraFocusRequest : 0
+                }
+                onSecureExtraFocused={onSecureExtraFocused}
                 onInputChange={(e: CheckboxChangeEvent) => {
                   const { target } = e;
                   handleChangeWithValidation(ActionType.InputChange, {
@@ -2311,7 +2804,13 @@ const DatabaseModal: FunctionComponent<DatabaseModalProps> = ({
       show={show}
       title={
         <ModalTitleWithIcon
-          title={t('Connect a database')}
+          title={
+            isSharedPicker && !db
+              ? t('Connect data')
+              : isSemanticLayer
+                ? semanticSteps.title
+                : t('Connect a database')
+          }
           icon={<Icons.InsertRowAboveOutlined />}
         />
       }
@@ -2335,10 +2834,14 @@ const DatabaseModal: FunctionComponent<DatabaseModalProps> = ({
         </>
       ) : (
         <>
-          {/* Dynamic Form Step 1 */}
-          {!isLoading &&
+          {/* Keep step 2 mounted while saving so field mount effects do not
+              clear entered credentials or a failed connection's error. */}
+          {(!isLoading || (db && !hasConnectedDb)) &&
+            !awaitingInitialType &&
             (!db ? (
-              <SelectDatabaseStyles>
+              <SelectDatabaseStyles
+                className={isSharedPicker ? 'shared-picker' : undefined}
+              >
                 <ModalHeader
                   isLoading={isLoading}
                   isEditMode={isEditMode}
@@ -2347,35 +2850,89 @@ const DatabaseModal: FunctionComponent<DatabaseModalProps> = ({
                   db={db}
                   dbName={dbName}
                   dbModel={dbModel}
+                  pickerTitle={
+                    isSharedPicker
+                      ? t('Select a database or semantic layer to connect')
+                      : isSemanticLayer
+                        ? t('Select a semantic layer to connect')
+                        : undefined
+                  }
                 />
-                {renderPreferredSelector()}
-                {renderAvailableSelector()}
-                <StyledUploadWrapper>
-                  <Upload
-                    name="databaseFile"
-                    id="databaseFile"
-                    data-test="database-file-input"
-                    accept=".yaml,.json,.yml,.zip"
-                    fileList={fileList}
-                    customRequest={() => {}}
-                    onChange={onDbImport}
-                    onRemove={removeFile}
-                  >
-                    <Button
-                      data-test="import-database-btn"
-                      buttonStyle="link"
-                      css={importDbButtonLinkStyles}
-                    >
-                      {t('Import database from file')}
-                    </Button>
-                  </Upload>
-                </StyledUploadWrapper>
+                {isSemanticLayer ? (
+                  semanticLayerPicker
+                ) : (
+                  <>
+                    {isSharedPicker && (
+                      <h4 className="connection-section">{t('Databases')}</h4>
+                    )}
+                    {availableDbsFailed ? (
+                      <Flex
+                        className="available"
+                        vertical
+                        gap="small"
+                        align="flex-start"
+                      >
+                        <Alert
+                          type="error"
+                          role="alert"
+                          showIcon
+                          closable={false}
+                          message={t(
+                            'Unable to load databases. Try again or ask your administrator for help.',
+                          )}
+                        />
+                        <Button
+                          buttonStyle="secondary"
+                          onClick={() => {
+                            setLoading(true);
+                            getAvailableDbs();
+                          }}
+                        >
+                          {t('Try again')}
+                        </Button>
+                      </Flex>
+                    ) : (
+                      renderPreferredSelector()
+                    )}
+                    {/* Featured choices of both kinds come before the full
+                        database list, so semantic layers show without scrolling. */}
+                    {isSharedPicker && (
+                      <>
+                        <h4 className="connection-section">
+                          {t('Semantic layers')}
+                        </h4>
+                        {semanticLayerPicker}
+                      </>
+                    )}
+                    {!availableDbsFailed && renderAvailableSelector()}
+                    <StyledUploadWrapper>
+                      <Upload
+                        name="databaseFile"
+                        id="databaseFile"
+                        data-test="database-file-input"
+                        accept=".yaml,.json,.yml,.zip"
+                        fileList={fileList}
+                        customRequest={() => {}}
+                        onChange={onDbImport}
+                        onRemove={removeFile}
+                      >
+                        <Button
+                          data-test="import-database-btn"
+                          buttonStyle="link"
+                          css={importDbButtonLinkStyles}
+                        >
+                          {t('Import database from file')}
+                        </Button>
+                      </Upload>
+                    </StyledUploadWrapper>
+                  </>
+                )}
                 {importingErrorAlert()}
               </SelectDatabaseStyles>
             ) : (
               <>
                 <ModalHeader
-                  isLoading={isLoading}
+                  isLoading={false}
                   isEditMode={isEditMode}
                   useSqlAlchemyForm={useSqlAlchemyForm}
                   hasConnectedDb={hasConnectedDb}
@@ -2383,7 +2940,7 @@ const DatabaseModal: FunctionComponent<DatabaseModalProps> = ({
                   dbName={dbName}
                   dbModel={dbModel}
                 />
-                {hasAlert && renderStepTwoAlert()}
+                {hasAlert && <NetworkAccessNote />}
                 {renderDatabaseConnectionForm()}
                 <div css={(theme: SupersetTheme) => infoTooltip(theme)}>
                   {dbModel.engine !== Engines.GSheet && (
@@ -2397,6 +2954,9 @@ const DatabaseModal: FunctionComponent<DatabaseModalProps> = ({
                             type: ActionType.ConfigMethodChange,
                             payload: {
                               engine: db.engine,
+                              driver: db.driver,
+                              sqlalchemy_uri_placeholder:
+                                db.sqlalchemy_uri_placeholder,
                               configuration_method:
                                 ConfigurationMethod.SqlalchemyUri,
                               database_name: db.database_name,
@@ -2423,7 +2983,7 @@ const DatabaseModal: FunctionComponent<DatabaseModalProps> = ({
             ))}
         </>
       )}
-      {isLoading && <Loading />}
+      {(isLoading || awaitingInitialType) && <Loading />}
     </Modal>
   );
 };

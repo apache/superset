@@ -44,7 +44,12 @@ const PanelToolbar = ({
     () =>
       primaryItems
         .map(item => {
-          const command = commands.getCommand(item.command)!;
+          // A menu item is a page item or a command item. A toolbar runs
+          // commands, so a page item here has nothing to run and is skipped
+          // rather than resolved to `undefined`.
+          const command = item.command
+            ? commands.getCommand(item.command)
+            : undefined;
           if (!command?.icon) {
             return null;
           }
@@ -74,7 +79,12 @@ const PanelToolbar = ({
     () =>
       secondaryItems
         .map(item => {
-          const command = commands.getCommand(item.command)!;
+          // A menu item is a page item or a command item. A toolbar runs
+          // commands, so a page item here has nothing to run and is skipped
+          // rather than resolved to `undefined`.
+          const command = item.command
+            ? commands.getCommand(item.command)
+            : undefined;
           if (!command) {
             return null;
           }
@@ -115,6 +125,19 @@ const PanelToolbar = ({
     }
   `;
 
+  // A plain element, not a nested component: creating it inline in
+  // `popupRender` would remount the menu on every render (see #45312).
+  const secondaryMenu = (
+    <Menu
+      css={css`
+        & .ant-dropdown-menu-title-content > div {
+          gap: ${theme.sizeUnit * 4}px;
+        }
+      `}
+      items={secondaryActions}
+    />
+  );
+
   return (
     <div css={toolbarStyles}>
       {hasPrimaryActions && (
@@ -125,19 +148,7 @@ const PanelToolbar = ({
       )}
       {hasPrimaryActions && hasSecondaryActions && <Divider type="vertical" />}
       {hasSecondaryActions && (
-        <Dropdown
-          popupRender={() => (
-            <Menu
-              css={css`
-                & .ant-dropdown-menu-title-content > div {
-                  gap: ${theme.sizeUnit * 4}px;
-                }
-              `}
-              items={secondaryActions}
-            />
-          )}
-          trigger={['click']}
-        >
+        <Dropdown popupRender={() => secondaryMenu} trigger={['click']}>
           <Button
             showMarginRight={false}
             color="default"

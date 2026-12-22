@@ -159,12 +159,13 @@ const HorizontalFormItem = styled(FormItem)`
   .select-container {
     width: 100%;
   }
-
-  .ant-select-dropdown {
-    min-width: 200px !important;
-    max-width: 400px !important;
-  }
 `;
+
+// The popup portals to document.body (out of HorizontalFormItem's styled
+// scope), so its width constraints ride along as inline popup styles.
+const HORIZONTAL_POPUP_STYLES = {
+  popup: { root: { minWidth: 200, maxWidth: 400 } },
+};
 
 const ToolTipContainer = styled.div`
   font-size: ${({ theme }) => theme.fontSize}px;
@@ -292,8 +293,8 @@ const GroupByFilterCard: FC<GroupByFilterCardProps> = ({
   const theme = useTheme();
   const dataset = customizationItem.targets?.[0]?.datasetId;
   // Semantic views and regular datasets have independent id sequences —
-  // the persisted type is what disambiguates a colliding numeric id
-  // (sc-111089). Absent type means a regular dataset.
+  // the persisted type is what disambiguates a colliding numeric id.
+  // Absent type means a regular dataset.
   const datasourceType = customizationItem.targets?.[0]?.datasourceType;
   const [filterTitleRef, , titleElementsTruncated] = useTruncation();
 
@@ -467,7 +468,7 @@ const GroupByFilterCard: FC<GroupByFilterCardProps> = ({
       // Preserve datasourceType (and datasetId) when rebuilding the
       // target: dropping the type here would silently degrade a
       // semantic-view binding to the colliding regular dataset on the
-      // next resolution (sc-111089 review finding).
+      // next resolution.
       const targets: [Partial<NativeFilterTarget>] = columnValue
         ? ([
             {
@@ -526,7 +527,7 @@ const GroupByFilterCard: FC<GroupByFilterCardProps> = ({
   // The previous fetch effect listed a `dependencies` aggregation of other
   // filters' extraFormData in its dep array, but the request never used it —
   // dead coupling that only triggered no-op refetches (removed with the
-  // move to useDisplayControlDatasource; sc-111089 review).
+  // move to useDisplayControlDatasource).
 
   const displayTitle = columnDisplayName;
 
@@ -628,7 +629,8 @@ const GroupByFilterCard: FC<GroupByFilterCardProps> = ({
                   .includes(input.toLowerCase())
               }
               sortComparator={sortComparator}
-              getPopupContainer={triggerNode => triggerNode.parentNode}
+              getPopupContainer={() => document.body}
+              styles={HORIZONTAL_POPUP_STYLES}
               oneLine={isHorizontalLayout}
               className="select-container"
               loading={loading}

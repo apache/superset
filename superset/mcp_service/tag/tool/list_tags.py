@@ -37,6 +37,7 @@ from superset.mcp_service.tag.schemas import (
     TagInfo,
     TagList,
 )
+from superset.mcp_service.utils.tool_errors import report_tool_error
 
 logger = logging.getLogger(__name__)
 
@@ -74,8 +75,10 @@ async def list_tags(
 
     Returns tag metadata including name, type, and description.
 
-    Tag types: custom (user-created), type (implicit by object type),
-    editor (implicit by editorship), favorited_by (implicit by favorites).
+    Tag types: custom (user-created), plus legacy implicit types no longer
+    generated for new objects -- type (by object type), editor (by
+    editorship), favorited_by (by favorites) -- kept for tags created before
+    Superset stopped auto-generating them.
 
     Sortable columns for order_column: id, name, changed_on, created_on
     """
@@ -151,8 +154,11 @@ async def list_tags(
             )
 
     except Exception as e:
-        await ctx.error(
-            "Tag listing failed: page=%s, page_size=%s, error=%s, error_type=%s"
-            % (request.page, request.page_size, str(e), type(e).__name__)
+        await report_tool_error(
+            ctx,
+            "Failed to list tags",
+            e,
+            page=request.page,
+            page_size=request.page_size,
         )
         raise

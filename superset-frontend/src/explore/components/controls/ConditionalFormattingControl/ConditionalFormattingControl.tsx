@@ -16,10 +16,9 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { t } from '@apache-superset/core/translation';
 import { styled, css } from '@apache-superset/core/theme';
-import { Comparator } from '@superset-ui/chart-controls';
 import { Icons } from '@superset-ui/core/components/Icons';
 import ControlHeader from 'src/explore/components/ControlHeader';
 import { FormattingPopover } from './FormattingPopover';
@@ -27,6 +26,7 @@ import {
   ConditionalFormattingConfig,
   ConditionalFormattingControlProps,
 } from './types';
+import { createLabel, pruneInvalidConditions } from './utils';
 import {
   AddControlLabel,
   CaretContainer,
@@ -64,6 +64,11 @@ export const CloseButton = styled.button`
     outline: none;
     border-bottom-left-radius: 3px;
     border-top-left-radius: 3px;
+
+    &:focus-visible {
+      outline: 2px solid ${theme.colorPrimary};
+      outline-offset: -2px;
+    }
   `}
 `;
 
@@ -77,28 +82,32 @@ const ConditionalFormattingControl = ({
   allColumns,
   metricOnly,
   serverPagination,
+  allowAdditionalCondition,
   ...props
 }: ConditionalFormattingControlProps) => {
   const [conditionalFormattingConfigs, setConditionalFormattingConfigs] =
     useState<ConditionalFormattingConfig[]>(value ?? []);
+  // Report formatters only once they differ from what the control mounted
+  // with. Echoing the mounted value back would make an untouched chart look
+  // edited (e.g. writing [] in version history), and a stale echo could
+  // overwrite a value the parent supplies later.
+  const initialConfigs = useRef(conditionalFormattingConfigs);
+  const isUntouched = conditionalFormattingConfigs === initialConfigs.current;
 
   useEffect(() => {
-    if (onChange) {
+    if (onChange && !isUntouched) {
       onChange(conditionalFormattingConfigs);
     }
-  }, [conditionalFormattingConfigs, onChange]);
+  }, [conditionalFormattingConfigs, isUntouched, onChange]);
 
   useEffect(() => {
     if (removeIrrelevantConditions) {
-      // remove formatter when corresponding column is removed from controls
-      const newFormattingConfigs = conditionalFormattingConfigs.filter(config =>
-        columnOptions.some((option: any) => option?.value === config?.column),
+      const pruned = pruneInvalidConditions(
+        conditionalFormattingConfigs,
+        columnOptions,
       );
-      if (
-        newFormattingConfigs.length !== conditionalFormattingConfigs.length &&
-        removeIrrelevantConditions
-      ) {
-        setConditionalFormattingConfigs(newFormattingConfigs);
+      if (pruned !== conditionalFormattingConfigs) {
+        setConditionalFormattingConfigs(pruned);
       }
     }
   }, [conditionalFormattingConfigs, columnOptions, removeIrrelevantConditions]);
@@ -117,35 +126,6 @@ const ConditionalFormattingControl = ({
     const newConfigs = [...conditionalFormattingConfigs];
     newConfigs.splice(index, 1, newConfig);
     setConditionalFormattingConfigs(newConfigs);
-  };
-
-  const createLabel = ({
-    column,
-    operator,
-    targetValue,
-    targetValueLeft,
-    targetValueRight,
-  }: ConditionalFormattingConfig) => {
-    const columnName = (column && verboseMap?.[column]) ?? column;
-    switch (operator) {
-      case Comparator.None:
-        return `${columnName}`;
-      case Comparator.Between:
-        return `${targetValueLeft} ${Comparator.LessThan} ${columnName} ${Comparator.LessThan} ${targetValueRight}`;
-      case Comparator.BetweenOrEqual:
-        return `${targetValueLeft} ${Comparator.LessOrEqual} ${columnName} ${Comparator.LessOrEqual} ${targetValueRight}`;
-      case Comparator.BetweenOrLeftEqual:
-        return `${targetValueLeft} ${Comparator.LessOrEqual} ${columnName} ${Comparator.LessThan} ${targetValueRight}`;
-      case Comparator.BetweenOrRightEqual:
-        return `${targetValueLeft} ${Comparator.LessThan} ${columnName} ${Comparator.LessOrEqual} ${targetValueRight}`;
-      case Comparator.IsTrue:
-      case Comparator.IsFalse:
-      case Comparator.IsNull:
-      case Comparator.IsNotNull:
-        return `${columnName} ${operator}`;
-      default:
-        return `${columnName} ${operator} ${targetValue}`;
-    }
   };
 
   return (
@@ -169,9 +149,10 @@ const ConditionalFormattingControl = ({
               allColumns={allColumns}
               metricOnly={metricOnly}
               serverPagination={serverPagination}
+              allowAdditionalCondition={allowAdditionalCondition}
             >
               <OptionControlContainer withCaret>
-                <Label>{createLabel(config)}</Label>
+                <Label>{createLabel(config, verboseMap)}</Label>
                 <CaretContainer>
                   <Icons.RightOutlined iconSize="m" />
                 </CaretContainer>
@@ -188,6 +169,7 @@ const ConditionalFormattingControl = ({
           allColumns={allColumns}
           metricOnly={metricOnly}
           serverPagination={serverPagination}
+          allowAdditionalCondition={allowAdditionalCondition}
         >
           <AddControlLabel>
             <Icons.PlusOutlined

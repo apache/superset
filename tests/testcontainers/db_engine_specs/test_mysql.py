@@ -47,6 +47,7 @@ and hide behind it.
 
 import tempfile
 from collections.abc import Iterator
+from datetime import datetime
 from typing import Any
 
 import pytest
@@ -150,6 +151,94 @@ def test_get_columns_maps_native_types(engine: Engine) -> None:
         assert isinstance(spec.sqla_type, Integer)
 
 
+@pytest.mark.parametrize(
+    "pdf,value,expected",
+    [
+        ("epoch_ms", -1, datetime(1969, 12, 31, 23, 59, 59, 999000)),
+        ("epoch_ms", -1500, datetime(1969, 12, 31, 23, 59, 58, 500000)),
+        ("epoch_ms", -86400001, datetime(1969, 12, 30, 23, 59, 59, 999000)),
+        ("epoch_ms", 0, datetime(1970, 1, 1)),
+        ("epoch_ms", 1500, datetime(1970, 1, 1, 0, 0, 1, 500000)),
+        ("epoch_ms", 1700000000123, datetime(2023, 11, 14, 22, 13, 20, 123000)),
+        ("epoch_us", -1500999, datetime(1969, 12, 31, 23, 59, 58, 499001)),
+        ("epoch_us", 1500999, datetime(1970, 1, 1, 0, 0, 1, 500999)),
+    ],
+)
+def test_epoch_templates_convert_values_before_the_epoch(
+    engine: Engine, pdf: str, value: int, expected: datetime
+) -> None:
+    """
+    ``FROM_UNIXTIME`` returns NULL for negative values, so the generic
+    ``from_unixtime(({col}/1000))`` gave NULL for every pre-1970 millisecond
+    epoch. The epoch_ms template (which the default epoch_us template routes
+    through) converts them on a real BIGINT column.
+    """
+    template = getattr(MySQLEngineSpec, f"{pdf}_to_dttm")()
+    sql = (
+        f"SELECT {template.format(col='v')} "  # noqa: S608
+        f"FROM (SELECT CAST({value} AS SIGNED) AS v) AS t"
+    )
+    with engine.connect() as conn:
+        conn.execute(text("SET time_zone = '+00:00'"))
+        assert conn.execute(text(sql)).scalar() == expected
+
+
+@pytest.mark.parametrize(
+    "cast,value,expected",
+    [
+        # ``0 * 1000 - 1000000`` on BIGINT UNSIGNED raised ERROR 1690.
+        ("UNSIGNED", 0, datetime(1970, 1, 1)),
+        ("UNSIGNED", 1500, datetime(1970, 1, 1, 0, 0, 1, 500000)),
+        # ``v * 1000`` overflowed BIGINT (ERROR 1690); out of DATETIME range,
+        # so NULL instead of a failed query.
+        ("SIGNED", -9223372036854776, None),
+        ("SIGNED", -9223372036854775808, None),
+        ("SIGNED", -62135596800000, datetime(1, 1, 1)),
+        ("DECIMAL(20, 1)", -1500.5, datetime(1969, 12, 31, 23, 59, 58, 499500)),
+    ],
+)
+def test_epoch_ms_template_handles_unsigned_and_extreme_values(
+    engine: Engine, cast: str, value: float, expected: datetime | None
+) -> None:
+    """
+    The pre-epoch branch scales a DECIMAL copy of the value, so neither an
+    unsigned zero nor a very negative BIGINT fails the whole query.
+    """
+    template = MySQLEngineSpec.epoch_ms_to_dttm()
+    sql = (
+        f"SELECT {template.format(col='v')} "  # noqa: S608
+        f"FROM (SELECT CAST({value} AS {cast}) AS v) AS t"
+    )
+    with engine.connect() as conn:
+        conn.execute(text("SET time_zone = '+00:00'"))
+        assert conn.execute(text(sql)).scalar() == expected
+
+
+@pytest.mark.parametrize(
+    "value,expected",
+    [
+        (-1, datetime(1970, 1, 1, 4, 59, 59, 999000)),
+        (0, datetime(1970, 1, 1, 5, 0, 0)),
+        (1, datetime(1970, 1, 1, 5, 0, 0, 1000)),
+    ],
+)
+def test_epoch_ms_template_follows_a_non_utc_session_time_zone(
+    engine: Engine, value: int, expected: datetime
+) -> None:
+    """
+    Both branches of the epoch_ms template convert to the session time zone,
+    so values on either side of the epoch stay contiguous.
+    """
+    template = MySQLEngineSpec.epoch_ms_to_dttm()
+    sql = (
+        f"SELECT {template.format(col='v')} "  # noqa: S608
+        f"FROM (SELECT CAST({value} AS SIGNED) AS v) AS t"
+    )
+    with engine.connect() as conn:
+        conn.execute(text("SET time_zone = '+05:00'"))
+        assert conn.execute(text(sql)).scalar() == expected
+
+
 @pytest.fixture(scope="module")
 def no_tls_container() -> Iterator[MySqlContainer]:
     """A server with TLS fully disabled, to test the fail-closed guarantee.
@@ -245,3 +334,116 @@ def test_require_mysql_tls_connects_with_verified_tls(
         cipher = conn.execute(text("SHOW STATUS LIKE 'Ssl_cipher'")).fetchone()
         assert cipher is not None
         assert cipher[1], "connection succeeded but is not actually using TLS"
+
+
+@pytest.mark.parametrize("isolation_level", ["REPEATABLE READ", "READ COMMITTED"])
+@pytest.mark.parametrize("winner", ["stop", "worker"])
+def test_stop_at_target_commit_is_serialized(
+    mysql_container: MySqlContainer,
+    monkeypatch: pytest.MonkeyPatch,
+    winner: str,
+    isolation_level: str,
+) -> None:
+    """MySQL locking reads serialize Stop with the target commit under RR and RC."""
+    from concurrent.futures import ThreadPoolExecutor, TimeoutError
+    from threading import Event
+
+    from sqlalchemy.orm import scoped_session, sessionmaker
+
+    from superset.constants import QUERY_TARGET_COMMITTED_KEY
+    from superset.extensions import db
+    from superset.models.sql_lab import Query
+    from superset.sql.execution.utils import (
+        commit_target_transaction,
+        set_query_stopped,
+    )
+
+    engine = create_engine(
+        URL.create(
+            "mysql+pymysql",
+            username=mysql_container.username,
+            password=mysql_container.password,
+            host=_tcp_host(mysql_container),
+            port=int(mysql_container.get_exposed_port(mysql_container.port)),
+            database=mysql_container.dbname,
+        )
+    )
+    with engine.begin() as connection:
+        connection.execute(
+            text("CREATE TABLE IF NOT EXISTS dbs (id INTEGER PRIMARY KEY)")
+        )
+        connection.execute(
+            text("CREATE TABLE IF NOT EXISTS ab_user (id INTEGER PRIMARY KEY)")
+        )
+        connection.execute(text("INSERT IGNORE INTO dbs VALUES (1)"))
+    Query.__table__.create(engine, checkfirst=True)
+    sessions = scoped_session(
+        sessionmaker(bind=engine.execution_options(isolation_level=isolation_level))
+    )
+    monkeypatch.setattr(db, "session", sessions)
+    sessions.add(
+        Query(
+            id=126,
+            client_id="commit-stop",
+            database_id=1,
+            status="running",
+            sql="SELECT 1",
+        )
+    )
+    sessions.commit()
+    committing = Event()
+    release = Event()
+    stopping = Event()
+
+    def target_commit() -> None:
+        """Keep the target commit pending while Stop attempts its guarded write."""
+        committing.set()
+        assert release.wait(10)
+
+    def work() -> bool:
+        """Hold the metadata lock across the target commit."""
+        try:
+            return commit_target_transaction(sessions.get(Query, 126), target_commit)
+        finally:
+            sessions.remove()
+
+    def stop() -> bool:
+        """Read the row before the worker commits its target-committed marker."""
+        try:
+            query = sessions.get(Query, 126)
+            stopping.set()
+            accepted = set_query_stopped(query, 1234.5)
+            sessions.commit()
+            return accepted
+        finally:
+            sessions.remove()
+
+    try:
+        if winner == "stop":
+            assert stop() is True
+            assert work() is False
+            assert not committing.is_set()
+        else:
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                worker = pool.submit(work)
+                try:
+                    assert committing.wait(10)
+                    stopper = pool.submit(stop)
+                    assert stopping.wait(10)
+                    with pytest.raises(TimeoutError):
+                        stopper.result(timeout=0.2)
+                finally:
+                    release.set()
+                assert worker.result(timeout=10) is True
+                assert stopper.result(timeout=10) is False
+        sessions.expire_all()
+        query = sessions.get(Query, 126)
+        assert query.status == ("stopped" if winner == "stop" else "running")
+        assert bool(query.extra.get(QUERY_TARGET_COMMITTED_KEY)) is (winner == "worker")
+    finally:
+        release.set()
+        sessions.rollback()
+        sessions.query(Query).filter_by(id=126).delete()
+        sessions.commit()
+        sessions.remove()
+        engine.dispose()

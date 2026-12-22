@@ -32,6 +32,14 @@ When an axis format control's chart has **Comparison display** set to **Percenta
 
 You can also type a custom [D3 format string](https://github.com/d3/d3-format) directly into the control if none of the presets fit your needs.
 
+For **Big Number**, **Big Number with Trendline**, and **Big Number Period over Period**, a chart **Number format** other than the default `SMART_NUMBER` (Adaptive formatting) takes precedence over the D3 format saved on the dataset metric. When the chart format is left at `SMART_NUMBER`, unset, or cleared, the saved metric format is used if the metric has one. Currency selection and date formatting remain separate controls.
+
+In a **Pivot Table**, each metric uses the D3 format saved on its dataset metric (**Edit dataset**
+→ **Metrics** → **D3 format**), and the chart's **Value format** applies to metrics without one.
+Ad hoc metrics can't carry a format of their own, so to format two metrics differently in one
+pivot table, save them as dataset metrics with formats such as `,d` and `,.2f`. This is also the
+fix when large counts show in scientific notation.
+
 ## Built-in presets
 
 ### General
@@ -89,7 +97,7 @@ Use these when a metric's underlying values are stored in meters or centimeters 
 
 ## Currency
 
-Some chart types also expose currency-specific formatting, including a dynamic mode that reads the currency from a column value. See [Dynamic Currency Formatting](./creating-your-first-dashboard#dynamic-currency-formatting) for details.
+Some chart types also expose currency-specific formatting, including a dynamic mode that reads the currency from a column value. See [Dynamic Currency Formatting](./creating-your-first-dashboard.mdx#dynamic-currency-formatting) for details.
 
 ## Exact decimals in SQL Lab
 

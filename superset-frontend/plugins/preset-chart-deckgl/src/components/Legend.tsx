@@ -22,6 +22,7 @@ import { memo } from 'react';
 import { formatNumber } from '@superset-ui/core';
 import { styled } from '@apache-superset/core/theme';
 import { Color } from '@deck.gl/core';
+import { NULL_CATEGORY_KEY, formatNullCategory } from '../utils';
 
 const StyledLegend = styled.div`
   ${({ theme }) => `
@@ -72,7 +73,7 @@ const CLOSING_BRACKETS = '])';
 // getBuckets: brackets on the ends, two comma-separated bounds in between.
 // Returns the parsed pieces, or null when the label isn't interval notation.
 const parseInterval = (label: string) => {
-  const open = label[0];
+  const { 0: open } = label;
   const close = label[label.length - 1];
   if (!OPENING_BRACKETS.includes(open) || !CLOSING_BRACKETS.includes(close)) {
     return null;
@@ -120,6 +121,10 @@ const Legend = ({
   };
 
   const formatCategoryLabel = (k: string) => {
+    if (k === NULL_CATEGORY_KEY) {
+      return formatNullCategory(k);
+    }
+
     if (!d3Format) {
       return k;
     }

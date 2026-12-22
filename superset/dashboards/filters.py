@@ -35,6 +35,7 @@ from superset.subjects.models import dashboard_editors, dashboard_viewers
 from superset.tags.filters import BaseTagIdFilter, BaseTagNameFilter
 from superset.utils.core import get_user_id
 from superset.utils.filters import (
+    apply_extra_access_exclusions,
     get_dataset_access_filters,
     guest_embedded_dashboard_filter,
     semantic_layer_grant_clause,
@@ -130,6 +131,12 @@ class DashboardAccessFilter(BaseFilter):  # pylint: disable=too-few-public-metho
         if (guest_condition := guest_embedded_dashboard_filter()) is not None:
             return query.filter(guest_condition)
 
+        # Applied before the short-circuit below: an exclusion has to hold for
+        # admins too, since that is precisely the principal the role paths stop
+        # narrowing. Guests are excepted above -- their token already scopes
+        # them.
+        query = apply_extra_access_exclusions(query, "dashboards", Dashboard.id)
+
         if security_manager.is_admin():
             return query
 
@@ -190,7 +197,7 @@ class DashboardAccessFilter(BaseFilter):  # pylint: disable=too-few-public-metho
                 isouter=True,
             )
             .join(Database, SqlaTable.database_id == Database.id, isouter=True)
-            # A layer-level grant covers the layer's views (sc-119501) —
+            # A layer-level grant covers the layer's views —
             # surface those dashboards too, through the same type-guarded
             # outer-join shape as the SqlaTable join.
             .join(SemanticView, semantic_view_slice_join(), isouter=True)

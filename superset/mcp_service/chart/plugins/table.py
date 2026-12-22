@@ -31,7 +31,35 @@ from superset.mcp_service.chart.chart_utils import (
 from superset.mcp_service.chart.plugin import BaseChartPlugin
 from superset.mcp_service.chart.schemas import ColumnRef, TableChartConfig
 from superset.mcp_service.chart.validation.dataset_validator import DatasetValidator
-from superset.mcp_service.common.error_schemas import ChartGenerationError
+from superset.mcp_service.common.error_schemas import (
+    ChartGenerationError,
+    DatasetContext,
+)
+
+
+def _normalize_sort_by(
+    config: TableChartConfig,
+    config_dict: dict[str, Any],
+    dataset_context: DatasetContext,
+) -> None:
+    """Resolve saved metric sorts and raw-table physical column sorts separately."""
+    get_canonical_metric = DatasetValidator.get_canonical_metric_name
+    for sort in config_dict.get("sort_by") or []:
+        if isinstance(sort, dict) and sort.get("saved_metric"):
+            sort["column"] = get_canonical_metric(sort["column"], dataset_context)
+
+    # Only raw tables use order_by_cols as physical column references.
+    sort_by = config_dict.get("sort_by")
+    if sort_by and (
+        config.query_mode == "raw" or not any(col.is_metric for col in config.columns)
+    ):
+        get_physical = DatasetValidator.get_canonical_physical_column_name
+        for index, key in enumerate(sort_by):
+            if isinstance(key, str):
+                sort_by[index] = get_physical(key, dataset_context) or key
+            elif not key.get("saved_metric"):
+                name = key["column"]
+                key["column"] = get_physical(name, dataset_context) or name
 
 
 class TableChartPlugin(BaseChartPlugin):
@@ -128,6 +156,26 @@ class TableChartPlugin(BaseChartPlugin):
     def resolve_viz_type(self, config: Any) -> str:
         return getattr(config, "viz_type", "table")
 
+    def resolve_update_config(
+        self,
+        config: Any,
+        existing_form_data: dict[str, Any],
+        *,
+        dataset_rebind: bool,
+    ) -> Any:
+        """Keep the saved table variant when the update does not name one."""
+        if (
+            not isinstance(config, TableChartConfig)
+            or "viz_type" in config.model_fields_set
+        ):
+            return config
+        saved_viz_type = existing_form_data.get("viz_type")
+        if saved_viz_type not in self.native_viz_types:
+            return config
+        # model_copy marks the viz_type as set, which carries it through the
+        # exclude_unset rebuild in normalize_column_refs.
+        return config.model_copy(update={"viz_type": saved_viz_type})
+
     def normalize_column_refs(self, config: Any, dataset_context: Any) -> Any:
         # Preserve which nested column formatting fields were explicitly supplied.
         # Round-tripping them through model_dump/model_validate would materialize
@@ -145,6 +193,8 @@ class TableChartPlugin(BaseChartPlugin):
                 col["name"] = get_canonical(original_name, dataset_context)
                 if not col.get("aggregate") and not col.get("label"):
                     raw_column_names[original_name] = col["name"]
+
+        _normalize_sort_by(config, config_dict, dataset_context)
 
         DatasetValidator.normalize_filters(config_dict, dataset_context)
         normalized = TableChartConfig.model_validate(config_dict)

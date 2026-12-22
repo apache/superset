@@ -72,6 +72,37 @@ VIRTUAL_TABLE_STRING_TYPES: dict[str, Pattern[str]] = {
     "sqlite": re.compile(r"^STRING$"),
 }
 
+ADHOC_JINJA_METRIC: dict[str, Any] = {
+    "label": "mine",
+    "expressionType": "SQL",
+    "sqlExpression": "COUNT(CASE WHEN user = '{{ current_username() }}' THEN 1 END)",
+}
+ADHOC_PLAIN_METRIC: dict[str, Any] = {
+    "label": "all",
+    "expressionType": "SQL",
+    "sqlExpression": "COUNT(*)",
+}
+ADHOC_JINJA_COLUMN: dict[str, Any] = {
+    "label": "is_mine",
+    "sqlExpression": "user = '{{ current_username() }}'",
+}
+ADHOC_PLAIN_COLUMN: dict[str, Any] = {
+    "label": "is_abc",
+    "sqlExpression": "user = 'abc'",
+}
+SIMPLE_JINJA_METRIC: dict[str, Any] = {
+    "label": "mine",
+    "expressionType": "SIMPLE",
+    "aggregate": "COUNT",
+    "column": {"column_name": "username"},
+}
+SIMPLE_PLAIN_METRIC: dict[str, Any] = {
+    "label": "all",
+    "expressionType": "SIMPLE",
+    "aggregate": "COUNT",
+    "column": {"column_name": "user"},
+}
+
 
 @pytest.mark.parametrize(
     "expression, expected_comment",
@@ -172,6 +203,8 @@ class TestDatabaseModel(SupersetTestCase):
             "STRING": GenericDataType.STRING,
             "TEXT": GenericDataType.STRING,
             "NTEXT": GenericDataType.STRING,
+            # time of day only, no date part
+            "TIME": GenericDataType.STRING,
             # numeric
             "INTEGER": GenericDataType.NUMERIC,
             "BIGINT": GenericDataType.NUMERIC,
@@ -179,7 +212,6 @@ class TestDatabaseModel(SupersetTestCase):
             # temporal
             "DATE": GenericDataType.TEMPORAL,
             "DATETIME": GenericDataType.TEMPORAL,
-            "TIME": GenericDataType.TEMPORAL,
             "TIMESTAMP": GenericDataType.TEMPORAL,
         }
 
@@ -201,7 +233,7 @@ class TestDatabaseModel(SupersetTestCase):
             "from_dttm": None,
             "to_dttm": None,
             "columns": [
-                "user",
+                "username",
                 "expr",
                 {
                     "hasCustomLabel": True,
@@ -214,7 +246,7 @@ class TestDatabaseModel(SupersetTestCase):
                     "hasCustomLabel": True,
                     "label": "adhoc_metric",
                     "expressionType": AdhocMetricExpressionType.SQL,
-                    "sqlExpression": "SUM(case when user = '{{ 'user_' + "
+                    "sqlExpression": "SUM(case when username = '{{ 'user_' + "
                     "current_username() }}' then 1 else 0 end)",
                 },
                 "count_timegrain",
@@ -226,7 +258,7 @@ class TestDatabaseModel(SupersetTestCase):
 
         table = SqlaTable(
             table_name="test_has_jinja_metric_and_expr",
-            sql="SELECT '{{ 'user_' + current_username() }}' as user, "
+            sql="SELECT '{{ 'user_' + current_username() }}' as username, "
             "'{{ 'xyz_' + time_grain }}' as time_grain",
             database=get_example_database(),
         )
@@ -252,7 +284,7 @@ class TestDatabaseModel(SupersetTestCase):
         query = table.database.compile_sqla_query(sqla_query.sqla_query)
 
         # assert virtual dataset (SQL is not reformatted when no RLS applies)
-        assert "'user_abc' as user" in query
+        assert "'user_abc' as username" in query
         assert "'xyz_P1D' as time_grain" in query
         # assert dataset calculated column
         assert "case when 'abc' = 'abc' then 'yes' else 'no' end" in query
@@ -261,7 +293,7 @@ class TestDatabaseModel(SupersetTestCase):
         # assert dataset saved metric
         assert "count('bar_P1D')" in query
         # assert adhoc metric (sanitize_clause preserves the user's SQL verbatim)
-        assert "SUM(case when user = 'user_abc' then 1 else 0 end)" in query
+        assert "SUM(case when username = 'user_abc' then 1 else 0 end)" in query
         # Cleanup
         db.session.delete(table)
         db.session.commit()
@@ -321,7 +353,7 @@ class TestDatabaseModel(SupersetTestCase):
             "granularity": None,
             "from_dttm": None,
             "to_dttm": None,
-            "groupby": ["user", "expr"],
+            "groupby": ["username", "expr"],
             "metrics": [
                 {
                     "expressionType": AdhocMetricExpressionType.SQL,
@@ -438,7 +470,7 @@ class TestDatabaseModel(SupersetTestCase):
             "granularity": None,
             "from_dttm": None,
             "to_dttm": None,
-            "groupby": ["user"],
+            "groupby": ["username"],
             "metrics": [],
             "is_timeseries": False,
             "filter": [],
@@ -448,7 +480,7 @@ class TestDatabaseModel(SupersetTestCase):
         # Table with Jinja callable.
         table = SqlaTable(
             table_name="test_table",
-            sql="SELECT '{{ abcd xyz + 1 ASDF }}' as user",
+            sql="SELECT '{{ abcd xyz + 1 ASDF }}' as username",
             database=get_example_database(),
         )
         # TODO(villebro): make it work with presto
@@ -461,7 +493,7 @@ class TestDatabaseModel(SupersetTestCase):
             "granularity": None,
             "from_dttm": None,
             "to_dttm": None,
-            "groupby": ["user"],
+            "groupby": ["username"],
             "metrics": [],
             "is_timeseries": False,
             "filter": [],
@@ -975,8 +1007,8 @@ def test_extra_cache_keys(
 @pytest.mark.parametrize(
     "sql_expression,expected_cache_keys,has_extra_cache_keys",
     [
-        ("(user != '{{ current_username() }}')", ["abc"], True),
-        ("(user != 'abc')", [], False),
+        ("(username != '{{ current_username() }}')", ["abc"], True),
+        ("(username != 'abc')", [], False),
     ],
 )
 @patch("superset.jinja_context.get_user_id", return_value=1)
@@ -997,7 +1029,7 @@ def test_extra_cache_keys_in_sql_expression(
 ):
     table = SqlaTable(
         table_name="test_has_no_extra_cache_keys_table",
-        sql="SELECT 'abc' as user",
+        sql="SELECT 'abc' as username",
         database=get_example_database(),
     )
     base_query_obj = {
@@ -1039,7 +1071,7 @@ def test_extra_cache_keys_in_adhoc_metrics_and_columns(
 ):
     table = SqlaTable(
         table_name="test_has_no_extra_cache_keys_table",
-        sql="SELECT 'abc' as user",
+        sql="SELECT 'abc' as username",
         database=get_example_database(),
     )
     base_query_obj: dict[str, Any] = {
@@ -1073,6 +1105,297 @@ def test_extra_cache_keys_in_adhoc_metrics_and_columns(
     assert extra_cache_keys == expected_cache_keys
 
 
+def templated_dataset(
+    main_dttm_col: str = "ds", always_filter_main_dttm: bool = False
+) -> SqlaTable:
+    """
+    A dataset whose calculated columns, temporal column and metrics carry macros.
+
+    `mine` is a calculated temporal column and `ds` a plain one, so a query can
+    name either as its `granularity`. `main_dttm_col` is what `get_sqla_query`
+    falls back to when `granularity` is not one of the temporal columns, and
+    also the column it adds a second time filter on when
+    `always_filter_main_dttm` is set and it differs from the resolved
+    `granularity`.
+    """
+    return SqlaTable(
+        table_name="test_has_no_extra_cache_keys_table",
+        sql="SELECT 'abc' as username",
+        database=get_example_database(),
+        main_dttm_col=main_dttm_col,
+        always_filter_main_dttm=always_filter_main_dttm,
+        columns=[
+            TableColumn(column_name="user", type="VARCHAR(255)"),
+            TableColumn(
+                column_name="username",
+                type="VARCHAR(255)",
+                verbose_name="Who am I",
+                expression="{{ current_username() }}",
+            ),
+            TableColumn(column_name="ds", type="TIMESTAMP", is_dttm=True),
+            TableColumn(
+                column_name="mine",
+                type="TIMESTAMP",
+                is_dttm=True,
+                expression="DATE('{{ current_username() }}')",
+            ),
+        ],
+        metrics=[
+            SqlMetric(
+                metric_name="variable_profit",
+                expression="SUM(price) * {{ url_param('multiplier') }}",
+            ),
+            SqlMetric(
+                metric_name="user_count",
+                expression="COUNT('{{ current_username() }}')",
+            ),
+            SqlMetric(metric_name="plain_total", expression="SUM(price)"),
+        ],
+    )
+
+
+@pytest.mark.usefixtures("app_context")
+@pytest.mark.parametrize(
+    "query_obj_fragment,has_extra_cache_keys",
+    [
+        ({"orderby": [[ADHOC_JINJA_METRIC, False]]}, True),
+        ({"orderby": [[ADHOC_PLAIN_METRIC, False]]}, False),
+        ({"orderby": [[SIMPLE_JINJA_METRIC, False]]}, True),
+        ({"orderby": [[SIMPLE_PLAIN_METRIC, False]]}, False),
+        ({"orderby": [["variable_profit", False]]}, True),
+        ({"orderby": [["plain_total", False]]}, False),
+        ({"series_limit_metric": ADHOC_JINJA_METRIC}, True),
+        ({"series_limit_metric": ADHOC_PLAIN_METRIC}, False),
+        ({"series_limit_metric": SIMPLE_JINJA_METRIC}, True),
+        ({"timeseries_limit_metric": ADHOC_JINJA_METRIC}, True),
+        ({"metrics": [SIMPLE_JINJA_METRIC]}, True),
+        ({"metrics": [SIMPLE_PLAIN_METRIC]}, False),
+        ({"filter": [{"col": ADHOC_JINJA_COLUMN, "op": "==", "val": 1}]}, True),
+        ({"filter": [{"col": ADHOC_PLAIN_COLUMN, "op": "==", "val": 1}]}, False),
+        ({"filter": [{"col": "username", "op": "==", "val": 1}]}, True),
+        ({"filter": [{"col": "Who am I", "op": "==", "val": 1}]}, True),
+        ({"filter": [{"col": "variable_profit", "op": "==", "val": 1}]}, True),
+        ({"filter": [{"col": "plain_total", "op": "==", "val": 1}]}, False),
+        ({"filter": [{"col": "user", "op": "==", "val": 1}]}, False),
+        ({"columns": [{"label": "username", "sqlExpression": "username"}]}, True),
+        ({"columns": [{"label": "username", "sqlExpression": " username "}]}, True),
+        ({"columns": [{"label": "upper", "sqlExpression": "UPPER(user)"}]}, False),
+        ({"granularity": "mine"}, True),
+        ({"granularity": "ds"}, False),
+        ({"granularity": "user"}, False),
+        ({"groupby": ["username"]}, True),
+        ({"groupby": ["user"]}, False),
+        ({"groupby": [{"label": "username", "sqlExpression": "username"}]}, True),
+    ],
+)
+def test_extra_cache_keys_in_orderby_series_limit_and_filter(
+    query_obj_fragment: dict[str, Any],
+    has_extra_cache_keys: bool,
+):
+    """
+    `get_sqla_query` renders `orderby` metrics, `series_limit_metric` and filter
+    columns through the template processor, so a macro in any of them has to
+    trigger the extra cache key extraction. Without that, two users whose
+    rendered SQL differs share one cache entry.
+
+    Each field is resolved the way `get_sqla_query` resolves it: an adhoc
+    expression, a SIMPLE adhoc metric's column, or a name looked up against the
+    dataset's metrics and calculated columns. A filter column also resolves
+    against the columns' verbose names and the saved metrics. An adhoc column
+    whose `sqlExpression` only names a calculated column resolves to that
+    column's expression, and `granularity` follows the renderer's fallback to
+    `main_dttm_col`.
+    """
+    table = templated_dataset()
+    query_obj: dict[str, Any] = {
+        "granularity": None,
+        "from_dttm": None,
+        "to_dttm": None,
+        "groupby": [],
+        "metrics": [],
+        "columns": [],
+        "is_timeseries": False,
+        "filter": [],
+        **query_obj_fragment,
+    }
+
+    assert (
+        table.has_extra_cache_key_calls(cast(QueryObjectDict, query_obj))
+        == has_extra_cache_keys
+    )
+
+
+@pytest.mark.usefixtures("app_context")
+@pytest.mark.parametrize(
+    "query_obj_fragment,main_dttm_col,expected_cache_keys",
+    [
+        ({"orderby": [["user_count", False]], "columns": ["user"]}, "ds", ["abc"]),
+        ({"orderby": [["plain_total", False]], "columns": ["user"]}, "ds", []),
+        (
+            {
+                "groupby": ["user"],
+                "granularity": "ds",
+                "is_timeseries": True,
+                "series_limit": 5,
+                "series_limit_metric": "user_count",
+            },
+            "ds",
+            ["abc"],
+        ),
+        ({"filter": [{"col": "username", "op": "==", "val": "x"}]}, "ds", ["abc"]),
+        (
+            {"columns": [{"label": "username", "sqlExpression": "username"}]},
+            "ds",
+            ["abc"],
+        ),
+        ({"granularity": "mine", "is_timeseries": True}, "ds", ["abc"]),
+        ({"granularity": "user", "is_timeseries": True}, "mine", ["abc"]),
+        ({"groupby": ["username"]}, "ds", ["abc"]),
+    ],
+)
+@patch("superset.jinja_context.get_username", return_value="abc")
+def test_extra_cache_keys_differ_once_the_gate_fires(
+    mock_username: Mock,
+    query_obj_fragment: dict[str, Any],
+    main_dttm_col: str,
+    expected_cache_keys: list[str],
+):
+    """
+    The key extraction yields a key for each field the gate covers, not just a
+    `True` from the gate itself.
+
+    The gate firing and the key differing are two separate claims, and only the
+    second one closes the leak, so these cases assert `get_extra_cache_keys`
+    rather than `has_extra_cache_key_calls`. Each query is shaped so the field
+    really is rendered: `series_limit_metric` only reaches
+    `_get_series_orderby` while `series_limit` is set and the query has series
+    columns, so a bare fragment would yield no key at all.
+
+    The last case names a column that is not temporal, which `get_sqla_query`
+    replaces with `main_dttm_col`, so the expression that gets rendered belongs
+    to a column the query never named.
+    """
+    table = templated_dataset(main_dttm_col)
+    query_obj: dict[str, Any] = {
+        "granularity": None,
+        "from_dttm": None,
+        "to_dttm": None,
+        "groupby": [],
+        "metrics": ["plain_total"],
+        "columns": [],
+        "is_timeseries": False,
+        "filter": [],
+        **query_obj_fragment,
+    }
+
+    assert (
+        table.get_extra_cache_keys(cast(QueryObjectDict, query_obj))
+        == expected_cache_keys
+    )
+
+
+@pytest.mark.usefixtures("app_context")
+@pytest.mark.parametrize(
+    "query_obj_fragment,main_dttm_col,always_filter_main_dttm,has_extra_cache_keys",
+    [
+        # ``granularity=""`` is not a column name, so ``get_sqla_query`` takes
+        # the same fallback to ``main_dttm_col`` that an unmatched column name
+        # does. The gate checked ``granularity``'s truthiness instead of
+        # whether it was provided at all, so an empty string skipped the
+        # fallback entirely and missed the macro ``main_dttm_col`` carries.
+        ({"granularity": ""}, "mine", False, True),
+        ({"granularity": "ds"}, "mine", False, False),
+        ({}, "mine", False, False),
+        # With ``always_filter_main_dttm`` on and ``main_dttm_col`` a
+        # different, macro-carrying temporal column, ``get_sqla_query`` adds
+        # a second time filter on ``main_dttm_col`` regardless of which
+        # column ``granularity`` named.
+        ({"granularity": "ds"}, "mine", True, True),
+        # No ``granularity`` at all means ``get_sqla_query`` adds no time
+        # filter of any kind, so the flag alone does not trigger anything.
+        ({}, "mine", True, False),
+        # ``main_dttm_col`` equal to the resolved ``granularity`` is still
+        # caught, here only by the primary check since ``mine`` carries its
+        # own macro either way.
+        ({"granularity": "mine"}, "mine", True, True),
+    ],
+)
+def test_extra_cache_keys_for_granularity_fallback_and_always_filter_main_dttm(
+    query_obj_fragment: dict[str, Any],
+    main_dttm_col: str,
+    always_filter_main_dttm: bool,
+    has_extra_cache_keys: bool,
+):
+    """
+    Two gaps in the ``granularity``/``main_dttm_col`` handling, found in
+    review on #45431 and left for this follow-up rather than widening that PR.
+
+    `get_sqla_query` falls back from `granularity` to `main_dttm_col` whenever
+    `granularity` is not one of the dataset's temporal columns, which an empty
+    string satisfies the same as any other non-matching name, but the gate
+    checked `granularity`'s truthiness and skipped the fallback for `""`.
+
+    Separately, when the dataset has `always_filter_main_dttm` set and
+    `main_dttm_col` differs from the column `granularity` resolved to,
+    `get_sqla_query` adds a second, independent time filter on `main_dttm_col`,
+    rendering that column's own expression regardless of which column the
+    query named.
+    """
+    table = templated_dataset(main_dttm_col, always_filter_main_dttm)
+    query_obj: dict[str, Any] = {
+        "granularity": None,
+        "from_dttm": None,
+        "to_dttm": None,
+        "groupby": [],
+        "metrics": [],
+        "columns": [],
+        "is_timeseries": False,
+        "filter": [],
+        **query_obj_fragment,
+    }
+
+    assert (
+        table.has_extra_cache_key_calls(cast(QueryObjectDict, query_obj))
+        == has_extra_cache_keys
+    )
+
+
+@pytest.mark.usefixtures("app_context")
+@pytest.mark.parametrize(
+    "query_obj_fragment,main_dttm_col,always_filter_main_dttm",
+    [
+        ({"granularity": ""}, "mine", False),
+        ({"granularity": "ds"}, "mine", True),
+    ],
+)
+@patch("superset.jinja_context.get_username", return_value="abc")
+def test_extra_cache_keys_differ_for_granularity_fallback_and_always_filter_main_dttm(
+    mock_username: Mock,
+    query_obj_fragment: dict[str, Any],
+    main_dttm_col: str,
+    always_filter_main_dttm: bool,
+):
+    """
+    As with the other fields in this class, the gate firing and the key
+    actually differing are two separate claims; these assert
+    `get_extra_cache_keys` for the two fixed cases above.
+    """
+    table = templated_dataset(main_dttm_col, always_filter_main_dttm)
+    query_obj: dict[str, Any] = {
+        "granularity": None,
+        "from_dttm": None,
+        "to_dttm": None,
+        "groupby": [],
+        "metrics": ["plain_total"],
+        "columns": [],
+        "is_timeseries": False,
+        "filter": [],
+        **query_obj_fragment,
+    }
+
+    assert table.get_extra_cache_keys(cast(QueryObjectDict, query_obj)) == ["abc"]
+
+
 @pytest.mark.usefixtures("app_context")
 @patch("superset.jinja_context.get_user_id", return_value=1)
 @patch("superset.jinja_context.get_username", return_value="abc")
@@ -1096,7 +1419,7 @@ def test_extra_cache_keys_in_dataset_metrics_and_columns(
     db.session.add(metric)
     table = SqlaTable(
         table_name="test_has_no_extra_cache_keys_table",
-        sql="SELECT 'abc' as user",
+        sql="SELECT 'abc' as username",
         database=get_example_database(),
         columns=columns,
         metrics=[metric],

@@ -56,7 +56,11 @@
  * in tandem with `controlPanels/index.js` that defines how controls are composed into sections for
  * each and every visualization type.
  */
-import type { Column, SequentialScheme } from '@superset-ui/core';
+import type {
+  Column,
+  QueryFormData,
+  SequentialScheme,
+} from '@superset-ui/core';
 import {
   getCategoricalSchemeRegistry,
   getSequentialSchemeRegistry,
@@ -64,6 +68,10 @@ import {
   validateNonEmpty,
 } from '@superset-ui/core';
 import { t } from '@apache-superset/core/translation';
+import {
+  semanticGrainProps,
+  SemanticGrainState,
+} from '@superset-ui/chart-controls';
 import { datasetLabel } from 'src/features/semanticLayers/label';
 import { formatSelectOptions } from 'src/explore/exploreUtils';
 import { TIME_FILTER_LABELS } from './constants';
@@ -74,10 +82,13 @@ interface Datasource {
   metrics: unknown[];
   granularity_sqla?: Column[];
   main_dttm_col?: string;
-  time_grain_sqla?: unknown[];
+  time_grain_sqla?: [string, string][];
+  type?: string;
 }
 
 interface ControlState {
+  compatibility?: SemanticGrainState['compatibility'];
+  form_data?: QueryFormData;
   datasource?: Datasource;
   controls?: Record<string, { value?: unknown }>;
 }
@@ -349,9 +360,8 @@ export const controls = {
         'The options here are defined on a per database ' +
         'engine basis in the Superset source code.',
     ),
-    mapStateToProps: (state: ControlState) => ({
-      choices: state.datasource ? state.datasource.time_grain_sqla : null,
-    }),
+    mapStateToProps: (state: ControlState) => semanticGrainProps(state),
+    shouldMapStateToProps: () => true,
   },
 
   time_range: {
@@ -485,6 +495,7 @@ export const controls = {
         : [],
       savedMetrics: state.datasource ? state.datasource.metrics : [],
       datasource: state.datasource,
+      semanticSelectionVersion: state.form_data?.semantic_selection_version,
     }),
   },
 

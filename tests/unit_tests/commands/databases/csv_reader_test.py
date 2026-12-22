@@ -357,6 +357,39 @@ def test_csv_reader_encoding_detection_iso88591():
     assert df.values.tolist() == [["Café", "naïve"]]
 
 
+@pytest.mark.parametrize("encoding", ["utf-8", "latin-1"])
+def test_csv_reader_column_types_kept_for_detected_encoding(encoding: str) -> None:
+    """Requested column types apply whichever encoding the file turns out to use."""
+    csv_reader = CSVReader(
+        options=CSVReaderOptions(
+            column_data_types={"code": "string", "amount": "float64"}
+        ),
+    )
+    binary_data = "city,code,amount\nSão Paulo,007,10\nMünchen,008,20\n".encode(
+        encoding
+    )
+
+    df = csv_reader.file_to_dataframe(FileStorage(io.BytesIO(binary_data)))
+
+    assert df["amount"].dtype == "float64"
+    assert df.values.tolist() == [["São Paulo", "007", 10.0], ["München", "008", 20.0]]
+
+
+@pytest.mark.parametrize("encoding", ["utf-8", "latin-1"])
+def test_csv_reader_invalid_value_reported_for_detected_encoding(encoding: str) -> None:
+    """A value that does not fit its column type fails in any encoding."""
+    csv_reader = CSVReader(
+        options=CSVReaderOptions(column_data_types={"amount": "int64"}),
+    )
+    binary_data = "city,amount\nSão Paulo,10\nMünchen,oops\n".encode(encoding)
+
+    with pytest.raises(DatabaseUploadFailed) as ex:
+        csv_reader.file_to_dataframe(FileStorage(io.BytesIO(binary_data)))
+
+    assert "Cannot convert column 'amount' to int64" in str(ex.value)
+    assert "Line 3: 'oops'" in str(ex.value)
+
+
 def test_csv_reader_explicit_encoding():
     """Test that explicit encoding is respected."""
     csv_reader = CSVReader(
@@ -455,8 +488,8 @@ def test_csv_reader_object_type_auto_inferring():
 
     assert df.shape == (5, 3)
     # pandas automatically infers the type if column_data_types is not informed
-    # if there's only one string in the column it converts the whole column to object
-    assert df["id"].dtype == "object"
+    # if there's only one string in the column it converts the whole column to string
+    assert df["id"].dtype == "str"
 
 
 def test_csv_reader_float_type_auto_inferring():
@@ -874,7 +907,7 @@ def test_csv_reader_successful_string_conversion_with_floats():
     df = csv_reader.file_to_dataframe(create_csv_file(csv_data))
 
     assert df.shape == (4, 1)
-    assert df["id"].dtype == "object"
+    assert df["id"].dtype == "str"
     assert df.iloc[0]["id"] == "1439403621518935563"
     assert df.iloc[1]["id"] == "42286989"
     assert df.iloc[2]["id"] == "1413660691875593351"

@@ -595,7 +595,10 @@ describe('SupersetClientClass', () => {
         error = err;
       } finally {
         const redirectURL = window.location.href;
-        expect(redirectURL).toBe(`/login?next=${mockHref}`);
+        expect(redirectURL).toBe(`/login?next=${encodeURIComponent(mockHref)}`);
+        expect(
+          new URL(redirectURL, 'https://host').searchParams.get('next'),
+        ).toBe(mockHref);
         expect(error.status).toBe(401);
       }
     });
@@ -735,6 +738,33 @@ describe('SupersetClientClass', () => {
       },
     );
 
+    test('makes postForm request to an absolute url without adding the app root', async () => {
+      client = new SupersetClientClass({ protocol, host, appRoot: '/prefix' });
+      await client.init();
+      await client.postForm({ url: 'http://localhost/explore/' }, {});
+
+      const hiddenForm = createElement.mock.results[0].value;
+      expect(hiddenForm.action).toBe('http://localhost/explore/');
+    });
+
+    test('makes postForm request to an absolute url on the configured client host', async () => {
+      client = new SupersetClientClass({ protocol, host });
+      await client.init();
+      await client.postForm({ url: 'https://host/explore/' }, {});
+
+      const hiddenForm = createElement.mock.results[0].value;
+      expect(hiddenForm.action).toBe('https://host/explore/');
+    });
+
+    test('rejects postForm to a cross-origin url', async () => {
+      client = new SupersetClientClass({ protocol, host });
+      await client.init();
+      await expect(
+        client.postForm({ url: 'https://evil.example.com/steal' }, {}),
+      ).rejects.toThrow('same-origin');
+      expect(createElement).not.toHaveBeenCalled();
+    });
+
     test('makes postForm request with guest token', async () => {
       client = new SupersetClientClass({ protocol, host, guestToken });
       await client.init();
@@ -821,6 +851,7 @@ describe('SupersetClientClass', () => {
         postPayload: postBlobPayload,
         parseMethod: 'raw',
         stringify: false,
+        fetchRetryOptions: { retries: 0 },
       });
       expect(response).toBe(mockResponse);
     });
@@ -849,6 +880,55 @@ describe('SupersetClientClass', () => {
       await expect(
         client.postBlob(mockPostBlobEndpoint, postBlobPayload),
       ).rejects.toMatchObject({ status: 413 });
+    });
+
+    describe('with the retry options the app configures', () => {
+      // Mirrors setupClient: retry network errors and 502/503/504 three times.
+      const appRetryOptions = {
+        retries: 3,
+        retryDelay: 0,
+        retryOn: [502, 503, 504],
+      };
+
+      beforeEach(async () => {
+        client = new SupersetClientClass({
+          protocol,
+          host,
+          fetchRetryOptions: appRetryOptions,
+        });
+        await client.init();
+      });
+
+      test('does not retry an export that fails with a network error', async () => {
+        fetchMock.post(mockPostBlobUrl, {
+          throws: new TypeError('Failed to fetch'),
+        });
+
+        await expect(
+          client.postBlob(mockPostBlobEndpoint, postBlobPayload),
+        ).rejects.toThrow('Failed to fetch');
+        expect(fetchMock.callHistory.calls(mockPostBlobUrl)).toHaveLength(1);
+      });
+
+      test('does not retry an export that fails with a gateway timeout', async () => {
+        fetchMock.post(mockPostBlobUrl, { status: 504, body: 'timeout' });
+
+        await expect(
+          client.postBlob(mockPostBlobEndpoint, postBlobPayload),
+        ).rejects.toMatchObject({ status: 504 });
+        expect(fetchMock.callHistory.calls(mockPostBlobUrl)).toHaveLength(1);
+      });
+
+      test('still retries an ordinary request that fails with a network error', async () => {
+        fetchMock.post(mockPostBlobUrl, {
+          throws: new TypeError('Failed to fetch'),
+        });
+
+        await expect(
+          client.post({ endpoint: mockPostBlobEndpoint }),
+        ).rejects.toThrow('Failed to fetch');
+        expect(fetchMock.callHistory.calls(mockPostBlobUrl)).toHaveLength(4);
+      });
     });
   });
 });

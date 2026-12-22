@@ -17,16 +17,18 @@
  * under the License.
  */
 import { handleKeyboardActivation } from '@superset-ui/core';
-import { FC, ReactNode } from 'react';
+import { FC, ReactNode, useId } from 'react';
 import { t } from '@apache-superset/core/translation';
 import { css, useTheme, SupersetTheme } from '@apache-superset/core/theme';
 import { FormLabel, InfoTooltip, Tooltip } from '@superset-ui/core/components';
 import { Icons } from '@superset-ui/core/components/Icons';
+import { VisuallyHidden } from 'src/components/Accessibility';
 
 type ValidationError = string;
 
 export type ControlHeaderProps = {
   name?: string;
+  inputId?: string;
   label?: ReactNode;
   description?: ReactNode;
   validationErrors?: ValidationError[];
@@ -39,6 +41,9 @@ export type ControlHeaderProps = {
   warning?: string;
   danger?: string;
   onDescriptionHoverChange?: (hovered: boolean) => void;
+  // Id of the element describing validationErrors, shared with the control
+  // input aria-describedby so the error is programmatically associated.
+  errorId?: string;
   // Allow extra props from control spread patterns (e.g. {...this.props})
   [key: string]: unknown;
 };
@@ -61,6 +66,7 @@ const iconStyles = css`
 
 const ControlHeader: FC<ControlHeaderProps> = ({
   name,
+  inputId,
   label,
   description,
   validationErrors = [],
@@ -73,15 +79,18 @@ const ControlHeader: FC<ControlHeaderProps> = ({
   warning,
   danger,
   onDescriptionHoverChange,
+  errorId,
 }) => {
   const theme = useTheme();
+  const descriptionId = useId();
+  const fallbackErrorId = useId();
 
   if (!label) {
     return null;
   }
 
   const renderOptionalIcons = () => {
-    if (!hovered) {
+    if (!hovered && !description) {
       return null;
     }
 
@@ -99,7 +108,7 @@ const ControlHeader: FC<ControlHeaderProps> = ({
         {description && (
           <>
             <Tooltip
-              id="description-tooltip"
+              id={descriptionId}
               title={description}
               placement="top"
               mouseLeaveDelay={0}
@@ -130,7 +139,7 @@ const ControlHeader: FC<ControlHeaderProps> = ({
             </Tooltip>{' '}
           </>
         )}
-        {renderTrigger && (
+        {hovered && renderTrigger && (
           <span>
             <InfoTooltip
               label={t('bolt')}
@@ -162,23 +171,27 @@ const ControlHeader: FC<ControlHeaderProps> = ({
             overflow: visible;
             padding-bottom: 0.1em;
           `}
-          htmlFor={name}
+          htmlFor={inputId ?? name}
         >
           {leftNode && <span>{leftNode} </span>}
           {/* This label text sits inside FormLabel's <label>, and HTML5
               prohibits interactive content (including <button>) as a
               descendant of <label>, so a real button tag isn't an option
               here. */}
-          <span
-            // eslint-disable-next-line jsx-a11y/prefer-tag-over-role
-            role="button"
-            tabIndex={0}
-            onClick={onClick}
-            onKeyDown={onClick ? handleKeyboardActivation(onClick) : undefined}
-            style={{ cursor: onClick ? 'pointer' : '' }}
-          >
-            {label}
-          </span>{' '}
+          {onClick ? (
+            <span
+              // eslint-disable-next-line jsx-a11y/prefer-tag-over-role
+              role="button"
+              tabIndex={0}
+              onClick={onClick}
+              onKeyDown={handleKeyboardActivation(onClick)}
+              style={{ cursor: 'pointer' }}
+            >
+              {label}
+            </span>
+          ) : (
+            <span>{label}</span>
+          )}{' '}
           {warning && (
             <span>
               <Tooltip id="error-tooltip" placement="top" title={warning}>
@@ -219,6 +232,15 @@ const ControlHeader: FC<ControlHeaderProps> = ({
             </span>
           )}
         </FormLabel>
+        {/* Screen-reader-only; the visual presentation stays the error icon
+            and its tooltip. Not a live region: controls often start invalid,
+            so an alert would announce on load. The control input references this text
+            through aria-describedby instead. */}
+        {validationErrors?.length > 0 && (
+          <VisuallyHidden id={errorId ?? fallbackErrorId}>
+            {validationErrors.join(' ')}
+          </VisuallyHidden>
+        )}
         {renderOptionalIcons()}
       </div>
       {rightNode && <div className="pull-right">{rightNode}</div>}

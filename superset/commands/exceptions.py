@@ -80,6 +80,12 @@ class CommandInvalidError(CommandException):
         return errors
 
 
+class TimeRangeLimitsRestoreError(CommandInvalidError):
+    """A version restore would bring back time range limits a write refuses."""
+
+    message = _("The restored time range limits are invalid.")
+
+
 class UpdateFailedError(CommandException):
     status = 500
     message = "Command update failed"
@@ -103,6 +109,12 @@ class ForbiddenError(CommandException):
 class ImportFailedError(CommandException):
     status = 500
     message = "Import failed for an unknown reason"
+
+
+class ImportRefusedError(ImportFailedError):
+    """An import refused because of what the bundle contains, not a server fault."""
+
+    status = 400
 
 
 class DatasourceTypeInvalidError(ValidationError):

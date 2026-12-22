@@ -43,9 +43,14 @@ jest.mock('src/hooks/useTabId', () => {
 /* eslint-disable no-var, vars-on-top */
 var mockRealtimeOpenListener: (() => void) | undefined;
 var mockRealtimeStateListener: ((state: string) => void) | undefined;
+var mockRealtimeState: string;
 /* eslint-enable no-var, vars-on-top */
+// Declines by default; a test makes it start a connection attempt.
+const mockRearmRealtime = jest.fn((): boolean => false);
 jest.mock('src/middleware/realtime', () => ({
   connectRealtime: jest.fn(),
+  getRealtimeState: () => mockRealtimeState ?? 'open',
+  rearmRealtime: () => mockRearmRealtime(),
   subscribeRealtime: jest.fn(() => () => {}),
   subscribeRealtimeOpen: (listener: () => void) => {
     mockRealtimeOpenListener = listener;
@@ -55,6 +60,7 @@ jest.mock('src/middleware/realtime', () => ({
   },
   subscribeRealtimeState: (listener: (state: string) => void) => {
     mockRealtimeStateListener = listener;
+    mockRealtimeState = 'open';
     return () => {
       mockRealtimeStateListener = undefined;
     };
@@ -102,6 +108,8 @@ const queueStatuses = (
 };
 
 beforeEach(() => {
+  mockRearmRealtime.mockReset();
+  mockRearmRealtime.mockReturnValue(false);
   // Unspecified task detail routes are unavailable, without transport retries.
   fetchMock.catch(404);
   mockedIsFeatureEnabled.mockImplementation(
@@ -234,6 +242,9 @@ test('aborting cancels the tasks and rejects with AbortError', async () => {
   const cancelBody = JSON.parse(String(cancelCalls[0].options.body));
   expect(typeof cancelBody.tab_id).toBe('string');
   expect(cancelBody.tab_id.length).toBeGreaterThan(0);
+  // keepalive, so the cancel still goes out when the abort comes from the
+  // page being closed or reloaded.
+  expect((cancelCalls[0].options as RequestInit).keepalive).toBe(true);
 });
 
 test('aborting one chart does not cancel a shared task another chart still awaits', async () => {
@@ -857,6 +868,102 @@ test('WS mode: an unhealthy socket settles pending waiters with a bounded error'
   expect(refetch).not.toHaveBeenCalled();
 });
 
+test('WS mode: an unauthorized socket hands pending waiters to polling', async () => {
+  // The registration catch-up sees no change; the poll then sees the success.
+  queueStatuses({ 'task-1': { status: 'success' } });
+  asyncEvent.init(wsConfig);
+
+  const refetch = jest.fn().mockResolvedValue([{ rows: 2 }]);
+  const promise = asyncEvent.waitForAsyncData(
+    { task_ids: ['task-1'] },
+    refetch,
+  );
+  await new Promise(resolve => {
+    setTimeout(resolve, 0);
+  });
+  expect(fetchMock.callHistory.calls(STATUS_CHANGES_ENDPOINT)).toHaveLength(1);
+
+  // The ticket endpoint refused the session: no socket will deliver this, but
+  // the task statuses are still readable through the REST API.
+  mockRealtimeState = 'unauthorized';
+  mockRealtimeStateListener?.('unauthorized');
+
+  expect(await promise).toEqual([{ rows: 2 }]);
+  expect(refetch).toHaveBeenCalledTimes(1);
+  mockRealtimeState = 'open';
+});
+
+test('WS mode: a waiter registered while the socket is unhealthy settles immediately', async () => {
+  queueStatuses();
+  asyncEvent.init(wsConfig);
+  mockRealtimeState = 'unhealthy';
+
+  const refetch = jest.fn();
+  await expect(
+    asyncEvent.waitForAsyncData({ task_ids: ['task-1'] }, refetch),
+  ).rejects.toThrow('Realtime connection unavailable');
+  expect(refetch).not.toHaveBeenCalled();
+  expect(mockRearmRealtime).not.toHaveBeenCalled();
+  mockRealtimeState = 'open';
+});
+
+test('WS mode: a waiter registered while unauthorized is tracked by polling, once, if the socket opens', async () => {
+  queueStatuses({}, { 'task-1': { status: 'success' } });
+  asyncEvent.init(wsConfig);
+  mockRealtimeState = 'unauthorized';
+
+  const refetch = jest.fn().mockResolvedValue([{ rows: 3 }]);
+  const promise = asyncEvent.waitForAsyncData(
+    { task_ids: ['task-1'] },
+    refetch,
+  );
+  // A refused session is offered a re-arm (declined here), then polls.
+  expect(mockRearmRealtime).toHaveBeenCalledTimes(1);
+  await new Promise(resolve => {
+    setTimeout(resolve, 0);
+  });
+  expect(fetchMock.callHistory.calls(STATUS_CHANGES_ENDPOINT)).toHaveLength(1);
+
+  // A later re-arm succeeds and the socket delivers the completion too: the
+  // waiter settles once, whichever transport reports it first.
+  mockRealtimeState = 'open';
+  mockRealtimeOpenListener?.();
+  asyncEvent.handleTaskStatus({ task_id: 'task-1', status: 'success' });
+
+  expect(await promise).toEqual([{ rows: 3 }]);
+  await new Promise(resolve => {
+    setTimeout(resolve, 100);
+  });
+  expect(refetch).toHaveBeenCalledTimes(1);
+});
+
+test('WS mode: a waiter registered while unauthorized re-arms the socket and settles on its catch-up', async () => {
+  queueStatuses({ 'task-1': { status: 'success' } });
+  asyncEvent.init(wsConfig);
+  mockRealtimeState = 'unauthorized';
+  mockRearmRealtime.mockImplementation(() => {
+    mockRealtimeState = 'connecting';
+    return true;
+  });
+
+  const refetch = jest.fn().mockResolvedValue([{ rows: 5 }]);
+  const promise = asyncEvent.waitForAsyncData(
+    { task_ids: ['task-1'] },
+    refetch,
+  );
+  await new Promise(resolve => {
+    setTimeout(resolve, 0);
+  });
+
+  // The re-armed socket opens and its reconnect catch-up settles the waiter.
+  expect(mockRearmRealtime).toHaveBeenCalledTimes(1);
+  mockRealtimeOpenListener?.();
+
+  expect(await promise).toEqual([{ rows: 5 }]);
+  expect(refetch).toHaveBeenCalledTimes(1);
+  mockRealtimeState = 'open';
+});
+
 test('WS mode: coalesces many same-tick registrations into one catch-up', async () => {
   jest.useFakeTimers();
   queueStatuses(); // all catch-ups see no change
@@ -942,7 +1049,7 @@ test('WS mode: an in-flight catch-up does not clobber a cursor rewound mid-fligh
   });
 
   // The queued follow-up must fetch from T1 (the rewound watermark), not T3.
-  const secondCall = fetchMock.callHistory.calls(STATUS_CHANGES_ENDPOINT)[1];
+  const [, secondCall] = fetchMock.callHistory.calls(STATUS_CHANGES_ENDPOINT);
   expect(decodeURIComponent(secondCall.url)).toContain('2020-01-01T00:00:01');
   expect(decodeURIComponent(secondCall.url)).not.toContain(
     '2020-01-01T00:00:03',
@@ -1189,5 +1296,88 @@ test('a stalled status detail does not prevent completeness guidance', async () 
   });
   await jest.advanceTimersByTimeAsync(5100);
   await rejection;
+  expect(refetch).not.toHaveBeenCalled();
+});
+
+const limitTaskFailure = (reason: unknown) => ({
+  result: {
+    status: 'failure',
+    task_type: 'superset.query_object_v1',
+    payload: { time_range_limit_error: reason },
+  },
+});
+
+test('re-sends the request once when a task fails on the time range limits', async () => {
+  fetchMock.get(
+    'glob:*/api/v1/task/task-1',
+    limitTaskFailure('MAX_SPAN_EXCEEDED'),
+  );
+  queueStatuses({ 'task-1': { status: 'failure' } });
+  asyncEvent.init(config);
+  const limitResponse = new Response(
+    JSON.stringify({
+      errors: [
+        {
+          error_type: 'TIME_RANGE_LIMIT_ERROR',
+          message: "Range can't be longer than 7 days. This one is 30 days.",
+          level: 'error',
+          extra: { reason_code: 'MAX_SPAN_EXCEEDED' },
+        },
+      ],
+    }),
+    { status: 400 },
+  );
+  const refetch = jest.fn().mockRejectedValue(limitResponse);
+
+  await expect(
+    asyncEvent.waitForAsyncData({ task_ids: ['task-1'] }, refetch),
+  ).rejects.toBe(limitResponse);
+  expect(refetch).toHaveBeenCalledTimes(1);
+  expect(refetch).toHaveBeenCalledWith();
+});
+
+test('resolves with the re-sent data when the limits allow the query again', async () => {
+  fetchMock.get(
+    'glob:*/api/v1/task/task-1',
+    limitTaskFailure('POLICY_UNAVAILABLE'),
+  );
+  queueStatuses({ 'task-1': { status: 'failure' } });
+  asyncEvent.init(config);
+  const refetch = jest.fn().mockResolvedValue([{ data: [1] }]);
+
+  await expect(
+    asyncEvent.waitForAsyncData({ task_ids: ['task-1'] }, refetch),
+  ).resolves.toEqual([{ data: [1] }]);
+  expect(refetch).toHaveBeenCalledTimes(1);
+});
+
+test('passes on any other error of the re-sent request without re-sending again', async () => {
+  fetchMock.get(
+    'glob:*/api/v1/task/task-1',
+    limitTaskFailure('UNBOUNDED_RANGE'),
+  );
+  queueStatuses({ 'task-1': { status: 'failure' } });
+  asyncEvent.init(config);
+  const failure = new Error('Network error');
+  const refetch = jest.fn().mockRejectedValue(failure);
+
+  await expect(
+    asyncEvent.waitForAsyncData({ task_ids: ['task-1'] }, refetch),
+  ).rejects.toBe(failure);
+  expect(refetch).toHaveBeenCalledTimes(1);
+});
+
+test('does not re-send on an unknown time range limit reason code', async () => {
+  fetchMock.get('glob:*/api/v1/task/task-1', limitTaskFailure('OTHER'));
+  fetchMock.get(TASK_STATUS_ENDPOINT, {
+    error_message: 'Sanitized task failure fallback',
+  });
+  queueStatuses({ 'task-1': { status: 'failure' } });
+  asyncEvent.init(config);
+  const refetch = jest.fn();
+
+  await expect(
+    asyncEvent.waitForAsyncData({ task_ids: ['task-1'] }, refetch),
+  ).rejects.toMatchObject({ error: 'Sanitized task failure fallback' });
   expect(refetch).not.toHaveBeenCalled();
 });

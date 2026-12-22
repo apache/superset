@@ -20,7 +20,6 @@
 import {
   ComponentType,
   Suspense,
-  lazy,
   memo,
   useCallback,
   useEffect,
@@ -28,8 +27,10 @@ import {
   useRef,
   useState,
 } from 'react';
+import { lazyWithRetry } from 'src/utils/lazyWithRetry';
 import { bindActionCreators, Dispatch } from 'redux';
-import { connect, shallowEqual, useSelector } from 'react-redux';
+import { connect, useSelector } from 'react-redux';
+import { shallowEqual } from 'src/utils/shallowEqual';
 import {
   useChangeEffect,
   useComponentDidMount,
@@ -47,6 +48,7 @@ import {
   ControlStateMapping,
   ControlPanelState,
 } from '@superset-ui/chart-controls';
+import { ChartLegendNamesContext } from '@superset-ui/plugin-chart-echarts';
 import { styled, css, useTheme } from '@apache-superset/core/theme';
 import { t } from '@apache-superset/core/translation';
 import { logging } from '@apache-superset/core/utils';
@@ -54,7 +56,7 @@ import { debounce, isEqual, isObjectLike, omit, pick } from 'lodash-es';
 import { Resizable } from 're-resizable';
 import { useHistory } from 'react-router-dom';
 import type { Action, Location } from 'history';
-import { ActionButton, Tooltip } from '@superset-ui/core/components';
+import { ActionButton, Constants, Tooltip } from '@superset-ui/core/components';
 import { usePluginContext } from 'src/components';
 import { Global } from '@emotion/react';
 import { Icons } from '@superset-ui/core/components/Icons';
@@ -82,7 +84,7 @@ import { fetchDatasourceMetadata } from 'src/dashboard/actions/datasources';
 import { mergeExtraFormData } from 'src/dashboard/components/nativeFilters/utils';
 import { postFormData, putFormData } from 'src/explore/exploreUtils/formData';
 import { datasourcesActions } from 'src/explore/actions/datasourcesActions';
-import { mountExploreUrl } from 'src/explore/exploreUtils';
+import { mountExploreUrl, stopChartQuery } from 'src/explore/exploreUtils';
 import {
   getChartStateFromHistoryState,
   isSameChartState,
@@ -92,6 +94,12 @@ import {
 import { getFormDataFromControls } from 'src/explore/controlUtils';
 import * as exploreActions from 'src/explore/actions/exploreActions';
 import * as saveModalActions from 'src/explore/actions/saveModalActions';
+import {
+  ExploreTimeRangeCheck,
+  ExploreTimeRangeLimits,
+  timeRangeLimitsActions,
+  TimeRangeRunOnValid,
+} from 'src/explore/actions/timeRangeLimitsActions';
 import { useTabId } from 'src/hooks/useTabId';
 import withToasts from 'src/components/MessageToasts/withToasts';
 import {
@@ -103,20 +111,33 @@ import {
 } from 'src/explore/types';
 import { Slice } from 'src/types/Chart';
 import { User } from 'src/types/bootstrapTypes';
-import { selectIsChartVersionPreviewActive } from 'src/features/versionHistory/reducer';
+import {
+  selectIsChartVersionPreviewActive,
+  selectIsVersionHistoryPanelOpen,
+} from 'src/features/versionHistory/reducer';
+import { VERSION_HISTORY_PANEL_WIDTH } from 'src/features/versionHistory/constants';
 import ExploreChartPanel from '../ExploreChartPanel';
 import ConnectedControlPanelsContainer from '../ControlPanelsContainer';
 import SaveModal from '../SaveModal';
 import DataSourcePanel from '../DatasourcePanel';
 import ConnectedExploreChartHeader from '../ExploreChartHeader';
 import ExploreContainer from '../ExploreContainer';
+import ViewListExtension from 'src/components/ViewListExtension';
+import { ViewLocations } from 'src/core/viewLocations';
+import {
+  ExploreTimeRangeLimitsProvider,
+  useExploreLimitsRun,
+  useExploreRunOnValid,
+  useExploreTimeRangeStatus,
+  useExploreUserRuns,
+} from './useExploreTimeRangeLimits';
 
 // Lazy-loaded so deployments with the VersionHistory flag off never pay
 // the bundle cost of the feature's component graph.
-const ExploreVersionHistory = lazy(
+const ExploreVersionHistory = lazyWithRetry(
   () => import('src/features/versionHistory/ExploreVersionHistory'),
 );
-const ChartVersionPreview = lazy(
+const ChartVersionPreview = lazyWithRetry(
   () => import('src/features/versionHistory/ChartVersionPreview'),
 );
 
@@ -163,6 +184,7 @@ const ExplorePanelContainer = styled.div`
       justify-content: space-between;
       .horizontal-text {
         font-size: ${theme.fontSize}px;
+        font-weight: ${theme.fontWeightStrong};
         line-height: 1.5;
         display: inline-block;
         height: auto;
@@ -344,6 +366,9 @@ interface ExploreRootState {
     force: boolean;
     form_data?: QueryFormData;
     saveAction?: SaveActionType | null;
+    timeRangeLimits?: ExploreTimeRangeLimits;
+    timeRangeCheck?: ExploreTimeRangeCheck;
+    timeRangeRunOnValid?: TimeRangeRunOnValid | null;
   };
   charts: Record<number, ChartState>;
   common: {
@@ -399,6 +424,9 @@ interface StateProps {
   metadata?: ExplorePageInitialData['metadata'];
   saveAction?: SaveActionType | null;
   isSaveModalVisible: boolean;
+  timeRangeLimits?: ExploreTimeRangeLimits;
+  timeRangeCheck?: ExploreTimeRangeCheck;
+  timeRangeRunOnValid?: TimeRangeRunOnValid | null;
 }
 
 // Combined actions from all action modules used in Explore
@@ -409,7 +437,7 @@ interface DispatchProps {
   actions: Record<string, (...args: any[]) => any>;
 }
 
-type ExploreViewContainerProps = StateProps & DispatchProps & OwnProps;
+export type ExploreViewContainerProps = StateProps & DispatchProps & OwnProps;
 
 function ExploreViewContainer(props: ExploreViewContainerProps) {
   const dynamicPluginContext = usePluginContext();
@@ -428,6 +456,23 @@ function ExploreViewContainer(props: ExploreViewContainerProps) {
   /** set while the chart state of a popped history entry is being applied */
   const restoringFromHistory = useRef(false);
   const restoreTarget = useSelector(selectRestoreTarget, shallowEqual);
+  /**
+   * A transient axis title -- e.g. one cleared and then replaced, or one
+   * flushed on blur mid-edit -- can reach here. These debounce the
+   * resulting margin adjustment so a fleeting empty/non-empty value
+   * doesn't clobber a margin the user already customized.
+   */
+  const xAxisTitleMarginTimeoutRef = useRef<ReturnType<
+    typeof setTimeout
+  > | null>(null);
+  const yAxisTitleMarginTimeoutRef = useRef<ReturnType<
+    typeof setTimeout
+  > | null>(null);
+  // The margin timers read controls through this ref so they see the latest
+  // values (e.g. a margin picked during the debounce window), not the render
+  // that scheduled them.
+  const latestControlsRef = useRef(props.controls);
+  latestControlsRef.current = props.controls;
 
   const [isCollapsed, setIsCollapsed] = useState(false);
   const [width, setWidth] = useState(
@@ -438,11 +483,51 @@ function ExploreViewContainer(props: ExploreViewContainerProps) {
   const isChartVersionPreviewActive = useSelector(
     selectIsChartVersionPreviewActive,
   );
+  const isVersionHistoryPanelOpen = useSelector(
+    selectIsVersionHistoryPanelOpen,
+  );
+  // ChartVersionPreview reserves the panel's width itself while previewing.
+  const reservesVersionHistorySpace =
+    isFeatureEnabled(FeatureFlag.VersionHistory) &&
+    isVersionHistoryPanelOpen &&
+    !isChartVersionPreviewActive;
+
+  const { chartStatus, latestQueryFormData, queriesResponse } = props.chart;
+  const { viz_type: vizType } = props.form_data;
+  const [renderedLegend, setRenderedLegend] = useState<{
+    response: ChartState['queriesResponse'];
+    vizType: string;
+    names: string[] | undefined;
+  }>();
+  const reportLegendNames = useCallback(
+    (names: string[] | undefined) => {
+      setRenderedLegend(previous =>
+        previous &&
+        previous.response === queriesResponse &&
+        previous.vizType === vizType &&
+        isEqual(previous.names, names)
+          ? previous
+          : { response: queriesResponse, vizType, names },
+      );
+    },
+    [queriesResponse, vizType],
+  );
+  const canUseLegendNames =
+    props.controls.highlight_deselected_series &&
+    !!queriesResponse?.length &&
+    latestQueryFormData?.viz_type === vizType &&
+    (chartStatus === 'success' || chartStatus === 'rendered') &&
+    !isMatrixifyEnabled(props.form_data as MatrixifyFormData);
+  // A new response can reach Explore before its preview has rendered.
+  const legendNames =
+    canUseLegendNames &&
+    renderedLegend &&
+    renderedLegend.response === queriesResponse &&
+    renderedLegend.vizType === vizType
+      ? renderedLegend.names
+      : undefined;
 
   const theme = useTheme();
-
-  // Capture original title before any effects run
-  const originalTitle = useMemo(() => document.title, []);
 
   // Update document title when slice name changes
   useEffect(() => {
@@ -451,16 +536,13 @@ function ExploreViewContainer(props: ExploreViewContainerProps) {
     }
   }, [props.sliceName]);
 
-  // Restore original title on unmount
+  // Restore the app title on unmount. The title at mount is not a usable
+  // fallback: a direct page load already has the server-rendered name in it.
   useEffect(
     () => () => {
-      document.title =
-        originalTitle ||
-        theme?.brandAppName ||
-        theme?.brandLogoAlt ||
-        'Superset';
+      document.title = theme?.brandAppName || theme?.brandLogoAlt || 'Superset';
     },
-    [originalTitle, theme?.brandAppName, theme?.brandLogoAlt],
+    [theme?.brandAppName, theme?.brandLogoAlt],
   );
 
   // M3 + M4: fire compatibility check on mount and whenever the metric /
@@ -479,15 +561,27 @@ function ExploreViewContainer(props: ExploreViewContainerProps) {
       [
         ...ensureIsArray(props.form_data.groupby),
         ...ensureIsArray(props.form_data.columns),
-        ...(typeof props.form_data.x_axis === 'string'
-          ? [props.form_data.x_axis]
+        ...(props.form_data.x_axis ? [props.form_data.x_axis] : []),
+        ...(props.form_data.is_timeseries &&
+        typeof props.form_data.granularity_sqla === 'string'
+          ? [props.form_data.granularity_sqla]
           : []),
-      ].filter((d): d is string => typeof d === 'string'),
+      ]
+        .map(d =>
+          typeof d === 'string'
+            ? d
+            : d?.isColumnReference
+              ? d.sqlExpression
+              : undefined,
+        )
+        .filter((d): d is string => typeof d === 'string'),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [
       JSON.stringify(props.form_data.groupby),
       JSON.stringify(props.form_data.columns),
       props.form_data.x_axis,
+      props.form_data.is_timeseries,
+      props.form_data.granularity_sqla,
     ],
   );
   useEffect(() => {
@@ -497,13 +591,19 @@ function ExploreViewContainer(props: ExploreViewContainerProps) {
       selectedMetrics,
       selectedDimensions,
     );
-    // props.datasource.id covers the saved-chart-loading case (M4)
+    return () => {
+      props.actions.resetCompatibility();
+    };
+    // A viz switch resets compatibility even when member selections stay the same.
   }, [
     props.datasource.id,
     props.datasource.type,
+    props.form_data.viz_type,
     selectedMetrics,
     selectedDimensions,
   ]);
+  const limitsRun = useExploreLimitsRun(props);
+  const { limitsOn, queryFormData, isQueryAllowed } = limitsRun;
 
   const addHistory = useCallback(
     async ({
@@ -558,6 +658,9 @@ function ExploreViewContainer(props: ExploreViewContainerProps) {
     if (isChartVersionPreviewActive) {
       return;
     }
+    if (limitsRun.holdRun()) {
+      return;
+    }
     props.actions.setForceQuery(false);
 
     // Skip main query if Matrixify is enabled
@@ -583,6 +686,11 @@ function ExploreViewContainer(props: ExploreViewContainerProps) {
     props.chart.id,
     props.form_data,
     isChartVersionPreviewActive,
+    limitsOn,
+    props.timeRangeLimits,
+    props.timeRangeCheck,
+    props.ownState,
+    props.dashboardId,
   ]);
 
   const handleKeydown = useCallback(
@@ -590,6 +698,9 @@ function ExploreViewContainer(props: ExploreViewContainerProps) {
       const controlOrCommand = event.ctrlKey || event.metaKey;
       if (controlOrCommand) {
         const isEnter = event.key === 'Enter' || event.keyCode === 13;
+        if (isEnter) {
+          limitsRun.noteRunShortcut(hasControlErrors, isChartLoading);
+        }
         // Match the Run button, which is disabled while any control has
         // validation errors and swapped for Stop while the chart is loading
         if (isEnter && !hasControlErrors && !isChartLoading) {
@@ -599,14 +710,109 @@ function ExploreViewContainer(props: ExploreViewContainerProps) {
         // between Slice types. Use the save button instead.
       }
     },
-    [onQuery, hasControlErrors, isChartLoading],
+    [onQuery, hasControlErrors, isChartLoading, limitsOn, props.timeRangeCheck],
   );
 
+  const { onUserQuery, onUserCachedQuery } = useExploreUserRuns({
+    props,
+    run: limitsRun,
+    onQuery,
+  });
+
   function onStop() {
-    if (props.chart && props.chart.queryController) {
+    // Abort the in-flight HTTP request so the UI stops waiting immediately.
+    if (props.chart?.queryController) {
       props.chart.queryController.abort();
     }
+
+    // Aborting only drops the response; the database keeps executing the query.
+    // Ask the backend to cancel it too (see `stopChartQuery`).
+    const clientId = props.chart?.latestQueryId;
+    if (clientId) {
+      stopChartQuery(clientId).catch((error: unknown) => {
+        logging.error('Failed to stop chart query', error);
+        props.addDangerToast(t('Failed to stop query.'));
+      });
+    }
   }
+
+  // Leaving Explore (closing the tab, reloading, or navigating elsewhere in
+  // the app) while the chart is still loading would otherwise leave its query
+  // running in the database with nobody waiting for the result, so stop it the
+  // same way the Stop button does. A run is in flight from CHART_UPDATE_STARTED
+  // (which clears `chartUpdateEndTime`) until it succeeds, fails or stops;
+  // 'loading' alone also covers a queued trigger that still carries the
+  // previous, finished run's id. The ref keeps the listeners below reading the
+  // current run without re-registering them on every render.
+  const runningQueryRef = useRef<{
+    clientId?: string;
+    controller?: AbortController | null;
+  } | null>(null);
+  runningQueryRef.current =
+    isChartLoading && props.chart.chartUpdateEndTime === null
+      ? {
+          clientId: props.chart.latestQueryId,
+          controller: props.chart.queryController,
+        }
+      : null;
+
+  // `pagehide` also fires when the page enters the back/forward cache. If the
+  // browser later restores it, the chart would sit at "Updating chart was
+  // stopped" with nothing re-running it, so remember that leaving stopped a
+  // run and re-run it on a `pageshow` with `persisted` set. The unmount
+  // cleanup sets the flag too, but it also removes the `pageshow` listener,
+  // so only a `pagehide` stop can lead to a re-run.
+  const queryStoppedOnLeaveRef = useRef(false);
+  const rerunChartRef = useRef<() => void>(() => {});
+  // Reassigned every render so the listener sees the current controls and
+  // gate. The re-run goes through the same checks as the mount run: the
+  // chart posts the current controls, which may have changed since the run
+  // that was stopped.
+  rerunChartRef.current = () => {
+    if (hasControlErrors) {
+      return;
+    }
+    if (limitsOn) {
+      // marks the controls as queried when the held run goes out
+      props.actions.setTimeRangeRunOnValid('mount');
+      return;
+    }
+    props.actions.triggerQuery(true, props.chart.id);
+    setLastQueriedControls(props.controls);
+  };
+
+  useEffect(() => {
+    const stopRunningQuery = () => {
+      const running = runningQueryRef.current;
+      if (!running) {
+        return;
+      }
+      runningQueryRef.current = null;
+      queryStoppedOnLeaveRef.current = true;
+      running.controller?.abort();
+      if (running.clientId) {
+        // keepalive lets the request finish after the page is gone
+        stopChartQuery(running.clientId, { keepalive: true }).catch(
+          (error: unknown) => {
+            logging.error('Failed to stop chart query', error);
+          },
+        );
+      }
+    };
+    const rerunAfterRestore = (event: PageTransitionEvent) => {
+      if (event.persisted && queryStoppedOnLeaveRef.current) {
+        queryStoppedOnLeaveRef.current = false;
+        rerunChartRef.current();
+      }
+    };
+    window.addEventListener('pagehide', stopRunningQuery);
+    window.addEventListener('pageshow', rerunAfterRestore);
+    return () => {
+      window.removeEventListener('pagehide', stopRunningQuery);
+      window.removeEventListener('pageshow', rerunAfterRestore);
+      stopRunningQuery();
+    };
+  }, []);
 
   function toggleCollapse() {
     setIsCollapsed(!isCollapsed);
@@ -651,10 +857,24 @@ function ExploreViewContainer(props: ExploreViewContainerProps) {
   }, [isDynamicPluginLoading]);
 
   useEffect(() => {
+    if (limitsOn) {
+      if (!hasControlErrors) {
+        props.actions.setTimeRangeRunOnValid('mount');
+      }
+      return;
+    }
     if (!hasControlErrors) {
       props.actions.triggerQuery(true, props.chart.id);
     }
   }, []);
+
+  const limitsRejection = useExploreRunOnValid({
+    props,
+    run: limitsRun,
+    hasControlErrors,
+    onQuery,
+    setLastQueriedControls,
+  });
 
   const reRenderChart = useCallback(
     (controlsChanged?: string[]) => {
@@ -696,9 +916,15 @@ function ExploreViewContainer(props: ExploreViewContainerProps) {
         }
         restoringFromHistory.current = true;
         props.actions.setExploreControls(chartState);
+        if (limitsOn) {
+          // The restored controls are checked on the next render; this
+          // closure still holds the previous ones.
+          props.actions.setTimeRangeRunOnValid('mount');
+          return;
+        }
         props.actions.triggerQuery(true, props.chart.id);
       }),
-    [history, restoreTarget, props.actions, props.chart.id],
+    [history, restoreTarget, props.actions, props.chart.id, limitsOn],
   );
 
   // effect to run when controls change
@@ -799,40 +1025,48 @@ function ExploreViewContainer(props: ExploreViewContainerProps) {
         }
       }
 
-      // Automatically set axis title margins when titles are added or removed
-      if (changedControlKeys.includes('x_axis_title')) {
-        const xAxisTitle = props.controls.x_axis_title?.value || '';
-        const currentMargin = Number(
-          props.controls.x_axis_title_margin?.value ?? 0,
-        );
-
-        if (xAxisTitle && currentMargin < 30) {
-          props.actions.setControlValue('x_axis_title_margin', 30, undefined, {
-            programmatic: true,
-          });
-        } else if (!xAxisTitle && currentMargin !== 0) {
-          props.actions.setControlValue('x_axis_title_margin', 0, undefined, {
-            programmatic: true,
-          });
+      // Automatically set axis title margins when titles are added or removed.
+      // Debounced (see xAxisTitleMarginTimeoutRef above): only the value that's
+      // still current once the debounce elapses gets applied, so a value that's
+      // merely passing through on its way to something else is ignored.
+      (['x', 'y'] as const).forEach(axis => {
+        const titleKey = `${axis}_axis_title`;
+        const marginKey = `${axis}_axis_title_margin`;
+        if (!changedControlKeys.includes(titleKey)) return;
+        const timeoutRef =
+          axis === 'x'
+            ? xAxisTitleMarginTimeoutRef
+            : yAxisTitleMarginTimeoutRef;
+        if (timeoutRef.current) {
+          clearTimeout(timeoutRef.current);
         }
-      }
+        // Snapshot the state the adjustment was scheduled against. If the
+        // user picks a margin, a history entry is restored, or the viz type
+        // changes inside the window, the adjustment no longer applies.
+        const scheduledMargin = props.controls[marginKey]?.value;
+        const scheduledVizType = props.controls.viz_type?.value;
+        timeoutRef.current = setTimeout(() => {
+          const latest = latestControlsRef.current;
+          if (
+            latest.viz_type?.value !== scheduledVizType ||
+            !areObjectsEqual(latest[marginKey]?.value, scheduledMargin)
+          ) {
+            return;
+          }
+          const title = latest[titleKey]?.value || '';
+          const currentMargin = Number(latest[marginKey]?.value ?? 0);
 
-      if (changedControlKeys.includes('y_axis_title')) {
-        const yAxisTitle = props.controls.y_axis_title?.value || '';
-        const currentMargin = Number(
-          props.controls.y_axis_title_margin?.value ?? 0,
-        );
-
-        if (yAxisTitle && currentMargin < 30) {
-          props.actions.setControlValue('y_axis_title_margin', 30, undefined, {
-            programmatic: true,
-          });
-        } else if (!yAxisTitle && currentMargin !== 0) {
-          props.actions.setControlValue('y_axis_title_margin', 0, undefined, {
-            programmatic: true,
-          });
-        }
-      }
+          if (title && currentMargin < 30) {
+            props.actions.setControlValue(marginKey, 30, undefined, {
+              programmatic: true,
+            });
+          } else if (!title && currentMargin !== 0) {
+            props.actions.setControlValue(marginKey, 0, undefined, {
+              programmatic: true,
+            });
+          }
+        }, Constants.FAST_DEBOUNCE);
+      });
 
       // this should also be handled by the actions that are actually changing the controls
       const displayControlsChanged = changedControlKeys.filter(
@@ -844,13 +1078,26 @@ function ExploreViewContainer(props: ExploreViewContainerProps) {
     }
   }, [props.controls, props.ownState]);
 
-  // A restore queries the controls it just applied, so they are the last
-  // queried ones - otherwise the chart would be reported as stale.
+  useEffect(
+    () => () => {
+      if (xAxisTitleMarginTimeoutRef.current) {
+        clearTimeout(xAxisTitleMarginTimeoutRef.current);
+      }
+      if (yAxisTitleMarginTimeoutRef.current) {
+        clearTimeout(yAxisTitleMarginTimeoutRef.current);
+      }
+    },
+    [],
+  );
+
+  // With limits, the held run marks controls as queried only when it runs.
   // Runs after the effect above so that one still sees the restore.
   useEffect(() => {
     if (restoringFromHistory.current) {
       restoringFromHistory.current = false;
-      setLastQueriedControls(props.controls);
+      if (!limitsOn) {
+        setLastQueriedControls(props.controls);
+      }
     }
   }, [props.controls]);
 
@@ -954,6 +1201,22 @@ function ExploreViewContainer(props: ExploreViewContainerProps) {
     return errorMessage;
   }, [props.controls]);
 
+  const {
+    buttonErrorMessage,
+    timeRangeBusy,
+    timeRangeFailed,
+    timeRangeReason,
+    checkRetrying,
+    rejectionRetryShown,
+    onTimeRangeRetry,
+    timeRangeDescribedBy,
+  } = useExploreTimeRangeStatus({
+    props,
+    run: limitsRun,
+    rejection: limitsRejection,
+    errorMessage,
+  });
+
   // Error message for Data tab only (excludes matrixify controls)
   const dataTabErrorMessage = useMemo(() => {
     const controlsWithErrors = Object.values(props.controls).filter(
@@ -1008,12 +1271,25 @@ function ExploreViewContainer(props: ExploreViewContainerProps) {
     return dataTabErrorMessage;
   }, [props.controls]);
 
-  function renderChartContainer() {
-    return (
+  const chartPanel = useMemo(
+    () => (
       <ExploreChartPanel
+        queryFormData={queryFormData}
+        isQueryAllowed={limitsOn ? isQueryAllowed : undefined}
+        timeRangeBusy={timeRangeBusy && !checkRetrying}
+        timeRangeFailed={timeRangeFailed || checkRetrying}
+        timeRangeRetrying={!!props.timeRangeLimits?.refreshing || checkRetrying}
+        onTimeRangeRetry={onTimeRangeRetry}
+        onTimeRangeReasonRetry={
+          rejectionRetryShown ? onTimeRangeRetry : undefined
+        }
+        timeRangeReason={timeRangeReason}
+        samplesDashboardId={limitsOn ? props.dashboardId : undefined}
         actions={{
           setForceQuery: props.actions.setForceQuery,
-          postChartFormData: props.actions.postChartFormData,
+          postChartFormData: limitsOn
+            ? onUserCachedQuery
+            : props.actions.postChartFormData,
           updateQueryFormData: props.actions.updateQueryFormData,
           setControlValue: (
             controlName: string,
@@ -1041,14 +1317,31 @@ function ExploreViewContainer(props: ExploreViewContainerProps) {
         triggerRender={props.triggerRender}
         errorMessage={dataTabErrorMessage}
         chartIsStale={chartIsStale}
-        onQuery={onQuery}
+        onQuery={limitsOn ? onUserQuery : onQuery}
         exploreState={props.exploreState}
       />
-    );
-  }
+    ),
+    [
+      props,
+      chartIsStale,
+      dataTabErrorMessage,
+      onQuery,
+      queryFormData,
+      limitsOn,
+      isQueryAllowed,
+      timeRangeBusy,
+      timeRangeFailed,
+      checkRetrying,
+      onTimeRangeRetry,
+      rejectionRetryShown,
+      timeRangeReason,
+      onUserCachedQuery,
+      onUserQuery,
+    ],
+  );
 
   if (props.standalone === ExploreStandaloneMode.HideNav) {
-    return renderChartContainer();
+    return chartPanel;
   }
 
   return (
@@ -1068,7 +1361,10 @@ function ExploreViewContainer(props: ExploreViewContainerProps) {
         chart={props.chart}
         ownState={props.ownState}
         user={props.user}
-        saveDisabled={!!errorMessage || props.chart.chartStatus === 'loading'}
+        saveDisabled={
+          !!buttonErrorMessage || props.chart.chartStatus === 'loading'
+        }
+        saveDescribedBy={timeRangeDescribedBy}
         metadata={props.metadata}
         isSaveModalVisible={props.isSaveModalVisible}
       />
@@ -1223,15 +1519,18 @@ function ExploreViewContainer(props: ExploreViewContainerProps) {
               actions={props.actions as any}
               form_data={props.form_data}
               controls={props.controls}
-              chart={props.chart}
+              chart={
+                legendNames ? { ...props.chart, legendNames } : props.chart
+              }
               datasource_type={props.datasource_type}
               isDatasourceMetaLoading={props.isDatasourceMetaLoading}
-              onQuery={onQuery}
+              onQuery={limitsOn ? onUserQuery : onQuery}
               onStop={onStop}
               canStopQuery={props.can_add || props.can_overwrite}
               errorMessage={dataTabErrorMessage}
-              buttonErrorMessage={errorMessage}
+              buttonErrorMessage={buttonErrorMessage}
               chartIsStale={chartIsStale}
+              runQueryDescribedBy={timeRangeDescribedBy}
             />
           </div>
         </Resizable>
@@ -1240,13 +1539,34 @@ function ExploreViewContainer(props: ExploreViewContainerProps) {
             'main-explore-content',
             isCollapsed ? 'col-sm-9' : 'col-sm-7',
           )}
+          data-test="explore-chart-version-history-gate"
+          // The history overlay covers the column's right edge: reserve its
+          // width inside the border-box so nothing in the column sits under it
+          // without changing the column's outer width. Inline, so it beats the
+          // class rule.
+          style={
+            reservesVersionHistorySpace
+              ? {
+                  paddingRight:
+                    VERSION_HISTORY_PANEL_WIDTH + theme.sizeUnit * 4,
+                }
+              : undefined
+          }
         >
+          {/* Inside the chart column, not above the row: above it this
+              spans the data panel and the controls too, and pushes all
+              three columns down. */}
+          <ViewListExtension viewId={ViewLocations.explore.panel} />
           {isChartVersionPreviewActive ? (
             <Suspense fallback={null}>
               <ChartVersionPreview />
             </Suspense>
           ) : (
-            renderChartContainer()
+            <ChartLegendNamesContext.Provider
+              value={canUseLegendNames ? reportLegendNames : undefined}
+            >
+              {chartPanel}
+            </ChartLegendNamesContext.Provider>
           )}
         </div>
         {isFeatureEnabled(FeatureFlag.VersionHistory) && (
@@ -1265,6 +1585,17 @@ function ExploreViewContainer(props: ExploreViewContainerProps) {
         />
       )}
     </ExploreContainer>
+  );
+}
+
+function ExploreViewContainerWithLimits(props: ExploreViewContainerProps) {
+  return (
+    <ExploreTimeRangeLimitsProvider
+      timeRangeLimits={props.timeRangeLimits}
+      dashboardId={props.dashboardId}
+    >
+      <ExploreViewContainer {...props} />
+    </ExploreTimeRangeLimitsProvider>
   );
 }
 
@@ -1436,6 +1767,9 @@ function mapStateToProps(state: ExploreRootState) {
     metadata,
     saveAction: explore.saveAction,
     isSaveModalVisible: saveModal.isVisible,
+    timeRangeLimits: explore.timeRangeLimits,
+    timeRangeCheck: explore.timeRangeCheck,
+    timeRangeRunOnValid: explore.timeRangeRunOnValid,
   };
 }
 
@@ -1447,6 +1781,7 @@ function mapDispatchToProps(dispatch: Dispatch): DispatchProps {
     ...chartActions,
     ...logActions,
     fetchDatasourceMetadata,
+    ...timeRangeLimitsActions,
   };
   return {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any -- Action modules export mixed types (creators + constants)
@@ -1460,7 +1795,7 @@ export default connect(
   mapStateToProps,
   mapDispatchToProps,
 )(
-  withToasts(memo(ExploreViewContainer)) as ComponentType<
+  withToasts(memo(ExploreViewContainerWithLimits)) as ComponentType<
     Record<string, never>
   >,
 );

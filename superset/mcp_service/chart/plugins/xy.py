@@ -24,12 +24,9 @@ from collections.abc import Mapping
 from typing import Any, ClassVar
 
 from superset.mcp_service.chart.chart_utils import (
-    _add_adhoc_filters,
     _xy_chart_context,
     _xy_chart_what,
-    configure_temporal_handling,
     create_metric_object,
-    is_column_truly_temporal,
     map_xy_config,
 )
 from superset.mcp_service.chart.plugin import BaseChartPlugin
@@ -51,6 +48,13 @@ from superset.mcp_service.common.error_schemas import ChartGenerationError
 
 logger = logging.getLogger(__name__)
 
+_VIZ_TYPE_BY_KIND: Mapping[str, str] = {
+    "line": "echarts_timeseries_line",
+    "bar": "echarts_timeseries_bar",
+    "area": "echarts_area",
+    "scatter": "echarts_timeseries_scatter",
+}
+
 
 def _match_y_metric_name(raw_lower: str, y_configs: list[dict[str, Any]]) -> str | None:
     for y_col in y_configs:
@@ -68,8 +72,15 @@ def _match_y_metric_name(raw_lower: str, y_configs: list[dict[str, Any]]) -> str
 
 
 def _resolve_xy_sort_name_and_metric_status(
-    raw_name: str, config_dict: dict[str, Any], dataset_context: Any
+    raw_name: str,
+    config_dict: dict[str, Any],
+    dataset_context: Any,
+    saved_metric: bool = False,
 ) -> tuple[str, bool]:
+    if saved_metric:
+        return DatasetValidator.get_canonical_metric_name(
+            raw_name, dataset_context
+        ), True
     raw_lower = raw_name.lower()
     if matched_y := _match_y_metric_name(raw_lower, config_dict.get("y") or []):
         return matched_y, False
@@ -87,14 +98,11 @@ def _resolve_xy_sort_name_and_metric_status(
             )
 
     if dataset_context and getattr(dataset_context, "available_metrics", None):
-        for m in dataset_context.available_metrics:
-            if m.get("name") and m["name"].lower() == raw_lower:
-                return (
-                    DatasetValidator.get_canonical_metric_name(
-                        raw_name, dataset_context
-                    ),
-                    True,
-                )
+        canonical = DatasetValidator.get_canonical_metric_name(
+            raw_name, dataset_context
+        )
+        if any(m.get("name") == canonical for m in dataset_context.available_metrics):
+            return canonical, True
 
     return DatasetValidator.get_canonical_column_name(raw_name, dataset_context), False
 
@@ -106,7 +114,10 @@ def _update_sort_by_column(
 ) -> Any:
     if isinstance(sort_item, dict) and "column" in sort_item:
         canonical_name, is_saved = _resolve_xy_sort_name_and_metric_status(
-            sort_item["column"], config_dict, dataset_context
+            sort_item["column"],
+            config_dict,
+            dataset_context,
+            saved_metric=bool(sort_item.get("saved_metric")),
         )
         sort_item["column"] = canonical_name
         if is_saved:
@@ -123,7 +134,10 @@ def _update_sort_by_column(
         }
     if isinstance(sort_item, SortByConfig):
         canonical_name, is_saved = _resolve_xy_sort_name_and_metric_status(
-            sort_item.column, config_dict, dataset_context
+            sort_item.column,
+            config_dict,
+            dataset_context,
+            saved_metric=bool(sort_item.saved_metric),
         )
         return SortByConfig(
             column=canonical_name,
@@ -281,6 +295,26 @@ class XYChartPlugin(BaseChartPlugin):
                 refs.append(ColumnRef(name=sort_col, saved_metric=is_saved))
         return refs
 
+    def finalize_update_form_data(
+        self,
+        existing_form_data: dict[str, Any],
+        new_form_data: dict[str, Any],
+        merged: dict[str, Any],
+        config: Any,
+    ) -> dict[str, Any]:
+        """Retain saved time binding and predicate metadata on same-type edits."""
+        from superset.mcp_service.chart.chart_utils import (
+            _retain_axis_time_binding,
+            _retain_mixed_temporal_filters,
+        )
+
+        if existing_form_data.get("viz_type") == new_form_data.get("viz_type"):
+            _retain_axis_time_binding(existing_form_data, merged, config)
+            _retain_mixed_temporal_filters(
+                existing_form_data, new_form_data, merged, config, secondary=False
+            )
+        return merged
+
     def to_form_data(
         self, config: Any, dataset_id: int | str | None = None
     ) -> dict[str, Any]:
@@ -292,19 +326,9 @@ class XYChartPlugin(BaseChartPlugin):
         form_data: dict[str, Any],
         temporal_columns: set[str],
     ) -> None:
-        """Undo dataset-less time defaults for a categorical semantic x-axis."""
-        if (
-            config.x is None
-            or config.x.name is None
-            or is_column_truly_temporal(
-                config.x.name, None, temporal_columns=temporal_columns
-            )
-        ):
-            return
-        configure_temporal_handling(form_data, False, config.time_grain)
-        form_data.pop("adhoc_filters", None)
-        _add_adhoc_filters(form_data, config.filters)
-        form_data.pop("x_axis_time_format", None)
+        """Rebuild with authoritative types before deciding sorting and warnings."""
+        form_data.clear()
+        form_data.update(map_xy_config(config, temporal_columns=temporal_columns))
 
     def normalize_column_refs(self, config: Any, dataset_context: Any) -> Any:
         config_dict = config.model_dump(exclude_unset=True)
@@ -343,12 +367,25 @@ class XYChartPlugin(BaseChartPlugin):
 
     def resolve_viz_type(self, config: Any) -> str:
         kind = getattr(config, "kind", "line")
-        return {
-            "line": "echarts_timeseries_line",
-            "bar": "echarts_timeseries_bar",
-            "area": "echarts_area",
-            "scatter": "echarts_timeseries_scatter",
-        }.get(kind, "echarts_timeseries_line")
+        return _VIZ_TYPE_BY_KIND.get(kind, "echarts_timeseries_line")
+
+    def resolve_update_config(
+        self,
+        config: Any,
+        existing_form_data: dict[str, Any],
+        *,
+        dataset_rebind: bool,
+    ) -> Any:
+        """Keep the saved chart kind when the update does not name one."""
+        if not isinstance(config, XYChartConfig) or "kind" in config.model_fields_set:
+            return config
+        saved_viz_type = existing_form_data.get("viz_type")
+        for kind, viz_type in _VIZ_TYPE_BY_KIND.items():
+            if viz_type == saved_viz_type:
+                # model_copy marks the kind as set, which carries it through
+                # the exclude_unset rebuild in normalize_column_refs.
+                return config.model_copy(update={"kind": kind})
+        return config
 
     def get_runtime_warnings(
         self, config: Any, dataset_id: int | str

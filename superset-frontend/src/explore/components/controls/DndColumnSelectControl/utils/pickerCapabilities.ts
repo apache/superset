@@ -17,14 +17,11 @@
  * under the License.
  */
 import { DatasourceType } from '@superset-ui/core';
-import { ColumnPickerCapabilities } from 'src/explore/types';
-
-/**
- * SemanticViewFeature value marking views whose backend accepts adhoc
- * (simple / custom SQL) column expressions. Mirrors the Python enum member
- * in superset-core.
- */
-export const ADHOC_COLUMN_EXPRESSIONS = 'ADHOC_COLUMN_EXPRESSIONS';
+import {
+  ColumnPickerCapabilities,
+  EXPLORABLE_OPERATIONS,
+  ExplorableOperation,
+} from 'src/explore/types';
 
 const DEFAULT_CAPABILITIES: ColumnPickerCapabilities = {
   dimensionClassification: 'expression',
@@ -39,6 +36,21 @@ const DEFAULT_CAPABILITIES: ColumnPickerCapabilities = {
 export interface PickerCapabilityDatasource {
   type?: string;
   semantic_view_features?: string[];
+  capabilities?: { operations?: unknown };
+}
+
+/** Unknown names grant nothing; absence is distinct from explicit refusal. */
+function declaredOperations(
+  operations: unknown,
+): ExplorableOperation[] | undefined {
+  if (operations === undefined) {
+    return undefined;
+  }
+  return Array.isArray(operations)
+    ? operations.filter((value): value is ExplorableOperation =>
+        EXPLORABLE_OPERATIONS.some(operation => operation === value),
+      )
+    : [];
 }
 
 /**
@@ -48,33 +60,23 @@ export interface PickerCapabilityDatasource {
  * for `semantic_view_features`: picker components must consume the returned
  * capabilities instead of reading feature strings or provider identity.
  *
- * Semantic views always disable Custom SQL. A semantic view whose feature
- * list is present but does not declare `ADHOC_COLUMN_EXPRESSIONS` is
- * Saved-only: its dimensions cannot be composed into adhoc expressions, so
- * Simple is disabled and dimensions are presented as Saved options. Missing
- * feature metadata (older payloads) and unknown feature strings degrade to
- * the pre-existing behavior for the datasource type.
+ * Semantic views are Saved-only: ADHOC_COLUMN_EXPRESSIONS is reserved in
+ * the SDK and grants no supported expression shape. This also applies to
+ * old payloads missing feature metadata and stale reserved declarations.
  */
 export function getColumnPickerCapabilities(
   datasource?: PickerCapabilityDatasource | null,
 ): ColumnPickerCapabilities {
+  const operations = declaredOperations(datasource?.capabilities?.operations);
+  const declaration = operations === undefined ? {} : { operations };
   if (datasource?.type !== DatasourceType.SemanticView) {
-    return DEFAULT_CAPABILITIES;
-  }
-
-  const features = datasource.semantic_view_features;
-  const supportsAdhocExpressions =
-    !Array.isArray(features) || features.includes(ADHOC_COLUMN_EXPRESSIONS);
-
-  if (supportsAdhocExpressions) {
-    return {
-      dimensionClassification: 'expression',
-      disabledModes: ['sqlExpression'],
-      showCompatibilityFailure: false,
-    };
+    return operations === undefined
+      ? DEFAULT_CAPABILITIES
+      : { ...DEFAULT_CAPABILITIES, ...declaration };
   }
 
   return {
+    ...declaration,
     dimensionClassification: 'saved',
     disabledModes: ['simple', 'sqlExpression'],
     showCompatibilityFailure: true,
