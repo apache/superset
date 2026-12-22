@@ -385,14 +385,17 @@ class ChartDataRestApi(ChartRestApi):
         if not isinstance(form_data, dict):
             form_data = {}
 
-        return self._get_data_response(
-            command=command,
-            form_data=form_data,
-            datasource=query_context.datasource,
-            add_extra_log_payload=add_extra_log_payload,
-            dashboard_filter_context=dashboard_filter_context,
-            slice_=chart,
-        )
+        try:
+            return self._get_data_response(
+                command=command,
+                form_data=form_data,
+                datasource=query_context.datasource,
+                add_extra_log_payload=add_extra_log_payload,
+                dashboard_filter_context=dashboard_filter_context,
+                slice_=chart,
+            )
+        except OperationalError as ex:
+            return self._metadata_db_unavailable_response(ex)
 
     @expose("/data", methods=("POST",))
     @start_pre_handler_timer
@@ -523,14 +526,17 @@ class ChartDataRestApi(ChartRestApi):
 
         form_data = json_body.get("form_data")
 
-        return self._get_data_response(
-            command,
-            form_data=form_data,
-            datasource=query_context.datasource,
-            add_extra_log_payload=add_extra_log_payload,
-            filename=filename,
-            expected_rows=expected_rows,
-        )
+        try:
+            return self._get_data_response(
+                command,
+                form_data=form_data,
+                datasource=query_context.datasource,
+                add_extra_log_payload=add_extra_log_payload,
+                filename=filename,
+                expected_rows=expected_rows,
+            )
+        except OperationalError as ex:
+            return self._metadata_db_unavailable_response(ex)
 
     @expose("/data/stop", methods=("POST",))
     @protect()
