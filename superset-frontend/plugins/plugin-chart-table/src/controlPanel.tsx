@@ -694,11 +694,11 @@ const config: ControlPanelConfig = {
             name: 'show_total_records',
             config: {
               type: 'CheckboxControl',
-              label: t('Show total records'),
+              label: t('Show total rows and columns'),
               renderTrigger: true,
               default: false,
               description: t(
-                'Show the number of records that match the current filters at the top right of the table',
+                'Show the number of rows that match the current filters, and the number of columns, at the top right of the table',
               ),
             },
           },

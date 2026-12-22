@@ -678,11 +678,16 @@ export default typedMemo(function DataTable<D extends object>({
               <span className="dt-total-records">
                 {totalRecords > rowCount
                   ? t(
-                      '%s total records (downloads include the first %s)',
+                      'Total rows: %s · Total columns: %s (downloads include the first %s rows)',
                       totalRecords.toLocaleString(),
+                      columns.length,
                       rowCount.toLocaleString(),
                     )
-                  : t('%s total records', totalRecords.toLocaleString())}
+                  : t(
+                      'Total rows: %s · Total columns: %s',
+                      totalRecords.toLocaleString(),
+                      columns.length,
+                    )}
               </span>
             )}
           </Flex>

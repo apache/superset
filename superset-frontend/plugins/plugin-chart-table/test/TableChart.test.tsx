@@ -434,19 +434,19 @@ test.each([
     'the limited download when there are more records than the row limit',
     { show_total_records: true },
     { rowcount: 100000, total_rowcount: 312400 },
-    '312,400 total records (downloads include the first 100,000)',
+    'Total rows: 312,400 · Total columns: N (downloads include the first 100,000 rows)',
   ],
   [
     'only the total when every record fits the row limit',
     { show_total_records: true },
     { rowcount: 2591, total_rowcount: 2591 },
-    '2,591 total records',
+    'Total rows: 2,591 · Total columns: N',
   ],
   [
     'the limited count when the source returns no total',
     { show_total_records: true },
     { rowcount: 2591 },
-    '2,591 total records',
+    'Total rows: 2,591 · Total columns: N',
   ],
   [
     'nothing when the setting is off',
@@ -454,7 +454,7 @@ test.each([
     { rowcount: 2591, total_rowcount: 2591 },
     null,
   ],
-])('total records shows %s', (_, formData, count, expected) => {
+])('total rows and columns shows %s', (_, formData, count, expected) => {
   const props = transformProps({
     ...testData.basic,
     rawFormData: {
@@ -473,9 +473,11 @@ test.each([
       <TableChart {...props} sticky={false} />
     </ProviderWrapper>,
   );
+  const columnCount = container.querySelectorAll('thead th').length;
+  expect(columnCount).toBeGreaterThan(1);
   expect(
     container.querySelector('.dt-total-records')?.textContent ?? null,
-  ).toBe(expected);
+  ).toBe(expected?.replace('N', String(columnCount)) ?? null);
 });
 
 test('sanitizeHeaderId should sanitize percent sign', () => {
