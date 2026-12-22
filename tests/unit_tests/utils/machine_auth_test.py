@@ -28,6 +28,7 @@ password change). These tests drive the real hook; nothing in
 from __future__ import annotations
 
 import logging
+import re
 from datetime import datetime, timedelta, timezone
 from typing import Any
 from unittest.mock import MagicMock
@@ -190,9 +191,11 @@ class _FakeResponse:
 
 
 def _browser_location(location: str) -> str:
-    """A ``Location`` the way a browser reads it for http(s) URLs: backslashes
-    are slashes."""
-    return location.replace("\\", "/")
+    """A ``Location`` the way a browser reads it for http(s) URLs: leading and
+    trailing C0 controls and spaces are dropped, backslashes are slashes, and
+    any run of slashes before the host counts as two."""
+    location = location.strip("".join(map(chr, range(0x21)))).replace("\\", "/")
+    return re.sub(r"^([A-Za-z][A-Za-z0-9+.-]*:)?/{3,}", r"\1//", location)
 
 
 class _FakeBrowser:
@@ -383,6 +386,10 @@ def test_guest_token_does_not_follow_redirects_off_the_superset_origin(
         # urljoin keeps these on Superset, a browser reads them as another host
         ("/\\idp.example.com/authorize", "http://idp.example.com/authorize"),
         ("\\\\idp.example.com/authorize", "http://idp.example.com/authorize"),
+        ("///idp.example.com/authorize", "http://idp.example.com/authorize"),
+        ("http:///idp.example.com/authorize", "http://idp.example.com/authorize"),
+        ("HTTP:////idp.example.com/authorize", "http://idp.example.com/authorize"),
+        ("\x01//idp.example.com/authorize", "http://idp.example.com/authorize"),
     ):
         redirects = {
             "http://superset:8088/superset/dashboard/1/": "/login/",
@@ -422,6 +429,33 @@ def test_guest_token_follows_redirects_within_the_superset_origin(
 
 
 @with_feature_flags(EMBEDDED_SUPERSET=True)
+def test_guest_token_follows_redirects_with_repeated_slashes_in_the_path(
+    app: Any,
+    mocker: MockerFixture,
+) -> None:
+    """Repeated slashes after the start of the path or in the query leave the
+    host alone, so those hops keep the token."""
+    guest_user = _guest_user(mocker)
+    browser_context = MagicMock()
+    mocker.patch.dict(app.config, {"WEBDRIVER_BASEURL": "http://superset:8088/"})
+
+    MachineAuthProvider().authenticate_browser_context(browser_context, guest_user)
+
+    header_name = app.config["GUEST_TOKEN_HEADER_NAME"]
+    permalink = "http://superset:8088/superset/dashboard/p/k/"
+    for location in (
+        "/superset//dashboard///1/",
+        "/superset/dashboard/1/?next=///x",
+        "http://superset:8088/superset/dashboard///1/",
+    ):
+        target = urljoin(permalink, location)
+        sent = _FakeBrowser(browser_context, {permalink: location}).load(permalink)
+
+        assert {url for url, _ in sent} == {permalink, target}
+        assert all(header_name in headers for _, headers in sent), sent
+
+
+@with_feature_flags(EMBEDDED_SUPERSET=True)
 def test_guest_token_skips_redirects_the_browser_reads_differently(
     app: Any,
     mocker: MockerFixture,
@@ -437,15 +471,17 @@ def test_guest_token_skips_redirects_the_browser_reads_differently(
 
     header_name = app.config["GUEST_TOKEN_HEADER_NAME"]
     permalink = "http://superset:8088/superset/dashboard/p/k/"
-    sent = _FakeBrowser(
-        browser_context, {permalink: "/superset/dashboard/1/?x=a\\b"}
-    ).load(permalink)
+    for location, browser_url in (
+        (
+            "/superset/dashboard/1/?x=a\\b",
+            "http://superset:8088/superset/dashboard/1/?x=a/b",
+        ),
+        ("/superset/dashboard/1/\x01", "http://superset:8088/superset/dashboard/1/"),
+    ):
+        sent = _FakeBrowser(browser_context, {permalink: location}).load(permalink)
 
-    assert [url for url, _ in sent] == [
-        permalink,
-        "http://superset:8088/superset/dashboard/1/?x=a/b",
-    ]
-    assert header_name not in sent[-1][1]
+        assert [url for url, _ in sent] == [permalink, browser_url]
+        assert header_name not in sent[-1][1]
 
 
 @with_feature_flags(EMBEDDED_SUPERSET=True)

@@ -53,7 +53,8 @@ from superset.sqllab.sqllab_execution_context import SqlJsonExecutionContext
 from superset.sqllab.validators import CanAccessQueryValidatorImpl
 from superset.utils import json
 
-RAW_SQL = "SELECT '{% raw %}{{ 1 + 1 }}{% endraw %}'"
+RAW_SQL = "SELECT '{% raw %}{{ 1 + 1 }}{% endraw %}' AS lit, {{ tick() }} AS n"
+EXPECTED_RAW_SQL = "SELECT '{{ 1 + 1 }}' AS lit, 1 AS n"
 COUNTER_SQL = "SELECT {{ tick() }} AS n"
 
 
@@ -279,10 +280,12 @@ def _assert_check_matches_execution(rec: Recorder) -> None:
 async def test_mcp_execute_sql_check_text_equals_executed_text(
     recorder: Recorder, template_params: Any
 ) -> None:
-    """Rendered output that still looks like Jinja is executed as-is, so the
-    access check has to parse it as-is too rather than render it again."""
+    """Rendered output that still looks like Jinja is executed as-is without a
+    second render, so the access check parses the exact first-render text."""
     await _run_mcp(recorder, RAW_SQL, template_params)
     _assert_check_matches_execution(recorder)
+    assert recorder.executed == [EXPECTED_RAW_SQL]
+    assert recorder.renders == 1
 
 
 @pytest.mark.parametrize("template_params", [{}, {"x": 1}])
@@ -293,6 +296,8 @@ def test_estimate_check_text_equals_estimated_text(
     when ``template_params`` is empty."""
     _run_estimate(recorder, RAW_SQL, template_params)
     _assert_check_matches_execution(recorder)
+    assert recorder.executed == [EXPECTED_RAW_SQL]
+    assert recorder.renders == 1
 
 
 @pytest.mark.asyncio
@@ -331,6 +336,8 @@ def test_sqllab_execute_check_text_equals_executed_text(
     """SQL Lab checks and executes the same rendered text."""
     _run_sqllab(recorder, RAW_SQL, template_params)
     _assert_check_matches_execution(recorder)
+    assert recorder.executed == [EXPECTED_RAW_SQL]
+    assert recorder.renders == 1
 
 
 @pytest.mark.parametrize("template_params", [{}, {"x": 1}])

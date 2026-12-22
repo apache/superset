@@ -65,7 +65,7 @@ export interface Chart {
   // literal values its filters compare against.
   datasource_name_text?: string;
   datasource_url?: string;
-  datasource_uuid?: string;
+  datasource_uuid?: string | null;
   params?: string;
   query_context?: string;
   form_data: {
