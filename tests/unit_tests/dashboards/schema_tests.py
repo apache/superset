@@ -120,6 +120,22 @@ def test_dashboard_external_url_rejects_non_http(url: str) -> None:
         "div { background: url('/static/assets/images/bg.png') no-repeat; }",
         "div { background: url(data:image/png;base64,iVBORw0KGgo=); }",
         "a { color: #fff; } /* link to https://example.com is fine */",
+        'div { background-image: image-set("/static/a.png" 1x, "/static/b.png" 2x); }',
+        "div { background-image: image-set(url(data:image/png;base64,AAAA) 1x); }",
+        # A ``;`` inside a ``data:`` URI ahead of a relative candidate.
+        'div { background: image-set("data:image/png;base64,AAAA" 1x, "/b.png" 2x); }',
+        "div { background: image-set(url(data:image/png;base64,AA) 1x, '/b.png' 2x); }",
+        # Comments, including ones holding quotes or URL-looking text.
+        "/* don't use url(https://example.com/a.png) here */ a { color: red; }",
+        'a { color: red; /* "quoted" */ background: url("/static/a.png"); }',
+        # Comment delimiters and absolute-looking text inside plain strings.
+        '.a::before { content: "/*"; } .b::before { content: "*/"; }',
+        'a::after { content: "see https://example.com/docs"; }',
+        "a::after { content: 'http: and //'; background: url(/static/a.png); }",
+        # Relative targets that merely look scheme-like, and fragment references.
+        "div { background: url(http.png); mask: url(#clip); }",
+        "div { background: url( '/static/https:/a.png' ); }",
+        "div { background: url(\n  /static/assets/images/bg.png\n); }",
     ],
 )
 def test_dashboard_css_accepts_legitimate_styles(css: str) -> None:
@@ -138,6 +154,43 @@ def test_dashboard_css_accepts_legitimate_styles(css: str) -> None:
         "@import url('https://evil.example.com/x.css');",
         "a { content: 'javascript:alert(1)'; }",
         "div { behavior: url(vbscript:msgbox(1)); }",
+        "body { background-image: url(http://169.254.169.254/latest/meta-data/); }",
+        'div { background: url("http://127.0.0.1:8088/internal/"); }',
+        "div { background: url(//internal.example.com/x.png); }",
+        "a { cursor: url( 'https://internal.svc/x' ), auto; }",
+        r"div { background: url(\68 ttp://example.com/a.png); }",
+        r"div { background: \75 rl(https://example.com/a.png); }",
+        r"div { background: url(/**/'https://example.com/a.png'); }",
+        'div { background-image: image-set("https://example.com/a.png" 1x); }',
+        "div { background-image: -webkit-image-set('//example.com/a.png' 1x); }",
+        # A tab or newline inside the scheme, which URL parsing drops.
+        'div { background: url("ht\ttps://example.com/a.png"); }',
+        "div { background: url('h\tt\ttp://example.com/a.png'); }",
+        "div { background: url(ht\ntps://example.com/a.png); }",
+        r'div { background: url("ht\9 tps://example.com/a.png"); }',
+        r'div { background: url("ht\a tps://example.com/a.png"); }',
+        'div { background: url("/\t/example.com/a.png"); }',
+        'div { background-image: image-set("ht\ttps://example.com/a.png" 1x); }',
+        # http(s) and the other special schemes resolve without their slashes.
+        "div { background: url(http:example.com/a.png); }",
+        "div { background: url(http:/example.com/a.png); }",
+        "div { background: url('HTTPS:example.com/a.png'); }",
+        'div { background-image: image-set("https:/example.com/a.png" 1x); }',
+        r'div { background: url("/\\example.com/a.png"); }',
+        # A ``;`` inside a ``data:`` URI ahead of an absolute candidate.
+        'div { background: image-set("data:image/png;base64,AAAA" 1x, '
+        '"https://example.com/a.png" 2x); }',
+        "div { background: image-set(url(data:image/png;base64,AAAA) 1x, "
+        '"https://example.com/a.png" 2x); }',
+        # Comment delimiters inside strings or unquoted url() are not comments.
+        '.a { content: "/*"; background: url(https://example.com/a.png); } '
+        '.b { content: "*/"; }',
+        ".a { content: '/*'; } .b { background: url(https://example.com/a.png); } "
+        ".c { content: '*/'; }",
+        ".a { background: url(/*); } .b { background: url(//example.com/a.png); } "
+        ".c { background: url(*/); }",
+        r'.a { content: "\"/*"; background: url(https://example.com/a.png); } '
+        '.b { content: "*/"; }',
     ],
 )
 def test_dashboard_css_rejects_dangerous_constructs(css: str) -> None:
@@ -146,6 +199,28 @@ def test_dashboard_css_rejects_dangerous_constructs(css: str) -> None:
     with pytest.raises(ValidationError) as exc_info:
         schema.load({"dashboard_title": "test", "css": css})
     assert "css" in exc_info.value.messages
+
+
+def test_validate_css_handles_long_inputs_in_linear_time() -> None:
+    """Long runs of the characters the patterns key on don't blow up matching."""
+    from time import monotonic
+
+    from superset.dashboards.schemas import validate_css
+
+    size = 200_000
+    start = monotonic()
+    for css in (
+        "a" * size,
+        "/*" * size,
+        "\\" * size,
+        '"' * size,
+        "url(" * size,
+        "image-set(" * (size // 10),
+        'image-set("' + "a" * size,
+        "url( " + " " * size,
+    ):
+        validate_css(css)
+    assert monotonic() - start < 10
 
 
 def test_dashboard_put_schema_does_not_validate_css() -> None:

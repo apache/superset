@@ -48,10 +48,10 @@ two things are guarded here so synthesis never persists a context that returns
   classified non-derivable and left ``NULL`` so the chart keeps prompting a
   re-save rather than silently returning wrong data.
 * **Adhoc time range.** The canonical builder injects ``time_range="No filter"``
-  on a query that carries no top-level ``time_range``. At read time
-  ``QueryContextFactory._apply_filters`` would then overwrite a bound
-  ``TEMPORAL_RANGE`` adhoc filter's value with ``"No filter"`` and count every
-  date, so the injected sentinel is dropped when it would clobber a real range.
+  only on a query with neither a top-level ``time_range`` nor a
+  ``TEMPORAL_RANGE`` filter. ``QueryContextFactory._apply_filters`` would copy
+  the sentinel over a bound ``TEMPORAL_RANGE`` adhoc filter at read time and
+  count every date, so any sentinel found next to such a filter is dropped.
   The decision is made per query, not per chart: the second query of a
   ``mixed_timeseries`` chart is built from its own ``_b`` controls, so it can
   carry the sentinel even when the first query has an explicit top-level range.
@@ -157,17 +157,17 @@ def _has_dashboard_context_filters(params: dict[str, Any]) -> bool:
 
 def _preserve_adhoc_temporal_range(context: dict[str, Any]) -> None:
     """
-    Drop a builder-injected ``time_range="No filter"`` that would clobber a range.
+    Drop a ``time_range="No filter"`` that would clobber a range.
 
-    The canonical builder ``setdefault``s ``time_range="No filter"`` on every
-    query when the chart has no top-level ``time_range``. For a chart whose date
-    constraint lives in a bound ``TEMPORAL_RANGE`` adhoc filter,
-    ``QueryContextFactory._apply_filters`` would overwrite that filter's value
-    with ``"No filter"`` at read time and count every date. Removing the injected
+    The canonical builder does not inject the sentinel on a query with a
+    ``TEMPORAL_RANGE`` filter, so this guards against one from another source.
+    For a chart whose date constraint lives in a bound ``TEMPORAL_RANGE`` adhoc
+    filter, ``QueryContextFactory._apply_filters`` would overwrite that filter's
+    value with ``"No filter"`` at read time and count every date. Removing the
     sentinel (only when a bound ``TEMPORAL_RANGE`` filter is present) leaves the
     adhoc filter's own range intact. Decided per query, not per chart: the second
     query of a ``mixed_timeseries`` chart is built from its own ``_b`` controls,
-    so it can carry the injected sentinel even when the first query has an
+    so it can carry the sentinel even when the first query has an
     explicit top-level range. A query that kept a real range (anything other than
     the ``"No filter"`` sentinel), or that has no bound ``TEMPORAL_RANGE`` filter,
     is never touched, so a genuinely unbounded query is left alone.
