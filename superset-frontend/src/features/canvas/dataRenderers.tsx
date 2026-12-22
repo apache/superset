@@ -187,31 +187,33 @@ const HEADER_ABBREVIATIONS: Record<string, string> = {
   utm: 'UTM',
 };
 
-/** Humanize lowercase words and snake_case, not expressions or localized text. */
+/**
+ * Humanize lowercase words and snake_case identifiers in any script with
+ * case (`préstamo_total` → "Préstamo total"). Mixed case, expressions and
+ * caseless scripts are left alone, and so is kebab-case, since a hyphen may
+ * be a subtraction (`revenue-cost`) rather than a word separator.
+ */
 const humanizeHeader = (field: string): string => {
-  if (!/^[a-z][a-z0-9]*(_[a-z0-9]+)*$/.test(field)) return field;
+  if (!/^\p{Ll}[\p{Ll}\p{N}]*(?:_[\p{Ll}\p{N}]+)*$/u.test(field)) return field;
   return field
     .split('_')
-    .map((word, index) =>
-      Object.hasOwn(HEADER_ABBREVIATIONS, word)
-        ? HEADER_ABBREVIATIONS[word]
-        : index === 0
-          ? word[0].toUpperCase() + word.slice(1)
-          : word,
-    )
+    .map((word, index) => {
+      if (Object.hasOwn(HEADER_ABBREVIATIONS, word))
+        return HEADER_ABBREVIATIONS[word];
+      if (index > 0) return word;
+      const [first, ...rest] = word;
+      return first.toLocaleUpperCase() + rest.join('');
+    })
     .join(' ');
 };
 
-/** Explicit header → genuine verbose name → authored alias or humanized identifier. */
-export const columnTitle = (
+/** Explicit header → authored alias or humanized identifier. */
+const columnTitle = (
   field: string,
   headerName: string | undefined,
   authored: ReadonlySet<string>,
-  verboseName?: string,
 ): string =>
-  headerName ||
-  verboseName ||
-  (authored.has(field) ? field : humanizeHeader(field));
+  headerName || (authored.has(field) ? field : humanizeHeader(field));
 
 /** The query's rows as a table; `columnDefs` picks and names the columns. */
 export function TableRenderer(widget: Props) {

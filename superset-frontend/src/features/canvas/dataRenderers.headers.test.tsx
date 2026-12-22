@@ -19,7 +19,7 @@
 import fetchMock from 'fetch-mock';
 import type { CanvasRendererProps } from 'src/core/canvas/types';
 import { render, screen } from 'spec/helpers/testing-library';
-import { columnTitle, TableRenderer } from './dataRenderers';
+import { TableRenderer } from './dataRenderers';
 
 const endpoint = 'glob:*/api/v1/canvas/7/placement/customers/data';
 const widget = {
@@ -69,7 +69,11 @@ test.each([
   ['sum(amount)', 'sum(amount)'],
   ['customer__name', 'customer__name'],
   ['客户_名称', '客户_名称'],
-  ['café_nom', 'café_nom'],
+  ['café_nom', 'Café nom'],
+  ['préstamo_total', 'Préstamo total'],
+  ['müşteri_adı', 'Müşteri adı'],
+  ['éclair_id', 'Éclair ID'],
+  ['Préstamo_total', 'Préstamo_total'],
   ['123_name', '123_name'],
 ])('renders %s as %s without rebinding the value', async (field, expected) => {
   table([{ [field]: 'Ada' }]);
@@ -134,26 +138,4 @@ test('columnDefs still select and order the original field keys', async () => {
     'Ada',
   ]);
   expect(screen.queryByText('hidden')).not.toBeInTheDocument();
-});
-
-test.each([
-  ['Custom', 'Customer display name', 'Custom'],
-  [undefined, 'Customer display name', 'Customer display name'],
-  [undefined, undefined, 'Customer name'],
-])(
-  'column title precedence: header %j and verbose name %j',
-  (header, verbose, expected) => {
-    expect(columnTitle('customer_name', header, new Set(), verbose)).toBe(
-      expected,
-    );
-  },
-);
-
-test('a genuine verbose name precedes an ad-hoc alias, with no metadata fallback invented', () => {
-  const authored = new Set(['sales_total']);
-  expect(columnTitle('sales_total', undefined, authored, 'Net sales')).toBe(
-    'Net sales',
-  );
-  expect(columnTitle('sales_total', undefined, authored)).toBe('sales_total');
-  expect(columnTitle('sales_total', undefined, new Set())).toBe('Sales total');
 });
