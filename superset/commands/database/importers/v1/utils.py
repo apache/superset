@@ -271,6 +271,18 @@ def _sync_permissions_best_effort(database: Database) -> None:
         # to translate. Treat these the same as a mapped connection error:
         # the credentials just imported are a user problem to fix later, not
         # a reason to fail -- and alert on -- the whole import.
+        #
+        # A ``DBAPIError`` (eg an ``IntegrityError`` from a duplicate
+        # ``ab_view_menu``/``ab_permission`` row when the permissions being
+        # synced already exist, such as a re-import after a prior partial
+        # failure) leaves the session's pending flush in a failed state.
+        # Accessing ``database.database_name`` below would normally trigger
+        # an autoflush of that still-pending, still-broken state, raising a
+        # second, uncaught ``IntegrityError``/``PendingRollbackError`` that
+        # escapes this handler entirely and fails the whole import over an
+        # error we already decided to tolerate. Roll back first so that
+        # access -- and any later use of the session -- is safe.
+        db.session.rollback()
         logger.warning(
             "Error syncing catalog/schema permissions for database '%s'; "
             "the database was imported but permissions may be incomplete "

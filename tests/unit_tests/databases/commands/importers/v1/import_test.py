@@ -638,6 +638,56 @@ def test_import_database_malformed_credentials_valueerror_during_backfill_is_non
     mock_add_permissions.assert_called_once_with(existing, commit=False)
 
 
+def test_sync_permissions_best_effort_recovers_session_after_dbapi_error(
+    mocker: MockerFixture,
+    session: Session,
+) -> None:
+    """
+    Regression for SUPERSET-PYTHON-1EXP: when ``add_permissions()`` raises a
+    mapped ``DBAPIError`` (eg an ``IntegrityError`` from a duplicate
+    ``ab_view_menu``/``ab_permission`` row, such as a re-import after a
+    prior partial failure), the session's pending flush is left in a failed
+    state. Accessing ``database.database_name`` in the except handler's log
+    message used to trigger an autoflush of that still-broken state, raising
+    a second, uncaught ``IntegrityError``/``PendingRollbackError`` that
+    escaped the handler and failed the whole import over an error that was
+    already supposed to be tolerated. The handler must roll back first.
+    """
+    from superset.commands.database.importers.v1.utils import (
+        _sync_permissions_best_effort,
+    )
+    from superset.models.core import Database
+
+    engine = db.session.get_bind()
+    Database.metadata.create_all(engine)  # pylint: disable=no-member
+
+    database = Database(database_name="my_database", sqlalchemy_uri="sqlite://")
+    db.session.add(database)
+    db.session.flush()
+
+    def _raise_integrity_error_during_flush(*args: object, **kwargs: object) -> None:
+        # A real unique-constraint violation, left unflushed/unrolled-back,
+        # mirrors the broken session state ``add_permissions()`` leaves
+        # behind in production.
+        db.session.add(Database(database_name="my_database", sqlalchemy_uri="x"))
+        db.session.flush()
+
+    mocker.patch(
+        "superset.commands.database.importers.v1.utils.add_permissions",
+        side_effect=_raise_integrity_error_during_flush,
+    )
+
+    # Must not raise -- neither the original IntegrityError nor a secondary
+    # PendingRollbackError from logging ``database.database_name`` while the
+    # session is still broken.
+    _sync_permissions_best_effort(database)
+
+    # The session must be usable afterwards instead of permanently wedged.
+    assert db.session.query(Database).filter_by(id=database.id).one().database_name == (
+        "my_database"
+    )
+
+
 def test_import_datasources_cli_encrypts_password(
     mocker: MockerFixture,
     session: Session,
