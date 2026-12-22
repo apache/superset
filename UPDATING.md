@@ -24,6 +24,12 @@ assists people when migrating to a new version.
 
 ## Next
 
+- [47805](https://github.com/apache/superset/pull/47805): An overwrite import
+  that changes a database's OAuth2 endpoints (authorization request, token
+  request or redirect URI) while leaving the client secret masked is now
+  refused, the same way an edit through the database API is. In the import
+  dialog the client secret is asked for instead. CLI and API imports need a
+  bundle that supplies the client secret again.
 - [47982](https://github.com/apache/superset/pull/47982): On BigQuery, `%%` in
   SQL Superset executes is no longer collapsed to `%` by the driver. Saved
   queries, datasets or charts that wrote `%%` to get a single `%` (for example
