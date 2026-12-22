@@ -17,6 +17,7 @@
 import logging
 import textwrap
 from collections.abc import Callable
+from datetime import datetime
 from functools import partial
 from typing import Any, Optional
 
@@ -24,6 +25,7 @@ from flask import current_app
 from flask_appbuilder.models.sqla import Model
 from marshmallow import ValidationError
 from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm.attributes import flag_modified
 
 from superset import db, security_manager
 from superset.commands.base import BaseCommand, UpdateMixin
@@ -35,6 +37,7 @@ from superset.commands.dashboard.exceptions import (
     DashboardNativeFiltersUpdateFailedError,
     DashboardNotFoundError,
     DashboardSlugExistsValidationError,
+    DashboardTimeRangeLimitsShapeError,
     DashboardUpdateFailedError,
 )
 from superset.commands.soft_delete_collisions import (
@@ -50,10 +53,18 @@ from superset.daos.dashboard import DashboardDAO, reconcile_position_json
 from superset.daos.report import ReportScheduleDAO
 from superset.dashboards.schemas import validate_css
 from superset.exceptions import SupersetSecurityException
+from superset.extensions import feature_flag_manager
 from superset.models.dashboard import Dashboard
 from superset.reports.models import ReportSchedule
 from superset.subjects.types import SubjectType
 from superset.tags.models import ObjectType
+from superset.time_range_limits.policy import (
+    FEATURE_FLAG as TIME_RANGE_LIMITS_FLAG,
+    json_text_limits_problems,
+    limits_errors,
+    stored_limits,
+)
+from superset.time_range_limits.save_check import filter_default_errors
 from superset.utils import json
 from superset.utils.core import remove_duplicates, send_email_smtp
 from superset.utils.decorators import on_error, transaction
@@ -115,7 +126,7 @@ class UpdateDashboardCommand(UpdateMixin, BaseCommand):
             # and reconcile it against membership: a layout node referencing a
             # chart that no longer resolves to any Slice row (hard-deleted) is
             # swapped for a placeholder so ``position_json`` cannot keep
-            # accumulating dangling chart references (sc-115325).
+            # accumulating dangling chart references.
             #
             # Precedence: when ``json_metadata`` carries a non-null ``positions``
             # (the frontend always sends them there), ``set_dash_metadata``
@@ -210,10 +221,31 @@ class UpdateDashboardCommand(UpdateMixin, BaseCommand):
                     # of what's set here.
                     exceptions.append(ValidationError(ex.messages, field_name="css"))
 
+        self._validate_limits(exceptions)
         if exceptions:
             raise DashboardInvalidError(exceptions=exceptions)
 
         self._validate_layout_chart_nodes()
+
+    def _validate_limits(self, exceptions: list[ValidationError]) -> None:
+        # Partial writers (filters, customizations, colours) send no json_metadata.
+        # An omitted or null key has no policy to check: the update merges
+        # json_metadata, so omitted keeps the stored value and null removes it.
+        if not (json_metadata := self._properties.get("json_metadata")):
+            return
+        assert self._model is not None
+        shape, errors = json_text_limits_problems(
+            json_metadata,
+            stored_limits(self._model.json_metadata),
+            "dashboard",
+            "json_metadata.time_range_limits",
+        )
+        if shape:
+            raise DashboardTimeRangeLimitsShapeError(
+                exceptions=[ValidationError(shape)]
+            )
+        if errors:
+            exceptions.append(ValidationError(errors))
 
     def _validate_layout_chart_nodes(self) -> None:
         """Refuse a malformed layout chart node or a new native-filter target
@@ -465,7 +497,7 @@ class UpdateDashboardNativeFiltersCommand(UpdateDashboardCommand):
         on_error=partial(on_error, reraise=DashboardNativeFiltersUpdateFailedError)
     )
     def run(self) -> Model:
-        super().validate()
+        self.validate()
         assert self._model
 
         # Diff the stored ids against the result rather than trusting the
@@ -505,6 +537,64 @@ class UpdateDashboardNativeFiltersCommand(UpdateDashboardCommand):
         ids_after = self._stored_native_filter_ids()
         self._deactivate_reports_on_deleted_filters(sorted(ids_before - ids_after))
         return configuration
+
+    def validate(self) -> None:
+        super().validate()
+        assert self._model
+        if not feature_flag_manager.is_feature_enabled(TIME_RANGE_LIMITS_FLAG):
+            return
+        stored = {
+            native_filter.get("id"): native_filter
+            for native_filter in self._model.params_dict.get(
+                "native_filter_configuration"
+            )
+            or []
+            if isinstance(native_filter, dict)
+        }
+        deleted = set(self._properties.get("deleted") or [])
+        edited = [
+            native_filter
+            for native_filter in self._properties.get("modified") or []
+            if not _only_drops_deleted_parents(
+                native_filter,
+                stored.get(native_filter.get("id"))
+                if isinstance(native_filter, dict)
+                else None,
+                deleted,
+            )
+        ]
+        if errors := filter_default_errors(self._model, edited, datetime.now()):
+            raise DashboardInvalidError(
+                exceptions=[ValidationError(limits_errors("modified", errors))]
+            )
+
+
+def _only_drops_deleted_parents(
+    native_filter: Any, stored: dict[str, Any] | None, deleted: set[str]
+) -> bool:
+    """
+    Whether ``native_filter`` is its stored copy with only parents removed, all of
+    them deleted in the same request: the cascade cleanup of a parent removal,
+    which leaves the filter's default as it was stored.
+    """
+    if not isinstance(native_filter, dict) or stored is None:
+        return False
+    parents = native_filter.get("cascadeParentIds") or []
+    stored_parents = stored.get("cascadeParentIds") or []
+    if not isinstance(parents, list) or not isinstance(stored_parents, list):
+        return False
+    rest = {k: v for k, v in native_filter.items() if k != "cascadeParentIds"}
+    stored_rest = {k: v for k, v in stored.items() if k != "cascadeParentIds"}
+    return (
+        rest == stored_rest
+        and parents != stored_parents
+        and parents
+        == [
+            parent
+            for parent in stored_parents
+            if not (isinstance(parent, str) and parent in deleted)
+        ]
+    )
 
 
 class UpdateDashboardChartCustomizationsCommand(UpdateDashboardCommand):
@@ -548,6 +638,8 @@ class UpdateDashboardColorsConfigCommand(UpdateDashboardCommand):
     def validate(self) -> None:
         super().validate()
         assert self._model
+        # Compare authoritative colors against the same locked state we merge.
+        DashboardDAO.lock_metadata(self._model)
         if self._model.is_managed_externally and self._changes_authoritative_colors():
             raise DashboardForbiddenError()
 
@@ -583,13 +675,11 @@ class UpdateDashboardColorsConfigCommand(UpdateDashboardCommand):
         self.validate()
         assert self._model
 
-        original_changed_on = self._model.changed_on
+        DashboardDAO.merge_colors_config(self._model, self._properties)
 
-        DashboardDAO.update_colors_config(self._model, self._properties)
-
-        if not self._mark_updated:
-            db.session.commit()  # pylint: disable=consider-using-transaction
-            # restore the original changed_on value
-            self._model.changed_on = original_changed_on
+        if not self._mark_updated and db.session.is_modified(self._model):
+            # Pin the locked audit time in the metadata UPDATE, keeping the lock
+            # until the transaction commits without exposing an intermediate time.
+            flag_modified(self._model, "changed_on")
 
         return self._model

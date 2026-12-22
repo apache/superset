@@ -940,6 +940,14 @@ def test_get_past_or_future_quarters() -> None:
     assert get_past_or_future("1 QUARTER ago", dttm) == datetime(
         2024, 2, 15, 10, 30, 45
     )
+    # leading zeros and any whitespace run between the count and the unit
+    # are part of the phrase, however long they are
+    assert get_past_or_future("00000000002\tquarters  ago", dttm) == datetime(
+        2023, 11, 15, 10, 30, 45
+    )
+    # a unit that merely starts with "quarter" is not a quarter phrase
+    assert get_past_or_future("1 quartersx ago", dttm) == dttm
+    assert get_past_or_future("1 quarter_ ago", dttm) == dttm
     # absurdly long digit runs are not rewritten (bounded to keep matching
     # linear and the month count small); they parse like any other
     # unintelligible phrase, i.e. the source time comes back unchanged
@@ -1027,6 +1035,15 @@ def test_normalize_time_delta() -> None:
     # matching is case-insensitive and the result uses lowercase keys
     assert normalize_time_delta("1 QUARTER ago") == {"months": -3}
     assert normalize_time_delta("1 Year AGO") == {"years": -1}
+    # a bare phrase is ambiguous here: the comparison join reads the
+    # offset through this function while the fetch reads it as a past
+    # range, so "1 year" must fail instead of joining a year forward
+    # against data fetched from the previous year. Callers that know
+    # the direction (the dttm-column shift) accept the bare form
+    # themselves.
+    for bare in ("1 month", "1 year", "2 years", " 1 quarter "):
+        with pytest.raises(TimeDeltaAmbiguousError):
+            normalize_time_delta(bare)
 
     with pytest.raises(TimeDeltaAmbiguousError):
         normalize_time_delta("one year ago")
@@ -1382,3 +1399,120 @@ def test_inherited_comparison_preserves_naive_duration(duration: timedelta) -> N
     assert get_since_until(
         f"{start.isoformat()} : {end.isoformat()}", instant_time_comparison_range="r"
     ) == (start - duration, start)
+
+
+@pytest.mark.parametrize(
+    "phrase,source",
+    [
+        ("3000 years ago", datetime(2026, 12, 13)),
+        ("1 day later", datetime(9999, 12, 31)),
+        ("1 year ago", datetime(1, 6, 1)),
+        ("2 months ago", datetime(1, 1, 15)),
+        ("-99999 years", datetime(2024, 1, 1)),
+        ("999999999 days ago", datetime(2024, 1, 15)),
+        # Leading zeros must not smuggle an out-of-range shift past the
+        # check, however many digits the phrase carries.
+        ("00000003000 years ago", datetime(2026, 12, 13)),
+        ("10000000000 years ago", datetime(2026, 12, 13)),
+        # parsedatetime recognizes "now" here and returns a non-zero flag
+        # with the source time unchanged, so the shift itself has to be
+        # range-checked rather than relying on the flag.
+        ("10000 years from now", datetime(2026, 12, 13)),
+        ("10000 years later", datetime(2026, 12, 13)),
+        # A leading "-" is honored even with "later"/"from now", so these
+        # shift backwards past the start of the supported range.
+        ("-1 day later", datetime(1, 1, 1)),
+        ("-10000 years from now", datetime(2026, 12, 13)),
+        # "ago" does not negate a second time: "-3000 years ago" still
+        # shifts backwards, matching parsedatetime ("-1 day ago" is one
+        # day before the source, not one day after).
+        ("-3000 years ago", datetime(2024, 1, 1)),
+        # Whitespace runs of any kind/length and a leading "+" do not
+        # take a shift out of the range check.
+        ("3000\tyears   ago", datetime(2026, 12, 13)),
+        ("  10000 years  from   now ", datetime(2026, 12, 13)),
+        ("+10000 years later", datetime(2026, 12, 13)),
+        # A quarter count too large to rewrite to months is still a
+        # numeric shift, and still out of range.
+        ("99999999999 quarters ago", datetime(2024, 1, 1)),
+    ],
+)
+def test_get_past_or_future_overflow_raises(phrase: str, source: datetime) -> None:
+    """
+    A numeric shift whose result falls outside datetime's supported range
+    must fail loudly. parsedatetime echoes the source time back with a zero
+    parse flag for such phrases, which used to turn the shift into a silent
+    no-op (e.g. "Last 3000 years" rendered an empty range).
+    """
+    with pytest.raises(ValueError, match="out of range"):
+        get_past_or_future(phrase, source)
+
+
+def test_get_past_or_future_in_range_boundaries_still_work() -> None:
+    """Shifts landing exactly on the range ends keep working."""
+    assert get_past_or_future("2023 years ago", datetime(2024, 1, 1)) == datetime(
+        1, 1, 1
+    )
+    assert get_past_or_future("7975 years later", datetime(2024, 1, 1)) == datetime(
+        9999, 1, 1
+    )
+    assert get_past_or_future("0 days ago", datetime(2024, 1, 15)) == datetime(
+        2024, 1, 15
+    )
+    # An 11-digit count is not out of range by itself: this many seconds
+    # lands well inside the supported range and must keep working.
+    assert get_past_or_future(
+        "10000000000 seconds later", datetime(2026, 12, 15)
+    ) == datetime(2343, 11, 4, 17, 46, 40)
+    # parsedatetime honors a leading "-" even when "later"/"from now"
+    # follows, so these shift backwards and stay in range at the top end
+    # instead of overflowing forwards.
+    assert get_past_or_future("-1 day from now", datetime(9999, 12, 31)) == datetime(
+        9999, 12, 30
+    )
+    assert get_past_or_future("-1 day later", datetime(9999, 12, 31)) == datetime(
+        9999, 12, 30
+    )
+    assert get_past_or_future("-1 year later", datetime(9999, 1, 1)) == datetime(
+        9998, 1, 1
+    )
+    # A leading "-" with "ago" shifts backwards once, not forwards:
+    # parsedatetime resolves "-1 day ago" to the day before the source.
+    assert get_past_or_future("-1 day ago", datetime(2024, 1, 15)) == datetime(
+        2024, 1, 14
+    )
+    # Irregular whitespace and casing keep parsing as the same shift.
+    assert get_past_or_future("  1  DAY   Later ", datetime(2024, 1, 1)) == datetime(
+        2024, 1, 2
+    )
+    assert get_past_or_future("-1 day from\tnow", datetime(9999, 12, 31)) == datetime(
+        9999, 12, 30
+    )
+
+
+def test_get_since_until_overflow_range_raises() -> None:
+    """ "Last 3000 years" must error instead of returning an empty range."""
+    with pytest.raises(ValueError, match="out of range"):
+        get_since_until("Last 3000 years : today")
+
+
+def test_get_since_until_open_start_time_shift_shifts_end() -> None:
+    """An open start must not break a time shift; the end bound still shifts."""
+    assert get_since_until(" : 5000-01-01", time_shift="3000 years") == (
+        None,
+        datetime(2000, 1, 1),
+    )
+
+
+def test_datetime_eval_overflow_raises_value_error() -> None:
+    """
+    DATEADD past the supported range and LASTDAY at datetime.max must
+    surface as ValueError, like every other unparseable expression, instead
+    of silently returning the input or leaking OverflowError.
+    """
+    with pytest.raises(ValueError, match="out of range"):
+        datetime_eval("DATEADD(DATETIME('2024-01-01'), -99999, year)")
+    with pytest.raises(ValueError, match="out of range"):
+        datetime_eval("DATEADD(DATETIME('2024-01-01'), -10000000000, year)")
+    with pytest.raises(ValueError, match="out of range"):
+        datetime_eval("LASTDAY(DATETIME('9999-12-31'), week)")

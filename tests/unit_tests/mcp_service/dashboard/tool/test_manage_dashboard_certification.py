@@ -64,7 +64,7 @@ class TestManageDashboardCertification:
         field: str,
         value: str,
     ) -> None:
-        """sc-120051: certification changes on a managed dashboard are refused.
+        """Certification changes on a managed dashboard are refused.
 
         This tool writes by direct attribute assignment + commit rather
         than through a command, so no command-layer check can protect it —
@@ -128,12 +128,16 @@ class TestManageDashboardCertification:
     @patch("superset.extensions.db.session")
     @pytest.mark.asyncio
     async def test_set_certification(
-        self, mock_session: Mock, mock_get: Mock, mcp_server: object
+        self,
+        mock_session: Mock,
+        mock_get: Mock,
+        logging_client: tuple[Client, list[str]],
     ) -> None:
         dash: Mock = _mock_dashboard()
         mock_get.return_value = dash
 
-        async with Client(mcp_server) as client:
+        client, messages = logging_client
+        async with client:
             result = await client.call_tool(
                 "manage_dashboard_certification",
                 {
@@ -144,6 +148,11 @@ class TestManageDashboardCertification:
                     }
                 },
             )
+
+        assert (
+            "Dashboard 42 certification updated: "
+            "changed=['certified_by', 'certification_details']" in messages
+        )
 
         assert dash.certified_by == "Data Platform Team"
         assert dash.certification_details == "Verified against source-of-truth."

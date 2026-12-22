@@ -317,6 +317,78 @@ def test_merge_radar_preserves_omitted_defaults(
     assert {key: merged[key] for key in expected} == expected
 
 
+@pytest.mark.parametrize(
+    "updates,expected",
+    [
+        (
+            {},
+            {"color_scheme": "bnbColors", "row_limit": 50, "sort_by_metric": False},
+        ),
+        (
+            {"color_scheme": "googleCategory10c", "row_limit": 200},
+            {
+                "color_scheme": "googleCategory10c",
+                "row_limit": 200,
+                "sort_by_metric": False,
+            },
+        ),
+        (
+            {"sort_by_metric": True},
+            {"color_scheme": "bnbColors", "row_limit": 50, "sort_by_metric": True},
+        ),
+    ],
+)
+def test_merge_sankey_preserves_omitted_defaults(
+    updates: dict[str, Any], expected: dict[str, Any]
+) -> None:
+    """A metric-only sankey update must keep the saved sankey controls.
+
+    ``update_chart`` merges through ``merge_form_data_for_update``, which keeps
+    an omitted control only when ``SankeyChartConfig`` registers it in
+    ``_MODELED_UPDATE_CONTROL_PATHS`` and the field is absent from
+    ``model_fields_set``. Normalizing the config must therefore not mark unsent
+    fields as set either, or a update that mentions none of them resets the
+    row limit, sort flag and color scheme to the schema defaults.
+    """
+    from superset.mcp_service.chart.chart_utils import map_sankey_config
+    from superset.mcp_service.chart.schemas import SankeyChartConfig
+
+    config = SankeyChartConfig(
+        chart_type="sankey_v2",
+        source=ColumnRef(name="product"),
+        target=ColumnRef(name="revenue"),
+        metric=ColumnRef(name="revenue", aggregate="SUM"),
+        **updates,
+    )
+    config = DatasetValidator.normalize_column_names(
+        config,
+        dataset_id=1,
+        dataset_context=DatasetContext(
+            id=1,
+            table_name="sales",
+            database_name="db",
+            available_columns=[{"name": "Product"}, {"name": "Revenue"}],
+            available_metrics=[],
+        ),
+    )
+    new_form_data = map_sankey_config(config)
+    existing = {
+        "viz_type": new_form_data["viz_type"],
+        "source": "Product",
+        "target": "Revenue",
+        "groupby": ["Product", "Revenue"],
+        "metric": "count",
+        "color_scheme": "bnbColors",
+        "row_limit": 50,
+        "sort_by_metric": False,
+    }
+
+    merged = merge_form_data_for_update(existing, new_form_data, config)
+
+    assert {key: merged[key] for key in expected} == expected
+    assert merged["metric"] == new_form_data["metric"]
+
+
 @pytest.mark.parametrize("dataset_rebind", [False, True])
 def test_merge_chart_defaults_on_viz_change_or_dataset_rebind(
     dataset_rebind: bool,
@@ -1713,7 +1785,6 @@ class TestGenerateExploreLink:
         mock_get_base_url.return_value = "http://localhost:9001"
         form_data = {"viz_type": "table"}
 
-        # Mock dataset not found scenario
         with patch("superset.daos.dataset.DatasetDAO.find_by_id", return_value=None):
             result = generate_explore_link("999", form_data)
 
@@ -1811,7 +1882,6 @@ class TestCriticalBugFixes:
 
     def test_time_series_aggregation_fix(self) -> None:
         """Test that time series charts preserve temporal dimension."""
-        # Create a time series chart configuration
         config = XYChartConfig(
             chart_type="xy",
             kind="line",
@@ -1821,7 +1891,6 @@ class TestCriticalBugFixes:
 
         form_data = map_xy_config(config)
 
-        # Verify the fix: x_axis should be set correctly
         assert form_data["x_axis"] == "order_date"
 
         # Verify the fix: groupby should not duplicate x_axis
@@ -1830,7 +1899,6 @@ class TestCriticalBugFixes:
             "groupby", []
         )
 
-        # Verify chart type mapping
         assert form_data["viz_type"] == "echarts_timeseries_line"
 
     def test_time_series_with_explicit_group_by(self) -> None:
@@ -1845,7 +1913,6 @@ class TestCriticalBugFixes:
 
         form_data = map_xy_config(config)
 
-        # Verify x_axis is set
         assert form_data["x_axis"] == "order_date"
 
         # Verify groupby only contains the explicit group_by, not x_axis
@@ -1869,7 +1936,6 @@ class TestCriticalBugFixes:
 
         form_data = map_xy_config(config)
 
-        # Verify the fix: x_axis is set
         assert form_data["x_axis"] == "price_each"
 
         # Verify the fix: groupby is empty because group_by == x_axis
@@ -1890,7 +1956,6 @@ class TestCriticalBugFixes:
 
         form_data = map_xy_config(config)
 
-        # Verify metrics are created correctly
         metrics = form_data["metrics"]
         assert len(metrics) == 2
 

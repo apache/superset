@@ -170,15 +170,30 @@ which validation implementation is used with which database engine by adding a b
 following to your configuration file:
 
 ```python
-FEATURE_FLAGS = {
-    'SQL_VALIDATORS_BY_ENGINE': {
-        'presto': 'PrestoDBSQLValidator',
-    }
+SQL_VALIDATORS_BY_ENGINE = {
+    'presto': 'PrestoDBSQLValidator',
 }
 ```
 
-The available validators and names can be found in
+`SQL_VALIDATORS_BY_ENGINE` is a top-level setting, not a feature flag.
+
+The available validators are `PrestoDBSQLValidator` and `SQLiteSQLValidator`; their source is in
 [sql_validators](https://github.com/apache/superset/tree/master/superset/sql_validators).
+
+`SQLiteSQLValidator` works with SQLite-family engines and is opt-in. It needs the optional
+`syntaqlite` package, which you can install with `pip install "apache-superset[sqlite]"`. Then
+enable it for the engines you use:
+
+```python
+SQL_VALIDATORS_BY_ENGINE = {
+    'presto': 'PrestoDBSQLValidator',
+    'sqlite': 'SQLiteSQLValidator',
+    'gsheets': 'SQLiteSQLValidator',
+    'shillelagh': 'SQLiteSQLValidator',
+}
+```
+
+If `syntaqlite` is missing, validation shows an error in SQL Lab asking you to install it.
 
 ## Available Macros
 

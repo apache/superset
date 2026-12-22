@@ -145,6 +145,14 @@ def _make_dataset(
         _make_metric("count", "COUNT(*)"),
         _make_metric("total_revenue", "SUM(revenue)"),
     ]
+    ds.get_time_grains.return_value = [
+        {"duration": None, "name": "Original value"},
+        {"duration": "P1D", "name": "Day"},
+        {"duration": "P1W", "name": "Week"},
+        {"duration": "P1M", "name": "Month"},
+        {"duration": "P3M", "name": "Quarter"},
+        {"duration": "P1Y", "name": "Year"},
+    ]
     return ds
 
 
@@ -1511,6 +1519,69 @@ async def test_query_dataset_reversed_time_range(
         assert any(guidance in text for text in notifications)
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("guest", [False, True], ids=["signed_in", "guest"])
+async def test_query_dataset_unparsable_time_range(
+    mcp_server: FastMCP, guest: bool
+) -> None:
+    """An explicit range the parser cannot read is a ValidationError with the
+    parser's text for a signed-in user, not an internal error.
+
+    ``"foo : bar"`` carries the separator, so the request guard leaves it to
+    the parser, which raises ``TimeRangeParseFailError``. The client is also
+    notified, as for the request guard's ValueError.
+    """
+    dataset: Any = _make_dataset(main_dttm_col="order_date")
+    notifications: list[str] = []
+
+    async def log_handler(message: Any) -> None:
+        notifications.append(str(message.data))
+
+    def create_with_real_parser(**kwargs: Any) -> MagicMock:
+        for query in kwargs.get("queries", []):
+            for filt in query.get("filters", []):
+                if filt.get("op") == "TEMPORAL_RANGE":
+                    get_since_until(time_range=filt["val"])
+        return MagicMock()
+
+    with (
+        patch(
+            "superset.utils.error_sanitization.is_sanitization_required",
+            return_value=guest,
+        ),
+        patch.object(
+            query_dataset_module,
+            "resolve_dataset",
+            return_value=dataset,
+        ),
+        patch(
+            "superset.common.query_context_factory.QueryContextFactory.create",
+            side_effect=create_with_real_parser,
+        ),
+    ):
+        async with Client(mcp_server, log_handler=log_handler) as client:
+            result: Any = await client.call_tool(
+                "query_dataset",
+                {
+                    "request": {
+                        "dataset_id": 1,
+                        "metrics": ["count"],
+                        "time_range": "foo : bar",
+                    }
+                },
+            )
+
+    data: dict[str, Any] = json.loads(result.content[0].text)
+    assert data["error_type"] == "ValidationError"
+    guidance: str = "Cannot parse time string [foo"
+    assert any(data["error"] in text for text in notifications)
+    if guest:
+        assert str(GENERIC_ERROR_MESSAGE) in data["error"]
+        assert guidance not in data["error"]
+    else:
+        assert guidance in data["error"]
+
+
 _QUERY_LEAK_MARKER = "password=hunter2 host=db.internal"
 _SANITIZATION_REQUIRED = "superset.utils.error_sanitization.is_sanitization_required"
 
@@ -1639,6 +1710,107 @@ async def test_query_dataset_failure_text_not_sent(
     assert _QUERY_LEAK_MARKER not in text
     assert notifications
     assert all(_QUERY_LEAK_MARKER not in n for n in notifications)
+
+
+@pytest.mark.asyncio
+async def test_query_dataset_reversed_extra_temporal_filter(
+    mcp_server: FastMCP,
+) -> None:
+    """The limits read a reversed extra temporal filter as a query error;
+    the tool still answers a ValidationError with the parser's message."""
+    from superset.time_range_limits.enforcement import _filter_range
+
+    dataset = _make_dataset(main_dttm_col="order_date")
+    reversed_range = "2024-01-01T00:00:00 : 2020-01-01T00:00:00"
+
+    def create_with_limit_parser(**kwargs):
+        for query in kwargs.get("queries", []):
+            for filt in query.get("filters", []):
+                if filt.get("op") == "TEMPORAL_RANGE":
+                    _filter_range(filt["val"], query)
+        return MagicMock()
+
+    with (
+        patch.object(
+            query_dataset_module,
+            "resolve_dataset",
+            return_value=dataset,
+        ),
+        patch(
+            "superset.common.query_context_factory.QueryContextFactory.create",
+            side_effect=create_with_limit_parser,
+        ),
+    ):
+        async with Client(mcp_server) as client:
+            result = await client.call_tool(
+                "query_dataset",
+                {
+                    "request": {
+                        "dataset_id": 1,
+                        "metrics": ["count"],
+                        "time_range": reversed_range,
+                    }
+                },
+            )
+
+    data = json.loads(result.content[0].text)
+    assert data["error_type"] == "ValidationError"
+    assert "From date cannot be larger than to date" in data["error"]
+
+
+async def _query_with_side_effect(
+    mcp_server: FastMCP, side_effect: Any
+) -> dict[str, Any]:
+    with (
+        patch.object(
+            query_dataset_module,
+            "resolve_dataset",
+            return_value=_make_dataset(main_dttm_col="order_date"),
+        ),
+        patch(
+            "superset.common.query_context_factory.QueryContextFactory.create",
+            side_effect=side_effect,
+        ),
+    ):
+        async with Client(mcp_server) as client:
+            result = await client.call_tool(
+                "query_dataset",
+                {"request": {"dataset_id": 1, "metrics": ["count"]}},
+            )
+    return json.loads(result.content[0].text)
+
+
+@pytest.mark.asyncio
+async def test_query_dataset_other_query_object_error_is_a_query_error(
+    mcp_server: FastMCP,
+) -> None:
+    from superset.exceptions import QueryObjectValidationError
+
+    data = await _query_with_side_effect(
+        mcp_server, QueryObjectValidationError("Columns missing in dataset: nope")
+    )
+
+    assert data["error_type"] == "QueryError"
+    assert "Columns missing in dataset: nope" in data["error"]
+
+
+@pytest.mark.asyncio
+async def test_query_dataset_unparsable_filter_range_message_is_bounded(
+    mcp_server: FastMCP,
+) -> None:
+    from superset.time_range_limits.enforcement import _filter_range
+
+    def limit_parse(*args: Any, **kwargs: Any) -> None:
+        with patch(
+            "superset.time_range_limits.enforcement.get_since_until_from_time_range",
+            side_effect=ValueError("x" * 5000),
+        ):
+            _filter_range("2024-01-01 : 2020-01-01", {})
+
+    data = await _query_with_side_effect(mcp_server, limit_parse)
+
+    assert data["error_type"] == "ValidationError"
+    assert 0 < len(data["error"]) < 1000
 
 
 @pytest.mark.asyncio
@@ -2369,7 +2541,7 @@ class TestQueryDatasetTimeRangeValidation:
     """QueryDatasetRequest.time_range rejects values get_since_until()
     would otherwise silently resolve to an unbounded, full-table range.
 
-    See SC-114824: shared validator in
+    See the shared validator in
     superset.mcp_service.common.time_range_validation. Complements
     TestQueryDatasetBracketShorthandNormalization above, which only
     covers the eight recognized bracket tokens -- this class covers the
@@ -3016,6 +3188,44 @@ async def test_scope_refuses_out_of_scope_query_and_admits_in_scope_one(
 
 
 @pytest.mark.asyncio
+async def test_query_dataset_returns_time_range_limit_error(
+    mcp_server: FastMCP,
+) -> None:
+    """A query outside the time range limits keeps its own error type."""
+    from superset.time_range_limits.policy import TimeRangeLimitError
+
+    message = "Range can't be longer than 7 days. This one is 30 days."
+    dataset = _make_dataset()
+
+    with (
+        patch.object(query_dataset_module, "resolve_dataset", return_value=dataset),
+        patch(
+            "superset.commands.chart.data.get_data_command.ChartDataCommand.validate",
+            side_effect=TimeRangeLimitError(
+                "MAX_SPAN_EXCEEDED", message, {"rule": "max_span"}
+            ),
+        ),
+        patch(
+            "superset.commands.chart.data.get_data_command.ChartDataCommand.run",
+        ) as run,
+        patch(
+            "superset.common.query_context_factory.QueryContextFactory.create",
+            return_value=MagicMock(),
+        ),
+    ):
+        async with Client(mcp_server) as client:
+            result = await client.call_tool(
+                "query_dataset",
+                {"request": {"dataset_id": 1, "metrics": ["count"]}},
+            )
+
+    payload = result.structured_content.get("result", result.structured_content)
+    assert payload["error_type"] == "TIME_RANGE_LIMIT_ERROR"
+    assert payload["error"] == message
+    run.assert_not_called()
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("storage_format", "filter_"),
     [
@@ -3260,3 +3470,297 @@ async def test_query_dataset_metadata_programming_error_stays_error(
     assert json.loads(result.content[0].text)["error_type"] == "DatabaseError"
     assert any("Database error" in str(c) for c in error.call_args_list)
     assert not any("Database error" in str(c) for c in warning.call_args_list)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("raw_grain", "expected_grain"),
+    [("P1M", "P1M"), ("month", "P1M"), ("WEEK", "P1W")],
+)
+async def test_query_dataset_time_grain_builds_base_axis_column(
+    mcp_server: FastMCP,
+    raw_grain: str,
+    expected_grain: str,
+) -> None:
+    """time_grain normalizes grain names and emits a BASE_AXIS column."""
+    ds = _make_dataset(main_dttm_col="order_date")
+    query_result = chart_data_command_result(
+        rows=[{"order_date": "2026-01-01", "count": 42}],
+        columns=["order_date", "count"],
+    )
+    with (
+        patch.object(query_dataset_module, "resolve_dataset", return_value=ds),
+        patch.object(
+            query_dataset_module, "execute_tabular_query", return_value=query_result
+        ) as execute_mock,
+    ):
+        async with Client(mcp_server) as client:
+            result = await client.call_tool(
+                "query_dataset",
+                {
+                    "request": {
+                        "dataset_id": 1,
+                        "metrics": ["count"],
+                        "columns": ["category"],
+                        "time_grain": raw_grain,
+                    }
+                },
+            )
+
+    payload = json.loads(result.content[0].text)
+    assert payload["row_count"] == 1
+    query_dict = execute_mock.call_args.args[2]
+    assert query_dict["extras"]["time_grain_sqla"] == expected_grain
+    assert query_dict["columns"][0] == {
+        "label": "order_date",
+        "sqlExpression": "order_date",
+        "isColumnReference": True,
+        "columnType": "BASE_AXIS",
+        "timeGrain": expected_grain,
+    }
+    assert query_dict["columns"][1:] == ["category"]
+
+
+@pytest.mark.asyncio
+async def test_query_dataset_time_grain_column_precedence(
+    mcp_server: FastMCP,
+) -> None:
+    """Explicit time_column takes precedence over columns and main_dttm_col."""
+    ds = _make_dataset(
+        columns=[
+            _make_column("order_date", is_dttm=True),
+            _make_column("ship_date", is_dttm=True),
+            _make_column("category"),
+        ],
+        main_dttm_col="order_date",
+    )
+    query_result = chart_data_command_result(
+        rows=[{"ship_date": "2026-01-01", "count": 5}],
+        columns=["ship_date", "count"],
+    )
+    with (
+        patch.object(query_dataset_module, "resolve_dataset", return_value=ds),
+        patch.object(
+            query_dataset_module, "execute_tabular_query", return_value=query_result
+        ) as execute_mock,
+    ):
+        async with Client(mcp_server) as client:
+            await client.call_tool(
+                "query_dataset",
+                {
+                    "request": {
+                        "dataset_id": 1,
+                        "metrics": ["count"],
+                        "columns": ["order_date"],
+                        "time_column": "ship_date",
+                        "time_grain": "P1M",
+                    }
+                },
+            )
+
+    query_dict = execute_mock.call_args.args[2]
+    assert query_dict["columns"][0]["sqlExpression"] == "ship_date"
+    assert query_dict["columns"][0]["timeGrain"] == "P1M"
+
+
+@pytest.mark.asyncio
+async def test_query_dataset_time_grain_uses_column_datetime_before_main(
+    mcp_server: FastMCP,
+) -> None:
+    """A datetime column in columns wins over main_dttm_col by default."""
+    ds = _make_dataset(
+        columns=[
+            _make_column("order_date", is_dttm=True),
+            _make_column("ship_date", is_dttm=True),
+            _make_column("category"),
+        ],
+        main_dttm_col="order_date",
+    )
+    query_result = chart_data_command_result(
+        rows=[{"ship_date": "2026-01-01", "count": 5}],
+        columns=["ship_date", "count"],
+    )
+    with (
+        patch.object(query_dataset_module, "resolve_dataset", return_value=ds),
+        patch.object(
+            query_dataset_module, "execute_tabular_query", return_value=query_result
+        ) as execute_mock,
+    ):
+        async with Client(mcp_server) as client:
+            await client.call_tool(
+                "query_dataset",
+                {
+                    "request": {
+                        "dataset_id": 1,
+                        "metrics": ["count"],
+                        "columns": ["category", "ship_date"],
+                        "time_grain": "P1M",
+                    }
+                },
+            )
+
+    query_dict = execute_mock.call_args.args[2]
+    assert query_dict["columns"][0]["sqlExpression"] == "ship_date"
+    assert query_dict["columns"][1:] == ["category"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("request_extra", "main_dttm_col", "expected_substring"),
+    [
+        ({"time_grain": "P99Y"}, "order_date", "Unsupported time_grain: 'P99Y'"),
+        (
+            {"time_column": "missing_col", "time_grain": "P1M"},
+            "order_date",
+            "does not exist on this dataset",
+        ),
+        (
+            {"time_column": "category", "time_grain": "P1M"},
+            "order_date",
+            "not marked as a datetime column",
+        ),
+        (
+            {"columns": ["category"], "time_grain": "P1M"},
+            None,
+            "time_grain requires a temporal column",
+        ),
+    ],
+)
+async def test_query_dataset_time_grain_validation_errors(
+    mcp_server: FastMCP,
+    request_extra: dict[str, Any],
+    main_dttm_col: str | None,
+    expected_substring: str,
+) -> None:
+    """Invalid time_grain or temporal column selections return ValidationError."""
+    ds = _make_dataset(main_dttm_col=main_dttm_col)
+    with (
+        patch.object(query_dataset_module, "resolve_dataset", return_value=ds),
+        patch.object(query_dataset_module, "execute_tabular_query") as execute_mock,
+    ):
+        async with Client(mcp_server) as client:
+            result = await client.call_tool(
+                "query_dataset",
+                {
+                    "request": {
+                        "dataset_id": 1,
+                        "metrics": ["count"],
+                        **request_extra,
+                    }
+                },
+            )
+
+    payload = json.loads(result.content[0].text)
+    assert payload["error_type"] == "ValidationError"
+    assert expected_substring in payload["error"]
+    execute_mock.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_query_dataset_time_grain_rejects_stale_main_dttm_col(
+    mcp_server: FastMCP,
+) -> None:
+    """Stale main_dttm_col missing from dataset.columns returns ValidationError."""
+    ds = _make_dataset(main_dttm_col="removed_date")
+    ds.dttm_cols = ["order_date", "removed_date"]
+    with (
+        patch.object(query_dataset_module, "resolve_dataset", return_value=ds),
+        patch.object(query_dataset_module, "execute_tabular_query") as execute_mock,
+    ):
+        async with Client(mcp_server) as client:
+            result = await client.call_tool(
+                "query_dataset",
+                {
+                    "request": {
+                        "dataset_id": 1,
+                        "metrics": ["count"],
+                        "time_grain": "P1M",
+                    }
+                },
+            )
+
+    payload = json.loads(result.content[0].text)
+    assert payload["error_type"] == "ValidationError"
+    assert "time_grain requires a temporal column" in payload["error"]
+    execute_mock.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_query_dataset_time_grain_rejects_double_bucket_with_time_range(
+    mcp_server: FastMCP,
+) -> None:
+    """Refuse time_grain when columns includes both grain_column and granularity."""
+    ds = _make_dataset(
+        columns=[
+            _make_column("category"),
+            _make_column("order_date", is_dttm=True),
+            _make_column("ship_date", is_dttm=True),
+        ],
+        main_dttm_col="order_date",
+    )
+    with (
+        patch.object(query_dataset_module, "resolve_dataset", return_value=ds),
+        patch.object(query_dataset_module, "execute_tabular_query") as execute_mock,
+    ):
+        async with Client(mcp_server) as client:
+            result = await client.call_tool(
+                "query_dataset",
+                {
+                    "request": {
+                        "dataset_id": 1,
+                        "metrics": ["count"],
+                        "columns": ["ship_date", "order_date"],
+                        "time_range": "2026-01-01 : 2026-04-01",
+                        "time_grain": "P1M",
+                    }
+                },
+            )
+
+    payload = json.loads(result.content[0].text)
+    assert payload["error_type"] == "ValidationError"
+    assert "would bucket both 'ship_date'" in payload["error"]
+    assert "'order_date'" in payload["error"]
+    execute_mock.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_query_dataset_time_grain_with_time_range(
+    mcp_server: FastMCP,
+) -> None:
+    """time_grain combines with time_range using the same temporal column."""
+    ds = _make_dataset(main_dttm_col="order_date")
+    query_result = chart_data_command_result(
+        rows=[{"order_date": "2026-01-01", "count": 12}],
+        columns=["order_date", "count"],
+    )
+    with (
+        patch.object(query_dataset_module, "resolve_dataset", return_value=ds),
+        patch.object(
+            query_dataset_module, "execute_tabular_query", return_value=query_result
+        ) as execute_mock,
+    ):
+        async with Client(mcp_server) as client:
+            result = await client.call_tool(
+                "query_dataset",
+                {
+                    "request": {
+                        "dataset_id": 1,
+                        "metrics": ["count"],
+                        "time_range": "2026-01-01 : 2026-04-01",
+                        "time_grain": "P1M",
+                    }
+                },
+            )
+
+    payload = json.loads(result.content[0].text)
+    assert payload["row_count"] == 1
+    query_dict = execute_mock.call_args.args[2]
+    assert query_dict["granularity"] == "order_date"
+    assert query_dict["extras"]["time_grain_sqla"] == "P1M"
+    assert query_dict["columns"][0]["sqlExpression"] == "order_date"
+    assert query_dict["columns"][0]["timeGrain"] == "P1M"
+    assert {
+        "col": "order_date",
+        "op": "TEMPORAL_RANGE",
+        "val": "2026-01-01 : 2026-04-01",
+    } in query_dict["filters"]

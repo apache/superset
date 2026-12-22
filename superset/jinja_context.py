@@ -21,6 +21,7 @@ from __future__ import annotations
 import copy
 import logging
 import re
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import datetime
 from functools import lru_cache, partial, wraps
@@ -48,6 +49,7 @@ from superset.errors import ErrorLevel, SupersetError, SupersetErrorType
 from superset.exceptions import (
     SupersetParseError,
     SupersetSyntaxErrorException,
+    SupersetTemplateEngineException,
     SupersetTemplateException,
 )
 from superset.extensions import feature_flag_manager
@@ -73,6 +75,36 @@ if TYPE_CHECKING:
     from superset.security.guest_token import GuestToken
 
 logger = logging.getLogger(__name__)
+
+# No-value operators other than IS NULL / IS NOT NULL, in both spellings
+# the adhoc ("IS TRUE") and native ("IS_TRUE") filter formats use.
+# ``get_filters`` returns them so templates can inspect and remove them,
+# but ``filter_values`` has no value to return for them, so it leaves
+# them in place for the outer query instead of removing them.
+PRESERVED_NO_VALUE_OPERATORS = frozenset(
+    {
+        FilterOperator.IS_TRUE,
+        FilterOperator.IS_FALSE,
+        FilterOperator.IS_EMPTY,
+        FilterOperator.IS_NOT_EMPTY,
+        "IS_TRUE",
+        "IS_FALSE",
+        "LATEST PARTITION",
+        "LATEST_PARTITION",
+    }
+)
+
+# Every operator that carries no comparator value. IS NULL / IS NOT NULL
+# have always been returned by ``get_filters``, so ``filter_values``
+# removing them is established behaviour and is kept as is.
+NO_VALUE_OPERATORS = PRESERVED_NO_VALUE_OPERATORS | frozenset(
+    {
+        FilterOperator.IS_NULL,
+        FilterOperator.IS_NOT_NULL,
+        "IS_NULL",
+        "IS_NOT_NULL",
+    }
+)
 
 
 class UndefinedTemplateFunctionException(SupersetTemplateException):
@@ -409,7 +441,7 @@ class ExtraCache:
         if has_request_context() and request.args.get(param):
             result = request.args.get(param, default)
         else:
-            form_data, _ = get_form_data()
+            form_data, _ = get_form_data(checked=True)
             url_params = form_data.get("url_params") or {}
             result = url_params.get(param, default)
         # Escape the value regardless of its source (request args or form
@@ -537,7 +569,23 @@ class ExtraCache:
         :return: returns a list of filter values
         """
         return_val: list[Any] = []
+        was_removed = column in self.removed_filters
+        was_applied = column in self.applied_filters
         filters = self.get_filters(column, remove_filter)
+        if filters and all(
+            flt.get("op") in PRESERVED_NO_VALUE_OPERATORS
+            and flt.get("val") in (None, "", [])
+            for flt in filters
+        ):
+            # ``get_filters`` marked the column as applied (and, with
+            # ``remove_filter``, removed), but there is no value here for
+            # the template to apply in its place. Undo that marking so
+            # these filters stay on the outer query, unless an earlier
+            # macro call already marked the column.
+            if not was_removed and column in self.removed_filters:
+                self.removed_filters.remove(column)
+            if not was_applied and column in self.applied_filters:
+                self.applied_filters.remove(column)
         for flt in filters:
             val = flt.get("val")
             if isinstance(val, list):
@@ -692,7 +740,7 @@ class ExtraCache:
         # pylint: disable=import-outside-toplevel
         from superset.views.utils import get_form_data
 
-        form_data, _ = get_form_data()
+        form_data, _ = get_form_data(checked=True)
         convert_legacy_filters_into_adhoc(form_data)
         merge_extra_filters(form_data)
 
@@ -705,15 +753,7 @@ class ExtraCache:
                 flt.get("expressionType") == "SIMPLE"
                 and flt.get("clause") == "WHERE"
                 and flt.get("subject") == column
-                and (
-                    val not in (None, "", [])
-                    # IS_NULL and IS_NOT_NULL operators do not have a value
-                    or op
-                    in (
-                        FilterOperator.IS_NULL,
-                        FilterOperator.IS_NOT_NULL,
-                    )
-                )
+                and (val not in (None, "", []) or op in NO_VALUE_OPERATORS)
             ):
                 if remove_filter:
                     if column not in self.removed_filters:
@@ -751,10 +791,7 @@ class ExtraCache:
             col = flt.get("col")
             val = flt.get("val")
             op = (flt.get("op") or FilterOperator.IN).upper()
-            if col != column or (
-                val is None
-                and op not in ("IS NULL", "IS NOT NULL", "IS_NULL", "IS_NOT_NULL")
-            ):
+            if col != column or (val is None and op not in NO_VALUE_OPERATORS):
                 continue
             if op in (
                 FilterOperator.IN,
@@ -840,7 +877,7 @@ class ExtraCache:
         # pylint: disable=import-outside-toplevel
         from superset.views.utils import get_form_data
 
-        form_data, _ = get_form_data()
+        form_data, _ = get_form_data(checked=True)
         convert_legacy_filters_into_adhoc(form_data)
         merge_extra_filters(form_data)
         time_range = form_data.get("time_range")
@@ -1081,9 +1118,13 @@ def to_datetime(
     :param value: the string to parse.
     :param format: the format to parse the string with.
     :returns: the parsed datetime object.
+    :raises ValueError: If the value is not a string or does not match the format
     """
-    if not value:
+    if value is None or value == "":
         return None
+
+    if not isinstance(value, str):
+        raise ValueError(f"to_datetime expects a string, got {type(value).__name__}")
 
     # This value might come from a macro that could be including wrapping quotes
     value = value.strip("'\"")
@@ -1359,7 +1400,7 @@ class BaseTemplateProcessor:
         """
         return self._context.copy()
 
-    def get_template_context(self, **kwargs: Any) -> dict[str, Any]:
+    def get_template_context(self, /, **kwargs: Any) -> dict[str, Any]:
         """
         Build the validated context used to render a template.
 
@@ -1371,7 +1412,7 @@ class BaseTemplateProcessor:
         kwargs.update(self._context)
         return validate_template_context(self.engine, kwargs)
 
-    def process_template(self, sql: str, **kwargs: Any) -> str:
+    def process_template(self, sql: str, /, **kwargs: Any) -> str:
         """Processes a sql template
 
         >>> sql = "SELECT '{{ datetime(2017, 1, 1).isoformat() }}'"
@@ -1438,7 +1479,7 @@ class BaseTemplateProcessor:
                 exc_info=True,
             )
 
-            raise SupersetTemplateException(message) from ex
+            raise SupersetTemplateEngineException(message) from ex
 
         context = self.get_template_context(**kwargs)
 
@@ -1456,7 +1497,7 @@ class BaseTemplateProcessor:
             ):
                 raise UndefinedTemplateFunctionException(str(ex)) from ex
             raise
-        except (ArithmeticError, TypeError, ValueError) as ex:
+        except (ArithmeticError, LookupError, TypeError, ValueError) as ex:
             # Evaluating the template's own expressions can fail on the shape
             # of the values they are given, and such a failure is the
             # template's, not the server's. ``{{ ('abc'|int(default=none)) + 1
@@ -1467,10 +1508,12 @@ class BaseTemplateProcessor:
             # exception out of here is one no caller expects and every caller
             # passes on as a 500.
             #
-            # Only these three families are translated, because only they mean
-            # "an expression was given the wrong kind of value". A macro's own
-            # typed failure, jinja's own errors and the worker's time limit
-            # are none of them, so they keep their meaning and their status.
+            # Only these families are translated, because only they mean "an
+            # expression was given the wrong kind of value" (``LookupError``
+            # covers a missing key or index, as in ``{{ "{a}".format() }}``).
+            # A macro's own typed failure, jinja's own errors and the worker's
+            # time limit are none of them, so they keep their meaning and
+            # their status.
             error_msg = str(ex)
             exception_type = type(ex).__name__
 
@@ -1485,12 +1528,17 @@ class BaseTemplateProcessor:
                     "error_type": "CLIENT_TEMPLATE_ERROR",
                     "exception_type": exception_type,
                 },
-                exc_info=False,
+                # ``LookupError`` can also come from a macro's or a driver's
+                # own lookups (a server bug, not the template's), so keep the
+                # traceback to tell the two apart.
+                exc_info=isinstance(ex, LookupError),
             )
 
             raise SupersetTemplateException(message) from ex
 
-    def render_for_discovery(self, sql: str) -> str:
+    def render_for_discovery(
+        self, sql: str, overrides: Mapping[str, Any] | None = None
+    ) -> str:
         """Render as ``process_template`` would, without running any macro.
 
         Template parameters and other plain values are real, as are the
@@ -1504,6 +1552,9 @@ class BaseTemplateProcessor:
         either execution's exact SQL or an error, never a guess. Unknown
         filters, tests, extensions and processors that override
         ``process_template`` are opaque for the same reason.
+
+        ``overrides`` are trusted context values (for example placeholder
+        macros) that replace the stubbed ones as given.
         """
         if type(self).process_template is not BaseTemplateProcessor.process_template:
             raise OpaqueTemplateError()
@@ -1536,6 +1587,7 @@ class BaseTemplateProcessor:
             key: _discovery_value(value)
             for key, value in self.get_template_context().items()
         }
+        context.update(overrides or {})
         return env.from_string(sql).render(context)
 
 
@@ -1643,13 +1695,15 @@ class JinjaTemplateProcessor(BaseTemplateProcessor):
 
 
 class NoOpTemplateProcessor(BaseTemplateProcessor):
-    def process_template(self, sql: str, **kwargs: Any) -> str:
+    def process_template(self, sql: str, /, **kwargs: Any) -> str:
         """
         Makes processing a template a noop
         """
         return str(sql)
 
-    def render_for_discovery(self, sql: str) -> str:
+    def render_for_discovery(
+        self, sql: str, overrides: Mapping[str, Any] | None = None
+    ) -> str:
         """Templates are not processed, so discovery sees the SQL unchanged."""
         if type(self).process_template is not NoOpTemplateProcessor.process_template:
             raise OpaqueTemplateError()
@@ -1682,9 +1736,11 @@ class PrestoTemplateProcessor(JinjaTemplateProcessor):
         macro argument, and that same table is both checked and read. Parts
         the name leaves out resolve to the processor's catalog and schema.
 
-        :raises ValueError: If the name is not ``schema.table`` or ``table``
+        :raises SupersetParseError: If the name has more than three parts or an
+            empty part, or names a table outside the allowed set
+        :raises ValueError: If the name has a catalog part
         """
-        table = partition_macro_table(table_name)
+        table = partition_macro_table(table_name, self.engine)
         if table.catalog is not None:
             raise ValueError(
                 "Partition macros take a table name as `schema.table` or `table`"
@@ -1768,7 +1824,7 @@ class HiveTemplateProcessor(PrestoTemplateProcessor):
 class SparkTemplateProcessor(HiveTemplateProcessor):
     engine = "spark"
 
-    def get_template_context(self, **kwargs: Any) -> dict[str, Any]:
+    def get_template_context(self, /, **kwargs: Any) -> dict[str, Any]:
         context = super().get_template_context(**kwargs)
         # Backwards compatibility if migrating from Hive.
         context["hive"] = context["spark"]
@@ -1778,7 +1834,7 @@ class SparkTemplateProcessor(HiveTemplateProcessor):
 class TrinoTemplateProcessor(PrestoTemplateProcessor):
     engine = "trino"
 
-    def get_template_context(self, **kwargs: Any) -> dict[str, Any]:
+    def get_template_context(self, /, **kwargs: Any) -> dict[str, Any]:
         context = super().get_template_context(**kwargs)
         # Backwards compatibility if migrating from Presto.
         context["presto"] = context["trino"]
