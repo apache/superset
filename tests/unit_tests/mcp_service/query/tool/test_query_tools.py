@@ -20,12 +20,14 @@ import logging
 from unittest.mock import MagicMock, patch
 
 import pytest
-from fastmcp import Client
+from fastmcp import Client, FastMCP
 from fastmcp.exceptions import ToolError
+from mcp.types import TextContent
 from pydantic import ValidationError
 
 from superset.commands.exceptions import CommandException
 from superset.mcp_service.app import mcp
+from superset.mcp_service.middleware import ToolResultCompatibilityMiddleware
 from superset.mcp_service.query.schemas import (
     ListQueriesRequest,
     QueryFilter,
@@ -69,6 +71,56 @@ class TestQueryFilterSchema:
         """start_time filter enables time-range queries."""
         f = QueryFilter(col="start_time", opr="gt", value=1700000000.0)
         assert f.col == "start_time"
+
+    def test_start_time_filter_rejects_iso_string(self):
+        """start_time is numeric; ISO strings would raise a DB DataError."""
+        with pytest.raises(ValidationError, match="must be numeric"):
+            QueryFilter(col="start_time", opr="gte", value="2026-11-12T00:00:00")
+
+    def test_start_time_filter_coerces_numeric_string(self):
+        f = QueryFilter(col="start_time", opr="gt", value="1700000000")
+        assert f.value == 1700000000.0
+
+    def test_start_time_filter_validates_list_values(self):
+        with pytest.raises(ValidationError):
+            QueryFilter(col="start_time", opr="in", value=[1700000000, "yesterday"])
+
+    @pytest.mark.parametrize("opr", ["is_null", "is_not_null"])
+    @pytest.mark.parametrize("value", ["", True])
+    def test_start_time_null_operators_skip_value_coercion(self, opr, value):
+        """is_null/is_not_null ignore the value, so it is left as given."""
+        f = QueryFilter(col="start_time", opr=opr, value=value)
+        assert f.value == value
+        assert isinstance(f.value, type(value))
+
+
+async def test_start_time_filter_error_names_reason_on_the_wire():
+    """The middleware exposes the server-owned reason, not the generic text."""
+    server = FastMCP("start-time-validation")
+    server.add_middleware(ToolResultCompatibilityMiddleware())
+
+    def validate(request: ListQueriesRequest) -> str:
+        """Validate a request without executing a tool."""
+        return "ok"
+
+    server.tool(validate)
+    iso_value = "2026-11-12T00:00:00"
+    async with Client(server) as client:
+        result = await client.call_tool_mcp(
+            "validate",
+            {
+                "request": {
+                    "filters": [{"col": "start_time", "opr": "gte", "value": iso_value}]
+                }
+            },
+        )
+    assert result.isError is True
+    message = " ".join(
+        block.text for block in result.content if isinstance(block, TextContent)
+    )
+    assert "start_time must be a numeric epoch timestamp in milliseconds" in message
+    assert "Invalid value; check the field schema" not in message
+    assert iso_value not in message
 
 
 def create_mock_query(

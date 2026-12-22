@@ -56,6 +56,9 @@ export interface SpanConstraints {
   maxColSpan?: number;
   minRowSpan?: number;
   maxRowSpan?: number;
+  /** The widget's natural size, for a move onto a differently laid out grid. */
+  defaultColSpan?: number;
+  defaultRowSpan?: number;
 }
 
 interface CanvasNodeBase {
@@ -186,6 +189,16 @@ export interface DraftChange {
   nodeId: string;
   /** Who asked for it. */
   by: 'user' | 'ai';
+}
+
+/**
+ * `GET /api/v1/canvas/draft/notes` -- what a widget the draft would save asks
+ * its editor to know before saving, as its widget type words it. Plain text.
+ */
+export interface DraftSaveNotes {
+  widgetId: string;
+  name: string;
+  notes: string[];
 }
 
 /** A widget entity's content, as a canvas renders it. */

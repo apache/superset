@@ -586,6 +586,34 @@ def test_resample_linear():
     )
 
 
+def test_resample_linear_does_not_extrapolate_beyond_series_ends():
+    # "early" stops reporting after Jan 2 and "late" only starts on Jan 4.
+    # Linear interpolation should fill gaps between known points, not extend
+    # a series past its last (or before its first) value -- that flat
+    # extension is what the separate "ffill" method is for.
+    df = pd.DataFrame(
+        index=pd.to_datetime(
+            ["2019-01-01", "2019-01-02", "2019-01-03", "2019-01-04", "2019-01-05"]
+        ),
+        data={
+            "early": [10.0, 20.0, np.nan, np.nan, np.nan],
+            "gap": [10.0, np.nan, 30.0, np.nan, 50.0],
+            "late": [np.nan, np.nan, np.nan, 40.0, 50.0],
+        },
+    )
+    post_df = pp.resample(df=df, rule="1D", method="linear")
+    assert post_df.equals(
+        pd.DataFrame(
+            index=df.index,
+            data={
+                "early": [10.0, 20.0, np.nan, np.nan, np.nan],
+                "gap": [10.0, 20.0, 30.0, 40.0, 50.0],
+                "late": [np.nan, np.nan, np.nan, 40.0, 50.0],
+            },
+        )
+    )
+
+
 # a handful of points spread over a few hours / a few years, so minute, hour,
 # month, quarter and year bins all stay well under MAX_RESAMPLE_ROWS
 _intraday_df = pd.DataFrame(

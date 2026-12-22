@@ -69,6 +69,7 @@ import {
   ImportModal as ImportModelsModal,
   ModifiedInfo,
   ListView,
+  getListViewStateKey,
   ListViewFilterOperator as FilterOperator,
   type ListViewProps,
   type ListViewColumn,
@@ -108,8 +109,9 @@ import DuplicateDatasetModal from 'src/features/datasets/DuplicateDatasetModal';
 import type DatasetType from 'src/types/Dataset';
 import SemanticViewEditModal from 'src/features/semanticViews/SemanticViewEditModal';
 import AddSemanticViewModal from 'src/features/semanticViews/AddSemanticViewModal';
-import SemanticLayerModal from 'src/features/semanticLayers/SemanticLayerModal';
+import DatabaseModal from 'src/features/databases/DatabaseModal';
 import {
+  canConnectSemanticLayers,
   datasetLabel,
   datasetLabelLower,
   datasetsLabel,
@@ -617,6 +619,18 @@ const DatasetList: FunctionComponent<DatasetListProps> = ({
       const sourceTypeFilter = filterValues.find(f => f.id === 'source_type');
       const databaseFilter = filterValues.find(f => f.id === 'database');
 
+      // Keep the cascade refs in step with the applied filters. Filters restored
+      // from the URL (Back, a shared link) never fire onFilterUpdate, so without
+      // this cascadeClear would compare against nothing.
+      const selectValue = (id: string) => {
+        const value = filterValues.find(f => f.id === id)?.value;
+        return value && typeof value === 'object' && 'value' in value
+          ? value.value
+          : value;
+      };
+      currentTypeFilter.current = selectValue('sql');
+      currentConnectionFilter.current = selectValue('database');
+
       // A saved Type = Semantic View has no option without semantic layers, and
       // the dataset API would read the string as "physical". Drop it like the
       // connection below, and clear it from the filter state.
@@ -776,10 +790,10 @@ const DatasetList: FunctionComponent<DatasetListProps> = ({
     'closed' | 'view' | 'layer'
   >('closed');
   const [layerCreatedSignal, setLayerCreatedSignal] = useState(0);
+  // A layer the connect flow's finish step hands to the semantic view dialog.
+  const [connectedLayerUuid, setConnectedLayerUuid] = useState<string>();
   const newDatasourceButtonRef = useRef<HTMLButtonElement>(null);
-  const canCreateLayer =
-    isFeatureEnabled(SEMANTIC_LAYERS_FLAG) &&
-    findPermission('can_write', 'SemanticLayer', user?.roles);
+  const canCreateLayer = canConnectSemanticLayers(user?.roles);
   const [importingDataset, showImportModal] = useState<boolean>(false);
   const [passwordFields, setPasswordFields] = useState<string[]>([]);
   const [preparingExport, setPreparingExport] = useState<boolean>(false);
@@ -860,6 +874,8 @@ const DatasetList: FunctionComponent<DatasetListProps> = ({
     ) {
       const params = new URLSearchParams(history.location.search);
       params.delete('create');
+      setConnectedLayerUuid(params.get('semantic_layer') ?? undefined);
+      params.delete('semantic_layer');
       history.replace({ ...history.location, search: params.toString() });
       setSemanticSetup('view');
     }
@@ -2072,21 +2088,14 @@ const DatasetList: FunctionComponent<DatasetListProps> = ({
         <AddSemanticViewModal
           show
           layerCreatedSignal={layerCreatedSignal}
+          initialLayerUuid={connectedLayerUuid}
           onHide={() => {
+            setConnectedLayerUuid(undefined);
             setSemanticSetup('closed');
             newDatasourceButtonRef.current?.focus();
           }}
           onCreateLayer={
-            canCreateLayer
-              ? () => {
-                  if (
-                    isFeatureEnabled(SEMANTIC_LAYERS_FLAG) &&
-                    findPermission('can_write', 'SemanticLayer', user?.roles)
-                  ) {
-                    setSemanticSetup('layer');
-                  }
-                }
-              : undefined
+            canCreateLayer ? () => setSemanticSetup('layer') : undefined
           }
           onSuccess={refreshData}
           addDangerToast={addDangerToast}
@@ -2094,12 +2103,17 @@ const DatasetList: FunctionComponent<DatasetListProps> = ({
         />
       )}
       {semanticSetup === 'layer' && (
-        <SemanticLayerModal
+        <DatabaseModal
+          kind="semantic_layer"
           show
           onHide={() => setSemanticSetup('view')}
-          onCreated={() => setLayerCreatedSignal(signal => signal + 1)}
-          addDangerToast={addDangerToast}
-          addSuccessToast={addSuccessToast}
+          onSemanticLayerChange={() =>
+            setLayerCreatedSignal(signal => signal + 1)
+          }
+          onSemanticLayerConnected={(layerUuid: string) => {
+            setConnectedLayerUuid(layerUuid);
+            setSemanticSetup('view');
+          }}
         />
       )}
       <ConfirmStatusChange
@@ -2237,6 +2251,7 @@ const DatasetList: FunctionComponent<DatasetListProps> = ({
           }
           return (
             <ListView<Dataset>
+              stateStorageKey={getListViewStateKey('dataset', user?.userId)}
               className="dataset-list-view"
               columns={columns}
               data={datasets}

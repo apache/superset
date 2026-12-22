@@ -16,13 +16,21 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import { createContext, useContext, useEffect, useMemo, useState } from 'react';
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useState,
+} from 'react';
 import type { CanvasRendererProps, FilterValue } from 'src/core/canvas/types';
 import { t } from '@apache-superset/core/translation';
 import { getClientErrorObject } from '@superset-ui/core';
 import { LOG_ACTIONS_CANVAS_ERROR } from 'src/logger/LogUtils';
 import {
   DataBinding,
+  datasourceOf,
   fetchPlacementData,
   PlacementData,
   runtimeFilters,
@@ -41,6 +49,8 @@ export interface WidgetRows extends PlacementData {
   error?: string;
   /** The binding's dataset as `<id>__table`, for opening it elsewhere. */
   datasource?: string;
+  /** Runs the query again, as after a failure. */
+  retry?: () => void;
 }
 
 /** The column the server groups by the grain: the first non-empty dimension. */
@@ -102,7 +112,8 @@ export function useWidgetRows(
     versionUuid,
   });
   const binding = props?.dataBinding as DataBinding | undefined;
-  const bound = Boolean(binding?.datasetId);
+  const datasource = datasourceOf(binding);
+  const bound = Boolean(datasource);
   const selected = runtimeFilters(filters);
   // The binding is in the key so an edit refetches; the server reads it from
   // the stored definition.
@@ -114,6 +125,7 @@ export function useWidgetRows(
     draftToken ?? null,
     versionUuid ?? null,
   ]);
+  const [attempt, setAttempt] = useState(0);
   const [state, setState] = useState<{ key: string; value: WidgetRows }>({
     key,
     value: { rows: [], loading: bound },
@@ -186,15 +198,16 @@ export function useWidgetRows(
     };
     // The key stands in for the binding and filters, recreated every render.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [canvasId, log, nodeId, key, refreshKey]);
+  }, [canvasId, log, nodeId, key, refreshKey, attempt]);
+  const retry = useCallback(() => setAttempt(count => count + 1), []);
 
-  const datasource = bound ? `${binding?.datasetId}__table` : undefined;
   // Stable between renders, so callers can depend on it in effects.
   return useMemo(
     () => ({
       ...(state.key === key ? state.value : { rows: [], loading: bound }),
       datasource,
+      retry,
     }),
-    [state, key, bound, datasource],
+    [state, key, bound, datasource, retry],
   );
 }

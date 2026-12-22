@@ -99,10 +99,13 @@ from superset.common.grouping_sets import (
 )
 from superset.common.utils import dataframe_utils
 from superset.common.utils.time_range_utils import (
+    get_offset_custom_or_inherit,
     get_since_until_from_query_object,
     get_since_until_from_temporal_filter,
-    get_since_until_from_time_range,
+    get_time_offset_range,
     get_time_range_normalizer,
+    is_valid_date,
+    is_valid_date_range,
 )
 from superset.connectors.sqla.partition_mapping import (
     build_mirrored_predicates,
@@ -160,6 +163,7 @@ from superset.jinja_context import (
 )
 from superset.sql.metric_normalization import normalize_custom_metric
 from superset.sql.parse import (
+    is_atomic_expression,
     is_constant_expression,
     sanitize_clause,
     SQLScript,
@@ -175,6 +179,7 @@ from superset.superset_typing import (
     Metric,
     OrderBy,
     QueryObjectDict,
+    TimeWindow,
 )
 from superset.utils import core as utils, json
 from superset.utils.core import (
@@ -199,16 +204,15 @@ from superset.utils.core import (
     TIME_COMPARISON,
 )
 from superset.utils.date_parser import (
-    get_comparable_bounds,
     get_past_or_future,
     is_constant_human_timedelta,
-    is_parseable_human_timedelta,
     normalize_time_delta,
     TimeDeltaAmbiguousError,
 )
 from superset.utils.dates import (
     datetime_to_epoch,
     is_date_only_format,
+    is_iso_python_date_format,
     normalize_time_bound,
 )
 from superset.utils.jinja_blocks import strip_delimited
@@ -244,6 +248,15 @@ logger = logging.getLogger(__name__)
 
 VIRTUAL_TABLE_ALIAS = "virtual_table"
 SERIES_LIMIT_SUBQ_ALIAS = "series_limit"
+SERIES_LIMIT_NULL_SUBQ_ALIAS = "series_limit_null"
+# Constant marker carried by the series-limit ranking subquery: a matched
+# top series whose value is NULL is indistinguishable from an unmatched row
+# by the series column alone.
+SERIES_LIMIT_MATCH_COLUMN = "superset_series_limit_match__"
+# Whether a ranked top series contains a NULL in any series dimension. The
+# ranking subquery is joined a second time on this flag so that only
+# NULL-containing tuples pay for a null-safe comparison (see the join below).
+SERIES_LIMIT_HAS_NULL_COLUMN = "superset_series_limit_has_null__"
 
 # Offset join column suffix used for joining offset results
 OFFSET_JOIN_COLUMN_SUFFIX = "__offset_join_column_"
@@ -419,6 +432,34 @@ def _is_parenthesized(sqla_col: ColumnElement) -> bool:
     return isinstance(sqla_col, Grouping) or (
         isinstance(sqla_col, Label) and isinstance(sqla_col.element, Grouping)
     )
+
+
+def grouped_literal_column(
+    expression: str,
+    type_: Any = None,
+    unwrap_atomic: bool = False,
+    engine: str = "base",
+) -> ColumnElement:
+    """
+    Embed a calculated-column SQL expression wrapped in parentheses.
+
+    The parentheses keep a low-precedence operator inside the expression (a
+    bare ``OR``, or ``+`` next to a ``*`` in a time-grain or epoch template)
+    from leaking into the surrounding SQL. A trailing single-line comment
+    (``--``, ``#``, or Snowflake's ``//``) would otherwise swallow the closing
+    parenthesis (``(... -- x)`` -> unclosed paren), so the expression is ended
+    with a newline when it may contain one.
+
+    With ``unwrap_atomic``, an expression that is already a single operand (a
+    bare column, one function call, or already parenthesized; see
+    ``is_atomic_expression``, parsed with ``engine``'s dialect) is embedded as
+    is, so the time-grain and epoch templates don't render ``DATE((f(ds)))``.
+    """
+    if unwrap_atomic and is_atomic_expression(expression, engine):
+        return literal_column(expression, type_=type_)
+    if any(marker in expression for marker in ("--", "#", "//")):
+        expression = f"{expression}\n"
+    return Grouping(literal_column(expression, type_=type_))
 
 
 def _normalize_mssql_virtual_dataset_sql(
@@ -977,13 +1018,48 @@ def validate_rendered_expression(
     return _unwrap_select_clause(wrapped, engine)
 
 
-def json_to_dict(json_str: str) -> dict[Any, Any]:
-    if json_str:
-        val = re.sub(",[ \t\r\n]+}", "}", json_str)
-        val = re.sub(",[ \t\r\n]+\\]", "]", val)
-        return json.loads(val)
+def _strip_trailing_commas(json_str: str) -> str:
+    """
+    Remove commas that directly precede a closing ``}`` or ``]``.
 
-    return {}
+    Only commas outside string literals are removed, so a value such as
+    ``"x, }"`` keeps its contents intact. Escaped quotes and backslashes
+    inside a string do not end the string.
+    """
+    result: list[str] = []
+    in_string = False
+    escaped = False
+    for index, char in enumerate(json_str):
+        if in_string:
+            result.append(char)
+            if escaped:
+                escaped = False
+            elif char == "\\":
+                escaped = True
+            elif char == '"':
+                in_string = False
+            continue
+        if char == '"':
+            in_string = True
+            result.append(char)
+        elif char == ",":
+            rest = json_str[index + 1 :].lstrip(" \t\r\n")
+            if not rest.startswith(("}", "]")):
+                result.append(char)
+        else:
+            result.append(char)
+    return "".join(result)
+
+
+def json_to_dict(json_str: str) -> dict[Any, Any]:
+    if not json_str:
+        return {}
+    try:
+        return json.loads(json_str)
+    except json.JSONDecodeError:
+        # Stored params may carry trailing commas, which JSON rejects.
+        # Retry without them; anything still invalid raises as before.
+        return json.loads(_strip_trailing_commas(json_str))
 
 
 def parse_template_params(value: str | dict[str, Any] | None) -> dict[str, Any]:
@@ -1379,18 +1455,10 @@ class ImportExportMixin(UUIDMixin):
         return schema
 
     @classmethod
-    def import_from_dict(  # noqa: C901
-        # pylint: disable=too-many-arguments,too-many-branches,too-many-locals
-        cls,
-        dict_rep: dict[Any, Any],
-        parent: Optional[Any] = None,
-        recursive: bool = True,
-        sync: Optional[list[str]] = None,
-        allow_reparenting: bool = False,
-    ) -> Any:
-        """Import obj from a dictionary"""
-        if sync is None:
-            sync = []
+    def _prepare_import_dict(
+        cls, dict_rep: dict[Any, Any], parent: Optional[Any] = None
+    ) -> dict[Any, Any]:
+        """Drop the fields that aren't imported and set the parent's keys, in place"""
         parent_refs = cls.parent_foreign_key_mappings()
         export_fields = (
             set(cls.export_fields)
@@ -1398,10 +1466,6 @@ class ImportExportMixin(UUIDMixin):
             | set(parent_refs.keys())
             | {"uuid"}
         )
-        new_children = {c: dict_rep[c] for c in cls.export_children if c in dict_rep}
-        unique_constraints = cls._unique_constraints()
-
-        filters = []  # Using these filters to check if obj already exists
 
         # Remove fields that should not get imported
         for k in list(dict_rep):
@@ -1417,6 +1481,19 @@ class ImportExportMixin(UUIDMixin):
             # Set foreign keys to parent obj
             for k, v in parent_refs.items():
                 dict_rep[k] = getattr(parent, v)
+        return dict_rep
+
+    @classmethod
+    def find_existing_from_dict(
+        cls,
+        dict_rep: dict[Any, Any],
+        parent: Optional[Any] = None,
+        allow_reparenting: bool = False,
+    ) -> Any:
+        """The object ``import_from_dict`` updates for ``dict_rep``, or ``None``"""
+        dict_rep = cls._prepare_import_dict(dict(dict_rep), parent)
+        parent_refs = cls.parent_foreign_key_mappings()
+        filters = []  # Using these filters to check if obj already exists
 
         if not allow_reparenting:
             # Add filter for parent obj
@@ -1433,14 +1510,14 @@ class ImportExportMixin(UUIDMixin):
                     if dict_rep.get(k) is not None
                 ]
             )
-            for cs in unique_constraints
+            for cs in cls._unique_constraints()
         ]
         filters.append(or_(*ucs))
 
         # Check if object already exists in DB, break if more than one is found
         try:
             obj_query = db.session.query(cls).filter(and_(*filters))
-            obj = obj_query.one_or_none()
+            return obj_query.one_or_none()
         except MultipleResultsFound as ex:
             # Now that children carry a ``uuid``, this match is a disjunction
             # (name-match OR uuid-match), so a payload child can match one DB row
@@ -1480,6 +1557,23 @@ class ImportExportMixin(UUIDMixin):
                     f"its parent {type(parent).__name__}"
                 ) from ex
             raise
+
+    @classmethod
+    def import_from_dict(  # noqa: C901
+        # pylint: disable=too-many-arguments
+        cls,
+        dict_rep: dict[Any, Any],
+        parent: Optional[Any] = None,
+        recursive: bool = True,
+        sync: Optional[list[str]] = None,
+        allow_reparenting: bool = False,
+    ) -> Any:
+        """Import obj from a dictionary"""
+        if sync is None:
+            sync = []
+        new_children = {c: dict_rep[c] for c in cls.export_children if c in dict_rep}
+        cls._prepare_import_dict(dict_rep, parent)
+        obj = cls.find_existing_from_dict(dict_rep, parent, allow_reparenting)
 
         # A child ``uuid`` is globally unique, but the match above is scoped to
         # this ``parent`` (and also matches on name). Importing a config as a
@@ -3524,8 +3618,6 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
         # pylint: disable=import-outside-toplevel
         from superset.common.utils.query_cache_manager import QueryCacheManager
 
-        # ensure query_object is immutable
-        query_object_clone = copy.copy(query_object)
         queries: list[str] = []
         cache_keys: list[str | None] = []
         offset_dfs: dict[str, pd.DataFrame] = {}
@@ -3553,88 +3645,50 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
         sql_buckets = df.attrs.get("_sql_time_columns", {}).get(index)
 
         for offset in query_object.time_offsets:
+            # Clone per offset so filter and time-bound mutations never leak
+            # across offsets.
+            query_object_clone = copy.copy(query_object)
+            query_object_clone.filter = copy.deepcopy(query_object.filter)
+            temporal_col: str | None = None
             try:
                 original_offset = offset
                 is_date_range_offset = self.is_valid_date_range(offset)
 
-                if is_date_range_offset and feature_flag_manager.is_feature_enabled(
-                    "DATE_RANGE_TIMESHIFTS_ENABLED"
+                shift_from_dttm, shift_to_dttm = outer_from_dttm, outer_to_dttm
+                if offset == "inherit":
+                    temporal_col = self._get_temporal_column_for_filter(
+                        query_object, get_x_axis_label(query_object.columns)
+                    )
+                    shift_from_dttm, shift_to_dttm = self._inherit_time_bounds(
+                        outer_from_dttm,
+                        outer_to_dttm,
+                        next(
+                            (
+                                col
+                                for col in self.columns
+                                if col.column_name == temporal_col
+                            ),
+                            None,
+                        ),
+                    )
+                if not is_date_range_offset and (
+                    self.is_valid_date(offset) or offset == "inherit"
                 ):
-                    # DATE RANGE OFFSET LOGIC (like "2015-01-03 : 2015-01-04")
-                    try:
-                        # Parse the specified range
-                        offset_from_dttm, offset_to_dttm = (
-                            get_since_until_from_time_range(time_range=offset)
-                        )
-                    except ValueError as ex:
-                        raise QueryObjectValidationError(str(ex)) from ex
-
-                    # Use the specified range directly
-                    query_object_clone.from_dttm = offset_from_dttm
-                    query_object_clone.to_dttm = offset_to_dttm
-
+                    offset = self.get_offset_custom_or_inherit(
+                        offset,
+                        shift_from_dttm,
+                        shift_to_dttm,
+                    )
+                query_object_clone.from_dttm, query_object_clone.to_dttm = (
+                    get_time_offset_range(offset, shift_from_dttm, shift_to_dttm)
+                )
+                if is_date_range_offset:
                     # For date range offsets, we must NOT set inner bounds
                     # These create additional WHERE clauses that conflict with our
                     # date range
                     query_object_clone.inner_from_dttm = None
                     query_object_clone.inner_to_dttm = None
-
-                elif is_date_range_offset:
-                    # Date range timeshift feature is disabled
-                    raise QueryObjectValidationError(
-                        "Date range timeshifts are not enabled. "
-                        "Please contact your administrator to enable the "
-                        "DATE_RANGE_TIMESHIFTS_ENABLED feature flag."
-                    )
-
                 else:
-                    # RELATIVE OFFSET LOGIC (like "1 day ago")
-                    shift_from_dttm, shift_to_dttm = outer_from_dttm, outer_to_dttm
-                    if offset == "inherit":
-                        temporal_col = self._get_temporal_column_for_filter(
-                            query_object, get_x_axis_label(query_object.columns)
-                        )
-                        shift_from_dttm, shift_to_dttm = self._inherit_time_bounds(
-                            outer_from_dttm,
-                            outer_to_dttm,
-                            next(
-                                (
-                                    col
-                                    for col in self.columns
-                                    if col.column_name == temporal_col
-                                ),
-                                None,
-                            ),
-                        )
-                    if self.is_valid_date(offset) or offset == "inherit":
-                        offset = self.get_offset_custom_or_inherit(
-                            offset,
-                            shift_from_dttm,
-                            shift_to_dttm,
-                        )
-                    elif not is_parseable_human_timedelta(offset):
-                        # get_past_or_future silently returns the source time
-                        # for offsets it cannot parse; querying with an
-                        # unshifted window would present the current period's
-                        # data as the comparison series. The parse flag (not
-                        # a zero delta) is the unparseability signal, so
-                        # legitimate zero-shift offsets like "0 days ago"
-                        # pass through.
-                        raise QueryObjectValidationError(
-                            _(
-                                "Unable to interpret the time offset: "
-                                "%(offset)s. Use a relative time such as "
-                                '"1 month ago".',
-                                offset=offset,
-                            )
-                        )
-                    query_object_clone.from_dttm = get_past_or_future(
-                        offset,
-                        shift_from_dttm,
-                    )
-                    query_object_clone.to_dttm = get_past_or_future(
-                        offset, shift_to_dttm
-                    )
                     if (
                         original_offset == "inherit"
                         and time_grain
@@ -3645,12 +3699,11 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
                     ):
                         alignment_offsets[offset] = self._inherit_alignment_offset(
                             shift_from_dttm,
-                            query_object_clone.from_dttm,
+                            cast(datetime, query_object_clone.from_dttm),
                             time_grain,
                             sql_buckets,
                             query_object,
                         )
-
                     query_object_clone.inner_from_dttm = outer_from_dttm
                     query_object_clone.inner_to_dttm = outer_to_dttm
 
@@ -3673,9 +3726,6 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
             if is_date_range_offset and feature_flag_manager.is_feature_enabled(
                 "DATE_RANGE_TIMESHIFTS_ENABLED"
             ):
-                # Create a completely new filter list to preserve original filters
-                query_object_clone.filter = copy.deepcopy(query_object_clone.filter)
-
                 # Remove any existing temporal filters that might conflict
                 query_object_clone.filter = [
                     flt
@@ -3714,8 +3764,6 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
                 # The comparison is not using a temporal column so we need to modify
                 # the temporal filter so we run the query with the correct time range
                 if not dataframe_utils.is_datetime_series(df.get(index)):
-                    query_object_clone.filter = copy.deepcopy(query_object_clone.filter)
-
                     # Find and update temporal filters
                     for flt in query_object_clone.filter:
                         if flt.get(
@@ -3747,9 +3795,6 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
                             )
                             flt["val"] = f"{new_outer_from_dttm} : {new_outer_to_dttm}"
                 else:
-                    # If it IS a datetime series, we still need to clear conflicts
-                    query_object_clone.filter = copy.deepcopy(query_object_clone.filter)
-
                     # Match against the column of the existing TEMPORAL_RANGE
                     # filter rather than the X-axis label so adhoc Custom SQL
                     # x-axes (label != underlying time column) still get shifted.
@@ -3912,26 +3957,10 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
         return query_object.extras.get("time_grain_sqla")
 
     def is_valid_date(self, date_string: str) -> bool:
-        try:
-            # Attempt to parse the string as a date in the format YYYY-MM-DD
-            datetime.strptime(date_string, "%Y-%m-%d")
-            return True
-        except ValueError:
-            # If parsing fails, it's not a valid date in the format YYYY-MM-DD
-            return False
+        return is_valid_date(date_string)
 
     def is_valid_date_range(self, date_range: str) -> bool:
-        try:
-            # Attempt to parse the string as a date range in the format
-            # YYYY-MM-DD:YYYY-MM-DD
-            start_date, end_date = date_range.split(":")
-            datetime.strptime(start_date.strip(), "%Y-%m-%d")
-            datetime.strptime(end_date.strip(), "%Y-%m-%d")
-            return True
-        except ValueError:
-            # If parsing fails, it's not a valid date range in the format
-            # YYYY-MM-DD:YYYY-MM-DD
-            return False
+        return is_valid_date_range(date_range)
 
     def _inherit_alignment_offset(
         self,
@@ -4048,35 +4077,7 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
         outer_from_dttm: datetime,
         outer_to_dttm: datetime,
     ) -> str:
-        """
-        Get the time offset for custom or inherit.
-
-        :param offset: The offset string.
-        :param outer_from_dttm: The outer from datetime.
-        :param outer_to_dttm: The outer to datetime.
-        :returns: The time offset.
-        """
-        if offset == "inherit":
-            # Shift back by the full length of the range, so the comparison
-            # covers the period immediately preceding it. The duration is
-            # expressed in seconds rather than days because ``timedelta.days``
-            # truncates: a 12-hour range would yield "0 days ago" and compare
-            # the range against itself, and a 36-hour range would shift by a
-            # single day and overlap it. Whole-day ranges resolve to the same
-            # instant either way.
-            from_comparison, to_comparison = get_comparable_bounds(
-                outer_from_dttm, outer_to_dttm
-            )
-            duration = to_comparison - from_comparison
-            return f"{int(duration.total_seconds())} seconds ago"
-        if self.is_valid_date(offset):
-            # return the offset as the difference in days between the outer from dttm and the offset date (which is a YYYY-MM-DD string) formatted as a string with the " days ago" suffix  # noqa: E501
-            offset_date = datetime.strptime(offset, "%Y-%m-%d")
-            from_comparison, date_comparison = get_comparable_bounds(
-                outer_from_dttm, offset_date
-            )
-            return f"{(from_comparison - date_comparison).days} days ago"
-        return ""
+        return get_offset_custom_or_inherit(offset, outer_from_dttm, outer_to_dttm)
 
     def _get_temporal_column_for_filter(  # noqa: C901
         self, query_object: QueryObject, x_axis_label: str | None
@@ -4908,17 +4909,7 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
     @staticmethod
     def is_valid_date_range_static(date_range: str) -> bool:
         """Static version of is_valid_date_range for use in static methods"""
-        try:
-            # Attempt to parse the string as a date range in the format
-            # YYYY-MM-DD:YYYY-MM-DD
-            start_date, end_date = date_range.split(":")
-            datetime.strptime(start_date.strip(), "%Y-%m-%d")
-            datetime.strptime(end_date.strip(), "%Y-%m-%d")
-            return True
-        except ValueError:
-            # If parsing fails, it's not a valid date range in the format
-            # YYYY-MM-DD:YYYY-MM-DD
-            return False
+        return is_valid_date_range(date_range)
 
     def get_rendered_sql(
         self,
@@ -5300,6 +5291,34 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
                 )
         return expressions
 
+    def _get_cache_key_template_processor(
+        self, query_obj: QueryObjectDict, removed_filters: list[str]
+    ) -> BaseTemplateProcessor:
+        """Build a template processor with the chart query's execution context."""
+        extras = query_obj.get("extras") or {}
+        granularity = query_obj.get("granularity")
+        if granularity is not None and granularity not in self.dttm_cols:
+            granularity = self.main_dttm_col
+        template_kwargs = {
+            key: query_obj.get(key)
+            for key in (
+                "columns",
+                "groupby",
+                "metrics",
+                "row_limit",
+                "row_offset",
+                "filter",
+            )
+        }
+        template_kwargs.update(
+            time_column=granularity,
+            time_grain=extras.get("time_grain_sqla"),
+            table_columns=[col.column_name for col in self.columns],
+        )
+        template_kwargs.update(self.template_params_dict)
+        template_kwargs.update(removed_filters=removed_filters, applied_filters=[])
+        return self.get_template_processor(**template_kwargs)
+
     def _get_query_rls_cache_keys(
         self,
         query_obj: QueryObjectDict,
@@ -5323,30 +5342,13 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
             return []
         resolve_catalog = resolve_catalog or cache(self.database.get_default_catalog)
         resolve_schema = resolve_schema or cache(self._get_rls_schema)
-        extras = query_obj.get("extras") or {}
         granularity = query_obj.get("granularity")
         if granularity is not None and granularity not in self.dttm_cols:
             granularity = self.main_dttm_col
-        template_kwargs = {
-            key: query_obj.get(key)
-            for key in (
-                "columns",
-                "groupby",
-                "metrics",
-                "row_limit",
-                "row_offset",
-                "filter",
-            )
-        }
-        template_kwargs.update(
-            time_column=granularity,
-            time_grain=extras.get("time_grain_sqla"),
-            table_columns=[col.column_name for col in self.columns],
-        )
-        template_kwargs.update(self.template_params_dict)
         removed_filters: list[str] = []
-        template_kwargs.update(removed_filters=removed_filters, applied_filters=[])
-        template_processor = self.get_template_processor(**template_kwargs)
+        template_processor = self._get_cache_key_template_processor(
+            query_obj, removed_filters
+        )
         predicates: set[str] = set()
         opaque_templates: list[str] = []
         prequery_objs: list[QueryObjectDict] = []
@@ -5582,7 +5584,9 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
         sql = strip_delimited(sql, "{#", "#}", " ")
         return sql
 
-    def _render_declared_sql(self, raw_sql: str) -> Optional[str]:
+    def _render_declared_sql(
+        self, raw_sql: str, *, discovery: bool = False
+    ) -> Optional[str]:
         """
         Render the stored SQL with only the request-controllable macros
         (``JinjaTemplateProcessor.REQUEST_CONTROLLABLE_MACROS``) replaced by a
@@ -5592,6 +5596,10 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
         identity (e.g. ``tenant_{{ current_username() }}.sales``) therefore
         resolve to the same name as the live render and are not mistaken for a
         request-introduced table; only tables a request value can steer differ.
+
+        With ``discovery``, every other macro is stubbed as in
+        ``render_for_discovery``, so no macro opens a connection; a template
+        using one fails the render.
 
         Returns ``None`` when a template processor is unavailable or the render
         fails, so the caller falls back to static neutralization.
@@ -5615,6 +5623,14 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
             context[macro_name] = stub
 
         try:
+            if discovery:
+                return processor.render_for_discovery(
+                    raw_sql,
+                    overrides={
+                        name: stub
+                        for name in JinjaTemplateProcessor.REQUEST_CONTROLLABLE_MACROS
+                    },
+                )
             return processor.process_template(raw_sql)
         except Exception:  # pylint: disable=broad-except  # noqa: BLE001
             return None
@@ -5633,7 +5649,12 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
         return self._qualified_tables(script, catalog, schema)
 
     def _declared_tables(
-        self, raw_sql: str, catalog: Optional[str], schema: Optional[str]
+        self,
+        raw_sql: str,
+        catalog: Optional[str],
+        schema: Optional[str],
+        *,
+        discovery: bool = False,
     ) -> Optional[set[Table]]:
         """
         Tables the dataset SQL references independently of any request value.
@@ -5642,9 +5663,10 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
         static neutralization of all Jinja when that render is unavailable.
         Returns ``None`` when neither parse succeeds, signalling the caller to
         treat every rendered table as request-resolved (fail closed).
+        ``discovery`` is passed to ``_render_declared_sql``.
         """
         rendered = self._parse_qualified_tables(
-            self._render_declared_sql(raw_sql), catalog, schema
+            self._render_declared_sql(raw_sql, discovery=discovery), catalog, schema
         )
         if rendered is not None:
             return rendered
@@ -6083,7 +6105,13 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
                     columns_by_name,
                 )
 
-                group.append(groupby_exprs[dimension] == value)
+                if pd.isna(value):
+                    # A NULL group in the prequery result (None, NaN, NaT
+                    # or pd.NA depending on the column type): ``= NULL``
+                    # never matches, so compare with IS NULL.
+                    group.append(groupby_exprs[dimension].is_(None))
+                else:
+                    group.append(groupby_exprs[dimension] == value)
             groups.append(and_(*group))
 
         return or_(*groups)
@@ -6772,6 +6800,12 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
         mapped_col = next(
             (col for col in self.columns if col.column_name == column_name), None
         )
+        # The probe is the bound in the column's stored text, which describes a
+        # text comparison. Where `get_time_filter` parses the column instead,
+        # that text doesn't stand for the predicate, so don't mirror (no
+        # pruning, no dropped rows).
+        if mapped_col is not None and self.string_time_filter_template(mapped_col):
+            return
         start_dttm, end_dttm = self.adjust_time_bounds(start_dttm, end_dttm, mapped_col)
 
         # Adjust first, then widen. `adjust_time_bounds` moves the naive UI
@@ -7193,24 +7227,87 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
 
         start_dttm, end_dttm = self.adjust_time_bounds(start_dttm, end_dttm, time_col)
 
+        literal = self.dttm_sql_literal
+        if string_to_timestamp := self.string_time_filter_template(time_col):
+            # The grain path has already parsed the column; without a grain,
+            # parse it here. Either way the bounds are timestamps too.
+            if not time_grain:
+                col = TimestampExpression(string_to_timestamp, col, type_=sa.DateTime())
+            literal = self._timestamp_sql_literal
+
         l = []  # noqa: E741
         if start_dttm:
             l.append(
                 col
-                >= self.db_engine_spec.get_text_clause(
-                    self.dttm_sql_literal(start_dttm, time_col)
-                )
+                >= self.db_engine_spec.get_text_clause(literal(start_dttm, time_col))
             )
         if end_dttm:
             l.append(
-                col
-                < self.db_engine_spec.get_text_clause(
-                    self.dttm_sql_literal(end_dttm, time_col)
-                )
+                col < self.db_engine_spec.get_text_clause(literal(end_dttm, time_col))
             )
         if not l:
             return None
         return and_(True, *l)
+
+    def string_time_filter_template(self, time_col: "TableColumn") -> str | None:
+        """
+        The engine's conversion for a time range filter on ``time_col``, when it
+        is a string column whose ``python_date_format`` doesn't sort as text.
+
+        Text in a non-ISO format such as ``%d/%m/%Y`` doesn't sort in date
+        order, so comparing it against bounds rendered in that format matches
+        rows from other years. Where the engine can parse the column
+        (`BaseEngineSpec.get_string_to_timestamp_template`), the filter compares
+        timestamps instead. ISO formats, epoch formats and non-string columns
+        keep the plain comparison, as do engines without a conversion.
+        """
+        pdf = time_col.python_date_format
+        if not pdf or pdf in EPOCH_FORMATS or is_iso_python_date_format(pdf):
+            return None
+        # The same test the grain path uses before parsing the column.
+        if not self.db_engine_spec.is_string_column_type(
+            time_col.type, db_extra=self.db_extra
+        ):
+            return None
+        return self.db_engine_spec.get_string_to_timestamp_template(pdf)
+
+    def _timestamp_sql_literal(self, dttm: datetime, col: "TableColumn") -> str:
+        """
+        ``dttm`` as a ``TIMESTAMP`` (without time zone) literal, the type the
+        parsed column has. A ``TIMESTAMP WITH TIME ZONE`` bound would make the
+        engine compare both in the session time zone, where a DST gap can
+        collapse a range.
+        """
+        if is_date_only_format(col.python_date_format):
+            # The parsed value starts the finest unit the format holds (day, month
+            # or year); cut the bound to it, as the text comparison of an ISO
+            # column in that layout does.
+            held = set(re.findall(r"%(.)", col.python_date_format or ""))
+            dttm = dttm.replace(hour=0, minute=0, second=0, microsecond=0)
+            if not held & set("djV"):
+                dttm = dttm.replace(day=1)
+                if not held & set("mbB"):
+                    dttm = dttm.replace(month=1)
+        return f"""CAST('{dttm.strftime("%Y-%m-%d %H:%M:%S.%f")}' AS TIMESTAMP)"""
+
+    def _where_time_window(
+        self,
+        qry: Select,
+        time_window: TimeWindow | None,
+        cols: dict[str, "TableColumn"],
+        template_processor: BaseTemplateProcessor,
+    ) -> Select:
+        """``qry`` limited to ``time_window`` (column, start, end), if any."""
+        if time_window is None:
+            return qry
+        time_column, since, until = time_window
+        time_filter = self.get_time_filter(
+            time_col=cols[time_column],
+            start_dttm=since,
+            end_dttm=until,
+            template_processor=template_processor,
+        )
+        return qry.where(time_filter) if time_filter is not None else qry
 
     def values_for_column(  # pylint: disable=too-many-locals # noqa: C901
         self,
@@ -7219,6 +7316,7 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
         denormalize_column: bool = False,
         array_elements: bool = False,
         search: str | None = None,
+        time_window: TimeWindow | None = None,
     ) -> list[Any]:
         # denormalize column name before querying for values
         # unless disabled in the dataset configuration
@@ -7265,6 +7363,8 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
         if self.fetch_values_predicate:
             qry = qry.where(self.get_fetch_values_predicate(template_processor=tp))
 
+        qry = self._where_time_window(qry, time_window, cols, tp)
+
         rls_filters = self.get_sqla_row_level_filters(template_processor=tp)
         if rls_filters:
             qry = qry.where(and_(*rls_filters))
@@ -7309,17 +7409,12 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
                 # Surface it as a typed, WARNING-level 4xx instead of letting
                 # it escape as an unhandled 500 -- the cause is almost always
                 # the datasource's own backend/config, not Superset's.
-                db_engine_spec = self.database.db_engine_spec
-                try:
-                    message = db_engine_spec.extract_errors(
-                        ex, database_name=self.database.unique_name
-                    )[0].message
-                except KeyError:
-                    # Some engines' connection-error templates interpolate
-                    # context (hostname, port, username) that only the
-                    # connection test supplies; a KeyError escaping here would
-                    # be reported as "Column name ... does not exist".
-                    message = db_engine_spec.extract_error_message(ex)
+                # Connection-error templates that need context (hostname,
+                # port, username) only the connection test supplies fall back
+                # to the driver's own message inside ``extract_errors``.
+                message = self.database.db_engine_spec.extract_errors(
+                    ex, database_name=self.database.unique_name
+                )[0].message
                 raise SupersetGenericDBErrorException(
                     message, level=ErrorLevel.WARNING
                 ) from ex
@@ -7475,7 +7570,12 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
         if template_processor:
             expression = template_processor.process_template(column["column_name"])
             expression = self._validate_stored_expression(expression)
-            col = sa.literal_column(expression, type_=type_)
+            col = grouped_literal_column(
+                expression,
+                type_=type_,
+                unwrap_atomic=True,
+                engine=self.db_engine_spec.engine,
+            )
 
         time_expr = self.db_engine_spec.get_timestamp_expr(col, None, time_grain)
         return self.make_sqla_column_compatible(time_expr, label)
@@ -7527,16 +7627,11 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
                         expression, self.database, self.catalog, self.schema
                     )
             expression = self._validate_stored_expression(expression)
-            if "--" in expression or "#" in expression:
-                # A trailing single-line comment (``--``/``#``) would otherwise
-                # let Grouping's closing paren be swallowed by the comment
-                # (``(... -- x)`` -> unclosed paren); emit it on a new line.
-                expression = f"{expression}\n"
             # Parenthesize calculated-column expressions so a bare boolean
             # operator (e.g. OR) inside the expression cannot leak into the
             # surrounding operator precedence when the column is used in a
             # SELECT/GROUP BY/ORDER BY, series-limit prequery, or JOIN ON.
-            col = Grouping(literal_column(expression, type_=type_))
+            col = grouped_literal_column(expression, type_=type_)
         else:
             col = sa.column(
                 db_engine_spec.prepare_identifier(
@@ -7860,7 +7955,7 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
                 # identifier into a table-qualified form that no longer matches
                 # ``columns_by_name`` and is emitted via ``literal_column``
                 # as a single quoted name — breaking drill to detail / samples
-                # queries on nested columns (SC-111745).
+                # queries on nested columns.
                 # The guard fires for every registered physical column, not only
                 # dotted ones; that is intentional — for a plain name like ``id``
                 # the resolved column produces SQL identical to the fallback path.
@@ -8822,8 +8917,8 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
                             # satisfies `DATE_TRUNC(...) < until` while the raw
                             # upper bound excludes it. Which direction a grain
                             # rounds is not knowable from the duration -- "week
-                            # ending Saturday" rounds forward, Ocient rounds to
-                            # nearest -- but the displacement is bounded by the
+                            # ending Saturday" rounds forward -- but the
+                            # displacement is bounded by the
                             # grain's own bucket width either way, so widening
                             # both bounds by one bucket is never narrower than
                             # the real predicate. A grain whose SQL an operator
@@ -8978,6 +9073,47 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
                     inner_select_exprs.append(inner)
 
                 inner_select_exprs += [inner_main_metric_expr]
+                # Engines whose joins only accept plain equalities (Druid)
+                # cannot run the NULL-safe second join below; they keep the
+                # single plain-equality join, without the marker columns.
+                null_safe_series_join = getattr(
+                    db_engine_spec, "supports_series_limit_null_join", True
+                )
+                if null_safe_series_join:
+                    inner_select_exprs.append(
+                        self.make_sqla_column_compatible(
+                            sa.literal(1), SERIES_LIMIT_MATCH_COLUMN
+                        )
+                    )
+                    inner_select_exprs.append(
+                        self.make_sqla_column_compatible(
+                            # MAX() makes this an aggregate: the value is
+                            # constant within a group, but a bare expression
+                            # over the group-by expressions (e.g.
+                            # ``CONCAT(...) IS NULL``) is rejected by MySQL
+                            # under ONLY_FULL_GROUP_BY, which does not treat
+                            # it as functionally dependent on the GROUP BY.
+                            sa.func.max(
+                                sa.case(
+                                    (
+                                        or_(
+                                            *(
+                                                (
+                                                    inner.element
+                                                    if isinstance(inner, Label)
+                                                    else inner
+                                                ).is_(None)
+                                                for inner in inner_groupby_exprs
+                                            )
+                                        ),
+                                        1,
+                                    ),
+                                    else_=0,
+                                )
+                            ),
+                            SERIES_LIMIT_HAS_NULL_COLUMN,
+                        )
+                    )
                 subq = sa.select(*inner_select_exprs).select_from(tbl)
                 inner_time_filter = []
 
@@ -9015,43 +9151,122 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
                         template_processor=template_processor,
                     )
                 direction = sa.desc if order_desc else sa.asc
-                subq = subq.order_by(direction(ob))
+                # The series columns break metric ties at the cutoff: the
+                # ranking subquery is joined twice below, and without a
+                # deterministic order each join could pick different
+                # winners among tied series.
+                subq = subq.order_by(direction(ob), *inner_groupby_exprs)
                 subq = subq.limit(series_limit)
 
-                on_clause = []
-                for gby_name, gby_obj in groupby_series_columns.items():
-                    # in this case the column name, not the alias, needs to be
-                    # conditionally mutated, as it refers to the column alias in
-                    # the inner query
-                    col_name = db_engine_spec.make_label_compatible(
-                        gby_name + "__", self.database
-                    )
-                    on_clause.append(gby_obj == sa.column(col_name))
-
-                # Use LEFT JOIN when grouping others, INNER JOIN otherwise
-                if group_others_when_limit_reached:
-                    # Create the alias once and reuse it
-                    subq_alias = subq.alias(SERIES_LIMIT_SUBQ_ALIAS)
+                # A NULL group can rank in the top series, and plain ``=``
+                # never matches NULL, which dropped that series (or folded
+                # it into "Others"). Comparing with IS NOT DISTINCT FROM
+                # instead is not an option: PostgreSQL cannot hash or merge
+                # join on it, so every series-limit query degenerates to a
+                # nested loop over the whole table (measured ~20x slower
+                # than the plain-equality hash join on a 1M-row table with
+                # a limit of 100), and some engines (Redshift) do not
+                # support it at all.
+                #
+                # So join the ranking subquery twice. The first join is the
+                # plain-equality join this query always had, which matches
+                # every top series that contains no NULL. The second join
+                # only ever matches NULL-containing tuples: its first
+                # condition equates a flag that is 1 exactly when the row
+                # contains a NULL with the ranked tuple's has-NULL flag
+                # (1/0), so a row without a NULL probes a bucket no ranked
+                # tuple is in, and the null-safe comparisons behind it are
+                # only evaluated against the handful of ranked tuples that
+                # contain a NULL. Those comparisons use the portable
+                # ``= OR both IS NULL`` form rather than IS NOT DISTINCT
+                # FROM for the engines that lack the latter. The price is
+                # computing the ranking subquery twice; the alternative
+                # nested loop is far more expensive. Engines whose joins
+                # only accept plain equalities opt out of the second join
+                # via ``supports_series_limit_null_join`` on their spec and
+                # keep the single-join query below.
+                subq_alias = subq.alias(SERIES_LIMIT_SUBQ_ALIAS)
+                on_clause = [
+                    gby_obj == subq_alias.c[gby_name + "__"]
+                    for gby_name, gby_obj in groupby_series_columns.items()
+                ]
+                if not null_safe_series_join:
+                    # Single plain-equality join, as before the NULL-safe
+                    # join existed: LEFT JOIN when grouping others, INNER
+                    # JOIN otherwise. A NULL-containing top series does not
+                    # match and folds into "Others" (or is dropped) -- the
+                    # tradeoff for engines that cannot run the second join.
                     tbl = tbl.join(
                         subq_alias,
                         and_(*on_clause),
-                        isouter=True,
+                        isouter=group_others_when_limit_reached,
                     )
+                    if group_others_when_limit_reached:
 
-                    # Apply Others grouping using the refactored method
-                    def _create_join_condition(col_name: str, expr: Any) -> Any:
-                        # The subquery keys its columns by the expected label, which
-                        # differs from the SQL alias when the engine shortened it
-                        subq_col = subq_alias.c[col_name + "__"]
-                        return subq_col.is_not(None)
+                        def _create_join_condition(col_name: str, expr: Any) -> Any:
+                            # The subquery keys its columns by the expected
+                            # label, which differs from the SQL alias when
+                            # the engine shortened it
+                            subq_col = subq_alias.c[col_name + "__"]
+                            return subq_col.is_not(None)
 
-                    qry, select_exprs, groupby_all_columns, orderby_exprs = (
-                        _reconstruct_others_query(_create_join_condition)
-                    )
+                        qry, select_exprs, groupby_all_columns, orderby_exprs = (
+                            _reconstruct_others_query(_create_join_condition)
+                        )
                 else:
-                    tbl = tbl.join(
-                        subq.alias(SERIES_LIMIT_SUBQ_ALIAS), and_(*on_clause)
+                    null_subq_alias = subq.alias(SERIES_LIMIT_NULL_SUBQ_ALIAS)
+                    null_on_clause = [
+                        sa.case(
+                            (
+                                or_(
+                                    *(
+                                        gby_obj.is_(None)
+                                        for gby_obj in groupby_series_columns.values()
+                                    )
+                                ),
+                                1,
+                            ),
+                            else_=2,
+                        )
+                        == null_subq_alias.c[SERIES_LIMIT_HAS_NULL_COLUMN],
+                        *(
+                            or_(
+                                gby_obj == null_subq_alias.c[gby_name + "__"],
+                                and_(
+                                    gby_obj.is_(None),
+                                    null_subq_alias.c[gby_name + "__"].is_(None),
+                                ),
+                            )
+                            for gby_name, gby_obj in groupby_series_columns.items()
+                        ),
+                    ]
+                    tbl = tbl.join(subq_alias, and_(*on_clause), isouter=True).join(
+                        null_subq_alias, and_(*null_on_clause), isouter=True
                     )
+
+                    def _matched_top_series() -> Any:
+                        # A row matched a top series iff either join's marker
+                        # column survived. Checking the series column itself
+                        # cannot tell a matched NULL group from an unmatched
+                        # row, and ``IS NOT NULL`` is not a safe marker test
+                        # either: engines that fill unmatched join columns
+                        # with type defaults instead of NULL (ClickHouse with
+                        # join_use_nulls=0) would keep every series.
+                        return or_(
+                            subq_alias.c[SERIES_LIMIT_MATCH_COLUMN] == 1,
+                            null_subq_alias.c[SERIES_LIMIT_MATCH_COLUMN] == 1,
+                        )
+
+                    if group_others_when_limit_reached:
+
+                        def _create_join_condition(col_name: str, expr: Any) -> Any:
+                            return _matched_top_series()
+
+                        qry, select_exprs, groupby_all_columns, orderby_exprs = (
+                            _reconstruct_others_query(_create_join_condition)
+                        )
+                    else:
+                        qry = qry.where(_matched_top_series())
             else:
                 prequery_orderby = orderby
                 if series_limit_metric:

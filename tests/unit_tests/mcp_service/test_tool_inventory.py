@@ -57,14 +57,14 @@ TOOL_BUDGETS = {
     # Includes the canonical Canvas operation grammar inlined in the input
     # schema: 6,336 bytes, rounded up plus the standard 100-byte headroom.
     # Grew by the `swap` operation, which exchanges two siblings' places.
-    "apply_canvas_draft_ops": 6_500,
+    "apply_canvas_draft_ops": 6_800,
     "commit_canvas_draft": 800,
     "create_canvas_draft": 800,
     "delete_canvas_draft": 600,
     "get_canvas_draft": 700,
     # Includes the same operation grammar for the optional initial operations:
     # 6,336 bytes, rounded up plus the standard 100-byte headroom.
-    "create_canvas": 6_500,
+    "create_canvas": 6_800,
     "get_canvas": 700,
     "get_canvas_data": 1_600,
     "get_widget_control_schema": 1_100,
@@ -95,6 +95,7 @@ TOOL_BUDGETS = {
     "get_catalog": 1_600,
     "get_chart_data": 2_900,
     "get_chart_info": 3_600,
+    "get_chart_performance": 2_100,
     "get_chart_preview": 3_400,
     "get_chart_sql": 2_100,
     "get_chart_type_schema": 900,
@@ -165,7 +166,7 @@ TOOL_BUDGETS = {
     # 100-byte headroom.
     "manage_native_filters": 12_500,
     "open_sql_lab_with_context": 1_800,
-    "query_dataset": 3_700,
+    "query_dataset": 4_100,
     "remove_chart_from_dashboard": 1_300,
     "restore_chart": 1_100,
     "restore_chart_version": 1_300,

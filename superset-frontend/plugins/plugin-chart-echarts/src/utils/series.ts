@@ -1778,3 +1778,46 @@ export function groupData(data: DataRecord[], by?: string | null) {
   }
   return seriesMap;
 }
+
+/**
+ * Dash patterns for derived (time comparison) series, picked by offset so
+ * each comparison is told apart. Each array is [dash length, gap length],
+ * sized to stay visible at the default line width.
+ */
+export const DERIVED_SERIES_DASH_PATTERNS: (
+  | [number, number]
+  | 'dashed'
+  | 'dotted'
+)[] = [
+  'dashed',
+  'dotted',
+  [6, 15], // narrow dashed
+  [2, 10], // wide dotted
+  [20, 3], // wide dashed
+];
+
+/**
+ * Returns a stable 1-based index for a time offset, assigning the next index
+ * the first time an offset is seen. `offsetIndexes` is shared across calls so
+ * one offset keeps one index across every series (and query) of a chart.
+ */
+export function getDerivedSeriesPatternIndex(
+  offsetIndexes: Record<string, number>,
+  offset: string,
+): number {
+  if (!offsetIndexes[offset]) {
+    offsetIndexes[offset] = Object.keys(offsetIndexes).length + 1;
+  }
+  return offsetIndexes[offset];
+}
+
+/**
+ * The dash pattern for a derived series with the given pattern index.
+ */
+export function getDerivedSeriesDashPattern(
+  patternIndex: number,
+): (typeof DERIVED_SERIES_DASH_PATTERNS)[number] {
+  return DERIVED_SERIES_DASH_PATTERNS[
+    patternIndex % DERIVED_SERIES_DASH_PATTERNS.length
+  ];
+}
