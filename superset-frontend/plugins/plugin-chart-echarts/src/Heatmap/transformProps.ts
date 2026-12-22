@@ -45,6 +45,7 @@ import { parseAxisBound } from '../utils/controls';
 import { getPercentFormatter } from '../utils/formatters';
 import { OpacityEnum } from '../constants';
 import { getColtypesMapping } from '../utils/series';
+import { convertInteger } from '../utils/convertInteger';
 import { getSelectedHeatmapKeys, heatmapCellKey } from './crossFilter';
 
 type EChartsOption = ComposeOption<HeatmapSeriesOption>;
@@ -214,7 +215,13 @@ export default function transformProps(
     currencyFormat,
     sortXAxis,
     sortYAxis,
+    xAxisTitle,
+    xAxisTitleMargin = 40,
+    yAxisTitle,
+    yAxisTitleMargin = 50,
+    yAxisTitlePosition = 'Left',
   } = formData;
+  const hasAxisTitle = !!xAxisTitle || !!yAxisTitle;
   const metricLabel = getMetricLabel(metric);
   const [{ data, colnames, coltypes, detected_currency: detectedCurrency }] =
     queriesData;
@@ -429,7 +436,15 @@ export default function transformProps(
 
   const echartOptions: EChartsOption = {
     grid: {
-      containLabel: true,
+      // Legacy containLabel only fits the tick labels, so an axis title
+      // would be clipped. With a title set, the grid's own box has to
+      // contain the axis names as well as the labels.
+      ...(hasAxisTitle
+        ? {
+            outerBoundsMode: 'same' as const,
+            outerBoundsContain: 'all' as const,
+          }
+        : { containLabel: true }),
       bottom: bottomMargin,
       left: leftMargin,
     },
@@ -508,6 +523,11 @@ export default function transformProps(
     xAxis: {
       type: 'category',
       data: sortedXAxisValues,
+      ...(!!xAxisTitle && {
+        name: xAxisTitle,
+        nameGap: convertInteger(xAxisTitleMargin),
+        nameLocation: 'middle' as const,
+      }),
       axisLabel: {
         formatter: xAxisFormatter,
         interval: xscaleInterval === -1 ? 'auto' : xscaleInterval - 1,
@@ -521,6 +541,14 @@ export default function transformProps(
     yAxis: {
       type: 'category',
       data: sortedYAxisValues,
+      ...(!!yAxisTitle && {
+        name: yAxisTitle,
+        nameGap: convertInteger(yAxisTitleMargin),
+        nameLocation:
+          yAxisTitlePosition === 'Left'
+            ? ('middle' as const)
+            : ('end' as const),
+      }),
       axisLabel: {
         formatter: yAxisFormatter,
         interval: yscaleInterval === -1 ? 'auto' : yscaleInterval - 1,
