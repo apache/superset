@@ -45,6 +45,7 @@ from flask_appbuilder.models.sqla.interface import SQLAInterface
 from flask_babel import ngettext
 from marshmallow import Schema, ValidationError
 from sqlalchemy import asc, case, desc
+from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Query
 from sqlalchemy.orm.util import AliasedClass
 from werkzeug.wrappers import Response as WerkzeugResponse
@@ -1006,6 +1007,8 @@ class ChartRestApi(SoftDeleteApiMixin, BaseSupersetModelRestApi):
               $ref: '#/components/responses/422'
             500:
               $ref: '#/components/responses/500'
+            503:
+              description: Chart lookup timed out
         """
         try:
             item = self.edit_model_schema.load(request.json)
@@ -1050,13 +1053,23 @@ class ChartRestApi(SoftDeleteApiMixin, BaseSupersetModelRestApi):
         except ChartInvalidError as ex:
             response = self.response_422(message=ex.normalized_messages())
         except ChartUpdateFailedError as ex:
-            logger.error(
-                "Error updating model %s: %s",
-                self.__class__.__name__,
-                str(ex),
-                exc_info=True,
-            )
-            response = self.response_422(message=str(ex))
+            if isinstance(ex.__cause__, OperationalError):
+                # The folder-visibility subquery applied while resolving the
+                # chart can time out under load; this is a transient server
+                # condition, not a bad request, so it's downgraded to a
+                # warning instead of paging as an unhandled error.
+                logger.warning("Timed out updating chart %s: %s", pk, ex.__cause__)
+                response = self.response(
+                    503, message="Chart lookup timed out, please retry"
+                )
+            else:
+                logger.error(
+                    "Error updating model %s: %s",
+                    self.__class__.__name__,
+                    str(ex),
+                    exc_info=True,
+                )
+                response = self.response_422(message=str(ex))
 
         return response
 
