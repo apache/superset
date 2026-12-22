@@ -484,6 +484,7 @@ class TestLoadConfigs:
             ("$['foo','bar']", ONE_LOCATION_MESSAGE),
             ("$.foo|bar", ONE_LOCATION_MESSAGE),
             ("$.nested.(foo|bar)", ONE_LOCATION_MESSAGE),
+            ("$.nested.$.foo", ONE_LOCATION_MESSAGE),
         ],
         ids=[
             "over-length",
@@ -500,6 +501,7 @@ class TestLoadConfigs:
             "multi-name-bracketed",
             "union",
             "nested-union",
+            "root-mid-path",
         ],
     )
     @patch("superset.commands.importers.v1.utils.db")
@@ -513,7 +515,8 @@ class TestLoadConfigs:
         """A key that parses but doesn't name one field (a key over the length
         limit, or one with any step other than a field name or a single list
         position: an intersection, a parent step, a wildcard, a descendant
-        step, a slice, several names or positions, a union) is a
+        step, a slice, several names or positions, a union, the root after
+        the start) is a
         ValidationError for that file, not a raw NotImplementedError or
         AssertionError out of ``load_configs``, and it is never written to
         several fields. The error says what is wrong with the key.

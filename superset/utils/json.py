@@ -349,8 +349,12 @@ def _render_jsonpath(node: Any) -> str:
     ``str()`` of a jsonpath-ng path is not stable across releases: as of
     jsonpath-ng 1.8.0 a ``Child`` node renders with surrounding parentheses
     (e.g. ``(foo.bar)``). This helper produces the historic dotted notation so
-    that the strings returned by :func:`get_masked_fields` remain consistent and
-    can be round-tripped back through ``parse``.
+    that the strings returned by :func:`get_masked_fields` remain consistent.
+
+    The strings are for reporting. Field names are joined as they are, without
+    quoting, so a key such as ``a b``, ``a.b`` or ``*`` renders to a string
+    that doesn't parse, or that parses to a different path. Callers that need
+    to look a match up again use the match's own path, not this string.
 
     Falls back to ``str()`` for node kinds that aren't plain field access (e.g.
     array indices, slices), preserving their existing representation.
@@ -645,8 +649,10 @@ def _names_one_location(expression: JSONPath) -> bool:
     """
     Whether a parsed JSONPath can match one location at most.
 
-    Only four node types are accepted: the root (``$``), a child step, a single
-    field name and a single list position. Every other step is refused,
+    Only four node types are accepted: the root (``$``) as the leftmost node,
+    a child step, a single field name and a single list position. The root
+    anywhere else (``$.a.$.b``) restarts the path from the top, so it is
+    refused. Every other step is refused,
     including the ones that can match several locations or the same location
     more than once: a wildcard (``*``), a descendant step (``..``), a slice
     (``[0:2]``), several names (``a,b``) or positions (``[0,1]``) in one step,
@@ -658,20 +664,24 @@ def _names_one_location(expression: JSONPath) -> bool:
     one exception is a field named exactly ``*``, which is refused however it
     is written.
     """
-    nodes = [expression]
+    # Each entry is a node and whether it is the leftmost one of the expression.
+    nodes: list[tuple[JSONPath, bool]] = [(expression, True)]
     while nodes:
-        node = nodes.pop()
+        node, leftmost = nodes.pop()
         # Exact types: a subclass could evaluate differently from its base.
         node_type = type(node)
         if node_type is Child:
-            nodes.extend((node.left, node.right))
+            nodes.extend(((node.left, leftmost), (node.right, False)))
         elif node_type is Fields:
             if len(node.fields) != 1 or node.fields[0] == "*":
                 return False
         elif node_type is Index:
             if len(node.indices) != 1:
                 return False
-        elif node_type is not Root:
+        elif node_type is Root:
+            if not leftmost:
+                return False
+        else:
             return False
     return True
 
@@ -685,10 +695,10 @@ def set_masked_fields(
 
     Each path names the one field to set, using only field names and single
     list positions (``$.a.b``, ``$.a[0].b``). Wildcards (``*``), descendant
-    steps (``..``), slices, unions and steps with several names or positions
-    are refused, unlike in the paths engine specs declare as sensitive, which
-    :func:`get_masked_fields` expands to concrete paths. A path that matches
-    nothing is skipped.
+    steps (``..``), slices, unions, steps with several names or positions and
+    the root after the start of the path are refused, unlike in the paths
+    engine specs declare as sensitive, which :func:`get_masked_fields` expands
+    to concrete paths. A path that matches nothing is skipped.
 
     :param payload: The payload to modify
     :param path_values: A dict mapping JSONPath expressions to values

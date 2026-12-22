@@ -336,6 +336,13 @@ def test_json_int_dttm_ser():
             {"$.d.e.b": "one", "$.d.(f).b": "two"},
             {"d": {"e": {"b": "one"}, "f": {"b": "two"}}},
         ),
+        # The root is accepted as the leftmost node, however the rest of the
+        # path is grouped.
+        (
+            {"d": {"e": {"b": "XXXXXXXXXX"}, "f": {"b": "XXXXXXXXXX"}}},
+            {"($.d).e.b": "one", "$.d.(f.b)": "two"},
+            {"d": {"e": {"b": "one"}, "f": {"b": "two"}}},
+        ),
     ],
 )
 def test_set_masked_fields(
@@ -350,15 +357,20 @@ def test_set_masked_fields(
     assert result == expected_result
 
 
+NOT_PARSED_MESSAGE = "The JSONPath could not be parsed."
+NOT_A_FIELD_MESSAGE = "The JSONPath must point at a field of an object."
+TOO_LONG_MESSAGE = "A JSONPath can be at most 256 characters long."
+
+
 @pytest.mark.parametrize(
-    "json_path",
+    "json_path,message",
     [
-        "$$[bad",
-        "",
-        "$",
-        "$.items[0]",
-        "$" + ".a" * 1500,
-        "$." + "a" * 300,
+        ("$$[bad", NOT_PARSED_MESSAGE),
+        ("", NOT_PARSED_MESSAGE),
+        ("$", NOT_A_FIELD_MESSAGE),
+        ("$.items[0]", NOT_A_FIELD_MESSAGE),
+        ("$" + ".a" * 1500, TOO_LONG_MESSAGE),
+        ("$." + "a" * 300, TOO_LONG_MESSAGE),
     ],
     ids=[
         "unparseable",
@@ -371,10 +383,14 @@ def test_set_masked_fields(
 )
 def test_set_masked_fields_rejects_paths_that_are_not_object_fields(
     json_path: str,
+    message: str,
 ) -> None:
     """
     A path that doesn't parse, is too long, or resolves to anything other than a
     field of an object raises ``JSONPathFieldError`` and leaves the payload alone.
+
+    The message is compared as a whole: ``load_configs`` passes it through to
+    the client, so it has to stay fixed text with no key or value in it.
     """
     payload = {"foo": "XXXXXXXXXX", "nested": {"foo": "XXXXXXXXXX"}, "items": ["a"]}
     original = copy.deepcopy(payload)
@@ -382,7 +398,7 @@ def test_set_masked_fields_rejects_paths_that_are_not_object_fields(
     with pytest.raises(json.JSONPathFieldError) as excinfo:
         json.set_masked_fields(payload, {json_path: "new_value"})
 
-    assert "new_value" not in str(excinfo.value)
+    assert str(excinfo.value) == message
     assert payload == original
 
 
@@ -467,6 +483,12 @@ SEVERAL_FIELDS_PAYLOAD: dict[str, Any] = {
         "$.d.`this`.e.b",
         "$.b where $.secret",
         "$.b wherenot $.secret",
+        "$.d.$.b",
+        "$.$.b",
+        "$.d.$",
+        "d.$.b",
+        "$.a[0].$.b",
+        "$.d.($.b)",
     ],
     ids=[
         "unbounded-slice",
@@ -491,6 +513,12 @@ SEVERAL_FIELDS_PAYLOAD: dict[str, Any] = {
         "this",
         "where",
         "wherenot",
+        "root-mid-path",
+        "root-twice",
+        "root-at-the-end",
+        "root-after-bare-name",
+        "root-after-list-position",
+        "root-in-nested-path",
     ],
 )
 def test_set_masked_fields_rejects_steps_that_can_name_several_fields(
@@ -501,8 +529,9 @@ def test_set_masked_fields_rejects_steps_that_can_name_several_fields(
     A path is only accepted when every step is a single field name or a single
     list position. Any other step (a slice, several names or positions, a
     union, a wildcard, a descendant, an intersection, a parent or ``this``
-    step, a ``where`` clause) raises ``JSONPathFieldError`` before the path is
-    evaluated, and nothing is written.
+    step, a ``where`` clause, the root anywhere but at the start) raises
+    ``JSONPathFieldError`` before the path is evaluated, and nothing is
+    written.
     """
     root_find = mocker.spy(Root, "find")
     payload = copy.deepcopy(SEVERAL_FIELDS_PAYLOAD)

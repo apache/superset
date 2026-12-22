@@ -29,9 +29,12 @@ assists people when migrating to a new version.
   using only field names and single list positions (`$.a.b`, `$.a[0].b`). A
   key with any other step is no longer accepted: a wildcard (`$.*`, `$.a[*]`),
   a descendant step (`$..secret`), a slice (`$.a[0:2].b`), several names or
-  positions in one step (`$.a,b`, `$.a[0,1].b`) or a union (`$.a|b`). That
-  file fails with a validation error on `encrypted_extra_secrets` instead of
-  the value being written to every match. Scripts that pass such a key should
+  positions in one step (`$.a,b`, `$.a[0,1].b`), a union (`$.a|b`), a `where`
+  clause (`$.a where $.b`), the `this` and `parent` steps, or the root after
+  the start of the key (`$.a.$.b`). A field named exactly `*` can't be set
+  through a key either, however it is quoted (`$."*"`). That file fails with a
+  validation error on `encrypted_extra_secrets` instead of the value being
+  written to every match. Scripts that pass such a key should
   send one key per field instead, for example
   `$.credentials_info.private_key`, the form the `Must provide value for
   masked_encrypted_extra field` error names. Keys longer than 256 characters
