@@ -235,6 +235,9 @@ export function categoryLabelPatch(
       return {
         ...(typeof axis.id === 'string' ? { id: axis.id } : {}),
         axisLabel: { interval, rotate, width: labelWidth, overflow },
+        // ECharts keeps axis labels silent, without their full-text tooltip,
+        // unless the axis triggers events.
+        triggerEvent: overflow === 'truncate' || axis.triggerEvent === true,
       };
     });
     if (changed)

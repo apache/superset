@@ -396,6 +396,7 @@ test('nominal numeric suffixes remain eligible, but untyped y axes do not', () =
   expect(categoryLabelPatch({ xAxis: axis, yAxis: axis }, context)).toEqual({
     xAxis: {
       axisLabel: { interval: 0, rotate: 0, width: 74, overflow: 'break' },
+      triggerEvent: false,
     },
   });
 });
@@ -525,6 +526,61 @@ test.each([
     'xAxis.axisLabel',
     expect.objectContaining({ interval: 0, rotate }),
   );
+});
+
+test('truncated labels are hoverable for their full-text tooltip', () => {
+  const chart = init(null, null, {
+    renderer: 'svg',
+    ssr: true,
+    width: 320,
+    height: 360,
+  });
+  const long = categories.map(
+    label => `${label} commercial distribution operations`,
+  );
+  const input = themedOption(
+    {
+      ...option,
+      animation: false,
+      legend: { show: false },
+      xAxis: { type: 'category', data: long },
+    },
+    theme,
+    [],
+  );
+  try {
+    chart.setOption(input);
+    updateCategoryLabels(chart, input, measure);
+    expect(chart.getOption().xAxis).toEqual([
+      expect.objectContaining({
+        triggerEvent: true,
+        axisLabel: expect.objectContaining({ overflow: 'truncate' }),
+      }),
+    ]);
+    chart.renderToSVGString();
+    const truncated = chart
+      .getZr()
+      .storage.getDisplayList()
+      .filter(
+        element =>
+          element.type === 'tspan' &&
+          String(element.style.text).startsWith('Classic'),
+      );
+    expect(truncated.length).toBeGreaterThan(0);
+    truncated.forEach(span => expect(span.parent?.silent).toBe(false));
+  } finally {
+    chart.dispose();
+  }
+  expect(categoryLabelPatch(option, context)).toHaveProperty(
+    'xAxis.triggerEvent',
+    false,
+  );
+  expect(
+    categoryLabelPatch(
+      { ...option, xAxis: { ...option.xAxis, triggerEvent: true } },
+      context,
+    ),
+  ).toHaveProperty('xAxis.triggerEvent', true);
 });
 
 test('subpixel band changes do not rewrite identical rounded widths', () => {
