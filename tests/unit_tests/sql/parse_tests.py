@@ -11568,7 +11568,7 @@ def test_get_unlisted_tables(engine: str, sql: str, expected: set[Table]) -> Non
 
 def test_clickhouse_array_join_lists_joined_tables() -> None:
     """A table joined after an ``ARRAY JOIN`` is still listed as a read."""
-    statement = SQLStatement(
+    statement: SQLStatement = SQLStatement(
         "SELECT * FROM t ARRAY JOIN arr JOIN u ON t.id = u.id", "clickhouse"
     )
     assert statement.tables == {Table("t"), Table("u")}

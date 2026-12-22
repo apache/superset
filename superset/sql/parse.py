@@ -3562,7 +3562,7 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
         That is a table named where sqlglot builds no scope, such as a sub-query
         passed to a scalar or table function; one whose alias another source of
         the same query reuses; and, on ClickHouse, a table named as a column, as
-        in ``x IN db.table`` or ``ARRAY JOIN``. A name that resolves to a CTE is
+        in ``x IN db.table`` or ``x IN (db.table)``. A name that resolves to a CTE is
         left out, except where no scope says so, which errs toward listing it.
         """
         dialect = SQLGLOT_DIALECTS.get(self.engine)

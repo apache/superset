@@ -31,6 +31,7 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 from typing import Any
+from unittest.mock import MagicMock
 
 import pytest
 from flask import Flask
@@ -1134,7 +1135,7 @@ def test_clickhouse_array_join_on_own_table_allowed(
     mocker.patch("superset.models.helpers.get_rls_schema", return_value="public")
     mocker.patch("superset.models.helpers.apply_rls", return_value=False)
     mocker.patch.object(security_manager, "is_guest_user", return_value=guest)
-    database = mocker.MagicMock()
+    database: MagicMock = mocker.MagicMock()
     database.get_default_catalog.return_value = None
     with app.test_request_context():
         validate_adhoc_subquery(
@@ -1146,6 +1147,42 @@ def test_clickhouse_array_join_on_own_table_allowed(
             authorize_tables=True,
             own_table=Table("people", "public"),
         )
+
+
+def test_clickhouse_array_join_refusal_names_the_table_not_the_array(
+    mocker: MockerFixture, app: Flask
+) -> None:
+    """A table named after ``IN`` beside an ``ARRAY JOIN`` is what gets refused;
+    the array column is not mistaken for it."""
+    from superset import security_manager
+    from superset.models.helpers import validate_adhoc_subquery
+
+    mocker.patch(
+        "superset.models.helpers.is_feature_enabled",
+        side_effect=lambda f: f == "ALLOW_ADHOC_SUBQUERY",
+    )
+    mocker.patch("superset.models.helpers.get_rls_schema", return_value="public")
+    mocker.patch("superset.models.helpers.apply_rls", return_value=False)
+    mocker.patch.object(security_manager, "is_guest_user", return_value=False)
+    database: MagicMock = mocker.MagicMock()
+    database.get_default_catalog.return_value = None
+    with (
+        app.test_request_context(),
+        pytest.raises(SupersetSecurityException, match=UNLISTED) as excinfo,
+    ):
+        validate_adhoc_subquery(
+            "MAX((SELECT count() FROM people ARRAY JOIN tags "
+            "WHERE user_id IN (sch_b.members)))",
+            database,
+            None,
+            "public",
+            "clickhouse",
+            authorize_tables=True,
+            own_table=Table("people", "public"),
+        )
+    message: str = str(excinfo.value)
+    assert "sch_b.members" in message
+    assert "tags" not in message
 
 
 @pytest.mark.parametrize("engine", ["hive", "spark", "databricks"])
