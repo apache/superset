@@ -285,13 +285,13 @@ class ListDashboardsRequest(
         Field(
             default=None,
             description=(
-                "Surface soft-deleted (trashed) dashboards: 'only' returns "
-                "just trashed dashboards, 'include' returns live and trashed "
-                "together. Omit for live dashboards only (default). Trashed "
-                "rows carry a non-null deleted_at and are limited to "
-                "dashboards the caller can edit (admins see all); some "
-                "restorable dashboards may be missing. Requires the "
-                "SOFT_DELETE feature flag to have produced trashed rows."
+                "Find soft-deleted dashboards in Recently archived (trash). "
+                "Use 'only' for archived dashboards or 'include' for live and "
+                "archived dashboards. Omit for live dashboards only (default). "
+                "Archived rows have a non-null deleted_at and are limited to "
+                "dashboards the caller can edit (admins see all). Some restorable "
+                "dashboards may be missing. Only dashboards deleted with SOFT_DELETE "
+                "enabled can appear in trash."
             ),
         ),
     ]
@@ -973,9 +973,19 @@ class DashboardInfo(BaseModel):
         return build_tab_url(self.url, path) if self.url and path else None
 
     def active_tabs_url(self, active_tabs: list[str]) -> str | None:
-        """Return the dashboard URL opening on the given active tab IDs."""
+        """Return the dashboard URL opening on the given active tab IDs.
+
+        The IDs are resolved the way the browser resolves a permalink's, so a
+        lone nested tab ID also opens the tabs enclosing it.
+        """
         position = _parse_position_json(self._position_json)
-        param = build_active_tabs_param(position, active_tabs) if position else None
+        param = (
+            build_active_tabs_param(
+                position, resolve_active_tabs(position, active_tabs).tab_ids
+            )
+            if position
+            else None
+        )
         return build_tab_url(self.url, param) if self.url and param else None
 
     @model_serializer(mode="wrap")
@@ -4437,6 +4447,12 @@ class DashboardChartData(BaseModel):
     )
     filtered: bool = Field(
         False, description="Whether active filters were applied to this chart"
+    )
+    ignored_extra_form_data_keys: list[str] = Field(
+        default_factory=list,
+        description=(
+            "applied_filters keys that were accepted but not applied to the query"
+        ),
     )
     error: str | None = Field(
         None, description="Set when this chart's data could not be retrieved"
