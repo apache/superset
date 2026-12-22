@@ -54,7 +54,6 @@ import {
 } from 'src/features/canvas/CanvasGrid';
 import { CanvasMetadata } from 'src/features/canvas/types';
 import CanvasShareModal from 'src/features/canvas/CanvasShareModal';
-import { useToasts } from 'src/components/MessageToasts/withToasts';
 import { useCanvasDefinition } from 'src/features/canvas/useCanvasDefinition';
 import { useDraftToken } from 'src/features/canvas/useDraftToken';
 import { registerBuiltinRenderers } from 'src/features/canvas/builtinRenderers';
@@ -222,7 +221,6 @@ function CanvasContent({ id }: { id: number }) {
     [customCss],
   );
 
-  const { addDangerToast } = useToasts();
   // The metadata resource has no refetch; a rename shows what was saved.
   const [renamed, setRenamed] = useState<{ id: number; title: string }>();
   // Shown while its PUT is in flight; only the latest rename may settle it.
