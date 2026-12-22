@@ -496,14 +496,16 @@ def _resolve_external_view_metadata(
             return error
         # time_column controls both filtering and the grain axis in the mapper.
         time_col = grain_column
-    if time_col is None and request.time_range:
-        default_or_error: str | SemanticLayerError = _default_time_column(
-            view,
-            valid_dttm_columns,
-            set(catalog),
-            set(request.dimensions),
-            request.metrics,
-            display_name,
+    if request.time_column is None and request.time_range:
+        default_or_error: str | SemanticLayerError = time_col or (
+            _default_time_column(
+                view,
+                valid_dttm_columns,
+                set(catalog),
+                set(request.dimensions),
+                request.metrics,
+                display_name,
+            )
         )
         if isinstance(default_or_error, SemanticLayerError):
             return default_or_error

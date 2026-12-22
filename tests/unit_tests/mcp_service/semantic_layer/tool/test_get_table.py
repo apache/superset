@@ -4117,6 +4117,10 @@ def test_time_range_without_time_column_follows_the_selected_dimension(
     )
     assert not isinstance(resolved, SemanticLayerError)
     assert resolved.time_col == "first_order_date"
+    assert resolved.warnings == [
+        "time_range was applied to 'first_order_date'. Set time_column to "
+        "filter on a different temporal dimension."
+    ]
 
 
 def test_time_range_without_time_column_refuses_an_unreachable_selection(
