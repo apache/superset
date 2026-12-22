@@ -128,5 +128,7 @@ def test_add_default_middlewares_installs_response_caching(
     ):
         main_module._add_default_middlewares(structured_output_enabled=True)
 
-    mock_build_middleware_list.assert_called_once_with(structured_output_enabled=True)
+    mock_build_middleware_list.assert_called_once_with(
+        structured_output_enabled=True, result_contract_enabled=False
+    )
     mock_add_middleware.assert_called_once_with(caching_middleware)

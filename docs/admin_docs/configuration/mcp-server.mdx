@@ -1262,6 +1262,7 @@ All MCP settings go in `superset_config.py`. Defaults are defined in `superset/m
 | `MCP_CANVAS_AGENT_PUBLISH` | `True` | Whether agents may publish canvas drafts. `False` removes `commit_canvas_draft`, so drafts are published from the canvas page. |
 | `MCP_DISABLED_TOOLS` | `set()`       | Set of tool names to remove from the MCP server at startup. Disabled tools are never advertised to AI clients during tool discovery. Useful when a custom extension tool should replace a built-in Superset tool. See [Disabling built-in tools](#disabling-built-in-tools). |
 | `MCP_STRUCTURED_OUTPUT_ENABLED` | `False` | Advertise native tool `outputSchema` metadata and return matching `structuredContent`. The text-only default supports clients and transport bridges that cannot encode structured results. Enable only after validating every MCP client and bridge used by the deployment. |
+| `MCP_RESULT_CONTRACT_ENABLED` | `False` | Add a `result_status` envelope (status, stable error code, completeness, filter enforcement) to every JSON tool result, flag failures with `isError`, and advertise the contract at initialize. See [Result status contract](#result-status-contract). |
 | `MCP_DISABLED_CHART_PLUGINS` | `frozenset()` | Set of chart type plugin names (e.g. `"handlebars"`) to hide from `generate_chart` and `get_chart_type_schema`, which returns a `DISABLED_CHART_TYPE` error for them. See [Disabling chart type plugins](#disabling-chart-type-plugins). |
 | `MCP_CHART_PLUGIN_ENABLED_FUNC` | `None`        | Callable `(chart_type: str) -> bool` evaluated per registry lookup for dynamic enable/disable decisions. Takes precedence over `MCP_DISABLED_CHART_PLUGINS` when set. See [Disabling chart type plugins](#disabling-chart-type-plugins). |
 | `MCP_HELLO_PAGE` | `None` | Dict of overrides for the page the MCP endpoint shows to browsers that open it directly. Keys are merged over the defaults (`title`, `server_key`, `app_name` and, when `APP_ICON` resolves to a URL, `logo_url`, all derived from `APP_NAME`/`APP_ICON`); other keys such as `show_transport` and `clients` are passed through to the page. A non-dict value is ignored with a warning. Example: `MCP_HELLO_PAGE = {"title": "Acme MCP Server"}`. |
@@ -1643,6 +1644,7 @@ Every MCP request passes through a middleware stack before reaching the tool fun
 
 | Middleware                          | Purpose                                                                                | Default                                               |
 | ----------------------------------- | -------------------------------------------------------------------------------------- | ----------------------------------------------------- |
+| `ResultContractMiddleware`          | Adds `result_status` to every result and flags failures (outermost)                    | Disabled (enable via `MCP_RESULT_CONTRACT_ENABLED`)   |
 | `ToolResultCompatibilityMiddleware` | Gates structured results and sanitizes errors that escape the inner error handler      | Enabled                                               |
 | `LoggingMiddleware`                 | Logs each tool call with user, parameters, and duration                                | Enabled                                               |
 | `GlobalErrorHandlerMiddleware`      | Catches unhandled exceptions and sanitizes sensitive data before it reaches the client | Enabled                                               |
@@ -1695,6 +1697,48 @@ upgrade, review previously written values for wrapper text and both
 `[ESCAPED-UNTRUSTED-CONTENT-OPEN]` and
 `[ESCAPED-UNTRUSTED-CONTENT-CLOSE]`; do not remove these strings automatically,
 because they may be intentional content.
+
+### Result status contract
+
+A reporting client cannot tell from a tool result alone whether it may use the
+numbers: tools return expected failures as error schemas with `isError: false`,
+and row truncation or filter enforcement, when reported, uses tool-specific
+fields. With `MCP_RESULT_CONTRACT_ENABLED = True`, every JSON tool result
+carries one envelope, `result_status`, also in the result `_meta` key
+`org.apache.superset/result_status`:
+
+```json
+{
+  "contract_version": "1",
+  "status": "success | empty | partial | failure",
+  "error_code": "null | query_failed | invalid_request | permission_denied | ...",
+  "completeness": {"status": "complete | truncated | unknown",
+                   "row_count": 2, "row_limit": 10, "reasons": []},
+  "filters": {"status": "verified | unverified | none_requested",
+              "applied": [], "rejected": [], "unresolved": []}
+}
+```
+
+`completeness` and `filters` are present for data tools only. Failures are also
+flagged `isError: true`. A tool whose output schema forbids extra properties
+keeps the envelope out of `structuredContent`; it is still in the text and
+`_meta`. The envelope is added once per call, including `call_tool` proxy calls.
+
+A client can detect the contract at initialize, before any tool call: the server
+advertises the experimental capability `org.apache.superset/result_status` (the
+contract version, keys, statuses, error codes and the client rules as data), and
+the server instructions state the rules. A reporting client should apply them in
+code; `client_action()` in `superset/mcp_service/result_contract.py` is a
+reference implementation:
+
+| Envelope | Reporting | Strict reporting |
+| -------- | --------- | ---------------- |
+| `status: failure` | block | block |
+| `status: partial` | warn, naming the reasons | warn |
+| `completeness.status: unknown` | warn | block |
+| `filters.status: unverified` | warn | block |
+| `status: empty` | continue; report "no rows", never zero | continue |
+| missing envelope or unknown `contract_version` | warn | block |
 
 ### Error Sanitization
 

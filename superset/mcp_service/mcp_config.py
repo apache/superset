@@ -202,6 +202,12 @@ MCP_CANVAS_AGENT_PUBLISH = True
 # and bridge used by the deployment.
 MCP_STRUCTURED_OUTPUT_ENABLED = False
 
+# Add one ``result_status`` envelope (status, stable error code, completeness,
+# filter enforcement) to every JSON tool result, flag failures with
+# ``isError``, and advertise the contract and its client rules at initialize.
+# Opt-in: it adds a key to tool results. See superset/mcp_service/result_contract.py.
+MCP_RESULT_CONTRACT_ENABLED = False
+
 # Pluggable error-capture hook, invoked for system-class MCP tool errors
 # (unexpected exceptions — database down, bugs — not user errors like bad
 # params or permission denials). Lets operators forward failures to an
@@ -1074,6 +1080,7 @@ def get_mcp_config(app_config: dict[str, Any] | None = None) -> dict[str, Any]:
         ),
         "MCP_CANVAS_AGENT_PUBLISH": MCP_CANVAS_AGENT_PUBLISH,
         "MCP_STRUCTURED_OUTPUT_ENABLED": MCP_STRUCTURED_OUTPUT_ENABLED,
+        "MCP_RESULT_CONTRACT_ENABLED": MCP_RESULT_CONTRACT_ENABLED,
         "MCP_IGNORED_SCOPES": set(MCP_IGNORED_SCOPES),
         "MCP_DISABLED_CHART_PLUGINS": MCP_DISABLED_CHART_PLUGINS,
         "MCP_CHART_PLUGIN_ENABLED_FUNC": MCP_CHART_PLUGIN_ENABLED_FUNC,
