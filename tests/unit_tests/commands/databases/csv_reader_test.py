@@ -1635,6 +1635,7 @@ def test_csv_reader_guesses_date_format_after_empty_first_chunk(small_chunks):
         (pd.Series([None, None], dtype="float64"), None),
         (pd.Series(pd.to_datetime(["2024-01-01", "2024-01-02"])), "date"),
         (pd.Series(pd.to_datetime(["2024-01-01 10:00+01:00"])), "date UTC+01:00"),
+        (pd.Series(pd.to_datetime([None, None])), None),
         (pd.Series([True, None, False], dtype="object"), "bool"),
         (pd.Series([None, None], dtype="object"), None),
         (pd.Series(["a", "b"]), "text"),
@@ -1773,3 +1774,33 @@ def test_csv_reader_keeps_dates_with_different_offsets_as_text(small_chunks):
     assert mock_read_csv.call_args[1]["dtype"]["day"] == "str"
     assert df["day"].tolist() == days == expected["day"].tolist()
     assert df["value"].tolist() == list(range(20))
+
+
+def test_csv_reader_keeps_time_zone_with_blank_chunk(small_chunks):
+    """
+    A chunk where a date column is blank has no time zone, so it must not make
+    a column with one steady UTC offset look mixed. The column keeps its dates
+    with that offset instead of being read again as text.
+    """
+    from unittest.mock import patch
+
+    data = [["day", "value"]]
+    for i in range(30):
+        day = "" if 10 <= i < 20 else f"2024-01-{i + 1:02d} 10:00:00+01:00"
+        data.append([day, str(i)])
+    file = create_csv_file(data)
+
+    with patch(
+        "superset.commands.database.uploaders.csv_reader.pd.read_csv",
+        wraps=pd.read_csv,
+    ) as mock_read_csv:
+        df = CSVReader(
+            options=CSVReaderOptions(column_dates=["day"]),
+        ).file_to_dataframe(file)
+
+    assert mock_read_csv.call_count == 2  # guessing the date format, then one read
+    assert df["day"].iloc[10:20].isna().all()
+    dates = pd.concat([df["day"].iloc[:10], df["day"].iloc[20:]])
+    assert all(isinstance(day, pd.Timestamp) for day in dates)
+    assert {str(day.tz) for day in dates} == {"UTC+01:00"}
+    assert df["day"].iloc[29] == pd.Timestamp("2024-01-30 10:00:00+01:00")

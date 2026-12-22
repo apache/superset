@@ -399,6 +399,9 @@ class CSVReader(BaseDataReader):
                 return None
             return "number"
         if pd.api.types.is_datetime64_any_dtype(dtype):
+            # A blank chunk has no time zone, so it can't disagree with one
+            if values.isna().all():
+                return None
             tz = getattr(dtype, "tz", None)
             return f"date {tz}" if tz else "date"
         if pd.api.types.is_object_dtype(dtype):
