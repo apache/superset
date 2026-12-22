@@ -47,8 +47,16 @@ def _serialize_query(
     filter alone is not a published time range.
     """
     query_data = dict(query.to_dict())
-    query_data["filters"] = query.filter
-    resolved = time_range if time_range is not None else query.time_range
+    # A range the query context factory moved out of a TEMPORAL_RANGE filter
+    # goes back into that filter, as the request sent it, not out as
+    # ``time_range``. Only query objects built by the factory carry the list.
+    range_filters = getattr(query, "time_range_filters", None)
+    if not isinstance(range_filters, list):
+        range_filters = []
+    query_data["filters"] = [*query.filter, *range_filters]
+    resolved = time_range
+    if resolved is None and not range_filters:
+        resolved = query.time_range
     if resolved is not None:
         query_data["time_range"] = resolved
     if url_params := form_data.get("url_params"):

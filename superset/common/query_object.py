@@ -157,6 +157,7 @@ class QueryObject:  # pylint: disable=too-many-instance-attributes
     time_compare_full_range: bool
     time_shift: str | None
     time_range: str | None
+    time_range_filters: list[QueryObjectFilterClause]
     to_dttm: datetime | None
 
     def __init__(  # pylint: disable=too-many-locals, too-many-arguments
@@ -220,6 +221,11 @@ class QueryObject:  # pylint: disable=too-many-instance-attributes
         self.group_others_when_limit_reached = group_others_when_limit_reached
         self.grouping_sets = grouping_sets or []
         self.time_range = time_range
+        # TEMPORAL_RANGE filters whose range the query context factory moved
+        # into ``time_range`` (see ``QueryContextFactory._apply_granularity``).
+        # Not part of the query or its cache key; kept so request-dependent
+        # Jinja macros see the request as it was sent.
+        self.time_range_filters: list[QueryObjectFilterClause] = []
         self.time_shift = time_shift
         self.from_dttm = kwargs.get("from_dttm")
         self.to_dttm = kwargs.get("to_dttm")
