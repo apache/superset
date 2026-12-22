@@ -1029,12 +1029,34 @@ direct messages, and file attachments are not supported.
 ### Install and configure
 
 Install the extra in both the web-server and Celery worker images using the same
-Superset release as the deployment:
+Superset release as the deployment. The images built from the Superset
+Dockerfile don't include `pip`, and they install Superset from the source in
+`/app`, so add the extra in a derived Dockerfile with `uv` (`-e` keeps the
+image's editable install):
+
+```dockerfile
+FROM apache/superset:<your-superset-version>
+USER root
+RUN uv pip install -e "/app[teams]" \
+    "microsoft-teams-api==2.1.1" \
+    "microsoft-teams-cards==2.1.1" \
+    "microsoft-teams-common==2.1.1"
+USER superset
+```
+
+Outside Docker, install it with `pip`:
 
 ```bash
-pip install 'apache-superset[teams]==<your-superset-version>'
-superset db upgrade
+pip install 'apache-superset[teams]==<your-superset-version>' \
+    'microsoft-teams-api==2.1.1' \
+    'microsoft-teams-cards==2.1.1' \
+    'microsoft-teams-common==2.1.1'
 ```
+
+The extra pins `microsoft-teams-apps==2.1.1` but not the packages it depends
+on, and newer `microsoft-teams-common` releases drop the `httpx` dependency
+that `microsoft-teams-apps` 2.1.1 still imports, so pin all four to the versions
+Superset is tested with. Then run `superset db upgrade`.
 
 Configure both processes with the same server-side settings. Load the secret
 value from a deployment secret store, rather than checking it into source control:
