@@ -453,6 +453,18 @@ def test_get_parameters_from_uri_defaults_missing_port(uri: str) -> None:
     assert loaded["port"] == 8082
 
 
+def test_series_limit_null_join_disabled() -> None:
+    """
+    Druid joins only accept plain equality conditions, so the NULL-safe
+    second series-limit join is switched off for Druid while staying on by
+    default for other engines.
+    """
+    from superset.db_engine_specs.druid import DruidEngineSpec
+
+    assert BaseEngineSpec.supports_series_limit_null_join is True
+    assert DruidEngineSpec.supports_series_limit_null_join is False
+
+
 def test_default_driver_matches_pydruid_dialects() -> None:
     """
     ``/available`` only returns form parameters when the spec's default driver is
