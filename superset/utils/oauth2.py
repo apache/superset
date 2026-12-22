@@ -39,6 +39,7 @@ from superset.distributed_lock import DistributedLock
 from superset.exceptions import (
     AcquireDistributedLockFailedException,
     OAuth2Error,
+    OAuth2ProviderUnreachableError,
     OAuth2TokenRefreshError,
 )
 from superset.superset_typing import OAuth2ClientConfig, OAuth2State
@@ -237,18 +238,22 @@ def _refresh_oauth2_token_locked(  # noqa: C901
             if force:
                 token_session.commit()  # pylint: disable=consider-using-transaction
             raise OAuth2TokenRefreshError() from None
-        # A network-level failure talking to the OAuth2 provider (timeout, DNS,
-        # connection refused, 5xx raised via raise_for_status) is an external/
-        # transient condition, not a Superset bug; log it as a warning and
-        # surface it as a 400 so it doesn't page as a 500 error.
-        except requests.exceptions.RequestException as ex:
+        except (
+            requests.exceptions.ConnectionError,
+            requests.exceptions.Timeout,
+        ) as ex:
+            # Transport failures talking to the provider (connection reset, timeout)
+            # are expected infrastructure noise; the refresh token may still be
+            # valid, so keep it and surface a typed 4xx. HTTP error responses (e.g. a
+            # bad client secret) are deliberately not caught here.
             logger.warning(
-                "OAuth2 token refresh failed: database_id=%s engine=%s error_type=%s",
+                "OAuth2 token refresh could not reach provider: database_id=%s "
+                "engine=%s error_type=%s",
                 database_id,
                 db_engine_spec.engine,
                 type(ex).__name__,
             )
-            raise OAuth2Error("Token refresh failed", status=400) from None
+            raise OAuth2ProviderUnreachableError() from None
         # Engine specs can delegate to arbitrary provider clients that do not share an
         # exception base class. Sanitize every other provider-boundary failure while
         # preserving the refresh token for a later retry.

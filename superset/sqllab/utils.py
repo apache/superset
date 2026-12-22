@@ -166,34 +166,29 @@ def validate_export_sql(sql: str, engine: str) -> None:
         )
 
 
-def has_partition_macros(sql: str, database: Database) -> bool:
+def scan_partition_macros(sql: str, database: Database) -> tuple[set[Table], bool]:
     """
-    Whether ``sql`` names a table in a partition macro, read without rendering.
+    Scan ``sql`` for partition macros without rendering.
 
-    A macro whose table cannot be read statically counts too, so the access
-    check decides how to treat it. With templating off nothing renders, so
-    there is nothing to check.
-    """
-    try:
-        return bool(process_jinja_sql(sql, database, rendered_sql="").tables)
-    except (SupersetParseError, TemplateError):
-        return True
+    Returns ``(tables, unresolvable)`` from a single template parse so the
+    allowed table set and the pre-render access check stay in step:
 
+    - ``tables`` holds the tables statically named in partition macros, which
+      are the only tables partition macros may read while ``sql`` renders
+      (see ``BaseTemplateProcessor.set_allowed_partition_tables``).
+    - ``unresolvable`` is True when the template could not be parsed or a
+      partition macro's table could not be determined statically, so callers
+      still run the pre-render access check to decide how to treat it.
 
-def get_allowed_partition_tables(sql: str, database: Database) -> set[Table]:
-    """
-    The tables partition macros may read while ``sql`` renders.
-
-    These are the tables named in partition macros that are read from the
-    template without rendering, which is what the access check authorizes
-    before rendering. Rendering with this set (see
-    ``BaseTemplateProcessor.set_allowed_partition_tables``) refuses any other
-    partition macro call, such as one the static read could not see.
+    With templating off nothing renders, so this returns ``(set(), False)``.
     """
     try:
-        return process_jinja_sql(sql, database, rendered_sql="").tables
+        return (
+            process_jinja_sql(sql, database, partition_macros_only=True).tables,
+            False,
+        )
     except (SupersetParseError, TemplateError):
-        return set()
+        return set(), True
 
 
 def render_and_authorize_sql(
@@ -225,6 +220,7 @@ def render_and_authorize_sql(
     :raises SupersetSecurityException: If the user cannot access the SQL
     :raises jinja2.exceptions.TemplateError: If the template could not be rendered
     :raises SupersetParseError: If the SQL could not be parsed for the check
+    :raises SupersetTemplateException: If the template could not be rendered
     """
     # pylint: disable=import-outside-toplevel
     from superset import security_manager
@@ -238,14 +234,15 @@ def render_and_authorize_sql(
         "template_params": template_params,
         "force_dataset_match": True,
     }
-    if has_partition_macros(sql, database):
+    allowed_partition_tables, unresolvable = scan_partition_macros(sql, database)
+    if allowed_partition_tables or unresolvable:
         security_manager.raise_for_access(**access_kwargs, rendered_sql="")
 
     # Unqualified tables in partition macros resolve where the access check
     # resolved them, and partition macros only read the tables it covered.
     processor = get_template_processor(database=database)
     processor.set_default_location(catalog, schema)
-    processor.set_allowed_partition_tables(get_allowed_partition_tables(sql, database))
+    processor.set_allowed_partition_tables(allowed_partition_tables)
     rendered_sql = processor.process_template(sql, **template_params)
     security_manager.raise_for_access(**access_kwargs, rendered_sql=rendered_sql)
     return rendered_sql

@@ -26,6 +26,7 @@ from datetime import datetime
 from typing import cast
 
 import pytest
+import requests
 from freezegun import freeze_time
 from pytest_mock import MockerFixture
 from sqlalchemy import Column, create_engine, DateTime, Integer, String
@@ -37,6 +38,7 @@ from superset.exceptions import (
     AcquireDistributedLockFailedException,
     LockAlreadyHeldException,
     OAuth2Error,
+    OAuth2ProviderUnreachableError,
     OAuth2RedirectError,
     OAuth2TokenRefreshError,
 )
@@ -110,40 +112,6 @@ def test_get_oauth2_access_token_base_refresh(mocker: MockerFixture) -> None:
     assert token.access_token == "new-token"  # noqa: S105
     assert token.access_token_expiration == datetime(2024, 1, 2, 1)
     db.session.add.assert_called_with(token)
-
-
-def test_get_oauth2_access_token_provider_timeout_warns_and_400s(
-    mocker: MockerFixture,
-    caplog: pytest.LogCaptureFixture,
-) -> None:
-    """
-    A network-level failure talking to the OAuth2 provider (eg. a read timeout)
-    is an external/transient condition, not a Superset bug: it should be logged
-    as a warning, not an error, and surfaced as a 400.
-    """
-    import requests
-
-    db = mocker.patch("superset.utils.oauth2.db")
-    db_engine_spec = mocker.MagicMock()
-    db_engine_spec.oauth2_exception = ValueError
-    db_engine_spec.get_oauth2_fresh_token.side_effect = requests.exceptions.ReadTimeout(
-        "timed out"
-    )
-    token = mocker.MagicMock()
-    token.access_token = "access-token"  # noqa: S105
-    token.access_token_expiration = datetime(2024, 1, 1)
-    token.refresh_token = "refresh-token"  # noqa: S105
-    db.session.query().filter_by().one_or_none.return_value = token
-
-    with freeze_time("2024-01-02"):
-        with caplog.at_level(logging.DEBUG):
-            with pytest.raises(OAuth2Error) as excinfo:
-                get_oauth2_access_token({}, 1, 1, db_engine_spec)
-
-    assert excinfo.value.status == 400
-    assert not any(record.levelno >= logging.ERROR for record in caplog.records)
-    # the refresh token is preserved for a later retry
-    db.session.delete.assert_not_called()
 
 
 def test_get_oauth2_access_token_base_no_refresh(mocker: MockerFixture) -> None:
@@ -612,6 +580,47 @@ def test_refresh_oauth2_token_keeps_token_on_other_exception(
     assert "provider-payload-sentinel" not in "".join(
         traceback.format_exception(exc_info.value)
     )
+
+
+def test_refresh_oauth2_token_network_error_raises_typed_error(
+    mocker: MockerFixture,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """
+    A network failure during token refresh is a typed 424, not a raw ConnectionError.
+
+    The refresh token is kept since it may still be valid.
+    """
+    db = mocker.patch("superset.utils.oauth2.db")
+    mocker.patch("superset.utils.oauth2.DistributedLock")
+
+    class OAuth2ExceptionError(Exception):
+        pass
+
+    db_engine_spec = mocker.MagicMock()
+    db_engine_spec.engine = "gsheets"
+    db_engine_spec.oauth2_exception = OAuth2ExceptionError
+    db_engine_spec.get_oauth2_fresh_token.side_effect = (
+        requests.exceptions.ConnectionError(
+            "Connection aborted.", ConnectionResetError(104, "reset by peer")
+        )
+    )
+    token = mocker.MagicMock()
+    token.access_token = None
+    token.refresh_token = "refresh-token-sentinel"  # noqa: S105
+    db.session.query().filter_by().one_or_none.return_value = token
+
+    with (
+        caplog.at_level(logging.WARNING, logger="superset.utils.oauth2"),
+        pytest.raises(OAuth2ProviderUnreachableError) as exc_info,
+    ):
+        refresh_oauth2_token(DUMMY_OAUTH2_CONFIG, 1, 1, db_engine_spec)
+
+    assert isinstance(exc_info.value, OAuth2Error)
+    assert exc_info.value.status == 424
+    db.session.delete.assert_not_called()
+    assert "error_type=ConnectionError" in caplog.text
+    assert "refresh-token-sentinel" not in caplog.text
 
 
 def test_refresh_oauth2_token_no_access_token_in_response(
