@@ -167,10 +167,44 @@ def _coerce_bound(
     return timestamp.tz_convert(None) if tz is None else timestamp.tz_convert(tz)
 
 
+# Pandas's ``TimeGrouper`` defaults to ``closed="right", label="right"`` for
+# these rule codes and places bin edges at midnight of the period-ending day.
+# Subtracting 1 ns from an exclusive ``time_range_end`` leaves the anchor at
+# ``23:59:59.999999999``, which spills past that midnight edge into the next
+# period.
+_RIGHT_CLOSED_END_RULES = frozenset({"ME", "QE", "YE", "W", "BME", "BQE", "BYE"})
+_BUSINESS_END_RULES = frozenset({"BME", "BQE", "BYE"})
+
+
+def _end_anchor(time_range_end: pd.Timestamp, rule: str) -> pd.Timestamp:
+    """
+    Compute the last timestamp belonging to an exclusive ``time_range_end``.
+
+    For left-closed rules (``D``, ``h``, ``MS``, …) subtracting 1 ns stays inside
+    the final bucket. For right-closed end-anchored rules, normalize to midnight
+    so the anchor sits on the final period edge instead of spilling past it, and
+    roll business period-end rules back past trailing weekend days.
+    """
+    last_instant = time_range_end - pd.Timedelta(1, unit="ns")
+    try:
+        offset = to_offset(rule)
+    except (TypeError, ValueError) as ex:
+        raise InvalidPostProcessingError(
+            _("Invalid resample rule: %(rule)s", rule=rule)
+        ) from ex
+    if (base_rule := offset.rule_code.partition("-")[0]) in _RIGHT_CLOSED_END_RULES:
+        last_instant = last_instant.normalize()
+        if base_rule in _BUSINESS_END_RULES:
+            # pylint: disable=consider-using-transaction
+            last_instant = pd.offsets.BusinessDay().rollback(last_instant)
+    return last_instant
+
+
 def _pad_to_time_range(
     df: pd.DataFrame,
     time_range_start: Optional[pd.Timestamp],
     time_range_end: Optional[pd.Timestamp],
+    rule: str,
 ) -> pd.DataFrame:
     """
     Add empty rows at the edges of the target period.
@@ -183,6 +217,7 @@ def _pad_to_time_range(
     :param df: DataFrame with a DatetimeIndex.
     :param time_range_start: Inclusive lower boundary of the period.
     :param time_range_end: Exclusive upper boundary of the period.
+    :param rule: Normalized pandas resample rule.
     :return: DataFrame whose index spans the target period.
     """
     index = df.index
@@ -194,8 +229,10 @@ def _pad_to_time_range(
     if time_range_end is not None:
         # the upper boundary of a Superset time range is exclusive, so anchor on
         # the last instant that still belongs to the period
-        last_instant = time_range_end - pd.Timedelta(1, unit="ns")
-        if index.empty or last_instant > index.max():
+        last_instant = _end_anchor(time_range_end, rule)
+        if (index.empty or last_instant > index.max()) and (
+            time_range_start is None or last_instant >= time_range_start
+        ):
             anchors.append(last_instant)
 
     if not anchors:
@@ -334,10 +371,12 @@ def resample(  # pylint: disable=too-many-arguments
 
     rule = normalize_resample_rule(rule)
     tz = df.index.tz
+    raw_df = df
     df = _pad_to_time_range(
         df,
         _coerce_bound(time_range_start, tz),
         _coerce_bound(time_range_end, tz),
+        rule,
     )
     # An empty frame with no time-range anchors has nothing to bin. Returning
     # early keeps the DatetimeIndex intact; ``resample`` on a zero-length index
@@ -365,6 +404,16 @@ def resample(  # pylint: disable=too-many-arguments
         # the pandas default also flat-fills after the last valid value,
         # which is the separate "ffill" method's job.
         _df[numeric_cols] = resampled[numeric_cols].interpolate(limit_area="inside")
+    elif method == "ffill" and not raw_df.empty:
+        # Forward-fill real observations onto the padded bin edges so a
+        # synthetic NaN end anchor sitting on a period edge (e.g. ``2024-01-31``
+        # for ``1ME``) cannot shadow the last real value in that period.
+        target_index = df.resample(rule).asfreq().index
+        _df = (
+            raw_df.sort_index(kind="stable")
+            .reindex(target_index, method="ffill")
+            .ffill()
+        )
     else:
         _df = getattr(df.resample(rule), method)()
         if method in ("ffill", "bfill"):
