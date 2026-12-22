@@ -712,6 +712,15 @@ def _build_query_results(
     return results
 
 
+def _unsaved_query_warning(request: GetChartDataRequest) -> str:
+    """Identify the Explore state used to rebuild the query context."""
+    source = "permalink_key" if request.permalink_key else "form_data_key"
+    return (
+        f"Querying unsaved form_data ({source}), which has no "
+        "query_context. Data may not match the chart visualization exactly."
+    )
+
+
 async def _get_chart_data(  # noqa: C901
     request: GetChartDataRequest,
     ctx: Context,
@@ -997,7 +1006,7 @@ async def _get_chart_data(  # noqa: C901
         # Track whether we're using unsaved state
         using_unsaved_state = False
         cached_form_data_dict = None
-        # Cached form_data may point the query at another datasource.
+        # Explore form_data may point the query at another datasource.
         query_datasource_type = chart_datasource_type
 
         try:
@@ -1084,7 +1093,7 @@ async def _get_chart_data(  # noqa: C901
             query_datasource_id = chart_datasource_id
             query_datasource_type = chart_datasource_type
 
-            # If using cached form_data, we need to build query_context from it
+            # If using Explore form_data, we need to build query_context from it
             if using_unsaved_state and cached_form_data_dict is not None:
                 cached_datasource_id, cached_datasource_type = (
                     resolve_form_data_datasource(cached_form_data_dict)
@@ -1092,7 +1101,7 @@ async def _get_chart_data(  # noqa: C901
                 if not isinstance(cached_datasource_id, (int, str)):
                     return ChartError(
                         error=(
-                            "Cached form_data does not contain datasource information."
+                            "Explore form_data does not contain datasource information."
                         ),
                         error_type="InvalidFormData",
                     )
@@ -1128,16 +1137,12 @@ async def _get_chart_data(  # noqa: C901
                     custom_cache_timeout=request.cache_timeout,
                 )
                 await ctx.debug(
-                    "Built query_context from cached form_data (unsaved state)"
+                    "Built query_context from Explore form_data (unsaved state)"
                 )
-                # Cached (unsaved) form_data has no query_context of its own,
+                # Explore (unsaved) form_data has no query_context of its own,
                 # so this always goes through the same buildQuery-skipping
                 # fallback as the no-saved-query_context case below.
-                query_context_accuracy_warning = (
-                    "Querying unsaved form_data (form_data_key), which has no "
-                    "query_context. Data may not match the chart visualization "
-                    "exactly."
-                )
+                query_context_accuracy_warning = _unsaved_query_warning(request)
                 await ctx.warning(query_context_accuracy_warning)
             elif chart_query_context:
                 try:
@@ -1711,22 +1716,19 @@ async def _query_from_form_data(  # noqa: C901
     request: GetChartDataRequest,
     ctx: Context,
 ) -> ChartData | ChartError:
-    """Query chart data using only cached form_data (no saved chart).
-
-    Used for unsaved charts where we only have form_data_key.
-    """
+    """Query an unsaved chart from cached or permalink form_data."""
     from superset.commands.chart.data.get_data_command import ChartDataCommand
 
     datasource_id, datasource_type = resolve_form_data_datasource(form_data)
 
     if not datasource_id:
         logger.warning(
-            "get_chart_data: cached form_data has no datasource information "
+            "get_chart_data: Explore form_data has no datasource information "
             "(form_data_key=%s)",
             request.form_data_key,
         )
         return ChartError(
-            error="Cached form_data does not contain datasource information.",
+            error="Explore form_data does not contain datasource information.",
             error_type="InvalidFormData",
         )
 
@@ -1745,13 +1747,9 @@ async def _query_from_form_data(  # noqa: C901
     form_data = _non_paginated_request_form_data(form_data, request, row_limit)
     viz_type = form_data.get("viz_type", "unknown")
     effective_force = _compute_effective_force(request)
-    # Cached form_data has no query_context of its own, so this path always
+    # Explore form_data has no query_context of its own, so this path always
     # goes through the buildQuery-skipping fallback.
-    query_context_accuracy_warning = (
-        "Querying unsaved form_data (form_data_key), which has no "
-        "query_context. Data may not match the chart visualization "
-        "exactly."
-    )
+    query_context_accuracy_warning = _unsaved_query_warning(request)
 
     try:
         query_context = build_query_context_from_form_data(
@@ -1896,7 +1894,9 @@ async def _query_from_form_data(  # noqa: C901
             summary=summary,
             insights=[
                 query_context_accuracy_warning,
-                "This is an unsaved chart queried from cached form_data.",
+                "This is an unsaved chart queried from an Explore permalink."
+                if request.permalink_key
+                else "This is an unsaved chart queried from cached form_data.",
             ],
             data_quality=format_data_quality(columns, len(data)),
             recommended_visualizations=[],

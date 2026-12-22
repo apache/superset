@@ -219,6 +219,8 @@ async def test_permalink_without_saved_chart_returns_data(
     assert "error" not in data
     assert [row["value"] for row in data["data"]] == [1, 2]
     assert spies.cache_reads == []
+    assert "permalink_key" in data["insights"][0]
+    assert not any("cached form_data" in insight for insight in data["insights"])
     assert spies.chart_lookups == []
     assert spies.built_form_data[0]["viz_type"] == "table"
 
@@ -249,6 +251,8 @@ async def test_permalink_of_saved_chart_queries_permalink_state(
     assert "error" not in data
     assert spies.chart_lookups == [12]
     assert spies.cache_reads == []
+    assert "permalink_key" in data["insights"][0]
+    assert not any("cached form_data" in insight for insight in data["insights"])
     assert spies.built_form_data[0]["all_columns"] == ["from_permalink"]
     assert "saved" not in spies.built_form_data[0]
 
@@ -258,9 +262,10 @@ async def test_permalink_string_chart_id_is_normalized(
     app: Any, mcp_server: Any, mock_auth: Any, spies: _Spies
 ) -> None:
     """chartId comes from client-supplied formData.slice_id and may be a string."""
-    with patch(_COMMAND, _command_returning(_permalink(chart_id="12"))):
+    with patch(_COMMAND, _command_returning(_permalink(chart_id="12"))) as command:
         data = await _call(mcp_server, permalink_key="abc123", identifier=12)
 
+    command.assert_called_once_with("abc123")
     assert "error" not in data
     assert spies.chart_lookups == [12]
 
