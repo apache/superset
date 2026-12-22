@@ -4859,6 +4859,9 @@ msgstr ""
 msgid "Connect database"
 msgstr ""
 
+msgid "Connect null values"
+msgstr ""
+
 msgid "Connect this database using the dynamic form instead"
 msgstr ""
 
@@ -6772,6 +6775,9 @@ msgid "Draw split lines for minor y-axis ticks"
 msgstr ""
 
 msgid "Draw split lines for the main value axis ticks."
+msgstr ""
+
+msgid "Draw the line through missing values instead of leaving a gap"
 msgstr ""
 
 msgid "Draws a narrow box plot inside each violin to mark the median and quartiles."
