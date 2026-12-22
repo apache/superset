@@ -324,7 +324,7 @@ def test_filter_time_range_column_enum_lists_a_semantic_views_temporal_dimension
         for error in widget.validate_control_values(
             {"datasetId": 1, "semanticViewId": 4, "column": "x"}
         )
-    ] == ["Value error, Set exactly one of datasetId or semanticViewId"]
+    ] == ["Value error, Set at most one of datasetId or semanticViewId"]
 
 
 @pytest.mark.parametrize(
@@ -366,6 +366,41 @@ def test_containers_that_draw_their_own_chrome_reserve_a_row_for_it() -> None:
         widget = registry.get(widget_type)
         assert widget is not None, widget_type
         assert widget.ui.chrome_rows == 1, widget_type
+
+
+def test_filter_time_range_without_a_column_reaches_every_chart() -> None:
+    assert FilterTimeRange.validate_control_values({}) == []
+    assert (
+        FilterTimeRange.validate_control_values({"defaultTimeRange": "Last week"}) == []
+    )
+
+
+@pytest.mark.parametrize(
+    "values",
+    [{"datasetId": 1}, {"column": "order_date"}, {"datasetId": 1, "column": ""}],
+)
+def test_filter_time_range_takes_dataset_and_column_together(
+    values: dict[str, object],
+) -> None:
+    errors = FilterTimeRange.validate_control_values(values)
+    assert len(errors) == 1
+    assert "together" in errors[0]["message"]
+
+
+@pytest.mark.parametrize(
+    "values",
+    [
+        {"dataset_id": 1},
+        {"dataset_id": 1, "column": "order_date"},
+        {"default_time_range": "Last week"},
+    ],
+)
+def test_filter_time_range_refuses_python_field_names(
+    values: dict[str, object],
+) -> None:
+    errors = FilterTimeRange.validate_control_values(values)
+    assert [error["loc"] for error in errors] == [[next(iter(values))]]
+    assert "Unknown field" in errors[0]["message"]
 
 
 def _semantic_layers(mocker, enabled: bool) -> None:

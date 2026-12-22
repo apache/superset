@@ -37,12 +37,15 @@ from superset_core.widgets import (
     WidgetUi,
 )
 
+from superset import security_manager
+from superset.daos.chart import ChartDAO
 from superset.daos.dataset import DatasetDAO
 from superset.exceptions import SupersetException, SupersetSecurityException
 from superset.utils.core import FilterOperator
 from superset.widgets.controls import (
     AgGridTableControls,
     BindingFilter,
+    ChartControls,
     EchartsControls,
     FilterBarControls,
     FilterSelectControls,
@@ -53,9 +56,11 @@ from superset.widgets.controls import (
     TabControls,
     TabsControls,
 )
+from superset.widgets.filter_bar_layout import vertical_bar_rows
 
 if TYPE_CHECKING:
     from superset.connectors.sqla.models import SqlaTable
+    from superset.models.slice import Slice
 
 # A widget that queries data takes runtime filters. No built-in renderer emits
 # a cross-filter yet, so none declares ``emits_filters``: agents read it as a
@@ -313,6 +318,93 @@ class AgGridTable(Widget):
     }
 
 
+def readable_chart(chart_id: Any) -> Slice | None:
+    """The saved chart ``chart_id`` names, if it exists and the caller can read it."""
+    if not isinstance(chart_id, int) or isinstance(chart_id, bool):
+        return None
+    chart = ChartDAO.find_by_id(chart_id)
+    if chart is None or not security_manager.can_access_chart(chart):
+        return None
+    return chart
+
+
+@widget(
+    widget_type="chart",
+    name="Chart",
+    description="A saved Explore chart, drawn with its own settings.",
+)
+class Chart(Widget):
+    """
+    A saved chart placed on a canvas. The canvas stores only the chart's id:
+    its query and visualization stay with the chart, so editing it in Explore
+    changes it everywhere it is placed. Filters on the canvas reach it as
+    ``extra_form_data`` on the chart's own dataset, as dashboard filters do.
+    """
+
+    controls_class = ChartControls
+    mcp_static_fields = {
+        "chartId": (
+            "Select an accessible chart id with list_charts; "
+            "choices are not enumerated here."
+        ),
+    }
+    behavior = QUERYING
+    ui = WidgetUi(default_size=(12, 8))
+
+    MAX_CHART_CHOICES: ClassVar[int] = 500
+
+    @staticmethod
+    def _populate_charts(
+        _schema: dict[str, Any],
+        node: dict[str, Any],
+        parsed: BaseModel | None,
+        _series: list[str],
+        _upstream: dict[str, Any],
+    ) -> None:
+        """
+        Populate the chart picker with charts the caller can view, up to
+        ``MAX_CHART_CHOICES`` plus the one already chosen. Left blank for the
+        base schema, as the dataset pickers are.
+        """
+        node["enum"] = []
+        node["x-enumNames"] = []
+        if parsed is None:
+            return
+        charts, _ = ChartDAO.list(
+            order_column="slice_name",
+            order_direction="asc",
+            page_size=Chart.MAX_CHART_CHOICES,
+            with_count=False,
+        )
+        chosen = getattr(parsed, "chart_id", None)
+        if chosen and chosen not in {chart.id for chart in charts}:
+            if chart := ChartDAO.find_by_id(chosen):
+                charts = [*charts, chart]
+        node["enum"] = [chart.id for chart in charts]
+        node["x-enumNames"] = [chart.slice_name or str(chart.id) for chart in charts]
+
+    enrichers: ClassVar[dict[str, EnricherFn]] = {"chartId": _populate_charts}
+
+    @classmethod
+    def validate_control_values(
+        cls, control_values: dict[str, Any] | None
+    ) -> list[dict[str, Any]]:
+        """
+        The schema's errors, plus one for a chart that does not exist or the
+        caller cannot read. Checked where the id is written, as a binding's
+        dataset is, so a canvas never places a chart its author may not see;
+        a missing chart and a forbidden one read the same.
+        """
+        errors = super().validate_control_values(control_values)
+        if errors or not control_values:
+            return errors
+        if readable_chart(control_values.get("chartId")) is None:
+            errors.append(
+                {"loc": ["chartId"], "message": "unknown chart, or no access to it"}
+            )
+        return errors
+
+
 def _readable_dataset(
     node: dict[str, Any], parsed: BaseModel | None, widget_type: str
 ) -> SqlaTable | None:
@@ -500,13 +592,19 @@ class FilterSelect(Widget):
 @widget(
     widget_type="filter.time_range",
     name="Time range filter",
-    description="A time range dashboard filter on one temporal column.",
+    description=(
+        "A time range dashboard filter on one temporal column, or on each "
+        "saved chart's own time column when it names no dataset and column."
+    ),
 )
 class FilterTimeRange(Widget):
     """
     A leaf ``filter.*`` widget the viewer picks a time range with. As with
     ``filter.select``, the live range travels over the filter bus, and reaches
     the widgets in its scope as a ``TEMPORAL_RANGE`` filter on ``column``.
+    Without a dataset and column it reaches saved charts as their
+    ``time_range``, on each chart's own time column, as a dashboard's time
+    range filter does; widgets querying a ``dataBinding`` ignore it then.
     """
 
     controls_class = FilterTimeRangeControls
@@ -561,23 +659,75 @@ class FilterTimeRange(Widget):
         "column": _populate_columns,
     }
 
+    @classmethod
+    def validate_control_values(
+        cls, control_values: dict[str, Any] | None
+    ) -> list[dict[str, Any]]:
+        """
+        The schema's errors, plus one for a source without its column or a
+        column without its source. Checked on every write, drafts included,
+        so a dataset or semantic view is set together with its column.
+
+        Props are stored as written and the renderer reads the aliases, so a
+        field's Python name (``dataset_id``) is refused rather than accepted
+        and stored where the renderer would not see it.
+        """
+        errors = super().validate_control_values(control_values)
+        if errors or not control_values:
+            return errors
+        fields = cls.controls_class.model_fields
+        errors.extend(
+            {"loc": [name], "message": f"Unknown field; use {field.alias!r}"}
+            for name, field in fields.items()
+            if field.alias and field.alias != name and name in control_values
+        )
+        if errors:
+            return errors
+        parsed = cls.controls_class.model_validate(control_values)
+        no_source = (
+            getattr(parsed, "dataset_id", None) is None
+            and getattr(parsed, "semantic_view_id", None) is None
+        )
+        if no_source != (not getattr(parsed, "column", "")):
+            errors.append(
+                {
+                    "loc": ["column"],
+                    "message": (
+                        "A time range filter takes a dataset or semantic view "
+                        "and a column together, or neither to reach every "
+                        "saved chart's own time column"
+                    ),
+                }
+            )
+        return errors
+
 
 @widget(
     widget_type="filter.bar",
     name="Filter Bar",
-    description="A plain arranging container for filter.* children.",
+    description=(
+        "An arranging container for filter.* children, with markdown for "
+        "section titles; can apply its filters together."
+    ),
 )
 class FilterBar(Widget):
     controls_class = FilterBarControls
     behavior = WidgetBehavior(
         container=True,
         grid_columns=24,
-        accepted_children=frozenset({"filter.select", "filter.time_range"}),
+        accepted_children=frozenset({"filter.select", "filter.time_range", "markdown"}),
         # Filters in the bar drive the canvas, not just the bar.
         bounds_filter_scope=False,
         structural=True,
     )
     ui = WidgetUi(default_size=(24, 2))
+
+    @classmethod
+    def content_rows(cls, props: dict[str, Any] | None, rows: int) -> int:
+        props = props or {}
+        if props.get("orientation") != "vertical":
+            return super().content_rows(props, rows)
+        return vertical_bar_rows(rows, props.get("applyMode") == "manual")
 
 
 @widget(

@@ -506,6 +506,29 @@ class AgGridTableControls(BaseModel):
     )
 
 
+class ChartControls(BaseModel):
+    """
+    Controls for the ``chart`` widget (a saved Explore chart).
+
+    Props are stored as written and the renderer reads a numeric ``chartId``,
+    so only that exact key and type are accepted: no ``chart_id`` alias and no
+    numeric strings.
+    """
+
+    chart_id: int = Field(
+        alias="chartId",
+        ge=1,
+        strict=True,
+        title="Chart",
+        description=(
+            "Numeric id of the saved chart to show. The chart's own query and "
+            "visualization settings are used; filters on the canvas that "
+            "target its dataset narrow it as dashboard filters would."
+        ),
+        json_schema_extra={"x-dynamic": True},
+    )
+
+
 class MarkdownControls(BaseModel):
     """Controls for the ``markdown`` widget (rich text)."""
 
@@ -921,16 +944,23 @@ def parse_time_range(value: str) -> str:
 
 class FilterTimeRangeControls(SourceControls):
     """Controls for the ``filter.time_range`` widget, a time range filter on
-    one temporal column of a dataset or semantic view. The source and
-    ``column`` are enriched as for ``filter.select``, with only the source's
-    temporal columns or dimensions offered."""
+    one temporal column of a dataset or semantic view, or on every saved
+    chart's own time column when no source and column are set, as a
+    dashboard's time range filter works. The source and ``column`` are
+    enriched as for ``filter.select``, with only the source's temporal
+    columns or dimensions offered."""
+
+    # No source is the global form, so the one-source schema does not apply.
+    model_config = ConfigDict(populate_by_name=True, json_schema_extra=None)
 
     dataset_id: SourceId = Field(
         default=None,
         alias="datasetId",
         title="Dataset ID",
         description=(
-            "Numeric id of the dataset this filter targets. Set this or semanticViewId."
+            "Numeric id of the dataset this filter targets. Set this or "
+            "semanticViewId, or leave both and `column` out for a range that "
+            "reaches every saved chart's own time column instead."
         ),
         json_schema_extra=_dynamic_no_default,
     )
@@ -947,7 +977,6 @@ class FilterTimeRangeControls(SourceControls):
     # Defaulted for the same reason as `FilterSelectControls.column`.
     column: str = Field(
         default="",
-        min_length=1,
         title="Column",
         description=(
             "The temporal column (or semantic dimension) this filter constrains."
@@ -974,10 +1003,17 @@ class FilterTimeRangeControls(SourceControls):
     def _resolvable_default(cls, value: str) -> str:
         return parse_time_range(value) if value else value
 
+    @model_validator(mode="after")
+    def _one_source(self, info: ValidationInfo) -> FilterTimeRangeControls:
+        if self.dataset_id is not None and self.semantic_view_id is not None:
+            raise ValueError("Set at most one of datasetId or semanticViewId")
+        return self
+
 
 class FilterBarControls(BaseModel):
-    """Controls for the ``filter.bar`` widget — a plain arranging container
-    for ``filter.*`` children; it holds no data of its own."""
+    """Controls for the ``filter.bar`` widget — an arranging container for
+    ``filter.*`` children, with markdown for section titles; it holds no data
+    of its own."""
 
     model_config = ConfigDict(populate_by_name=True)
 
@@ -985,6 +1021,18 @@ class FilterBarControls(BaseModel):
         default="horizontal",
         title="Orientation",
         description="Whether filters lay out side by side or stacked.",
+    )
+    apply_mode: Literal["immediate", "manual"] = Field(
+        default="immediate",
+        alias="applyMode",
+        title="Apply",
+        description=(
+            "`immediate` applies each filter as it changes. `manual` shows "
+            "Apply and Clear all buttons and applies the bar's filters "
+            "together when Apply is pressed, as a dashboard's filter bar does; "
+            "default values still apply when the canvas opens. Leave a row of "
+            "the bar free for the buttons."
+        ),
     )
 
 
