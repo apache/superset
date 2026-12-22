@@ -50,6 +50,7 @@ from superset.commands.database.importers.v1.utils import import_database
 from superset.commands.dataset.importers.v1.utils import import_dataset
 from superset.commands.exceptions import CommandInvalidError
 from superset.commands.importers.v1 import import_validation_error, ImportModelsCommand
+from superset.commands.importers.v1.data_loads import deferred_data_loads
 from superset.commands.importers.v1.errors import (
     import_error_context,
     ImportBundleError,
@@ -183,7 +184,7 @@ class ImportDashboardsCommand(ImportModelsCommand):
     def run(self) -> None:
         self.validate()
 
-        with import_error_context("dashboard bundle"):
+        with import_error_context("dashboard bundle"), deferred_data_loads():
             self._import(
                 self._configs,
                 self.overwrite,

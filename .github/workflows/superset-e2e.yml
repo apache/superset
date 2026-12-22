@@ -182,7 +182,9 @@ jobs:
         # wherever it runs: on every push, and on pull requests that touch
         # routing, URL building, app setup or the Playwright suite itself
         # (see `changes`). The root leg keeps the `playwright-tests
-        # (chromium)` name either way.
+        # (chromium)` name either way. When a PR skips the prefix leg, or it
+        # fails on a break the PR didn't make, check the latest master run of
+        # this job.
         app_root: ${{ fromJSON(needs.changes.outputs.app-roots) }}
     env:
       SUPERSET_ENV: development
@@ -273,7 +275,7 @@ jobs:
         with:
           run: playwright_testdata
       - name: Setup Node.js
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: "./superset-frontend/.nvmrc"
           cache: "npm"
@@ -600,7 +602,7 @@ jobs:
         with:
           run: playwright_testdata
       - name: Setup Node.js
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: "./superset-frontend/.nvmrc"
           cache: "npm"

@@ -1,0 +1,381 @@
+# Licensed to the Apache Software Foundation (ASF) under one
+# or more contributor license agreements.  See the NOTICE file
+# distributed with this work for additional information
+# regarding copyright ownership.  The ASF licenses this file
+# to you under the Apache License, Version 2.0 (the
+# "License"); you may not use this file except in compliance
+# with the License.  You may obtain a copy of the License at
+#
+#   http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing,
+# software distributed under the License is distributed on an
+# "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+# KIND, either express or implied.  See the License for the
+# specific language governing permissions and limitations
+# under the License.
+from collections.abc import Callable, Iterator
+from pathlib import Path
+from unittest.mock import MagicMock
+from zipfile import ZipFile
+
+import click
+import pytest
+from click.testing import CliRunner
+from flask import g
+from pytest_mock import MockerFixture
+
+from superset.cli.importexport import (
+    export_dashboards,
+    export_datasources,
+    import_dashboards,
+)
+from superset.utils import json
+
+EXPORT_COMMANDS = [
+    pytest.param(
+        export_dashboards,
+        "superset.commands.dashboard.export.ExportDashboardsCommand",
+        "superset.daos.dashboard.DashboardDAO.find_all",
+        id="export_dashboards",
+    ),
+    pytest.param(
+        export_datasources,
+        "superset.commands.dataset.export.ExportDatasetsCommand",
+        "superset.daos.dataset.DatasetDAO.find_all",
+        id="export_datasources",
+    ),
+]
+
+
+def _mock_export(
+    mocker: MockerFixture, command_path: str, find_all_path: str
+) -> tuple[MagicMock, MagicMock, MagicMock]:
+    """Stub out the DB query and the export command so no metadata DB is needed."""
+    find_all = mocker.patch(find_all_path, return_value=[])
+    command = mocker.patch(command_path)
+    command.return_value.run.return_value = iter([])
+    find_user = mocker.patch("superset.cli.importexport.security_manager.find_user")
+    return find_user, find_all, command
+
+
+@pytest.mark.parametrize("command,command_path,find_all_path", EXPORT_COMMANDS)
+def test_export_uses_given_username(
+    mocker: MockerFixture,
+    app_context: None,
+    tmp_path: Path,
+    command: click.Command,
+    command_path: str,
+    find_all_path: str,
+) -> None:
+    """The export runs as the user passed with --username."""
+    find_user, _, _ = _mock_export(mocker, command_path, find_all_path)
+    find_user.return_value = MagicMock()
+
+    result = CliRunner().invoke(
+        command, ["--username", "alice", "-f", str(tmp_path / "export.zip")]
+    )
+
+    assert result.exit_code == 0, result.output
+    find_user.assert_called_once_with(username="alice")
+
+
+@pytest.mark.parametrize("command,command_path,find_all_path", EXPORT_COMMANDS)
+def test_export_defaults_to_admin(
+    mocker: MockerFixture,
+    app_context: None,
+    tmp_path: Path,
+    command: click.Command,
+    command_path: str,
+    find_all_path: str,
+) -> None:
+    """Without --username the export keeps running as "admin"."""
+    find_user, _, _ = _mock_export(mocker, command_path, find_all_path)
+    find_user.return_value = MagicMock()
+
+    result = CliRunner().invoke(command, ["-f", str(tmp_path / "export.zip")])
+
+    assert result.exit_code == 0, result.output
+    find_user.assert_called_once_with(username="admin")
+
+
+@pytest.mark.parametrize("command,command_path,find_all_path", EXPORT_COMMANDS)
+def test_export_unknown_username(
+    mocker: MockerFixture,
+    app_context: None,
+    tmp_path: Path,
+    command: click.Command,
+    command_path: str,
+    find_all_path: str,
+) -> None:
+    """An unknown user fails with a usage error instead of exporting."""
+    find_user, _, _ = _mock_export(mocker, command_path, find_all_path)
+    find_user.return_value = None
+
+    result = CliRunner().invoke(
+        command, ["-u", "nobody", "-f", str(tmp_path / "export.zip")]
+    )
+
+    assert result.exit_code == 2
+    assert "User 'nobody' not found." in result.output
+    assert not (tmp_path / "export.zip").exists()
+
+
+@pytest.mark.parametrize("command,command_path,find_all_path", EXPORT_COMMANDS)
+def test_export_restores_previous_user(
+    mocker: MockerFixture,
+    app_context: None,
+    tmp_path: Path,
+    command: click.Command,
+    command_path: str,
+    find_all_path: str,
+) -> None:
+    """
+    The export runs as the chosen user and puts the previous user back after.
+
+    The real export commands do their work lazily, while the generator is iterated
+    and inside each file's content callback, so the user is checked at both points
+    rather than only when ``run()`` is called.
+    """
+    find_user, _, export_command = _mock_export(mocker, command_path, find_all_path)
+    export_user = MagicMock(name="alice")
+    find_user.return_value = export_user
+    previous_user = MagicMock(name="previous")
+    g.user = previous_user
+
+    seen_users: dict[str, object] = {}
+
+    def content() -> str:
+        seen_users["content"] = g.user
+        return "key: value\n"
+
+    def run() -> Iterator[tuple[str, Callable[[], str]]]:
+        seen_users["iteration"] = g.user
+        yield "metadata.yaml", content
+
+    export_command.return_value.run.side_effect = run
+
+    result = CliRunner().invoke(
+        command, ["--username", "alice", "-f", str(tmp_path / "export.zip")]
+    )
+
+    assert result.exit_code == 0, result.output
+    assert seen_users == {"iteration": export_user, "content": export_user}
+    assert g.user is previous_user
+    with ZipFile(tmp_path / "export.zip") as bundle:
+        names = bundle.namelist()
+    assert len(names) == 1
+    assert names[0].endswith("/metadata.yaml")
+
+
+@pytest.mark.parametrize("command,command_path,find_all_path", EXPORT_COMMANDS)
+def test_export_uses_accessible_ids(
+    mocker: MockerFixture,
+    app_context: None,
+    tmp_path: Path,
+    command: click.Command,
+    command_path: str,
+    find_all_path: str,
+) -> None:
+    """Collect IDs through the DAO as the export user."""
+    find_user, find_all, export_command = _mock_export(
+        mocker, command_path, find_all_path
+    )
+    export_user = find_user.return_value
+
+    def accessible_assets() -> list[MagicMock]:
+        """Check the active user when the DAO selects assets."""
+        assert g.user is export_user
+        return [MagicMock(id=23), MagicMock(id=7)]
+
+    find_all.side_effect = accessible_assets
+
+    result = CliRunner().invoke(
+        command, ["--username", "alice", "-f", str(tmp_path / "export.zip")]
+    )
+
+    assert result.exit_code == 0, result.exception
+    find_all.assert_called_once_with()
+    export_command.assert_called_once_with([23, 7])
+
+
+@pytest.mark.parametrize(
+    "command,command_path,find_all_path,expected",
+    [
+        (*param.values, expected)
+        for param, expected in zip(
+            EXPORT_COMMANDS,
+            ["Exported 2 dashboards as alice", "Exported 2 datasets as alice"],
+            strict=True,
+        )
+    ],
+    ids=[param.id for param in EXPORT_COMMANDS],
+)
+def test_export_reports_count_and_user(
+    mocker: MockerFixture,
+    app_context: None,
+    tmp_path: Path,
+    command: click.Command,
+    command_path: str,
+    find_all_path: str,
+    expected: str,
+) -> None:
+    """Say how many assets were exported and as which user."""
+    _, find_all, _ = _mock_export(mocker, command_path, find_all_path)
+    find_all.return_value = [MagicMock(id=23, slices=[]), MagicMock(id=7, slices=[])]
+
+    result = CliRunner().invoke(
+        command, ["--username", "alice", "-f", str(tmp_path / "export.zip")]
+    )
+
+    assert result.exit_code == 0, result.exception
+    assert expected in result.output
+
+
+def _chart(chart_id: int, dataset_id: int) -> MagicMock:
+    """A chart with no annotation layers, on the given dataset."""
+    return MagicMock(
+        id=chart_id, table=MagicMock(id=dataset_id), params="{}", query_context=None
+    )
+
+
+@pytest.mark.parametrize(
+    "readable_chart_ids,readable_dataset_ids",
+    [
+        pytest.param({1}, {10, 20}, id="unreadable-chart"),
+        pytest.param({1, 2}, {10}, id="unreadable-dataset"),
+    ],
+)
+def test_export_dashboards_skips_dashboards_it_cannot_fully_export(
+    mocker: MockerFixture,
+    app_context: None,
+    tmp_path: Path,
+    readable_chart_ids: set[int],
+    readable_dataset_ids: set[int],
+) -> None:
+    """
+    Leave out a dashboard with a chart, or a chart's dataset, the export user
+    can't read.
+
+    Exporting it would fail the whole export when the nested export checks the
+    IDs, so the dashboard is skipped and named in the log instead.
+    """
+    _, find_all, export_command = _mock_export(
+        mocker,
+        "superset.commands.dashboard.export.ExportDashboardsCommand",
+        "superset.daos.dashboard.DashboardDAO.find_all",
+    )
+    charts = {1: _chart(1, dataset_id=10), 2: _chart(2, dataset_id=20)}
+    find_all.return_value = [
+        MagicMock(id=23, slices=[charts[1]]),
+        MagicMock(id=7, dashboard_title="Mixed", slices=[charts[1], charts[2]]),
+        MagicMock(id=5, slices=[]),
+    ]
+    mocker.patch(
+        "superset.daos.chart.ChartDAO.find_by_ids",
+        side_effect=lambda ids: [
+            charts[id_] for id_ in ids if id_ in readable_chart_ids
+        ],
+    )
+    mocker.patch(
+        "superset.daos.dataset.DatasetDAO.find_by_ids",
+        side_effect=lambda ids, skip_visibility_filter: [
+            MagicMock(id=id_) for id_ in ids if id_ in readable_dataset_ids
+        ],
+    )
+    warning = mocker.patch("superset.cli.importexport.logger.warning")
+
+    result = CliRunner().invoke(
+        export_dashboards,
+        ["--username", "alice", "-f", str(tmp_path / "export.zip")],
+    )
+
+    assert result.exit_code == 0, result.exception
+    export_command.assert_called_once_with([23, 5])
+    assert "Exported 2 dashboards as alice" in result.output
+    assert (
+        "Skipped 1 dashboard alice can see, but with charts or datasets alice "
+        "can't access"
+    ) in result.output
+    warning.assert_called_once()
+    assert "Mixed" in warning.call_args.args
+
+
+def test_export_dashboards_keeps_dashboard_with_unreadable_annotation_source(
+    mocker: MockerFixture, app_context: None, tmp_path: Path
+) -> None:
+    """
+    Export a dashboard whose chart uses an annotation source chart the export user
+    can't read.
+
+    The chart export leaves that annotation layer out instead of failing, so the
+    dashboard isn't skipped.
+    """
+    _, find_all, export_command = _mock_export(
+        mocker,
+        "superset.commands.dashboard.export.ExportDashboardsCommand",
+        "superset.daos.dashboard.DashboardDAO.find_all",
+    )
+    chart = _chart(1, dataset_id=10)
+    chart.params = json.dumps(
+        {"annotation_layers": [{"sourceType": "line", "value": 2}]}
+    )
+    find_all.return_value = [MagicMock(id=23, slices=[chart])]
+    find_charts = mocker.patch(
+        "superset.daos.chart.ChartDAO.find_by_ids",
+        side_effect=lambda ids: [chart for id_ in ids if id_ == 1],
+    )
+    mocker.patch(
+        "superset.daos.dataset.DatasetDAO.find_by_ids",
+        side_effect=lambda ids, skip_visibility_filter: [
+            MagicMock(id=id_) for id_ in ids
+        ],
+    )
+
+    result = CliRunner().invoke(
+        export_dashboards,
+        ["--username", "alice", "-f", str(tmp_path / "export.zip")],
+    )
+
+    assert result.exit_code == 0, result.exception
+    find_charts.assert_any_call([2])
+    export_command.assert_called_once_with([23])
+    assert "Skipped" not in result.output
+
+
+@pytest.mark.parametrize(
+    "args,overwrite_all",
+    [
+        pytest.param([], False, id="default"),
+        pytest.param(["--overwrite-all"], True, id="overwrite-all"),
+    ],
+)
+def test_import_dashboards_overwrite_all(
+    mocker: MockerFixture,
+    app_context: None,
+    tmp_path: Path,
+    args: list[str],
+    overwrite_all: bool,
+) -> None:
+    """
+    ``--overwrite-all`` makes the import also overwrite the dashboards' charts,
+    datasets and databases; without it only the dashboards are overwritten.
+    """
+    mocker.patch("superset.cli.importexport.security_manager.find_user")
+    command = mocker.patch(
+        "superset.commands.dashboard.importers.dispatcher.ImportDashboardsCommand"
+    )
+    command.return_value.warnings = []
+    bundle = tmp_path / "dashboard.yaml"
+    bundle.write_text("key: value\n")
+
+    result = CliRunner().invoke(
+        import_dashboards, ["-p", str(bundle), "-u", "admin", *args]
+    )
+
+    assert result.exit_code == 0, result.output
+    command.assert_called_once()
+    kwargs = command.call_args.kwargs
+    assert kwargs["overwrite"] is True
+    assert kwargs["overwrite_all"] is overwrite_all
+    command.return_value.run.assert_called_once_with()

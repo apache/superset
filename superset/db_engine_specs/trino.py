@@ -188,7 +188,11 @@ class TrinoEngineSpec(BasicParametersMixin, PrestoBaseEngineSpec):
             "used, and TLS-enabled clusters usually listen on port 443 "
             "instead of 8080. If the server uses a private CA or a "
             "self-signed certificate, paste the CA certificate (PEM) into "
-            "the Root certificate field that appears when SSL is on."
+            "the Root certificate field that appears when SSL is on. "
+            "Creating a connection enumerates catalogs and schemas to register "
+            "permissions. For updates to an existing connection with many catalogs, "
+            "set SYNC_DB_PERMISSIONS_IN_ASYNC_MODE = True in superset_config.py "
+            "and run a Celery worker to synchronize permissions in the background."
         ),
         "drivers": [
             {
@@ -660,7 +664,9 @@ class TrinoEngineSpec(BasicParametersMixin, PrestoBaseEngineSpec):
                     for key, value in g_copy.__dict__.items():
                         setattr(g, key, value)
                     cls.execute(cursor, sql, query_database)
-            except Exception as ex:  # pylint: disable=broad-except
+            # BaseException too: a worker that dies with SystemExit or similar
+            # must be re-raised in the caller, not reported as a finished query.
+            except BaseException as ex:  # pylint: disable=broad-except
                 results["error"] = ex
             finally:
                 event.set()
@@ -697,7 +703,12 @@ class TrinoEngineSpec(BasicParametersMixin, PrestoBaseEngineSpec):
         # Unfortunately we'll mangle the stack trace due to the thread, but
         # throwing the original exception allows mapping database errors as normal
         if err := execute_result.get("error"):
-            raise err
+            if isinstance(err, Exception):
+                raise err
+            # A non-Exception (SystemExit, gevent's Timeout) would skip the
+            # callers' ``except Exception`` handlers, leaving the query unmarked
+            # and possibly ending a Celery worker, so fail it the normal way.
+            raise RuntimeError("Trino query thread exited unexpectedly") from err
 
     @classmethod
     def get_chart_cursor(cls, connection: Any, database: Database) -> Cursor:

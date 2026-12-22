@@ -101,6 +101,8 @@ const getMiddleware: ConfigureStoreOptions['middleware'] =
     process.env.REDUX_DEFAULT_MIDDLEWARE
       ? getDefaultMiddleware({
           immutableCheck: {
+            // AbortControllers are mutable by design
+            ignoredPaths: [/queryController/],
             warnAfter: 200,
           },
           serializableCheck: {

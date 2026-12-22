@@ -354,6 +354,34 @@ def test_bump_raises_on_write_error_and_keeps_version(
     assert _stored_version() == 5
 
 
+def test_failed_first_bump_leaves_no_entry(
+    mocker: MockerFixture, clean_key_value_store: None
+) -> None:
+    """A first bump that fails after the placeholder insert leaves no row behind."""
+    # pylint: disable=import-outside-toplevel
+    from superset.daos.key_value import KeyValueDAO
+    from superset.key_value.models import KeyValueEntry
+
+    # On a SQLite metadata DB the savepoint around the placeholder insert is the
+    # first statement that writes, so releasing it must not commit. Other backends
+    # leave no row either, so the check holds whatever the test database is.
+    mocker.patch.object(
+        KeyValueDAO, "upsert_entry", side_effect=SQLAlchemyError("write failed")
+    )
+
+    with pytest.raises(GuestTokenRevocationVersionError):
+        bump_guest_token_revocation_version()
+
+    mocker.stopall()
+    db.session.rollback()  # pylint: disable=consider-using-transaction
+    assert (
+        db.session.query(KeyValueEntry)
+        .filter(KeyValueEntry.uuid.in_(_revocation_uuids()))
+        .count()
+        == 0
+    )
+
+
 def test_get_version_reads_stored_value(clean_key_value_store: None) -> None:
     """The validation-time getter returns the stored version."""
     _store_version(4)
