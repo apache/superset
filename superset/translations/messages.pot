@@ -614,6 +614,10 @@ msgid "%s change(s)"
 msgstr ""
 
 #, python-format
+msgid "%s change(s) no longer apply to the latest canvas and were left out: %s"
+msgstr ""
+
+#, python-format
 msgid "%s chart"
 msgid_plural "%s charts"
 msgstr[0] ""
@@ -4953,6 +4957,10 @@ msgstr ""
 
 #, python-format
 msgid "Converted %s @import rule(s) to inline CSS. Review the result before saving."
+msgstr ""
+
+#, python-format
+msgid "Converted %s @import rule(s), but the result still references external URLs, which cannot be saved: %s. Serve these files from the Superset host and reference them by relative path, or embed them as data: URIs before saving."
 msgstr ""
 
 msgid "Copied"
@@ -13664,6 +13672,9 @@ msgstr ""
 msgid "Resume auto-refresh"
 msgstr ""
 
+msgid "Resume editing"
+msgstr ""
+
 msgid "Retry"
 msgstr ""
 
@@ -16518,10 +16529,16 @@ msgstr ""
 msgid "The bundle is missing a %(asset_type)s required by an imported asset. Re-export the dashboard with its dependencies from a compatible Superset version, then retry."
 msgstr ""
 
-msgid "The canvas changed since this draft started; start a new draft."
+msgid "The canvas changed since this draft started, so your changes were reapplied to the latest version. Review them, then save."
+msgstr ""
+
+msgid "The canvas changed since this draft started; rebase the draft onto it to keep its changes."
 msgstr ""
 
 msgid "The canvas changed too much since your revision; reload it."
+msgstr ""
+
+msgid "The canvas was replaced since this draft started, so all your changes were reapplied to it without checking what they overwrite. Review them, then save."
 msgstr ""
 
 #, python-format
@@ -20353,7 +20370,7 @@ msgstr ""
 msgid "Widget parameters are invalid."
 msgstr ""
 
-msgid "Widgets this draft changes were changed since; start a new draft."
+msgid "Widgets this draft changes were saved since; rebase the draft onto the canvas to keep its other changes."
 msgstr ""
 
 msgid "Widgets you changed say this about what they ask of viewers."
@@ -20555,6 +20572,9 @@ msgid "Yes, overwrite changes"
 msgstr ""
 
 msgid "You"
+msgstr ""
+
+msgid "You already had unsaved changes to this canvas, so they were reopened. Discard them to start over."
 msgstr ""
 
 #, python-format
@@ -20782,6 +20802,9 @@ msgstr ""
 msgid "You have unsaved changes"
 msgstr ""
 
+msgid "You have unsaved changes to this canvas."
+msgstr ""
+
 msgid "You have unsaved changes."
 msgstr ""
 
@@ -20880,6 +20903,9 @@ msgid "Your admin's limit (%(global)s) is stricter than %(level)s, so %(global)s
 msgstr ""
 
 msgid "Your canvas is empty"
+msgstr ""
+
+msgid "Your changes could not be reapplied to the latest canvas."
 msgstr ""
 
 msgid "Your changes were accepted but are not live yet."
@@ -21080,6 +21106,18 @@ msgstr ""
 msgid "a few seconds"
 msgstr ""
 
+msgid "a move"
+msgstr ""
+
+msgid "a new widget"
+msgstr ""
+
+msgid "a removal"
+msgstr ""
+
+msgid "a resize"
+msgstr ""
+
 msgid "aggregate"
 msgstr ""
 
@@ -21099,6 +21137,9 @@ msgid "all"
 msgstr ""
 
 msgid "also copy (duplicate) charts"
+msgstr ""
+
+msgid "an edit"
 msgstr ""
 
 msgid "ancestor"

@@ -3424,9 +3424,9 @@ def test_execute_sql_statements_rejects_search_path_set_by_template_param(
         status=QueryStatus.RUNNING,
     )
     query.database = database
-    rendered_query = get_template_processor(
-        database=database, query=query
-    ).process_template(query.sql, use_other=True)
+    rendered_query = get_template_processor(database, None, query).process_template(
+        query.sql, use_other=True
+    )
     assert "SET search_path" in rendered_query
 
     mocker.patch("superset.sql_lab.get_query", return_value=query)
