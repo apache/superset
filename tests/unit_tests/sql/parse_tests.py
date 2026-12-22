@@ -766,6 +766,26 @@ def test_starrocks_alter_table_drop_with_explicit_kind(clause: str) -> None:
             {"t1"},
             id="insert-inner-cte",
         ),
+        # In an UPDATE or a DELETE the scopes sqlglot does build hang off the
+        # statement's own scope, which is where the CTEs are looked up.
+        pytest.param(
+            "UPDATE t0 SET a = (SELECT a FROM t1) "
+            "FROM LATERAL (VALUES ((SELECT a FROM t2))) v(x)",
+            {"t1", "t2"},
+            id="update-lateral",
+        ),
+        pytest.param(
+            "WITH c AS (SELECT * FROM t1) "
+            "UPDATE t0 SET a = 1 FROM LATERAL (VALUES ((SELECT a FROM c))) v(x)",
+            {"t1"},
+            id="update-lateral-outer-cte",
+        ),
+        pytest.param(
+            "WITH c AS (SELECT * FROM t1) "
+            "DELETE FROM t0 USING LATERAL (VALUES ((SELECT a FROM c))) v(x)",
+            {"t1"},
+            id="delete-lateral-outer-cte",
+        ),
         # Rows with no sub-query read no tables.
         pytest.param(
             "SELECT * FROM t0, LATERAL (VALUES (1), (2)) v(x)",
@@ -810,6 +830,8 @@ def test_extract_tables_values_subquery_counted_once() -> None:
         "SELECT * FROM t0, LATERAL (VALUES ((SELECT a FROM t1))) v(x)",
         "SELECT * FROM t0, (VALUES ((SELECT a FROM t1))) v(x)",
         "SELECT * FROM t0 WHERE a IN (VALUES ((SELECT a FROM t1)))",
+        "WITH c AS (SELECT * FROM t1) "
+        "UPDATE t0 SET a = 1 FROM LATERAL (VALUES ((SELECT a FROM c))) v(x)",
     ):
         sources = _find_table_sources(sqlglot.parse_one(sql, "postgres"), None)
         assert [source.name for source in sources].count("t1") == 1
@@ -10712,13 +10734,29 @@ def test_rls_subquery_predicates_lateral(sql: str, engine: str) -> None:
             "VALUES ((SELECT x FROM b WHERE b.r = 1 AND b.g = 1))",
             id="values",
         ),
+        pytest.param(
+            "UPDATE t SET x = (SELECT x FROM a) "
+            "FROM LATERAL (VALUES ((SELECT x FROM b))) AS l(x)",
+            "UPDATE t SET x = (SELECT x FROM a WHERE a.r = 1 AND a.g = 1) "
+            "FROM LATERAL (VALUES ((SELECT x FROM b WHERE b.r = 1 AND b.g = 1))) "
+            "AS l(x)",
+            id="update-lateral",
+        ),
+        pytest.param(
+            "WITH c AS (SELECT * FROM b) "
+            "UPDATE t SET x = 1 FROM LATERAL (VALUES ((SELECT x FROM c))) AS l(x)",
+            "WITH c AS (SELECT * FROM b WHERE b.r = 1 AND b.g = 1) "
+            "UPDATE t SET x = 1 FROM LATERAL (VALUES ((SELECT x FROM c))) AS l(x)",
+            id="update-lateral-outer-cte",
+        ),
     ],
 )
 def test_rls_subquery_predicates_values_rows(sql: str, expected: str) -> None:
     """
     A table read by a sub-query in a ``VALUES`` row of a ``LATERAL``, an
-    ``INSERT``, a ``CREATE TABLE ... AS`` or a bare ``VALUES`` statement is a
-    sub-query read like any other, so it gets ``subquery_predicates``.
+    ``INSERT``, a ``CREATE TABLE ... AS``, an ``UPDATE`` or a bare ``VALUES``
+    statement is a sub-query read like any other, so it gets
+    ``subquery_predicates``.
     """
     statement = SQLStatement(sql, "postgresql")
     assert statement.apply_rls(
