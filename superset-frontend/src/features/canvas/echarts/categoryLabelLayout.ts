@@ -27,6 +27,8 @@ export type MeasureLabel = (text: string, font: string) => number;
 // Small nominal comparisons benefit from all ticks; dense/time axes keep
 // ECharts' automatic thinning. This is a ceiling, not a guarantee of fit.
 const MAX_CATEGORIES = 12;
+// ECharts' axis-label font size when the label sets none.
+const DEFAULT_FONT_SIZE = 12;
 const MONTH_NAME =
   /^(jan(uary)?|feb(ruary)?|mar(ch)?|apr(il)?|may|jun(e)?|jul(y)?|aug(ust)?|sep(tember)?|oct(ober)?|nov(ember)?|dec(ember)?)$/i;
 // ISO dates and bucket labels from formatTemporal, not arbitrary browser dates.
@@ -108,6 +110,22 @@ function wrappedLines(
   }, 0);
 }
 
+/**
+ * The font ECharts draws an axis label with: the axis default size (12px)
+ * unless the label sets one, since the root `textStyle` size never reaches
+ * axis labels, while style, weight and family fall back to the root style.
+ */
+function labelFont(label: Option, root: Option): { css: string; size: number } {
+  const size =
+    typeof label.fontSize === 'number' ? label.fontSize : DEFAULT_FONT_SIZE;
+  const pick = (key: string, fallback: string) =>
+    label[key] ?? root[key] ?? fallback;
+  return {
+    size,
+    css: `${pick('fontStyle', 'normal')} ${pick('fontWeight', 'normal')} ${size}px ${pick('fontFamily', 'sans-serif')}`,
+  };
+}
+
 /** Axis-only presentation patches; values, order, grids and formatters stay intact. */
 export function categoryLabelPatch(
   option: Option,
@@ -116,8 +134,7 @@ export function categoryLabelPatch(
   const { width, height, bands, measure, unmanagedAxes } = context;
   const patch: Option = {};
   if (
-    width <= 0 ||
-    height <= 0 ||
+    !(width > 0 && height > 0) ||
     option.baseOption ||
     option.media ||
     option.timeline
@@ -151,22 +168,22 @@ export function categoryLabelPatch(
         return {};
       const band = bands[dimension]?.[index];
       if (!band || !Number.isFinite(band) || band <= 0) return {};
-      const style = { ...record(option.textStyle), ...label };
-      const size = typeof style.fontSize === 'number' ? style.fontSize : 12;
+      const font = labelFont(label, record(option.textStyle));
+      const { size } = font;
+      // ECharts steps wrapped lines by the font size when no line height is set.
       const lineHeight =
-        typeof style.lineHeight === 'number' ? style.lineHeight : size * 1.2;
-      const font = `${style.fontStyle ?? 'normal'} ${style.fontWeight ?? 'normal'} ${size}px ${style.fontFamily ?? 'sans-serif'}`;
+        typeof label.lineHeight === 'number' ? label.lineHeight : size;
       const text = data.map(value =>
         typeof label.formatter === 'string'
           ? label.formatter.replaceAll('{value}', value)
           : value,
       );
-      const lengths = text.map(value => measure(value, font));
+      const lengths = text.map(value => measure(value, font.css));
       const words = text
         .flatMap(value => value.split(/\s+/u))
         // Padded values split into empty tokens, which measure as zero.
         .filter(Boolean)
-        .map(value => measure(value, font));
+        .map(value => measure(value, font.css));
       if (
         ![...lengths, ...words, lineHeight].every(
           value => Number.isFinite(value) && value > 0,
@@ -188,7 +205,7 @@ export function categoryLabelPatch(
         (longestWord > available ||
           text.some(
             value =>
-              wrappedLines(value, available, font, measure) * lineHeight >
+              wrappedLines(value, available, font.css, measure) * lineHeight >
               budget,
           ))
       ) {
@@ -201,7 +218,7 @@ export function categoryLabelPatch(
         (longestWord > budget ||
           text.some(
             value =>
-              wrappedLines(value, budget, font, measure) * lineHeight >
+              wrappedLines(value, budget, font.css, measure) * lineHeight >
               available,
           ))
       ) {
@@ -241,7 +258,8 @@ export function updateCategoryLabels(
 ): string {
   const width = chart.getWidth();
   const height = chart.getHeight();
-  if (width <= 0 || height <= 0) return previousPatch;
+  // Also rejects NaN sizes from a chart that has not been measured.
+  if (!(width > 0 && height > 0)) return previousPatch;
   let previous = previousPatch;
   // A second pass accounts for the space ECharts reserves for the new labels.
   for (let pass = 0; pass < 2; pass += 1) {

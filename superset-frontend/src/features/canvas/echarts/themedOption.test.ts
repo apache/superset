@@ -389,6 +389,39 @@ test.todo(
   'contains horizontal mixed end/middle names at 320px without collapsing the plot',
 );
 
+test('axis labels get an explicit size and a line height from their own size', () => {
+  expect(
+    themedOption({ xAxis: { type: 'category' } }, theme, []).xAxis,
+  ).toMatchObject({
+    axisLabel: { fontSize: 12, lineHeight: 12 },
+  });
+  const result = themedOption(
+    {
+      xAxis: [{ type: 'category' }, { axisLabel: { fontSize: 16 } }],
+      yAxis: { axisLabel: { fontSize: 14, lineHeight: 20 } },
+    },
+    theme,
+    [],
+  );
+  expect(result.xAxis).toEqual([
+    { type: 'category' },
+    { axisLabel: { fontSize: 16, lineHeight: 16 } },
+  ]);
+  expect(result.yAxis).toMatchObject({
+    axisLabel: { fontSize: 14, lineHeight: 20 },
+  });
+  expect(
+    themedOption(
+      { xAxis: {} },
+      {
+        ...theme,
+        echartsOptionsOverrides: { xAxis: { axisLabel: { fontSize: 11 } } },
+      },
+      [],
+    ).xAxis,
+  ).toMatchObject({ axisLabel: { fontSize: 11, lineHeight: 11 } });
+});
+
 test('a chart without axes gets no grid', () => {
   expect(
     themedOption({ series: [{ type: 'pie' }] }, theme, []),

@@ -130,7 +130,7 @@ test('grow, shrink and font remeasurement reset rotation without resetting inter
     chart.dispatchAction({ type: 'legendUnSelect', name: 'Sales' });
     chart.dispatchAction({ type: 'dataZoom', start: 10, end: 90 });
     for (const width of [320, 620, 320, 620]) {
-      chart.resize({ width });
+      chart.resize({ width, height: 360 });
       updateCategoryLabels(chart, input, measure);
       expect(chart.getOption().xAxis).toEqual([
         expect.objectContaining({
@@ -477,6 +477,53 @@ test('padded category values still lay out', () => {
   expect(categoryLabelPatch(padded, context)).toHaveProperty(
     'xAxis.axisLabel',
     expect.anything(),
+  );
+});
+
+test('measures with the axis label size, not the root text size', () => {
+  const measured = jest.fn(measure);
+  categoryLabelPatch(
+    {
+      ...option,
+      textStyle: { fontSize: 20, fontFamily: 'Inter', fontWeight: 'bold' },
+    },
+    { ...context, measure: measured },
+  );
+  expect(measured).toHaveBeenCalledWith(
+    'Classic Cars',
+    'normal bold 12px Inter',
+  );
+  expect(measured).not.toHaveBeenCalledWith(
+    expect.anything(),
+    expect.stringContaining('20px'),
+  );
+  categoryLabelPatch(
+    {
+      ...option,
+      xAxis: { ...option.xAxis, axisLabel: { fontSize: 14 } },
+    },
+    { ...context, measure: measured },
+  );
+  expect(measured).toHaveBeenCalledWith(
+    'Classic Cars',
+    'normal normal 14px sans-serif',
+  );
+});
+
+test.each([
+  // Clearance for 45° is a 12px line × √2 ≈ 17px, not a 14.4px line's 20.4px.
+  [23, 45],
+  // A 13px clearance still fits a 12px line at 90° instead of thinning.
+  [19, 90],
+])('a %i px band with ECharts line spacing rotates %i°', (band, rotate) => {
+  expect(
+    categoryLabelPatch(
+      { xAxis: { data: ['Donaudampfschifffahrt', 'Véhicules utilitaires'] } },
+      { ...context, bands: { xAxis: [band] } },
+    ),
+  ).toHaveProperty(
+    'xAxis.axisLabel',
+    expect.objectContaining({ interval: 0, rotate }),
   );
 });
 

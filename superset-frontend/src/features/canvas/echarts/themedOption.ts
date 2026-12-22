@@ -22,10 +22,17 @@ import type { SupersetTheme } from '@apache-superset/core/theme';
 
 type Option = Record<string, unknown>;
 
+// ECharts' own axis-label size, set explicitly so the label layout measures
+// the size that is drawn.
+const AXIS_LABEL_FONT_SIZE = 12;
+
 const axis = (theme: SupersetTheme) => ({
   nameTextStyle: { color: theme.colorTextSecondary },
   axisLine: { lineStyle: { color: theme.colorSplit } },
-  axisLabel: { color: theme.colorTextSecondary },
+  axisLabel: {
+    color: theme.colorTextSecondary,
+    fontSize: AXIS_LABEL_FONT_SIZE,
+  },
   splitLine: { lineStyle: { color: theme.colorSplit } },
   minorSplitLine: { lineStyle: { color: theme.colorBorderSecondary } },
   breakArea: {
@@ -246,6 +253,28 @@ export function withLabelColors(
 }
 
 /**
+ * ECharts steps wrapped axis-label lines by the font size when no line
+ * height is set. Making that explicit per axis, from the axis' own size,
+ * keeps drawn and measured lines equal, including for an authored size.
+ */
+function withLabelLineHeight(axes: unknown): unknown {
+  const apply = (item: unknown): unknown => {
+    if (!isPlainObject(item)) return item;
+    const axisItem = item as Option;
+    const label = isPlainObject(axisItem.axisLabel)
+      ? (axisItem.axisLabel as Option)
+      : {};
+    if (label.lineHeight !== undefined || typeof label.fontSize !== 'number')
+      return item;
+    return {
+      ...axisItem,
+      axisLabel: { ...label, lineHeight: label.fontSize },
+    };
+  };
+  return Array.isArray(axes) ? axes.map(apply) : apply(axes);
+}
+
+/**
  * An ECharts option styled by the Superset theme: text, tooltips, legends and
  * the coordinate systems the option uses follow the theme (dark mode
  * included), the canvas's color scheme is the default palette, and the
@@ -292,6 +321,10 @@ export function themedOption(
     defaults.grid = grid(merge(option, overrides), theme);
   }
   const themed = merge(defaults, option, overrides);
+  (['xAxis', 'yAxis'] as const).forEach(key => {
+    if (themed[key] !== undefined)
+      themed[key] = withLabelLineHeight(themed[key]);
+  });
   const { series } = themed;
   const side = legendSide(themed.legend);
   const style = (item: unknown) => pieLayout(themedSeries(item, theme), side);
