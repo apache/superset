@@ -15,7 +15,7 @@
 # specific language governing permissions and limitations
 # under the License.
 
-from urllib.parse import quote, urlparse
+from urllib.parse import parse_qs, quote, unquote, urlparse
 
 import pytest
 from flask import Flask
@@ -205,20 +205,24 @@ def test_unparseable_href_does_not_block_other_links(app: Flask) -> None:
             "https://external.example/search?q=a%09b%0Dc",
         ),
         # Backslashes in the query and fragment are literal characters
-        # there, unlike in the path where a browser reads them as slashes.
+        # there, unlike in the path where a browser reads them as
+        # slashes. They are percent-encoded in the target: the data
+        # reaches the receiving site unchanged once decoded, and the
+        # warning page, which refuses any target carrying a literal
+        # backslash, still offers its Continue flow.
         (
             "https://external.example/page?q=a\\b#frag\\c",
-            "https://external.example/page?q=a\\b#frag\\c",
+            "https://external.example/page?q=a%5Cb#frag%5Cc",
         ),
         (
             "https://external.example\\page?q=a\\b",
-            "https://external.example/page?q=a\\b",
+            "https://external.example/page?q=a%5Cb",
         ),
         # Spellings that need a scheme and authority supplied still keep
         # the remainder as written.
         (
             "\\\\evil.example/page?body=line1%0Aline2&q=a\\b",
-            "https://evil.example/page?body=line1%0Aline2&q=a\\b",
+            "https://evil.example/page?body=line1%0Aline2&q=a%5Cb",
         ),
         (
             "https:evil.example/page?body=line1%0Aline2",
@@ -234,6 +238,20 @@ def test_rewritten_target_keeps_remainder_as_written(
     html = f'<a href="{href}">Click</a>'
     result = process_html_links(html)
     assert f"/redirect/?url={quote(target, safe='')}" in result
+
+
+def test_query_backslash_target_is_accepted_by_warning_page(app: Flask) -> None:
+    """A rewritten link whose query carries a backslash must not strand
+    the recipient: the warning page refuses any target with a literal
+    backslash, so the target percent-encodes it, and decoding the
+    query value at the receiving site restores the original data."""
+    html = '<a href="//evil.example/page?q=a\\b#frag\\c">Click</a>'
+    result = process_html_links(html)
+    encoded = result.split("/redirect/?url=")[1].split('"')[0]
+    target = unquote(encoded)
+    assert "\\" not in target
+    assert parse_qs(urlparse(target).query) == {"q": ["a\\b"]}
+    assert unquote(urlparse(target).fragment) == "frag\\c"
 
 
 def test_rewritten_target_decodes_html_entities(app: Flask) -> None:

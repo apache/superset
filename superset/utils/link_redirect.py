@@ -87,8 +87,11 @@ def _canonical_external_target(
     percent-encoded TAB/LF/CR data from the query (a prefilled issue
     body, say) and turn query/fragment backslashes into slashes. Only
     backslashes in the path become slashes, because that is how a
-    browser reads them there, and literal TAB/LF/CR are dropped, because
-    a browser removes those wherever they appear.
+    browser reads them there; backslashes in the query and fragment are
+    percent-encoded, which keeps the data intact for the receiving
+    site while sparing the recipient a warning page that refuses any
+    target carrying a literal backslash. Literal TAB/LF/CR are dropped,
+    because a browser removes those wherever they appear.
 
     Internal and relative hrefs return ``None`` and are left untouched;
     that includes a link already pointing at this deployment's own
@@ -175,17 +178,22 @@ def _written_remainder(
 
 
 def _convert_path_backslashes(remainder: str) -> str:
-    """Turn backslashes into slashes in the path part of *remainder* only.
+    """Canonicalise backslashes in *remainder* for the warning page.
 
     Backslashes are slashes in the path of a special-scheme URL, but
-    literal characters in the query and fragment.
+    literal characters in the query and fragment. Path backslashes
+    become slashes, as a browser reads them; query and fragment
+    backslashes are percent-encoded, so the data reaches the receiving
+    site unchanged once decoded, while the warning page -- which
+    refuses any target carrying a literal backslash -- still offers
+    its Continue flow instead of stranding the recipient.
     """
     split = len(remainder)
     for delimiter in ("?", "#"):
         position = remainder.find(delimiter)
         if position != -1:
             split = min(split, position)
-    return remainder[:split].replace("\\", "/") + remainder[split:]
+    return remainder[:split].replace("\\", "/") + remainder[split:].replace("\\", "%5C")
 
 
 def _replace_href(
