@@ -25,7 +25,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Superset VERSION\n"
 "Report-Msgid-Bugs-To: EMAIL@ADDRESS\n"
-"POT-Creation-Date: 2026-12-20 10:12-0800\n"
+"POT-Creation-Date: 2026-12-21 11:44-0800\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -33,6 +33,10 @@ msgstr ""
 "Content-Type: text/plain; charset=utf-8\n"
 "Content-Transfer-Encoding: 8bit\n"
 "Generated-By: Babel 2.17.0\n"
+
+#, python-format
+msgid "Changed access to: %s"
+msgstr ""
 
 #, python-format
 msgid "Column %(column)s: invalid python_date_format for this database. Use an ISO 8601 format such as %%Y-%%m-%%d or an epoch format"
@@ -3924,6 +3928,9 @@ msgstr ""
 msgid "Chart cache timeout"
 msgstr ""
 
+msgid "Chart changed since you opened it"
+msgstr ""
+
 msgid "Chart changes"
 msgstr ""
 
@@ -4859,6 +4866,9 @@ msgstr ""
 msgid "Connect database"
 msgstr ""
 
+msgid "Connect null values"
+msgstr ""
+
 msgid "Connect this database using the dynamic form instead"
 msgstr ""
 
@@ -5556,6 +5566,9 @@ msgid "Dashboard cannot be restored because its slug is now used by another acti
 msgstr ""
 
 msgid "Dashboard cannot be unfavorited."
+msgstr ""
+
+msgid "Dashboard changed since you opened it"
 msgstr ""
 
 msgid "Dashboard chart customizations could not be updated."
@@ -6774,6 +6787,9 @@ msgstr ""
 msgid "Draw split lines for the main value axis ticks."
 msgstr ""
 
+msgid "Draw the line through missing values instead of leaving a gap"
+msgstr ""
+
 msgid "Draws a narrow box plot inside each violin to mark the median and quartiles."
 msgstr ""
 
@@ -7104,6 +7120,9 @@ msgid "Editor"
 msgstr ""
 
 msgid "Editors"
+msgstr ""
+
+msgid "Editors is a list of subjects who can alter the canvas. Searchable by name."
 msgstr ""
 
 msgid "Editors is a list of subjects who can alter the dashboard."
@@ -10089,6 +10108,10 @@ msgid "Linked to parent by"
 msgstr ""
 
 #, python-format
+msgid "Linking dataset %(table_name)s to row level security rules %(rule_names)s requires can_write on Row Level Security. Ask a user who can manage row level security rules to run this import."
+msgstr ""
+
+#, python-format
 msgid "Links to this tab use ?active_tabs=%s"
 msgstr ""
 
@@ -12324,6 +12347,9 @@ msgstr ""
 msgid "Percentages over the row limit of a paged table cannot be combined with time comparison. Compute percentages over all records, or turn off server pagination."
 msgstr ""
 
+msgid "Percentages over the row limit on this datasource need every page of the request to select the same metrics."
+msgstr ""
+
 msgid "Performance"
 msgstr ""
 
@@ -13561,6 +13587,9 @@ msgid "Response"
 msgstr ""
 
 msgid "Response size"
+msgstr ""
+
+msgid "Restore default values"
 msgstr ""
 
 msgid "Restore filter"
@@ -15070,6 +15099,9 @@ msgstr ""
 msgid "Share"
 msgstr ""
 
+msgid "Share canvas"
+msgstr ""
+
 msgid "Share chart by email"
 msgstr ""
 
@@ -15361,6 +15393,9 @@ msgstr ""
 
 #, python-format
 msgid "Showing %s of %s items"
+msgstr ""
+
+msgid "Showing access as it was last loaded"
 msgstr ""
 
 msgid "Shows a list of all series available at that point in time"
@@ -16491,6 +16526,9 @@ msgstr ""
 
 #, python-format
 msgid "The canvas will be restored to %s."
+msgstr ""
+
+msgid "The canvas' current access could not be read, so this may be out of date. Reopen to try again."
 msgstr ""
 
 #, python-format
@@ -17659,6 +17697,10 @@ msgid "There was an issue cancelling the task: %s"
 msgstr ""
 
 #, python-format
+msgid "There was an issue changing access to %s: %s"
+msgstr ""
+
+#, python-format
 msgid "There was an issue creating the canvas: %s"
 msgstr ""
 
@@ -17779,6 +17821,10 @@ msgstr ""
 
 #, python-format
 msgid "There was an issue fetching your saved queries: %s"
+msgstr ""
+
+#, python-format
+msgid "There was an issue loading access for %s: %s"
 msgstr ""
 
 #, python-format
@@ -18369,6 +18415,9 @@ msgstr ""
 msgid "This session has encountered an interruption, and some controls may not work as intended. If you are the developer of this app, please check that the guest token is being generated correctly."
 msgstr ""
 
+msgid "This Snowflake account is suspended due to a lack of payment method. Please contact your Snowflake account administrator."
+msgstr ""
+
 msgid "This storage entry cannot be changed through the REST API."
 msgstr ""
 
@@ -18423,12 +18472,18 @@ msgstr ""
 msgid "This visualization type is not supported."
 msgstr ""
 
+msgid "This was saved after the version history loaded, so the restore was cancelled to keep that save. Reopen or refresh the version history to see the latest version, then choose the version to restore again."
+msgstr ""
+
 msgid "This was triggered by:"
 msgid_plural "This may be triggered by:"
 msgstr[0] ""
 msgstr[1] ""
 
 msgid "This widget is unavailable"
+msgstr ""
+
+msgid "This widget names no chart."
 msgstr ""
 
 msgid "This widget's data couldn't be loaded."
@@ -19818,6 +19873,9 @@ msgid "Viewers"
 msgstr ""
 
 msgid "Viewers cannot be added while the ENABLE_VIEWERS feature flag is disabled"
+msgstr ""
+
+msgid "Viewers is a list of subjects who can view the canvas. Editors and admins can always view it."
 msgstr ""
 
 msgid "Viewers is a list of subjects who can view the dashboard. If no viewers are defined, the dashboard is accessible to all users with appropriate datasource permissions."

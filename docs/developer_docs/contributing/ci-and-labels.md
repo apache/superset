@@ -60,10 +60,10 @@ A reviewer removes the label once they have checked the specific risk described 
 
 The label stays off after a later push, a merge of `master` or a re-run, as long as:
 
-- it was removed by someone other than the PR's author, and
+- it was removed by someone other than the PR's author, or by the author when they are a committer (write access) on their own PR, and
 - the PR's own changes to files under that label's paths are the same as at the commit the reviewer saw.
 
-If the author removes it, or the PR's changes to those paths change after the review, the next full pass puts it back. A PR that stops touching those paths loses the label on its next push.
+If an author without write access removes it, or the PR's changes to those paths change after the review, the next full pass puts it back. A committer's removal on their own PR is still visible in the PR's audit trail, so the hold reviewers can see it. A PR that stops touching those paths loses the label on its next push.
 
 ### Other `hold` labels
 

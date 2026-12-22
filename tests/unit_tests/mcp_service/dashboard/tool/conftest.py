@@ -21,6 +21,8 @@ from collections.abc import Iterator
 from unittest.mock import Mock, patch
 
 import pytest
+from fastmcp import Client
+from fastmcp.client.logging import LogMessage
 
 from superset.mcp_service.app import mcp
 
@@ -40,3 +42,17 @@ def mock_auth() -> Iterator[Mock]:
             mock_user.username = "admin"
             mock_get_user.return_value = mock_user
             yield mock_get_user
+
+
+@pytest.fixture
+def logging_client(mcp_server: object) -> tuple[Client, list[str]]:
+    """Capture info messages delivered to the MCP client."""
+    messages: list[str] = []
+
+    async def log_handler(message: LogMessage) -> None:
+        """Extract the text from FastMCP structured log notifications."""
+        if message.level == "info":
+            data = message.data
+            messages.append(data["msg"] if isinstance(data, dict) else str(data))
+
+    return Client(mcp_server, log_handler=log_handler), messages
