@@ -47,6 +47,7 @@ from superset.superset_typing import Column
 from superset.utils.core import (
     DatasourceDict,
     DatasourceType,
+    get_base_axis_columns,
     is_adhoc_column,
     QueryObjectFilterClause,
 )
@@ -99,7 +100,14 @@ class QueryContextFactory:  # pylint: disable=too-few-public-methods
         client_id: str | None = None,
         custom_cache_timeout: int | None = None,
         preserve_null_row_limit: bool = False,
+        drill_detail: bool = False,
     ) -> QueryContext:
+        """Create the query context of a chart data request.
+
+        :param drill_detail: the queries are a Drill to Detail request's, as
+            with ``result_type`` ``DRILL_DETAIL``; its row count runs as a
+            ``FULL`` query and must bound the same columns as its rows
+        """
         datasource_model_instance = None
         if datasource:
             datasource_model_instance = self._convert_to_model(datasource)
@@ -111,6 +119,7 @@ class QueryContextFactory:  # pylint: disable=too-few-public-methods
             slice_ = self._get_slice(form_data.get("slice_id"))
 
         result_type = result_type or ChartDataResultType.FULL
+        drill_detail = drill_detail or result_type == ChartDataResultType.DRILL_DETAIL
         result_format = result_format or ChartDataResultFormat.JSON
 
         if (
@@ -177,6 +186,7 @@ class QueryContextFactory:  # pylint: disable=too-few-public-methods
                         if key not in ("x_axis", "x_axis_time_filter_declined")
                     },
                 ),
+                drill_detail=drill_detail,
             )
             for query_obj in queries
         ]
@@ -221,13 +231,19 @@ class QueryContextFactory:  # pylint: disable=too-few-public-methods
         datasource: Explorable,
         form_data: dict[str, Any] | None,
         query_object: QueryObject,
+        *,
+        drill_detail: bool = False,
     ) -> QueryObject:
         main_dttm_col: object = getattr(datasource, "main_dttm_col", None)
         self._apply_granularity(
             query_object, form_data, datasource, main_dttm_col=main_dttm_col
         )
         self._apply_filters(
-            query_object, form_data, datasource, main_dttm_col=main_dttm_col
+            query_object,
+            form_data,
+            datasource,
+            main_dttm_col=main_dttm_col,
+            drill_detail=drill_detail,
         )
         self._add_tooltip_columns(query_object, form_data)
         self._add_currency_column(query_object, form_data, datasource)
@@ -575,6 +591,7 @@ class QueryContextFactory:  # pylint: disable=too-few-public-methods
         datasource: Explorable | None = None,
         *,
         main_dttm_col: object = FROM_DATASOURCE,
+        drill_detail: bool = False,
     ) -> None:
         """Apply the time range to the chart's time columns (see ``TimeScope``).
 
@@ -584,11 +601,26 @@ class QueryContextFactory:  # pylint: disable=too-few-public-methods
         they are recorded on the query object for the time comparison. A
         dashboard range marks the unbounded targets it fills as extra, retaining
         their provenance.
+
+        The form data ``x_axis`` scopes the range only for a query that has a
+        base axis column, as in ``get_time_range_filter``, or for Drill to
+        Detail (``drill_detail``), whose query drops the chart's columns but
+        bounds what the chart bounds. Another query without one, such as a table
+        whose form data still carries an ``x_axis`` from another chart type,
+        gets no filter on that column.
         """
         query_object.time_range_targets = None
         if not (time_range := query_object.time_range):
             return
         form_data = form_data or {}
+        if not drill_detail and not get_base_axis_columns(
+            getattr(query_object, "columns", None)
+        ):
+            form_data = {
+                key: value
+                for key, value in form_data.items()
+                if key not in ("x_axis", "x_axis_time_filter_declined")
+            }
         extra_form_data: object = form_data.get("extra_form_data")
         extra: dict[str, Any] = (
             extra_form_data if isinstance(extra_form_data, dict) else {}

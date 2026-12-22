@@ -809,3 +809,23 @@ def test_samples_form_data_carries_the_time_scope_inputs() -> None:
         "x_axis_time_filter_declined": "created_at",
         "extra_form_data": extra_form_data,
     }
+
+
+@pytest.mark.parametrize("drill", [False, True], ids=["samples", "drill"])
+def test_count_star_query_scopes_the_time_range_as_the_rows(drill: bool) -> None:
+    """A Drill to Detail count bounds the columns its rows bound.
+
+    The rows run as a ``DRILL_DETAIL`` query and the count as a ``FULL`` one, so
+    the count passes ``drill_detail`` for the form data x-axis to scope it too.
+    """
+    from superset.views.datasource import utils
+
+    datasource = MagicMock(type="table", id=1)
+    with patch.object(utils, "QueryContextFactory") as qcf:
+        utils._count_star_query_context(
+            datasource,
+            {"filters": [], "time_range": "Last week"} if drill else None,
+            {"x_axis": "ds"},
+            force=False,
+        )
+    assert qcf.return_value.create.call_args.kwargs["drill_detail"] is drill

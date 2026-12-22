@@ -319,6 +319,8 @@ def _count_star_query_context(
         form_data=form_data,
         result_type=ChartDataResultType.FULL,
         force=force,
+        # A drill payload's count bounds the same columns as its rows.
+        drill_detail=payload is not None,
     )
 
 

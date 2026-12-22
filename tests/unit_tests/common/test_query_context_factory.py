@@ -1749,7 +1749,11 @@ def test_time_range_rewrites_every_filter_for_a_categorical_x_axis() -> None:
     ]
 
 
-def _create(query: dict[str, Any], form_data: dict[str, Any]) -> QueryObject:
+def _create(
+    query: dict[str, Any],
+    form_data: dict[str, Any],
+    result_type: ChartDataResultType | None = None,
+) -> QueryObject:
     with patch(
         "superset.daos.datasource.DatasourceDAO.get_datasource",
         return_value=_two_datetime_dataset(),
@@ -1758,6 +1762,7 @@ def _create(query: dict[str, Any], form_data: dict[str, Any]) -> QueryObject:
             datasource={"id": 1, "type": "table"},
             queries=[{"metrics": ["count"], **query}],
             form_data=form_data,
+            result_type=result_type,
         )
     return context.queries[0]
 
@@ -1777,11 +1782,44 @@ def test_time_range_follows_the_x_axis_of_a_query_without_columns() -> None:
             ],
         },
         {"x_axis": "ds", "viz_type": "echarts_timeseries_bar"},
+        ChartDataResultType.DRILL_DETAIL,
     )
     assert [(flt["col"], flt["val"]) for flt in query.filter] == [
         ("ds", "2024-01-01 : 2025-01-01"),
         ("created_at", "2000-01-01 : 2001-01-01"),
     ]
+
+
+@pytest.mark.parametrize(
+    "result_type, bounded",
+    [
+        (ChartDataResultType.FULL, set()),
+        (ChartDataResultType.DRILL_DETAIL, {"created_at"}),
+    ],
+)
+def test_a_stale_x_axis_without_a_base_axis_bounds_only_drill_to_detail(
+    result_type: ChartDataResultType, bounded: set[str]
+) -> None:
+    """A table whose form data keeps an ``x_axis`` gets no filter on it.
+
+    Its query has no base axis column, so the form data x-axis is not its time
+    column; only Drill to Detail, whose query drops the chart's columns, takes
+    the range on it.
+    """
+    query = _create(
+        {
+            "columns": ["ds"],
+            "time_range": "2024-01-01 : 2025-01-01",
+            "filters": [],
+        },
+        {"x_axis": "created_at", "viz_type": "table"},
+        result_type,
+    )
+    assert {
+        flt["col"]
+        for flt in query.filter
+        if flt["op"] == "TEMPORAL_RANGE" and flt["col"] == "created_at"
+    } == bounded
 
 
 def test_time_range_ignores_a_temporal_groupby_without_an_x_axis() -> None:
@@ -1951,6 +1989,9 @@ def _custom_sql_axis_where(
             datasource={"id": 1, "type": "table"},
             queries=[query],
             form_data={"x_axis": {"expressionType": "SQL", **axis}},
+            result_type=(
+                ChartDataResultType.DRILL_DETAIL if shape == "drill" else None
+            ),
         )
     query_object: QueryObject = context.queries[0]
     sql: str = dataset.get_query_str(query_object.to_dict())

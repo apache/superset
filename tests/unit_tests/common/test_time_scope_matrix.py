@@ -37,6 +37,7 @@ from unittest.mock import patch
 import pandas as pd
 import pytest
 
+from superset.common.chart_data import ChartDataResultType
 from superset.common.query_context import QueryContext
 from superset.common.query_context_factory import QueryContextFactory
 from superset.common.query_object import QueryObject
@@ -333,6 +334,8 @@ def create(case: Case, drill: bool = False) -> QueryContext:
             datasource={"id": 1, "type": "table"},
             queries=[case.query(drill)],
             form_data=case.form_data(drill),
+            # As the samples endpoint builds a Drill to Detail query.
+            result_type=ChartDataResultType.DRILL_DETAIL if drill else None,
         )
 
 
@@ -370,7 +373,7 @@ def master_query_object(case: Case, drill: bool = False) -> QueryObject:
         patch.object(
             QueryContextFactory,
             "_process_query_object",
-            new=lambda self, datasource, form_data, query_object: query_object,
+            new=lambda self, datasource, form_data, query_object, **_: query_object,
         ),
     ):
         context = QueryContextFactory().create(
@@ -1006,6 +1009,7 @@ def test_drill_samples_with_extra_form_data_equal_the_chart(
                 datasource={"id": 1, "type": "table"},
                 queries=[{**(query or {}), "columns": [], "metrics": []}],
                 form_data=form_data,
+                result_type=ChartDataResultType.DRILL_DETAIL,
             )
             .queries[0]
         )
@@ -1063,6 +1067,7 @@ def test_drill_samples_of_an_mcp_chart_equal_the_chart(app_context: None) -> Non
                 datasource={"id": 1, "type": "table"},
                 queries=[{**(query or {}), "columns": [], "metrics": []}],
                 form_data=form_data,
+                result_type=ChartDataResultType.DRILL_DETAIL,
             )
             .queries[0]
         )
