@@ -46,7 +46,10 @@ import {
   EchartsTimeseriesSeriesType,
 } from '../../../src/Timeseries/types';
 import { measureTextWidth } from '../../../src/utils/series';
-import { createEchartsTimeseriesTestChartProps } from '../../helpers';
+import {
+  createEchartsTimeseriesTestChartProps,
+  type EchartsTimeseriesTestDatasource,
+} from '../../helpers';
 
 function createTestQueryData(
   data: DataRecord[],
@@ -1284,9 +1287,11 @@ const getAverageOptions = (
     legendState,
     labelMap = {},
     height,
+    datasource,
   }: {
     legendState?: Record<string, boolean>;
     height?: number;
+    datasource?: EchartsTimeseriesTestDatasource;
     labelMap?: Record<string, string[]>;
   } = {},
 ) => {
@@ -1305,6 +1310,7 @@ const getAverageOptions = (
       ...formData,
     },
     height,
+    datasource,
     queriesData: [
       createTestQueryData(rows, {
         colnames,
@@ -1571,4 +1577,50 @@ test('the plot leaves room for the whole average label beside it', () => {
   expect(getRight(true) - getRight(false)).toBeGreaterThanOrEqual(
     measureTextWidth('$3,230,275.00', supersetTheme),
   );
+});
+
+test('average line ignores a renamed series hidden from the legend', () => {
+  const markLine = getAverageLine(
+    [
+      { month: 'Jan', 'sales, East': 10, 'sales, West': 100 },
+      { month: 'Feb', 'sales, East': 20, 'sales, West': 200 },
+    ],
+    { groupby: ['region'] },
+    {
+      // the legend uses the verbose name while the data keys keep the raw one
+      legendState: { 'Total sales, East': true, 'Total sales, West': false },
+      labelMap: {
+        'sales, East': ['sales', 'East'],
+        'sales, West': ['sales', 'West'],
+      },
+      datasource: { verboseMap: { sales: 'Total sales' } },
+    },
+  );
+
+  expect(markLine.data).toEqual([{ yAxis: 15 }]);
+});
+
+test('average line is not drawn when every series is hidden from the legend', () => {
+  expect(
+    getAverageLine(
+      salesByMonthAndRegion,
+      { groupby: ['region'] },
+      { legendState: { East: false, West: false } },
+    ),
+  ).toBeUndefined();
+});
+
+test('average label uses the currency format of the metric', () => {
+  const { label } = getAverageLine(
+    salesByMonth,
+    {},
+    {
+      datasource: {
+        columnFormats: { sales: ',.2f' },
+        currencyFormats: { sales: { symbol: 'USD', symbolPosition: 'prefix' } },
+      },
+    },
+  );
+
+  expect(label.formatter).toBe('Average: $ 300.00');
 });

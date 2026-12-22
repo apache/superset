@@ -477,8 +477,7 @@ test('minimum interval controls follow the bar orientation', () => {
 });
 
 test('average line is opt-in', () => {
-  const control: any = getControl('show_average_line');
-  expect(control.config.type).toBe('CheckboxControl');
-  expect(control.config.default).toBe(false);
-  expect(control.config.renderTrigger).toBe(true);
+  expect(getControl('show_average_line')).toMatchObject({
+    config: { type: 'CheckboxControl', default: false, renderTrigger: true },
+  });
 });
