@@ -58,13 +58,16 @@ from superset.mcp_service.chart.validation.dataset_validator import (
     temporal_filter_storage_format,
 )
 from superset.mcp_service.common.result_evidence import (
+    capped_limit_warnings,
     describe_unapplied,
     drop_probe_row,
+    exclusive_end_warning,
     filter_statuses,
     probe_limits,
     resolve_truncation,
     strict_filter_error,
     string_list,
+    time_bounds_timezone,
     truncation_warning,
 )
 from superset.mcp_service.common.temporal_filter_values import (
@@ -114,6 +117,14 @@ _NO_SAVED_METRICS_HINT = (
     "metric names only (not ad-hoc expressions). Use execute_sql for "
     "ad-hoc aggregates, or add a saved metric to the dataset."
 )
+
+
+def _bounds_timezone(query_result: dict[str, Any]) -> dict[str, Any]:
+    """The timezone the engine's primary time bounds are expressed in."""
+    zone, naive = time_bounds_timezone(
+        query_result.get("from_dttm"), query_result.get("to_dttm")
+    )
+    return {"timezone": zone, "naive_time_bounds": naive}
 
 
 def _dttm_cols(dataset: Any) -> set[str]:
@@ -520,11 +531,12 @@ async def _query_dataset(  # noqa: C901
         # result was cut at row_limit. The server or response-validator cap can
         # absorb the probe row (or lower the limit), making completeness unknown.
         probe_limit, row_limit = probe_limits(request.row_limit)
-        if row_limit < request.row_limit:
-            warnings.append(
-                f"row_limit {request.row_limit} was capped to {row_limit} by the "
-                "server's maximum row limit."
-            )
+        warnings.extend(capped_limit_warnings(request.row_limit, row_limit))
+        # A range derived from the inclusive end_date ends the day after it.
+        if request.end_date is None and (
+            end_warning := exclusive_end_warning(request.time_range)
+        ):
+            warnings.append(end_warning)
         # TEMPORAL_RANGE is already in query_filters. Do not also set
         # QueryObject.time_range: relative ranges must keep from_dttm/to_dttm
         # in the cache key so rollovers re-execute. execute_tabular_query
@@ -630,6 +642,7 @@ async def _query_dataset(  # noqa: C901
             return QueryDatasetResponse(
                 from_dttm=query_result.get("from_dttm"),
                 to_dttm=query_result.get("to_dttm"),
+                **_bounds_timezone(query_result),
                 dataset_id=dataset.id,
                 dataset_name=dataset_name,
                 columns=columns_meta,
@@ -673,6 +686,7 @@ async def _query_dataset(  # noqa: C901
         return QueryDatasetResponse(
             from_dttm=query_result.get("from_dttm"),
             to_dttm=query_result.get("to_dttm"),
+            **_bounds_timezone(query_result),
             dataset_id=dataset.id,
             dataset_name=dataset_name,
             columns=columns_meta,

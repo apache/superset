@@ -17,6 +17,7 @@
 
 """Unit tests for the get_dashboard_data MCP tool."""
 
+from datetime import datetime
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock, Mock, patch
@@ -213,6 +214,9 @@ async def test_applies_filters_only_to_scoped_chart(mock_dao, mock_exec, mcp_ser
     gender = _chart_data(56, "Gender")
     # The engine's report for the scoped chart, as get_chart_data returns it.
     gender.filter_status = [FilterStatus(col="gender", op="IN", status="applied")]
+    gender.from_dttm = datetime(2024, 1, 1)
+    gender.to_dttm = datetime(2024, 2, 1)
+    gender.timezone, gender.naive_time_bounds = "UTC", True
     mock_exec.side_effect = [gender, _chart_data(99, "Age")]
     gender_filter = {"filters": [{"col": "gender", "op": "IN", "val": ["Female"]}]}
 
@@ -226,6 +230,12 @@ async def test_applies_filters_only_to_scoped_chart(mock_dao, mock_exec, mcp_ser
     assert by_id[56]["filter_status"] == [
         {"col": "gender", "op": "IN", "status": "applied", "reason": None}
     ]
+    # Each chart carries its own engine time bounds and their timezone.
+    assert by_id[56]["from_dttm"] == "2024-01-01T00:00:00"
+    assert by_id[56]["to_dttm"] == "2024-02-01T00:00:00"
+    assert by_id[56]["timezone"] == "UTC"
+    assert by_id[56]["naive_time_bounds"] is True
+    assert by_id[99]["from_dttm"] is None
     assert by_id[99]["filtered"] is False
     assert by_id[99]["filter_status"] == []
 

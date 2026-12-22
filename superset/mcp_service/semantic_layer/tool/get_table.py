@@ -55,11 +55,13 @@ from superset.mcp_service.common.result_evidence import (
     capped_limit_warnings,
     describe_unapplied,
     drop_probe_row,
+    exclusive_end_warning,
     filter_statuses,
     probe_limits,
     RequestedFilter,
     resolve_truncation,
     strict_filter_error,
+    time_bounds_timezone,
     truncation_warning,
 )
 from superset.mcp_service.privacy import (
@@ -608,6 +610,10 @@ def _build_response(
 ) -> GetTableResponse:
     """Format the query result into a GetTableResponse."""
     data = query_result.get("data", [])
+    zone, naive = time_bounds_timezone(
+        query_result.get("from_dttm"), query_result.get("to_dttm")
+    )
+    bounds: dict[str, Any] = {"timezone": zone, "naive_time_bounds": naive}
     evidence: dict[str, Any] = {}
     if completeness is not None:
         evidence = {
@@ -636,6 +642,7 @@ def _build_response(
         return GetTableResponse(
             from_dttm=query_result.get("from_dttm"),
             to_dttm=query_result.get("to_dttm"),
+            **bounds,
             columns=columns_meta,
             data=[],
             row_count=0,
@@ -666,6 +673,7 @@ def _build_response(
     return GetTableResponse(
         from_dttm=query_result.get("from_dttm"),
         to_dttm=query_result.get("to_dttm"),
+        **bounds,
         columns=columns_meta,
         data=data,
         row_count=len(data),
@@ -711,6 +719,21 @@ def _completeness(
         len(query_result.get("data") or []),
     )
     return _Completeness(row_limit, truncated, statuses)
+
+
+def _request_warnings(
+    request: GetTableRequest, resolved: _ResolvedDatasource, row_limit: int
+) -> list[str]:
+    """Caveats known before the query runs: a capped limit, an excluded end."""
+    warnings = list(resolved.warnings) + capped_limit_warnings(
+        request.row_limit, row_limit
+    )
+    # A range derived from the inclusive end_date ends the day after it.
+    if request.end_date is None and (
+        end_warning := exclusive_end_warning(request.time_range)
+    ):
+        warnings.append(end_warning)
+    return warnings
 
 
 async def _run_get_table_query(
@@ -765,9 +788,7 @@ async def _run_get_table_query(
 
     await ctx.report_progress(3, 5, "Building query")
     probe_limit, row_limit = probe_limits(request.row_limit)
-    warnings: list[str] = list(resolved.warnings) + capped_limit_warnings(
-        request.row_limit, row_limit
-    )
+    warnings: list[str] = _request_warnings(request, resolved, row_limit)
     query_dict = _build_query_dict(
         request, resolved.time_col, resolved.grain_column, limit=probe_limit
     )

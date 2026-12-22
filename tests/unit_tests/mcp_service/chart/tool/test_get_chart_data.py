@@ -3895,6 +3895,24 @@ class TestSavedChartExtraFormDataFilters:
                 "reason": None,
             },
         ]
+        # The chart reports the engine's bounds and the zone they are in.
+        assert data["from_dttm"] == "2024-01-01T00:00:00"
+        assert data["to_dttm"] == "2024-02-01T00:00:00"
+        assert data["naive_time_bounds"] is True
+        assert data["timezone"] == datetime.now().astimezone().tzname()
+
+    @pytest.mark.asyncio
+    async def test_extra_range_ending_on_month_end_warns_the_day_is_excluded(
+        self, mcp_server: Any, mock_auth: Any
+    ) -> None:
+        _, result = await self._run(
+            {"time_range": "2024-01-01 : 2024-01-31"},
+            mcp_server,
+            command_result=self._engine_report(bounds=True),
+        )
+        data = json.loads(result.content[0].text)
+
+        assert any("excludes its end" in insight for insight in data["insights"])
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize("strict", [False, True])

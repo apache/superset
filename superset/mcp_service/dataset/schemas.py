@@ -21,7 +21,7 @@ Pydantic schemas for dataset-related responses
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from typing import Annotated, Any, Dict, List, Literal
 from uuid import UUID
 
@@ -52,15 +52,20 @@ from superset.mcp_service.common.cache_schemas import (
 )
 from superset.mcp_service.common.evidence_schemas import (
     FilterStatus,
+    NAIVE_TIME_BOUNDS_DESCRIPTION,
     STRICT_FILTERS_DESCRIPTION,
+    TIMEZONE_DESCRIPTION,
 )
 from superset.mcp_service.common.pagination_schemas import (
     PaginatedListRequest,
     PaginatedResponse,
 )
 from superset.mcp_service.common.time_range_validation import (
+    calendar_dates_to_time_range,
+    END_DATE_DESCRIPTION,
     EXPLICIT_RANGE_EXAMPLE,
     normalize_time_grain,
+    START_DATE_DESCRIPTION,
     validate_time_range,
 )
 from superset.mcp_service.privacy import (
@@ -1683,10 +1688,13 @@ class QueryDatasetRequest(QueryCacheControl):
             "Time range filter. Use Superset relative shorthands like "
             "'Last 7 days', 'Last month', 'Last year', 'Last quarter', "
             "'Current week', 'previous calendar year', or an ISO-8601 range "
-            f"like {EXPLICIT_RANGE_EXAMPLE}. Requires a temporal column "
-            "on the dataset. '[year]'-style shorthands mean 'Last <unit>'."
+            f"like {EXPLICIT_RANGE_EXAMPLE}; for calendar dates use start_date "
+            "and end_date instead. Requires a temporal column on the dataset. "
+            "'[year]'-style shorthands mean 'Last <unit>'."
         ),
     )
+    start_date: date | None = Field(default=None, description=START_DATE_DESCRIPTION)
+    end_date: date | None = Field(default=None, description=END_DATE_DESCRIPTION)
     time_column: str | None = Field(
         default=None,
         description=(
@@ -1729,6 +1737,14 @@ class QueryDatasetRequest(QueryCacheControl):
     def _normalize_time_grain(cls, value: str | None) -> str | None:
         """Normalize grain names while leaving durations for dataset validation."""
         return normalize_time_grain(value)
+
+    @model_validator(mode="after")
+    def _apply_calendar_dates(self) -> "QueryDatasetRequest":
+        """Turn inclusive start_date/end_date into a half-open time_range."""
+        self.time_range = calendar_dates_to_time_range(
+            self.time_range, self.start_date, self.end_date
+        )
+        return self
 
     @model_validator(mode="after")
     def validate_metrics_or_columns(self) -> "QueryDatasetRequest":
@@ -1784,6 +1800,10 @@ class QueryDatasetResponse(BaseModel):
             "On cache hits, these are current-request bounds; cached rows can reflect "
             "an earlier relative range. Check cache_status.cache_hit."
         ),
+    )
+    timezone: str | None = Field(None, description=TIMEZONE_DESCRIPTION)
+    naive_time_bounds: bool | None = Field(
+        None, description=NAIVE_TIME_BOUNDS_DESCRIPTION
     )
     summary: str = Field("", description="Human-readable summary of the results")
     performance: PerformanceMetadata | None = Field(

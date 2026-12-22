@@ -95,9 +95,11 @@ from superset.mcp_service.common.result_evidence import (
     combine_truncation,
     describe_unapplied,
     drop_probe_rows,
+    exclusive_end_warning,
     probe_limits,
     resolve_truncation,
     strict_filter_error,
+    time_bounds_timezone,
 )
 from superset.mcp_service.utils.cache_utils import get_cache_status_from_result
 from superset.mcp_service.utils.oauth2_utils import (
@@ -593,7 +595,7 @@ def _with_query_post_processing(
     query_results: list[dict[str, Any]] | None = None,
     slice_limit: int | None = None,
     probes: dict[int, "_RowProbe"] | None = None,
-    filter_status: list[FilterStatus] | None = None,
+    evidence: "_RequestEvidence | None" = None,
 ) -> ChartData | ChartError:
     """Carry each executed query's operations to the composed dashboard summary.
 
@@ -607,9 +609,17 @@ def _with_query_post_processing(
     if not isinstance(response, ChartData):
         return response
     probes = probes or {}
-    if filter_status:
-        response.filter_status = list(filter_status)
-        response.insights.extend(describe_unapplied(filter_status))
+    if evidence is not None:
+        response.filter_status = list(evidence.filter_status)
+        response.insights.extend(describe_unapplied(evidence.filter_status))
+        response.insights.extend(evidence.notes)
+    if query_results and isinstance(query_results[0], dict):
+        first = query_results[0]
+        response.from_dttm = _as_bound(first.get("from_dttm"))
+        response.to_dttm = _as_bound(first.get("to_dttm"))
+        response.timezone, response.naive_time_bounds = time_bounds_timezone(
+            first.get("from_dttm"), first.get("to_dttm")
+        )
     queries = getattr(query_context, "queries", None) or []
     response._query_post_processing = [
         [
@@ -676,6 +686,40 @@ def _with_query_post_processing(
             "is cut. Re-read with a higher limit before ranking or narrowing."
         )
     return response
+
+
+def _as_bound(value: Any) -> dt.datetime | None:
+    """A time bound from the engine payload, which may arrive as ISO text."""
+    if isinstance(value, dt.datetime):
+        return value
+    if isinstance(value, str):
+        try:
+            return dt.datetime.fromisoformat(value.replace("Z", "+00:00"))
+        except ValueError:
+            return None
+    return None
+
+
+class _RequestEvidence(NamedTuple):
+    """Engine filter status and caveats for a chart request's extra filters."""
+
+    filter_status: list[FilterStatus]
+    notes: list[str]
+
+
+def _request_evidence(request: GetChartDataRequest, result: Any) -> _RequestEvidence:
+    queries = dict.get(result, "queries") if type(result) is dict else None
+    extra = request.extra_form_data or {}
+    time_range = extra.get("time_range")
+    end_warning = exclusive_end_warning(
+        time_range if isinstance(time_range, str) else None
+    )
+    return _RequestEvidence(
+        chart_filter_statuses(
+            request.extra_form_data, queries if type(queries) is list else []
+        ),
+        [end_warning] if end_warning else [],
+    )
 
 
 class _RowProbe(NamedTuple):
@@ -1464,10 +1508,10 @@ async def _get_chart_data(  # noqa: C901
                     error=f"Unknown dataset column(s) in filters: {rejected_columns}",
                     error_type="ValidationError",
                 )
-            statuses = chart_filter_statuses(
-                request.extra_form_data, result.get("queries") or []
-            )
-            if request.strict_filters and (refusal := strict_filter_error(statuses)):
+            statuses = _request_evidence(request, result)
+            if request.strict_filters and (
+                refusal := strict_filter_error(statuses.filter_status)
+            ):
                 await ctx.warning("Strict filter check failed")
                 return ChartError(error=refusal, error_type="FilterNotApplied")
 
@@ -1895,10 +1939,10 @@ async def _query_from_form_data(  # noqa: C901
                 error=f"Unknown dataset column(s) in filters: {rejected_columns}",
                 error_type="ValidationError",
             )
-        statuses = chart_filter_statuses(
-            request.extra_form_data, result.get("queries") or []
-        )
-        if request.strict_filters and (refusal := strict_filter_error(statuses)):
+        statuses = _request_evidence(request, result)
+        if request.strict_filters and (
+            refusal := strict_filter_error(statuses.filter_status)
+        ):
             await ctx.warning("Strict filter check failed")
             return ChartError(error=refusal, error_type="FilterNotApplied")
 

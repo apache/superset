@@ -124,7 +124,13 @@ from superset.mcp_service.common.cache_schemas import (
     EditedByMeMixin,
     MetadataCacheControl,
 )
-from superset.mcp_service.common.evidence_schemas import FilterStatus
+from superset.mcp_service.common.evidence_schemas import (
+    FilterStatus,
+    FROM_DTTM_DESCRIPTION,
+    NAIVE_TIME_BOUNDS_DESCRIPTION,
+    TIMEZONE_DESCRIPTION,
+    TO_DTTM_DESCRIPTION,
+)
 from superset.mcp_service.common.pagination_schemas import (
     PaginatedListRequest,
     PaginatedResponse,
@@ -4495,6 +4501,12 @@ class DashboardChartData(BaseModel):
     filter_status: list[FilterStatus] = Field(
         default_factory=list,
         description="Engine status of each of this chart's applied_filters",
+    )
+    from_dttm: datetime | None = Field(None, description=FROM_DTTM_DESCRIPTION)
+    to_dttm: datetime | None = Field(None, description=TO_DTTM_DESCRIPTION)
+    timezone: str | None = Field(None, description=TIMEZONE_DESCRIPTION)
+    naive_time_bounds: bool | None = Field(
+        None, description=NAIVE_TIME_BOUNDS_DESCRIPTION
     )
     ignored_extra_form_data_keys: list[str] = Field(
         default_factory=list,

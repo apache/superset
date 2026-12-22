@@ -400,3 +400,77 @@ def chart_filter_statuses(
         else status
         for status in statuses
     ]
+
+
+# --------------------------------------------------------------------------
+# Time bounds
+# --------------------------------------------------------------------------
+
+
+def server_timezone_name() -> str:
+    """Name of the timezone the server clock resolves relative ranges in."""
+    from datetime import datetime
+
+    return datetime.now().astimezone().tzname() or "UTC"
+
+
+def _as_datetime(value: Any) -> Any:
+    from datetime import datetime
+
+    if isinstance(value, str):
+        try:
+            return datetime.fromisoformat(value.replace("Z", "+00:00"))
+        except ValueError:
+            return None
+    return value if isinstance(value, datetime) else None
+
+
+def time_bounds_timezone(
+    from_dttm: Any, to_dttm: Any
+) -> tuple[str | None, bool | None]:
+    """Return ``(timezone, naive)`` describing a result's primary time bounds.
+
+    Aware bounds name their own zone. Naive bounds carry no offset: Superset
+    resolves relative ranges on the server clock (named here) and compares
+    the bounds with column values as wall-clock literals, with no conversion.
+    ``(None, None)`` when the result has no time bounds.
+    """
+    bounds = [_as_datetime(value) for value in (from_dttm, to_dttm)]
+    present = [value for value in bounds if value is not None]
+    if not present:
+        return None, None
+    for value in present:
+        if value.utcoffset() is not None:
+            return value.tzname() or str(value.utcoffset()), False
+    return server_timezone_name(), True
+
+
+def exclusive_end_warning(time_range: str | None) -> str | None:
+    """Warn when an explicit range ends on the last day of a month.
+
+    ``'<start> : <end>'`` excludes its end, so ``'2026-03-01 : 2026-03-31'``
+    drops March 31. A report period written that way almost always meant to
+    include the end day.
+    """
+    import re
+    from datetime import date, timedelta
+
+    if not time_range or " : " not in time_range:
+        return None
+    end = time_range.split(" : ", 1)[1].strip()
+    match = re.fullmatch(r"(\d{4})-(\d{2})-(\d{2})(?:[T ]00:00(?::00)?)?", end)
+    if match is None:
+        return None
+    try:
+        end_day = date(*(int(part) for part in match.groups()))
+    except ValueError:
+        return None
+    if (end_day + timedelta(days=1)).day != 1:
+        return None
+    day_after = (end_day + timedelta(days=1)).isoformat()
+    return (
+        f"time_range '{time_range}' excludes its end, so rows on "
+        f"{end_day.isoformat()} are not included. For a period through "
+        f"{end_day.isoformat()}, pass start_date/end_date (end_date is "
+        f"inclusive) or end the range at {day_after}."
+    )

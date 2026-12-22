@@ -30,7 +30,9 @@ from superset.mcp_service.common.cache_schemas import CacheStatus
 from superset.mcp_service.common.error_schemas import MCPBaseError
 from superset.mcp_service.common.evidence_schemas import (
     FilterStatus,
+    NAIVE_TIME_BOUNDS_DESCRIPTION,
     STRICT_FILTERS_DESCRIPTION,
+    TIMEZONE_DESCRIPTION,
 )
 from superset.mcp_service.common.time_range_validation import (
     calendar_dates_to_time_range,
@@ -449,6 +451,10 @@ class GetTableResponse(BaseModel):
             "On cache hits, these are current-request bounds; cached rows can reflect "
             "an earlier relative range. Check cache_status.cache_hit."
         ),
+    )
+    timezone: str | None = Field(None, description=TIMEZONE_DESCRIPTION)
+    naive_time_bounds: bool | None = Field(
+        None, description=NAIVE_TIME_BOUNDS_DESCRIPTION
     )
     summary: str
     source: Literal["builtin", "external"]

@@ -196,6 +196,10 @@ def _summarize_chart_data(
         # left unresolved does not make the chart filtered.
         filtered=any(status.status == "applied" for status in result.filter_status),
         filter_status=result.filter_status,
+        from_dttm=result.from_dttm,
+        to_dttm=result.to_dttm,
+        timezone=result.timezone,
+        naive_time_bounds=result.naive_time_bounds,
         ignored_extra_form_data_keys=result.ignored_extra_form_data_keys,
     )
 

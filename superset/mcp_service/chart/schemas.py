@@ -65,7 +65,11 @@ from superset.mcp_service.common.cache_schemas import (
 from superset.mcp_service.common.error_schemas import ChartGenerationError, MCPBaseError
 from superset.mcp_service.common.evidence_schemas import (
     FilterStatus,
+    FROM_DTTM_DESCRIPTION,
+    NAIVE_TIME_BOUNDS_DESCRIPTION,
     STRICT_FILTERS_DESCRIPTION,
+    TIMEZONE_DESCRIPTION,
+    TO_DTTM_DESCRIPTION,
 )
 from superset.mcp_service.common.pagination_schemas import (
     PaginatedListRequest,
@@ -7351,6 +7355,12 @@ class ChartData(BaseModel):
             "Engine status of each extra_form_data filter, in order; time_range "
             "is reported as __time_range"
         ),
+    )
+    from_dttm: datetime | None = Field(None, description=FROM_DTTM_DESCRIPTION)
+    to_dttm: datetime | None = Field(None, description=TO_DTTM_DESCRIPTION)
+    timezone: str | None = Field(None, description=TIMEZONE_DESCRIPTION)
+    naive_time_bounds: bool | None = Field(
+        None, description=NAIVE_TIME_BOUNDS_DESCRIPTION
     )
 
     data_freshness: datetime | None = Field(description="When data was last updated")

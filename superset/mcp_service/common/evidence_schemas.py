@@ -48,3 +48,21 @@ STRICT_FILTERS_DESCRIPTION = (
     "If true, return a FilterNotApplied error instead of rows unless the "
     "engine applied every filter. Use for reporting."
 )
+
+TIMEZONE_DESCRIPTION = (
+    "Timezone of from_dttm/to_dttm. For naive bounds (naive_time_bounds=true) "
+    "this is the server clock relative ranges were resolved on; null when the "
+    "result has no time bounds."
+)
+NAIVE_TIME_BOUNDS_DESCRIPTION = (
+    "True when from_dttm/to_dttm carry no UTC offset: they are compared with "
+    "column values as wall-clock literals, with no timezone conversion."
+)
+FROM_DTTM_DESCRIPTION = (
+    "Resolved inclusive start of the query engine's primary time range; null "
+    "when there is no lower bound. See timezone and naive_time_bounds."
+)
+TO_DTTM_DESCRIPTION = (
+    "Resolved exclusive end of the query engine's primary time range; null "
+    "when there is no upper bound. Rows at to_dttm are not included."
+)
