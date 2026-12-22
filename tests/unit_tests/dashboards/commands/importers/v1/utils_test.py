@@ -131,6 +131,28 @@ def test_update_id_refs_position_node_missing_type(  # pylint: disable=invalid-n
     assert fixed["position"]["MALFORMED_META1"]["meta"] == "not-a-dict"
 
 
+def test_build_uuid_to_id_map_skips_entries_without_type() -> None:
+    """
+    Position entries without a "type" key (e.g. the root grid/ROOT_ID entries
+    in some exports) should be skipped rather than raising a KeyError.
+    """
+    from superset.commands.dashboard.importers.v1.utils import build_uuid_to_id_map
+
+    position = {
+        "ROOT_ID": {
+            "children": ["GRID_ID"],
+            "id": "ROOT_ID",
+            # no "type" key here
+        },
+        "CHART-1": {
+            "type": "CHART",
+            "meta": {"uuid": "uuid-1", "chartId": 1},
+        },
+    }
+
+    assert build_uuid_to_id_map(position) == {"uuid-1": 1}
+
+
 def test_update_id_refs_timed_refresh_immune_slices_missing(  # pylint: disable=invalid-name
     app_context: None,
 ):
