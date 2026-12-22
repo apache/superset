@@ -119,7 +119,11 @@ def update_id_refs(  # pylint: disable=too-many-locals  # noqa: C901
     id_map = {
         old_id: chart_ids[uuid] for uuid, old_id in old_ids.items() if uuid in chart_ids
     }
-    uuid_to_new_id = {uuid: chart_ids[uuid] for uuid in old_ids if uuid in chart_ids}
+    uuid_to_new_id = {
+        uuid: chart_ids[uuid]
+        for uuid in find_chart_uuids(fixed["position"])
+        if uuid in chart_ids
+    }
 
     # fix metadata
     metadata = fixed.get("metadata", {})
