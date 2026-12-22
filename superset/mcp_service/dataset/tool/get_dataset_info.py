@@ -187,6 +187,10 @@ async def get_dataset_info(
             result = tool.run_tool(request.identifier)
 
         if isinstance(result, DatasetInfo):
+            # Counted from the full dataset, before field selection or the
+            # response size guard can cut either list.
+            result.total_column_count = len(result.columns)
+            result.total_metric_count = len(result.metrics)
             await ctx.info(
                 "Dataset information retrieved successfully: "
                 "dataset_id=%s, table_name=%s, columns_count=%s, metrics_count=%s"

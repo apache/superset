@@ -896,6 +896,13 @@ class DashboardInfo(BaseModel):
     )
 
     # Structured filter information extracted from json_metadata
+    native_filter_count: int | None = Field(
+        None,
+        description=(
+            "Number of native filters the dashboard defines; compare with "
+            "len(native_filters) to detect a cut list"
+        ),
+    )
     native_filters: List[NativeFilterSummary] = Field(
         default_factory=list,
         description=(
@@ -988,13 +995,20 @@ class DashboardInfo(BaseModel):
         """
         # Get full serialization
         data = filter_user_directory_fields(serializer(self))
+        # Only the dashboard info builders count filters; elsewhere omit it.
+        if data.get("native_filter_count") is None:
+            data.pop("native_filter_count", None)
 
         # Check if we have a context with select_columns
         if info.context and isinstance(info.context, dict):
             select_columns = info.context.get("select_columns")
             if select_columns:
+                selected = set(select_columns)
+                # The count travels with the list it describes.
+                if "native_filters" in selected:
+                    selected.add("native_filter_count")
                 # Filter to only requested fields
-                return {k: v for k, v in data.items() if k in select_columns}
+                return {k: v for k, v in data.items() if k in selected}
 
         return data
 
@@ -2695,10 +2709,13 @@ def dashboard_serializer(dashboard: "Dashboard") -> DashboardInfo:
         created_on_humanized=dashboard.created_on_humanized,
         changed_on_humanized=dashboard.changed_on_humanized,
         chart_count=len(dashboard.slices) if dashboard.slices else 0,
-        native_filters=_extract_native_filters(
-            json_metadata_str,
-            include_data_model_metadata=include_data_model_metadata,
+        native_filters=(
+            native_filters := _extract_native_filters(
+                json_metadata_str,
+                include_data_model_metadata=include_data_model_metadata,
+            )
         ),
+        native_filter_count=len(native_filters),
         cross_filters_enabled=_extract_cross_filters_enabled(json_metadata_str),
         omitted_fields=_build_omitted_fields(
             json_metadata_str,
@@ -2765,10 +2782,13 @@ def serialize_dashboard_object(dashboard: Any) -> DashboardInfo:
         certified_by=getattr(dashboard, "certified_by", None),
         certification_details=getattr(dashboard, "certification_details", None),
         deleted_at=getattr(dashboard, "deleted_at", None),
-        native_filters=_extract_native_filters(
-            json_metadata_str,
-            include_data_model_metadata=include_data_model_metadata,
+        native_filters=(
+            native_filters := _extract_native_filters(
+                json_metadata_str,
+                include_data_model_metadata=include_data_model_metadata,
+            )
         ),
+        native_filter_count=len(native_filters),
         cross_filters_enabled=_extract_cross_filters_enabled(json_metadata_str),
         omitted_fields=_build_omitted_fields(json_metadata_str, position_json_str),
         is_managed_externally=getattr(dashboard, "is_managed_externally", None),

@@ -576,9 +576,123 @@ INFO_TOOLS = frozenset(
         "get_chart_info",
         "get_dataset_info",
         "get_dashboard_info",
+        "get_dashboard_layout",
         "get_instance_info",
     }
 )
+
+# Info tools that accept ``identifier`` and ``select_columns``: a cut list
+# can be re-read on its own.
+_SELECTABLE_INFO_TOOLS = frozenset(
+    {"get_chart_info", "get_dataset_info", "get_dashboard_info"}
+)
+_CONTINUATION_PAGE_SIZE = 100
+_EMPTY_PAGE_RETRY_LIMIT = 10
+_DASHBOARD_CHART_TOOLS = frozenset({"get_dashboard_info", "get_dashboard_layout"})
+
+
+def _request_arguments(params: Dict[str, Any] | None) -> Dict[str, Any]:
+    """The tool's own arguments, unwrapping ``{"request": {...}}``."""
+    from superset.utils import json
+
+    request: Any = (params or {}).get("request", params or {})
+    if isinstance(request, str):
+        try:
+            request = json.loads(request)
+        except (TypeError, ValueError):
+            request = {}
+    return request if isinstance(request, dict) else {}
+
+
+def _list_continuation(
+    tool_name: str,
+    field: str,
+    returned: int,
+    payload: Dict[str, Any],
+    params: Dict[str, Any] | None,
+) -> Dict[str, Any] | None:
+    """The tool call that returns the rest of a list the size guard cut."""
+    request = _request_arguments(params)
+    identifier = payload.get("id")
+    if identifier is None:
+        identifier = request.get("identifier")
+    if tool_name == "get_dataset_info" and field in {"columns", "metrics"}:
+        return {
+            "tool": "get_dataset_info",
+            "arguments": {
+                "identifier": identifier,
+                "discovery": {
+                    "section": field,
+                    "page": 1,
+                    "page_size": _CONTINUATION_PAGE_SIZE,
+                },
+            },
+        }
+    if field == "charts" and tool_name in {
+        "get_dashboard_info",
+        "get_dashboard_layout",
+    }:
+        return {
+            "tool": "list_charts",
+            "arguments": {
+                "filters": [{"col": "dashboards", "opr": "eq", "value": identifier}],
+                "page_size": _CONTINUATION_PAGE_SIZE,
+            },
+        }
+    if tool_name == "get_dashboard_layout":
+        if field == "components":
+            offset = request.get("components_offset")
+            return {
+                "tool": "get_dashboard_layout",
+                "arguments": {
+                    **request,
+                    "components_offset": (offset if isinstance(offset, int) else 0)
+                    + returned,
+                    # A page that fit nothing needs a smaller page, not a retry.
+                    "components_limit": returned or _EMPTY_PAGE_RETRY_LIMIT,
+                },
+            }
+        if field in {"tabs", "tab_tree"}:
+            return {
+                "tool": "get_dashboard_layout",
+                "arguments": {"identifier": identifier, "tabs_only": True},
+            }
+    if tool_name in _SELECTABLE_INFO_TOOLS and identifier is not None:
+        return {
+            "tool": tool_name,
+            "arguments": {"identifier": identifier, "select_columns": [field]},
+        }
+    return None
+
+
+def describe_truncated_lists(
+    tool_name: str,
+    original: Dict[str, Any],
+    truncated: Dict[str, Any],
+    params: Dict[str, Any] | None = None,
+) -> Dict[str, Dict[str, Any]]:
+    """Report each top-level list the size guard cut, and how to read the rest.
+
+    ``original`` is the payload before truncation. Each entry gives the items
+    returned, the items the payload had, and a ``continuation`` tool call
+    (``{"tool": ..., "arguments": ...}``) or null when no tool can page it.
+    """
+    report: Dict[str, Dict[str, Any]] = {}
+    for field, value in original.items():
+        kept = truncated.get(field)
+        if not isinstance(value, list) or not isinstance(kept, list):
+            continue
+        if len(kept) >= len(value):
+            continue
+        report[field] = {
+            "returned": len(kept),
+            "total": len(value),
+            "continuation": _list_continuation(
+                tool_name, field, len(kept), original, params
+            ),
+        }
+    return report
+
 
 # Data-query tools that return tabular results.  When the response exceeds the
 # byte limit, these tools are truncated by dropping tail rows rather than

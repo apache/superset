@@ -1564,9 +1564,7 @@ async def test_layout_named_chart_component_pages_size_guard(
 async def test_layout_component_overflow_names_include_components(
     mcp_server: FastMCP, scope: dict[str, bool]
 ) -> None:
-    """An overflowing opt-in page suggests dropping the flag or reducing its cap."""
-    from fastmcp.exceptions import ToolError
-
+    """An overflowing page is truncated and names how to read the cut lists."""
     from superset.mcp_service.middleware import ResponseSizeGuardMiddleware
 
     position = json.loads(_simple_layout())
@@ -1588,16 +1586,30 @@ async def test_layout_component_overflow_names_include_components(
                 "get_dashboard_layout", {"request": {"identifier": 1, **scope}}
             )
             assert len(json.loads(baseline.content[0].text)["charts"]) == 1
-            with pytest.raises(ToolError) as error:
-                await client.call_tool(
-                    "get_dashboard_layout",
-                    {"request": {"identifier": 1, "include_components": True, **scope}},
-                )
-    message = str(error.value)
-    assert "include_components=false" in message
-    assert "components_limit" in message
-    if "list_charts" in message:
-        assert message.index("include_components") < message.index("list_charts")
+            result = await client.call_tool(
+                "get_dashboard_layout",
+                {"request": {"identifier": 1, "include_components": True, **scope}},
+            )
+    data = json.loads(result.content[0].text)
+    assert result.structured_content == data
+    assert data["_response_truncated"] is True
+    assert data["components_total"] == 2
+    components = data["_truncated_lists"]["components"]
+    assert components["total"] == 2
+    assert components["returned"] == len(data["components"])
+    assert components["continuation"] == {
+        "tool": "get_dashboard_layout",
+        "arguments": {
+            "identifier": 1,
+            "include_components": True,
+            **scope,
+            "components_offset": len(data["components"]),
+            "components_limit": len(data["components"]) or 10,
+        },
+    }
+    charts = data["_truncated_lists"]["charts"]
+    assert charts["total"] == 1
+    assert charts["continuation"]["tool"] == "list_charts"
 
 
 @pytest.mark.asyncio

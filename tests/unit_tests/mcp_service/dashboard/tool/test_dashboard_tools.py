@@ -400,6 +400,10 @@ async def test_get_dashboard_info_success(
         assert result.structured_content["url"].endswith("/dashboard/1")
         assert result.structured_content["uuid"] == "dashboard-uuid-1"
         assert result.structured_content["native_filters"][0]["id"] == "native-filter-1"
+        # The count lets a client detect a native_filters list the size guard cut.
+        assert result.structured_content["native_filter_count"] == len(
+            result.structured_content["native_filters"]
+        )
         assert result.structured_content["native_filters"][0]["name"] == _wrapped(
             "Region Filter"
         )

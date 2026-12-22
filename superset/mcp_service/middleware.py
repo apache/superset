@@ -80,6 +80,7 @@ from superset.mcp_service.utils.response_size_utils import (
     COMMITTED_WRITE_TOOLS,
     CommittedWriteSpec,
     DATA_QUERY_TOOLS,
+    describe_truncated_lists,
     finalize_dashboard_filter_values_response,
     format_size_limit_error,
     get_response_size_bytes,
@@ -1667,8 +1668,22 @@ class ResponseSizeGuardMiddleware(Middleware):
         from superset.utils.json import dumps as json_dumps
 
         text = json_dumps(payload)
+        # A tool with an output schema must return structured content, or the
+        # client rejects the result. Keep the original's shape, including the
+        # {"result": ...} wrapper FastMCP uses for non-object return types.
+        structured: dict[str, Any] | None = None
+        original_structured = (
+            original.structured_content if isinstance(original, ToolResult) else None
+        )
+        if isinstance(original_structured, dict):
+            structured = (
+                {"result": payload}
+                if set(original_structured) == {"result"}
+                else payload
+            )
         return ToolResult(
             content=[TextContent(type="text", text=text)],
+            structured_content=structured,
             meta=original.meta if isinstance(original, ToolResult) else None,
         )
 
@@ -1678,6 +1693,7 @@ class ResponseSizeGuardMiddleware(Middleware):
         response: Any,
         actual_bytes: int,
         protected_keys: frozenset[str] = frozenset(),
+        params: dict[str, Any] | None = None,
     ) -> Any | None:
         """Attempt to dynamically truncate an info tool response to fit the limit.
 
@@ -1772,12 +1788,31 @@ class ResponseSizeGuardMiddleware(Middleware):
         if isinstance(truncated, dict):
             truncated["_response_truncated"] = True
             truncated["_truncation_notes"] = notes
+            if isinstance(truncation_target, dict):
+                self._report_truncated_lists(
+                    tool_name, truncation_target, truncated, params
+                )
 
         # Re-wrap into ToolResult if we unwrapped one
         if extracted is not None and isinstance(truncated, dict):
             return self._rewrap_as_tool_result(truncated, response)
 
         return truncated
+
+    @staticmethod
+    def _report_truncated_lists(
+        tool_name: str,
+        original: dict[str, Any],
+        truncated: dict[str, Any],
+        params: dict[str, Any] | None,
+    ) -> None:
+        """Name each cut list, its counts and how to read the rest."""
+        if lists := describe_truncated_lists(tool_name, original, truncated, params):
+            truncated["_truncated_lists"] = lists
+            for field in lists:
+                # e.g. get_dataset_info's columns_truncated / metrics_truncated
+                if isinstance(truncated.get(f"{field}_truncated"), bool):
+                    truncated[f"{field}_truncated"] = True
 
     def _try_truncate_data_query_response(
         self,
@@ -2173,7 +2208,11 @@ class ResponseSizeGuardMiddleware(Middleware):
             spec = COMMITTED_WRITE_SPECS.get(tool_name)
             protected_keys = spec.identifying_fields if spec else frozenset()
             truncated = self._try_truncate_info_response(
-                tool_name, response, actual_bytes, protected_keys=protected_keys
+                tool_name,
+                response,
+                actual_bytes,
+                protected_keys=protected_keys,
+                params=params,
             )
             if truncated is not None:
                 return truncated

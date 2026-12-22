@@ -186,6 +186,13 @@ class SqlMetricInfo(BaseModel):
     d3format: str | None = Field(None, description="D3 format string")
 
 
+# Count and truncation fields reported alongside each member list.
+_MEMBER_COUNT_FIELDS: Dict[str, tuple[str, ...]] = {
+    "columns": ("total_column_count", "columns_truncated"),
+    "metrics": ("total_metric_count", "metrics_truncated"),
+}
+
+
 class DatasetInfo(BaseModel):
     id: int | None = Field(None, description="Dataset ID")
     table_name: str | None = Field(None, description="Table name")
@@ -256,6 +263,34 @@ class DatasetInfo(BaseModel):
     is_favorite: bool | None = Field(
         None, description="Whether this dataset is favorited by the current user"
     )
+    total_column_count: int | None = Field(
+        None,
+        description=(
+            "Number of columns the dataset has; compare with len(columns) and "
+            "columns_truncated"
+        ),
+    )
+    total_metric_count: int | None = Field(
+        None,
+        description=(
+            "Number of saved metrics the dataset has; compare with len(metrics) "
+            "and metrics_truncated"
+        ),
+    )
+    columns_truncated: bool = Field(
+        False,
+        description=(
+            "True when the response size guard returned fewer columns than "
+            "total_column_count; _truncated_lists names how to page the rest"
+        ),
+    )
+    metrics_truncated: bool = Field(
+        False,
+        description=(
+            "True when the response size guard returned fewer metrics than "
+            "total_metric_count; _truncated_lists names how to page the rest"
+        ),
+    )
     model_config = ConfigDict(
         from_attributes=True,
         ser_json_timedelta="iso8601",
@@ -277,12 +312,21 @@ class DatasetInfo(BaseModel):
         # but the DAO column and API convention is 'schema'
         if "schema_name" in data:
             data["schema"] = data.pop("schema_name")
+        # Only get_dataset_info counts members; elsewhere omit the fields.
+        for count, truncated in _MEMBER_COUNT_FIELDS.values():
+            if data.get(count) is None:
+                data.pop(count, None)
+                data.pop(truncated, None)
 
         # Check if we have a context with select_columns
         if info.context and isinstance(info.context, dict):
             select_columns = info.context.get("select_columns")
             if select_columns:
                 requested_fields = set(select_columns)
+                # The counts travel with the lists they describe.
+                for member, extras in _MEMBER_COUNT_FIELDS.items():
+                    if member in requested_fields:
+                        requested_fields.update(extras)
 
                 # Filter to only requested fields
                 return {k: v for k, v in data.items() if k in requested_fields}
