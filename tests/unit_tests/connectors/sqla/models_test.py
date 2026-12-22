@@ -336,8 +336,9 @@ def test_get_time_filter_parsed_varchar_bounds_with_hour_offset(
 @pytest.mark.parametrize(
     "python_date_format,start,end",
     [
-        # Day-level formats keep the day.
-        ("%d/%m/%Y", "2024-11-18 00:00:00.000000", "2024-12-18 00:00:00.000000"),
+        # Day-level formats round outward to whole days, so an end bound
+        # with a time of day keeps that day: 18 Dec 13:30 ends at 19 Dec.
+        ("%d/%m/%Y", "2024-11-18 00:00:00.000000", "2024-12-19 00:00:00.000000"),
         # Month-only formats parse to the 1st, so the bounds go to the 1st too,
         # as the text comparison of a ``%Y-%m`` column does.
         ("%m/%Y", "2024-11-01 00:00:00.000000", "2024-12-01 00:00:00.000000"),
