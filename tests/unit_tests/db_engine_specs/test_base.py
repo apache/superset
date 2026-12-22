@@ -3003,6 +3003,27 @@ def test_default_rls_method_is_subquery() -> None:
     assert BaseEngineSpec.rls_method == RLSMethod.AS_SUBQUERY
 
 
+def test_no_engine_without_subquery_support_uses_subquery_rls() -> None:
+    """
+    No engine that can't run an aliased sub-query uses the sub-query RLS method.
+
+    ``rls_method`` is a plain class attribute, so an engine spec that sets
+    ``allows_subqueries`` or ``allows_alias_in_select`` to ``False`` has to pick a
+    predicate method itself. This walks every engine spec, so a new engine can't
+    inherit the sub-query default by accident.
+    """
+    from superset.db_engine_specs import load_engine_specs
+
+    offenders = sorted(
+        spec.__name__
+        for spec in load_engine_specs()
+        if not (spec.allows_subqueries and spec.allows_alias_in_select)
+        and spec.get_rls_method() == RLSMethod.AS_SUBQUERY
+    )
+
+    assert offenders == []
+
+
 @pytest.mark.parametrize(
     "sql",
     ["", "   ", "-- a comment", "/* a comment */", ";"],
