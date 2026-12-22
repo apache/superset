@@ -212,6 +212,7 @@ class SecurityRestApi(BaseSupersetApi):
     @safe
     @statsd_metrics
     @permission_name("grant_guest_token")
+    @requires_json
     def guest_token(self) -> Response:
         """Get a guest token that can be used for auth in embedded Superset.
         ---
@@ -241,15 +242,7 @@ class SecurityRestApi(BaseSupersetApi):
               $ref: '#/components/responses/500'
         """
         try:
-            request_json = request.get_json(silent=True)
-            if request_json is None:
-                return self.response_400(
-                    message=(
-                        "Request is not JSON. Ensure the Content-Type header "
-                        "is set to 'application/json'."
-                    )
-                )
-            body = guest_token_create_schema.load(request_json)
+            body = guest_token_create_schema.load(request.json)
             self.appbuilder.sm.validate_guest_token_resources(
                 body["resources"], datasets=body.get("datasets")
             )

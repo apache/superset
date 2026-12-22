@@ -239,50 +239,59 @@ def _build_caching_settings(cache_config: Dict[str, Any]) -> Dict[str, Any]:
     """
     Build FastMCP caching settings from MCP_CACHE_CONFIG.
 
-    Maps our config format to FastMCP's settings objects:
-    - list_tools_ttl -> list_tools_settings
-    - list_resources_ttl -> list_resources_settings
-    - list_prompts_ttl -> list_prompts_settings
-    - read_resource_ttl -> read_resource_settings
-    - get_prompt_ttl -> get_prompt_settings
-    - call_tool_ttl + excluded_tools -> call_tool_settings
+    Maps our config format to FastMCP's middleware kwargs:
+    - <operation>_ttl and <operation>_enabled -> <operation>_settings, for
+      list_tools, list_resources, list_prompts, read_resource, get_prompt
+      and call_tool
+    - included_tools + excluded_tools -> call_tool_settings
+    - max_item_size -> max_item_size
 
-    TTL values are already integers (Python evaluates '60 * 5' at config load time).
+    Keys that are missing or None are left to FastMCP's defaults. An empty
+    included_tools turns tool-call caching off: FastMCP reads an empty
+    allowlist as "no allowlist", which would cache every tool instead.
+    Exclusions always win over included_tools.
 
     Args:
         cache_config: MCP_CACHE_CONFIG dict
 
     Returns:
-        Dict of settings kwargs for ResponseCachingMiddleware
+        Dict of kwargs for ResponseCachingMiddleware
     """
     settings: Dict[str, Any] = {}
+    if cache_config.get("max_item_size") is not None:
+        settings["max_item_size"] = cache_config["max_item_size"]
 
-    # List operations (default 5 min)
-    if "list_tools_ttl" in cache_config:
-        settings["list_tools_settings"] = {"ttl": cache_config["list_tools_ttl"]}
-    if "list_resources_ttl" in cache_config:
-        settings["list_resources_settings"] = {
-            "ttl": cache_config["list_resources_ttl"]
-        }
-    if "list_prompts_ttl" in cache_config:
-        settings["list_prompts_settings"] = {"ttl": cache_config["list_prompts_ttl"]}
+    for operation in (
+        "list_tools",
+        "list_resources",
+        "list_prompts",
+        "read_resource",
+        "get_prompt",
+        "call_tool",
+    ):
+        operation_settings: Dict[str, Any] = {}
+        ttl_key = f"{operation}_ttl"
+        enabled_key = f"{operation}_enabled"
+        if cache_config.get(ttl_key) is not None:
+            operation_settings["ttl"] = cache_config[ttl_key]
+        if cache_config.get(enabled_key) is not None:
+            operation_settings["enabled"] = bool(cache_config[enabled_key])
+        if operation_settings:
+            settings[f"{operation}_settings"] = operation_settings
 
-    # Individual item operations (default 1 hour)
-    if "read_resource_ttl" in cache_config:
-        settings["read_resource_settings"] = {"ttl": cache_config["read_resource_ttl"]}
-    if "get_prompt_ttl" in cache_config:
-        settings["get_prompt_settings"] = {"ttl": cache_config["get_prompt_ttl"]}
-
-    # Tool calls with exclusions
-    call_tool_settings: Dict[str, Any] = {}
-    if "call_tool_ttl" in cache_config:
-        call_tool_settings["ttl"] = cache_config["call_tool_ttl"]
+    call_tool_settings = settings.setdefault("call_tool_settings", {})
+    if (included_tools := cache_config.get("included_tools")) is not None:
+        if isinstance(included_tools, str):
+            included_tools = [included_tools]
+        if included_names := list(included_tools):
+            call_tool_settings["included_tools"] = included_names
+        else:
+            call_tool_settings["enabled"] = False
     excluded_tools = list(cache_config.get("excluded_tools") or [])
     excluded_tools.extend(
         name for name in sorted(ALWAYS_EXCLUDED_TOOLS) if name not in excluded_tools
     )
     call_tool_settings["excluded_tools"] = excluded_tools
-    settings["call_tool_settings"] = call_tool_settings
 
     return settings
 
