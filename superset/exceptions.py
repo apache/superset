@@ -217,6 +217,12 @@ class SupersetTemplateException(SupersetException):
     status = 422
 
 
+class SupersetTemplateEngineException(SupersetTemplateException):
+    """A failure inside the template engine itself rather than in the
+    template's own expressions. The subclass lets callers tell an engine
+    failure apart from a template error; it keeps the parent's status."""
+
+
 class SpatialException(SupersetException):
     pass
 
@@ -516,14 +522,29 @@ class OAuth2Error(SupersetErrorException):
 
 class OAuth2ProviderUnreachableError(OAuth2Error):
     """
-    Raised when the OAuth2 provider can't be reached during DB token refresh
-    (e.g. a dropped connection), as opposed to the provider rejecting the
-    request. This is environmental rather than a server bug, so unlike the
-    base ``OAuth2Error`` (whose 500 is an established contract for the token
-    exchange flow) this maps to a 4xx response.
+    Exception for when the OAuth2 provider can't be reached during a token refresh.
+
+    Network failures (connection resets, timeouts, provider 5xx responses) are an
+    upstream dependency problem rather than a Superset bug, and the stored refresh
+    token is still valid, so this maps to a 424 instead of a 500. Subclasses
+    ``OAuth2Error`` so existing handlers keep treating it as an OAuth2 failure.
     """
 
-    status = 400
+    status = 424
+
+    def __init__(self) -> None:
+        SupersetErrorException.__init__(
+            self,
+            SupersetError(
+                message=(
+                    "Unable to reach the OAuth2 provider to refresh the access "
+                    "token. Please try again later."
+                ),
+                error_type=SupersetErrorType.OAUTH2_REDIRECT_ERROR,
+                level=ErrorLevel.WARNING,
+                extra={"error": "OAuth2 provider unreachable"},
+            ),
+        )
 
 
 class OAuth2RejectedError(SupersetErrorException):

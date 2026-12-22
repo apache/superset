@@ -69,6 +69,12 @@ class HanaEngineSpec(PostgresBaseEngineSpec):
     }
 
     @classmethod
+    def epoch_to_dttm(cls) -> str:
+        # The inherited Postgres expression (`timestamp 'epoch'` plus an
+        # `interval` literal) is not valid HANA SQL.
+        return "ADD_SECONDS(TO_TIMESTAMP('1970-01-01 00:00:00'), {col})"
+
+    @classmethod
     def convert_dttm(
         cls, target_type: str, dttm: datetime, db_extra: Optional[dict[str, Any]] = None
     ) -> Optional[str]:

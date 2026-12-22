@@ -25,6 +25,7 @@ import type {
   CurrencyFormatter,
   Currency,
   DatasourceType,
+  DataRecord,
   DataRecordValue,
   JsonObject,
   JsonValue,
@@ -156,6 +157,7 @@ export interface PartitionFilterMapping {
 }
 
 export interface ControlPanelState {
+  compatibility?: import('./utils/semanticGrainChoices').SemanticGrainState['compatibility'];
   slice: {
     slice_id: number;
   };
@@ -192,7 +194,7 @@ export type ExtraControlProps = {
   value?: JsonValue;
 } & AnyDict;
 
-// Ref:superset-frontend/src/explore/store.js
+// Ref: superset-frontend/src/explore/store.ts
 export type ControlState<
   T = ControlType,
   O extends SelectOption = SelectOption,
@@ -202,7 +204,7 @@ export interface ControlStateMapping {
   [key: string]: ControlState;
 }
 
-// Ref: superset-frontend/src/explore/components/ControlPanelsContainer.jsx
+// Ref: superset-frontend/src/explore/components/ControlPanelsContainer.tsx
 export interface ControlPanelsContainerProps extends AnyDict {
   actions: ControlPanelActionDispatchers;
   controls: ControlStateMapping;
@@ -214,7 +216,7 @@ export interface ControlPanelsContainerProps extends AnyDict {
  * Config for a chart Control
  * ---------------------------------------------*/
 
-// Ref: superset-frontend/src/explore/components/controls/index.js
+// Ref: superset-frontend/src/explore/components/controls/index.ts
 export type InternalControlType =
   | 'AnnotationLayerControl'
   | 'BoundsControl'
@@ -333,6 +335,14 @@ export interface BaseControlConfig<
    */
   validationDependencies?: string[];
   /**
+   * For a Sort by control: the controls that hold the chart's metrics. On a
+   * semantic view, Sort by offers only those metrics, and removing the sorted
+   * metric from them clears the sort. Set it with `sortBySelectedMetrics`, which
+   * also lists them in `validationDependencies`. `null` (set by
+   * `sortByAnyMetric`) keeps every metric on offer.
+   */
+  selectedMetricControls?: string[] | null;
+  /**
    * Add additional props to chart control.
    */
   shouldMapStateToProps?: (
@@ -385,7 +395,6 @@ export interface FilterOption<T extends SelectOption> {
   data: T;
 }
 
-// Ref: superset-frontend/@superset-ui/core/components/Select/SupersetStyledSelect.tsx
 export interface SelectControlConfig<
   O extends SelectOption = SelectOption,
   T extends SelectControlType = SelectControlType,
@@ -414,7 +423,7 @@ export type SharedControlConfig<
  * Custom controls
  * --------------------------------------------- */
 export type CustomControlConfig<P = {}> = BaseControlConfig<ComponentType<P>> &
-  // two run-time properties from superset-frontend/src/explore/components/Control.jsx
+  // Control supplies onChange and hovered when rendering a custom component.
   Omit<P, 'onChange' | 'hovered'>;
 
 // Catch-all ControlConfig
@@ -471,9 +480,7 @@ export type ControlSetItem =
 
 export type ControlSetRow = ControlSetItem[];
 
-// Ref:
-//  - superset-frontend/src/explore/components/ControlPanelsContainer.jsx
-//  - superset-frontend/src/explore/components/ControlPanelSection.jsx
+// Ref: superset-frontend/src/explore/components/ControlPanelsContainer.tsx
 export interface ControlPanelSectionConfig {
   label?: ReactNode;
   description?: ReactNode;
@@ -526,8 +533,6 @@ export type SectionOverrides = {
   [P in SharedSectionAlias]?: Partial<ControlPanelSectionConfig>;
 };
 
-// Ref:
-//  - superset-frontend/src/explore/components/ConditionalFormattingControl.tsx
 export enum Comparator {
   None = 'None',
   GreaterThan = '>',
@@ -567,6 +572,21 @@ export enum PercentDenominator {
   Max = 'max',
 }
 
+// How the main condition and the additional condition are combined
+export enum ConditionJoin {
+  And = 'AND',
+  Or = 'OR',
+}
+
+// One comparison, same fields as the main condition of a rule
+export type FormattingCondition = {
+  column?: string;
+  operator?: Comparator;
+  targetValue?: number | string;
+  targetValueLeft?: number;
+  targetValueRight?: number;
+};
+
 export type ConditionalFormattingConfig = {
   operator?: Comparator;
   targetValue?: number | string;
@@ -587,6 +607,8 @@ export type ConditionalFormattingConfig = {
   highColor?: RGBColor | string;
   boundUnit?: BoundUnit;
   percentDenominator?: PercentDenominator;
+  additionalCondition?: FormattingCondition;
+  conditionJoin?: ConditionJoin;
 };
 
 export type ColorFormatters = {
@@ -595,9 +617,17 @@ export type ColorFormatters = {
   toTextColor?: boolean;
   columnFormatting?: string;
   objectFormatting?: ObjectFormattingEnum;
+  // Carried so a consumer can tell whether the rule compares numerically or as
+  // text before deciding how to hand the value to getColorFromValue.
+  operator?: Comparator;
+  // A text column stores its target as a string, and Equal compares it
+  // strictly, so the consumer has to know which kind it is holding.
+  targetValue?: number | string;
   getColorFromValue: (
     value: number | string | boolean | null,
   ) => string | undefined;
+  // Color for a whole row, used by rules with an additional condition
+  getColorFromRow?: (row: DataRecord) => string | undefined;
 }[];
 
 export type ResolvedColorFormatterResult = {

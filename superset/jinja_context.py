@@ -21,10 +21,11 @@ from __future__ import annotations
 import copy
 import logging
 import re
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import datetime
 from functools import lru_cache, partial, wraps
-from typing import Any, Callable, cast, TYPE_CHECKING, TypedDict, Union
+from typing import Any, Callable, cast, Collection, TYPE_CHECKING, TypedDict, Union
 
 from flask import current_app, g, has_request_context, request
 from flask_babel import gettext as _
@@ -35,7 +36,7 @@ from jinja2.sandbox import safe_range, SandboxedEnvironment
 from sqlalchemy.engine.interfaces import Dialect
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.sql.expression import bindparam
-from sqlalchemy.types import String
+from sqlalchemy.types import Date, DateTime, String
 
 from superset import db, security_manager
 from superset.commands.dataset.exceptions import (
@@ -46,11 +47,13 @@ from superset.common.utils.time_range_utils import get_since_until_from_time_ran
 from superset.constants import LRU_CACHE_MAX_SIZE, NO_TIME_RANGE
 from superset.errors import ErrorLevel, SupersetError, SupersetErrorType
 from superset.exceptions import (
+    SupersetParseError,
     SupersetSyntaxErrorException,
+    SupersetTemplateEngineException,
     SupersetTemplateException,
 )
 from superset.extensions import feature_flag_manager
-from superset.sql.parse import Table
+from superset.sql.parse import partition_macro_table, Table
 from superset.superset_typing import Column, QueryObjectDict
 from superset.utils import json
 from superset.utils.class_utils import _Unset
@@ -63,6 +66,7 @@ from superset.utils.core import (
     get_username,
     merge_extra_filters,
 )
+from superset.utils.dates import normalize_time_bound
 
 if TYPE_CHECKING:
     from superset.connectors.sqla.models import SqlaTable
@@ -71,6 +75,36 @@ if TYPE_CHECKING:
     from superset.security.guest_token import GuestToken
 
 logger = logging.getLogger(__name__)
+
+# No-value operators other than IS NULL / IS NOT NULL, in both spellings
+# the adhoc ("IS TRUE") and native ("IS_TRUE") filter formats use.
+# ``get_filters`` returns them so templates can inspect and remove them,
+# but ``filter_values`` has no value to return for them, so it leaves
+# them in place for the outer query instead of removing them.
+PRESERVED_NO_VALUE_OPERATORS = frozenset(
+    {
+        FilterOperator.IS_TRUE,
+        FilterOperator.IS_FALSE,
+        FilterOperator.IS_EMPTY,
+        FilterOperator.IS_NOT_EMPTY,
+        "IS_TRUE",
+        "IS_FALSE",
+        "LATEST PARTITION",
+        "LATEST_PARTITION",
+    }
+)
+
+# Every operator that carries no comparator value. IS NULL / IS NOT NULL
+# have always been returned by ``get_filters``, so ``filter_values``
+# removing them is established behaviour and is kept as is.
+NO_VALUE_OPERATORS = PRESERVED_NO_VALUE_OPERATORS | frozenset(
+    {
+        FilterOperator.IS_NULL,
+        FilterOperator.IS_NOT_NULL,
+        "IS_NULL",
+        "IS_NOT_NULL",
+    }
+)
 
 
 class UndefinedTemplateFunctionException(SupersetTemplateException):
@@ -405,7 +439,7 @@ class ExtraCache:
         if has_request_context() and request.args.get(param):
             result = request.args.get(param, default)
         else:
-            form_data, _ = get_form_data()
+            form_data, _ = get_form_data(checked=True)
             url_params = form_data.get("url_params") or {}
             result = url_params.get(param, default)
         # Escape the value regardless of its source (request args or form
@@ -533,7 +567,23 @@ class ExtraCache:
         :return: returns a list of filter values
         """
         return_val: list[Any] = []
+        was_removed = column in self.removed_filters
+        was_applied = column in self.applied_filters
         filters = self.get_filters(column, remove_filter)
+        if filters and all(
+            flt.get("op") in PRESERVED_NO_VALUE_OPERATORS
+            and flt.get("val") in (None, "", [])
+            for flt in filters
+        ):
+            # ``get_filters`` marked the column as applied (and, with
+            # ``remove_filter``, removed), but there is no value here for
+            # the template to apply in its place. Undo that marking so
+            # these filters stay on the outer query, unless an earlier
+            # macro call already marked the column.
+            if not was_removed and column in self.removed_filters:
+                self.removed_filters.remove(column)
+            if not was_applied and column in self.applied_filters:
+                self.applied_filters.remove(column)
         for flt in filters:
             val = flt.get("val")
             if isinstance(val, list):
@@ -688,7 +738,7 @@ class ExtraCache:
         # pylint: disable=import-outside-toplevel
         from superset.views.utils import get_form_data
 
-        form_data, _ = get_form_data()
+        form_data, _ = get_form_data(checked=True)
         convert_legacy_filters_into_adhoc(form_data)
         merge_extra_filters(form_data)
 
@@ -701,15 +751,7 @@ class ExtraCache:
                 flt.get("expressionType") == "SIMPLE"
                 and flt.get("clause") == "WHERE"
                 and flt.get("subject") == column
-                and (
-                    val not in (None, "", [])
-                    # IS_NULL and IS_NOT_NULL operators do not have a value
-                    or op
-                    in (
-                        FilterOperator.IS_NULL,
-                        FilterOperator.IS_NOT_NULL,
-                    )
-                )
+                and (val not in (None, "", []) or op in NO_VALUE_OPERATORS)
             ):
                 if remove_filter:
                     if column not in self.removed_filters:
@@ -747,10 +789,7 @@ class ExtraCache:
             col = flt.get("col")
             val = flt.get("val")
             op = (flt.get("op") or FilterOperator.IN).upper()
-            if col != column or (
-                val is None
-                and op not in ("IS NULL", "IS NOT NULL", "IS_NULL", "IS_NOT_NULL")
-            ):
+            if col != column or (val is None and op not in NO_VALUE_OPERATORS):
                 continue
             if op in (
                 FilterOperator.IN,
@@ -768,6 +807,43 @@ class ExtraCache:
         return filters
 
     # pylint: disable=too-many-arguments
+    def _normalize_time_filter_bounds(
+        self,
+        start: datetime | None,
+        end: datetime | None,
+        column: str | None,
+        target_type: str | None,
+    ) -> tuple[datetime | None, datetime | None]:
+        """Normalize explicit offsets while retaining the macro's naive bounds."""
+        if self.table:
+            time_col = next(
+                (
+                    col
+                    for col in self.table.columns
+                    if col.column_name == (column or self.table.main_dttm_col)
+                ),
+                None,
+            )
+            adjusted = self.table.adjust_time_bounds(
+                start, end, time_col, target_type=target_type
+            )
+            return (
+                adjusted[0]
+                if start is not None and start.utcoffset() is not None
+                else start,
+                adjusted[1] if end is not None and end.utcoffset() is not None else end,
+            )
+        sql_type = (
+            self.database.db_engine_spec.get_sqla_column_type(target_type)
+            if self.database and target_type
+            else None
+        )
+        is_date = isinstance(sql_type, Date) and not isinstance(sql_type, DateTime)
+        return (
+            normalize_time_bound(start, is_date=is_date) if start is not None else None,
+            normalize_time_bound(end, is_date=is_date) if end is not None else None,
+        )
+
     def get_time_filter(
         self,
         column: str | None = None,
@@ -799,7 +875,7 @@ class ExtraCache:
         # pylint: disable=import-outside-toplevel
         from superset.views.utils import get_form_data
 
-        form_data, _ = get_form_data()
+        form_data, _ = get_form_data(checked=True)
         convert_legacy_filters_into_adhoc(form_data)
         merge_extra_filters(form_data)
         time_range = form_data.get("time_range")
@@ -831,6 +907,9 @@ class ExtraCache:
         if time_range == NO_TIME_RANGE and default:
             time_range = default
         from_expr, to_expr = self._resolve_since_until(time_range)
+        from_expr, to_expr = self._normalize_time_filter_bounds(
+            from_expr, to_expr, column, target_type
+        )
 
         def _format_dttm(dttm: datetime | None) -> str | None:
             if strftime and dttm:
@@ -986,9 +1065,13 @@ def to_datetime(
     :param value: the string to parse.
     :param format: the format to parse the string with.
     :returns: the parsed datetime object.
+    :raises ValueError: If the value is not a string or does not match the format
     """
-    if not value:
+    if value is None or value == "":
         return None
+
+    if not isinstance(value, str):
+        raise ValueError(f"to_datetime expects a string, got {type(value).__name__}")
 
     # This value might come from a macro that could be including wrapping quotes
     value = value.strip("'\"")
@@ -1199,11 +1282,17 @@ class BaseTemplateProcessor:
     ) -> None:
         self._database = database
         self._query = query
+        self._allowed_partition_tables: frozenset[Table] | None = None
         self._schema = None
         if query and query.schema:
             self._schema = query.schema
         elif table:
             self._schema = table.schema
+        self._catalog = None
+        if query and query.catalog:
+            self._catalog = query.catalog
+        elif table:
+            self._catalog = table.catalog
         self._table = table
         self._extra_cache_keys = extra_cache_keys
         self._applied_filters = applied_filters
@@ -1220,13 +1309,45 @@ class BaseTemplateProcessor:
         self._context.update(kwargs)
         self._context.update(context_addons())
 
+    def set_default_location(self, catalog: str | None, schema: str | None) -> None:
+        """
+        Set the catalog and schema that macros resolve unqualified table names
+        against (e.g. ``latest_partition('t')``).
+
+        Callers without a ``Query`` pass the catalog and schema the request runs
+        in, so a macro reads the same table the access check qualified. These
+        are not constructor arguments because constructor keyword arguments are
+        template variables.
+
+        :param catalog: The catalog the request runs in
+        :param schema: The schema the request runs in
+        """
+        self._catalog = catalog
+        self._schema = schema
+
+    def set_allowed_partition_tables(self, tables: Collection[Table] | None) -> None:
+        """
+        Restrict the tables partition macros (e.g. ``latest_partition``) may read.
+
+        When set, partition macros may only read these tables, spelled as
+        ``process_jinja_sql`` reads them from the template; a macro call on any
+        other table raises ``SupersetParseError`` instead of querying it, unless
+        the user can access the whole database. ``None`` leaves the macros
+        unrestricted. Like ``set_default_location``, this is not a constructor
+        argument, so template processors with their own ``__init__`` need no
+        change to support it.
+
+        :param tables: The tables partition macros may read, or ``None``
+        """
+        self._allowed_partition_tables = None if tables is None else frozenset(tables)
+
     def get_context(self) -> dict[str, Any]:
         """
         Returns the current template context.
         """
         return self._context.copy()
 
-    def get_template_context(self, **kwargs: Any) -> dict[str, Any]:
+    def get_template_context(self, /, **kwargs: Any) -> dict[str, Any]:
         """
         Build the validated context used to render a template.
 
@@ -1238,7 +1359,7 @@ class BaseTemplateProcessor:
         kwargs.update(self._context)
         return validate_template_context(self.engine, kwargs)
 
-    def process_template(self, sql: str, **kwargs: Any) -> str:
+    def process_template(self, sql: str, /, **kwargs: Any) -> str:
         """Processes a sql template
 
         >>> sql = "SELECT '{{ datetime(2017, 1, 1).isoformat() }}'"
@@ -1305,7 +1426,7 @@ class BaseTemplateProcessor:
                 exc_info=True,
             )
 
-            raise SupersetTemplateException(message) from ex
+            raise SupersetTemplateEngineException(message) from ex
 
         context = self.get_template_context(**kwargs)
 
@@ -1323,7 +1444,7 @@ class BaseTemplateProcessor:
             ):
                 raise UndefinedTemplateFunctionException(str(ex)) from ex
             raise
-        except (ArithmeticError, TypeError, ValueError) as ex:
+        except (ArithmeticError, LookupError, TypeError, ValueError) as ex:
             # Evaluating the template's own expressions can fail on the shape
             # of the values they are given, and such a failure is the
             # template's, not the server's. ``{{ ('abc'|int(default=none)) + 1
@@ -1334,10 +1455,12 @@ class BaseTemplateProcessor:
             # exception out of here is one no caller expects and every caller
             # passes on as a 500.
             #
-            # Only these three families are translated, because only they mean
-            # "an expression was given the wrong kind of value". A macro's own
-            # typed failure, jinja's own errors and the worker's time limit
-            # are none of them, so they keep their meaning and their status.
+            # Only these families are translated, because only they mean "an
+            # expression was given the wrong kind of value" (``LookupError``
+            # covers a missing key or index, as in ``{{ "{a}".format() }}``).
+            # A macro's own typed failure, jinja's own errors and the worker's
+            # time limit are none of them, so they keep their meaning and
+            # their status.
             error_msg = str(ex)
             exception_type = type(ex).__name__
 
@@ -1352,12 +1475,17 @@ class BaseTemplateProcessor:
                     "error_type": "CLIENT_TEMPLATE_ERROR",
                     "exception_type": exception_type,
                 },
-                exc_info=False,
+                # ``LookupError`` can also come from a macro's or a driver's
+                # own lookups (a server bug, not the template's), so keep the
+                # traceback to tell the two apart.
+                exc_info=isinstance(ex, LookupError),
             )
 
             raise SupersetTemplateException(message) from ex
 
-    def render_for_discovery(self, sql: str) -> str:
+    def render_for_discovery(
+        self, sql: str, overrides: Mapping[str, Any] | None = None
+    ) -> str:
         """Render as ``process_template`` would, without running any macro.
 
         Template parameters and other plain values are real, as are the
@@ -1371,6 +1499,9 @@ class BaseTemplateProcessor:
         either execution's exact SQL or an error, never a guess. Unknown
         filters, tests, extensions and processors that override
         ``process_template`` are opaque for the same reason.
+
+        ``overrides`` are trusted context values (for example placeholder
+        macros) that replace the stubbed ones as given.
         """
         if type(self).process_template is not BaseTemplateProcessor.process_template:
             raise OpaqueTemplateError()
@@ -1403,6 +1534,7 @@ class BaseTemplateProcessor:
             key: _discovery_value(value)
             for key, value in self.get_template_context().items()
         }
+        context.update(overrides or {})
         return env.from_string(sql).render(context)
 
 
@@ -1510,13 +1642,15 @@ class JinjaTemplateProcessor(BaseTemplateProcessor):
 
 
 class NoOpTemplateProcessor(BaseTemplateProcessor):
-    def process_template(self, sql: str, **kwargs: Any) -> str:
+    def process_template(self, sql: str, /, **kwargs: Any) -> str:
         """
         Makes processing a template a noop
         """
         return str(sql)
 
-    def render_for_discovery(self, sql: str) -> str:
+    def render_for_discovery(
+        self, sql: str, overrides: Mapping[str, Any] | None = None
+    ) -> str:
         """Templates are not processed, so discovery sees the SQL unchanged."""
         if type(self).process_template is not NoOpTemplateProcessor.process_template:
             raise OpaqueTemplateError()
@@ -1541,11 +1675,52 @@ class PrestoTemplateProcessor(JinjaTemplateProcessor):
             "latest_partition": partial(safe_proxy, self.latest_partition),
         }
 
-    @staticmethod
-    def _schema_table(table_name: str, schema: str | None) -> tuple[str, str | None]:
-        if "." in table_name:
-            schema, table_name = table_name.split(".")
-        return table_name, schema
+    def _partition_table(self, table_name: str) -> Table:
+        """
+        The table a partition macro reads, after checking it may read it.
+
+        The name is read once, the way ``process_jinja_sql`` reads a constant
+        macro argument, and that same table is both checked and read. Parts
+        the name leaves out resolve to the processor's catalog and schema.
+
+        :raises SupersetParseError: If the name has more than three parts or an
+            empty part, or names a table outside the allowed set
+        :raises ValueError: If the name has a catalog part
+        """
+        table = partition_macro_table(table_name, self.engine)
+        if table.catalog is not None:
+            raise ValueError(
+                "Partition macros take a table name as `schema.table` or `table`"
+            )
+        self._check_partition_table(table, table_name)
+        return table.qualify(catalog=self._catalog, schema=self._schema)
+
+    def _check_partition_table(self, table: Table, table_name: str) -> None:
+        """
+        Refuse a partition macro call on a table outside the allowed set.
+
+        ``table`` is the table as named in the macro call, so a call
+        ``process_jinja_sql`` found in the template matches, and any other
+        call (one it could not see, such as a subscript or an alias) does not.
+        A user with access to the whole database may read any table.
+
+        :param table: The table as named in the macro call, before qualifying
+        :param table_name: The name passed to the macro, for the error message
+        """
+        allowed = getattr(self, "_allowed_partition_tables", None)
+        if allowed is None:
+            return
+        if table not in allowed and not (
+            security_manager.can_access_database(self._database)
+        ):
+            raise SupersetParseError(
+                str(table_name),
+                self._database.db_engine_spec.engine,
+                message=(
+                    "Unable to determine the table referenced by a partition "
+                    "macro; use a single constant table reference"
+                ),
+            )
 
     def first_latest_partition(self, table_name: str) -> str | None:
         """
@@ -1570,21 +1745,20 @@ class PrestoTemplateProcessor(JinjaTemplateProcessor):
         # pylint: disable=import-outside-toplevel
         from superset.db_engine_specs.presto import PrestoEngineSpec
 
-        table_name, schema = self._schema_table(table_name, self._schema)
         return cast(PrestoEngineSpec, self._database.db_engine_spec).latest_partition(
-            database=self._database, table=Table(table_name, schema)
+            database=self._database, table=self._partition_table(table_name)
         )[1]
 
     def latest_sub_partition(self, table_name: str, **kwargs: Any) -> Any:
-        table_name, schema = self._schema_table(table_name, self._schema)
-
         # pylint: disable=import-outside-toplevel
         from superset.db_engine_specs.presto import PrestoEngineSpec
 
         return cast(
             PrestoEngineSpec, self._database.db_engine_spec
         ).latest_sub_partition(
-            database=self._database, table=Table(table_name, schema), **kwargs
+            database=self._database,
+            table=self._partition_table(table_name),
+            **kwargs,
         )
 
     latest_partition = first_latest_partition
@@ -1597,7 +1771,7 @@ class HiveTemplateProcessor(PrestoTemplateProcessor):
 class SparkTemplateProcessor(HiveTemplateProcessor):
     engine = "spark"
 
-    def get_template_context(self, **kwargs: Any) -> dict[str, Any]:
+    def get_template_context(self, /, **kwargs: Any) -> dict[str, Any]:
         context = super().get_template_context(**kwargs)
         # Backwards compatibility if migrating from Hive.
         context["hive"] = context["spark"]
@@ -1607,7 +1781,7 @@ class SparkTemplateProcessor(HiveTemplateProcessor):
 class TrinoTemplateProcessor(PrestoTemplateProcessor):
     engine = "trino"
 
-    def get_template_context(self, **kwargs: Any) -> dict[str, Any]:
+    def get_template_context(self, /, **kwargs: Any) -> dict[str, Any]:
         context = super().get_template_context(**kwargs)
         # Backwards compatibility if migrating from Presto.
         context["presto"] = context["trino"]
@@ -1712,7 +1886,20 @@ def dataset_macro(
     else:
         safe_alias = f"dataset_{dataset.id}"
 
-    return f"(\n{sql}\n) AS {safe_alias}"
+    return f"(\n{sql}\n){_subquery_alias_suffix(dataset.database, safe_alias)}"
+
+
+def _subquery_alias_suffix(database: Database | None, alias: str) -> str:
+    """
+    Render the alias that follows a subquery the way the database's SQLAlchemy
+    dialect does for its own subqueries: `` AS alias`` on most engines, but
+    `` alias`` on dialects that reject ``AS`` before a table alias (Oracle).
+    """
+    if database is None:
+        return f" AS {alias}"
+    dialect = database.get_dialect()
+    compiler = dialect.statement_compiler(dialect, None)
+    return compiler.get_render_as_alias_suffix(alias)
 
 
 def get_dataset_id_from_context(metric_key: str) -> int:

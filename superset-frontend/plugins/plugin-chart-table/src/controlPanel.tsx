@@ -48,6 +48,7 @@ import {
   ConditionalFormattingConfig,
   ObjectFormattingEnum,
   ColorSchemeEnum,
+  semanticViewOrderByChoices,
 } from '@superset-ui/chart-controls';
 import { t } from '@apache-superset/core/translation';
 import {
@@ -64,6 +65,7 @@ import {
   SMART_DATE_ID,
   validateMaxValue,
   validateServerPagination,
+  VizType,
   withLabel,
 } from '@superset-ui/core';
 import { GenericDataType } from '@apache-superset/core/common';
@@ -430,26 +432,21 @@ const config: ControlPanelConfig = {
               default: [],
               mapStateToProps: ({ datasource, controls }) => {
                 if (datasource?.type === DatasourceType.SemanticView) {
-                  const selectedColumns = [
-                    ...new Set(
-                      ensureIsArray(
-                        controls?.all_columns?.value as
-                          | QueryFormColumn[]
-                          | undefined,
-                      ).filter(isPhysicalColumn),
-                    ),
-                  ];
+                  // A viz switch first builds these controls against the
+                  // previous chart's controls, whose Columns are missing or
+                  // differ. Leave the choices unset there so the saved
+                  // Ordering is checked only against this chart's Columns.
+                  if (
+                    !controls?.all_columns ||
+                    (controls.viz_type &&
+                      controls.viz_type.value !== VizType.Table)
+                  ) {
+                    return {};
+                  }
                   return {
-                    choices: selectedColumns.flatMap(column => [
-                      [
-                        JSON.stringify([column, true]),
-                        `${column} ${t('[asc]')}`,
-                      ],
-                      [
-                        JSON.stringify([column, false]),
-                        `${column} ${t('[desc]')}`,
-                      ],
-                    ]),
+                    choices: semanticViewOrderByChoices(
+                      controls?.all_columns?.value,
+                    ),
                   };
                 }
                 return {
@@ -458,6 +455,10 @@ const config: ControlPanelConfig = {
                     : datasource?.columns || [],
                 };
               },
+              // Recompute the choices at render: restoring a Table from
+              // browser history builds its controls in one pass, against the
+              // previous chart's controls.
+              shouldMapStateToProps: () => true,
               visibility: isRawMode,
               resetOnHide: false,
             },
@@ -1060,6 +1061,7 @@ const config: ControlPanelConfig = {
                   serverPagination: Boolean(
                     explore?.controls?.server_pagination?.value,
                   ),
+                  allowAdditionalCondition: true,
                 };
               },
             },

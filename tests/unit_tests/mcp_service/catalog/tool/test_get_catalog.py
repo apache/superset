@@ -609,9 +609,72 @@ def test_item_schema_rejects_unknown_fields() -> None:
 def test_search_matches_name(catalog_fixtures: SimpleNamespace, act_as: Any) -> None:
     act_as(admin_role())
     assert _names("charts", search="salar") == ["Salaries"]
-    # Search is name-only: a description or SQL match does not count.
     assert _names("datasets", search="secret_sql_marker") == []
     assert _names("charts", search="%") == []
+
+
+@pytest.mark.parametrize(
+    ("asset_type", "term", "expected"),
+    [
+        ("datasets", "ORDERS fact", "table_a"),
+        ("charts", "monthly", "Revenue by month"),
+        ("dashboards", "overview", "Sales"),
+    ],
+)
+def test_description_search_is_opt_in(
+    catalog_fixtures: SimpleNamespace,
+    act_as: Any,
+    asset_type: str,
+    term: str,
+    expected: str,
+) -> None:
+    """A description match leaves existing name searches unchanged."""
+    act_as(admin_role())
+    assert _names(asset_type, search=term) == []
+    assert _names(asset_type, search=term, search_metadata=True) == [expected]
+
+
+def test_dashboard_slug_search(catalog_fixtures: SimpleNamespace, act_as: Any) -> None:
+    """A slug can identify one of two dashboards with the same title."""
+    act_as(admin_role())
+    catalog_fixtures.dashboard_b.dashboard_title = "Sales"
+    catalog_fixtures.dashboard_b.slug = "monthly-reports"
+    catalog_fixtures.session.flush()
+    assert _names("dashboards", search="monthly-reports") == []
+    page = _page("dashboards", search="monthly-reports", search_metadata=True)
+    assert [item.id for item in page.items] == [catalog_fixtures.dashboard_b.id]
+    _assert_allowlisted(page.model_dump())
+    act_as(gamma_with_table_a_grant())
+    assert _names("dashboards", search="monthly-reports", search_metadata=True) == []
+
+
+def test_metadata_search_is_limited_to_catalog_fields(
+    catalog_fixtures: SimpleNamespace, act_as: Any
+) -> None:
+    """Neither connection details nor dataset SQL participate in search."""
+    act_as(admin_role())
+    assert _names("databases", search="example", search_metadata=True) == ["examples"]
+    assert _names("databases", search="secret_password", search_metadata=True) == []
+    assert _names("datasets", search="secret_sql_marker", search_metadata=True) == []
+    assert _names("datasets", search="fact_table", search_metadata=True) == []
+    assert _names("charts", search="%", search_metadata=True) == []
+
+
+def test_metadata_search_respects_grants(
+    catalog_fixtures: SimpleNamespace, act_as: Any
+) -> None:
+    """An inaccessible match must not yield a row or a continuation cursor."""
+    role = act_as(gamma_with_table_a_grant())
+    catalog_fixtures.table_a.description = "Выручка по городам"
+    catalog_fixtures.table_b.description = "Выручка за год"
+    catalog_fixtures.session.flush()
+    page = _page("datasets", search="Выручка", search_metadata=True, page_size=1)
+    assert [item.name for item in page.items] == ["table_a"]
+    assert page.next_cursor is None
+    role.grants["datasource_access"].clear()
+    assert _names("datasets", search="Выручка", search_metadata=True) == []
+    act_as(viewer_without_data_model_access())
+    assert _page("datasets", search="Выручка", search_metadata=True).restricted
 
 
 def test_soft_deleted_assets_are_excluded(
@@ -818,13 +881,20 @@ def mcp_user() -> Iterator[None]:
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "options",
+    [{"page_size": 10}, {"search": "Orders", "search_metadata": True}],
+)
 async def test_get_catalog_over_mcp(
-    catalog_fixtures: SimpleNamespace, act_as: Any, mcp_user: None
+    catalog_fixtures: SimpleNamespace,
+    act_as: Any,
+    mcp_user: None,
+    options: dict[str, Any],
 ) -> None:
     act_as(gamma_with_table_a_grant())
     async with Client(mcp) as client:
         result = await client.call_tool(
-            "get_catalog", {"request": {"asset_type": "datasets", "page_size": 10}}
+            "get_catalog", {"request": {"asset_type": "datasets", **options}}
         )
     payload = json.loads(result.content[0].text)
     assert [item["name"] for item in payload["items"]] == ["table_a"]
@@ -1148,6 +1218,25 @@ def test_search_with_cursor_pages_only_matches(
     assert len(pages) == 4
     assert all(page.next_cursor for page in pages[:-1])
     assert not any(page.truncated for page in pages)
+
+
+def test_metadata_search_cursor(catalog_fixtures: SimpleNamespace, act_as: Any) -> None:
+    """Combine name and description matches once and bind the cursor to the mode."""
+    act_as(admin_role())
+    catalog_fixtures.table_a.description = "table orders"
+    _add_datasets(catalog_fixtures.session, 1, start_id=10, description="table totals")
+    assert _all_ids("datasets", search="table") == [1, 2]
+    assert _all_ids("datasets", search="table", search_metadata=True) == [1, 2, 10]
+    for enabled in (False, True):
+        page = _page("datasets", search="table", page_size=1, search_metadata=enabled)
+        assert page.next_cursor
+        with pytest.raises(ValueError, match="Invalid cursor"):
+            _page(
+                "datasets",
+                search="table",
+                cursor=page.next_cursor,
+                search_metadata=not enabled,
+            )
 
 
 def test_invisible_rows_do_not_create_a_cursor(

@@ -50,6 +50,11 @@ from superset.connectors.sqla.models import (
     SqlaTable,
 )
 from superset.daos.datasource import Datasource, DatasourceDAO
+from superset.explorables.capabilities import (
+    declared_capabilities,
+    ExplorableCapabilities,
+    project_operation_flags,
+)
 from superset.models.helpers import (
     AuditMixinNullable,
     ImportExportMixin,
@@ -700,10 +705,12 @@ class Dashboard(CoreDashboard, SoftDeleteMixin, AuditMixinNullable, ImportExport
                     )
                     continue
                 # Filter out unneeded fields from the datasource payload
+                declaration: ExplorableCapabilities | None = None
                 try:
                     payload: dict[str, Any] = dict(
                         datasource.data_for_slices(list(slices))
                     )
+                    declaration = declared_capabilities(datasource)
                 except AmbiguousDimensionError as ex:
                     if not isinstance(datasource, SemanticView):
                         raise
@@ -730,6 +737,7 @@ class Dashboard(CoreDashboard, SoftDeleteMixin, AuditMixinNullable, ImportExport
                         type(ex).__name__,
                     )
                     continue
+                project_operation_flags(payload, declaration)
                 result.append(
                     (
                         datasource,
@@ -1032,6 +1040,9 @@ class Dashboard(CoreDashboard, SoftDeleteMixin, AuditMixinNullable, ImportExport
         return {"all_tabs": all_tabs, "tab_tree": tab_tree}
 
     def update_thumbnail(self) -> None:
+        # The thumbnail task cannot load a dashboard in the trash.
+        if self.deleted_at is not None:
+            return
         cache_dashboard_thumbnail.delay(
             current_user=get_current_user(),
             dashboard_id=self.id,

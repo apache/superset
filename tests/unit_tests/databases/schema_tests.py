@@ -228,6 +228,39 @@ def test_database_parameters_schema_mixin_invalid_type(
         assert err.messages == {"port": ["Not a valid integer."]}  # noqa: PT017
 
 
+def test_database_parameters_schema_mixin_parameters_not_a_mapping(
+    dummy_engine: None,
+    dummy_schema: "Schema",
+) -> None:
+    """
+    A malformed payload where ``parameters`` is a list (instead of a dict)
+    must raise a normal ``ValidationError``, not crash with a ``TypeError``
+    from calling ``list.pop(key, default)``.
+    """
+    from superset.models.core import ConfigurationMethod
+
+    payload = {
+        "engine": "dummy_engine",
+        "configuration_method": ConfigurationMethod.DYNAMIC_FORM,
+        "parameters": ["username", "password"],
+    }
+    with pytest.raises(ValidationError) as excinfo:
+        dummy_schema.load(payload)
+    assert "parameters" in excinfo.value.messages
+
+
+def test_database_parameters_schema_mixin_payload_not_a_mapping(
+    dummy_schema: "Schema",
+) -> None:
+    """
+    A malformed top-level payload (eg. a JSON list instead of an object)
+    must raise a normal ``ValidationError``, not crash with a ``TypeError``
+    from calling ``list.pop(key, default)``.
+    """
+    with pytest.raises(ValidationError):
+        dummy_schema.load(["not", "a", "mapping"])
+
+
 def test_rename_encrypted_extra() -> None:
     """
     Test that ``encrypted_extra`` gets renamed to ``masked_encrypted_extra``.
@@ -436,6 +469,52 @@ def test_extra_validator_accepts_positive_cache_timeout() -> None:
     extra = json.loads(result["extra"])
     assert extra["metadata_cache_timeout"]["schema_cache_timeout"] == 600
     assert extra["metadata_cache_timeout"]["table_cache_timeout"] == 1200
+
+
+@pytest.mark.parametrize("value", [123, None, True, 1.5, "abc", [], ["schema"]])
+def test_extra_validator_rejects_non_dict_metadata_params(value: Any) -> None:
+    """
+    Test that extra_validator rejects a present but non-dict metadata_params
+    with a validation error. Scalars used to raise an uncaught ``TypeError``
+    (a 500), and strings or lists were iterated item by item and reported as
+    invalid keys.
+    """
+    from superset.databases.schemas import DatabasePostSchema
+
+    schema = DatabasePostSchema()
+    payload = {
+        "database_name": "test_db",
+        "extra": json.dumps({"metadata_params": value}),
+    }
+    with pytest.raises(ValidationError) as exc_info:
+        schema.load(payload)
+    assert "metadata_params in Extra field must be a mapping" in str(exc_info.value)
+
+
+def test_extra_validator_accepts_valid_metadata_params() -> None:
+    """
+    Test that extra_validator still accepts a mapping of valid MetaData
+    keyword arguments, and still rejects an unknown key inside the mapping.
+    """
+    from superset.databases.schemas import DatabasePostSchema
+
+    schema = DatabasePostSchema()
+    result = schema.load(
+        {
+            "database_name": "test_db",
+            "extra": json.dumps({"metadata_params": {"schema": "public"}}),
+        }
+    )
+    assert json.loads(result["extra"])["metadata_params"] == {"schema": "public"}
+
+    with pytest.raises(ValidationError) as exc_info:
+        schema.load(
+            {
+                "database_name": "test_db",
+                "extra": json.dumps({"metadata_params": {"not_a_param": 1}}),
+            }
+        )
+    assert "The key not_a_param is invalid" in str(exc_info.value)
 
 
 def test_extra_validator_rejects_non_dict_metadata_cache_timeout() -> None:
@@ -1183,16 +1262,16 @@ _CREDENTIALS = {"username": "embedded_svc", "password": "embedded_pw"}
 @pytest.mark.parametrize(
     "impersonate_user,client,global_client,credentials,expect_error",
     [
-        # sc-126624 case 4: impersonation off -> every viewer on the base account.
+        # Impersonation off -> every viewer on the base account.
         (False, _CLIENT, False, _CREDENTIALS, True),
-        # sc-126624 case 1: no OAuth2 client -> the credential never applies.
+        # No OAuth2 client -> the credential never applies.
         (True, None, False, _CREDENTIALS, True),
         (True, _CLIENT, False, _CREDENTIALS, False),
         # A deployment-wide client counts as OAuth2 on the connection.
         (True, None, True, _CREDENTIALS, False),
         # A cleared credential is "no credential", wherever it is saved.
         (False, None, False, {"username": "", "password": ""}, False),
-        # sc-127897: a blank client is no client, so impersonation alone can't
+        # A blank client is no client, so impersonation alone can't
         # make the credential apply.
         (True, {**_CLIENT, "id": "", "secret": ""}, False, _CREDENTIALS, True),
         (True, {**_CLIENT, "secret": "  "}, False, _CREDENTIALS, True),
@@ -1486,7 +1565,7 @@ def test_turning_impersonation_off_is_refused_while_a_credential_is_stored(
     mocker: MockerFixture,
 ) -> None:
     """
-    sc-130268: the API must refuse what the dialog refuses. An update that turns
+    The API must refuse what the dialog refuses. An update that turns
     impersonation off without resending Secure Extra keeps the stored credential
     attached, and every embedded viewer would then run as the base account.
     """
@@ -1674,7 +1753,7 @@ def test_a_new_credential_is_refused_while_the_fallback_is_off(
     mocker: MockerFixture, disabled_flag: str, credentials: dict[str, str]
 ) -> None:
     """
-    sc-130270: nothing validates a credential while the fallback is off, and one
+    Nothing validates a credential while the fallback is off, and one
     stored then goes live unchecked when the fallback is turned on.
     """
     from superset.databases.schemas import DatabasePostSchema
@@ -1776,7 +1855,7 @@ def test_a_stored_credential_is_left_alone_while_the_fallback_is_off(
     mocker: MockerFixture, payload: dict[str, Any]
 ) -> None:
     """
-    OEF-REG-07 (sc-125538): with the fallback off, the stored credential and the
+    With the fallback off, the stored credential and the
     edits around it keep working, so turning the fallback back on restores it.
     """
     from superset.databases.schemas import DatabasePutSchema

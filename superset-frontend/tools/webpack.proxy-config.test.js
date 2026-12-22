@@ -96,187 +96,246 @@ function compressBuffer(buffer, level = 3) {
   });
 }
 
-describe('webpack.proxy-config zstd/gzip HTML decompression', () => {
-  test('decompresses a complete zstd-encoded HTML response and injects the [DEV] title', async () => {
-    const html =
-      '<html><head><title>Superset</title></head><body>hi</body></html>';
+test('decompresses a complete zstd-encoded HTML response and injects the [DEV] title', async () => {
+  const html =
+    '<html><head><title>Superset</title></head><body>hi</body></html>';
+  const backend = await startBackend(async (req, res) => {
+    const compressed = await compressBuffer(Buffer.from(html), 3);
+    res.writeHead(200, {
+      'content-type': 'text/html; charset=utf-8',
+      'content-encoding': 'zstd',
+    });
+    res.end(compressed);
+  });
+  const proxy = await startProxy(backend.address().port);
+
+  try {
+    const { statusCode, body } = await get(proxy.address().port);
+    expect(statusCode).toBe(200);
+    expect(body).toContain('[DEV] Superset');
+    expect(body).toContain('<body>hi</body>');
+  } finally {
+    await closeAll(proxy, backend);
+  }
+});
+
+test(
+  'fails fast instead of hanging when the backend connection drops mid-response (zstd)',
+  async () => {
+    const html = `<html><head><title>Superset</title></head><body>${'x'.repeat(20000)}</body></html>`;
     const backend = await startBackend(async (req, res) => {
       const compressed = await compressBuffer(Buffer.from(html), 3);
       res.writeHead(200, {
         'content-type': 'text/html; charset=utf-8',
         'content-encoding': 'zstd',
       });
-      res.end(compressed);
+      // Simulate the backend dying mid-response -- e.g. the Flask dev
+      // server's reloader restarting on a file save -- by writing only
+      // half the compressed body and then hard-destroying the socket.
+      // The short delay lets the proxy fully receive the response headers
+      // first, so this exercises the body-stream-level failure inside
+      // processHTML rather than a connection-level error that
+      // http-proxy-middleware's own error handler would intercept first.
+      res.write(compressed.subarray(0, Math.floor(compressed.length / 2)));
+      setTimeout(() => res.socket.destroy(), 20);
     });
     const proxy = await startProxy(backend.address().port);
 
+    let hangGuardTimer;
     try {
-      const { statusCode, body } = await get(proxy.address().port);
-      expect(statusCode).toBe(200);
-      expect(body).toContain('[DEV] Superset');
-      expect(body).toContain('<body>hi</body>');
+      const hangGuard = new Promise((_resolve, reject) => {
+        hangGuardTimer = setTimeout(
+          () =>
+            reject(
+              new Error(
+                'request never resolved -- the client-facing response hung ' +
+                  'instead of the proxy propagating the backend disconnect',
+              ),
+            ),
+          HANG_GUARD_MS,
+        );
+      });
+
+      // http-proxy-middleware destroys the client response when its
+      // upstream response closes incomplete, so this can either return
+      // the proxy error body or reject with ECONNRESET.
+      const settled = await Promise.race([
+        get(proxy.address().port)
+          .then(response => ({ response }))
+          .catch(error => ({ error })),
+        hangGuard,
+      ]);
+      if (settled.error) {
+        expect(settled.error.code).toBe('ECONNRESET');
+      } else {
+        expect(settled.response.body).toContain('Error requesting');
+      }
     } finally {
+      clearTimeout(hangGuardTimer);
       await closeAll(proxy, backend);
     }
-  });
+  },
+  HANG_GUARD_MS + 1000,
+);
 
-  test(
-    'fails fast instead of hanging when the backend connection drops mid-response (zstd)',
-    async () => {
-      const html = `<html><head><title>Superset</title></head><body>${'x'.repeat(20000)}</body></html>`;
-      const backend = await startBackend(async (req, res) => {
-        const compressed = await compressBuffer(Buffer.from(html), 3);
-        res.writeHead(200, {
-          'content-type': 'text/html; charset=utf-8',
-          'content-encoding': 'zstd',
-        });
-        // Simulate the backend dying mid-response -- e.g. the Flask dev
-        // server's reloader restarting on a file save -- by writing only
-        // half the compressed body and then hard-destroying the socket.
-        // The short delay lets the proxy fully receive the response headers
-        // first, so this exercises the body-stream-level failure inside
-        // processHTML rather than a connection-level error that
-        // http-proxy-middleware's own error handler would intercept first.
-        res.write(compressed.subarray(0, Math.floor(compressed.length / 2)));
-        setTimeout(() => res.socket.destroy(), 20);
+test(
+  'fails fast instead of hanging when the backend connection drops mid-response (gzip)',
+  async () => {
+    // The hang is a generic pipe()-doesn't-propagate-errors bug in
+    // processHTML, not specific to any one decoder -- pin it for gzip too.
+    const html = `<html><head><title>Superset</title></head><body>${'x'.repeat(20000)}</body></html>`;
+    const compressed = zlib.gzipSync(Buffer.from(html));
+    const backend = await startBackend((req, res) => {
+      res.writeHead(200, {
+        'content-type': 'text/html; charset=utf-8',
+        'content-encoding': 'gzip',
       });
-      const proxy = await startProxy(backend.address().port);
+      res.write(compressed.subarray(0, Math.floor(compressed.length / 2)));
+      setTimeout(() => res.socket.destroy(), 20);
+    });
+    const proxy = await startProxy(backend.address().port);
 
-      let hangGuardTimer;
-      try {
-        const hangGuard = new Promise((_resolve, reject) => {
-          hangGuardTimer = setTimeout(
-            () =>
-              reject(
-                new Error(
-                  'request never resolved -- the client-facing response hung ' +
-                    'instead of the proxy propagating the backend disconnect',
-                ),
+    let hangGuardTimer;
+    try {
+      const hangGuard = new Promise((_resolve, reject) => {
+        hangGuardTimer = setTimeout(
+          () =>
+            reject(
+              new Error(
+                'request never resolved -- the client-facing response hung ' +
+                  'instead of the proxy propagating the backend disconnect',
               ),
-            HANG_GUARD_MS,
-          );
-        });
+            ),
+          HANG_GUARD_MS,
+        );
+      });
 
-        // http-proxy-middleware destroys the client response when its
-        // upstream response closes incomplete, so this can either return
-        // the proxy error body or reject with ECONNRESET.
-        const settled = await Promise.race([
-          get(proxy.address().port)
-            .then(response => ({ response }))
-            .catch(error => ({ error })),
-          hangGuard,
-        ]);
-        if (settled.error) {
-          expect(settled.error.code).toBe('ECONNRESET');
-        } else {
-          expect(settled.response.body).toContain('Error requesting');
-        }
-      } finally {
-        clearTimeout(hangGuardTimer);
-        await closeAll(proxy, backend);
+      const settled = await Promise.race([
+        get(proxy.address().port)
+          .then(response => ({ response }))
+          .catch(error => ({ error })),
+        hangGuard,
+      ]);
+      if (settled.error) {
+        expect(settled.error.code).toBe('ECONNRESET');
+      } else {
+        expect(settled.response.body).toContain('Error requesting');
       }
+    } finally {
+      clearTimeout(hangGuardTimer);
+      await closeAll(proxy, backend);
+    }
+  },
+  HANG_GUARD_MS + 1000,
+);
+
+test(
+  'fails fast instead of hanging when the backend connection drops mid-response (JSON)',
+  async () => {
+    // Dashboard/chart data requests (e.g. /api/v1/chart/data) go through
+    // this generic passthrough branch, not processHTML -- pin the same
+    // mid-stream-disconnect hang for it too.
+    const json = `{"result": "${'x'.repeat(20000)}"}`;
+    const backend = await startBackend((req, res) => {
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.write(json.slice(0, Math.floor(json.length / 2)));
+      setTimeout(() => res.socket.destroy(), 20);
+    });
+    const proxy = await startProxy(backend.address().port);
+
+    let hangGuardTimer;
+    try {
+      const hangGuard = new Promise((_resolve, reject) => {
+        hangGuardTimer = setTimeout(
+          () =>
+            reject(
+              new Error(
+                'request never resolved -- the client-facing response hung ' +
+                  'instead of the proxy propagating the backend disconnect',
+              ),
+            ),
+          HANG_GUARD_MS,
+        );
+      });
+
+      // Whether the truncated body surfaces as a client-side error or as
+      // a short-but-well-framed response depends on transfer encoding --
+      // what matters here is that the request settles promptly one way
+      // or the other instead of hanging indefinitely.
+      const settled = await Promise.race([
+        get(proxy.address().port, '/api/v1/chart/data').catch(e => ({
+          error: e.message,
+        })),
+        hangGuard,
+      ]);
+      expect(settled).toBeTruthy();
+    } finally {
+      clearTimeout(hangGuardTimer);
+      await closeAll(proxy, backend);
+    }
+  },
+  HANG_GUARD_MS + 1000,
+);
+
+const BACKEND_HTML = `<html><head><title>Superset</title>
+<!-- Bundle css theme START -->
+<link rel="stylesheet" type="text/css" href="/static/assets/theme.prod123.entry.css" />
+<!-- Bundle css theme END -->
+<!-- Bundle js theme START -->
+<script src="/static/assets/theme.prod123.entry.js" async></script>
+<!-- Bundle js theme END -->
+</head><body>
+<!-- Bundle js spa START -->
+<script src="/static/assets/vendors.prod456.chunk.js" async></script>
+<script src="/static/assets/spa.prod789.entry.js" async></script>
+<!-- Bundle js spa END -->
+</body></html>`;
+
+// The dev build folds theme into preamble, so its manifest has no `theme`.
+const DEV_MANIFEST = {
+  entrypoints: {
+    preamble: { css: [], js: ['/static/assets/preamble.js'] },
+    spa: {
+      css: ['/static/assets/spa.css'],
+      js: ['/static/assets/preamble.js', '/static/assets/spa.js'],
     },
-    HANG_GUARD_MS + 1000,
+  },
+};
+
+async function importToDevHTML() {
+  jest.resetModules();
+  const { toDevHTML } = await import('../webpack.proxy-config.js');
+  return toDevHTML;
+}
+
+test('toDevHTML swaps backend bundles for the dev manifest entries', async () => {
+  const toDevHTML = await importToDevHTML();
+  const html = toDevHTML(BACKEND_HTML, DEV_MANIFEST);
+
+  expect(html).toContain('<title>[DEV] Superset </title>');
+  expect(html).toContain('<script src="/static/assets/preamble.js"></script>');
+  expect(html).toContain('<script src="/static/assets/spa.js"></script>');
+  expect(html).not.toContain('spa.prod789');
+  expect(html).not.toContain('vendors.prod456');
+});
+
+test('toDevHTML drops bundles the dev manifest does not have', async () => {
+  const toDevHTML = await importToDevHTML();
+  const html = toDevHTML(BACKEND_HTML, DEV_MANIFEST);
+
+  expect(html).not.toContain('theme.prod123');
+  expect(html).toContain(
+    '<!-- DEV bundle: theme js skipped, not in the dev manifest -->',
   );
-
-  test(
-    'fails fast instead of hanging when the backend connection drops mid-response (gzip)',
-    async () => {
-      // The hang is a generic pipe()-doesn't-propagate-errors bug in
-      // processHTML, not specific to any one decoder -- pin it for gzip too.
-      const html = `<html><head><title>Superset</title></head><body>${'x'.repeat(20000)}</body></html>`;
-      const compressed = zlib.gzipSync(Buffer.from(html));
-      const backend = await startBackend((req, res) => {
-        res.writeHead(200, {
-          'content-type': 'text/html; charset=utf-8',
-          'content-encoding': 'gzip',
-        });
-        res.write(compressed.subarray(0, Math.floor(compressed.length / 2)));
-        setTimeout(() => res.socket.destroy(), 20);
-      });
-      const proxy = await startProxy(backend.address().port);
-
-      let hangGuardTimer;
-      try {
-        const hangGuard = new Promise((_resolve, reject) => {
-          hangGuardTimer = setTimeout(
-            () =>
-              reject(
-                new Error(
-                  'request never resolved -- the client-facing response hung ' +
-                    'instead of the proxy propagating the backend disconnect',
-                ),
-              ),
-            HANG_GUARD_MS,
-          );
-        });
-
-        const settled = await Promise.race([
-          get(proxy.address().port)
-            .then(response => ({ response }))
-            .catch(error => ({ error })),
-          hangGuard,
-        ]);
-        if (settled.error) {
-          expect(settled.error.code).toBe('ECONNRESET');
-        } else {
-          expect(settled.response.body).toContain('Error requesting');
-        }
-      } finally {
-        clearTimeout(hangGuardTimer);
-        await closeAll(proxy, backend);
-      }
-    },
-    HANG_GUARD_MS + 1000,
+  expect(html).toContain(
+    '<!-- DEV bundle: theme css skipped, not in the dev manifest -->',
   );
 });
 
-describe('webpack.proxy-config generic (non-HTML) passthrough', () => {
-  test(
-    'fails fast instead of hanging when the backend connection drops mid-response (JSON)',
-    async () => {
-      // Dashboard/chart data requests (e.g. /api/v1/chart/data) go through
-      // this generic passthrough branch, not processHTML -- pin the same
-      // mid-stream-disconnect hang for it too.
-      const json = `{"result": "${'x'.repeat(20000)}"}`;
-      const backend = await startBackend((req, res) => {
-        res.writeHead(200, { 'content-type': 'application/json' });
-        res.write(json.slice(0, Math.floor(json.length / 2)));
-        setTimeout(() => res.socket.destroy(), 20);
-      });
-      const proxy = await startProxy(backend.address().port);
+test('toDevHTML leaves bundle tags alone until a dev manifest exists', async () => {
+  const toDevHTML = await importToDevHTML();
+  const html = toDevHTML(BACKEND_HTML, undefined);
 
-      let hangGuardTimer;
-      try {
-        const hangGuard = new Promise((_resolve, reject) => {
-          hangGuardTimer = setTimeout(
-            () =>
-              reject(
-                new Error(
-                  'request never resolved -- the client-facing response hung ' +
-                    'instead of the proxy propagating the backend disconnect',
-                ),
-              ),
-            HANG_GUARD_MS,
-          );
-        });
-
-        // Whether the truncated body surfaces as a client-side error or as
-        // a short-but-well-framed response depends on transfer encoding --
-        // what matters here is that the request settles promptly one way
-        // or the other instead of hanging indefinitely.
-        const settled = await Promise.race([
-          get(proxy.address().port, '/api/v1/chart/data').catch(e => ({
-            error: e.message,
-          })),
-          hangGuard,
-        ]);
-        expect(settled).toBeTruthy();
-      } finally {
-        clearTimeout(hangGuardTimer);
-        await closeAll(proxy, backend);
-      }
-    },
-    HANG_GUARD_MS + 1000,
-  );
+  expect(html).toContain('theme.prod123.entry.js');
+  expect(html).toContain('spa.prod789.entry.js');
 });

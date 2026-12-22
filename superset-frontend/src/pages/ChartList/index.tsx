@@ -42,6 +42,7 @@ import {
 } from 'src/views/CRUD/utils';
 import { SUBJECT_OPTION_FILTER_PROPS } from 'src/features/subjects/SubjectSelectLabel';
 import { SubjectPile } from 'src/features/subjects/SubjectPile';
+import { ViewersCell } from 'src/features/subjects/ViewersCell';
 import {
   useChartEditModal,
   useFavoriteStatus,
@@ -75,6 +76,7 @@ import {
   TagsList,
   TagType,
   ListView,
+  getListViewStateKey,
   type ListViewColumn,
   ListViewFilterOperator as FilterOperator,
   DashboardCrossLinks,
@@ -714,7 +716,7 @@ function ChartList(props: ChartListProps) {
                 row: {
                   original: { viewers = [] },
                 },
-              }: any) => <SubjectPile subjects={viewers} />,
+              }: any) => <ViewersCell viewers={viewers} />,
               Header: t('Viewers'),
               accessor: 'viewers',
               disableSortBy: true,
@@ -776,7 +778,7 @@ function ChartList(props: ChartListProps) {
                   label={t('Export')}
                   tooltip={t('Export')}
                   placement="bottom"
-                  icon={<Icons.UploadOutlined iconSize="l" />}
+                  icon={<Icons.DownloadOutlined iconSize="l" />}
                   dataTest="chart-row-export"
                   onClick={handleExport}
                 />
@@ -917,6 +919,7 @@ function ChartList(props: ChartListProps) {
               id: 'tags',
               input: 'select',
               operator: FilterOperator.ChartTagById,
+              selectMode: 'multiple',
               unfilteredLabel: t('All'),
               fetchSelects: loadTags,
             },
@@ -1098,7 +1101,7 @@ function ChartList(props: ChartListProps) {
           title={t('Import charts')}
           placement="bottomRight"
         >
-          <Icons.DownloadOutlined
+          <Icons.Import
             iconSize="l"
             data-test="import-button"
             aria-label={t('Import charts')}
@@ -1206,6 +1209,7 @@ function ChartList(props: ChartListProps) {
           }
           return (
             <ListView<Chart>
+              stateStorageKey={getListViewStateKey('chart', user?.userId)}
               bulkActions={bulkActions}
               bulkSelectEnabled={bulkSelectEnabled}
               cardSortSelectOptions={sortTypes}

@@ -52,6 +52,12 @@ import AdhocFilterEditPopoverSimpleTabContent, {
 } from '.';
 import { Clauses, ExpressionTypes } from '../types';
 
+// react-redux 8 exports are not reconfigurable; re-export them as plain
+// properties so individual tests can jest.spyOn them.
+jest.mock('react-redux', () => ({
+  ...jest.requireActual('react-redux'),
+}));
+
 const simpleAdhocFilter = new AdhocFilter({
   expressionType: ExpressionTypes.Simple,
   subject: 'value',
@@ -157,6 +163,8 @@ const ADVANCED_DATA_TYPE_ENDPOINT_VALID =
   'glob:*/api/v1/advanced_data_type/convert?q=(type:type,values:!(v))';
 const ADVANCED_DATA_TYPE_ENDPOINT_INVALID =
   'glob:*/api/v1/advanced_data_type/convert?q=(type:type,values:!(e))';
+const ADVANCED_DATA_TYPE_ENDPOINT_MULTI =
+  'glob:*/api/v1/advanced_data_type/convert?q=(type:type,values:!(v,w))';
 
 fetchMock.get(ADVANCED_DATA_TYPE_ENDPOINT_VALID, {
   result: {
@@ -172,6 +180,15 @@ fetchMock.get(ADVANCED_DATA_TYPE_ENDPOINT_INVALID, {
     error_message: 'error',
     valid_filter_operators: [],
     values: [],
+  },
+});
+
+fetchMock.get(ADVANCED_DATA_TYPE_ENDPOINT_MULTI, {
+  result: {
+    display_value: 'VALID, VALID',
+    error_message: '',
+    valid_filter_operators: [Operators.In, Operators.NotIn],
+    values: ['VALID', 'VALID'],
   },
 });
 
@@ -439,8 +456,8 @@ test('resets the comparator when switching between array value families', () => 
     props as unknown as Props,
   );
   onOperatorChange(Operators.ContainsAll);
-  const lastCall =
-    props.onChange.mock.calls[props.onChange.mock.calls.length - 1][0];
+  const [lastCall] =
+    props.onChange.mock.calls[props.onChange.mock.calls.length - 1];
   expect(lastCall.operatorId).toEqual(Operators.ContainsAll);
   expect(lastCall.comparator).toBeUndefined();
 });
@@ -461,8 +478,8 @@ test('keeps the value when switching within the element family', () => {
     props as unknown as Props,
   );
   onOperatorChange(Operators.ContainsAll);
-  const lastCall =
-    props.onChange.mock.calls[props.onChange.mock.calls.length - 1][0];
+  const [lastCall] =
+    props.onChange.mock.calls[props.onChange.mock.calls.length - 1];
   expect(lastCall.comparator).toEqual(['5', '6']);
 });
 
@@ -492,8 +509,8 @@ test('editing a dashboard-inherited time range filter clears isExtra so the new 
     props as unknown as Props,
   );
   onDatePickerChange('ds', '2025-01-01 : 2025-02-01');
-  const editedFilter =
-    props.onChange.mock.calls[props.onChange.mock.calls.length - 1][0];
+  const [editedFilter] =
+    props.onChange.mock.calls[props.onChange.mock.calls.length - 1];
   expect(editedFilter.comparator).toEqual('2025-01-01 : 2025-02-01');
   expect(editedFilter.isExtra).toBe(false);
 });
@@ -545,8 +562,8 @@ test('editing a dashboard-inherited filter comparator clears isExtra so the new 
     props as unknown as Props,
   );
   onComparatorChange('20');
-  const editedFilter =
-    props.onChange.mock.calls[props.onChange.mock.calls.length - 1][0];
+  const [editedFilter] =
+    props.onChange.mock.calls[props.onChange.mock.calls.length - 1];
   expect(editedFilter.comparator).toEqual('20');
   expect(editedFilter.isExtra).toBe(false);
 });
@@ -984,6 +1001,51 @@ test('advanced data type operator list should update after API response', async 
       selector: '.ant-select-content-has-value, .ant-select-selection-item',
     }),
   ).toBeInTheDocument();
+});
+
+test('multi-value advanced data type comparator is converted value by value', async () => {
+  const props = getAdvancedDataTypeTestProps({
+    adhocFilter: new AdhocFilter({
+      expressionType: ExpressionTypes.Simple,
+      subject: 'advancedDataType',
+      operatorId: Operators.NotIn,
+      operator: OPERATOR_ENUM_TO_OPERATOR_TYPE[Operators.NotIn].operation,
+      comparator: ['v', 'w'],
+      clause: Clauses.Where,
+    }),
+    options: [
+      {
+        type: 'DOUBLE',
+        column_name: 'advancedDataType',
+        id: 5,
+        advanced_data_type: 'type',
+      },
+    ],
+  });
+
+  await act(async () => {
+    render(
+      <AdhocFilterEditPopoverSimpleTabContent
+        {...(props as unknown as Props)}
+      />,
+      {
+        store,
+      },
+    );
+  });
+
+  // The two comparator values must reach the convert endpoint as separate
+  // values, not comma-joined into a single unparseable entry.
+  await waitFor(
+    () =>
+      expect(
+        fetchMock.callHistory.calls(ADVANCED_DATA_TYPE_ENDPOINT_MULTI),
+      ).toHaveLength(1),
+    { timeout: 5000 },
+  );
+  expect(
+    props.validHandler.mock.calls[props.validHandler.mock.calls.length - 1][0],
+  ).toBe(true);
 });
 
 test('dropdown should remain open when clicked after filter is configured', async () => {

@@ -65,3 +65,25 @@ export function normalizeMetadataCacheTimeouts<
     metadata_cache_timeout: normalized,
   }) as T;
 }
+
+/**
+ * The driver's own words from a SQLAlchemy ``DBAPIError`` message: drops the
+ * ``(builtins.NoneType) None [SQL: …]`` wrapper a failed connection test adds
+ * and the trailing ``(Background on this error at: …)`` link.
+ */
+export const driverMessage = (message: string) => {
+  // Plain string operations, so server text can't make this slow.
+  let text = message.trim();
+  const background = text.lastIndexOf('(Background on this error at: ');
+  if (background !== -1 && text.endsWith(')')) {
+    text = text.slice(0, background).trim();
+  }
+  const wrapper = '(builtins.NoneType) None';
+  if (text.startsWith(wrapper)) {
+    const rest = text.slice(wrapper.length).trim();
+    if (rest.startsWith('[SQL:') && rest.endsWith(']')) {
+      text = rest.slice('[SQL:'.length, -1).trim();
+    }
+  }
+  return text;
+};
