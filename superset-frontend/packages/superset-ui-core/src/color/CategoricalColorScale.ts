@@ -258,11 +258,7 @@ class CategoricalColorScale extends ExtensibleFunction {
   }
 
   /**
-   * Get the count of the color usage in this slice
-   *
-   * @param sliceId the ID of the current slice
-   * @param color the color to check
-   * @returns the count of the color usage in this slice
+   * Count labels mapped to this color in chartLabelsColorMap.
    */
   getColorUsageCount(color: string): number {
     return Array.from(this.chartLabelsColorMap.values()).filter(

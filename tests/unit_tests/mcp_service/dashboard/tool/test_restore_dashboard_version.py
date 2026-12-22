@@ -24,6 +24,7 @@ from uuid import UUID
 
 import pytest
 from fastmcp import Client
+from marshmallow import ValidationError
 from sqlalchemy.exc import OperationalError
 
 from superset.commands.dashboard.exceptions import (
@@ -31,7 +32,9 @@ from superset.commands.dashboard.exceptions import (
     DashboardNotFoundError,
     DashboardUpdateFailedError,
 )
+from superset.commands.exceptions import TimeRangeLimitsRestoreError
 from superset.mcp_service.app import mcp
+from superset.time_range_limits.policy import TimeRangeLimitsUnavailableError
 from superset.versioning.api_helpers import EntityVersionInfo
 from superset.versioning.restore import (
     ChartPurgedDuringRestoreError,
@@ -232,6 +235,49 @@ async def test_purge_race_is_retryable(env: dict[str, Mock]) -> None:
     assert content["error_type"] == "RetryableConflict"
     assert content["retryable"] is True
     assert content["removed_chart_ids"] is None
+
+
+@pytest.mark.asyncio
+async def test_restore_refused_by_time_range_limits_names_the_rules(
+    env: dict[str, Mock],
+) -> None:
+    env["command"].return_value.run.side_effect = TimeRangeLimitsRestoreError(
+        exceptions=[
+            ValidationError(
+                {
+                    "json_metadata.time_range_limits.max_span": [
+                        "Can't be looser than the admin limit (3 months)."
+                    ]
+                }
+            )
+        ]
+    )
+
+    content: dict[str, Any] = await _call()
+
+    assert content["success"] is False
+    assert content["error_type"] == "TimeRangeLimitsInvalid"
+    assert content["error"] == (
+        "json_metadata.time_range_limits.max_span: "
+        "Can't be looser than the admin limit (3 months)."
+    )
+    assert content["retryable"] is False
+
+
+@pytest.mark.asyncio
+async def test_restore_with_unverifiable_time_range_limits_is_retryable(
+    env: dict[str, Mock],
+) -> None:
+    env["command"].return_value.run.side_effect = TimeRangeLimitsUnavailableError()
+
+    content: dict[str, Any] = await _call()
+
+    assert content["success"] is False
+    assert content["error_type"] == "TimeRangeLimitsUnavailable"
+    assert content["error"] == (
+        "Time range limits could not be verified. Retry the request."
+    )
+    assert content["retryable"] is True
 
 
 @pytest.mark.asyncio

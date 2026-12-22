@@ -220,6 +220,7 @@ def render_and_authorize_sql(
     :raises SupersetSecurityException: If the user cannot access the SQL
     :raises jinja2.exceptions.TemplateError: If the template could not be rendered
     :raises SupersetParseError: If the SQL could not be parsed for the check
+    :raises SupersetTemplateException: If the template could not be rendered
     """
     # pylint: disable=import-outside-toplevel
     from superset import security_manager
@@ -239,7 +240,7 @@ def render_and_authorize_sql(
 
     # Unqualified tables in partition macros resolve where the access check
     # resolved them, and partition macros only read the tables it covered.
-    processor = get_template_processor(database=database)
+    processor = get_template_processor(database)
     processor.set_default_location(catalog, schema)
     processor.set_allowed_partition_tables(allowed_partition_tables)
     rendered_sql = processor.process_template(sql, **template_params)

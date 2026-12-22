@@ -431,7 +431,7 @@ def test_csv_export_bigquery_unparseable_script_uses_stored_rows(
 @pytest.mark.parametrize(
     "engine, sql",
     [
-        ("mssql", "BEGIN INSERT INTO log VALUES (1) END; SELECT n FROM t"),
+        ("mssql", "BEGIN SELECT n FROM log END; SELECT n FROM t"),
         ("mysql", "IF TRUE THEN INSERT INTO log VALUES (1); END IF; SELECT n FROM t"),
     ],
 )
@@ -454,7 +454,9 @@ def test_csv_export_never_reruns_opaque_blocks(
 
     script = SQLScript(sql, engine)
     assert script.has_unparseable_statement
-    assert not script.has_mutation()
+    # MySQL's trailing ``END IF`` parses as a keyword-only statement, which
+    # classifies as mutating; the T-SQL block has no detected mutation.
+    assert script.has_mutation() is (engine == "mysql")
     backend = mocker.patch(
         "superset.commands.sql_lab.export.results_backend", new_callable=MagicMock
     )

@@ -150,6 +150,9 @@ class UpdateTaskCommand(BaseCommand):
 
         # Update status via set_status() for proper timestamp handling
         if self._status is not None:
+            # ``set_status`` stamps ``changed_on`` from the database clock, so
+            # wait out any concurrent writer of the row before it reads it.
+            TaskDAO.lock_row(self._task_uuid)
             self._model.set_status(self._status)
         if self._started_at is not None:
             self._model.started_at = self._started_at
