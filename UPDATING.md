@@ -49,6 +49,13 @@ assists people when migrating to a new version.
   on a dataset are not checked against the viewer, as before. Charts using such
   sub-queries fail with a table access error, for admins too; registering the
   tables as datasets and granting access to them restores those charts.
+- Datasource-info responses add optional `capabilities.operations` metadata.
+  An absent list preserves legacy behavior; an empty list explicitly declares
+  no host operations. Existing sample, drill-to-detail and ad-hoc metric flags
+  are projected from the same declaration wherever those keys are returned in
+  authorized metadata. This metadata does not grant access or change query
+  validation.
+- [47929](https://github.com/apache/superset/pull/47929): Database exports, and the database files bundled with dataset, chart, dashboard and saved-query exports, now include the database ID in their file names (`databases/<name>_<id>.yaml`, `datasets/<name>_<id>/...`). If you pass `passwords` or other secrets to the import API keyed by file name, use the new names. If managing assets as code, rename existing database YAMLs and dataset folders to match (and avoid duplicated files).
 - [47982](https://github.com/apache/superset/pull/47982): On BigQuery, `%%` in
   SQL Superset executes is no longer collapsed to `%` by the driver. Saved
   queries, datasets or charts that wrote `%%` to get a single `%` (for example
@@ -542,6 +549,16 @@ assists people when migrating to a new version.
   `@apache-superset/core` and `@apache-superset/core/components` are shared;
   see [the extensions architecture guide](docs/developer_docs/extensions/architecture.md)
   for why other subpaths must not be listed.
+
+- On databases configured to disallow DML, SQL Lab now re-checks the statement
+  text it regenerates for execution against the statement-type policy, in
+  addition to the up-front check on the parsed query. The re-check runs on
+  Superset's own regenerated text before `SQL_QUERY_MUTATOR` is applied, and it
+  gives the same result across the whole `MUTATE_AFTER_SPLIT` matrix. A
+  statement that a `SQL_QUERY_MUTATOR` adds (for example a prepended
+  `SET ROLE`) is not affected by this check. What it catches is Superset's own
+  regeneration turning an approved read into a data-modifying statement; such a
+  query is now rejected on a DML-disabled database instead of being executed.
 
 - MCP `get_table` query failures now populate `error_code`. Untyped dataset
   engine failures use `GENERIC_DB_ENGINE_ERROR`; signed-in users retain the
