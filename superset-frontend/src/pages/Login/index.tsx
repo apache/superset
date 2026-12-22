@@ -29,7 +29,7 @@ import {
   Icons,
 } from '@superset-ui/core/components';
 import { useState, useEffect, useMemo } from 'react';
-import { capitalize } from 'lodash/fp';
+import { capitalize } from 'lodash-es';
 import {
   addDangerToast,
   addInfoToast,

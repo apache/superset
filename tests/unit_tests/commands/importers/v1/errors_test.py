@@ -22,7 +22,15 @@ from typing import Any
 
 import pytest
 from marshmallow import ValidationError
-from sqlalchemy.exc import NoSuchModuleError, OperationalError
+from pytest_mock import MockerFixture
+from sqlalchemy.exc import (
+    DBAPIError,
+    NoSuchModuleError,
+    OperationalError,
+    ProgrammingError,
+    TimeoutError as SQLAlchemyTimeoutError,
+)
+from sqlalchemy.orm.session import Session
 
 from superset.commands.dataset.exceptions import MultiCatalogDisabledValidationError
 from superset.commands.exceptions import CommandInvalidError, ForbiddenError
@@ -32,9 +40,14 @@ from superset.errors import ErrorLevel, SupersetError, SupersetErrorType
 from superset.exceptions import OAuth2RedirectError, SupersetErrorException
 
 
-def _connection_error(statement: str | None, params: Any, message: str) -> Exception:
+def _connection_error(
+    statement: str | None,
+    params: Any,
+    message: str,
+    error_class: type[DBAPIError] = OperationalError,
+) -> Exception:
     """Build an error marked like one from the imported connection's engine."""
-    error = OperationalError(statement, params, Exception(message))
+    error = error_class(statement, params, Exception(message))
     mark_database_engine_error(SimpleNamespace(sqlalchemy_exception=error))
     return error
 
@@ -135,6 +148,47 @@ def test_unknown_import_error_has_log_reference(
     assert "Contact an administrator" in caught.value.message
     assert "secret-token" not in caught.value.message
     assert caught.value.status == 500
+
+
+@pytest.mark.parametrize(
+    "cause,config,expected_level",
+    [
+        (
+            SQLAlchemyTimeoutError("QueuePool limit of size 5 reached"),
+            {},
+            logging.ERROR,
+        ),
+        (
+            _connection_error("SELECT 1", {}, "secret-driver-text", ProgrammingError),
+            {"sqlalchemy_uri": "postgresql://user@host/db"},
+            logging.ERROR,
+        ),
+        (TimeoutError("secret-host"), {}, logging.WARNING),
+        (ForbiddenError("Cannot create charts."), {}, logging.WARNING),
+        (
+            _connection_error(
+                "SELECT 1",
+                {},
+                'password authentication failed for user "secret-user"',
+            ),
+            {"sqlalchemy_uri": "postgresql://user@host/db"},
+            logging.WARNING,
+        ),
+    ],
+)
+def test_client_error_log_level_follows_failure_origin(
+    caplog: pytest.LogCaptureFixture,
+    cause: Exception,
+    config: dict[str, str],
+    expected_level: int,
+) -> None:
+    """Server-side failures keep a 400 but log at ERROR; other 4xx log a warning."""
+    with caplog.at_level(logging.WARNING), pytest.raises(ImportAssetError) as caught:
+        with import_error_context("databases/example.yaml", config):
+            raise cause
+    assert caught.value.status == (403 if isinstance(cause, ForbiddenError) else 400)
+    records = [r for r in caplog.records if "Import failed for" in r.getMessage()]
+    assert [r.levelno for r in records] == [expected_level]
 
 
 def test_import_password_prompt_is_preserved() -> None:
@@ -293,3 +347,68 @@ def test_metadata_database_error_is_not_a_connection_problem() -> None:
     assert "connection" not in caught.value.message
     assert "secret-sql" not in caught.value.message
     assert caught.value.__cause__ is cause
+
+
+@pytest.mark.parametrize(
+    "can_access,expected_name,expected_recovery,expected_level",
+    [
+        # The caller can access the matched connection, so its name and engine
+        # describe the failure.
+        (True, "stored-name", "A database operation failed", logging.ERROR),
+        # Otherwise the imported file's own name and engine describe it. The
+        # failure still came from the stored connection, so the log level
+        # matches the accessible case.
+        (
+            False,
+            "imported-name",
+            "rejected the connection credentials",
+            logging.ERROR,
+        ),
+    ],
+)
+def test_existing_connection_context_follows_database_access(
+    mocker: MockerFixture,
+    session: Session,
+    caplog: pytest.LogCaptureFixture,
+    can_access: bool,
+    expected_name: str,
+    expected_recovery: str,
+    expected_level: int,
+) -> None:
+    """A connection matched by UUID supplies its name and URI under one check."""
+    from superset import db, security_manager
+    from superset.models.core import Database
+
+    Database.metadata.create_all(db.session.get_bind())
+    uuid = "b8a1ccd3-779d-4ab7-8ad8-9ab119d7fe89"
+    db.session.add(
+        Database(
+            database_name="stored-name",
+            sqlalchemy_uri="postgresql://user@stored-host/db",
+            uuid=uuid,
+        )
+    )
+    db.session.flush()
+    mocker.patch.object(
+        security_manager, "can_access_database", return_value=can_access
+    )
+    config = {
+        "uuid": uuid,
+        "database_name": "imported-name",
+        "sqlalchemy_uri": "mysql://user@host/db",
+    }
+    # Only the MySQL engine spec recognizes this driver message, so the
+    # recovery text shows which URI classified the failure.
+    cause = _connection_error(
+        None, None, "Access denied for user 'hidden-user'@'hidden-host'"
+    )
+    with caplog.at_level(logging.WARNING), pytest.raises(ImportAssetError) as caught:
+        with import_error_context("datasets/example.yaml", config):
+            raise cause
+    assert caught.value.status == 400
+    records = [r for r in caplog.records if "Import failed for" in r.getMessage()]
+    assert [r.levelno for r in records] == [expected_level]
+    assert f'(database "{expected_name}")' in caught.value.message
+    assert expected_recovery in caught.value.message
+    assert "hidden-" not in caught.value.message
+    assert "stored-host" not in caught.value.message
