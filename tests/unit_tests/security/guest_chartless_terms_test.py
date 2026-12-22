@@ -416,6 +416,29 @@ def test_native_filter_query_fields_of_the_wrong_type_refused(
     assert query_context_modified(_native_filter_ctx(mocker, [query]))
 
 
+def test_adhoc_filters_of_the_wrong_type_refused(mocker: MockerFixture) -> None:
+    """A form-data ``adhoc_filters`` that is not a list is refused."""
+    qc: Any = _request(
+        mocker, form_data={"dashboardId": 10, "viz_type": "table", "adhoc_filters": 5}
+    )
+    assert query_context_modified(qc)
+
+
+def test_native_filter_metric_of_the_wrong_shape_refused(
+    mocker: MockerFixture,
+) -> None:
+    """A native-filter metric whose column is not an object is refused."""
+    metric: dict[str, Any] = {
+        "expressionType": "SIMPLE",
+        "aggregate": "MAX",
+        "column": "region",
+    }
+    query: SimpleNamespace = SimpleNamespace(
+        columns=[], metrics=[metric], groupby=[], extras={}
+    )
+    assert query_context_modified(_native_filter_ctx(mocker, [query]))
+
+
 @pytest.mark.parametrize("clause", [1, ["name = 'x'"], {"sql": "1 = 1"}])
 def test_saved_chart_clause_of_the_wrong_type_is_novel(clause: Any) -> None:
     """A saved chart's request whose clause is not a string is not saved SQL."""

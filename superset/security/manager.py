@@ -3003,14 +3003,20 @@ def query_context_modified(query_context: "QueryContext") -> bool:
     # expression, may be sent (see _chartless_sql_extras_modified). The
     # _sql_filters_modified check below covers chart payloads.
     if stored_chart is None:
-        return (
-            _chartless_query_fields_malformed(query_context)
-            or _native_filter_request_modified(query_context)
-            or _drill_by_row_expanding_result_type(query_context)
-            or _drill_by_query_modified(query_context)
-            or _unresolved_chart_row_expanding_result_type(query_context)
-            or _chartless_sql_extras_modified(query_context)
-        )
+        # As for chart payloads (see ``_any_comparator_objects``), a value of
+        # a shape these checks cannot read counts as modified.
+        try:
+            return (
+                _chartless_query_fields_malformed(query_context)
+                or _native_filter_request_modified(query_context)
+                or _drill_by_row_expanding_result_type(query_context)
+                or _drill_by_query_modified(query_context)
+                or _unresolved_chart_row_expanding_result_type(query_context)
+                or _chartless_sql_extras_modified(query_context)
+            )
+        except (TypeError, AttributeError):
+            logger.warning("Guest chartless payload rejected: unexpected payload shape")
+            return True
 
     if form_data is None:
         return False
