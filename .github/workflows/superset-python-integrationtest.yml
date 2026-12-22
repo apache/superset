@@ -26,6 +26,10 @@ concurrency:
 
 jobs:
   changes:
+    # Draft PRs skip this workflow's jobs; marking the PR ready for review
+    # (`ready_for_review`) starts a full run. A job skipped by its `if:` takes
+    # no runner, and the jobs that `needs` it are skipped with it.
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ubuntu-slim
     timeout-minutes: 10
     permissions:
@@ -98,9 +102,21 @@ jobs:
         if: always()
         run: docker rm --force semantic-cache-sentinel || true
 
+  # test-mysql, test-postgres and test-sqlite each report a required
+  # context by their own name; a job skipped by its `if:` still reports it,
+  # and GitHub counts a skipped check as passing. The change detector writes
+  # `python=true` only when Python files changed (nothing otherwise), so the
+  # gate runs the tests on `true`, and also when `changes` itself failed: a
+  # broken detector runs the suites rather than letting the required checks
+  # pass unseen.
   test-mysql:
     needs: changes
-    if: needs.changes.outputs.python == 'true'
+    if: >-
+      ${{
+        !cancelled() &&
+        (needs.changes.result == 'failure' ||
+         needs.changes.outputs.python == 'true')
+      }}
     runs-on: ubuntu-26.04
     timeout-minutes: 45
     permissions:
@@ -197,9 +213,19 @@ jobs:
           name: database-diagnostics
           path: databases-diagnostics.json
           retention-days: 7
+  # Named for the required `test-postgres-required` context, which a
+  # separate aggregator job used to report back when this was a matrix job
+  # (a matrix job skipped before expansion reports no context). With one
+  # leg it is a plain job and reports the context itself.
   test-postgres:
+    name: test-postgres-required
     needs: changes
-    if: needs.changes.outputs.python == 'true'
+    if: >-
+      ${{
+        !cancelled() &&
+        (needs.changes.result == 'failure' ||
+         needs.changes.outputs.python == 'true')
+      }}
     runs-on: ubuntu-26.04
     timeout-minutes: 45
     permissions:
@@ -207,11 +233,6 @@ jobs:
       # need read access wherever the repository is not public.
       contents: read
       id-token: write
-    strategy:
-      matrix:
-        # "current" only. The "next" Python runs nightly in
-        # python-nightly-canary.yml rather than on every push.
-        python-version: ["current"]
     env:
       PYTHONPATH: ${{ github.workspace }}
       SUPERSET_CONFIG: tests.integration_tests.superset_test_config
@@ -240,7 +261,9 @@ jobs:
       - name: Setup Python
         uses: $/.github/actions/setup-backend/
         with:
-          python-version: ${{ matrix.python-version }}
+          # "current" only. The "next" Python runs nightly in
+          # python-nightly-canary.yml rather than on every push.
+          python-version: current
       - name: Setup Postgres
         # cached-dependencies is a git submodule (not a plain directory), and
         # the $/ self-repository syntax resolves action files directly from
@@ -275,7 +298,12 @@ jobs:
 
   test-sqlite:
     needs: changes
-    if: needs.changes.outputs.python == 'true'
+    if: >-
+      ${{
+        !cancelled() &&
+        (needs.changes.result == 'failure' ||
+         needs.changes.outputs.python == 'true')
+      }}
     runs-on: ubuntu-26.04
     timeout-minutes: 45
     permissions:
@@ -336,28 +364,3 @@ jobs:
           verbose: true
           use_oidc: true
           slug: apache/superset
-
-  # Stable required-status-check anchor for the matrix-based test-postgres job.
-  # It is gated on change detection, so on non-Python PRs it is skipped and
-  # never produces its `test-postgres (current)` context (a job-level skip
-  # happens before matrix expansion). This always-running job reports a single
-  # context branch protection can require: it passes when test-postgres
-  # succeeded or was skipped, and fails only on a real failure.
-  test-postgres-required:
-    needs: [changes, test-postgres]
-    # Required status checks only gate pull requests, so a push run has no
-    # use for this anchor; skipping it on push saves a runner slot and a
-    # queue wait. A job skipped by its `if:` takes no runner.
-    if: always() && github.event_name != 'push'
-    runs-on: ubuntu-26.04
-    timeout-minutes: 5
-    steps:
-      - name: Check test-postgres result
-        env:
-          RESULT: ${{ needs.test-postgres.result }}
-        run: |
-          if [ "$RESULT" != "success" ] && [ "$RESULT" != "skipped" ]; then
-            echo "test-postgres did not pass (result: $RESULT)"
-            exit 1
-          fi
-          echo "test-postgres result: $RESULT"
