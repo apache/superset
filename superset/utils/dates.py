@@ -19,6 +19,7 @@ from __future__ import annotations
 import re
 from datetime import datetime, timedelta, timezone, tzinfo
 from typing import TYPE_CHECKING
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import pandas as pd
 import pytz
@@ -289,6 +290,22 @@ def naive_utcnow() -> datetime:
     ordering.
     """
     return datetime.now(timezone.utc).replace(tzinfo=None)
+
+
+def get_zone(name: object) -> ZoneInfo | None:
+    """
+    The IANA zone ``name`` names, or ``None`` when it names none.
+
+    ``ZoneInfo`` raises more than ``ZoneInfoNotFoundError`` for a bad name: a
+    directory of the tz database, such as ``"America"``, raises
+    ``IsADirectoryError``.
+    """
+    if not isinstance(name, str) or not name:
+        return None
+    try:
+        return ZoneInfo(name)
+    except (ZoneInfoNotFoundError, ValueError, OSError):
+        return None
 
 
 def to_naive_utc(value: datetime | None) -> datetime | None:

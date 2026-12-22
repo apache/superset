@@ -76,7 +76,13 @@ _reference_now: ContextVar[datetime | None] = ContextVar("reference_now", defaul
 
 @contextmanager
 def reference_now(now: datetime | None) -> Iterator[None]:
-    """Resolve relative expressions against ``now`` instead of the server clock."""
+    """
+    Resolve relative expressions against ``now`` instead of the server clock.
+
+    ``now=None`` restores the server clock for the block, even inside an outer
+    ``reference_now``, so a caller that does not pass the dataset's ``now`` gets
+    the server clock rather than whatever an outer caller set.
+    """
     token = _reference_now.set(now)
     try:
         yield

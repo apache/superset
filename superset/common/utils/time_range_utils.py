@@ -20,7 +20,7 @@ from collections.abc import Callable, Mapping, Sequence
 from datetime import datetime
 from functools import partial
 from typing import Any, cast
-from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+from zoneinfo import ZoneInfo
 
 from flask import current_app
 from flask_babel import gettext as _
@@ -42,6 +42,7 @@ from superset.utils.date_parser import (
     is_parseable_human_timedelta,
     reference_now,
 )
+from superset.utils.dates import get_zone
 
 
 def get_time_range_normalizer(
@@ -73,16 +74,20 @@ def get_dataset_now(datasource: Any) -> datetime | None:
 
     Time filters read naive bounds as wall time in the dataset timezone, so
     "today" and "now" have to be read on that same clock.
+
+    Arithmetic on the result happens on naive wall time, which is exact for days
+    and longer but not for a sub-day range such as "Last hour" across a DST
+    change: the repeated hour loses its ``fold`` and the skipped hour does not
+    exist.
     """
+    zone = get_dataset_zone(datasource)
+    return datetime.now(zone).replace(tzinfo=None) if zone is not None else None
+
+
+def get_dataset_zone(datasource: Any) -> ZoneInfo | None:
+    """The dataset's timezone, or ``None`` when it has none or it does not resolve."""
     get_timezone = getattr(datasource, "get_dataset_timezone", None)
-    name = get_timezone() if callable(get_timezone) else None
-    if not name or not isinstance(name, str):
-        return None
-    try:
-        zone = ZoneInfo(name)
-    except (ZoneInfoNotFoundError, ValueError):
-        return None
-    return datetime.now(zone).replace(tzinfo=None)
+    return get_zone(get_timezone() if callable(get_timezone) else None)
 
 
 def get_time_range_from_filters(

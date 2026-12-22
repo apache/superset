@@ -29,6 +29,8 @@ from marshmallow import ValidationError
 
 from superset.common.chart_data import ChartDataResultType
 from superset.common.utils.time_range_utils import (
+    get_dataset_now,
+    get_dataset_zone,
     get_offset_custom_or_inherit,
     get_since_until_from_query_object,
     get_since_until_from_time_range,
@@ -264,8 +266,22 @@ def get_query_ranges(
     ]
 
 
+def limits_now(datasource: Explorable) -> datetime:
+    """
+    The time the limits are measured from: the dataset's clock when it has a
+    timezone, as its relative ranges are resolved on that clock, else the server's.
+    """
+    return get_dataset_now(datasource) or datetime.now()
+
+
+def _limits_timezone(datasource: Explorable, now: datetime) -> str:
+    """The time zone ``limits_now`` reads, as a label to show."""
+    zone = get_dataset_zone(datasource)
+    return zone.key if zone is not None else server_timezone(now)
+
+
 def _filter_range(
-    value: str, query: Mapping[str, Any]
+    value: str, query: Mapping[str, Any], now: datetime | None = None
 ) -> tuple[datetime | None, datetime | None]:
     """The range of a time filter's ``value``, a query error when it can't be parsed."""
     try:
@@ -273,6 +289,7 @@ def _filter_range(
             time_range=value,
             time_shift=query.get("time_shift"),
             extras=query.get("extras"),
+            now=now,
         )
     except ValueError as ex:
         raise UnparsableFilterRangeError(str(ex)) from ex
@@ -363,18 +380,19 @@ def _filter_ranges(
     start column, see ``_interval_overlap_pair``.
     """
     overlap = _interval_overlap_pair(query_object, filters)
+    now = get_dataset_now(query_object.datasource)
     ranges: list[ColumnRange] = []
     for column, flt in filters:
         value = flt.get("val")
         if overlap and flt is overlap[1]:
             continue
         if overlap and flt is overlap[0]:
-            since, _open = _filter_range(overlap[1]["val"], query)
-            _open, until = _filter_range(flt["val"], query)
+            since, _open = _filter_range(overlap[1]["val"], query, now)
+            _open, until = _filter_range(flt["val"], query, now)
             origins = (*origins_of(flt), *origins_of(overlap[1]))
             ranges.append((column, since, until, None, tuple(dict.fromkeys(origins))))
         elif isinstance(value, str):
-            since, until = _filter_range(value, query)
+            since, until = _filter_range(value, query, now)
             ranges.append(
                 (
                     column,
@@ -795,6 +813,7 @@ def _time_offset_ranges(
     if not outer_since or not outer_until:
         return []
 
+    now = get_dataset_now(query_object.datasource)
     ranges: list[ColumnRange] = []
     for position, name in enumerate(query_object.time_offsets):
         origins: tuple[Origin, ...] = (("time_comparison", position),)
@@ -820,7 +839,7 @@ def _time_offset_ranges(
                         column,
                         grain,
                         *get_since_until_from_time_range(
-                            time_range=value, time_shift=offset
+                            time_range=value, time_shift=offset, now=now
                         ),
                     )
                 )
@@ -1332,7 +1351,7 @@ def _check_query_context(query_context: QueryContext) -> None:
     if not (checks := _query_checks(query_context)):
         return
 
-    now = datetime.now()
+    now = limits_now(datasource)
     form_data = query_context.form_data or {}
     filter_preview = form_data.get("type") == "NATIVE_FILTER" and not form_data.get(
         "native_filter_id"
@@ -1481,7 +1500,7 @@ def column_values_window(datasource: Explorable) -> TimeWindow | None:
         return None
     if (column := datasource.main_dttm_col) not in (datasource.dttm_cols or []):
         return None
-    now = datetime.now()
+    now = limits_now(datasource)
     with limit_scope(dataset_id=scope_dataset_id(datasource)):
         try:
             limits = get_effective_time_range_limits(datasource, now)
@@ -1496,7 +1515,9 @@ def column_values_window(datasource: Explorable) -> TimeWindow | None:
             return None
         since, until = window
         if since == until:
-            validate_date_range(None, None, limits, timezone=server_timezone(now))
+            validate_date_range(
+                None, None, limits, timezone=_limits_timezone(datasource, now)
+            )
     return column, since, until
 
 
@@ -1681,7 +1702,7 @@ def _check_limits(
         return
 
     dashboard_id = dashboard.id if dashboard is not None else None
-    timezone = server_timezone(now)
+    timezone = _limits_timezone(datasource, now)
     for ranges, allow_open in checks:
         for since, until, offset in ranges:
             if allow_open and since is None and until is None:
@@ -1733,7 +1754,7 @@ def check_datasource_open_query(
         return
     with limit_scope(dataset_id=scope_dataset_id(datasource)):
         ranges = get_query_ranges(datasource, cast("QueryObject", _DictQuery({})), None)
-        _check_ranges(datasource, dashboard, datetime.now(), [(ranges, False)])
+        _check_ranges(datasource, dashboard, limits_now(datasource), [(ranges, False)])
 
 
 _TIME_FILTER_TYPES = {
@@ -2200,7 +2221,7 @@ def check_chart_date_ranges(
                 _check_ranges(
                     datasource,
                     dashboard,
-                    datetime.now(),
+                    limits_now(datasource),
                     [([(None, None, None)], False)],
                     filter_preview=on_report,
                 )
