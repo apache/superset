@@ -287,7 +287,7 @@ test('refetches recent activity when a table reports a delete', async () => {
   await waitFor(() => expect(mockedDashboardTable).toHaveBeenCalled());
   expect(fetchMock.callHistory.calls(recentActivityEndpoint)).toHaveLength(1);
 
-  const { onActivityRefresh } = mockedDashboardTable.mock.lastCall![0];
+  const [{ onActivityRefresh }] = mockedDashboardTable.mock.lastCall!;
   expect(onActivityRefresh).toEqual(expect.any(Function));
   act(() => {
     onActivityRefresh!();

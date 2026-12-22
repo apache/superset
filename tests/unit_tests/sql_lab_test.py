@@ -55,6 +55,7 @@ from superset.superset_typing import FetchedRows
 from superset.utils import json as superset_json
 from superset.utils.rls import apply_rls, get_predicates_for_table
 from tests.conftest import with_config
+from tests.unit_tests.conftest import with_feature_flags
 from tests.unit_tests.models.core_test import oauth2_client_info
 
 
@@ -287,6 +288,71 @@ def test_execute_query_converts_stopped_exception_to_sqllab_query_stopped(
         execute_query(query, cursor=cursor, log_params={})
 
 
+def test_execute_query_treats_a_deleted_query_row_as_stopped(
+    mocker: MockerFixture, app: None
+) -> None:
+    """
+    Removing a running query from SQL Lab's history stops it and then deletes
+    its row. The cancelled cursor raises, and refreshing the deleted row raises
+    too; that must end the run as stopped rather than as an unhandled error.
+    """
+    from sqlalchemy.exc import InvalidRequestError
+
+    from superset.sql_lab import SqlLabQueryStoppedException
+
+    query = mocker.MagicMock()
+    query.executed_sql = "SELECT 42 AS answer"
+    query.status = QueryStatus.RUNNING
+    query.limit = 1
+    database = query.database
+    database.allow_dml = False
+    db_engine_spec = database.db_engine_spec
+    db_engine_spec.execute_with_cursor.side_effect = Exception("Query was canceled")
+
+    cursor = mocker.MagicMock()
+    mock_db = mocker.patch("superset.sql_lab.db")
+    # The first refresh (before the statement runs) succeeds; the one in the
+    # error handler hits the deleted row.
+    mock_db.session.refresh.side_effect = [
+        None,
+        InvalidRequestError("Could not refresh instance"),
+    ]
+    mock_db.session.query.return_value.filter_by.return_value.one_or_none.return_value = None  # noqa: E501
+
+    with pytest.raises(SqlLabQueryStoppedException):
+        execute_query(query, cursor=cursor, log_params={})
+
+    db_engine_spec.execute_with_cursor.assert_called_once()
+
+
+def test_execute_query_reraises_refresh_errors_when_the_row_exists(
+    mocker: MockerFixture, app: None
+) -> None:
+    """A refresh failure for a row that is still there is not a stop."""
+    from sqlalchemy.exc import InvalidRequestError
+
+    query = mocker.MagicMock()
+    query.executed_sql = "SELECT 42 AS answer"
+    query.status = QueryStatus.RUNNING
+    query.limit = 1
+    database = query.database
+    database.allow_dml = False
+    database.db_engine_spec.execute_with_cursor.side_effect = Exception("boom")
+
+    cursor = mocker.MagicMock()
+    mock_db = mocker.patch("superset.sql_lab.db")
+    mock_db.session.refresh.side_effect = [
+        None,
+        InvalidRequestError("session is broken"),
+    ]
+    mock_db.session.query.return_value.filter_by.return_value.one_or_none.return_value = 1  # noqa: E501
+
+    with pytest.raises(InvalidRequestError):
+        execute_query(query, cursor=cursor, log_params={})
+
+    database.db_engine_spec.execute_with_cursor.assert_called_once()
+
+
 def test_get_query_rolls_back_session_before_retrying(
     mocker: MockerFixture, app: SupersetApp
 ) -> None:
@@ -357,7 +423,6 @@ def test_execute_sql_statement_exceeds_payload_limit(
     Test for `execute_sql_statements` when the result payload size exceeds the limit.
     """
 
-    # Mock the query object and database
     query = mocker.MagicMock()
     query.limit = 1
     query.database = mocker.MagicMock()
@@ -372,7 +437,6 @@ def test_execute_sql_statement_exceeds_payload_limit(
     # Mock sys.getsizeof to simulate a large payload size
     mocker.patch("sys.getsizeof", return_value=100000000)  # 100 MB
 
-    # Mock _serialize_payload
     def mock_serialize_payload(payload, use_msgpack):
         return "serialized_payload"
 
@@ -417,7 +481,6 @@ def test_execute_sql_statement_within_payload_limit(mocker: MockerFixture, app) 
     and check if the flow executes smoothly without raising any exceptions.
     """
 
-    # Mock the query object and database
     query = mocker.MagicMock()
     query.limit = 1
     query.database = mocker.MagicMock()
@@ -432,7 +495,6 @@ def test_execute_sql_statement_within_payload_limit(mocker: MockerFixture, app) 
     # Mock sys.getsizeof to simulate a payload size that is within the limit
     mocker.patch("sys.getsizeof", return_value=10000000)  # 10 MB (within limit)
 
-    # Mock _serialize_payload
     def mock_serialize_payload(payload, use_msgpack):
         return "serialized_payload"
 
@@ -462,6 +524,126 @@ def test_execute_sql_statement_within_payload_limit(mocker: MockerFixture, app) 
         pytest.fail(
             "SupersetErrorException should not have been raised for payload within the limit"  # noqa: E501
         )
+
+
+def test_execute_sql_statements_resolves_schema_from_rendered_query(
+    mocker: MockerFixture, app: SupersetApp
+) -> None:
+    """
+    The default schema used by the denylist and RLS is resolved through
+    ``Database.resolve_query_default_schema(..., rendered=True)`` from the
+    rendered text that runs, passing a real transient ``Query`` probe to
+    ``get_default_schema_for_query`` rather than a ``SimpleNamespace``.
+    """
+    from superset.models.core import Database
+    from superset.models.sql_lab import Query
+
+    class StopHereError(Exception):
+        pass
+
+    database = Database(database_name="sqlite_db", sqlalchemy_uri="sqlite://")
+    query = mocker.MagicMock()
+    query.sql = "SELECT {{ 1 + 1 }} AS n FROM t"
+    query.schema = "main"
+    query.catalog = "cat"
+    query.status = "RUNNING"
+    query.select_as_cta = False
+    query.database = database
+
+    probes: list[tuple[Any, dict[str, Any]]] = []
+
+    def capture(probe: Any, *args: Any, **kwargs: Any) -> str:
+        probes.append((probe, kwargs))
+        raise StopHereError
+
+    resolve_spy = mocker.spy(database, "resolve_query_default_schema")
+    mocker.patch.object(database, "get_default_schema_for_query", side_effect=capture)
+    mocker.patch("superset.sql_lab.get_query", return_value=query)
+    mocker.patch("superset.sql_lab.commit_query_unless_stopped", return_value=True)
+    mocker.patch.dict(app.config, {"DISALLOWED_SQL_TABLES": {"sqlite": {"secret"}}})
+
+    with pytest.raises(StopHereError):
+        execute_sql_statements(
+            query_id=1,
+            rendered_query="SELECT 2 AS n FROM t",
+            return_results=True,
+            store_results=False,
+            start_time=None,
+            expand_data=False,
+            log_params={},
+        )
+
+    resolve_spy.assert_called_once_with(
+        "SELECT 2 AS n FROM t",
+        "main",
+        "cat",
+        rendered=True,
+    )
+    assert len(probes) == 1
+    probe, kwargs = probes[0]
+    assert isinstance(probe, Query)
+    assert probe.sql == "SELECT 2 AS n FROM t"
+    assert probe.schema == "main"
+    assert probe.catalog == "cat"
+    assert probe.database is database
+    assert kwargs == {"rendered": True}
+
+
+def test_execute_sql_statements_postgres_schema_without_template_params(
+    mocker: MockerFixture, app: SupersetApp
+) -> None:
+    """
+    On Postgres, a source that only renders with its template parameters
+    (``{{ p.x }}``) resolves the denylist schema from the rendered text, so
+    no ``UndefinedError`` is raised for the missing parameters.
+    """
+    from superset.jinja_context import JinjaTemplateProcessor
+    from superset.models.core import Database
+
+    class StopHereError(Exception):
+        pass
+
+    mocker.patch(
+        "superset.jinja_context.get_template_processors",
+        return_value={"postgresql": JinjaTemplateProcessor},
+    )
+    mocker.patch(
+        "superset.jinja_context.feature_flag_manager.is_feature_enabled",
+        return_value=True,
+    )
+    database = Database(
+        database_name="pg", sqlalchemy_uri="postgresql://user:pass@host/db"
+    )
+    query = mocker.MagicMock()
+    query.sql = "SELECT {{ p.x }} AS n FROM t"
+    query.schema = "main"
+    query.catalog = None
+    query.status = "RUNNING"
+    query.select_as_cta = False
+    query.database = database
+    schemas: list[Any] = []
+
+    def capture(*args: Any) -> set[str]:
+        schemas.append(args[3])
+        raise StopHereError
+
+    mocker.patch("superset.sql_lab.get_query", return_value=query)
+    mocker.patch("superset.sql_lab.commit_query_unless_stopped", return_value=True)
+    mocker.patch("superset.sql_lab.get_disallowed_tables", side_effect=capture)
+    mocker.patch.dict(app.config, {"DISALLOWED_SQL_TABLES": {"postgresql": {"secret"}}})
+
+    with pytest.raises(StopHereError):
+        execute_sql_statements(
+            query_id=1,
+            rendered_query="SELECT 1 AS n FROM t",
+            return_results=True,
+            store_results=False,
+            start_time=None,
+            expand_data=False,
+            log_params={},
+        )
+
+    assert schemas == ["main"]
 
 
 @pytest.mark.parametrize("allow_dml", [False, True])
@@ -3036,3 +3218,234 @@ def test_execute_query_preserves_rows_with_zero_query_limit(
     assert query.limiting_factor == (
         LimitingFactor.MEMORY if truncated else LimitingFactor.NOT_LIMITED
     )
+
+
+def _handle_query_error_session(
+    mocker: MockerFixture, app: SupersetApp, tmp_path: Any
+) -> tuple[Any, Any]:
+    """
+    Build a real SQLite-backed session holding one committed ``Query`` and patch
+    it in as ``sql_lab.db.session``. Returns ``(engine, session)``.
+    """
+    from unittest.mock import PropertyMock
+
+    from sqlalchemy import create_engine
+
+    from superset import sql_lab
+    from superset.db_engine_specs.sqlite import SqliteEngineSpec
+    from superset.models.sql_lab import Query
+
+    engine = create_engine(f"sqlite:///{tmp_path / 'handle_error.db'}")
+    Query.__table__.create(engine)
+    database = MagicMock()
+    database.db_engine_spec = SqliteEngineSpec
+    mocker.patch.object(Query, "database", PropertyMock(return_value=database))
+    mocker.patch.dict(app.config, {"TROUBLESHOOTING_LINK": None})
+    session = Session(engine)
+    mocker.patch.object(sql_lab.db, "session", session)
+    return engine, session
+
+
+def test_handle_query_error_rolls_back_inactive_session(
+    mocker: MockerFixture,
+    app: SupersetApp,
+    app_context: None,
+    tmp_path: Any,
+) -> None:
+    """
+    A failed flush leaves the session inactive (``is_active`` is False) and every
+    further operation raises ``PendingRollbackError`` until it is rolled back.
+    ``handle_query_error`` must roll back so ``refresh()`` works and the original
+    error is recorded on the persisted ``Query``.
+    """
+    from sqlalchemy.exc import IntegrityError
+
+    from superset import sql_lab
+    from superset.models.sql_lab import Query
+
+    engine, session = _handle_query_error_session(mocker, app, tmp_path)
+    query = Query(
+        id=1,
+        client_id="a",
+        database_id=1,
+        sql="SELECT 1",
+        status=QueryStatus.RUNNING,
+    )
+    session.add(query)
+    session.commit()
+
+    session.add(Query(id=1, client_id="b", database_id=1, sql="SELECT 2"))
+    with pytest.raises(IntegrityError):
+        session.flush()
+    assert not session.is_active
+
+    payload = sql_lab.handle_query_error(Exception("boom"), query)
+
+    assert session.is_active
+    assert payload["status"] == QueryStatus.FAILED
+    assert "boom" in payload["error"]
+    session.expire_all()
+    assert session.get(Query, 1).status == QueryStatus.FAILED
+    session.close()
+    engine.dispose()
+
+
+def test_handle_query_error_recovers_from_dropped_connection(
+    mocker: MockerFixture,
+    app: SupersetApp,
+    app_context: None,
+    tmp_path: Any,
+) -> None:
+    """
+    A connection that drops mid-transaction leaves the session "active" but
+    unusable until it is rolled back. ``handle_query_error`` must recover and
+    record the original error instead of raising ``PendingRollbackError``.
+    """
+    from superset import sql_lab
+    from superset.models.sql_lab import Query
+
+    engine, session = _handle_query_error_session(mocker, app, tmp_path)
+    query = Query(
+        id=3,
+        client_id="d",
+        database_id=1,
+        sql="SELECT 1",
+        status=QueryStatus.RUNNING,
+    )
+    session.add(query)
+    session.commit()
+
+    session.connection().invalidate()
+
+    payload = sql_lab.handle_query_error(Exception("boom"), query)
+
+    assert payload["status"] == QueryStatus.FAILED
+    assert "boom" in payload["error"]
+    session.expire_all()
+    assert session.get(Query, 3).status == QueryStatus.FAILED
+    session.close()
+    engine.dispose()
+
+
+def test_handle_query_error_keeps_active_session_untouched(
+    mocker: MockerFixture,
+    app: SupersetApp,
+    app_context: None,
+    tmp_path: Any,
+) -> None:
+    """
+    With a healthy session, ``handle_query_error`` must not roll back: a ``Query``
+    that is flushed but not yet committed has to survive so ``refresh()`` finds it
+    and the failure is recorded.
+    """
+    from superset import sql_lab
+    from superset.models.sql_lab import Query
+
+    engine, session = _handle_query_error_session(mocker, app, tmp_path)
+    query = Query(
+        id=2,
+        client_id="c",
+        database_id=1,
+        sql="SELECT 1",
+        status=QueryStatus.RUNNING,
+    )
+    session.add(query)
+    session.flush()
+    assert session.is_active
+    rollback = mocker.spy(session, "rollback")
+
+    payload = sql_lab.handle_query_error(Exception("boom"), query)
+
+    rollback.assert_not_called()
+    assert payload["status"] == QueryStatus.FAILED
+    session.expire_all()
+    assert session.get(Query, 2).status == QueryStatus.FAILED
+    session.close()
+    engine.dispose()
+
+
+def test_execute_query_recovers_from_dropped_connection(
+    mocker: MockerFixture, app: SupersetApp, app_context: None, tmp_path: Any
+) -> None:
+    from superset import sql_lab
+    from superset.db_engine_specs.sqlite import SqliteEngineSpec
+    from superset.models.sql_lab import Query
+
+    engine, session = _handle_query_error_session(mocker, app, tmp_path)
+    mocker.patch.object(sql_lab, "warm_and_release_connection")
+    mocker.patch.dict(app.config, {"QUERY_LOGGER": None})
+
+    def drop_connection(*args: Any, **kwargs: Any) -> None:
+        session.connection().invalidate()
+        raise Exception("boom")
+
+    mocker.patch.object(
+        SqliteEngineSpec, "execute_with_cursor", side_effect=drop_connection
+    )
+    query = Query(
+        id=4,
+        client_id="e",
+        database_id=1,
+        sql="SELECT 1",
+        executed_sql="SELECT 1",
+        status=QueryStatus.RUNNING,
+    )
+    session.add(query)
+    session.commit()
+
+    with pytest.raises(sql_lab.SqlLabException, match="boom"):
+        sql_lab._execute_query(query, MagicMock())
+    session.close()
+    engine.dispose()
+
+
+@with_feature_flags(ENABLE_TEMPLATE_PROCESSING=True)
+def test_execute_sql_statements_rejects_search_path_set_by_template_param(
+    mocker: MockerFixture, app: SupersetApp
+) -> None:
+    """
+    The Postgres ``search_path`` check runs on the SQL that executes. A ``SET``
+    that a template only emits for a given parameter value is in the rendered
+    query and is rejected, even though rendering the source without the
+    parameters leaves it out.
+    """
+    from superset.exceptions import SupersetSecurityException
+    from superset.jinja_context import get_template_processor
+    from superset.models.sql_lab import Query
+
+    database = Database(
+        database_name="pg", sqlalchemy_uri="postgresql://user:pass@host/db"
+    )
+    query = Query(
+        sql=("{% if use_other %}SET search_path TO other;{% endif %}SELECT * FROM t"),
+        schema="public",
+        limit=10,
+        select_as_cta=False,
+        status=QueryStatus.RUNNING,
+    )
+    query.database = database
+    rendered_query = get_template_processor(
+        database=database, query=query
+    ).process_template(query.sql, use_other=True)
+    assert "SET search_path" in rendered_query
+
+    mocker.patch("superset.sql_lab.get_query", return_value=query)
+    mocker.patch("superset.sql_lab.db.session.commit")
+    mocker.patch("superset.sql_lab.commit_query_unless_stopped", return_value=True)
+    connect = mocker.patch.object(
+        Database,
+        "get_raw_connection",
+        side_effect=AssertionError("the query reached the database"),
+    )
+
+    with pytest.raises(SupersetSecurityException, match="search path"):
+        execute_sql_statements(
+            query_id=1,
+            rendered_query=rendered_query,
+            return_results=True,
+            store_results=False,
+            start_time=None,
+            expand_data=False,
+            log_params={},
+        )
+    connect.assert_not_called()

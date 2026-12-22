@@ -21,7 +21,7 @@ import logging
 import time
 from datetime import datetime
 from io import BytesIO
-from typing import Any, Callable, ClassVar
+from typing import Any, Callable, ClassVar, TYPE_CHECKING
 from zipfile import is_zipfile, ZipFile
 
 from flask import current_app as app, request, Response
@@ -37,6 +37,7 @@ from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm.exc import MultipleResultsFound
 
 from superset import db, event_logger, is_feature_enabled, security_manager
+from superset.commands.dataset.bulk_create import BulkCreateDatasetsCommand
 from superset.commands.dataset.create import CreateDatasetCommand
 from superset.commands.dataset.delete import DeleteDatasetCommand
 from superset.commands.dataset.duplicate import DuplicateDatasetCommand
@@ -81,6 +82,7 @@ from superset.constants import MODEL_API_RW_METHOD_PERMISSION_MAP, RouteMethod
 from superset.daos.dashboard import DashboardDAO
 from superset.daos.dataset import DatasetDAO
 from superset.databases.filters import DatabaseFilter
+from superset.datasets.column_usage import find_column_usage
 from superset.datasets.filters import (
     DatasetCertifiedFilter,
     DatasetDeletedRecencyFilter,
@@ -89,6 +91,9 @@ from superset.datasets.filters import (
     DatasetIsNullOrEmptyFilter,
 )
 from superset.datasets.schemas import (
+    ColumnUsageRequestSchema,
+    DatasetBulkCreateResultSchema,
+    DatasetBulkCreateSchema,
     DatasetCacheWarmUpRequestSchema,
     DatasetCacheWarmUpResponseSchema,
     DatasetDrillInfoSchema,
@@ -106,8 +111,12 @@ from superset.datasets.schemas import (
     openapi_spec_methods_override,
     PartitionMappingPreviewSchema,
 )
+from superset.db_engine_specs.exceptions import SupersetDBAPIProgrammingError
+from superset.errors import SupersetErrorType
 from superset.exceptions import (
     OAuth2RedirectError,
+    SupersetGenericDBErrorException,
+    SupersetParseError,
     SupersetSecurityException,
     SupersetSyntaxErrorException,
     SupersetTemplateException,
@@ -116,6 +125,27 @@ from superset.exceptions import (
 from superset.extensions import cache_manager
 from superset.jinja_context import BaseTemplateProcessor, get_template_processor
 from superset.subjects.filters import FilterRelatedSubjects, subject_type_filter
+from superset.time_range_limits.policy import (
+    dataset_limits_payload,
+    FEATURE_FLAG,
+    TimeRangeLimitError,
+    TimeRangeLimitsUnavailableError,
+    without_stored_value,
+)
+from superset.time_range_limits.save_check import (
+    dataset_save_check,
+    editor_fields,
+    load_stored_levels,
+    proposed_policy,
+    ProposedPolicyError,
+    unchecked_save_check,
+)
+from superset.time_range_limits.schemas import (
+    get_time_range_limits_charts_schema,
+    TimeRangeLimitsChartsSchema,
+    TimeRangeLimitsDatasetLimitsSchema,
+)
+from superset.time_range_limits.telemetry import limit_scope
 from superset.utils.core import (
     FilterOperator,
     get_user_id,
@@ -154,12 +184,17 @@ from superset.views.base_api import (
 from superset.views.error_handling import (
     command_exception_response,
     handle_api_exception,
+    json_error_response,
 )
 from superset.views.filters import (
     BaseFilterRelatedUsers,
     FilterRelatedUsers,
     SoftDeleteApiMixin,
 )
+
+if TYPE_CHECKING:
+    from superset.db_engine_specs.base import BaseEngineSpec
+    from superset.models.core import Database
 
 logger = logging.getLogger(__name__)
 
@@ -174,6 +209,110 @@ _DATASET_PURGE_BINDING = SoftDeleteBinding(
 
 #: How long one preview budget lasts, in seconds.
 PREVIEW_RATE_LIMIT_WINDOW = 60
+
+
+#: Error types an engine spec's ``extract_errors`` assigns to SQL the caller
+#: can fix. They decide an HTTP status (422 rather than 500), so an engine-spec
+#: regex mapped to one of these types must not match a permission, capacity or
+#: configuration failure. One mapping is ambiguous by nature: Snowflake reports
+#: a missing object and one the role has no grant on with the same "does not
+#: exist or not authorized" message, mapped to ``OBJECT_DOES_NOT_EXIST_ERROR``.
+_USER_SQL_ERROR_TYPES = frozenset(
+    {
+        SupersetErrorType.COLUMN_DOES_NOT_EXIST_ERROR,
+        SupersetErrorType.TABLE_DOES_NOT_EXIST_ERROR,
+        SupersetErrorType.SCHEMA_DOES_NOT_EXIST_ERROR,
+        SupersetErrorType.OBJECT_DOES_NOT_EXIST_ERROR,
+        SupersetErrorType.SYNTAX_ERROR,
+    }
+)
+
+
+def _refresh_engine_spec(database: Database | None) -> type[BaseEngineSpec] | None:
+    """The database's engine spec, or None if it cannot be resolved."""
+    if database is None:
+        return None
+    try:
+        return database.db_engine_spec
+    except Exception:  # pylint: disable=broad-except
+        logger.warning("Could not resolve engine spec for refresh error", exc_info=True)
+        return None
+
+
+def _is_engine_user_sql_error(
+    cause: BaseException,
+    engine_spec: type[BaseEngineSpec] | None,
+    database_name: str | None,
+) -> bool:
+    """
+    Whether the database's engine spec classifies a driver error as user SQL.
+
+    Not every driver raises ``ProgrammingError`` for bad SQL: SQLite reports an
+    unknown column as ``sqlite3.OperationalError``, the same class it uses for
+    a database file it cannot open. The engine spec's ``custom_errors`` tell
+    the two apart by message, so ask it rather than widening the class check.
+    """
+    if engine_spec is None or not isinstance(cause, Exception):
+        return False
+    try:
+        errors = engine_spec.extract_errors(cause, database_name=database_name)
+    except Exception:  # pylint: disable=broad-except
+        logger.warning("Could not classify refresh error", exc_info=True)
+        return False
+    return any(error.error_type in _USER_SQL_ERROR_TYPES for error in errors)
+
+
+def _is_user_sql_error(ex: Exception, database: Database | None) -> bool:
+    """
+    Whether a refresh failure was caused by the dataset's own SQL being rejected.
+
+    ``get_columns_description`` wraps every failure, connection errors included,
+    in ``SupersetGenericDBErrorException``. Wrapped infrastructure failures
+    carry their driver error as the cause, while rejected user SQL carries a
+    parse error or a DBAPI programming/data error, or a driver error that the
+    database's engine spec maps to a user SQL error type. A generic error
+    raised directly (e.g. an empty virtual dataset query) has no cause at all.
+    """
+    if ex.__cause__ is None and ex.__context__ is None:
+        return True
+    engine_spec = _refresh_engine_spec(database)
+    database_name = database.database_name if database else None
+    cause: BaseException | None = ex
+    seen: set[int] = set()
+    while cause is not None and id(cause) not in seen:
+        seen.add(id(cause))
+        if isinstance(cause, SupersetParseError):
+            return True
+        if any(
+            cls.__name__ in {"ProgrammingError", "DataError"}
+            for cls in type(cause).__mro__
+        ):
+            return True
+        # Only driver errors are classified by message, not ``ex`` itself:
+        # ``ex`` is Superset's wrapper, and one raised while handling another
+        # failure (a ``__context__`` only) could carry text that matches a
+        # user-SQL pattern while its cause is an outage.
+        if cause is not ex and _is_engine_user_sql_error(
+            cause, engine_spec, database_name
+        ):
+            return True
+        cause = cause.__cause__ or cause.__context__
+    return False
+
+
+def _refreshed_database(command: RefreshDatasetCommand) -> Database | None:
+    """
+    The database of the dataset a failed refresh loaded, to pick the engine
+    spec. None if the command never loaded it, or if reading it back after the
+    rollback fails, so the driver error is what gets reported either way.
+    """
+    if (dataset := command.model) is None:
+        return None
+    try:
+        return dataset.database
+    except Exception:  # pylint: disable=broad-except
+        logger.warning("Could not load database for refresh error", exc_info=True)
+        return None
 
 
 def _consume_preview_rate_limit(dataset_id: int) -> bool:
@@ -262,6 +401,7 @@ class DatasetRestApi(SoftDeleteApiMixin, BaseSupersetModelRestApi):
     method_permission_name = {
         **MODEL_API_RW_METHOD_PERMISSION_MAP,
         "restore": "write",
+        "bulk_create": "write",
         "restore_version": "write",
         "purge": "write",
         "purge_impact": "write",
@@ -271,6 +411,7 @@ class DatasetRestApi(SoftDeleteApiMixin, BaseSupersetModelRestApi):
         # ``can_write`` on Dataset -- enough to store the mapping -- is denied
         # the preview of it unless an operator grants a second permission.
         "partition_mapping_preview": "write",
+        "column_usage": "write",
     }
     include_route_methods = RouteMethod.REST_MODEL_VIEW_CRUD_SET | {
         RouteMethod.EXPORT,
@@ -278,12 +419,14 @@ class DatasetRestApi(SoftDeleteApiMixin, BaseSupersetModelRestApi):
         RouteMethod.RELATED,
         RouteMethod.DISTINCT,
         "bulk_delete",
+        "bulk_create",
         "bulk_related_objects",
         "restore",
         "purge",
         "purge_impact",
         "refresh",
         "related_objects",
+        "column_usage",
         "duplicate",
         "get_or_create_dataset",
         "warm_up_cache",
@@ -293,6 +436,8 @@ class DatasetRestApi(SoftDeleteApiMixin, BaseSupersetModelRestApi):
         "get_version",
         "activity",
         "restore_version",
+        "get_time_range_limits",
+        "get_time_range_limits_charts",
     }
     list_columns = [
         "id",
@@ -329,7 +474,7 @@ class DatasetRestApi(SoftDeleteApiMixin, BaseSupersetModelRestApi):
         "changed_on_delta_humanized",
         "database.database_name",
         # Exposed so the Recently-Deleted view can sort archived datasets by
-        # deletion time (sc-111760).
+        # deletion time.
         "deleted_at",
     ]
     show_select_columns = [
@@ -539,7 +684,7 @@ class DatasetRestApi(SoftDeleteApiMixin, BaseSupersetModelRestApi):
         "created_by",
         "changed_by",
         # Exposed so the Recently-Deleted view can filter archived datasets by a
-        # deletion-time cutoff (e.g. ``deleted_at`` ``gt`` cutoff) — sc-111760.
+        # deletion-time cutoff (e.g. ``deleted_at`` ``gt`` cutoff).
         "deleted_at",
         "uuid",
     ]
@@ -549,8 +694,12 @@ class DatasetRestApi(SoftDeleteApiMixin, BaseSupersetModelRestApi):
     apispec_parameter_schemas = {
         "get_export_ids_schema": get_export_ids_schema,
         "get_related_objects_ids_schema": get_related_objects_ids_schema,
+        "get_time_range_limits_charts_schema": (get_time_range_limits_charts_schema),
     }
     openapi_spec_component_schemas = (
+        DatasetBulkCreateSchema,
+        DatasetBulkCreateResultSchema,
+        ColumnUsageRequestSchema,
         DatasetCacheWarmUpRequestSchema,
         DatasetCacheWarmUpResponseSchema,
         DatasetRelatedObjectsResponse,
@@ -560,6 +709,8 @@ class DatasetRestApi(SoftDeleteApiMixin, BaseSupersetModelRestApi):
         GetOrCreateDatasetSchema,
         PartitionMappingPreviewSchema,
         VersionListItemSchema,
+        TimeRangeLimitsChartsSchema,
+        TimeRangeLimitsDatasetLimitsSchema,
     )
 
     openapi_spec_methods = openapi_spec_methods_override
@@ -706,6 +857,65 @@ class DatasetRestApi(SoftDeleteApiMixin, BaseSupersetModelRestApi):
             # (ORM/driver error text, connection info) back to the caller.
             logger.exception("Unexpected error in DatasetRestApi.post")
             return self.response_500(message="Fatal error")
+
+    @expose("/bulk", methods=("POST",))
+    @protect()
+    @statsd_metrics
+    @event_logger.log_this_with_context(
+        action=lambda self, *args, **kwargs: f"{self.__class__.__name__}.bulk_create",
+        log_to_statsd=False,
+    )
+    @requires_json
+    def bulk_create(self) -> Response:
+        """Register up to 100 tables or views, preserving individual results.
+        ---
+        post:
+          summary: Register multiple tables or views as datasets
+          requestBody:
+            required: true
+            content:
+              application/json:
+                schema:
+                  $ref: '#/components/schemas/DatasetBulkCreateSchema'
+          responses:
+            200:
+              description: Batch processed; inspect each result for its outcome
+              content:
+                application/json:
+                  schema:
+                    type: object
+                    properties:
+                      results:
+                        type: array
+                        items:
+                          $ref: '#/components/schemas/DatasetBulkCreateResultSchema'
+            400:
+              $ref: '#/components/responses/400'
+            401:
+              $ref: '#/components/responses/401'
+            403:
+              $ref: '#/components/responses/403'
+            500:
+              $ref: '#/components/responses/500'
+        """
+        try:
+            data = DatasetBulkCreateSchema().load(request.json)
+        except ValidationError as ex:
+            return self.response_400(message=ex.messages)
+        try:
+            results = BulkCreateDatasetsCommand(data).run()
+        except OAuth2RedirectError:
+            raise
+        except SupersetTimeoutException as ex:
+            # Same mapping as the single create: the timeout keeps its 408,
+            # while ``SupersetDBAPIError`` subclasses fall through to the
+            # generic 500 below so driver text isn't echoed to the client.
+            logger.warning("Error creating datasets: %s", ex, exc_info=True)
+            return self.response(ex.status, message=str(ex))
+        except Exception:  # pylint: disable=broad-except
+            logger.exception("Unexpected error in DatasetRestApi.bulk_create")
+            return self.response_500(message="Fatal error")
+        return self.response(200, results=results)
 
     def _lock_contention_response(self) -> Response:
         """The shared retryable 409 for a conditional save losing a lock race.
@@ -872,6 +1082,8 @@ class DatasetRestApi(SoftDeleteApiMixin, BaseSupersetModelRestApi):
               $ref: '#/components/responses/422'
             500:
               $ref: '#/components/responses/500'
+            503:
+              $ref: '#/components/responses/503'
         """
         override_columns = (
             parse_boolean_string(request.args["override_columns"])
@@ -1256,8 +1468,9 @@ class DatasetRestApi(SoftDeleteApiMixin, BaseSupersetModelRestApi):
             500:
               $ref: '#/components/responses/500'
         """
+        command = RefreshDatasetCommand(pk)
         try:
-            RefreshDatasetCommand(pk).run()
+            command.run()
             return self.response(200, message="OK")
         except DatasetNotFoundError:
             return self.response_404()
@@ -1271,6 +1484,24 @@ class DatasetRestApi(SoftDeleteApiMixin, BaseSupersetModelRestApi):
                 exc_info=True,
             )
             return self.response_422(message=str(ex))
+        except (
+            SupersetGenericDBErrorException,
+            SupersetDBAPIProgrammingError,
+            SupersetParseError,
+        ) as ex:
+            if not _is_user_sql_error(ex, _refreshed_database(command)):
+                # Connection and other infrastructure failures stay loud.
+                raise
+            # The dataset's own SQL is unrunnable (ambiguous column, malformed
+            # SELECT, ...) -- a caller-correctable condition, not a server
+            # fault. Left to escape, ``@safe`` would log it at ERROR and
+            # return a 500.
+            logger.warning(
+                "Error refreshing dataset %s: %s",
+                self.__class__.__name__,
+                ex.message,
+            )
+            return self.response_422(message=ex.message)
 
     @expose("/<pk>/detect_datetime_formats", methods=("POST",))
     @protect()
@@ -1490,6 +1721,83 @@ class DatasetRestApi(SoftDeleteApiMixin, BaseSupersetModelRestApi):
                 "result": dashboards,
             },
         }
+
+    @expose("/<int:pk>/column_usage", methods=("POST",))
+    @protect()
+    @safe
+    @statsd_metrics
+    @requires_json
+    @event_logger.log_this_with_context(
+        action=lambda self, *args, **kwargs: f"{self.__class__.__name__}.column_usage",
+        log_to_statsd=False,
+    )
+    def column_usage(self, pk: int) -> Response:
+        """Find what references the given columns of a dataset.
+        ---
+        post:
+          summary: List the objects that reference the given dataset columns
+          description: >-
+            Read-only. Scans the metrics and calculated columns of the dataset, and
+            the charts and dashboard native filters built on it that the
+            caller can access. A reference found inside SQL is reported with
+            certainty `possible`.
+          parameters:
+          - in: path
+            schema:
+              type: integer
+            name: pk
+            description: The dataset ID
+          requestBody:
+            required: true
+            content:
+              application/json:
+                schema:
+                  $ref: '#/components/schemas/ColumnUsageRequestSchema'
+          responses:
+            200:
+              description: >-
+                `metrics`, `calculated_columns`, `charts` and `dashboards`
+                lists; every entry maps each matched column to `exact` or
+                `possible`.
+              content:
+                application/json:
+                  schema:
+                    type: object
+                    properties:
+                      result:
+                        type: object
+            400:
+              $ref: '#/components/responses/400'
+            401:
+              $ref: '#/components/responses/401'
+            403:
+              $ref: '#/components/responses/403'
+            404:
+              $ref: '#/components/responses/404'
+            500:
+              $ref: '#/components/responses/500'
+        """
+        dataset = DatasetDAO.find_by_id(pk)
+        if not dataset or not security_manager.can_access_datasource(dataset):
+            return self.response_404()
+        try:
+            security_manager.raise_for_editorship(dataset)
+        except SupersetSecurityException:
+            return self.response_403()
+        try:
+            payload = ColumnUsageRequestSchema().load(request.json)
+        except ValidationError as error:
+            return self.response_400(message=error.messages)
+
+        related = DatasetDAO.get_related_objects(dataset.id)
+        charts = [c for c in related["charts"] if security_manager.can_access_chart(c)]
+        dashboards = [
+            d for d in related["dashboards"] if security_manager.can_access_dashboard(d)
+        ]
+        return self.response(
+            200,
+            result=find_column_usage(dataset, payload["columns"], charts, dashboards),
+        )
 
     @expose("/", methods=("DELETE",))
     @protect()
@@ -1840,6 +2148,11 @@ class DatasetRestApi(SoftDeleteApiMixin, BaseSupersetModelRestApi):
                         "databases/db.yaml") and values are JSON objects mapping
                         JSONPath expressions to secrets.
                       type: string
+                    ignore_unknown_fields:
+                      description: >-
+                        skip fields this Superset version doesn't recognise;
+                        skipped fields are returned in `warnings`
+                      type: boolean
           responses:
             200:
               description: Dataset import result
@@ -1850,6 +2163,13 @@ class DatasetRestApi(SoftDeleteApiMixin, BaseSupersetModelRestApi):
                     properties:
                       message:
                         type: string
+                      warnings:
+                        description: >-
+                          fields skipped because this Superset version doesn't
+                          recognise them, as `<file>: <field path>`
+                        type: array
+                        items:
+                          type: string
             400:
               $ref: '#/components/responses/400'
             401:
@@ -1874,6 +2194,9 @@ class DatasetRestApi(SoftDeleteApiMixin, BaseSupersetModelRestApi):
 
         passwords = parse_json_form_field("passwords")
         overwrite = request.form.get("overwrite") == "true"
+        ignore_unknown_fields = parse_boolean_string(
+            request.form.get("ignore_unknown_fields", "false")
+        )
         sync_columns = request.form.get("sync_columns") == "true"
         sync_metrics = request.form.get("sync_metrics") == "true"
         ssh_tunnel_passwords = parse_json_form_field("ssh_tunnel_passwords")
@@ -1887,6 +2210,7 @@ class DatasetRestApi(SoftDeleteApiMixin, BaseSupersetModelRestApi):
             contents,
             passwords=passwords,
             overwrite=overwrite,
+            ignore_unknown_fields=ignore_unknown_fields,
             sync_columns=sync_columns,
             sync_metrics=sync_metrics,
             ssh_tunnel_passwords=ssh_tunnel_passwords,
@@ -1899,7 +2223,7 @@ class DatasetRestApi(SoftDeleteApiMixin, BaseSupersetModelRestApi):
         except CommandException as ex:
             # CommandException handler for expected, client-caused failures.
             return command_exception_response(ex)
-        return self.response(200, message="OK")
+        return self.response(200, message="OK", warnings=command.warnings)
 
     @expose("/get_or_create/", methods=("POST",))
     @protect()
@@ -2186,10 +2510,16 @@ class DatasetRestApi(SoftDeleteApiMixin, BaseSupersetModelRestApi):
                 for f in detailed_rls
             ]
 
-        return set_version_etag(
+        result = set_version_etag(
             self.response(200, **response),
             entity_concurrency_token(SqlaTable, table.id, table.uuid),
         )
+        # The ETag tracks the dataset's own version, but the body also carries
+        # data that changes without a new version, such as the RLS rules
+        # linked to the dataset. Keep browsers from storing it, so that a
+        # conditional request answered 304 never brings back a stale body.
+        result.headers["Cache-Control"] = "no-store"
+        return result
 
     @expose("/<int:pk>/partition_mapping/preview/", methods=("POST",))
     @protect()
@@ -2374,6 +2704,8 @@ class DatasetRestApi(SoftDeleteApiMixin, BaseSupersetModelRestApi):
                 )
             except SupersetSecurityException:
                 return self.response_403()
+            except (TimeRangeLimitError, TimeRangeLimitsUnavailableError):
+                pass
         return self.response(200, result=result)
 
     @expose("/<int:pk>/drill_info/", methods=("GET",))
@@ -2475,6 +2807,151 @@ class DatasetRestApi(SoftDeleteApiMixin, BaseSupersetModelRestApi):
             self.show_outer_default_load,
         )
         return self.response(200, result=dataset_schema.dump(dataset))
+
+    @expose("/<int:pk>/time_range_limits/", methods=("GET",))
+    @validate_feature_flags([FEATURE_FLAG])
+    @protect()
+    @safe
+    @statsd_metrics
+    @event_logger.log_this_with_context(
+        action=lambda self, *args, **kwargs: (
+            f"{self.__class__.__name__}.get_time_range_limits"
+        ),
+        log_to_statsd=False,
+    )
+    def get_time_range_limits(self, pk: int) -> Response:
+        """Get the time range limits of a dataset.
+        ---
+        get:
+          summary: Get the time range limits of a dataset
+          parameters:
+          - in: path
+            schema:
+              type: integer
+            name: pk
+            description: The dataset ID
+          responses:
+            200:
+              description: The global and dataset time range limits
+              content:
+                application/json:
+                  schema:
+                    type: object
+                    properties:
+                      result:
+                        $ref: '#/components/schemas/TimeRangeLimitsDatasetLimitsSchema'
+            401:
+              $ref: '#/components/responses/401'
+            403:
+              $ref: '#/components/responses/403'
+            404:
+              $ref: '#/components/responses/404'
+            503:
+              $ref: '#/components/responses/503'
+        """  # noqa: E501
+        table = DatasetDAO.find_by_id(pk)
+        if not table:
+            return self.response_404()
+        try:
+            return self.response(200, result=dataset_limits_payload(table))
+        except TimeRangeLimitsUnavailableError as ex:
+            return json_error_response(
+                [without_stored_value(ex.error, keep_for_level_editor=True)],
+                status=ex.status,
+            )
+
+    @expose("/<int:pk>/time_range_limits/charts/", methods=("GET",))
+    @validate_feature_flags([FEATURE_FLAG])
+    @protect()
+    @safe
+    @statsd_metrics
+    @event_logger.log_this_with_context(
+        action=lambda self, *args, **kwargs: (
+            f"{self.__class__.__name__}.get_time_range_limits_charts"
+        ),
+        log_to_statsd=False,
+    )
+    @parse_rison(get_time_range_limits_charts_schema)
+    def get_time_range_limits_charts(self, pk: int, **kwargs: Any) -> Response:
+        """List the charts on a dataset that a dataset policy would refuse.
+        ---
+        get:
+          summary: List the charts on a dataset that a dataset policy would refuse
+          description: >-
+            Checks the saved charts on the dataset that the user can see against
+            a proposed dataset policy, as chart data queries outside a dashboard
+            are checked. Also answers what the editor shows for the policy:
+            field errors and what it enforces with the global policy. A policy
+            with field errors (one the dataset update refuses with 422) checks
+            no chart. Writes nothing and runs no data query.
+          parameters:
+          - in: path
+            schema:
+              type: integer
+            name: pk
+            description: The dataset ID
+          - in: query
+            name: q
+            content:
+              application/json:
+                schema:
+                  $ref: '#/components/schemas/get_time_range_limits_charts_schema'
+          responses:
+            200:
+              description: The charts the policy would refuse
+              content:
+                application/json:
+                  schema:
+                    type: object
+                    properties:
+                      result:
+                        $ref: '#/components/schemas/TimeRangeLimitsChartsSchema'
+            400:
+              $ref: '#/components/responses/400'
+            401:
+              $ref: '#/components/responses/401'
+            403:
+              $ref: '#/components/responses/403'
+            404:
+              $ref: '#/components/responses/404'
+            503:
+              $ref: '#/components/responses/503'
+        """  # noqa: E501
+        table = DatasetDAO.find_by_id(pk)
+        if not table:
+            return self.response_404()
+        try:
+            security_manager.raise_for_editorship(table)
+        except SupersetSecurityException:
+            return self.response_403()
+        try:
+            with limit_scope(dataset_id=table.id):
+                levels = load_stored_levels([table])
+                policy, field_errors = proposed_policy(
+                    kwargs["rison"],
+                    table.extra,
+                    "dataset",
+                    lambda: levels.datasets[table.id],
+                    levels.global_limits,
+                )
+                fields = editor_fields(
+                    policy, field_errors, levels.global_limits, "dataset"
+                )
+                # A policy the PUT would refuse checks no chart, so its field
+                # errors come back at once.
+                result = (
+                    {**unchecked_save_check(), "truncated": False}
+                    if field_errors
+                    else dataset_save_check(table, levels, policy, datetime.now())
+                )
+        except TimeRangeLimitsUnavailableError as ex:
+            return json_error_response(
+                [without_stored_value(ex.error, keep_for_level_editor=True)],
+                status=ex.status,
+            )
+        except ProposedPolicyError as ex:
+            return self.response_400(message=ex.messages)
+        return self.response(200, result={**result, **fields})
 
     @staticmethod
     def render_dataset_fields(
@@ -2750,6 +3227,17 @@ class DatasetRestApi(SoftDeleteApiMixin, BaseSupersetModelRestApi):
             description: >-
               Version UUID as returned by the list-versions endpoint.
               Stable across retention pruning.
+          - in: header
+            schema:
+              type: string
+            name: If-Match
+            required: false
+            description: >-
+              Optional optimistic-concurrency guard. Pass the ``ETag``
+              returned by a prior read of this dataset (or of its version
+              list); the restore is refused with 412 if the dataset has
+              changed since. Without the header the restore runs
+              unconditionally.
           responses:
             200:
               description: Dataset was restored
@@ -2768,8 +3256,24 @@ class DatasetRestApi(SoftDeleteApiMixin, BaseSupersetModelRestApi):
               $ref: '#/components/responses/403'
             404:
               $ref: '#/components/responses/404'
+            412:
+              description: >-
+                The dataset changed since the version identified by the
+                request's ``If-Match`` header; nothing was restored. The
+                response's ``ETag`` carries the live version: refetch the
+                dataset before retrying, since the same request will fail
+                again.
+              content:
+                application/json:
+                  schema:
+                    type: object
+                    properties:
+                      message:
+                        type: string
             422:
               $ref: '#/components/responses/422'
+            503:
+              $ref: '#/components/responses/503'
         """
         # pylint: disable=import-outside-toplevel
         # Local import: the command module transitively imports the

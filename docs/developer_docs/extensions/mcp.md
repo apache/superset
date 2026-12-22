@@ -63,10 +63,18 @@ it means the server treats props as written for its current version; it cannot
 infer their version from their shape.
 
 For `filter.select` and `filter.time_range`, MCP schemas retain the types and
-validation constraints for `datasetId` and `column` but omit dropdown
-enumerations. Discover an accessible dataset with `list_datasets`, then its
-filterable or temporal columns with `get_dataset_info`;
-the schema does not load the entire dataset catalog or column list. This does
+validation constraints for `datasetId`, `semanticViewId` and `column` but omit
+dropdown enumerations. Discover an accessible dataset with `list_datasets`, then
+its filterable or temporal columns with `get_dataset_info`; or a semantic view
+with `list_semantic_views`, then its dimensions with `list_metrics`. The schema
+does not load the entire catalog or column list.
+
+A canvas `dataBinding` or `filter.select` queries one source: a dataset
+(`datasetId`) or a semantic view (`semanticViewId`), never both. For a semantic
+view, also store the `semanticSelectionVersion` that `list_metrics` returned
+with the members used; versioned views refuse a query without it. Semantic views
+take named metrics and dimensions, not SQL filters, and Superset's row level
+security does not apply to them: the semantic layer enforces its own. This does
 not grant source access. Human Canvas forms retain their enriched dropdowns,
 and other widgets retain their dynamic schema branches.
 
@@ -448,6 +456,17 @@ validation formatter does not reinterpret domain-error payloads.
 1. **Pydantic models**: Ensure field types match expected inputs
 2. **Field constraints**: Check min/max values and string lengths are reasonable
 3. **Required fields**: Verify which parameters are required vs optional
+
+### Tool-owned Validation Guidance
+
+For deliberate input, credential or feature-availability refusals, raise
+`MCPValidationError` from `superset.mcp_service.utils.tool_errors`. Its message
+must be written by Superset, not copied from a caught exception, query engine,
+or provider. Signed-in callers receive this guidance (for example, allowed sort
+columns or how to restart pagination). Embedded guests still receive sanitized
+errors, and provider-originated failures remain generic even if they use this
+exception type. Unexpected `ValueError` exceptions are not caller-facing
+validation and retain a generic error response.
 
 ### Runtime Issues
 

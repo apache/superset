@@ -26,8 +26,12 @@ import {
   VizType,
 } from '@superset-ui/core';
 // TODO: tests shouldn't depend on plugins
-import { sections } from '@superset-ui/chart-controls';
+import { ControlPanelConfig, sections } from '@superset-ui/chart-controls';
+import { getControlsState } from 'src/explore/store';
+import { controlPanel as timeTableControlPanel } from 'src/visualizations/TimeTable/config/controlPanel';
 import TableChartPlugin from '../../../plugins/plugin-chart-table/src';
+import agGridTableControlPanel from '../../../plugins/plugin-chart-ag-grid-table/src/controlPanel';
+import handlebarsControlPanel from '../../../plugins/plugin-chart-handlebars/src/plugin/controlPanel';
 import { BigNumberTotalChartPlugin } from '../../../plugins/plugin-chart-echarts/src';
 import {
   StandardizedFormData,
@@ -359,7 +363,7 @@ test('should transform all publicControls and sharedControls', () => {
 test('strips inherit/custom time shifts when target viz does not support them', () => {
   // Table/Big Number period-over-period offer "inherit" and "custom" time
   // shifts; the timeseries advanced-analytics target (target_viz) does not.
-  // Carrying them over leaves un-removable tags on the new chart (SC-99170).
+  // Carrying them over leaves un-removable tags on the new chart.
   const store = {
     ...sourceMockStore,
     form_data: {
@@ -389,7 +393,7 @@ test('preserves inherit/custom time shifts when target viz supports them', () =>
 test('clears time_compare to null when every shift is unsupported', () => {
   // When only special markers carry over and none survive, the control value
   // must serialize to null (not an empty array) so the target chart shows an
-  // empty "Time shift" rather than a stray tag (SC-99170).
+  // empty "Time shift" rather than a stray tag.
   const store = {
     ...sourceMockStore,
     form_data: {
@@ -405,7 +409,7 @@ test('clears time_compare to null when every shift is unsupported', () => {
 test('strips a scalar time shift after getControlsState coerces it to an array', () => {
   // Table/Big Number store `time_compare` as a scalar string; getControlsState
   // coerces it to an array before the strip runs, so a lone unsupported marker
-  // must still serialize to null on the target viz (SC-99170).
+  // must still serialize to null on the target viz.
   const store = {
     ...sourceMockStore,
     form_data: {
@@ -650,3 +654,354 @@ test('collects candlestick OHLC metrics into standardized controls', () => {
     'low_col',
   ]);
 });
+
+test('switching a dataset Time-series Table to Table preserves its time filter', () => {
+  getChartControlPanelRegistry().registerValue(
+    VizType.TimeTable,
+    timeTableControlPanel,
+  );
+  getChartControlPanelRegistry().registerValue(
+    VizType.Table,
+    new TableChartPlugin().controlPanel,
+  );
+  const formData: QueryFormData = {
+    datasource: '30__table',
+    viz_type: VizType.TimeTable,
+    granularity_sqla: 'ds',
+    time_range: 'Last week',
+    metrics: ['count'],
+    adhoc_filters: [],
+  };
+  const datasource = {
+    type: 'table',
+    main_dttm_col: 'default_date',
+    columns: [
+      { column_name: 'default_date', is_dttm: true },
+      { column_name: 'ds', is_dttm: true },
+    ],
+    metrics: [{ metric_name: 'count', expression: 'count(*)' }],
+  };
+  const sourceState = { form_data: formData, datasource, controls: {} };
+  const { controlsState } = new StandardizedFormData(formData).transform(
+    VizType.Table,
+    {
+      ...sourceState,
+      controls: getControlsState(sourceState, formData),
+    },
+  );
+
+  expect(controlsState.adhoc_filters.value).toEqual([
+    expect.objectContaining({
+      clause: 'WHERE',
+      subject: 'ds',
+      operator: 'TEMPORAL_RANGE',
+      comparator: 'Last week',
+      expressionType: 'SIMPLE',
+    }),
+  ]);
+});
+
+test('a viz switch checks the carried-over Sort by against the new chart metrics', () => {
+  // On a semantic view, Sort by may name only a metric the chart queries. The
+  // controls are refreshed against the target chart's form data, not the
+  // source chart's.
+  getChartControlPanelRegistry().registerValue('sort_source', {
+    controlPanelSections: [
+      {
+        label: 'query',
+        controlSetRows: [
+          ['metrics'],
+          ['percent_metrics'],
+          ['timeseries_limit_metric'],
+        ],
+      },
+    ],
+  });
+  getChartControlPanelRegistry().registerValue('sort_target', {
+    controlPanelSections: [
+      {
+        label: 'query',
+        controlSetRows: [['metrics'], ['timeseries_limit_metric']],
+      },
+    ],
+  });
+  const formData = {
+    datasource: '7__semantic_view',
+    viz_type: 'sort_source',
+    metrics: ['a'],
+    percent_metrics: ['b'],
+    timeseries_limit_metric: 'b',
+  } as unknown as QueryFormData;
+  const datasource = {
+    id: 7,
+    type: 'semantic_view',
+    columns: [],
+    metrics: [
+      { metric_name: 'a', expression: 'a' },
+      { metric_name: 'b', expression: 'b' },
+    ],
+  };
+
+  const { formData: target, controlsState } = new StandardizedFormData(
+    formData,
+  ).transform('sort_target', { form_data: formData, controls: {}, datasource });
+
+  expect(target.percent_metrics).toBeUndefined();
+  expect(target.timeseries_limit_metric).toBe('b');
+  expect(controlsState.timeseries_limit_metric.validationErrors).toHaveLength(
+    1,
+  );
+  getChartControlPanelRegistry().remove('sort_source');
+  getChartControlPanelRegistry().remove('sort_target');
+});
+
+test('a viz switch keeps the dashboard colour context for colour controls', () => {
+  getChartControlPanelRegistry().registerValue('colour_source', {
+    controlPanelSections: [
+      { label: 'query', controlSetRows: [['metrics'], ['color_scheme']] },
+    ],
+  });
+  getChartControlPanelRegistry().registerValue('colour_target', {
+    controlPanelSections: [
+      { label: 'query', controlSetRows: [['metrics'], ['color_scheme']] },
+    ],
+  });
+  const formData = {
+    datasource: '3__table',
+    viz_type: 'colour_source',
+    metrics: ['a'],
+    dashboardId: 9,
+    dashboard_color_scheme: 'supersetColors',
+    label_colors: { a: '#fff' },
+    shared_label_colors: ['a'],
+    map_label_colors: { a: '#000' },
+    color_namespace: 'ns',
+  } as unknown as QueryFormData;
+
+  const { controlsState } = new StandardizedFormData(formData).transform(
+    'colour_target',
+    {
+      form_data: formData,
+      controls: {},
+      datasource: { id: 3, type: 'table', columns: [], metrics: [] },
+    },
+  );
+
+  expect(controlsState.color_scheme.hasDashboardColorScheme).toBe(true);
+  expect(controlsState.color_scheme.hasCustomLabelsColor).toBe(true);
+  expect(controlsState.color_scheme.sharedLabelsColors).toEqual(['a']);
+  expect(controlsState.color_scheme.mapLabelsColors).toEqual({ a: '#000' });
+  expect(controlsState.color_scheme.colorNamespace).toBe('ns');
+  getChartControlPanelRegistry().remove('colour_source');
+  getChartControlPanelRegistry().remove('colour_target');
+});
+
+const switchRawTableAwayAndBack = (
+  datasource: { type: string; [key: string]: unknown },
+  ordering: string[],
+  // Columns picked on the other chart, when that chart has its own Columns
+  awayColumns?: string[],
+  // The raw-mode chart switched away from and back to
+  rawChart: { vizType: string; controlPanel: ControlPanelConfig } = {
+    vizType: VizType.Table,
+    controlPanel: new TableChartPlugin().controlPanel as ControlPanelConfig,
+  },
+) => {
+  getChartControlPanelRegistry().registerValue(
+    rawChart.vizType,
+    rawChart.controlPanel,
+  );
+  const awayColumnsRow = {
+    name: 'all_columns',
+    config: { type: 'SelectControl', multi: true, default: [] },
+  };
+  getChartControlPanelRegistry().registerValue('ordering_away', {
+    controlPanelSections: [
+      {
+        label: 'query',
+        controlSetRows: [
+          ['metrics'],
+          ['adhoc_filters'],
+          ...(awayColumns ? [[awayColumnsRow]] : []),
+        ],
+      },
+    ],
+  });
+  const tableFormData = {
+    datasource: `7__${datasource.type}`,
+    viz_type: rawChart.vizType,
+    query_mode: 'raw',
+    all_columns: ['name', 'state'],
+    order_by_cols: ordering,
+    adhoc_filters: [],
+  } as unknown as QueryFormData;
+  const tableState = { form_data: tableFormData, datasource, controls: {} };
+  const away = new StandardizedFormData(tableFormData).transform(
+    'ordering_away',
+    {
+      ...tableState,
+      controls: getControlsState(tableState, tableFormData),
+    },
+  );
+  if (awayColumns) {
+    away.formData.all_columns = awayColumns;
+    away.controlsState.all_columns.value = awayColumns;
+  }
+  const back = new StandardizedFormData(away.formData).transform(
+    rawChart.vizType,
+    { form_data: away.formData, controls: away.controlsState, datasource },
+  );
+  getChartControlPanelRegistry().remove('ordering_away');
+  return back;
+};
+
+test('switching back to a raw-mode Table on a semantic view keeps its Ordering', () => {
+  const ordering = [JSON.stringify(['state', false])];
+  const { formData, controlsState } = switchRawTableAwayAndBack(
+    {
+      id: 7,
+      type: 'semantic_view',
+      columns: [{ column_name: 'name' }, { column_name: 'state' }],
+      metrics: [{ metric_name: 'count', expression: 'count' }],
+    },
+    ordering,
+  );
+
+  expect(formData.all_columns).toEqual(['name', 'state']);
+  expect(formData.order_by_cols).toEqual(ordering);
+  expect(controlsState.order_by_cols.value).toEqual(ordering);
+  expect(
+    controlsState.order_by_cols.choices.map(([value]: string[]) => value),
+  ).toContain(ordering[0]);
+});
+
+test('switching back to a raw-mode Table on a semantic view still drops an Ordering on an unselected column', () => {
+  const { controlsState } = switchRawTableAwayAndBack(
+    {
+      id: 7,
+      type: 'semantic_view',
+      columns: [{ column_name: 'name' }, { column_name: 'state' }],
+      metrics: [{ metric_name: 'count', expression: 'count' }],
+    },
+    [JSON.stringify(['state', false]), JSON.stringify(['city', true])],
+  );
+
+  // Explore builds the query from the controls.
+  expect(controlsState.order_by_cols.value).toEqual([
+    JSON.stringify(['state', false]),
+  ]);
+});
+
+test('switching back to a raw-mode Table on a semantic view keeps its Ordering when the other chart had other Columns', () => {
+  const ordering = [JSON.stringify(['state', false])];
+  const { formData, controlsState } = switchRawTableAwayAndBack(
+    {
+      id: 7,
+      type: 'semantic_view',
+      columns: [{ column_name: 'name' }, { column_name: 'state' }],
+      metrics: [{ metric_name: 'count', expression: 'count' }],
+    },
+    ordering,
+    ['name'],
+  );
+
+  expect(formData.all_columns).toEqual(['name', 'state']);
+  expect(formData.order_by_cols).toEqual(ordering);
+  expect(controlsState.order_by_cols.value).toEqual(ordering);
+});
+
+test('switching back to a raw-mode Table on a dataset keeps its Ordering', () => {
+  const ordering = ['["state", false]'];
+  const { formData, controlsState } = switchRawTableAwayAndBack(
+    {
+      id: 7,
+      type: 'table',
+      columns: [{ column_name: 'name' }, { column_name: 'state' }],
+      metrics: [{ metric_name: 'count', expression: 'count(*)' }],
+      order_by_choices: [
+        ['["name", true]', 'name [asc]'],
+        ['["name", false]', 'name [desc]'],
+        ['["state", true]', 'state [asc]'],
+        ['["state", false]', 'state [desc]'],
+      ],
+    },
+    ordering,
+  );
+
+  expect(formData.order_by_cols).toEqual(ordering);
+  expect(controlsState.order_by_cols.value).toEqual(ordering);
+});
+
+const semanticViewForOrdering = {
+  id: 7,
+  type: 'semantic_view',
+  columns: [{ column_name: 'name' }, { column_name: 'state' }],
+  metrics: [{ metric_name: 'count', expression: 'count' }],
+};
+
+const otherRawOrderingCharts = [
+  {
+    name: 'AG Grid Table',
+    vizType: VizType.TableAgGrid,
+    controlPanel: agGridTableControlPanel,
+  },
+  {
+    name: 'Handlebars',
+    vizType: VizType.Handlebars,
+    controlPanel: handlebarsControlPanel,
+  },
+];
+
+test.each(otherRawOrderingCharts)(
+  'switching back to a raw-mode $name on a semantic view keeps its Ordering',
+  rawChart => {
+    const ordering = [JSON.stringify(['state', false])];
+    const { formData, controlsState } = switchRawTableAwayAndBack(
+      semanticViewForOrdering,
+      ordering,
+      undefined,
+      rawChart,
+    );
+
+    expect(formData.all_columns).toEqual(['name', 'state']);
+    expect(formData.order_by_cols).toEqual(ordering);
+    expect(controlsState.order_by_cols.value).toEqual(ordering);
+    expect(
+      controlsState.order_by_cols.choices.map(([value]: string[]) => value),
+    ).toContain(ordering[0]);
+  },
+);
+
+test.each(otherRawOrderingCharts)(
+  'switching back to a raw-mode $name on a semantic view keeps its Ordering when the other chart had other Columns',
+  rawChart => {
+    const ordering = [JSON.stringify(['state', false])];
+    const { formData, controlsState } = switchRawTableAwayAndBack(
+      semanticViewForOrdering,
+      ordering,
+      ['name'],
+      rawChart,
+    );
+
+    expect(formData.all_columns).toEqual(['name', 'state']);
+    expect(formData.order_by_cols).toEqual(ordering);
+    expect(controlsState.order_by_cols.value).toEqual(ordering);
+  },
+);
+
+test.each(otherRawOrderingCharts)(
+  'switching back to a raw-mode $name on a semantic view still drops an Ordering on an unselected column',
+  rawChart => {
+    const { controlsState } = switchRawTableAwayAndBack(
+      semanticViewForOrdering,
+      [JSON.stringify(['state', false]), JSON.stringify(['city', true])],
+      undefined,
+      rawChart,
+    );
+
+    // Explore builds the query from the controls.
+    expect(controlsState.order_by_cols.value).toEqual([
+      JSON.stringify(['state', false]),
+    ]);
+  },
+);

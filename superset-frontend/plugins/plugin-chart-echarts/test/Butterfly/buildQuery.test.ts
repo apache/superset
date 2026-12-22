@@ -100,3 +100,45 @@ test('does not add an unselected sort metric on a semantic view, but keeps the o
   expect(query.metrics).toEqual(['left_sum', 'right_sum']);
   expect(query.orderby).toEqual([[sortMetric, false]]);
 });
+
+test('sorts by a saved metric', () => {
+  const [query] = buildQuery({
+    ...formData,
+    orderby: 'left_sum',
+    order_desc: true,
+  }).queries;
+  expect(query.metrics).toEqual(['left_sum', 'right_sum']);
+  expect(query.orderby).toEqual([['left_sum', false]]);
+});
+
+test('appends a saved sort metric that is not already selected', () => {
+  const [query] = buildQuery({
+    ...formData,
+    orderby: 'count',
+    order_desc: false,
+  }).queries;
+  expect(query.metrics).toEqual(['left_sum', 'right_sum', 'count']);
+  expect(query.orderby).toEqual([['count', true]]);
+});
+
+test('sorts by a saved metric on a semantic view', () => {
+  const [query] = buildQuery({
+    ...formData,
+    datasource: '1__semantic_view',
+    orderby: 'right_sum',
+    order_desc: true,
+  }).queries;
+  expect(query.metrics).toEqual(['left_sum', 'right_sum']);
+  expect(query.orderby).toEqual([['right_sum', false]]);
+});
+
+test('does not add an unselected saved sort metric on a semantic view, but keeps the ordering', () => {
+  const [query] = buildQuery({
+    ...formData,
+    datasource: '1__semantic_view',
+    orderby: 'count',
+    order_desc: true,
+  }).queries;
+  expect(query.metrics).toEqual(['left_sum', 'right_sum']);
+  expect(query.orderby).toEqual([['count', false]]);
+});
