@@ -222,6 +222,7 @@ class TagDAO(BaseDAO[Tag]):
                         "tags": obj.tags,
                         "editors": obj.editors,
                         "viewers": obj.viewers,
+                        "published": obj.published,
                     }
                     for obj in dashboards
                 )

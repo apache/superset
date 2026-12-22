@@ -31,6 +31,11 @@ class ExplorePermalinkGetFailedError(CommandException):
     message = _("An error occurred while accessing the value.")
 
 
+class ExplorePermalinkInvalidKeyError(ExplorePermalinkGetFailedError):
+    status = 404
+    message = _("Invalid permalink key")
+
+
 class ExplorePermalinkNotFoundError(ExplorePermalinkGetFailedError):
     """The permalink's dataset is missing or archived."""
 
