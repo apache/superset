@@ -256,7 +256,7 @@ docker==7.2.0
     #   testcontainers
 docstring-parser==0.17.0
     # via cyclopts
-docutils==0.22.2
+docutils==0.23.2
     # via rich-rst
 duckdb==2.0.1
     # via
