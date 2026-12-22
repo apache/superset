@@ -364,12 +364,20 @@ def apply_limit(query: Query, parsed_statement: BaseSQLStatement[Any]) -> None:
             # (``query.limit`` is the smaller of it and the dropdown), so
             # raise it by the probe row instead of capping it away.
             parsed_statement.set_limit_value(cap, method)
+        elif query.database.db_engine_spec.engine == "mssql" and current_limit is None:
+            # SQL Server cannot wrap a ``TOP ... PERCENT`` / ``WITH TIES``
+            # query in a derived table (unnamed or duplicate output
+            # columns), and its fetch path loads every row before
+            # trimming, so preserving the clause would send the query out
+            # uncapped. Keep the old replacement with the fixed cap here,
+            # as ``Database.apply_limit_to_sql`` does.
+            parsed_statement.set_limit_value(cap, method)
         else:
             # Cap, never enlarge: a smaller fixed limit stays as written,
-            # and a non-fixed limit (``TOP ... PERCENT``, ``WITH TIES``, an
-            # expression, ``LIMIT ALL``) is preserved under the cap rather
-            # than replaced by it, which would silently change the result
-            # set the query asks for. This matches the unified SQL executor
+            # and a non-fixed limit (``WITH TIES``, an expression,
+            # ``LIMIT ALL``) is preserved under the cap rather than
+            # replaced by it, which would silently change the result set
+            # the query asks for. This matches the unified SQL executor
             # and ``Database.apply_limit_to_sql``.
             parsed_statement.cap_limit_value(cap, method)
             if (
@@ -377,17 +385,13 @@ def apply_limit(query: Query, parsed_statement: BaseSQLStatement[Any]) -> None:
                 and parsed_statement.get_limit_value() is None
                 and parsed_statement.is_select()
             ):
-                # The cap could not be expressed in SQL at all (e.g. SQL
-                # Server, where wrapping a ``TOP ... PERCENT`` /
-                # ``WITH TIES`` query in a derived table is not safe), so
-                # it is a no-op on the statement as written. Say so rather
-                # than silently pretending the dropdown cap was applied;
-                # the row cap is still enforced when fetching.
+                # The cap could not be expressed in SQL at all, so it is
+                # a no-op on the statement as written. Say so rather than
+                # silently pretending the dropdown cap was applied.
                 logger.warning(
                     "Query %s: statement has a non-fixed limit, so the "
                     "%d-row cap could not be applied in SQL; the limit is "
-                    "preserved as written and rows are capped when "
-                    "fetching instead",
+                    "preserved as written instead",
                     query.id,
                     cap,
                 )

@@ -3335,23 +3335,18 @@ def test_execute_query_recovers_from_dropped_connection(
 
 
 @pytest.mark.parametrize(
-    ("sql", "engine", "preserved", "cap_in_sql"),
+    ("sql", "engine", "preserved"),
     [
-        # SQL Server derived tables reject unnamed/duplicate output
-        # columns, so these cannot be wrapped: the cap is a no-op in SQL
-        # (rows are still capped when fetching) and that must be logged.
-        ("SELECT TOP 10 PERCENT * FROM t ORDER BY x", "mssql", "TOP 10 PERCENT", False),
-        ("SELECT TOP 10 WITH TIES * FROM t ORDER BY x", "mssql", "WITH TIES", False),
-        # Elsewhere the statement is wrapped, so the cap does apply in SQL
-        # around the preserved non-fixed limit.
+        # The statement is wrapped, so the cap does apply in SQL around
+        # the preserved non-fixed limit. (SQL Server cannot be wrapped;
+        # see test_apply_limit_mssql_non_fixed_limit_is_capped.)
         (
             "SELECT * FROM t ORDER BY x FETCH FIRST 10 ROWS WITH TIES",
             "postgres",
             "WITH TIES",
-            True,
         ),
-        ("SELECT * FROM t LIMIT 5 + 5", "postgres", "5 + 5", True),
-        ("SELECT * FROM t LIMIT ALL", "postgres", "LIMIT ALL", True),
+        ("SELECT * FROM t LIMIT 5 + 5", "postgres", "5 + 5"),
+        ("SELECT * FROM t LIMIT ALL", "postgres", "LIMIT ALL"),
     ],
 )
 def test_apply_limit_preserves_non_fixed_sql_limit(
@@ -3360,17 +3355,14 @@ def test_apply_limit_preserves_non_fixed_sql_limit(
     sql: str,
     engine: str,
     preserved: str,
-    cap_in_sql: bool,
 ) -> None:
     """The dropdown cap must never enlarge a non-fixed limit written in SQL.
 
-    ``TOP ... PERCENT``, ``WITH TIES``, expression limits and ``LIMIT ALL``
-    are not fixed row counts, so ``get_limit_value()`` returns ``None`` and
-    ``query.limit`` holds only the dropdown value. Replacing the clause with
+    ``WITH TIES``, expression limits and ``LIMIT ALL`` are not fixed row
+    counts, so ``get_limit_value()`` returns ``None`` and ``query.limit``
+    holds only the dropdown value. Replacing the clause with
     ``LIMIT <dropdown> + 1`` silently returns a different result set than
-    the query asks for. Where the cap cannot be expressed in SQL at all it
-    is a no-op on the statement, and that is logged as a warning instead of
-    passing silently.
+    the query asks for, so the cap wraps the statement instead.
     """
     from superset.sql.parse import LimitMethod
     from superset.sql_lab import apply_limit
@@ -3388,15 +3380,52 @@ def test_apply_limit_preserves_non_fixed_sql_limit(
         apply_limit(query, statement)
 
     assert preserved in statement.format()
-    if cap_in_sql:
-        assert statement.get_limit_value() == 1001
-        assert "non-fixed limit" not in caplog.text
-    else:
-        # No-op in SQL: no fixed cap was added, and the warning says so.
-        assert statement.get_limit_value() is None
-        assert "1001" not in statement.format()
-        assert "Query 42: statement has a non-fixed limit" in caplog.text
-        assert "could not be applied in SQL" in caplog.text
+    assert statement.get_limit_value() == 1001
+    assert "non-fixed limit" not in caplog.text
+
+
+@pytest.mark.parametrize(
+    ("sql", "query_limit", "expected"),
+    [
+        # A non-fixed TOP cannot be wrapped in a derived table (unnamed or
+        # duplicate output columns), and the fetch path loads every row
+        # before trimming, so SQL Server keeps the old replacement with the
+        # fixed cap instead of going out uncapped.
+        ("SELECT TOP 10 PERCENT * FROM t ORDER BY x", 1000, 1001),
+        ("SELECT TOP 10 WITH TIES * FROM t ORDER BY x", 1000, 1001),
+        # A smaller fixed TOP is still preserved, never enlarged.
+        ("SELECT TOP 5 * FROM t ORDER BY x", 1000, 5),
+        # No limit in SQL: the cap + probe row is added as before.
+        ("SELECT * FROM t ORDER BY x", 1000, 1001),
+    ],
+)
+def test_apply_limit_mssql_non_fixed_limit_is_capped(
+    app: SupersetApp,
+    caplog: pytest.LogCaptureFixture,
+    sql: str,
+    query_limit: int,
+    expected: int,
+) -> None:
+    from superset.sql.parse import LimitMethod
+    from superset.sql_lab import apply_limit
+
+    query = MagicMock()
+    query.id = 42
+    query.limit = query_limit
+    query.select_as_cta_used = False
+    query.database.db_engine_spec.engine = "mssql"
+    query.database.db_engine_spec.get_limit_method.return_value = (
+        LimitMethod.FORCE_LIMIT
+    )
+    statement = SQLStatement(sql, "mssql")
+
+    with caplog.at_level("WARNING", logger="superset.sql_lab"):
+        apply_limit(query, statement)
+
+    assert statement.get_limit_value() == expected
+    assert "PERCENT" not in statement.format()
+    assert "WITH TIES" not in statement.format()
+    assert "non-fixed limit" not in caplog.text
 
 
 @pytest.mark.parametrize(
