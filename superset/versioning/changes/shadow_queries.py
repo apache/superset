@@ -95,7 +95,7 @@ def shadow_rows_valid_at(
     """
     fk_col = getattr(shadow_table.c, fk_col_name)
     # Accept a raw Connection so callers needing snapshot isolation across
-    # SEVERAL reads (get_version's parent + child pair, sc-120012) can run
+    # SEVERAL reads (get_version's parent + child pair) can run
     # this on their own transaction instead of the request session's.
     conn: sa.engine.Connection = (
         session if isinstance(session, sa.engine.Connection) else session.connection()

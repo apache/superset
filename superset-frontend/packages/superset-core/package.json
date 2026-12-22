@@ -109,11 +109,11 @@
     "lodash-es": "^4.18.1"
   },
   "devDependencies": {
-    "@babel/cli": "^7.29.7",
-    "@babel/core": "^7.29.16",
-    "@babel/preset-env": "^7.29.14",
-    "@babel/preset-react": "^7.29.7",
-    "@babel/preset-typescript": "^7.29.16",
+    "@babel/cli": "^7.29.17",
+    "@babel/core": "^7.29.17",
+    "@babel/preset-env": "^7.29.17",
+    "@babel/preset-react": "^7.29.17",
+    "@babel/preset-typescript": "^7.29.17",
     "@emotion/styled": "^11.14.1",
     "@testing-library/dom": "^10.4.2",
     "@testing-library/jest-dom": "*",
@@ -131,7 +131,7 @@
     "@fontsource/inter": "^5.2.6",
     "antd": "^6.0.0",
     "jed": "^1.1.1",
-    "lodash": "^4.18.1",
+    "lodash-es": "^4.18.1",
     "nanoid": "*",
     "react": "^18.3.0",
     "react-dom": "^18.3.0"

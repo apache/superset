@@ -37,6 +37,7 @@ import {
   SMART_DATE_ID,
   TimeseriesAnnotationLayer,
   ChartDataResponseResult,
+  CategoricalColorNamespace,
   TimeGranularity,
   TooltipTruncationMode,
 } from '@superset-ui/core';
@@ -45,6 +46,7 @@ import { supersetTheme } from '@apache-superset/core/theme';
 import { withChartDisplayLabels } from 'src/dashboard/util/withChartDisplayLabels';
 import { init, type SeriesOption } from 'echarts';
 import type { GridComponentOption } from 'echarts/components';
+import type { EChartsCoreOption } from 'echarts/core';
 import transformProps, {
   getLegendSeriesIcon,
 } from '../../src/Timeseries/transformProps';
@@ -63,7 +65,7 @@ import {
   LabelPositionEnum,
 } from '../../src/types';
 import { DEFAULT_FORM_DATA } from '../../src/Timeseries/constants';
-import { getTimeseriesLegendMaxWidth } from '../../src/Timeseries/EchartsTimeseries';
+import { getTimeseriesLegendMaxWidth } from '../../src/Timeseries/transformers';
 import * as formatters from '../../src/utils/formatters';
 import { createEchartsTimeseriesTestChartProps } from '../helpers';
 import { BASE_TIMESTAMP, createTestData } from './helpers';
@@ -2689,8 +2691,16 @@ test('clamps series values to the yAxis max instead of dropping out-of-range poi
 
   // The point that was 1000 should be present (not dropped) and clamped to
   // the configured yAxis max of 10, rather than disappearing entirely.
+  // The source number is kept beside the plotted coordinate so labels and
+  // tooltips do not present the bound as the data.
   expect(data).toHaveLength(7);
-  expect(data[4][1]).toBe(10);
+  expect(Array.isArray(data[0])).toBe(true);
+  const clampedPoint = data[4] as unknown as {
+    value: [number, number];
+    originalValue: number;
+  };
+  expect(clampedPoint.value[1]).toBe(10);
+  expect(clampedPoint.originalValue).toBe(1000);
 });
 
 test('clamps series values to the yAxis min when a value falls below it', () => {
@@ -2721,7 +2731,12 @@ test('clamps series values to the yAxis min when a value falls below it', () => 
   const data = seriesA!.data as [number, number][];
 
   expect(data).toHaveLength(3);
-  expect(data[0][1]).toBe(0);
+  const clampedPoint = data[0] as unknown as {
+    value: [number, number];
+    originalValue: number;
+  };
+  expect(clampedPoint.value[1]).toBe(0);
+  expect(clampedPoint.originalValue).toBe(-1000);
 });
 
 test('clamps series values to the yAxis bounds when colorByPrimaryAxis wraps points in objects (#27449)', () => {
@@ -2757,6 +2772,10 @@ test('clamps series values to the yAxis bounds when colorByPrimaryAxis wraps poi
   // instead of being skipped and left for ECharts to drop.
   expect(data).toHaveLength(3);
   expect(data[1].value[1]).toBe(10);
+  expect(
+    (data[1] as { value: [number, number]; originalValue?: number })
+      .originalValue,
+  ).toBe(1000);
 });
 
 test('does not clamp a timeseries annotation series to the Y axis bounds (#27449)', () => {
@@ -2841,8 +2860,239 @@ test('clamps series values at the correct tuple index for horizontal bar charts 
   // In horizontal orientation the value sits at tuple index 0 (the axes are
   // swapped), so the clamp must target that index rather than index 1.
   expect(data).toHaveLength(3);
-  expect(data[1][0]).toBe(16000);
+  const clampedPoint = data[1] as unknown as {
+    value: [number, number];
+    originalValue: number;
+  };
+  expect(clampedPoint.value[0]).toBe(16000);
+  expect(clampedPoint.originalValue).toBe(20000);
 });
+
+const getClampedSeries = (
+  formDataOverrides: Partial<SqlaFormData>,
+  values: number[],
+) => {
+  const chartProps = createTestChartProps({
+    formData: { ...formData, groupby: [], ...formDataOverrides },
+    queriesData: [
+      createTestQueryData(
+        createTestData(
+          values.map(value => ({ 'Series A': value })),
+          { intervalMs: 300000000 },
+        ),
+      ),
+    ],
+  });
+  const { series } = transformProps(chartProps).echartOptions as {
+    series: SeriesOption[];
+  };
+  return series.find(s => s.name === 'Series A') as {
+    data: { label?: { distance?: number } }[];
+    markPoint?: {
+      data: { coord: [number, number]; symbolRotate: number }[];
+    };
+  };
+};
+
+const getClampedMarks = (
+  formDataOverrides: Partial<SqlaFormData>,
+  values: number[],
+) => getClampedSeries(formDataOverrides, values).markPoint?.data;
+
+test.each([
+  [EchartsTimeseriesSeriesType.Bar, 'bar'],
+  [EchartsTimeseriesSeriesType.Line, 'line'],
+  [EchartsTimeseriesSeriesType.Scatter, 'scatter'],
+])(
+  'marks only the clamped points with an arrow past the bound for %s series',
+  seriesType => {
+    const marks = getClampedMarks(
+      { seriesType, truncateYAxis: true, yAxisBounds: [0, 10] },
+      [-1000, 5, 1000],
+    );
+
+    expect(marks).toHaveLength(2);
+    // Below the min the arrow points down, above the max it points up.
+    expect(marks![0].coord[1]).toBe(0);
+    expect(marks![0].symbolRotate).toBe(180);
+    expect(marks![1].coord[1]).toBe(10);
+    expect(marks![1].symbolRotate).toBe(0);
+  },
+);
+
+test.each([
+  [EchartsTimeseriesSeriesType.Line],
+  [EchartsTimeseriesSeriesType.Scatter],
+])(
+  'lifts the value label above the arrow only on min-clamped points for %s series',
+  seriesType => {
+    const { data } = getClampedSeries(
+      {
+        seriesType,
+        truncateYAxis: true,
+        yAxisBounds: [0, 10],
+        showValue: true,
+      },
+      [-1000, 5, 1000],
+    );
+
+    expect(data[0].label?.distance).toBeGreaterThan(5);
+    expect(data[1].label).toBeUndefined();
+    expect(data[2].label).toBeUndefined();
+  },
+);
+
+test.each([
+  ['bar series', { seriesType: EchartsTimeseriesSeriesType.Bar }],
+  [
+    'hidden value labels',
+    { seriesType: EchartsTimeseriesSeriesType.Line, showValue: false },
+  ],
+])('leaves the value label distance alone for %s', (_, overrides) => {
+  const { data } = getClampedSeries(
+    {
+      truncateYAxis: true,
+      yAxisBounds: [0, 10],
+      showValue: true,
+      ...overrides,
+    },
+    [-1000, 5, 1000],
+  );
+
+  expect(data.map(point => point.label?.distance)).not.toContainEqual(
+    expect.any(Number),
+  );
+});
+
+test('adds no arrow marker when no point is clamped', () => {
+  const marks = getClampedMarks(
+    {
+      seriesType: EchartsTimeseriesSeriesType.Bar,
+      truncateYAxis: true,
+      yAxisBounds: [0, 10],
+    },
+    [1, 5, 10],
+  );
+
+  expect(marks).toEqual([]);
+});
+
+test('points the arrow along the value axis for horizontal bar charts', () => {
+  const marks = getClampedMarks(
+    { ...baseFormDataHorizontalBar, yAxisBounds: [0, 10] },
+    [-1000, 5, 1000],
+  );
+
+  expect(marks).toHaveLength(2);
+  // The value sits at tuple index 0 in horizontal orientation; below the
+  // min the arrow points left, above the max it points right.
+  expect(marks![0].coord[0]).toBe(0);
+  expect(marks![0].symbolRotate).toBe(90);
+  expect(marks![1].coord[0]).toBe(10);
+  expect(marks![1].symbolRotate).toBe(-90);
+});
+
+const getCategoricalClampedMarks = (
+  categories: (number | string)[],
+  formDataOverrides: Partial<SqlaFormData> = {},
+) => {
+  const chartProps = createTestChartProps({
+    formData: {
+      metrics: ['metric'],
+      groupby: [],
+      x_axis: 'category',
+      xAxisForceCategorical: true,
+      seriesType: EchartsTimeseriesSeriesType.Bar,
+      truncateYAxis: true,
+      yAxisBounds: [0, 10],
+      ...formDataOverrides,
+    },
+    queriesData: [
+      createTestQueryData(
+        categories.map((category, index) => ({
+          category,
+          metric: index === categories.length - 1 ? 1000 : 5,
+        })),
+        {
+          colnames: ['category', 'metric'],
+          coltypes: [
+            typeof categories[0] === 'number'
+              ? GenericDataType.Numeric
+              : GenericDataType.String,
+            GenericDataType.Numeric,
+          ],
+        },
+      ),
+    ],
+  });
+  const { echartOptions } = transformProps(chartProps);
+  const [series] = echartOptions.series as {
+    markPoint: { data: { coord: (number | string)[] }[] };
+  }[];
+  return { echartOptions, marks: series.markPoint.data };
+};
+
+const countRenderedPaths = (options: EChartsCoreOption) => {
+  const chart = init(null, null, {
+    height: 400,
+    renderer: 'svg',
+    ssr: true,
+    width: 600,
+  });
+  try {
+    chart.setOption(options);
+    return (chart.renderToSVGString().match(/<path/g) ?? []).length;
+  } finally {
+    chart.dispose();
+  }
+};
+
+test.each([
+  ['vertical', {}, 0],
+  ['horizontal', { orientation: OrientationType.Horizontal }, 1],
+])(
+  'places the arrow on a numeric category by its axis position for %s bars',
+  (_, overrides, categoryPos) => {
+    const getContext = jest
+      .spyOn(HTMLCanvasElement.prototype, 'getContext')
+      .mockReturnValue({
+        measureText: (text: string) => ({ width: text.length * 7 }),
+      } as never);
+    try {
+      const { echartOptions, marks } = getCategoricalClampedMarks(
+        [2024, 2025],
+        overrides,
+      );
+
+      // ECharts reads a numeric coord on a category axis as the index, so
+      // the 2025 bar is category 1 rather than 2025.
+      expect(marks).toHaveLength(1);
+      expect(marks[0].coord[categoryPos]).toBe(1);
+
+      const [series] = echartOptions.series as { markPoint: object }[];
+      const withoutArrows = countRenderedPaths({
+        ...echartOptions,
+        series: [{ ...series, markPoint: undefined }],
+      });
+      expect(countRenderedPaths(echartOptions)).toBeGreaterThan(withoutArrows);
+    } finally {
+      getContext.mockRestore();
+    }
+  },
+);
+
+test.each([
+  ['vertical', {}, 0],
+  ['horizontal', { orientation: OrientationType.Horizontal }, 1],
+])(
+  'places the arrow on a string category by its axis position for %s bars',
+  (_, overrides, categoryPos) => {
+    const { marks } = getCategoricalClampedMarks(['a', 'b', 'c'], overrides);
+
+    expect(marks).toHaveLength(1);
+    expect(marks[0].coord[categoryPos]).toBe(2);
+  },
+);
 
 test('legend is visible on tall charts when enabled by the user', () => {
   const chartProps = createTestChartProps({
@@ -4087,6 +4337,54 @@ describe('tooltip for metrics whose labels end in forecast suffixes', () => {
     expect(html).not.toContain('No data');
     expect(html).toContain('>ci<');
   });
+
+  test('sorts a clamped series by its source value in the tooltip', () => {
+    const chartProps = createTestChartProps({
+      formData: {
+        ...formData,
+        metrics: ['Series A', 'Series B', 'Series C'],
+        groupby: [],
+        richTooltip: true,
+        tooltipSortByMetric: true,
+        truncateYAxis: true,
+        yAxisBounds: [0, 10],
+      } as Partial<EchartsTimeseriesFormData>,
+      queriesData: [
+        createTestQueryData(
+          createTestData([{ 'Series A': 5, 'Series B': 33.2, 'Series C': 10 }]),
+        ),
+      ],
+    });
+    const tooltipFormatter = (transformProps(chartProps).echartOptions as any)
+      .tooltip.formatter;
+    const html = tooltipFormatter([
+      {
+        seriesId: 'Series A',
+        seriesName: 'Series A',
+        value: [BASE_TIMESTAMP, 5],
+        data: [BASE_TIMESTAMP, 5],
+        marker,
+      },
+      {
+        seriesId: 'Series B',
+        seriesName: 'Series B',
+        value: [BASE_TIMESTAMP, 10],
+        data: { value: [BASE_TIMESTAMP, 10], originalValue: 33.2 },
+        marker,
+      },
+      {
+        seriesId: 'Series C',
+        seriesName: 'Series C',
+        value: [BASE_TIMESTAMP, 10],
+        data: [BASE_TIMESTAMP, 10],
+        marker,
+      },
+    ]);
+
+    expect(html.indexOf('Series B')).toBeLessThan(html.indexOf('Series C'));
+    expect(html.indexOf('Series C')).toBeLessThan(html.indexOf('Series A'));
+    expect(html).toContain('33.2');
+  });
 });
 
 test('shows gridlines and axis ticks by default', () => {
@@ -4264,6 +4562,8 @@ test('boundary label alignment is dropped when the orientation moves the time ax
   // The alignments position labels against the left and right edges of a
   // bottom axis. A horizontal chart swaps the axes, so applying them there
   // shifts the first label out of line with the rest (#43428 follow-up).
+  // A line series keeps the alignments on a vertical chart, so it isolates
+  // the orientation check from the bar check below.
   const monthData = [
     { __timestamp: Date.UTC(2003, 4, 1), sales: 100 },
     { __timestamp: Date.UTC(2003, 5, 1), sales: 200 },
@@ -4275,7 +4575,7 @@ test('boundary label alignment is dropped when the orientation moves the time ax
           granularity_sqla: 'ds',
           timeGrainSqla: TimeGranularity.MONTH,
           xAxisTimeFormat: 'smart_date',
-          seriesType: EchartsTimeseriesSeriesType.Bar,
+          seriesType: EchartsTimeseriesSeriesType.Line,
           orientation,
         },
         queriesData: [
@@ -4301,6 +4601,79 @@ test('boundary label alignment is dropped when the orientation moves the time ax
   expect(vertical.axisLabel.showMaxLabel).toBe(true);
   expect(horizontal.axisLabel.showMinLabel).toBe(true);
   expect(horizontal.axisLabel.showMaxLabel).toBe(true);
+});
+
+test('boundary label alignment is skipped for bar series so the first and last labels stay centered under their bars (#46744)', () => {
+  // ECharts pads a time axis so the outer bars fit inside the plot, so a
+  // centered label under the first or last bar has room. The edge
+  // alignments only matter for lines, whose end points sit on the edges.
+  const yearData = Array.from({ length: 6 }, (_, i) => ({
+    __timestamp: Date.UTC(2019 + i, 0, 1),
+    sales: 100 + i,
+  }));
+  const build = (seriesType: EchartsTimeseriesSeriesType) =>
+    transformProps(
+      createTestChartProps({
+        formData: {
+          granularity_sqla: 'ds',
+          timeGrainSqla: TimeGranularity.YEAR,
+          xAxisTimeFormat: 'smart_date',
+          seriesType,
+          orientation: OrientationType.Vertical,
+        },
+        queriesData: [
+          createTestQueryData(yearData, {
+            colnames: ['__timestamp', 'sales'],
+            coltypes: [GenericDataType.Temporal, GenericDataType.Numeric],
+          }),
+        ],
+      }),
+    ).echartOptions.xAxis as any;
+
+  const bar = build(EchartsTimeseriesSeriesType.Bar);
+  expect(bar.axisLabel.alignMinLabel).toBeUndefined();
+  expect(bar.axisLabel.alignMaxLabel).toBeUndefined();
+  // The first and last dates are still forced to render.
+  expect(bar.axisLabel.showMinLabel).toBe(true);
+  expect(bar.axisLabel.showMaxLabel).toBe(true);
+
+  const line = build(EchartsTimeseriesSeriesType.Line);
+  expect(line.axisLabel.alignMinLabel).toBe('left');
+  expect(line.axisLabel.alignMaxLabel).toBe('right');
+  expect(line.axisLabel.showMinLabel).toBe(true);
+  expect(line.axisLabel.showMaxLabel).toBe(true);
+});
+
+test('boundary label alignment is kept for dense bar series whose buckets are narrower than the boundary labels (#46744)', () => {
+  // A few months of daily bars leave a few px per bucket, while the forced
+  // last label ("Tue 31 Dec 2024") is ~100px wide. Centered, it would run past
+  // the last bar's half-bucket padding and clip again (#39899).
+  const dayData = Array.from({ length: 92 }, (_, i) => ({
+    __timestamp: Date.UTC(2024, 9, 1 + i),
+    sales: 100 + i,
+  }));
+  const xAxis = transformProps(
+    createTestChartProps({
+      formData: {
+        granularity_sqla: 'ds',
+        timeGrainSqla: TimeGranularity.DAY,
+        xAxisTimeFormat: 'smart_date',
+        seriesType: EchartsTimeseriesSeriesType.Bar,
+        orientation: OrientationType.Vertical,
+      },
+      queriesData: [
+        createTestQueryData(dayData, {
+          colnames: ['__timestamp', 'sales'],
+          coltypes: [GenericDataType.Temporal, GenericDataType.Numeric],
+        }),
+      ],
+    }),
+  ).echartOptions.xAxis as any;
+
+  expect(xAxis.axisLabel.alignMinLabel).toBe('left');
+  expect(xAxis.axisLabel.alignMaxLabel).toBe('right');
+  expect(xAxis.axisLabel.showMinLabel).toBe(true);
+  expect(xAxis.axisLabel.showMaxLabel).toBe(true);
 });
 
 describe('xAxisLabelInterval string "0" is converted to number 0', () => {
@@ -5550,15 +5923,19 @@ test.each([
 });
 
 test.each([
-  [false, { minInterval: 60000, maxInterval: undefined }],
-  [true, { minInterval: 0, maxInterval: 60000 }],
+  [TimeGranularity.MINUTE, false, 60000],
+  [TimeGranularity.MINUTE, true, 60000],
+  [TimeGranularity.QUARTER, false, 3600 * 1000 * 24 * 31 * 3],
+  [TimeGranularity.QUARTER, true, 3600 * 1000 * 24 * 31 * 3],
+  [TimeGranularity.QUARTER_YEAR, false, 3600 * 1000 * 24 * 31 * 3],
+  [TimeGranularity.QUARTER_YEAR, true, 3600 * 1000 * 24 * 31 * 3],
 ])(
-  'derives the x-axis interval from a minute time grain (forceMaxInterval: %s)',
-  (forceMaxInterval, expected) => {
+  'derives the x-axis interval from time grain %s (forceMaxInterval: %s)',
+  (timeGrainSqla, forceMaxInterval, interval) => {
     const queriesData: ChartDataResponseResult[] = [
       createTestQueryData(
         createTestData([{ 'Series A': 1 }, { 'Series A': 2 }], {
-          intervalMs: 60000,
+          intervalMs: interval,
         }),
         {
           colnames: ['Series A', '__timestamp'],
@@ -5571,8 +5948,9 @@ test.each([
       formData: {
         ...baseFormDataHorizontalBar,
         orientation: OrientationType.Vertical,
-        timeGrainSqla: TimeGranularity.MINUTE,
+        timeGrainSqla,
         forceMaxInterval,
+        xAxisLabelRotation: 45,
       },
       queriesData,
     });
@@ -5584,8 +5962,8 @@ test.each([
       maxInterval?: number;
     };
     expect(xAxis.type).toBe('time');
-    expect(xAxis.minInterval).toBe(expected.minInterval);
-    expect(xAxis.maxInterval).toBe(expected.maxInterval);
+    expect(xAxis.minInterval).toBe(forceMaxInterval ? 0 : interval);
+    expect(xAxis.maxInterval).toBe(forceMaxInterval ? interval : undefined);
   },
 );
 
@@ -5753,6 +6131,535 @@ test.each([0, 30])(
   },
 );
 
+type VerboseNameTestSeries = {
+  id?: string;
+  name?: string;
+  stack?: string;
+  itemStyle?: { color?: string };
+  data: [number, number][];
+  label: {
+    formatter: (params: {
+      value: [number, number];
+      dataIndex: number;
+      seriesIndex: number;
+      seriesName?: string;
+    }) => string;
+  };
+};
+
+const verboseNameQueriesData: ChartDataResponseResult[] = [
+  createTestQueryData(
+    [
+      {
+        __timestamp: BASE_TIMESTAMP,
+        'sum__sales, PS4': 50,
+        'sum__sales, Xbox': 40,
+        'count, PS4': 6,
+        'count, Xbox': 4,
+      },
+    ],
+    {
+      colnames: [
+        '__timestamp',
+        'sum__sales, PS4',
+        'sum__sales, Xbox',
+        'count, PS4',
+        'count, Xbox',
+      ],
+      coltypes: [
+        GenericDataType.Temporal,
+        GenericDataType.Numeric,
+        GenericDataType.Numeric,
+        GenericDataType.Numeric,
+        GenericDataType.Numeric,
+      ],
+      label_map: {
+        'sum__sales, PS4': ['sum__sales', 'PS4'],
+        'sum__sales, Xbox': ['sum__sales', 'Xbox'],
+        'count, PS4': ['count', 'PS4'],
+        'count, Xbox': ['count', 'Xbox'],
+      },
+    },
+  ),
+];
+
+test('shows the metric verbose name in series names with several metrics and a groupby', () => {
+  const chartProps = createTestChartProps({
+    formData: {
+      metrics: ['sum__sales', 'count'],
+      groupby: ['platform'],
+      richTooltip: true,
+    },
+    queriesData: verboseNameQueriesData,
+    datasource: {
+      verboseMap: { sum__sales: 'NA Sales' },
+      columnFormats: { sum__sales: '.2%' },
+    },
+  });
+
+  const { echartOptions, labelMap, legendData } = transformProps(chartProps);
+  const series = echartOptions.series as VerboseNameTestSeries[];
+  // series are ordered by value, so compare the names sorted
+  const expectedNames = [
+    'NA Sales, PS4',
+    'NA Sales, Xbox',
+    'count, PS4',
+    'count, Xbox',
+  ].sort();
+
+  expect(series.map(s => s.name).sort()).toEqual(expectedNames);
+  expect(series.map(s => s.id).sort()).toEqual(expectedNames);
+  expect([...(legendData ?? [])].sort()).toEqual(expectedNames);
+  // cross-filters and drill-by resolve the clicked (rendered) series name
+  expect(labelMap['NA Sales, PS4']).toEqual(['sum__sales', 'PS4']);
+  expect(labelMap['count, Xbox']).toEqual(['count', 'Xbox']);
+
+  // the tooltip shows the verbose name and keeps the metric's own format
+  const { tooltip } = echartOptions as unknown as TooltipFormatterOptions;
+  const tooltipHtml = tooltip.formatter([
+    {
+      seriesId: 'NA Sales, PS4',
+      seriesName: 'NA Sales, PS4',
+      value: [BASE_TIMESTAMP, 0.5],
+    },
+    {
+      seriesId: 'count, PS4',
+      seriesName: 'count, PS4',
+      value: [BASE_TIMESTAMP, 6],
+    },
+  ]);
+  expect(tooltipHtml).toContain('NA Sales, PS4');
+  expect(tooltipHtml).toContain('50.00%');
+  expect(tooltipHtml).not.toContain('sum__sales');
+});
+
+test('keeps the label color saved under the raw series name when a metric gains a verbose name', () => {
+  const namespace = CategoricalColorNamespace.getNamespace();
+  // a dashboard label color saved before the metric had a verbose name
+  namespace.setColor('sum__sales, PS4', '#123456');
+  try {
+    const series = transformProps(
+      createTestChartProps({
+        formData: { metrics: ['sum__sales', 'count'], groupby: ['platform'] },
+        queriesData: verboseNameQueriesData,
+        datasource: { verboseMap: { sum__sales: 'NA Sales' } },
+      }),
+    ).echartOptions.series as VerboseNameTestSeries[];
+
+    expect(series.find(s => s.name === 'NA Sales, PS4')?.itemStyle?.color).toBe(
+      '#123456',
+    );
+    expect(
+      series.find(s => s.name === 'NA Sales, Xbox')?.itemStyle?.color,
+    ).not.toBe('#123456');
+  } finally {
+    namespace.resetColors();
+  }
+});
+
+test('keeps the raw name of a series whose verbose display name is already taken', () => {
+  // `sum__sales` and `sum__revenue` share a verbose name, and `count` is
+  // given the raw label of `sum__sales`
+  const chartProps = createTestChartProps({
+    formData: {
+      metrics: ['sum__sales', 'sum__revenue', 'count'],
+      groupby: ['platform'],
+    },
+    queriesData: [
+      createTestQueryData(
+        [
+          {
+            __timestamp: BASE_TIMESTAMP,
+            'sum__sales, PS4': 50,
+            'sum__revenue, PS4': 70,
+            'count, PS4': 6,
+          },
+        ],
+        {
+          label_map: {
+            'sum__sales, PS4': ['sum__sales', 'PS4'],
+            'sum__revenue, PS4': ['sum__revenue', 'PS4'],
+            'count, PS4': ['count', 'PS4'],
+          },
+        },
+      ),
+    ],
+    datasource: {
+      verboseMap: {
+        sum__sales: 'Sales',
+        sum__revenue: 'Sales',
+        count: 'sum__sales',
+      },
+    },
+  });
+
+  const { echartOptions, labelMap, legendData } = transformProps(chartProps);
+  const series = echartOptions.series as VerboseNameTestSeries[];
+  const names = series.map(s => s.name);
+
+  // every series keeps a distinct name
+  expect(new Set(names).size).toBe(3);
+  expect([...(legendData ?? [])].sort()).toEqual([...names].sort());
+  // one claimant of `Sales, PS4` gets it, the other keeps its raw name
+  expect(names.filter(name => name === 'Sales, PS4')).toHaveLength(1);
+  const [renamedKey] = labelMap['Sales, PS4'];
+  const otherKey = renamedKey === 'sum__sales' ? 'sum__revenue' : 'sum__sales';
+  expect(names).toContain(`${otherKey}, PS4`);
+  // `count` would take the raw name of a sum__sales series, so it stays raw
+  expect(names).toContain('count, PS4');
+  // each rendered name resolves to its own series tuple
+  names.forEach(name => {
+    const [metric] = labelMap[name!];
+    const value = series.find(s => s.name === name)?.data[0][1];
+    expect(value).toBe({ sum__sales: 50, sum__revenue: 70, count: 6 }[metric]);
+  });
+});
+
+test('picks the same series to keep a shared verbose name whatever the metric order', () => {
+  const metricValues: Record<string, number> = {
+    sum__sales: 50,
+    sum__revenue: 70,
+  };
+  const getNames = (metrics: string[]) => {
+    const keys = metrics.map(metric => `${metric}, PS4`);
+    const { echartOptions, labelMap } = transformProps(
+      createTestChartProps({
+        formData: { metrics, groupby: ['platform'] },
+        queriesData: [
+          createTestQueryData(
+            [
+              {
+                __timestamp: BASE_TIMESTAMP,
+                ...Object.fromEntries(
+                  metrics.map((metric, i) => [keys[i], metricValues[metric]]),
+                ),
+              },
+            ],
+            {
+              label_map: Object.fromEntries(
+                metrics.map((metric, i) => [keys[i], [metric, 'PS4']]),
+              ),
+            },
+          ),
+        ],
+        datasource: {
+          verboseMap: { sum__sales: 'Sales', sum__revenue: 'Sales' },
+        },
+      }),
+    );
+    const names = (echartOptions.series as VerboseNameTestSeries[])
+      .map(s => s.name)
+      .sort();
+    return { names, sharedNameOwner: labelMap['Sales, PS4'] };
+  };
+
+  const forward = getNames(['sum__sales', 'sum__revenue']);
+  const reversed = getNames(['sum__revenue', 'sum__sales']);
+
+  expect(forward.names).toEqual(['Sales, PS4', 'sum__sales, PS4']);
+  expect(forward.sharedNameOwner).toEqual(['sum__revenue', 'PS4']);
+  expect(reversed).toEqual(forward);
+});
+
+test.each([
+  ['a legend state', { legendState: { 'Sales, PS4': true } }, {}],
+  [
+    'a value sort with swapped values',
+    {},
+    { sortSeriesType: 'sum', sortSeriesAscending: true },
+  ],
+])(
+  'picks the same series to keep a shared verbose name across metric orders with %s',
+  (_label, extraProps, extraFormData) => {
+    const getNames = (metrics: string[], values: number[]) => {
+      const keys = metrics.map(metric => `${metric}, PS4`);
+      const { echartOptions, labelMap } = transformProps({
+        ...createTestChartProps({
+          formData: { metrics, groupby: ['platform'], ...extraFormData },
+          queriesData: [
+            createTestQueryData(
+              [
+                {
+                  __timestamp: BASE_TIMESTAMP,
+                  ...Object.fromEntries(keys.map((key, i) => [key, values[i]])),
+                },
+              ],
+              {
+                label_map: Object.fromEntries(
+                  metrics.map((metric, i) => [keys[i], [metric, 'PS4']]),
+                ),
+              },
+            ),
+          ],
+          datasource: {
+            verboseMap: { sum__sales: 'Sales', sum__revenue: 'Sales' },
+          },
+        }),
+        ...extraProps,
+      });
+      const names = (echartOptions.series as VerboseNameTestSeries[])
+        .map(s => s.name)
+        .sort();
+      return { names, sharedNameOwner: labelMap['Sales, PS4'] };
+    };
+
+    // the first metric listed is also the smaller one, so a value sort looks
+    // it up first in both orders
+    const forward = getNames(['sum__sales', 'sum__revenue'], [50, 70]);
+    const reversed = getNames(['sum__revenue', 'sum__sales'], [50, 70]);
+
+    expect(forward.names).toEqual(['Sales, PS4', 'sum__sales, PS4']);
+    expect(forward.sharedNameOwner).toEqual(['sum__revenue', 'PS4']);
+    expect(reversed).toEqual(forward);
+  },
+);
+
+test('a label map key renamed away in the data does not claim a shared verbose name', () => {
+  // the datasource gives `sum__revenue, PS4` a verbose name of its own, so its
+  // data column is renamed and only `sum__sales, PS4` renders as `Sales, PS4`
+  const { echartOptions, labelMap } = transformProps(
+    createTestChartProps({
+      formData: {
+        metrics: ['sum__sales', 'sum__revenue'],
+        groupby: ['platform'],
+      },
+      queriesData: [
+        createTestQueryData(
+          [
+            {
+              __timestamp: BASE_TIMESTAMP,
+              'sum__sales, PS4': 50,
+              'sum__revenue, PS4': 70,
+            },
+          ],
+          {
+            label_map: {
+              'sum__sales, PS4': ['sum__sales', 'PS4'],
+              'sum__revenue, PS4': ['sum__revenue', 'PS4'],
+            },
+          },
+        ),
+      ],
+      datasource: {
+        verboseMap: {
+          sum__sales: 'Sales',
+          sum__revenue: 'Sales',
+          'sum__revenue, PS4': 'Console revenue',
+        },
+      },
+    }),
+  );
+  const names = (echartOptions.series as VerboseNameTestSeries[])
+    .map(s => s.name)
+    .sort();
+
+  expect(names).toEqual(['Console revenue', 'Sales, PS4']);
+  expect(labelMap['Sales, PS4']).toEqual(['sum__sales', 'PS4']);
+});
+
+test('counts a visible series renamed by a metric verbose name in the stacked total', () => {
+  // legendState is keyed by the rendered (verbose) series names
+  const chartProps = {
+    ...createTestChartProps({
+      formData: {
+        metrics: ['sum__sales', 'count'],
+        groupby: ['platform'],
+        stack: StackControlsValue.Stack,
+        onlyTotal: true,
+        showValue: true,
+      },
+      queriesData: verboseNameQueriesData,
+      datasource: { verboseMap: { sum__sales: 'NA Sales' } },
+    }),
+    legendState: {
+      'NA Sales, PS4': true,
+      'NA Sales, Xbox': false,
+      'count, PS4': true,
+      'count, Xbox': false,
+    },
+  };
+
+  const series = transformProps(chartProps).echartOptions
+    .series as VerboseNameTestSeries[];
+  const labels = series.map((s, seriesIndex) =>
+    s.label.formatter({
+      value: s.data[0],
+      dataIndex: 0,
+      seriesIndex,
+      seriesName: s.name,
+    }),
+  );
+
+  // 50 (NA Sales, PS4) + 6 (count, PS4); the hidden Xbox series are excluded
+  expect(labels.filter(Boolean)).toEqual(['56']);
+});
+
+test('ignores legend state saved under the raw name once a metric gains a verbose name', () => {
+  // the legend state predates the verbose name, so it is keyed by the raw
+  // series names; the legend draws the renamed series as selected
+  const chartProps = {
+    ...createTestChartProps({
+      formData: {
+        metrics: ['sum__sales', 'count'],
+        groupby: ['platform'],
+        stack: StackControlsValue.Stack,
+        onlyTotal: true,
+        showValue: true,
+      },
+      queriesData: verboseNameQueriesData,
+      datasource: { verboseMap: { sum__sales: 'NA Sales' } },
+    }),
+    legendState: {
+      'sum__sales, PS4': false,
+      'sum__sales, Xbox': false,
+      'count, PS4': true,
+      'count, Xbox': false,
+    },
+  };
+
+  const { echartOptions } = transformProps(chartProps);
+  const series = echartOptions.series as VerboseNameTestSeries[];
+  const labels = series.map((s, seriesIndex) =>
+    s.label.formatter({
+      value: s.data[0],
+      dataIndex: 0,
+      seriesIndex,
+      seriesName: s.name,
+    }),
+  );
+
+  // 50 (NA Sales, PS4) + 40 (NA Sales, Xbox) + 6 (count, PS4): the stale
+  // raw-name entries no longer hide the NA Sales series from the total
+  expect(labels.filter(Boolean)).toEqual(['96']);
+  // and the legend draws them selected
+  const legend = echartOptions.legend as {
+    selected?: Record<string, boolean>;
+  };
+  expect(legend.selected?.['NA Sales, PS4']).not.toBe(false);
+  expect(legend.selected?.['NA Sales, Xbox']).not.toBe(false);
+});
+
+test('shows the metric verbose name on multi-metric time comparison series', () => {
+  // ported from #37229
+  const chartProps = createTestChartProps({
+    formData: {
+      metrics: ['sum__money', 'testing_count'],
+      timeCompare: ['1 day ago', '1 week ago'],
+      comparisonType: ComparisonType.Values,
+    },
+    queriesData: [
+      createTestQueryData(
+        [
+          {
+            __timestamp: BASE_TIMESTAMP,
+            sum__money: 101,
+            'sum__money, 1 day ago': 90,
+            'sum__money, 1 week ago': 80,
+            testing_count: 1,
+            'testing_count, 1 day ago': 2,
+            'testing_count, 1 week ago': 3,
+          },
+        ],
+        {
+          label_map: {
+            sum__money: ['sum__money'],
+            'sum__money, 1 day ago': ['sum__money', '1 day ago'],
+            'sum__money, 1 week ago': ['sum__money', '1 week ago'],
+            testing_count: ['testing_count'],
+            'testing_count, 1 day ago': ['testing_count', '1 day ago'],
+            'testing_count, 1 week ago': ['testing_count', '1 week ago'],
+          },
+        },
+      ),
+    ],
+    datasource: { verboseMap: { testing_count: 'Testing count' } },
+  });
+
+  const { legendData } = transformProps(chartProps);
+
+  expect([...(legendData ?? [])].sort()).toEqual(
+    [
+      'sum__money',
+      'sum__money, 1 day ago',
+      'sum__money, 1 week ago',
+      'Testing count',
+      'Testing count, 1 day ago',
+      'Testing count, 1 week ago',
+    ].sort(),
+  );
+});
+
+test('leaves a dimension tuple alone when its first value reads like a metric with a verbose name', () => {
+  // a single metric truncated from its columns: the label-map tuple carries
+  // only the dimension values, the first of which happens to equal a metric
+  const chartProps = createTestChartProps({
+    formData: {
+      metrics: ['sum__sales'],
+      groupby: ['product', 'platform'],
+    },
+    queriesData: [
+      createTestQueryData(
+        [{ __timestamp: BASE_TIMESTAMP, 'sum__sales, PS4': 50 }],
+        { label_map: { 'sum__sales, PS4': ['sum__sales', 'PS4'] } },
+      ),
+    ],
+    datasource: { verboseMap: { sum__sales: 'NA Sales' } },
+  });
+
+  const { legendData } = transformProps(chartProps);
+
+  expect(legendData).toEqual(['sum__sales, PS4']);
+});
+
+test('applies metric verbose names safely to dimension values matching prototype properties', () => {
+  const chartProps = createTestChartProps({
+    formData: {
+      metrics: ['sales', 'constructor'],
+      groupby: ['category', 'region'],
+      stackDimension: 'category',
+      stack: StackControlsValue.Stack,
+    },
+    queriesData: [
+      createTestQueryData(
+        [
+          {
+            __timestamp: BASE_TIMESTAMP,
+            'sales, __proto__, East': 50,
+            'constructor, constructor, East': 60,
+          },
+        ],
+        {
+          label_map: {
+            'sales, __proto__, East': ['sales', '__proto__', 'East'],
+            'constructor, constructor, East': [
+              'constructor',
+              'constructor',
+              'East',
+            ],
+          },
+        },
+      ),
+    ],
+    // `constructor` has no verbose name, so it must not pick up
+    // Object.prototype.constructor from a plain-object lookup
+    datasource: { verboseMap: { sales: 'Total Sales' } },
+  });
+
+  const { echartOptions, labelMap } = transformProps(chartProps);
+  const series = echartOptions.series as VerboseNameTestSeries[];
+
+  expect(series.map(s => s.name)).toEqual([
+    'Total Sales, __proto__, East',
+    'constructor, constructor, East',
+  ]);
+  expect(series.map(s => s.stack)).toEqual(['__proto__', 'constructor']);
+  expect(labelMap['Total Sales, __proto__, East']).toEqual([
+    'sales',
+    '__proto__',
+    'East',
+  ]);
+});
+
 describe('stack total labels with forecast confidence bands', () => {
   const rows = [
     {
@@ -5820,3 +6727,148 @@ describe('stack total labels with forecast confidence bands', () => {
     ]);
   });
 });
+
+test.each([
+  [174, 1],
+  [280, 1],
+  [174, 10_000_000_000],
+  [280, 10_000_000_000],
+])(
+  'keeps the plot and both time boundaries inside a %ipx card with a right legend (scale %i)',
+  (width, scale) => {
+    const height = 320;
+    const data = [1, 30].map(day => ({
+      __timestamp: Date.UTC(2026, 8, day),
+      sales: day * scale,
+    }));
+    const { echartOptions } = transformProps(
+      createTestChartProps({
+        width,
+        height,
+        formData: {
+          ...formData,
+          timeGrainSqla: TimeGranularity.DAY,
+          seriesType: EchartsTimeseriesSeriesType.Line,
+          legendOrientation: LegendOrientation.Right,
+          legendType: LegendType.Scroll,
+          showLegend: true,
+          xAxisTitle: 'Date of observation (September 2026)',
+          ...(scale > 1 && { yAxisFormat: ',.2f' }),
+          yAxisTitle: 'Number of observations per group',
+        },
+        queriesData: [
+          createTestQueryData(data, {
+            colnames: ['__timestamp', 'sales'],
+            coltypes: [GenericDataType.Temporal, GenericDataType.Numeric],
+          }),
+        ],
+      }),
+    );
+    const right = getTimeseriesLegendMaxWidth(width);
+    const maxWidth = width - TIMESERIES_CONSTANTS.gridOffsetLeft - right;
+    expect(echartOptions.grid).toMatchObject({ right, containLabel: false });
+    expect(echartOptions.yAxis).toMatchObject({
+      name: 'Number of observations per group',
+      axisLabel: { width: right, overflow: 'truncate' },
+      nameTextStyle: { align: 'left' },
+      nameTruncate: { maxWidth },
+      tooltip: { show: true },
+    });
+    expect(echartOptions.xAxis).toMatchObject({
+      name: 'Date of observation (September 2026)',
+      nameTruncate: { maxWidth },
+      tooltip: { show: true },
+    });
+    const chart = init(null, null, {
+      height,
+      width,
+      renderer: 'svg',
+      ssr: true,
+    });
+    try {
+      chart.setOption(echartOptions);
+      const [start, end] = data.map(row =>
+        chart.convertToPixel({ xAxisIndex: 0 }, row.__timestamp),
+      );
+      expect(start).toBeLessThan(end);
+      expect(end).toBeGreaterThanOrEqual(width - right);
+      const axis = chart
+        .getZr()
+        .storage.getDisplayList()
+        .filter(el => el.type === 'tspan' && !el.ignore);
+      expect(axis.length).toBeGreaterThan(0);
+      for (const label of axis) {
+        const box = label.getBoundingRect().clone();
+        if (label.transform) box.applyTransform(label.transform);
+        expect(box.x).toBeGreaterThanOrEqual(0);
+        expect(box.x + box.width).toBeLessThanOrEqual(width);
+      }
+    } finally {
+      chart.dispose();
+    }
+  },
+);
+
+test.each([
+  ['auto', true],
+  ['0', false],
+] as const)(
+  'respects the %s interval for rotated ticks on a narrow time axis',
+  (interval, hideOverlap) => {
+    const { echartOptions } = transformProps(
+      createTestChartProps({
+        width: 174,
+        height: 320,
+        queriesData: [
+          createTestQueryData([{ __timestamp: BASE_TIMESTAMP, sales: 1 }], {
+            colnames: ['__timestamp', 'sales'],
+            coltypes: [GenericDataType.Temporal, GenericDataType.Numeric],
+          }),
+        ],
+        formData: {
+          ...formData,
+          timeGrainSqla: TimeGranularity.DAY,
+          seriesType: EchartsTimeseriesSeriesType.Line,
+          legendOrientation: LegendOrientation.Right,
+          legendType: LegendType.Scroll,
+          showLegend: true,
+          xAxisLabelRotation: 90,
+          xAxisLabelInterval: interval,
+        },
+      }),
+    );
+    expect(echartOptions.xAxis).toMatchObject({
+      type: AxisType.Time,
+      axisLabel: { hideOverlap },
+    });
+    // The 90° labels reserve 100px on the right, leaving 174 - 20 - 100.
+    expect(echartOptions.yAxis).toMatchObject({ axisLabel: { width: 54 } });
+  },
+);
+
+test.each([
+  [640, null, 170],
+  [240, 75, 75],
+  [240, 0, 0],
+] as const)(
+  'preserves a wide grid or explicit legend margin at %ipx (margin %s)',
+  (width, legendMargin, right) => {
+    const { echartOptions } = transformProps(
+      createTestChartProps({
+        width,
+        height: 320,
+        formData: {
+          ...formData,
+          legendOrientation: LegendOrientation.Right,
+          legendType: LegendType.Scroll,
+          showLegend: true,
+          legendMargin,
+          yAxisTitle: 'Sales',
+        },
+      }),
+    );
+    expect(echartOptions.grid).toMatchObject({ right, containLabel: true });
+    expect(echartOptions.yAxis).not.toHaveProperty('nameTruncate');
+    expect(echartOptions.yAxis).not.toHaveProperty('axisLabel.width');
+  },
+);

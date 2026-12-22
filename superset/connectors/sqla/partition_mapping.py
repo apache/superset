@@ -163,8 +163,7 @@ keeps. A row in the final partial bucket satisfies ``trunc(col) < until`` while
 
 Which direction a grain rounds is not knowable from the duration alone, and the
 obvious guess is wrong: ``WEEK_ENDING_SATURDAY`` rounds *forward* on Hive and
-Presto, and Ocient's grains are ``ROUND``, i.e. to nearest. What every grain
-does satisfy is a bound on the displacement::
+Presto. What every grain does satisfy is a bound on the displacement::
 
     |trunc(ts) - ts| < width(grain)
 

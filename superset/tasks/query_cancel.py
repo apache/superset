@@ -165,6 +165,12 @@ def capture_cancel_id(
         _cancel_id_sink.reset(token)
 
 
+def get_chart_query_stop_sink() -> _StopSink | None:
+    """Return the authenticated synchronous Stop scope, if one is active."""
+    sink = _cancel_id_sink.get()
+    return sink if isinstance(sink, _StopSink) else None
+
+
 def notify_cursor(
     cursor: Any,
     database: "Database",
@@ -311,7 +317,13 @@ class _StopSink:
         # Engines without an id before execution (Impala) expose the id of a
         # single submitted operation, so it is read after each submission rather
         # than once when the cursor opens; see ``CursorPhase``.
-        self._after_submission = not database.db_engine_spec.has_query_id_before_execute
+        self._during_execution = (
+            database.db_engine_spec.has_query_id_during_execute is True
+        )
+        self._after_submission = (
+            self._during_execution
+            or not database.db_engine_spec.has_query_id_before_execute
+        )
         self._published_id: str | None = None
         self.captured = False
 
@@ -339,6 +351,22 @@ class _StopSink:
         cancel_id = capture_cancel_query_id(self._database, cursor)
         if cancel_id is None:
             return
+        if self._during_execution and cancel_id == self._published_id:
+            # The driver's callback already published this statement. Keep the
+            # post-execute Stop checkpoint without resurrecting a retired handle.
+            if chart_query_cancel_requested(self._client_id):
+                if (
+                    self._database.backend == "trino"
+                    and self._database.driver == "rest"
+                ):
+                    try:
+                        cursor.cancel()
+                    except Exception:  # noqa: BLE001 pylint: disable=broad-except
+                        logger.warning(
+                            "Could not cancel stopped Trino chart cursor", exc_info=True
+                        )
+                raise ChartQueryStoppedError(_("Query was stopped"))
+            return
         self.captured = True
         self._published_id = cancel_id
         _publish_cancel_handle(
@@ -347,6 +375,13 @@ class _StopSink:
         # A Stop landing before the publish saw no handle to kill; recheck now
         # that the handle is visible.
         if chart_query_cancel_requested(self._client_id):
+            if self._during_execution:
+                # A failed early kill must not replace a subsequent driver error
+                # with a claim that the warehouse query stopped successfully.
+                if not cancel_chart_query(self._database, cancel_id):
+                    return
+                self._retire()
+                raise ChartQueryStoppedError(_("Query was stopped"))
             self._retire()
             if self._after_submission:
                 # The statement was already submitted and keeps running on the

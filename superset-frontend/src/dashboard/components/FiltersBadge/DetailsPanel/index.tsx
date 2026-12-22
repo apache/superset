@@ -153,7 +153,12 @@ const DetailsPanelPopover = ({
           }}
         />
       )}
-      overlayStyle={{ zIndex: 1001, animationDuration: '0s' }}
+      overlayStyle={{
+        zIndex: 1001,
+        animationDuration: '0s',
+        minWidth: 200,
+        maxWidth: 300,
+      }}
       trigger={['hover']}
       open={popoverVisible}
       onOpenChange={visible => setPopoverVisible(visible)}

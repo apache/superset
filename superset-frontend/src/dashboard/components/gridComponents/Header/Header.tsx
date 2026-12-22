@@ -17,6 +17,7 @@
  * under the License.
  */
 import { useState, useCallback, memo } from 'react';
+import { useSelector } from 'react-redux';
 import cx from 'classnames';
 import { css, styled } from '@apache-superset/core/theme';
 import PopoverDropdown from '@superset-ui/core/components/PopoverDropdown';
@@ -38,6 +39,7 @@ import {
   BACKGROUND_WHITE,
 } from 'src/dashboard/util/constants';
 import * as componentTypes from 'src/dashboard/util/componentTypes';
+import type { RootState } from 'src/dashboard/types';
 
 export type ComponentType =
   (typeof componentTypes)[keyof typeof componentTypes];
@@ -169,6 +171,9 @@ function Header({
   updateComponents,
 }: HeaderProps) {
   const [isFocused, setIsFocused] = useState(false);
+  const canShare = useSelector(
+    (state: RootState) => !!state.dashboardInfo?.dash_share_perm,
+  );
 
   const handleChangeFocus = useCallback((nextFocus: boolean): void => {
     setIsFocused(nextFocus);
@@ -281,6 +286,7 @@ function Header({
                 <AnchorLink
                   id={component.id}
                   dashboardId={Number(dashboardId)}
+                  showShortLinkButton={canShare}
                 />
               )}
             </HeaderStyles>

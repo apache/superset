@@ -9,7 +9,9 @@ on:
   pull_request:
     paths:
       - "superset/migrations/**"
-    types: [synchronize, opened, reopened, ready_for_review]
+    # Not on ready_for_review: no job here skips drafts, and results stay
+    # on the commit, so marking a draft ready has nothing to re-check.
+    types: [synchronize, opened, reopened]
 
 # A newer push to a PR cancels that PR's run. Pushes to master and release
 # branches share one group per branch without cancelling: the running run

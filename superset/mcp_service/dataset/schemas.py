@@ -54,7 +54,11 @@ from superset.mcp_service.common.pagination_schemas import (
     PaginatedListRequest,
     PaginatedResponse,
 )
-from superset.mcp_service.common.time_range_validation import validate_time_range
+from superset.mcp_service.common.time_range_validation import (
+    EXPLICIT_RANGE_EXAMPLE,
+    normalize_time_grain,
+    validate_time_range,
+)
 from superset.mcp_service.privacy import (
     filter_user_directory_fields,
     strip_user_directory_fields_from_schema,
@@ -343,12 +347,13 @@ class ListDatasetsRequest(
         Field(
             default=None,
             description=(
-                "Surface soft-deleted (trashed) datasets: 'only' returns just "
-                "trashed datasets, 'include' returns live and trashed datasets "
-                "together. Omit for live datasets only (default). Trashed rows "
-                "carry a non-null deleted_at and are limited to datasets the "
-                "caller owns (admins see all); requires the SOFT_DELETE "
-                "feature flag to have produced trashed rows."
+                "Find soft-deleted datasets in Recently archived (trash). "
+                "Use 'only' for archived datasets or 'include' for live and "
+                "archived datasets. Omit for live datasets only (default). "
+                "Archived rows have a non-null deleted_at and are limited to "
+                "datasets the caller can edit (admins see all). Some restorable "
+                "datasets may be missing. Only datasets deleted with SOFT_DELETE "
+                "enabled can appear in trash."
             ),
         ),
     ]
@@ -1127,12 +1132,14 @@ class DatasetColumnProperties(OmittedMeansUnchanged):
     @field_validator("python_date_format")
     @classmethod
     def python_date_format_must_be_valid(cls, value: str | None) -> str | None:
-        from superset.daos.dataset import DatasetDAO
+        from superset.utils.dates import is_valid_python_date_format
 
-        if value is not None and not DatasetDAO.validate_python_date_format(value):
+        if value is not None and not is_valid_python_date_format(value):
             raise ValueError(
-                "Invalid python_date_format: must be a strftime format that "
-                "produces an ISO 8601 timestamp, or 'epoch_s' / 'epoch_ms'"
+                "Invalid python_date_format: must be a strftime format such as "
+                "'%Y-%m-%d' (or a non-ISO one such as '%d/%m/%Y' on databases "
+                "that can parse it, e.g. PostgreSQL), or 'epoch_s' / 'epoch_ms' "
+                "/ 'epoch_us'"
             )
         return value
 
@@ -1645,17 +1652,24 @@ class QueryDatasetRequest(QueryCacheControl):
             "Time range filter. Use Superset relative shorthands like "
             "'Last 7 days', 'Last month', 'Last year', 'Last quarter', "
             "'Current week', 'previous calendar year', or an ISO-8601 range "
-            "like '2024-01-01 : 2024-12-31'. Requires a temporal column "
-            "on the dataset. Bracket shorthands like '[year]' or "
-            "'[quarter]' are also accepted and normalized to the "
-            "equivalent 'Last <unit>' form."
+            f"like {EXPLICIT_RANGE_EXAMPLE}. Requires a temporal column "
+            "on the dataset. '[year]'-style shorthands mean 'Last <unit>'."
         ),
     )
     time_column: str | None = Field(
         default=None,
         description=(
-            "Temporal column to apply time_range to. "
+            "Temporal column for time_range and time_grain. "
             "Defaults to the dataset's main datetime column."
+        ),
+    )
+    time_grain: str | None = Field(
+        default=None,
+        description=(
+            "Optional time grain as an ISO-8601 duration (P1D, P1W, P1M, P3M, "
+            "P1Y, PT1H, PT1M, PT1S) or grain name (day, week, month, quarter, "
+            "year, hour, minute, second). Applies to time_column, else the "
+            "first datetime column in columns, else main_dttm_col."
         ),
     )
     order_by: List[str] | None = Field(
@@ -1684,6 +1698,12 @@ class QueryDatasetRequest(QueryCacheControl):
     @classmethod
     def _validate_time_range(cls, v: str | None) -> str | None:
         return validate_time_range(v)
+
+    @field_validator("time_grain")
+    @classmethod
+    def _normalize_time_grain(cls, value: str | None) -> str | None:
+        """Normalize grain names while leaving durations for dataset validation."""
+        return normalize_time_grain(value)
 
     @model_validator(mode="after")
     def validate_metrics_or_columns(self) -> "QueryDatasetRequest":
@@ -1782,6 +1802,30 @@ def _calculated_expression(column: Any) -> str | None:
     return None
 
 
+def _certification_fields(
+    extra: Dict[str, Any] | None,
+) -> tuple[str | None, str | None]:
+    """Extract ``(certified_by, certification_details)`` from parsed ``extra``.
+
+    Datasets carry the certification badge inside ``extra`` as
+    ``{"certification": {"certified_by": ..., "details": ...}}`` — there are no
+    ``certified_by``/``certification_details`` attributes on ``SqlaTable``
+    (see ``CertificationMixin`` and ``DatasetCertifiedFilter``, which matches
+    ``SqlaTable.extra`` LIKE '%"certification":%'). The stored key is
+    ``details``; it maps to the ``certification_details`` field. Malformed
+    values degrade to ``None`` instead of raising.
+    """
+    certification = extra.get("certification") if isinstance(extra, dict) else None
+    if not isinstance(certification, dict):
+        return None, None
+    certified_by = certification.get("certified_by")
+    certification_details = certification.get("details")
+    return (
+        certified_by if isinstance(certified_by, str) else None,
+        certification_details if isinstance(certification_details, str) else None,
+    )
+
+
 def serialize_dataset_object(dataset: Any) -> DatasetInfo | None:
     if not dataset:
         return None
@@ -1817,6 +1861,8 @@ def serialize_dataset_object(dataset: Any) -> DatasetInfo | None:
         )
         for metric in getattr(dataset, "metrics", [])
     ]
+    extra = _parse_json_field(dataset, "extra")
+    certified_by, certification_details = _certification_fields(extra)
     return DatasetInfo(
         id=getattr(dataset, "id", None),
         table_name=getattr(dataset, "table_name", None),
@@ -1825,8 +1871,8 @@ def serialize_dataset_object(dataset: Any) -> DatasetInfo | None:
         if getattr(dataset, "database", None)
         else None,
         description=getattr(dataset, "description", None),
-        certified_by=getattr(dataset, "certified_by", None),
-        certification_details=getattr(dataset, "certification_details", None),
+        certified_by=certified_by,
+        certification_details=certification_details,
         changed_on=getattr(dataset, "changed_on", None),
         changed_on_humanized=humanize_timestamp(getattr(dataset, "changed_on", None)),
         created_on=getattr(dataset, "created_on", None),
@@ -1865,7 +1911,7 @@ def serialize_dataset_object(dataset: Any) -> DatasetInfo | None:
         cache_timeout=getattr(dataset, "cache_timeout", None),
         params=params,
         template_params=_parse_json_field(dataset, "template_params"),
-        extra=_parse_json_field(dataset, "extra"),
+        extra=extra,
         columns=columns,
         metrics=metrics,
         is_favorite=getattr(dataset, "is_favorite", None),
