@@ -391,6 +391,52 @@ class TestStandardScreenshotValidation:
 
         page.screenshot.assert_called_once()
 
+    @pytest.mark.parametrize("report_context", [None, _report_context()])
+    def test_browser_crash_during_content_check_is_reported_as_crash(
+        self, report_context
+    ):
+        page = MagicMock()
+        element = MagicMock()
+        page.screenshot.return_value = _png("white")
+        crash = PlaywrightError("Page.evaluate: Target crashed \nCall log:\n  - x")
+        page.evaluate.side_effect = crash
+
+        with pytest.raises(
+            BrowserCrashedError, match="while checking the rendered content"
+        ) as ei:
+            WebDriverPlaywright._get_validated_screenshot(
+                page,
+                element,
+                "standalone",
+                "execution_id=test",
+                report_context,
+                validate_rendered_content=True,
+            )
+
+        assert "Call log" not in str(ei.value)
+        assert ei.value.__cause__ is crash
+
+    def test_non_crash_content_check_error_still_reports_blank_capture(self):
+        page = MagicMock()
+        element = MagicMock()
+        page.screenshot.return_value = _png("white")
+        page.evaluate.side_effect = PlaywrightError("content probe failed")
+
+        report_context = _report_context()
+        with pytest.raises(
+            ScreenshotBlankCaptureError,
+            match="Unable to establish capture content state",
+        ):
+            WebDriverPlaywright._get_validated_screenshot(
+                page,
+                element,
+                "standalone",
+                "execution_id=test",
+                report_context,
+            )
+
+        assert report_context.capture_rejection_reasons == ("content_state_unknown",)
+
     def test_api_capture_discards_chart_that_returns_to_loading(self):
         page = MagicMock()
         element = MagicMock()
@@ -1123,7 +1169,7 @@ class TestWebDriverPlaywrightErrorHandling:
         mock_context.new_page.return_value = mock_page
         mock_page.locator.return_value = mock_element
 
-        timeout = PlaywrightTimeout()
+        timeout = PlaywrightTimeout("Timeout exceeded")
         mock_page.wait_for_function.side_effect = timeout
         mock_page.evaluate.return_value = [
             {"chartId": "42", "state": "nothing_mounted"}
@@ -1171,7 +1217,7 @@ class TestWebDriverPlaywrightErrorHandling:
         mock_context.new_page.return_value = mock_page
 
         # Keep a reference to the exact instance so we can verify identity below.
-        timeout = PlaywrightTimeout()
+        timeout = PlaywrightTimeout("Timeout exceeded")
         mock_page.locator.return_value = mock_element
         mock_element.wait_for.side_effect = timeout
 
@@ -1493,7 +1539,7 @@ class TestWebDriverPlaywrightErrorHandling:
         mock_browser.new_context.return_value = mock_context
         mock_context.new_page.return_value = mock_page
 
-        timeout = PlaywrightTimeout()
+        timeout = PlaywrightTimeout("Timeout exceeded")
         rendered_ok = MagicMock()
         rendered_ok.wait_for.return_value = None
         never_renders = MagicMock()
@@ -2551,7 +2597,7 @@ class TestWebDriverPlaywrightChartReadiness:
         from superset.utils.webdriver import PlaywrightTimeout
 
         page = MagicMock()
-        page.wait_for_function.side_effect = PlaywrightTimeout()
+        page.wait_for_function.side_effect = PlaywrightTimeout("Timeout exceeded")
         page.evaluate.side_effect = lambda script: (
             "loading" if script == CHART_CONTAINER_STATE_JS else []
         )
