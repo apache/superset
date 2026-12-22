@@ -341,6 +341,23 @@ export const stackControlWithoutStream: ControlSetItem = {
   },
 };
 
+// Without a forecast, stacking fills the points next to a gap with 0, so there
+// is nothing to connect. transformProps ignores the setting in the same case.
+export const connectNullsControl: ControlSetItem = {
+  name: 'connectNulls',
+  config: {
+    type: 'CheckboxControl',
+    label: t('Connect null values'),
+    renderTrigger: true,
+    default: DEFAULT_FORM_DATA.connectNulls,
+    description: t(
+      'Draw the line through missing values instead of leaving a gap',
+    ),
+    visibility: ({ controls }: ControlPanelsContainerProps) =>
+      !controls?.stack?.value || Boolean(controls?.forecastEnabled?.value),
+  },
+};
+
 export const onlyTotalControl: ControlSetItem = {
   name: 'only_total',
   config: {

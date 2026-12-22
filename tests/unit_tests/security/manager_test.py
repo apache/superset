@@ -4414,6 +4414,7 @@ def _saved_sort_metric_query_context(
     *,
     sort_metric_key: str = "timeseries_limit_metric",
     order_desc: Optional[bool] = False,
+    viz_type: str = "handlebars",
 ) -> Any:
     """
     Build a guest query context for a chart with no saved query_context whose
@@ -4425,7 +4426,7 @@ def _saved_sort_metric_query_context(
         "label": "cnt",
     }
     params: dict[str, Any] = {
-        "viz_type": "handlebars",
+        "viz_type": viz_type,
         "query_mode": "aggregate",
         "groupby": ["status"],
         "metrics": [count_metric],
@@ -4435,6 +4436,7 @@ def _saved_sort_metric_query_context(
         params["order_desc"] = order_desc
     query_context = mocker.MagicMock()
     query_context.slice_.id = 1
+    query_context.slice_.viz_type = viz_type
     query_context.slice_.query_context = None
     query_context.slice_.params_dict = params
     query_context.form_data = {
@@ -4467,21 +4469,133 @@ def test_query_context_modified_orderby_saved_sort_metric_allowed(
     assert not query_context_modified(query_context)
 
 
-@pytest.mark.parametrize("ascending", [True, False])
+_UNSET_DIRECTION_VIZ_TYPES = [
+    "handlebars",
+    "pie",
+    "pivot_table_v2",
+    "echarts_timeseries_bar",
+    "table",
+    "ag-grid-table",
+    "partition",
+    "para",
+]
+
+
+@pytest.mark.parametrize("viz_type", _UNSET_DIRECTION_VIZ_TYPES)
 def test_query_context_modified_orderby_saved_sort_metric_unset_direction_allowed(
     mocker: MockerFixture,
-    ascending: bool,
+    viz_type: str,
 ) -> None:
     """
-    Test that either default direction is allowed when order_desc is not saved.
+    Test that descending is allowed for every chart when order_desc is not saved.
+
+    The frontend fills an unset order_desc with its control default (descending)
+    before building the query, so that is the direction a saved chart sends.
+    """
+    query_context = _saved_sort_metric_query_context(
+        mocker,
+        [(_SAVED_SORT_METRIC, False)],
+        order_desc=None,
+        viz_type=viz_type,
+    )
+
+    assert not query_context_modified(query_context)
+
+
+@pytest.mark.parametrize("viz_type", _UNSET_DIRECTION_VIZ_TYPES)
+def test_query_context_modified_orderby_saved_sort_metric_unset_direction_blocked(
+    mocker: MockerFixture,
+    viz_type: str,
+) -> None:
+    """
+    Test that ascending is blocked for every chart when order_desc is not saved.
+    """
+    query_context = _saved_sort_metric_query_context(
+        mocker,
+        [(_SAVED_SORT_METRIC, True)],
+        order_desc=None,
+        viz_type=viz_type,
+    )
+
+    assert query_context_modified(query_context)
+
+
+def test_query_context_modified_orderby_table_unset_direction_descending_allowed(
+    mocker: MockerFixture,
+) -> None:
+    """
+    Test that a table saved without order_desc may sort its Sort-by descending.
+    """
+    query_context = _saved_sort_metric_query_context(
+        mocker,
+        [(_SAVED_SORT_METRIC, False)],
+        order_desc=None,
+        viz_type="table",
+    )
+    assert "order_desc" not in query_context.slice_.params_dict
+
+    assert not query_context_modified(query_context)
+
+
+@pytest.mark.parametrize("viz_type", ["handlebars", "table"])
+@pytest.mark.parametrize(
+    "ascending,modified",
+    [
+        (True, False),
+        (False, True),
+    ],
+)
+def test_query_context_modified_orderby_saved_sort_metric_null_direction_ascending(
+    mocker: MockerFixture,
+    viz_type: str,
+    ascending: bool,
+    modified: bool,
+) -> None:
+    """
+    Test that a saved null order_desc sorts ascending, unlike an unsaved one.
+
+    The frontend only fills a missing order_desc, so a saved null reaches the
+    query builder as is and negates to ascending.
+    """
+    query_context = _saved_sort_metric_query_context(
+        mocker,
+        [(_SAVED_SORT_METRIC, ascending)],
+        order_desc=None,
+        viz_type=viz_type,
+    )
+    query_context.slice_.params_dict["order_desc"] = None
+
+    assert query_context_modified(query_context) is modified
+
+
+@pytest.mark.parametrize("order_desc", [0, ""])
+@pytest.mark.parametrize(
+    "ascending,modified",
+    [
+        (True, False),
+        (False, True),
+    ],
+)
+def test_query_context_modified_orderby_saved_sort_metric_falsy_direction_ascending(
+    mocker: MockerFixture,
+    order_desc: Any,
+    ascending: bool,
+    modified: bool,
+) -> None:
+    """
+    Test that a saved falsy, non-boolean order_desc sorts ascending.
+
+    The query builders negate order_desc by truthiness, so a saved ``0`` or
+    ``""`` sorts ascending just as ``false`` does.
     """
     query_context = _saved_sort_metric_query_context(
         mocker,
         [(_SAVED_SORT_METRIC, ascending)],
         order_desc=None,
     )
+    query_context.slice_.params_dict["order_desc"] = order_desc
 
-    assert not query_context_modified(query_context)
+    assert query_context_modified(query_context) is modified
 
 
 def test_query_context_modified_orderby_saved_sort_metric_direction_blocked(

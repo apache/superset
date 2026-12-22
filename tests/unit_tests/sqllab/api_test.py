@@ -152,7 +152,7 @@ def test_format_sql_checks_access_before_rendering(
 
     mocker.patch(
         "superset.jinja_context.get_template_processor",
-        side_effect=lambda database: PrestoTemplateProcessor(database=database),
+        side_effect=lambda database: PrestoTemplateProcessor(database),
     )
     process_template = mocker.patch.object(PrestoTemplateProcessor, "process_template")
     raise_for_access = mocker.patch(
@@ -396,7 +396,7 @@ def test_format_sql_reports_a_render_time_template_error(
     mocker.patch("superset.sqllab.api.security_manager.raise_for_access")
     mocker.patch(
         "superset.jinja_context.get_template_processor",
-        return_value=JinjaTemplateProcessor(database=database),
+        return_value=JinjaTemplateProcessor(database),
     )
 
     response = client.post(

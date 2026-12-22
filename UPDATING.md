@@ -101,6 +101,12 @@ assists people when migrating to a new version.
   `AnnotationLayerImportError`, and also instead of `ForbiddenError` for a
   refused import (the status is still 403). All of them except `ForbiddenError`
   subclass `ImportFailedError`.
+- `PUT /api/v1/dataset/<pk>/refresh` returns 422 instead of 500 when the
+  dataset's own SQL can't run: a parse error, a driver `ProgrammingError` or
+  `DataError` (#47356), or a driver error the database's engine spec maps to an
+  unknown column, table, schema or object or a syntax error, such as SQLite's
+  `no such column` (#47987). The 422 body carries the driver's message.
+  Connection and other server-side failures still return 500.
 - Strict table-name matching (SQL Lab, alert/report SQL, MCP `execute_sql` and
   the Superset meta database) now considers only physical datasets. A role
   whose only grant on a table is `datasource_access` on a virtual (SQL-backed)
@@ -116,6 +122,31 @@ assists people when migrating to a new version.
   through `CUSTOM_TEMPLATE_PROCESSORS`) that call `process_template(sql=...)` by
   keyword should pass the template text positionally instead, and overrides
   should add the `/` to match (type checkers flag an override without it).
+- `superset.jinja_context.get_template_processor`, `BaseTemplateProcessor.__init__`,
+  `BaseTemplateProcessor.set_context` and the datasource and query
+  `get_template_processor` methods now take their internal arguments as
+  positional-only: `get_template_processor(database, table=None, query=None, /,
+  **kwargs)` and `BaseTemplateProcessor.__init__(self, database, query=None,
+  table=None, /, extra_cache_keys=None, ...)`. A keyword argument with one of
+  those names is now a template variable, so dataset template params named
+  `database`, `table` or `query` render instead of failing the chart request,
+  and one named `self` no longer collides (it is accepted, but Jinja binds
+  `self` itself, so `{{ self }}` does not render the param). `extra_cache_keys`,
+  `removed_filters` and `applied_filters` are still keyword arguments of
+  `BaseTemplateProcessor.__init__`, so template params with those names are not
+  exposed as template variables. Code that calls these by keyword
+  (`get_template_processor(database=db, table=t)`) should pass the arguments
+  positionally (`get_template_processor(db, t)`). Custom template processors
+  (set through `CUSTOM_TEMPLATE_PROCESSORS`) are now constructed positionally,
+  as `processor(database, query, table, **kwargs)`: `query` comes before
+  `table`, which is the reverse of `get_template_processor(database, table,
+  query)`. An `__init__` override should take them in that order with the `/`
+  (`def __init__(self, database, query=None, table=None, /, **kwargs)`) and
+  pass them to `super().__init__` positionally; one written for the old keyword
+  call, such as `__init__(self, database, table=None, query=None)`, would bind
+  the query as `table` and the table as `query` without raising. A
+  `set_context` override still takes only keyword arguments and just needs the
+  `/` after `self` (`def set_context(self, /, **kwargs)`).
 - MCP `get_dashboard_layout` chart positions include `component_id` for moves.
   Optional chart-position and component-placement fields with no value are
   omitted rather than serialized as null. Opt-in component text and
@@ -1056,6 +1087,13 @@ assists people when migrating to a new version.
   `'WW'` aligned weeks to the weekday of January 1. Existing Week-grain charts
   on Teradata will regroup, and cached results may show the old buckets until
   they expire.
+
+- The `Week` time grain for Denodo now uses `TRUNC(..., 'IW')`, so weeks
+  always start on Monday, as they do for Oracle and Teradata above. Previously
+  `'W'` aligned weeks to the weekday of the 1st of each month, so the week
+  start changed every month and each month ended with a 1–3 day stub week.
+  Existing Week-grain charts on Denodo will regroup, and cached results may
+  show the old buckets until they expire.
 
 - The `Week starting Sunday` and `Week starting Monday` time grains for Amazon
   DynamoDB and MongoDB now keep the first day of a week in that week. SQLite's
@@ -2822,6 +2860,7 @@ the old counter to use the outcome-specific replacements.
 - [42930](https://github.com/apache/superset/pull/42930): Dataset import data-URI fetches no longer honor an HTTP(S) proxy when `DATASET_IMPORT_ALLOW_INTERNAL_DATA_URLS` is `False` (the default): the connection is now made directly to the destination so the peer-address check validates the real target instead of a proxy's. Deployments that require an egress proxy to reach legitimate external data URLs for dataset import should set `DATASET_IMPORT_ALLOW_INTERNAL_DATA_URLS = True` or otherwise ensure those URLs resolve without one.
 - [42935](https://github.com/apache/superset/pull/42935): The MCP service now refuses to start (`MCPAuthConfigError`) when `MCP_JWT_ISSUER` trusts more than one issuer and no `MCP_USER_RESOLVER` is configured, instead of only logging a warning. This was already a documented misconfiguration (the default resolver isn't issuer-scoped, so distinct trusted issuers minting the same username/email would resolve to the same Superset user); deployments trusting multiple issuers must configure an `MCP_USER_RESOLVER` that derives its identity from the token's `iss` claim before upgrading. Single-issuer deployments are unaffected.
 - [42429](https://github.com/apache/superset/pull/42429): The Country Map chart's Iran GeoJSON now gives Alborz province its own ISO 3166-2 code, `IR-32`, instead of `IR-30`. `ISO` is the join key used to color/filter provinces on this chart, so any existing dataset keyed on `IR-30` for Alborz will silently stop matching after upgrading; re-key that data to `IR-32`.
+- [45607](https://github.com/apache/superset/pull/45607): The Country Map chart's Philippines GeoJSON now comes from a corrected 83-province source. The `PH-MAG`, `PH-BCD`, `PH-LAP` and `PH-MDE` codes are no longer present, and `PH-MGN`, `PH-MGS`, `PH-DIN` and `PH-DVO` are new. `ISO` is the join key used to color/filter provinces, so any dataset keyed on the removed codes will silently stop matching; re-key it to the new codes.
 - [43388](https://github.com/apache/superset/pull/43388): The MCP service now refuses to start (`MCPAuthConfigError`) if `MCP_DEV_USERNAME` and `MCP_AUTH_ENABLED = True` are both set, and separately if `MCP_AUTH_ENABLED = True` but no usable JWT key material is configured (RSA key/JWKS, or an explicit `MCP_JWT_SECRET` for HMAC) — both previously started with authentication silently weaker than configured. Deployments combining a dev-mode username with JWT auth enabled, or enabling JWT auth without key material, must pick one before upgrading: unset `MCP_DEV_USERNAME` for a real auth deployment, or unset `MCP_AUTH_ENABLED` (or configure the key material) for a dev-mode one. Response caching (`MCP_CACHE_CONFIG["enabled"] = True`) now also excludes every tool with a side effect by default, not only a partial list, so a previously-cached mutating tool call is no longer served from cache; no config change is needed to pick this up.
 - [42393](https://github.com/apache/superset/pull/42393): Exported dataset YAML now carries a `uuid` for each metric and column so that custom folder assignments (which reference metrics/columns by UUID) survive an import into another workspace. This affects any export bundle that contains datasets, not just a dataset export: chart, dashboard, database and full-asset exports all embed the same dataset YAML, so a dashboard exported from this release also fails to import into an older one even though no dataset was exported directly. As with `folders` and `currency_code_column`, the affected `datasets/` files fail schema validation (`Unknown field: uuid`) when imported into Superset releases that predate this change; regenerate or hand-edit exports for older targets in mixed-version fleets.
 - [42300](https://github.com/apache/superset/pull/42300): Timeseries charts (line/area/bar) with a Y-axis bound in effect — either an explicit `yAxisBounds` or one derived from `truncateYAxis` — now clamp out-of-range data points to that bound instead of letting ECharts drop the point (and the line segments around it) entirely. Any existing chart with a configured Y-axis bound and data outside it will look different after upgrading: a gap becomes a point pinned to the boundary. The clamp also rewrites the value ECharts reads for that point's tooltip and data label, so the displayed value is the bound rather than the true observation.
@@ -3776,7 +3815,7 @@ The migration is transactional (all-or-nothing) and idempotent — it can be saf
 
 **Flag-toggle caveat:** the soft-delete visibility filter is evaluated per query while the flag is on. If datasets are soft-deleted during a flag-on window and the flag is later turned **off**, those rows reappear as live datasets in all lists, lookups, and relationship loads (including charts that reference them). The `POST /<uuid>/restore` endpoint and the `dataset_deleted_state` list filter remain functional regardless of the flag, deliberately, so rows soft-deleted during a flag-on window stay discoverable and restorable after a rollback of the flag.
 
-**Flag-independent parts of this work** (active even with `SOFT_DELETE` off): the restore endpoint and deleted-state filter (above); the database-deletion guard counting soft-deleted datasets; the `get_or_create_dataset` soft-deleted-twin pre-check; the combined datasource listing (`GET /api/v1/datasource/...`) always excluding soft-deleted datasets; and the two uniqueness-validation changes documented at the end of this section. Everything else — the soft DELETE itself and the visibility filtering — is flag-gated.
+**Flag-independent parts of this work** (active even with `SOFT_DELETE` off): the restore endpoint and deleted-state filter (above); the database-deletion guard counting soft-deleted datasets; the `get_or_create_dataset` soft-deleted-twin pre-check; the combined datasource listing (`GET /api/v1/datasource/...`) always excluding soft-deleted datasets; the chart list's text search (`chart_all_text`) never matching a chart by the name of an archived semantic view (so after turning the flag off, an archived view reappears in lists but searching charts by its name does not find them); and the two uniqueness-validation changes documented at the end of this section. Everything else — the soft DELETE itself and the visibility filtering — is flag-gated.
 
 With the flag enabled: `DELETE /api/v1/dataset/<id>` no longer hard-deletes the dataset (the bulk-delete endpoint behaves the same way). The row is marked with a `deleted_at` timestamp and hidden from all list, detail, and lookup endpoints. Datasets in this state are excluded from default queries and from relationship loads (e.g. `database.tables`).
 
