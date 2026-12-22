@@ -13582,6 +13582,9 @@ msgstr ""
 msgid "Response size"
 msgstr ""
 
+msgid "Restore default values"
+msgstr ""
+
 msgid "Restore filter"
 msgstr ""
 
