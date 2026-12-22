@@ -62,7 +62,7 @@ git diff upstream/master
 
 #### Auto-Assignment
 
-CI requests reviews based on the paths a PR changes. The reviewers for each path-based label are listed on the project wiki (see [Labels that help](./ci-and-labels.md#labels-that-help)), and a review is requested from them when the PR gets that label. For a `hold:audit-*` label, one of those reviewers (not the PR's author) also has to remove the label before the PR can merge. Changes under `.github/`, `scripts/` or `.asf.yaml` also need an approval from someone listed for that path in `.github/CODEOWNERS`, and GitHub requests those reviews automatically.
+CI requests reviews based on the paths a PR changes. The reviewers for each path-based label are listed on the project wiki (see [Labels that help](./ci-and-labels.md#labels-that-help)), and a review is requested from them when the PR gets that label. For a `hold:audit-*` label, one of those reviewers also has to remove the label before the PR can merge, unless the PR's author is a committer (write access), who may remove it from their own PR. Changes under `.github/`, `scripts/` or `.asf.yaml` also need an approval from someone listed for that path in `.github/CODEOWNERS`, and GitHub requests those reviews automatically.
 
 #### Manual Assignment
 
