@@ -269,7 +269,7 @@ Chart Management:
 - get_chart_info: Get detailed chart information by ID, or the chart state behind an Explore permalink (permalink_key)
 - get_chart_performance: Data cache timeout and its source, and the cache backend, for a chart
 - get_chart_preview: Get a visual preview of a chart as formatted content or URL
-- get_chart_data: Get underlying chart data in text-friendly format
+- get_chart_data: Get underlying chart data in text-friendly format, by chart ID or from the chart state behind an Explore permalink (permalink_key)
 - get_chart_sql: Get the rendered SQL query for a chart (without executing it)
 - get_chart_type_schema: Get the JSON Schema and examples for a chart_type before calling generate_chart/update_chart
 - duplicate_chart: Copy a saved chart with native settings and optional update-style overrides; preview by default, save_chart=True creates a standalone copy (requires write access)

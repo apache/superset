@@ -69,6 +69,11 @@ from superset.mcp_service.chart.chart_utils import (
     validate_chart_dataset,
     validate_chart_semantic_view,
 )
+from superset.mcp_service.chart.permalink_helpers import (
+    get_explore_permalink,
+    permalink_chart_id,
+    permalink_query_form_data,
+)
 from superset.mcp_service.chart.query_result import (
     normalize_chart_query_result,
     null_data_is_empty,
@@ -745,7 +750,41 @@ async def _get_chart_data(  # noqa: C901
 
         chart = None
 
-        # Handle unsaved chart (form_data_key only, no identifier)
+        # An Explore permalink is resolved server-side to the form_data it
+        # captured, then queried like unsaved state.
+        permalink_state: dict[str, Any] | None = None
+        permalink_chart_id_value: int | None = None
+        if request.permalink_key:
+            # The permalink store is not dashboard-scoped, so guests can't use it.
+            if guest_scope.is_guest_read():
+                return ChartError(
+                    error="permalink_key is not supported for embedded guest access.",
+                    error_type="PermalinkAccessDenied",
+                )
+            with event_logger.log_context(action="mcp.get_chart_data.permalink"):
+                permalink = get_explore_permalink(request.permalink_key)
+            if isinstance(permalink, ChartError):
+                await ctx.warning(
+                    "Explore permalink lookup failed: %s" % (permalink.error_type,)
+                )
+                return permalink
+            permalink_state = permalink_query_form_data(permalink)
+            permalink_chart_id_value = permalink_chart_id(permalink)
+            if request.identifier is None and permalink_chart_id_value:
+                request = request.model_copy(
+                    update={"identifier": permalink_chart_id_value}
+                )
+
+        # Handle unsaved chart (form_data_key or permalink only, no identifier)
+        if not request.identifier and permalink_state is not None:
+            with event_logger.log_context(
+                action="mcp.get_chart_data.unsaved_chart_from_permalink"
+            ):
+                await ctx.info(
+                    "No chart identifier - querying data from explore permalink"
+                )
+                return await _query_from_form_data(permalink_state, request, ctx)
+
         if not request.identifier and request.form_data_key:
             # The unsaved-chart cache is not dashboard-scoped, so guests can't
             # use it.
@@ -856,6 +895,21 @@ async def _get_chart_data(  # noqa: C901
             # internal-session error instead of chart data. Plain locals are
             # immune to both expiry and detachment.
             chart_id = chart.id
+            if permalink_state is not None and permalink_chart_id_value != chart_id:
+                # Merging another chart's (or an unsaved session's) form_data
+                # into this chart would describe a chart that does not exist.
+                owner = (
+                    f"chart {permalink_chart_id_value}"
+                    if permalink_chart_id_value
+                    else "an unsaved Explore session"
+                )
+                return ChartError(
+                    error=(
+                        f"The permalink belongs to {owner}, not chart {chart_id}. "
+                        "Omit identifier to query the permalink."
+                    ),
+                    error_type="PermalinkChartMismatch",
+                )
             chart_name = chart.slice_name
             chart_viz_type = chart.viz_type
             chart_datasource_id = chart.datasource_id
@@ -954,7 +1008,11 @@ async def _get_chart_data(  # noqa: C901
             # Guests always read the saved chart config: the cache isn't
             # dashboard-scoped and its payload could point the query at another
             # datasource.
-            if request.form_data_key and not guest_scope.is_guest_read():
+            if permalink_state is not None:
+                cached_form_data_dict = permalink_state
+                using_unsaved_state = True
+                await ctx.info("Using explore permalink form_data for data query")
+            elif request.form_data_key and not guest_scope.is_guest_read():
                 with event_logger.log_context(
                     action="mcp.get_chart_data.unsaved_state_override"
                 ):
@@ -2394,6 +2452,7 @@ async def get_chart_data(
     - Cache control: use_cache, force_refresh, cache_timeout
     - Optional row limit override (respects chart's configured limits)
     - form_data_key: retrieves data using unsaved chart configuration from Explore
+    - permalink_key: retrieves data using the state captured in an Explore permalink
 
     When form_data_key is provided, the tool uses the cached (unsaved) chart
     configuration to query data, allowing you to get data for what the user
