@@ -58,7 +58,7 @@ class CreateDatabaseCommand(BaseCommand):
         self._properties = data.copy()
 
     @transaction(on_error=partial(on_error, reraise=DatabaseCreateFailedError))
-    def run(self) -> Model:
+    def run(self) -> Model:  # noqa: C901
         self.validate()
 
         if "sqlalchemy_uri" not in self._properties:
