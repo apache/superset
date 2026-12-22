@@ -164,6 +164,28 @@ test('leaves the runs alone when no PR was closed without merging at this head',
   assert.deepEqual(log.failed, []);
 });
 
+test('leaves the runs alone when the closed PR\'s head has moved to another commit', async () => {
+  const log = await run({
+    pulls: [
+      pull(1, { head: { sha: 'b'.repeat(40), ref: 'feature', repo: FORK } }),
+    ],
+    runs: [workflowRun()],
+  });
+  assert.deepEqual(log.cancelled, []);
+  assert.deepEqual(log.failed, []);
+});
+
+test('leaves the runs alone when the closed PR\'s branch is in another repository', async () => {
+  // Same owner, branch name and commit, so the lookup by head returns it.
+  const other = { ...FORK, full_name: 'someone/superset-copy' };
+  const log = await run({
+    pulls: [pull(1, { head: { sha: SHA, ref: 'feature', repo: other } })],
+    runs: [workflowRun()],
+  });
+  assert.deepEqual(log.cancelled, []);
+  assert.deepEqual(log.failed, []);
+});
+
 test('leaves a run alone while an open PR has the same head', async () => {
   const log = await run({
     pulls: [pull(1), pull(2, { state: 'open', closed_at: null })],
@@ -192,6 +214,24 @@ test('a second close on the same head spares the runs the first close started', 
   assert.deepEqual(log.cancelled, [frontend.id]);
 });
 
+// `closed` in a `types:` list, inline (`[opened, closed]`) or one per line.
+const RUNS_ON_CLOSED =
+  /^\s+types:\s*(?:\[[^\]]*\bclosed\b|(?:#.*)?\n(?:\s*(?:#.*|-.*)?\n)*\s*-\s*["']?closed\b)/m;
+
+test('finds `closed` in an inline and in a block-style types list', () => {
+  assert.match('    types: [opened, closed]\n', RUNS_ON_CLOSED);
+  assert.match('    types:\n      - opened\n      - closed\n', RUNS_ON_CLOSED);
+  assert.match('    types:\n    # why\n    - "closed"\n', RUNS_ON_CLOSED);
+  assert.doesNotMatch(
+    '    types: [opened]\n    paths:\n      - closed\n',
+    RUNS_ON_CLOSED,
+  );
+  assert.doesNotMatch(
+    '    types:\n      - opened\n    paths:\n      - closed\n',
+    RUNS_ON_CLOSED,
+  );
+});
+
 test('every workflow that runs on a PR close is on the list of runs to spare', () => {
   // A run that a close starts must never be cancelled by a later close of
   // another PR with the same head.
@@ -200,9 +240,7 @@ test('every workflow that runs on a PR close is on the list of runs to spare', (
     .readdirSync(WORKFLOWS)
     .filter(file => /\.ya?ml$/.test(file))
     .filter(file =>
-      /^\s+types:\s*\[[^\]]*\bclosed\b[^\]]*\]/m.test(
-        fs.readFileSync(path.join(WORKFLOWS, file), 'utf8'),
-      ),
+      RUNS_ON_CLOSED.test(fs.readFileSync(path.join(WORKFLOWS, file), 'utf8')),
     );
   assert.ok(onClose.includes('showtime-trigger.yml'));
   for (const file of onClose) {
