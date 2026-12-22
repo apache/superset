@@ -29,6 +29,7 @@ from superset.security.manager import _query_has_novel_extras, query_context_mod
 from tests.unit_tests.security.manager_test import (
     _chartless_extras_ctx,
     _dashboard_stub,
+    _native_filter_ctx,
     _saved_chart,
     _sql_adhoc_filter,
 )
@@ -379,6 +380,8 @@ def test_string_filter_column_is_a_reference(mocker: MockerFixture, col: str) ->
         {"extras": {"where": {"sql": "1 = 1"}}},
         {"extras": "name = 'x'"},
         {"series_columns": "name"},
+        {"series_columns": 5},
+        {"orderby": 5},
         {"columns": "name"},
         {"metrics": {"expressionType": "SQL", "sqlExpression": "MAX(ssn)"}},
         {"orderby": "name"},
@@ -393,14 +396,28 @@ def test_query_fields_of_the_wrong_type_refused(
     not a string or a list field that is not a list; it is refused rather
     than compared.
     """
-    qc = _request(mocker)
+    qc: Any = _request(mocker)
     for name, value in fields.items():
         setattr(qc.queries[0], name, value)
     assert query_context_modified(qc)
 
 
+@pytest.mark.parametrize(
+    "fields",
+    [{"series_columns": 5}, {"orderby": 5}, {"extras": {"where": 1}}],
+)
+def test_native_filter_query_fields_of_the_wrong_type_refused(
+    mocker: MockerFixture, fields: dict[str, Any]
+) -> None:
+    """The type check runs before the native filter's own query checks."""
+    query: SimpleNamespace = SimpleNamespace(
+        **{"columns": ["region"], "metrics": [], "groupby": [], "extras": {}, **fields}
+    )
+    assert query_context_modified(_native_filter_ctx(mocker, [query]))
+
+
 @pytest.mark.parametrize("clause", [1, ["name = 'x'"], {"sql": "1 = 1"}])
 def test_saved_chart_clause_of_the_wrong_type_is_novel(clause: Any) -> None:
     """A saved chart's request whose clause is not a string is not saved SQL."""
-    query = SimpleNamespace(extras={"where": clause})
+    query: SimpleNamespace = SimpleNamespace(extras={"where": clause})
     assert _query_has_novel_extras(query, {"name = 'x'"})

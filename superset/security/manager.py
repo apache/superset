@@ -2375,9 +2375,6 @@ def _chartless_sql_extras_modified(query_context: "QueryContext") -> bool:
     """
     if getattr(query_context, _CHARTLESS_SQL_CHECKED, False) is True:
         return False
-    if any(_query_fields_malformed(query) for query in query_context.queries):
-        logger.warning("Guest chartless payload rejected: malformed query fields")
-        return True
     # The commonest clause on an embedded dashboard is the sentinel an empty
     # required Select filter adds. Recognizing it needs no dashboard, and it
     # selects no rows, so it is allowed on every chartless request.
@@ -2410,29 +2407,42 @@ def _chartless_sql_extras_modified(query_context: "QueryContext") -> bool:
 #: Set on a query context whose chartless SQL check has passed.
 _CHARTLESS_SQL_CHECKED = "_guest_chartless_sql_checked"
 
-#: Query fields the chartless check reads as lists.
+#: Query fields the chartless checks read as lists.
 _CHARTLESS_LIST_FIELDS = ("columns", "series_columns", "metrics", "orderby", "filter")
 
 
 def _query_fields_malformed(query: Any) -> bool:
     """
     Whether a query's ``extras`` is not a mapping, its ``where``/``having`` is
-    not a string, or a field the chartless check reads as a list is not one.
+    not a string, or a field the chartless checks read as a list is not one.
     The chart-data schema rules these out, but a query context built without
     it (the ``/api/v1/query/`` view, for one) can carry them.
     """
-    extras = getattr(query, "extras", None) or {}
+    extras: Any = getattr(query, "extras", None) or {}
     if not isinstance(extras, dict):
         return True
-    if any(
-        extras.get(param) and not isinstance(extras.get(param), str)
-        for param in ("where", "having")
-    ):
+    for param in ("where", "having"):
+        clause: Any = extras.get(param)
+        if clause and not isinstance(clause, str):
+            return True
+    for field in _CHARTLESS_LIST_FIELDS:
+        value: Any = getattr(query, field, None)
+        if value and not isinstance(value, (list, tuple)):
+            return True
+    return False
+
+
+def _chartless_query_fields_malformed(query_context: "QueryContext") -> bool:
+    """
+    Whether a chartless request has a query whose fields have the wrong type
+    (see ``_query_fields_malformed``). Checked before the other chartless
+    checks, which read these fields as strings and lists; such a request is
+    refused rather than compared.
+    """
+    if any(_query_fields_malformed(query) for query in query_context.queries):
+        logger.warning("Guest chartless payload rejected: malformed query fields")
         return True
-    return any(
-        (value := getattr(query, field, None)) and not isinstance(value, (list, tuple))
-        for field in _CHARTLESS_LIST_FIELDS
-    )
+    return False
 
 
 def _chartless_sql_not_saved(
@@ -2994,7 +3004,8 @@ def query_context_modified(query_context: "QueryContext") -> bool:
     # _sql_filters_modified check below covers chart payloads.
     if stored_chart is None:
         return (
-            _native_filter_request_modified(query_context)
+            _chartless_query_fields_malformed(query_context)
+            or _native_filter_request_modified(query_context)
             or _drill_by_row_expanding_result_type(query_context)
             or _drill_by_query_modified(query_context)
             or _unresolved_chart_row_expanding_result_type(query_context)
