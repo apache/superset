@@ -49,8 +49,9 @@ def _serialize_query(
     query_data = dict(query.to_dict())
     # A range the query context factory moved out of a TEMPORAL_RANGE filter
     # goes back into that filter, as the request sent it, not out as
-    # ``time_range``. Only query objects built by the factory carry the list.
-    range_filters = getattr(query, "time_range_filters", None)
+    # ``time_range``. Every ``QueryObject`` has the list; the tolerant read is for
+    # callers that pass a stand-in without it.
+    range_filters = getattr(query, "folded_time_range_filters", None)
     if not isinstance(range_filters, list):
         range_filters = []
     query_data["filters"] = [*query.filter, *range_filters]

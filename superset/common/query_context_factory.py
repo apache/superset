@@ -361,7 +361,7 @@ class QueryContextFactory:  # pylint: disable=too-few-public-methods
                 # The request carried no time range, only the filter. Keep it
                 # for the Jinja form data (``charts.data.form_data``), so
                 # ``get_time_filter()`` renders the same on every path.
-                query_object.time_range_filters = dropped_filters
+                query_object.folded_time_range_filters = dropped_filters
             return
 
         if (
