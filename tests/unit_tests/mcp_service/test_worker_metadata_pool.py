@@ -24,7 +24,7 @@ import time
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
-from unittest.mock import MagicMock, patch, PropertyMock
+from unittest.mock import MagicMock, Mock, patch, PropertyMock
 
 import pytest
 from fastmcp import Client, Context, FastMCP
@@ -39,6 +39,7 @@ from superset.mcp_service.auth import mcp_auth_hook
 from superset.mcp_service.server import build_middleware_list
 from superset.mcp_service.session_scope import install_mcp_session_scoping
 from superset.utils import json
+from tests.unit_tests.mcp_service.conftest import regular_user
 
 WORKERS = 2
 # The smallest pool that admits WORKERS tool calls: one connection per tool
@@ -104,9 +105,10 @@ async def test_saturated_workers_holding_metadata_pool_do_not_freeze_loop(
         await ctx.info("progress")
         return "done"
 
-    def user_lookup() -> None:
+    def user_lookup() -> Mock:
         """Resolve the caller for tools/list with a metadata query."""
         db.session.execute(text("SELECT 1"))
+        return regular_user(username="pool_test")
 
     mcp = FastMCP("metadata pool regression", middleware=build_middleware_list())
     with (
@@ -353,10 +355,11 @@ async def test_error_audit_waiting_for_metadata_does_not_block_loop(
         """Prove the transport can run while the audit checkout is blocked."""
         await asyncio.sleep(0.01)
         heartbeat.set()
+        # Only a running loop frees the connection the audit waits for, so
+        # the audit cannot finish before the heartbeat on any machine speed.
+        held[-1].close()
 
     task = asyncio.create_task(beat())
-    release = threading.Timer(0.3, held[-1].close)
-    release.start()
     try:
         context = Mock(method="tools/call")
         context.message.name = "unknown_tool"
@@ -401,7 +404,6 @@ async def test_error_audit_waiting_for_metadata_does_not_block_loop(
         assert heartbeat.is_set()
         assert metadata_engine.pool.checkedout() == POOL_SIZE - 1
     finally:
-        release.join()
         for connection in held:
             connection.close()
         await task

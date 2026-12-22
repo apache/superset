@@ -17,6 +17,7 @@
 
 from datetime import datetime
 from typing import Optional
+from unittest import mock
 
 import pytest
 import sqlalchemy as sa
@@ -147,14 +148,14 @@ def test_date_trunc_metric_matches_quarter_grouping_in_complete_query() -> None:
 
 def test_catalog_support() -> None:
     """
-    Redshift supports catalogs (databases), including cross-database queries.
+    Redshift supports catalogs (databases), without qualifying table names.
 
     Migration ``e6d0a676a087`` relies on ``supports_catalog``: without it the
     migration is a no-op.
     """
     assert RedshiftEngineSpec.supports_catalog
     assert RedshiftEngineSpec.supports_dynamic_catalog
-    assert RedshiftEngineSpec.supports_cross_catalog_queries
+    assert not RedshiftEngineSpec.supports_cross_catalog_queries
 
 
 def test_adjust_engine_params() -> None:
@@ -245,3 +246,85 @@ def test_get_catalog_names(mocker: MockerFixture) -> None:
         "shared_db",
     }
     assert "svv_redshift_databases" in str(execute.call_args.args[0])
+
+
+def test_iam_catalog_is_fixed() -> None:
+    database = mock.Mock(
+        encrypted_extra='{"aws_iam": {"enabled": true, "db_name": "dev"}}'
+    )
+    uri = make_url("redshift+psycopg2://host:5439/dev")
+    inspector = mock.Mock()
+    spec = RedshiftEngineSpec
+    assert spec.get_default_catalog(database) == "dev"
+    assert spec.get_catalog_names(database, inspector) == {"dev"}
+    inspector.engine.connect.assert_not_called()
+    assert spec.get_catalog_for_connection(database, uri, None) == "dev"
+    assert spec.get_catalog_for_connection(database, uri, "dev") == "dev"
+    with pytest.raises(ValueError, match="database-specific"):
+        spec.get_catalog_for_connection(database, uri, "prod")
+
+    database.encrypted_extra = '{"aws_iam": {"enabled": false, "db_name": "dev"}}'
+    assert spec.get_catalog_for_connection(database, uri, "prod") == "prod"
+
+
+# Top row of the EXPLAIN example in
+# https://docs.aws.amazon.com/redshift/latest/dg/r_EXPLAIN.html
+REDSHIFT_EXPLAIN_TOP_ROW = (
+    "XN Hash Join DS_DIST_OUTER  (cost=2.52..58653620.93 rows=8712 width=43)"
+)
+
+
+def test_estimate_statement_cost() -> None:
+    cursor = mock.MagicMock()
+    cursor.fetchone.return_value = (REDSHIFT_EXPLAIN_TOP_ROW,)
+
+    result = RedshiftEngineSpec.estimate_statement_cost(
+        mock.MagicMock(), "SELECT * FROM event JOIN venue USING (venueid)", cursor
+    )
+
+    cursor.execute.assert_called_once_with(
+        "EXPLAIN SELECT * FROM event JOIN venue USING (venueid)"
+    )
+    assert result == {
+        "startup_cost_units": 2.52,
+        "cost_units": 58653620.93,
+        "rows_output": 8712,
+    }
+
+
+@pytest.mark.parametrize("row", [None, ("QUERY PLAN",)])
+def test_estimate_statement_cost_unparseable(row: Optional[tuple[str]]) -> None:
+    cursor = mock.MagicMock()
+    cursor.fetchone.return_value = row
+
+    assert RedshiftEngineSpec.estimate_statement_cost(
+        mock.MagicMock(), "SELECT 1", cursor
+    ) == {"startup_cost_units": None, "cost_units": None, "rows_output": None}
+
+
+def test_query_cost_formatter() -> None:
+    assert RedshiftEngineSpec.query_cost_formatter(
+        [
+            {
+                "startup_cost_units": 2.52,
+                "cost_units": 58653620.93,
+                "rows_output": 8712,
+            },
+            {"startup_cost_units": None, "cost_units": None, "rows_output": None},
+        ]
+    ) == [
+        {
+            "Start-up cost": "2.52",
+            "Total cost": "58,653,620.93",
+            "Estimated output rows": "8,712",
+        },
+        {
+            "Start-up cost": "",
+            "Total cost": "",
+            "Estimated output rows": "",
+        },
+    ]
+
+
+def test_get_allow_cost_estimate() -> None:
+    assert RedshiftEngineSpec.get_allow_cost_estimate({}) is True

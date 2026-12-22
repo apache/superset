@@ -22,6 +22,7 @@ import warnings
 from re import Pattern
 from typing import Any, Callable
 
+import humanize
 import pandas as pd
 import sqlalchemy as sa
 from flask_babel import gettext as __
@@ -105,12 +106,10 @@ class RedshiftEngineSpec(BasicParametersMixin, PostgresBaseEngineSpec):
     max_column_name_length = 127
     default_driver = "psycopg2"
 
-    # In Redshift a catalog is a database. Cross-database queries
-    # (`database.schema.table`) are supported natively, including for
-    # databases created from datashares.
+    # Select the database on the connection. Qualifying tables with a catalog
+    # would turn schema-less tables into ambiguous two-part names.
     supports_catalog = True
     supports_dynamic_catalog = True
-    supports_cross_catalog_queries = True
 
     # Unlike PostgreSQL, Redshift ignores trailing blanks when it compares
     # character values -- for ``VARCHAR`` as well as ``CHAR`` -- so ``'US '``
@@ -277,6 +276,22 @@ class RedshiftEngineSpec(BasicParametersMixin, PostgresBaseEngineSpec):
         ),
     }
 
+    @staticmethod
+    def _iam_catalog(database: Database) -> str | None:
+        # Superset mints temporary credentials for this specific database.
+        extra = json.loads(database.encrypted_extra or "{}")
+        iam = extra.get("aws_iam") or {}
+        return iam.get("db_name") if iam.get("enabled") else None
+
+    @classmethod
+    def get_catalog_for_connection(
+        cls, database: Database, uri: URL, catalog: str | None
+    ) -> str | None:
+        fixed = cls._iam_catalog(database)
+        if fixed and catalog and catalog != fixed:
+            raise ValueError(__("Redshift IAM credentials are database-specific."))
+        return fixed or catalog
+
     @classmethod
     def adjust_engine_params(
         cls,
@@ -304,6 +319,8 @@ class RedshiftEngineSpec(BasicParametersMixin, PostgresBaseEngineSpec):
         IAM connections may leave the URL database empty and pass it in
         ``connect_args`` instead.
         """
+        if fixed := cls._iam_catalog(database):
+            return fixed
         if database.url_object.database:
             return database.url_object.database
 
@@ -324,6 +341,8 @@ class RedshiftEngineSpec(BasicParametersMixin, PostgresBaseEngineSpec):
         In Redshift, a catalog is called a "database". SVV_REDSHIFT_DATABASES
         also lists databases created from datashares, which pg_database does not.
         """
+        if fixed := cls._iam_catalog(database):
+            return {fixed}
         with inspector.engine.connect() as conn:
             return {
                 catalog
@@ -495,3 +514,64 @@ class RedshiftEngineSpec(BasicParametersMixin, PostgresBaseEngineSpec):
         except Exception:  # pylint: disable=broad-except
             return False
         return True
+
+    @classmethod
+    def get_allow_cost_estimate(cls, extra: dict[str, Any]) -> bool:
+        """Redshift can estimate query cost with EXPLAIN."""
+        return True
+
+    @classmethod
+    def estimate_statement_cost(
+        cls, database: Database, statement: str, cursor: Any
+    ) -> dict[str, Any]:
+        """
+        Return the planner's estimate from the top node of the query plan.
+
+        ``EXPLAIN`` shows the plan without running the query. Its first row
+        is the top node, e.g. ``XN Hash Join DS_DIST_OUTER
+        (cost=2.52..58653620.93 rows=8712 width=43)``. The costs are relative
+        units for comparing plans, and ``rows`` is the estimated output, not
+        the rows scanned, so Redshift gives no scanned amount:
+        https://docs.aws.amazon.com/redshift/latest/dg/r_EXPLAIN.html
+        """
+        cursor.execute(f"EXPLAIN {statement}")
+        row = cursor.fetchone()
+        match = re.search(
+            r"cost=([\d.]+)\.\.([\d.]+) rows=(\d+)", row[0] if row else ""
+        )
+        if not match:
+            logger.debug("Could not read a cost estimate from the plan: %s", row)
+            return {"startup_cost_units": None, "cost_units": None, "rows_output": None}
+        return {
+            "startup_cost_units": float(match.group(1)),
+            "cost_units": float(match.group(2)),
+            "rows_output": int(match.group(3)),
+        }
+
+    @classmethod
+    def query_cost_formatter(
+        cls, raw_cost: list[dict[str, Any]]
+    ) -> list[dict[str, str]]:
+        """
+        Show the plan estimate with thousands separators.
+
+        SQL Lab renders every key as a column, so the raw numbers are left out;
+        callers that need them read ``estimate_query_cost()`` before formatting.
+        Every row has the same keys, blank when the plan could not be read,
+        since the result is shown as one table.
+        """
+
+        def cost(value: Any) -> str:
+            return "" if value is None else f"{value:,.2f}"
+
+        def count(value: Any) -> str:
+            return "" if value is None else humanize.intcomma(value)
+
+        return [
+            {
+                __("Start-up cost"): cost(row.get("startup_cost_units")),
+                __("Total cost"): cost(row.get("cost_units")),
+                __("Estimated output rows"): count(row.get("rows_output")),
+            }
+            for row in raw_cost
+        ]

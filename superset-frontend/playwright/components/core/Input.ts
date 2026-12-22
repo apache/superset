@@ -34,9 +34,6 @@ export class Input {
     }
   }
 
-  /**
-   * Gets the input element locator
-   */
   get element(): Locator {
     return this.locator;
   }
@@ -74,37 +71,22 @@ export class Input {
     await this.element.pressSequentially(text, options);
   }
 
-  /**
-   * Gets the current value of the input
-   */
   async getValue(): Promise<string> {
     return this.element.inputValue();
   }
 
-  /**
-   * Clears the input field
-   */
   async clear(): Promise<void> {
     await this.element.clear();
   }
 
-  /**
-   * Checks if the input is visible
-   */
   async isVisible(): Promise<boolean> {
     return this.element.isVisible();
   }
 
-  /**
-   * Checks if the input is enabled
-   */
   async isEnabled(): Promise<boolean> {
     return this.element.isEnabled();
   }
 
-  /**
-   * Focuses on the input field
-   */
   async focus(): Promise<void> {
     await this.element.focus();
   }

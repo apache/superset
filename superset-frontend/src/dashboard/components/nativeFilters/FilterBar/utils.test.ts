@@ -26,9 +26,13 @@ import {
 } from '@superset-ui/core';
 import { renderHook } from '@testing-library/react';
 import { createWrapper } from 'spec/helpers/testing-library';
+import type { RootState } from 'src/dashboard/types';
+import type { ChartRange } from 'src/utils/timeRangeLimits';
 import {
   useChartsVerboseMaps,
   checkIsApplyDisabled,
+  getApplyState,
+  getMissingRequiredFilters,
   checkIsValidateError,
   checkIsMissingRequiredValue,
   clearedCustomizationTarget,
@@ -36,6 +40,10 @@ import {
   getOnlyExtraFormData,
   getFiltersToApply,
   isRequiredFirst,
+  limitFailureMessage,
+  selectFilterTimeRangeLimits,
+  selectServerMarks,
+  stripLimitFlags,
 } from './utils';
 
 // Factory functions for test data
@@ -63,11 +71,15 @@ function createFilter(
   overrides: {
     enableEmptyFilter?: boolean;
     controlValues?: Record<string, unknown>;
+    name?: string;
+    filterType?: string;
   } = {},
 ): Filter {
-  const { enableEmptyFilter, controlValues = {} } = overrides;
+  const { enableEmptyFilter, controlValues = {}, name, filterType } = overrides;
   return {
     id,
+    ...(name !== undefined && { name }),
+    ...(filterType !== undefined && { filterType }),
     controlValues: {
       ...(enableEmptyFilter !== undefined && { enableEmptyFilter }),
       ...controlValues,
@@ -205,7 +217,12 @@ test('checkIsMissingRequiredValue returns true for required filter with null val
 });
 
 test('checkIsMissingRequiredValue returns true for required filter with [null, null] value', () => {
-  const filter = createFilter('test-filter', { enableEmptyFilter: true });
+  // The pair is how a range spells cleared, so the filter has to say it is one;
+  // for a select, nulls inside the array are chosen <NULL> values.
+  const filter = createFilter('test-filter', {
+    enableEmptyFilter: true,
+    filterType: 'filter_range',
+  });
   const filterState: FilterState = { value: [null, null] };
 
   expect(checkIsMissingRequiredValue(filter, filterState)).toBe(true);
@@ -254,6 +271,220 @@ test('checkIsMissingRequiredValue returns falsy for filter without controlValues
   const filterState: FilterState = { value: undefined };
 
   expect(checkIsMissingRequiredValue(filter, filterState)).toBeFalsy();
+});
+
+test('getApplyState does not name a required filter whose chosen value is NULL', () => {
+  // <NULL> is a value a user can pick from a select, so a required filter set
+  // to it is satisfied. Only a range spells cleared with nulls.
+  const filter = createFilter('filter-1', {
+    enableEmptyFilter: true,
+    name: 'Channel',
+  });
+  const dataMaskSelected: DataMaskStateWithId = {
+    [filter.id]: {
+      id: filter.id,
+      filterState: { value: [null] },
+      extraFormData: { filters: [{ col: 'channel', op: 'IN', val: [null] }] },
+    },
+  };
+  const dataMaskApplied: DataMaskStateWithId = {
+    [filter.id]: {
+      id: filter.id,
+      filterState: { value: ['Paid Search'] },
+      extraFormData: createExtraFormDataWithFilter('channel', ['Paid Search']),
+    },
+  };
+
+  const { isDisabled, missingRequiredFilters } = getApplyState(
+    dataMaskSelected,
+    dataMaskApplied,
+    [filter],
+    [filter],
+  );
+  expect(missingRequiredFilters).toEqual([]);
+  expect(isDisabled).toBe(false);
+});
+
+test('getApplyState does not name a required first-item filter whose chosen value is NULL', () => {
+  // Seeding the first option can seed <NULL> when that is the first one.
+  const filter = createFilter('filter-1', {
+    enableEmptyFilter: true,
+    controlValues: { defaultToFirstItem: true },
+    name: 'Channel',
+  });
+  const dataMaskSelected: DataMaskStateWithId = {
+    [filter.id]: {
+      id: filter.id,
+      filterState: { value: [null] },
+      extraFormData: { filters: [{ col: 'channel', op: 'IN', val: [null] }] },
+    },
+  };
+  const dataMaskApplied: DataMaskStateWithId = {
+    [filter.id]: {
+      id: filter.id,
+      filterState: { value: ['Paid Search'] },
+      extraFormData: createExtraFormDataWithFilter('channel', ['Paid Search']),
+    },
+  };
+
+  const { isDisabled, missingRequiredFilters } = getApplyState(
+    dataMaskSelected,
+    dataMaskApplied,
+    [filter],
+    [filter],
+  );
+  expect(missingRequiredFilters).toEqual([]);
+  expect(isDisabled).toBe(false);
+});
+
+test('checkIsMissingRequiredValue counts NULL as a value for a select and as empty for a range', () => {
+  const selectFilter = createFilter('filter-select', {
+    enableEmptyFilter: true,
+  });
+  const rangeFilter = createFilter('filter-range', {
+    enableEmptyFilter: true,
+    filterType: 'filter_range',
+  });
+
+  expect(
+    checkIsMissingRequiredValue(selectFilter, { value: [null] }),
+  ).toBeFalsy();
+  expect(
+    checkIsMissingRequiredValue(rangeFilter, { value: [null, null] }),
+  ).toBeTruthy();
+  // An empty selection is empty whatever the filter is.
+  expect(checkIsMissingRequiredValue(selectFilter, { value: [] })).toBeTruthy();
+});
+
+// getApplyState tests
+test('getApplyState names a required filter out of scope when only out-of-scope filters changed', () => {
+  // A descendant cleared by a parent change on another tab: nothing in scope
+  // changed, so Apply is judged against every filter — and the name of the one
+  // blocking it has to come from that same set.
+  const inScope = createFilter('filter-in-scope', { name: 'State' });
+  const outOfScope = createFilter('filter-out-of-scope', {
+    enableEmptyFilter: true,
+    name: 'City',
+  });
+  const dataMaskSelected: DataMaskStateWithId = {
+    [inScope.id]: {
+      id: inScope.id,
+      filterState: { value: ['CA'] },
+      extraFormData: createExtraFormDataWithFilter('state', ['CA']),
+    },
+    [outOfScope.id]: createDataMaskEntry(outOfScope.id, { value: null }),
+  };
+  const dataMaskApplied: DataMaskStateWithId = {
+    [inScope.id]: {
+      id: inScope.id,
+      filterState: { value: ['CA'] },
+      extraFormData: createExtraFormDataWithFilter('state', ['CA']),
+    },
+    [outOfScope.id]: {
+      id: outOfScope.id,
+      filterState: { value: ['Oakland'] },
+      extraFormData: createExtraFormDataWithFilter('city', ['Oakland']),
+    },
+  };
+
+  const { isDisabled, missingRequiredFilters } = getApplyState(
+    dataMaskSelected,
+    dataMaskApplied,
+    [inScope],
+    [inScope, outOfScope],
+  );
+  expect(isDisabled).toBe(true);
+  expect(missingRequiredFilters.map(filter => filter.name)).toEqual(['City']);
+  // Asked about the in-scope filters alone, the blocker is invisible — which
+  // is why the two answers have to come from the same pass.
+  expect(
+    getMissingRequiredFilters(dataMaskSelected, dataMaskApplied, [inScope]),
+  ).toEqual([]);
+});
+
+test('getApplyState names a required filter that is carrying a validation error', () => {
+  // The error is drawn on the control, which may be folded away under "More
+  // filters" — so Apply has to name it rather than assume it has been seen.
+  const filter = createFilter('filter-1', {
+    enableEmptyFilter: true,
+    name: 'Channel',
+  });
+  const dataMaskSelected: DataMaskStateWithId = {
+    [filter.id]: createDataMaskEntry(filter.id, {
+      value: null,
+      validateStatus: 'error',
+    }),
+  };
+  const dataMaskApplied: DataMaskStateWithId = {
+    [filter.id]: {
+      id: filter.id,
+      filterState: { value: ['Paid Search'] },
+      extraFormData: createExtraFormDataWithFilter('channel', ['Paid Search']),
+    },
+  };
+
+  const { isDisabled, missingRequiredFilters } = getApplyState(
+    dataMaskSelected,
+    dataMaskApplied,
+    [filter],
+    [filter],
+  );
+  expect(isDisabled).toBe(true);
+  expect(missingRequiredFilters.map(f => f.name)).toEqual(['Channel']);
+});
+
+test('getApplyState names a required Range filter staged empty', () => {
+  // A range filter spells its empty state [null, null], and that is what a
+  // cascade stages into one. Reading the pair as a selection would leave Apply
+  // disabled with nothing named to explain it.
+  const filter = createFilter('filter-1', {
+    enableEmptyFilter: true,
+    name: 'Age',
+    filterType: 'filter_range',
+  });
+  const dataMaskSelected: DataMaskStateWithId = {
+    [filter.id]: createDataMaskEntry(filter.id, {
+      value: [null, null],
+      validateStatus: 'error',
+    }),
+  };
+  const dataMaskApplied: DataMaskStateWithId = {
+    [filter.id]: {
+      id: filter.id,
+      filterState: { value: [20, 60] },
+      extraFormData: { filters: [{ col: 'age', op: '>=', val: 20 }] },
+    },
+  };
+
+  const { isDisabled, missingRequiredFilters } = getApplyState(
+    dataMaskSelected,
+    dataMaskApplied,
+    [filter],
+    [filter],
+  );
+  expect(isDisabled).toBe(true);
+  expect(missingRequiredFilters.map(f => f.name)).toEqual(['Age']);
+});
+
+test('getApplyState names no blockers when nothing changed', () => {
+  // Apply is disabled because there is nothing to apply, which needs no
+  // explanation of its own.
+  const filter = createFilter('filter-1', {
+    enableEmptyFilter: true,
+    name: 'State',
+  });
+  const dataMask: DataMaskStateWithId = {
+    [filter.id]: createDataMaskEntry(filter.id, { value: null }),
+  };
+
+  const { isDisabled, missingRequiredFilters } = getApplyState(
+    dataMask,
+    dataMask,
+    [filter],
+    [filter],
+  );
+  expect(isDisabled).toBe(true);
+  expect(missingRequiredFilters).toEqual([]);
 });
 
 // checkIsApplyDisabled tests
@@ -927,7 +1158,7 @@ test('clearedCustomizationTarget preserves the datasourceType of a semantic view
 
   // The selected column is dropped, but the binding (id + type) survives —
   // dropping datasourceType would rebind the view to the colliding regular
-  // dataset on the next resolution (sc-111089).
+  // dataset on the next resolution.
   expect(cleared).toEqual({
     datasetId: 306,
     datasourceType: DatasourceType.SemanticView,
@@ -993,4 +1224,222 @@ test('isRequiredFirst is true only for requiredFirst === true', () => {
   );
   expect(isRequiredFirst({ requiredFirst: false })).toBe(false);
   expect(isRequiredFirst({})).toBe(false);
+});
+
+const UNSET = { max_span: null, max_look_back: null, max_look_forward: null };
+const SPAN_90 = { ...UNSET, max_span: { quantity: 90, time_grain: 'P1D' } };
+const STRICT_DATASET = {
+  ...UNSET,
+  max_look_back: { quantity: 1, time_grain: 'P1Y' },
+};
+const FILTER_RANGE: ChartRange = {
+  since: '2025-10-30T00:00:00',
+  until: '2026-10-30T00:00:00',
+  time_offset: null,
+  source: [{ kind: 'time_range', query_index: 0, index: null }],
+};
+const SPAN_FAILURE = {
+  reason: 'MAX_SPAN_EXCEEDED' as const,
+  rule: 'max_span' as const,
+  field: 'range' as const,
+  limit: {
+    source: 'dashboard' as const,
+    quantity: 90,
+    time_grain: 'P1D',
+    sub_day: false,
+    text: '90 days',
+  },
+  message: "Range can't be longer than 90 days. This one is 365 days.",
+  range: FILTER_RANGE,
+};
+
+const limitsState = (overrides: Record<string, unknown> = {}) =>
+  ({
+    charts: {
+      1: { form_data: { datasource: '7__table' } },
+      2: { form_data: { datasource: '8__table' } },
+    },
+    dataMask: {
+      'NATIVE_FILTER-1': {
+        id: 'NATIVE_FILTER-1',
+        filterState: { value: 'Last year' },
+        extraFormData: { time_range: 'Last year' },
+      },
+    },
+    timeRangeLimits: {
+      status: 'loaded',
+      dashboardId: 9,
+      request: 1,
+      payload: {
+        global: UNSET,
+        dashboard: SPAN_90,
+        datasets: [
+          { id: 7, name: 'calls', policy: STRICT_DATASET },
+          { id: 8, name: 'queues', policy: STRICT_DATASET },
+        ],
+        timezone: 'UTC',
+      },
+      charts: {
+        1: {
+          signature: '{}',
+          status: 'invalid',
+          failures: [SPAN_FAILURE],
+          attribution: {
+            filterId: 'NATIVE_FILTER-1',
+            filterValue: 'Last year',
+            chart: false,
+          },
+        },
+      },
+    },
+    ...overrides,
+  }) as unknown as RootState;
+
+beforeEach(() => {
+  window.featureFlags = { TIME_RANGE_LIMITS: true };
+});
+afterEach(() => {
+  window.featureFlags = {};
+});
+
+test('stripLimitFlags removes the time range limit keys and keeps the rest', () => {
+  expect(
+    stripLimitFlags({
+      extraFormData: { time_range: 'Last year' },
+      filterState: {
+        value: 'Last year',
+        validateStatus: 'error',
+        limitInvalid: true,
+        validateMessage: 'Longer than 90 days',
+      },
+    }),
+  ).toEqual({
+    extraFormData: { time_range: 'Last year' },
+    filterState: { value: 'Last year' },
+  });
+});
+
+test('stripLimitFlags leaves a plain data mask as it is', () => {
+  const dataMask = {
+    filterState: { value: ['a'], validateStatus: 'error' as const },
+    extraFormData: {},
+  };
+  expect(stripLimitFlags(dataMask)).toBe(dataMask);
+});
+
+test('limitFailureMessage: "Longer than" text for the span, the picker text otherwise', () => {
+  expect(limitFailureMessage(SPAN_FAILURE)).toBe('Longer than 90 days');
+  expect(
+    limitFailureMessage({
+      ...SPAN_FAILURE,
+      reason: 'MAX_LOOK_BACK_EXCEEDED',
+      rule: 'max_look_back',
+      field: 'start',
+      message: "Start can't be earlier than Oct 30, 2025 (1 year ago).",
+    }),
+  ).toBe("Start can't be earlier than Oct 30, 2025 (1 year ago).");
+});
+
+test('the filter picker gets the global limits, the datasets of its charts and the dashboard limits', () => {
+  expect(selectFilterTimeRangeLimits(limitsState(), [1])).toEqual({
+    levels: [
+      { source: 'global', policy: UNSET },
+      { source: 'dataset', policy: STRICT_DATASET },
+      { source: 'dashboard', policy: SPAN_90 },
+    ],
+    dashboardId: 9,
+    timezone: 'UTC',
+  });
+});
+
+test('the filter picker skips the dataset policy of a chart that is not on that dataset table', () => {
+  const state = limitsState({
+    charts: {
+      1: { form_data: { datasource: '7__query' } },
+      2: { form_data: { datasource: '8__semantic_view' } },
+    },
+  });
+  expect(selectFilterTimeRangeLimits(state, [1, 2, 3])?.levels).toEqual([
+    { source: 'global', policy: UNSET },
+    { source: 'dashboard', policy: SPAN_90 },
+  ]);
+});
+
+test('a reload of the same limits keeps the last loaded ones for the filter picker', () => {
+  expect(
+    selectFilterTimeRangeLimits(
+      limitsState({
+        timeRangeLimits: {
+          ...limitsState().timeRangeLimits,
+          status: 'loading',
+          request: 2,
+        },
+      }),
+      [1],
+    ),
+  ).toEqual(selectFilterTimeRangeLimits(limitsState(), [1]));
+});
+
+test('the filter picker gets no limits on the first load, after a failed load, or with the flag off', () => {
+  expect(
+    selectFilterTimeRangeLimits(
+      limitsState({
+        timeRangeLimits: {
+          ...limitsState().timeRangeLimits,
+          status: 'loading',
+          payload: null,
+        },
+      }),
+      [1],
+    ),
+  ).toBeUndefined();
+  expect(
+    selectFilterTimeRangeLimits(
+      limitsState({
+        timeRangeLimits: {
+          ...limitsState().timeRangeLimits,
+          status: 'failed',
+          payload: null,
+        },
+      }),
+      [1],
+    ),
+  ).toBeUndefined();
+  window.featureFlags = {};
+  expect(selectFilterTimeRangeLimits(limitsState(), [1])).toBe(undefined);
+});
+
+test('a held chart marks the filter its failing range came from, for the applied value', () => {
+  expect(selectServerMarks(limitsState())).toEqual({
+    'NATIVE_FILTER-1': { value: 'Last year', failure: SPAN_FAILURE },
+  });
+});
+
+test('no mark once the applied value differs from the one the chart was checked with', () => {
+  const state = limitsState({
+    dataMask: {
+      'NATIVE_FILTER-1': {
+        id: 'NATIVE_FILTER-1',
+        filterState: { value: 'Last week' },
+        extraFormData: { time_range: 'Last week' },
+      },
+    },
+  });
+  expect(selectServerMarks(state)).toEqual({});
+});
+
+test('a range from the chart itself marks no filter', () => {
+  const base = limitsState();
+  const state = limitsState({
+    timeRangeLimits: {
+      ...base.timeRangeLimits,
+      charts: {
+        1: {
+          ...base.timeRangeLimits.charts[1],
+          attribution: { filterId: null, filterValue: null, chart: true },
+        },
+      },
+    },
+  });
+  expect(selectServerMarks(state)).toEqual({});
 });

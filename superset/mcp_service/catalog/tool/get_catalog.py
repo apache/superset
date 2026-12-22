@@ -133,16 +133,21 @@ class _AssetSpec:
     description_column: str | None
     requires_data_model_access: bool
     url: Callable[[Any], str | None]
-    extra_columns: tuple[str, ...] = ()
+    extra_search_columns: tuple[str, ...] = ()
+
+    @property
+    def search_columns(self) -> list[str]:
+        """Fields eligible for metadata search on this asset type."""
+        columns = [self.name_column]
+        if self.description_column:
+            columns.append(self.description_column)
+        columns.extend(self.extra_search_columns)
+        return columns
 
     @property
     def columns(self) -> list[str]:
         """The only model columns ever loaded (all plain columns)."""
-        columns = ["id", "uuid", self.name_column, "changed_on"]
-        if self.description_column:
-            columns.append(self.description_column)
-        columns.extend(self.extra_columns)
-        return columns
+        return ["id", "uuid", "changed_on", *self.search_columns]
 
 
 _ASSET_SPECS: dict[str, _AssetSpec] = {
@@ -177,18 +182,22 @@ _ASSET_SPECS: dict[str, _AssetSpec] = {
         description_column="description",
         requires_data_model_access=False,
         url=_dashboard_url,
-        extra_columns=("slug",),
+        extra_search_columns=("slug",),
     ),
 }
 
 
-def _search_digest(search: str | None) -> str:
+def _search_digest(search: str | None, search_metadata: bool) -> str:
     if not search:
         return ""
-    return hash_from_str(search)[:16]
+    # Preserve existing name-only cursors and keep the two result sets distinct.
+    digest = hash_from_str(search)[:16]
+    return f"m:{digest}" if search_metadata else digest
 
 
-def encode_cursor(asset_type: str, search: str | None, after_id: int) -> str:
+def encode_cursor(
+    asset_type: str, search: str | None, after_id: int, *, search_metadata: bool = False
+) -> str:
     """Encode an opaque keyset cursor bound to the asset type and search.
 
     The cursor only positions the next page; it carries no authorization.
@@ -198,7 +207,7 @@ def encode_cursor(asset_type: str, search: str | None, after_id: int) -> str:
         {
             "v": _CURSOR_VERSION,
             "t": asset_type,
-            "s": _search_digest(search),
+            "s": _search_digest(search, search_metadata),
             "a": after_id,
         },
         separators=(",", ":"),
@@ -206,7 +215,9 @@ def encode_cursor(asset_type: str, search: str | None, after_id: int) -> str:
     return base64.urlsafe_b64encode(payload.encode("utf-8")).decode("ascii").rstrip("=")
 
 
-def decode_cursor(cursor: str, asset_type: str, search: str | None) -> int:
+def decode_cursor(
+    cursor: str, asset_type: str, search: str | None, *, search_metadata: bool = False
+) -> int:
     """Return the last-seen ID encoded in ``cursor``.
 
     Raises ValueError for malformed cursors or cursors issued for a different
@@ -223,7 +234,7 @@ def decode_cursor(cursor: str, asset_type: str, search: str | None) -> int:
     if (
         payload.get("v") != _CURSOR_VERSION
         or payload.get("t") != asset_type
-        or payload.get("s") != _search_digest(search)
+        or payload.get("s") != _search_digest(search, search_metadata)
         or not isinstance(after_id, int)
         or isinstance(after_id, bool)
         or after_id < 0
@@ -317,7 +328,7 @@ def _dao_max_page_size() -> int:
 
 
 def _fetch_rows(
-    spec: _AssetSpec, after_id: int, search: str | None, limit: int
+    spec: _AssetSpec, after_id: int, request: GetCatalogRequest
 ) -> tuple[list[Any], bool]:
     """Read one keyset page through the DAO, as the current user.
 
@@ -329,7 +340,7 @@ def _fetch_rows(
 
     # Shrink the page so the lookahead row survives the DAO page-size cap.
     max_rows = _dao_max_page_size()
-    limit = min(limit, max(max_rows - 1, 1))
+    limit = min(request.page_size, max(max_rows - 1, 1))
     dao = spec.dao()
     column_operators = (
         [ColumnOperator(col="id", opr="gt", value=after_id)] if after_id else None
@@ -340,8 +351,10 @@ def _fetch_rows(
         order_direction="asc",
         page=0,
         page_size=limit + 1,
-        search=search,
-        search_columns=[spec.name_column],
+        search=request.search,
+        search_columns=(
+            spec.search_columns if request.search_metadata else [spec.name_column]
+        ),
         columns=spec.columns,
         with_count=False,
     )
@@ -366,12 +379,17 @@ def build_catalog_page(request: GetCatalogRequest) -> CatalogResponse:
         )
 
     after_id = (
-        decode_cursor(request.cursor, asset_type, request.search)
+        decode_cursor(
+            request.cursor,
+            asset_type,
+            request.search,
+            search_metadata=request.search_metadata,
+        )
         if request.cursor
         else 0
     )
 
-    rows, has_more = _fetch_rows(spec, after_id, request.search, request.page_size)
+    rows, has_more = _fetch_rows(spec, after_id, request)
 
     items: list[CatalogItem] = []
     shortened_flags: list[bool] = []
@@ -385,7 +403,12 @@ def build_catalog_page(request: GetCatalogRequest) -> CatalogResponse:
         return CatalogResponse(
             asset_type=asset_type,
             items=page_items,
-            next_cursor=encode_cursor(asset_type, request.search, page_items[-1].id)
+            next_cursor=encode_cursor(
+                asset_type,
+                request.search,
+                page_items[-1].id,
+                search_metadata=request.search_metadata,
+            )
             if more and page_items
             else None,
             truncated=truncated,

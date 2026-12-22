@@ -133,7 +133,6 @@ def test_superset(mocker: MockerFixture, app_context: None, table1: None) -> Non
     """
     Simple test querying a table.
     """
-    # Mock the security_manager.raise_for_access to allow access
     mocker.patch(
         "superset.extensions.metadb.security_manager.raise_for_access",
         return_value=None,
@@ -174,7 +173,6 @@ def test_superset_limit(mocker: MockerFixture, app_context: None, table1: None) 
     # Note: We don't patch flask.current_app.config directly anymore
     # The @with_config decorator handles the config patching
 
-    # Mock the security_manager.raise_for_access to allow access
     mocker.patch(
         "superset.extensions.metadb.security_manager.raise_for_access",
         return_value=None,
@@ -209,7 +207,6 @@ def test_superset_joins(
     """
     A test joining across databases.
     """
-    # Mock the security_manager.raise_for_access to allow access
     mocker.patch(
         "superset.extensions.metadb.security_manager.raise_for_access",
         return_value=None,
@@ -657,7 +654,6 @@ def test_dml(
 
     Test that we can update/delete data, only if DML is enabled.
     """
-    # Mock the security_manager.raise_for_access to allow access
     mocker.patch(
         "superset.extensions.metadb.security_manager.raise_for_access",
         return_value=None,
@@ -763,7 +759,6 @@ def test_allowed_dbs(mocker: MockerFixture, app_context: None, table1: None) -> 
     """
     Test that DBs can be restricted.
     """
-    # Mock the security_manager.raise_for_access to allow access
     mocker.patch(
         "superset.extensions.metadb.security_manager.raise_for_access",
         return_value=None,
@@ -847,7 +842,6 @@ def test_time_filter_on_date_column(
     from superset.connectors.sqla.models import SqlaTable, TableColumn
     from superset.models.core import Database
 
-    # Mock the security_manager.raise_for_access to allow access
     mocker.patch(
         "superset.extensions.metadb.security_manager.raise_for_access",
         return_value=None,

@@ -20,6 +20,8 @@ certified_by: null
 dataset_uuid: 69e9de42-fe7f-4948-946a-f7913227aee8
 description: null
 params:
+  columns:
+  - year
   compare_lag: '10'
   compare_suffix: o10Y
   country_fieldtype: cca3
@@ -33,9 +35,7 @@ params:
   - sum__SP_POP_TOTL
   row_limit: 50000
   show_bubbles: true
-  since: '1960-01-01'
-  time_range: '2014-01-01 : 2014-01-02'
-  until: now
+  time_range: '1960-01-01 : now'
   viz_type: box_plot
   whisker_options: Min/max (no outliers)
   x_ticks_layout: staggered

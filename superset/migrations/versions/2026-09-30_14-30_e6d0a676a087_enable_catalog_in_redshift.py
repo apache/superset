@@ -17,7 +17,7 @@
 """Enable catalog in Redshift
 
 Revision ID: e6d0a676a087
-Revises: 5a779852c303
+Revises: 9aa4bdb1ec05
 Create Date: 2026-09-30 14:30:00.000000
 
 """
@@ -29,7 +29,7 @@ from superset.migrations.shared.catalogs import (
 
 # revision identifiers, used by Alembic.
 revision = "e6d0a676a087"
-down_revision = "5a779852c303"
+down_revision = "9aa4bdb1ec05"
 
 
 def upgrade():
