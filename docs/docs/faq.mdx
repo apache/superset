@@ -59,7 +59,7 @@ import FAQSchema from '@site/src/components/FAQSchema';
     {
       question: 'What if the table schema changed?',
       answer:
-        'Go to Data -> Datasets, click the edit icon next to the dataset whose schema has changed, and hit Sync columns from source from the Columns tab. The new columns will get merged.',
+        'Go to Data -> Datasets, click the edit icon next to the dataset whose schema has changed, and hit Sync columns from source from the Columns tab. Review the changes and click Apply.',
     },
     {
       question: 'What database engine can I use as a backend for Superset?',
@@ -94,7 +94,7 @@ import FAQSchema from '@site/src/components/FAQSchema';
     {
       question: 'Does Superset offer a public API?',
       answer:
-        'Yes, Superset has a public REST API documented using Swagger. Enable FAB_API_SWAGGER_UI in superset_config.py to access interactive API documentation at /swagger/v1.',
+        'Yes, Superset has a public REST API documented using Swagger. The interactive API documentation at /swagger/v1 is off by default; turn it on by setting FAB_API_SWAGGER_UI = True in superset_config.py or the SUPERSET_ENABLE_SWAGGER_UI environment variable to true.',
     },
     {
       question: 'How can I see usage statistics (e.g., monthly active users)?',
@@ -169,6 +169,16 @@ the result to users interacting with Superset.
 
 However, if you are using SQL Lab, there is no such limitation. You can write SQL queries to join
 multiple tables as long as your database account has access to the tables.
+
+## Why doesn't SQL Lab return the ID of a row I inserted?
+
+SQL Lab, and the `/api/v1/sqllab/execute/` endpoint, return only the rows a statement produces. An
+`INSERT` produces none, so no generated ID comes back. Where the database supports it, add a
+`RETURNING` clause (for example `INSERT ... RETURNING id` on PostgreSQL); otherwise, such as on
+Redshift, run a `SELECT` afterwards to look the row up.
+
+Running an `INSERT` from SQL Lab at all needs **Allow DDL and DML** turned on for the database
+connection. It is off by default.
 
 ## How do I create my own visualization?
 
@@ -288,7 +298,7 @@ Table schemas evolve, and Superset needs to reflect that. It’s pretty common i
 dashboard to want to add a new dimension or metric. To get Superset to discover your new columns,
 all you have to do is to go to **Data -> Datasets**, click the edit icon next to the dataset
 whose schema has changed, and hit **Sync columns from source** from the **Columns** tab.
-Behind the scene, the new columns will get merged. Following this, you may want to re-edit the
+Review the changes and click **Apply**. Following this, you may want to re-edit the
 table afterwards to configure the Columns tab, check the appropriate boxes and save again.
 
 ## What database engine can I use as a backend for Superset?
@@ -333,6 +343,14 @@ second etc). Example:
   }
 }
 ```
+
+## Can I set the order of the series in a chart?
+
+Series can't be dragged into a manual order. To control the order, set **Sort Series By** to
+**Category name** in a time-series chart's controls, and if the values don't sort the way you
+want, prefix them (for example `1 black`, `2 blue`) in the dataset or the query. The categories
+along a bar chart's x-axis are separate from the series: **X-Axis Sort By** can order those by a
+metric.
 
 ## How do I expand all chart descriptions on a dashboard by default?
 
@@ -396,11 +414,14 @@ original vision for the collection of endpoints under **/api/v1** was originally
 made to cover more and more use cases.
 
 The API available is documented using [Swagger](https://swagger.io/) and the documentation can be
-made available under **/swagger/v1** by enabling the following flag in `superset_config.py`:
+made available under **/swagger/v1** by enabling the following flag in `superset_config.py`
+(it is off by default):
 
 ```python
 FAB_API_SWAGGER_UI = True
 ```
+
+Setting the `SUPERSET_ENABLE_SWAGGER_UI` environment variable to `true` does the same.
 
 There are other undocumented [private] ways to interact with Superset programmatically that offer no
 guarantees and are not recommended but may fit your use case temporarily:

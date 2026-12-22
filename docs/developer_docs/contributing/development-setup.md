@@ -97,7 +97,7 @@ documentation.
 Affecting the Docker build process:
 
 - **SUPERSET_BUILD_TARGET (default=dev):** which --target to build, either `lean` or `dev` are commonly used
-- **INCLUDE_CHROMIUM (default=false):** whether to include Playwright and the Chromium headless browser in the build, which Alerts & Reports and thumbnails need to take screenshots
+- **INCLUDE_CHROMIUM (default=false):** whether to include the Chromium headless browser in the build (plus the Playwright package, installed in the shared `python-common` layer used by `lean`, `dev`, `ci` and `showtime`; the `superset` target ships Playwright and Chromium regardless, and `dev` always installs Playwright from the lock), which Alerts & Reports and thumbnails need to take screenshots
 - **BUILD_TRANSLATIONS(default=false):** whether to compile the translations from the .po files available
 - **SUPERSET_LOAD_EXAMPLES (default=yes):** whether to load the examples into the database upon startup,
   save some precious time on startup by `SUPERSET_LOAD_EXAMPLES=no docker compose up`. Once the example
@@ -496,7 +496,7 @@ Frontend assets (TypeScript, JavaScript, CSS, and images) must be compiled in or
 
 First, be sure you are using the following versions of Node.js and npm:
 
-- `Node.js`: Version 24 (see `superset-frontend/.nvmrc` for the exact version)
+- `Node.js`: Version 26 (see `superset-frontend/.nvmrc` for the exact version)
 - `npm`: Version 11
 
 We recommend using [nvm](https://github.com/nvm-sh/nvm) to manage your node environment:

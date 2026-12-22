@@ -128,6 +128,8 @@ import {
 } from './notificationMethods';
 import { buildErrorTooltipMessage } from './buildErrorTooltipMessage';
 import { useReportConfiguration } from './hooks/useReportConfiguration';
+import useDashboardFilterLimits from './hooks/useDashboardFilterLimits';
+import ReportTimeRangeFilter from './components/ReportTimeRangeFilter';
 
 const EXECUTOR_TYPE_OPTIONS = [
   { value: 'fixed_user', label: t('Specific user') },
@@ -205,7 +207,8 @@ type AlertFormState = Partial<
 const DEFAULT_WORKING_TIMEOUT = 3600;
 const DEFAULT_CRON_VALUE = '0 0 * * *'; // every day
 const DEFAULT_RETENTION = 90;
-const EMAIL_REGEX = /^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$/;
+const EMAIL_REGEX =
+  /^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9](?:[a-zA-Z0-9-]*[a-zA-Z0-9])?(?:\.[a-zA-Z0-9](?:[a-zA-Z0-9-]*[a-zA-Z0-9])?)*$/;
 
 const DEFAULT_NOTIFICATION_METHODS: NotificationMethodOption[] = [
   NotificationMethodOption.Email,
@@ -624,6 +627,16 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
 
   const [currentAlert, setCurrentAlert] = useState<AlertFormState | null>();
   const [isHidden, setIsHidden] = useState<boolean>(true);
+  // Inline General errors show only once the user has touched the field, so
+  // a new alert does not open with errors. They read the current values
+  // rather than validationStatus, which only catches up in an effect after
+  // render and would briefly announce a stale "required" error.
+  const [touchedFields, setTouchedFields] = useState<{
+    name?: boolean;
+    editors?: boolean;
+  }>({});
+  const markTouched = (field: 'name' | 'editors') =>
+    setTouchedFields(prev => (prev[field] ? prev : { ...prev, [field]: true }));
 
   const [activeCollapsePanel, setActiveCollapsePanel] = useState<
     string | string[]
@@ -1392,6 +1405,15 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
   );
 
   const dashboard = currentAlert?.dashboard;
+  const {
+    limitsFor: dashboardFilterLimits,
+    retry: retryDashboardFilterLimits,
+  } = useDashboardFilterLimits(
+    filtersEnabled && isReport && dashboard?.value
+      ? Number(dashboard.value)
+      : undefined,
+    currentAlert?.extra?.dashboard,
+  );
   useEffect(() => {
     if (!tabsEnabled && !filtersEnabled) return;
 
@@ -1632,6 +1654,7 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
     updateAlertState(name, parsedValue);
 
     if (name === 'name') {
+      markTouched('name');
       updateEmailSubject();
     }
   };
@@ -1689,6 +1712,7 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
   };
 
   const onEditorsChange = (value: SubjectPickerValue[]) => {
+    markTouched('editors');
     updateAlertState('editors', value || []);
   };
 
@@ -2094,8 +2118,15 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
     let mode = 'multiple';
     if (filterType === 'filter_time') {
       return (
-        <DateFilterComponent
-          name="time_range"
+        <ReportTimeRangeFilter
+          DateFilterComponent={DateFilterComponent}
+          filterId={filter.nativeFilterId ?? `time_range-${idx}`}
+          limits={dashboardFilterLimits(
+            Object.values(tabNativeFilters)
+              .flatMap(filters => filters ?? [])
+              .find(({ id }) => id === filter.nativeFilterId)?.chartsInScope,
+          )}
+          onRetry={retryDashboardFilterLimits}
           onChange={timeRange => {
             setNativeFilterData(
               nativeFilterData.map((f: any) =>
@@ -2187,12 +2218,10 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
       updateValidationStatus(Sections.Content, errors);
       return;
     }
-    if (
-      !(
-        (contentType === ContentType.Dashboard && !!currentAlert?.dashboard) ||
-        (contentType === ContentType.Chart && !!currentAlert?.chart)
-      )
-    ) {
+    if (!(
+      (contentType === ContentType.Dashboard && !!currentAlert?.dashboard) ||
+      (contentType === ContentType.Chart && !!currentAlert?.chart)
+    )) {
       errors.push(TRANSLATIONS.CONTENT_ERROR_TEXT);
     }
 
@@ -2227,13 +2256,11 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
     if (!currentAlert?.sql?.length) {
       errors.push(TRANSLATIONS.SQL_ERROR_TEXT);
     }
-    if (
-      !(
-        (conditionNotNull || !!currentAlert?.validator_config_json?.op) &&
-        (conditionNotNull ||
-          currentAlert?.validator_config_json?.threshold !== undefined)
-      )
-    ) {
+    if (!(
+      (conditionNotNull || !!currentAlert?.validator_config_json?.op) &&
+      (conditionNotNull ||
+        currentAlert?.validator_config_json?.threshold !== undefined)
+    )) {
       errors.push(TRANSLATIONS.ALERT_CONDITION_ERROR_TEXT);
     }
     updateValidationStatus(Sections.Alert, errors);
@@ -2471,6 +2498,7 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
   // Show/hide
   if (isHidden && show) {
     setIsHidden(false);
+    setTouchedFields({});
   }
 
   const getTitleText = () => {
@@ -2565,6 +2593,15 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
                   <ModalFormField
                     label={isReport ? t('Report name') : t('Alert name')}
                     required
+                    error={
+                      currentAlert &&
+                      touchedFields.name &&
+                      !currentAlert.name?.length
+                        ? isReport
+                          ? t('Report name is required')
+                          : t('Alert name is required')
+                        : undefined
+                    }
                   >
                     <Input
                       name="name"
@@ -2575,9 +2612,20 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
                       }
                       value={currentAlert ? currentAlert.name : ''}
                       onChange={onInputChange}
+                      onBlur={() => markTouched('name')}
                     />
                   </ModalFormField>
-                  <ModalFormField label={t('Editors')} required>
+                  <ModalFormField
+                    label={t('Editors')}
+                    required
+                    error={
+                      currentAlert &&
+                      touchedFields.editors &&
+                      !currentAlert.editors?.length
+                        ? t('At least one editor is required')
+                        : undefined
+                    }
+                  >
                     <SubjectPicker
                       relatedUrl="/api/v1/report/related/editors"
                       ariaLabel={t('Editors')}

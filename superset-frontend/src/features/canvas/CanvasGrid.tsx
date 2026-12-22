@@ -16,7 +16,7 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import { ReactNode, useMemo } from 'react';
+import { ReactNode, useMemo, useContext } from 'react';
 import type {
   CanvasChild,
   CanvasColors,
@@ -25,18 +25,20 @@ import type {
   ScopeKind,
 } from 'src/core/canvas/types';
 import { t } from '@apache-superset/core/translation';
-import { css, styled } from '@apache-superset/core/theme';
+import { css, styled, SupersetTheme } from '@apache-superset/core/theme';
 import { ErrorBoundary } from 'src/components/ErrorBoundary';
 import { useWidgetRenderers } from 'src/core';
 import CanvasGridSurface from './CanvasGridSurface';
 import type { CanvasLayout } from './useCanvasLayout';
 import { CanvasDefinitionResult, DraftChange } from './types';
-import { CONTENT } from './changeMarks';
+import { CONTENT, WidgetMarkContext } from './changeMarks';
 import { CanvasDraftContext, CanvasVersionContext } from './useWidgetRows';
 import { CanvasDragProvider } from './useCanvasDrag';
 import { useCanvasLogger } from './useCanvasLogger';
 import { LOG_ACTIONS_CANVAS_ERROR } from 'src/logger/LogUtils';
 import { fitPlacements } from './resolveGrid';
+import { CanvasBareCardsContext, CARD_PADDING_UNITS } from './widgetChrome';
+import WidgetTitleRow from './WidgetTitleRow';
 
 /** Current values set by nodes, per scope kind, by node id. */
 export type ScopeValues = Record<ScopeKind, Record<string, unknown>>;
@@ -58,6 +60,13 @@ const SCOPE_KINDS: ReadonlySet<string> = new Set<ScopeKind>([
 
 const NO_VALUES: FilterValue[] = [];
 const NO_EVENTS: CanvasEvent[] = [];
+const NO_MARKS: Record<string, DraftChange['kind']> = {};
+
+/** Leaf widgets that label themselves rather than take the card's title row. */
+const SELF_TITLED: ReadonlySet<string> = new Set([
+  'filter.select',
+  'filter.time_range',
+]);
 
 /** The key the root grid's child order is reported under. */
 const ROOT_NODE_ID = 'root';
@@ -101,7 +110,31 @@ function eventsByNode(
   return byNode;
 }
 
-const GridRoot = styled.div``;
+/** Fades the canvas's own chrome in, and holds still for reduced motion. */
+const GridRoot = styled.div`
+  ${({ theme }) => css`
+    @keyframes canvas-fade-in {
+      from {
+        opacity: 0;
+      }
+    }
+
+    @media (prefers-reduced-motion: no-preference) {
+      [data-test='canvas-widget-mark'] {
+        animation: canvas-fade-in ${theme.motionDurationMid} ease-out;
+      }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      *,
+      *::before,
+      *::after {
+        transition-duration: 0s !important;
+        animation-duration: 0s !important;
+      }
+    }
+  `}
+`;
 
 const Stack = styled.div`
   ${({ theme }) => css`
@@ -111,62 +144,73 @@ const Stack = styled.div`
   `}
 `;
 
-/** A widget's title row above its content. */
-const Titled = styled.div`
-  ${({ theme }) => css`
-    height: 100%;
-    display: flex;
-    flex-direction: column;
-    gap: ${theme.sizeUnit}px;
-  `}
-`;
+type CardMark = Extract<DraftChange['kind'], 'new' | 'edited'>;
 
-/** Where the title sits across the strip, as `display.titleAlign` asks. */
-const ALIGNMENT = {
-  left: 'flex-start',
-  center: 'center',
-  right: 'flex-end',
-} as const;
+const CARD_MARK_BORDER: Record<CardMark, (theme: SupersetTheme) => string> = {
+  new: theme => theme.colorSuccess,
+  edited: theme => theme.colorInfo,
+};
 
 /**
- * The title row: the widget's name, the height of the handle strip the
- * surface floats over it (`sizeUnit * 8`, see `Grip`), so the name and the
- * handles sit on one line. It reserves no room for them: the handles and the
- * change mark are the surface's, drawn over the widget on their own backdrop,
- * so a canvas at rest and a plan line their titles up the same way.
- *
- * The alignment is the row's rather than the text's, as `display.titleAlign`
- * asks.
+ * The surface a leaf widget sits on, styled like a dashboard tile. Not
+ * positioned, so a widget's chrome anchors to the grid cell around it.
  */
-const TitleRow = styled.div<{ $align: 'left' | 'center' | 'right' }>`
-  ${({ theme, $align }) => css`
+const Card = styled.div<{ $mark?: CardMark }>`
+  ${({ theme, $mark }) => css`
+    height: 100%;
+    box-sizing: border-box;
     display: flex;
-    align-items: center;
-    justify-content: ${ALIGNMENT[$align]};
-    gap: ${theme.sizeUnit * 2}px;
-    min-width: 0;
-    min-height: ${theme.sizeUnit * 8}px;
+    flex-direction: column;
+    gap: ${theme.marginXS}px;
+    padding: ${theme.sizeUnit * CARD_PADDING_UNITS}px;
+    background-color: ${theme.dashboardTileBg ?? theme.colorBgContainer};
+    border: ${
+      theme.dashboardTileBorder ??
+      `${theme.lineWidth}px ${theme.lineType} ${theme.colorBorder}`
+    };
+    border-radius: ${theme.dashboardTileBorderRadius ?? theme.borderRadius}px;
+    box-shadow: ${theme.dashboardTileBoxShadow ?? 'none'};
+    ${
+      $mark &&
+      css`
+        border-color: ${CARD_MARK_BORDER[$mark](theme)};
+      `
+    }
   `}
 `;
 
-/** A widget's name, cut short rather than wrapped onto a second line. */
-const WidgetTitle = styled.div`
-  ${({ theme }) => css`
-    min-width: 0;
-    overflow: hidden;
-    color: ${theme.colorTextHeading};
-    font-size: ${theme.fontSizeLG}px;
-    font-weight: ${theme.fontWeightStrong};
-    line-height: ${theme.lineHeightLG};
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  `}
-`;
-
-const TitledBody = styled.div`
+const CardBody = styled.div`
   flex: 1;
   min-height: 0;
+  overflow: auto;
 `;
+
+/** A leaf widget's surface: its own card, or none inside a container's panel. */
+function LeafCard({
+  mark,
+  children,
+}: {
+  mark?: DraftChange['kind'];
+  children: ReactNode;
+}) {
+  const bare = useContext(CanvasBareCardsContext);
+  if (bare) {
+    return (
+      <CardBody data-test="canvas-widget-body" data-change={mark}>
+        {children}
+      </CardBody>
+    );
+  }
+  return (
+    <Card
+      $mark={mark === 'new' || mark === 'edited' ? mark : undefined}
+      data-test="canvas-widget-card"
+      data-change={mark}
+    >
+      {children}
+    </Card>
+  );
+}
 
 const Placeholder = styled.div`
   ${({ theme }) => css`
@@ -342,15 +386,33 @@ export default function CanvasGrid({
    * marking it "Moved" would hide that. Within a kind the newest wins, and
    * the list arrives newest first.
    */
-  const marks = useMemo(() => {
-    const found: Record<string, DraftChange['kind']> = {};
+  const found = useMemo(() => {
+    const byNode: Record<string, DraftChange['kind']> = {};
     (changes ?? []).forEach(({ nodeId, kind }) => {
-      const held = found[nodeId];
+      const held = byNode[nodeId];
       if (held && (CONTENT.has(held) || !CONTENT.has(kind))) return;
-      found[nodeId] = kind;
+      byNode[nodeId] = kind;
     });
-    return found;
+    return byNode;
   }, [changes]);
+  const rootChildren = orderOf(ROOT_NODE_ID, definition.root.children);
+  // Where nothing was there before, everything is new, so marking it says
+  // nothing. A saved canvas whose widgets were all replaced is different:
+  // the draft also lists what it removed, moved or edited, and that is
+  // what makes the new ones worth marking.
+  const neverSaved =
+    rootChildren.length > 0 &&
+    rootChildren.every(id => found[id] === 'new') &&
+    Object.values(found).every(kind => kind === 'new');
+  const marks = neverSaved ? NO_MARKS : found;
+  /** Whether a node holds no other widgets, and so sits on a card. */
+  const isLeaf = (nodeId: string) =>
+    definition.nodes[nodeId]?.children === undefined &&
+    gridColumns[nodeId] === undefined;
+  /** Whether a card's title row, or a widget's own label, carries its tag. */
+  const titledCard = (nodeId: string) =>
+    isLeaf(nodeId) &&
+    (Boolean(titles[nodeId]) || SELF_TITLED.has(widgetTypes[nodeId] ?? ''));
 
   const filtersByNode = useMemo(
     () => valuesByNode(filterScopes, values.filter),
@@ -381,16 +443,26 @@ export default function CanvasGrid({
     // Only the container knows whether it drew anything above its grid, so it
     // is the one that says so; see `stepsAside`.
     chromeAbove = false,
+    // A container may lay its children out on denser rows than the canvas.
+    gridRowUnit = rowUnit,
+    // Or one under another, each across every column.
+    stacked = false,
   ) => (
     <CanvasGridSurface
       parentId={parentId}
+      stacked={stacked}
       chromeAbove={chromeAbove}
       chromeRows={chromeRows[parentId] ?? 0}
       childIds={childIds}
       columns={gridColumnCount}
       gap={gap}
-      rowUnit={rowUnit}
-      isContainer={nodeId => gridColumns[nodeId] !== undefined}
+      rowUnit={gridRowUnit}
+      // Every container clips rather than scrolls, tabs included: the server
+      // sizes a container to its children, so what would scroll is only a
+      // child's outline reaching into the gap around it.
+      isContainer={nodeId => !isLeaf(nodeId)}
+      isCard={isLeaf}
+      titlesOwnMark={titledCard}
       // What the widget is, rather than its id: the id is a slug nobody chose.
       labelOf={nodeId => widgetTypes[nodeId] ?? nodeId}
       placements={fitted}
@@ -510,6 +582,8 @@ export default function CanvasGrid({
                 childId => renderNode(childId, depth + 1),
                 depth + 1,
                 options?.chromeAbove,
+                options?.rowUnit,
+                options?.stacked,
               )
             ) : (
               <Stack>
@@ -522,18 +596,29 @@ export default function CanvasGrid({
         />
       </ErrorBoundary>
     );
-    // The change mark is the surface's, drawn over the widget beside its
+    if (!isLeaf(nodeId)) return widget;
+    // The change tag is the surface's, drawn over the title row beside the
     // handles; see `CanvasGridSurface`.
-    if (!title) return widget;
+    const mark = marks[nodeId];
     return (
-      <Titled>
-        <TitleRow $align={display.titleAlign ?? 'left'}>
-          <WidgetTitle title={title} data-test="canvas-widget-title">
-            {title}
-          </WidgetTitle>
-        </TitleRow>
-        <TitledBody>{widget}</TitledBody>
-      </Titled>
+      <LeafCard mark={mark}>
+        {title && !SELF_TITLED.has(widgetType) && (
+          <WidgetTitleRow
+            title={title}
+            mark={mark}
+            align={display.titleAlign ?? 'left'}
+          />
+        )}
+        <CardBody data-test="canvas-widget-body">
+          {SELF_TITLED.has(widgetType) ? (
+            <WidgetMarkContext.Provider value={mark}>
+              {widget}
+            </WidgetMarkContext.Provider>
+          ) : (
+            widget
+          )}
+        </CardBody>
+      </LeafCard>
     );
   }
 
@@ -544,13 +629,7 @@ export default function CanvasGrid({
       <CanvasDragProvider>
         <CanvasVersionContext.Provider value={versionUuid}>
           <GridRoot data-test="canvas-grid">
-            {renderGrid(
-              ROOT_NODE_ID,
-              orderOf(ROOT_NODE_ID, definition.root.children),
-              columns,
-              renderNode,
-              0,
-            )}
+            {renderGrid(ROOT_NODE_ID, rootChildren, columns, renderNode, 0)}
           </GridRoot>
         </CanvasVersionContext.Provider>
       </CanvasDragProvider>

@@ -47,6 +47,7 @@ import type { QueryEditor, SqlLabRootState, Table } from '../types';
 import { newQueryTabName } from '../utils/newQueryTabName';
 import getInitialState from '../reducers/getInitialState';
 import { rehydratePersistedState } from '../utils/reduxStateToLocalStorageHelper';
+import { clearNorthPaneStorage } from '../utils/northPaneStorage';
 import { PREVIEW_QUERY_LIMIT } from '../constants';
 import { EMPTY_STATE_QE_ID } from '../hooks/useQueryEditor';
 import { queryHistoryApi } from '../../hooks/apiResources/queries';
@@ -1035,6 +1036,7 @@ export function clearDestoryedQueryEditor(queryEditorId: string): SqlLabAction {
 }
 
 export function removeQueryEditor(queryEditor: QueryEditor): SqlLabAction {
+  clearNorthPaneStorage(queryEditor);
   return { type: REMOVE_QUERY_EDITOR, queryEditor };
 }
 
@@ -1239,15 +1241,13 @@ export function updateSavedQuery(
         dispatch(queryEditorSetTitle(query, query.name ?? '', clientId));
         dispatch(updateQueryEditor(query));
       })
-      .catch(error => {
-        // eslint-disable-next-line no-console
-        console.error(t('Your query could not be updated'), error);
-        return rejectFailedSavedQueryRequest(
+      .catch(error =>
+        rejectFailedSavedQueryRequest(
           dispatch,
           error,
           t('Your query could not be updated'),
-        );
-      });
+        ),
+      );
 }
 
 export function queryEditorSetSql(
