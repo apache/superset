@@ -1999,10 +1999,15 @@ def _query_has_novel_extras(query: Any, allowed: set[str]) -> bool:
     the split is skipped.  If a stored expression contains a literal
     ``) AND (`` the split may break it into fragments that fail individually —
     a false positive (403) rather than a bypass, and an acceptable trade-off.
+    A clause that is not a string is never saved SQL, so it counts as novel.
     """
     extras = getattr(query, "extras", None) or {}
+    if not isinstance(extras, dict):
+        return True
     for param in ("where", "having"):
         composed = extras.get(param, "")
+        if composed and not isinstance(composed, str):
+            return True
         if composed and composed not in allowed:
             for expr in _split_extras_clauses(composed):
                 if expr not in allowed:
@@ -2370,6 +2375,9 @@ def _chartless_sql_extras_modified(query_context: "QueryContext") -> bool:
     """
     if getattr(query_context, _CHARTLESS_SQL_CHECKED, False) is True:
         return False
+    if any(_query_fields_malformed(query) for query in query_context.queries):
+        logger.warning("Guest chartless payload rejected: malformed query fields")
+        return True
     # The commonest clause on an embedded dashboard is the sentinel an empty
     # required Select filter adds. Recognizing it needs no dashboard, and it
     # selects no rows, so it is allowed on every chartless request.
@@ -2401,6 +2409,30 @@ def _chartless_sql_extras_modified(query_context: "QueryContext") -> bool:
 
 #: Set on a query context whose chartless SQL check has passed.
 _CHARTLESS_SQL_CHECKED = "_guest_chartless_sql_checked"
+
+#: Query fields the chartless check reads as lists.
+_CHARTLESS_LIST_FIELDS = ("columns", "series_columns", "metrics", "orderby", "filter")
+
+
+def _query_fields_malformed(query: Any) -> bool:
+    """
+    Whether a query's ``extras`` is not a mapping, its ``where``/``having`` is
+    not a string, or a field the chartless check reads as a list is not one.
+    The chart-data schema rules these out, but a query context built without
+    it (the ``/api/v1/query/`` view, for one) can carry them.
+    """
+    extras = getattr(query, "extras", None) or {}
+    if not isinstance(extras, dict):
+        return True
+    if any(
+        extras.get(param) and not isinstance(extras.get(param), str)
+        for param in ("where", "having")
+    ):
+        return True
+    return any(
+        (value := getattr(query, field, None)) and not isinstance(value, (list, tuple))
+        for field in _CHARTLESS_LIST_FIELDS
+    )
 
 
 def _chartless_sql_not_saved(

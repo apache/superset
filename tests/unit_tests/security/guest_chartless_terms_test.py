@@ -25,7 +25,7 @@ from typing import Any, Optional
 import pytest
 from pytest_mock import MockerFixture
 
-from superset.security.manager import query_context_modified
+from superset.security.manager import _query_has_novel_extras, query_context_modified
 from tests.unit_tests.security.manager_test import (
     _chartless_extras_ctx,
     _dashboard_stub,
@@ -369,3 +369,38 @@ def test_string_filter_column_is_a_reference(mocker: MockerFixture, col: str) ->
     )
     qc.queries = [query]
     assert not query_context_modified(qc)
+
+
+@pytest.mark.parametrize(
+    "fields",
+    [
+        {"extras": {"where": 1}},
+        {"extras": {"having": ["name = 'x'"]}},
+        {"extras": {"where": {"sql": "1 = 1"}}},
+        {"extras": "name = 'x'"},
+        {"series_columns": "name"},
+        {"columns": "name"},
+        {"metrics": {"expressionType": "SQL", "sqlExpression": "MAX(ssn)"}},
+        {"orderby": "name"},
+        {"filter": {"col": "name", "op": "==", "val": "x"}},
+    ],
+)
+def test_query_fields_of_the_wrong_type_refused(
+    mocker: MockerFixture, fields: dict[str, Any]
+) -> None:
+    """
+    A request built without the chart-data schema can carry a clause that is
+    not a string or a list field that is not a list; it is refused rather
+    than compared.
+    """
+    qc = _request(mocker)
+    for name, value in fields.items():
+        setattr(qc.queries[0], name, value)
+    assert query_context_modified(qc)
+
+
+@pytest.mark.parametrize("clause", [1, ["name = 'x'"], {"sql": "1 = 1"}])
+def test_saved_chart_clause_of_the_wrong_type_is_novel(clause: Any) -> None:
+    """A saved chart's request whose clause is not a string is not saved SQL."""
+    query = SimpleNamespace(extras={"where": clause})
+    assert _query_has_novel_extras(query, {"name = 'x'"})
