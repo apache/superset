@@ -24,6 +24,8 @@ import { isFeatureEnabled } from '@superset-ui/core';
 import {
   API_ENDPOINTS,
   mockDashboards,
+  getLatestDashboardApiCall,
+  parseQueryFromUrl,
   setupMocks,
   renderDashboardList,
   waitForDashboardsPageReady,
@@ -406,4 +408,36 @@ test('shows a loading state on the + Dashboard button while navigating', async (
     expect(createButton).toHaveClass('ant-btn-loading');
   });
   locationSpy.mockRestore();
+});
+
+test('restores the saved list state when opened without a query string', async () => {
+  // What the list saved before the user left it via the top menu (#45316).
+  sessionStorage.setItem(
+    'listview_state:dashboard:1',
+    JSON.stringify({
+      filters: '(dashboard_title:sales)',
+      pageIndex: '0',
+      sortColumn: 'dashboard_title',
+      sortOrder: 'asc',
+      viewMode: 'table',
+    }),
+  );
+
+  renderDashboardList(mockUser);
+  await waitForDashboardsPageReady();
+
+  await waitFor(() => {
+    expect(getLatestDashboardApiCall()).not.toBeNull();
+  });
+  const calls = fetchMock.callHistory.calls(/dashboard\/\?q/);
+  // The very first request already uses the restored state.
+  const firstQuery = parseQueryFromUrl(calls[0].url);
+  expect(firstQuery).toMatchObject({
+    order_column: 'dashboard_title',
+    order_direction: 'asc',
+    filters: expect.arrayContaining([
+      expect.objectContaining({ col: 'dashboard_title', value: 'sales' }),
+    ]),
+  });
+  expect(screen.getByRole('table')).toBeInTheDocument();
 });

@@ -22,6 +22,7 @@ import {
 } from '@superset-ui/chart-controls';
 import {
   ComparisonType,
+  DatasourceType,
   QueryMode,
   TimeGranularity,
   VizType,
@@ -503,6 +504,74 @@ test('percent_metrics recomputes its warning at render, from the current control
     config,
     'percent_metrics',
   ).config;
+  expect(
+    shouldMapStateToProps?.(
+      {} as ControlPanelState,
+      {} as ControlPanelState,
+      {} as ControlState,
+    ),
+  ).toBe(true);
+});
+
+function findOrderByColsControl(): CustomControlItem {
+  const item = (config.controlPanelSections || [])
+    .flatMap(section => section?.controlSetRows || [])
+    .flat()
+    .find(
+      c =>
+        typeof c === 'object' &&
+        c !== null &&
+        'name' in c &&
+        (c as { name: string }).name === 'order_by_cols',
+    ) as CustomControlItem | undefined;
+  if (!item) {
+    throw new Error('order_by_cols control not found');
+  }
+  return item;
+}
+
+const semanticViewOrderingState = (controls: Record<string, unknown>) =>
+  ({
+    datasource: { type: DatasourceType.SemanticView, columns: [] },
+    controls,
+  }) as unknown as ControlPanelState;
+
+test("order_by_cols on a semantic view offers only the AG Grid Table's own Columns", () => {
+  const { mapStateToProps } = findOrderByColsControl().config;
+  const agGridControls = {
+    viz_type: { value: VizType.TableAgGrid },
+    all_columns: { value: ['state'] },
+  };
+
+  expect(
+    mapStateToProps?.(
+      semanticViewOrderingState(agGridControls),
+      {} as ControlState,
+    ).choices,
+  ).toEqual([
+    [JSON.stringify(['state', true]), expect.any(String)],
+    [JSON.stringify(['state', false]), expect.any(String)],
+  ]);
+  // A viz switch first passes the previous chart's controls.
+  expect(
+    mapStateToProps?.(
+      semanticViewOrderingState({ viz_type: { value: VizType.Bar } }),
+      {} as ControlState,
+    ).choices,
+  ).toBeUndefined();
+  expect(
+    mapStateToProps?.(
+      semanticViewOrderingState({
+        viz_type: { value: VizType.Table },
+        all_columns: { value: ['name'] },
+      }),
+      {} as ControlState,
+    ).choices,
+  ).toBeUndefined();
+});
+
+test('order_by_cols recomputes its choices at render, from the current controls', () => {
+  const { shouldMapStateToProps } = findOrderByColsControl().config;
   expect(
     shouldMapStateToProps?.(
       {} as ControlPanelState,
