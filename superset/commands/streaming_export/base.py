@@ -59,7 +59,7 @@ _CUSTOMER_CAUSED_DB_ERROR_PATTERNS = (
 
 
 def _is_customer_caused_db_error(ex: Exception) -> bool:
-    """Whether a DB error was caused by the customer's own account/warehouse."""
+    """Whether a DB error was caused by the database account's own state."""
     if not isinstance(ex, DBAPIError):
         return False
     message = str(getattr(ex, "orig", ex))
