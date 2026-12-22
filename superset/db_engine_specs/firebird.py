@@ -21,7 +21,7 @@ from sqlalchemy import types
 
 from superset.constants import TimeGrain
 from superset.db_engine_specs.base import BaseEngineSpec, DatabaseCategory
-from superset.sql.parse import LimitMethod, RLSMethod
+from superset.sql.parse import LimitMethod
 
 
 class FirebirdEngineSpec(BaseEngineSpec):
@@ -56,7 +56,8 @@ class FirebirdEngineSpec(BaseEngineSpec):
     # Firebird uses FIRST to limit: `SELECT FIRST 10 * FROM table`
     limit_method = LimitMethod.FETCH_MANY
 
-    rls_method = RLSMethod.AS_PREDICATE_SPLICE
+    # RLS uses the default sub-query method: Firebird has a sqlglot dialect, and
+    # the splice method writes the predicate after a trailing `ROWS` clause.
 
     _time_grain_expressions = {
         None: "{col}",
