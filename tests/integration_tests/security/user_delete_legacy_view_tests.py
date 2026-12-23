@@ -16,7 +16,12 @@
 # under the License.
 """Deleting a user through the legacy Flask-AppBuilder view (/users/delete/<pk>)."""
 
+from unittest.mock import patch
+
+import pytest
+
 from superset import db, security_manager
+from superset.daos.user import UserDAO, UserDeletionBlockedError
 from superset.key_value.models import KeyValueEntry
 from tests.integration_tests.base_tests import SupersetTestCase
 from tests.integration_tests.constants import ADMIN_USERNAME
@@ -78,4 +83,30 @@ class TestLegacyUserViewDelete(SupersetTestCase):
             db.session.rollback()
             if admin := db.session.get(security_manager.user_model, admin_id):
                 db.session.delete(admin)
+            db.session.commit()
+
+    def test_a_refusal_after_writes_rolls_them_back(self) -> None:
+        user = self.create_user(
+            "legacy_view_refused",
+            "general",
+            "Gamma",
+            email="legacy_view_refused@example.org",
+        )
+        db.session.commit()
+        user_id = user.id
+
+        try:
+            # Refuse at the last step, once the roles were cleared and flushed.
+            with patch.object(
+                UserDAO, "prepare_delete", side_effect=UserDeletionBlockedError("no")
+            ):
+                with pytest.raises(UserDeletionBlockedError):
+                    security_manager.user_view.pre_delete(user)
+
+            assert not db.session().in_transaction()
+            assert [role.name for role in user.roles] == ["Gamma"]
+        finally:
+            db.session.rollback()
+            if user := db.session.get(security_manager.user_model, user_id):
+                db.session.delete(user)
             db.session.commit()

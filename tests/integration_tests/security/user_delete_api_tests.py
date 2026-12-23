@@ -318,7 +318,8 @@ class TestUserApiDelete(SupersetTestCase):
             self._remove_role_and_group("race_check_admin", "no_such_group")
             self._remove_users(first_id, second_id)
 
-    def _delete_on_a_stale_active_flag(self, isolation_level: str) -> None:
+    def _delete_on_a_stale_active_flag(self, isolation_level: str) -> Exception:
+        """Returns what stopped the delete."""
         if db.session.get_bind().dialect.name == "sqlite":
             self.skipTest("SQLite has no row locks to make the deletes take turns")
 
@@ -350,11 +351,16 @@ class TestUserApiDelete(SupersetTestCase):
                         execution_options={"isolation_level": isolation_level}
                     )
                     user = db.session.get(security_manager.user_model, inactive_id)
-                    assert user.active is False
+                    outcome["loaded_as_active"] = user.active
                     loaded.set()
                     # Meanwhile the account is reactivated and the other
                     # administrator deleted, both committed.
-                    assert others_committed.wait(timeout=30)
+                    outcome["others_committed"] = others_committed.wait(timeout=30)
+                except Exception as ex:  # noqa: BLE001
+                    outcome["setup_error"] = ex
+                    db.session.remove()
+                    return
+                try:
                     UserDAO.delete([user])
                     db.session.commit()
                 except Exception as ex:  # noqa: BLE001
@@ -379,14 +385,18 @@ class TestUserApiDelete(SupersetTestCase):
                 other.join(timeout=60)
 
             assert not other.is_alive()
+            # The delete itself ran, on the stale flag, after the other two
+            # changes: an error in getting that far would prove nothing.
+            assert "setup_error" not in outcome, outcome
+            assert outcome["loaded_as_active"] is False
+            assert outcome["others_committed"] is True
             db.session.expire_all()
             assert db.session.get(security_manager.user_model, active_id) is None
-            # The delete that loaded the account while it was inactive has to
-            # fail: refused by the check, or aborted by the database.
             assert "error" in outcome, "no active administrator is left"
             remaining = db.session.get(security_manager.user_model, inactive_id)
             assert remaining is not None
             assert remaining.active is True
+            return outcome["error"]
         finally:
             others_committed.set()
             other.join(timeout=60)
@@ -397,9 +407,16 @@ class TestUserApiDelete(SupersetTestCase):
     def test_deleting_an_admin_reactivated_after_it_was_loaded_is_refused(
         self,
     ) -> None:
-        self._delete_on_a_stale_active_flag("READ COMMITTED")
+        # A locked read sees the reactivation here, so the only right outcome
+        # is the refusal itself.
+        error = self._delete_on_a_stale_active_flag("READ COMMITTED")
+
+        assert isinstance(error, UserDeletionBlockedError), repr(error)
+        assert "changed" in str(error)
 
     def test_deleting_an_admin_reactivated_after_it_was_loaded_repeatable_read(
         self,
     ) -> None:
+        # Refused by the check, or aborted by the database as a conflicting
+        # update: either way the delete does not go through.
         self._delete_on_a_stale_active_flag("REPEATABLE READ")

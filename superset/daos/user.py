@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Iterator
+from contextlib import contextmanager
 from typing import Any
 
 from flask import current_app
@@ -30,7 +31,8 @@ from flask_appbuilder.security.sqla.models import (
     User,
 )
 from flask_babel import gettext as _
-from sqlalchemy import Column, delete, ForeignKey, or_, select, Table, update
+from sqlalchemy import Column, delete, event, ForeignKey, or_, select, Table, update
+from sqlalchemy.orm import Session
 
 from superset.daos.base import BaseDAO
 from superset.extensions import db, security_manager
@@ -48,6 +50,10 @@ _FIXED_EXECUTOR_SETTINGS = (
 
 class UserDeletionBlockedError(Exception):
     """The user cannot be deleted right now; the message says what to change."""
+
+
+class ActiveAdminRequiredError(Exception):
+    """The change would leave the deployment without an active administrator."""
 
 
 # What happens to a row that references a user when that user is deleted.
@@ -201,14 +207,7 @@ class UserDAO(BaseDAO[User]):
         user_roles = security_manager.get_user_roles(user)
         if admin_role_name not in {role.name for role in user_roles}:
             return
-        # Lock the role row for the rest of the transaction, so that two
-        # deletes of the last two administrators cannot both pass this check.
-        # key_share (FOR NO KEY UPDATE on PostgreSQL) still makes those deletes
-        # take turns, without blocking anyone from being granted the role
-        # meanwhile, which a plain FOR UPDATE would for the whole delete.
-        db.session.query(Role).filter_by(name=admin_role_name).with_for_update(
-            key_share=True
-        ).one_or_none()
+        cls._lock_admin_role()
         if not user.active:
             # Inactive administrators still take the role lock above, so their
             # deletes take turns too: concurrent deletes of users who reference
@@ -217,6 +216,39 @@ class UserDAO(BaseDAO[User]):
             # active administrators there are.
             return
         leaving = {u.id for u in together_with or ()} | {user.id}
+        if not cls._active_admin_exists(excluding=leaving):
+            raise UserDeletionBlockedError(
+                _(
+                    "Superset needs at least one active administrator, and "
+                    "this is the last one."
+                )
+            )
+
+    @staticmethod
+    def _lock_admin_role() -> None:
+        """
+        Lock the administrator role row for the rest of the transaction.
+
+        Every change that could remove the last active administrator takes
+        this lock before it counts them, so that two such changes (two deletes
+        of the last two administrators, say) cannot both pass the count.
+        key_share (FOR NO KEY UPDATE on PostgreSQL) still makes them take
+        turns, without blocking a plain grant of the role meanwhile, which a
+        FOR UPDATE would for the whole transaction.
+        """
+        db.session.query(Role).filter_by(
+            name=current_app.config["AUTH_ROLE_ADMIN"]
+        ).with_for_update(key_share=True).one_or_none()
+
+    @staticmethod
+    def _active_admin_exists(excluding: set[int] | None = None) -> bool:
+        """
+        Whether an active user holds the administrator role, directly or
+        through a group. Call with the role locked (``_lock_admin_role``).
+
+        :param excluding: ids of users that do not count
+        """
+        admin_role_name = current_app.config["AUTH_ROLE_ADMIN"]
         direct_admins = (
             select(assoc_user_role.c.user_id)
             .join(Role, Role.id == assoc_user_role.c.role_id)
@@ -231,26 +263,75 @@ class UserDAO(BaseDAO[User]):
             .join(Role, Role.id == assoc_group_role.c.role_id)
             .where(Role.name == admin_role_name)
         )
-        # A locking read sees rows committed while this delete waited for the
-        # lock above. A plain read would not under REPEATABLE READ, and would
-        # still count an administrator another delete has just removed.
-        another_admin = (
-            db.session.query(User.id)
-            .filter(
-                User.active.is_(True),
-                User.id.notin_(leaving),
-                or_(User.id.in_(direct_admins), User.id.in_(group_admins)),
-            )
-            .with_for_update(read=True)
-            .first()
+        # A locking read sees rows committed while this transaction waited for
+        # the role lock. A plain read would not under REPEATABLE READ, and
+        # would still count an administrator another change has just removed.
+        query = db.session.query(User.id).filter(
+            User.active.is_(True),
+            or_(User.id.in_(direct_admins), User.id.in_(group_admins)),
         )
-        if another_admin is None:
-            raise UserDeletionBlockedError(
+        if excluding:
+            query = query.filter(User.id.notin_(excluding))
+        return query.with_for_update(read=True).first() is not None
+
+    @classmethod
+    def active_admin_to_keep(cls) -> bool:
+        """
+        First half of the rule that a change to users, roles or groups keeps
+        at least one active administrator: call before the change, then
+        ``check_active_admin_remains`` before it is committed if this returned
+        true. ``keeping_an_active_admin`` does both around a block.
+
+        The check compares before and after instead of looking at what is
+        changed, so it holds however the change is made. A deployment that has
+        no active administrator to begin with is left alone.
+
+        Takes the role lock first, as ``check_can_delete`` does, so a change
+        and a delete of an administrator take turns rather than deadlock.
+        """
+        cls._lock_admin_role()
+        return cls._active_admin_exists()
+
+    @classmethod
+    def check_active_admin_remains(cls) -> None:
+        """
+        :raises ActiveAdminRequiredError: the change made since
+            ``active_admin_to_keep`` leaves no active administrator: the last
+            one was deactivated, or the role was taken away from it, its group
+            or the group's members. The caller rolls back.
+        """
+        db.session.flush()
+        if not cls._active_admin_exists():
+            raise ActiveAdminRequiredError(
                 _(
                     "Superset needs at least one active administrator, and "
-                    "this is the last one."
+                    "this change would leave none."
                 )
             )
+
+    @classmethod
+    @contextmanager
+    def keeping_an_active_admin(cls) -> Iterator[None]:
+        """
+        Refuse a commit inside the block that would leave no active
+        administrator. See ``active_admin_to_keep``.
+
+        :raises ActiveAdminRequiredError: from the commit, which does not
+            happen; the caller rolls back
+        """
+        if not cls.active_admin_to_keep():
+            yield
+            return
+        session = db.session()
+
+        def check(_session: Session) -> None:
+            cls.check_active_admin_remains()
+
+        event.listen(session, "before_commit", check)
+        try:
+            yield
+        finally:
+            event.remove(session, "before_commit", check)
 
     @staticmethod
     def _service_accounts() -> Iterator[tuple[str, str]]:
@@ -394,6 +475,8 @@ class UserDAO(BaseDAO[User]):
         # based on old data: another administrator may have been deleted in
         # the meantime on the strength of this one being active. The row is
         # locked now, so its flag can no longer change under this delete.
+        # A reactivated user who is not an administrator is refused as well, on
+        # purpose: the flag the earlier checks went by was stale either way.
         if active_now and not user.active:
             raise UserDeletionBlockedError(
                 _(
