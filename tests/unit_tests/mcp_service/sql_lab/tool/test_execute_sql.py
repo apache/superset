@@ -1861,3 +1861,66 @@ def test_render_reads_partitions_in_the_selected_schema(app_context) -> None:
 
     assert rendered == "SELECT * FROM t WHERE ds = '2024-01-01'"
     assert latest_partition.call_args.kwargs["table"] == Table("t", "selected", "hive")
+
+
+class TestPostgresRound:
+    """execute_sql makes ``ROUND(value, n)`` valid on PostgreSQL."""
+
+    @pytest.fixture
+    def round_mocks(self):
+        with (
+            patch("superset.db") as mock_db,
+            patch("superset.security_manager"),
+        ):
+            mock_database = _mock_database()
+            mock_database.backend = "postgresql"
+            mock_database.db_engine_spec.engine = "postgresql"
+            mock_database.execute.return_value = _create_select_result(
+                rows=[{"s": 1.5}], columns=["s"]
+            )
+            query_chain = mock_db.session.query.return_value
+            query_chain.filter_by.return_value.first.return_value = mock_database
+            yield mock_database
+
+    @pytest.mark.asyncio
+    async def test_round_of_float_aggregate_is_cast_to_numeric(
+        self, round_mocks, mcp_server
+    ):
+        """
+        ROUND(SUM(float_col), 2) fails on PostgreSQL with "function
+        round(double precision, integer) does not exist"; the value is cast.
+        """
+        sql = "SELECT ROUND(SUM(global_sales), 2) AS s FROM video_game_sales"
+        async with Client(mcp_server) as client:
+            result = await client.call_tool(
+                "execute_sql", {"request": {"database_id": 1, "sql": sql}}
+            )
+
+        assert result.structured_content["success"] is True
+        executed = round_mocks.execute.call_args[0][0]
+        assert "ROUND(CAST(SUM(global_sales) AS DECIMAL), 2)" in executed
+
+    @pytest.mark.asyncio
+    async def test_sql_without_two_argument_round_is_unchanged(
+        self, round_mocks, mcp_server
+    ):
+        sql = "SELECT ROUND(global_sales) AS s FROM video_game_sales"
+        async with Client(mcp_server) as client:
+            await client.call_tool(
+                "execute_sql", {"request": {"database_id": 1, "sql": sql}}
+            )
+
+        assert round_mocks.execute.call_args[0][0] == sql
+
+    @pytest.mark.asyncio
+    async def test_other_backends_are_unchanged(self, round_mocks, mcp_server):
+        """MySQL and others accept ROUND(double, int); their SQL is not touched."""
+        round_mocks.backend = "mysql"
+        round_mocks.db_engine_spec.engine = "mysql"
+        sql = "SELECT ROUND(SUM(global_sales), 2) AS s FROM video_game_sales"
+        async with Client(mcp_server) as client:
+            await client.call_tool(
+                "execute_sql", {"request": {"database_id": 1, "sql": sql}}
+            )
+
+        assert round_mocks.execute.call_args[0][0] == sql

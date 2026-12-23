@@ -4194,6 +4194,35 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
         else:
             super().cap_limit_value(limit, method)
 
+    def cast_round_arguments_to_numeric(self) -> bool:
+        """
+        Cast the value of every two-argument `ROUND` to `NUMERIC` inplace.
+
+        PostgreSQL only defines `ROUND(numeric, integer)`. There is no
+        `ROUND(double precision, integer)`, so `ROUND(SUM(float_col), 2)` fails
+        with "function round(double precision, integer) does not exist". The
+        cast keeps integer and numeric values exact and makes floating point
+        values valid. One-argument `ROUND` is defined for every numeric type
+        and is left as is, as is a value already cast to `NUMERIC`.
+
+        :returns: True if any `ROUND` was changed, False otherwise.
+        """
+        changed = False
+        for node in self._parsed.find_all(exp.Round):
+            value = node.this
+            if node.args.get("decimals") is None or value is None:
+                continue
+            if isinstance(value, exp.Cast) and value.to.is_type(
+                exp.DataType.Type.DECIMAL
+            ):
+                continue
+            node.set(
+                "this",
+                exp.Cast(this=value, to=exp.DataType.build(exp.DataType.Type.DECIMAL)),
+            )
+            changed = True
+        return changed
+
     def set_limit_value(
         self,
         limit: int,

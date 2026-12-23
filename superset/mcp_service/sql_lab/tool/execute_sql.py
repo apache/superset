@@ -58,7 +58,7 @@ from superset.mcp_service.utils.oauth2_utils import (
     OAUTH2_CONFIG_ERROR_MESSAGE,
 )
 from superset.mcp_service.utils.tool_errors import report_tool_error
-from superset.sql.parse import SQLScript
+from superset.sql.parse import SQLScript, SQLStatement
 
 logger = logging.getLogger(__name__)
 
@@ -108,6 +108,34 @@ async def _validate_non_destructive_sql(
             return _invalid_sql_response()
 
     return None
+
+
+def _cast_round_arguments_for_postgres(database: Any, sql: str) -> str:
+    """Return ``sql`` with ``ROUND(value, n)`` made valid on PostgreSQL.
+
+    PostgreSQL has no ``ROUND(double precision, integer)``, so a generated
+    ``ROUND(SUM(float_col), 2)`` fails there. Cast the value to ``NUMERIC``
+    on databases reached through the PostgreSQL driver, and leave the SQL
+    untouched everywhere else, when there is no two-argument ``ROUND``, or
+    when the SQL cannot be parsed (execution then reports the real error).
+
+    The SQL has already been authorized and checked for destructive
+    statements; this only wraps ``ROUND`` values in a cast, so it reads no
+    other tables and runs no other statements.
+    """
+    if getattr(database, "backend", None) != "postgresql":
+        return sql
+    if "round" not in sql.lower():
+        return sql
+    try:
+        script = SQLScript(sql, database.db_engine_spec.engine)
+    except SupersetParseError:
+        return sql
+    changed = False
+    for statement in script.statements:
+        if isinstance(statement, SQLStatement):
+            changed = statement.cast_round_arguments_to_numeric() or changed
+    return script.format() if changed else sql
 
 
 @tool(
@@ -228,8 +256,9 @@ async def execute_sql(request: ExecuteSqlRequest, ctx: Context) -> ExecuteSqlRes
         )
 
         # 4. Execute query
+        executable_sql = _cast_round_arguments_for_postgres(database, rendered_sql)
         with event_logger.log_context(action="mcp.execute_sql.query_execution"):
-            result = database.execute(rendered_sql, options)
+            result = database.execute(executable_sql, options)
 
         # 5. Convert to MCP response format
         with event_logger.log_context(action="mcp.execute_sql.response_conversion"):

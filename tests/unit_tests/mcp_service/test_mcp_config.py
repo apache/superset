@@ -185,6 +185,32 @@ def test_get_default_instructions_read_form_data_before_write() -> None:
     assert "Do NOT pass form_data back as config" in flat
 
 
+def test_get_default_instructions_ground_text_filter_values() -> None:
+    """Text filter values come from the column's real values, never a guess."""
+    instructions = get_default_instructions()
+
+    assert "To filter a chart or query on a text column" in instructions
+    assert "Do NOT\n   guess casing" in instructions
+    assert '"columns": ["<column>"], "metrics": ["count"]' in instructions
+    assert 'SELECT DISTINCT "<column>"' in instructions
+    assert "Use the returned value exactly as shown in the filter." in instructions
+
+
+def test_ground_text_filter_values_drops_disabled_lookup_tools() -> None:
+    """A disabled lookup tool is not offered for grounding filter values."""
+    instructions = get_default_instructions(
+        disabled_tools={"query_dataset", "execute_sql"}
+    )
+
+    assert "To filter a chart or query on a text column" in instructions
+    assert "query_dataset" not in instructions
+    assert "execute_sql" not in instructions
+    section = instructions.split("To filter a chart or query on a text column")[1]
+    section = section.split("To find your own")[0]
+    assert "metric" not in section
+    assert "2. Use the returned value exactly as shown" in section
+
+
 def test_get_default_instructions_copy_recipe_routes_semantic_views() -> None:
     """Copies retain the source family instead of rebuilding a generate config."""
     flat = " ".join(get_default_instructions().split())
