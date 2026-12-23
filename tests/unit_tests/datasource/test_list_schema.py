@@ -35,14 +35,21 @@ def _editor() -> SimpleNamespace:
 
 
 def test_dataset_list_schema_editors_match_dataset_api_columns() -> None:
-    """
-    ``editors`` carries the same sub-fields the dataset list API returns
-    (``editors.id``, ``editors.label``, ``editors.type``).
-    """
+    """``editors`` carries the same sub-fields the dataset list API returns."""
+    from superset.datasets.api import DatasetRestApi
+
+    prefix = "editors."
+    list_api_fields = {
+        column.removeprefix(prefix)
+        for column in DatasetRestApi.list_columns
+        if column.startswith(prefix)
+    }
     dataset = SimpleNamespace(id=7, editors=[_editor()])
 
     dumped = DatasetListSchema(only=("id", "editors")).dump(dataset)
 
+    assert list_api_fields == {"id", "label", "type"}
+    assert dumped["editors"][0].keys() == list_api_fields
     assert dumped == {
         "id": 7,
         "editors": [{"id": 1, "label": "Jane Doe", "type": 1}],
