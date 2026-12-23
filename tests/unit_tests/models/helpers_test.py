@@ -4429,6 +4429,112 @@ def test_series_limit_metric_filter_through_chart_query(
     assert result.df.to_dict("records") == [{"category": "B", "count": 9}]
 
 
+def test_series_limit_metric_filter_time_offset_keeps_main_series(
+    database: Database,
+) -> None:
+    """
+    A time comparison must rank the same series as the main query.
+
+    In the main window (January) ``count < 10`` excludes "A" (10), so the
+    series limit of 1 keeps "B" (9). The offset query built by
+    ``processing_time_offsets`` shifts the outer window to December but
+    leaves the inner (ranking) bounds on January, so its ranking subquery
+    already applies the metric filter over January and keeps "B". The
+    outer offset query must not then re-apply the same HAVING clause over
+    December, where "B" counts 12: that dropped the comparison series
+    entirely even though the main chart shows it.
+    """
+    import sqlite3
+
+    from superset.connectors.sqla.models import SqlaTable, SqlMetric, TableColumn
+
+    table = SqlaTable(
+        database=database,
+        schema=None,
+        table_name="series_limit_null_t",
+        columns=[
+            TableColumn(column_name="category", type="TEXT"),
+            TableColumn(column_name="ds", type="TIMESTAMP", is_dttm=True),
+        ],
+        metrics=[SqlMetric(metric_name="count", expression="COUNT(*)")],
+    )
+
+    def run(
+        *,
+        offset: bool,
+        group_others: bool = False,
+        series_limit: int = 1,
+        metric_filter: bool = True,
+        extras: dict[str, Any] | None = None,
+    ) -> set[tuple[Any, int]]:
+        # The offset clone shifts from/to to the comparison window and
+        # pins inner_from/inner_to to the main window, exactly as
+        # ``processing_time_offsets`` builds it.
+        window: dict[str, Any] = (
+            {
+                "from_dttm": datetime(2023, 12, 1),
+                "to_dttm": datetime(2024, 1, 1),
+                "inner_from_dttm": datetime(2024, 1, 1),
+                "inner_to_dttm": datetime(2024, 2, 1),
+            }
+            if offset
+            else {
+                "from_dttm": datetime(2024, 1, 1),
+                "to_dttm": datetime(2024, 2, 1),
+            }
+        )
+        sqla_query = table.get_sqla_query(
+            groupby=["category"],
+            metrics=["count"],
+            series_columns=["category"],
+            series_limit=series_limit,
+            group_others_when_limit_reached=group_others,
+            granularity="ds",
+            extras=extras or {},
+            is_timeseries=False,
+            filter=[{"col": "count", "op": "<", "val": 10}] if metric_filter else [],
+            **window,
+        )
+        sql = _compile(database, sqla_query)
+        connection = sqlite3.connect(":memory:")
+        connection.execute(
+            "CREATE TABLE series_limit_null_t (category TEXT, ds TIMESTAMP)"
+        )
+        connection.executemany(
+            "INSERT INTO series_limit_null_t VALUES (?, ?)",
+            # January (main): A=10, B=9, C=8. December (offset): A=1,
+            # B=12, C=8.
+            [("A", "2024-01-15 00:00:00")] * 10
+            + [("B", "2024-01-15 00:00:00")] * 9
+            + [("C", "2024-01-15 00:00:00")] * 8
+            + [("A", "2023-12-15 00:00:00")]
+            + [("B", "2023-12-15 00:00:00")] * 12
+            + [("C", "2023-12-15 00:00:00")] * 8,
+        )
+        return set(connection.execute(sql).fetchall())
+
+    assert run(offset=False) == {("B", 9)}
+    # The comparison series is the same "B", with its December value,
+    # even though that value does not pass the main window's filter.
+    assert run(offset=True) == {("B", 12)}
+    # With "Group remaining as Others" the regrouped offset query must
+    # not re-judge the filter either: "Others" is A + C in December.
+    assert run(offset=True, group_others=True) == {("B", 12), ("Others", 9)}
+    # Without a metric filter the offset ranking is unchanged: "A" is the
+    # top January series, shown with its December value.
+    assert run(offset=True, metric_filter=False) == {("A", 1)}
+    # The free-text ``extras.having`` is never pushed into the ranking, so
+    # it still filters the outer offset query even when the metric filter
+    # is judged only in the ranking.
+    assert run(offset=True, extras={"having": "COUNT(*) < 10"}) == set()
+    assert run(
+        offset=True,
+        series_limit=2,
+        metric_filter=False,
+        extras={"having": "COUNT(*) < 10"},
+    ) == {("A", 1)}
+
+
 def test_series_limit_join_keeps_plain_equality(database: Database) -> None:
     """
     The ranking subquery must not be joined with IS NOT DISTINCT FROM:
