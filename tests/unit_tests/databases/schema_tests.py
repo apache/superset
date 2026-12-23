@@ -1534,6 +1534,67 @@ def test_import_schema_asks_for_masks_an_existing_db_cannot_reveal(
     assert "$.embedded_credentials.password" in messages
 
 
+@pytest.mark.parametrize(
+    "changed_field, stored_secret, expect_prompt",
+    [
+        (None, "stored-secret", False),
+        ("authorization_request_uri", "stored-secret", True),
+        ("token_request_uri", "stored-secret", True),
+        ("redirect_uri", "stored-secret", True),
+        ("token_request_uri", "", False),
+    ],
+)
+def test_import_schema_asks_for_oauth2_secret_when_an_endpoint_changes(
+    mocker: MockerFixture,
+    changed_field: Optional[str],
+    stored_secret: str,
+    expect_prompt: bool,
+) -> None:
+    """
+    Overwriting a connection asks for the OAuth2 client secret when the bundle
+    changes an OAuth2 endpoint, as the update API requires a new secret then.
+    """
+    from superset.databases.schemas import ImportV1DatabaseSchema
+    from superset.db_engine_specs.sqlite import SqliteEngineSpec
+
+    client: dict[str, str] = {
+        "id": "client",
+        "secret": stored_secret,
+        "authorization_request_uri": "https://idp.example.com/authorize",
+        "token_request_uri": "https://idp.example.com/token",
+        "redirect_uri": "https://superset.example.com/api/v1/database/oauth2/",
+    }
+    incoming: dict[str, str] = {**client, "secret": "XXXXXXXXXX"}
+    if changed_field:
+        incoming[changed_field] = "https://other.example.com/x"
+    existing = mocker.MagicMock()
+    existing.db_engine_spec = SqliteEngineSpec
+    existing.sqlalchemy_uri = "sqlite://"
+    existing.extra = "{}"
+    existing.encrypted_extra = json.dumps({"oauth2_client_info": client})
+    mock_session = mocker.patch("superset.databases.schemas.db.session")
+    mock_session.query.return_value.filter_by.return_value.first.return_value = existing
+    mocker.patch(
+        "superset.databases.schemas.security_manager.can_access", return_value=True
+    )
+
+    payload: dict[str, Any] = {
+        "database_name": "existing",
+        "sqlalchemy_uri": "sqlite://",
+        "uuid": "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee",
+        "masked_encrypted_extra": json.dumps({"oauth2_client_info": incoming}),
+        "extra": {},
+        "version": "1.0.0",
+    }
+
+    if not expect_prompt:
+        ImportV1DatabaseSchema().load(payload)
+        return
+    with pytest.raises(ValidationError) as excinfo:
+        ImportV1DatabaseSchema().load(payload)
+    assert "$.oauth2_client_info.secret" in str(excinfo.value.messages)
+
+
 def _stored_connection(
     mocker: MockerFixture,
     *,
