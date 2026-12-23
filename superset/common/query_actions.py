@@ -313,22 +313,27 @@ def _prepare_samples_query(
     return query_obj
 
 
+def validate_drill_detail_query(
+    query_context: QueryContext,
+    query_obj: QueryObject,
+) -> None:
+    """Refuse drill to detail for a source that does not support it."""
+    if not getattr(
+        _get_datasource(query_context, query_obj), "supports_drill_to_detail", True
+    ):
+        raise QueryObjectValidationError(
+            _("Drill to detail is not available for this datasource type.")
+        )
+
+
 def _prepare_drill_detail_query(
     query_context: QueryContext,
     query_obj: QueryObject,
 ) -> QueryObject:
     # todo(yongjie): Remove this function,
     #  when determining whether samples should be applied to the time filter.
-    datasource = _get_datasource(query_context, query_obj)
-    # Refuse for datasource types that don't model raw rows (e.g. semantic
-    # views). Mirrors the ``supports_samples`` gate on the ``/samples``
-    # endpoint so drill-detail is hard-blocked on the backend, not just
-    # hidden in the frontend menu. Defaults to ``True`` for any datasource
-    # class that doesn't explicitly opt out.
-    if not getattr(datasource, "supports_drill_to_detail", True):
-        raise QueryObjectValidationError(
-            _("Drill to detail is not available for this datasource type.")
-        )
+    validate_drill_detail_query(query_context, query_obj)
+    datasource: Explorable = _get_datasource(query_context, query_obj)
     query_obj = copy.copy(query_obj)
     query_obj.is_timeseries = False
     query_obj.metrics = None

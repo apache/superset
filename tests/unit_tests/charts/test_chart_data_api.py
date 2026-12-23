@@ -1096,15 +1096,28 @@ def test_get_data_response_returns_400_for_query_object_validation_error(
 
 
 @pytest.mark.parametrize("forced_async", [False, True])
-def test_samples_refused_before_totals_or_async_submission(
-    app: SupersetApp, forced_async: bool
+@pytest.mark.parametrize(
+    ("result_type", "message"),
+    [
+        (
+            ChartDataResultType.SAMPLES,
+            "Samples are not available for this datasource type.",
+        ),
+        (
+            ChartDataResultType.DRILL_DETAIL,
+            "Drill to detail is not available for this datasource type.",
+        ),
+    ],
+)
+def test_raw_rows_refused_before_totals_or_async_submission(
+    app: SupersetApp, forced_async: bool, result_type: ChartDataResultType, message: str
 ) -> None:
-    """Validate sample capabilities before either execution path starts."""
+    """Validate raw-row capabilities before either execution path starts."""
     queries: list[QueryObject] = [
         QueryObject(
             columns=["region"],
             metrics=["count"],
-            result_type=ChartDataResultType.SAMPLES,
+            result_type=result_type,
             post_processing=[{"operation": "contribution"}],
         ),
         QueryObject(columns=[], metrics=["count"]),
@@ -1114,9 +1127,7 @@ def test_samples_refused_before_totals_or_async_submission(
         queries=queries,
         slice_=None,
         form_data=None,
-        result_type=(
-            ChartDataResultType.FULL if forced_async else ChartDataResultType.SAMPLES
-        ),
+        result_type=(ChartDataResultType.FULL if forced_async else result_type),
         result_format=ChartDataResultFormat.JSON,
         cache_values={"queries": [{}, {}]},
     )
@@ -1144,9 +1155,7 @@ def test_samples_refused_before_totals_or_async_submission(
         response: Response = inspect.unwrap(ChartDataRestApi.data)(api)
 
     assert response.status_code == 400
-    assert response.json == {
-        "message": "Samples are not available for this datasource type."
-    }
+    assert response.json == {"message": message}
     access.assert_called_once_with()
     totals.assert_not_called()
     submit.assert_not_called()
