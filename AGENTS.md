@@ -146,6 +146,7 @@ superset/
 - **Avoid time-specific language** - Don't use words like "now", "currently", "today" in code comments as they become outdated
 - **Write timeless comments** - Comments should remain accurate regardless of when they're read
 - **No internal ticket references in code** - Don't put IDs from trackers outside this repo (internal ticket numbers, error-monitoring issue IDs, etc.) in code, comments, tests or docs. If context is needed, link an apache/superset issue or PR (`#12345`) or describe the problem in plain words. Issues and PR discussion are fine; keep them out of PR descriptions, which become squash commit messages. A pre-commit hook enforces the common patterns.
+- **Reviewing comments** - Remove narration the adjacent code makes clear. Preserve the reason for unusual fixtures, ordering constraints, and failure handling. When replacing an explanation with a test reference, check that the assertions exercise the stated behavior.
 - **Architecture decisions** - See the [decision index](docs/decisions/README.md). For durable design choices, state the invariant next to the code and link directly to its decision record.
 
 ## Documentation Requirements

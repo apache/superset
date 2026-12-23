@@ -34,7 +34,14 @@ def _create_canvas_draft_impl(canvas_id: int | str) -> dict[str, Any]:
         if (result := error_result(ex)) is None:
             raise
         return result
-    return {"token": draft.token, **describe(draft, include_definition=False)}
+    result = {"token": draft.token, **describe(draft, include_definition=False)}
+    if draft.resumed:
+        result["resumed"] = True
+    if draft.dropped:
+        result["dropped"] = draft.dropped
+    if draft.unchecked:
+        result["unchecked"] = True
+    return result
 
 
 @tool(
@@ -55,5 +62,11 @@ def create_canvas_draft(canvas_id: int | str) -> CanvasDraftResponse:
     its review URL. Edit with ``apply_canvas_draft_ops``. Publish with
     ``commit_canvas_draft``, if available; otherwise the user publishes in the
     UI.
+
+    If the user already has a draft of the canvas open, that draft is returned
+    (``resumed``), carried onto the latest canvas if it moved on; ``dropped``
+    lists its changes that no longer apply, and ``unchecked`` says the carry
+    could not be checked against what was published since. Tell the user
+    about all three.
     """
     return CanvasDraftResponse.model_validate(_create_canvas_draft_impl(canvas_id))
