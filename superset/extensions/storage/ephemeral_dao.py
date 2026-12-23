@@ -21,8 +21,10 @@ import base64
 import hashlib
 import logging
 import math
+import pickle
+import threading
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from typing import Any
 
@@ -50,6 +52,7 @@ from superset.extensions.storage.utils import (
     get_current_user_id,
     KEY_PREFIX,
 )
+from superset.key_value.exceptions import KeyValueCodecDecodeException
 
 logger = logging.getLogger(__name__)
 
@@ -171,6 +174,68 @@ def _now() -> float:
     return time.time()
 
 
+#: Each process logs a given limit warning at most once per extension in this
+#: many seconds, so a client that keeps retrying doesn't flood the log.
+LIMIT_WARNING_INTERVAL_SECONDS = 60
+
+#: When this process last logged each (extension id, message) limit warning.
+_limit_warnings: dict[tuple[str, str], float] = {}
+_limit_warnings_lock = threading.Lock()
+
+
+def _warn_limit(extension_id: str, message: str, *args: Any) -> None:
+    """Log a warning about an extension's shared key limit, unless this
+    process logged the same one for it within the interval.
+
+    :param message: Log format string whose first argument is the extension
+        id, followed by `args`.
+    """
+    now = time.monotonic()
+    warning = (extension_id, message)
+    with _limit_warnings_lock:
+        last = _limit_warnings.get(warning)
+        if last is not None and now - last < LIMIT_WARNING_INTERVAL_SECONDS:
+            return
+        _limit_warnings[warning] = now
+    logger.warning(message, extension_id, *args)
+
+
+#: What a cache's codec raises for bytes another codec wrote. `pickle` can
+#: raise nearly any of these on bytes that aren't a pickle. Backend errors
+#: (SQLAlchemy, Redis) aren't among them.
+_DECODE_ERRORS = (
+    KeyValueCodecDecodeException,
+    pickle.UnpicklingError,
+    AttributeError,
+    EOFError,
+    ImportError,
+    LookupError,
+    TypeError,
+    ValueError,
+)
+
+
+def _get_decodable(cache_key: str) -> tuple[Any, bool]:
+    """Read a cache entry, logging one the cache can't decode instead of
+    raising. That happens when an operator changes the cache's `CODEC` while
+    older entries are still live.
+
+    :returns: (value, undecodable); the value is None for a missing or
+        undecodable entry.
+    """
+    try:
+        return cache_manager.extension_ephemeral_state_cache.get(cache_key), False
+    except _DECODE_ERRORS as ex:
+        # Not the traceback or message, which can quote the stored value.
+        logger.warning(
+            "Treating ephemeral cache entry %s as missing: the cache can't "
+            "decode it (%s)",
+            cache_key,
+            type(ex).__name__,
+        )
+        return None, True
+
+
 def _configured_rest_shared_keys() -> Any:
     """MAX_REST_SHARED_KEYS as configured, unchecked."""
     return _get_ephemeral_config().get(
@@ -220,8 +285,9 @@ def _rest_shared_index(extension_id: str) -> Iterator[dict[str, float]]:
     that time, so the count is normally an upper bound. If the cache evicts
     the index itself, counting starts over while the stored values live on:
     each is counted again only when the frontend next updates it, so until
-    then the count can be too low. The index is written back when the block
-    changes it and exits without raising.
+    then the count can be too low. An index the cache can't decode counts as
+    evicted and is replaced or deleted. The index is written back when the
+    block changes it and exits without raising.
     """
     with DistributedLock(
         namespace="extension_ephemeral_shared_index",
@@ -231,15 +297,21 @@ def _rest_shared_index(extension_id: str) -> Iterator[dict[str, float]]:
         cache = cache_manager.extension_ephemeral_state_cache
         index_key = _rest_index_key(extension_id)
         now = _now()
-        stored = cache.get(index_key) or {}
-        index = {name: exp for name, exp in stored.items() if exp > now}
+        stored, undecodable = _get_decodable(index_key)
+        index = {name: exp for name, exp in (stored or {}).items() if exp > now}
         loaded = dict(index)
         yield index
-        if index == loaded:
+        if index == loaded and not undecodable:
             return
         if index:
             timeout = max(1, math.ceil(max(index.values()) - now))
-            cache.set(index_key, index, timeout=timeout)
+            # Some backends report a failed write by returning False.
+            if cache.set(index_key, index, timeout=timeout) is False:
+                _warn_limit(
+                    extension_id,
+                    "The cache refused the shared key index of extension %s, so "
+                    "its MAX_REST_SHARED_KEYS count can be too low",
+                )
         else:
             cache.delete(index_key)
 
@@ -247,10 +319,10 @@ def _rest_shared_index(extension_id: str) -> Iterator[dict[str, float]]:
 def _clear_rest_index(extension_id: str) -> None:
     """Drop the index while the limit is off, so turning it back on starts a
     fresh count."""
-    cache = cache_manager.extension_ephemeral_state_cache
     index_key = _rest_index_key(extension_id)
-    if cache.get(index_key) is not None:
-        cache.delete(index_key)
+    index, undecodable = _get_decodable(index_key)
+    if index is not None or undecodable:
+        cache_manager.extension_ephemeral_state_cache.delete(index_key)
 
 
 def _record_rest_write(
@@ -285,28 +357,49 @@ def _record_rest_write(
         return
     entry = _index_entry(key)
     with _rest_shared_index(extension_id) as index:
-        if not update and entry not in index and len(index) >= limit:
-            logger.warning(
-                "Extension %s reached MAX_REST_SHARED_KEYS (%d)", extension_id, limit
+        if entry not in index and len(index) >= limit:
+            if not update:
+                _warn_limit(
+                    extension_id,
+                    "Extension %s reached MAX_REST_SHARED_KEYS (%d)",
+                    limit,
+                )
+                raise ExtensionEphemeralKeyLimitReached(extension_id, limit)
+            _warn_limit(
+                extension_id,
+                "Extension %s went past MAX_REST_SHARED_KEYS (%d): an update of "
+                "an existing key took its slot again",
+                limit,
             )
-            raise ExtensionEphemeralKeyLimitReached(extension_id, limit)
         if record:
             index[entry] = max(index.get(entry, 0.0), _now() + ttl)
 
 
-def _forget_rest_key(extension_id: str, key: str) -> None:
-    """Free a key's slot, if it has one, after a REST delete, a backend
-    delete of a REST-created or missing key, or a backend overwrite of a
-    REST-created key.
+@contextmanager
+def _freeing_rest_key(extension_id: str, key: str) -> Iterator[Callable[[], Any]]:
+    """Hold the index lock around a write that frees a key's slot, and yield
+    the function that frees it.
+
+    The lock comes before the write, so when it is held, the retry (see
+    `ExtensionEphemeralDAO.set`) still finds the key REST-created. The block
+    calls the function once its write has succeeded; a slot it doesn't free
+    stays counted.
 
     Reads the limit unchecked: backend writes aren't limited, so an invalid
     value doesn't stop them, and REST requests have checked it by now.
     """
     if _configured_rest_shared_keys() is None:
-        _clear_rest_index(extension_id)
+        yield lambda: _clear_rest_index(extension_id)
         return
     with _rest_shared_index(extension_id) as index:
-        index.pop(_index_entry(key), None)
+        yield lambda: index.pop(_index_entry(key), None)
+
+
+def _forget_rest_key(extension_id: str, key: str) -> None:
+    """Free a key's slot, if it has one, after a REST delete or a backend
+    delete of a REST-created or missing key."""
+    with _freeing_rest_key(extension_id, key) as free_slot:
+        free_slot()
 
 
 def _envelope_access(envelope: dict[str, Any]) -> str:
@@ -356,11 +449,16 @@ class ExtensionEphemeralDAO:
     Freeing a slot takes the extension-wide index lock, so a backend `set`
     of a REST-created key, or a backend `delete` of a REST-created or missing
     one, can, like a REST write, wait out the backoff (about 12.7s) under
-    contention and raise `AcquireDistributedLockFailedException`. The value is
-    written or deleted before the slot is freed, so a call that fails there
-    has taken effect. Deleting again frees the slot, but setting again finds
-    nothing REST-created to free: the slot then stays counted until its TTL
-    runs out.
+    contention and raise `AcquireDistributedLockFailedException`. A `set` takes
+    that lock before it writes, so one that raises has written nothing. A
+    `delete` takes it after deleting, so one that raises has deleted the
+    value; deleting again frees the slot. If the cache reports that the write
+    or delete failed, the slot stays counted.
+
+    A backend `set` or `delete` of a shared entry the cache can't decode logs
+    it and treats the entry as missing, so the backend can always replace or
+    remove it. REST requests raise instead, since the entry's
+    `frontend_access` can't be read.
     """
 
     @staticmethod
@@ -453,7 +551,11 @@ class ExtensionEphemeralDAO:
         cache_key = ExtensionEphemeralDAO._cache_key(extension_id, key, shared)
         cache = cache_manager.extension_ephemeral_state_cache
         with _shared_key_lock(extension_id, key, shared):
-            existing = cache.get(cache_key) if shared else None
+            existing = None
+            if shared:
+                existing = (
+                    cache.get(cache_key) if from_rest else _get_decodable(cache_key)[0]
+                )
             current = None
             if from_rest and existing is not None:
                 current = _envelope_access(existing)
@@ -469,13 +571,16 @@ class ExtensionEphemeralDAO:
                 "frontend_access": access,
             }
             rest_created = existing is not None and _rest_created(existing)
-            if from_rest and (existing is None or rest_created):
+            if from_rest and shared and (existing is None or rest_created):
                 _record_rest_write(extension_id, key, ttl, limit, update=rest_created)
                 envelope["rest_created"] = True
-            cache.set(cache_key, envelope, timeout=ttl)
-            # After the write, so a failed overwrite leaves the value counted.
-            if not from_rest and rest_created:
-                _forget_rest_key(extension_id, key)
+            if from_rest or not rest_created:
+                cache.set(cache_key, envelope, timeout=ttl)
+                return
+            with _freeing_rest_key(extension_id, key) as free_slot:
+                # False means the REST-created value may still be stored.
+                if cache.set(cache_key, envelope, timeout=ttl) is not False:
+                    free_slot()
 
     @staticmethod
     @backoff.on_exception(
@@ -508,15 +613,21 @@ class ExtensionEphemeralDAO:
             if not shared:
                 cache.delete(cache_key)
                 return
-            existing = cache.get(cache_key)
+            undecodable = False
+            if from_rest:
+                existing = cache.get(cache_key)
+            else:
+                existing, undecodable = _get_decodable(cache_key)
             if (
                 from_rest
                 and existing is not None
                 and not check_delete(_envelope_access(existing), from_rest)
             ):
                 return
-            if existing is not None:
-                cache.delete(cache_key)
+            if existing is not None or undecodable:
+                # False means the value may still be stored, so it stays counted.
+                if cache.delete(cache_key) is False:
+                    return
             # A missing entry may be one the cache evicted while its slot was
             # still counted, so its slot is freed too.
             if from_rest or existing is None or _rest_created(existing):
