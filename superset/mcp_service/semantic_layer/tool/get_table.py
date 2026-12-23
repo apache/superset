@@ -83,6 +83,7 @@ from superset.semantic_layers.exceptions import (
     SemanticLayerConfigurationError,
 )
 from superset.utils import json
+from superset.utils.date_parser import is_no_time_range
 
 if TYPE_CHECKING:
     from superset.semantic_layers.models import SemanticView
@@ -379,11 +380,13 @@ def _validate_explicit_grains(
     return None
 
 
-def _time_range_error(problem: str) -> SemanticLayerError:
+def _time_range_error(
+    problem: str, error_code: str = SemanticQueryErrorCode.INVALID_QUERY.value
+) -> SemanticLayerError:
     return SemanticLayerError.create(
         error=f"A time range (time_range or start_date/end_date) was {problem}",
         error_type="ValidationError",
-        error_code=SemanticQueryErrorCode.INVALID_QUERY.value,
+        error_code=error_code,
     )
 
 
@@ -419,15 +422,11 @@ def _default_time_column(
     if len(reachable) == 1:
         return reachable[0]
     if not reachable:
-        return SemanticLayerError.create(
-            error=(
-                "A time range (time_range or start_date/end_date) was "
-                f"provided, but no temporal dimension on view '{display_name}' "
-                f"can be reached from the selected metric(s) {sorted(metrics)}. "
-                "Remove the time range, or call get_compatible_dimensions for "
-                "the valid combinations."
-            ),
-            error_type="ValidationError",
+        return _time_range_error(
+            f"provided, but no temporal dimension on view '{display_name}' "
+            f"can be reached from the selected metric(s) {sorted(metrics)}. "
+            "Remove the time range, or call get_compatible_dimensions for "
+            "the valid combinations.",
             # The code the query path reports for the same refusal.
             error_code=UnrelatedFieldsError.code,
         )
@@ -496,7 +495,12 @@ def _resolve_external_view_metadata(
             return error
         # time_column controls both filtering and the grain axis in the mapper.
         time_col = grain_column
-    if request.time_column is None and request.time_range:
+    # "No filter" restricts nothing, so it needs no time dimension.
+    if (
+        request.time_column is None
+        and request.time_range
+        and not is_no_time_range(request.time_range)
+    ):
         default_or_error: str | SemanticLayerError = time_col or (
             _default_time_column(
                 view,

@@ -33,7 +33,8 @@ assists people when migrating to a new version.
   several such dimensions and no default now gets a `ValidationError` with
   `error_code="INVALID_QUERY"` that lists them; set `time_column`. When the
   metrics can reach no temporal dimension, the refusal reports
-  `error_code="UNRELATED_FIELDS"`.
+  `error_code="UNRELATED_FIELDS"`. `time_range="No filter"` filters nothing and
+  is not applied to any dimension.
 - [47012](https://github.com/apache/superset/pull/47012): Custom dashboard CSS
   can no longer reference absolute or protocol-relative URLs (`url(https://...)`,
   `url(//...)`, or a string URL inside `image-set(...)`), matching the existing

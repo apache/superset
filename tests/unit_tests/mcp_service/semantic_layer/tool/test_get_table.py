@@ -4098,6 +4098,53 @@ def test_time_range_without_time_column_refuses_an_ambiguous_choice(
     assert "time_column" in resolved.error
 
 
+@pytest.mark.parametrize("view_shape", ["ambiguous", "unreachable", "default"])
+def test_no_filter_time_range_without_time_column_is_not_inferred(
+    temporal_view: MagicMock, view_shape: str
+) -> None:
+    """``time_range="No filter"`` filters nothing, so no time dimension is
+    chosen for it: it is neither refused nor reported as applied."""
+    _add_temporal_dimension(temporal_view, "first_order_date")
+    if view_shape == "unreachable":
+        temporal_view.get_compatible_dimension_metadata.side_effect = None
+        temporal_view.get_compatible_dimension_metadata.return_value = {
+            Dimension("country_name", "country_name", pa.string()),
+        }
+    if view_shape == "default":
+        temporal_view.main_dttm_col = "metric_time"
+    request: GetTableRequest = GetTableRequest(
+        view_id=5, metrics=["bookings"], time_range="No filter"
+    )
+    resolved: Any = get_table_module._resolve_external_view(request)
+    assert not isinstance(resolved, SemanticLayerError)
+    assert resolved.time_col is None
+    assert resolved.warnings == []
+    query: dict[str, Any] = get_table_module._build_query_dict(
+        request, resolved.time_col, resolved.grain_column
+    )
+    assert "granularity" not in query
+    assert all(f["op"] != "TEMPORAL_RANGE" for f in query["filters"])
+
+
+def test_localized_no_filter_time_range_is_not_inferred(
+    temporal_view: MagicMock,
+) -> None:
+    """The request locale's spelling of "No filter" is treated the same way."""
+    _add_temporal_dimension(temporal_view, "first_order_date")
+
+    def translate(text: str) -> str:
+        return "Aucun filtre" if text == "No filter" else text
+
+    with patch("superset.utils.date_parser._", side_effect=translate):
+        request: GetTableRequest = GetTableRequest(
+            view_id=5, metrics=["bookings"], time_range="Aucun filtre"
+        )
+        resolved: Any = get_table_module._resolve_external_view(request)
+    assert not isinstance(resolved, SemanticLayerError)
+    assert resolved.time_col is None
+    assert resolved.warnings == []
+
+
 @pytest.mark.parametrize("time_grain", [None, "P1M"])
 def test_time_range_without_time_column_follows_the_selected_dimension(
     temporal_view: MagicMock, time_grain: str | None
