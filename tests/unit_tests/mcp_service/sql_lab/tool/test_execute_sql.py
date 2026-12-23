@@ -1460,6 +1460,43 @@ class TestExecuteSqlOAuth2:
             assert data["error_type"] == "OAUTH2_REDIRECT_ERROR"
 
 
+class TestExecuteSqlDatabaseErrors:
+    """Tests for query-shaped DB errors raised directly out of Database.execute()."""
+
+    @patch("superset.security_manager")
+    @patch("superset.db")
+    @pytest.mark.asyncio
+    async def test_execute_sql_sqlalchemy_error_returns_typed_response(
+        self, mock_db, mock_security_manager, mcp_server
+    ):
+        """A SQLAlchemyError escaping Database.execute() should come back as a
+        normal error response rather than propagating as an unhandled
+        exception."""
+        from sqlalchemy.exc import ProgrammingError
+
+        mock_database = _mock_database()
+        mock_database.execute.side_effect = ProgrammingError(
+            'column "is_active" does not exist', None, Exception("orig")
+        )
+        mock_db.session.query.return_value.filter_by.return_value.first.return_value = (
+            mock_database
+        )
+
+        request = {
+            "database_id": 1,
+            "sql": "SELECT is_active FROM some_table",
+            "limit": 100,
+        }
+
+        async with Client(mcp_server) as client:
+            result = await client.call_tool("execute_sql", {"request": request})
+
+            data = result.structured_content
+            assert data["success"] is False
+            assert data["error"]
+            assert data["error_type"]
+
+
 class TestColumnInfoIsNullable:
     """Tests for ColumnInfo.is_nullable coercion (Athena returns 'UNKNOWN')."""
 
