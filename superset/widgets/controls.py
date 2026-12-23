@@ -54,6 +54,7 @@ from superset.widgets.format_validation import (
     markdown_bound,
     previous_value,
     validate_markdown_formats,
+    validate_native_formats,
     validate_template_formats,
 )
 
@@ -632,6 +633,15 @@ class EchartsChrome(BaseModel):
             )
         return value
 
+    @field_validator("x_axis_format", "y_axis_format")
+    @classmethod
+    def _valid_axis_formats(cls, value: str, info: ValidationInfo) -> str:
+        """Apply the native-template rules to the structured axis formats."""
+        if format_rules_apply(info) and info.field_name:
+            alias = cls.model_fields[info.field_name].alias or info.field_name
+            validate_native_formats(value, previous_value(info, "chrome", alias))
+        return value
+
     title_text: str = Field(
         default="",
         alias="titleText",
@@ -770,7 +780,9 @@ class EchartsControls(BaseModel):
                 f"cannot carry; {FUNCTION_ALTERNATIVES}"
             )
         if format_rules_apply(info):
-            validate_template_formats(options, previous_value(info, "echartsOptions"))
+            previous = previous_value(info, "echartsOptions")
+            validate_template_formats(options, previous)
+            validate_native_formats(options, previous)
         return options
 
     data_binding: DataBinding = Field(

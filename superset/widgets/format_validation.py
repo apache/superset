@@ -58,6 +58,8 @@ TEMPLATE_HELPERS = frozenset({"formatNumber", "formatDate", "default"})
 BUILTIN_HELPERS = frozenset({"if", "unless", "each", "with", "lookup", "log"})
 HELPER_NAME = re.compile(r"[A-Za-z_][\w-]*")
 NAMED_ARGUMENT = re.compile(r"[^=\s]+=")
+# Two literal dollar signs right before a value the template fills in.
+DOUBLED_DOLLAR = re.compile(r"\$\$(?=\{)")
 # What each registered helper reads; it ignores anything more.
 HELPER_ARGUMENTS = {
     "formatNumber": "a value and a format",
@@ -301,16 +303,89 @@ def template_strings(
             yield from template_strings(item, (*path, index))
 
 
+def native_templates(
+    value: object, path: tuple[str | int, ...] = ()
+) -> Iterator[tuple[tuple[str | int, ...], str]]:
+    """Find native ECharts template strings: the string ``formatter`` values."""
+    if isinstance(value, dict):
+        for key, item in value.items():
+            if key == "formatter" and isinstance(item, str):
+                yield (*path, key), item
+            else:
+                yield from native_templates(item, (*path, key))
+    elif isinstance(value, list):
+        for index, item in enumerate(value):
+            yield from native_templates(item, (*path, index))
+
+
 def _error(path: tuple[str | int, ...], message: str) -> InitErrorDetails:
     """Attach a diagnostic to the property containing the format argument."""
     return {"type": PydanticCustomError("widget_format", message), "loc": path}
 
 
+def _format_errors(source: str) -> list[str]:
+    """Malformed literal formats, then arguments helpers ignore, one per expression."""
+    messages: list[str] = []
+    refused: set[int] = set()
+    for argument in format_arguments(source):
+        spec = argument.format
+        if argument.helper == "formatNumber" and not is_valid_d3_format(spec):
+            refused.add(argument.start)
+            messages.append(
+                f"Invalid d3 number format {spec!r}; use a d3-format "
+                "specifier such as ',.2f' or '$,.2s', or a supported "
+                "named format."
+            )
+        elif argument.helper == "formatDate" and not is_valid_d3_time_format(spec):
+            refused.add(argument.start)
+            messages.append(
+                f"Invalid date format {spec!r}: formatDate requires a "
+                "d3-time-format % directive (for example '%b %Y') or "
+                "a registered named format such as 'smart_date'. "
+                "Put constant text outside formatDate."
+            )
+    for call, ignored in ignored_arguments(source):
+        if call.start in refused:
+            continue
+        refused.add(call.start)
+        messages.append(
+            f"{call.name} takes {HELPER_ARGUMENTS[call.name]}; it ignores "
+            f"{ignored}, so the value is drawn as if it were not there."
+            + (
+                " To show thousands or millions, use a d3 format that "
+                "scales, such as '$,.3s' ($1.23M)."
+                if call.name == "formatNumber"
+                else ""
+            )
+        )
+    return messages
+
+
+def template_errors(source: str) -> list[str]:
+    """Why a template would not draw as its author wrote it, if it would not."""
+    messages = [
+        f"Unknown template helper {name!r}: a template can call "
+        "formatNumber, formatDate and default, and the Handlebars "
+        "built-ins (if, unless, each, with, lookup). Any other "
+        "helper draws its error instead of the value. To scale a "
+        "number, use a d3 format such as '$,.3s' ($1.23M)."
+        for name in unknown_helpers(source)
+    ]
+    if any(
+        source[start - 2 : start] == "$$" for start, _ in template_expressions(source)
+    ):
+        messages.append(
+            "'$$' before a {{...}} value draws two dollar signs "
+            "($$10M): write one '$', or use a currency format such as "
+            "'$,.3s' with no literal dollar."
+        )
+    return messages + _format_errors(source)
+
+
 def validate_template_formats(
     value: str | dict[str, Any], previous: object = MISSING
 ) -> None:
-    """Reject unknown helpers, arguments helpers ignore, malformed literal number
-    formats and constant date-helper formats."""
+    """Reject the changed templates ``template_errors`` finds a problem in."""
     templates = [((), value)] if isinstance(value, str) else template_strings(value)
     old: dict[tuple[str | int, ...], object] = (
         {(): previous}
@@ -319,62 +394,35 @@ def validate_template_formats(
     )
     # A saved source is unchanged wherever it moved, e.g. after a series insert.
     unchanged = {source for source in old.values() if isinstance(source, str)}
-    errors: list[InitErrorDetails] = []
-    for path, source in templates:
-        if source in unchanged:
-            continue
-        for name in unknown_helpers(source):
-            errors.append(
-                _error(
-                    path,
-                    f"Unknown template helper {name!r}: a template can call "
-                    "formatNumber, formatDate and default, and the Handlebars "
-                    "built-ins (if, unless, each, with, lookup). Any other "
-                    "helper draws its error instead of the value. To scale a "
-                    "number, use a d3 format such as '$,.3s' ($1.23M).",
-                )
-            )
-        refused: set[int] = set()
-        for argument in format_arguments(source):
-            spec = argument.format
-            if argument.helper == "formatNumber" and not is_valid_d3_format(spec):
-                refused.add(argument.start)
-                errors.append(
-                    _error(
-                        path,
-                        f"Invalid d3 number format {spec!r}; use a d3-format "
-                        "specifier such as ',.2f' or '$,.2s', or a supported "
-                        "named format.",
-                    )
-                )
-            elif argument.helper == "formatDate" and not is_valid_d3_time_format(spec):
-                refused.add(argument.start)
-                errors.append(
-                    _error(
-                        path,
-                        f"Invalid date format {spec!r}: formatDate requires a "
-                        "d3-time-format % directive (for example '%b %Y') or "
-                        "a registered named format such as 'smart_date'. "
-                        "Put constant text outside formatDate.",
-                    )
-                )
-        for call, ignored in ignored_arguments(source):
-            if call.start in refused:
-                continue
-            refused.add(call.start)
-            errors.append(
-                _error(
-                    path,
-                    f"{call.name} takes {HELPER_ARGUMENTS[call.name]}; it ignores "
-                    f"{ignored}, so the value is drawn as if it were not there."
-                    + (
-                        " To show thousands or millions, use a d3 format that "
-                        "scales, such as '$,.3s' ($1.23M)."
-                        if call.name == "formatNumber"
-                        else ""
-                    ),
-                )
-            )
+    errors = [
+        _error(path, message)
+        for path, source in templates
+        if source not in unchanged
+        for message in template_errors(source)
+    ]
+    if errors:
+        raise ValidationError.from_exception_data("Widget template formats", errors)
+
+
+def validate_native_formats(
+    value: str | dict[str, Any], previous: object = MISSING
+) -> None:
+    """Reject native ECharts templates that draw two dollar signs before a value."""
+    templates = [((), value)] if isinstance(value, str) else native_templates(value)
+    unchanged = (
+        {previous}
+        if isinstance(previous, str)
+        else {source for _, source in native_templates(previous)}
+    )
+    errors = [
+        _error(
+            path,
+            "'$$' before {value} draws two dollar signs ($$10M): the template "
+            "fills in {value} alone, so write '${value}' for one.",
+        )
+        for path, source in templates
+        if source not in unchanged and DOUBLED_DOLLAR.search(source)
+    ]
     if errors:
         raise ValidationError.from_exception_data("Widget template formats", errors)
 

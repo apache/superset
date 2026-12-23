@@ -43,7 +43,9 @@ assists people when migrating to a new version.
   drew `Missing helper: "…"` in place of the value. So is a call passing an
   argument the helper ignores, such as `scale=`: `formatNumber` takes a value
   and a format, and drew `{{formatNumber value '$,.0f' scale=0.001}}K` as
-  `$1,000,000K`.
+  `$1,000,000K`. Two literal dollar signs right before a value are rejected in
+  changed `chrome.xAxisFormat`/`chrome.yAxisFormat`, native ECharts `formatter`
+  strings and templates: `$${value}` drew `$$10M`; write `${value}`.
 - [47805](https://github.com/apache/superset/pull/47805): An overwrite import
   that changes a database's OAuth2 endpoints (authorization request, token
   request or redirect URI) while leaving the client secret masked is now

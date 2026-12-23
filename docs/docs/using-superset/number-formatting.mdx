@@ -139,6 +139,12 @@ so `{{formatNumber value "$,.0f" scale=0.001}}K` would draw `$1,000,000K`. To
 show thousands or millions, use a d3 format that scales, such as
 `{{formatNumber value "$,.3s"}}` for `$1.23M`.
 
+Two literal dollar signs right before a value are rejected in new or changed
+axis formats (`chrome.xAxisFormat`, `chrome.yAxisFormat`), native ECharts
+`formatter` strings and templates, since `$${value}` would draw `$$10M`. Write
+`${value}` in an ECharts template, or `{{formatNumber value "$,.3s"}}` in a
+`$template`.
+
 `preview_widget` warns when a literal dollar immediately precedes a helper that
 already adds currency, for example `${{formatNumber value "$,.2s"}}`. Use
 `{{formatNumber value "$,.2s"}}` instead. These warnings do not rewrite templates

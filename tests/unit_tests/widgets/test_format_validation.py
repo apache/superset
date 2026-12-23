@@ -587,3 +587,68 @@ def test_a_refused_format_is_the_one_error_for_its_expression() -> None:
     )
     assert len(errors) == 1
     assert "%b %Y" in errors[0]["message"]
+
+
+def test_a_doubled_dollar_before_the_axis_value_is_refused() -> None:
+    """The structured axis format drew $$10M over a '$,.0s' axis template."""
+    props = axis_props("{{formatNumber value '$,.0s'}}")
+    props["chrome"] = {"yAxisFormat": "$${value}"}
+    errors = registry["echarts"].validate_control_values(props)
+    assert [error["loc"] for error in errors] == [["chrome", "yAxisFormat"]]
+    assert "'${value}'" in errors[0]["message"]
+
+
+@pytest.mark.parametrize(
+    "formatter",
+    [
+        {"yAxis": {"type": "value", "axisLabel": {"formatter": "$${value}"}}},
+        {"series": [{"type": "bar", "label": {"formatter": "$${c}"}}]},
+        {"tooltip": {"formatter": "{b}: $${c0}"}},
+    ],
+)
+def test_a_doubled_dollar_in_a_native_formatter_is_refused(
+    formatter: dict[str, Any],
+) -> None:
+    props = chart_props("{{value}}")
+    props["echartsOptions"].update(formatter)
+    errors = registry["echarts"].validate_control_values(props)
+    assert len(errors) == 1
+    assert errors[0]["loc"][0] == "echartsOptions"
+    assert errors[0]["loc"][-1] == "formatter"
+    assert "two dollar signs" in errors[0]["message"]
+
+
+def test_a_doubled_dollar_before_a_template_value_is_refused() -> None:
+    errors = registry["echarts"].validate_control_values(
+        axis_props("$${{formatNumber value ',.3s'}}")
+    )
+    assert [error["loc"] for error in errors] == [AXIS_TEMPLATE]
+    assert "two dollar signs" in errors[0]["message"]
+
+
+@pytest.mark.parametrize(
+    "chrome,formatter",
+    [
+        ({"yAxisFormat": "${value}"}, "${value}"),
+        ({"xAxisFormat": "{value} US$"}, "US$ {c}"),
+        ({"yAxisFormat": "$$$ tier: {value}"}, "{b}: ${c}"),
+    ],
+)
+def test_one_dollar_before_a_value_is_left_alone(
+    chrome: dict[str, str], formatter: str
+) -> None:
+    props = chart_props("${{formatNumber value ',.3s'}}")
+    props["chrome"] = chrome
+    props["echartsOptions"]["tooltip"] = {"formatter": formatter}
+    assert registry["echarts"].validate_control_values(props) == []
+
+
+def test_a_saved_doubled_dollar_is_kept_until_it_changes() -> None:
+    saved = chart_props("{{value}}")
+    saved["chrome"] = {"yAxisFormat": "$${value}"}
+    saved["echartsOptions"]["yAxis"] = {"axisLabel": {"formatter": "$${value}"}}
+    renamed = {**saved, "chrome": {**saved["chrome"], "titleText": "Revenue"}}
+    assert (
+        registry["echarts"].validate_control_values(renamed, previous_values=saved)
+        == []
+    )
