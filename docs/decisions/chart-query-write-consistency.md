@@ -20,6 +20,8 @@ under the License.
 # Chart query-definition writes
 
 Introduced in [PR #47314](https://github.com/apache/superset/pull/47314).
+The query-context basis fence follows up
+[PR #47778](https://github.com/apache/superset/pull/47778).
 
 ## Context
 
@@ -47,6 +49,15 @@ can combine settings from one request with a saved query from another.
   stale loaded object. A datasource repoint without a replacement context is
   the deliberate exception: clear the old context so it cannot target the old
   datasource. Unrelated concurrent field changes remain intact.
+- A caller that builds a query context from a chart it loaded earlier may send
+  `query_context_basis_changed_on`, the chart's `changed_on` at load time. The
+  fence then also compares `changed_on`, and a mismatch is refused with the
+  same reload-and-retry error (HTTP 422). Explore's background backfill sends
+  it, so a context built before a same-datasource change, such as a version
+  restore that cleared the saved context, cannot land after that change and
+  store the replaced query again. The value is a precondition only, never
+  written, and a backfill carrying it still counts as a query-context-only
+  update. Callers that omit it keep the datasource-only fence.
 - Retain the stronger expected-basis fence for callers that prepared a chart
   update from a certified snapshot. It runs before normal validation and
   refreshes the locked row, including under MySQL REPEATABLE READ.
@@ -60,7 +71,12 @@ concurrent updates wait.
 
 The command preserves the values supplied by a request. It does not validate
 that arbitrary partial settings and query contexts are analytically equivalent,
-nor infer a caller's intended omitted fields. The fence does not replace access
+nor infer a caller's intended omitted fields.
+
+The basis fence uses `changed_on`, so any later save refuses a pending backfill,
+not only a query change; the backfill is best-effort and runs again the next
+time the chart opens without a saved context. Two saves within the database's
+timestamp resolution (whole seconds on MySQL `DATETIME`) are not told apart. The fence does not replace access
 checks or the caller's responsibility to send a matching complete definition.
 
 ## Implementation and regression coverage
@@ -69,3 +85,5 @@ checks or the caller's responsibility to send a matching complete definition.
 - [Datasource and same-datasource pairing races](../../tests/integration_tests/charts/update_datasource_tests.py)
 - [Concurrent save and version consistency](../../tests/integration_tests/versioning/concurrent_save_tests.py)
 - [Chart command validation and clearing rules](../../tests/unit_tests/commands/chart/update_test.py)
+- [Version restore and stale background query-context saves](../../tests/unit_tests/versioning/test_restore_query_context.py)
+- [Explore background backfill](../../superset-frontend/src/explore/components/ExploreChartPanel/index.tsx)

@@ -115,6 +115,12 @@ class UpdateChartCommand(UpdateMixin, BaseCommand):
         self._model: Optional[Slice] = None
         self._normalization_changes: object = normalization_changes
         self._expected_basis: ChartUpdateBasis | None = expected_basis
+        # The ``changed_on`` the caller built its query context from. Popped so
+        # it is a precondition only, never a written value, and so a backfill
+        # that sends it still counts as a query-context-only update.
+        self._basis_changed_on: datetime | None = self._properties.pop(
+            "query_context_basis_changed_on", None
+        )
 
     @transaction(on_error=partial(on_error, reraise=ChartUpdateFailedError))
     def run(self) -> Model:
@@ -123,17 +129,29 @@ class UpdateChartCommand(UpdateMixin, BaseCommand):
         self.validate()
         assert self._model
 
-        if {
-            "query_context",
-            "datasource_id",
-            "datasource_type",
-        } & self._properties.keys():
+        if (
+            self._basis_changed_on is not None
+            or {
+                "query_context",
+                "datasource_id",
+                "datasource_type",
+            }
+            & self._properties.keys()
+        ):
             loaded_datasource: dict[str, object] = {
                 "datasource_id": self._model.datasource_id,
                 "datasource_type": self._model.datasource_type,
             }
             # Hold the validated datasource stable through the ORM write and commit.
-            self._fence_values(loaded_datasource)
+            # A caller that names the chart state its query context was built from
+            # also fences on it, so a context prepared before a same-datasource
+            # change (such as a version restore) cannot land after it.
+            # See docs/decisions/chart-query-write-consistency.md.
+            self._fence_values(
+                loaded_datasource
+                if self._basis_changed_on is None
+                else {**loaded_datasource, "changed_on": self._basis_changed_on}
+            )
             if "query_context" not in self._properties and any(
                 self._properties.get(key, value) != value
                 for key, value in loaded_datasource.items()

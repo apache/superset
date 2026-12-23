@@ -283,6 +283,12 @@ const ExploreChartPanel = ({
           body: JSON.stringify({
             query_context: JSON.stringify(queryContext),
             query_context_generation: true,
+            // The chart state this context was built from: the server refuses
+            // the save if the chart changed since (for example, a version
+            // restore), so a context built from older settings is not stored.
+            ...(slice.changed_on && {
+              query_context_basis_changed_on: slice.changed_on,
+            }),
           }),
         });
       }
@@ -292,10 +298,11 @@ const ExploreChartPanel = ({
 
   useEffect(() => {
     updateQueryContext().catch(error => {
-      // Best-effort backfill; the chart renders either way. A 403 is expected
-      // (no write access, or a managed chart), so it stays at debug.
+      // Best-effort backfill; the chart renders either way. A 403 (no write
+      // access, or a managed chart) and a 422 (the chart changed after this
+      // context was built) are expected, so they stay at debug.
       const message = 'Skipped background query context backfill';
-      if (error?.status === 403) {
+      if (error?.status === 403 || error?.status === 422) {
         logging.debug(message, error);
       } else {
         logging.warn(message, error);

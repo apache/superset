@@ -243,6 +243,11 @@ query_context_description = (
     "in order to generate the data the visualization, and in what "
     "format the data should be returned."
 )
+query_context_basis_changed_on_description = (
+    "The chart's `changed_on` that the supplied query context was built from. "
+    "When given, the update is refused if the chart has changed since, so a "
+    "query context prepared from older settings is not stored."
+)
 query_context_generation_description = (
     "The query context generation represents whether the query_context"
     "is user generated or not so that it does not update user modified"
@@ -429,6 +434,10 @@ class ChartPutSchema(utils.DiscardIsManagedExternallyMixin, Schema):
     )
     query_context_generation = fields.Boolean(
         metadata={"description": query_context_generation_description}, allow_none=True
+    )
+    query_context_basis_changed_on = fields.DateTime(
+        metadata={"description": query_context_basis_changed_on_description},
+        allow_none=True,
     )
     cache_timeout = fields.Integer(
         metadata={"description": cache_timeout_description}, allow_none=True

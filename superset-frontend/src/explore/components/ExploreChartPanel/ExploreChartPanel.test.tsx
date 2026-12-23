@@ -22,6 +22,7 @@ import {
   render,
   screen,
   userEvent,
+  waitFor,
   within,
 } from 'spec/helpers/testing-library';
 import {
@@ -318,5 +319,35 @@ test('the time range reason Retry shows loading while it retries', async () => {
 
   expect(screen.getByRole('button', { name: /Retry/ })).toHaveClass(
     'ant-btn-loading',
+  );
+});
+
+const buildFormData = () => ({
+  ...createProps().chart.latestQueryFormData,
+});
+
+test('sends the chart changed_on its background query context was built from', async () => {
+  fetchMock.put('glob:*/api/v1/chart/318', { id: 318 });
+  const props = createProps({
+    slice: {
+      slice_id: 318,
+      slice_name: 'Trend Line',
+      changed_on: '2026-12-22T10:00:00.123456',
+      query_context: null,
+      form_data: buildFormData(),
+    },
+  });
+  render(<ChartContainer {...props} />, { useRedux: true });
+
+  await waitFor(() =>
+    expect(fetchMock.callHistory.calls('glob:*/api/v1/chart/318')).toHaveLength(
+      1,
+    ),
+  );
+  const [call] = fetchMock.callHistory.calls('glob:*/api/v1/chart/318');
+  const body = JSON.parse(call.options.body as string);
+  expect(body.query_context_generation).toBe(true);
+  expect(body.query_context_basis_changed_on).toBe(
+    '2026-12-22T10:00:00.123456',
   );
 });

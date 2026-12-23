@@ -21,6 +21,7 @@ query definition must not leave the newer saved query behind.
 """
 
 from collections.abc import Iterator
+from datetime import datetime
 from typing import Any
 from unittest.mock import patch
 from uuid import UUID
@@ -33,7 +34,9 @@ from sqlalchemy_continuum import version_class
 
 from superset import security_manager
 from superset.app import SupersetApp
+from superset.commands.chart.exceptions import ChartUpdateFailedError
 from superset.commands.chart.restore_version import RestoreChartVersionCommand
+from superset.commands.chart.update import UpdateChartCommand
 from superset.connectors.sqla.models import SqlaTable
 from superset.extensions import db
 from superset.models.core import Database
@@ -202,3 +205,71 @@ def test_restore_with_same_query_definition_keeps_query_context(
 
     assert restored.slice_name == "chart"
     assert restored.query_context == saved_context
+
+
+def _background_query_context_save(chart_id: int, basis: dict[str, Any]) -> None:
+    """Apply Explore's background ``query_context`` backfill for ``chart_id``."""
+    with (
+        patch.object(security_manager, "raise_for_access"),
+        patch.object(security_manager, "is_guest_user", return_value=False),
+        patch.object(security_manager, "can_access_all_datasources", return_value=True),
+    ):
+        UpdateChartCommand(
+            chart_id,
+            {
+                "query_context": NEWER_QUERY_CONTEXT,
+                "query_context_generation": True,
+                **basis,
+            },
+        ).run()
+
+
+def test_background_save_prepared_before_restore_does_not_undo_it(
+    capture_session: Session,
+) -> None:
+    """A backfill built from pre-restore form data must not land after it.
+
+    Explore opens a chart with no saved query context and builds one from the
+    form data it loaded. A same-datasource restore then rewrites the params
+    and clears the context. The backfill, arriving late, must not store the
+    query the restore replaced.
+    """
+    chart: Slice = _chart(capture_session, _table(capture_session, "ds"))
+    older: UUID = _latest_version(capture_session, chart)
+    chart.params = json.dumps({"metrics": ["sum__newer"]})
+    chart.query_context = None
+    capture_session.commit()
+    chart_id: int = chart.id
+    # What Explore loaded, and what its backfill was prepared from.
+    loaded_changed_on: datetime = chart.changed_on
+
+    _restore(capture_session, chart, older)
+
+    with pytest.raises(ChartUpdateFailedError):
+        _background_query_context_save(
+            chart_id, {"query_context_basis_changed_on": loaded_changed_on}
+        )
+    capture_session.expire_all()
+    restored: Slice = capture_session.query(Slice).filter_by(id=chart_id).one()
+
+    assert json.loads(restored.params) == {"metrics": ["sum__older"]}
+    assert restored.query_context is None
+
+
+def test_background_save_on_unchanged_chart_stores_query_context(
+    capture_session: Session,
+) -> None:
+    """A backfill whose basis still matches the chart is stored as before."""
+    chart: Slice = _chart(capture_session, _table(capture_session, "ds"))
+    chart.query_context = None
+    capture_session.commit()
+    chart_id: int = chart.id
+    loaded_changed_on: datetime = chart.changed_on
+
+    _background_query_context_save(
+        chart_id, {"query_context_basis_changed_on": loaded_changed_on}
+    )
+    capture_session.expire_all()
+    saved: Slice = capture_session.query(Slice).filter_by(id=chart_id).one()
+
+    assert saved.query_context == NEWER_QUERY_CONTEXT
