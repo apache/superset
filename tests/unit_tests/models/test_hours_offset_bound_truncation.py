@@ -37,7 +37,7 @@ import pandas as pd
 import pytest
 from flask import Flask
 from pytest_mock import MockerFixture
-from sqlalchemy import column, create_engine, DateTime, Float
+from sqlalchemy import column, create_engine, DateTime, Float, String
 from sqlalchemy.dialects import postgresql, sqlite
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm.session import Session
@@ -629,6 +629,134 @@ def test_temporal_column_shift_expression_compiles_for_supported_guard_dialects(
     )
     assert str(sqlite_bucket.compile(dialect=sqlite.dialect())) == (
         f"DATETIME({sqlite_sql}, 'start of day')"
+    )
+
+
+def _pg_grained_axis_sql(
+    dataset: SqlaTable, adhoc: bool, mocker: MockerFixture, app: Flask
+) -> str:
+    """Compile a daily-grain axis query on ``loan_date``, physical or adhoc."""
+    mocker.patch(
+        "superset.connectors.sqla.models.security_manager.get_guest_rls_filters",
+        return_value=[],
+    )
+    mocker.patch(
+        "superset.connectors.sqla.models.security_manager.is_guest_user",
+        return_value=False,
+    )
+    query_obj: QueryObjectDict = {
+        "granularity": None if adhoc else "loan_date",
+        "from_dttm": None,
+        "to_dttm": None,
+        "is_timeseries": not adhoc,
+        "filter": [],
+        "metrics": [
+            {"expressionType": "SQL", "sqlExpression": "COUNT(*)", "label": "ct"}
+        ],
+        "columns": [
+            {
+                "sqlExpression": "loan_date",
+                "label": "loan_date",
+                "isColumnReference": True,
+                "columnType": "BASE_AXIS",
+                "timeGrain": "P1D",
+            }
+        ]
+        if adhoc
+        else [],
+        "extras": {} if adhoc else {"time_grain_sqla": "P1D"},
+    }
+    with app.test_request_context():
+        return dataset.get_query_str_extended(query_obj, mutate=False).sql
+
+
+@pytest.mark.parametrize("adhoc", [False, True])
+@pytest.mark.parametrize(
+    ("python_date_format", "parsed"),
+    [
+        (
+            "%d/%m/%Y",
+            "(TO_TIMESTAMP('+00 ' || (loan_date), 'TZH DD/MM/YYYY') "
+            "AT TIME ZONE 'UTC')",
+        ),
+        ("%Y-%m-%d", "CAST(loan_date AS TIMESTAMP)"),
+    ],
+)
+def test_postgres_string_axis_offset_is_applied_after_parsing(
+    python_date_format: str,
+    parsed: str,
+    adhoc: bool,
+    mocker: MockerFixture,
+    app: Flask,
+) -> None:
+    """A text date column is parsed first, then shifted, then truncated.
+
+    PostgreSQL has no ``character varying + interval`` operator, so a shift
+    applied to the text itself fails the whole query.
+    """
+    dataset = _pg_dataset(1, "VARCHAR(10)")
+    dataset.columns[0].python_date_format = python_date_format
+
+    sql = _pg_grained_axis_sql(dataset, adhoc, mocker, app)
+
+    assert f"DATE_TRUNC('day', {parsed} + INTERVAL '1' HOUR)" in sql, sql
+    assert "loan_date + INTERVAL" not in sql, sql
+
+
+@pytest.mark.parametrize("adhoc", [False, True])
+@pytest.mark.parametrize(
+    ("column_type", "offset", "expected"),
+    [
+        ("TIMESTAMP", 1, "DATE_TRUNC('day', loan_date + INTERVAL '1' HOUR)"),
+        (
+            "DATE",
+            24,
+            "CAST(DATE_TRUNC('day', loan_date + INTERVAL '24' HOUR) AS DATE)",
+        ),
+    ],
+)
+def test_postgres_native_temporal_axis_offset_sql_is_unchanged(
+    column_type: str,
+    offset: int,
+    expected: str,
+    adhoc: bool,
+    mocker: MockerFixture,
+    app: Flask,
+) -> None:
+    """TIMESTAMP and DATE columns need no parsing and are shifted as they are."""
+    sql = _pg_grained_axis_sql(_pg_dataset(offset, column_type), adhoc, mocker, app)
+
+    assert expected in sql, sql
+
+
+def test_only_postgres_string_columns_are_parsed_before_the_shift() -> None:
+    """The parse step leaves every other column, and SQLite text, untouched."""
+    text_column = column("ts", type_=String(10))
+    timestamp_column = column("ts", type_=DateTime())
+    epoch_column = column("ts", type_=String(10))
+
+    parsed = PostgresEngineSpec.get_parsed_temporal_column_expr(text_column, None)
+
+    assert str(parsed.compile(dialect=postgresql.dialect())) == (
+        "CAST(ts AS TIMESTAMP)"
+    )
+    assert isinstance(parsed.type, DateTime)
+    assert (
+        PostgresEngineSpec.get_parsed_temporal_column_expr(timestamp_column, None)
+        is timestamp_column
+    )
+    assert (
+        PostgresEngineSpec.get_parsed_temporal_column_expr(epoch_column, "epoch_s")
+        is epoch_column
+    )
+    # SQLite's DATETIME() shift reads ISO text directly.
+    assert (
+        SqliteEngineSpec.get_parsed_temporal_column_expr(text_column, None)
+        is text_column
+    )
+    assert (
+        BaseEngineSpec.get_parsed_temporal_column_expr(text_column, "%Y-%m-%d")
+        is text_column
     )
 
 
