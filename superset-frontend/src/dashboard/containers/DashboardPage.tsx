@@ -31,7 +31,7 @@ import { useHistory } from 'react-router-dom';
 import { t } from '@apache-superset/core/translation';
 import { styled, useTheme } from '@apache-superset/core/theme';
 import { Alert } from '@apache-superset/core/components';
-import { useDispatch, useSelector } from 'react-redux';
+import { useDispatch, useSelector, useStore } from 'react-redux';
 import type { AppDispatch } from 'src/views/store';
 import { createSelector } from '@reduxjs/toolkit';
 import useDashboardFilterSync from 'src/dashboard/useDashboardFilterSync';
@@ -73,6 +73,11 @@ import {
 } from 'src/dashboard/components/nativeFilters/FilterBar/keyValue';
 import DashboardContainer from 'src/dashboard/containers/Dashboard';
 import CrudThemeProvider from 'src/components/CrudThemeProvider';
+import { triggerQuery } from 'src/components/Chart/chartAction';
+import useStopChartQueriesOnLeave, {
+  getRunningChartQuery,
+  type RunningChartQuery,
+} from 'src/components/Chart/useStopChartQueriesOnLeave';
 import type { DashboardChartStates } from 'src/dashboard/types/chartState';
 import { DashboardDatasetsContext } from 'src/dashboard/contexts/DashboardDatasetsContext';
 
@@ -124,7 +129,6 @@ import {
   getRisonFilterParam,
   prettifyRisonFilterUrl,
   injectRisonFiltersIntelligently,
-  risonFiltersEncodeLosslessly,
   updateUrlWithUnmatchedFilters,
   RISON_UNMATCHED_DATAMASK_ID,
 } from '../util/risonFilters';
@@ -274,6 +278,26 @@ export const DashboardPage: FC<PageProps> = ({
     (state: RootState) => state.dashboardInfo.theme,
   );
   const { addDangerToast } = useToasts();
+  const store = useStore<RootState>();
+  // Leaving the dashboard (closing the tab, reloading, or navigating elsewhere
+  // in the app, including to another dashboard) while charts are still
+  // loading would otherwise leave their queries running in the database with
+  // nobody waiting for the results.
+  useStopChartQueriesOnLeave(
+    () =>
+      Object.values(store.getState().charts ?? {})
+        .map(getRunningChartQuery)
+        .filter((query): query is RunningChartQuery => query !== null),
+    {
+      leaveKey: idOrSlug,
+      onRestore: stopped =>
+        stopped.forEach(({ chartId }) => {
+          if (chartId !== undefined) {
+            dispatch(triggerQuery(true, chartId));
+          }
+        }),
+    },
+  );
   const { result: dashboard, error: dashboardApiError } =
     useDashboard(idOrSlug);
   const { result: charts, error: chartsApiError } =
@@ -614,19 +638,10 @@ export const DashboardPage: FC<PageProps> = ({
           // only unmatched ones (and prettifying their encoding). Clauses
           // routed past a native filter are rewritten too, since they apply
           // under its column name and removing a URL Filters chip rebuilds the
-          // rest from the URL, unless writing them back would collapse two
-          // clauses on one column into one. That guard only applies when
-          // nothing was injected: an injected clause always has to leave the
-          // URL, so the rewrite runs regardless. Going through react-router's
-          // history keeps `history.location.search` in sync so
-          // `publishDataMask` doesn't re-emit the original `f=`.
-          const injectedCount =
-            risonFilters.length - injectionResult.unmatchedFilters.length;
-          if (
-            injectedCount > 0 ||
-            (injectionResult.matchedNativeFilter &&
-              risonFiltersEncodeLosslessly(injectionResult.unmatchedFilters))
-          ) {
+          // rest from the URL. Going through react-router's history keeps
+          // `history.location.search` in sync so `publishDataMask` doesn't
+          // re-emit the original `f=`.
+          if (injectionResult.matchedNativeFilter) {
             updateUrlWithUnmatchedFilters(
               injectionResult.unmatchedFilters,
               history,
