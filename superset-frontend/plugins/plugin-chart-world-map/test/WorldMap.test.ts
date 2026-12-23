@@ -254,17 +254,14 @@ test('calls onContextMenu when provided and right-click occurs', () => {
 test('initializes Datamap with keyed object data for tooltip support', () => {
   WorldMap(container, baseProps);
 
-  // Verify data is an object (not an array) keyed by country codes
   expect(Array.isArray(lastDatamapConfig?.data)).toBe(false);
   expect(typeof lastDatamapConfig?.data).toBe('object');
 
   const data = lastDatamapConfig?.data as Record<string, unknown>;
 
-  // Verify the data is keyed by country code
   expect(data).toHaveProperty('USA');
   expect(data).toHaveProperty('CAN');
 
-  // Verify the keyed data contains the expected properties for tooltips
   expect(data.USA).toMatchObject({
     country: 'USA',
     name: 'United States',
