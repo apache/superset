@@ -124,32 +124,44 @@ const DetailsPanelPopover = ({
     });
   }
 
+  // A plain element, not a nested component: creating it inline in
+  // `popupRender` would remount the menu on every render (see #45312).
+  // It must stay a bare `Menu` element -- antd clones the popup element
+  // with a ref it calls `focus()` on for autoFocus, and a wrapper
+  // component would swallow that ref.
+  const menu = (
+    <Menu
+      selectable={false}
+      items={menuItems}
+      onClick={({ key, domEvent }) => {
+        // Mouse clicks are handled by the FilterIndicator button itself;
+        // keyboard activation lands on the menu item instead.
+        const indicator = indicatorsByItemKey.get(key);
+        if (indicator && 'key' in domEvent) {
+          onHighlightFilterSource([
+            ...(indicator.path ?? []),
+            `LABEL-${indicator.column}`,
+          ]);
+        }
+        closeAndFocusTrigger();
+      }}
+      onKeyDown={(event: KeyboardEvent<HTMLElement>) => {
+        if (event.key === 'Escape') {
+          closeAndFocusTrigger();
+        }
+      }}
+    />
+  );
+
   return (
     <NoAnimationDropdown
-      popupRender={() => (
-        <Menu
-          selectable={false}
-          items={menuItems}
-          onClick={({ key, domEvent }) => {
-            // Mouse clicks are handled by the FilterIndicator button itself;
-            // keyboard activation lands on the menu item instead.
-            const indicator = indicatorsByItemKey.get(key);
-            if (indicator && 'key' in domEvent) {
-              onHighlightFilterSource([
-                ...(indicator.path ?? []),
-                `LABEL-${indicator.column}`,
-              ]);
-            }
-            closeAndFocusTrigger();
-          }}
-          onKeyDown={(event: KeyboardEvent<HTMLElement>) => {
-            if (event.key === 'Escape') {
-              closeAndFocusTrigger();
-            }
-          }}
-        />
-      )}
-      overlayStyle={{ zIndex: 1001, animationDuration: '0s' }}
+      popupRender={() => menu}
+      overlayStyle={{
+        zIndex: 1001,
+        animationDuration: '0s',
+        minWidth: 200,
+        maxWidth: 300,
+      }}
       trigger={['hover']}
       open={popoverVisible}
       onOpenChange={visible => setPopoverVisible(visible)}
