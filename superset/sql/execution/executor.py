@@ -64,7 +64,7 @@ import uuid
 from collections.abc import Callable
 from datetime import datetime
 from decimal import DecimalException
-from functools import partial
+from functools import partial, update_wrapper
 from typing import Any, cast, NoReturn, TYPE_CHECKING
 
 import msgpack
@@ -413,7 +413,8 @@ class _ReadOnlyCursor:
         # methods such as execute_async. Preserve that capability check.
         target = getattr(self._cursor, name)
         if name in {"execute", "execute_async", "executemany", "executescript"}:
-            return partial(self._execute, target)
+            # Athena inspects execute's signature to register its cancellation callback.
+            return update_wrapper(partial(self._execute, target), target, updated=())
         return target
 
     def __setattr__(self, name: str, value: Any) -> None:

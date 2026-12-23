@@ -665,20 +665,28 @@ def test_prepare_cancel_query(
     assert query.extra == final_extra
 
 
+@pytest.mark.parametrize("read_only", [False, True])
 def test_execute_with_cursor_publishes_cancel_id_while_running(
     mocker: MockerFixture,
+    read_only: bool,
 ) -> None:
     """The ID is stored and committed from the query-start callback."""
     from superset.common.db_query_status import QueryStatus
     from superset.db_engine_specs.athena import AthenaEngineSpec
     from superset.models.sql_lab import Query
+    from superset.sql.execution.executor import _ReadOnlyCursor
 
     mock_db = mocker.patch("superset.db_engine_specs.athena.db")
     handle_cursor = mocker.patch.object(AthenaEngineSpec, "handle_cursor")
     cancel_query = mocker.patch.object(AthenaEngineSpec, "cancel_query")
     query = Query(extra_json="{}", status=QueryStatus.RUNNING)
     query.database = MagicMock()
-    cursor = _FakePyAthenaCursor()
+    driver = _FakePyAthenaCursor()
+    cursor = (
+        _ReadOnlyCursor(driver, "SELECT 1", AthenaEngineSpec.engine)
+        if read_only
+        else driver
+    )
 
     AthenaEngineSpec.execute_with_cursor(cursor, "SELECT 1", query)
 

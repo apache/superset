@@ -48,6 +48,7 @@ from sqlglot.optimizer.pushdown_predicates import (
     pushdown_predicates,
 )
 from sqlglot.optimizer.scope import (
+    find_all_in_scope,
     Scope,
     ScopeType,
     traverse_scope,
@@ -631,11 +632,13 @@ class RLSTransformer:
         schema: str | None,
         rules: dict[Table, list[exp.Expression]],
         catalog_schemas: Mapping[str, str | None] | None = None,
+        dialect: DialectType = None,
     ) -> None:
         self.catalog = catalog
         self.schema = schema
         self.rules = rules
         self.catalog_schemas = catalog_schemas
+        self.dialect = dialect
 
     def get_predicate(self, table_node: exp.Table) -> exp.Expression | None:
         """
@@ -768,10 +771,20 @@ class RLSAsSubqueryTransformer(RLSTransformer):
 
     def __call__(self, node: exp.Table) -> exp.Expression:
         if predicate := self.get_predicate(node):
+            if self.dialect == Dialects.ORACLE:
+                # Only the physical table is visible inside the RLS wrapper.
+                # Leave nested queries, explicit qualifiers and Oracle built-ins alone.
+                for column in find_all_in_scope(predicate, exp.Column):
+                    if not column.table and not _oracle_bare_read_name(column):
+                        column.set("table", node.this.copy())
+
             if existing_alias := node.args.get("alias"):
                 # Reuse the parsed alias node, not the ``node.alias`` string: that drops
                 # quoting (SQL in an alias re-emits as SQL) and the column-alias list.
                 alias = existing_alias
+            elif self.dialect == Dialects.ORACLE:
+                # Quoting an unquoted name would change its case in Oracle.
+                alias = exp.TableAlias(this=node.this.copy())
             else:
                 # Use just the table name (not schema-qualified) so that
                 # column references like ``table.column`` still resolve after
@@ -1679,6 +1692,13 @@ _ORACLE_BARE_READ_NAMES = {
 }
 
 
+def _oracle_bare_read_name(column: exp.Column) -> bool:
+    return (
+        not column.this.quoted
+        and _cte_name_key(column.this, Dialects.ORACLE) in _ORACLE_BARE_READ_NAMES
+    )
+
+
 def _oracle_select_names(query: exp.Expression) -> set[str]:
     """Only a column or alias declares a name; a literal's text is not its name."""
     if not isinstance(query, exp.Query):
@@ -1752,11 +1772,7 @@ def _oracle_read_only_columns(expression: exp.Expression) -> bool:
                     path in columns
                     or path[:-1] in tables
                     or (column.is_star and sources.get(path[:-1]) is not None)
-                    or (
-                        not column.table
-                        and not column.this.quoted
-                        and column.name in _ORACLE_BARE_READ_NAMES
-                    )
+                    or (not column.table and _oracle_bare_read_name(column))
                     or (
                         not column.table
                         and isinstance(column.parent, exp.Ordered)
@@ -4866,13 +4882,15 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
         if method not in transformers:
             raise ValueError(f"Invalid RLS method: {method}")
 
-        transformer = transformers[method](catalog, schema, predicates, catalog_schemas)
+        transformer = transformers[method](
+            catalog, schema, predicates, catalog_schemas, self._dialect
+        )
         subquery_transformer = transformer
         scopes = traverse_scope(self._parsed)
         subquery_scopes: set[int] = set()
         if subquery_predicates is not None:
             subquery_transformer = transformers[method](
-                catalog, schema, subquery_predicates, catalog_schemas
+                catalog, schema, subquery_predicates, catalog_schemas, self._dialect
             )
             subquery_scopes = _find_subquery_scopes(scopes)
 
@@ -5383,7 +5401,11 @@ class SQLScript:
 
     def is_read_only(self) -> bool:
         """Accept exactly one statement with known read-only operations."""
-        return len(self.statements) == 1 and self.statements[0].is_read_only()
+        return (
+            len(self.statements) == 1
+            and self.statements[0].is_read_only()
+            and not self.has_mutation()
+        )
 
     def has_mutation(self) -> bool:
         """

@@ -3147,7 +3147,9 @@ def test_has_mutation_tsql_batch(engine: str, sql: str) -> None:
     them, so a write that follows another statement, or a bare command or
     procedure name, is classified as mutating.
     """
-    assert SQLScript(sql, engine).has_mutation()
+    script = SQLScript(sql, engine)
+    assert script.has_mutation()
+    assert not script.is_read_only()
 
 
 @pytest.mark.parametrize("engine", ["mssql", "sybase"])
@@ -9697,6 +9699,39 @@ def test_oracle_read_only_column_resolution(sql: str, read_only: bool) -> None:
     assert script.is_read_only() is read_only
     assert script.format() == formatted
     assert SQLScript(formatted, "oracle").is_read_only() is read_only
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "SELECT o.amount FROM sales.orders o",
+        "SELECT orders.amount FROM sales.orders",
+    ],
+)
+def test_oracle_read_only_rls_subquery(sql: str) -> None:
+    script = SQLScript(sql, "oracle")
+    statement = script.statements[0]
+    rule = statement.parse_predicate("tenant_id = 7 AND owner = USER")
+    statement.apply_rls(
+        None, None, {Table("orders", "sales"): [rule]}, RLSMethod.AS_SUBQUERY
+    )
+    rendered = script.format()
+    assert "orders.tenant_id = 7 AND orders.owner = USER" in rendered
+    assert script.is_read_only()
+    assert SQLScript(rendered, "oracle").is_read_only()
+
+
+def test_oracle_rls_keeps_nested_column_in_its_own_scope() -> None:
+    script = SQLScript('SELECT o.amount FROM "Orders" o', "oracle")
+    statement = script.statements[0]
+    rule = statement.parse_predicate(
+        'tenant_id = 7 AND "Orders".region IN (SELECT region FROM allowed)'
+    )
+    statement.apply_rls(None, None, {Table("Orders"): [rule]}, RLSMethod.AS_SUBQUERY)
+    rendered = " ".join(script.format().split())
+    assert '"Orders".tenant_id = 7 AND "Orders".region IN' in rendered
+    assert "SELECT region FROM allowed" in rendered
+    assert not script.is_read_only()  # The nested bare name is still ambiguous.
 
 
 @pytest.mark.parametrize(
