@@ -68,6 +68,14 @@ def test_d3_number_to_excel_significant_digits_keep_full_value() -> None:
     assert d3_number_to_excel(",~g") == "#,##0.00"
 
 
+def test_d3_number_to_excel_keeps_currency_on_both_signs() -> None:
+    prefix = {"symbol": "EUR", "symbolPosition": "prefix"}
+    suffix = {"symbol": "EUR", "symbolPosition": "suffix"}
+    assert d3_number_to_excel("+,.2f", prefix) == '"€"+#,##0.00;"€"-#,##0.00'
+    assert d3_number_to_excel("+,.2f", suffix) == '+#,##0.00"€";-#,##0.00"€"'
+    assert d3_number_to_excel("(,.2f", prefix) == '"€"#,##0.00;"€"(#,##0.00)'
+
+
 def test_d3_time_to_excel_common_patterns() -> None:
     """Common strftime patterns map to Excel date formats; unsupported stay None."""
     assert d3_time_to_excel("%Y-%m-%d") == "yyyy-mm-dd"

@@ -45,6 +45,12 @@ assists people when migrating to a new version.
   request may send no other filter clause. An embedded
   integration that builds its own chart-data payloads with SQL of its own gets
   a 403; save the SQL on a chart or native filter on the dashboard instead.
+- [47805](https://github.com/apache/superset/pull/47805): An overwrite import
+  that changes a database's OAuth2 endpoints (authorization request, token
+  request or redirect URI) while leaving the client secret masked is now
+  refused, the same way an edit through the database API is. In the import
+  dialog the client secret is asked for instead. CLI and API imports need a
+  bundle that supplies the client secret again.
 - [48425](https://github.com/apache/superset/pull/48425): **Breaking:** when
   Superset builds a chart's query on the server from saved form data (the MCP
   chart tools, the dashboard Excel export, and the query context generated for
