@@ -44,6 +44,8 @@ export default function transformProps(chartProps: ChartProps) {
     rollingPeriods,
     minPeriods,
     contribution,
+    resampleRule,
+    resampleMethod,
   } = formData;
   const { verboseMap = {} } = datasource;
 
@@ -61,6 +63,8 @@ export default function transformProps(chartProps: ChartProps) {
         rollingPeriods: Number(rollingPeriods) || 0,
         minPeriods: Number(minPeriods) || 0,
         contribution: Boolean(contribution),
+        resampleRule,
+        resampleMethod,
       })
     : rawData;
 

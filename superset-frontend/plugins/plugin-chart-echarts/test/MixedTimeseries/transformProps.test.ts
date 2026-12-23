@@ -46,6 +46,7 @@ import {
   EchartsMixedTimeseriesProps,
 } from '../../src/MixedTimeseries/types';
 import { createEchartsTimeseriesTestChartProps } from '../helpers';
+import { DERIVED_SERIES_DASH_PATTERNS } from '../../src/utils/series';
 import type { BarSeriesOption, LineSeriesOption, SeriesOption } from 'echarts';
 
 type LabelFormatterParams = {
@@ -1536,6 +1537,9 @@ test('#39899 - x-axis dates do not overlap and last label stays visible at 0° r
       metricsB: ['sum__num'],
       groupby: [],
       groupbyB: [],
+      // Bars skip the edge alignment (#46744), so keep both queries as lines
+      // to check alignMaxLabel here.
+      seriesTypeB: EchartsTimeseriesSeriesType.Line,
       xAxisLabelRotation: 0,
       // showMaxLabel (and therefore hideOverlap: false) only activates when
       // a time grain resolves, so this needs one set to actually exercise
@@ -1586,6 +1590,91 @@ test('#39899 - x-axis dates do not overlap and last label stays visible at 0° r
   expect(axisLabel.showMaxLabel).toBe(true);
   expect(axisLabel.alignMaxLabel).toBe('right');
   expect(axisLabel.hideOverlap).toBe(false);
+});
+
+test('#46744 - boundary label alignment is skipped when either query is drawn as bars wide enough for the labels (mixed)', () => {
+  const rows = Array.from({ length: 6 }, (_, i) => ({
+    __timestamp: Date.UTC(2019 + i, 0, 1),
+    sum__num: 100 + i,
+  }));
+  const queryData = createTestQueryData(rows, {
+    colnames: ['__timestamp', 'sum__num'],
+    coltypes: [GenericDataType.Temporal, GenericDataType.Numeric],
+    label_map: { __timestamp: ['__timestamp'], sum__num: ['sum__num'] },
+  });
+  const getAxisLabel = (
+    seriesType: EchartsTimeseriesSeriesType,
+    seriesTypeB: EchartsTimeseriesSeriesType,
+    data = queryData,
+    timeGrainSqla: TimeGranularity = TimeGranularity.YEAR,
+  ) => {
+    const chartProps = createEchartsTimeseriesTestChartProps<
+      EchartsMixedTimeseriesFormData,
+      EchartsMixedTimeseriesProps
+    >({
+      ...MIXED_TIMESERIES_CHART_PROPS_DEFAULTS,
+      defaultQueriesData: [data, data],
+      formData: {
+        ...formData,
+        x_axis: '__timestamp',
+        metrics: ['sum__num'],
+        metricsB: ['sum__num'],
+        groupby: [],
+        groupbyB: [],
+        seriesType,
+        seriesTypeB,
+        xAxisLabelRotation: 0,
+        timeGrainSqla,
+      },
+      queriesData: [data, data],
+    });
+    const { echartOptions } = transformProps(chartProps);
+    return (echartOptions.xAxis as Record<string, any>).axisLabel;
+  };
+
+  const barA = getAxisLabel(
+    EchartsTimeseriesSeriesType.Bar,
+    EchartsTimeseriesSeriesType.Line,
+  );
+  const barB = getAxisLabel(
+    EchartsTimeseriesSeriesType.Line,
+    EchartsTimeseriesSeriesType.Bar,
+  );
+  [barA, barB].forEach(axisLabel => {
+    expect(axisLabel.alignMinLabel).toBeUndefined();
+    expect(axisLabel.alignMaxLabel).toBeUndefined();
+    expect(axisLabel.showMinLabel).toBe(true);
+    expect(axisLabel.showMaxLabel).toBe(true);
+  });
+
+  const lines = getAxisLabel(
+    EchartsTimeseriesSeriesType.Line,
+    EchartsTimeseriesSeriesType.Line,
+  );
+  expect(lines.alignMinLabel).toBe('left');
+  expect(lines.alignMaxLabel).toBe('right');
+
+  // Daily bars over a few months are narrower than the boundary labels, so
+  // centering those would clip them; the edge alignment stays.
+  const dayData = createTestQueryData(
+    Array.from({ length: 92 }, (_, i) => ({
+      __timestamp: Date.UTC(2024, 9, 1 + i),
+      sum__num: 100 + i,
+    })),
+    {
+      colnames: ['__timestamp', 'sum__num'],
+      coltypes: [GenericDataType.Temporal, GenericDataType.Numeric],
+      label_map: { __timestamp: ['__timestamp'], sum__num: ['sum__num'] },
+    },
+  );
+  const denseBars = getAxisLabel(
+    EchartsTimeseriesSeriesType.Bar,
+    EchartsTimeseriesSeriesType.Line,
+    dayData,
+    TimeGranularity.DAY,
+  );
+  expect(denseBars.alignMinLabel).toBe('left');
+  expect(denseBars.alignMaxLabel).toBe('right');
 });
 
 test('#39899 - closely spaced x-axis time labels do not visually overlap (mixed)', () => {
@@ -2251,8 +2340,83 @@ test('should apply a dashed lineStyle to derived (time comparison) series only',
   expect(derivedSeries).toBeDefined();
   // The primary (non-derived) series should not receive a dash pattern
   expect(mainSeries?.lineStyle?.type).toBeUndefined();
-  // The derived (time comparison) series should receive a dash pattern array
-  expect(Array.isArray(derivedSeries?.lineStyle?.type)).toBe(true);
+  // The derived (time comparison) series gets the first offset's pattern
+  // from the same list the Timeseries chart uses
+  expect(derivedSeries?.lineStyle?.type).toEqual(
+    DERIVED_SERIES_DASH_PATTERNS[1],
+  );
+});
+
+test('gives query B derived series the shared dash patterns, one per offset', () => {
+  const comparisonRows = [
+    {
+      sum__num: 100,
+      'sum__num__1 week ago': 80,
+      'sum__num__1 year ago': 60,
+      ds: 599616000000,
+    },
+    {
+      sum__num: 150,
+      'sum__num__1 week ago': 120,
+      'sum__num__1 year ago': 90,
+      ds: 599916000000,
+    },
+  ];
+  const comparisonLabelMap = {
+    ds: ['ds'],
+    sum__num: ['sum__num'],
+    'sum__num__1 week ago': ['sum__num__1 week ago'],
+    'sum__num__1 year ago': ['sum__num__1 year ago'],
+  };
+  const queryData = createTestQueryData(comparisonRows, {
+    label_map: comparisonLabelMap,
+  });
+
+  const chartProps = createEchartsTimeseriesTestChartProps<
+    EchartsMixedTimeseriesFormData,
+    EchartsMixedTimeseriesProps
+  >({
+    ...MIXED_TIMESERIES_CHART_PROPS_DEFAULTS,
+    defaultQueriesData: [queryData, queryData],
+    formData: {
+      ...formData,
+      metrics: ['sum__num'],
+      metricsB: ['sum__num'],
+      groupby: [],
+      groupbyB: [],
+      time_compare: ['1 week ago', '1 year ago'],
+      comparison_type: ComparisonType.Values,
+      timeShiftColor: true,
+    },
+    queriesData: [queryData, queryData],
+  });
+
+  const series = transformProps(chartProps).echartOptions
+    .series as (SeriesOption & {
+    lineStyle?: { type?: unknown };
+  })[];
+  // Query A's series come first, then query B's, with the same names
+  expect(series).toHaveLength(6);
+  const lineTypesB = Object.fromEntries(
+    series.slice(3).map(s => [s.name, s.lineStyle?.type]),
+  );
+  const lineTypesA = Object.fromEntries(
+    series.slice(0, 3).map(s => [s.name, s.lineStyle?.type]),
+  );
+
+  expect(lineTypesB.sum__num).toBeUndefined();
+  expect(DERIVED_SERIES_DASH_PATTERNS).toContainEqual(
+    lineTypesB['sum__num__1 week ago'],
+  );
+  expect(DERIVED_SERIES_DASH_PATTERNS).toContainEqual(
+    lineTypesB['sum__num__1 year ago'],
+  );
+  // Each offset gets its own pattern...
+  expect(lineTypesB['sum__num__1 week ago']).not.toEqual(
+    lineTypesB['sum__num__1 year ago'],
+  );
+  // ...and keeps it across both queries
+  expect(lineTypesB).toEqual(lineTypesA);
 });
 
 test('should not apply a dashed lineStyle when comparison_type is not Values', () => {

@@ -36,6 +36,7 @@ import { setEditMode, onRefresh } from 'src/dashboard/actions/dashboardState';
 import getChartIdsFromComponent from 'src/dashboard/util/getChartIdsFromComponent';
 import DashboardComponent from 'src/dashboard/containers/DashboardComponent';
 import AnchorLink from 'src/dashboard/components/AnchorLink';
+import TabUrlNameSettings from './TabUrlNameSettings';
 import { Typography } from '@superset-ui/core/components/Typography';
 import { ensureAppRoot } from 'src/utils/navigationUtils';
 import {
@@ -175,6 +176,7 @@ const Tab = (props: TabProps): ReactElement => {
     (state: RootState) => state.dashboardState.tabActivationTimes?.[props.id],
   );
   const dashboardInfo = useSelector((state: RootState) => state.dashboardInfo);
+  const canShare = !!dashboardInfo?.dash_share_perm;
   const isAutoRefreshing = useIsAutoRefreshing();
   const isRefreshInFlight = useIsRefreshInFlight();
 
@@ -473,11 +475,18 @@ const Tab = (props: TabProps): ReactElement => {
             editing={editMode && isFocused}
             onEditingChange={onTabTitleEditingChange}
           />
+          {editMode && (
+            <TabUrlNameSettings
+              component={component}
+              updateComponents={props.updateComponents}
+            />
+          )}
           {!editMode && !embeddedMode && (
             <AnchorLink
               id={component.id}
               dashboardId={dashboardId}
               placement={index >= 5 ? 'left' : 'right'}
+              showShortLinkButton={canShare}
             />
           )}
 
@@ -498,7 +507,9 @@ const Tab = (props: TabProps): ReactElement => {
       props.isHighlighted,
       props.dashboardId,
       props.onTabTitleEditingChange,
+      props.updateComponents,
       handleChangeText,
+      canShare,
     ],
   );
 

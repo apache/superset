@@ -231,12 +231,10 @@ test('searches', async () => {
   // Wait for list to load
   await screen.findByTestId('annotation-layers-list-view');
 
-  // Find and fill search input
   const searchInput = screen.getByPlaceholderText(/type a value/i);
   fireEvent.change(searchInput, { target: { value: 'foo' } });
   fireEvent.keyDown(searchInput, { key: 'Enter', keyCode: 13 });
 
-  // Wait for search API call
   await waitFor(() => {
     const calls = fetchMock.callHistory.calls(/annotation_layer\/\?q/);
     const searchCall = calls.find(call =>
@@ -252,11 +250,9 @@ test('deletes', async () => {
   // Wait for list to load
   await screen.findByTestId('annotation-layers-list-view');
 
-  // Find and click delete button
   const deleteButtons = await screen.findAllByTestId('delete-action');
   fireEvent.click(deleteButtons[0]);
 
-  // Check delete modal content
   const deleteModal = await screen.findByRole('dialog');
   expect(deleteModal).toHaveTextContent(/permanently delete the layer/i);
 
@@ -264,7 +260,6 @@ test('deletes', async () => {
   const deleteInput = await screen.findByTestId('delete-modal-input');
   fireEvent.change(deleteInput, { target: { value: 'DELETE' } });
 
-  // Click confirm button
   const confirmButton = await screen.findByTestId('modal-confirm-button');
   fireEvent.click(confirmButton);
 

@@ -1170,7 +1170,7 @@ test('do not count unselected disabled options in "Select all"', async () => {
 });
 
 test('"Select all" does not count null-valued options', async () => {
-  // A falsy-valued option (e.g. <NULL>, value: null) is skipped by
+  // A nullish-valued option (e.g. <NULL>, value: null) is skipped by
   // handleSelectAll, so it must not be counted in the "Select all" badge or
   // the count overstates the selection. Regression test for #40228. Uses a
   // local options array to stay isolated from tests that mutate OPTIONS.
@@ -1196,6 +1196,75 @@ test('"Select all" does not count null-valued options', async () => {
   const values = await findAllSelectValues();
   expect(values.length).toBe(1);
   expect(values[0]).toHaveTextContent(`+ ${localOptions.length} ...`);
+});
+
+test('"Select all" counts and selects falsy non-nullish values while skipping null', async () => {
+  const onChange = jest.fn();
+  const localOptions = [
+    { label: '0', value: 0 },
+    { label: 'Empty', value: '' },
+    { label: '1', value: 1 },
+    NULL_OPTION,
+  ];
+  render(
+    <Select
+      {...defaultProps}
+      options={localOptions}
+      mode="multiple"
+      onChange={onChange}
+    />,
+  );
+  await open();
+  const selectAll = await screen.findByText(selectAllButtonText(3));
+  await userEvent.click(selectAll);
+  await waitFor(() => expect(onChange).toHaveBeenCalled());
+  expect(onChange.mock.calls.at(-1)?.[0]).toEqual([0, '', 1]);
+  expect(await screen.findByText(deselectAllButtonText(3))).toBeInTheDocument();
+});
+
+test('"Select all" counts an already-selected disabled option with value 0', async () => {
+  const onChange = jest.fn();
+  const localOptions = [
+    { label: 'Zero', value: 0, disabled: true },
+    { label: 'One', value: 1 },
+    { label: 'Two', value: 2 },
+  ];
+  render(
+    <Select
+      {...defaultProps}
+      options={localOptions}
+      mode="multiple"
+      value={[0]}
+      onChange={onChange}
+    />,
+  );
+  await open();
+  const selectAll = await screen.findByText(selectAllButtonText(3));
+  await userEvent.click(selectAll);
+  await waitFor(() => expect(onChange).toHaveBeenCalled());
+  expect(onChange.mock.calls.at(-1)?.[0]).toEqual([0, 1, 2]);
+});
+
+test('stableSelectAll renders and selects option with value 0 when only 2 options exist', async () => {
+  const onChange = jest.fn();
+  const localOptions = [
+    { label: '0', value: 0 },
+    { label: '1', value: 1 },
+  ];
+  render(
+    <Select
+      {...defaultProps}
+      options={localOptions}
+      mode="multiple"
+      stableSelectAll
+      onChange={onChange}
+    />,
+  );
+  await open();
+  const selectAll = await screen.findByText(selectAllButtonText(2));
+  await userEvent.click(selectAll);
+  await waitFor(() => expect(onChange).toHaveBeenCalled());
+  expect(onChange.mock.calls.at(-1)?.[0]).toEqual([0, 1]);
 });
 
 test('"Deselect all" counts all selected options', async () => {
@@ -1487,7 +1556,7 @@ test('stableSelectAll "Clear" count matches the action for a selected <NULL> val
   jest.useFakeTimers({ advanceTimers: true });
   try {
     const onChange = jest.fn();
-    // The <NULL> option carries a falsy value, which "Select all" skips but
+    // The <NULL> option carries a null value, which "Select all" skips but
     // "Clear" (like the un-gated path) still removes. Pre-select <NULL> and
     // Banana (3); "Ap" hides both. The Clear count must equal what Clear
     // removes — otherwise the label overstates the action.
@@ -2249,4 +2318,20 @@ test('Select border uses colorTextTertiary for non-text contrast', () => {
   expect(getComputedStyle(root).getPropertyValue('--ant-color-border')).toBe(
     supersetTheme.colorTextTertiary,
   );
+});
+
+test('counts the hidden tags in the overflow tag with responsive maxTagCount', () => {
+  // jsdom can't measure widths, so rc-overflow never lays the tags out; its
+  // hidden measuring rest node is handed every value after the first as omitted.
+  render(
+    <Select
+      {...defaultProps}
+      value={[OPTIONS[0], OPTIONS[1], OPTIONS[2], OPTIONS[3], OPTIONS[4]]}
+      mode="multiple"
+      maxTagCount="responsive"
+    />,
+  );
+  expect(
+    getElementByClassName('.ant-select-content-item-rest'),
+  ).toHaveTextContent('+ 4 ...');
 });

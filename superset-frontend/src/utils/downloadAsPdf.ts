@@ -316,6 +316,8 @@ export async function renderElementToPdf(
  *   unbound creator would only build a Redux action object and never render a toast.
  * @param addInfoToast same contract as `addWarningToast`; announces a multi-batch
  *   export while charts are being forced into view.
+ * @param fileStem file name to use as-is (".pdf" is appended) instead of the
+ *   name generated from `description` and the date.
  * @returns event handler
  */
 export default function downloadAsPdf(
@@ -324,6 +326,7 @@ export default function downloadAsPdf(
   isExactSelector = false,
   addWarningToast?: (message: string) => void,
   addInfoToast?: (message: string) => void,
+  fileStem?: string,
 ) {
   return async (event: SyntheticEvent) => {
     const elementToPrint = isExactSelector
@@ -345,7 +348,7 @@ export default function downloadAsPdf(
     );
 
     const unexportableCanvases = markUnexportableCanvases(elementToPrint);
-    const filename = `${generateFileStem(description)}.pdf`;
+    const filename = `${fileStem || generateFileStem(description)}.pdf`;
 
     // A table chart is drawn as real PDF content (sharp, selectable text, repeated
     // header on each page) instead of a picture of the on-screen table. Anything

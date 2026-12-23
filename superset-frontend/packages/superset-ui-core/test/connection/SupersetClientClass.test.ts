@@ -1011,6 +1011,7 @@ test('SupersetClientClass .postBlob() calls ensureAuth and delegates to post wit
       postPayload: postBlobPayload,
       parseMethod: 'raw',
       stringify: false,
+      fetchRetryOptions: { retries: 0 },
     });
     expect(response).toBe(mockResponse);
   } finally {
@@ -1049,6 +1050,69 @@ test('SupersetClientClass .postBlob() rejects when response is not ok', async ()
     await expect(
       postBlobClient.postBlob(mockPostBlobEndpoint, postBlobPayload),
     ).rejects.toMatchObject({ status: 413 });
+  } finally {
+    restoreMocks();
+  }
+});
+
+// Mirrors setupClient: retry network errors and 502/503/504 three times.
+const appRetryOptions = {
+  retries: 3,
+  retryDelay: 0,
+  retryOn: [502, 503, 504],
+};
+
+const setupPostBlobWithAppRetryOptions = async () => {
+  await setupPostBlob();
+  postBlobClient = new SupersetClientClass({
+    protocol,
+    host,
+    fetchRetryOptions: appRetryOptions,
+  });
+  await postBlobClient.init();
+};
+
+test('SupersetClientClass .postBlob() with the retry options the app configures does not retry an export that fails with a network error', async () => {
+  try {
+    await setupPostBlobWithAppRetryOptions();
+    fetchMock.post(mockPostBlobUrl, {
+      throws: new TypeError('Failed to fetch'),
+    });
+
+    await expect(
+      postBlobClient.postBlob(mockPostBlobEndpoint, postBlobPayload),
+    ).rejects.toThrow('Failed to fetch');
+    expect(fetchMock.callHistory.calls(mockPostBlobUrl)).toHaveLength(1);
+  } finally {
+    restoreMocks();
+  }
+});
+
+test('SupersetClientClass .postBlob() with the retry options the app configures does not retry an export that fails with a gateway timeout', async () => {
+  try {
+    await setupPostBlobWithAppRetryOptions();
+    fetchMock.post(mockPostBlobUrl, { status: 504, body: 'timeout' });
+
+    await expect(
+      postBlobClient.postBlob(mockPostBlobEndpoint, postBlobPayload),
+    ).rejects.toMatchObject({ status: 504 });
+    expect(fetchMock.callHistory.calls(mockPostBlobUrl)).toHaveLength(1);
+  } finally {
+    restoreMocks();
+  }
+});
+
+test('SupersetClientClass .postBlob() with the retry options the app configures still retries an ordinary request that fails with a network error', async () => {
+  try {
+    await setupPostBlobWithAppRetryOptions();
+    fetchMock.post(mockPostBlobUrl, {
+      throws: new TypeError('Failed to fetch'),
+    });
+
+    await expect(
+      postBlobClient.post({ endpoint: mockPostBlobEndpoint }),
+    ).rejects.toThrow('Failed to fetch');
+    expect(fetchMock.callHistory.calls(mockPostBlobUrl)).toHaveLength(4);
   } finally {
     restoreMocks();
   }

@@ -115,7 +115,9 @@ class MySemanticLayer(SemanticLayer[MyConfig, MySemanticView]):
     ...
 ```
 
-`GET /api/v1/semantic_layer/types` returns them for each provider as `short_name` and `logo_url`; either is `null` when the provider declares none or Superset refused the value. Clients should fall back to `name` and to a generic icon in that case. Superset's own UI does not use these fields yet.
+`GET /api/v1/semantic_layer/types` returns them for each provider as `short_name` and `logo_url`; either is `null` when the provider declares none or Superset refused the value. Clients should fall back to `name` and to a generic icon in that case.
+
+Superset's connection picker shows each provider as a tile labelled with `short_name` (or `name`) and showing the logo, and uses `short_name` as the default display name for a new connection. A provider without a usable logo gets a neutral icon. An operator can replace any provider's logo with a `DB_IMAGES` entry in `superset_text.yml`, which the frontend build reads, keyed by the provider's full id (for example `extensions.my-publisher.my-extension.my_platform`) or by its last segment (`my_platform`).
 
 - **`short_name`** is non-empty plain text. Anything else is ignored with a warning.
 - **`logo`** is a path to an image inside the extension's own bundle, relative to `frontend/dist` (here, `frontend/dist/images/my-platform.svg`). Superset returns it as `/api/v1/extensions/<publisher>/<name>/<logo>?v=<extension version>`, so the browser never loads a provider logo from another host. Like other API paths, `logo_url` is relative to the application root.
@@ -141,6 +143,63 @@ class MySemanticLayer(SemanticLayer[MyConfig, MySemanticView]):
 ```
 
 Hosts that support these arguments log a warning and ignore any registration argument they do not recognize, instead of failing to load the provider. Registration arguments are therefore limited to display metadata that is safe to ignore; anything that changes a provider's behavior is declared on the provider class, where the host can check for it.
+
+## Configuration form layout hints
+
+The connection form renders fields one per line, in `x-propertyOrder` order (or the schema's property order). A provider can shape the form with optional `x-` keywords on a field's JSON Schema. Each one is a presentation hint only: it changes neither validation nor the configuration Superset stores, and a host that does not know a hint ignores it. `x-row`, `x-advanced` and `x-hidden` arrange the form itself, so they apply to top-level properties only; on a nested property they are ignored.
+
+Two defaults apply with or without hints: `integer` and `number` fields render as a numeric input (showing the schema default until the user changes it) rather than a slider, and an input without `examples` has no placeholder.
+
+| Keyword | Value | Effect |
+|---|---|---|
+| `examples` | list | The first entry is the input's placeholder, shown as "e.g. …". Without it the input has no placeholder. |
+| `description` | string | Shown as an info tooltip next to the label. |
+| `x-tooltip` | `false` | No tooltip, for a description that only repeats the label. |
+| `x-help-visible` | `true` | Shows the description below the field instead of in a tooltip. Use it when the field can't be filled in without reading it. PEM fields (`x-input-type: "pem"`) always show it. |
+| `x-row` | string | Fields with the same value sit side by side, at the position of the first of them. Keep a row to two or three short fields. |
+| `x-advanced` | `true` | Moves the field into a collapsed "Advanced settings" section after the other fields. The section opens by itself when one of its fields has a validation error. Use it for fields most users leave at their defaults. |
+| `x-hidden` | `true` | The top-level field is not rendered. A value already in the configuration (for example from an older form, or set by an API client) is kept and saved unchanged. Hidden fields are still validated, so a hidden field must accept every value it may already hold, and it must not be required (with Pydantic, giving it a default does that). Don't hide `x-dynamic` or `readOnly` fields: the form clears a dynamic field when its inputs change, and a read-only default is only written while its field is rendered (an `x-advanced` field counts, even while its section is collapsed). A hidden `const` field works as usual. |
+| `x-unit` | string | For `integer` and `number` fields: shown after the input, for example `seconds`. `seconds`, `minutes`, `hours`, `days`, `rows` and `pages` are translated; any other value is shown as is. A nullable number (`int \| None`, an `anyOf` in JSON Schema) is not covered: give it a default instead. |
+| `x-pending` | object | For `x-dynamic` string fields: a placeholder for each entry in `x-dependsOn`. While an input is missing and the provider has returned no options, the field shows as a disabled list with the placeholder for the first missing input, for example "Enter an access token first"; a stored value stays visible. Once the inputs are filled the field works as before, including manual entry while options load. |
+
+With Pydantic, set the hints through `json_schema_extra`:
+
+```python
+from pydantic import BaseModel, Field
+
+
+class MyConfig(BaseModel):
+    access_token: str = Field(
+        title="Access token",
+        json_schema_extra={"x-help-visible": True},
+        description="Create one under Settings > API tokens.",
+    )
+    warehouse: str = Field(
+        title="Warehouse",
+        examples=["ANALYTICS_WH"],
+        json_schema_extra={"x-row": "compute"},
+    )
+    role: str = Field(
+        default="",
+        title="Role",
+        json_schema_extra={"x-row": "compute"},
+    )
+    project: str = Field(
+        title="Project",
+        json_schema_extra={
+            "x-dynamic": True,
+            "x-dependsOn": ["access_token"],
+            "x-pending": {"access_token": "Enter an access token first"},
+        },
+    )
+    timeout_seconds: int = Field(
+        default=30,
+        ge=1,
+        le=300,
+        title="Request timeout",
+        json_schema_extra={"x-advanced": True, "x-unit": "seconds"},
+    )
+```
 
 ## API permissions and runtime availability
 
@@ -562,6 +621,55 @@ reserved member. Existing unsupported expressions are not converted or saved
 automatically; choose a saved dimension instead. Ordinary SQL datasets retain
 their expression modes.
 
+### Host operation metadata
+
+The authorized datasource-info endpoint (`GET /api/v1/datasource/<type>/<id>`)
+also exposes an optional `capabilities.operations` list. An operation is
+something a source can do; each name describes the source's ability, not the
+screen that uses it. These host operations are distinct from SDK `features`:
+
+- `RAW_ROWS`: row-level results without aggregation.
+- `ADHOC_METRICS`: metrics defined at query time rather than in the source.
+- `ROW_SAMPLE`: a bounded sample of rows.
+- `FILTERED_ROWS`: the rows behind a filtered aggregate.
+- `SQL_HANDOFF`: hand-off of executable SQL to another tool, not a promise of
+  non-executing SQL preview.
+
+Ad-hoc metrics do not imply saved metrics or metric/dimension compatibility
+discovery. Clients must ignore operation names they do not recognize rather
+than reject the response.
+
+SQL datasets and SQL Lab queries declare SQL operations. Semantic views expose
+their provider's recognized SDK features through the model adapter rather than
+an endpoint rule that infers capabilities from the source type. No SDK feature
+maps to an operation, so semantic views declare an empty operation list; SDK
+feature payloads and supported filter operators are reported separately, and
+providers need no extra method. The operation list can grow additively as
+future capabilities are agreed. There are no expression-kind operations.
+
+Host implementations can optionally expose an `ExplorableCapabilities` value
+through `explorable_capabilities`; it is not required by the `Explorable` protocol.
+An absent declaration leaves `operations` absent, preserving legacy clients and
+implementations. An explicit empty list means none of these operations, not
+unknown support. Malformed explicit declarations grant no operations. The existing
+capability keys remain available, including the separate `is_rls_supported` field.
+Existing `supports_samples`, `supports_drill_to_detail` and
+`supports_adhoc_metrics` keys are projected from the same declaration in
+authorized datasource-info, Explore and dashboard metadata. Payloads that did
+not carry a key do not gain it. Inaccessible dashboard placeholders expose only
+their existing host-safe flags and never bind a provider to discover capabilities.
+Declarations must also agree with the source's execution guards: metadata is not
+a replacement for those guards. The existing column-picker adapter exposes the
+optional operation list without changing picker modes or migrating consumers.
+Omitted `supported_operators` and `features` on the host declaration preserve
+their legacy projection; explicitly empty sets refuse those axes independently
+of the operation list. A malformed declaration refuses only operations.
+
+This is metadata, not an access grant or a replacement for query validation.
+Source-owned authorization, RLS, saved charts, caches, the chart-type picker and SQL Lab
+actions do not read it. A consumer that adopts it must treat an old server's
+missing list as unknown, not as an explicit refusal.
+
 ## Server pagination
 
 A view may declare `SemanticViewFeature.ROW_OFFSET` when it supports
@@ -589,6 +697,26 @@ validator. Direct API callers continue to use provider-local enforcement.
 Providers must deploy against a compatible core version before importing the
 new enum member. Older providers remain valid with an empty feature set; their
 Table pagination controls stay disabled until they explicitly opt in.
+
+## Sorting by metrics on the chart
+
+On every semantic view, Explore's **Sort by** controls offer only the metrics
+already on the chart, and the raw-mode **Ordering** of AG Grid Table and
+Handlebars offers only the selected columns (as the Table chart does). Asking a
+provider for an extra metric just to sort by it can change which rows come back, for example when the
+provider combines metrics with a full outer join. A saved chart whose Sort by
+names a metric no longer on the chart is not rewritten when it opens. Instead,
+the control shows an error until the author picks a metric on the chart or
+clears the sort. Removing the sorted metric from the chart clears Sort by.
+Box Plot's series limit metric is exempt and offers every metric: it only
+ranks which series to keep and does not sort the rows.
+A saved raw-mode Ordering on a column that is no longer selected is dropped
+when the chart opens, as the Table chart already does.
+There is no `SemanticViewFeature` for sorting by other metrics yet, so this is
+the default for every provider. A future opt-in feature would relax it for a
+provider that can sort by an unselected metric without changing the rows.
+Providers should still refuse such a sort from API callers. Ordinary SQL
+datasets keep their existing options.
 
 ## Semantic result containment caching
 
@@ -633,7 +761,10 @@ roles, guest-token claims, and row-level-security cache key. Returning `None` fr
 either identity method bypasses containment. Use `GLOBAL` only when results are
 provably identical across principals and tenants; containment is bypassed for a
 `GLOBAL` view whenever Superset row-level security applies to the request, since
-that variation is invisible to the provider. Declare only filter capabilities
+that variation is invisible to the provider. With the `CACHE_QUERY_BY_USER`
+feature flag enabled, `GLOBAL` containment entries are also partitioned by user
+(embedded guests share one guest partition and anonymous requests share another),
+so they are not shared between logged-in users. Declare only filter capabilities
 whose provider semantics exactly match Superset's post-processing semantics.
 
 `comparisons=True` assumes binary (codepoint) string ordering and equality;
@@ -778,3 +909,22 @@ Table and Interactive Table omit a dormant duration grain from semantic aggregat
 requests when current metadata proves that all selected columns are non-temporal.
 The saved grain is retained for later temporal selections. Unknown metadata and
 explicit temporal requests continue through normal semantic validation.
+
+### Finite compatibility evidence
+
+`SemanticView.get_compatibility_evidence()` is an optional cache-only SDK method.
+Its default `None` preserves legacy providers. An opted-in provider returns a
+frozen `CompatibilityEvidence(quality, valid_for_ms)`: `known` for complete
+profiles, `partial` when complete profiles prove only some exclusions, and
+`unknown` when no exclusions are established. The non-negative integer lifetime
+is the remaining lifetime of the immutable catalog snapshot, not its original
+TTL. Expired opted-in providers return unknown, never the legacy `None` fallback.
+This method must not fetch metadata or renew its lifetime.
+
+Core attaches its own metadata generation to the `compatibility_evidence` API
+sibling (format version 1), validates cache generation and expiry, and subtracts
+elapsed processing time. Explore subtracts request duration and expires member
+restrictions locally. `dimension_support` and explicit `dimension_grains` keep
+their separate contracts; freshness is not a grant of grain support. Compatibility
+cache revision v4 excludes older cached representations. Deploy this SDK, API and
+expiry-aware UI together before enabling a provider that relies on finite evidence.

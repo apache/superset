@@ -212,6 +212,30 @@ test('transformPropsUtil getChartConfigs returns a feature for each location', (
   expect(result.features[0].geometry).toEqual(JSON.parse(geom1));
   expect(result.features[1].geometry).toEqual(JSON.parse(geom2));
 });
+test('transformPropsUtil getChartConfigs falls back to the selected chart id when params lack slice_id', () => {
+  const chartTransformer = jest.fn();
+  getChartConfigs(
+    { ...pieChartConfig, id: 42 },
+    geomColumn,
+    chartProps,
+    chartTransformer,
+  );
+  const [[config]] = chartTransformer.mock.calls;
+  expect(config.formData.sliceId).toBe(42);
+  expect(config.rawFormData.slice_id).toBe(42);
+});
+test('transformPropsUtil getChartConfigs keeps the slice_id stored in the params', () => {
+  const chartTransformer = jest.fn();
+  getChartConfigs(
+    { ...pieChartConfig, id: 42, params: { slice_id: 7 } },
+    geomColumn,
+    chartProps,
+    chartTransformer,
+  );
+  const [[config]] = chartTransformer.mock.calls;
+  expect(config.formData.sliceId).toBe(7);
+  expect(config.rawFormData.slice_id).toBe(7);
+});
 
 test('transformPropsUtil parseSelectedChart parses the inline stringified JSON', () => {
   const selectedChartObject = {
