@@ -593,6 +593,7 @@ class SupersetRoleApi(RoleApi):
               schema:
                 type: integer
           requestBody:
+            description: Update role users schema
             required: true
             content:
               application/json:
@@ -601,6 +602,13 @@ class SupersetRoleApi(RoleApi):
           responses:
             200:
               description: Role users updated
+              content:
+                application/json:
+                  schema:
+                    type: object
+                    properties:
+                      result:
+                        $ref: '#/components/schemas/RoleUserPutSchema'
             400:
               $ref: '#/components/responses/400'
             401:
@@ -630,6 +638,7 @@ class SupersetRoleApi(RoleApi):
               schema:
                 type: integer
           requestBody:
+            description: Update role groups schema
             required: true
             content:
               application/json:
@@ -638,6 +647,13 @@ class SupersetRoleApi(RoleApi):
           responses:
             200:
               description: Role groups updated
+              content:
+                application/json:
+                  schema:
+                    type: object
+                    properties:
+                      result:
+                        $ref: '#/components/schemas/RoleGroupPutSchema'
             400:
               $ref: '#/components/responses/400'
             401:
