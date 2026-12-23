@@ -19,6 +19,7 @@ import io
 from datetime import datetime
 
 import pandas as pd
+import pytest
 from openpyxl import load_workbook, Workbook
 
 from superset.utils.excel_display import (
@@ -52,6 +53,24 @@ def test_d3_number_to_excel_common_specifiers() -> None:
         d3_number_to_excel(".2f", {"symbol": "USD", "symbolPosition": "suffix"})
         == '0.00"$"'
     )
+
+
+@pytest.mark.parametrize(
+    ("legacy_format", "excel_format"),
+    [
+        (",f", "#,##0"),
+        ("f", "#,##0"),
+        ("0f", "#,##0"),
+        ("0%", "0%"),
+        ("1%", "0%"),
+        (",%", "#,##0%"),
+    ],
+)
+def test_d3_number_to_excel_applies_legacy_shims(
+    legacy_format: str, excel_format: str
+) -> None:
+    """Deprecated formats render as the replacement the chart uses."""
+    assert d3_number_to_excel(legacy_format) == excel_format
 
 
 def test_d3_number_to_excel_significant_digits_keep_full_value() -> None:
