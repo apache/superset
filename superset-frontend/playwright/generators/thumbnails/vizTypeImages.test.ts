@@ -17,6 +17,7 @@
  * under the License.
  */
 import fs from 'fs';
+import os from 'os';
 import path from 'path';
 import { collectVizTypeImages } from './vizTypeImages';
 
@@ -65,4 +66,52 @@ test('every image it finds exists on disk', () => {
   );
   expect(missing).toEqual([]);
   expect(images.size).toBeGreaterThan(50);
+});
+
+test('resolves images imported through a tsconfig alias', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'viz-type-images-'));
+  const write = (file: string, content: string) => {
+    fs.mkdirSync(path.dirname(path.join(root, file)), { recursive: true });
+    fs.writeFileSync(path.join(root, file), content);
+  };
+  try {
+    write(
+      'packages/superset-ui-core/src/chart/types/VizType.ts',
+      "export enum VizType { Foo = 'foo' }",
+    );
+    write(
+      'src/visualizations/presets/MainPreset.ts',
+      [
+        "import { VizType } from '@superset-ui/core';",
+        "import FooPlugin from '../Foo';",
+        'new FooPlugin().configure({ key: VizType.Foo });',
+      ].join('\n'),
+    );
+    write(
+      'src/visualizations/Foo/index.ts',
+      [
+        "import thumbnail from 'src/visualizations/Foo/images/thumbnail.png';",
+        "import example from './images/example.png';",
+        "import notAnImage from 'some-package';",
+        'export default class FooPlugin {',
+        '  metadata = {',
+        '    thumbnail,',
+        '    thumbnailDark: notAnImage,',
+        '    exampleGallery: [{ url: example }],',
+        '  };',
+        '}',
+      ].join('\n'),
+    );
+    write('src/visualizations/Foo/images/thumbnail.png', '');
+    write('src/visualizations/Foo/images/example.png', '');
+
+    expect(collectVizTypeImages(root).get('foo')).toEqual({
+      vizType: 'foo',
+      pluginFile: 'src/visualizations/Foo/index.ts',
+      thumbnail: 'src/visualizations/Foo/images/thumbnail.png',
+      gallery: [{ url: 'src/visualizations/Foo/images/example.png' }],
+    });
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
 });

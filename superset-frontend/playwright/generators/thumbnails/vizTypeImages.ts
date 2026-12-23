@@ -225,11 +225,16 @@ export function collectVizTypeImages(
   const resolveIdentifier = (file: ParsedFile, local: unknown) => {
     const name = nameOf(local);
     const binding = name ? file.imports.get(name) : undefined;
-    if (!binding || !binding.source.startsWith('.')) return undefined;
-    return path.relative(
-      frontendRoot,
-      path.resolve(path.dirname(file.file), binding.source),
-    );
+    if (!binding) return undefined;
+    const { source } = binding;
+    // Package imports (not relative, no tsconfig alias) aren't plugin images.
+    if (
+      !source.startsWith('.') &&
+      !PATH_ALIASES.some(([pattern]) => pattern.test(source))
+    ) {
+      return undefined;
+    }
+    return path.relative(frontendRoot, resolveModule(source, file.file));
   };
 
   /** Reads thumbnail/thumbnailDark/exampleGallery from a plugin's metadata. */
