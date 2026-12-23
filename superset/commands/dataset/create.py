@@ -35,6 +35,7 @@ from superset.commands.dataset.exceptions import (
     TEMPLATE_RENDER_ERRORS,
     TemplateParamsInvalidValidationError,
 )
+from superset.commands.dataset.sql_location import derive_catalog_schema_from_sql
 from superset.commands.utils import populate_subjects
 from superset.connectors.sqla.partition_mapping import (
     FEATURE_FLAG as PARTITION_FILTER_MAPPING,
@@ -58,7 +59,7 @@ from superset.models.helpers import (
     parse_template_params,
     template_params_for_access_check,
 )
-from superset.sql.parse import process_jinja_sql, Table
+from superset.sql.parse import Table
 from superset.utils.decorators import on_error, transaction
 
 if TYPE_CHECKING:
@@ -148,84 +149,15 @@ class CreateDatasetCommand(CreateMixin, BaseCommand):
             if not catalog:
                 catalog = self._properties["catalog"] = database.get_default_catalog()
 
-            if sql:
-                try:
-                    # Render with the params chart execution exposes, so the
-                    # derived schema comes from the SQL the access check sees.
-                    parse_result = process_jinja_sql(
-                        sql,
-                        database,
-                        template_params_for_access_check(template_params),
-                    )
-                except Exception:  # pylint: disable=broad-exception-caught
-                    logger.debug(
-                        "Keeping submitted dataset schema because optional SQL "
-                        "template processing failed",
-                        exc_info=True,
-                    )
-                else:
-                    script = parse_result.script
-                    tables = {table for table in parse_result.tables if table.table}
-                    if len(tables) != len(parse_result.tables):
-                        logger.debug(
-                            "Ignoring empty table-name parser artifacts while deriving "
-                            "the dataset schema"
-                        )
-
-                    if script.has_unparseable_statement:
-                        logger.debug(
-                            "Keeping submitted dataset schema because the SQL contains "
-                            "an unparseable statement"
-                        )
-                    elif script.has_show_statement():
-                        logger.debug(
-                            "Keeping submitted dataset schema because the SQL contains "
-                            "a metadata statement"
-                        )
-                    elif script.has_mutation():
-                        logger.debug(
-                            "Keeping submitted dataset schema because the SQL mutates "
-                            "database state"
-                        )
-                    elif script.changes_default_schema():
-                        logger.debug(
-                            "Keeping submitted dataset schema because the SQL changes "
-                            "the default schema"
-                        )
-                    elif script.has_quoted_table_location():
-                        logger.debug(
-                            "Keeping submitted dataset schema because a quoted table "
-                            "location may have case-sensitive identity"
-                        )
-                    elif not tables:
-                        logger.debug(
-                            "Keeping submitted dataset schema because the SQL has no "
-                            "table references"
-                        )
-                    elif any(table.schema is None for table in tables):
-                        logger.debug(
-                            "Keeping submitted dataset schema because the SQL has an "
-                            "unqualified table reference"
-                        )
-                    elif (
-                        len(
-                            qualified_table_locations := {
-                                (table.catalog, table.schema) for table in tables
-                            }
-                        )
-                        != 1
-                    ):
-                        logger.debug(
-                            "Keeping submitted dataset schema because the SQL spans "
-                            "multiple catalog/schema locations"
-                        )
-                    else:
-                        derived_catalog, derived_schema = next(
-                            iter(qualified_table_locations)
-                        )
-                        schema = self._properties["schema"] = derived_schema
-                        if derived_catalog is not None:
-                            catalog = self._properties["catalog"] = derived_catalog
+            if sql and (
+                location := derive_catalog_schema_from_sql(
+                    sql, database, template_params
+                )
+            ):
+                derived_catalog, schema = location
+                self._properties["schema"] = schema
+                if derived_catalog is not None:
+                    catalog = self._properties["catalog"] = derived_catalog
 
             table = Table(table_name, schema, catalog)
 

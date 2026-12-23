@@ -355,10 +355,11 @@ async def test_error_audit_waiting_for_metadata_does_not_block_loop(
         """Prove the transport can run while the audit checkout is blocked."""
         await asyncio.sleep(0.01)
         heartbeat.set()
+        # Only a running loop frees the connection the audit waits for, so
+        # the audit cannot finish before the heartbeat on any machine speed.
+        held[-1].close()
 
     task = asyncio.create_task(beat())
-    release = threading.Timer(0.3, held[-1].close)
-    release.start()
     try:
         context = Mock(method="tools/call")
         context.message.name = "unknown_tool"
@@ -403,7 +404,6 @@ async def test_error_audit_waiting_for_metadata_does_not_block_loop(
         assert heartbeat.is_set()
         assert metadata_engine.pool.checkedout() == POOL_SIZE - 1
     finally:
-        release.join()
         for connection in held:
             connection.close()
         await task
