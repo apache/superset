@@ -253,6 +253,12 @@ PATTERNS = {
         # Database pages are generated from the engine specs.
         r"^superset/db_engine_specs/",
         r"^\.github/workflows/superset-docs-verify\.yml$",
+        # The docs build compiles these, and intro.md is built from README.md.
+        r"^superset-frontend/packages/superset-ui-core/src/",
+        r"^superset-frontend/packages/superset-core/src/",
+        r"^README\.md$",
+        r"^scripts/change_detector\.py$",
+        r"^\.github/actions/",
     ],
     "superset-extensions-cli": [
         r"^\.github/workflows/superset-python-checks\.yml$",

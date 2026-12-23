@@ -1721,6 +1721,11 @@ def test_app_suite_job_runs_on_python_app(workflow_file: str, job: str) -> None:
         "docs/docs/intro.md",
         "superset/db_engine_specs/postgres.py",
         ".github/workflows/superset-docs-verify.yml",
+        ".github/actions/change-detector/action.yml",
+        "scripts/change_detector.py",
+        "README.md",
+        "superset-frontend/packages/superset-core/src/index.ts",
+        "superset-frontend/packages/superset-ui-core/src/components/Button/index.tsx",
     ],
 )
 def test_docs_group_covers_docs_build_inputs(path: str) -> None:
@@ -1729,5 +1734,13 @@ def test_docs_group_covers_docs_build_inputs(path: str) -> None:
 
 def test_docs_group_skips_unrelated_files() -> None:
     assert not change_detector.detect_changes(
-        ["superset/views/core.py"], change_detector.PATTERNS["docs"]
+        ["superset/views/core.py", "superset-frontend/src/views/App.tsx"],
+        change_detector.PATTERNS["docs"],
     )
+
+
+def test_docs_build_runs_unless_the_detector_succeeded() -> None:
+    """A skipped check counts as passing, so a cancelled `changes` job (its own
+    timeout, for example) has to build too, not only a failed one."""
+    condition = _workflow("superset-docs-verify.yml")["jobs"]["build-on-pr"]["if"]
+    assert "needs.changes.result != 'success'" in condition

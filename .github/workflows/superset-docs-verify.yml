@@ -103,7 +103,7 @@ jobs:
   # Reports the `docs-build-required` context itself, the same way
   # `unit-tests-required` does: a job skipped by its `if:` still reports, and
   # GitHub counts a skipped check as passing. It builds when docs inputs
-  # changed, and also when `changes` failed, so a broken detector builds
+  # changed, and also when `changes` didn't succeed, so a broken detector builds
   # rather than letting the check pass unseen. Uses committed databases.json.
   build-on-pr:
     name: docs-build-required
@@ -111,7 +111,7 @@ jobs:
     if: >-
       ${{
         github.event_name == 'pull_request' && !cancelled() &&
-        (needs.changes.result == 'failure' ||
+        (needs.changes.result != 'success' ||
          needs.changes.outputs.docs == 'true')
       }}
     runs-on: ubuntu-26.04
