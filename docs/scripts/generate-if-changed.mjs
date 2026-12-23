@@ -23,8 +23,9 @@
  * Computes a hash of each generator's input files (stories, engine specs,
  * openapi.json, and the generator scripts themselves). Compares against a
  * stored cache. Skips generators whose inputs are unchanged and whose outputs
- * exist. Outputs listed under `verifyContent` must also still hold what the
- * generator last wrote.
+ * exist. For the `api-docs` generator only, outputs listed under
+ * `verifyContent` must also still hold what the generator last wrote (the
+ * parallel generators ignore that option).
  *
  * Usage:
  *   node scripts/generate-if-changed.mjs          # smart mode (default)
@@ -36,6 +37,7 @@ import { execSync, spawn } from 'child_process';
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
+import { decideSkip } from './generate-if-changed-decision.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -333,21 +335,20 @@ async function main() {
     const outputsMatch =
       hasOutputs && hashContents(gen.verifyContent) === cachedOutputHash;
 
-    if (!FORCE && inputsMatch && outputsMatch) {
+    const { skip, reason } = decideSkip({
+      force: FORCE,
+      hasOutputs,
+      cachedOutputHash,
+      inputsMatch,
+      outputsMatch,
+    });
+
+    if (skip) {
       console.log(`  ✓ ${gen.name} — no changes, skipping`);
       skipped++;
       continue;
     }
 
-    const reason = FORCE
-      ? 'forced'
-      : !hasOutputs
-        ? 'output missing'
-        : !cachedOutputHash
-          ? 'no recorded output hash'
-          : !inputsMatch
-            ? 'inputs changed'
-            : 'output changed since last run';
     console.log(`  ↻ ${gen.name} — ${reason}, regenerating...`);
     ran++;
 
