@@ -418,11 +418,17 @@ class DatabaseDAO(BaseDAO[Database]):
             return False, []
         access_id, project, endpoint = connection
         try:
-            connect_args = database.connect_args
-        except (SupersetException, AttributeError):
-            # an ``extra`` that can't be read, or whose ``engine_params`` isn't
-            # an object, leaves the URI to settle how the schema is resolved
-            connect_args = {}
+            extra = database.get_extra()
+        except SupersetException:
+            extra = None
+        # an ``extra`` that can't be read, or that isn't an object down to its
+        # ``engine_params``, leaves the URI to settle how the schema is resolved
+        engine_params = extra.get("engine_params") if isinstance(extra, dict) else None
+        connect_args = (
+            engine_params.get("connect_args")
+            if isinstance(engine_params, dict)
+            else None
+        )
         # `get_table` is a synchronous network call. Bound it with a
         # configurable connect/read timeout so an unreachable or slow ODPS
         # endpoint can't block the worker indefinitely.

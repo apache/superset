@@ -298,6 +298,9 @@ def test_is_odps_partitioned_table_reads_connect_args(
     [
         # not JSON
         "{",
+        # JSON, but not an object
+        "[]",
+        "null",
         # ``engine_params`` or its ``connect_args`` isn't an object
         '{"engine_params": null}',
         '{"engine_params": ["project_as_schema"]}',
@@ -325,6 +328,26 @@ def test_is_odps_partitioned_table_unreadable_extra(extra: str) -> None:
 
     assert result == (False, [])
     mock_odps_client.get_table.assert_called_once_with("my_table", project="name")
+
+
+def test_is_odps_partitioned_table_raises_errors_from_reading_extra() -> None:
+    """Only an ``extra`` that can't be read is ignored: any other error raised
+    while reading it is not taken for "not partitioned"."""
+    database = Database(
+        database_name="odps",
+        sqlalchemy_uri=_ODPS_URI,
+        password="mysecret",  # noqa: S106
+    )
+    mock_odps_client = MagicMock()
+
+    with (
+        patch("superset.daos.database.ODPS", MagicMock(return_value=mock_odps_client)),
+        patch.object(Database, "get_extra", side_effect=AttributeError("boom")),
+        pytest.raises(AttributeError, match="boom"),
+    ):
+        DatabaseDAO.is_odps_partitioned_table(database, "my_table", "name")
+
+    mock_odps_client.get_table.assert_not_called()
 
 
 @pytest.mark.parametrize(
