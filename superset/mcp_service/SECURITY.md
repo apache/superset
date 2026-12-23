@@ -419,8 +419,11 @@ except SupersetSecurityException as e:
 
 ### Required Scopes
 
-`MCP_REQUIRED_SCOPES` lists scopes every token must carry to be accepted at the
-transport:
+`MCP_REQUIRED_SCOPES` lists the scopes every token must carry on the
+HTTP transports (Streamable HTTP and SSE) when JWT authentication is enabled.
+The stdio entry point runs without an auth provider and does not enforce this setting.
+
+For example:
 
 ```python
 # superset_config.py

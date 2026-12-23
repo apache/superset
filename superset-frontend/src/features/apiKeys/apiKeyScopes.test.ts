@@ -49,9 +49,9 @@ test('explains that scopes apply to MCP rather than REST APIs', () => {
   );
 });
 
-test('warns when MCP rejects unscoped keys', () => {
+test('warns that MCP rejects keys only when the server requires scopes', () => {
   expect(getApiKeyScopesHelpText()).toContain(
-    'MCP rejects keys missing any required scope',
+    'If the server requires scopes, MCP rejects keys missing any of them',
   );
 });
 
