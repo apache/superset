@@ -367,8 +367,8 @@ def test_create_dataset_passes_template_params() -> None:
 def test_create_dataset_auth_check_drops_reserved_params() -> None:
     """
     The SQL access check renders with the submitted params minus the names the
-    template processor consumes structurally, so the authorized render matches
-    execution (which never exposes them as Jinja variables).
+    template processor takes as its own keyword arguments, so the authorized
+    render matches execution (which never exposes them as Jinja variables).
     """
     mock_database = Mock(spec=Database)
     mock_database.id = 1

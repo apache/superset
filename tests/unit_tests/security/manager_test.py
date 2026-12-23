@@ -20,7 +20,7 @@
 import json  # noqa: TID251
 import logging
 from types import SimpleNamespace
-from typing import Any, Optional
+from typing import Any, cast, Optional
 from unittest.mock import MagicMock
 
 import pytest
@@ -1382,6 +1382,124 @@ def test_raise_for_access_checks_executed_sql_as_is(
 
 
 @with_feature_flags(ENABLE_TEMPLATE_PROCESSING=True)
+@pytest.mark.parametrize("force_dataset_match", [False, True])
+def test_executed_sql_requires_partition_macro_table_access(
+    mocker: MockerFixture, app_context: None, force_dataset_match: bool
+) -> None:
+    """A partition value in executed SQL hides the table read by the macro."""
+    sm = SupersetSecurityManager(appbuilder)
+    mocker.patch.object(sm, "can_access_database", return_value=False)
+    mocker.patch.object(sm, "is_guest_user", return_value=False)
+    grants = {"sales.orders"}
+    mocker.patch.object(
+        sm,
+        "can_access",
+        side_effect=lambda permission, name: (
+            permission == "datasource_access" and name in grants
+        ),
+    )
+    mocker.patch.object(
+        SqlaTable,
+        "query_datasources_by_name",
+        side_effect=lambda db, name, schema, catalog: [
+            _name_match_datasource(mocker, is_virtual=False, perm=f"{schema}.{name}")
+        ],
+    )
+    database = mocker.MagicMock(backend="trino", database_name="warehouse")
+    database.db_engine_spec.engine = "trino"
+    database.db_engine_spec.case_insensitive_catalogs = False
+    database.get_default_catalog.return_value = None
+    database.get_default_schema_for_query.return_value = "sales"
+    query = mocker.MagicMock(database=database, catalog=None, schema="sales")
+    query.sql = (
+        "SELECT * FROM orders WHERE ds = "
+        "'{{ trino.latest_partition('private.partitions') }}'"
+    )
+    query.executed_sql = "SELECT * FROM orders WHERE ds = '2024-01-01'"
+
+    def check_access() -> None:
+        """Use the chart-data or strict SQL Lab access check."""
+        sm.raise_for_access(
+            query=query, force_dataset_match=force_dataset_match, allow_editorship=False
+        )
+
+    with pytest.raises(SupersetSecurityException, match=r"private\.partitions"):
+        check_access()
+
+    grants.add("private.partitions")
+    check_access()
+
+    grants.remove("sales.orders")
+    with pytest.raises(SupersetSecurityException, match=r"sales\.orders"):
+        check_access()
+
+
+@with_feature_flags(ENABLE_TEMPLATE_PROCESSING=True)
+def test_raise_for_access_executed_sql_denies_unauthorized_non_jinja_source(
+    mocker: MockerFixture, app_context: None
+) -> None:
+    """
+    A source that is invalid Jinja still requires access to the tables in
+    the stored SQL when fetching or exporting results.
+    """
+    sm = SupersetSecurityManager(appbuilder)
+    mocker.patch.object(sm, "can_access_database", return_value=False)
+    mocker.patch.object(sm, "get_schema_perm", return_value="[PostgreSQL].[public]")
+    mocker.patch.object(sm, "can_access", return_value=False)
+    mocker.patch.object(sm, "is_guest_user", return_value=False)
+    get_table_access_error_object = mocker.patch.object(
+        sm, "get_table_access_error_object"
+    )
+    SqlaTable = mocker.patch("superset.connectors.sqla.models.SqlaTable")  # noqa: N806
+    SqlaTable.query_datasources_by_name.return_value = []
+
+    database = mocker.MagicMock()
+    database.get_default_catalog.return_value = None
+    database.get_default_schema_for_query.return_value = "public"
+    database.db_engine_spec.engine = "postgresql"
+    query = mocker.MagicMock()
+    query.catalog = None
+    query.database = database
+    query.sql = "SELECT '{{1,2},{3,4}}'::int[] FROM ab_user"
+    query.executed_sql = query.sql
+
+    with pytest.raises(SupersetSecurityException):
+        sm.raise_for_access(query=query)
+
+    get_table_access_error_object.assert_called_with({Table("ab_user", "public", None)})
+
+
+@with_feature_flags(ENABLE_TEMPLATE_PROCESSING=True)
+def test_raise_for_access_executed_sql_allows_authorized_non_jinja_source(
+    mocker: MockerFixture, app_context: None
+) -> None:
+    """
+    An authorized user re-validating a stored query whose ``query.sql`` is not
+    valid Jinja (it ran with templating off) is allowed through without a
+    ``TemplateError``.
+    """
+    sm = SupersetSecurityManager(appbuilder)
+    mocker.patch.object(sm, "can_access_database", return_value=False)
+    mocker.patch.object(sm, "get_schema_perm", return_value="[PostgreSQL].[public]")
+    mocker.patch.object(sm, "can_access", return_value=True)
+    mocker.patch.object(sm, "is_guest_user", return_value=False)
+    SqlaTable = mocker.patch("superset.connectors.sqla.models.SqlaTable")  # noqa: N806
+    SqlaTable.query_datasources_by_name.return_value = []
+
+    database = mocker.MagicMock()
+    database.get_default_catalog.return_value = None
+    database.get_default_schema_for_query.return_value = "public"
+    database.db_engine_spec.engine = "postgresql"
+    query = mocker.MagicMock()
+    query.catalog = None
+    query.database = database
+    query.sql = "SELECT '{{1,2},{3,4}}'::int[] FROM ab_user"
+    query.executed_sql = query.sql
+
+    sm.raise_for_access(query=query)
+
+
+@with_feature_flags(ENABLE_TEMPLATE_PROCESSING=True)
 def test_raise_for_access_schema_gate_reads_rendered_sql_as_is(
     mocker: MockerFixture, app_context: None
 ) -> None:
@@ -1852,6 +1970,7 @@ def test_query_context_modified_tampered(
 def test_query_context_modified_malformed_stored_query_context(
     mocker: MockerFixture,
     stored_metrics: list[AdhocMetric],
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
     """
     A stored ``query_context`` that is not valid JSON (which the query-context-only
@@ -1871,7 +1990,143 @@ def test_query_context_modified_malformed_stored_query_context(
         "metrics": stored_metrics,
     }
     query_context.queries = [QueryObject(metrics=stored_metrics)]  # type: ignore
-    assert query_context_modified(query_context)
+    with caplog.at_level(logging.WARNING, logger=security_manager_module.__name__):
+        assert query_context_modified(query_context)
+    assert "stored query_context is not valid JSON" in caplog.text
+
+
+def test_query_context_modified_stored_query_context_wrong_type(
+    mocker: MockerFixture,
+    stored_metrics: list[AdhocMetric],
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """
+    A stored ``query_context`` that is not a string (``json.loads`` raises
+    ``TypeError``) is treated as modified, like malformed JSON.
+    """
+    query_context = mocker.MagicMock()
+    query_context.slice_.id = 42
+    query_context.slice_.query_context = 123
+    query_context.slice_.params_dict = {"metrics": stored_metrics}
+    query_context.form_data = {"slice_id": 42, "metrics": stored_metrics}
+    query_context.queries = [QueryObject(metrics=stored_metrics)]  # type: ignore
+    with caplog.at_level(logging.WARNING, logger=security_manager_module.__name__):
+        assert query_context_modified(query_context)
+    assert "stored query_context is not valid JSON" in caplog.text
+
+
+@pytest.mark.parametrize("stored", ["[1, 2, 3]", "123", "true", "null", '"text"'])
+def test_query_context_modified_stored_query_context_not_object(
+    mocker: MockerFixture,
+    stored_metrics: list[AdhocMetric],
+    caplog: pytest.LogCaptureFixture,
+    stored: str,
+) -> None:
+    """
+    A stored ``query_context`` that parses but is not a JSON object cannot be
+    compared against the payload, so it is treated as modified instead of
+    raising ``AttributeError`` in the comparators.
+    """
+    query_context = mocker.MagicMock()
+    query_context.slice_.id = 42
+    query_context.slice_.query_context = stored
+    query_context.slice_.params_dict = {"metrics": stored_metrics}
+    query_context.form_data = {"slice_id": 42, "metrics": stored_metrics}
+    query_context.queries = [QueryObject(metrics=stored_metrics)]  # type: ignore
+    with caplog.at_level(logging.WARNING, logger=security_manager_module.__name__):
+        assert query_context_modified(query_context)
+    assert "stored query_context is not a JSON object" in caplog.text
+
+
+@pytest.mark.parametrize("params", ["{not valid json", "[1, 2, 3]", "123"])
+def test_query_context_modified_stored_params_invalid(
+    mocker: MockerFixture,
+    stored_metrics: list[AdhocMetric],
+    caplog: pytest.LogCaptureFixture,
+    params: str,
+) -> None:
+    """
+    Stored chart ``params`` that are malformed JSON or not a JSON object are
+    treated as modified instead of raising out of the comparators.
+    """
+    query_context = mocker.MagicMock()
+    query_context.slice_ = Slice(
+        id=42,
+        viz_type="table",
+        params=params,
+        query_context=None,
+    )
+    query_context.form_data = {"slice_id": 42, "metrics": stored_metrics}
+    query_context.queries = [QueryObject(metrics=stored_metrics)]  # type: ignore
+    with caplog.at_level(logging.WARNING, logger=security_manager_module.__name__):
+        assert query_context_modified(query_context)
+    assert "stored params are not a valid JSON object" in caplog.text
+
+
+@pytest.mark.parametrize(
+    "target, key, value",
+    [
+        ("query", "columns", 5),
+        ("query", "orderby", 5),
+        ("query", "metrics", 5),
+        ("query", "groupby", 5),
+        ("query", "extras", "where"),
+        ("query_context", "queries", 5),
+        ("params", "orderby", 5),
+        ("params", "adhoc_filters", 5),
+    ],
+)
+def test_query_context_modified_stored_values_wrong_shape(
+    mocker: MockerFixture,
+    stored_metrics: list[AdhocMetric],
+    caplog: pytest.LogCaptureFixture,
+    target: str,
+    key: str,
+    value: Any,
+) -> None:
+    """
+    A stored query_context or params value with the wrong shape (a number where
+    a list is expected, a string where an object is expected) is treated as
+    modified instead of raising ``TypeError``/``AttributeError`` out of the
+    comparators. The chart API accepts these shapes on save.
+    """
+    params: dict[str, Any] = {"metrics": stored_metrics, "groupby": ["a"]}
+    stored_query: dict[str, Any] = {
+        "metrics": stored_metrics,
+        "columns": ["a"],
+        "orderby": [[stored_metrics[0], False]],
+        "extras": {},
+    }
+    stored_query_context: dict[str, Any] = {"queries": [stored_query]}
+    {"query": stored_query, "query_context": stored_query_context, "params": params}[
+        target
+    ][key] = value
+
+    query_context = mocker.MagicMock()
+    query_context.slice_.id = 42
+    query_context.slice_.viz_type = "table"
+    query_context.slice_.query_context = json.dumps(stored_query_context)
+    query_context.slice_.params_dict = params
+    query_context.result_type = None
+    query_context.form_data = {
+        "slice_id": 42,
+        "metrics": stored_metrics,
+        "groupby": ["a"],
+        "adhoc_filters": [],
+        "annotation_layers": [],
+    }
+    query_context.queries = [
+        QueryObject(
+            metrics=stored_metrics,  # type: ignore[arg-type]
+            columns=["a"],
+            orderby=[(stored_metrics[0], False)],
+            extras={"where": ""},
+            annotation_layers=[],
+        )
+    ]
+    with caplog.at_level(logging.WARNING, logger=security_manager_module.__name__):
+        assert query_context_modified(query_context)
+    assert "stored chart has an unexpected shape" in caplog.text
 
 
 def test_query_context_modified_injected_annotation_layer(
@@ -2149,6 +2404,246 @@ def test_query_context_modified_control_specific_column_params(
     assert not query_context_modified(query_context)
 
 
+@pytest.mark.parametrize(
+    ("groupby_rows", "groupby_columns", "requested_columns"),
+    [
+        (["region", "city"], ["year"], ["region", "city", "year"]),
+        (["region", "city"], [], ["region", "city"]),
+        ([], ["year"], ["year"]),
+    ],
+)
+def test_query_context_modified_pivot_columns_without_stored_query(
+    mocker: MockerFixture,
+    groupby_rows: list[str],
+    groupby_columns: list[str],
+    requested_columns: list[AdhocColumn | str],
+) -> None:
+    """
+    A pivot table stores its dimensions under ``groupbyRows`` and
+    ``groupbyColumns``. With no saved query context, a guest replaying those
+    dimensions (and the chart's own metric, which the pivot query sorts by)
+    is not tampering. Covers rows and columns, rows only, and columns only.
+    """
+    metric: AdhocMetric = {
+        "expressionType": "SIMPLE",
+        "aggregate": "SUM",
+        "column": {"column_name": "n"},
+        "label": "SUM(n)",
+    }
+    query_context = mocker.MagicMock()
+    query_context.slice_.id = 42
+    query_context.slice_.viz_type = "pivot_table_v2"
+    query_context.slice_.query_context = None
+    query_context.slice_.params_dict = {
+        "viz_type": "pivot_table_v2",
+        "groupbyRows": groupby_rows,
+        "groupbyColumns": groupby_columns,
+        "metrics": [metric],
+        "order_desc": True,
+    }
+    query_context.form_data = {
+        "slice_id": 42,
+        "viz_type": "pivot_table_v2",
+        "groupbyRows": groupby_rows,
+        "groupbyColumns": groupby_columns,
+        "metrics": [metric],
+        "order_desc": True,
+    }
+    query_context.queries = [
+        QueryObject(
+            columns=requested_columns,
+            metrics=[metric],
+            orderby=[(metric, False)],
+        )
+    ]
+    query_context.result_type = None
+    assert not query_context_modified(query_context)
+
+
+def test_query_context_modified_pivot_novel_column_still_tampered(
+    mocker: MockerFixture,
+) -> None:
+    """
+    Recognizing pivot row and column controls does not authorize a column the
+    chart does not store, including an adhoc column that reuses a saved label
+    with different SQL.
+    """
+    metric: AdhocMetric = {
+        "expressionType": "SIMPLE",
+        "aggregate": "SUM",
+        "column": {"column_name": "n"},
+        "label": "SUM(n)",
+    }
+    query_context = mocker.MagicMock()
+    query_context.slice_.id = 42
+    query_context.slice_.viz_type = "pivot_table_v2"
+    query_context.slice_.query_context = None
+    query_context.slice_.params_dict = {
+        "viz_type": "pivot_table_v2",
+        "groupbyRows": ["region"],
+        "groupbyColumns": ["year"],
+        "metrics": [metric],
+    }
+    query_context.form_data = {"slice_id": 42, "metrics": [metric]}
+    query_context.queries = [
+        QueryObject(columns=["region", "year", "secret"], metrics=[metric])
+    ]
+    query_context.result_type = None
+    assert query_context_modified(query_context)
+
+    # Same label as a saved adhoc dimension, different SQL.
+    saved_region: AdhocColumn = {"label": "region", "sqlExpression": "region"}
+    spoofed_region: AdhocColumn = {
+        "label": "region",
+        "sqlExpression": "secret_col",
+    }
+    query_context.slice_.params_dict = {
+        "viz_type": "pivot_table_v2",
+        "groupbyRows": [saved_region],
+        "groupbyColumns": [],
+        "metrics": [metric],
+    }
+    query_context.queries = [QueryObject(columns=[spoofed_region], metrics=[metric])]
+    assert query_context_modified(query_context)
+
+
+@pytest.mark.parametrize("dimension_key", ["groupbyRows", "groupbyColumns"])
+def test_query_context_modified_pivot_adhoc_dimension_structured_filter(
+    mocker: MockerFixture,
+    dimension_key: str,
+) -> None:
+    """
+    A saved adhoc pivot dimension's ``sqlExpression`` is an allowed structured
+    filter column. ``groupbyRows`` and ``groupbyColumns`` both feed
+    ``_add_column_sql_expressions``, so replaying that expression as
+    ``filter[].col`` is not tampering. A different expression is still
+    rejected. The dimension is stored under each key in turn.
+    """
+    metric = "SUM(n)"
+    region: AdhocColumn = {
+        "label": "region",
+        "sqlExpression": "UPPER(region)",
+    }
+    other_key = "groupbyColumns" if dimension_key == "groupbyRows" else "groupbyRows"
+    query_context = mocker.MagicMock()
+    query_context.slice_.id = 42
+    query_context.slice_.viz_type = "pivot_table_v2"
+    query_context.slice_.query_context = None
+    query_context.slice_.params_dict = {
+        "viz_type": "pivot_table_v2",
+        dimension_key: [region],
+        other_key: [],
+        "metrics": [metric],
+    }
+    query_context.form_data = {"slice_id": 42, "metrics": [metric]}
+    query_context.result_type = None
+    query_context.queries = [
+        QueryObject(
+            columns=[region],
+            metrics=[metric],
+            filters=[
+                {
+                    "col": region,
+                    "op": "==",
+                    "val": "WEST",
+                }
+            ],
+        )
+    ]
+    assert not query_context_modified(query_context)
+
+    query_context.queries = [
+        QueryObject(
+            columns=[region],
+            metrics=[metric],
+            filters=[
+                {
+                    "col": {
+                        "label": "region",
+                        "sqlExpression": "secret_col",
+                    },
+                    "op": "==",
+                    "val": "WEST",
+                }
+            ],
+        )
+    ]
+    assert query_context_modified(query_context)
+
+
+def test_query_context_modified_pivot_base_axis_column_reference(
+    mocker: MockerFixture,
+) -> None:
+    """
+    A temporal pivot dimension sent as a ``BASE_AXIS`` column reference
+    matches the physical column saved under ``groupbyColumns``.
+
+    The pivot query sets ``isColumnReference`` only for a semantic view.
+    ``_base_axis_physical_column`` always sets that flag, so this covers
+    that shape only. A regular dataset pivot with a time grain omits it
+    and is still rejected; that chart still needs a saved query context.
+    """
+    metric = "SUM(n)"
+    year_axis = _base_axis_physical_column("year", "P1Y")
+    query_context = mocker.MagicMock()
+    query_context.slice_.id = 42
+    query_context.slice_.viz_type = "pivot_table_v2"
+    query_context.slice_.query_context = None
+    query_context.slice_.params_dict = {
+        "viz_type": "pivot_table_v2",
+        "groupbyRows": ["region"],
+        "groupbyColumns": ["year"],
+        "metrics": [metric],
+    }
+    query_context.form_data = {"slice_id": 42, "metrics": [metric]}
+    query_context.queries = [
+        QueryObject(
+            columns=["region", cast(AdhocColumn, year_axis)],
+            metrics=[metric],
+        )
+    ]
+    query_context.result_type = None
+    assert not query_context_modified(query_context)
+
+
+def test_query_context_modified_pivot_dataset_time_grain_still_rejected(
+    mocker: MockerFixture,
+) -> None:
+    """
+    A regular-dataset pivot with a time grain sends the temporal dimension
+    as a ``BASE_AXIS`` column and does not set ``isColumnReference``. That
+    dict does not match the string saved in ``groupbyColumns``, so a guest
+    is still rejected when the chart has no saved query context.
+    """
+    metric = "SUM(n)"
+    year_axis = cast(
+        AdhocColumn,
+        {
+            "timeGrain": "P1Y",
+            "columnType": "BASE_AXIS",
+            "sqlExpression": "year",
+            "label": "year",
+            "expressionType": "SQL",
+        },
+    )
+    query_context = mocker.MagicMock()
+    query_context.slice_.id = 42
+    query_context.slice_.viz_type = "pivot_table_v2"
+    query_context.slice_.query_context = None
+    query_context.slice_.params_dict = {
+        "viz_type": "pivot_table_v2",
+        "groupbyRows": ["region"],
+        "groupbyColumns": ["year"],
+        "metrics": [metric],
+    }
+    query_context.form_data = {"slice_id": 42, "metrics": [metric]}
+    query_context.queries = [
+        QueryObject(columns=["region", year_axis], metrics=[metric])
+    ]
+    query_context.result_type = None
+    assert query_context_modified(query_context)
+
+
 def test_query_context_modified_novel_values_still_tampered(
     mocker: MockerFixture,
 ) -> None:
@@ -2312,6 +2807,19 @@ def test_query_context_modified_native_filter_arbitrary_column_blocked(
     """A native-filter request reading a non-target column is modified."""
     query = SimpleNamespace(columns=["ssn"], metrics=[], groupby=[])
     qc = _native_filter_ctx(mocker, [query])
+    assert query_context_modified(qc)
+
+
+def test_query_context_modified_null_native_filters_blocked(
+    mocker: MockerFixture,
+) -> None:
+    """A null filter list matches no filter, so the request is modified."""
+    query = SimpleNamespace(columns=["region"], metrics=[], groupby=[])
+    qc = _native_filter_ctx(mocker, [query])
+    dash = mocker.MagicMock()
+    dash.json_metadata = json.dumps({"native_filter_configuration": None})
+    query_chain = mocker.patch("superset.db.session.query")
+    query_chain.return_value.filter.return_value.one_or_none.return_value = dash
     assert query_context_modified(qc)
 
 
@@ -4133,6 +4641,236 @@ def test_query_context_modified_orderby_hidden_stored_orderby_direction_blocked(
     assert query_context_modified(query_context)
 
 
+_SAVED_SORT_METRIC: AdhocMetric = {
+    "expressionType": "SQL",
+    "sqlExpression": "MIN(n)",
+    "label": "MIN(n)",
+}
+
+
+def _saved_sort_metric_query_context(
+    mocker: MockerFixture,
+    orderby: list[Any],
+    *,
+    sort_metric_key: str = "timeseries_limit_metric",
+    order_desc: Optional[bool] = False,
+    viz_type: str = "handlebars",
+) -> Any:
+    """
+    Build a guest query context for a chart with no saved query_context whose
+    Sort-by metric is not one of its displayed metrics.
+    """
+    count_metric: AdhocMetric = {
+        "expressionType": "SQL",
+        "sqlExpression": "COUNT(*)",
+        "label": "cnt",
+    }
+    params: dict[str, Any] = {
+        "viz_type": viz_type,
+        "query_mode": "aggregate",
+        "groupby": ["status"],
+        "metrics": [count_metric],
+        sort_metric_key: _SAVED_SORT_METRIC,
+    }
+    if order_desc is not None:
+        params["order_desc"] = order_desc
+    query_context = mocker.MagicMock()
+    query_context.slice_.id = 1
+    query_context.slice_.viz_type = viz_type
+    query_context.slice_.query_context = None
+    query_context.slice_.params_dict = params
+    query_context.form_data = {
+        "slice_id": 1,
+        "groupby": ["status"],
+        "metrics": [count_metric],
+    }
+    query_context.queries = [
+        QueryObject(columns=["status"], metrics=[count_metric], orderby=orderby),
+    ]
+    return query_context
+
+
+@pytest.mark.parametrize(
+    "sort_metric_key", ["timeseries_limit_metric", "series_limit_metric"]
+)
+def test_query_context_modified_orderby_saved_sort_metric_allowed(
+    mocker: MockerFixture,
+    sort_metric_key: str,
+) -> None:
+    """
+    Test that a chart's own Sort-by metric with its saved direction is allowed.
+    """
+    query_context = _saved_sort_metric_query_context(
+        mocker,
+        [(_SAVED_SORT_METRIC, True)],
+        sort_metric_key=sort_metric_key,
+    )
+
+    assert not query_context_modified(query_context)
+
+
+_UNSET_DIRECTION_VIZ_TYPES = [
+    "handlebars",
+    "pie",
+    "pivot_table_v2",
+    "echarts_timeseries_bar",
+    "table",
+    "ag-grid-table",
+    "partition",
+    "para",
+]
+
+
+@pytest.mark.parametrize("viz_type", _UNSET_DIRECTION_VIZ_TYPES)
+def test_query_context_modified_orderby_saved_sort_metric_unset_direction_allowed(
+    mocker: MockerFixture,
+    viz_type: str,
+) -> None:
+    """
+    Test that descending is allowed for every chart when order_desc is not saved.
+
+    The frontend fills an unset order_desc with its control default (descending)
+    before building the query, so that is the direction a saved chart sends.
+    """
+    query_context = _saved_sort_metric_query_context(
+        mocker,
+        [(_SAVED_SORT_METRIC, False)],
+        order_desc=None,
+        viz_type=viz_type,
+    )
+
+    assert not query_context_modified(query_context)
+
+
+@pytest.mark.parametrize("viz_type", _UNSET_DIRECTION_VIZ_TYPES)
+def test_query_context_modified_orderby_saved_sort_metric_unset_direction_blocked(
+    mocker: MockerFixture,
+    viz_type: str,
+) -> None:
+    """
+    Test that ascending is blocked for every chart when order_desc is not saved.
+    """
+    query_context = _saved_sort_metric_query_context(
+        mocker,
+        [(_SAVED_SORT_METRIC, True)],
+        order_desc=None,
+        viz_type=viz_type,
+    )
+
+    assert query_context_modified(query_context)
+
+
+def test_query_context_modified_orderby_table_unset_direction_descending_allowed(
+    mocker: MockerFixture,
+) -> None:
+    """
+    Test that a table saved without order_desc may sort its Sort-by descending.
+    """
+    query_context = _saved_sort_metric_query_context(
+        mocker,
+        [(_SAVED_SORT_METRIC, False)],
+        order_desc=None,
+        viz_type="table",
+    )
+    assert "order_desc" not in query_context.slice_.params_dict
+
+    assert not query_context_modified(query_context)
+
+
+@pytest.mark.parametrize("viz_type", ["handlebars", "table"])
+@pytest.mark.parametrize(
+    "ascending,modified",
+    [
+        (True, False),
+        (False, True),
+    ],
+)
+def test_query_context_modified_orderby_saved_sort_metric_null_direction_ascending(
+    mocker: MockerFixture,
+    viz_type: str,
+    ascending: bool,
+    modified: bool,
+) -> None:
+    """
+    Test that a saved null order_desc sorts ascending, unlike an unsaved one.
+
+    The frontend only fills a missing order_desc, so a saved null reaches the
+    query builder as is and negates to ascending.
+    """
+    query_context = _saved_sort_metric_query_context(
+        mocker,
+        [(_SAVED_SORT_METRIC, ascending)],
+        order_desc=None,
+        viz_type=viz_type,
+    )
+    query_context.slice_.params_dict["order_desc"] = None
+
+    assert query_context_modified(query_context) is modified
+
+
+@pytest.mark.parametrize("order_desc", [0, ""])
+@pytest.mark.parametrize(
+    "ascending,modified",
+    [
+        (True, False),
+        (False, True),
+    ],
+)
+def test_query_context_modified_orderby_saved_sort_metric_falsy_direction_ascending(
+    mocker: MockerFixture,
+    order_desc: Any,
+    ascending: bool,
+    modified: bool,
+) -> None:
+    """
+    Test that a saved falsy, non-boolean order_desc sorts ascending.
+
+    The query builders negate order_desc by truthiness, so a saved ``0`` or
+    ``""`` sorts ascending just as ``false`` does.
+    """
+    query_context = _saved_sort_metric_query_context(
+        mocker,
+        [(_SAVED_SORT_METRIC, ascending)],
+        order_desc=None,
+    )
+    query_context.slice_.params_dict["order_desc"] = order_desc
+
+    assert query_context_modified(query_context) is modified
+
+
+def test_query_context_modified_orderby_saved_sort_metric_direction_blocked(
+    mocker: MockerFixture,
+) -> None:
+    """
+    Test that guests cannot flip the direction of a saved non-visible Sort-by.
+    """
+    query_context = _saved_sort_metric_query_context(
+        mocker,
+        [(_SAVED_SORT_METRIC, False)],
+    )
+
+    assert query_context_modified(query_context)
+
+
+@pytest.mark.parametrize(
+    "term",
+    [
+        {"expressionType": "SQL", "sqlExpression": "MAX(secret)", "label": "MIN(n)"},
+        "MIN(n)",
+    ],
+)
+def test_query_context_modified_orderby_saved_sort_metric_reused_label_blocked(
+    mocker: MockerFixture,
+    term: Any,
+) -> None:
+    """
+    Test that only the exact saved Sort-by metric is allowed, not its label.
+    """
+    query_context = _saved_sort_metric_query_context(mocker, [(term, True)])
+
+    assert query_context_modified(query_context)
+
+
 def test_query_context_modified_orderby_sql_expression_reused_label_blocked(
     mocker: MockerFixture,
 ) -> None:
@@ -5553,6 +6291,32 @@ def test_get_rls_filters_uses_table_id_directly(
     # If it uses table.id directly (correct behavior), it will complete successfully
     result = sm.get_rls_filters(table)
     assert isinstance(result, list)
+
+
+def test_get_guest_rls_filters_uses_dataset_id_directly(
+    mocker: MockerFixture,
+    app_context: None,
+) -> None:
+    """
+    Matching guest rules to a dataset reads ``dataset.id``, never ``dataset.data``.
+
+    ``data`` serializes every column and metric, so building it once per rule
+    made guest queries on wide datasets slow.
+    """
+    sm = SupersetSecurityManager(appbuilder)
+
+    dataset = mocker.MagicMock()
+    dataset.id = 42
+    type(dataset).data = mocker.PropertyMock(
+        side_effect=AssertionError("dataset.data should not be accessed")
+    )
+    scoped = {"dataset": 42, "clause": "a = 1"}
+    other = {"dataset": 7, "clause": "b = 1"}
+    unscoped = {"clause": "c = 1"}
+    guest_user = mocker.MagicMock(rls=[scoped, other, unscoped])
+    mocker.patch.object(sm, "get_current_guest_user_if_guest", return_value=guest_user)
+
+    assert sm.get_guest_rls_filters(dataset) == [scoped, unscoped]
 
 
 def test_get_rls_filters_returns_cached_result(
