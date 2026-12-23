@@ -116,6 +116,8 @@ dashboard viewer assignments, you do not need to set `PUBLIC_ROLE_LIKE`.
     (e.g., "Public_Custom"), customize the permissions, then update **both** configs:
     `PUBLIC_ROLE_LIKE = "Public_Custom"` and `AUTH_ROLE_PUBLIC = "Public_Custom"`
 
+For embedded guests, `GUEST_TOKEN_VALIDATOR_HOOK` can reject a token request before issuance, for example when the caller omits a required row-level security rule. See [validating guest-token requests](/user-docs/using-superset/embedding#validating-guest-token-requests).
+
 ### Managing Data Source Access for Gamma Roles
 
 Here’s how to provide users access to only specific datasets. First make sure the users with
@@ -126,6 +128,8 @@ tables in the **Permissions** dropdown. To select the data sources you want to a
 
 You can then confirm with users assigned to the **Gamma** role that they see the
 objects (dashboards and slices) associated with the tables you just extended them.
+
+Saving a dataset or becoming its editor does not by itself make it appear in the **Datasets** list. Register a table as a dataset before granting its individual `datasource_access` permission. To cover datasets saved later, grant `schema_access` on the schema your SQL Lab users work in, or `database_access` if they should see datasets throughout that database.
 
 #### Schema permissions and new schemas
 
@@ -509,6 +513,15 @@ feature flag off.
 The setting assigns groups as *viewers*, not editors, so group members get read-only access and
 cannot modify or delete the asset.
 
+### Drill permissions
+
+Both **Drill to detail** and **Drill by** require `can get drill info` on Dataset and either `can drill` on Dashboard or `can explore` on Superset.
+
+- **Drill to detail** also requires `can samples` on Datasource.
+- **Drill by** also requires `can write` on ExploreFormDataRestApi.
+
+For embedded dashboards, grant these permissions to the role named by `GUEST_ROLE_NAME` (default `Public`). Superset assigns this role to the guest independently of the account that requested the token. `Public` is also the default `AUTH_ROLE_PUBLIC`, the role of visitors who aren't logged in, so with both defaults they get these permissions too. To avoid that, point `GUEST_ROLE_NAME` at a role used only for guests.
+
 ### SQL Execution Security Considerations
 
 Apache Superset includes features designed to provide safeguards when interacting with connected databases, such as the `DISALLOWED_SQL_FUNCTIONS` and `DISALLOWED_SQL_TABLES` configuration settings. These aim to prevent the execution of potentially harmful database functions or system variables, and queries against selected system catalog tables (including several PostgreSQL `information_schema` views by default), directly from Superset interfaces like SQL Lab. `SQL_MAX_PARSE_LENGTH` caps the size of SQL handed to the parser (1 MB by default). See [Configuring Superset](/admin-docs/configuration/configuring-superset#configuring-disallowed-sql-tables) for how to change them.
@@ -534,15 +547,13 @@ By combining Superset's configurable safeguards with strong database-level secur
 
 ### REST API for user & role management
 
-Flask-AppBuilder supports a REST API for user CRUD,
-but this feature is in beta and is not enabled by default in Superset.
-To enable this feature, set the following in your Superset configuration:
+Superset 6.0 enables Flask-AppBuilder's security APIs by default. If the endpoints are missing from Swagger on an older installation, set `FAB_ADD_SECURITY_API = True` in `superset_config.py`.
 
-```python
-FAB_ADD_SECURITY_API = True
-```
+1. Create a role with `POST /api/v1/security/roles/` and a JSON body such as `{"name": "Sales analysts"}`. Use the returned role ID in the next request that modifies the role.
+2. List permission/resource pairs with `GET /api/v1/security/permissions-resources/`. For a single dataset, find its `datasource_access` pair and record the pair's ID.
+3. Send `POST /api/v1/security/roles/<role_id>/permissions` with a body such as `{"permission_view_menu_ids": [17, 42]}`, substituting IDs from your instance. This replaces the role's permissions, so include every pair the role should retain.
 
-Once configured, the documentation for additional "Security" endpoints will be visible in Swagger for you to explore.
+Superset also has a role search of its own, which doesn't depend on `FAB_ADD_SECURITY_API` and is limited to Admin by default. In Superset 6.0 and later, `GET /api/v1/security/roles/search/?q=(filters:!((col:name,opr:ct,value:Gamma)))` finds roles whose names contain `Gamma`, ignoring case. The rison schema requires `opr` even though this endpoint ignores its value. Each result includes its `user_ids` and `permission_ids`.
 
 ### Logging in to the REST API with OAuth or SSO
 
