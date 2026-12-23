@@ -635,6 +635,11 @@ class FilterBar(Widget):
             return super().content_rows(props, rows)
         return vertical_bar_rows(rows, props.get("applyMode") == "manual")
 
+    @classmethod
+    def stacks_children(cls, props: dict[str, Any] | None) -> bool:
+        """A vertical bar's rows each hold one whole filter."""
+        return (props or {}).get("orientation") == "vertical"
+
 
 @widget(
     widget_type="tabs",

@@ -32,13 +32,20 @@ from superset.canvas.definition.ops import (
     Touch,
 )
 from superset.canvas.definition.schemas import empty_definition, ROOT_ID
-from superset.canvas.definition.validation import DefinitionValidationError
+from superset.canvas.definition.validation import (
+    DefinitionValidationError,
+    normalize_definition,
+)
 from tests.unit_tests.canvas.fixtures import (
+    canvas,
     canvas_widget_types,
     FakeResolver,
+    filter_bar,
+    node,
     ops,
     sequential_ids,
     sequential_widget_ids,
+    stacking_widget_types,
 )
 
 
@@ -556,6 +563,55 @@ def test_a_move_gives_the_spans_it_leaves_out_the_widgets_default_size() -> None
     assert spans(
         {"op": "move", "id": "f", "parent": "bar", "layout": {"col": 7, "row": 1}}
     ) == (6, 2)
+
+
+def test_a_bar_that_stacks_its_filters_holds_them_one_row_each() -> None:
+    # Each of its rows holds a whole filter, so a widget's row minimum, which
+    # counts the canvas's rows, doesn't apply there.
+    rules = stacking_widget_types()
+    rules["filter"] = type(
+        "SizedFilter",
+        (rules["filter"],),
+        {"ui": WidgetUi(default_size=(6, 2), min_row_span=2)},
+    )
+    doc = normalize_definition(
+        canvas(
+            {
+                "across": filter_bar("horizontal", []),
+                "down": {
+                    **filter_bar("vertical", []),
+                    "layout": {"col": 1, "row": 5, "colSpan": 24, "rowSpan": 4},
+                },
+                "f": node("filter-1", layout={"col": 1, "row": 9, "rowSpan": 2}),
+            },
+            children=["across", "down", "f"],
+        ),
+        rules,
+        FakeResolver(),
+    )
+    one_row = {"col": 1, "row": 1, "colSpan": 24, "rowSpan": 1}
+
+    def applied(*raw: dict[str, Any]) -> dict[str, Any]:
+        result, _ = apply_operations(
+            doc, ops(*raw), widget_types=rules, resolver=FakeResolver()
+        )
+        return result["nodes"]["f"]["layout"]
+
+    assert applied({"op": "move", "id": "f", "parent": "down"}) == {}
+    assert (
+        applied(
+            {"op": "move", "id": "f", "parent": "down"},
+            {"op": "place", "id": "f", "layout": one_row},
+        )
+        == one_row
+    )
+    with pytest.raises(
+        DefinitionValidationError, match="rowSpan 1 is below the minimum of 2"
+    ):
+        applied(
+            {"op": "move", "id": "f", "parent": "across"},
+            {"op": "place", "id": "f", "layout": one_row},
+        )
 
 
 def test_move_puts_a_node_at_the_index_it_was_given_and_leaves_it_there() -> None:

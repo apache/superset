@@ -22,8 +22,10 @@ from tests.unit_tests.canvas.fixtures import (
     canvas,
     canvas_widget_types,
     FakeResolver,
+    filter_bar,
     node,
     Props,
+    stacking_widget_types,
 )
 
 
@@ -171,6 +173,28 @@ def test_layout_constraints_carry_declared_span_limits() -> None:
 
     sized = {"minColSpan": 4, "maxRowSpan": 8, "defaultColSpan": 6, "defaultRowSpan": 4}
     assert context["layoutConstraints"] == {"tile": sized, "inner": sized}
+
+
+def test_a_stacked_child_reports_no_row_limits() -> None:
+    # A client resizing or dropping it there must allow what the server keeps.
+    rules, resolver = stacking_widget_types(), FakeResolver()
+    definition = normalize_definition(
+        canvas(
+            {
+                "bar": filter_bar("vertical", ["stacked"]),
+                "stacked": node("filter-1", layout={"rowSpan": 1}),
+                "loose": node("filter-2", layout={"rowSpan": 2}),
+            },
+            children=["bar", "loose"],
+        ),
+        rules,
+        resolver,
+    )
+
+    context = render_context(definition, rules, resolver)
+
+    assert "stacked" not in context["layoutConstraints"]
+    assert context["layoutConstraints"]["loose"] == {"minRowSpan": 2}
 
 
 def test_a_container_reports_the_row_minimum_its_content_imposes() -> None:

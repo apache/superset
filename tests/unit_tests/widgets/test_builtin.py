@@ -22,7 +22,7 @@ import pytest
 
 from superset.errors import ErrorLevel, SupersetError, SupersetErrorType
 from superset.exceptions import SupersetSecurityException
-from superset.widgets.builtin import FilterSelect, FilterTimeRange
+from superset.widgets.builtin import FilterBar, FilterSelect, FilterTimeRange
 from superset.widgets.registry import registry
 from tests.unit_tests.widgets.series_widget import (
     series_widget,  # noqa: F401
@@ -122,6 +122,13 @@ def test_a_filter_never_gets_fewer_rows_than_its_title_and_control() -> None:
         assert widget.ui.min_row_span == 2, widget.__name__
         assert widget.ui.default_size is not None
         assert widget.ui.default_size[1] >= widget.ui.min_row_span, widget.__name__
+
+
+def test_a_vertical_bar_stacks_its_filters_one_to_a_row() -> None:
+    # Its rows are its own, each one whole filter: no row minimum applies there.
+    assert FilterBar.stacks_children({"orientation": "vertical"}) is True
+    assert FilterBar.stacks_children({"orientation": "horizontal"}) is False
+    assert FilterBar.stacks_children(None) is False
 
 
 def test_filter_bar_registered() -> None:

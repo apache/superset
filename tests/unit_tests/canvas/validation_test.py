@@ -32,8 +32,10 @@ from tests.unit_tests.canvas.fixtures import (
     canvas,
     canvas_widget_types,
     FakeResolver,
+    filter_bar,
     inline,
     node,
+    stacking_widget_types,
 )
 
 
@@ -358,6 +360,29 @@ def test_a_filter_is_refused_one_row_tall() -> None:
     constraints = render_context(placed, rules, FakeResolver())["layoutConstraints"]
     assert constraints["select"]["minRowSpan"] == 2
     assert constraints["range"]["minRowSpan"] == 2
+
+
+def test_a_container_that_stacks_its_children_lifts_their_row_limits() -> None:
+    rules = stacking_widget_types()
+    one_row = {"col": 1, "row": 1, "colSpan": 24, "rowSpan": 1}
+
+    def placed(orientation: str) -> dict[str, Any]:
+        return canvas(
+            {
+                "bar": filter_bar(orientation, ["f"]),
+                "f": node("filter-1", layout=one_row),
+            },
+            children=["bar"],
+        )
+
+    stacked = normalize_definition(placed("vertical"), rules, FakeResolver())
+    with pytest.raises(DefinitionValidationError) as excinfo:
+        normalize_definition(placed("horizontal"), rules, FakeResolver())
+
+    assert stacked["nodes"]["f"]["layout"]["rowSpan"] == 1
+    assert [(issue.path, issue.message) for issue in excinfo.value.issues] == [
+        ("/nodes/f/layout", "rowSpan 1 is below the minimum of 2")
+    ]
 
 
 def test_nesting_rules() -> None:

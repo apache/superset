@@ -130,6 +130,16 @@ class Widget:
     ui: ClassVar[WidgetUi] = WidgetUi()
 
     @classmethod
+    def stacks_children(cls, props: dict[str, Any] | None) -> bool:
+        """
+        Whether this container, as its ``props`` set it, stacks its children
+        one to a row of its own height (a vertical filter bar's): their row
+        spans' minimums and maximums don't apply there. No by default.
+        """
+        del props
+        return False
+
+    @classmethod
     def content_rows(cls, props: dict[str, Any] | None, rows: int) -> int:
         """
         The rows of its parent's grid this container needs for ``rows`` rows
