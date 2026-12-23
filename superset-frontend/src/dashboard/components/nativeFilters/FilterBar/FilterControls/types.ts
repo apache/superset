@@ -53,7 +53,7 @@ export interface FilterControlProps extends BaseFilterProps {
   parentRef?: RefObject<any>;
   setFilterActive?: (isActive: boolean) => void;
   validateStatus?: string;
-  clearAllTrigger?: boolean;
+  clearAllTrigger?: boolean | DataMask;
   cascadeReinitTrigger?: number;
   onClearAllComplete?: () => void;
   onCascadeReinitComplete?: () => void;

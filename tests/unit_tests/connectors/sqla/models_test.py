@@ -34,6 +34,7 @@ from sqlalchemy.orm.session import Session
 
 from superset.connectors.sqla.models import (
     BaseDatasource,
+    MAIN_DTTM_COL_CLEARED_KEY,
     SqlaTable,
     SqlMetric,
     TableColumn,
@@ -1008,6 +1009,57 @@ def test_fetch_metadata_still_defaults_without_a_partition_column(
     assert table.main_dttm_col == "event_time"
 
 
+def test_fetch_metadata_keeps_a_cleared_default_datetime_column(
+    mocker: MockerFixture,
+) -> None:
+    """
+    A dataset that was synced before (it has columns) and whose default
+    datetime column was then cleared keeps it cleared across a later sync.
+    """
+    table = _fetch_metadata_table(
+        mocker, extra=json.dumps({MAIN_DTTM_COL_CLEARED_KEY: True})
+    )
+    table.columns = [
+        TableColumn(column_name="event_time", type="TIMESTAMP", is_dttm=True),
+        TableColumn(column_name="dt_epoch", type="TIMESTAMP", is_dttm=True),
+    ]
+    table.main_dttm_col = None
+
+    table.fetch_metadata()
+
+    assert table.main_dttm_col is None
+
+
+def test_fetch_metadata_defaults_a_synced_dataset_that_never_had_one(
+    mocker: MockerFixture,
+) -> None:
+    """
+    Without the marker, NULL means "never set": a later sync that finds a date
+    column still picks it, e.g. for a dataset whose first sync found none.
+    """
+    table = _fetch_metadata_table(mocker, extra=json.dumps({"warning_markdown": "x"}))
+    table.columns = [
+        TableColumn(column_name="event_time", type="TIMESTAMP", is_dttm=True),
+    ]
+
+    table.fetch_metadata()
+
+    assert table.main_dttm_col == "event_time"
+
+
+@pytest.mark.parametrize("extra", ["null", "42", "[]"])
+def test_fetch_metadata_with_a_non_object_extra_still_defaults(
+    mocker: MockerFixture,
+    extra: str,
+) -> None:
+    """A stored `extra` that isn't a JSON object doesn't break the sync."""
+    table = _fetch_metadata_table(mocker, extra=extra)
+
+    table.fetch_metadata()
+
+    assert table.main_dttm_col == "event_time"
+
+
 def test_fetch_metadata_with_comment_field_new_columns(mocker: MockerFixture) -> None:
     """Test that fetch_metadata correctly assigns comment field to description
     for new columns
@@ -1056,7 +1108,6 @@ def test_fetch_metadata_with_comment_field_new_columns(mocker: MockerFixture) ->
     # Execute fetch_metadata
     result = table.fetch_metadata()
 
-    # Verify results
     assert len(result.added) == 3
     assert set(result.added) == {"id", "name", "status"}
 
@@ -1131,7 +1182,6 @@ def test_fetch_metadata_with_comment_field_existing_columns(
     # Execute fetch_metadata
     result = table.fetch_metadata()
 
-    # Verify no new columns were added
     assert len(result.added) == 0
 
     # Check that descriptions were updated from comments
@@ -1286,7 +1336,6 @@ def test_fetch_metadata_mixed_comment_scenarios(mocker: MockerFixture) -> None:
     # Execute fetch_metadata
     result = table.fetch_metadata()
 
-    # Check added columns
     assert len(result.added) == 2
     assert set(result.added) == {"new_with_comment", "new_without_comment"}
 
@@ -1340,7 +1389,6 @@ def test_fetch_metadata_no_comment_field_safe_handling(
     # Execute fetch_metadata - should not raise any exceptions
     result = table.fetch_metadata()
 
-    # Check that columns were added successfully
     assert len(result.added) == 2
     assert set(result.added) == {"col1", "col2"}
 
@@ -1396,7 +1444,6 @@ def test_fetch_metadata_empty_comment_field_handling(mocker: MockerFixture) -> N
     # Execute fetch_metadata
     result = table.fetch_metadata()
 
-    # Check that all columns were added
     assert len(result.added) == 3
 
     columns_by_name = {col.column_name: col for col in table.columns}
@@ -3364,7 +3411,7 @@ def test_adhoc_column_to_sqla_wraps_undefined_error_in_metadata_lookup(
         metrics=[],
         database=database,
     )
-    template_processor = JinjaTemplateProcessor(database=database, table=sqla_table)
+    template_processor = JinjaTemplateProcessor(database, None, sqla_table)
 
     with pytest.raises(QueryObjectValidationError, match="Error in jinja expression"):
         sqla_table.adhoc_column_to_sqla(
@@ -3471,7 +3518,7 @@ def test_adhoc_metric_to_sqla_wraps_template_undefined_error(
         table.adhoc_metric_to_sqla(
             metric,
             {},
-            template_processor=JinjaTemplateProcessor(database=database, table=table),
+            template_processor=JinjaTemplateProcessor(database, None, table),
         )
 
 
@@ -3488,7 +3535,7 @@ def test_process_select_expression_wraps_template_undefined_error() -> None:
             "{{ [].x.y }}",
             "sqlite",
             "main",
-            JinjaTemplateProcessor(database=database, table=table),
+            JinjaTemplateProcessor(database, None, table),
         )
 
 
