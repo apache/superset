@@ -510,6 +510,38 @@ def test_an_unchanged_template_that_moved_is_still_grandfathered() -> None:
     ]
 
 
+def test_a_saved_widget_placed_and_edited_together_keeps_its_saved_formats(
+    mocker: MockerFixture,
+) -> None:
+    """Saved props follow the widget, not the placement: a new placement of a
+    saved widget renamed in the same operations keeps its legacy formats."""
+    from superset.canvas.definition.ops import OperationError
+
+    mocker.patch(
+        "superset.canvas.definition.ops.unreadable_datasets", return_value=set()
+    )
+    resolver = FakeResolver()
+    resolver.props["echarts-1"] = chart_props('{{formatDate value "MMM YYYY"}}')
+    place = {"op": "add", "id": "chart", "widgetId": "echarts-1"}
+    result, _ = apply_operations(
+        empty_definition(),
+        ops(place, {"op": "rename", "id": "chart", "name": "Renamed"}),
+        widget_types={"echarts": registry["echarts"]},
+        resolver=resolver,
+    )
+    assert result["nodes"]["chart"]["widgetId"] == "echarts-1"
+    changed = chart_props('{{formatDate value "DD/MM"}}')
+    with pytest.raises(
+        (OperationError, DefinitionValidationError), match="/props/echartsOptions"
+    ):
+        apply_operations(
+            empty_definition(),
+            ops(place, {"op": "set_props", "id": "chart", "props": changed}),
+            widget_types={"echarts": registry["echarts"]},
+            resolver=resolver,
+        )
+
+
 def axis_props(template: str) -> dict[str, Any]:
     """A bar chart whose value axis formats its labels with ``template``."""
     props = chart_props("{{value}}")

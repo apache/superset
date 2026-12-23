@@ -913,17 +913,6 @@ def apply_operations(
     resolver = resolver or get_widget_resolver()
     pending = {} if pending is None else pending
     applier = _Applier(canvas, new_id, widget_types, resolver, pending, new_widget_id)
-    prior = PendingWidgetResolver(resolver, pending).widgets(
-        {node["widgetId"] for node in canvas["nodes"].values() if node.get("widgetId")}
-    )
-    previous_props = {
-        node_id: (
-            prior[node["widgetId"]].props
-            if node.get("widgetId") in prior
-            else node.get("props", {})
-        )
-        for node_id, node in canvas["nodes"].items()
-    }
     applied: list[AppliedOperation] = []
     for index, op in enumerate(ops):
         try:
@@ -943,17 +932,14 @@ def apply_operations(
             props_nodes={t.node_id for t in touches if t.group == FieldGroup.PROPS},
             tidy=applier.tidy,
             shrink=applier.shrink,
-            previous_props={
-                node_id: props
-                for node_id, props in previous_props.items()
-                if node_id in applier.canvas["nodes"]
-                and all(
-                    canvas["nodes"][node_id].get(key)
-                    == applier.canvas["nodes"][node_id].get(key)
-                    for key in ("widgetId", "widgetType")
-                )
-                and not any(op.op == "add" and op.id == node_id for op in ops)
-            },
+            # ``pending`` is still as it was before ``ops``: the applier
+            # works on a copy.
+            previous_props=_previous_props(
+                canvas,
+                applier.canvas,
+                ops,
+                PendingWidgetResolver(resolver, pending),
+            ),
         )
     except DefinitionValidationError as ex:
         ex.operation = _culprit(ex, applied)
@@ -963,6 +949,41 @@ def apply_operations(
     pending.clear()
     pending.update(applier.pending)
     return definition, applied
+
+
+def _previous_props(
+    before: dict[str, Any],
+    after: dict[str, Any],
+    ops: list[Operation],
+    saved: WidgetResolver,
+) -> dict[str, dict[str, Any]]:
+    """
+    The trusted props each placement in ``after`` held before ``ops``, which
+    format rules compare against to grandfather unchanged values.
+
+    A widget entity's are its saved props, wherever it is placed, so a
+    placement added in the same operations as an edit keeps them. An inline
+    widget's are its own, unless the operations added it again.
+    """
+    entities = saved.widgets(
+        {node["widgetId"] for node in after["nodes"].values() if node.get("widgetId")}
+    )
+    added = {op.id for op in ops if op.op == "add"}
+    previous: dict[str, dict[str, Any]] = {}
+    for node_id, node in after["nodes"].items():
+        if widget_id := node.get("widgetId"):
+            if widget_id in entities:
+                previous[node_id] = entities[widget_id].props
+            continue
+        old = before["nodes"].get(node_id)
+        if (
+            old is not None
+            and node_id not in added
+            and not old.get("widgetId")
+            and old.get("widgetType") == node.get("widgetType")
+        ):
+            previous[node_id] = old.get("props", {})
+    return previous
 
 
 def _culprit(
