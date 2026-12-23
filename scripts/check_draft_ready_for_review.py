@@ -53,7 +53,7 @@ def _triggers(doc: dict[Any, Any]) -> dict[str, Any]:
 
 
 def _normalize_if(expr: object) -> str:
-    """Convert quoted bracket keys to dot access and remove whitespace."""
+    """Convert quoted bracket keys to dot access, remove whitespace, fold case."""
     dotted = re.sub(r"""\[\s*(['"])([^'"]*)\1\s*\]""", r".\2", str(expr))
     return "".join(dotted.split()).lower()
 

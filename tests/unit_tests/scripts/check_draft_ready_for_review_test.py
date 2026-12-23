@@ -102,6 +102,11 @@ def test_passes(workflow: str) -> None:
             ),
             "job `test`",
         ),
+        # GitHub matches workflow keys exactly, unlike context names.
+        (
+            "on:\n  pull_request:\n    types: [opened, Ready_For_Review]\n" + JOB_GATE,
+            "job `test`",
+        ),
     ],
 )
 def test_fails(workflow: str, expected: str) -> None:
