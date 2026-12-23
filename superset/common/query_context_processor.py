@@ -43,6 +43,7 @@ from superset.common.grouping_sets import grouping_marker_label
 from superset.common.query_actions import get_query_results_with_timing
 from superset.common.utils.query_cache_manager import QueryCacheManager
 from superset.common.utils.time_range_utils import (
+    get_dataset_now,
     get_since_until_from_time_range,
     get_time_range_from_filters,
 )
@@ -482,7 +483,10 @@ def _apply_time_range(
                 time_column,
             )
         query_object.from_dttm, query_object.to_dttm = get_since_until_from_time_range(
-            time_range, query_object.time_shift, query_object.extras
+            time_range,
+            query_object.time_shift,
+            query_object.extras,
+            now=get_dataset_now(query_object.datasource),
         )
 
 
@@ -500,7 +504,9 @@ def _apply_interval_overlap(
     on the start column does not drop the intervals again.
     """
     since, until = get_since_until_from_time_range(
-        query_object.time_range, extras=query_object.extras
+        query_object.time_range,
+        extras=query_object.extras,
+        now=get_dataset_now(query_object.datasource),
     )
     query_object.filter = [
         flt
