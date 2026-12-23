@@ -30,12 +30,14 @@ from unittest.mock import MagicMock, patch
 import pytest
 from pytest_mock import MockerFixture
 from sqlalchemy import create_engine
+from sqlalchemy.dialects import postgresql
 from sqlalchemy.orm.session import Session
 from sqlalchemy.pool import StaticPool
 from sqlalchemy.sql.elements import Cast, ColumnElement
 from sqlalchemy.sql.visitors import iterate
 
 from superset.superset_typing import AdhocColumn, AdhocMetric, OrderBy
+from superset.utils import json
 from superset.utils.core import (
     FilterOperator,
     GenericDataType,
@@ -6308,6 +6310,113 @@ def test_get_sqla_query_grouping_sets_preserves_bigquery_mutated_label(
     assert "GROUPING SETS((some_column), ())" in sql
 
 
+def _pivot_rollup_sql(
+    *, row_limit: int | None, order_desc: bool = True, with_time: bool = False
+) -> str:
+    from datetime import datetime
+
+    from superset.connectors.sqla.models import SqlaTable, TableColumn
+    from superset.models.core import Database
+
+    pg_database = Database(database_name="pg", sqlalchemy_uri="postgresql://u:p@h/d")
+    columns = [
+        TableColumn(column_name="region", type="TEXT"),
+        TableColumn(column_name="topic", type="TEXT"),
+        TableColumn(column_name="sales", type="FLOAT"),
+    ]
+    if with_time:
+        columns.append(TableColumn(column_name="ds", type="DATETIME", is_dttm=True))
+    table = SqlaTable(
+        database=pg_database, schema=None, table_name="t", columns=columns
+    )
+    metric: AdhocMetric = {
+        "expressionType": "SIMPLE",
+        "column": {"column_name": "sales"},
+        "aggregate": "SUM",
+        "label": "sum_sales",
+    }
+    time_kwargs: dict[str, Any] = (
+        {
+            "granularity": "ds",
+            "from_dttm": datetime(2026, 1, 1),
+            "to_dttm": datetime(2027, 1, 1),
+        }
+        if with_time
+        else {}
+    )
+    sqlaq = table.get_sqla_query(
+        columns=["region", "topic"],
+        metrics=[metric],
+        extras={},
+        filter=[],
+        is_timeseries=False,
+        grouping_sets=[["region", "topic"], ["region"], []],
+        row_limit=row_limit,
+        order_desc=order_desc,
+        **time_kwargs,
+    )
+    return str(
+        sqlaq.sqla_query.compile(
+            dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True}
+        )
+    )
+
+
+def test_get_sqla_query_grouping_sets_bounds_leaf_groups_to_row_limit() -> None:
+    """
+    A GROUPING SETS rollup with a row limit bounds the leaf groups (#47655): the
+    leaf level groups every row/column dimension and is otherwise unbounded, so a
+    high-cardinality pivot can exhaust the server. The top ``row_limit`` leaf
+    groups are joined back under every level via the NULL-safe double join, so
+    subtotals cover only the kept groups and the result is capped at
+    ``row_limit * number_of_levels``.
+    """
+    sql = _pivot_rollup_sql(row_limit=1000)
+
+    assert "GROUPING SETS" in sql
+    assert "LIMIT 1000" in sql
+    # NULL-safe double join with marker columns, not IS NOT DISTINCT FROM, which
+    # PostgreSQL cannot hash/merge join (it degenerates to a nested loop).
+    assert "series_limit_null" in sql
+    assert "superset_series_limit_match__" in sql
+    assert "IS NOT DISTINCT FROM" not in sql
+    assert (
+        "series_limit.superset_series_limit_match__ = 1 OR "
+        "series_limit_null.superset_series_limit_match__ = 1" in sql
+    )
+
+
+def test_get_sqla_query_grouping_sets_without_row_limit_is_unbounded() -> None:
+    """
+    With no row limit the rollup query keeps its original shape: no leaf-ranking
+    join is added, so an unlimited pivot is byte-identical to before (#47655).
+    """
+    sql = _pivot_rollup_sql(row_limit=None)
+
+    assert "GROUPING SETS" in sql
+    assert "series_limit_null" not in sql
+    assert "LIMIT" not in sql
+
+
+@pytest.mark.parametrize("order_desc,direction", [(True, "DESC"), (False, "ASC")])
+def test_get_sqla_query_grouping_sets_leaf_ranking_respects_time_filter_and_sort(
+    order_desc: bool, direction: str
+) -> None:
+    """
+    The leaf-ranking subquery ranks groups within the chart's time range and
+    honors the sort direction (#47655 review): the time predicate lives in
+    ``time_filters``, separate from the row filters, and an ascending pivot keeps
+    the smallest groups, not the largest.
+    """
+    sql = _pivot_rollup_sql(row_limit=2, order_desc=order_desc, with_time=True)
+
+    # Isolate the first leaf-ranking subquery joined back as series_limit.
+    inner = sql.split("LEFT OUTER JOIN (", 1)[1].split(") AS series_limit", 1)[0]
+    assert "ds >=" in inner
+    assert f"ORDER BY mme_inner__ {direction}" in inner
+    assert "LIMIT 2" in inner
+
+
 def test_temporal_epoch_string_filter_is_coerced_for_bigquery() -> None:
     """
     Drill-to-detail can send JavaScript timestamp strings for temporal values.
@@ -7478,16 +7587,16 @@ def test_advanced_data_type_filters_with_unchanged_null_semantics(
 @pytest.mark.usefixtures("advanced_data_types")
 def test_ip_not_in_cidr_range_non_null_rows_unchanged(database: Database) -> None:
     """
-    Pins the current behavior for the non-NULL rows of a CIDR-range ``NOT IN``:
-    the range conjunction ``(col > end) AND (col < start)`` can never hold, so no
-    non-NULL row matches. Only the NULL row handling is meant to change.
+    A CIDR-range ``NOT IN`` matches the non-NULL rows outside the range: the
+    range exclusion is ``(col > end) OR (col < start)``, so the rows below and
+    above ``192.168.1.0/24`` match and only the row inside the range is excluded.
     """
     flt: QueryObjectFilterClause = {
         "col": "ip",
         "op": "NOT IN",
         "val": ["192.168.1.0/24"],
     }
-    assert _states_matching_filter(database, flt) - {None} == set()
+    assert _states_matching_filter(database, flt) - {None} == {"CA", "TX"}
 
 
 @pytest.fixture
@@ -8547,9 +8656,7 @@ def test_get_from_clause_aliases_unnamed_projections_for_trino(
         columns=[TableColumn(column_name="b"), TableColumn(column_name="_col1")],
     )
 
-    from_clause, cte = table.get_from_clause(
-        get_template_processor(database=database, table=table)
-    )
+    from_clause, cte = table.get_from_clause(get_template_processor(database, table))
 
     assert cte is None
     inner_sql = " ".join(str(from_clause.element).split())
@@ -8741,6 +8848,93 @@ def test_group_others_respects_supports_offset_flag(
     # SQLite always renders OFFSET 0 after LIMIT; check the statement itself
     assert sqla_query.sqla_query._offset_clause is None, sql
     assert "OFFSET 10" not in outer_tail, sql
+
+
+@pytest.mark.parametrize(
+    "name,sql",
+    [
+        ("database", "SELECT a FROM t WHERE a = {{ database }}"),
+        ("table", "SELECT a FROM t WHERE a = {{ table }}"),
+        ("query", "SELECT a FROM t WHERE a = {{ query }}"),
+        # Jinja binds ``self`` to the template, so only the context is checked
+        ("self", "SELECT a FROM t WHERE a = {{ 1 }}"),
+    ],
+)
+@with_feature_flags(ENABLE_TEMPLATE_PROCESSING=True)
+def test_template_params_can_use_any_name(
+    database: Database, name: str, sql: str
+) -> None:
+    """
+    A dataset template param is a template variable, whatever it is called.
+    Names that match the internal arguments of ``get_template_processor`` and
+    ``BaseTemplateProcessor.__init__`` must not collide with them.
+    """
+    from superset.connectors.sqla.models import SqlaTable, TableColumn
+
+    table = SqlaTable(
+        database=database,
+        schema=None,
+        table_name="virtual_t",
+        sql=sql,
+        template_params=json.dumps({name: 1}),
+        columns=[TableColumn(column_name="a", type="INTEGER")],
+    )
+
+    query_str = table.get_query_str_extended(
+        {
+            "columns": ["a"],
+            "is_timeseries": False,
+            "row_limit": 10,
+        }
+    )
+    assert "WHERE a = 1" in query_str.sql
+
+    processor = table._get_cache_key_template_processor({"columns": ["a"]}, [])
+    assert processor._context[name] == 1
+    assert processor.process_template(sql) == "SELECT a FROM t WHERE a = 1"
+
+
+@pytest.mark.parametrize(
+    "name,sql",
+    [
+        ("database", "SELECT a FROM t WHERE a = {{ database | default(1) }}"),
+        ("table", "SELECT a FROM t WHERE a = {{ table | default(1) }}"),
+        ("query", "SELECT a FROM t WHERE a = {{ query | default(1) }}"),
+    ],
+)
+@with_feature_flags(ENABLE_TEMPLATE_PROCESSING=True)
+def test_access_check_render_matches_chart_render(
+    database: Database, name: str, sql: str
+) -> None:
+    """
+    The define-time access check renders a dataset's SQL with the params that
+    ``template_params_for_access_check`` keeps, and the chart renders it with
+    the dataset's own template params. Both must produce the same SQL for a
+    param named after a positional-only argument of the template processor.
+    """
+    from superset.connectors.sqla.models import SqlaTable, TableColumn
+    from superset.jinja_context import get_template_processor
+    from superset.models.helpers import template_params_for_access_check
+
+    params = {name: 2}
+    table = SqlaTable(
+        database=database,
+        schema=None,
+        table_name="virtual_t",
+        sql=sql,
+        template_params=json.dumps(params),
+        columns=[TableColumn(column_name="a", type="INTEGER")],
+    )
+
+    checked = get_template_processor(database).process_template(
+        sql, **template_params_for_access_check(params)
+    )
+    executed = table.get_query_str_extended(
+        {"columns": ["a"], "is_timeseries": False, "row_limit": 10}
+    ).sql
+
+    assert checked == "SELECT a FROM t WHERE a = 2"
+    assert "WHERE a = 2" in executed
 
 
 def _build_sqlite_orders_table(db_path: str) -> SqlaTable:

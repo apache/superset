@@ -31,15 +31,12 @@ from superset.commands.widget.exceptions import (
     WidgetRevisionConflictError,
     WidgetUpdateFailedError,
 )
+from superset.commands.widget.utils import validate_props
 from superset.daos.widget import WidgetDAO
 from superset.exceptions import SupersetSecurityException
 from superset.utils.decorators import on_error, transaction
 from superset.widgets.models import Widget
-from superset.widgets.validation import (
-    check_entity_type,
-    entity_props,
-    WidgetContentError,
-)
+from superset.widgets.validation import check_entity_type, WidgetContentError
 
 logger = logging.getLogger(__name__)
 
@@ -107,22 +104,6 @@ class UpdateWidgetCommand(UpdateMixin, BaseCommand):
         except WidgetContentError as ex:
             exceptions.append(ValidationError(ex.messages, field_name=ex.field_name))
         else:
-            self._validate_props(self._model, exceptions)
+            validate_props(self._properties, exceptions, self._model)
         if exceptions:
             raise WidgetInvalidError(exceptions=exceptions)
-
-    def _validate_props(self, model: Widget, exceptions: list[ValidationError]) -> None:
-        if "props" not in self._properties and "schema_version" not in self._properties:
-            return
-        try:
-            props, version = entity_props(
-                model.widget_type,
-                self._properties.get("props", model.props) or {},
-                self._properties.get("schema_version", model.schema_version),
-                previous=model.props,
-            )
-        except WidgetContentError as ex:
-            exceptions.append(ValidationError(ex.messages, field_name=ex.field_name))
-            return
-        self._properties["props"] = props
-        self._properties["schema_version"] = version

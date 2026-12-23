@@ -353,7 +353,9 @@ class _Validator:
                     ),
                     default=0,
                 )
-            content_rows[node_id] = rows + widget.ui.chrome_rows if rows else 0
+            content_rows[node_id] = widget.content_rows(
+                doc["nodes"][node_id].get("props"), rows
+            )
             self._fit(doc, node_id, content_rows[node_id])
         self._resolve_children(doc, ROOT_ID, doc["root"]["layout"]["columns"], None)
 

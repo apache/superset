@@ -721,7 +721,6 @@ test('should handle metric save confirmation modal', async () => {
   // Click save to trigger confirmation modal
   await userEvent.click(await screen.findByTestId('datasource-modal-save'));
 
-  // Verify confirmation modal appears
   expect(await screen.findByText('Confirm')).toBeInTheDocument();
 
   // Confirm save
@@ -752,7 +751,6 @@ test('should verify DatasourceControl callback fires on save', async () => {
     expect(mockOnDatasourceSave).toHaveBeenCalled();
   });
 
-  // Verify callback received a datasource object
   expect(mockOnDatasourceSave).toHaveBeenCalledWith(
     expect.objectContaining({
       id: expect.any(Number),

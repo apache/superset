@@ -26,7 +26,7 @@ import { CellClassParams } from '@superset-ui/core/components/ThemedAgGridReact'
 import { BasicColorFormatterType, InputColumn } from '../types';
 import getRowBasicColorFormatter from './getRowBasicColorFormatter';
 import {
-  isMainComparisonKey,
+  getRuleSourceValue,
   stripMainComparisonPrefix,
 } from './mainComparison';
 
@@ -63,8 +63,11 @@ const getCellStyle = (params: CellStyleParams) => {
       formatter: ColorFormatters[number],
       valueToFormat: typeof value,
     ) => {
-      const formatterResult =
-        valueToFormat || valueToFormat === 0
+      // A rule with a second condition reads more than one column, so it
+      // is matched against the whole row rather than a single value.
+      const formatterResult = formatter.getColorFromRow
+        ? node?.data && formatter.getColorFromRow(node.data)
+        : valueToFormat || valueToFormat === 0
           ? formatter.getColorFromValue(valueToFormat)
           : false;
       if (formatterResult) {
@@ -82,12 +85,8 @@ const getCellStyle = (params: CellStyleParams) => {
     };
 
     // formatter.column can be a legacy display label ("Main colname") for
-    // time-comparison columns rather than the row's actual data key, so
-    // resolve it to the real field id before using it to read row values.
-    const resolveColumnKey = (columnKey: string) =>
-      isMainComparisonKey(columnKey)
-        ? stripMainComparisonPrefix(columnKey)
-        : columnKey;
+    // time-comparison columns, while colDef.field never has the prefix, so
+    // strip it before comparing the two.
 
     // Formatters with no formatting target color their own source column,
     // keyed off this cell's own value. Excludes legacy v1 `toAllRow` rules,
@@ -97,7 +96,7 @@ const getCellStyle = (params: CellStyleParams) => {
         formatter =>
           !formatter.columnFormatting &&
           !formatter.toAllRow &&
-          resolveColumnKey(formatter.column) === colDef.field,
+          stripMainComparisonPrefix(formatter.column) === colDef.field,
       )
       .forEach(formatter => applyFormatter(formatter, value));
 
@@ -108,12 +107,13 @@ const getCellStyle = (params: CellStyleParams) => {
         formatter =>
           formatter.columnFormatting &&
           formatter.columnFormatting !== ObjectFormattingEnum.ENTIRE_ROW &&
-          resolveColumnKey(formatter.columnFormatting) === colDef.field,
+          stripMainComparisonPrefix(formatter.columnFormatting) ===
+            colDef.field,
       )
       .forEach(formatter =>
         applyFormatter(
           formatter,
-          node?.data?.[resolveColumnKey(formatter.column)],
+          getRuleSourceValue(node?.data, formatter.column),
         ),
       );
 
@@ -131,7 +131,7 @@ const getCellStyle = (params: CellStyleParams) => {
       .forEach(formatter =>
         applyFormatter(
           formatter,
-          node?.data?.[resolveColumnKey(formatter.column)],
+          getRuleSourceValue(node?.data, formatter.column),
         ),
       );
   }

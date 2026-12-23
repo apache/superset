@@ -26,6 +26,10 @@ authorizes it: every use checks that the caller created the draft and can
 still edit its canvas. Drafts expire after ``CANVAS_DRAFT_TTL_SECONDS``
 without a write, and are deleted on commit.
 
+A principal has at most one open draft per canvas: starting a draft where one
+is already open resumes it, so a second tab, or an agent acting for the same
+user, works in the draft the first one started rather than beside it.
+
 Widgets the draft creates or changes are held with it too, and saved with the
 canvas on commit; a widget created in a draft that is discarded never exists.
 """
@@ -45,12 +49,19 @@ from pydantic import TypeAdapter
 from superset_core.canvas import StoredWidget
 
 from superset import security_manager
+from superset.canvas.definition.ops import (
+    FieldGroup,
+    named_touches,
+    overlapping,
+    Touch,
+)
 from superset.canvas.definition.pending import (
     HidingWidgetResolver,
     pending_from_value,
     pending_to_value,
     PendingWidgetResolver,
 )
+from superset.canvas.definition.placements import new_placement_id
 from superset.canvas.definition.registry import get_widget_resolver, get_widget_types
 from superset.canvas.definition.render import render_context
 from superset.canvas.definition.schemas import Operation, ROOT_ID
@@ -60,6 +71,8 @@ from superset.commands.canvas.apply_ops import (
     apply_or_raise,
     ApplyCanvasOperationsCommand,
     placement_issues,
+    saved_widget_rows,
+    widgets_to_write,
 )
 from superset.commands.canvas.exceptions import (
     CanvasDraftNotFoundError,
@@ -78,6 +91,9 @@ from superset.utils.core import get_user_id
 from superset.widgets.validation import current_props
 
 KEY_PREFIX = "canvas_draft:"
+# Points at the principal's open draft of a canvas, so starting a draft can
+# resume it. Written with the draft and expiring with it.
+OPEN_KEY_PREFIX = "canvas_draft_open:"
 # How long a draft write may hold the draft's lock before it lapses.
 DRAFT_LOCK_TIMEOUT_SECONDS = 30
 OPERATIONS = TypeAdapter(list[Operation])
@@ -202,6 +218,12 @@ class CanvasDraft:
     undone: list[
         tuple[list[dict[str, Any]], dict[str, StoredWidget], dict[str, Any]]
     ] = field(default_factory=list)
+    # Not stored: whether starting a draft returned one already open, the
+    # changes a rebase left out because they no longer apply, and whether a
+    # rebase carried the draft without checking what it crosses.
+    resumed: bool = False
+    dropped: list[dict[str, Any]] = field(default_factory=list)
+    unchecked: bool = False
 
     @property
     def can_undo(self) -> bool:
@@ -266,13 +288,44 @@ def _cache_key(token: str) -> str:
         raise CanvasDraftNotFoundError() from ex
 
 
+def _open_key(owner_id: int, canvas_id: int) -> str:
+    return f"{OPEN_KEY_PREFIX}{owner_id}:{canvas_id}"
+
+
 def _save(draft: CanvasDraft) -> None:
+    cache = cache_manager.explore_form_data_cache
+    timeout = current_app.config["CANVAS_DRAFT_TTL_SECONDS"]
     # Stored as a JSON string: the Explore cache rewrites dict values on read.
-    cache_manager.explore_form_data_cache.set(
-        _cache_key(draft.token),
-        json.dumps(draft.to_value()),
-        timeout=current_app.config["CANVAS_DRAFT_TTL_SECONDS"],
-    )
+    cache.set(_cache_key(draft.token), json.dumps(draft.to_value()), timeout=timeout)
+    if draft.owner_id is None:
+        return
+    # Kept alive by this draft's writes, and taken back if it lapsed, but never
+    # moved off another open draft: resume must keep finding the same one.
+    open_key = _open_key(draft.owner_id, draft.canvas_id)
+    current = cache.get(open_key)
+    if current == draft.token:
+        cache.set(open_key, draft.token, timeout=timeout)
+    elif current is None:
+        cache.add(open_key, draft.token, timeout=timeout)
+
+
+def _open_draft(canvas: Canvas) -> CanvasDraft | None:
+    """The caller's open draft of ``canvas``, if it still has one."""
+    if (user_id := get_user_id()) is None:
+        return None
+    token = cache_manager.explore_form_data_cache.get(_open_key(user_id, canvas.id))
+    if not isinstance(token, str):
+        return None
+    try:
+        draft = load_draft(token)
+    except CanvasDraftNotFoundError:
+        return None
+    return draft if draft.canvas_id == canvas.id else None
+
+
+def has_open_draft(canvas: Canvas) -> bool:
+    """Whether the caller has a draft of ``canvas`` open, for the viewer."""
+    return _open_draft(canvas) is not None
 
 
 @contextmanager
@@ -446,7 +499,11 @@ def save_notes(draft: CanvasDraft) -> list[dict[str, Any]]:
 
 
 class CreateCanvasDraftCommand:
-    """Start a draft from a canvas's current definition."""
+    """
+    Start a draft from a canvas's current definition, or resume the caller's
+    open draft of it. A resumed draft whose canvas has moved on is rebased onto
+    it first, so either way the draft returned can be committed.
+    """
 
     def __init__(self, canvas_ref: int | str) -> None:
         self._canvas_ref = canvas_ref
@@ -455,6 +512,8 @@ class CreateCanvasDraftCommand:
         canvas = _editable_canvas(self._canvas_ref)
         # Refused here too, so nobody builds a draft that commit would reject.
         raise_if_managed_externally(canvas, CanvasForbiddenError)
+        if (draft := _open_draft(canvas)) is not None:
+            return _resume(draft, canvas)
         draft = CanvasDraft(
             token=str(uuid4()),
             owner_id=get_user_id(),
@@ -464,7 +523,42 @@ class CreateCanvasDraftCommand:
             definition=CanvasDAO.load(canvas),
         )
         _save(draft)
+        if draft.owner_id is None:
+            return draft
+        cache = cache_manager.explore_form_data_cache
+        open_key = _open_key(draft.owner_id, draft.canvas_id)
+        if (claimed := cache.get(open_key)) == draft.token:
+            return draft
+        # Another start for the same user and canvas got there first.
+        if (other := _open_draft(canvas)) is not None:
+            cache.delete(_cache_key(draft.token))
+            return _resume(other, canvas)
+        # What it claimed has lapsed. Taken as the first claim is, so of two
+        # starts that both find it lapsed one wins and the other resumes it.
+        if cache.get(open_key) == claimed:
+            cache.delete(open_key)
+        timeout = current_app.config["CANVAS_DRAFT_TTL_SECONDS"]
+        if not cache.add(open_key, draft.token, timeout=timeout) and (
+            other := _open_draft(canvas)
+        ):
+            cache.delete(_cache_key(draft.token))
+            return _resume(other, canvas)
         return draft
+
+
+def _resume(draft: CanvasDraft, canvas: Canvas) -> CanvasDraft:
+    """
+    ``draft`` resumed, rebased first if its canvas has moved on or a widget it
+    changed was saved elsewhere.
+    """
+    if draft.base_revision != canvas.revision or saved_widget_rows(draft.widgets)[1]:
+        try:
+            draft = RebaseCanvasDraftCommand(draft.token, draft.revision).run()
+        except DraftConflictError:
+            # Another write holds the draft; commit will rebase later.
+            pass
+    draft.resumed = True
+    return draft
 
 
 class ApplyCanvasDraftOperationsCommand:
@@ -615,6 +709,305 @@ class RewindCanvasDraftCommand:
         return draft
 
 
+class RebaseCanvasDraftCommand:
+    """
+    Carry a draft onto the canvas as it is published now.
+
+    A commit is refused once the canvas has moved on since the draft started.
+    This replays the draft's requests on the latest canvas instead, as commit
+    would, one request at a time so layout resolves where the draft resolved
+    it. An operation that no longer applies -- its widget was removed, say --
+    is left out and listed in ``dropped``; the rest are kept. So is an edit to
+    a widget somebody saved since: the draft reads their widget instead. The
+    result is a new draft revision for the editor to review before committing,
+    so nothing is published that its author has not seen.
+
+    When the operation log no longer reaches back to the draft -- the canvas
+    was restored to an earlier version, or the draft is older than the log --
+    there is nothing to check the draft's changes against, so they are all
+    carried and the draft is marked ``unchecked`` for its editor to review.
+    """
+
+    def __init__(self, token: str, revision: int) -> None:
+        self._token = token
+        self._revision = revision
+
+    def run(self) -> CanvasDraft:
+        with _draft_write_lock(self._token):
+            return self._run()
+
+    def _run(self) -> CanvasDraft:
+        draft = load_draft(self._token)
+        if self._revision != draft.revision:
+            raise DraftConflictError(draft.revision, draft_revision=draft.revision)
+        canvas = draft.canvas
+        moved = canvas.revision != draft.base_revision
+        # A widget saved elsewhere leaves the canvas revision where it was.
+        if not moved and not saved_widget_rows(draft.widgets)[1]:
+            return draft
+
+        # Named as the draft showed them, since a dropped widget may be gone
+        # from the canvas the draft is moving onto.
+        titles = render_context(draft.definition, resolver=draft.resolver())["titles"]
+        # A draft with nothing to carry onto the canvas needs no log to do it.
+        published = (
+            _published_touches(canvas, draft.base_revision)
+            if moved and (any(draft.ops) or draft.widgets)
+            else []
+        )
+        unchecked = published is None
+        definition = CanvasDAO.load(canvas)
+        # Every id either side uses, so a renamed placement takes neither.
+        taken = set(definition.get("nodes") or {}) | set(
+            draft.definition.get("nodes") or {}
+        )
+        renames: dict[str, str] = {}
+        # Placements this draft added, which the published log can't name.
+        own: set[str] = set()
+        aligned = len(draft.steps) == len(draft.ops)
+        ops: list[list[dict[str, Any]]] = []
+        steps: list[dict[str, Any]] = []
+        dropped: list[dict[str, Any]] = []
+        lost_widgets: set[str] = set()
+        for index, group in enumerate(draft.ops):
+            kept, lost = _carried(
+                group, definition, published or [], renames, taken, own
+            )
+            while True:
+                try:
+                    definition, _ = apply_or_raise(
+                        definition,
+                        OPERATIONS.validate_python(kept),
+                        draft.widgets,
+                        keep_unplaced=True,
+                    )
+                    break
+                except DefinitionInvalidError as ex:
+                    reason = ex.issues[0].message if ex.issues else str(ex.message)
+                    at = ex.operation_index
+                    if at is None or not kept:
+                        # An invalid result no one operation is blamed for
+                        # leaves the rest of the request out with it.
+                        lost += [{"op": op, "reason": reason} for op in kept]
+                        kept = []
+                        break
+                    lost.append({"op": kept.pop(at), "reason": reason})
+            ops.append(kept)
+            original = {new: old for old, new in renames.items()}
+            gone = {entry["op"].get("id") for entry in lost}
+            lost_widgets |= {
+                entry["op"]["widgetId"]
+                for entry in lost
+                if entry["op"].get("op") == "add" and entry["op"].get("widgetId")
+            }
+            dropped += [
+                {
+                    "op": entry["op"].get("op"),
+                    "nodeId": entry["op"].get("id"),
+                    "title": titles.get(
+                        original.get(entry["op"].get("id"), entry["op"].get("id"))
+                    ),
+                    "reason": entry["reason"],
+                }
+                for entry in lost
+            ]
+            if aligned:
+                step = draft.steps[index]
+                changes = [
+                    {**change, "nodeId": renames.get(node_id, node_id)}
+                    if (node_id := change.get("nodeId")) in renames
+                    else change
+                    for change in step.get("changes") or []
+                ]
+                steps.append(
+                    {
+                        **step,
+                        "changes": [
+                            change
+                            for change in changes
+                            if change.get("nodeId") not in gone
+                        ],
+                    }
+                )
+
+        # A widget only a dropped ``add`` placed has nothing left to publish.
+        still_used = _placed(definition) | {
+            op["widgetId"] for group in ops for op in group if op.get("widgetId")
+        }
+        unused = lost_widgets - still_used
+        unused |= _stale_widget_edits(draft, definition, titles, dropped, steps)
+        draft.widgets = {k: v for k, v in draft.widgets.items() if k not in unused}
+        # Undo restores widgets from here, so they leave the history too.
+        draft.widget_history = [
+            {k: v for k, v in widgets.items() if k not in unused}
+            for widgets in draft.widget_history
+        ]
+        draft.definition = definition
+        draft.ops = ops
+        if aligned:
+            draft.steps = steps
+        draft.base_revision = canvas.revision
+        # Redo would replay groups built on the old canvas.
+        draft.undone = []
+        draft.revision += 1
+        draft.dropped = dropped
+        draft.unchecked = unchecked
+        _save(draft)
+        return draft
+
+
+CHANGED_ELSEWHERE = "changed by someone else since this draft started"
+
+
+def _stale_widget_edits(
+    draft: CanvasDraft,
+    definition: dict[str, Any],
+    titles: dict[str, Any],
+    dropped: list[dict[str, Any]],
+    steps: list[dict[str, Any]],
+) -> set[str]:
+    """
+    The widgets the draft changed that somebody saved since it took its copy,
+    with other content. Publishing the copy would undo their save, so each is
+    listed in ``dropped``, its edits leave ``steps``, and the draft reads their
+    widget in its place. The widget's revision and content say so, log or no
+    log.
+    """
+    _, stale = saved_widget_rows(draft.widgets)
+    for widget_id in stale:
+        holders = [
+            node_id
+            for node_id, node in definition["nodes"].items()
+            if node.get("widgetId") == widget_id
+        ]
+        dropped.append(
+            {
+                "op": "edit",
+                "nodeId": holders[0] if holders else None,
+                "title": titles.get(holders[0]) if holders else None,
+                "reason": CHANGED_ELSEWHERE,
+            }
+        )
+        for step in steps:
+            step["changes"] = [
+                change
+                for change in step["changes"]
+                if change.get("nodeId") not in holders
+                or change.get("kind") not in ("edited", "renamed")
+            ]
+    return set(stale)
+
+
+def _published_touches(canvas: Canvas, base_revision: int) -> list[Touch] | None:
+    """
+    What was published on ``canvas`` since ``base_revision``, read from the
+    operation log, or ``None`` when the log no longer reaches back that far:
+    a version was restored, which starts the log over, or the draft outlived
+    the log's retention. Nothing then says what the draft's changes cross.
+    """
+    oldest = CanvasDAO.oldest_logged_revision(canvas.id)
+    if oldest is None or oldest > base_revision + 1:
+        return None
+    return [
+        Touch(node_id, FieldGroup(group))
+        for row in CanvasDAO.ops_since(canvas.id, base_revision, until=canvas.revision)
+        for node_id, group in row.touched_pairs
+    ]
+
+
+def _carried(
+    group: list[dict[str, Any]],
+    definition: dict[str, Any],
+    published: list[Touch],
+    renames: dict[str, str],
+    taken: set[str],
+    own: set[str],
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """
+    One request's operations as they carry onto ``definition``, and those left
+    out because they change what was published since the draft started.
+
+    Placement ids are made from widget names, so a placement the draft added
+    and one published since often share an id. The draft's is given a new one,
+    recorded in ``renames`` for the requests after it, so its operations stay
+    on its own placement rather than landing on the other one.
+    """
+    present = set(definition.get("nodes") or {})
+    kept: list[dict[str, Any]] = []
+    lost: list[dict[str, Any]] = []
+    for raw in group:
+        op = _renamed(raw, renames)
+        node_id = op.get("id")
+        if op.get("op") == "add" and isinstance(node_id, str) and node_id in present:
+            renames[node_id] = new_placement_id(node_id, taken)
+            op = _renamed(op, {node_id: renames[node_id]})
+            node_id = op["id"]
+        touches = [t for t in _touches(op, definition) if t.node_id not in own]
+        if overlapping(published, touches):
+            # Left out, so what it would have removed is still there.
+            lost.append({"op": op, "reason": CHANGED_ELSEWHERE})
+            continue
+        if op.get("op") == "remove":
+            present.discard(node_id)
+        elif op.get("op") == "add" and isinstance(node_id, str):
+            taken.add(node_id)
+            present.add(node_id)
+            own.add(node_id)
+        kept.append(op)
+    return kept, lost
+
+
+def _touches(op: dict[str, Any], definition: dict[str, Any]) -> list[Touch]:
+    """
+    What ``op`` touches on ``definition``. A removal takes its whole subtree,
+    which may hold placements published into it since.
+    """
+    touches = named_touches(OPERATIONS.validate_python([op]))
+    if op.get("op") == "remove":
+        nodes = definition.get("nodes") or {}
+        stack = list((nodes.get(op.get("id")) or {}).get("children") or [])
+        while stack:
+            child = stack.pop()
+            touches.append(Touch(child, FieldGroup.TREE))
+            stack.extend((nodes.get(child) or {}).get("children") or [])
+    return touches
+
+
+def _renamed(op: dict[str, Any], renames: dict[str, str]) -> dict[str, Any]:
+    """``op`` with every placement id it names mapped through ``renames``."""
+    if not renames:
+        return op
+
+    def ids(values: Any) -> Any:
+        return (
+            [renames.get(v, v) for v in values] if isinstance(values, list) else values
+        )
+
+    op = {
+        **op,
+        **{
+            key: renames[op[key]]
+            for key in ("id", "parent", "partner")
+            if op.get(key) in renames
+        },
+    }
+    if isinstance(scope := op.get("scope"), dict):
+        op["scope"] = {
+            **scope,
+            **{key: ids(scope[key]) for key in ("targets", "exclude") if key in scope},
+        }
+    if isinstance(value := op.get("value"), dict):
+        op["value"] = {
+            **value,
+            **{
+                key: ids(value[key])
+                for key in ("exempt", "hiddenTitles")
+                if key in value
+            },
+        }
+    return op
+
+
 class CommitCanvasDraftCommand:
     """
     Publish a draft: save its widgets and replay its operations on the canvas,
@@ -634,7 +1027,10 @@ class CommitCanvasDraftCommand:
         draft = load_draft(self._token)
         if self._revision != draft.revision:
             raise DraftConflictError(draft.revision, draft_revision=draft.revision)
-        if draft.ops or draft.widgets:
+        # A rebase can leave every request empty; that publishes nothing. So
+        # does a draft whose widgets were all saved elsewhere as it has them.
+        widgets = widgets_to_write(draft.widgets)
+        if any(draft.ops) or widgets:
             batches = [OPERATIONS.validate_python(group) for group in draft.ops]
             try:
                 applied = ApplyCanvasOperationsCommand(
@@ -642,7 +1038,7 @@ class CommitCanvasDraftCommand:
                     draft.base_revision,
                     [op for batch in batches for op in batch],
                     strict=True,
-                    widgets=draft.widgets,
+                    widgets=widgets,
                     # Replayed a request at a time, resolving layout once per
                     # request as the draft did. Replaying the whole log as one
                     # batch, or an operation at a time, resolves at boundaries
@@ -675,5 +1071,10 @@ class DeleteCanvasDraftCommand:
 
 def _discard(token: str) -> CanvasDraft:
     draft = load_draft(token)
-    cache_manager.explore_form_data_cache.delete(_cache_key(token))
+    cache = cache_manager.explore_form_data_cache
+    cache.delete(_cache_key(token))
+    if draft.owner_id is not None:
+        open_key = _open_key(draft.owner_id, draft.canvas_id)
+        if cache.get(open_key) == token:
+            cache.delete(open_key)
     return draft
