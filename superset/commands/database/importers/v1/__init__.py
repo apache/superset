@@ -22,17 +22,14 @@ from typing import Any
 from marshmallow import Schema
 from sqlalchemy.orm import Session  # noqa: F401
 
-from superset import db
 from superset.commands.database.exceptions import DatabaseImportError
 from superset.commands.database.importers.v1.utils import import_database
 from superset.commands.dataset.importers.v1.utils import import_dataset
 from superset.commands.importers.v1 import ImportModelsCommand
-from superset.commands.importers.v1.data_loads import deferred_data_loads
 from superset.commands.importers.v1.errors import import_error_context
 from superset.daos.database import DatabaseDAO
 from superset.databases.schemas import ImportV1DatabaseSchema
 from superset.datasets.schemas import ImportV1DatasetSchema
-from superset.utils.decorators import transaction
 
 
 class ImportDatabasesCommand(ImportModelsCommand):
@@ -46,27 +43,6 @@ class ImportDatabasesCommand(ImportModelsCommand):
         "datasets/": ImportV1DatasetSchema(),
     }
     import_error = DatabaseImportError
-
-    @transaction()
-    def run(self) -> None:
-        """
-        Run the import like ``ImportModelsCommand.run``, with a bundle-level
-        error context around the import step and its deferred data loads.
-
-        Data loads deferred by the per-file imports run when the
-        ``deferred_data_loads`` block exits, after the per-file error contexts
-        have closed. A failed load is reported against the bundle. Errors
-        already reported per file pass through unchanged.
-        """
-        self.validate()
-
-        # Method-scoped import and action kind, as in ``ImportModelsCommand.run``.
-        from superset.versioning.changes import ACTION_KIND_IMPORT, ACTION_KIND_KEY
-
-        db.session.info[ACTION_KIND_KEY] = ACTION_KIND_IMPORT
-
-        with import_error_context("database bundle"), deferred_data_loads():
-            self._import(self._configs, self.overwrite, self.contents)
 
     @staticmethod
     def _import(
