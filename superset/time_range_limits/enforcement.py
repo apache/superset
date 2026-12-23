@@ -2139,8 +2139,18 @@ def _form_data_query_context(
         queries=[] if chart.viz_type == "deck_multi" else [query],
         form_data=form_data,
         current_slice=chart,
+        # The stand-in query has no columns, so the base axis is inferred from
+        # the form data, as the browser's query would carry it.
+        chart_has_base_axis=_form_data_has_base_axis(chart, form_data),
     )
     return query_context
+
+
+def _form_data_has_base_axis(chart: Slice, form_data: dict[str, Any]) -> bool:
+    """Whether the chart's form data sends its ``x_axis`` as a base axis column."""
+    return bool(form_data.get("x_axis")) and str(chart.viz_type or "").startswith(
+        ("echarts_timeseries", "mixed_timeseries")
+    )
 
 
 def _line_or_table_layers(form_data: dict[str, Any]) -> list[dict[str, Any]]:
