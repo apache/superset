@@ -49,6 +49,30 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 
+def _patch_databend_no_parameters() -> None:
+    """Keep literal percent signs as written for driver SQL run with no_parameters."""
+    try:
+        from databend_sqlalchemy.databend_dialect import DatabendDialect
+    except ImportError:
+        return
+
+    def do_execute_no_params(
+        self: Any,  # pylint: disable=unused-argument
+        cursor: Any,
+        statement: str,
+        context: Any = None,
+    ) -> None:
+        # A compiled statement already has its percent signs doubled.
+        if getattr(context, "compiled", None) is None:
+            statement = statement.replace("%", "%%")
+        cursor.execute(statement)
+
+    DatabendDialect.do_execute_no_params = do_execute_no_params
+
+
+_patch_databend_no_parameters()
+
+
 class DatabendBaseEngineSpec(BaseEngineSpec):
     """Shared engine spec for Databend."""
 

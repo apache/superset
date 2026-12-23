@@ -4862,7 +4862,7 @@ def test_escape_value_template_and_virtual_dataset_compilation(
     mocker.patch("superset.models.core.is_feature_enabled", return_value=False)
 
     processor = JinjaTemplateProcessor(
-        database=database,
+        database,
         filter=[{"col": "note", "op": "LIKE", "val": ["50%", "%%"]}],
     )
     with current_app.test_request_context(query_string={"pct": "50%", "raw": "%%"}):

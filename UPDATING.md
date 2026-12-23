@@ -24,6 +24,10 @@ assists people when migrating to a new version.
 
 ## Next
 
+- [47829](https://github.com/apache/superset/pull/47829): On Databend, `%%` in
+  SQL executed without DB-API parameters is no longer collapsed to `%` by the
+  driver. Saved queries, datasets or charts that deliberately used `%%`
+  expecting the driver to collapse it to `%` should update it to a single `%`.
 - [48425](https://github.com/apache/superset/pull/48425): **Breaking:** when
   Superset builds a chart's query on the server from saved form data (the MCP
   chart tools, the dashboard Excel export, and the query context generated for
