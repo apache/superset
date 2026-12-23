@@ -7110,10 +7110,8 @@ class GetChartDataRequest(QueryCacheControl):
     form_data_key: str | None = Field(
         default=None,
         description=(
-            "Cache key for retrieving unsaved chart state. When a user "
-            "edits a chart in Explore but hasn't saved, the current state is stored "
-            "with this key. If provided, the tool uses this configuration to query "
-            "data instead of the saved chart configuration. "
+            "The form_data_key= URL parameter for unsaved Explore state. "
+            "For /explore/p/<key>/ links use permalink_key instead. "
             "Can be used alone (without identifier) for unsaved charts."
         ),
     )

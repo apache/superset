@@ -211,7 +211,9 @@ async def test_permalink_without_saved_chart_returns_data(
     app: Any, mcp_server: Any, mock_auth: Any, spies: _Spies
 ) -> None:
     """A permalink alone is resolved server-side; the form_data cache is unused."""
-    command = _command_returning(_permalink(chart_id=None))
+    permalink = _permalink(url_params={"region": "old"})
+    permalink["state"]["urlParams"] = [("region", "west")]
+    command = _command_returning(permalink)
     with patch(_COMMAND, command):
         data = await _call(mcp_server, permalink_key="abc123")
 
@@ -223,6 +225,39 @@ async def test_permalink_without_saved_chart_returns_data(
     assert not any("cached form_data" in insight for insight in data["insights"])
     assert spies.chart_lookups == []
     assert spies.built_form_data[0]["viz_type"] == "table"
+    assert spies.built_form_data[0]["url_params"] == {"region": "west"}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("chart_id", [None, 12])
+async def test_permalink_checks_query_datasource_before_returning_rows(
+    app: Any, mcp_server: Any, mock_auth: Any, spies: _Spies, chart_id: int | None
+) -> None:
+    """Checking stored datasource 7 does not authorize querying datasource 99."""
+    from superset.errors import ErrorLevel, SupersetError, SupersetErrorType
+    from superset.exceptions import SupersetSecurityException
+
+    permalink = _permalink(chart_id=chart_id, datasource_id=99)
+    with (
+        patch(_COMMAND, _command_returning(permalink)),
+        patch.object(get_chart_data_module, "set_query_context_form_data") as bind,
+        patch(
+            "superset.commands.chart.data.get_data_command.ChartDataCommand"
+        ) as query,
+    ):
+        query.return_value.validate.side_effect = SupersetSecurityException(
+            SupersetError(
+                message="Access denied",
+                error_type=SupersetErrorType.DATASOURCE_SECURITY_ACCESS_ERROR,
+                level=ErrorLevel.ERROR,
+            )
+        )
+        data = await _call(mcp_server, permalink_key="abc123")
+
+    bind.assert_called_once_with(query.call_args.args[0], 99, "table")
+    query.return_value.run.assert_not_called()
+    assert data["error_type"] == "AccessDenied"
+    assert not data.get("data")
 
 
 @pytest.mark.asyncio
@@ -262,12 +297,15 @@ async def test_permalink_string_chart_id_is_normalized(
     app: Any, mcp_server: Any, mock_auth: Any, spies: _Spies
 ) -> None:
     """chartId comes from client-supplied formData.slice_id and may be a string."""
-    with patch(_COMMAND, _command_returning(_permalink(chart_id="12"))) as command:
+    permalink = _permalink(chart_id="12", all_columns=["from_permalink"])
+    with patch(_COMMAND, _command_returning(permalink)) as command:
         data = await _call(mcp_server, permalink_key="abc123", identifier=12)
 
     command.assert_called_once_with("abc123")
     assert "error" not in data
     assert spies.chart_lookups == [12]
+    assert spies.built_form_data[0]["all_columns"] == ["from_permalink"]
+    assert "saved" not in spies.built_form_data[0]
 
 
 @pytest.mark.asyncio
@@ -340,3 +378,33 @@ async def test_permalink_is_not_available_to_embedded_guests(
 
     assert data["error_type"] == "PermalinkAccessDenied"
     command.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_permalink_chart_no_longer_exists(
+    app: Any, mcp_server: Any, mock_auth: Any, spies: _Spies
+) -> None:
+    """A deleted chart does not mean the permalink key is malformed."""
+    from superset.commands.chart.exceptions import ChartNotFoundError
+
+    with patch(_COMMAND) as command:
+        command.return_value.run.side_effect = ChartNotFoundError()
+        data = await _call(mcp_server, permalink_key="abc123")
+
+    assert data["error_type"] == "NotFound"
+    assert not spies.built_form_data
+
+
+@pytest.mark.asyncio
+async def test_permalink_semantic_layers_disabled(
+    app: Any, mcp_server: Any, mock_auth: Any, spies: _Spies
+) -> None:
+    """Keep the typed semantic-layer refusal during permalink lookup."""
+    from superset.semantic_layers.access import SemanticLayersDisabledError
+
+    with patch(_COMMAND) as command:
+        command.return_value.run.side_effect = SemanticLayersDisabledError()
+        data = await _call(mcp_server, permalink_key="abc123")
+
+    assert data["error_type"] == "SemanticLayersDisabledError"
+    assert not spies.built_form_data

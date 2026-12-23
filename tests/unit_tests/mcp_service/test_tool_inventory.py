@@ -93,9 +93,7 @@ TOOL_BUDGETS = {
     "generate_explore_link": 2_100,
     "get_annotation_layer_info": 1_000,
     "get_catalog": 1_600,
-    # Includes permalink_key: 3,167 bytes, rounded up plus the standard 100-byte
-    # headroom.
-    "get_chart_data": 3_300,
+    "get_chart_data": 3_200,
     "get_chart_info": 3_600,
     "get_chart_performance": 2_100,
     "get_chart_preview": 3_400,

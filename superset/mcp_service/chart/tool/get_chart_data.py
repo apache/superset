@@ -779,7 +779,7 @@ async def _get_chart_data(  # noqa: C901
                 return permalink
             permalink_state = permalink_query_form_data(permalink)
             permalink_chart_id_value = permalink_chart_id(permalink)
-            if request.identifier is None and permalink_chart_id_value:
+            if not request.identifier and permalink_chart_id_value:
                 request = request.model_copy(
                     update={"identifier": permalink_chart_id_value}
                 )
@@ -817,7 +817,8 @@ async def _get_chart_data(  # noqa: C901
                     )
                     return ChartError(
                         error="No cached chart data found for form_data_key. "
-                        "The cache may have expired.",
+                        "The cache may have expired. For /explore/p/<key>/ "
+                        "links, pass the key as permalink_key.",
                         error_type="NotFound",
                     )
                 try:
@@ -1056,7 +1057,8 @@ async def _get_chart_data(  # noqa: C901
                         await ctx.warning(
                             "form_data_key provided but no cached data found. "
                             "The cache may have expired. Using saved chart "
-                            "configuration."
+                            "configuration. For /explore/p/<key>/ links, pass "
+                            "the key as permalink_key."
                         )
 
             # Use the chart's saved query_context - this is the key!
@@ -1719,13 +1721,14 @@ async def _query_from_form_data(  # noqa: C901
     """Query an unsaved chart from cached or permalink form_data."""
     from superset.commands.chart.data.get_data_command import ChartDataCommand
 
+    state_source = "permalink_key" if request.permalink_key else "form_data_key"
     datasource_id, datasource_type = resolve_form_data_datasource(form_data)
 
     if not datasource_id:
         logger.warning(
             "get_chart_data: Explore form_data has no datasource information "
-            "(form_data_key=%s)",
-            request.form_data_key,
+            "(source=%s)",
+            state_source,
         )
         return ChartError(
             error="Explore form_data does not contain datasource information.",
@@ -1798,9 +1801,8 @@ async def _query_from_form_data(  # noqa: C901
 
         if not result or "queries" not in result or len(result["queries"]) == 0:
             logger.warning(
-                "get_chart_data: empty query results for unsaved chart "
-                "(form_data_key=%s)",
-                request.form_data_key,
+                "get_chart_data: empty query results for unsaved chart (source=%s)",
+                state_source,
             )
             return ChartError(
                 error="No query results returned for unsaved chart.",
@@ -1820,8 +1822,8 @@ async def _query_from_form_data(  # noqa: C901
             query.get("data") for query in result["queries"]
         ):
             logger.warning(
-                "get_chart_data: no data for unsaved chart (form_data_key=%s)",
-                request.form_data_key,
+                "get_chart_data: no data for unsaved chart (source=%s)",
+                state_source,
             )
             return ChartError(
                 error="No data available for unsaved chart.",
@@ -2442,7 +2444,7 @@ async def execute_chart_data(
 async def get_chart_data(
     request: GetChartDataRequest, ctx: Context
 ) -> ChartData | ChartError:
-    """Get chart data by ID or UUID.
+    """Get chart data by ID, UUID, Explore cache key or permalink.
 
     Returns the actual data behind a chart for LLM analysis without image rendering.
 
@@ -2466,6 +2468,6 @@ async def get_chart_data(
     The data rows alone are not that number, so report `headline.value`; when it
     is null, `headline.reason` says why and the chart's value is unknown. The
     "Overall value" (raw) aggregation needs the chart's saved query context, so
-    it has no headline for unsaved state or a `form_data_key`.
+    it has no headline with `form_data_key` or `permalink_key`.
     """
     return await execute_chart_data(request, ctx)

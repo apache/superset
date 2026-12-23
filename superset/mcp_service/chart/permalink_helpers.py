@@ -23,6 +23,7 @@ from typing import Any
 from marshmallow import ValidationError
 from sqlalchemy.exc import SQLAlchemyError
 
+from superset.commands.chart.exceptions import ChartNotFoundError
 from superset.commands.exceptions import CommandException, ForbiddenError
 from superset.exceptions import (
     SupersetParseError,
@@ -31,6 +32,7 @@ from superset.exceptions import (
 )
 from superset.explore.permalink.types import ExplorePermalinkValue
 from superset.mcp_service.chart.schemas import ChartError
+from superset.semantic_layers.access import SemanticLayersDisabledError
 
 logger = logging.getLogger(__name__)
 
@@ -47,6 +49,16 @@ def get_explore_permalink(
 
     try:
         value = GetExplorePermalinkCommand(permalink_key).run()
+    except SemanticLayersDisabledError:
+        return ChartError(
+            error=SemanticLayersDisabledError.message,
+            error_type="SemanticLayersDisabledError",
+        )
+    except ChartNotFoundError:
+        return ChartError(
+            error="The chart referenced by this permalink was not found.",
+            error_type="NotFound",
+        )
     except (ForbiddenError, SupersetSecurityException):
         # Tables raise ForbiddenError subclasses; SQL Lab queries go through
         # security_manager.raise_for_access, which raises
@@ -108,6 +120,9 @@ def permalink_query_form_data(permalink: ExplorePermalinkValue) -> dict[str, Any
     form_data when the form_data does not name one itself.
     """
     form_data = permalink_form_data(permalink)
+    state = permalink.get("state")
+    if state and (url_params := state.get("urlParams")):
+        form_data["url_params"] = dict(url_params)
     if not form_data.get("datasource") and not form_data.get("datasource_id"):
         datasource_id = permalink.get("datasourceId") or permalink.get("datasetId")
         if datasource_id:

@@ -1092,6 +1092,19 @@ def test_unsaved_state_on_a_dashboard_chart_is_refused(
         _rewrite(tool_name, request_model)
 
 
+def test_dashboard_scope_refuses_permalink_even_with_chart_identifier() -> None:
+    """A permalink can replace the saved query of an on-dashboard chart."""
+    with (
+        scope_header(encode(CHART_SCOPE)),
+        charts_exist(),
+        dashboard([11]),
+        pytest.raises(MCPDashboardScopeError, match="permalink_key"),
+    ):
+        _rewrite(
+            "get_chart_data", GetChartDataRequest(identifier=11, permalink_key="k")
+        )
+
+
 def test_unsaved_chart_data_is_refused() -> None:
     with scope_header(encode(CHART_SCOPE)), pytest.raises(MCPDashboardScopeError):
         _rewrite("get_chart_data", GetChartDataRequest(form_data_key="abc"))
