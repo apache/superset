@@ -15,6 +15,8 @@
 # specific language governing permissions and limitations
 # under the License.
 import io
+import re
+import subprocess
 from pathlib import Path
 from unittest import mock
 from urllib.error import HTTPError, URLError
@@ -23,6 +25,235 @@ import pytest
 
 from scripts import change_detector
 from superset.utils import json
+
+# The real git lookup, kept before the autouse fixture below replaces it.
+_fetch_changed_files_git = change_detector.fetch_changed_files_git
+
+
+@pytest.fixture(autouse=True)
+def _no_git_lookup(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Tests exercise the GitHub API path unless they opt into git.
+
+    The SHAs they use are made up, so a real git lookup would try to fetch
+    them from the network before falling back.
+    """
+    monkeypatch.setattr(
+        change_detector, "fetch_changed_files_git", lambda *a, **k: None
+    )
+
+
+def _git(repo: Path, *args: str) -> str:
+    return subprocess.run(  # noqa: S603
+        ["git", "-C", str(repo), *args],  # noqa: S607
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout.strip()
+
+
+def _commit(repo: Path, files: dict[str, str | None], message: str) -> str:
+    """Writes (or, for None, deletes) files, commits them, returns the SHA."""
+    for name, content in files.items():
+        path = repo / name
+        if content is None:
+            path.unlink()
+        else:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(content)
+    _git(repo, "add", "-A")
+    _git(repo, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", message)
+    return _git(repo, "rev-parse", "HEAD")
+
+
+@pytest.fixture
+def git_repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    _git(repo, "init", "-q")
+    monkeypatch.chdir(repo)
+    return repo
+
+
+def test_git_lists_files_changed_between_two_commits(git_repo: Path) -> None:
+    base = _commit(git_repo, {"superset/a.py": "a", "docs/b.md": "b"}, "base")
+    _commit(git_repo, {"superset/a.py": "a2"}, "middle")
+    head = _commit(
+        git_repo, {"superset-frontend/c.tsx": "c", "docs/b.md": None}, "head"
+    )
+
+    files = _fetch_changed_files_git(base, head)
+
+    assert sorted(files or []) == [
+        "docs/b.md",
+        "superset-frontend/c.tsx",
+        "superset/a.py",
+    ]
+
+
+def test_git_lists_both_paths_of_a_rename(git_repo: Path) -> None:
+    """Moving a file out of a watched directory must still trigger its group."""
+    content = "content " * 20
+    base = _commit(git_repo, {"superset/a.py": content}, "base")
+    head = _commit(git_repo, {"superset/a.py": None, "docs/a.py": content}, "move")
+
+    assert sorted(_fetch_changed_files_git(base, head) or []) == [
+        "docs/a.py",
+        "superset/a.py",
+    ]
+
+
+def test_git_returns_none_when_a_commit_cannot_be_fetched(git_repo: Path) -> None:
+    """No `origin` remote, so the fetch fails and the caller uses the API."""
+    head = _commit(git_repo, {"a.txt": "a"}, "only")
+
+    assert _fetch_changed_files_git("f" * 40, head, fetch=("f" * 40,)) is None
+
+
+def test_git_lists_non_ascii_paths_unquoted(git_repo: Path) -> None:
+    """Quoted paths ("superset/\\351...py") would match no group."""
+    base = _commit(git_repo, {"a.txt": "a"}, "base")
+    head = _commit(git_repo, {"superset/猛玛.py": "x"}, "head")
+
+    files = _fetch_changed_files_git(base, head) or []
+
+    assert files == ["superset/猛玛.py"]
+    assert change_detector.detect_languages(files) == ["python"]
+
+
+def test_git_lists_paths_with_quotes_and_tabs_verbatim(git_repo: Path) -> None:
+    """Even with core.quotePath=false, git quotes these unless -z is used."""
+    base = _commit(git_repo, {"a.txt": "a"}, "base")
+    head = _commit(git_repo, {'superset/it\'s "a"\tb.py': "x"}, "head")
+
+    files = _fetch_changed_files_git(base, head) or []
+
+    assert files == ['superset/it\'s "a"\tb.py']
+    assert change_detector.detect_languages(files) == ["python"]
+
+
+def _shallow_clone(
+    tmp_path: Path, origin: Path, monkeypatch: pytest.MonkeyPatch
+) -> Path:
+    clone = tmp_path / "clone"
+    subprocess.run(  # noqa: S603
+        ["git", "clone", "-q", "--depth=1", f"file://{origin}", str(clone)],  # noqa: S607
+        check=True,
+    )
+    monkeypatch.chdir(clone)
+    return clone
+
+
+def test_git_fetches_missing_parents_in_a_shallow_clone(
+    git_repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A depth-1 checkout lacks `sha^1`; the fetch brings it in, so git answers
+    instead of falling back to the API."""
+    base = _commit(git_repo, {"docs/a.md": "a"}, "base")
+    head = _commit(git_repo, {"superset/b.py": "b"}, "head")
+    clone = _shallow_clone(tmp_path, git_repo, monkeypatch)
+    assert not change_detector._has_commit(f"{head}^1")
+
+    files = _fetch_changed_files_git(f"{head}^1", head, fetch=(head,))
+
+    assert files == ["superset/b.py"]
+    assert _git(clone, "rev-parse", f"{head}^1") == base
+    assert _git(clone, "rev-parse", "--is-shallow-repository") == "true"
+
+
+def test_git_fetches_an_unknown_base_commit(
+    git_repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A push's `before` commit isn't in a depth-1 checkout of `after`."""
+    before = _commit(git_repo, {"docs/a.md": "a"}, "before")
+    _commit(git_repo, {"superset/b.py": "b"}, "middle")
+    after = _commit(git_repo, {"superset-frontend/c.ts": "c"}, "after")
+    _shallow_clone(tmp_path, git_repo, monkeypatch)
+    assert not change_detector._has_commit(before)
+
+    files = _fetch_changed_files_git(before, after, fetch=(before, after))
+
+    assert sorted(files or []) == ["superset-frontend/c.ts", "superset/b.py"]
+
+
+def test_git_keeps_a_full_clone_full(
+    git_repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Workflows that check out with fetch-depth: 0 must not become shallow."""
+    base = _commit(git_repo, {"docs/a.md": "a"}, "base")
+    clone = tmp_path / "full"
+    subprocess.run(  # noqa: S603
+        ["git", "clone", "-q", f"file://{git_repo}", str(clone)],  # noqa: S607
+        check=True,
+    )
+    head = _commit(git_repo, {"superset/b.py": "b"}, "head")
+    monkeypatch.chdir(clone)
+
+    files = _fetch_changed_files_git(base, head, fetch=(head,))
+
+    assert files == ["superset/b.py"]
+    assert _git(clone, "rev-parse", "--is-shallow-repository") == "false"
+
+
+def test_main_pr_uses_git_and_skips_the_api(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The merge commit's first parent is the base branch, so the PR diff is
+    `sha^1..sha` and the GitHub API is never called."""
+    output_file = tmp_path / "github-output"
+    monkeypatch.setenv("GITHUB_OUTPUT", str(output_file))
+    monkeypatch.setenv("GITHUB_REF", "refs/pull/123/merge")
+    git_mock = mock.MagicMock(return_value=["superset/foo.py"])
+    monkeypatch.setattr(change_detector, "fetch_changed_files_git", git_mock)
+
+    with mock.patch.object(change_detector, "fetch_files_github_api") as api_mock:
+        change_detector.main("pull_request", "merge-sha", "apache/superset")
+
+    git_mock.assert_called_once_with("merge-sha^1", "merge-sha", fetch=("merge-sha",))
+    api_mock.assert_not_called()
+    output = output_file.read_text()
+    assert "python=true" in output
+    assert "frontend=true" not in output
+
+
+def test_main_pr_falls_back_to_the_api_when_git_cannot_answer(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    output_file = tmp_path / "github-output"
+    monkeypatch.setenv("GITHUB_OUTPUT", str(output_file))
+    monkeypatch.setenv("GITHUB_REF", "refs/pull/123/merge")
+
+    with mock.patch.object(
+        change_detector,
+        "fetch_files_github_api",
+        return_value=[{"filename": "superset-frontend/src/foo.tsx"}],
+    ) as api_mock:
+        change_detector.main("pull_request", "merge-sha", "apache/superset")
+
+    api_mock.assert_called_once_with(
+        "https://api.github.com/repos/apache/superset/pulls/123/files?per_page=100"
+    )
+    assert "frontend=true" in output_file.read_text()
+
+
+def test_main_push_uses_git_for_the_push_range(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    event_file = tmp_path / "github-event.json"
+    event_file.write_text(json.dumps({"before": "before-sha", "after": "after-sha"}))
+    output_file = tmp_path / "github-output"
+    monkeypatch.setenv("GITHUB_EVENT_PATH", str(event_file))
+    monkeypatch.setenv("GITHUB_OUTPUT", str(output_file))
+    git_mock = mock.MagicMock(return_value=["docs/page.md"])
+    monkeypatch.setattr(change_detector, "fetch_changed_files_git", git_mock)
+
+    with mock.patch.object(change_detector, "fetch_files_github_api") as api_mock:
+        change_detector.main("push", "after-sha", "apache/superset")
+
+    git_mock.assert_called_once_with(
+        "before-sha", "after-sha", fetch=("before-sha", "after-sha")
+    )
+    api_mock.assert_not_called()
+    assert "docs=true" in output_file.read_text()
 
 
 def _make_response(body: bytes) -> mock.MagicMock:
@@ -168,6 +399,19 @@ def test_image_tag_compose_changes_trigger_python_tests() -> None:
     )
 
 
+@pytest.mark.parametrize(
+    "path",
+    [
+        "superset-frontend/src/features/canvas/gridCases.json",
+        "superset-frontend/src/dashboard/util/tabUrlNamesCases.json",
+    ],
+)
+def test_shared_test_fixtures_trigger_python_tests(path: str) -> None:
+    """Python tests read these frontend files, so editing one alone must
+    still run them."""
+    assert change_detector.detect_changes([path], change_detector.PATTERNS["python"])
+
+
 def test_docker_workflow_changes_trigger_docker_build() -> None:
     """A change to only the docker-build workflow file itself (no
     Dockerfile/docker-compose/app-code changes) must still be classified as
@@ -180,6 +424,16 @@ def test_docker_workflow_changes_trigger_docker_build() -> None:
     )
 
 
+def test_python_checks_workflow_changes_trigger_extensions_cli_tests() -> None:
+    """The extensions CLI tests are steps of superset-python-checks.yml, so a
+    change to only that workflow must still set the superset-extensions-cli
+    group, or the steps it gates never run on the PR that edits them."""
+    assert change_detector.detect_changes(
+        [".github/workflows/superset-python-checks.yml"],
+        change_detector.PATTERNS["superset-extensions-cli"],
+    )
+
+
 def test_grype_config_changes_trigger_docker_build() -> None:
     """A change to only `.grype.yaml` (the vulnerability-scan config) must
     still be classified as "docker", or an accidental broad exclusion in it
@@ -188,6 +442,84 @@ def test_grype_config_changes_trigger_docker_build() -> None:
         [".grype.yaml"],
         change_detector.PATTERNS["docker"],
     )
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "requirements/base.txt",
+        "pyproject.toml",
+        "setup.py",
+        "superset-core/pyproject.toml",
+        "superset-extensions-cli/pyproject.toml",
+        "superset-frontend/package.json",
+        "superset-frontend/package-lock.json",
+        "superset-frontend/packages/superset-ui-core/package.json",
+        "superset-frontend/.npmrc",
+        "superset-websocket/package-lock.json",
+        "scripts/docker-build-plan.sh",
+        "scripts/docker-build-extra-flags.sh",
+        "scripts/docker-publish-guard.sh",
+        ".github/actions/setup-docker/action.yml",
+        ".github/actions/setup-supersetbot/action.yml",
+        ".dockerignore",
+        "superset-frontend/webpack.config.js",
+        "superset-frontend/webpack.proxy-config.js",
+        "superset-frontend/babel.config.js",
+        "superset-frontend/tsconfig.json",
+    ],
+)
+def test_dependency_manifests_trigger_pr_docker_build(path: str) -> None:
+    assert change_detector.detect_changes(
+        [path], change_detector.PATTERNS["docker-deps"]
+    )
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "superset/views/core.py",
+        "superset-frontend/src/views/App.tsx",
+        "superset-frontend/packages/superset-ui-core/src/index.ts",
+        "tests/unit_tests/conftest.py",
+        "superset-frontend/src/webpack.config.js",
+        "superset-frontend/packages/superset-ui-core/tsconfig.json",
+        "scripts/docker-build-plan.sh.bak",
+        ".github/actions/setup-backend/action.yml",
+    ],
+)
+def test_app_code_does_not_trigger_pr_docker_build(path: str) -> None:
+    assert not change_detector.detect_changes(
+        [path],
+        [*change_detector.PATTERNS["docker"], *change_detector.PATTERNS["docker-deps"]],
+    )
+
+
+@pytest.mark.parametrize(
+    ("job", "expected"),
+    [
+        # One reference for the pull_request branch, one for the push branch.
+        ("docker-build", 2),
+        # Runs on master pushes only.
+        ("docker-build-arm64", 1),
+    ],
+)
+def test_docker_jobs_build_on_docker_deps_for_every_event(
+    job: str, expected: int
+) -> None:
+    """A push changing only a "docker-deps" path (`.dockerignore`, `MANIFEST.in`,
+    ...) matches none of python/frontend/docker, so the image jobs have to read
+    the group themselves on pushes as well as on pull requests."""
+    # pylint: disable=import-outside-toplevel
+    import yaml
+
+    workflow = yaml.safe_load(
+        (
+            Path(change_detector.__file__).parents[1] / ".github/workflows/docker.yml"
+        ).read_text(encoding="utf-8")
+    )
+    condition = workflow["jobs"][job]["if"]
+    assert condition.count("needs.setup.outputs.docker-deps == 'true'") == expected
 
 
 def test_fetch_changed_files_push_uses_full_push_range() -> None:
@@ -355,6 +687,85 @@ def test_lease_backend_changes_trigger_semantic_cache_coordination(path: str) ->
     )
 
 
+@pytest.mark.parametrize(
+    "path",
+    [
+        "superset/db_engine_specs/presto.py",
+        "superset/sql/parse.py",
+        "superset/models/core.py",
+        "superset/connectors/sqla/models.py",
+        "superset/common/query_context_processor.py",
+        "superset/sqllab/sql_json_executer.py",
+        "superset/sql_validators/presto_db.py",
+        "superset/jinja_context.py",
+        "superset/commands/chart/data/get_data_command.py",
+        "superset/commands/sql_lab/execute.py",
+        "superset/commands/chart/query_context_builder.py",
+        "superset/commands/database/validate_sql.py",
+        "tests/integration_tests/fixtures/query_context.py",
+        "requirements/base.txt",
+        "tests/integration_tests/charts/data/api_tests.py",
+        ".github/workflows/superset-python-presto-hive.yml",
+        ".github/workflows/bashlib.sh",
+        "superset/databases/api.py",
+        "tests/conftest.py",
+        "tests/common/query_context_generator.py",
+        "tests/example_data/data_loading/pandas/pandas_data_loader.py",
+        "tests/integration_tests/base_tests.py",
+        "tests/integration_tests/test_app.py",
+        "tests/integration_tests/constants.py",
+        "tests/integration_tests/fixtures/birth_names_dashboard.py",
+        "tests/integration_tests/fixtures/energy_dashboard.py",
+    ],
+)
+def test_engine_flow_changes_trigger_presto_hive(path: str) -> None:
+    """The Presto/Hive legs run on pull requests for what they exercise."""
+    assert change_detector.detect_changes(
+        [path], change_detector.PATTERNS["db-engines"]
+    )
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "superset/mcp_service/chart/tool/get_chart_info.py",
+        "superset/dashboards/api.py",
+        "tests/unit_tests/dao/base_dao_test.py",
+    ],
+)
+def test_unrelated_python_changes_skip_presto_hive(path: str) -> None:
+    """Python changes outside the group leave the legs to the master push."""
+    assert change_detector.detect_changes([path], change_detector.PATTERNS["python"])
+    assert not change_detector.detect_changes(
+        [path], change_detector.PATTERNS["db-engines"]
+    )
+
+
+PRESTO_HIVE_MARKERS = re.compile(
+    r"pytest\.mark\.(chart_data_flow|sql_json_flow|hive_engine_spec)\b"
+)
+
+
+def test_presto_hive_marked_tests_are_in_db_engines() -> None:
+    """Every test file the Presto/Hive legs select by marker matches the group,
+    so a PR that adds a marked test elsewhere doesn't skip the legs."""
+    repo_root = Path(change_detector.__file__).resolve().parent.parent
+    marked = sorted(
+        path.relative_to(repo_root).as_posix()
+        for path in (repo_root / "tests").rglob("*.py")
+        if PRESTO_HIVE_MARKERS.search(path.read_text(encoding="utf-8"))
+    )
+    assert marked, "no marked tests found; did the markers get renamed?"
+    missing = [
+        path
+        for path in marked
+        if not change_detector.detect_changes(
+            [path], change_detector.PATTERNS["db-engines"]
+        )
+    ]
+    assert not missing, f"marked tests outside db-engines: {missing}"
+
+
 def test_detect_languages_classifies_js_outside_frontend_dir() -> None:
     """A .js file outside superset-frontend/ is still "javascript", even
     though PATTERNS groups it under "python" by directory -- the gap
@@ -457,3 +868,442 @@ def test_composite_action_changes_trigger_tests(group: str) -> None:
 def test_sdk_changes_trigger_python_unit_workflow(path: str) -> None:
     """SDK-only changes must run the workflow that contains the SDK test step."""
     assert change_detector.detect_changes([path], change_detector.PATTERNS["python"])
+
+
+@pytest.mark.parametrize(
+    ("path", "expected"),
+    [
+        ("superset/tasks/async_queries.py", True),
+        ("superset/tasks/api.py", True),
+        ("superset/commands/tasks/cancel.py", True),
+        ("superset/daos/tasks.py", True),
+        ("superset/models/tasks.py", True),
+        ("superset/coordination/cache_backend.py", True),
+        ("superset-core/src/superset_core/tasks/types.py", True),
+        ("tests/integration_tests/superset_test_config.py", True),
+        ("tests/integration_tests/superset_test_config_gaq.py", True),
+        ("superset-frontend/src/hooks/useTabId.ts", True),
+        (
+            "superset-frontend/src/dashboard/components/nativeFilters/"
+            "FilterBar/FilterControls/FilterValue.tsx",
+            True,
+        ),
+        ("superset-frontend/src/SqlLab/actions/sqlLab.ts", True),
+        ("superset-frontend/src/middleware/asyncEvent.ts", True),
+        (
+            "superset-frontend/playwright/tests/dashboard/global-async-query.spec.ts",
+            True,
+        ),
+        ("superset-frontend/src/components/Chart/chartAction.ts", True),
+        ("superset-frontend/src/utils/asyncMode.ts", True),
+        ("superset/realtime/publish.py", True),
+        ("superset/common/query_context_processor.py", True),
+        ("superset/common/query_serialization.py", True),
+        ("superset/sql_lab.py", True),
+        ("superset/commands/sql_lab/execute.py", True),
+        ("superset/commands/distributed_lock/acquire.py", True),
+        ("superset/distributed_lock/utils.py", True),
+        ("superset/models/task_subscribers.py", True),
+        ("superset/models/task_dependencies.py", True),
+        ("superset/utils/cache_manager.py", True),
+        ("superset/charts/data/api.py", True),
+        (
+            "superset-frontend/packages/superset-ui-core/src/connection/SupersetClientClass.ts",
+            True,
+        ),
+        (".github/workflows/superset-e2e.yml", True),
+        ("superset-frontend/playwright/pages/DashboardPage.ts", True),
+        ("superset-frontend/playwright/components/core/Modal.ts", True),
+        ("superset-frontend/playwright/helpers/fixtures/testAssets.ts", True),
+        (
+            "superset-frontend/playwright/tests/dashboard/dashboard-test-helpers.ts",
+            True,
+        ),
+        ("superset/charts/schemas.py", True),
+        ("superset/commands/chart/data/get_data_command.py", True),
+        ("superset-frontend/src/explore/exploreUtils/index.ts", True),
+        ("superset-frontend/playwright/tests/explore/chart.spec.ts", False),
+        ("superset/app.py", False),
+        ("superset-frontend/src/dashboard/components/Header/index.tsx", False),
+        ("superset/mcp_service/chart/tool/get_chart_info.py", False),
+        # The suite runs with WEBSOCKET_ENABLE off, so the websocket server
+        # alone never changes its outcome.
+        ("superset-websocket/src/index.ts", False),
+    ],
+)
+def test_e2e_async_queries_group(path: str, expected: bool) -> None:
+    """On pull requests, E2E runs its GAQ suite only for the paths it guards;
+    everything else waits for the master push."""
+    assert (
+        change_detector.detect_changes(
+            [path], change_detector.PATTERNS["e2e-async-queries"]
+        )
+        is expected
+    )
+
+
+RUNS_URL = (
+    "https://api.github.com/repos/apache/superset/actions/workflows/"
+    "superset-e2e.yml/runs?branch=master&event=push&per_page=100"
+)
+
+
+def _run_env(monkeypatch: pytest.MonkeyPatch, run_id: str = "500") -> None:
+    monkeypatch.setenv(
+        "GITHUB_WORKFLOW_REF",
+        "apache/superset/.github/workflows/superset-e2e.yml@refs/heads/master",
+    )
+    monkeypatch.setenv("GITHUB_REF_NAME", "master")
+    monkeypatch.setenv("GITHUB_RUN_ID", run_id)
+
+
+def test_last_evaluated_sha_skips_cancelled_and_newer_runs(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Runs replaced in the queue are cancelled, so the diff starts at the last
+    run that actually ran, covering every replaced push."""
+    _run_env(monkeypatch)
+    runs = {
+        "workflow_runs": [
+            {"id": 501, "head_sha": "newer", "conclusion": None},
+            {"id": 500, "head_sha": "this", "conclusion": None},
+            {"id": 499, "head_sha": "replaced-2", "conclusion": "cancelled"},
+            {"id": 498, "head_sha": "replaced-1", "conclusion": "cancelled"},
+            {"id": 497, "head_sha": "ran", "conclusion": "failure"},
+            {"id": 496, "head_sha": "older", "conclusion": "success"},
+        ]
+    }
+    with mock.patch.object(
+        change_detector, "fetch_files_github_api", return_value=runs
+    ) as api_mock:
+        base = change_detector.last_evaluated_sha("apache/superset", "this", "prev")
+
+    api_mock.assert_called_once_with(RUNS_URL)
+    assert base == "ran"
+
+
+def test_last_evaluated_sha_skip_failed_passes_over_failed_runs(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A failed build published nothing, so the diff starts at the last run
+    that succeeded."""
+    _run_env(monkeypatch)
+    runs = {
+        "workflow_runs": [
+            {"id": 499, "head_sha": "failed", "conclusion": "failure"},
+            {"id": 498, "head_sha": "replaced", "conclusion": "cancelled"},
+            {"id": 497, "head_sha": "timed-out", "conclusion": "timed_out"},
+            {"id": 496, "head_sha": "built", "conclusion": "success"},
+        ]
+    }
+    with mock.patch.object(
+        change_detector, "fetch_files_github_api", return_value=runs
+    ):
+        base = change_detector.last_evaluated_sha(
+            "apache/superset", "this", "prev", skip_failed=True
+        )
+
+    assert base == "built"
+
+
+def test_last_evaluated_sha_skip_failed_passes_over_a_queued_rerun(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A re-run of a failed build keeps its run id and has no conclusion while
+    it waits behind this run, so it has published nothing yet: the diff starts
+    at the last run that succeeded, not at the re-run's head."""
+    _run_env(monkeypatch)
+    runs = {
+        "workflow_runs": [
+            {"id": 499, "head_sha": "rerun-of-failed", "conclusion": None},
+            {"id": 498, "head_sha": "built", "conclusion": "success"},
+        ]
+    }
+    with mock.patch.object(
+        change_detector, "fetch_files_github_api", return_value=runs
+    ):
+        base = change_detector.last_evaluated_sha(
+            "apache/superset", "this", "prev", skip_failed=True
+        )
+
+    assert base == "built"
+
+
+def test_main_push_skip_failed_runs_rebuilds_after_a_failed_code_push(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A docs-only push after a code push whose build failed still diffs from
+    the last successful run, so the code change is built."""
+    _run_env(monkeypatch)
+    monkeypatch.setenv("CHANGE_DETECTOR_SINCE_LAST_RUN", "true")
+    monkeypatch.setenv("CHANGE_DETECTOR_SKIP_FAILED_RUNS", "true")
+    monkeypatch.setattr(change_detector, "get_push_event", lambda: {"before": "failed"})
+    runs = {
+        "workflow_runs": [
+            {"id": 499, "head_sha": "failed", "conclusion": "failure"},
+            {"id": 498, "head_sha": "built", "conclusion": "success"},
+        ]
+    }
+    monkeypatch.setattr(change_detector, "fetch_files_github_api", lambda url: runs)
+    diff_mock = mock.MagicMock(return_value=["docs/README.md", "superset/app.py"])
+    monkeypatch.setattr(change_detector, "changed_files_push", diff_mock)
+
+    assert change_detector.push_changed_files("apache/superset", "this") == [
+        "docs/README.md",
+        "superset/app.py",
+    ]
+    diff_mock.assert_called_once_with("apache/superset", "this", "built")
+
+
+def test_last_evaluated_sha_counts_an_in_progress_run(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _run_env(monkeypatch)
+    runs = {
+        "workflow_runs": [
+            {"id": 499, "head_sha": "running", "conclusion": None},
+            {"id": 498, "head_sha": "older", "conclusion": "success"},
+        ]
+    }
+    with mock.patch.object(
+        change_detector, "fetch_files_github_api", return_value=runs
+    ):
+        assert (
+            change_detector.last_evaluated_sha("apache/superset", "this", "prev")
+            == "running"
+        )
+
+
+@pytest.mark.parametrize(
+    "result",
+    [
+        HTTPError("http://api", 403, "Forbidden", {}, None),  # type: ignore
+        {"message": "Not Found"},
+    ],
+)
+def test_last_evaluated_sha_checks_everything_when_runs_api_fails(
+    monkeypatch: pytest.MonkeyPatch, result: object
+) -> None:
+    """Without the run list, a replaced push could be skipped for good, so the
+    run checks everything rather than diffing from `before`."""
+    _run_env(monkeypatch)
+    api_mock = mock.MagicMock()
+    if isinstance(result, Exception):
+        api_mock.side_effect = result
+    else:
+        api_mock.return_value = result
+    monkeypatch.setattr(change_detector, "fetch_files_github_api", api_mock)
+
+    assert (
+        change_detector.last_evaluated_sha("apache/superset", "this", "prev")
+        == change_detector.EVALUATE_ALL
+    )
+
+
+@pytest.mark.parametrize(
+    "result",
+    [
+        {"workflow_runs": []},
+        # Only this run and newer ones: there is nothing earlier to cover.
+        {"workflow_runs": [{"id": 501, "head_sha": "x", "conclusion": None}]},
+    ],
+)
+def test_last_evaluated_sha_falls_back_to_before(
+    monkeypatch: pytest.MonkeyPatch, result: object
+) -> None:
+    _run_env(monkeypatch)
+    api_mock = mock.MagicMock()
+    if isinstance(result, Exception):
+        api_mock.side_effect = result
+    else:
+        api_mock.return_value = result
+    monkeypatch.setattr(change_detector, "fetch_files_github_api", api_mock)
+
+    assert change_detector.last_evaluated_sha("apache/superset", "this", "prev") == (
+        "prev"
+    )
+
+
+def test_last_evaluated_sha_checks_everything_when_every_earlier_run_was_cancelled(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A run that ran is out of reach, so diffing from `before` would skip the
+    replaced pushes."""
+    _run_env(monkeypatch)
+    runs = {
+        "workflow_runs": [
+            {"id": 500, "head_sha": "this", "conclusion": None},
+            *(
+                {"id": 499 - i, "head_sha": f"replaced-{i}", "conclusion": "cancelled"}
+                for i in range(99)
+            ),
+        ]
+    }
+    with mock.patch.object(
+        change_detector, "fetch_files_github_api", return_value=runs
+    ):
+        assert (
+            change_detector.last_evaluated_sha("apache/superset", "this", "prev")
+            == change_detector.EVALUATE_ALL
+        )
+
+
+def test_last_evaluated_sha_needs_the_run_context(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    for var in ("GITHUB_WORKFLOW_REF", "GITHUB_REF_NAME", "GITHUB_RUN_ID"):
+        monkeypatch.delenv(var, raising=False)
+    with mock.patch.object(change_detector, "fetch_files_github_api") as api_mock:
+        assert change_detector.last_evaluated_sha("apache/superset", "a", "b") == "b"
+    api_mock.assert_not_called()
+
+
+def _push_main(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, responses: dict[str, object]
+) -> str:
+    event_file = tmp_path / "github-event.json"
+    event_file.write_text(json.dumps({"before": "prev", "after": "this"}))
+    output_file = tmp_path / "github-output"
+    monkeypatch.setenv("GITHUB_EVENT_PATH", str(event_file))
+    monkeypatch.setenv("GITHUB_OUTPUT", str(output_file))
+    with mock.patch.object(
+        change_detector,
+        "fetch_files_github_api",
+        side_effect=lambda url: responses[url],
+    ):
+        change_detector.main("push", "this", "apache/superset")
+    return output_file.read_text()
+
+
+def test_main_push_since_last_run_covers_a_replaced_python_push(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The surviving push only touches the frontend; the replaced one touched
+    Python, so python must still be detected."""
+    _run_env(monkeypatch)
+    monkeypatch.setenv("CHANGE_DETECTOR_SINCE_LAST_RUN", "true")
+    output = _push_main(
+        tmp_path,
+        monkeypatch,
+        {
+            RUNS_URL: {
+                "workflow_runs": [
+                    {"id": 499, "head_sha": "prev", "conclusion": "cancelled"},
+                    {"id": 498, "head_sha": "ran", "conclusion": "success"},
+                ]
+            },
+            "https://api.github.com/repos/apache/superset/compare/ran...this": {
+                "files": [
+                    {"filename": "superset/foo.py"},
+                    {"filename": "superset-frontend/src/foo.tsx"},
+                ]
+            },
+        },
+    )
+    assert "python=true" in output
+    assert "frontend=true" in output
+
+
+def test_main_push_without_since_last_run_keeps_the_push_range(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _run_env(monkeypatch)
+    monkeypatch.delenv("CHANGE_DETECTOR_SINCE_LAST_RUN", raising=False)
+    output = _push_main(
+        tmp_path,
+        monkeypatch,
+        {
+            "https://api.github.com/repos/apache/superset/compare/prev...this": {
+                "files": [{"filename": "superset-frontend/src/foo.tsx"}]
+            },
+        },
+    )
+    assert "python=true" not in output
+    assert "frontend=true" in output
+
+
+def test_main_push_since_last_run_assumes_all_changed_without_a_covering_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Every earlier run was cancelled, so every group runs, even though this
+    push only touches the frontend."""
+    _run_env(monkeypatch)
+    monkeypatch.setenv("CHANGE_DETECTOR_SINCE_LAST_RUN", "true")
+    output = _push_main(
+        tmp_path,
+        monkeypatch,
+        {
+            RUNS_URL: {
+                "workflow_runs": [
+                    {"id": 499, "head_sha": "prev", "conclusion": "cancelled"},
+                    {"id": 498, "head_sha": "older", "conclusion": "cancelled"},
+                ]
+            },
+        },
+    )
+    for group in change_detector.PATTERNS:
+        assert f"{group}=true" in output
+
+
+APP_ROOT_CASES = [
+    (".github/workflows/bashlib.sh", True),
+    (".github/actions/change-detector/action.yml", True),
+    ("scripts/change_detector.py", True),
+    ("requirements/base.txt", True),
+    ("pyproject.toml", True),
+    ("superset/app.py", True),
+    ("superset/config.py", True),
+    ("superset/initialization/__init__.py", True),
+    ("superset/middleware/legacy_prefix_redirect.py", True),
+    ("superset/templates/superset/spa.html", True),
+    ("superset/extensions/__init__.py", True),
+    ("superset/utils/urls.py", True),
+    ("superset/views/base.py", True),
+    ("superset/views/pwa_manifest.py", True),
+    ("superset-frontend/package.json", True),
+    ("superset-frontend/package-lock.json", True),
+    ("superset-frontend/webpack.config.js", True),
+    ("superset-frontend/playwright.config.ts", True),
+    ("superset-frontend/src/preamble.ts", True),
+    ("superset-frontend/src/setup/setupClient.ts", True),
+    ("superset-frontend/src/views/routes.tsx", True),
+    ("superset-frontend/src/embedded/index.tsx", True),
+    ("superset-frontend/src/pages/Login/index.tsx", True),
+    ("superset-frontend/src/utils/navigationUtils.ts", True),
+    ("superset-frontend/src/utils/pathUtils.ts", True),
+    ("superset-frontend/src/utils/getBootstrapData.ts", True),
+    (
+        "superset-frontend/packages/superset-ui-core/src/connection/SupersetClientClass.ts",
+        True,
+    ),
+    (".github/workflows/superset-e2e.yml", True),
+    ("superset-frontend/playwright/pages/DashboardPage.ts", True),
+    ("superset-frontend/playwright/components/core/Modal.ts", True),
+    ("superset-frontend/playwright/tests/explore/chart.spec.ts", True),
+    ("superset-frontend/src/explore/exploreUtils/index.ts", True),
+    ("tests/integration_tests/superset_test_config.py", True),
+    ("superset-frontend/src/SqlLab/components/ResultSet/index.tsx", True),
+    ("superset/tasks/async_queries.py", False),
+    ("superset/extensions/metastore_cache.py", False),
+    ("superset-frontend/src/dashboard/components/Header/index.tsx", False),
+    ("superset/mcp_service/chart/tool/get_chart_info.py", False),
+]
+
+
+@pytest.mark.parametrize(("path", "expected"), APP_ROOT_CASES)
+def test_e2e_app_root_group(path: str, expected: bool) -> None:
+    """On pull requests, E2E runs its `/app/prefix` leg only for the paths it
+    guards; everything else waits for the master push."""
+    assert (
+        change_detector.detect_changes([path], change_detector.PATTERNS["e2e-app-root"])
+        is expected
+    )
+
+
+def test_e2e_app_root_group_patterns_each_have_a_case() -> None:
+    """A deleted or mistyped pattern fails here instead of leaving the group
+    test green."""
+    for pattern in change_detector.PATTERNS["e2e-app-root"]:
+        assert any(
+            expected and re.match(pattern, path) for path, expected in APP_ROOT_CASES
+        ), pattern

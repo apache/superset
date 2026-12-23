@@ -35,6 +35,7 @@ import {
   clearVersionPreview,
   closeVersionHistoryPanel,
   openVersionHistoryPanel,
+  selectFocusVersionHistoryCloseOnOpen,
   selectIsVersionHistoryPanelOpen,
   selectVersionHistoryInclude,
   selectVersionPreview,
@@ -59,6 +60,7 @@ export default function DashboardVersionHistory() {
   );
   const canRestore = useSelector(selectCanRestoreDashboard);
   const isPanelOpen = useSelector(selectIsVersionHistoryPanelOpen);
+  const focusCloseOnOpen = useSelector(selectFocusVersionHistoryCloseOnOpen);
   const include = useSelector(selectVersionHistoryInclude);
   const preview = useSelector(selectVersionPreview);
   const hasUnsavedChanges = useSelector<RootState, boolean>(
@@ -98,7 +100,7 @@ export default function DashboardVersionHistory() {
   const urlParamHandledRef = useRef(false);
   useEffect(() => {
     // Match the menu entry's gating: version history is only offered to
-    // users who could restore (sc-107604) — the URL param must not open
+    // users who could restore — the URL param must not open
     // it for read-only viewers.
     if (
       !urlParamHandledRef.current &&
@@ -255,6 +257,7 @@ export default function DashboardVersionHistory() {
       <VersionHistoryPanel
         entityType="dashboard"
         canRestore={canRestore}
+        focusCloseOnOpen={focusCloseOnOpen}
         activity={activity}
         include={include}
         onIncludeChange={handleIncludeChange}

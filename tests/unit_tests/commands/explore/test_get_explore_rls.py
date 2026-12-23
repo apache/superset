@@ -18,7 +18,7 @@
 """Unit tests for the RLS filter injection in GetExploreCommand.
 
 Two branches are exercised:
-  (a) caller has ``can_read`` on ``RowLevelSecurity`` → full details returned
+  (a) caller has ``can_read`` on ``Row Level Security`` → full details returned
       (clause + roles included in each filter dict).
   (b) caller does NOT have ``can_read`` → redacted view returned
       (only id, name, filter_type, group_key).
@@ -57,7 +57,7 @@ def _apply_rls_injection(
     """Replicate the RLS injection block from GetExploreCommand.run()."""
     datasource_data: dict[str, Any] = {}
     detailed_rls = mock_get_rls(datasource_id)
-    if mock_sm.can_access("can_read", "RowLevelSecurity"):
+    if mock_sm.can_access("can_read", "Row Level Security"):
         datasource_data["rls_filters"] = detailed_rls
     else:
         datasource_data["rls_filters"] = [

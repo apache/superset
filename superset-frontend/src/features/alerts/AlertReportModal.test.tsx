@@ -17,7 +17,14 @@
  * under the License.
  */
 import fetchMock from 'fetch-mock';
-import { ErrorTypeEnum } from '@superset-ui/core';
+import rison from 'rison';
+import { isEqual } from 'lodash-es';
+import {
+  ErrorTypeEnum,
+  FeatureFlag,
+  isFeatureEnabled,
+  type Level,
+} from '@superset-ui/core';
 import {
   act,
   render,
@@ -29,6 +36,18 @@ import {
   fireEvent,
 } from 'spec/helpers/testing-library';
 import reducerIndex from 'spec/helpers/reducerIndex';
+import {
+  CHECK_ROUTE,
+  checkedRange,
+  checkLimit,
+  checkRequestOf,
+  checkResult,
+  spanFailure,
+  spanLimits,
+  unboundedFailure,
+  type CheckAnswer,
+  type CheckRequest,
+} from 'spec/helpers/timeRangeCheck';
 import { buildErrorTooltipMessage } from './buildErrorTooltipMessage';
 import AlertReportModal, { AlertReportModalProps } from './AlertReportModal';
 import * as navigationUtils from 'src/utils/navigationUtils';
@@ -42,8 +61,12 @@ import {
 
 jest.mock('@superset-ui/core', () => ({
   ...jest.requireActual('@superset-ui/core'),
-  isFeatureEnabled: () => true,
+  isFeatureEnabled: jest.fn(() => true),
 }));
+
+const mockedIsFeatureEnabled = isFeatureEnabled as jest.MockedFunction<
+  typeof isFeatureEnabled
+>;
 
 jest.mock('src/utils/getBootstrapData', () => ({
   __esModule: true,
@@ -57,9 +80,11 @@ jest.mock('src/utils/getBootstrapData', () => ({
   })),
 }));
 
+let mockNotificationMethods = ['Email', 'Slack', 'SlackV2'];
+
 jest.mock('src/features/databases/state.ts', () => ({
   useCommonConf: () => ({
-    ALERT_REPORTS_NOTIFICATION_METHODS: ['Email', 'Slack', 'SlackV2'],
+    ALERT_REPORTS_NOTIFICATION_METHODS: mockNotificationMethods,
   }),
 }));
 
@@ -240,7 +265,34 @@ const reportDashboardEndpoint = 'glob:*/api/v1/report/related/dashboard?*';
 const reportChartEndpoint = 'glob:*/api/v1/report/related/chart?*';
 const tabsEndpoint = 'glob:*/api/v1/dashboard/1/tabs';
 
-fetchMock.get('glob:*/api/v1/dashboard/1', { result: { published: false } });
+const span = (days: number | null) => ({
+  max_span: days === null ? null : { quantity: days, time_grain: 'P1D' },
+  max_look_back: null,
+  max_look_forward: null,
+});
+const dashboardLimits = (
+  datasets: { id: number; days: number }[] = [],
+  global: number | null = 365,
+) => ({
+  result: {
+    global: span(global),
+    dashboard: span(null),
+    datasets: datasets.map(({ id, days }) => ({
+      id,
+      name: `dataset ${id}`,
+      policy: span(days),
+    })),
+    timezone: 'UTC',
+    needs_review: [],
+    eligible_time_grains: [],
+  },
+});
+const dashboardOneEndpoint = 'glob:*/api/v1/dashboard/1';
+fetchMock.get(
+  dashboardOneEndpoint,
+  { result: { published: false } },
+  { name: dashboardOneEndpoint },
+);
 fetchMock.get(editorsEndpoint, { result: [] });
 fetchMock.get(databaseEndpoint, { result: [] });
 // Named so tests can removeRoute() + re-register an override (an unnamed route
@@ -331,6 +383,7 @@ const restoreDefaultTabsRoute = () => {
 };
 
 afterEach(() => {
+  mockNotificationMethods = ['Email', 'Slack', 'SlackV2'];
   restoreDefaultTabsRoute();
 
   // Clear call history so stale counts don't leak between tests
@@ -347,6 +400,12 @@ afterEach(() => {
     'get-range-report',
     'put-range-report',
     'put-no-recipients',
+    'put-all-tabs-nested',
+    'put-single-top-level',
+    'put-legacy-all-tabs',
+    'put-partial-anchor',
+    'get-legacy-all-tabs',
+    'get-partial-anchor',
     'put-include-cta',
     'get-report-cta-false',
     'get-report-cta-absent',
@@ -1193,9 +1252,9 @@ test('removes notification method on clicking trash can', async () => {
     /add another notification method/i,
   );
   await userEvent.click(addNotificationMethod);
-  const images = screen.getAllByRole('img');
-  const trash = images[images.length - 1];
-  await userEvent.click(trash);
+  await userEvent.click(
+    screen.getByRole('button', { name: /remove notification method/i }),
+  );
   expect(
     screen.getAllByRole('combobox', { name: /delivery method/i }).length,
   ).toBe(1);
@@ -1295,7 +1354,6 @@ test('dashboard with no tabs and no filters hides filter add link', async () => 
   await userEvent.click(screen.getByTestId('contents-panel'));
   await screen.findByText(/test dashboard/i);
 
-  // Wait for tabs fetch to complete
   await waitFor(() => {
     expect(fetchMock.callHistory.calls(tabsEndpoint).length).toBeGreaterThan(0);
   });
@@ -1616,7 +1674,6 @@ test('adding and removing dashboard filter rows', async () => {
   });
   expect(initialFilterSelects).toHaveLength(1);
 
-  // Click "Apply another dashboard filter"
   const addFilterButton = screen.getByText(/apply another dashboard filter/i);
   await userEvent.click(addFilterButton);
 
@@ -1990,7 +2047,6 @@ test('create mode submits POST and calls onAdd with response', async () => {
     { timeout: 5000 },
   );
 
-  // Click Add
   await userEvent.click(screen.getByRole('button', { name: 'Add' }));
 
   // Verify POST was called (not PUT)
@@ -2034,7 +2090,6 @@ test('create mode defaults to dashboard content type with chart null', async () 
   const props = generateMockedProps(true); // isReport, create mode
   render(<AlertReportModal {...props} />, { useRedux: true });
 
-  // Open contents panel
   await userEvent.click(screen.getByTestId('contents-panel'));
   const contentTypeSelect = await screen.findByRole('combobox', {
     name: /select content type/i,
@@ -2549,9 +2604,9 @@ test.each(
     fireEvent.mouseDown(countrySelect);
     await userEvent.click(await screen.findByText('Country Filter'));
     await userEvent.click(screen.getByText(/apply another dashboard filter/i));
-    const citySelect = screen.getAllByRole('combobox', {
+    const [, citySelect] = screen.getAllByRole('combobox', {
       name: /select filter/i,
-    })[1];
+    });
     fireEvent.mouseDown(citySelect);
     const dropdowns = document.querySelectorAll('.ant-select-dropdown');
     await userEvent.click(
@@ -2898,9 +2953,9 @@ test.each([
         await userEvent.click(
           screen.getByText(/apply another dashboard filter/i),
         );
-        filterSelect = screen.getAllByRole('combobox', {
+        [, filterSelect] = screen.getAllByRole('combobox', {
           name: /select filter/i,
-        })[1];
+        });
       }
       fireEvent.mouseDown(filterSelect);
       const dropdowns = document.querySelectorAll('.ant-select-dropdown');
@@ -3228,6 +3283,11 @@ test.each(['new', 'saved'])(
       },
       { name: 'time-filter-preview' },
     );
+    fetchMock.get(
+      'glob:*/api/v1/dashboard/1/time_range_limits/',
+      dashboardLimits([], null),
+      { name: 'time-filter-no-limits' },
+    );
     try {
       render(
         <AlertReportModal
@@ -3288,6 +3348,7 @@ test.each(['new', 'saved'])(
       fetchMock.removeRoute('get-time-filter-report');
       fetchMock.removeRoute('put-time-filter-report');
       fetchMock.removeRoute('time-filter-preview');
+      fetchMock.removeRoute('time-filter-no-limits');
     }
   },
 );
@@ -3978,6 +4039,95 @@ test('tabs metadata overwrites seeded filter options', async () => {
   ).not.toBeInTheDocument();
 });
 
+const semanticViewFilter = {
+  id: 'NATIVE_FILTER-abc123',
+  name: 'Semantic Country',
+  filterType: 'filter_select',
+  targets: [
+    {
+      column: { name: 'country' },
+      datasetId: 1,
+      datasourceType: 'semantic_view',
+    },
+  ],
+  adhoc_filters: [],
+};
+
+test('semantic view filters are not offered in the report filter picker', async () => {
+  mockGetChartDataRequest.mockReset();
+  const [datasetFilter] = tabsWithFilters.result.native_filters.all;
+  const filters = [datasetFilter, semanticViewFilter];
+  fetchMock.removeRoute(tabsEndpoint);
+  fetchMock.get(
+    tabsEndpoint,
+    {
+      result: {
+        ...tabsWithFilters.result,
+        native_filters: { all: filters, TAB_1: filters, TAB_2: [] },
+      },
+    },
+    { name: tabsEndpoint },
+  );
+
+  render(<AlertReportModal {...generateMockedProps(true, true)} />, {
+    useRedux: true,
+  });
+
+  await userEvent.click(screen.getByTestId('contents-panel'));
+  await screen.findByText(/test dashboard/i);
+  const filterSelect = screen.getByRole('combobox', {
+    name: /select filter/i,
+  });
+  await waitFor(() => expect(filterSelect).toBeEnabled());
+  fireEvent.mouseDown(filterSelect);
+
+  expect(await screen.findByText('Country Filter')).toBeInTheDocument();
+  expect(screen.queryByText(/Semantic Country/)).not.toBeInTheDocument();
+});
+
+test('a saved semantic view filter is labelled read-only and fetches no values', async () => {
+  mockGetChartDataRequest.mockReset();
+  fetchMock.removeRoute(tabsEndpoint);
+  fetchMock.get(
+    tabsEndpoint,
+    {
+      result: {
+        all_tabs: { tab1: 'Tab 1' },
+        tab_tree: [{ title: 'Tab 1', value: 'tab1' }],
+        native_filters: { all: [semanticViewFilter], tab1: [] },
+      },
+    },
+    { name: tabsEndpoint },
+  );
+
+  render(
+    <AlertReportModal
+      {...generateMockedProps(true, true)}
+      alert={{ ...validAlert, id: 5 }}
+    />,
+    { useRedux: true },
+  );
+
+  await userEvent.click(screen.getByTestId('contents-panel'));
+  const filterSelect = screen.getByRole('combobox', {
+    name: /select filter/i,
+  });
+  const selectContainer = filterSelect.closest('.ant-select') as HTMLElement;
+  await waitFor(() => {
+    expect(
+      within(selectContainer).getByTitle(
+        'Semantic Country (semantic view, not selectable)',
+      ),
+    ).toBeInTheDocument();
+  });
+  expect(mockGetChartDataRequest).not.toHaveBeenCalled();
+  fireEvent.mouseDown(filterSelect);
+  const option = await screen.findByRole('option', {
+    name: 'Semantic Country (semantic view, not selectable)',
+  });
+  expect(option).toHaveAttribute('aria-disabled', 'true');
+});
+
 test('selecting filter triggers chart data request with correct params', async () => {
   mockGetChartDataRequest.mockReset();
   fetchMock.removeRoute(tabsEndpoint);
@@ -4009,8 +4159,7 @@ test('selecting filter triggers chart data request with correct params', async (
     expect(mockGetChartDataRequest).toHaveBeenCalledTimes(1);
   });
 
-  // Verify it was called with correct datasource and groupby
-  const callArgs = mockGetChartDataRequest.mock.calls[0][0];
+  const [[callArgs]] = mockGetChartDataRequest.mock.calls;
   expect(callArgs.formData.groupby).toEqual(['country']);
   expect(callArgs.formData.datasource).toBe('1__table');
 
@@ -4043,7 +4192,6 @@ test('selected filter excluded from other row dropdowns', async () => {
     { timeout: 5000 },
   );
 
-  // Wait for filter dropdown
   const filterDropdown = await waitFor(() =>
     screen.getByRole('combobox', { name: /select filter/i }),
   );
@@ -4167,6 +4315,41 @@ test('invalid BCC email blocks submit', async () => {
   });
 });
 
+test('CC email on a dotless or IP host does not block submit', async () => {
+  render(<AlertReportModal {...generateMockedProps(false, true, false)} />, {
+    useRedux: true,
+  });
+
+  await screen.findByText('Edit alert');
+  await waitFor(
+    () => {
+      expect(screen.getByRole('button', { name: /save/i })).toBeEnabled();
+    },
+    { timeout: 5000 },
+  );
+
+  await userEvent.click(screen.getByTestId('notification-method-panel'));
+  const addCcButton = await screen.findByText(/Add CC Recipients/i);
+  await userEvent.click(addCcButton);
+
+  await addAsyncSelectValue(
+    /cc recipients/i,
+    'me@localmailserver',
+    reportUsersEndpoint,
+  );
+  await addAsyncSelectValue(
+    /cc recipients/i,
+    'me@192.168.6.7',
+    reportUsersEndpoint,
+  );
+  expect(await screen.findAllByText('me@localmailserver')).not.toHaveLength(0);
+  expect(await screen.findAllByText('me@192.168.6.7')).not.toHaveLength(0);
+
+  await waitFor(() => {
+    expect(screen.getByRole('button', { name: /save/i })).toBeEnabled();
+  });
+});
+
 test('invalid saved anchor is reset on dashboard load', async () => {
   fetchMock.removeRoute(tabsEndpoint);
   fetchMock.get(tabsEndpoint, tabsWithFilters, { name: tabsEndpoint });
@@ -4248,7 +4431,6 @@ test('modal reopen resets local state', async () => {
   await userEvent.type(nameInput, 'Temporary Report');
   expect(nameInput).toHaveValue('Temporary Report');
 
-  // Click Cancel
   await userEvent.click(screen.getByRole('button', { name: /cancel/i }));
 
   // Unmount and remount to simulate reopening
@@ -4688,6 +4870,486 @@ test('global attachment policy hides both the alert toggle and attachment contro
   }
 });
 
+test('Changing the first Teams method preserves the following destination', async () => {
+  mockNotificationMethods = ['Email', 'Teams'];
+  fetchMock.get('glob:*/api/v1/report/92', {
+    result: {
+      ...generateMockPayload(true),
+      id: 92,
+      report_format: 'NONE',
+      recipients: [
+        { id: 1, type: 'Teams', recipient_config_json: '{"target":"ops"}' },
+        { id: 2, type: 'Teams', recipient_config_json: '{"target":"finance"}' },
+      ],
+    },
+  });
+  fetchMock.get(
+    'glob:*/api/v1/report/teams_destinations/',
+    {
+      result: [
+        { key: 'ops', label: 'Operations', available: true },
+        { key: 'finance', label: 'Finance', available: false },
+      ],
+    },
+    { name: 'teams-destinations' },
+  );
+  fetchMock.put(
+    'glob:*/api/v1/report/92',
+    { id: 92, result: {} },
+    { name: 'save-teams' },
+  );
+  try {
+    render(
+      <AlertReportModal
+        {...generateMockedProps(false, true)}
+        alert={{ ...validAlert, id: 92 }}
+      />,
+      {
+        useRedux: true,
+        initialState: { user: adminUser },
+      },
+    );
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: /save/i })).toBeEnabled(),
+    );
+    await userEvent.click(screen.getByTestId('notification-method-panel'));
+    expect(
+      await screen.findByText('Finance (Bot installation required)'),
+    ).toBeInTheDocument();
+    expect(
+      screen.getAllByRole('combobox', { name: 'Teams destination' }),
+    ).toHaveLength(2);
+    expect(
+      screen.getByText(/Add another notification method/i),
+    ).toBeInTheDocument();
+    await userEvent.click(screen.getByTestId('contents-panel'));
+    const attachmentToggle = screen.getByRole('switch', {
+      name: 'Include attachment',
+    });
+    await userEvent.click(attachmentToggle);
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: /save/i })).toBeDisabled(),
+    );
+    await userEvent.click(attachmentToggle);
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: /save/i })).toBeEnabled(),
+    );
+    await userEvent.click(screen.getByTestId('notification-method-panel'));
+    expect(
+      screen.getByText('Finance (Bot installation required)'),
+    ).toBeInTheDocument();
+    await userEvent.click(
+      screen.getAllByRole('combobox', { name: /^Delivery method/ })[0],
+    );
+    await userEvent.click(await screen.findByText('Email'));
+    await addAsyncSelectValue(
+      /email recipients/i,
+      'owner@example.com',
+      reportUsersEndpoint,
+    );
+    await userEvent.click(screen.getByRole('button', { name: /save/i }));
+    await waitFor(() =>
+      expect(fetchMock.callHistory.calls('save-teams')).toHaveLength(1),
+    );
+    const [call] = fetchMock.callHistory.calls('save-teams');
+    expect(JSON.parse(call.options.body as string)).toMatchObject({
+      report_format: 'NONE',
+      recipients: [
+        {
+          type: 'Email',
+          recipient_config_json: {
+            target: 'owner@example.com',
+            ccTarget: '',
+            bccTarget: '',
+          },
+        },
+        { type: 'Teams', recipient_config_json: { target: 'finance' } },
+      ],
+    });
+    expect(JSON.parse(call.options.body as string).recipients).toEqual([
+      {
+        type: 'Email',
+        recipient_config_json: {
+          target: 'owner@example.com',
+          ccTarget: '',
+          bccTarget: '',
+        },
+      },
+      { type: 'Teams', recipient_config_json: { target: 'finance' } },
+    ]);
+  } finally {
+    fetchMock.removeRoute('teams-destinations');
+    fetchMock.removeRoute('save-teams');
+  }
+});
+
+test.each([
+  ['an active alert', true, false],
+  ['an inactive alert', false, false],
+  ['pausing an alert', true, true],
+])('Teams unavailable integration allows %s', async (_, active, pause) => {
+  const id = pause ? 193 : active ? 194 : 195;
+  mockNotificationMethods = ['Email', 'Slack'];
+  fetchMock.get(`glob:*/api/v1/report/${id}`, {
+    result: {
+      ...generateMockPayload(true),
+      id,
+      active,
+      report_format: 'NONE',
+      recipients: [
+        {
+          id: 1,
+          type: 'Teams',
+          recipient_config_json: '{"target":"removed-key"}',
+        },
+        { id: 2, type: 'Slack', recipient_config_json: { target: 'C123' } },
+      ],
+    },
+  });
+  fetchMock.get(
+    'glob:*/api/v1/report/teams_destinations/',
+    { result: [] },
+    { name: 'teams-unavailable' },
+  );
+  fetchMock.put(
+    `glob:*/api/v1/report/${id}`,
+    { id, result: {} },
+    {
+      name: 'teams-unavailable-save',
+    },
+  );
+  try {
+    render(
+      <AlertReportModal
+        {...generateMockedProps(false, true)}
+        alert={{ ...validAlert, id }}
+      />,
+      { useRedux: true, initialState: { user: adminUser } },
+    );
+    await userEvent.click(screen.getByTestId('notification-method-panel'));
+    expect(
+      await screen.findByText('removed-key (Unavailable)'),
+    ).toBeInTheDocument();
+    expect(
+      await screen.findByText(/Teams delivery is unavailable/),
+    ).toBeInTheDocument();
+    await userEvent.click(screen.getByTestId('general-information-panel'));
+    const description = screen.getByPlaceholderText(
+      /include description to be sent with alert/i,
+    );
+    await userEvent.clear(description);
+    await userEvent.type(description, 'Updated description');
+    if (pause) await userEvent.click(screen.getByRole('switch'));
+    const save = screen.getByRole('button', { name: /save/i });
+    await waitFor(() => expect(save).toBeEnabled());
+    await userEvent.click(screen.getByTestId('notification-method-panel'));
+    const slackTarget = screen.getByTestId('recipients');
+    fireEvent.change(slackTarget, { target: { value: 'C456' } });
+    await waitFor(() => expect(save).toBeDisabled());
+    fireEvent.change(slackTarget, { target: { value: 'C123' } });
+    await waitFor(() => expect(save).toBeEnabled());
+    await userEvent.click(save);
+    await waitFor(() =>
+      expect(
+        fetchMock.callHistory.calls('teams-unavailable-save'),
+      ).toHaveLength(1),
+    );
+    const [call] = fetchMock.callHistory.calls('teams-unavailable-save');
+    expect(JSON.parse(call.options.body as string)).toMatchObject({
+      active: pause ? false : active,
+      description: 'Updated description',
+      report_format: 'NONE',
+      recipients: [
+        { type: 'Teams', recipient_config_json: { target: 'removed-key' } },
+        {
+          type: 'Slack',
+          recipient_config_json: {
+            target: 'C123',
+            ccTarget: '',
+            bccTarget: '',
+          },
+        },
+      ],
+    });
+  } finally {
+    fetchMock.removeRoute(`glob:*/api/v1/report/${id}`);
+    fetchMock.removeRoute('teams-unavailable');
+    fetchMock.removeRoute('teams-unavailable-save');
+  }
+});
+
+test('Teams unavailable saved keys can be replaced without losing inactive state', async () => {
+  mockNotificationMethods = ['Email', 'Teams'];
+  fetchMock.get('glob:*/api/v1/report/94', {
+    result: {
+      ...generateMockPayload(true),
+      id: 94,
+      active: false,
+      report_format: 'NONE',
+      recipients: [
+        {
+          id: 1,
+          type: 'Teams',
+          recipient_config_json: { target: 'removed-key' },
+        },
+      ],
+    },
+  });
+  fetchMock.get(
+    'glob:*/api/v1/report/teams_destinations/',
+    {
+      result: [{ key: 'ops', label: 'Operations', available: false }],
+    },
+    { name: 'teams-replacement' },
+  );
+  fetchMock.put(
+    'glob:*/api/v1/report/94',
+    { id: 94, result: {} },
+    { name: 'teams-replacement-save' },
+  );
+  try {
+    render(
+      <AlertReportModal
+        {...generateMockedProps(false, true)}
+        alert={{ ...validAlert, id: 94 }}
+      />,
+      {
+        useRedux: true,
+        initialState: { user: adminUser },
+      },
+    );
+    await userEvent.click(screen.getByTestId('notification-method-panel'));
+    expect(
+      await screen.findByText('removed-key (Unavailable)'),
+    ).toBeInTheDocument();
+    await userEvent.click(
+      screen.getByRole('combobox', { name: 'Teams destination' }),
+    );
+    await userEvent.click(
+      await screen.findByText('Operations (Bot installation required)'),
+    );
+    expect(
+      screen.queryByText(/This saved Teams destination is unavailable/),
+    ).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: /save/i }));
+    await waitFor(() =>
+      expect(
+        fetchMock.callHistory.calls('teams-replacement-save'),
+      ).toHaveLength(1),
+    );
+    const [call] = fetchMock.callHistory.calls('teams-replacement-save');
+    const payload = JSON.parse(call.options.body as string);
+    expect(payload.active).toBe(false);
+    expect(payload.report_format).toBe('NONE');
+    expect(payload.recipients).toEqual([
+      { type: 'Teams', recipient_config_json: { target: 'ops' } },
+    ]);
+  } finally {
+    fetchMock.removeRoute('teams-replacement');
+    fetchMock.removeRoute('teams-replacement-save');
+  }
+});
+
+test('Teams saved recipients stay visible and replaceable when the optional SDK is unavailable', async () => {
+  mockNotificationMethods = ['Email'];
+  fetchMock.get('glob:*/api/v1/report/95', {
+    result: {
+      ...generateMockPayload(true),
+      id: 95,
+      report_format: 'NONE',
+      recipients: [
+        { id: 1, type: 'Teams', recipient_config_json: '{"target":"ops"}' },
+      ],
+    },
+  });
+  fetchMock.get(
+    'glob:*/api/v1/report/teams_destinations/',
+    { result: [] },
+    { name: 'teams-sdk-missing' },
+  );
+  try {
+    render(
+      <AlertReportModal
+        {...generateMockedProps(false, true)}
+        alert={{ ...validAlert, id: 95 }}
+      />,
+      {
+        useRedux: true,
+        initialState: { user: adminUser },
+      },
+    );
+    await userEvent.click(screen.getByTestId('notification-method-panel'));
+    expect(await screen.findByText('ops (Unavailable)')).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        /Teams delivery is unavailable.*optional Teams dependency/,
+      ),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole('combobox', { name: 'Teams destination' }),
+    ).toBeDisabled();
+    const save = screen.getByRole('button', { name: /save/i });
+    await waitFor(() => expect(save).toBeEnabled());
+    await userEvent.click(screen.getByTestId('general-information-panel'));
+    await userEvent.click(screen.getByRole('switch'));
+    await waitFor(() => expect(save).toBeDisabled());
+    await userEvent.click(screen.getByRole('switch'));
+    await waitFor(() => expect(save).toBeEnabled());
+    await userEvent.click(screen.getByTestId('notification-method-panel'));
+    await userEvent.click(
+      screen.getByRole('combobox', { name: /^Delivery method/ }),
+    );
+    await userEvent.click(await screen.findByText('Email'));
+    expect(
+      screen.queryByRole('combobox', { name: 'Teams destination' }),
+    ).not.toBeInTheDocument();
+    expect(screen.queryByText('ops (Unavailable)')).not.toBeInTheDocument();
+  } finally {
+    fetchMock.removeRoute('teams-sdk-missing');
+  }
+});
+
+test.each(['PNG', 'CSV'])(
+  'Teams edits normalize saved %s format when attachments are globally disabled',
+  async reportFormat => {
+    mockNotificationMethods = ['Email', 'Teams'];
+    fetchMock.removeRoute(configurationEndpoint);
+    fetchMock.get(
+      configurationEndpoint,
+      {
+        result: { ...mockReportConfiguration, alerts_attach_reports: false },
+      },
+      { name: configurationEndpoint },
+    );
+    fetchMock.get(
+      'glob:*/api/v1/report/96',
+      {
+        result: {
+          ...generateMockPayload(true),
+          id: 96,
+          report_format: reportFormat,
+          recipients: [
+            {
+              id: 1,
+              type: 'Email',
+              recipient_config_json: { target: 'test@example.com' },
+            },
+          ],
+        },
+      },
+      { name: 'teams-saved-format' },
+    );
+    fetchMock.get(
+      'glob:*/api/v1/report/teams_destinations/',
+      {
+        result: [{ key: 'ops', label: 'Operations', available: true }],
+      },
+      { name: 'teams-hidden-attachments' },
+    );
+    fetchMock.put(
+      'glob:*/api/v1/report/96',
+      { id: 96, result: {} },
+      { name: 'save-teams-hidden' },
+    );
+    try {
+      render(
+        <AlertReportModal
+          {...generateMockedProps(false, true)}
+          alert={{ ...validAlert, id: 96 }}
+        />,
+        {
+          useRedux: true,
+          initialState: { user: adminUser },
+        },
+      );
+      await userEvent.click(screen.getByTestId('notification-method-panel'));
+      await userEvent.click(
+        screen.getByRole('combobox', { name: /^Delivery method/ }),
+      );
+      await userEvent.click(await screen.findByText('Teams'));
+      await userEvent.click(
+        screen.getByRole('combobox', { name: 'Teams destination' }),
+      );
+      await userEvent.click(await screen.findByText('Operations'));
+      await waitFor(() =>
+        expect(screen.getByRole('button', { name: /save/i })).toBeEnabled(),
+      );
+      await userEvent.click(screen.getByRole('button', { name: /save/i }));
+      await waitFor(() =>
+        expect(fetchMock.callHistory.calls('save-teams-hidden')).toHaveLength(
+          1,
+        ),
+      );
+      const [call] = fetchMock.callHistory.calls('save-teams-hidden');
+      expect(JSON.parse(call.options.body as string)).toMatchObject({
+        report_format: 'NONE',
+        recipients: [
+          { type: 'Teams', recipient_config_json: { target: 'ops' } },
+        ],
+      });
+    } finally {
+      fetchMock.removeRoute('teams-saved-format');
+      fetchMock.removeRoute('teams-hidden-attachments');
+      fetchMock.removeRoute('save-teams-hidden');
+      fetchMock.removeRoute(configurationEndpoint);
+      fetchMock.get(
+        configurationEndpoint,
+        { result: mockReportConfiguration },
+        { name: configurationEndpoint },
+      );
+    }
+  },
+);
+
+test('A blank Teams destination blocks saving alongside a valid Email recipient', async () => {
+  mockNotificationMethods = ['Email', 'Teams'];
+  fetchMock.get(
+    'glob:*/api/v1/report/97',
+    {
+      result: { ...generateMockPayload(true), id: 97, report_format: 'NONE' },
+    },
+    { name: 'teams-blank-report' },
+  );
+  fetchMock.get(
+    'glob:*/api/v1/report/teams_destinations/',
+    {
+      result: [{ key: 'ops', label: 'Operations', available: true }],
+    },
+    { name: 'teams-blank-destinations' },
+  );
+  try {
+    render(
+      <AlertReportModal
+        {...generateMockedProps(false, true)}
+        alert={{ ...validAlert, id: 97 }}
+      />,
+      { useRedux: true, initialState: { user: adminUser } },
+    );
+    const save = screen.getByRole('button', { name: /save/i });
+    await waitFor(() => expect(save).toBeEnabled());
+    await userEvent.click(screen.getByTestId('notification-method-panel'));
+    await userEvent.click(screen.getByText(/Add another notification method/i));
+    await userEvent.click(
+      screen.getAllByRole('combobox', { name: /^Delivery method/ })[1],
+    );
+    await userEvent.click(
+      await screen.findByText('Teams', {
+        selector: '.ant-select-item-option-content',
+      }),
+    );
+    const destination = await screen.findByRole('combobox', {
+      name: 'Teams destination',
+    });
+    await waitFor(() => expect(save).toBeDisabled());
+    await userEvent.click(destination);
+    await userEvent.click(await screen.findByText('Operations'));
+    await waitFor(() => expect(save).toBeEnabled());
+  } finally {
+    fetchMock.removeRoute('teams-blank-report');
+    fetchMock.removeRoute('teams-blank-destinations');
+  }
+});
+
 test('save validation errors remain readable in the form', async () => {
   fetchMock.get(
     'glob:*/api/v1/report/101',
@@ -4760,4 +5422,1313 @@ test('dashboard picker marks drafts without marking published dashboards', async
   expect(
     screen.queryByText('Published example (Draft)'),
   ).not.toBeInTheDocument();
+});
+
+const TWO_YEARS = '2024-11-23T00:00:00 : 2026-11-23T00:00:00';
+const LIMIT_ERROR_ID = 'NATIVE_FILTER-time-limit-error';
+const RESOLVED_RANGES: Record<string, { since: string; until: string }> = {
+  [TWO_YEARS]: { since: '2024-11-23T00:00:00', until: '2026-11-23T00:00:00' },
+  'Last month': { since: '2026-10-23T00:00:00', until: '2026-11-23T00:00:00' },
+};
+const YEAR_SPAN = checkLimit('global', 365, 'P1D', '365 days');
+const THIRTY_DAYS = checkLimit('dataset', 30, 'P1D', '30 days');
+const SEVEN_DAYS = checkLimit('dataset', 7, 'P1D', '7 days');
+// The server's answers at 2026-11-23 12:00 UTC, per policy. Checks sent
+// without `on_dashboard` get the other limit line.
+const LIMITED_CHECK_ANSWERS: {
+  levels: Level[];
+  dashboardLine: string;
+  line: string;
+  answer: CheckAnswer;
+}[] = [
+  {
+    levels: [
+      { source: 'global', policy: span(365) },
+      { source: 'dashboard', policy: span(null) },
+    ],
+    dashboardLine: 'Limit on this dashboard: up to 365 days',
+    line: 'Admin limit: up to 365 days.',
+    answer: {
+      limits: {
+        ...spanLimits(YEAR_SPAN),
+        line_parts: 'up to 365 days',
+      },
+      ranges: {
+        [TWO_YEARS]: checkedRange('2024-11-23', '2026-11-23', [
+          spanFailure(YEAR_SPAN, '730 days', '2025-11-23'),
+        ]),
+        'Current day': checkedRange('2026-11-23', '2026-11-24'),
+        'Current month': checkedRange('2026-11-01', '2026-12-01'),
+        'Current quarter': checkedRange('2026-10-01', '2027-01-01'),
+        'Current week': checkedRange('2026-11-23', '2026-11-30'),
+        'Current year': checkedRange('2026-01-01', '2027-01-01'),
+        'Last day': checkedRange('2026-11-22', '2026-11-23'),
+        'Last month': checkedRange('2026-10-23', '2026-11-23'),
+        'Last quarter': checkedRange('2026-08-23', '2026-11-23'),
+        'Last week': checkedRange('2026-11-16', '2026-11-23'),
+        'Last year': checkedRange('2025-11-23', '2026-11-23'),
+        'No filter': checkedRange(null, null, [
+          unboundedFailure(
+            'Choose a start and an end date. Time range limits are on.',
+          ),
+        ]),
+        'month to date': checkedRange('2026-11-01', '2026-11-24'),
+        'previous calendar month': checkedRange('2026-10-01', '2026-11-01'),
+        'previous calendar quarter': checkedRange('2026-07-01', '2026-10-01'),
+        'previous calendar week': checkedRange('2026-11-16', '2026-11-23'),
+        'previous calendar year': checkedRange('2025-01-01', '2026-01-01'),
+        'quarter to date': checkedRange('2026-10-01', '2026-11-24'),
+        'week to date': checkedRange('2026-11-23', '2026-11-24'),
+        'year to date': checkedRange('2026-01-01', '2026-11-24'),
+      },
+    },
+  },
+  {
+    levels: [
+      { source: 'global', policy: span(365) },
+      { source: 'dataset', policy: span(30) },
+      { source: 'dashboard', policy: span(null) },
+    ],
+    dashboardLine: 'Limit on this dashboard: up to 30 days',
+    line: 'Limit on this dataset: up to 30 days.',
+    answer: {
+      limits: {
+        ...spanLimits(THIRTY_DAYS),
+        line_parts: 'up to 30 days',
+      },
+      ranges: {
+        'Last month': checkedRange('2026-10-23', '2026-11-23', [
+          spanFailure(THIRTY_DAYS, '31 days', '2026-10-24'),
+        ]),
+      },
+    },
+  },
+  {
+    levels: [
+      { source: 'global', policy: span(365) },
+      { source: 'dataset', policy: span(7) },
+      { source: 'dashboard', policy: span(null) },
+    ],
+    dashboardLine: 'Limit on this dashboard: up to 7 days',
+    line: 'Limit on this dataset: up to 7 days.',
+    answer: {
+      limits: {
+        ...spanLimits(SEVEN_DAYS),
+        line_parts: 'up to 7 days',
+      },
+      ranges: {
+        'Last month': checkedRange('2026-10-23', '2026-11-23', [
+          spanFailure(SEVEN_DAYS, '31 days', '2026-11-16'),
+        ]),
+      },
+    },
+  },
+];
+const limitedCheckAnswer = (request: CheckRequest): CheckAnswer => {
+  const known = LIMITED_CHECK_ANSWERS.find(entry =>
+    isEqual(entry.levels, request.levels),
+  );
+  return known
+    ? {
+        ...known.answer,
+        limits: {
+          ...known.answer.limits,
+          line: request.on_dashboard ? known.dashboardLine : known.line,
+        },
+      }
+    : { ranges: {} };
+};
+const limitedTimeFilter = {
+  ...tabsWithFilters.result.native_filters.all[0],
+  id: 'NATIVE_FILTER-time',
+  name: 'Time range',
+  filterType: 'filter_time',
+  chartsInScope: [11],
+};
+
+type LimitedChart = { id: number; form_data: { datasource?: string } };
+type RenderedChartsAnswer = {
+  rendered: number[];
+  hidden: number[];
+  unplaced_rendered: boolean;
+};
+const RENDERED_CHARTS_ENDPOINT = 'glob:*/api/v1/report/rendered_charts/*';
+// What the server answers for a layout without tabs: every chart renders.
+const everyChartRendered: RenderedChartsAnswer = {
+  rendered: [],
+  hidden: [],
+  unplaced_rendered: true,
+};
+const renderedChartsQuery = (url: string) =>
+  rison.decode(
+    decodeURIComponent(new URL(url).searchParams.get('q') ?? ''),
+  ) as { dashboard_id: number; dashboard_state: Record<string, unknown> };
+
+async function renderLimitedTimeFilterReport({
+  stored,
+  filters = [limitedTimeFilter],
+  limits = dashboardLimits(),
+  charts = [],
+  anchor,
+  rendered = everyChartRendered,
+  isReport = true,
+}: {
+  stored: string | string[];
+  filters?: (typeof limitedTimeFilter)[];
+  limits?: ReturnType<typeof dashboardLimits> | { status: number };
+  charts?: LimitedChart[] | { status: number } | object;
+  anchor?: string;
+  rendered?:
+    | RenderedChartsAnswer
+    | ((anchor: unknown) => RenderedChartsAnswer)
+    | { status: number }
+    | object;
+  isReport?: boolean;
+}) {
+  const values = Array.isArray(stored) ? stored : [stored];
+  fetchMock.removeRoute(tabsEndpoint);
+  fetchMock.get(
+    tabsEndpoint,
+    {
+      result: {
+        ...tabsWithFilters.result,
+        native_filters: { all: filters, TAB_1: filters },
+      },
+    },
+    { name: tabsEndpoint },
+  );
+  fetchMock.get(
+    'glob:*/api/v1/report/97',
+    {
+      result: {
+        ...generateMockPayload(true),
+        id: 97,
+        type: isReport ? 'Report' : 'Alert',
+        extra: {
+          dashboard: {
+            ...(anchor && { anchor }),
+            nativeFilters: filters.map((filter, index) => ({
+              nativeFilterId: filter.id,
+              filterType: 'filter_time',
+              filterName: filter.name,
+              columnName: filter.name,
+              filterValues: [values[index]],
+            })),
+          },
+        },
+      },
+    },
+    { name: 'get-limited-report' },
+  );
+  fetchMock.get('glob:*/api/v1/dashboard/1/time_range_limits/', limits, {
+    name: 'dashboard-limits',
+  });
+  fetchMock.get(
+    'glob:*/api/v1/dashboard/1/charts',
+    Array.isArray(charts) ? { result: charts } : charts,
+    { name: 'dashboard-charts' },
+  );
+  fetchMock.get(
+    RENDERED_CHARTS_ENDPOINT,
+    ({ url }: { url: string }) => {
+      if (typeof rendered !== 'function') {
+        return 'status' in rendered || !('rendered' in rendered)
+          ? rendered
+          : { result: rendered };
+      }
+      return {
+        result: rendered(renderedChartsQuery(url).dashboard_state.anchor),
+      };
+    },
+    { name: 'rendered-charts' },
+  );
+  fetchMock.get(
+    'glob:*/api/v1/time_range/*',
+    ({ url }: { url: string }) => {
+      const query = rison.decode(
+        decodeURIComponent(new URL(url).searchParams.get('q') ?? ''),
+      ) as string | { timeRange: string }[];
+      const ranges = Array.isArray(query)
+        ? query
+        : [{ timeRange: String(query) }];
+      return {
+        result: ranges.map(
+          ({ timeRange }) =>
+            RESOLVED_RANGES[timeRange] ?? { since: '', until: '' },
+        ),
+      };
+    },
+    { name: 'limited-time-range' },
+  );
+  fetchMock.post(
+    CHECK_ROUTE,
+    ({ options }: { options: { body?: unknown } }) => {
+      const request = checkRequestOf(options);
+      return checkResult(request, limitedCheckAnswer(request));
+    },
+    { name: 'limited-time-range-check' },
+  );
+  render(
+    <AlertReportModal
+      {...generateMockedProps(isReport, true)}
+      alert={{ ...validAlert, id: 97 }}
+    />,
+    { useRedux: true, initialState: { user: adminUser } },
+  );
+  await userEvent.click(screen.getByTestId('contents-panel'));
+  await screen.findByText(/test dashboard/i);
+}
+
+const removeLimitedRoutes = () => {
+  for (const name of [
+    'get-limited-report',
+    'dashboard-limits',
+    'dashboard-charts',
+    'rendered-charts',
+    'limited-time-range',
+    'limited-time-range-check',
+    'put-limited-report',
+  ]) {
+    try {
+      fetchMock.removeRoute(name);
+    } catch {
+      // route may not exist when the test failed before adding it
+    }
+  }
+  fetchMock.removeRoute(dashboardOneEndpoint);
+  fetchMock.get(
+    dashboardOneEndpoint,
+    { result: { published: false } },
+    { name: dashboardOneEndpoint },
+  );
+  mockedIsFeatureEnabled.mockImplementation(() => true);
+};
+
+test('with limits on, a stored report time range over the limit is flagged under the picker', async () => {
+  try {
+    await renderLimitedTimeFilterReport({ stored: TWO_YEARS });
+
+    const message = await screen.findByText('Longer than 365 days');
+    expect(message).toHaveAttribute('role', 'alert');
+    expect(message).toHaveAttribute('id', LIMIT_ERROR_ID);
+    expect(
+      within(screen.getByTestId('time-range-trigger')).getByRole('button'),
+    ).toHaveAttribute(
+      'aria-describedby',
+      expect.stringContaining(LIMIT_ERROR_ID),
+    );
+  } finally {
+    removeLimitedRoutes();
+  }
+});
+
+test('with limits on, the report time range picker hides No filter and shows the dashboard limit line', async () => {
+  try {
+    await renderLimitedTimeFilterReport({ stored: 'Last month' });
+    await waitFor(() =>
+      expect(
+        fetchMock.callHistory.calls('dashboard-limits').length,
+      ).toBeGreaterThan(0),
+    );
+
+    await userEvent.click(await screen.findByTestId('time-range-trigger'));
+
+    expect(
+      await screen.findByText(
+        "No filter isn't offered while time range limits are on.",
+      ),
+    ).toBeInTheDocument();
+    expect(
+      await screen.findByText('Limit on this dashboard: up to 365 days'),
+    ).toBeInTheDocument();
+    fireEvent.mouseDown(screen.getByRole('combobox', { name: 'Range type' }));
+    expect(
+      screen.queryByRole('option', { name: 'No filter' }),
+    ).not.toBeInTheDocument();
+    expect(document.getElementById(LIMIT_ERROR_ID)).toBeNull();
+  } finally {
+    removeLimitedRoutes();
+  }
+});
+
+test('with limits on, a stored No filter is flagged under the picker', async () => {
+  try {
+    await renderLimitedTimeFilterReport({ stored: 'No filter' });
+
+    expect(
+      await screen.findByText(
+        'Choose a start and an end date. Time range limits are on.',
+      ),
+    ).toHaveAttribute('id', LIMIT_ERROR_ID);
+  } finally {
+    removeLimitedRoutes();
+  }
+});
+
+test('the report time range picker takes only the limits of datasets in the filter scope', async () => {
+  try {
+    await renderLimitedTimeFilterReport({
+      stored: 'Last month',
+      limits: dashboardLimits([
+        { id: 5, days: 30 },
+        { id: 6, days: 7 },
+      ]),
+      charts: [
+        { id: 11, form_data: { datasource: '5__table' } },
+        { id: 12, form_data: { datasource: '6__table' } },
+      ],
+    });
+
+    expect(await screen.findByText('Longer than 30 days')).toHaveAttribute(
+      'id',
+      LIMIT_ERROR_ID,
+    );
+  } finally {
+    removeLimitedRoutes();
+  }
+});
+
+test.each(['off', 'on without a rule'])(
+  'with time range limits %s, the report time range picker keeps No filter and flags nothing',
+  async mode => {
+    if (mode === 'off') {
+      mockedIsFeatureEnabled.mockImplementation(
+        flag => flag !== FeatureFlag.TimeRangeLimits,
+      );
+    }
+    try {
+      await renderLimitedTimeFilterReport({
+        stored: TWO_YEARS,
+        limits: dashboardLimits([], mode === 'off' ? 365 : null),
+      });
+
+      await userEvent.click(await screen.findByTestId('time-range-trigger'));
+      fireEvent.mouseDown(
+        await screen.findByRole('combobox', { name: 'Range type' }),
+      );
+      expect(
+        await screen.findByRole('option', { name: 'No filter' }),
+      ).toBeInTheDocument();
+      expect(
+        screen.queryByText(
+          "No filter isn't offered while time range limits are on.",
+        ),
+      ).not.toBeInTheDocument();
+      expect(document.getElementById(LIMIT_ERROR_ID)).toBeNull();
+      expect(fetchMock.callHistory.calls('dashboard-limits')).toHaveLength(
+        mode === 'off' ? 0 : 1,
+      );
+    } finally {
+      removeLimitedRoutes();
+    }
+  },
+);
+
+// The server's answer for a grid holding one tab group, chart 11 on TAB_1
+// and chart 12 on TAB_2: the anchored tab, else the first one, renders.
+const twoTabRendered = (anchor: unknown): RenderedChartsAnswer =>
+  anchor === 'TAB_2'
+    ? { rendered: [12], hidden: [11], unplaced_rendered: true }
+    : { rendered: [11], hidden: [12], unplaced_rendered: true };
+const twoTabCharts = [
+  { id: 11, form_data: { datasource: '5__table' } },
+  { id: 12, form_data: { datasource: '6__table' } },
+];
+const bothTabsFilter = { ...limitedTimeFilter, chartsInScope: [11, 12] };
+
+test.each([
+  [undefined, 'Longer than 30 days'],
+  ['TAB_1', 'Longer than 30 days'],
+  ['TAB_2', 'Longer than 7 days'],
+])(
+  'with the report on tab %s, only the charts it renders set the time range limit',
+  async (anchor, expected) => {
+    try {
+      await renderLimitedTimeFilterReport({
+        stored: 'Last month',
+        filters: [bothTabsFilter],
+        anchor,
+        rendered: twoTabRendered,
+        limits: dashboardLimits([
+          { id: 5, days: 30 },
+          { id: 6, days: 7 },
+        ]),
+        charts: twoTabCharts,
+      });
+
+      expect(await screen.findByText(expected)).toHaveAttribute(
+        'id',
+        LIMIT_ERROR_ID,
+      );
+      const [call] = fetchMock.callHistory.calls('rendered-charts');
+      expect(renderedChartsQuery(call.url)).toEqual({
+        dashboard_id: 1,
+        dashboard_state: anchor ? { anchor } : {},
+      });
+    } finally {
+      removeLimitedRoutes();
+    }
+  },
+);
+
+test('time range limits that fail to load show the unavailable alert, and Retry loads them', async () => {
+  try {
+    await renderLimitedTimeFilterReport({
+      stored: 'Last month',
+      limits: { status: 500 },
+    });
+
+    expect(
+      await screen.findByText(
+        'Time range limits could not be loaded. Queries are paused to protect the database.',
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByTestId('time-range-trigger')).not.toBeInTheDocument();
+
+    fetchMock.removeRoute('dashboard-limits');
+    fetchMock.get(
+      'glob:*/api/v1/dashboard/1/time_range_limits/',
+      dashboardLimits(),
+      { name: 'dashboard-limits' },
+    );
+    await userEvent.click(screen.getByRole('button', { name: 'Retry' }));
+
+    await userEvent.click(await screen.findByTestId('time-range-trigger'));
+    expect(
+      await screen.findByText('Limit on this dashboard: up to 365 days'),
+    ).toBeInTheDocument();
+  } finally {
+    removeLimitedRoutes();
+  }
+});
+
+const gridRendered: RenderedChartsAnswer = {
+  rendered: [11, 12],
+  hidden: [],
+  unplaced_rendered: true,
+};
+
+test.each([
+  ['the charts request fails', { charts: { status: 500 } }],
+  ['the charts answer has no result', { charts: {} }],
+  [
+    'the charts answer leaves out a rendered chart in scope',
+    {
+      charts: [{ id: 12, form_data: { datasource: '6__table' } }],
+      rendered: gridRendered,
+    },
+  ],
+  [
+    'a rendered chart in scope has no datasource',
+    {
+      charts: [
+        { id: 11, form_data: {} },
+        { id: 12, form_data: { datasource: '6__table' } },
+      ],
+    },
+  ],
+  [
+    'a rendered chart in scope has a malformed datasource',
+    {
+      charts: [
+        { id: 11, form_data: { datasource: 'table' } },
+        { id: 12, form_data: { datasource: '6__table' } },
+      ],
+    },
+  ],
+  [
+    'the rendered charts request fails',
+    { charts: twoTabCharts, rendered: { status: 500 } },
+  ],
+  [
+    'the rendered charts answer has no result',
+    { charts: twoTabCharts, rendered: {} },
+  ],
+  [
+    'the rendered charts answer is incomplete',
+    {
+      charts: twoTabCharts,
+      rendered: { result: { rendered: [11], hidden: [12] } },
+    },
+  ],
+  [
+    'the limits answer has no datasets',
+    {
+      limits: {
+        result: { global: span(365), dashboard: span(null), timezone: 'UTC' },
+      },
+    },
+  ],
+])(
+  'when %s, the report time range shows the unavailable alert',
+  async (_case, options) => {
+    try {
+      await renderLimitedTimeFilterReport({
+        stored: 'Last month',
+        limits: dashboardLimits([{ id: 6, days: 7 }]),
+        ...(options as Partial<
+          Parameters<typeof renderLimitedTimeFilterReport>[0]
+        >),
+      });
+
+      expect(
+        await screen.findByRole('button', { name: 'Retry' }),
+      ).toBeInTheDocument();
+      expect(
+        screen.queryByTestId('time-range-trigger'),
+      ).not.toBeInTheDocument();
+    } finally {
+      removeLimitedRoutes();
+    }
+  },
+);
+
+test.each([
+  [5, true],
+  [6, false],
+])(
+  'a dataset policy that failed to load on dataset %s makes the time range unavailable: %s',
+  async (failedDataset, unavailable) => {
+    const limits = dashboardLimits([
+      { id: 5, days: 30 },
+      { id: 6, days: 7 },
+    ]);
+    limits.result.datasets = limits.result.datasets.map(dataset =>
+      dataset.id === failedDataset
+        ? {
+            ...dataset,
+            policy: span(null),
+            error: {
+              message: 'Time range limits could not be verified.',
+              error_type: 'TIME_RANGE_LIMIT_ERROR',
+            },
+          }
+        : dataset,
+    );
+    try {
+      await renderLimitedTimeFilterReport({
+        stored: 'Last month',
+        limits,
+        charts: twoTabCharts,
+      });
+
+      if (unavailable) {
+        expect(
+          await screen.findByRole('button', { name: 'Retry' }),
+        ).toBeInTheDocument();
+      } else {
+        expect(await screen.findByText('Longer than 30 days')).toBeVisible();
+      }
+    } finally {
+      removeLimitedRoutes();
+    }
+  },
+);
+
+test('a scoped chart without a layout node or a charts row makes the time range unavailable', async () => {
+  try {
+    await renderLimitedTimeFilterReport({
+      stored: 'Last month',
+      limits: dashboardLimits([{ id: 5, days: 30 }], null),
+      charts: [],
+    });
+
+    expect(
+      await screen.findByRole('button', { name: 'Retry' }),
+    ).toBeInTheDocument();
+    expect(screen.queryByTestId('time-range-trigger')).not.toBeInTheDocument();
+    expect(screen.queryByText('No filter')).not.toBeInTheDocument();
+  } finally {
+    removeLimitedRoutes();
+  }
+});
+
+test('a chart on a datasource that is not a table takes no dataset limit', async () => {
+  try {
+    await renderLimitedTimeFilterReport({
+      stored: 'Last month',
+      limits: dashboardLimits([{ id: 5, days: 7 }]),
+      charts: [{ id: 11, form_data: { datasource: '5__query' } }],
+    });
+
+    await userEvent.click(await screen.findByTestId('time-range-trigger'));
+    expect(
+      await screen.findByText('Limit on this dashboard: up to 365 days'),
+    ).toBeInTheDocument();
+    expect(document.getElementById(LIMIT_ERROR_ID)).toBeNull();
+  } finally {
+    removeLimitedRoutes();
+  }
+});
+
+test('a dashboard alert with both flags on keeps the plain time range picker', async () => {
+  try {
+    await renderLimitedTimeFilterReport({
+      stored: TWO_YEARS,
+      isReport: false,
+    });
+
+    await userEvent.click(await screen.findByTestId('time-range-trigger'));
+    fireEvent.mouseDown(
+      await screen.findByRole('combobox', { name: 'Range type' }),
+    );
+    expect(
+      await screen.findByRole('option', { name: 'No filter' }),
+    ).toBeInTheDocument();
+    expect(document.getElementById(LIMIT_ERROR_ID)).toBeNull();
+    expect(fetchMock.callHistory.calls('dashboard-limits')).toHaveLength(0);
+  } finally {
+    removeLimitedRoutes();
+  }
+});
+
+test.each([
+  ['with time range limits off', false],
+  ['with an active rule the value keeps to', true],
+])('a report time range edit saves %s', async (_case, limitsOn) => {
+  if (!limitsOn) {
+    mockedIsFeatureEnabled.mockImplementation(
+      flag => flag !== FeatureFlag.TimeRangeLimits,
+    );
+  }
+  fetchMock.put(
+    'glob:*/api/v1/report/97',
+    { id: 97, result: {} },
+    { name: 'put-limited-report' },
+  );
+  try {
+    await renderLimitedTimeFilterReport({ stored: TWO_YEARS });
+
+    await userEvent.click(await screen.findByTestId('time-range-trigger'));
+    const rangeType = await screen.findByRole('combobox', {
+      name: 'Range type',
+    });
+    fireEvent.mouseDown(rangeType);
+    await userEvent.click(await screen.findByRole('option', { name: 'Last' }));
+    await userEvent.click(await screen.findByLabelText('Last month'));
+    const apply = screen.getByRole('button', { name: 'Apply' });
+    await waitFor(() => expect(apply).toBeEnabled());
+    await userEvent.click(apply);
+    await waitFor(() =>
+      expect(document.getElementById(LIMIT_ERROR_ID)).toBeNull(),
+    );
+
+    const save = screen.getByRole('button', { name: /save/i });
+    await waitFor(() => expect(save).toBeEnabled());
+    await userEvent.click(save);
+    await waitFor(() =>
+      expect(fetchMock.callHistory.calls('put-limited-report')).toHaveLength(1),
+    );
+    const body = JSON.parse(
+      fetchMock.callHistory.calls('put-limited-report')[0].options
+        .body as string,
+    );
+    expect(body.extra.dashboard.nativeFilters).toEqual([
+      expect.objectContaining({ filterValues: ['Last month'] }),
+    ]);
+    expect(fetchMock.callHistory.calls('dashboard-limits').length > 0).toBe(
+      limitsOn,
+    );
+  } finally {
+    removeLimitedRoutes();
+  }
+});
+
+test('two report time filters get their own picker names', async () => {
+  mockedIsFeatureEnabled.mockImplementation(
+    flag => flag !== FeatureFlag.TimeRangeLimits,
+  );
+  try {
+    await renderLimitedTimeFilterReport({
+      stored: ['Last month', 'Last month'],
+      filters: [
+        limitedTimeFilter,
+        { ...limitedTimeFilter, id: 'NATIVE_FILTER-time2', name: 'Time 2' },
+      ],
+    });
+
+    await waitFor(() =>
+      expect(screen.getAllByTestId('time-range-trigger')).toHaveLength(2),
+    );
+    const described = Array.from(
+      document.querySelectorAll('[aria-describedby^="date-label-"]'),
+    ).map(element => element.getAttribute('aria-describedby'));
+    expect(described).toEqual([
+      'date-label-NATIVE_FILTER-time',
+      'date-label-NATIVE_FILTER-time2',
+    ]);
+  } finally {
+    removeLimitedRoutes();
+  }
+});
+
+test('with both flags off, repeated save errors under different fields all stay', async () => {
+  mockedIsFeatureEnabled.mockImplementation(
+    flag =>
+      flag !== FeatureFlag.TimeRangeLimits &&
+      flag !== FeatureFlag.AlertReportsFilter,
+  );
+  fetchMock.put(
+    'glob:*/api/v1/report/97',
+    {
+      status: 422,
+      body: {
+        message: {
+          name: ['Field is required.'],
+          crontab: ['Field is required.'],
+        },
+      },
+    },
+    { name: 'put-limited-report' },
+  );
+  try {
+    fetchMock.get(
+      'glob:*/api/v1/report/97',
+      { result: { ...generateMockPayload(true), id: 97, type: 'Report' } },
+      { name: 'get-limited-report' },
+    );
+    render(
+      <AlertReportModal
+        {...generateMockedProps(true, true)}
+        alert={{ ...validAlert, id: 97 }}
+      />,
+      { useRedux: true, initialState: { user: adminUser } },
+    );
+    const save = screen.getByRole('button', { name: /save/i });
+    await waitFor(() => expect(save).toBeEnabled());
+    await userEvent.click(save);
+
+    expect(
+      await screen.findByText('Field is required. Field is required.'),
+    ).toBeVisible();
+  } finally {
+    removeLimitedRoutes();
+  }
+});
+
+test('a refused report save shows the time range reason in plain words', async () => {
+  fetchMock.put(
+    'glob:*/api/v1/report/97',
+    {
+      status: 422,
+      body: {
+        message: {
+          extra: ["Range can't be longer than 365 days. This one is 730 days."],
+        },
+      },
+    },
+    { name: 'put-limited-report' },
+  );
+  const addDangerToast = jest.fn();
+  try {
+    fetchMock.get(
+      'glob:*/api/v1/report/97',
+      { result: { ...generateMockPayload(true), id: 97, type: 'Report' } },
+      { name: 'get-limited-report' },
+    );
+    render(
+      <AlertReportModal
+        {...generateMockedProps(true, true)}
+        addDangerToast={addDangerToast}
+        alert={{ ...validAlert, id: 97 }}
+      />,
+      { useRedux: true, initialState: { user: adminUser } },
+    );
+    const save = screen.getByRole('button', { name: /save/i });
+    await waitFor(() => expect(save).toBeEnabled());
+    await userEvent.click(save);
+
+    expect(
+      await screen.findByText('Could not save this schedule'),
+    ).toBeVisible();
+    expect(
+      screen.getByText(
+        "Range can't be longer than 365 days. This one is 730 days.",
+      ),
+    ).toBeVisible();
+    expect(screen.queryByText(/"extra"/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/fetching/i)).not.toBeInTheDocument();
+    expect(addDangerToast).not.toHaveBeenCalled();
+  } finally {
+    removeLimitedRoutes();
+  }
+});
+
+test('does not show general errors when a new alert opens', async () => {
+  render(<AlertReportModal {...generateMockedProps(false, false, false)} />, {
+    useRedux: true,
+  });
+  await waitFor(() => {
+    expect(screen.getByRole('button', { name: /add/i })).toBeDisabled();
+  });
+  const nameInput = screen.getByPlaceholderText(/enter alert name/i);
+  expect(screen.queryByText('Alert name is required')).not.toBeInTheDocument();
+  expect(
+    screen.queryByText('At least one editor is required'),
+  ).not.toBeInTheDocument();
+  expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  expect(nameInput).not.toHaveAttribute('aria-invalid');
+  expect(nameInput).not.toHaveAttribute('aria-describedby');
+});
+
+test('does not show general errors when a new report opens', async () => {
+  render(<AlertReportModal {...generateMockedProps(true, false, false)} />, {
+    useRedux: true,
+  });
+  await waitFor(() => {
+    expect(screen.getByRole('button', { name: /add/i })).toBeDisabled();
+  });
+  const nameInput = screen.getByPlaceholderText(/enter report name/i);
+  expect(screen.queryByText('Report name is required')).not.toBeInTheDocument();
+  expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  expect(nameInput).not.toHaveAttribute('aria-invalid');
+  expect(nameInput).not.toHaveAttribute('aria-describedby');
+});
+
+test('identifies a missing alert name after the name field is blurred', async () => {
+  render(<AlertReportModal {...generateMockedProps(false, false, false)} />, {
+    useRedux: true,
+  });
+  const nameInput = screen.getByPlaceholderText(/enter alert name/i);
+  await userEvent.click(nameInput);
+  await userEvent.tab();
+
+  const error = await screen.findByText('Alert name is required');
+  expect(error).toHaveAttribute('role', 'alert');
+  expect(nameInput).toHaveAttribute('aria-invalid', 'true');
+  expect(nameInput).toHaveAttribute('aria-describedby', error.id);
+  expect(
+    screen.queryByText('At least one editor is required'),
+  ).not.toBeInTheDocument();
+
+  await userEvent.type(nameInput, 'My alert');
+  await waitFor(() => {
+    expect(
+      screen.queryByText('Alert name is required'),
+    ).not.toBeInTheDocument();
+  });
+  expect(nameInput).not.toHaveAttribute('aria-invalid');
+  expect(nameInput).not.toHaveAttribute('aria-describedby');
+});
+
+test('does not flash a name error while typing the first character', async () => {
+  render(<AlertReportModal {...generateMockedProps(false, false, false)} />, {
+    useRedux: true,
+  });
+  await waitFor(() => {
+    expect(screen.getByRole('button', { name: /add/i })).toBeDisabled();
+  });
+  const nameInput = screen.getByPlaceholderText(/enter alert name/i);
+
+  // Records every node added to the DOM, so an error that renders for a
+  // single commit and is removed by the next one is still caught.
+  const addedText: string[] = [];
+  const observer = new MutationObserver(mutations => {
+    mutations.forEach(mutation =>
+      mutation.addedNodes.forEach(node => {
+        addedText.push(node.textContent ?? '');
+      }),
+    );
+  });
+  observer.observe(document.body, { childList: true, subtree: true });
+
+  await userEvent.type(nameInput, 'M');
+  await waitFor(() => expect(nameInput).toHaveValue('M'));
+  observer.takeRecords().forEach(mutation =>
+    mutation.addedNodes.forEach(node => {
+      addedText.push(node.textContent ?? '');
+    }),
+  );
+  observer.disconnect();
+
+  expect(addedText.some(text => text.includes('Alert name is required'))).toBe(
+    false,
+  );
+  expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  expect(nameInput).not.toHaveAttribute('aria-invalid');
+});
+
+test('identifies missing editors after the pre-filled editor is removed', async () => {
+  render(<AlertReportModal {...generateMockedProps(false, false, false)} />, {
+    useRedux: true,
+  });
+  await waitFor(() => {
+    expect(screen.getByRole('button', { name: /add/i })).toBeDisabled();
+  });
+  expect(
+    screen.queryByText('At least one editor is required'),
+  ).not.toBeInTheDocument();
+
+  await removeFirstAsyncSelectValue('editors-select');
+
+  const error = await screen.findByText('At least one editor is required');
+  expect(error).toHaveAttribute('role', 'alert');
+  const editors = screen.getByRole('combobox', { name: 'Editors' });
+  expect(editors).toHaveAttribute('aria-invalid', 'true');
+  expect(editors).toHaveAttribute('aria-describedby', error.id);
+});
+
+test('identifies a cleared name on an existing alert', async () => {
+  render(<AlertReportModal {...generateMockedProps(false, true, false)} />, {
+    useRedux: true,
+  });
+  await waitFor(() => {
+    expect(
+      screen.queryAllByRole('img', { name: /check-circle/i }),
+    ).toHaveLength(5);
+  });
+  const nameInput = screen.getByPlaceholderText(/enter alert name/i);
+  await userEvent.clear(nameInput);
+
+  const error = await screen.findByText('Alert name is required');
+  expect(nameInput).toHaveAttribute('aria-describedby', error.id);
+});
+
+test('does not identify errors on a valid alert being edited', async () => {
+  render(<AlertReportModal {...generateMockedProps(false, true, false)} />, {
+    useRedux: true,
+  });
+  await waitFor(() => {
+    expect(
+      screen.queryAllByRole('img', { name: /check-circle/i }),
+    ).toHaveLength(5);
+  });
+  expect(screen.queryByText('Alert name is required')).not.toBeInTheDocument();
+  expect(
+    screen.queryByText('At least one editor is required'),
+  ).not.toBeInTheDocument();
+  expect(screen.getByPlaceholderText(/enter alert name/i)).not.toHaveAttribute(
+    'aria-invalid',
+  );
+});
+
+test('identifies missing editors on the editors select', async () => {
+  render(<AlertReportModal {...generateMockedProps(false, true, false)} />, {
+    useRedux: true,
+  });
+  await waitFor(() => {
+    expect(
+      screen.queryAllByRole('img', { name: /check-circle/i }),
+    ).toHaveLength(5);
+  });
+
+  await removeFirstAsyncSelectValue('editors-select');
+
+  const error = await screen.findByText('At least one editor is required');
+  expect(error).toHaveAttribute('role', 'alert');
+  const editors = screen.getByRole('combobox', { name: 'Editors' });
+  expect(editors).toHaveAttribute('aria-invalid', 'true');
+  expect(editors).toHaveAttribute('aria-describedby', error.id);
+});
+
+// --------------- "All Tabs" must cover nested sub-tabs ------------------
+
+const reportPutEndpoint = 'glob:*/api/v1/report/1';
+
+// A dashboard whose first top-level tab holds nested sub-tabs, one of which
+// nests a further level. ``all_tabs`` is flat and complete (the API registers
+// every TAB node); ``tab_tree`` carries the same ids nested under ``children``.
+const nestedTabsResponse = {
+  result: {
+    all_tabs: {
+      TAB_GAMES: 'Games',
+      TAB_TOP_GAMES: 'Top Games',
+      TAB_OTHER_GAMES: 'Other Games',
+      TAB_DEEP: 'Deep',
+      TAB_DEEP_COUNT: 'Deep Count',
+      TAB_SUMMARY: 'Summary',
+    },
+    tab_tree: [
+      {
+        title: 'Games',
+        value: 'TAB_GAMES',
+        children: [
+          { title: 'Top Games', value: 'TAB_TOP_GAMES' },
+          { title: 'Other Games', value: 'TAB_OTHER_GAMES' },
+          {
+            title: 'Deep',
+            value: 'TAB_DEEP',
+            children: [{ title: 'Deep Count', value: 'TAB_DEEP_COUNT' }],
+          },
+        ],
+      },
+      { title: 'Summary', value: 'TAB_SUMMARY' },
+    ],
+    native_filters: {},
+  },
+};
+
+test('"All Tabs" anchors every tab including nested sub-tabs', async () => {
+  fetchMock.removeRoute(tabsEndpoint);
+  fetchMock.get(tabsEndpoint, nestedTabsResponse, { name: tabsEndpoint });
+  fetchMock.put(
+    reportPutEndpoint,
+    { id: 1, result: {} },
+    { name: 'put-all-tabs-nested' },
+  );
+
+  render(<AlertReportModal {...generateMockedProps(true, true)} />, {
+    useRedux: true,
+  });
+
+  await userEvent.click(screen.getByTestId('contents-panel'));
+  await screen.findByText(/test dashboard/i);
+  await waitFor(
+    () =>
+      expect(fetchMock.callHistory.calls(tabsEndpoint).length).toBeGreaterThan(
+        0,
+      ),
+    { timeout: 5000 },
+  );
+  // The picker only renders once the dashboard content type is resolved.
+  await waitFor(() => {
+    expect(screen.getAllByText(/select tab/i)).toHaveLength(1);
+  });
+
+  // Open the tab tree and pick the aggregate option.
+  const treeSelect = document.querySelector('.ant-tree-select') as HTMLElement;
+  expect(treeSelect).toBeInTheDocument();
+  await waitFor(() =>
+    expect(treeSelect).not.toHaveClass('ant-select-disabled'),
+  );
+  fireEvent.mouseDown(treeSelect);
+  await userEvent.click(await screen.findByText('All Tabs'));
+
+  await waitFor(() => {
+    expect(screen.getByRole('button', { name: /save/i })).toBeEnabled();
+  });
+  await userEvent.click(screen.getByRole('button', { name: /save/i }));
+
+  // Filter the saved request by URL + method rather than by route name:
+  // earlier tests leave their own PUT routes on this URL registered, and
+  // fetch-mock serves whichever was registered first.
+  await waitFor(() =>
+    expect(
+      fetchMock.callHistory.calls(reportPutEndpoint, { method: 'PUT' }).length,
+    ).toBeGreaterThan(0),
+  );
+
+  const calls = fetchMock.callHistory.calls(reportPutEndpoint, {
+    method: 'PUT',
+  });
+  const body = JSON.parse(calls[calls.length - 1].options.body as string);
+
+  // The backend renders exactly one screenshot per anchor and does not expand
+  // a parent into its sub-tabs, so every nested id has to be in this list or
+  // its content is never delivered. Depth-first: parent before its children.
+  expect(JSON.parse(body.extra.dashboard.anchor)).toEqual([
+    'TAB_GAMES',
+    'TAB_TOP_GAMES',
+    'TAB_OTHER_GAMES',
+    'TAB_DEEP',
+    'TAB_DEEP_COUNT',
+    'TAB_SUMMARY',
+  ]);
+
+  fetchMock.removeRoute('put-all-tabs-nested');
+  fetchMock.removeRoute(tabsEndpoint);
+  fetchMock.get(
+    tabsEndpoint,
+    { result: { all_tabs: {}, tab_tree: [] } },
+    { name: tabsEndpoint },
+  );
+});
+
+test('"All Tabs" is offered when a single top-level tab holds sub-tabs', async () => {
+  // Counting only top-level tabs hid the option entirely for this shape, even
+  // though the dashboard really has three deliverable tabs.
+  fetchMock.removeRoute(tabsEndpoint);
+  fetchMock.get(
+    tabsEndpoint,
+    {
+      result: {
+        all_tabs: {
+          TAB_ONLY: 'Only',
+          TAB_FIRST: 'First',
+          TAB_SECOND: 'Second',
+        },
+        tab_tree: [
+          {
+            title: 'Only',
+            value: 'TAB_ONLY',
+            children: [
+              { title: 'First', value: 'TAB_FIRST' },
+              { title: 'Second', value: 'TAB_SECOND' },
+            ],
+          },
+        ],
+        native_filters: {},
+      },
+    },
+    { name: tabsEndpoint },
+  );
+  fetchMock.put(
+    reportPutEndpoint,
+    { id: 1, result: {} },
+    { name: 'put-single-top-level' },
+  );
+
+  render(<AlertReportModal {...generateMockedProps(true, true)} />, {
+    useRedux: true,
+  });
+
+  await userEvent.click(screen.getByTestId('contents-panel'));
+  await screen.findByText(/test dashboard/i);
+  await waitFor(() => {
+    expect(screen.getAllByText(/select tab/i)).toHaveLength(1);
+  });
+
+  const treeSelect = document.querySelector('.ant-tree-select') as HTMLElement;
+  await waitFor(() =>
+    expect(treeSelect).not.toHaveClass('ant-select-disabled'),
+  );
+  fireEvent.mouseDown(treeSelect);
+  await userEvent.click(await screen.findByText('All Tabs'));
+
+  await waitFor(() => {
+    expect(screen.getByRole('button', { name: /save/i })).toBeEnabled();
+  });
+  await userEvent.click(screen.getByRole('button', { name: /save/i }));
+
+  await waitFor(() =>
+    expect(
+      fetchMock.callHistory.calls(reportPutEndpoint, { method: 'PUT' }).length,
+    ).toBeGreaterThan(0),
+  );
+
+  const calls = fetchMock.callHistory.calls(reportPutEndpoint, {
+    method: 'PUT',
+  });
+  const body = JSON.parse(calls[calls.length - 1].options.body as string);
+  expect(JSON.parse(body.extra.dashboard.anchor)).toEqual([
+    'TAB_ONLY',
+    'TAB_FIRST',
+    'TAB_SECOND',
+  ]);
+
+  fetchMock.removeRoute('put-single-top-level');
+  fetchMock.removeRoute(tabsEndpoint);
+  fetchMock.get(
+    tabsEndpoint,
+    { result: { all_tabs: {}, tab_tree: [] } },
+    { name: tabsEndpoint },
+  );
+});
+
+// A report saved before nested sub-tabs were collected holds the top-level ids
+// alone in its anchor. Reopening it has to land on the expanded list, or the
+// picker shows a raw value and re-saving keeps the nested tabs out.
+// Ids 102/103: 1-9 already carry module-level fixtures, and fetch-mock serves
+// whichever route for a URL was registered first.
+const LEGACY_ALL_TABS_REPORT = 'glob:*/api/v1/report/102';
+const PARTIAL_ANCHOR_REPORT = 'glob:*/api/v1/report/103';
+
+const savedReportResult = (id: number, anchor: string[]) => ({
+  result: {
+    ...generateMockPayload(true),
+    id,
+    type: 'Report',
+    extra: { dashboard: { anchor: JSON.stringify(anchor), nativeFilters: [] } },
+  },
+});
+
+const openSavedReport = async (id: number) => {
+  fetchMock.removeRoute(tabsEndpoint);
+  fetchMock.get(tabsEndpoint, nestedTabsResponse, { name: tabsEndpoint });
+
+  render(
+    <AlertReportModal
+      {...generateMockedProps(true, true)}
+      alert={{ ...validAlert, id }}
+    />,
+    { useRedux: true },
+  );
+
+  await userEvent.click(screen.getByTestId('contents-panel'));
+  await screen.findByText(/test dashboard/i);
+  await waitFor(() =>
+    expect(fetchMock.callHistory.calls(tabsEndpoint).length).toBeGreaterThan(0),
+  );
+};
+
+const saveAndReadAnchor = async (endpoint: string) => {
+  await waitFor(() =>
+    expect(screen.getByRole('button', { name: /save/i })).toBeEnabled(),
+  );
+  await userEvent.click(screen.getByRole('button', { name: /save/i }));
+
+  await waitFor(() =>
+    expect(
+      fetchMock.callHistory.calls(endpoint, { method: 'PUT' }).length,
+    ).toBeGreaterThan(0),
+  );
+
+  const calls = fetchMock.callHistory.calls(endpoint, { method: 'PUT' });
+  const body = JSON.parse(calls[calls.length - 1].options.body as string);
+  return JSON.parse(body.extra.dashboard.anchor);
+};
+
+const restoreEmptyTabsEndpoint = () => {
+  fetchMock.removeRoute(tabsEndpoint);
+  fetchMock.get(
+    tabsEndpoint,
+    { result: { all_tabs: {}, tab_tree: [] } },
+    { name: tabsEndpoint },
+  );
+};
+
+test('reopening a legacy "All Tabs" report carries it onto the nested tabs', async () => {
+  fetchMock.get(
+    LEGACY_ALL_TABS_REPORT,
+    savedReportResult(102, ['TAB_GAMES', 'TAB_SUMMARY']),
+    { name: 'get-legacy-all-tabs' },
+  );
+  fetchMock.put(
+    LEGACY_ALL_TABS_REPORT,
+    { id: 102, result: {} },
+    { name: 'put-legacy-all-tabs' },
+  );
+
+  await openSavedReport(102);
+
+  // The picker resolves the option again rather than showing a raw value.
+  await waitFor(() =>
+    expect(
+      document.querySelector(selectedValueSelector('All Tabs')),
+    ).toBeInTheDocument(),
+  );
+
+  expect(await saveAndReadAnchor(LEGACY_ALL_TABS_REPORT)).toEqual([
+    'TAB_GAMES',
+    'TAB_TOP_GAMES',
+    'TAB_OTHER_GAMES',
+    'TAB_DEEP',
+    'TAB_DEEP_COUNT',
+    'TAB_SUMMARY',
+  ]);
+
+  fetchMock.removeRoute('get-legacy-all-tabs');
+  fetchMock.removeRoute('put-legacy-all-tabs');
+  restoreEmptyTabsEndpoint();
+});
+
+test('an anchor naming some of the tabs is left as it was saved', async () => {
+  // Only the exact legacy "All Tabs" list is carried over; a deliberate
+  // selection of a few tabs must survive a reopen untouched.
+  fetchMock.get(PARTIAL_ANCHOR_REPORT, savedReportResult(103, ['TAB_GAMES']), {
+    name: 'get-partial-anchor',
+  });
+  fetchMock.put(
+    PARTIAL_ANCHOR_REPORT,
+    { id: 103, result: {} },
+    { name: 'put-partial-anchor' },
+  );
+
+  await openSavedReport(103);
+
+  expect(await saveAndReadAnchor(PARTIAL_ANCHOR_REPORT)).toEqual(['TAB_GAMES']);
+
+  fetchMock.removeRoute('get-partial-anchor');
+  fetchMock.removeRoute('put-partial-anchor');
+  restoreEmptyTabsEndpoint();
 });

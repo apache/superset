@@ -28,7 +28,7 @@ import {
   useEffect,
   useMemo,
 } from 'react';
-import { typedMemo, usePrevious } from '@superset-ui/core';
+import { stringifyWithBigInt, typedMemo, usePrevious } from '@superset-ui/core';
 import { t } from '@apache-superset/core/translation';
 import {
   useTable,
@@ -106,21 +106,19 @@ const sortTypes = {
   alphanumeric: sortAlphanumericCaseInsensitive,
 };
 
-// Prefer a stable identifier from original row data; otherwise use a deterministic
-// concatenation of visible values (keys sorted so the result does not depend on
-// column order).
+// Build a deterministic key from the row's visible values (keys sorted so the
+// result does not depend on column order), prefixed with a stable identifier
+// from the original row data when one exists.
 function stableRowKey<D extends object>(r: Row<D>): string {
-  const orig = r.original as Record<string, unknown> | undefined;
-  if (orig) {
-    const idLike = orig.id ?? orig.ID ?? orig.key ?? orig.uuid;
-    if (idLike != null) return String(idLike);
-  }
-
-  // Fallback: derive from row.values, sorting the keys so that reordering the
-  // columns does not change the key.
   const v = r.values as Record<string, unknown>;
   const keys = Object.keys(v).sort();
-  return keys.map(k => String(v[k] ?? '')).join('|');
+  const valuesKey = keys.map(k => String(v[k] ?? '')).join('|');
+
+  // Prefix the identifier so a value change on a row with a stable id still
+  // changes the key.
+  const orig = r.original as Record<string, unknown> | undefined;
+  const idLike = orig ? (orig.id ?? orig.ID ?? orig.key ?? orig.uuid) : null;
+  return idLike != null ? `${String(idLike)}|${valuesKey}` : valuesKey;
 }
 
 // Very small, fast hash for strings (no crypto dependency).
@@ -210,7 +208,6 @@ export default typedMemo(function DataTable<D extends object>({
   });
   const previousColumnNames = usePrevious(columnNames);
   const resultsSize = serverPagination ? rowCount : data.length;
-  const sortByRef = useRef([]); // Keep the initial client-side sort stable across renders.
   const pageSizeRef = useRef([initialPageSize, resultsSize]);
   const hasPagination = initialPageSize > 0 && resultsSize > 0; // pageSize == 0 means no pagination
   const hasGlobalControl =
@@ -219,15 +216,14 @@ export default typedMemo(function DataTable<D extends object>({
     ...initialState_,
     // zero length means all pages, the `usePagination` plugin does not
     // understand pageSize = 0
-    // sortBy: sortByRef.current,
-    sortBy: serverPagination ? sortByFromParent : sortByRef.current,
+    sortBy: sortByFromParent,
     pageSize: initialPageSize > 0 ? initialPageSize : resultsSize || 10,
   };
   const defaultWrapperRef = useRef<HTMLDivElement>(null);
   const globalControlRef = useRef<HTMLDivElement>(null);
   const paginationRef = useRef<HTMLDivElement>(null);
   const wrapperRef = userWrapperRef || defaultWrapperRef;
-  const paginationData = JSON.stringify(serverPaginationData);
+  const paginationData = stringifyWithBigInt(serverPaginationData);
 
   const defaultGetTableSize = useCallback(() => {
     if (wrapperRef.current) {
@@ -281,6 +277,7 @@ export default typedMemo(function DataTable<D extends object>({
     setPageSize: setPageSize_,
     wrapStickyTable,
     setColumnOrder,
+    setSortBy,
     allColumns,
     state: {
       pageIndex,
@@ -339,6 +336,13 @@ export default typedMemo(function DataTable<D extends object>({
     }
   }, [columnOrderKey, resetColumnOrder, setColumnOrder]);
 
+  // the sort ids depend on the column position
+  useEffect(() => {
+    if (!isEqual(sortBy, sortByFromParent)) {
+      setSortBy(sortByFromParent);
+    }
+  }, [columnOrderKey]);
+
   const rowSignature = useMemo(
     // sort the rows by id to ensure the total is not recalculated when the rows are only reordered
     () =>
@@ -376,7 +380,12 @@ export default typedMemo(function DataTable<D extends object>({
   const lastSigRef = useRef<string>('');
 
   useEffect(() => {
-    if (serverPagination || typeof onFilteredRowsChange !== 'function') {
+    if (
+      serverPagination ||
+      typeof onFilteredRowsChange !== 'function' ||
+      !columns ||
+      columns.length === 0
+    ) {
       return;
     }
 
@@ -401,7 +410,7 @@ export default typedMemo(function DataTable<D extends object>({
         rafRef.current = null;
       }
     };
-  }, [rows, serverPagination, onFilteredRowsChange]);
+  }, [rows, serverPagination, onFilteredRowsChange, columns]);
 
   const handleSearchChange = useCallback(
     (query: string) => {
@@ -416,25 +425,24 @@ export default typedMemo(function DataTable<D extends object>({
 
   // updating the sort by to the own State of table viz
   useEffect(() => {
-    const serverSortBy = serverPaginationData?.sortBy || [];
-
-    if (serverPagination && !isEqual(sortBy, serverSortBy)) {
-      if (Array.isArray(sortBy) && sortBy.length > 0) {
-        const [sortByItem] = sortBy;
-        const matchingColumn = columns.find(col => col?.id === sortByItem?.id);
-
-        if (matchingColumn && 'columnKey' in matchingColumn) {
-          const sortByWithColumnKey: SortByItem = {
-            ...sortByItem,
-            key: (matchingColumn as { columnKey: string }).columnKey,
-          };
-
-          handleSortByChange([sortByWithColumnKey]);
-        }
-      } else {
-        handleSortByChange([]);
-      }
+    if (isEqual(sortBy, sortByFromParent)) {
+      return;
     }
+    // the server only sorts by one column
+    const changedSortBy = serverPagination ? sortBy.slice(0, 1) : sortBy;
+    handleSortByChange(
+      changedSortBy.flatMap(sortByItem => {
+        const matchingColumn = columns.find(col => col?.id === sortByItem.id);
+        return matchingColumn && 'columnKey' in matchingColumn
+          ? [
+              {
+                ...sortByItem,
+                key: (matchingColumn as { columnKey: string }).columnKey,
+              },
+            ]
+          : [];
+      }),
+    );
   }, [sortBy]);
 
   // make setPageSize accept 0
@@ -579,9 +587,9 @@ export default typedMemo(function DataTable<D extends object>({
         ([option]) => option >= resultCurrentPageSize,
       );
       if (nearestOption) {
-        resultCurrentPageSize = nearestOption[0];
+        [resultCurrentPageSize] = nearestOption;
       } else if (pageSizeOptions.length > 0) {
-        resultCurrentPageSize = pageSizeOptions[pageSizeOptions.length - 1][0];
+        [resultCurrentPageSize] = pageSizeOptions[pageSizeOptions.length - 1];
       } else {
         resultCurrentPageSize = 0;
       }

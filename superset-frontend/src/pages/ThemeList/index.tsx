@@ -43,17 +43,22 @@ import getBootstrapData from 'src/utils/getBootstrapData';
 import {
   ModifiedInfo,
   ListView,
+  type ListViewColumn,
   ListViewActionsBar,
   ListViewFilterOperator as FilterOperator,
   ImportModal as ImportModelsModal,
   type ListViewProps,
   type ListViewActionProps,
   type ListViewFilters,
+  ListViewTitleCell,
 } from 'src/components';
 
 import ThemeModal from 'src/features/themes/ThemeModal';
 import { ThemeObject } from 'src/features/themes/types';
-import { hasConflictingAlgorithm } from 'src/features/themes/utils';
+import {
+  hasConflictingAlgorithm,
+  isDarkTheme,
+} from 'src/features/themes/utils';
 import { QueryObjectColumns } from 'src/views/CRUD/types';
 import { Icons } from '@superset-ui/core/components/Icons';
 import { useConfirmModal } from 'src/hooks/useConfirmModal';
@@ -71,16 +76,6 @@ import {
 } from 'src/features/themes/api';
 
 const PAGE_SIZE = 25;
-
-const FlexRowContainer = styled.div`
-  align-items: center;
-  display: flex;
-  gap: ${({ theme }) => theme.sizeUnit}px;
-
-  .ant-tag {
-    margin-left: ${({ theme }) => theme.sizeUnit * 2}px;
-  }
-`;
 
 const IconTag = styled(Tag)`
   display: inline-flex;
@@ -128,6 +123,7 @@ function ThemesList({
     hasDevOverride,
     getAppliedThemeId,
     refreshSystemThemes,
+    canSetMode,
   } = useThemeContext();
   const [themeModalOpen, setThemeModalOpen] = useState<boolean>(false);
   const [currentTheme, setCurrentTheme] = useState<ThemeObject | null>(null);
@@ -161,6 +157,10 @@ function ThemesList({
 
   const canSetSystemThemes =
     canEdit && (themeData as any)?.enableUiThemeAdministration;
+
+  // No dark theme in the configuration means no dark mode at all, so a theme
+  // designated as the system dark theme would never be served.
+  const darkModeAvailable = canSetMode();
 
   const [themeCurrentlyDeleting, setThemeCurrentlyDeleting] =
     useState<ThemeObject | null>(null);
@@ -232,7 +232,14 @@ function ThemesList({
           const themeConfig = JSON.parse(themeObj.json_data);
           const themeId = themeObj.id || null;
 
-          setTemporaryTheme(themeConfig, themeId);
+          if (!setTemporaryTheme(themeConfig, themeId)) {
+            addDangerToast(
+              t(
+                'Dark mode is turned off for this deployment, so a dark theme cannot be applied',
+              ),
+            );
+            return;
+          }
           setLocalAppliedThemeId(themeId);
 
           addSuccessToast(t('Local theme set to "%s"', themeObj.theme_name));
@@ -443,7 +450,7 @@ function ThemesList({
   ]);
 
   const initialSort = [{ id: 'theme_name', desc: true }];
-  const columns = useMemo(
+  const columns = useMemo<ListViewColumn<ThemeObject>[]>(
     () => [
       {
         Cell: ({ row: { original } }: any) => {
@@ -453,40 +460,54 @@ function ThemesList({
             original.id === appliedThemeId;
 
           return (
-            <FlexRowContainer>
+            <ListViewTitleCell
+              trailing={
+                <>
+                  {isCurrentTheme && (
+                    <Tooltip
+                      title={t('This theme is set locally for your session')}
+                    >
+                      <Tag color="success">{t('Local')}</Tag>
+                    </Tooltip>
+                  )}
+                  {original.is_system && (
+                    <Tooltip title={t('Defined through system configuration.')}>
+                      <Tag color="processing">{t('System')}</Tag>
+                    </Tooltip>
+                  )}
+                  {original.is_system_default && (
+                    <Tooltip title={t('This is the default light theme')}>
+                      <IconTag color="warning" icon={<Icons.SunOutlined />}>
+                        {t('Default')}
+                      </IconTag>
+                    </Tooltip>
+                  )}
+                  {original.is_system_dark && (
+                    <Tooltip
+                      title={
+                        darkModeAvailable
+                          ? t('This is the default dark theme')
+                          : t(
+                              'This is the default dark theme, which has no effect while dark mode is turned off for this deployment',
+                            )
+                      }
+                    >
+                      <IconTag color="default" icon={<Icons.MoonOutlined />}>
+                        {darkModeAvailable ? t('Dark') : t('Dark (inactive)')}
+                      </IconTag>
+                    </Tooltip>
+                  )}
+                </>
+              }
+            >
               {original.theme_name}
-              {isCurrentTheme && (
-                <Tooltip
-                  title={t('This theme is set locally for your session')}
-                >
-                  <Tag color="success">{t('Local')}</Tag>
-                </Tooltip>
-              )}
-              {original.is_system && (
-                <Tooltip title={t('Defined through system configuration.')}>
-                  <Tag color="processing">{t('System')}</Tag>
-                </Tooltip>
-              )}
-              {original.is_system_default && (
-                <Tooltip title={t('This is the default light theme')}>
-                  <IconTag color="warning" icon={<Icons.SunOutlined />}>
-                    {t('Default')}
-                  </IconTag>
-                </Tooltip>
-              )}
-              {original.is_system_dark && (
-                <Tooltip title={t('This is the default dark theme')}>
-                  <IconTag color="default" icon={<Icons.MoonOutlined />}>
-                    {t('Dark')}
-                  </IconTag>
-                </Tooltip>
-              )}
-            </FlexRowContainer>
+            </ListViewTitleCell>
           );
         },
         Header: t('Name'),
         accessor: 'theme_name',
         id: 'theme_name',
+        layout: 'title',
       },
       {
         Cell: ({
@@ -499,7 +520,7 @@ function ThemesList({
         }: any) => <ModifiedInfo date={changedOn} user={changedBy} />,
         Header: t('Last modified'),
         accessor: 'changed_on_delta_humanized',
-        size: 'xl',
+        layout: 'dateRelative',
         disableSortBy: true,
         id: 'changed_on_delta_humanized',
       },
@@ -513,6 +534,7 @@ function ThemesList({
         accessor: 'editors',
         disableSortBy: true,
         id: 'editors',
+        layout: 'people',
       },
       {
         Cell: ({ row: { original } }: any) => {
@@ -564,9 +586,16 @@ function ThemesList({
             canApply
               ? {
                   label: 'apply-action',
-                  tooltip: t('Set local theme for testing'),
+                  tooltip:
+                    darkModeAvailable || !isDarkTheme(original.json_data)
+                      ? t('Set local theme for testing')
+                      : t(
+                          'Dark mode is turned off for this deployment, so a dark theme cannot be applied',
+                        ),
                   placement: 'bottom',
                   icon: 'ThunderboltOutlined',
+                  disabled:
+                    !darkModeAvailable && isDarkTheme(original.json_data),
                   onClick: handleApply,
                 }
               : null,
@@ -575,7 +604,7 @@ function ThemesList({
                   label: 'export-action',
                   tooltip: t('Export'),
                   placement: 'bottom',
-                  icon: 'UploadOutlined',
+                  icon: 'DownloadOutlined',
                   onClick: handleExport,
                 }
               : null,
@@ -600,9 +629,14 @@ function ThemesList({
             canSetSystemThemes && !original.is_system_dark
               ? {
                   label: 'set-dark-action',
-                  tooltip: t('Set as default dark theme'),
+                  tooltip: darkModeAvailable
+                    ? t('Set as default dark theme')
+                    : t(
+                        'Dark mode is turned off for this deployment, so a system dark theme would have no effect',
+                      ),
                   placement: 'bottom',
                   icon: 'MoonOutlined',
+                  disabled: !darkModeAvailable,
                   onClick: () => handleSetSystemDark(original),
                 }
               : null,
@@ -634,7 +668,7 @@ function ThemesList({
         id: 'actions',
         disableSortBy: true,
         hidden: !canEdit && !canDelete && !canApply && !canExport,
-        size: 'xl',
+        layout: 'actionsWide',
       },
       {
         accessor: QueryObjectColumns.ChangedBy,
@@ -651,6 +685,7 @@ function ThemesList({
       hasDevOverride,
       appliedThemeId,
       canSetSystemThemes,
+      darkModeAvailable,
       addDangerToast,
       handleThemeApply,
       handleBulkThemeExport,
@@ -675,7 +710,11 @@ function ThemesList({
           title={t('Import themes')}
           placement="bottomRight"
         >
-          <Icons.DownloadOutlined iconSize="l" data-test="import-button" />
+          <Icons.Import
+            iconSize="l"
+            data-test="import-button"
+            aria-label={t('Import themes')}
+          />
         </Tooltip>
       ),
       buttonStyle: 'link',

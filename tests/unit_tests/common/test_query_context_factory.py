@@ -25,6 +25,7 @@ import pytest
 from pytest_mock import MockerFixture
 from superset_core.semantic_layers.types import (
     Dimension,
+    DimensionSelection,
     Filter,
     Operator,
     PredicateType,
@@ -421,7 +422,7 @@ class TestQueryContextFactory:
         # Only the underlying expression is swapped to the overridden Time
         # Column; the column keeps its original label so the offset join, the
         # post-processing pivot and the frontend continue to reference it by the
-        # label the saved chart advertises (see SC-111332).
+        # label the saved chart advertises (see test_time_column_offset_repro.py).
         assert query_object.columns[0]["sqlExpression"] == "P1D"
         assert query_object.columns[0]["label"] == "ds"
 
@@ -717,6 +718,118 @@ class TestQueryContextFactory:
         assert query_object.granularity is None
         assert query_object.filter == [temporal_filter]
 
+    @staticmethod
+    def _expression_axis_query(
+        filters: list[dict[str, Any]],
+        time_range: str | None,
+        x_axis: Any = None,
+    ) -> tuple[Mock, Any, Any]:
+        """Build a bounded query on a custom SQL x-axis over a dataset with ``ds``."""
+        expression = {
+            "columnType": "BASE_AXIS",
+            "expressionType": "SQL",
+            "sqlExpression": "DATE_TRUNC('day', ds)",
+            "label": "DATE_TRUNC('day', ds)",
+        }
+        axis = expression if x_axis is None else x_axis
+        query_object = Mock(spec=QueryObject)
+        query_object.granularity = None
+        query_object.from_dttm = datetime(2024, 1, 10, tzinfo=timezone.utc)
+        query_object.to_dttm = datetime(2024, 1, 20, tzinfo=timezone.utc)
+        query_object.time_range = time_range
+        query_object.columns = [axis]
+        query_object.post_processing = []
+        query_object.filter = filters
+
+        datasource = Mock()
+        datasource.main_dttm_col = "ds"
+        datasource.columns = [
+            {"column_name": "ds", "is_dttm": True},
+            {"column_name": "event_end", "is_dttm": True},
+        ]
+        return query_object, axis, datasource
+
+    @pytest.mark.parametrize(
+        "val", ["2024-01-10 : 2024-01-20", "2024-01-10 : tomorrow"]
+    )
+    def test_inferred_granularity_carries_dropped_range_as_time_range(
+        self, val: str
+    ) -> None:
+        """The dropped main-column range stays resolvable, verbatim, as time_range."""
+        query_object, axis, datasource = self._expression_axis_query(
+            [{"col": "ds", "op": "TEMPORAL_RANGE", "val": val}], None
+        )
+
+        self.factory._apply_granularity(query_object, {"x_axis": axis}, datasource)
+
+        assert query_object.granularity == "ds"
+        assert query_object.filter == []
+        assert query_object.time_range == val
+
+    def test_inferred_granularity_keeps_explicit_time_range(self) -> None:
+        """An explicit time_range wins over the value of the dropped filter."""
+        other = {
+            "col": "event_end",
+            "op": "TEMPORAL_RANGE",
+            "val": "2024-02-01 : 2024-02-02",
+        }
+        query_object, axis, datasource = self._expression_axis_query(
+            [
+                {"col": "ds", "op": "TEMPORAL_RANGE", "val": "2024-01-10 : 2024-01-20"},
+                other,
+            ],
+            "2024-01-01 : 2024-01-31",
+        )
+
+        self.factory._apply_granularity(query_object, {"x_axis": axis}, datasource)
+
+        assert query_object.granularity == "ds"
+        assert query_object.filter == [other]
+        assert query_object.time_range == "2024-01-01 : 2024-01-31"
+
+    def test_granularity_not_inferred_without_time_range_next_to_other_filter(
+        self,
+    ) -> None:
+        """Without a time_range, another temporal filter blocks inference.
+
+        This pins that the carry-over never runs while an independent temporal
+        filter exists, so ``_apply_filters`` has nothing to overwrite.
+        """
+        filters = [
+            {"col": "ds", "op": "TEMPORAL_RANGE", "val": "2024-01-10 : 2024-01-20"},
+            {
+                "col": "event_end",
+                "op": "TEMPORAL_RANGE",
+                "val": "2024-02-01 : 2024-02-02",
+            },
+        ]
+        query_object, axis, datasource = self._expression_axis_query(
+            list(filters), None
+        )
+
+        self.factory._apply_granularity(query_object, {"x_axis": axis}, datasource)
+
+        assert query_object.granularity is None
+        assert query_object.filter == filters
+        assert query_object.time_range is None
+
+    def test_physical_axis_keeps_temporal_filter_and_time_range(self) -> None:
+        """A physical temporal axis keeps its filter and does not gain a time_range."""
+        temporal_filter = {
+            "col": "ds",
+            "op": "TEMPORAL_RANGE",
+            "val": "2024-01-10 : 2024-01-20",
+        }
+        query_object, axis, datasource = self._expression_axis_query(
+            [temporal_filter], None, x_axis="ds"
+        )
+
+        self.factory._apply_granularity(query_object, {"x_axis": axis}, datasource)
+
+        assert query_object.granularity is None
+        assert query_object.filter == [temporal_filter]
+        assert query_object.time_range is None
+
     def test_apply_granularity_falls_back_to_legacy_granularity_sqla(self) -> None:
         """A timeseries query with no granularity adopts the legacy time column."""
         query_object = Mock(spec=QueryObject)
@@ -955,6 +1068,207 @@ class TestQueryContextFactory:
 
         assert query_object.granularity is None
         assert query_object.columns == ["event_end"]
+
+    def test_apply_granularity_expression_xaxis_sets_main_dttm_col(self):
+        """SQL expression x-axis with time range falls back to main_dttm_col."""
+        from datetime import datetime
+
+        query_object = Mock(spec=QueryObject)
+        query_object.granularity = None
+        query_object.from_dttm = datetime(2023, 1, 1)
+        query_object.to_dttm = None
+        query_object.time_range = None
+        query_object.columns = [
+            {
+                "sqlExpression": "duration * 0.05",
+                "expressionType": "SQL",
+                "label": "duration * 0.05",
+                "columnType": "BASE_AXIS",
+            }
+        ]
+        query_object.filter = []
+
+        form_data = {
+            "x_axis": {
+                "sqlExpression": "duration * 0.05",
+                "expressionType": "SQL",
+                "label": "duration * 0.05",
+            }
+        }
+        datasource = Mock()
+        datasource.columns = [{"column_name": "ts", "is_dttm": True}]
+        datasource.main_dttm_col = "ts"
+
+        self.factory._apply_granularity(query_object, form_data, datasource)
+
+        assert query_object.granularity == "ts"
+
+    def test_apply_granularity_expression_xaxis_no_time_range_no_fallback(self):
+        """SQL expression x-axis without time range does not set granularity."""
+        query_object = Mock(spec=QueryObject)
+        query_object.granularity = None
+        query_object.from_dttm = None
+        query_object.to_dttm = None
+        query_object.columns = [
+            {
+                "sqlExpression": "duration * 0.05",
+                "expressionType": "SQL",
+                "label": "duration * 0.05",
+                "columnType": "BASE_AXIS",
+            }
+        ]
+        query_object.filter = []
+
+        form_data = {
+            "x_axis": {
+                "sqlExpression": "duration * 0.05",
+                "expressionType": "SQL",
+                "label": "duration * 0.05",
+            }
+        }
+        datasource = Mock()
+        datasource.columns = [{"column_name": "ts", "is_dttm": True}]
+        datasource.main_dttm_col = "ts"
+
+        self.factory._apply_granularity(query_object, form_data, datasource)
+
+        assert query_object.granularity is None
+
+    def test_apply_granularity_expression_xaxis_no_main_dttm_col(self):
+        """SQL expression x-axis with time range but no main_dttm_col stays None."""
+        from datetime import datetime
+
+        query_object = Mock(spec=QueryObject)
+        query_object.granularity = None
+        query_object.from_dttm = datetime(2023, 1, 1)
+        query_object.to_dttm = None
+        query_object.time_range = None
+        query_object.columns = [
+            {
+                "sqlExpression": "duration * 0.05",
+                "expressionType": "SQL",
+                "label": "duration * 0.05",
+                "columnType": "BASE_AXIS",
+            }
+        ]
+        query_object.filter = []
+
+        form_data = {
+            "x_axis": {
+                "sqlExpression": "duration * 0.05",
+                "expressionType": "SQL",
+                "label": "duration * 0.05",
+            }
+        }
+        datasource = Mock()
+        datasource.columns = []
+        datasource.main_dttm_col = None
+
+        self.factory._apply_granularity(query_object, form_data, datasource)
+
+        assert query_object.granularity is None
+
+    def test_apply_granularity_expression_xaxis_main_dttm_not_temporal(self):
+        """SQL expression x-axis fallback skipped if main_dttm_col is not temporal."""
+        from datetime import datetime
+
+        query_object = Mock(spec=QueryObject)
+        query_object.granularity = None
+        query_object.from_dttm = datetime(2023, 1, 1)
+        query_object.to_dttm = None
+        query_object.time_range = None
+        query_object.columns = [
+            {
+                "sqlExpression": "duration * 0.05",
+                "expressionType": "SQL",
+                "label": "duration * 0.05",
+                "columnType": "BASE_AXIS",
+            }
+        ]
+        query_object.filter = []
+
+        form_data = {
+            "x_axis": {
+                "sqlExpression": "duration * 0.05",
+                "expressionType": "SQL",
+                "label": "duration * 0.05",
+            }
+        }
+        datasource = Mock()
+        # main_dttm_col points to a column not flagged as temporal
+        datasource.columns = [{"column_name": "ts", "is_dttm": False}]
+        datasource.main_dttm_col = "ts"
+
+        self.factory._apply_granularity(query_object, form_data, datasource)
+
+        assert query_object.granularity is None
+
+    def test_apply_granularity_expression_xaxis_deduplicates_temporal_filter(self):
+        """Fallback removes existing TEMPORAL_RANGE filter for main_dttm_col."""
+        from datetime import datetime
+
+        query_object = Mock(spec=QueryObject)
+        query_object.granularity = None
+        query_object.from_dttm = datetime(2023, 1, 1)
+        query_object.to_dttm = None
+        query_object.time_range = None
+        query_object.columns = [
+            {
+                "sqlExpression": "duration * 0.05",
+                "expressionType": "SQL",
+                "label": "duration * 0.05",
+                "columnType": "BASE_AXIS",
+            }
+        ]
+        # Pre-existing TEMPORAL_RANGE filter for the main dttm column (e.g.
+        # left over from when 'ts' was the physical x-axis).
+        query_object.filter = [
+            {"col": "ts", "op": "TEMPORAL_RANGE", "val": "Last 7 days"},
+            {"col": "other", "op": "==", "val": "foo"},
+        ]
+
+        form_data = {
+            "x_axis": {
+                "sqlExpression": "duration * 0.05",
+                "expressionType": "SQL",
+                "label": "duration * 0.05",
+            }
+        }
+        datasource = Mock()
+        datasource.columns = [{"column_name": "ts", "is_dttm": True}]
+        datasource.main_dttm_col = "ts"
+
+        self.factory._apply_granularity(query_object, form_data, datasource)
+
+        assert query_object.granularity == "ts"
+        # TEMPORAL_RANGE filter for 'ts' removed to prevent duplicate WHERE clause
+        assert not any(
+            f.get("col") == "ts" and f.get("op") == "TEMPORAL_RANGE"
+            for f in query_object.filter
+        )
+        # Unrelated filter preserved
+        assert any(f.get("col") == "other" for f in query_object.filter)
+
+    def test_apply_granularity_physical_string_xaxis_no_fallback(self):
+        """Physical column string x-axis without granularity: no fallback."""
+        from datetime import datetime
+
+        query_object = Mock(spec=QueryObject)
+        query_object.granularity = None
+        query_object.from_dttm = datetime(2023, 1, 1)
+        query_object.to_dttm = None
+        query_object.columns = ["non_temporal_col"]
+        query_object.filter = []
+
+        form_data = {"x_axis": "non_temporal_col"}
+        datasource = Mock()
+        datasource.columns = [{"column_name": "ts", "is_dttm": True}]
+        datasource.main_dttm_col = "ts"
+
+        self.factory._apply_granularity(query_object, form_data, datasource)
+
+        # String x-axis is not an adhoc column so no fallback should trigger
+        assert query_object.granularity is None
 
     def test_apply_granularity_x_axis_not_temporal(self):
         """Test _apply_granularity when x_axis is not a temporal column"""
@@ -1247,13 +1561,13 @@ def test_saved_temporal_bindings_use_default_only_for_omitted_granularity(
         {
             Filter(
                 PredicateType.WHERE,
-                dimensions[predicate_subject],
+                DimensionSelection(dimensions[predicate_subject]),
                 Operator.GREATER_THAN_OR_EQUAL,
                 start,
             ),
             Filter(
                 PredicateType.WHERE,
-                dimensions[predicate_subject],
+                DimensionSelection(dimensions[predicate_subject]),
                 Operator.LESS_THAN,
                 end,
             ),

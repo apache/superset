@@ -31,6 +31,7 @@ import type {
 } from '../query';
 import type { JsonResponse } from '../connection';
 import type { MenuItem } from '../components/Menu';
+import type { TimeRangeLimits } from '../time-comparison';
 
 /**
  * A function which returns text (or marked-up text)
@@ -226,11 +227,13 @@ export interface DateFilterControlProps {
   name: string;
   onChange: (timeRange: string) => void;
   value?: string;
+  placeholder?: string;
   onOpenPopover?: () => void;
   onClosePopover?: () => void;
   overlayStyle?: 'Modal' | 'Popover';
   isOverflowingFilterBar?: boolean;
   displayFormat?: string;
+  timeRangeLimits?: TimeRangeLimits;
 }
 
 export interface ExploreChartHeaderProps {

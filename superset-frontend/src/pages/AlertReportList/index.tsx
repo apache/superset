@@ -36,6 +36,7 @@ import {
 import {
   ModifiedInfo,
   ListView,
+  type ListViewColumn,
   ListViewFilterOperator as FilterOperator,
   ListViewActionsBar,
   type ListViewActionProps,
@@ -117,6 +118,153 @@ const StyledHeaderWithIcon = styled.div`
 
 const HeaderExtension = extensionsRegistry.get('alertsreports.header.icon');
 
+// Defined at module scope so the cells keep a stable component type across
+// renders; nested definitions would remount the cells on every render
+// (see #45312).
+function AlertStatusCell({
+  isReportEnabled,
+  row: {
+    original: { last_state: lastState },
+  },
+}: {
+  isReportEnabled: boolean;
+  row: { original: AlertObject };
+}) {
+  return (
+    <AlertStatusIcon
+      state={lastState ?? ''}
+      isReportEnabled={isReportEnabled}
+    />
+  );
+}
+
+function AlertScheduleCell({
+  row: {
+    original: { crontab_humanized = '', timezone },
+  },
+}: any) {
+  return (
+    <Tooltip title={`${crontab_humanized} (${timezone})`} placement="topLeft">
+      <span>{`${crontab_humanized} (${timezone})`}</span>
+    </Tooltip>
+  );
+}
+
+function AlertEditorsCell({
+  row: {
+    original: { editors = [] },
+  },
+}: any) {
+  return <SubjectPile subjects={editors} />;
+}
+
+function AlertModifiedCell({
+  row: {
+    original: { changed_on_delta_humanized: changedOn, changed_by: changedBy },
+  },
+}: any) {
+  return <ModifiedInfo date={changedOn} user={changedBy} />;
+}
+
+function AlertActiveCell({
+  alert,
+  userSubjects,
+  user,
+  onToggle,
+}: {
+  alert: AlertObject;
+  userSubjects: Set<number>;
+  user: AlertListProps['user'];
+  onToggle: (data: AlertObject, checked: boolean) => void;
+}) {
+  const allowEdit =
+    alert.editors
+      ?.map((e: any) => e.value || e.id)
+      .some((id: number) => userSubjects.has(id)) || isUserAdmin(user);
+
+  return (
+    <Switch
+      disabled={!allowEdit}
+      data-test="toggle-active"
+      checked={alert.active}
+      onClick={(checked: boolean) => onToggle(alert, checked)}
+      size="small"
+    />
+  );
+}
+
+function AlertActionsCell({
+  alert,
+  canEdit,
+  canDelete,
+  userSubjects,
+  user,
+  onEdit,
+  onDelete,
+  onExecute,
+}: {
+  alert: AlertObject;
+  canEdit: boolean;
+  canDelete: boolean;
+  userSubjects: Set<number>;
+  user: AlertListProps['user'];
+  onEdit: (alert: AlertObject) => void;
+  onDelete: (alert: AlertObject) => void;
+  onExecute: (alert: AlertObject) => void;
+}) {
+  const history = useHistory();
+  const handleEdit = () => onEdit(alert);
+  const handleDelete = () => onDelete(alert);
+  const handleGotoExecutionLog = () =>
+    history.push(`/${(alert.type as string).toLowerCase()}/${alert.id}/log`);
+
+  const allowEdit =
+    alert.editors
+      ?.map((e: any) => e.value || e.id)
+      .some((id: number) => userSubjects.has(id)) || isUserAdmin(user);
+
+  const actions = [
+    canEdit
+      ? {
+          label: 'execution-log-action',
+          tooltip: t('Execution log'),
+          placement: 'bottom',
+          icon: 'FileTextOutlined',
+          onClick: handleGotoExecutionLog,
+        }
+      : null,
+    canEdit
+      ? {
+          label: allowEdit ? 'edit-action' : 'preview-action',
+          tooltip: allowEdit ? t('Edit') : t('View'),
+          placement: 'bottom',
+          icon: allowEdit ? 'EditOutlined' : 'Binoculars',
+          onClick: handleEdit,
+        }
+      : null,
+    allowEdit
+      ? {
+          label: 'trigger-now-action',
+          tooltip: t('Trigger now'),
+          placement: 'bottom',
+          icon: 'ThunderboltOutlined',
+          onClick: () => onExecute(alert),
+        }
+      : null,
+    allowEdit && canDelete
+      ? {
+          label: 'delete-action',
+          tooltip: t('Delete'),
+          placement: 'bottom',
+          icon: 'DeleteOutlined',
+          onClick: handleDelete,
+        }
+      : null,
+  ].filter(item => item !== null);
+
+  return <ListViewActionsBar actions={actions as ListViewActionProps[]} />;
+}
+
 function AlertList({
   addDangerToast,
   isReportEnabled = false,
@@ -194,23 +342,31 @@ function AlertList({
       }
       executingIdsRef.current.add(alertId);
 
+      const isReport = alert.type === 'Report';
       executeReport(
         alertId,
         () => {
           addSuccessToast(
-            t('%(alertType)s "%(alertName)s" triggered successfully', {
-              alertType: alert.type,
-              alertName: alert.name,
-            }),
+            isReport
+              ? t('Report "%(alertName)s" triggered successfully', {
+                  alertName: alert.name,
+                })
+              : t('Alert "%(alertName)s" triggered successfully', {
+                  alertName: alert.name,
+                }),
           );
         },
         error => {
           addDangerToast(
-            t('Failed to trigger %(alertType)s "%(alertName)s": %(error)s', {
-              alertType: alert.type,
-              alertName: alert.name,
-              error,
-            }),
+            isReport
+              ? t('Failed to trigger report "%(alertName)s": %(error)s', {
+                  alertName: alert.name,
+                  error,
+                })
+              : t('Failed to trigger alert "%(alertName)s": %(error)s', {
+                  alertName: alert.name,
+                  error,
+                }),
           );
         },
       )
@@ -225,10 +381,10 @@ function AlertList({
   );
 
   // Actions
-  function handleAlertEdit(alert: AlertObject | null) {
+  const handleAlertEdit = useCallback((alert: AlertObject | null) => {
     setCurrentAlert(alert);
     setAlertModalOpen(true);
-  }
+  }, []);
 
   const generateKey = () => `${new Date().getTime()}`;
 
@@ -311,21 +467,54 @@ function AlertList({
     [alerts, setResourceCollection, updateResource],
   );
 
-  const columns = useMemo(
+  const renderStatusCell = useCallback(
+    (props: { row: { original: AlertObject } }) => (
+      <AlertStatusCell isReportEnabled={isReportEnabled} {...props} />
+    ),
+    [isReportEnabled],
+  );
+
+  const renderActiveCell = useCallback(
+    ({ row: { original } }: { row: { original: AlertObject } }) => (
+      <AlertActiveCell
+        alert={original}
+        userSubjects={userSubjects}
+        user={user}
+        onToggle={toggleActive}
+      />
+    ),
+    [toggleActive, userSubjects, user],
+  );
+
+  const renderActionsCell = useCallback(
+    ({ row: { original } }: { row: { original: AlertObject } }) => (
+      <AlertActionsCell
+        alert={original}
+        canEdit={canEdit}
+        canDelete={canDelete}
+        userSubjects={userSubjects}
+        user={user}
+        onEdit={handleAlertEdit}
+        onDelete={setCurrentAlertDeleting}
+        onExecute={handleExecuteReport}
+      />
+    ),
+    [
+      canEdit,
+      canDelete,
+      userSubjects,
+      user,
+      handleAlertEdit,
+      handleExecuteReport,
+    ],
+  );
+
+  const columns = useMemo<ListViewColumn<AlertObject>[]>(
     () => [
       {
-        Cell: ({
-          row: {
-            original: { last_state: lastState },
-          },
-        }: any) => (
-          <AlertStatusIcon
-            state={lastState}
-            isReportEnabled={isReportEnabled}
-          />
-        ),
+        Cell: renderStatusCell,
         accessor: 'last_state',
-        size: 'xs',
+        layout: 'statusIcon',
         disableSortBy: true,
         id: 'last_state',
       },
@@ -343,31 +532,20 @@ function AlertList({
             : '',
         accessor: 'last_eval_dttm',
         Header: t('Last run'),
-        size: 'lg',
+        layout: 'timestamp',
         id: 'last_eval_dttm',
       },
       {
         accessor: 'name',
         Header: t('Name'),
-        size: 'xxl',
+        layout: 'title',
         id: 'name',
       },
       {
         Header: t('Schedule'),
         accessor: 'crontab_humanized',
-        size: 'xl',
-        Cell: ({
-          row: {
-            original: { crontab_humanized = '', timezone },
-          },
-        }: any) => (
-          <Tooltip
-            title={`${crontab_humanized} (${timezone})`}
-            placement="topLeft"
-          >
-            <span>{`${crontab_humanized} (${timezone})`}</span>
-          </Tooltip>
-        ),
+        layout: 'text',
+        Cell: AlertScheduleCell,
         id: 'crontab_humanized',
       },
       {
@@ -382,117 +560,37 @@ function AlertList({
         accessor: 'recipients',
         Header: t('Notification method'),
         disableSortBy: true,
-        size: 'lg',
+        layout: 'iconList',
         id: 'recipients',
       },
       {
-        Cell: ({
-          row: {
-            original: { editors = [] },
-          },
-        }: any) => <SubjectPile subjects={editors} />,
+        Cell: AlertEditorsCell,
         Header: t('Editors'),
         id: 'editors',
         disableSortBy: true,
-        size: 'xl',
+        layout: 'people',
       },
       {
-        Cell: ({
-          row: {
-            original: {
-              changed_on_delta_humanized: changedOn,
-              changed_by: changedBy,
-            },
-          },
-        }: any) => <ModifiedInfo date={changedOn} user={changedBy} />,
+        Cell: AlertModifiedCell,
         Header: t('Last modified'),
         accessor: 'changed_on_delta_humanized',
-        size: 'xl',
+        layout: 'dateRelative',
         id: 'changed_on_delta_humanized',
       },
       {
-        Cell: ({ row: { original } }: any) => {
-          const allowEdit =
-            original.editors
-              ?.map((e: any) => e.value || e.id)
-              .some((id: number) => userSubjects.has(id)) || isUserAdmin(user);
-
-          return (
-            <Switch
-              disabled={!allowEdit}
-              data-test="toggle-active"
-              checked={original.active}
-              onClick={(checked: boolean) => toggleActive(original, checked)}
-              size="small"
-            />
-          );
-        },
+        Cell: renderActiveCell,
         Header: t('Active'),
         accessor: 'active',
         id: 'active',
-        size: 'sm',
+        layout: 'flag',
       },
       {
-        Cell: ({ row: { original } }: any) => {
-          const history = useHistory();
-          const handleEdit = () => handleAlertEdit(original);
-          const handleDelete = () => setCurrentAlertDeleting(original);
-          const handleGotoExecutionLog = () =>
-            history.push(`/${original.type.toLowerCase()}/${original.id}/log`);
-
-          const allowEdit =
-            original.editors
-              ?.map((e: any) => e.value || e.id)
-              .some((id: number) => userSubjects.has(id)) || isUserAdmin(user);
-
-          const actions = [
-            canEdit
-              ? {
-                  label: 'execution-log-action',
-                  tooltip: t('Execution log'),
-                  placement: 'bottom',
-                  icon: 'FileTextOutlined',
-                  onClick: handleGotoExecutionLog,
-                }
-              : null,
-            canEdit
-              ? {
-                  label: allowEdit ? 'edit-action' : 'preview-action',
-                  tooltip: allowEdit ? t('Edit') : t('View'),
-                  placement: 'bottom',
-                  icon: allowEdit ? 'EditOutlined' : 'Binoculars',
-                  onClick: handleEdit,
-                }
-              : null,
-            allowEdit
-              ? {
-                  label: 'trigger-now-action',
-                  tooltip: t('Trigger now'),
-                  placement: 'bottom',
-                  icon: 'ThunderboltOutlined',
-                  onClick: () => handleExecuteReport(original),
-                }
-              : null,
-            allowEdit && canDelete
-              ? {
-                  label: 'delete-action',
-                  tooltip: t('Delete'),
-                  placement: 'bottom',
-                  icon: 'DeleteOutlined',
-                  onClick: handleDelete,
-                }
-              : null,
-          ].filter(item => item !== null);
-
-          return (
-            <ListViewActionsBar actions={actions as ListViewActionProps[]} />
-          );
-        },
+        Cell: renderActionsCell,
         Header: t('Actions'),
         id: 'actions',
         hidden: !canEdit && !canDelete,
         disableSortBy: true,
-        size: 'lg',
+        layout: 'actions',
       },
       {
         accessor: QueryObjectColumns.ChangedBy,
@@ -500,14 +598,7 @@ function AlertList({
         id: QueryObjectColumns.ChangedBy,
       },
     ],
-    [
-      canDelete,
-      canEdit,
-      isReportEnabled,
-      toggleActive,
-      handleExecuteReport,
-      userSubjects,
-    ],
+    [canDelete, canEdit, renderStatusCell, renderActiveCell, renderActionsCell],
   );
 
   const subMenuButtons: SubMenuProps['buttons'] = [];

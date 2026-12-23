@@ -22,6 +22,7 @@ import fetchMock from 'fetch-mock';
 import { omit, omitBy } from 'lodash-es';
 import {
   buildQueryObject,
+  FeatureFlag,
   QueryData,
   QueryFormData,
   QueryObject,
@@ -36,6 +37,7 @@ import {
 } from 'spec/helpers/testing-library';
 import chartQueries, { sliceId } from 'spec/fixtures/mockChartQueries';
 import mockState from 'spec/fixtures/mockState';
+import * as copyUtils from 'src/utils/copy';
 import { setupAGGridModules } from '@superset-ui/core/components/ThemedAgGridReact';
 import { DashboardPageIdContext } from 'src/dashboard/containers/DashboardPage';
 import * as chartActions from '../chartAction';
@@ -427,7 +429,7 @@ test('temporal drill sends the same bucket filter to the query, CSV and Explore'
     await screen.findByRole('button', { name: 'Download' }),
   );
   await userEvent.click(await screen.findByText('Export to CSV'));
-  const exported = exportChartMock.mock.lastCall[0];
+  const [exported] = exportChartMock.mock.lastCall;
   expect(exported.resultFormat).toBe('csv');
   expect(exported.formData.adhoc_filters).toEqual(
     drilledFormData.adhoc_filters,
@@ -685,6 +687,28 @@ test('render breadcrumbs', async () => {
   expect(within(newBreadcrumbItems[0]).getByText('gender')).toBeInTheDocument();
 });
 
+test('breadcrumb items keep the same DOM node across re-renders', async () => {
+  await renderModal({
+    column: { column_name: 'name', verbose_name: null },
+    drillByConfig: {
+      filters: [{ col: 'gender', op: '==', val: 'boy' }],
+      groupbyFieldName: 'groupby',
+    },
+  });
+
+  const breadcrumbItems = screen.getAllByTestId('drill-by-breadcrumb-item');
+  expect(breadcrumbItems).toHaveLength(2);
+  const [firstBreadcrumb] = breadcrumbItems;
+
+  // Switch the display mode to force a re-render of the modal.
+  const tableRadio = screen.getByRole('radio', { name: /table/i });
+  await userEvent.click(tableRadio.closest('label') ?? tableRadio);
+
+  const newBreadcrumbItems = screen.getAllByTestId('drill-by-breadcrumb-item');
+  expect(newBreadcrumbItems).toHaveLength(2);
+  expect(newBreadcrumbItems[0]).toBe(firstBreadcrumb);
+});
+
 test('should render "Edit chart" as disabled without can_explore permission', async () => {
   await renderModal(
     {},
@@ -711,331 +735,434 @@ test('should render "Edit chart" enabled with can_explore permission', async () 
   expect(screen.getByRole('button', { name: 'Edit chart' })).toBeEnabled();
 });
 
-// eslint-disable-next-line no-restricted-globals -- TODO: Migrate from describe blocks
-describe('Embedded mode behavior', () => {
-  // eslint-disable-next-line global-require, @typescript-eslint/no-var-requires
-  const { isEmbedded } = require('src/dashboard/util/isEmbedded');
+// eslint-disable-next-line global-require, @typescript-eslint/no-var-requires
+const { isEmbedded } = require('src/dashboard/util/isEmbedded');
 
-  beforeEach(() => {
-    (isEmbedded as jest.Mock).mockClear();
+beforeEach(() => {
+  (isEmbedded as jest.Mock).mockClear();
+});
+
+afterEach(() => {
+  (isEmbedded as jest.Mock).mockReturnValue(false);
+});
+
+test('should not render "Edit chart" button in embedded mode', async () => {
+  (isEmbedded as jest.Mock).mockReturnValue(true);
+
+  await renderModal();
+
+  expect(
+    screen.queryByRole('button', { name: 'Edit chart' }),
+  ).not.toBeInTheDocument();
+  const footerCloseButton = screen.getByTestId('close-drill-by-modal');
+  expect(footerCloseButton).toHaveTextContent('Close');
+});
+
+test('should not call postFormData API in embedded mode', async () => {
+  (isEmbedded as jest.Mock).mockReturnValue(true);
+
+  await renderModal({
+    column: { column_name: 'name', verbose_name: null },
+    drillByConfig: {
+      filters: [{ col: 'gender', op: '==', val: 'boy' }],
+      groupbyFieldName: 'groupby',
+    },
   });
 
-  afterEach(() => {
-    (isEmbedded as jest.Mock).mockReturnValue(false);
+  await waitFor(() => fetchMock.callHistory.called(CHART_DATA_ENDPOINT));
+
+  expect(fetchMock.callHistory.called(FORM_DATA_KEY_ENDPOINT)).toBe(false);
+});
+
+test('should render "Edit chart" button in non-embedded mode', async () => {
+  (isEmbedded as jest.Mock).mockReturnValue(false);
+
+  await renderModal();
+
+  expect(
+    screen.getByRole('button', { name: 'Edit chart' }),
+  ).toBeInTheDocument();
+});
+
+test('should call postFormData API in non-embedded mode', async () => {
+  (isEmbedded as jest.Mock).mockReturnValue(false);
+
+  await renderModal({
+    column: { column_name: 'name', verbose_name: null },
+    drillByConfig: {
+      filters: [{ col: 'gender', op: '==', val: 'boy' }],
+      groupbyFieldName: 'groupby',
+    },
   });
 
-  test('should not render "Edit chart" button in embedded mode', async () => {
-    (isEmbedded as jest.Mock).mockReturnValue(true);
+  await waitFor(() => fetchMock.callHistory.called(CHART_DATA_ENDPOINT));
 
-    await renderModal();
-
-    expect(
-      screen.queryByRole('button', { name: 'Edit chart' }),
-    ).not.toBeInTheDocument();
-    const footerCloseButton = screen.getByTestId('close-drill-by-modal');
-    expect(footerCloseButton).toHaveTextContent('Close');
+  await waitFor(() => {
+    expect(fetchMock.callHistory.called(FORM_DATA_KEY_ENDPOINT)).toBe(true);
   });
 
-  test('should not call postFormData API in embedded mode', async () => {
-    (isEmbedded as jest.Mock).mockReturnValue(true);
+  expect(
+    await screen.findByRole('link', { name: 'Edit chart' }),
+  ).toHaveAttribute('href', '/explore/?form_data_key=123&dashboard_page_id=1');
+});
 
-    await renderModal({
-      column: { column_name: 'name', verbose_name: null },
-      drillByConfig: {
-        filters: [{ col: 'gender', op: '==', val: 'boy' }],
-        groupbyFieldName: 'groupby',
+// Kept local to the table tests. A file-level beforeEach would replace the
+// empty chart-data response for every test, including the error-banner case.
+const mockLargeChartDataset = () => {
+  const mockLargeDataset = {
+    result: [
+      {
+        data: Array.from({ length: 100 }, (_, i) => ({
+          state: `State${i}`,
+          sum__num: 1000 + i,
+        })),
+        colnames: ['state', 'sum__num'],
+        coltypes: [1, 0],
       },
-    });
+    ],
+  };
 
-    await waitFor(() => fetchMock.callHistory.called(CHART_DATA_ENDPOINT));
+  fetchMock.removeRoute(CHART_DATA_ENDPOINT);
+  fetchMock.post(CHART_DATA_ENDPOINT, mockLargeDataset, {
+    name: CHART_DATA_ENDPOINT,
+  });
+};
 
-    expect(fetchMock.callHistory.called(FORM_DATA_KEY_ENDPOINT)).toBe(false);
+test('should render table view when Table radio is selected', async () => {
+  mockLargeChartDataset();
+  await renderModal({
+    column: { column_name: 'state', verbose_name: null },
+    drillByConfig: {
+      filters: [{ col: 'gender', op: '==', val: 'boy' }],
+      groupbyFieldName: 'groupby',
+    },
   });
 
-  test('should render "Edit chart" button in non-embedded mode', async () => {
-    (isEmbedded as jest.Mock).mockReturnValue(false);
+  // Switch to table view
+  const tableRadio = await screen.findByRole('radio', { name: /table/i });
+  await userEvent.click(tableRadio.closest('label') ?? tableRadio);
 
-    await renderModal();
-
-    expect(
-      screen.getByRole('button', { name: 'Edit chart' }),
-    ).toBeInTheDocument();
-  });
-
-  test('should call postFormData API in non-embedded mode', async () => {
-    (isEmbedded as jest.Mock).mockReturnValue(false);
-
-    await renderModal({
-      column: { column_name: 'name', verbose_name: null },
-      drillByConfig: {
-        filters: [{ col: 'gender', op: '==', val: 'boy' }],
-        groupbyFieldName: 'groupby',
-      },
-    });
-
-    await waitFor(() => fetchMock.callHistory.called(CHART_DATA_ENDPOINT));
-
-    await waitFor(() => {
-      expect(fetchMock.callHistory.called(FORM_DATA_KEY_ENDPOINT)).toBe(true);
-    });
-
-    expect(
-      await screen.findByRole('link', { name: 'Edit chart' }),
-    ).toHaveAttribute(
-      'href',
-      '/explore/?form_data_key=123&dashboard_page_id=1',
-    );
+  // Wait for table to render
+  await waitFor(() => {
+    expect(screen.getByTestId('drill-by-results-table')).toBeInTheDocument();
   });
 });
 
-// eslint-disable-next-line no-restricted-globals -- TODO: Migrate from describe blocks
-describe('Table view with pagination', () => {
-  beforeEach(() => {
-    // Mock a large dataset response for pagination testing
-    const mockLargeDataset = {
+test('should render data in table view', async () => {
+  mockLargeChartDataset();
+  await renderModal({
+    column: { column_name: 'state', verbose_name: null },
+    drillByConfig: {
+      filters: [{ col: 'gender', op: '==', val: 'boy' }],
+      groupbyFieldName: 'groupby',
+    },
+  });
+
+  // Switch to table view
+  const tableRadio = await screen.findByRole('radio', { name: /table/i });
+  await userEvent.click(tableRadio.closest('label') ?? tableRadio);
+
+  await waitFor(() => {
+    expect(screen.getByTestId('drill-by-results-table')).toBeInTheDocument();
+  });
+
+  // Check that data is rendered in the grid
+  await waitFor(() => {
+    expect(screen.getByText('State0')).toBeInTheDocument();
+  });
+});
+
+test('table view shows the dataset labels for columns and metrics', async () => {
+  mockLargeChartDataset();
+  await renderModal({
+    column: { column_name: 'state', verbose_name: 'State Name' },
+    dataset: {
+      ...dataset,
+      verbose_map: { state: 'State Name', sum__num: 'Total Births' },
+    },
+    drillByConfig: {
+      filters: [{ col: 'gender', op: '==', val: 'boy' }],
+      groupbyFieldName: 'groupby',
+    },
+  });
+
+  const tableRadio = await screen.findByRole('radio', { name: /table/i });
+  await userEvent.click(tableRadio.closest('label') ?? tableRadio);
+
+  const table = await screen.findByTestId('drill-by-results-table');
+  expect(await within(table).findByText('Total Births')).toBeInTheDocument();
+  expect(within(table).getByText('State Name')).toBeInTheDocument();
+  expect(within(table).queryByText('sum__num')).not.toBeInTheDocument();
+});
+
+test('table view labels the leading metric of pivoted multi-metric columns', async () => {
+  fetchMock.removeRoute(CHART_DATA_ENDPOINT);
+  fetchMock.post(
+    CHART_DATA_ENDPOINT,
+    {
       result: [
         {
-          data: Array.from({ length: 100 }, (_, i) => ({
-            state: `State${i}`,
-            sum__num: 1000 + i,
-          })),
+          data: [{ ds: 1230768000000, 'sum__num, boy': 100, 'count, boy': 3 }],
+          colnames: ['ds', 'sum__num, boy', 'count, boy'],
+          coltypes: [2, 0, 0],
+          label_map: {
+            ds: ['ds'],
+            'sum__num, boy': ['sum__num', 'boy'],
+            'count, boy': ['count', 'boy'],
+          },
+        },
+      ],
+    },
+    { name: CHART_DATA_ENDPOINT },
+  );
+  await renderModal({
+    column: { column_name: 'gender', verbose_name: null },
+    dataset: {
+      ...dataset,
+      verbose_map: { sum__num: 'Total Births', count: 'Row Count' },
+    },
+    drillByConfig: {
+      filters: [{ col: 'state', op: '==', val: 'CA' }],
+      groupbyFieldName: 'groupby',
+    },
+  });
+
+  const tableRadio = await screen.findByRole('radio', { name: /table/i });
+  await userEvent.click(tableRadio.closest('label') ?? tableRadio);
+
+  const table = await screen.findByTestId('drill-by-results-table');
+  expect(
+    await within(table).findByText('Total Births, boy'),
+  ).toBeInTheDocument();
+  expect(within(table).getByText('Row Count, boy')).toBeInTheDocument();
+  expect(within(table).queryByText('sum__num, boy')).not.toBeInTheDocument();
+  expect(within(table).queryByText('count, boy')).not.toBeInTheDocument();
+});
+
+test('table view copies the dataset labels as headers', async () => {
+  mockLargeChartDataset();
+  // @ts-expect-error
+  global.featureFlags = { [FeatureFlag.GranularExportControls]: true };
+  const copyToClipboardSpy = jest.spyOn(copyUtils, 'default');
+  await renderModal(
+    {
+      column: { column_name: 'state', verbose_name: 'State Name' },
+      dataset: {
+        ...dataset,
+        verbose_map: { state: 'State Name', sum__num: 'Total Births' },
+      },
+      drillByConfig: {
+        filters: [{ col: 'gender', op: '==', val: 'boy' }],
+        groupbyFieldName: 'groupby',
+      },
+    },
+    {
+      user: {
+        ...mockState.user,
+        roles: { gamma: [['can_copy_clipboard', 'Superset']] },
+      },
+    },
+  );
+
+  const tableRadio = await screen.findByRole('radio', { name: /table/i });
+  await userEvent.click(tableRadio.closest('label') ?? tableRadio);
+  const table = await screen.findByTestId('drill-by-results-table');
+  await within(table).findByText('Total Births');
+
+  await userEvent.click(within(table).getByLabelText('Copy'));
+  expect(copyToClipboardSpy).toHaveBeenCalledTimes(1);
+  const value = await copyToClipboardSpy.mock.calls[0][0]();
+  expect(value.split('\n')[0]).toBe('State Name\tTotal Births');
+  expect(value.split('\n')[1]).toBe('State0\t1000');
+
+  copyToClipboardSpy.mockRestore();
+  // @ts-expect-error
+  global.featureFlags = {};
+});
+
+test('should maintain table state when switching between Chart and Table views', async () => {
+  mockLargeChartDataset();
+  await renderModal({
+    column: { column_name: 'state', verbose_name: null },
+    drillByConfig: {
+      filters: [{ col: 'gender', op: '==', val: 'boy' }],
+      groupbyFieldName: 'groupby',
+    },
+  });
+
+  const chartRadio = screen.getByRole('radio', { name: /chart/i });
+  const tableRadio = screen.getByRole('radio', { name: /table/i });
+
+  // Switch to table view
+  await userEvent.click(tableRadio.closest('label') ?? tableRadio);
+  await waitFor(() => {
+    expect(screen.getByTestId('drill-by-results-table')).toBeInTheDocument();
+  });
+
+  // Switch back to chart view
+  await userEvent.click(chartRadio.closest('label') ?? chartRadio);
+  await waitFor(() => {
+    expect(screen.getByTestId('drill-by-chart')).toBeInTheDocument();
+  });
+
+  // Switch back to table view - should maintain state
+  await userEvent.click(tableRadio.closest('label') ?? tableRadio);
+  await waitFor(() => {
+    expect(screen.getByTestId('drill-by-results-table')).toBeInTheDocument();
+  });
+});
+
+test('should not cause infinite re-renders with pagination', async () => {
+  mockLargeChartDataset();
+  // Mock console.error to catch potential infinite loop warnings
+  const originalError = console.error;
+  const consoleErrorSpy = jest.fn();
+  console.error = consoleErrorSpy;
+
+  await renderModal({
+    column: { column_name: 'state', verbose_name: null },
+    drillByConfig: {
+      filters: [{ col: 'gender', op: '==', val: 'boy' }],
+      groupbyFieldName: 'groupby',
+    },
+  });
+
+  // Switch to table view
+  const tableRadio = await screen.findByRole('radio', { name: /table/i });
+  await userEvent.click(tableRadio.closest('label') ?? tableRadio);
+
+  await waitFor(() => {
+    expect(screen.getByTestId('drill-by-results-table')).toBeInTheDocument();
+  });
+
+  // Check that no infinite loop errors were logged
+  expect(consoleErrorSpy).not.toHaveBeenCalledWith(
+    expect.stringContaining('Maximum update depth exceeded'),
+  );
+
+  console.error = originalError;
+});
+
+test('should handle empty results in table view', async () => {
+  // Mock empty dataset response
+  fetchMock.removeRoute(CHART_DATA_ENDPOINT);
+  fetchMock.post(
+    CHART_DATA_ENDPOINT,
+    {
+      result: [
+        {
+          data: [],
           colnames: ['state', 'sum__num'],
           coltypes: [1, 0],
         },
       ],
-    };
+    },
+    { name: CHART_DATA_ENDPOINT },
+  );
 
-    fetchMock.removeRoute(CHART_DATA_ENDPOINT);
-    fetchMock.post(CHART_DATA_ENDPOINT, mockLargeDataset, {
-      name: CHART_DATA_ENDPOINT,
-    });
+  await renderModal({
+    column: { column_name: 'state', verbose_name: null },
+    drillByConfig: {
+      filters: [{ col: 'gender', op: '==', val: 'boy' }],
+      groupbyFieldName: 'groupby',
+    },
   });
 
-  afterEach(() => {
-    fetchMock.clearHistory();
-  });
+  // Switch to table view
+  const tableRadio = await screen.findByRole('radio', { name: /table/i });
+  await userEvent.click(tableRadio.closest('label') ?? tableRadio);
 
-  test('should render table view when Table radio is selected', async () => {
-    await renderModal({
-      column: { column_name: 'state', verbose_name: null },
-      drillByConfig: {
-        filters: [{ col: 'gender', op: '==', val: 'boy' }],
-        groupbyFieldName: 'groupby',
-      },
-    });
-
-    // Switch to table view
-    const tableRadio = await screen.findByRole('radio', { name: /table/i });
-    await userEvent.click(tableRadio.closest('label') ?? tableRadio);
-
-    // Wait for table to render
-    await waitFor(() => {
-      expect(screen.getByTestId('drill-by-results-table')).toBeInTheDocument();
-    });
-  });
-
-  test('should render data in table view', async () => {
-    await renderModal({
-      column: { column_name: 'state', verbose_name: null },
-      drillByConfig: {
-        filters: [{ col: 'gender', op: '==', val: 'boy' }],
-        groupbyFieldName: 'groupby',
-      },
-    });
-
-    // Switch to table view
-    const tableRadio = await screen.findByRole('radio', { name: /table/i });
-    await userEvent.click(tableRadio.closest('label') ?? tableRadio);
-
-    await waitFor(() => {
-      expect(screen.getByTestId('drill-by-results-table')).toBeInTheDocument();
-    });
-
-    // Check that data is rendered in the grid
-    await waitFor(() => {
-      expect(screen.getByText('State0')).toBeInTheDocument();
-    });
-  });
-
-  test('should maintain table state when switching between Chart and Table views', async () => {
-    await renderModal({
-      column: { column_name: 'state', verbose_name: null },
-      drillByConfig: {
-        filters: [{ col: 'gender', op: '==', val: 'boy' }],
-        groupbyFieldName: 'groupby',
-      },
-    });
-
-    const chartRadio = screen.getByRole('radio', { name: /chart/i });
-    const tableRadio = screen.getByRole('radio', { name: /table/i });
-
-    // Switch to table view
-    await userEvent.click(tableRadio.closest('label') ?? tableRadio);
-    await waitFor(() => {
-      expect(screen.getByTestId('drill-by-results-table')).toBeInTheDocument();
-    });
-
-    // Switch back to chart view
-    await userEvent.click(chartRadio.closest('label') ?? chartRadio);
-    await waitFor(() => {
-      expect(screen.getByTestId('drill-by-chart')).toBeInTheDocument();
-    });
-
-    // Switch back to table view - should maintain state
-    await userEvent.click(tableRadio.closest('label') ?? tableRadio);
-    await waitFor(() => {
-      expect(screen.getByTestId('drill-by-results-table')).toBeInTheDocument();
-    });
-  });
-
-  test('should not cause infinite re-renders with pagination', async () => {
-    // Mock console.error to catch potential infinite loop warnings
-    const originalError = console.error;
-    const consoleErrorSpy = jest.fn();
-    console.error = consoleErrorSpy;
-
-    await renderModal({
-      column: { column_name: 'state', verbose_name: null },
-      drillByConfig: {
-        filters: [{ col: 'gender', op: '==', val: 'boy' }],
-        groupbyFieldName: 'groupby',
-      },
-    });
-
-    // Switch to table view
-    const tableRadio = await screen.findByRole('radio', { name: /table/i });
-    await userEvent.click(tableRadio.closest('label') ?? tableRadio);
-
-    await waitFor(() => {
-      expect(screen.getByTestId('drill-by-results-table')).toBeInTheDocument();
-    });
-
-    // Check that no infinite loop errors were logged
-    expect(consoleErrorSpy).not.toHaveBeenCalledWith(
-      expect.stringContaining('Maximum update depth exceeded'),
-    );
-
-    console.error = originalError;
-  });
-
-  test('should handle empty results in table view', async () => {
-    // Mock empty dataset response
-    fetchMock.removeRoute(CHART_DATA_ENDPOINT);
-    fetchMock.post(
-      CHART_DATA_ENDPOINT,
-      {
-        result: [
-          {
-            data: [],
-            colnames: ['state', 'sum__num'],
-            coltypes: [1, 0],
-          },
-        ],
-      },
-      { name: CHART_DATA_ENDPOINT },
-    );
-
-    await renderModal({
-      column: { column_name: 'state', verbose_name: null },
-      drillByConfig: {
-        filters: [{ col: 'gender', op: '==', val: 'boy' }],
-        groupbyFieldName: 'groupby',
-      },
-    });
-
-    // Switch to table view
-    const tableRadio = await screen.findByRole('radio', { name: /table/i });
-    await userEvent.click(tableRadio.closest('label') ?? tableRadio);
-
-    await waitFor(() => {
-      expect(screen.getByTestId('drill-by-results-table')).toBeInTheDocument();
-    });
-
-    // ag-grid shows its own empty overlay when there are no rows
-    const tableContainer = screen.getByTestId('drill-by-results-table');
-    expect(tableContainer).toBeInTheDocument();
-  });
-
-  test('should render grid in table view', async () => {
-    await renderModal({
-      column: { column_name: 'state', verbose_name: null },
-      drillByConfig: {
-        filters: [{ col: 'gender', op: '==', val: 'boy' }],
-        groupbyFieldName: 'groupby',
-      },
-    });
-
-    // Switch to table view
-    const tableRadio = await screen.findByRole('radio', { name: /table/i });
-    await userEvent.click(tableRadio.closest('label') ?? tableRadio);
-
-    await waitFor(() => {
-      expect(screen.getByTestId('drill-by-results-table')).toBeInTheDocument();
-    });
-
-    // Table should still be rendered without crashes
+  await waitFor(() => {
     expect(screen.getByTestId('drill-by-results-table')).toBeInTheDocument();
   });
 
-  test('CSV download calls exportChart with drilledFormData', async () => {
-    exportChartMock.mockClear();
-    await renderModal({
-      column: { column_name: 'state', verbose_name: null },
-      drillByConfig: {
-        filters: [{ col: 'gender', op: '==', val: 'boy' }],
-        groupbyFieldName: 'groupby',
-      },
-    });
+  // ag-grid shows its own empty overlay when there are no rows
+  const tableContainer = screen.getByTestId('drill-by-results-table');
+  expect(tableContainer).toBeInTheDocument();
+});
 
-    const tableRadio = await screen.findByRole('radio', { name: /table/i });
-    await userEvent.click(tableRadio.closest('label') ?? tableRadio);
-    await waitFor(() =>
-      expect(screen.getByTestId('drill-by-results-table')).toBeInTheDocument(),
-    );
-
-    await userEvent.click(
-      await screen.findByRole('button', { name: 'Download' }),
-    );
-    await userEvent.click(await screen.findByText('Export to CSV'));
-
-    expect(exportChartMock).toHaveBeenCalledTimes(1);
-    expect(exportChartMock).toHaveBeenCalledWith(
-      expect.objectContaining({
-        resultFormat: 'csv',
-        resultType: 'full',
-        formData: expect.objectContaining({ slice_id: 0 }),
-      }),
-    );
+test('should render grid in table view', async () => {
+  mockLargeChartDataset();
+  await renderModal({
+    column: { column_name: 'state', verbose_name: null },
+    drillByConfig: {
+      filters: [{ col: 'gender', op: '==', val: 'boy' }],
+      groupbyFieldName: 'groupby',
+    },
   });
 
-  test('XLSX download calls exportChart with xlsx format', async () => {
-    exportChartMock.mockClear();
-    await renderModal({
-      column: { column_name: 'state', verbose_name: null },
-      drillByConfig: {
-        filters: [{ col: 'gender', op: '==', val: 'boy' }],
-        groupbyFieldName: 'groupby',
-      },
-    });
+  // Switch to table view
+  const tableRadio = await screen.findByRole('radio', { name: /table/i });
+  await userEvent.click(tableRadio.closest('label') ?? tableRadio);
 
-    const tableRadio = await screen.findByRole('radio', { name: /table/i });
-    await userEvent.click(tableRadio.closest('label') ?? tableRadio);
-    await waitFor(() =>
-      expect(screen.getByTestId('drill-by-results-table')).toBeInTheDocument(),
-    );
-
-    await userEvent.click(
-      await screen.findByRole('button', { name: 'Download' }),
-    );
-    await userEvent.click(await screen.findByText('Export to Excel'));
-
-    expect(exportChartMock).toHaveBeenCalledTimes(1);
-    expect(exportChartMock).toHaveBeenCalledWith(
-      expect.objectContaining({
-        resultFormat: 'xlsx',
-        resultType: 'full',
-        formData: expect.objectContaining({ slice_id: 0 }),
-      }),
-    );
+  await waitFor(() => {
+    expect(screen.getByTestId('drill-by-results-table')).toBeInTheDocument();
   });
+
+  // Table should still be rendered without crashes
+  expect(screen.getByTestId('drill-by-results-table')).toBeInTheDocument();
+});
+
+test('CSV download calls exportChart with drilledFormData', async () => {
+  mockLargeChartDataset();
+  exportChartMock.mockClear();
+  await renderModal({
+    column: { column_name: 'state', verbose_name: null },
+    drillByConfig: {
+      filters: [{ col: 'gender', op: '==', val: 'boy' }],
+      groupbyFieldName: 'groupby',
+    },
+  });
+
+  const tableRadio = await screen.findByRole('radio', { name: /table/i });
+  await userEvent.click(tableRadio.closest('label') ?? tableRadio);
+  await waitFor(() =>
+    expect(screen.getByTestId('drill-by-results-table')).toBeInTheDocument(),
+  );
+
+  await userEvent.click(
+    await screen.findByRole('button', { name: 'Download' }),
+  );
+  await userEvent.click(await screen.findByText('Export to CSV'));
+
+  expect(exportChartMock).toHaveBeenCalledTimes(1);
+  expect(exportChartMock).toHaveBeenCalledWith(
+    expect.objectContaining({
+      resultFormat: 'csv',
+      resultType: 'full',
+      formData: expect.objectContaining({ slice_id: 0 }),
+    }),
+  );
+});
+
+test('XLSX download calls exportChart with xlsx format', async () => {
+  mockLargeChartDataset();
+  exportChartMock.mockClear();
+  await renderModal({
+    column: { column_name: 'state', verbose_name: null },
+    drillByConfig: {
+      filters: [{ col: 'gender', op: '==', val: 'boy' }],
+      groupbyFieldName: 'groupby',
+    },
+  });
+
+  const tableRadio = await screen.findByRole('radio', { name: /table/i });
+  await userEvent.click(tableRadio.closest('label') ?? tableRadio);
+  await waitFor(() =>
+    expect(screen.getByTestId('drill-by-results-table')).toBeInTheDocument(),
+  );
+
+  await userEvent.click(
+    await screen.findByRole('button', { name: 'Download' }),
+  );
+  await userEvent.click(await screen.findByText('Export to Excel'));
+
+  expect(exportChartMock).toHaveBeenCalledTimes(1);
+  expect(exportChartMock).toHaveBeenCalledWith(
+    expect.objectContaining({
+      resultFormat: 'xlsx',
+      resultType: 'full',
+      formData: expect.objectContaining({ slice_id: 0 }),
+    }),
+  );
 });

@@ -18,6 +18,7 @@
  */
 import { t } from '@apache-superset/core/translation';
 import { ControlPanelSectionConfig, ControlSetRow } from '../types';
+import { sortBySelectedMetrics } from '../utils/semanticViewSortMetrics';
 import {
   contributionModeControl,
   xAxisForceCategoricalControl,
@@ -27,11 +28,17 @@ import {
 
 const controlsWithoutXAxis: ControlSetRow[] = [
   ['metrics'],
+  ['tooltip_metrics'],
   ['groupby'],
   [contributionModeControl],
   ['adhoc_filters'],
   ['limit', 'group_others_when_limit_reached'],
-  ['timeseries_limit_metric'],
+  [
+    {
+      name: 'timeseries_limit_metric',
+      override: sortBySelectedMetrics(['metrics', 'tooltip_metrics']),
+    },
+  ],
   ['order_desc'],
   ['row_limit'],
   ['truncate_metric'],

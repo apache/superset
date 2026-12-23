@@ -48,7 +48,9 @@ import {
   ModifiedInfo,
   TagsList,
   ListView,
+  type ListViewColumn,
   ListViewActionsBar,
+  ListViewTitleCell,
   ListViewFilterOperator as FilterOperator,
   type ListViewProps,
   type ListViewActionProps,
@@ -104,8 +106,19 @@ type SavedQueryCellProps = {
   };
 };
 
+// The first table name ellipsizes; the "(+N)" count always stays visible.
 const StyledTableLabel = styled.div`
+  display: flex;
+
+  .table-name {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
   .count {
+    flex-shrink: 0;
     margin-left: 5px;
     color: ${({ theme }) => theme.colorPrimary};
     text-decoration: underline;
@@ -116,6 +129,152 @@ const StyledTableLabel = styled.div`
 const StyledPopoverItem = styled.div`
   color: ${({ theme }) => theme.colorText};
 `;
+
+// Defined at module scope so the cells keep a stable component type across
+// renders; nested definitions would remount the cells on every render
+// (see #45312).
+function SavedQueryNameCell({
+  canSqlLab,
+  row: {
+    original: { id, label },
+  },
+}: {
+  canSqlLab: boolean;
+  row: { original: SavedQueryObject };
+}) {
+  return (
+    <ListViewTitleCell>
+      {canSqlLab ? (
+        <Link to={`/sqllab?savedQueryId=${id}`} title={label}>
+          {label}
+        </Link>
+      ) : (
+        <span title={label}>{label}</span>
+      )}
+    </ListViewTitleCell>
+  );
+}
+
+function SavedQueryTablesCell({
+  row: {
+    original: { sql_tables: tables = [] },
+  },
+}: any) {
+  const names = tables.map((table: any) => table.table);
+  const main = names?.shift() || '';
+
+  if (names.length) {
+    return (
+      <StyledTableLabel>
+        <span className="table-name">{main}</span>
+        <Popover
+          placement="right"
+          title={t('TABLES')}
+          trigger="click"
+          content={
+            <>
+              {names.map((name: string) => (
+                <StyledPopoverItem key={name}>{name}</StyledPopoverItem>
+              ))}
+            </>
+          }
+        >
+          <span className="count">(+{names.length})</span>
+        </Popover>
+      </StyledTableLabel>
+    );
+  }
+
+  return main;
+}
+
+function SavedQueryTagsCell({
+  row: {
+    original: { tags = [] },
+  },
+}: any) {
+  // Only show custom type tags
+  return (
+    <TagsList
+      tags={tags.filter((tag: TagType) => tag.type === TagTypeEnum.Custom)}
+      maxTags={3}
+    />
+  );
+}
+
+function SavedQueryModifiedCell({
+  row: {
+    original: { changed_by: changedBy, changed_on_delta_humanized: changedOn },
+  },
+}: SavedQueryCellProps) {
+  return <ModifiedInfo user={changedBy ?? undefined} date={changedOn} />;
+}
+
+function SavedQueryActionsCell({
+  query,
+  canEdit,
+  canSqlLab,
+  canExport,
+  canDelete,
+  onPreview,
+  onEdit,
+  onCopy,
+  onExport,
+  onDelete,
+}: {
+  query: SavedQueryObject;
+  canEdit: boolean;
+  canSqlLab: boolean;
+  canExport: boolean;
+  canDelete: boolean;
+  onPreview: (id: number) => void;
+  onEdit: (id: number, openInNewWindow: boolean) => void;
+  onCopy: (query: SavedQueryObject) => void;
+  onExport: (queries: SavedQueryObject[]) => void;
+  onDelete: (query: SavedQueryObject) => void;
+}) {
+  const actions = [
+    canEdit &&
+      canSqlLab && {
+        label: 'edit-action',
+        tooltip: t('Edit query'),
+        placement: 'bottom',
+        icon: 'EditOutlined',
+        onClick: ({ metaKey }: MouseEvent) =>
+          onEdit(query.id, Boolean(metaKey)),
+      },
+    {
+      label: 'preview-action',
+      tooltip: t('Query preview'),
+      placement: 'bottom',
+      icon: 'Binoculars',
+      onClick: () => onPreview(query.id),
+    },
+    {
+      label: 'copy-action',
+      tooltip: t('Copy query URL'),
+      placement: 'bottom',
+      icon: 'CopyOutlined',
+      onClick: () => onCopy(query),
+    },
+    canExport && {
+      label: 'export-action',
+      tooltip: t('Export query'),
+      placement: 'bottom',
+      icon: 'DownloadOutlined',
+      onClick: () => onExport([query]),
+    },
+    canDelete && {
+      label: 'delete-action',
+      tooltip: t('Delete query'),
+      placement: 'bottom',
+      icon: 'DeleteOutlined',
+      onClick: () => onDelete(query),
+    },
+  ].filter(item => !!item);
+
+  return <ListViewActionsBar actions={actions as ListViewActionProps[]} />;
+}
 
 function SavedQueryList({
   addDangerToast,
@@ -142,6 +301,7 @@ function SavedQueryList({
     state => state.user,
   );
   const canReadTag = findPermission('can_read', 'Tag', roles);
+  const canSqlLab = findPermission('can_sqllab', 'Superset', roles);
   const [queryCurrentlyDeleting, setQueryCurrentlyDeleting] =
     useState<SavedQueryObject | null>(null);
   const [savedQueryCurrentlyPreviewing, setSavedQueryCurrentlyPreviewing] =
@@ -217,7 +377,11 @@ function SavedQueryList({
           placement="bottomRight"
           data-test="import-tooltip-test"
         >
-          <Icons.DownloadOutlined data-test="import-icon" iconSize="l" />
+          <Icons.Import
+            data-test="import-icon"
+            iconSize="l"
+            aria-label={t('Import queries')}
+          />
         </Tooltip>
       ),
       buttonStyle: 'link',
@@ -234,31 +398,36 @@ function SavedQueryList({
     });
   }
 
-  subMenuButtons.push({
-    icon: <Icons.PlusOutlined iconSize="m" />,
-    name: t('Query'),
-    buttonStyle: 'primary',
-    'data-test': 'add-saved-query-button',
-    onClick: () => {
-      // React Router's basename already includes the application root; passing
-      // a relative path ensures correct navigation under subdirectory deployments.
-      history.push('/sqllab?new=true');
-    },
-  });
+  if (canSqlLab) {
+    subMenuButtons.push({
+      icon: <Icons.PlusOutlined iconSize="m" />,
+      name: t('Query'),
+      buttonStyle: 'primary',
+      'data-test': 'add-saved-query-button',
+      onClick: () => {
+        // React Router's basename already includes the application root; passing
+        // a relative path ensures correct navigation under subdirectory deployments.
+        history.push('/sqllab?new=true');
+      },
+    });
+  }
 
   menuData.buttons = subMenuButtons;
 
   // Action methods
-  const openInSqlLab = (id: number, openInNewWindow: boolean) => {
-    const path = `/sqllab?savedQueryId=${id}`;
-    if (openInNewWindow) {
-      openInNewTab(path);
-    } else {
-      // React Router's basename already includes the application root; passing
-      // a relative path ensures correct navigation under subdirectory deployments.
-      history.push(path);
-    }
-  };
+  const openInSqlLab = useCallback(
+    (id: number, openInNewWindow: boolean) => {
+      const path = `/sqllab?savedQueryId=${id}`;
+      if (openInNewWindow) {
+        openInNewTab(path);
+      } else {
+        // React Router's basename already includes the application root; passing
+        // a relative path ensures correct navigation under subdirectory deployments.
+        history.push(path);
+      }
+    },
+    [history],
+  );
 
   const copyQueryLink = useCallback(
     async (savedQuery: SavedQueryObject) => {
@@ -313,20 +482,21 @@ function SavedQueryList({
     );
   };
 
-  const handleBulkSavedQueryExport = async (
-    savedQueriesToExport: SavedQueryObject[],
-  ) => {
-    const ids = savedQueriesToExport.map(({ id }) => id);
-    setPreparingExport(true);
-    try {
-      await handleResourceExport('saved_query', ids, () => {
+  const handleBulkSavedQueryExport = useCallback(
+    async (savedQueriesToExport: SavedQueryObject[]) => {
+      const ids = savedQueriesToExport.map(({ id }) => id);
+      setPreparingExport(true);
+      try {
+        await handleResourceExport('saved_query', ids, () => {
+          setPreparingExport(false);
+        });
+      } catch (error) {
         setPreparingExport(false);
-      });
-    } catch (error) {
-      setPreparingExport(false);
-      addDangerToast(t('There was an issue exporting the selected queries'));
-    }
-  };
+        addDangerToast(t('There was an issue exporting the selected queries'));
+      }
+    },
+    [addDangerToast],
+  );
 
   const handleBulkQueryDelete = (queriesToDelete: SavedQueryObject[]) => {
     SupersetClient.delete({
@@ -347,29 +517,60 @@ function SavedQueryList({
   };
 
   const initialSort = [{ id: 'changed_on_delta_humanized', desc: true }];
-  const columns = useMemo(
+
+  // Stable across renders so the cells are not recreated (see #45312).
+  const renderNameCell = useCallback(
+    ({ row }: { row: { original: SavedQueryObject } }) => (
+      <SavedQueryNameCell canSqlLab={canSqlLab} row={row} />
+    ),
+    [canSqlLab],
+  );
+  const renderActionsCell = useCallback(
+    ({ row: { original } }: { row: { original: SavedQueryObject } }) => (
+      <SavedQueryActionsCell
+        query={original}
+        canEdit={canEdit}
+        canSqlLab={canSqlLab}
+        canExport={canExport}
+        canDelete={canDelete}
+        onPreview={handleSavedQueryPreview}
+        onEdit={openInSqlLab}
+        onCopy={copyQueryLink}
+        onExport={handleBulkSavedQueryExport}
+        onDelete={setQueryCurrentlyDeleting}
+      />
+    ),
+    [
+      canDelete,
+      canEdit,
+      canExport,
+      canSqlLab,
+      copyQueryLink,
+      handleBulkSavedQueryExport,
+      handleSavedQueryPreview,
+      openInSqlLab,
+    ],
+  );
+
+  const columns = useMemo<ListViewColumn<SavedQueryObject>[]>(
     () => [
       {
         accessor: 'label',
         Header: t('Name'),
-        size: 'xxl',
-        Cell: ({
-          row: {
-            original: { id, label },
-          },
-        }: any) => <Link to={`/sqllab?savedQueryId=${id}`}>{label}</Link>,
+        layout: 'title',
+        Cell: renderNameCell,
         id: 'label',
       },
       {
         accessor: 'description',
         Header: t('Description'),
-        size: 'xl',
+        layout: 'longtext',
         id: 'description',
       },
       {
         accessor: 'database.database_name',
         Header: t('Database'),
-        size: 'lg',
+        layout: 'identifier',
         id: 'database.database_name',
       },
       {
@@ -381,88 +582,38 @@ function SavedQueryList({
       {
         accessor: 'schema',
         Header: t('Schema'),
-        size: 'lg',
+        layout: 'identifier',
         id: 'schema',
       },
       {
-        Cell: ({
-          row: {
-            original: { sql_tables: tables = [] },
-          },
-        }: any) => {
-          const names = tables.map((table: any) => table.table);
-          const main = names?.shift() || '';
-
-          if (names.length) {
-            return (
-              <StyledTableLabel>
-                <span>{main}</span>
-                <Popover
-                  placement="right"
-                  title={t('TABLES')}
-                  trigger="click"
-                  content={
-                    <>
-                      {names.map((name: string) => (
-                        <StyledPopoverItem key={name}>{name}</StyledPopoverItem>
-                      ))}
-                    </>
-                  }
-                >
-                  <span className="count">(+{names.length})</span>
-                </Popover>
-              </StyledTableLabel>
-            );
-          }
-
-          return main;
-        },
+        Cell: SavedQueryTablesCell,
         accessor: 'sql_tables',
         Header: t('Tables'),
-        size: 'lg',
+        layout: 'identifier',
         disableSortBy: true,
         id: 'sql_tables',
       },
       {
-        Cell: ({
-          row: {
-            original: { tags = [] },
-          },
-        }: any) => (
-          // Only show custom type tags
-          <TagsList
-            tags={tags.filter(
-              (tag: TagType) => tag.type === TagTypeEnum.Custom,
-            )}
-          />
-        ),
+        Cell: SavedQueryTagsCell,
         Header: t('Tags'),
         accessor: 'tags',
         disableSortBy: true,
         hidden: !isFeatureEnabled(FeatureFlag.TaggingSystem),
         id: 'tags',
+        layout: 'tags',
       },
       {
-        Cell: ({
-          row: {
-            original: {
-              changed_by: changedBy,
-              changed_on_delta_humanized: changedOn,
-            },
-          },
-        }: SavedQueryCellProps) => (
-          <ModifiedInfo user={changedBy ?? undefined} date={changedOn} />
-        ),
+        Cell: SavedQueryModifiedCell,
         Header: t('Last modified'),
         accessor: 'changed_on_delta_humanized',
-        size: 'xl',
+        layout: 'dateRelative',
         id: 'changed_on_delta_humanized',
       },
       {
         accessor: 'created_by.first_name',
         Header: t('Created by'),
         disableSortBy: true,
-        size: 'xl',
+        layout: 'text',
         Cell: ({
           row: {
             original: { created_by: createdBy },
@@ -475,60 +626,10 @@ function SavedQueryList({
         hidden: true,
       },
       {
-        Cell: ({ row: { original } }: any) => {
-          const handlePreview = () => {
-            handleSavedQueryPreview(original.id);
-          };
-          const handleEdit = ({ metaKey }: MouseEvent) =>
-            openInSqlLab(original.id, Boolean(metaKey));
-          const handleCopy = () => copyQueryLink(original);
-          const handleExport = () => handleBulkSavedQueryExport([original]);
-          const handleDelete = () => setQueryCurrentlyDeleting(original);
-
-          const actions = [
-            canEdit && {
-              label: 'edit-action',
-              tooltip: t('Edit query'),
-              placement: 'bottom',
-              icon: 'EditOutlined',
-              onClick: handleEdit,
-            },
-            {
-              label: 'preview-action',
-              tooltip: t('Query preview'),
-              placement: 'bottom',
-              icon: 'Binoculars',
-              onClick: handlePreview,
-            },
-            {
-              label: 'copy-action',
-              tooltip: t('Copy query URL'),
-              placement: 'bottom',
-              icon: 'CopyOutlined',
-              onClick: handleCopy,
-            },
-            canExport && {
-              label: 'export-action',
-              tooltip: t('Export query'),
-              placement: 'bottom',
-              icon: 'UploadOutlined',
-              onClick: handleExport,
-            },
-            canDelete && {
-              label: 'delete-action',
-              tooltip: t('Delete query'),
-              placement: 'bottom',
-              icon: 'DeleteOutlined',
-              onClick: handleDelete,
-            },
-          ].filter(item => !!item);
-
-          return (
-            <ListViewActionsBar actions={actions as ListViewActionProps[]} />
-          );
-        },
+        Cell: renderActionsCell,
         Header: t('Actions'),
         id: 'actions',
+        layout: 'actionsWide',
         disableSortBy: true,
       },
       {
@@ -537,7 +638,7 @@ function SavedQueryList({
         id: QueryObjectColumns.ChangedBy,
       },
     ],
-    [canDelete, canEdit, canExport, copyQueryLink, handleSavedQueryPreview],
+    [renderActionsCell, renderNameCell],
   );
 
   const filters: ListViewFilters = useMemo(
@@ -599,6 +700,7 @@ function SavedQueryList({
               key: 'tags',
               input: 'select',
               operator: FilterOperator.SavedQueryTagById,
+              selectMode: 'multiple',
               fetchSelects: loadTags,
             },
           ]
@@ -673,7 +775,7 @@ function SavedQueryList({
           onHide={() => setSavedQueryCurrentlyPreviewing(null)}
           savedQuery={savedQueryCurrentlyPreviewing}
           queries={queries}
-          openInSqlLab={openInSqlLab}
+          openInSqlLab={canSqlLab ? openInSqlLab : undefined}
           show
         />
       )}

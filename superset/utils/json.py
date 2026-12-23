@@ -21,6 +21,7 @@ import math
 import re
 import uuid
 from datetime import date, datetime, time, timedelta, timezone
+from functools import lru_cache
 from typing import Any, Callable, Dict, Optional, Union
 
 import jwt
@@ -29,7 +30,7 @@ import pandas as pd
 import simplejson
 from flask_babel.speaklater import LazyString
 from jsonpath_ng import parse
-from jsonpath_ng.jsonpath import Child, Fields, Root
+from jsonpath_ng.jsonpath import Child, Fields, JSONPath, Root
 from simplejson import JSONDecodeError
 
 from superset.constants import PASSWORD_MASK
@@ -260,6 +261,18 @@ def loads(
     )
 
 
+@lru_cache(maxsize=256)
+def _parse_sensitive_path(json_path: str) -> JSONPath:
+    """
+    Parse a JSONPath expression from an engine spec's sensitive fields, once.
+
+    Parsing builds a lexer and parser on every call, and the same small set of
+    paths is parsed on every redact or reveal. The parsed expression is only
+    read by ``find``, so one instance can be shared.
+    """
+    return parse(json_path)
+
+
 def redact_sensitive(
     payload: dict[str, Any],
     sensitive_fields: set[str],
@@ -274,7 +287,7 @@ def redact_sensitive(
     redacted_payload = copy.deepcopy(payload)
 
     for json_path in sensitive_fields:
-        jsonpath_expr = parse(json_path)
+        jsonpath_expr = _parse_sensitive_path(json_path)
         for match in jsonpath_expr.find(redacted_payload):
             # An empty value has nothing to hide. Masking it would tell the admin a
             # secret is stored when none is, and send back a mask paired with,
@@ -309,7 +322,7 @@ def reveal_sensitive(
     revealed_payload = copy.deepcopy(new_payload)
 
     for json_path in sensitive_fields:
-        jsonpath_expr = parse(json_path)
+        jsonpath_expr = _parse_sensitive_path(json_path)
         for match in jsonpath_expr.find(revealed_payload):
             if match.value == PASSWORD_MASK:
                 # a masked value can arrive for a path the stored payload never
@@ -359,7 +372,7 @@ def get_masked_fields(
     """
     masked = []
     for json_path in sensitive_fields:
-        jsonpath_expr = parse(json_path)
+        jsonpath_expr = _parse_sensitive_path(json_path)
         for match in jsonpath_expr.find(payload):
             if match.value == PASSWORD_MASK:
                 # Using `match.full_path` instead of json_path to account
@@ -393,14 +406,21 @@ def unrevealable_masked_fields(
     :param sensitive_fields: The set of fields to check, as JSONPath expressions
     :returns: JSONPath expressions for masked fields with nothing to reveal
     """
-    return [
-        field
-        for field in get_masked_fields(new_payload, sensitive_fields)
-        if old_payload is None
-        or not any(
-            match.value != PASSWORD_MASK for match in parse(field).find(old_payload)
-        )
-    ]
+    unrevealable = []
+    for json_path in sensitive_fields:
+        for match in _parse_sensitive_path(json_path).find(new_payload):
+            if match.value != PASSWORD_MASK:
+                continue
+            # Look the stored value up with the match's own path, as
+            # `reveal_sensitive` does. The rendered string is for reporting
+            # only: a key such as `a b` or `a"b` doesn't render to a JSONPath
+            # that parses, so it can't be read back.
+            if old_payload is None or not any(
+                stored.value != PASSWORD_MASK
+                for stored in match.full_path.find(old_payload)
+            ):
+                unrevealable.append(f"$.{_render_jsonpath(match.full_path)}")
+    return unrevealable
 
 
 # A PEM block with an RFC 7468 label (`PRIVATE KEY`, `PKCS7`, `X509 CRL`, ...).
@@ -501,7 +521,7 @@ def _sensitive_string_values(
 
     values: dict[str, str] = {}
     for json_path in sensitive_fields:
-        for match in parse(json_path).find(payload):
+        for match in _parse_sensitive_path(json_path).find(payload):
             if isinstance(match.value, str) and _dotted_path_holds(match.full_path):
                 values[f"$.{_render_jsonpath(match.full_path)}"] = match.value
     return dict(sorted(values.items()))
@@ -522,6 +542,31 @@ def get_sensitive_field_paths(
     :returns: JSONPath expressions sorted by path
     """
     return list(_sensitive_string_values(payload, sensitive_fields))
+
+
+def get_sensitive_field_expirations(
+    payload: dict[str, Any],
+    sensitive_fields: set[str],
+) -> dict[str, dict[str, Any]]:
+    """
+    Returns when each JWT found at a sensitive path expires, by concrete path.
+
+    Only values for which :func:`jwt_expiry` finds an ``exp`` are listed, as
+    ``{"expires_at": <ISO 8601 UTC>, "expired": <bool>}``, sorted by path.
+
+    :param payload: The payload to inspect; anything but a dict yields nothing
+    :param sensitive_fields: The set of fields to look for, as JSONPath expressions
+    :returns: The expiry of each JWT, by path
+    """
+    expirations: dict[str, dict[str, Any]] = {}
+    for path, stored in _sensitive_string_values(payload, sensitive_fields).items():
+        expires_at, expired = jwt_expiry(stored.strip())
+        if expires_at is not None:
+            expirations[path] = {
+                "expires_at": expires_at.isoformat(),
+                "expired": expired,
+            }
+    return expirations
 
 
 def get_sensitive_field_hints(
