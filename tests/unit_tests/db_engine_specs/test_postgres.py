@@ -1505,3 +1505,24 @@ def test_epoch_templates_keep_calculated_column_precedence(pdf: str, unit: str) 
     assert _compile(expr) == (
         f"(timestamp 'epoch' + (start_ms + offset_ms) * interval '1 {unit}')"
     )
+
+
+def test_extract_errors_function_does_not_exist() -> None:
+    """DB Eng Specs (postgres): ``upper()`` on a non-text column (e.g. an enum)
+    is classified as a user-SQL ``OBJECT_DOES_NOT_EXIST_ERROR``, not left to
+    bubble up as an opaque 500.
+
+    A virtual dataset's own SQL calling a text function against a column
+    whose Postgres type doesn't support it (a custom enum named
+    ``"SalesOrderStatus"`` in this case) raises SQLSTATE 42883
+    (``UndefinedFunction``). Some drivers don't surface this as a
+    ``ProgrammingError``/``DataError`` subclass, so ``RefreshDatasetCommand``
+    relies on ``extract_errors`` matching the driver's message instead. See
+    Sentry issue SUPERSET-PYTHON-1F0D (REST API) / SUPERSET-PYTHON-1F0E (MCP).
+    """
+    msg = 'function upper("SalesOrderStatus") does not exist'
+    result = spec.extract_errors(Exception(msg))
+    assert len(result) == 1
+    error = result[0]
+    assert error.error_type == SupersetErrorType.OBJECT_DOES_NOT_EXIST_ERROR
+    assert '"SalesOrderStatus"' in error.message
