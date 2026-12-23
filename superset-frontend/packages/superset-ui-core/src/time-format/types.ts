@@ -24,7 +24,7 @@ export type TimeRangeFormatFunction = (
 ) => string;
 
 /**
- * search for `builtin_time_grains` in incubator-superset/superset/db_engine_specs/base.py
+ * search for `builtin_time_grains` in superset/db_engine_specs/base.py
  */
 export const TimeGranularity = {
   DATE: 'date',

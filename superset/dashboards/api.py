@@ -57,6 +57,7 @@ from flask_appbuilder.const import (
 from flask_appbuilder.models.sqla.interface import SQLAInterface
 from flask_babel import gettext, ngettext
 from marshmallow import ValidationError
+from sqlalchemy.exc import DBAPIError
 from werkzeug.wrappers import Response as WerkzeugResponse
 from werkzeug.wsgi import ClosingIterator, FileWrapper
 
@@ -181,6 +182,7 @@ from superset.dashboards.schemas import (
     TimeRangeAdjustmentsImportErrorSchema,
     TimeRangeAdjustmentsResponseSchema,
 )
+from superset.databases.error_provenance import is_database_engine_error
 from superset.distributed_lock import DistributedLock
 from superset.exceptions import (
     AcquireDistributedLockFailedException,
@@ -936,6 +938,8 @@ class DashboardRestApi(
               $ref: '#/components/responses/403'
             404:
               $ref: '#/components/responses/404'
+            422:
+              $ref: '#/components/responses/422'
         """
         try:
             # Reuse the same permission decision for labels and metadata narrowing.
@@ -959,6 +963,24 @@ class DashboardRestApi(
                 for datasource, payload in datasets
             ]
             return self.response(200, result=result)
+        except DBAPIError as ex:
+            # Building a dataset payload can open a live connection to the
+            # analytics database (e.g. to compile the select-star SQL). A
+            # failure there, such as bad credentials or a user without a
+            # default role, is a configuration problem rather than a bug.
+            # Errors that did not come from a Database model engine are
+            # re-raised so genuine defects still surface.
+            if not is_database_engine_error(ex):
+                raise
+            logger.warning(
+                "Error connecting to a database of dashboard %s to build its datasets",
+                id_or_slug,
+                exc_info=True,
+            )
+            return self.response(
+                422,
+                message=gettext("There was an error connecting to the database"),
+            )
         except (TypeError, ValueError) as err:
             raise DatasetValidationError(err) from err
 

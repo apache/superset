@@ -32,6 +32,7 @@ from datetime import date, datetime
 from typing import Any
 
 import pandas as pd
+from flask import current_app
 from openpyxl.reader.excel import load_workbook
 from openpyxl.styles import Alignment
 
@@ -121,6 +122,12 @@ def d3_number_to_excel(
 
     if ntype == "%":
         body = f"{body}%"
+
+    if "$" in d3_format and not (currency and currency.get("symbol")):
+        # d3 takes the symbol from D3_FORMAT, and a set currency replaces it
+        symbols = current_app.config["D3_FORMAT"].get("currency", ["$", ""])
+        prefix, suffix = (f'"{text}"' if text else "" for text in symbols)
+        body = f"{prefix}{body}{suffix}"
 
     sign = match.group(3)
     if sign == "+":

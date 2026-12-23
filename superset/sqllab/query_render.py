@@ -62,7 +62,7 @@ class SqlQueryRenderImpl(SqlQueryRender):
         query_model = execution_context.query
         try:
             sql_template_processor = self._sql_template_processor_factory(
-                database=query_model.database, query=query_model
+                query_model.database, None, query_model
             )
             # Macros resolve unqualified table names where the query runs, and
             # partition macros only read the tables the access check covered.
