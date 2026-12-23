@@ -408,9 +408,10 @@ class DatabaseDAO(BaseDAO[Database]):
             )
             return False, []
         connection = cls._get_odps_connection(uri)
-        if connection is None:
+        if connection is None or not access_key:
             logger.warning(
-                "ODPS sqlalchemy_uri did not match the expected pattern; "
+                "ODPS sqlalchemy_uri did not match the expected pattern or the "
+                "access key is missing; "
                 "unable to determine partition info for table %r",
                 table_name,
             )

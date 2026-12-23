@@ -278,6 +278,7 @@ def test_is_odps_partitioned_table_reads_connect_args(
     database = Database(
         database_name="odps",
         sqlalchemy_uri=uri,
+        password="mysecret",  # noqa: S106
         extra=json.dumps({"engine_params": {"connect_args": connect_args}}),
     )
 
@@ -310,6 +311,7 @@ def test_is_odps_partitioned_table_unreadable_extra(extra: str) -> None:
     database = Database(
         database_name="odps",
         sqlalchemy_uri=f"{_ODPS_URI}&project_as_schema=true",
+        password="mysecret",  # noqa: S106
         extra=extra,
     )
 
@@ -464,6 +466,27 @@ def test_is_odps_partitioned_table_incomplete_uri(
 
     assert result == (False, [])
     assert "did not match" in caplog.text
+    mock_odps_class.assert_not_called()
+
+
+def test_is_odps_partitioned_table_missing_access_key(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """A database without an access key makes no ODPS call."""
+    database = MagicMock()
+    database.backend = "odps"
+    database.sqlalchemy_uri = (
+        "odps://mykey@myproject/?endpoint=http://service.odps.test"
+    )
+    database.password = None
+    mock_odps_class = MagicMock()
+
+    with patch("superset.daos.database.ODPS", mock_odps_class):
+        with caplog.at_level(logging.WARNING, logger="superset.daos.database"):
+            result = DatabaseDAO.is_odps_partitioned_table(database, "my_table")
+
+    assert result == (False, [])
+    assert "access key is missing" in caplog.text
     mock_odps_class.assert_not_called()
 
 
