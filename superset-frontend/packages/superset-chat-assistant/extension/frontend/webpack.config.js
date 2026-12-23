@@ -41,10 +41,6 @@ import webpack from 'webpack';
 const { ModuleFederationPlugin } = webpack.container;
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
-const extensionConfig = JSON.parse(
-  fs.readFileSync(path.resolve(__dirname, '../extension.json'), 'utf8'),
-);
-
 const SHIMS = path.resolve(__dirname, 'src/shims');
 const DIST = path.resolve(__dirname, '../dist');
 
@@ -82,7 +78,10 @@ export default (env, argv) => {
       path: watching
         ? path.join(DIST, 'frontend/dist')
         : path.resolve(__dirname, 'dist'),
-      publicPath: `/api/v1/extensions/${extensionConfig.publisher}/${extensionConfig.name}/`,
+      // Chunks load from wherever the host loaded remoteEntry from. A
+      // root-relative path here breaks every chunk request when Superset
+      // is served under a subpath (e.g. `/analytics/`).
+      publicPath: 'auto',
     },
     resolve: {
       extensions: ['.ts', '.tsx', '.js', '.jsx'],
