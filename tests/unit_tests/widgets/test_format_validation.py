@@ -560,3 +560,30 @@ def test_a_saved_unknown_helper_is_kept_until_its_template_changes() -> None:
         registry["echarts"].validate_control_values(renamed, previous_values=saved)
         == []
     )
+
+
+@pytest.mark.parametrize(
+    "source,ignored",
+    [
+        # Drew $1,000,000K: formatNumber takes no scale, so nothing was divided.
+        ("{{formatNumber value '$,.0f' scale=0.001}}K", "scale="),
+        ("{{formatNumber value '$,.0f' 0.001}}K", "a third argument"),
+        ("{{formatDate value '%b %Y' utc=true}}", "utc="),
+        ('{{formatDate value "%b %Y" locale="fr"}}', "locale="),
+        ("{{default value 0 'none'}}", "a third argument"),
+        ("{{formatNumber (default value 0 fallback=1) ',.2f'}}", "fallback="),
+    ],
+)
+def test_an_argument_a_helper_ignores_is_refused(source: str, ignored: str) -> None:
+    """The value would be drawn as if the argument were not there."""
+    errors = registry["echarts"].validate_control_values(axis_props(source))
+    assert [error["loc"] for error in errors] == [AXIS_TEMPLATE]
+    assert ignored in errors[0]["message"]
+
+
+def test_a_refused_format_is_the_one_error_for_its_expression() -> None:
+    errors = registry["echarts"].validate_control_values(
+        axis_props('{{formatDate value "MMM YYYY" literal=true}}')
+    )
+    assert len(errors) == 1
+    assert "%b %Y" in errors[0]["message"]

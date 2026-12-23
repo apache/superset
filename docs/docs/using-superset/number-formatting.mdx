@@ -132,8 +132,11 @@ the helper. Native ECharts time templates such as `{MMM} {yyyy}` are unchanged.
 Templates can call `formatNumber`, `formatDate` and `default`, and the
 Handlebars built-ins (`if`, `unless`, `each`, `with`, `lookup`). A new or
 changed template that calls any other helper is rejected, because it would draw
-the helper's error (`Missing helper: "divide"`) in place of the value. To show
-thousands or millions, use a d3 format that scales, such as
+the helper's error (`Missing helper: "divide"`) in place of the value. A call
+that passes more than its helper reads is rejected too: `formatNumber` and
+`formatDate` take a value and a format, and `default` a value and a fallback,
+so `{{formatNumber value "$,.0f" scale=0.001}}K` would draw `$1,000,000K`. To
+show thousands or millions, use a d3 format that scales, such as
 `{{formatNumber value "$,.3s"}}` for `$1.23M`.
 
 `preview_widget` warns when a literal dollar immediately precedes a helper that

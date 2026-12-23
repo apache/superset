@@ -40,7 +40,10 @@ assists people when migrating to a new version.
   without rewriting templates.
   A changed template that calls a helper other than `formatNumber`,
   `formatDate`, `default` and the Handlebars built-ins is rejected as well: it
-  drew `Missing helper: "…"` in place of the value.
+  drew `Missing helper: "…"` in place of the value. So is a call passing an
+  argument the helper ignores, such as `scale=`: `formatNumber` takes a value
+  and a format, and drew `{{formatNumber value '$,.0f' scale=0.001}}K` as
+  `$1,000,000K`.
 - [47805](https://github.com/apache/superset/pull/47805): An overwrite import
   that changes a database's OAuth2 endpoints (authorization request, token
   request or redirect URI) while leaving the client secret masked is now

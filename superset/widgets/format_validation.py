@@ -58,6 +58,12 @@ TEMPLATE_HELPERS = frozenset({"formatNumber", "formatDate", "default"})
 BUILTIN_HELPERS = frozenset({"if", "unless", "each", "with", "lookup", "log"})
 HELPER_NAME = re.compile(r"[A-Za-z_][\w-]*")
 NAMED_ARGUMENT = re.compile(r"[^=\s]+=")
+# What each registered helper reads; it ignores anything more.
+HELPER_ARGUMENTS = {
+    "formatNumber": "a value and a format",
+    "formatDate": "a value and a format",
+    "default": "a value and a fallback",
+}
 
 
 def format_rules_apply(info: ValidationInfo) -> bool:
@@ -267,6 +273,19 @@ def unknown_helpers(source: str) -> list[str]:
     return names
 
 
+def ignored_arguments(source: str) -> list[tuple[HelperCall, str]]:
+    """Calls to registered helpers passing arguments those helpers never read."""
+    found: list[tuple[HelperCall, str]] = []
+    for call in helper_calls(source):
+        if call.name not in HELPER_ARGUMENTS:
+            continue
+        if call.named:
+            found.append((call, f"{call.named[0]}="))
+        elif call.params > 2:
+            found.append((call, "a third argument"))
+    return found
+
+
 def template_strings(
     value: object, path: tuple[str | int, ...] = ()
 ) -> Iterator[tuple[tuple[str | int, ...], str]]:
@@ -290,8 +309,8 @@ def _error(path: tuple[str | int, ...], message: str) -> InitErrorDetails:
 def validate_template_formats(
     value: str | dict[str, Any], previous: object = MISSING
 ) -> None:
-    """Reject unknown helpers, malformed literal number formats and constant
-    date-helper formats."""
+    """Reject unknown helpers, arguments helpers ignore, malformed literal number
+    formats and constant date-helper formats."""
     templates = [((), value)] if isinstance(value, str) else template_strings(value)
     old: dict[tuple[str | int, ...], object] = (
         {(): previous}
@@ -315,9 +334,11 @@ def validate_template_formats(
                     "number, use a d3 format such as '$,.3s' ($1.23M).",
                 )
             )
+        refused: set[int] = set()
         for argument in format_arguments(source):
             spec = argument.format
             if argument.helper == "formatNumber" and not is_valid_d3_format(spec):
+                refused.add(argument.start)
                 errors.append(
                     _error(
                         path,
@@ -327,6 +348,7 @@ def validate_template_formats(
                     )
                 )
             elif argument.helper == "formatDate" and not is_valid_d3_time_format(spec):
+                refused.add(argument.start)
                 errors.append(
                     _error(
                         path,
@@ -336,6 +358,23 @@ def validate_template_formats(
                         "Put constant text outside formatDate.",
                     )
                 )
+        for call, ignored in ignored_arguments(source):
+            if call.start in refused:
+                continue
+            refused.add(call.start)
+            errors.append(
+                _error(
+                    path,
+                    f"{call.name} takes {HELPER_ARGUMENTS[call.name]}; it ignores "
+                    f"{ignored}, so the value is drawn as if it were not there."
+                    + (
+                        " To show thousands or millions, use a d3 format that "
+                        "scales, such as '$,.3s' ($1.23M)."
+                        if call.name == "formatNumber"
+                        else ""
+                    ),
+                )
+            )
     if errors:
         raise ValidationError.from_exception_data("Widget template formats", errors)
 
