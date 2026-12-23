@@ -3416,6 +3416,37 @@ def test_load_data_is_mutating(engine: str) -> None:
     assert SQLStatement("LOAD DATA INPATH '/tmp/x' INTO TABLE t", engine).is_mutating()
 
 
+def test_bigquery_export_data_is_mutating() -> None:
+    """
+    BigQuery `EXPORT DATA ... AS SELECT` writes the query result to external
+    storage (for example a Cloud Storage bucket the caller controls), so it
+    is a mutating statement even though sqlglot models it as a structured
+    node wrapping a SELECT rather than an opaque command. The tables the
+    inner query reads are extracted for the data-access check, with CTE
+    references resolved to the tables behind them.
+    """
+    statement = SQLStatement(
+        "EXPORT DATA OPTIONS(uri='gs://bucket/*.csv', format='CSV') "
+        "AS SELECT * FROM my_dataset.my_table",
+        "bigquery",
+    )
+    assert statement.is_mutating()
+    assert statement.tables == {Table("my_table", "my_dataset")}
+
+    cte_statement = SQLStatement(
+        "EXPORT DATA OPTIONS(uri='gs://bucket/*.csv') "
+        "AS WITH recent AS (SELECT * FROM my_dataset.my_table) "
+        "SELECT * FROM recent",
+        "bigquery",
+    )
+    assert cte_statement.is_mutating()
+    assert cte_statement.tables == {Table("my_table", "my_dataset")}
+
+    no_query = SQLStatement("EXPORT DATA OPTIONS(uri='gs://bucket/*.csv')", "bigquery")
+    assert no_query.is_mutating()
+    assert no_query.tables == set()
+
+
 def test_import_database_pragma_is_mutating() -> None:
     """
     DuckDB `PRAGMA import_database('<dir>')` replays `EXPORT DATABASE` scripts,
@@ -3983,6 +4014,41 @@ def test_is_mutating_function_names_scoped_to_postgres(engine: str, sql: str) ->
         ("snowflake", "SELECT SYSTEM$ABORT_SESSION(123)"),
         ("snowflake", "SELECT SYSTEM$CANCEL_ALL_QUERIES(123)"),
         ("snowflake", "SELECT system$cancel_query('abc')"),
+        ("snowflake", "SELECT SYSTEM$ABORT_TRANSACTION(123)"),
+        # Task and pipe control.
+        ("snowflake", "SELECT SYSTEM$PIPE_FORCE_RESUME('db.s.p')"),
+        ("snowflake", "SELECT SYSTEM$USER_TASK_CANCEL_ONGOING_EXECUTIONS('t')"),
+        ("snowflake", "SELECT SYSTEM$TASK_DEPENDENTS_ENABLE('db.s.t')"),
+        ("snowflake", "SELECT SYSTEM$CANCEL_TASK_GRAPH(ROOT_NAME => 'db.s.t')"),
+        ("snowflake", "SELECT SYSTEM$CANCEL_TASK_GRAPH(GRAPH_NAME => 'g')"),
+        (
+            "snowflake",
+            "SELECT SYSTEM$SNOWPIPE_STREAMING_UPDATE_CHANNEL_OFFSET_TOKEN("
+            "'db.s.t', 'c', 'tok')",
+        ),
+        ("snowflake", "SELECT SYSTEM$PIPE_REBINDING_WITH_NOTIFICATION_CHANNEL('p')"),
+        ("snowflake", "SELECT SYSTEM$INGEST_REBIND_PIPE('p')"),
+        ("snowflake", "SELECT SYSTEM$CONVERT_PIPES_SQS_TO_SNS('b', 'arn')"),
+        # Log, trace and event writes.
+        ("snowflake", "SELECT SYSTEM$LOG('info', 'm')"),
+        ("snowflake", "SELECT SYSTEM$LOG_TRACE('m')"),
+        ("snowflake", "SELECT SYSTEM$LOG_DEBUG('m')"),
+        ("snowflake", "SELECT SYSTEM$LOG_INFO('m')"),
+        ("snowflake", "SELECT SYSTEM$LOG_WARN('m')"),
+        ("snowflake", "SELECT SYSTEM$LOG_ERROR('m')"),
+        ("snowflake", "SELECT SYSTEM$LOG_FATAL('m')"),
+        ("snowflake", "SELECT SYSTEM$ADD_EVENT('e')"),
+        ("snowflake", "SELECT SYSTEM$SET_RETURN_VALUE('v')"),
+        ("snowflake", "SELECT SYSTEM$SET_SPAN_ATTRIBUTES(OBJECT_CONSTRUCT('k', 1))"),
+        ("snowflake", "SELECT SYSTEM$REPORT_HEALTH_STATUS('OK')"),
+        ("snowflake", "SELECT SYSTEM$CREATE_BILLING_EVENT('c', '', 0, 0, 1, '', '')"),
+        ("snowflake", "SELECT SYSTEM$CREATE_BILLING_EVENTS('[]')"),
+        # Application references.
+        ("snowflake", "SELECT SYSTEM$ADD_REFERENCE('r', 'x')"),
+        ("snowflake", "SELECT SYSTEM$REMOVE_REFERENCE('r', 'x')"),
+        ("snowflake", "SELECT SYSTEM$REMOVE_ALL_REFERENCES('r')"),
+        ("snowflake", "SELECT SYSTEM$SET_REFERENCE('r', 'x')"),
+        ("snowflake", "SELECT a, system$log_info('m') FROM t"),
         # Sequence advance.
         ("snowflake", "SELECT s.nextval"),
         ("snowflake", "SELECT seq1.NEXTVAL, a FROM t"),
@@ -4134,6 +4200,9 @@ def test_snowflake_nextval_column_subquery_defined_elsewhere(
         ("postgresql", "SELECT get_lock('x', 0)"),
         ("snowflake", "SELECT SYSTEM$LAST_CHANGE_COMMIT_TIME('t')"),
         ("snowflake", "SELECT SYSTEM$TYPEOF(1)"),
+        ("snowflake", "SELECT SYSTEM$STREAM_HAS_DATA('s')"),
+        ("snowflake", "SELECT SYSTEM$WAIT(1)"),
+        ("snowflake", "SELECT SYSTEM$GET_ALL_REFERENCES('r')"),
         ("snowflake", "SELECT a FROM t"),
         ("snowflake", "SELECT nextval FROM t"),
         ("snowflake", 'SELECT t."nextval" FROM (SELECT 1 AS "nextval") t'),
@@ -7796,6 +7865,36 @@ def test_sanitize_clause(sql: str, expected: str | Exception, engine: str) -> No
     else:
         with pytest.raises(expected):
             sanitize_clause(sql, engine)
+
+
+def test_sanitize_clause_wraps_bare_tokenizer_exceptions(
+    mocker: MockerFixture,
+) -> None:
+    """
+    Regression test for a 500: some dialect tokenizers (e.g.
+    Athena's, composed from Trino's and Hive's) can raise bare exceptions
+    like ``NameError`` instead of a ``SqlglotError`` subclass. Those must be
+    wrapped into ``QueryClauseValidationException`` rather than propagating
+    as an unhandled 500 out of ``ChartDataRestApi.data``.
+
+    Only the comment normalizer's tokenizer is broken here: parsing the clause
+    first has to succeed for the normalizer to be reached at all.
+    """
+    real_init = _CommentNormalizer.__init__
+
+    def broken_init(self: _CommentNormalizer, *args: Any, **kwargs: Any) -> None:
+        # Build the normalizer for real, then break only its lexer, so the
+        # initial parse of the clause is untouched.
+        mocker.patch.object(
+            Dialect.get_or_raise(args[2]).__class__,
+            "tokenize",
+            side_effect=NameError("name '_TrinoTokenizer' is not defined"),
+        )
+        real_init(self, *args, **kwargs)
+
+    mocker.patch.object(_CommentNormalizer, "__init__", broken_init)
+    with pytest.raises(QueryClauseValidationException):
+        sanitize_clause("1 = 1", "trino")
 
 
 @pytest.mark.parametrize(

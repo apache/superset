@@ -251,7 +251,7 @@ The server responded with: missing scope: channels:read"""
         """An expired/revoked/inactive bot token is an expected multi-tenant
         config state that is already handled end-to-end (re-raised as a
         ``SupersetException`` and turned into a 422), so it should be logged
-        at WARNING, not ERROR, to avoid polluting Sentry."""
+        at WARNING, not ERROR, to avoid polluting error monitoring."""
         from superset.exceptions import SupersetException
 
         mock_client = mocker.Mock()
@@ -275,7 +275,7 @@ The server responded with: missing scope: channels:read"""
     ):
         """Rate limits and Slack server/API errors are actionable outages, not
         the expected auth-noise condition — they must keep ERROR-level logging
-        with a traceback so they still generate a Sentry event."""
+        with a traceback so they still generate an error-monitoring event."""
         from superset.exceptions import SupersetException
 
         mock_client = mocker.Mock()

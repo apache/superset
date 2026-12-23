@@ -2023,8 +2023,10 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
         }
     )
 
-    # Functions that take or release locks shared with other sessions, or
-    # cancel other sessions' queries, per dialect (the PostgreSQL ones are in
+    # Functions that change server-side state when selected: they take or
+    # release locks shared with other sessions, cancel queries or transactions,
+    # control tasks and pipes, write log, trace or event records, or change
+    # references, per dialect (the PostgreSQL ones are in
     # _MUTATING_FUNCTION_NAMES). Names are uppercased for comparison.
     _DIALECT_MUTATING_FUNCTION_NAMES: dict[Dialects, frozenset[str]] = {
         Dialects.MYSQL: frozenset({"GET_LOCK", "RELEASE_LOCK", "RELEASE_ALL_LOCKS"}),
@@ -2033,6 +2035,35 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
                 "SYSTEM$CANCEL_QUERY",
                 "SYSTEM$ABORT_SESSION",
                 "SYSTEM$CANCEL_ALL_QUERIES",
+                "SYSTEM$ABORT_TRANSACTION",
+                # Task and pipe control.
+                "SYSTEM$PIPE_FORCE_RESUME",
+                "SYSTEM$USER_TASK_CANCEL_ONGOING_EXECUTIONS",
+                "SYSTEM$TASK_DEPENDENTS_ENABLE",
+                "SYSTEM$CANCEL_TASK_GRAPH",
+                "SYSTEM$SNOWPIPE_STREAMING_UPDATE_CHANNEL_OFFSET_TOKEN",
+                "SYSTEM$PIPE_REBINDING_WITH_NOTIFICATION_CHANNEL",
+                "SYSTEM$INGEST_REBIND_PIPE",
+                "SYSTEM$CONVERT_PIPES_SQS_TO_SNS",
+                # Log, trace and event writes.
+                "SYSTEM$LOG",
+                "SYSTEM$LOG_TRACE",
+                "SYSTEM$LOG_DEBUG",
+                "SYSTEM$LOG_INFO",
+                "SYSTEM$LOG_WARN",
+                "SYSTEM$LOG_ERROR",
+                "SYSTEM$LOG_FATAL",
+                "SYSTEM$ADD_EVENT",
+                "SYSTEM$SET_RETURN_VALUE",
+                "SYSTEM$SET_SPAN_ATTRIBUTES",
+                "SYSTEM$REPORT_HEALTH_STATUS",
+                "SYSTEM$CREATE_BILLING_EVENT",
+                "SYSTEM$CREATE_BILLING_EVENTS",
+                # Native app references.
+                "SYSTEM$ADD_REFERENCE",
+                "SYSTEM$REMOVE_REFERENCE",
+                "SYSTEM$REMOVE_ALL_REFERENCES",
+                "SYSTEM$SET_REFERENCE",
                 # `TABLE(GETNEXTVAL(seq))` advances the sequence.
                 "GETNEXTVAL",
             }
@@ -2915,6 +2946,12 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
             # from a file. Structured as its own node, so the exp.Command
             # fallback below never sees it.
             exp.LoadData,
+            # BigQuery `EXPORT DATA ... AS SELECT` writes the query result to
+            # external storage (for example a Cloud Storage bucket). sqlglot
+            # models it as a structured node wrapping the SELECT, so the
+            # "EXPORT" entry in _MUTATING_COMMAND_NAMES below, which only
+            # fires for the opaque exp.Command fallback, never sees it.
+            exp.Export,
             # Snowflake `UNDROP TABLE/SCHEMA/DATABASE` restores a dropped
             # object. Structured on Snowflake, so the exp.Command fallback
             # never sees it there.
@@ -3031,8 +3068,8 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
         ):
             return True
 
-        # The same walk for the MySQL and Snowflake functions that take locks
-        # or end other sessions' queries, gated on their own dialects.
+        # The same walk for the MySQL and Snowflake functions that change
+        # server-side state, gated on their own dialects.
         if (
             dialect_functions := self._DIALECT_MUTATING_FUNCTION_NAMES.get(
                 self._dialect
@@ -5328,6 +5365,14 @@ def _find_table_sources(
         # target table but builds no SELECT scope for scope traversal to walk,
         # so the target table is read directly off the node.
         return list(statement.find_all(exp.Table))
+    if isinstance(statement, exp.Export):
+        # BigQuery `EXPORT DATA ... AS SELECT` wraps the query it reads in
+        # the export node, and scope traversal builds no scope for the
+        # wrapper, so the tables are read from the inner query instead.
+        inner = statement.this
+        if isinstance(inner, exp.Expression):
+            return _find_table_sources(inner, dialect, cte_forward_references)
+        return []
     if isinstance(statement, exp.Command):
         # Commands, like `SHOW COLUMNS FROM foo`, have to be converted into a
         # `SELECT` statetement in order to extract tables.
@@ -5453,10 +5498,10 @@ def count_referenced_tables(statement: str, dialect: Dialects | str | None) -> i
         parsed = sqlglot.parse_one(statement, dialect=dialect)
         if isinstance(parsed, exp.Show):
             return len(_find_show_statement_tables(parsed))
-        if isinstance(parsed, (exp.Describe, exp.Command)):
-            # Neither has join semantics for a per-table row cap to interact
-            # with, so the plain (unweighted) extraction already used for
-            # permissioning is fine here too.
+        if isinstance(parsed, (exp.Describe, exp.Command, exp.Export)):
+            # None of these has join semantics for a per-table row cap to
+            # interact with, so the plain (unweighted) extraction already
+            # used for permissioning is fine here too.
             return len(_find_table_sources(parsed, dialect))
         return _count_weighted_table_references(parsed)
     except Exception:  # pylint: disable=broad-except
@@ -6154,6 +6199,13 @@ class _CommentNormalizer:
         try:
             tokens = self._lexer.tokenize(self._prefix + text)
         except SqlglotError as ex:
+            raise _CommentRewriteError("text does not tokenize") from ex
+        except Exception as ex:
+            # Some dialect tokenizers (e.g. Athena's, which composes Trino's
+            # and Hive's) raise bare exceptions like NameError on malformed
+            # module state instead of a SqlglotError subclass, which would
+            # otherwise propagate as an unhandled 500 (see sanitize_clause's
+            # docstring for why this path is reached at all).
             raise _CommentRewriteError("text does not tokenize") from ex
         carried: list[str] = []
         if self._prefix:
