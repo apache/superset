@@ -51,6 +51,7 @@ from superset.connectors.sqla.models import (
 )
 from superset.daos.datasource import Datasource, DatasourceDAO
 from superset.daos.exceptions import DatasourceNotFound, DatasourceValueIsIncorrect
+from superset.dashboards.filter_scope import CHART_KEY_RE
 from superset.explorables.capabilities import (
     declared_capabilities,
     ExplorableCapabilities,
@@ -364,8 +365,19 @@ def _drop_charts_from_scope(container: Any, chart_ids: set[str]) -> None:
     if "chartsInScope" in container:
         container["chartsInScope"] = _without_ids(container["chartsInScope"], chart_ids)
     scope = container.get("scope")
-    if isinstance(scope, dict) and "excluded" in scope:
+    if not isinstance(scope, dict):
+        return
+    if "excluded" in scope:
         scope["excluded"] = _without_ids(scope["excluded"], chart_ids)
+    # deck.gl layers are selected by ``chart-<id>-layer-<n>`` keys
+    selected_layers = scope.get("selectedLayers")
+    if isinstance(selected_layers, (list, dict)):
+        layer_keys = {
+            str(key)
+            for key in selected_layers
+            if (match := CHART_KEY_RE.match(str(key))) and match.group(1) in chart_ids
+        }
+        scope["selectedLayers"] = _without_ids(selected_layers, layer_keys)
 
 
 def _drop_charts_from_position(position_json: str, chart_ids: set[str]) -> str:
@@ -427,8 +439,9 @@ def _drop_charts_from_metadata(metadata: dict[str, Any], chart_ids: set[str]) ->
         if isinstance(chart_configuration, dict):
             _drop_charts_from_scope(chart_configuration.get("crossFilters"), chart_ids)
     _drop_charts_from_scope(metadata.get("global_chart_configuration"), chart_ids)
-    for native_filter in metadata.get("native_filter_configuration") or []:
-        _drop_charts_from_scope(native_filter, chart_ids)
+    for key in ("native_filter_configuration", "chart_customization_config"):
+        for item in metadata.get(key) or []:
+            _drop_charts_from_scope(item, chart_ids)
 
 
 def _drop_skipped_references(

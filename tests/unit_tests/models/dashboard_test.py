@@ -1145,6 +1145,7 @@ def test_export_dashboards_drops_references_to_skipped_chart(
         },
     }
     both = [kept.id, orphan.id]
+    layer_keys = [f"chart-{kept.id}-layer-0", f"chart-{orphan.id}-layer-0"]
     metadata = {
         "expanded_slices": {str(kept.id): True, str(orphan.id): True},
         "timed_refresh_immune_slices": both,
@@ -1173,7 +1174,23 @@ def test_export_dashboards_drops_references_to_skipped_chart(
             {
                 "id": "NATIVE_FILTER-1",
                 "targets": [{}],
-                "scope": {"rootPath": ["ROOT_ID"], "excluded": both},
+                "scope": {
+                    "rootPath": ["ROOT_ID"],
+                    "excluded": both,
+                    "selectedLayers": layer_keys,
+                },
+                "chartsInScope": both,
+            }
+        ],
+        "chart_customization_config": [
+            {
+                "id": "CHART_CUSTOMIZATION-1",
+                "targets": [{}],
+                "scope": {
+                    "rootPath": ["ROOT_ID"],
+                    "excluded": both,
+                    "selectedLayers": dict.fromkeys(layer_keys, True),
+                },
                 "chartsInScope": both,
             }
         ],
@@ -1221,7 +1238,14 @@ def test_export_dashboards_drops_references_to_skipped_chart(
     }
     (native_filter,) = exported_metadata["native_filter_configuration"]
     assert native_filter["scope"]["excluded"] == [kept.id]
+    assert native_filter["scope"]["selectedLayers"] == [f"chart-{kept.id}-layer-0"]
     assert native_filter["chartsInScope"] == [kept.id]
+    (display_control,) = exported_metadata["chart_customization_config"]
+    assert display_control["scope"]["excluded"] == [kept.id]
+    assert display_control["scope"]["selectedLayers"] == {
+        f"chart-{kept.id}-layer-0": True
+    }
+    assert display_control["chartsInScope"] == [kept.id]
     # only the exported copy changes
     assert (dashboard.position_json, dashboard.json_metadata) == stored
     assert not session.is_modified(dashboard)
