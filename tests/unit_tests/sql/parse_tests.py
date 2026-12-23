@@ -2965,6 +2965,348 @@ def test_has_mutation_tsql_reads(sql: str) -> None:
     assert not SQLScript(sql, "mssql").has_mutation()
 
 
+@pytest.mark.parametrize(
+    "engine, sql",
+    [
+        pytest.param(
+            "mssql", "SET NOCOUNT ON UPDATE scratch_t SET a = 1", id="tsql_batch_case_1"
+        ),
+        pytest.param(
+            "sybase",
+            "SET NOCOUNT ON UPDATE scratch_t SET a = 1",
+            id="tsql_batch_case_2",
+        ),
+        pytest.param(
+            "mssql", "SET NOCOUNT ON\nDELETE scratch_t", id="tsql_batch_case_3"
+        ),
+        pytest.param(
+            "sybase",
+            "SET ROWCOUNT 0 INSERT scratch_t VALUES (1)",
+            id="tsql_batch_case_4",
+        ),
+        pytest.param(
+            "mssql",
+            "SET NOCOUNT ON SELECT a INTO scratch_u FROM scratch_t",
+            id="tsql_batch_case_5",
+        ),
+        pytest.param(
+            "sybase",
+            "SET NOCOUNT ON SELECT a INTO scratch_u FROM scratch_t",
+            id="tsql_batch_case_6",
+        ),
+        pytest.param(
+            "mssql", "DECLARE @x INT UPDATE scratch_t SET a = 1", id="tsql_batch_case_7"
+        ),
+        pytest.param(
+            "mssql", "PRINT 'x' UPDATE scratch_t SET a = 1", id="tsql_batch_case_8"
+        ),
+        pytest.param(
+            "mssql", "BEGIN UPDATE scratch_t SET a = 1 END", id="tsql_batch_case_9"
+        ),
+        pytest.param(
+            "mssql",
+            "BEGIN TRY DELETE FROM scratch_t END TRY BEGIN CATCH END CATCH",
+            id="tsql_batch_case_10",
+        ),
+        pytest.param(
+            "sybase", "IF 1 = 1 UPDATE scratch_t SET a = 1", id="tsql_batch_case_11"
+        ),
+        pytest.param(
+            "sybase",
+            "IF 1 = 1 SELECT 1 ELSE DELETE FROM scratch_t",
+            id="tsql_batch_case_12",
+        ),
+        pytest.param(
+            "mssql",
+            "IF EXISTS (SELECT 1) DELETE FROM scratch_t",
+            id="tsql_batch_case_13",
+        ),
+        pytest.param(
+            "sybase",
+            "IF EXISTS (SELECT 1) DELETE FROM scratch_t",
+            id="tsql_batch_case_14",
+        ),
+        pytest.param(
+            "mssql", "WHILE 1 = 0 DELETE FROM scratch_t", id="tsql_batch_case_15"
+        ),
+        pytest.param(
+            "sybase",
+            "SELECT a INTO scratch_u FROM scratch_t",
+            id="tsql_batch_case_16",
+        ),
+        pytest.param("mssql", "CHECKPOINT", id="tsql_batch_case_17"),
+        pytest.param("sybase", "CHECKPOINT", id="tsql_batch_case_18"),
+        pytest.param("mssql", "RECONFIGURE", id="tsql_batch_case_19"),
+        pytest.param("mssql", "SHUTDOWN", id="tsql_batch_case_20"),
+        pytest.param("sybase", "SHUTDOWN", id="tsql_batch_case_21"),
+        pytest.param("mssql", "DBCC CHECKDB", id="tsql_batch_case_22"),
+        pytest.param("mssql", "UPDATE STATISTICS scratch_t", id="tsql_batch_case_23"),
+        pytest.param("mssql", "scratch_proc", id="tsql_batch_case_24"),
+        pytest.param("sybase", "dbo.scratch_proc", id="tsql_batch_case_25"),
+        pytest.param(
+            "mssql", "SELECT 1 DELETE FROM scratch_t", id="tsql_batch_case_26"
+        ),
+        pytest.param(
+            "sybase", "SELECT N'x' DELETE FROM scratch_t", id="tsql_batch_case_27"
+        ),
+        pytest.param("mssql", "SELECT 1 COMMIT", id="tsql_batch_case_28"),
+        pytest.param("sybase", "SET PROXY scratch_user", id="tsql_batch_case_29"),
+        pytest.param(
+            "sybase",
+            "SET SESSION AUTHORIZATION 'scratch_user'",
+            id="tsql_batch_case_30",
+        ),
+        pytest.param(
+            "mssql",
+            "SET SESSION AUTHORIZATION 'scratch_user'",
+            id="tsql_batch_case_31",
+        ),
+        pytest.param("sybase", "SET ROLE scratch_role ON", id="tsql_batch_case_32"),
+        pytest.param(
+            "mssql",
+            "SET NOCOUNT ON DISABLE TRIGGER ALL ON scratch_t",
+            id="tsql_batch_case_33",
+        ),
+        pytest.param(
+            "sybase",
+            "SET NOCOUNT ON REORG REBUILD scratch_t",
+            id="tsql_batch_case_34",
+        ),
+        pytest.param(
+            "sybase",
+            "SET CHAINED OFF ONLINE DATABASE scratch_db",
+            id="tsql_batch_case_35",
+        ),
+        pytest.param(
+            "mssql",
+            "DECLARE @h UNIQUEIDENTIFIER SEND ON CONVERSATION @h",
+            id="tsql_batch_case_36",
+        ),
+        pytest.param(
+            "mssql",
+            "SET NOCOUNT ON RECEIVE TOP (1) * FROM scratch_q",
+            id="tsql_batch_case_37",
+        ),
+        pytest.param(
+            "mssql",
+            "DECLARE @ INT SELECT @ DELETE FROM scratch_t",
+            id="tsql_batch_sigil_separated_from_name",
+        ),
+        pytest.param(
+            "mssql",
+            "SELECT a FROM scratch_t\x01DELETE\x01FROM\x01scratch_u",
+            id="tsql_batch_control_character_separators",
+        ),
+        pytest.param(
+            "mssql",
+            "SET NOCOUNT ON DELETE\x01FROM scratch_t",
+            id="tsql_batch_command_head_control_character_separators",
+        ),
+        pytest.param(
+            "mssql",
+            "SET NOCOUNT ON REVERT",
+            id="tsql_batch_command_head_followed_by_revert",
+        ),
+        pytest.param(
+            "mssql",
+            "SET NOCOUNT ON -- x\nDELETE FROM scratch_t",
+            id="tsql_batch_command_head_line_comment_mssql",
+        ),
+        pytest.param(
+            "sybase",
+            "SET NOCOUNT ON -- x\nDELETE FROM scratch_t",
+            id="tsql_batch_command_head_line_comment_sybase",
+        ),
+        pytest.param(
+            "mssql",
+            "SET NOCOUNT ON\r\n-- c\r\nDELETE FROM scratch_t",
+            id="tsql_batch_command_head_line_comment_crlf_mssql",
+        ),
+        pytest.param(
+            "sybase",
+            "SET NOCOUNT ON\r\n-- c\r\nDELETE FROM scratch_t",
+            id="tsql_batch_command_head_line_comment_crlf_sybase",
+        ),
+        pytest.param(
+            "mssql",
+            "SET NOCOUNT ON\nSELECT 1 AS enable\nDELETE FROM scratch_t",
+            id="tsql_batch_explicit_alias_then_write",
+        ),
+        pytest.param(
+            "mssql",
+            "SET NOCOUNT ON\n" + "SELECT 1 AS a\n" * 300 + "DELETE FROM scratch_t",
+            id="tsql_batch_long_batch_then_write",
+        ),
+        # A top-level expression that is not a bare name or alias.
+        pytest.param("mssql", "GETDATE()", id="tsql_batch_top_level_expression"),
+    ],
+)
+def test_has_mutation_tsql_batch(engine: str, sql: str) -> None:
+    """
+    Transact-SQL runs every statement of a batch without a terminator between
+    them, so a write that follows another statement, or a bare command or
+    procedure name, is classified as mutating.
+    """
+    assert SQLScript(sql, engine).has_mutation()
+
+
+@pytest.mark.parametrize("engine", ["mssql", "sybase"])
+@pytest.mark.parametrize(
+    "sql",
+    [
+        pytest.param("SELECT a FROM scratch_t", id="tsql_batch_read_1"),
+        pytest.param("SET NOCOUNT ON", id="tsql_batch_read_2"),
+        pytest.param(
+            "SET ANSI_NULLS ON SELECT a FROM scratch_t", id="tsql_batch_read_3"
+        ),
+        pytest.param("OPEN c", id="tsql_batch_read_4"),
+        pytest.param("CLOSE c", id="tsql_batch_read_5"),
+        pytest.param("DEALLOCATE c", id="tsql_batch_read_6"),
+        pytest.param("FETCH NEXT FROM c INTO @v", id="tsql_batch_read_7"),
+        pytest.param(
+            "SELECT 'UPDATE scratch_t SET a = 1' AS s", id="tsql_batch_read_8"
+        ),
+        pytest.param("SELECT @x = a FROM scratch_t", id="tsql_batch_read_9"),
+        pytest.param("SELECT 1 AS sp_configure", id="tsql_batch_read_10"),
+        pytest.param(
+            "WITH c AS (SELECT 1 AS a) SELECT a FROM c", id="tsql_batch_read_11"
+        ),
+        pytest.param("SELECT a FROM scratch_t WITH (NOLOCK)", id="tsql_batch_read_12"),
+        pytest.param("SELECT s.update FROM scratch_t AS s", id="tsql_batch_read_13"),
+        pytest.param(
+            "SELECT inserted_at, deleted FROM scratch_t", id="tsql_batch_read_14"
+        ),
+        pytest.param(
+            "SELECT DATEADD(day, 1, a) FROM scratch_t", id="tsql_batch_read_15"
+        ),
+        pytest.param(
+            "SELECT send, receive, reorg FROM scratch_t", id="tsql_batch_read_16"
+        ),
+        pytest.param("SET ROWCOUNT 1", id="tsql_batch_read_17"),
+        pytest.param(
+            "SET NOCOUNT ON\nSELECT 1 AS enable", id="tsql_batch_read_explicit_alias"
+        ),
+        pytest.param(
+            "SET NOCOUNT ON\n" + "SELECT 1 AS a\n" * 300,
+            id="tsql_batch_read_long_batch",
+        ),
+    ],
+)
+def test_has_mutation_tsql_batch_reads(engine: str, sql: str) -> None:
+    """Reads, cursor statements and keywords used as names stay non-mutating."""
+    assert not SQLScript(sql, engine).has_mutation()
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        pytest.param("DECLARE @x INT", id="tsql_batch_read_mssql_1"),
+        pytest.param("PRINT 'x'", id="tsql_batch_read_mssql_2"),
+        pytest.param("BEGIN SELECT 1 END", id="tsql_batch_read_mssql_3"),
+        pytest.param(
+            "DECLARE c CURSOR FOR SELECT a FROM scratch_t FOR UPDATE",
+            id="tsql_batch_read_mssql_4",
+        ),
+        pytest.param(
+            "SELECT a FROM scratch_t OPTION (MERGE JOIN)",
+            id="tsql_batch_read_mssql_5",
+        ),
+        pytest.param(
+            "SELECT 1 AS [update], s.[delete] FROM scratch_t AS s",
+            id="tsql_batch_read_mssql_6",
+        ),
+    ],
+)
+def test_has_mutation_tsql_batch_reads_mssql(sql: str) -> None:
+    """SQL Server-only read forms stay non-mutating."""
+    assert not SQLScript(sql, "mssql").has_mutation()
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        pytest.param(
+            "SET NOCOUNT ON\nRAISERROR ('audit', 16, 1) WITH LOG",
+            id="tsql_raiserror_log_after_set",
+        ),
+        pytest.param(
+            "BEGIN\nSET NOCOUNT ON\nRAISERROR ('audit', 16, 1) WITH LOG\nEND",
+            id="tsql_raiserror_log_in_block",
+        ),
+        pytest.param(
+            "SET NOCOUNT ON\nRAISERROR (N'a %s', 16, 1, @x) WITH NOWAIT, LOG",
+            id="tsql_raiserror_log_in_option_list",
+        ),
+        pytest.param(
+            "SET NOCOUNT ON\nraiserror ('audit', 16, 1) with log",
+            id="tsql_raiserror_log_lower_case",
+        ),
+        pytest.param(
+            "SET NOCOUNT ON\nRAISERROR ('a %d', 16, 1, LEN('x')) WITH LOG",
+            id="tsql_raiserror_log_nested_parens",
+        ),
+    ],
+)
+def test_has_mutation_tsql_raiserror_with_log(sql: str) -> None:
+    """`RAISERROR ... WITH LOG` writes the message to the server's error log."""
+    assert SQLScript(sql, "mssql").has_mutation()
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        pytest.param(
+            "SET NOCOUNT ON\nRAISERROR ('audit', 16, 1)",
+            id="tsql_raiserror_no_options",
+        ),
+        pytest.param(
+            "SET NOCOUNT ON\nRAISERROR ('audit', 16, 1) WITH NOWAIT",
+            id="tsql_raiserror_nowait",
+        ),
+        pytest.param(
+            "SET NOCOUNT ON\nRAISERROR ('WITH LOG', 16, 1)",
+            id="tsql_raiserror_log_in_message",
+        ),
+        pytest.param(
+            "SET NOCOUNT ON\nRAISERROR ('audit', 16, 1) WITH NOWAIT\nSELECT 1 AS log",
+            id="tsql_raiserror_option_list_ends",
+        ),
+        pytest.param(
+            "SET NOCOUNT ON\nRAISERROR ('audit', 16, 1) WITH NOWAIT,",
+            id="tsql_raiserror_trailing_comma",
+        ),
+        pytest.param(
+            "SET NOCOUNT ON\nRAISERROR 50000 'log'",
+            id="tsql_raiserror_without_argument_list",
+        ),
+        pytest.param(
+            "SET NOCOUNT ON\nRAISERROR ('audit', 16, 1",
+            id="tsql_raiserror_unclosed_argument_list",
+        ),
+    ],
+)
+def test_has_mutation_tsql_raiserror_without_log(sql: str) -> None:
+    """`RAISERROR` without the `LOG` option only returns a message."""
+    assert not SQLScript(sql, "mssql").has_mutation()
+
+
+def test_has_mutation_tsql_call_after_unbalanced_paren() -> None:
+    """An unmatched `)` is no `TOP` operand and doesn't hide the `CALL` after it."""
+    assert SQLScript("SET NOCOUNT ON SELECT a) CALL p", "mssql").has_mutation()
+
+
+def test_has_mutation_tsql_set_list_ends_after_comma() -> None:
+    """An option list that ends on a comma names no session-mode option."""
+    assert not SQLScript("SET NOCOUNT ON SET NOCOUNT,", "mssql").has_mutation()
+
+
+def test_tsql_before_top_operand_edges() -> None:
+    """No operand ends before the first token or at an unbalanced `)`."""
+    tokens = [Token(TokenType.VAR, "CALL"), Token(TokenType.R_PAREN, ")")]
+    assert SQLStatement._tsql_before_top_operand(tokens, -1) == -1
+    assert SQLStatement._tsql_before_top_operand(tokens, 1) == -1
+
+
 @pytest.mark.parametrize("engine", ["mysql", "sqlite"])
 def test_is_mutating_replace_function_is_read(engine: str) -> None:
     """The REPLACE() string function inside a SELECT is a read; only the
@@ -3072,6 +3414,37 @@ def test_load_data_is_mutating(engine: str) -> None:
     the classifier recognizes it as a table-writing statement directly.
     """
     assert SQLStatement("LOAD DATA INPATH '/tmp/x' INTO TABLE t", engine).is_mutating()
+
+
+def test_bigquery_export_data_is_mutating() -> None:
+    """
+    BigQuery `EXPORT DATA ... AS SELECT` writes the query result to external
+    storage (for example a Cloud Storage bucket the caller controls), so it
+    is a mutating statement even though sqlglot models it as a structured
+    node wrapping a SELECT rather than an opaque command. The tables the
+    inner query reads are extracted for the data-access check, with CTE
+    references resolved to the tables behind them.
+    """
+    statement = SQLStatement(
+        "EXPORT DATA OPTIONS(uri='gs://bucket/*.csv', format='CSV') "
+        "AS SELECT * FROM my_dataset.my_table",
+        "bigquery",
+    )
+    assert statement.is_mutating()
+    assert statement.tables == {Table("my_table", "my_dataset")}
+
+    cte_statement = SQLStatement(
+        "EXPORT DATA OPTIONS(uri='gs://bucket/*.csv') "
+        "AS WITH recent AS (SELECT * FROM my_dataset.my_table) "
+        "SELECT * FROM recent",
+        "bigquery",
+    )
+    assert cte_statement.is_mutating()
+    assert cte_statement.tables == {Table("my_table", "my_dataset")}
+
+    no_query = SQLStatement("EXPORT DATA OPTIONS(uri='gs://bucket/*.csv')", "bigquery")
+    assert no_query.is_mutating()
+    assert no_query.tables == set()
 
 
 def test_import_database_pragma_is_mutating() -> None:
@@ -3434,6 +3807,156 @@ def test_is_mutating_select_into_ctas_dialects(engine: str, sql: str) -> None:
     assert SQLStatement(sql, engine).is_mutating() is True
 
 
+_TSQL_SESSION_WRITES = [
+    # Database context switch.
+    "USE master",
+    "USE [master]",
+    "SET NOCOUNT ON USE master",
+    "SET NOCOUNT ON USE [plan]",
+    "SET NOCOUNT ON USE hint",
+    # Transaction control.
+    "BEGIN TRAN",
+    "BEGIN TRANSACTION",
+    "BEGIN TRAN t1",
+    "BEGIN DISTRIBUTED TRANSACTION",
+    "ROLLBACK",
+    "ROLLBACK TRAN",
+    "ROLLBACK TRANSACTION sp1",
+    "ROLLBACK WORK",
+    "SET NOCOUNT ON BEGIN TRAN",
+    "SET NOCOUNT ON ROLLBACK TRAN",
+    # Session modes.
+    "SET IDENTITY_INSERT t ON",
+    "SET IMPLICIT_TRANSACTIONS ON",
+    "SET NOEXEC ON",
+    "SET CHAINED ON",
+    "SET NOCOUNT ON SET IDENTITY_INSERT t ON",
+    "SET NOCOUNT ON SET NOCOUNT, IMPLICIT_TRANSACTIONS ON",
+    "SET NOCOUNT ON SET NOCOUNT, NOEXEC ON",
+    "SET ANSI_DEFAULTS ON",
+    # Procedure calls after a command head.
+    "SET NOCOUNT ON CALL p()",
+    "SET NOCOUNT ON\nCALL p()",
+    "SET NOCOUNT ON {call p}",
+    "DECLARE @x INT CALL p()",
+    "SET NOCOUNT ON SELECT a FROM t WHERE a IN (1) CALL p",
+    "SET NOCOUNT ON SELECT TOP (1) a FROM t WHERE a IN (1) CALL p",
+    "SET NOCOUNT ON SELECT a FROM t WHERE a > 5 CALL p",
+    "SET NOCOUNT ON SELECT a FROM t WHERE a > ALL (SELECT 1) CALL p",
+    "SET NOCOUNT ON SELECT 1 UNION ALL SELECT 2 CALL p",
+    "SET NOCOUNT ON SELECT a FROM t ORDER BY a OFFSET 5 ROWS CALL p",
+    # A literal spelled like a keyword does not make the next word a name.
+    "SET NOCOUNT ON PRINT 'as' CALL p",
+    "SET NOCOUNT ON PRINT 'select' CALL p",
+    # Statements whose leading word is not reserved, at a statement head.
+    "SET NOCOUNT ON SEND ON CONVERSATION @h MESSAGE TYPE m",
+    "DECLARE @h UNIQUEIDENTIFIER SEND ON CONVERSATION @h",
+    "SET NOCOUNT ON RECEIVE TOP (1) * FROM q",
+    "SET NOCOUNT ON\nRECEIVE TOP (1) * FROM q",
+    "SET NOCOUNT ON SELECT 1 AS a RECEIVE TOP (1) * FROM q",
+    "SET NOCOUNT ON SELECT a FROM t RENAME OBJECT t TO u",
+    "SET NOCOUNT ON SELECT a FROM t WHERE a IN (1) SEND ON CONVERSATION @h",
+    "SET NOCOUNT ON SELECT TOP (1) a FROM t WHERE a IN (1) REORG REBUILD t",
+    "SET NOCOUNT ON SELECT 1 UNION ALL SELECT 2 RENAME OBJECT t TO u",
+    "SET NOCOUNT ON PRINT 'as' RECEIVE TOP (1) * FROM q",
+    "SET NOCOUNT ON PRINT 'select' SEND ON CONVERSATION @h",
+    "SET NOCOUNT ON PRINT ',' RENAME OBJECT t TO u",
+    "SET NOCOUNT ON SELECT 1 AS a DISABLE TRIGGER ALL ON t",
+    # Sequence advance.
+    "SELECT NEXT VALUE FOR s",
+    "SELECT NEXT VALUE FOR dbo.s AS id",
+    "SET NOCOUNT ON SELECT NEXT VALUE FOR s",
+    "SET NOCOUNT ON SELECT a, NEXT VALUE FOR s FROM t",
+    "SET NOCOUNT ON SELECT TOP (1) NEXT VALUE FOR s",
+]
+
+# Forms the sybase engine does not parse at all, so they never reach the check.
+_TSQL_SESSION_WRITES_MSSQL_ONLY = {
+    "USE [master]",
+    "ROLLBACK TRAN",
+    "ROLLBACK TRANSACTION sp1",
+    "DECLARE @x INT CALL p()",
+    "DECLARE @h UNIQUEIDENTIFIER SEND ON CONVERSATION @h",
+    "SELECT NEXT VALUE FOR s",
+    "SELECT NEXT VALUE FOR dbo.s AS id",
+}
+
+
+@pytest.mark.parametrize(
+    "engine, sql",
+    [("mssql", sql) for sql in _TSQL_SESSION_WRITES]
+    + [
+        ("sybase", sql)
+        for sql in _TSQL_SESSION_WRITES
+        if sql not in _TSQL_SESSION_WRITES_MSSQL_ONLY
+    ],
+)
+def test_has_mutation_tsql_session_statements(engine: str, sql: str) -> None:
+    """
+    T-SQL statements that switch the database, control transactions, change
+    session modes, call procedures or advance a sequence are mutating.
+    """
+    assert SQLScript(sql, engine).has_mutation() is True
+
+
+@pytest.mark.parametrize(
+    "engine, sql",
+    [
+        ("mssql", "SELECT a FROM t OPTION (USE PLAN N'<ShowPlanXML/>')"),
+        ("mssql", "SET NOCOUNT ON\nSELECT a FROM t OPTION (USE PLAN N'<x/>')"),
+        *(
+            (engine, sql)
+            for engine in ("mssql", "sybase")
+            for sql in (
+                "GOTO lbl",
+                "SELECT 1",
+                "SET NOCOUNT ON",
+                "SET NOCOUNT ON\nSELECT 1",
+                "SET STATISTICS IO ON",
+                "SELECT next_value, value FROM t",
+                "SELECT [call] FROM t",
+                "SET NOCOUNT ON\nSELECT call FROM t",
+                "SET NOCOUNT ON\nSELECT 1 AS call",
+                "SET NOCOUNT ON\nSELECT call, a FROM t",
+                "SET NOCOUNT ON SELECT call c FROM t",
+                "SET NOCOUNT ON SELECT * FROM call c",
+                "SET NOCOUNT ON SELECT ALL call c FROM t",
+                "SET NOCOUNT ON SELECT DISTINCT call c FROM t",
+                "SET NOCOUNT ON SELECT TOP (1) call c FROM t",
+                "SET NOCOUNT ON SELECT TOP 1 call c FROM t",
+                "SET NOCOUNT ON SELECT DISTINCT TOP (1) call c FROM t",
+                "SET NOCOUNT ON SELECT ALL TOP (1) call c FROM t",
+                "SET NOCOUNT ON SELECT TOP (1) PERCENT call c FROM t",
+                "SET NOCOUNT ON SELECT TOP (1) WITH TIES call c FROM t ORDER BY c",
+                "SET NOCOUNT ON SELECT TOP (5) PERCENT WITH TIES call c FROM t",
+                "SET NOCOUNT ON SELECT TOP ((1 + 1) * 2) call c FROM t",
+                "SET NOCOUNT ON SELECT 1 AS send",
+                "SET NOCOUNT ON\nSELECT 1 AS receive",
+                "SET NOCOUNT ON SELECT rename FROM t",
+                "SET NOCOUNT ON SELECT a, receive FROM t",
+                "SET NOCOUNT ON SELECT send, receive, rename, reorg FROM t",
+                "SET NOCOUNT ON SELECT * FROM send s",
+                "SET NOCOUNT ON SELECT a FROM t JOIN receive r ON r.a = t.a",
+                "SET NOCOUNT ON SELECT DISTINCT rename FROM t",
+                "SET NOCOUNT ON SELECT ALL reorg FROM t",
+                "SET NOCOUNT ON SELECT TOP (1) receive FROM t",
+                "SET NOCOUNT ON SELECT TOP 1 PERCENT send FROM t",
+                "SET NOCOUNT ON SELECT t.send, t.rename FROM t",
+                "OPEN cur",
+                "CLOSE cur",
+                "DEALLOCATE cur",
+                "SELECT a FROM t ORDER BY a OFFSET 0 ROWS FETCH NEXT 5 ROWS ONLY",
+            )
+        ),
+    ],
+)
+def test_has_mutation_tsql_session_statement_reads(engine: str, sql: str) -> None:
+    """
+    Reads and control flow next to those statements stay non-mutating.
+    """
+    assert SQLScript(sql, engine).has_mutation() is False
+
+
 @pytest.mark.parametrize(
     "engine, sql",
     [
@@ -3491,6 +4014,41 @@ def test_is_mutating_function_names_scoped_to_postgres(engine: str, sql: str) ->
         ("snowflake", "SELECT SYSTEM$ABORT_SESSION(123)"),
         ("snowflake", "SELECT SYSTEM$CANCEL_ALL_QUERIES(123)"),
         ("snowflake", "SELECT system$cancel_query('abc')"),
+        ("snowflake", "SELECT SYSTEM$ABORT_TRANSACTION(123)"),
+        # Task and pipe control.
+        ("snowflake", "SELECT SYSTEM$PIPE_FORCE_RESUME('db.s.p')"),
+        ("snowflake", "SELECT SYSTEM$USER_TASK_CANCEL_ONGOING_EXECUTIONS('t')"),
+        ("snowflake", "SELECT SYSTEM$TASK_DEPENDENTS_ENABLE('db.s.t')"),
+        ("snowflake", "SELECT SYSTEM$CANCEL_TASK_GRAPH(ROOT_NAME => 'db.s.t')"),
+        ("snowflake", "SELECT SYSTEM$CANCEL_TASK_GRAPH(GRAPH_NAME => 'g')"),
+        (
+            "snowflake",
+            "SELECT SYSTEM$SNOWPIPE_STREAMING_UPDATE_CHANNEL_OFFSET_TOKEN("
+            "'db.s.t', 'c', 'tok')",
+        ),
+        ("snowflake", "SELECT SYSTEM$PIPE_REBINDING_WITH_NOTIFICATION_CHANNEL('p')"),
+        ("snowflake", "SELECT SYSTEM$INGEST_REBIND_PIPE('p')"),
+        ("snowflake", "SELECT SYSTEM$CONVERT_PIPES_SQS_TO_SNS('b', 'arn')"),
+        # Log, trace and event writes.
+        ("snowflake", "SELECT SYSTEM$LOG('info', 'm')"),
+        ("snowflake", "SELECT SYSTEM$LOG_TRACE('m')"),
+        ("snowflake", "SELECT SYSTEM$LOG_DEBUG('m')"),
+        ("snowflake", "SELECT SYSTEM$LOG_INFO('m')"),
+        ("snowflake", "SELECT SYSTEM$LOG_WARN('m')"),
+        ("snowflake", "SELECT SYSTEM$LOG_ERROR('m')"),
+        ("snowflake", "SELECT SYSTEM$LOG_FATAL('m')"),
+        ("snowflake", "SELECT SYSTEM$ADD_EVENT('e')"),
+        ("snowflake", "SELECT SYSTEM$SET_RETURN_VALUE('v')"),
+        ("snowflake", "SELECT SYSTEM$SET_SPAN_ATTRIBUTES(OBJECT_CONSTRUCT('k', 1))"),
+        ("snowflake", "SELECT SYSTEM$REPORT_HEALTH_STATUS('OK')"),
+        ("snowflake", "SELECT SYSTEM$CREATE_BILLING_EVENT('c', '', 0, 0, 1, '', '')"),
+        ("snowflake", "SELECT SYSTEM$CREATE_BILLING_EVENTS('[]')"),
+        # Application references.
+        ("snowflake", "SELECT SYSTEM$ADD_REFERENCE('r', 'x')"),
+        ("snowflake", "SELECT SYSTEM$REMOVE_REFERENCE('r', 'x')"),
+        ("snowflake", "SELECT SYSTEM$REMOVE_ALL_REFERENCES('r')"),
+        ("snowflake", "SELECT SYSTEM$SET_REFERENCE('r', 'x')"),
+        ("snowflake", "SELECT a, system$log_info('m') FROM t"),
         # Sequence advance.
         ("snowflake", "SELECT s.nextval"),
         ("snowflake", "SELECT seq1.NEXTVAL, a FROM t"),
@@ -3642,6 +4200,9 @@ def test_snowflake_nextval_column_subquery_defined_elsewhere(
         ("postgresql", "SELECT get_lock('x', 0)"),
         ("snowflake", "SELECT SYSTEM$LAST_CHANGE_COMMIT_TIME('t')"),
         ("snowflake", "SELECT SYSTEM$TYPEOF(1)"),
+        ("snowflake", "SELECT SYSTEM$STREAM_HAS_DATA('s')"),
+        ("snowflake", "SELECT SYSTEM$WAIT(1)"),
+        ("snowflake", "SELECT SYSTEM$GET_ALL_REFERENCES('r')"),
         ("snowflake", "SELECT a FROM t"),
         ("snowflake", "SELECT nextval FROM t"),
         ("snowflake", 'SELECT t."nextval" FROM (SELECT 1 AS "nextval") t'),
@@ -7304,6 +7865,36 @@ def test_sanitize_clause(sql: str, expected: str | Exception, engine: str) -> No
     else:
         with pytest.raises(expected):
             sanitize_clause(sql, engine)
+
+
+def test_sanitize_clause_wraps_bare_tokenizer_exceptions(
+    mocker: MockerFixture,
+) -> None:
+    """
+    Regression test for a 500: some dialect tokenizers (e.g.
+    Athena's, composed from Trino's and Hive's) can raise bare exceptions
+    like ``NameError`` instead of a ``SqlglotError`` subclass. Those must be
+    wrapped into ``QueryClauseValidationException`` rather than propagating
+    as an unhandled 500 out of ``ChartDataRestApi.data``.
+
+    Only the comment normalizer's tokenizer is broken here: parsing the clause
+    first has to succeed for the normalizer to be reached at all.
+    """
+    real_init = _CommentNormalizer.__init__
+
+    def broken_init(self: _CommentNormalizer, *args: Any, **kwargs: Any) -> None:
+        # Build the normalizer for real, then break only its lexer, so the
+        # initial parse of the clause is untouched.
+        mocker.patch.object(
+            Dialect.get_or_raise(args[2]).__class__,
+            "tokenize",
+            side_effect=NameError("name '_TrinoTokenizer' is not defined"),
+        )
+        real_init(self, *args, **kwargs)
+
+    mocker.patch.object(_CommentNormalizer, "__init__", broken_init)
+    with pytest.raises(QueryClauseValidationException):
+        sanitize_clause("1 = 1", "trino")
 
 
 @pytest.mark.parametrize(
