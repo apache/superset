@@ -123,6 +123,30 @@ msgstr ""
 msgid "!= (Is not equal)"
 msgstr ""
 
+msgid "A new canvas is created with the same charts, filters and layout. This dashboard is not changed."
+msgstr ""
+
+msgid "Canvas title"
+msgstr ""
+
+msgid "Create canvas"
+msgstr ""
+
+msgid "Create canvas from dashboard"
+msgstr ""
+
+msgid "Open canvas"
+msgstr ""
+
+msgid "The canvas could not be created."
+msgstr ""
+
+msgid "The canvas is ready. Everything on the dashboard was carried over."
+msgstr ""
+
+msgid "The canvas is ready. These parts of the dashboard have no canvas equivalent and were left out:"
+msgstr ""
+
 #, python-format
 msgid "\"%s\" is now the system dark theme"
 msgstr ""
