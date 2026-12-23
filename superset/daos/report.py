@@ -395,7 +395,7 @@ class ReportScheduleDAO(BaseDAO[ReportSchedule]):
         report_schedule: ReportSchedule,
     ) -> ReportExecutionLog | None:
         """
-        Finds last error email sent
+        Finds the last error notification sent if no recovery log occurred after it.
         """
         last_error_email_log = (
             db.session.query(ReportExecutionLog)
@@ -404,22 +404,33 @@ class ReportScheduleDAO(BaseDAO[ReportSchedule]):
                 == REPORT_SCHEDULE_ERROR_NOTIFICATION_MARKER,
                 ReportExecutionLog.report_schedule == report_schedule,
             )
-            .order_by(ReportExecutionLog.end_dttm.desc())
+            .order_by(ReportExecutionLog.end_dttm.desc(), ReportExecutionLog.id.desc())
             .first()
         )
-        if not last_error_email_log:
+        if not last_error_email_log or last_error_email_log.end_dttm is None:
             return None
-        # Checks that only errors have occurred since the last email
+        # Checks that no recovery has occurred since the last error notification
+        # (ignoring ERROR/WORKING/RETRYING and stuck-execution reset NOOP logs).
+        # Use id as a tiebreaker for databases with 1-second DATETIME precision.
         report_from_last_email = (
             db.session.query(ReportExecutionLog)
             .filter(
                 ReportExecutionLog.state.notin_(
-                    [ReportState.ERROR, ReportState.WORKING]
+                    [ReportState.ERROR, ReportState.WORKING, ReportState.RETRYING]
                 ),
                 ReportExecutionLog.report_schedule == report_schedule,
-                ReportExecutionLog.end_dttm < last_error_email_log.end_dttm,
+                or_(
+                    ReportExecutionLog.error_message.is_(None),
+                    ReportExecutionLog.error_message
+                    != REPORT_SCHEDULE_STUCK_RESET_MESSAGE,
+                ),
+                ReportExecutionLog.end_dttm >= last_error_email_log.end_dttm,
+                or_(
+                    ReportExecutionLog.end_dttm > last_error_email_log.end_dttm,
+                    ReportExecutionLog.id > last_error_email_log.id,
+                ),
             )
-            .order_by(ReportExecutionLog.end_dttm.desc())
+            .order_by(ReportExecutionLog.end_dttm.desc(), ReportExecutionLog.id.desc())
             .first()
         )
         return last_error_email_log if not report_from_last_email else None

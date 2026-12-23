@@ -310,6 +310,56 @@ CSV options. These settings also do not convert numeric XLSX cells into
 localized text; spreadsheet applications render numeric cells according to
 the workbook and application settings.
 
+## Other export settings
+
+`CSV_EXPORT` is passed to pandas
+[`DataFrame.to_csv`](https://pandas.pydata.org/docs/reference/api/pandas.DataFrame.to_csv.html),
+so other `to_csv` options work too, such as a date format:
+
+```python
+CSV_EXPORT = {"encoding": "utf-8-sig", "date_format": "%m/%d/%Y"}
+```
+
+Exports large enough to stream (`CSV_STREAMING_ROW_THRESHOLD`, 100,000 rows by default) only
+apply `sep`, `decimal` and `encoding`, so `date_format` has no effect on them.
+
+`EXCEL_EXPORT` (`{}` by default) does the same job for Excel: it is passed to
+[`DataFrame.to_excel`](https://pandas.pydata.org/docs/reference/api/pandas.DataFrame.to_excel.html),
+so options such as `float_format` work on chart downloads. A dashboard's **Export Data to Excel**
+workbook doesn't read it.
+
+Don't set `index` in either setting. Superset passes it itself: in `EXCEL_EXPORT` it is ignored,
+and in `CSV_EXPORT` it makes CSV downloads fail with a `TypeError`.
+
+`PDF_COMPRESSION_LEVEL` sets how much the images in a dashboard's **Download as PDF** are
+compressed: `"NONE"`, `"FAST"`, `"MEDIUM"` (default) or `"SLOW"`. `WEBDRIVER_WINDOW` sets the
+screenshot size for alerts and reports. Its `slice` entry also sizes the chart images in a
+dashboard's **Export Images to Excel** download; other downloads from the browser don't use it.
+
+## Full CSV exports
+
+Enable the `ALLOW_FULL_CSV_EXPORT` feature flag to show **Export to full .CSV** to users with download permission on dashboard table charts. The full export requests up to `SQL_MAX_ROW` rows in place of the chart’s row limit. Superset 6.1 introduced streaming for large CSV exports. Eligible SQL-backed exports can stream when the requested row limit reaches `CSV_STREAMING_ROW_THRESHOLD` (default `100000`). To download the rows behind a data point, use **Download** in [Drill to detail](/user-docs/using-superset/exploring-data#downloading-drill-to-detail-and-drill-by-results) and choose CSV or Excel.
+
+## Enabling the language picker
+
+`LANGUAGES` is empty by default, which hides the language picker and keeps the UI in
+`BABEL_DEFAULT_LOCALE`. List the languages to offer in `superset_config.py`:
+
+```python
+LANGUAGES = {
+    "en": {"flag": "us", "name": "English"},
+    "de": {"flag": "de", "name": "German"},
+    "fr": {"flag": "fr", "name": "French"},
+}
+```
+
+The full list of available languages is in
+[`superset/config.py`](https://github.com/apache/superset/blob/master/superset/config.py). On
+Kubernetes, put the setting in the same config override as the rest of your
+`superset_config.py` changes. Translation covers the Superset UI, and with
+[asset metadata translation](/admin-docs/configuration/asset-metadata-translation) the titles
+of charts and dashboards. It doesn't translate query results.
+
 ## Serving translated language packs
 
 Non-English page loads need the frontend translation catalog (the "language
@@ -593,6 +643,12 @@ If you're not using Gunicorn, you may want to disable the use of `flask-compress
 Currently, the Google BigQuery Python SDK is not compatible with `gevent`, due to some dynamic monkeypatching on python core library by `gevent`.
 So, when you use `BigQuery` datasource on Superset, you have to use `gunicorn` worker type except `gevent`.
 
+Run Gunicorn under a process manager such as systemd or supervisor, or redirect its output to a
+file, rather than from an interactive terminal. If Gunicorn is started from an SSH session that
+later closes, new workers fail with `OSError: [Errno 5] Input/output error` as soon as they
+print `Loaded your LOCAL configuration`, so Superset stops responding once the original workers
+are replaced, often after a period of inactivity.
+
 ## HTTPS Configuration
 
 You can configure HTTPS upstream via a load balancer or a reverse proxy (such as nginx) and do SSL/TLS Offloading before traffic reaches the Superset application. In this setup, local traffic from a Celery worker taking a snapshot of a chart for Alerts & Reports can access Superset at a `http://` URL, from behind the ingress point.
@@ -621,6 +677,16 @@ In case the reverse proxy is used for providing SSL encryption, an explicit defi
 
 ```
 RequestHeader set X-Forwarded-Proto "https"
+```
+
+Long-running chart and SQL Lab queries can also be cut off by the load balancer's idle timeout
+before Gunicorn's `--timeout` is reached. An AWS Application Load Balancer has a single idle
+timeout, 60 seconds by default, with no separate connect or read timeouts; raise it above your
+longest expected query. With the AWS Load Balancer Controller on Kubernetes, set it with an
+ingress annotation:
+
+```yaml
+alb.ingress.kubernetes.io/load-balancer-attributes: idle_timeout.timeout_seconds=300
 ```
 
 ## Configuring the application root
@@ -682,6 +748,10 @@ in your `superset_config.py` file. This serves an `APPLICATION_ROOT`-aware Swagg
 OpenAPI spec at `/swagger/<version>` and `/api/<version>/_openapi` respectively, resolved
 through the configured prefix. This flag only takes effect when `FAB_API_SWAGGER_UI` is
 also enabled, and defaults to `False`.
+
+## Redirect after logout
+
+Set `LOGOUT_REDIRECT_URL = "https://app.example.com/"` in `superset_config.py` to choose where Flask-AppBuilder sends users after logout. The standard logout view supports this setting in Superset 6.0 (Flask-AppBuilder 5) and later.
 
 ## Custom OAuth2 Configuration
 
@@ -799,6 +869,36 @@ CUSTOM_SECURITY_MANAGER = CustomSsoSecurityManager
   ]
   ```
 
+- For Microsoft Entra ID (Azure AD), use the v2.0 metadata document and leave out any
+  `resource` parameter, which belongs to the older v1.0 endpoints. Mixing v1.0 parameters or URLs
+  with v2.0 ones fails with errors such as `Missing "jwks_uri" in metadata` or
+  `Invalid JSON Web Key Set`. Naming the provider `azure` makes Flask-AppBuilder read the user's
+  details from the ID token:
+
+  ```python
+  TENANT_ID = "<tenant id>"
+
+  OAUTH_PROVIDERS = [
+      {
+          "name": "azure",
+          "icon": "fa-windows",
+          "token_key": "access_token",
+          "remote_app": {
+              "client_id": "<application id>",
+              "client_secret": "<client secret>",
+              "server_metadata_url": (
+                  f"https://login.microsoftonline.com/{TENANT_ID}"
+                  "/v2.0/.well-known/openid-configuration"
+              ),
+              "client_kwargs": {
+                  "scope": "openid profile email",
+                  "verify_signature": True,
+              },
+          },
+      }
+  ]
+  ```
+
 ### PKCE Support
 
 For public OAuth2 clients that cannot securely store a client secret, enable Proof Key for Code Exchange (PKCE) by adding `code_challenge_method` to the `remote_app` configuration:
@@ -846,6 +946,8 @@ AUTH_ROLES_MAPPING = {
 
 ### Mapping LDAP groups to Superset roles
 
+Flask-AppBuilder reads group memberships from the attribute named by `AUTH_LDAP_GROUP_FIELD` (default `memberOf`) on the **user entry**. Its values must match the keys in `AUTH_ROLES_MAPPING`. If your POSIX directory stores membership only in `memberUid` on group entries, expose memberships on user entries before mapping them. For example, OpenLDAP’s `memberOf` overlay can maintain these values for groups whose member attribute contains user DNs. To apply the mapping to existing users, see [Syncing roles at login](#syncing-roles-at-login).
+
 The following `AUTH_ROLES_MAPPING` dictionary would map the LDAP DN "cn=superset_users,ou=groups,dc=example,dc=com" to the Superset roles "Gamma" as well as "Alpha", and the LDAP DN "cn=superset_admins,ou=groups,dc=example,dc=com" to the Superset role "Admin".
 
 ```python
@@ -859,7 +961,7 @@ Note: This requires `AUTH_LDAP_SEARCH` to be set. For more details, please see t
 
 ### Syncing roles at login
 
-You can also use the `AUTH_ROLES_SYNC_AT_LOGIN` configuration variable to control how often Flask-AppBuilder syncs the user's roles with the LDAP/OAUTH groups. If `AUTH_ROLES_SYNC_AT_LOGIN` is set to True, Flask-AppBuilder will sync the user's roles each time they log in. If `AUTH_ROLES_SYNC_AT_LOGIN` is set to False, Flask-AppBuilder will only sync the user's roles when they first register.
+You can also use the `AUTH_ROLES_SYNC_AT_LOGIN` configuration variable to control how often Flask-AppBuilder syncs the user's roles with the LDAP/OAUTH groups. If `AUTH_ROLES_SYNC_AT_LOGIN` is set to True, Flask-AppBuilder will sync the user's roles each time they log in. If `AUTH_ROLES_SYNC_AT_LOGIN` is set to False, Flask-AppBuilder will only sync the user's roles when they first register. Each sync replaces the user's roles with the mapped ones, so roles assigned by hand in Superset are removed at the next login.
 
 ## Flask app Configuration Hook
 
@@ -1032,6 +1134,26 @@ A few things that commonly trip people up:
 - **Don't set `appbuilder.indexview` from `FLASK_APP_MUTATOR`.** The mutator runs after
   routes are already registered, so the assignment has no effect on the `/` route. Use
   `FAB_INDEX_VIEW` instead.
+
+## Changing connection parameters per user
+
+`DB_CONNECTION_MUTATOR` is called with the SQLAlchemy URL and engine parameters for each
+connection Superset opens to an analytic database through a saved database connection, plus the
+username it runs as, so it can change them per user. The `URL` object is immutable: build a new
+one with `uri.set(...)` or `uri.update_query_dict(...)` and return it with the parameters. For
+example, to tag PostgreSQL sessions with the user:
+
+```python
+# superset_config.py
+def DB_CONNECTION_MUTATOR(uri, params, username, security_manager, source):
+    if uri.drivername.startswith("postgresql") and username:
+        uri = uri.update_query_dict({"application_name": f"superset-{username}"})
+    return uri, params
+```
+
+`username` can be `None`, for example for background tasks without a user. Some databases limit
+which characters such values can hold (BigQuery labels, for instance, only allow lowercase
+letters, digits, `_` and `-`), so clean the username up before using it.
 
 ## Database connection notices (`superset_text.yml`)
 
