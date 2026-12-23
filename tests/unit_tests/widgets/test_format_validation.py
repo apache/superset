@@ -652,3 +652,68 @@ def test_a_saved_doubled_dollar_is_kept_until_it_changes() -> None:
         registry["echarts"].validate_control_values(renamed, previous_values=saved)
         == []
     )
+
+
+def tooltip_props(template: str) -> dict[str, Any]:
+    """An axis tooltip formatted by ``template``."""
+    props = chart_props("{{value}}")
+    props["echartsOptions"]["tooltip"] = {
+        "trigger": "axis",
+        "formatter": {"$template": template},
+    }
+    return props
+
+
+TOOLTIP_TEMPLATE = ["echartsOptions", "tooltip", "formatter", "$template"]
+
+
+def test_html_and_echarts_placeholders_in_a_template_are_refused() -> None:
+    """The tooltip read 'Avg Order Value<br/>{b}: $19,696.56' as written."""
+    errors = registry["echarts"].validate_control_values(
+        tooltip_props("{{seriesName}}<br/>{b}: {{formatNumber value '$,.2f'}}")
+    )
+    assert [error["loc"] for error in errors] == [TOOLTIP_TEMPLATE] * 2
+    line_break, placeholder = (error["message"] for error in errors)
+    assert "<br/>" in line_break
+    assert "\\n" in line_break
+    assert "{b}" in placeholder
+    assert "{{name}}" in placeholder
+
+
+@pytest.mark.parametrize(
+    "source,found",
+    [
+        ("{{name}}<br>{{value}}", "<br>"),
+        ("{{name}}<BR />{{value}}", "<BR />"),
+        ("{a}: {{value}}", "{a}"),
+        ("{{name}}: {c1}", "{c1}"),
+        ("{value} kg", "{value}"),
+        ("{@product}: {{value}}", "{@product}"),
+    ],
+)
+def test_text_a_template_draws_as_written_is_refused(source: str, found: str) -> None:
+    errors = registry["echarts"].validate_control_values(tooltip_props(source))
+    assert [error["loc"] for error in errors] == [TOOLTIP_TEMPLATE]
+    assert found in errors[0]["message"]
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "{{seriesName}}\n{{name}}: {{formatNumber value '$,.2f'}}",
+        "{bold|{{name}}}",
+        "{{default name '<NULL>'}} a < b > c",
+        "{{! {b} <br/> }}{{name}}",
+        "{{{{raw}}}}literal{{{{/raw}}}}",
+        r"\{{name}}",
+    ],
+)
+def test_plain_text_rich_styles_and_comments_are_left_alone(source: str) -> None:
+    assert registry["echarts"].validate_control_values(tooltip_props(source)) == []
+
+
+def test_native_echarts_templates_keep_their_placeholders_and_markup() -> None:
+    """ECharts fills {b} in its own template strings; only $template is checked."""
+    props = chart_props("{{value}}")
+    props["echartsOptions"]["tooltip"] = {"formatter": "{a}<br/>{b}: {c}"}
+    assert registry["echarts"].validate_control_values(props) == []

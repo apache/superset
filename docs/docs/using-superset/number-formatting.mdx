@@ -139,6 +139,13 @@ so `{{formatNumber value "$,.0f" scale=0.001}}K` would draw `$1,000,000K`. To
 show thousands or millions, use a d3 format that scales, such as
 `{{formatNumber value "$,.3s"}}` for `$1.23M`.
 
+Templates are drawn as plain text and fill in only their `{{...}}`
+expressions. A new or changed template holding an HTML line break (`<br/>`) or
+an ECharts placeholder (`{a}`, `{b}`, `{c}`, `{d}` or `{value}`) is rejected,
+since either would show as written. Use a new line (`\n`) and `{{seriesName}}`,
+`{{name}}`, `{{value}}` or `{{percent}}` instead. Native ECharts template
+strings keep their own placeholders.
+
 Two literal dollar signs right before a value are rejected in new or changed
 axis formats (`chrome.xAxisFormat`, `chrome.yAxisFormat`), native ECharts
 `formatter` strings and templates, since `$${value}` would draw `$$10M`. Write

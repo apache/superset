@@ -45,7 +45,11 @@ assists people when migrating to a new version.
   and a format, and drew `{{formatNumber value '$,.0f' scale=0.001}}K` as
   `$1,000,000K`. Two literal dollar signs right before a value are rejected in
   changed `chrome.xAxisFormat`/`chrome.yAxisFormat`, native ECharts `formatter`
-  strings and templates: `$${value}` drew `$$10M`; write `${value}`.
+  strings and templates: `$${value}` drew `$$10M`; write `${value}`. A changed
+  template holding an HTML line break (`<br/>`) or an ECharts placeholder
+  (`{b}`, `{c}`, `{value}`) is rejected too: templates are plain text and fill
+  in only their `{{…}}` expressions, so a tooltip read
+  `Avg Order Value<br/>{b}: $19,696.56`.
 - [47805](https://github.com/apache/superset/pull/47805): An overwrite import
   that changes a database's OAuth2 endpoints (authorization request, token
   request or redirect URI) while leaving the client secret masked is now

@@ -58,6 +58,10 @@ TEMPLATE_HELPERS = frozenset({"formatNumber", "formatDate", "default"})
 BUILTIN_HELPERS = frozenset({"if", "unless", "each", "with", "lookup", "log"})
 HELPER_NAME = re.compile(r"[A-Za-z_][\w-]*")
 NAMED_ARGUMENT = re.compile(r"[^=\s]+=")
+# Text a template draws as written that only means something elsewhere: an
+# HTML line break, or a placeholder of ECharts' own template strings.
+LINE_BREAK = re.compile(r"<br\s*/?>", re.IGNORECASE)
+ECHARTS_PLACEHOLDER = re.compile(r"\{(?:[a-e]\d*|value|@[^{}]*)\}")
 # Two literal dollar signs right before a value the template fills in.
 DOUBLED_DOLLAR = re.compile(r"\$\$(?=\{)")
 # What each registered helper reads; it ignores anything more.
@@ -147,6 +151,39 @@ def template_expressions(source: str) -> Iterator[tuple[int, str]]:
         if expression := EXPRESSION.match(source, start):
             cursor = expression.end()
             yield start, expression["body"]
+
+
+def literal_text(source: str) -> Iterator[str]:
+    """The runs of text a template draws as written, between its expressions.
+
+    Comments draw nothing, and raw blocks are literal on purpose, so neither
+    is part of a run. Like ``template_expressions``, an unclosed comment or raw
+    block ends the scan: such a template does not parse.
+    """
+    run = 0
+    cursor = 0
+    while (start := source.find("{{", cursor)) >= 0:
+        cursor = start + 2
+        back = start
+        while back and source[back - 1] == "\\":
+            back -= 1
+        if (start - back) % 2:
+            continue
+        end = -2
+        if raw := RAW_OPEN.match(source, start):
+            closing = source.find("{{{{/" + raw[1] + "}}}}", raw.end())
+            end = closing + len(raw[1]) + 9 if closing >= 0 else -1
+        elif source.startswith("!", cursor + (source[cursor : cursor + 1] == "~")):
+            end = _comment_end(source, cursor + (source[cursor : cursor + 1] == "~"))
+        elif expression := EXPRESSION.match(source, start):
+            end = expression.end()
+        if end == -2:
+            continue
+        yield source[run:start]
+        if end < 0:
+            return
+        run = cursor = end
+    yield source[run:]
 
 
 def markdown_arguments(source: str) -> Iterator[FormatArgument]:
@@ -371,6 +408,21 @@ def template_errors(source: str) -> list[str]:
         "number, use a d3 format such as '$,.3s' ($1.23M)."
         for name in unknown_helpers(source)
     ]
+    text = list(literal_text(source))
+    if found := next((m[0] for run in text for m in LINE_BREAK.finditer(run)), None):
+        messages.append(
+            f"{found} is HTML, but templates are drawn as plain text, so it "
+            "would show as written: put a new line (\\n) in the template."
+        )
+    if found := next(
+        (m[0] for run in text for m in ECHARTS_PLACEHOLDER.finditer(run)), None
+    ):
+        messages.append(
+            f"{found} is an ECharts placeholder, which a template does not "
+            "fill in, so it would show as written: use {{seriesName}} for {a}, "
+            "{{name}} for {b}, {{value}} for {c} or {value}, and {{percent}} "
+            "for {d}."
+        )
     if any(
         source[start - 2 : start] == "$$" for start, _ in template_expressions(source)
     ):
