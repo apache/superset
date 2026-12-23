@@ -4328,6 +4328,53 @@ def test_is_mutating_postgres_command_constructs(sql: str, expected: bool) -> No
 
 
 @pytest.mark.parametrize(
+    "engine, sql",
+    [
+        ("redshift", "UNLOAD ('SELECT 1') TO 's3://scratch/x' IAM_ROLE 'arn'"),
+        ("redshift", "unload ('SELECT 1') to 's3://scratch/x' iam_role 'arn'"),
+        (
+            "awsathena",
+            "UNLOAD (SELECT 1) TO 's3://scratch/x' WITH (format = 'PARQUET')",
+        ),
+        ("teradatasql", "COLLECT STATISTICS ON scratch_t COLUMN a"),
+        ("teradatasql", "COLLECT STATS ON scratch_t COLUMN a"),
+        ("teradatasql", "COMMENT scratch_t 'x'"),
+        ("teradatasql", "COMMENT scratch_t AS 'x'"),
+        ("teradatasql", "comment scratch_t is 'x'"),
+        ("teradatasql", "COMMENT ON scratch_t 'x'"),
+        ("teradatasql", "COMMENT \"Sales AS Report\" 'x'"),
+    ],
+)
+def test_has_mutation_unparsed_write_commands(engine: str, sql: str) -> None:
+    """
+    Write statements that sqlglot keeps as an opaque `exp.Command` are
+    classified by their head keyword.
+    """
+    assert SQLScript(sql, engine).has_mutation() is True
+
+
+@pytest.mark.parametrize(
+    "engine, sql",
+    [
+        ("redshift", "SELECT 1 AS unload"),
+        ("teradatasql", "SELECT collect, comment FROM scratch_t"),
+        # Teradata COMMENT without text reads the comment back.
+        ("teradatasql", "COMMENT scratch_t"),
+        ("teradatasql", 'COMMENT "Sales AS Report"'),
+        ("teradatasql", 'COMMENT "It\'s"'),
+        ("teradatasql", "COMMENT /* this is a lookup */ scratch_t"),
+        ("teradatasql", "COMMENT -- it's a lookup\nscratch_t"),
+    ],
+)
+def test_has_mutation_unparsed_command_heads_reads(engine: str, sql: str) -> None:
+    """
+    The head keywords only count at the start of an opaque command, and a
+    Teradata `COMMENT` without text stays a read.
+    """
+    assert SQLScript(sql, engine).has_mutation() is False
+
+
+@pytest.mark.parametrize(
     "sql, engine, expected",
     [
         # Extension/loader statement heads that bring code or files into the
