@@ -612,6 +612,51 @@ def test_fetch_data_preserves_clean_cursor_on_time_limits(
     cursor.close.assert_not_called()
 
 
+def test_handle_cursor_cancels_when_query_row_was_deleted() -> None:
+    """
+    Removing a running query from SQL Lab's history stops it and then deletes
+    its row. If the delete lands before the next poll, the worker can't read
+    STOPPED anymore, so a missing row has to cancel the query too.
+    """
+    from sqlalchemy.exc import NoResultFound
+
+    from superset.db_engine_specs.hive import HiveEngineSpec
+
+    # The pyhive driver needs thrift, which is not always installed.
+    states = Mock(
+        INITIALIZED_STATE="INITIALIZED_STATE",
+        RUNNING_STATE="RUNNING_STATE",
+        FINISHED_STATE="FINISHED_STATE",
+    )
+    hive = Mock(ttypes=Mock(TOperationState=states))
+
+    app: Flask = Flask(__name__)
+    app.config["DB_POLL_INTERVAL_SECONDS"] = {"hive": 0}
+    query: Mock = Mock(id=1, progress=0, status="running")
+    cursor: Mock = Mock()
+    # Finite, so a missed cancel shows up as a failed assertion rather than a
+    # loop that never ends.
+    cursor.poll.side_effect = [
+        Mock(operationState=states.RUNNING_STATE),
+        Mock(operationState=states.FINISHED_STATE),
+    ]
+    cursor.fetch_logs.return_value = []
+    with (
+        app.app_context(),
+        patch("superset.db_engine_specs.hive.db") as db,
+        patch("superset.db_engine_specs.hive.time.sleep"),
+        patch.dict("sys.modules", {"pyhive": Mock(hive=hive), "pyhive.hive": hive}),
+    ):
+        db.session.query.return_value.filter_by.return_value.one.side_effect = (
+            NoResultFound()
+        )
+        with pytest.raises(NoResultFound):
+            HiveEngineSpec.handle_cursor(cursor, query)
+
+    cursor.cancel.assert_called_once_with()
+    cursor.fetch_logs.assert_not_called()
+
+
 def test_alias_unnamed_projections_not_inherited() -> None:
     """
     Hive-family engines name unaliased projections differently from Presto, so

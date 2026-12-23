@@ -17,6 +17,7 @@
 # pylint: disable=invalid-name, redefined-outer-name, too-many-lines
 
 
+import itertools
 import logging
 import re
 import sqlite3
@@ -31,6 +32,7 @@ from sqlglot.tokens import Token, TokenType
 
 from superset.exceptions import QueryClauseValidationException, SupersetParseError
 from superset.jinja_context import JinjaTemplateProcessor
+from superset.sql.dialects import Odps
 from superset.sql.parse import (
     _check_script_length,
     _comment_bodies,
@@ -772,6 +774,391 @@ WHERE
   NOT col IN (1, 2)
         """.strip()
     )
+
+
+def test_format_odps_keeps_backticks_and_string_type() -> None:
+    """
+    Test that formatting ODPS (MaxCompute) SQL keeps its identifier quoting and types.
+
+    The table preview formats the generated ``SELECT *``; a schema that needs
+    quoting, such as ``default``, has to stay backtick-quoted and ``STRING`` has
+    to stay ``STRING`` for MaxCompute to accept the query.
+    """
+    sql = (
+        "SELECT * FROM `default`.`my_table` WHERE CAST(pt AS STRING) LIKE '%' LIMIT 100"
+    )
+    assert (
+        SQLScript(sql, "odps").format()
+        == """
+SELECT
+  *
+FROM `default`.`my_table`
+WHERE
+  CAST(pt AS STRING) LIKE '%'
+LIMIT 100
+        """.strip()
+    )
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "SELECT DATEDIFF(a, b, 'mm') FROM t",
+        "SELECT REGEXP_REPLACE(a, 'x', 'y', 1) FROM t",
+        "SELECT NAMED_STRUCT('f1', a, 'f2', b) FROM t",
+        "SELECT `my col` FROM `p`.`s`.`t`",
+        "SELECT * FROM t WHERE pt = TO_CHAR(DATEADD(GETDATE(), -1, 'dd'), 'yyyymmdd')",
+        "SELECT * FROM t WHERE a RLIKE 'x' AND NOT b RLIKE 'y'",
+        "SELECT INSTR(a, 'b'), INSTR(a, 'b', 2, 1) FROM t",
+        "SELECT WEEKOFYEAR(dt) FROM t",
+        "SELECT DATE_ADD(ds, 1), DATE_SUB(ds, 1) FROM t",
+    ],
+)
+def test_format_odps_keeps_maxcompute_functions(sql: str) -> None:
+    """
+    Test that formatting ODPS (MaxCompute) SQL doesn't rewrite valid functions.
+
+    SQL Lab runs the regenerated SQL, so a dialect that drops the DATEDIFF unit,
+    the REGEXP_REPLACE occurrence or the NAMED_STRUCT field names silently
+    changes what the query does. The same goes for spellings MaxCompute doesn't
+    have: ``REGEXP_LIKE`` for ``RLIKE``, ``STR_POSITION`` for ``INSTR``,
+    ``WEEK_OF_YEAR`` for ``WEEKOFYEAR`` and a third ``DATE_ADD`` argument.
+    """
+    assert " ".join(SQLScript(sql, "odps").format().split()) == sql
+
+
+@pytest.mark.parametrize(
+    "sql, expected",
+    [
+        (
+            """SELECT "O'Brien" AS b FROM t""",
+            r"SELECT 'O\'Brien' AS b FROM t",
+        ),
+        (
+            r"SELECT 'it\'s' AS b FROM t",
+            r"SELECT 'it\'s' AS b FROM t",
+        ),
+        (
+            r"""SELECT "say \"hi\"" AS b FROM t""",
+            """SELECT 'say "hi"' AS b FROM t""",
+        ),
+    ],
+)
+def test_format_odps_escapes_quotes_with_backslash(sql: str, expected: str) -> None:
+    """
+    Test that ODPS (MaxCompute) string literals escape quotes with a backslash.
+
+    MaxCompute escapes with a backslash, not by doubling the quote. Strings are
+    regenerated single-quoted, so an apostrophe from a double-quoted literal has
+    to come out as ``\\'``: ``''`` would read as two adjacent literals.
+    """
+    assert " ".join(SQLScript(sql, "odps").format().split()) == expected
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        # an escape MaxCompute doesn't define: it drops the backslash, so
+        # doubling it would turn the pattern ``d{4}`` into ``\d{4}``
+        r"SELECT * FROM t WHERE a RLIKE '\d{4}'",
+        r"SELECT * FROM t WHERE a LIKE '100\%'",
+        # an escaped backslash
+        r"SELECT * FROM t WHERE a RLIKE '\\d+'",
+        r"SELECT REGEXP_REPLACE(a, '\\d+', 'n') FROM t",
+        r"SELECT 'a\\' AS b, 'c' AS d FROM t",
+        r"SELECT 'a\\\'b' AS c FROM t",
+        # escapes MaxCompute defines
+        r"SELECT 'a\tb', 'a\nb', 'a\rb', 'a\0b', 'a\001b', 'a\x41b' FROM t",
+    ],
+)
+def test_format_odps_keeps_backslash_sequences(sql: str) -> None:
+    """
+    Test that ODPS (MaxCompute) string literals keep backslash sequences as written.
+
+    The engine gives ``\\d`` and ``\\\\d`` different values, so regenerating one
+    as the other changes what a pattern matches.
+    """
+    assert " ".join(SQLScript(sql, "odps").format().split()) == sql
+
+
+def test_format_odps_folds_adjacent_string_literals() -> None:
+    """
+    Test what a doubled quote inside an ODPS (MaxCompute) literal becomes.
+
+    MaxCompute doesn't escape a quote by doubling it, so ``'it''s'`` is the two
+    adjacent literals ``'it'`` and ``'s'``. They are regenerated as one
+    ``CONCAT`` call, as for any adjacent literals.
+    """
+    assert (
+        " ".join(SQLScript("SELECT 'it''s' AS b FROM t", "odps").format().split())
+        == "SELECT CONCAT('it', 's') AS b FROM t"
+    )
+    assert (
+        " ".join(SQLScript("SELECT 'a' 'b' AS c FROM t", "odps").format().split())
+        == "SELECT CONCAT('a', 'b') AS c FROM t"
+    )
+
+
+def _odps_trees(script: SQLScript) -> list[exp.Expr]:
+    """
+    The parsed expression of each statement in an ODPS script.
+    """
+    trees = [statement._parsed for statement in script.statements]
+    assert all(isinstance(tree, exp.Expr) for tree in trees)
+    return trees
+
+
+def _odps_round_trip_problem(sql: str) -> str | None:
+    """
+    Regenerate ODPS SQL and compare it with what was parsed.
+
+    Returns ``None`` when the round trip is clean (or the input doesn't parse),
+    otherwise a description of what changed.
+    """
+
+    def string_values(script: SQLScript) -> list[str]:
+        return [
+            literal.this
+            for tree in _odps_trees(script)
+            for literal in tree.find_all(exp.Literal)
+            if literal.is_string
+        ]
+
+    try:
+        parsed = SQLScript(sql, "odps")
+    except SupersetParseError:
+        return None
+
+    regenerated = parsed.format()
+    try:
+        reparsed = SQLScript(regenerated, "odps")
+    except SupersetParseError:
+        return f"{sql!r} regenerates as {regenerated!r}, which doesn't parse"
+
+    if len(reparsed.statements) != len(parsed.statements):
+        return (
+            f"{sql!r} has {len(parsed.statements)} statement(s), "
+            f"{regenerated!r} has {len(reparsed.statements)}"
+        )
+    if string_values(reparsed) != string_values(parsed):
+        return (
+            f"{sql!r} holds {string_values(parsed)!r}, "
+            f"{regenerated!r} holds {string_values(reparsed)!r}"
+        )
+    if reparsed.format() != regenerated:
+        return f"{regenerated!r} regenerates as {reparsed.format()!r}"
+    return None
+
+
+def _odps_literal_bodies(atoms: list[str], max_atoms: int) -> set[str]:
+    """
+    Every string made of up to ``max_atoms`` of the given pieces.
+    """
+    return {
+        "".join(combination)
+        for size in range(1, max_atoms + 1)
+        for combination in itertools.product(atoms, repeat=size)
+    }
+
+
+# quotes and backslashes alone and in the pairs the tokenizer reads as one unit
+ODPS_QUOTE_ATOMS = ["a", "'", '"', "\\", "\\\\", "\\'", '\\"']
+# characters that change what follows a backslash, or end a statement
+ODPS_EXTRA_ATOMS = [";", "n", "d", "\n", "\t", " "]
+
+
+def test_format_odps_string_literals_round_trip() -> None:
+    """
+    Test that regenerated ODPS (MaxCompute) string literals keep their value.
+
+    Generated SQL is what gets executed, so for every literal that parses,
+    in either quote style, the regenerated SQL has to parse back to the same
+    literal values and the same number of statements. A literal that ends early
+    would leave the rest of its text outside the string.
+    """
+    bodies = _odps_literal_bodies(ODPS_QUOTE_ATOMS, 4) | _odps_literal_bodies(
+        ODPS_QUOTE_ATOMS + ODPS_EXTRA_ATOMS, 3
+    )
+    checked = 0
+    problems = []
+    for body in sorted(bodies):
+        for quote in ("'", '"'):
+            sql = f"SELECT {quote}{body}{quote} AS c FROM t"  # noqa: S608
+            try:
+                SQLScript(sql, "odps")
+            except SupersetParseError:
+                continue
+            checked += 1
+            if problem := _odps_round_trip_problem(sql):
+                problems.append(problem)
+
+    # most bodies with an unbalanced quote don't parse; make sure plenty do
+    assert checked > 2000
+    assert problems == []
+
+
+@pytest.mark.parametrize(
+    "sql, expected",
+    [
+        (
+            r"""SELECT "it\'s" AS b FROM t""",
+            r"SELECT 'it\'s' AS b FROM t",
+        ),
+        (
+            r"""SELECT * FROM t WHERE a = "x\'; DROP TABLE t; --" """.strip(),
+            r"SELECT * FROM t WHERE a = 'x\'; DROP TABLE t; --'",
+        ),
+        (
+            r"""SELECT 'say \"hi\"' AS b FROM t""",
+            """SELECT 'say "hi"' AS b FROM t""",
+        ),
+        (
+            r"""SELECT "a\\'b" AS c FROM t""",
+            r"SELECT 'a\\\'b' AS c FROM t",
+        ),
+    ],
+)
+def test_format_odps_reads_escaped_quotes_in_either_quote_style(
+    sql: str,
+    expected: str,
+) -> None:
+    """
+    Test that a backslash-escaped quote is one quote character in any literal.
+
+    ``\\'`` inside a double-quoted literal is an apostrophe, the same as inside
+    a single-quoted one. Keeping the backslash and then escaping the apostrophe
+    again would regenerate ``'it\\\\'s'``, which ends after the backslash.
+    """
+    script = SQLScript(sql, "odps")
+    assert " ".join(script.format().split()) == expected
+    assert len(SQLScript(script.format(), "odps").statements) == 1
+    assert _odps_round_trip_problem(sql) is None
+
+
+def test_format_odps_literal_from_any_text_stays_one_literal() -> None:
+    """
+    Test that an ODPS (MaxCompute) literal can't end early, whatever its text.
+
+    Not every literal comes from a parsed literal: a date part written as a
+    backtick identifier becomes one, for example. Whatever the text holds, the
+    generated literal has to read back as a single literal in a single
+    statement, and regenerate as the same SQL.
+    """
+    texts = _odps_literal_bodies(ODPS_QUOTE_ATOMS, 4) | _odps_literal_bodies(
+        ODPS_QUOTE_ATOMS + ODPS_EXTRA_ATOMS, 3
+    )
+    problems = []
+    for text in sorted(texts):
+        sql = exp.select(exp.Literal.string(text).as_("c")).from_("t").sql(Odps)
+        try:
+            reparsed = SQLScript(sql, "odps")
+        except SupersetParseError:
+            problems.append(f"{text!r} generates {sql!r}, which doesn't parse")
+            continue
+        literals = [
+            literal
+            for tree in _odps_trees(reparsed)
+            for literal in tree.find_all(exp.Literal)
+        ]
+        if len(reparsed.statements) != 1 or len(literals) != 1:
+            problems.append(f"{text!r} generates {sql!r}")
+        elif (regenerated := _odps_trees(reparsed)[0].sql(Odps)) != sql:
+            problems.append(f"{sql!r} regenerates as {regenerated!r}")
+
+    assert problems == []
+
+
+@pytest.mark.parametrize(
+    "template",
+    [
+        "SELECT DATE_ADD(ds, 1, `{name}`) FROM t",
+        "SELECT DATE_TRUNC(`{name}`, ds) FROM t",
+    ],
+)
+def test_format_odps_literal_built_from_identifier(template: str) -> None:
+    """
+    Test ODPS (MaxCompute) functions that turn a backtick identifier into a string.
+
+    The identifier's text reaches the generator without having been read as a
+    string literal, so it can hold a lone backslash before a quote.
+    """
+    names = _odps_literal_bodies(ODPS_QUOTE_ATOMS + [";", " "], 3) | {
+        "x\\' FROM t; DROP TABLE t; --",
+        "x\\\\' FROM t; DROP TABLE t; --",
+    }
+    problems = []
+    for name in sorted(names):
+        sql = template.format(name=name)
+        parsed = SQLScript(sql, "odps")
+        regenerated = parsed.format()
+        try:
+            reparsed = SQLScript(regenerated, "odps")
+        except SupersetParseError:
+            problems.append(f"{sql!r} regenerates as {regenerated!r}")
+            continue
+        if (
+            len(parsed.statements) != 1
+            or len(reparsed.statements) != 1
+            or reparsed.format() != regenerated
+            or reparsed.statements[0].tables != parsed.statements[0].tables
+        ):
+            problems.append(f"{sql!r} regenerates as {regenerated!r}")
+
+    assert problems == []
+
+
+@pytest.mark.parametrize(
+    "sql, expected",
+    [
+        (
+            "SELECT * FROM t WHERE REGEXP_LIKE(a, 'x', 'i')",
+            "SELECT * FROM t WHERE REGEXP_LIKE(a, 'x', 'i')",
+        ),
+        (
+            "SELECT * FROM t WHERE REGEXP_LIKE(a OR b, 'x')",
+            "SELECT * FROM t WHERE (a OR b) RLIKE 'x'",
+        ),
+        (
+            "SELECT * FROM t WHERE REGEXP_LIKE(a, b OR c)",
+            "SELECT * FROM t WHERE a RLIKE (b OR c)",
+        ),
+        (
+            "SELECT * FROM t WHERE REGEXP_LIKE(a = b, 'x')",
+            "SELECT * FROM t WHERE (a = b) RLIKE 'x'",
+        ),
+        (
+            "SELECT * FROM t WHERE REGEXP_LIKE(NOT a, 'x')",
+            "SELECT * FROM t WHERE (NOT a) RLIKE 'x'",
+        ),
+        (
+            "SELECT * FROM t WHERE REGEXP_LIKE(CONCAT(a, b), 'x')",
+            "SELECT * FROM t WHERE CONCAT(a, b) RLIKE 'x'",
+        ),
+        (
+            "SELECT * FROM t WHERE a || b RLIKE 'x' OR c",
+            "SELECT * FROM t WHERE a || b RLIKE 'x' OR c",
+        ),
+    ],
+)
+def test_format_odps_rlike_keeps_its_operands(sql: str, expected: str) -> None:
+    """
+    Test that ``RLIKE`` is generated around the same operands that were parsed.
+
+    ``REGEXP_LIKE(a OR b, 'x')`` has one first argument; written as an operator
+    without parentheses it would read as ``a OR (b RLIKE 'x')``. A call with
+    flags has no operator form and stays a call.
+    """
+
+    def operands(script: SQLScript) -> list[exp.Expr]:
+        rlike = _odps_trees(script)[0].find(exp.RegexpLike)
+        assert rlike is not None
+        return [rlike.this.unnest(), rlike.expression.unnest()]
+
+    script = SQLScript(sql, "odps")
+    regenerated = _odps_trees(script)[0].sql(Odps)
+    assert regenerated == expected
+    assert operands(SQLScript(regenerated, "odps")) == operands(script)
+    assert operands(SQLScript(script.format(), "odps")) == operands(script)
 
 
 def test_format_oracle_group_by_keeps_explicit_expressions() -> None:
@@ -2578,6 +2965,348 @@ def test_has_mutation_tsql_reads(sql: str) -> None:
     assert not SQLScript(sql, "mssql").has_mutation()
 
 
+@pytest.mark.parametrize(
+    "engine, sql",
+    [
+        pytest.param(
+            "mssql", "SET NOCOUNT ON UPDATE scratch_t SET a = 1", id="tsql_batch_case_1"
+        ),
+        pytest.param(
+            "sybase",
+            "SET NOCOUNT ON UPDATE scratch_t SET a = 1",
+            id="tsql_batch_case_2",
+        ),
+        pytest.param(
+            "mssql", "SET NOCOUNT ON\nDELETE scratch_t", id="tsql_batch_case_3"
+        ),
+        pytest.param(
+            "sybase",
+            "SET ROWCOUNT 0 INSERT scratch_t VALUES (1)",
+            id="tsql_batch_case_4",
+        ),
+        pytest.param(
+            "mssql",
+            "SET NOCOUNT ON SELECT a INTO scratch_u FROM scratch_t",
+            id="tsql_batch_case_5",
+        ),
+        pytest.param(
+            "sybase",
+            "SET NOCOUNT ON SELECT a INTO scratch_u FROM scratch_t",
+            id="tsql_batch_case_6",
+        ),
+        pytest.param(
+            "mssql", "DECLARE @x INT UPDATE scratch_t SET a = 1", id="tsql_batch_case_7"
+        ),
+        pytest.param(
+            "mssql", "PRINT 'x' UPDATE scratch_t SET a = 1", id="tsql_batch_case_8"
+        ),
+        pytest.param(
+            "mssql", "BEGIN UPDATE scratch_t SET a = 1 END", id="tsql_batch_case_9"
+        ),
+        pytest.param(
+            "mssql",
+            "BEGIN TRY DELETE FROM scratch_t END TRY BEGIN CATCH END CATCH",
+            id="tsql_batch_case_10",
+        ),
+        pytest.param(
+            "sybase", "IF 1 = 1 UPDATE scratch_t SET a = 1", id="tsql_batch_case_11"
+        ),
+        pytest.param(
+            "sybase",
+            "IF 1 = 1 SELECT 1 ELSE DELETE FROM scratch_t",
+            id="tsql_batch_case_12",
+        ),
+        pytest.param(
+            "mssql",
+            "IF EXISTS (SELECT 1) DELETE FROM scratch_t",
+            id="tsql_batch_case_13",
+        ),
+        pytest.param(
+            "sybase",
+            "IF EXISTS (SELECT 1) DELETE FROM scratch_t",
+            id="tsql_batch_case_14",
+        ),
+        pytest.param(
+            "mssql", "WHILE 1 = 0 DELETE FROM scratch_t", id="tsql_batch_case_15"
+        ),
+        pytest.param(
+            "sybase",
+            "SELECT a INTO scratch_u FROM scratch_t",
+            id="tsql_batch_case_16",
+        ),
+        pytest.param("mssql", "CHECKPOINT", id="tsql_batch_case_17"),
+        pytest.param("sybase", "CHECKPOINT", id="tsql_batch_case_18"),
+        pytest.param("mssql", "RECONFIGURE", id="tsql_batch_case_19"),
+        pytest.param("mssql", "SHUTDOWN", id="tsql_batch_case_20"),
+        pytest.param("sybase", "SHUTDOWN", id="tsql_batch_case_21"),
+        pytest.param("mssql", "DBCC CHECKDB", id="tsql_batch_case_22"),
+        pytest.param("mssql", "UPDATE STATISTICS scratch_t", id="tsql_batch_case_23"),
+        pytest.param("mssql", "scratch_proc", id="tsql_batch_case_24"),
+        pytest.param("sybase", "dbo.scratch_proc", id="tsql_batch_case_25"),
+        pytest.param(
+            "mssql", "SELECT 1 DELETE FROM scratch_t", id="tsql_batch_case_26"
+        ),
+        pytest.param(
+            "sybase", "SELECT N'x' DELETE FROM scratch_t", id="tsql_batch_case_27"
+        ),
+        pytest.param("mssql", "SELECT 1 COMMIT", id="tsql_batch_case_28"),
+        pytest.param("sybase", "SET PROXY scratch_user", id="tsql_batch_case_29"),
+        pytest.param(
+            "sybase",
+            "SET SESSION AUTHORIZATION 'scratch_user'",
+            id="tsql_batch_case_30",
+        ),
+        pytest.param(
+            "mssql",
+            "SET SESSION AUTHORIZATION 'scratch_user'",
+            id="tsql_batch_case_31",
+        ),
+        pytest.param("sybase", "SET ROLE scratch_role ON", id="tsql_batch_case_32"),
+        pytest.param(
+            "mssql",
+            "SET NOCOUNT ON DISABLE TRIGGER ALL ON scratch_t",
+            id="tsql_batch_case_33",
+        ),
+        pytest.param(
+            "sybase",
+            "SET NOCOUNT ON REORG REBUILD scratch_t",
+            id="tsql_batch_case_34",
+        ),
+        pytest.param(
+            "sybase",
+            "SET CHAINED OFF ONLINE DATABASE scratch_db",
+            id="tsql_batch_case_35",
+        ),
+        pytest.param(
+            "mssql",
+            "DECLARE @h UNIQUEIDENTIFIER SEND ON CONVERSATION @h",
+            id="tsql_batch_case_36",
+        ),
+        pytest.param(
+            "mssql",
+            "SET NOCOUNT ON RECEIVE TOP (1) * FROM scratch_q",
+            id="tsql_batch_case_37",
+        ),
+        pytest.param(
+            "mssql",
+            "DECLARE @ INT SELECT @ DELETE FROM scratch_t",
+            id="tsql_batch_sigil_separated_from_name",
+        ),
+        pytest.param(
+            "mssql",
+            "SELECT a FROM scratch_t\x01DELETE\x01FROM\x01scratch_u",
+            id="tsql_batch_control_character_separators",
+        ),
+        pytest.param(
+            "mssql",
+            "SET NOCOUNT ON DELETE\x01FROM scratch_t",
+            id="tsql_batch_command_head_control_character_separators",
+        ),
+        pytest.param(
+            "mssql",
+            "SET NOCOUNT ON REVERT",
+            id="tsql_batch_command_head_followed_by_revert",
+        ),
+        pytest.param(
+            "mssql",
+            "SET NOCOUNT ON -- x\nDELETE FROM scratch_t",
+            id="tsql_batch_command_head_line_comment_mssql",
+        ),
+        pytest.param(
+            "sybase",
+            "SET NOCOUNT ON -- x\nDELETE FROM scratch_t",
+            id="tsql_batch_command_head_line_comment_sybase",
+        ),
+        pytest.param(
+            "mssql",
+            "SET NOCOUNT ON\r\n-- c\r\nDELETE FROM scratch_t",
+            id="tsql_batch_command_head_line_comment_crlf_mssql",
+        ),
+        pytest.param(
+            "sybase",
+            "SET NOCOUNT ON\r\n-- c\r\nDELETE FROM scratch_t",
+            id="tsql_batch_command_head_line_comment_crlf_sybase",
+        ),
+        pytest.param(
+            "mssql",
+            "SET NOCOUNT ON\nSELECT 1 AS enable\nDELETE FROM scratch_t",
+            id="tsql_batch_explicit_alias_then_write",
+        ),
+        pytest.param(
+            "mssql",
+            "SET NOCOUNT ON\n" + "SELECT 1 AS a\n" * 300 + "DELETE FROM scratch_t",
+            id="tsql_batch_long_batch_then_write",
+        ),
+        # A top-level expression that is not a bare name or alias.
+        pytest.param("mssql", "GETDATE()", id="tsql_batch_top_level_expression"),
+    ],
+)
+def test_has_mutation_tsql_batch(engine: str, sql: str) -> None:
+    """
+    Transact-SQL runs every statement of a batch without a terminator between
+    them, so a write that follows another statement, or a bare command or
+    procedure name, is classified as mutating.
+    """
+    assert SQLScript(sql, engine).has_mutation()
+
+
+@pytest.mark.parametrize("engine", ["mssql", "sybase"])
+@pytest.mark.parametrize(
+    "sql",
+    [
+        pytest.param("SELECT a FROM scratch_t", id="tsql_batch_read_1"),
+        pytest.param("SET NOCOUNT ON", id="tsql_batch_read_2"),
+        pytest.param(
+            "SET ANSI_NULLS ON SELECT a FROM scratch_t", id="tsql_batch_read_3"
+        ),
+        pytest.param("OPEN c", id="tsql_batch_read_4"),
+        pytest.param("CLOSE c", id="tsql_batch_read_5"),
+        pytest.param("DEALLOCATE c", id="tsql_batch_read_6"),
+        pytest.param("FETCH NEXT FROM c INTO @v", id="tsql_batch_read_7"),
+        pytest.param(
+            "SELECT 'UPDATE scratch_t SET a = 1' AS s", id="tsql_batch_read_8"
+        ),
+        pytest.param("SELECT @x = a FROM scratch_t", id="tsql_batch_read_9"),
+        pytest.param("SELECT 1 AS sp_configure", id="tsql_batch_read_10"),
+        pytest.param(
+            "WITH c AS (SELECT 1 AS a) SELECT a FROM c", id="tsql_batch_read_11"
+        ),
+        pytest.param("SELECT a FROM scratch_t WITH (NOLOCK)", id="tsql_batch_read_12"),
+        pytest.param("SELECT s.update FROM scratch_t AS s", id="tsql_batch_read_13"),
+        pytest.param(
+            "SELECT inserted_at, deleted FROM scratch_t", id="tsql_batch_read_14"
+        ),
+        pytest.param(
+            "SELECT DATEADD(day, 1, a) FROM scratch_t", id="tsql_batch_read_15"
+        ),
+        pytest.param(
+            "SELECT send, receive, reorg FROM scratch_t", id="tsql_batch_read_16"
+        ),
+        pytest.param("SET ROWCOUNT 1", id="tsql_batch_read_17"),
+        pytest.param(
+            "SET NOCOUNT ON\nSELECT 1 AS enable", id="tsql_batch_read_explicit_alias"
+        ),
+        pytest.param(
+            "SET NOCOUNT ON\n" + "SELECT 1 AS a\n" * 300,
+            id="tsql_batch_read_long_batch",
+        ),
+    ],
+)
+def test_has_mutation_tsql_batch_reads(engine: str, sql: str) -> None:
+    """Reads, cursor statements and keywords used as names stay non-mutating."""
+    assert not SQLScript(sql, engine).has_mutation()
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        pytest.param("DECLARE @x INT", id="tsql_batch_read_mssql_1"),
+        pytest.param("PRINT 'x'", id="tsql_batch_read_mssql_2"),
+        pytest.param("BEGIN SELECT 1 END", id="tsql_batch_read_mssql_3"),
+        pytest.param(
+            "DECLARE c CURSOR FOR SELECT a FROM scratch_t FOR UPDATE",
+            id="tsql_batch_read_mssql_4",
+        ),
+        pytest.param(
+            "SELECT a FROM scratch_t OPTION (MERGE JOIN)",
+            id="tsql_batch_read_mssql_5",
+        ),
+        pytest.param(
+            "SELECT 1 AS [update], s.[delete] FROM scratch_t AS s",
+            id="tsql_batch_read_mssql_6",
+        ),
+    ],
+)
+def test_has_mutation_tsql_batch_reads_mssql(sql: str) -> None:
+    """SQL Server-only read forms stay non-mutating."""
+    assert not SQLScript(sql, "mssql").has_mutation()
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        pytest.param(
+            "SET NOCOUNT ON\nRAISERROR ('audit', 16, 1) WITH LOG",
+            id="tsql_raiserror_log_after_set",
+        ),
+        pytest.param(
+            "BEGIN\nSET NOCOUNT ON\nRAISERROR ('audit', 16, 1) WITH LOG\nEND",
+            id="tsql_raiserror_log_in_block",
+        ),
+        pytest.param(
+            "SET NOCOUNT ON\nRAISERROR (N'a %s', 16, 1, @x) WITH NOWAIT, LOG",
+            id="tsql_raiserror_log_in_option_list",
+        ),
+        pytest.param(
+            "SET NOCOUNT ON\nraiserror ('audit', 16, 1) with log",
+            id="tsql_raiserror_log_lower_case",
+        ),
+        pytest.param(
+            "SET NOCOUNT ON\nRAISERROR ('a %d', 16, 1, LEN('x')) WITH LOG",
+            id="tsql_raiserror_log_nested_parens",
+        ),
+    ],
+)
+def test_has_mutation_tsql_raiserror_with_log(sql: str) -> None:
+    """`RAISERROR ... WITH LOG` writes the message to the server's error log."""
+    assert SQLScript(sql, "mssql").has_mutation()
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        pytest.param(
+            "SET NOCOUNT ON\nRAISERROR ('audit', 16, 1)",
+            id="tsql_raiserror_no_options",
+        ),
+        pytest.param(
+            "SET NOCOUNT ON\nRAISERROR ('audit', 16, 1) WITH NOWAIT",
+            id="tsql_raiserror_nowait",
+        ),
+        pytest.param(
+            "SET NOCOUNT ON\nRAISERROR ('WITH LOG', 16, 1)",
+            id="tsql_raiserror_log_in_message",
+        ),
+        pytest.param(
+            "SET NOCOUNT ON\nRAISERROR ('audit', 16, 1) WITH NOWAIT\nSELECT 1 AS log",
+            id="tsql_raiserror_option_list_ends",
+        ),
+        pytest.param(
+            "SET NOCOUNT ON\nRAISERROR ('audit', 16, 1) WITH NOWAIT,",
+            id="tsql_raiserror_trailing_comma",
+        ),
+        pytest.param(
+            "SET NOCOUNT ON\nRAISERROR 50000 'log'",
+            id="tsql_raiserror_without_argument_list",
+        ),
+        pytest.param(
+            "SET NOCOUNT ON\nRAISERROR ('audit', 16, 1",
+            id="tsql_raiserror_unclosed_argument_list",
+        ),
+    ],
+)
+def test_has_mutation_tsql_raiserror_without_log(sql: str) -> None:
+    """`RAISERROR` without the `LOG` option only returns a message."""
+    assert not SQLScript(sql, "mssql").has_mutation()
+
+
+def test_has_mutation_tsql_call_after_unbalanced_paren() -> None:
+    """An unmatched `)` is no `TOP` operand and doesn't hide the `CALL` after it."""
+    assert SQLScript("SET NOCOUNT ON SELECT a) CALL p", "mssql").has_mutation()
+
+
+def test_has_mutation_tsql_set_list_ends_after_comma() -> None:
+    """An option list that ends on a comma names no session-mode option."""
+    assert not SQLScript("SET NOCOUNT ON SET NOCOUNT,", "mssql").has_mutation()
+
+
+def test_tsql_before_top_operand_edges() -> None:
+    """No operand ends before the first token or at an unbalanced `)`."""
+    tokens = [Token(TokenType.VAR, "CALL"), Token(TokenType.R_PAREN, ")")]
+    assert SQLStatement._tsql_before_top_operand(tokens, -1) == -1
+    assert SQLStatement._tsql_before_top_operand(tokens, 1) == -1
+
+
 @pytest.mark.parametrize("engine", ["mysql", "sqlite"])
 def test_is_mutating_replace_function_is_read(engine: str) -> None:
     """The REPLACE() string function inside a SELECT is a read; only the
@@ -2685,6 +3414,37 @@ def test_load_data_is_mutating(engine: str) -> None:
     the classifier recognizes it as a table-writing statement directly.
     """
     assert SQLStatement("LOAD DATA INPATH '/tmp/x' INTO TABLE t", engine).is_mutating()
+
+
+def test_bigquery_export_data_is_mutating() -> None:
+    """
+    BigQuery `EXPORT DATA ... AS SELECT` writes the query result to external
+    storage (for example a Cloud Storage bucket the caller controls), so it
+    is a mutating statement even though sqlglot models it as a structured
+    node wrapping a SELECT rather than an opaque command. The tables the
+    inner query reads are extracted for the data-access check, with CTE
+    references resolved to the tables behind them.
+    """
+    statement = SQLStatement(
+        "EXPORT DATA OPTIONS(uri='gs://bucket/*.csv', format='CSV') "
+        "AS SELECT * FROM my_dataset.my_table",
+        "bigquery",
+    )
+    assert statement.is_mutating()
+    assert statement.tables == {Table("my_table", "my_dataset")}
+
+    cte_statement = SQLStatement(
+        "EXPORT DATA OPTIONS(uri='gs://bucket/*.csv') "
+        "AS WITH recent AS (SELECT * FROM my_dataset.my_table) "
+        "SELECT * FROM recent",
+        "bigquery",
+    )
+    assert cte_statement.is_mutating()
+    assert cte_statement.tables == {Table("my_table", "my_dataset")}
+
+    no_query = SQLStatement("EXPORT DATA OPTIONS(uri='gs://bucket/*.csv')", "bigquery")
+    assert no_query.is_mutating()
+    assert no_query.tables == set()
 
 
 def test_import_database_pragma_is_mutating() -> None:
@@ -3045,6 +3805,156 @@ def test_is_mutating_select_into_ctas_dialects(engine: str, sql: str) -> None:
     Postgres (Redshift, T-SQL), so `is_mutating` must return True there.
     """
     assert SQLStatement(sql, engine).is_mutating() is True
+
+
+_TSQL_SESSION_WRITES = [
+    # Database context switch.
+    "USE master",
+    "USE [master]",
+    "SET NOCOUNT ON USE master",
+    "SET NOCOUNT ON USE [plan]",
+    "SET NOCOUNT ON USE hint",
+    # Transaction control.
+    "BEGIN TRAN",
+    "BEGIN TRANSACTION",
+    "BEGIN TRAN t1",
+    "BEGIN DISTRIBUTED TRANSACTION",
+    "ROLLBACK",
+    "ROLLBACK TRAN",
+    "ROLLBACK TRANSACTION sp1",
+    "ROLLBACK WORK",
+    "SET NOCOUNT ON BEGIN TRAN",
+    "SET NOCOUNT ON ROLLBACK TRAN",
+    # Session modes.
+    "SET IDENTITY_INSERT t ON",
+    "SET IMPLICIT_TRANSACTIONS ON",
+    "SET NOEXEC ON",
+    "SET CHAINED ON",
+    "SET NOCOUNT ON SET IDENTITY_INSERT t ON",
+    "SET NOCOUNT ON SET NOCOUNT, IMPLICIT_TRANSACTIONS ON",
+    "SET NOCOUNT ON SET NOCOUNT, NOEXEC ON",
+    "SET ANSI_DEFAULTS ON",
+    # Procedure calls after a command head.
+    "SET NOCOUNT ON CALL p()",
+    "SET NOCOUNT ON\nCALL p()",
+    "SET NOCOUNT ON {call p}",
+    "DECLARE @x INT CALL p()",
+    "SET NOCOUNT ON SELECT a FROM t WHERE a IN (1) CALL p",
+    "SET NOCOUNT ON SELECT TOP (1) a FROM t WHERE a IN (1) CALL p",
+    "SET NOCOUNT ON SELECT a FROM t WHERE a > 5 CALL p",
+    "SET NOCOUNT ON SELECT a FROM t WHERE a > ALL (SELECT 1) CALL p",
+    "SET NOCOUNT ON SELECT 1 UNION ALL SELECT 2 CALL p",
+    "SET NOCOUNT ON SELECT a FROM t ORDER BY a OFFSET 5 ROWS CALL p",
+    # A literal spelled like a keyword does not make the next word a name.
+    "SET NOCOUNT ON PRINT 'as' CALL p",
+    "SET NOCOUNT ON PRINT 'select' CALL p",
+    # Statements whose leading word is not reserved, at a statement head.
+    "SET NOCOUNT ON SEND ON CONVERSATION @h MESSAGE TYPE m",
+    "DECLARE @h UNIQUEIDENTIFIER SEND ON CONVERSATION @h",
+    "SET NOCOUNT ON RECEIVE TOP (1) * FROM q",
+    "SET NOCOUNT ON\nRECEIVE TOP (1) * FROM q",
+    "SET NOCOUNT ON SELECT 1 AS a RECEIVE TOP (1) * FROM q",
+    "SET NOCOUNT ON SELECT a FROM t RENAME OBJECT t TO u",
+    "SET NOCOUNT ON SELECT a FROM t WHERE a IN (1) SEND ON CONVERSATION @h",
+    "SET NOCOUNT ON SELECT TOP (1) a FROM t WHERE a IN (1) REORG REBUILD t",
+    "SET NOCOUNT ON SELECT 1 UNION ALL SELECT 2 RENAME OBJECT t TO u",
+    "SET NOCOUNT ON PRINT 'as' RECEIVE TOP (1) * FROM q",
+    "SET NOCOUNT ON PRINT 'select' SEND ON CONVERSATION @h",
+    "SET NOCOUNT ON PRINT ',' RENAME OBJECT t TO u",
+    "SET NOCOUNT ON SELECT 1 AS a DISABLE TRIGGER ALL ON t",
+    # Sequence advance.
+    "SELECT NEXT VALUE FOR s",
+    "SELECT NEXT VALUE FOR dbo.s AS id",
+    "SET NOCOUNT ON SELECT NEXT VALUE FOR s",
+    "SET NOCOUNT ON SELECT a, NEXT VALUE FOR s FROM t",
+    "SET NOCOUNT ON SELECT TOP (1) NEXT VALUE FOR s",
+]
+
+# Forms the sybase engine does not parse at all, so they never reach the check.
+_TSQL_SESSION_WRITES_MSSQL_ONLY = {
+    "USE [master]",
+    "ROLLBACK TRAN",
+    "ROLLBACK TRANSACTION sp1",
+    "DECLARE @x INT CALL p()",
+    "DECLARE @h UNIQUEIDENTIFIER SEND ON CONVERSATION @h",
+    "SELECT NEXT VALUE FOR s",
+    "SELECT NEXT VALUE FOR dbo.s AS id",
+}
+
+
+@pytest.mark.parametrize(
+    "engine, sql",
+    [("mssql", sql) for sql in _TSQL_SESSION_WRITES]
+    + [
+        ("sybase", sql)
+        for sql in _TSQL_SESSION_WRITES
+        if sql not in _TSQL_SESSION_WRITES_MSSQL_ONLY
+    ],
+)
+def test_has_mutation_tsql_session_statements(engine: str, sql: str) -> None:
+    """
+    T-SQL statements that switch the database, control transactions, change
+    session modes, call procedures or advance a sequence are mutating.
+    """
+    assert SQLScript(sql, engine).has_mutation() is True
+
+
+@pytest.mark.parametrize(
+    "engine, sql",
+    [
+        ("mssql", "SELECT a FROM t OPTION (USE PLAN N'<ShowPlanXML/>')"),
+        ("mssql", "SET NOCOUNT ON\nSELECT a FROM t OPTION (USE PLAN N'<x/>')"),
+        *(
+            (engine, sql)
+            for engine in ("mssql", "sybase")
+            for sql in (
+                "GOTO lbl",
+                "SELECT 1",
+                "SET NOCOUNT ON",
+                "SET NOCOUNT ON\nSELECT 1",
+                "SET STATISTICS IO ON",
+                "SELECT next_value, value FROM t",
+                "SELECT [call] FROM t",
+                "SET NOCOUNT ON\nSELECT call FROM t",
+                "SET NOCOUNT ON\nSELECT 1 AS call",
+                "SET NOCOUNT ON\nSELECT call, a FROM t",
+                "SET NOCOUNT ON SELECT call c FROM t",
+                "SET NOCOUNT ON SELECT * FROM call c",
+                "SET NOCOUNT ON SELECT ALL call c FROM t",
+                "SET NOCOUNT ON SELECT DISTINCT call c FROM t",
+                "SET NOCOUNT ON SELECT TOP (1) call c FROM t",
+                "SET NOCOUNT ON SELECT TOP 1 call c FROM t",
+                "SET NOCOUNT ON SELECT DISTINCT TOP (1) call c FROM t",
+                "SET NOCOUNT ON SELECT ALL TOP (1) call c FROM t",
+                "SET NOCOUNT ON SELECT TOP (1) PERCENT call c FROM t",
+                "SET NOCOUNT ON SELECT TOP (1) WITH TIES call c FROM t ORDER BY c",
+                "SET NOCOUNT ON SELECT TOP (5) PERCENT WITH TIES call c FROM t",
+                "SET NOCOUNT ON SELECT TOP ((1 + 1) * 2) call c FROM t",
+                "SET NOCOUNT ON SELECT 1 AS send",
+                "SET NOCOUNT ON\nSELECT 1 AS receive",
+                "SET NOCOUNT ON SELECT rename FROM t",
+                "SET NOCOUNT ON SELECT a, receive FROM t",
+                "SET NOCOUNT ON SELECT send, receive, rename, reorg FROM t",
+                "SET NOCOUNT ON SELECT * FROM send s",
+                "SET NOCOUNT ON SELECT a FROM t JOIN receive r ON r.a = t.a",
+                "SET NOCOUNT ON SELECT DISTINCT rename FROM t",
+                "SET NOCOUNT ON SELECT ALL reorg FROM t",
+                "SET NOCOUNT ON SELECT TOP (1) receive FROM t",
+                "SET NOCOUNT ON SELECT TOP 1 PERCENT send FROM t",
+                "SET NOCOUNT ON SELECT t.send, t.rename FROM t",
+                "OPEN cur",
+                "CLOSE cur",
+                "DEALLOCATE cur",
+                "SELECT a FROM t ORDER BY a OFFSET 0 ROWS FETCH NEXT 5 ROWS ONLY",
+            )
+        ),
+    ],
+)
+def test_has_mutation_tsql_session_statement_reads(engine: str, sql: str) -> None:
+    """
+    Reads and control flow next to those statements stay non-mutating.
+    """
+    assert SQLScript(sql, engine).has_mutation() is False
 
 
 @pytest.mark.parametrize(
@@ -4048,6 +4958,129 @@ def test_cap_limit_preserves_tsql_restrictions(
         f"SELECT TOP {top} {projection} FROM a JOIN b ON a.id = b.id ORDER BY 1",  # noqa: S608
         "mssql",
     )
+    original = statement.format()
+
+    statement.cap_limit_value(10, method)
+
+    assert statement.format() == original
+    assert statement.get_limit_value() is None
+
+
+@pytest.mark.parametrize("method", [LimitMethod.FORCE_LIMIT, LimitMethod.WRAP_SQL])
+@pytest.mark.parametrize(
+    "fetch", ["FETCH FIRST 50 PERCENT ROWS ONLY", "FETCH FIRST 5 ROWS WITH TIES"]
+)
+@pytest.mark.parametrize(
+    "projection, renamed",
+    [
+        ("a.id, b.id", "b.id AS id_2"),
+        ("a.id AS n, b.id AS n", "b.id AS n_2"),
+        ("a.id AS n", None),
+        ("COUNT(*)", None),
+        ("*", None),
+        ("a.*", None),
+        ("*, 1 + 1", None),
+        ("1 + 1, 2 + 2", None),
+    ],
+)
+def test_cap_limit_oracle_complex_fetch_wraps_with_unique_names(
+    method: LimitMethod, fetch: str, projection: str, renamed: str | None
+) -> None:
+    """Oracle caps wrap complex FETCH limits, renaming duplicate outputs."""
+    statement = SQLStatement(
+        f"SELECT {projection} FROM a JOIN b ON a.id = b.id ORDER BY 1 {fetch}",  # noqa: S608
+        "oracle",
+    )
+    assert statement.get_limit_value() is None
+
+    statement.cap_limit_value(10, method)
+
+    rendered = statement.format(comments=False)
+    assert "__superset_limit" in rendered
+    assert fetch in rendered
+    assert statement.get_limit_value() == 10
+    if renamed:
+        assert renamed in rendered
+
+
+@pytest.mark.parametrize("method", [LimitMethod.FORCE_LIMIT, LimitMethod.WRAP_SQL])
+@pytest.mark.parametrize(
+    "fetch", ["FETCH FIRST 50 PERCENT ROWS ONLY", "FETCH FIRST 5 ROWS WITH TIES"]
+)
+@pytest.mark.parametrize("projection", ["a.*, b.*", "a.*, b.id", "1 + 1, 1 + 1"])
+def test_cap_limit_preserves_oracle_restrictions_it_cannot_wrap(
+    method: LimitMethod, fetch: str, projection: str
+) -> None:
+    """Oracle shapes whose output names can't be made unique stay unwrapped."""
+    statement = SQLStatement(
+        f"SELECT {projection} FROM a JOIN b ON a.id = b.id ORDER BY 1 {fetch}",  # noqa: S608
+        "oracle",
+    )
+    original = statement.format()
+
+    statement.cap_limit_value(10, method)
+
+    assert statement.format() == original
+    assert statement.get_limit_value() is None
+
+
+@pytest.mark.parametrize("method", [LimitMethod.FORCE_LIMIT, LimitMethod.WRAP_SQL])
+@pytest.mark.parametrize(
+    "fetch", ["FETCH FIRST 50 PERCENT ROWS ONLY", "FETCH FIRST 5 ROWS WITH TIES"]
+)
+@pytest.mark.parametrize(
+    "sql, renamed",
+    [
+        # A set operation takes its output names from its leftmost query.
+        (
+            "SELECT a.id, b.id FROM a JOIN b ON a.id = b.id "
+            "UNION ALL SELECT a.id, b.id FROM a JOIN b ON a.id = b.id ORDER BY 1",
+            "b.id AS id_2",
+        ),
+        # Parentheses around the query are looked through.
+        (
+            "(SELECT a.id, b.id FROM a JOIN b ON a.id = b.id) ORDER BY 1",
+            "b.id AS id_2",
+        ),
+        # A parenthesised VALUES query has generated names, so it wraps.
+        ("(VALUES (1), (2))", None),
+    ],
+)
+def test_cap_limit_oracle_complex_fetch_wraps_compound_queries(
+    method: LimitMethod, fetch: str, sql: str, renamed: str | None
+) -> None:
+    """Oracle caps look through set operations and parentheses to rename."""
+    statement = SQLStatement(f"{sql} {fetch}", "oracle")  # noqa: S608
+    assert statement.get_limit_value() is None
+
+    statement.cap_limit_value(10, method)
+
+    rendered = statement.format(comments=False)
+    assert "__superset_limit" in rendered
+    assert fetch in rendered
+    assert statement.get_limit_value() == 10
+    if renamed:
+        assert renamed in rendered
+
+
+@pytest.mark.parametrize("method", [LimitMethod.FORCE_LIMIT, LimitMethod.WRAP_SQL])
+@pytest.mark.parametrize(
+    "fetch", ["FETCH FIRST 50 PERCENT ROWS ONLY", "FETCH FIRST 5 ROWS WITH TIES"]
+)
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "SELECT a.*, b.* FROM a JOIN b ON a.id = b.id "
+        "UNION ALL SELECT a.*, b.* FROM a JOIN b ON a.id = b.id",
+        "SELECT 1 + 1, 1 + 1 FROM a UNION ALL SELECT 1, 2 FROM b",
+        "(SELECT a.*, b.id FROM a JOIN b ON a.id = b.id)",
+    ],
+)
+def test_cap_limit_preserves_oracle_compound_restrictions_it_cannot_wrap(
+    method: LimitMethod, fetch: str, sql: str
+) -> None:
+    """Compound Oracle shapes that can't be made unique stay unwrapped."""
+    statement = SQLStatement(f"{sql} {fetch}", "oracle")  # noqa: S608
     original = statement.format()
 
     statement.cap_limit_value(10, method)
@@ -6794,6 +7827,36 @@ def test_sanitize_clause(sql: str, expected: str | Exception, engine: str) -> No
     else:
         with pytest.raises(expected):
             sanitize_clause(sql, engine)
+
+
+def test_sanitize_clause_wraps_bare_tokenizer_exceptions(
+    mocker: MockerFixture,
+) -> None:
+    """
+    Regression test for a 500: some dialect tokenizers (e.g.
+    Athena's, composed from Trino's and Hive's) can raise bare exceptions
+    like ``NameError`` instead of a ``SqlglotError`` subclass. Those must be
+    wrapped into ``QueryClauseValidationException`` rather than propagating
+    as an unhandled 500 out of ``ChartDataRestApi.data``.
+
+    Only the comment normalizer's tokenizer is broken here: parsing the clause
+    first has to succeed for the normalizer to be reached at all.
+    """
+    real_init = _CommentNormalizer.__init__
+
+    def broken_init(self: _CommentNormalizer, *args: Any, **kwargs: Any) -> None:
+        # Build the normalizer for real, then break only its lexer, so the
+        # initial parse of the clause is untouched.
+        mocker.patch.object(
+            Dialect.get_or_raise(args[2]).__class__,
+            "tokenize",
+            side_effect=NameError("name '_TrinoTokenizer' is not defined"),
+        )
+        real_init(self, *args, **kwargs)
+
+    mocker.patch.object(_CommentNormalizer, "__init__", broken_init)
+    with pytest.raises(QueryClauseValidationException):
+        sanitize_clause("1 = 1", "trino")
 
 
 @pytest.mark.parametrize(

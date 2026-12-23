@@ -1292,3 +1292,50 @@ def test_unrevealable_masked_fields(
             old_payload, new_payload, {"$.secret", "$.other", "$.plain"}
         )
     ) == sorted(expected)
+
+
+@pytest.mark.parametrize(
+    "key",
+    ["a b", 'a"b', "a&b", "`parent`", "a.b", "*"],
+    ids=["space", "quote", "ampersand", "backticks", "dot", "star"],
+)
+def test_unrevealable_masked_fields_key_that_is_not_a_jsonpath(key: str) -> None:
+    """
+    A masked key whose name doesn't render to a parseable JSONPath is looked up
+    by its own name: unrevealable unless the stored payload has a value for it.
+    """
+    new_payload = {key: PASSWORD_MASK, "plain": "x"}
+    field = f"$.{key}"
+
+    assert json.unrevealable_masked_fields(None, new_payload, {"$.*"}) == [field]
+    assert json.unrevealable_masked_fields(
+        {"plain": "stored", "other": "stored"}, new_payload, {"$.*"}
+    ) == [field]
+    assert json.unrevealable_masked_fields(
+        {key: PASSWORD_MASK, "plain": "stored"}, new_payload, {"$.*"}
+    ) == [field]
+    assert json.unrevealable_masked_fields({key: "stored"}, new_payload, {"$.*"}) == []
+
+
+def test_unrevealable_masked_fields_matches_reveal_sensitive() -> None:
+    """
+    A field is reported exactly when ``reveal_sensitive`` would keep its mask.
+    """
+    new_payload = {
+        "a b": PASSWORD_MASK,
+        "c d": PASSWORD_MASK,
+        "nested": {"e f": PASSWORD_MASK, "g": PASSWORD_MASK},
+    }
+    old_payload = {"a b": "stored", "nested": {"e f": "stored"}}
+    fields = {"$.*", "$.nested.*"}
+
+    revealed = json.reveal_sensitive(old_payload, new_payload, fields)
+
+    assert revealed == {
+        "a b": "stored",
+        "c d": PASSWORD_MASK,
+        "nested": {"e f": "stored", "g": PASSWORD_MASK},
+    }
+    assert sorted(
+        json.unrevealable_masked_fields(old_payload, new_payload, fields)
+    ) == ["$.c d", "$.nested.g"]

@@ -1685,6 +1685,7 @@ class ResponseSizeGuardMiddleware(Middleware):
             content=[TextContent(type="text", text=text)],
             structured_content=structured,
             meta=original.meta if isinstance(original, ToolResult) else None,
+            is_error=original.is_error if isinstance(original, ToolResult) else False,
         )
 
     def _try_truncate_info_response(

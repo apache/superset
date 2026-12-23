@@ -38,6 +38,7 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from 'spec/helpers/testing-library';
 import CanvasBody from './CanvasBody';
 import { emptyScopeValues } from './CanvasGrid';
@@ -174,6 +175,13 @@ const renderBody = () => renderWith('tok-123');
 const renderPublished = () => renderWith(undefined);
 
 const publishButton = () => screen.getByRole('button', { name: 'Save' });
+
+/** Discard, confirmed: a draft the server hasn't called empty asks first. */
+const discardDraft = async () => {
+  fireEvent.click(screen.getByRole('button', { name: 'Discard' }));
+  const dialog = await screen.findByRole('dialog');
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Discard' }));
+};
 
 test('Publish waits for queued layout writes, then commits the acknowledged revision', async () => {
   // The first draft write is held open so a second drop queues behind it.
@@ -608,7 +616,7 @@ test('an undo whose refetch never lands can still be discarded', async () => {
 
   fireEvent.click(screen.getByRole('button', { name: 'Undo' }));
   await waitFor(() => expect(reload).toHaveBeenCalled());
-  fireEvent.click(screen.getByRole('button', { name: 'Discard' }));
+  await discardDraft();
 
   await waitFor(() => expect(onDraftClosed).toHaveBeenCalled());
   expect(
@@ -703,7 +711,7 @@ test('the draft is pending while a discard is, and settled again if it fails', a
   renderWith(DRAFT, { active: active(true) });
   const { seen, stop } = recordActiveCanvas();
 
-  fireEvent.click(screen.getByRole('button', { name: 'Discard' }));
+  await discardDraft();
 
   await waitFor(() =>
     expect(canvas.getActiveCanvas()).toStrictEqual(pendingDraft()),

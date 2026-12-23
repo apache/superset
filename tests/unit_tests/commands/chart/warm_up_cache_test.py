@@ -441,9 +441,7 @@ def _render_dataset_sql(sql: str, query_context: Any) -> str:
     """Render virtual dataset SQL as ``get_sqla_query`` does: through the
     template processor, with the query's filters as the ``filter`` kwarg."""
     database = Database(id=1, database_name="my_database", sqlalchemy_uri="sqlite://")
-    processor = get_template_processor(
-        database=database, filter=query_context.queries[0].filter
-    )
+    processor = get_template_processor(database, filter=query_context.queries[0].filter)
     return processor.process_template(sql)
 
 
@@ -545,7 +543,7 @@ def test_warm_up_url_params_reach_url_param() -> None:
 
         def run() -> dict[str, Any]:
             processor = get_template_processor(
-                database=database, extra_cache_keys=extra_cache_keys
+                database, extra_cache_keys=extra_cache_keys
             )
             rendered.append(
                 processor.process_template(
