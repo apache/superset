@@ -341,7 +341,11 @@ const config: ControlPanelConfig = {
                   originalMapStateToProps?.(state, controlState) ?? {};
                 newState.externalValidationErrors = validateAggControlValues(
                   controls,
-                  [controls.metrics?.value, controlState.value],
+                  [
+                    controls.metrics?.value,
+                    controls.percent_metrics?.value,
+                    controlState.value,
+                  ],
                 );
 
                 return newState;
@@ -424,10 +428,11 @@ const config: ControlPanelConfig = {
                 datasource,
                 externalValidationErrors: validateAggControlValues(controls, [
                   controls.groupby?.value,
+                  controls.percent_metrics?.value,
                   controlState.value,
                 ]),
               }),
-              rerender: ['groupby'],
+              rerender: ['groupby', 'percent_metrics'],
             },
           },
           {
