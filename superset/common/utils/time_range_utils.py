@@ -797,7 +797,14 @@ def get_time_column_filter(
         return expression
     if not filter_columns:
         return None
-    return time_column if time_column in filter_columns else filter_columns[0]
+    return next(
+        (
+            column
+            for column in filter_columns
+            if time_column in get_column_identifiers(column)
+        ),
+        filter_columns[0],
+    )
 
 
 def get_since_until_from_time_range(

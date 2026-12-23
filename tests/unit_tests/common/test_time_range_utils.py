@@ -30,6 +30,7 @@ from superset.common.utils.time_range_utils import (
     get_since_until_from_query_object,
     get_since_until_from_temporal_filter,
     get_since_until_from_time_range,
+    get_time_column_filter,
     get_time_offset_range,
     get_time_range_from_filters,
     get_time_scope,
@@ -1287,3 +1288,21 @@ def test_processing_time_offsets_queries_the_shifted_range(
     assert (clone.from_dttm, clone.to_dttm) == shifted
     assert (clone.inner_from_dttm, clone.inner_to_dttm) == inner
     assert [flt["val"] for flt in clone.filter] == [filter_value]
+
+
+def test_time_column_filter_matches_an_adhoc_filter_column() -> None:
+    adhoc: AdhocColumn = {
+        "label": "shipped",
+        "sqlExpression": "shipped_at",
+        "expressionType": "SQL",
+    }
+    assert (
+        get_time_column_filter(
+            "name", "shipped_at", {"created_at"}, ["created_at", adhoc]
+        )
+        is adhoc
+    )
+    assert (
+        get_time_column_filter("name", "other", {"created_at"}, ["created_at", adhoc])
+        == "created_at"
+    )
