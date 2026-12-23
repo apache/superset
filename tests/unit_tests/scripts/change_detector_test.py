@@ -758,6 +758,16 @@ def test_unrelated_python_changes_skip_presto_hive(path: str) -> None:
         "superset/security/manager.py",
         "superset/key_value/types.py",
         "superset/commands/distributed_lock/acquire.py",
+        # Other code that branches on the dialect, or that the legs run
+        # through `superset init` and `load-test-users` before pytest.
+        "superset/commands/database/utils.py",
+        "superset/security/guest_token.py",
+        "superset/tags/models.py",
+        "superset/initialization/__init__.py",
+        "superset/cli/test.py",
+        # The integration tests themselves: some run on one backend only.
+        "tests/integration_tests/query_context_tests.py",
+        "tests/integration_tests/dashboards/api_tests.py",
         # Dependencies and the suite's own setup.
         "requirements/base.txt",
         "pyproject.toml",
@@ -765,10 +775,13 @@ def test_unrelated_python_changes_skip_presto_hive(path: str) -> None:
         "scripts/python_tests.sh",
         "tests/integration_tests/conftest.py",
         ".github/workflows/superset-python-integrationtest.yml",
+        ".github/workflows/bashlib.sh",
     ],
 )
 def test_backend_sensitive_changes_trigger_mysql_sqlite(path: str) -> None:
     """The MySQL and SQLite legs run on pull requests for these paths."""
+    # Both jobs also need the "python" output, so the group has to sit inside it.
+    assert change_detector.detect_changes([path], change_detector.PATTERNS["python"])
     assert change_detector.detect_changes(
         [path], change_detector.PATTERNS["db-backends"]
     )
@@ -781,7 +794,7 @@ def test_backend_sensitive_changes_trigger_mysql_sqlite(path: str) -> None:
         "superset/dashboards/api.py",
         "superset/translations/messages.pot",
         "tests/unit_tests/dao/base_dao_test.py",
-        "tests/integration_tests/dashboards/api_tests.py",
+        "superset/charts/schemas.py",
     ],
 )
 def test_other_python_changes_skip_mysql_sqlite(path: str) -> None:

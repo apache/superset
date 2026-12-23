@@ -57,6 +57,8 @@ GIT_TIMEOUT_SECONDS: int = 120
 PATTERNS = {
     "python": [
         r"^\.github/workflows/.*python",
+        # Sourced by the Python test jobs (database setup, test data).
+        r"^\.github/workflows/bashlib\.sh$",
         r"^\.github/workflows/frontend-bundle-size-nightly\.yml$",
         r"^docker-compose-image-tag\.yml$",
         r"^tests/",
@@ -145,13 +147,19 @@ PATTERNS = {
     # runs the full suite on every Python change; these two run on a pull
     # request only when it touches code whose behavior depends on the
     # database backend: dialect-specific SQL, the ORM models and queries,
-    # migrations, and the commands and DAOs where MySQL's case-insensitive
-    # collation or SQLite's transaction handling broke before. Pushes to
-    # master and release branches still run both on any "python" change.
+    # migrations, the commands, DAOs and security code where MySQL's
+    # case-insensitive collation or SQLite's transaction handling broke
+    # before, and the packages the legs run through `superset init` and
+    # `load-test-users` before pytest (cli, initialization, security).
+    # The integration tests are in the group too: some of them run on one
+    # backend only, so a pull request that edits one has to run it there.
+    # Pushes to master and release branches still run both on any "python"
+    # change.
     # Checked against the MySQL- and SQLite-only failures on pull requests
     # from September to December 2026: each real one touched a path below.
     "db-backends": [
         r"^\.github/workflows/superset-python-integrationtest\.yml$",
+        r"^\.github/workflows/bashlib\.sh$",
         r"^\.github/actions/",
         r"^scripts/change_detector\.py$",
         r"^scripts/python_tests\.sh$",
@@ -167,10 +175,13 @@ PATTERNS = {
         r"^superset/daos/",
         r"^superset/key_value/",
         r"^superset/distributed_lock/",
-        r"^superset/commands/(distributed_lock|report|security)/",
-        r"^superset/security/manager\.py$",
+        r"^superset/commands/",
+        r"^superset/security/",
+        r"^superset/cli/",
+        r"^superset/tags/",
+        r"^superset/initialization/",
         r"^superset/utils/core\.py$",
-        r"^tests/integration_tests/(conftest|superset_test_config|base_tests)\.py$",
+        r"^tests/integration_tests/",
     ],
     "docker": [
         r"^Dockerfile$",
