@@ -17,7 +17,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: PROJECT VERSION\n"
 "Report-Msgid-Bugs-To: EMAIL@ADDRESS\n"
-"POT-Creation-Date: 2026-12-23 20:18+0000\n"
+"POT-Creation-Date: 2026-12-23 21:07+0000\n"
 "PO-Revision-Date: 2024-05-14 13:30+0900\n"
 "Last-Translator: Yuri Umezaki <bungoume@gmail.com>\n"
 "Language: ja\n"
@@ -3662,6 +3662,12 @@ msgstr "棒グラフは、一連の棒としてメトリクスを表示するた
 msgid "Bar orientation"
 msgstr "棒の向き"
 
+msgid ""
+"Bar series on a numeric x-axis use a categorical axis by default, so bars"
+" do not overflow and tick labels line up with the data. Enable to use a "
+"continuous numeric axis that preserves spacing for missing values."
+msgstr ""
+
 msgid "Base"
 msgstr "基本"
 
@@ -5749,6 +5755,9 @@ msgstr "続行"
 msgid "Continuous"
 msgstr "連続"
 
+msgid "Continuous numeric axis"
+msgstr ""
+
 msgid "Contours"
 msgstr "等高線"
 
@@ -5783,6 +5792,14 @@ msgid ""
 "Converted %s @import rule(s) to inline CSS. Review the result before "
 "saving."
 msgstr "%s 件の @import ルールをインライン CSS に変換しました。保存する前に結果を確認してください。"
+
+#, python-format
+msgid ""
+"Converted %s @import rule(s), but the result still references external "
+"URLs, which cannot be saved: %s. Serve these files from the Superset host"
+" and reference them by relative path, or embed them as data: URIs before "
+"saving."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -6961,9 +6978,6 @@ msgstr "データソース"
 
 msgid "Date Time Format"
 msgstr "日時形式"
-
-msgid "Date arithmetic out of range"
-msgstr ""
 
 #, python-format
 msgid "Date arithmetic out of range: %(phrase)s"
@@ -9175,6 +9189,12 @@ msgid ""
 " %(quota)d bytes."
 msgstr "拡張機能 '%(extension_id)s' が永続ストレージのクォータ %(quota)d バイトを超えました。"
 
+#, python-format
+msgid ""
+"Extension '%(extension_id)s' has reached the limit of %(limit)d shared "
+"keys created over the REST API. Remove a key or wait for one to expire."
+msgstr ""
+
 msgid "Extensions"
 msgstr "拡張機能"
 
@@ -9851,8 +9871,8 @@ msgid "Font size for the smallest value in the list"
 msgstr "リスト内の最小値に対するフォントサイズ"
 
 msgid ""
-"For BigQuery, Presto, Trino, Postgres, Oracle, Snowflake and Redshift, "
-"shows a button to compute cost before running a query."
+"For BigQuery, Presto, Trino, Postgres, Oracle, Snowflake, Redshift and "
+"ClickHouse, shows a button to compute cost before running a query."
 msgstr ""
 
 msgid ""
@@ -11695,14 +11715,12 @@ msgid ""
 " server's time zone."
 msgstr ""
 
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, it, zh]
-#, fuzzy
 msgid ""
-"Limits the number of cells that get retrieved. Not applied when non-"
-"additive metrics (e.g. ratios, COUNT_DISTINCT, AVG, percentiles) are "
-"present, since totals and subtotals are then computed via a database "
-"rollup query that must see every row to stay correct."
-msgstr "取得するセルの数を制限します。比率、COUNT_DISTINCT、AVG、パーセンタイルなどの非加法メトリクスが存在する場合は適用されません。この場合、合計と小計はデータベースのロールアップクエリで計算され、正確性を保つためにすべての行を参照する必要があるためです。"
+"Limits the number of cells that get retrieved. With non-additive metrics "
+"(e.g. ratios, COUNT_DISTINCT, AVG, percentiles), totals and subtotals are"
+" computed via a database rollup query over the groups kept by this limit,"
+" so they reflect those groups rather than the whole dataset."
+msgstr ""
 
 msgid "Limits the number of rows that get displayed."
 msgstr "表示する行数を制限します。"
@@ -12180,6 +12198,9 @@ msgid ""
 "Marks charts created through the MCP geographic contract so Explore keeps"
 " their validation guards."
 msgstr "MCPの地理空間コントラクトで作成されたチャートに印を付け、Explore がそれらの検証ガードを維持できるようにします。"
+
+msgid "Marks scanned"
+msgstr ""
 
 msgid ""
 "Marks the column as a time column for time range filters and time grains."
@@ -14358,6 +14379,9 @@ msgid ""
 " are pruned"
 msgstr "親に対する高さの割合がこの値以下のパーティションは切り捨てられます"
 
+msgid "Parts scanned"
+msgstr ""
+
 msgid "Password"
 msgstr "パスワード"
 
@@ -16273,6 +16297,9 @@ msgstr "1ページあたりの行数(0 はページネーションなし)"
 
 msgid "Rows per page. Viewers can change it under the table."
 msgstr "1 ページあたりの行数。閲覧者はテーブルの下で変更できます。"
+
+msgid "Rows scanned"
+msgstr ""
 
 msgid "Rows shown per parent"
 msgstr "親ごとに表示される行数"
@@ -23106,6 +23133,9 @@ msgstr "カタログ「%(catalog_name)s」に接続できません。"
 #, python-format
 msgid "Unable to connect to database \"%(database)s\"."
 msgstr "データベース「%(database)s」に接続できません。"
+
+msgid "Unable to connect to the metadata database."
+msgstr ""
 
 msgid ""
 "Unable to connect. Verify that the following roles are set on the service"

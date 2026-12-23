@@ -928,3 +928,8 @@ restrictions locally. `dimension_support` and explicit `dimension_grains` keep
 their separate contracts; freshness is not a grant of grain support. Compatibility
 cache revision v4 excludes older cached representations. Deploy this SDK, API and
 expiry-aware UI together before enabling a provider that relies on finite evidence.
+
+Chart-data validation reports the supported grains when a requested time grain
+is unavailable for a semantic dimension. When there are no supported grains,
+the remedy explains whether to remove the time grain or the dimension from
+the query, using the dimension's declared native-grain support.

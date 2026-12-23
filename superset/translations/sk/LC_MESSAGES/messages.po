@@ -17,7 +17,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: PROJECT VERSION\n"
 "Report-Msgid-Bugs-To: EMAIL@ADDRESS\n"
-"POT-Creation-Date: 2026-12-23 20:18+0000\n"
+"POT-Creation-Date: 2026-12-23 21:07+0000\n"
 "PO-Revision-Date: 2026-05-18 15:42+0200\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language: sk\n"
@@ -4107,6 +4107,12 @@ msgstr "Sloupcové grafy sa používají k zobrazenie metrik ako série stĺpcov
 msgid "Bar orientation"
 msgstr "Orientace stĺpcov"
 
+msgid ""
+"Bar series on a numeric x-axis use a categorical axis by default, so bars"
+" do not overflow and tick labels line up with the data. Enable to use a "
+"continuous numeric axis that preserves spacing for missing values."
+msgstr ""
+
 msgid "Base"
 msgstr "Základna"
 
@@ -6427,6 +6433,9 @@ msgstr "Pokračovať"
 msgid "Continuous"
 msgstr "Spojitý"
 
+msgid "Continuous numeric axis"
+msgstr ""
+
 msgid "Contours"
 msgstr "Obrysy"
 
@@ -6463,6 +6472,14 @@ msgid ""
 msgstr ""
 "Počet pravidiel @import prevedených na vložené CSS: %s. Pred uložením "
 "skontrolujte výsledok."
+
+#, python-format
+msgid ""
+"Converted %s @import rule(s), but the result still references external "
+"URLs, which cannot be saved: %s. Serve these files from the Superset host"
+" and reference them by relative path, or embed them as data: URIs before "
+"saving."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -7772,9 +7789,6 @@ msgstr "Zdroj dat"
 
 msgid "Date Time Format"
 msgstr "Formát data a času"
-
-msgid "Date arithmetic out of range"
-msgstr ""
 
 #, python-format
 msgid "Date arithmetic out of range: %(phrase)s"
@@ -10462,6 +10476,12 @@ msgstr ""
 "Rozšírenie '%(extension_id)s' prekročilo kvótu trvalého úložiska "
 "%(quota)d bajtov."
 
+#, python-format
+msgid ""
+"Extension '%(extension_id)s' has reached the limit of %(limit)d shared "
+"keys created over the REST API. Remove a key or wait for one to expire."
+msgstr ""
+
 #, fuzzy
 msgid "Extensions"
 msgstr "Rozšírenie"
@@ -11226,8 +11246,8 @@ msgid "Font size for the smallest value in the list"
 msgstr "Veľkosť písma pre najmenší hodnotu v zozname"
 
 msgid ""
-"For BigQuery, Presto, Trino, Postgres, Oracle, Snowflake and Redshift, "
-"shows a button to compute cost before running a query."
+"For BigQuery, Presto, Trino, Postgres, Oracle, Snowflake, Redshift and "
+"ClickHouse, shows a button to compute cost before running a query."
 msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: ar, ca, cs,
@@ -13349,19 +13369,12 @@ msgid ""
 " server's time zone."
 msgstr ""
 
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, it, zh]
-#, fuzzy
 msgid ""
-"Limits the number of cells that get retrieved. Not applied when non-"
-"additive metrics (e.g. ratios, COUNT_DISTINCT, AVG, percentiles) are "
-"present, since totals and subtotals are then computed via a database "
-"rollup query that must see every row to stay correct."
+"Limits the number of cells that get retrieved. With non-additive metrics "
+"(e.g. ratios, COUNT_DISTINCT, AVG, percentiles), totals and subtotals are"
+" computed via a database rollup query over the groups kept by this limit,"
+" so they reflect those groups rather than the whole dataset."
 msgstr ""
-"Obmedzuje počet získaných buniek. Neuplatňuje sa, ak sú prítomné "
-"neaditívne metriky (napr. pomery, COUNT_DISTINCT, AVG, percentily), "
-"pretože celkové a medzisúčty sa v tom prípade vypočítavajú pomocou "
-"databázového rollup dotazu, ktorý musí zohľadniť každý riadok, aby zostal"
-" správny."
 
 msgid "Limits the number of rows that get displayed."
 msgstr "Omezuje počet riadkov, ktoré sa zobrazí."
@@ -13923,6 +13936,9 @@ msgid ""
 msgstr ""
 "Označuje grafy vytvorené cez geografickú zmluvu MCP, aby si Explore "
 "zachoval ich validačné kontroly."
+
+msgid "Marks scanned"
+msgstr ""
 
 msgid ""
 "Marks the column as a time column for time range filters and time grains."
@@ -16538,6 +16554,9 @@ msgstr ""
 "Oddiely, ktorých pomer výšky k výške rodiča je pod touto hodnotou, sú "
 "orezané"
 
+msgid "Parts scanned"
+msgstr ""
+
 msgid "Password"
 msgstr "Heslo"
 
@@ -18719,6 +18738,9 @@ msgid "Rows per page, 0 means no pagination"
 msgstr "Riadkov na stránku, 0 znamená bez stránkovanie"
 
 msgid "Rows per page. Viewers can change it under the table."
+msgstr ""
+
+msgid "Rows scanned"
 msgstr ""
 
 msgid "Rows shown per parent"
@@ -26895,6 +26917,9 @@ msgstr "Nemožno sa pripojiť ke katalogu s názvom „%(catalog_name)s“."
 #, python-format
 msgid "Unable to connect to database \"%(database)s\"."
 msgstr "Nemožno sa pripojiť k databázy „%(database)s“."
+
+msgid "Unable to connect to the metadata database."
+msgstr ""
 
 msgid ""
 "Unable to connect. Verify that the following roles are set on the service"

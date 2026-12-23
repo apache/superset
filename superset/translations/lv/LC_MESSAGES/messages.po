@@ -21,7 +21,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Superset VERSION\n"
 "Report-Msgid-Bugs-To: EMAIL@ADDRESS\n"
-"POT-Creation-Date: 2026-12-23 20:18+0000\n"
+"POT-Creation-Date: 2026-12-23 21:07+0000\n"
 "PO-Revision-Date: 2026-03-27 14:01+0200\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language: lv\n"
@@ -3763,6 +3763,12 @@ msgstr "Joslu diagrammas tiek izmantotas, lai attēlotu metrikas kā joslu sēri
 msgid "Bar orientation"
 msgstr "Joslu orientācija"
 
+msgid ""
+"Bar series on a numeric x-axis use a categorical axis by default, so bars"
+" do not overflow and tick labels line up with the data. Enable to use a "
+"continuous numeric axis that preserves spacing for missing values."
+msgstr ""
+
 msgid "Base"
 msgstr "Bāzes"
 
@@ -5851,6 +5857,9 @@ msgstr "Turpināt"
 msgid "Continuous"
 msgstr "Nepārtraukts"
 
+msgid "Continuous numeric axis"
+msgstr ""
+
 msgid "Contours"
 msgstr "Kontūras"
 
@@ -5882,6 +5891,14 @@ msgid ""
 msgstr ""
 "Pārveidoti %s @import noteikumi par iekļautu CSS. Pirms saglabāšanas "
 "pārskatiet rezultātu."
+
+#, python-format
+msgid ""
+"Converted %s @import rule(s), but the result still references external "
+"URLs, which cannot be saved: %s. Serve these files from the Superset host"
+" and reference them by relative path, or embed them as data: URIs before "
+"saving."
+msgstr ""
 
 msgid "Copied"
 msgstr "Nokopēts"
@@ -7060,9 +7077,6 @@ msgstr "Datu avoti"
 
 msgid "Date Time Format"
 msgstr "Datuma un laika formāts"
-
-msgid "Date arithmetic out of range"
-msgstr ""
 
 #, python-format
 msgid "Date arithmetic out of range: %(phrase)s"
@@ -9337,6 +9351,12 @@ msgstr ""
 "Paplašinājums '%(extension_id)s' ir pārsniedzis savu pastāvīgās krātuves "
 "kvotu %(quota)d baitu apmērā."
 
+#, python-format
+msgid ""
+"Extension '%(extension_id)s' has reached the limit of %(limit)d shared "
+"keys created over the REST API. Remove a key or wait for one to expire."
+msgstr ""
+
 msgid "Extensions"
 msgstr "Paplašinājumi"
 
@@ -9972,8 +9992,8 @@ msgid "Font size for the smallest value in the list"
 msgstr "Fonta lielums mazākajai vērtībai sarakstā"
 
 msgid ""
-"For BigQuery, Presto, Trino, Postgres, Oracle, Snowflake and Redshift, "
-"shows a button to compute cost before running a query."
+"For BigQuery, Presto, Trino, Postgres, Oracle, Snowflake, Redshift and "
+"ClickHouse, shows a button to compute cost before running a query."
 msgstr ""
 
 msgid ""
@@ -11762,15 +11782,11 @@ msgid ""
 msgstr ""
 
 msgid ""
-"Limits the number of cells that get retrieved. Not applied when non-"
-"additive metrics (e.g. ratios, COUNT_DISTINCT, AVG, percentiles) are "
-"present, since totals and subtotals are then computed via a database "
-"rollup query that must see every row to stay correct."
+"Limits the number of cells that get retrieved. With non-additive metrics "
+"(e.g. ratios, COUNT_DISTINCT, AVG, percentiles), totals and subtotals are"
+" computed via a database rollup query over the groups kept by this limit,"
+" so they reflect those groups rather than the whole dataset."
 msgstr ""
-"Ierobežo izgūstamo šūnu skaitu. Netiek piemērots, ja ir neaditīvas "
-"metrikas (piem., attiecības, COUNT_DISTINCT, AVG, procentiles), jo tad "
-"kopsummas un starpsummas tiek aprēķinātas ar datubāzes rollup vaicājumu, "
-"kam jāredz katra rinda, lai rezultāts būtu pareizs."
 
 msgid "Limits the number of rows that get displayed."
 msgstr "Ierobežo attēlojamo rindu skaitu."
@@ -12236,6 +12252,9 @@ msgid ""
 msgstr ""
 "Atzīmē diagrammas, kas izveidotas, izmantojot MCP ģeogrāfisko līgumu, lai"
 " sadaļa \"Izpēte\" saglabātu to validācijas pārbaudes."
+
+msgid "Marks scanned"
+msgstr ""
 
 msgid ""
 "Marks the column as a time column for time range filters and time grains."
@@ -14385,6 +14404,9 @@ msgstr ""
 "Nodalījumi, kuru augstuma attiecība pret vecāka augstumu ir zem šīs "
 "vērtības, tiek atzaroti"
 
+msgid "Parts scanned"
+msgstr ""
+
 msgid "Password"
 msgstr "Parole"
 
@@ -16235,6 +16257,9 @@ msgid "Rows per page, 0 means no pagination"
 msgstr "Rindas katrā lapā, 0 nozīmē bez lapošanas"
 
 msgid "Rows per page. Viewers can change it under the table."
+msgstr ""
+
+msgid "Rows scanned"
 msgstr ""
 
 msgid "Rows shown per parent"
@@ -23298,6 +23323,9 @@ msgstr "Nevar pieslēgties katalogam ar nosaukumu \"%(catalog_name)s\"."
 #, python-format
 msgid "Unable to connect to database \"%(database)s\"."
 msgstr "Nevar pieslēgties datubāzei \"%(database)s\"."
+
+msgid "Unable to connect to the metadata database."
+msgstr ""
 
 msgid ""
 "Unable to connect. Verify that the following roles are set on the service"

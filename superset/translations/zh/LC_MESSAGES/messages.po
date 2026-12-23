@@ -18,7 +18,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Apache Superset 0.22.1\n"
 "Report-Msgid-Bugs-To: zhouyao94@qq.com\n"
-"POT-Creation-Date: 2026-12-23 20:18+0000\n"
+"POT-Creation-Date: 2026-12-23 21:07+0000\n"
 "PO-Revision-Date: 2019-01-04 22:19+0800\n"
 "Last-Translator: cdmikechen\n"
 "Language: zh\n"
@@ -3625,6 +3625,12 @@ msgstr "柱状图用于以一系列柱形显示指标。"
 msgid "Bar orientation"
 msgstr "条形方向"
 
+msgid ""
+"Bar series on a numeric x-axis use a categorical axis by default, so bars"
+" do not overflow and tick labels line up with the data. Enable to use a "
+"continuous numeric axis that preserves spacing for missing values."
+msgstr ""
+
 #, fuzzy
 msgid "Base"
 msgstr "基础"
@@ -5711,6 +5717,9 @@ msgstr "继续"
 msgid "Continuous"
 msgstr "连续式"
 
+msgid "Continuous numeric axis"
+msgstr ""
+
 msgid "Contours"
 msgstr "等高线"
 
@@ -5740,6 +5749,14 @@ msgid ""
 "Converted %s @import rule(s) to inline CSS. Review the result before "
 "saving."
 msgstr "已将%s条@import规则转换为内联CSS。保存前请检查结果。"
+
+#, python-format
+msgid ""
+"Converted %s @import rule(s), but the result still references external "
+"URLs, which cannot be saved: %s. Serve these files from the Superset host"
+" and reference them by relative path, or embed them as data: URIs before "
+"saving."
+msgstr ""
 
 msgid "Copied"
 msgstr "已复制"
@@ -6922,9 +6939,6 @@ msgstr "数据源"
 
 msgid "Date Time Format"
 msgstr "时间格式"
-
-msgid "Date arithmetic out of range"
-msgstr ""
 
 #, python-format
 msgid "Date arithmetic out of range: %(phrase)s"
@@ -9101,6 +9115,12 @@ msgid ""
 " %(quota)d bytes."
 msgstr "扩展 '%(extension_id)s' 已超出其持久存储配额 %(quota)d 字节。"
 
+#, python-format
+msgid ""
+"Extension '%(extension_id)s' has reached the limit of %(limit)d shared "
+"keys created over the REST API. Remove a key or wait for one to expire."
+msgstr ""
+
 msgid "Extensions"
 msgstr "扩展"
 
@@ -9752,8 +9772,8 @@ msgid "Font size for the smallest value in the list"
 msgstr "列表中最小值的字体大小"
 
 msgid ""
-"For BigQuery, Presto, Trino, Postgres, Oracle, Snowflake and Redshift, "
-"shows a button to compute cost before running a query."
+"For BigQuery, Presto, Trino, Postgres, Oracle, Snowflake, Redshift and "
+"ClickHouse, shows a button to compute cost before running a query."
 msgstr ""
 
 msgid ""
@@ -11588,11 +11608,11 @@ msgid ""
 msgstr ""
 
 msgid ""
-"Limits the number of cells that get retrieved. Not applied when non-"
-"additive metrics (e.g. ratios, COUNT_DISTINCT, AVG, percentiles) are "
-"present, since totals and subtotals are then computed via a database "
-"rollup query that must see every row to stay correct."
-msgstr "限制检索的单元格数量。当存在非加性指标（如比率、COUNT_DISTINCT、AVG、百分位数）时，此限制不适用，因为总计和小计是通过数据库汇总查询计算的，该查询必须查看每一行才能保持正确。"
+"Limits the number of cells that get retrieved. With non-additive metrics "
+"(e.g. ratios, COUNT_DISTINCT, AVG, percentiles), totals and subtotals are"
+" computed via a database rollup query over the groups kept by this limit,"
+" so they reflect those groups rather than the whole dataset."
+msgstr ""
 
 msgid "Limits the number of rows that get displayed."
 msgstr "限制显示的行数。"
@@ -12070,6 +12090,9 @@ msgid ""
 "Marks charts created through the MCP geographic contract so Explore keeps"
 " their validation guards."
 msgstr "标记通过 MCP 地理图表契约创建的图表，以便 Explore 保留其校验规则。"
+
+msgid "Marks scanned"
+msgstr ""
 
 msgid ""
 "Marks the column as a time column for time range filters and time grains."
@@ -14241,6 +14264,9 @@ msgid ""
 " are pruned"
 msgstr "高度与父高度的比例低于此值的分区将被修剪"
 
+msgid "Parts scanned"
+msgstr ""
+
 msgid "Password"
 msgstr "密码"
 
@@ -16135,6 +16161,9 @@ msgid "Rows per page, 0 means no pagination"
 msgstr "每页行数，0 表示没有分页"
 
 msgid "Rows per page. Viewers can change it under the table."
+msgstr ""
+
+msgid "Rows scanned"
 msgstr ""
 
 msgid "Rows shown per parent"
@@ -23032,6 +23061,9 @@ msgstr "无法连接到名为\"%(catalog_name)s\"的目录。"
 #, python-format
 msgid "Unable to connect to database \"%(database)s\"."
 msgstr "不能连接到数据库\"%(database)s\""
+
+msgid "Unable to connect to the metadata database."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ro, ru, sk, sl, sr, sr_Latn, tr,

@@ -17,7 +17,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: PROJECT VERSION\n"
 "Report-Msgid-Bugs-To: EMAIL@ADDRESS\n"
-"POT-Creation-Date: 2026-12-23 20:18+0000\n"
+"POT-Creation-Date: 2026-12-23 21:07+0000\n"
 "PO-Revision-Date: 2019-02-02 22:28+0900\n"
 "Last-Translator: \n"
 "Language: ko\n"
@@ -3496,6 +3496,12 @@ msgstr "막대 차트는 메트릭을 일련의 막대로 보여 줍니다."
 msgid "Bar orientation"
 msgstr "막대 방향"
 
+msgid ""
+"Bar series on a numeric x-axis use a categorical axis by default, so bars"
+" do not overflow and tick labels line up with the data. Enable to use a "
+"continuous numeric axis that preserves spacing for missing values."
+msgstr ""
+
 msgid "Base"
 msgstr "기본"
 
@@ -5495,6 +5501,9 @@ msgstr "계속"
 msgid "Continuous"
 msgstr "연속"
 
+msgid "Continuous numeric axis"
+msgstr ""
+
 msgid "Contours"
 msgstr "등고선"
 
@@ -5524,6 +5533,14 @@ msgid ""
 "Converted %s @import rule(s) to inline CSS. Review the result before "
 "saving."
 msgstr "@import 규칙 %s개를 인라인 CSS로 변환했습니다. 저장하기 전에 결과를 검토하세요."
+
+#, python-format
+msgid ""
+"Converted %s @import rule(s), but the result still references external "
+"URLs, which cannot be saved: %s. Serve these files from the Superset host"
+" and reference them by relative path, or embed them as data: URIs before "
+"saving."
+msgstr ""
 
 msgid "Copied"
 msgstr "복사됨"
@@ -6646,9 +6663,6 @@ msgstr "데이터 소스"
 
 msgid "Date Time Format"
 msgstr "날짜 및 시간 형식"
-
-msgid "Date arithmetic out of range"
-msgstr ""
 
 #, python-format
 msgid "Date arithmetic out of range: %(phrase)s"
@@ -8771,6 +8785,12 @@ msgid ""
 " %(quota)d bytes."
 msgstr "확장 기능 '%(extension_id)s'이(가) 영구 저장소 할당량 %(quota)d바이트를 초과했습니다."
 
+#, python-format
+msgid ""
+"Extension '%(extension_id)s' has reached the limit of %(limit)d shared "
+"keys created over the REST API. Remove a key or wait for one to expire."
+msgstr ""
+
 msgid "Extensions"
 msgstr "확장 기능"
 
@@ -9378,8 +9398,8 @@ msgid "Font size for the smallest value in the list"
 msgstr "목록에서 가장 작은 값의 글꼴 크기"
 
 msgid ""
-"For BigQuery, Presto, Trino, Postgres, Oracle, Snowflake and Redshift, "
-"shows a button to compute cost before running a query."
+"For BigQuery, Presto, Trino, Postgres, Oracle, Snowflake, Redshift and "
+"ClickHouse, shows a button to compute cost before running a query."
 msgstr ""
 
 msgid ""
@@ -11098,13 +11118,11 @@ msgid ""
 msgstr ""
 
 msgid ""
-"Limits the number of cells that get retrieved. Not applied when non-"
-"additive metrics (e.g. ratios, COUNT_DISTINCT, AVG, percentiles) are "
-"present, since totals and subtotals are then computed via a database "
-"rollup query that must see every row to stay correct."
+"Limits the number of cells that get retrieved. With non-additive metrics "
+"(e.g. ratios, COUNT_DISTINCT, AVG, percentiles), totals and subtotals are"
+" computed via a database rollup query over the groups kept by this limit,"
+" so they reflect those groups rather than the whole dataset."
 msgstr ""
-"가져올 셀 수를 제한합니다. 비율, COUNT_DISTINCT, AVG, 백분위수와 같은 비가산 메트릭이 있는 경우에는 적용되지 "
-"않습니다. 이 경우 총계와 소계는 정확성을 유지하기 위해 모든 행을 확인해야 하는 데이터베이스 롤업 쿼리로 계산되기 때문입니다."
 
 msgid "Limits the number of rows that get displayed."
 msgstr "표시되는 행의 수를 제한합니다."
@@ -11546,6 +11564,9 @@ msgid ""
 "Marks charts created through the MCP geographic contract so Explore keeps"
 " their validation guards."
 msgstr "MCP 지리 계약으로 만든 차트임을 표시해 차트 편집 화면이 해당 차트의 유효성 검사를 유지하도록 합니다."
+
+msgid "Marks scanned"
+msgstr ""
 
 msgid ""
 "Marks the column as a time column for time range filters and time grains."
@@ -13571,6 +13592,9 @@ msgid ""
 " are pruned"
 msgstr "부모 높이 대비 높이 비율이 이 값 미만인 파티션은 제거됩니다"
 
+msgid "Parts scanned"
+msgstr ""
+
 msgid "Password"
 msgstr "비밀번호"
 
@@ -15344,6 +15368,9 @@ msgid "Rows per page, 0 means no pagination"
 msgstr "페이지당 행 수(0이면 페이지를 나누지 않음)"
 
 msgid "Rows per page. Viewers can change it under the table."
+msgstr ""
+
+msgid "Rows scanned"
 msgstr ""
 
 msgid "Rows shown per parent"
@@ -21871,6 +21898,9 @@ msgstr "\"%(catalog_name)s\" 카탈로그에 연결할 수 없습니다."
 #, python-format
 msgid "Unable to connect to database \"%(database)s\"."
 msgstr "데이터베이스 \"%(database)s\"에 연결할 수 없습니다."
+
+msgid "Unable to connect to the metadata database."
+msgstr ""
 
 msgid ""
 "Unable to connect. Verify that the following roles are set on the service"

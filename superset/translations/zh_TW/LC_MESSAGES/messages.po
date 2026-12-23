@@ -17,7 +17,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Apache Superset 0.22.1\n"
 "Report-Msgid-Bugs-To: bestlong168@gmail.com\n"
-"POT-Creation-Date: 2026-12-23 20:18+0000\n"
+"POT-Creation-Date: 2026-12-23 21:07+0000\n"
 "PO-Revision-Date: 2019-01-04 22:19+0800\n"
 "Last-Translator: Shao Yu-Lung <bestlong168@gmail.com>\n"
 "Language: zh_TW\n"
@@ -4102,6 +4102,12 @@ msgstr "柱狀圖用於將指標以一系列柱狀顯示。"
 msgid "Bar orientation"
 msgstr "方向"
 
+msgid ""
+"Bar series on a numeric x-axis use a categorical axis by default, so bars"
+" do not overflow and tick labels line up with the data. Enable to use a "
+"continuous numeric axis that preserves spacing for missing values."
+msgstr ""
+
 #, fuzzy
 msgid "Base"
 msgstr "基礎"
@@ -6526,6 +6532,9 @@ msgstr "連續式"
 msgid "Continuous"
 msgstr "連續式"
 
+msgid "Continuous numeric axis"
+msgstr ""
+
 #, fuzzy
 msgid "Contours"
 msgstr "等高線"
@@ -6562,6 +6571,14 @@ msgid ""
 "Converted %s @import rule(s) to inline CSS. Review the result before "
 "saving."
 msgstr "已將 %s 個 @import 規則轉換為內嵌 CSS。儲存前請檢查結果。"
+
+#, python-format
+msgid ""
+"Converted %s @import rule(s), but the result still references external "
+"URLs, which cannot be saved: %s. Serve these files from the Superset host"
+" and reference them by relative path, or embed them as data: URIs before "
+"saving."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -7941,9 +7958,6 @@ msgstr "數據源"
 
 msgid "Date Time Format"
 msgstr "時間格式"
-
-msgid "Date arithmetic out of range"
-msgstr ""
 
 #, python-format
 msgid "Date arithmetic out of range: %(phrase)s"
@@ -10509,6 +10523,12 @@ msgid ""
 " %(quota)d bytes."
 msgstr "擴充功能 '%(extension_id)s' 已超出其持久儲存配額 %(quota)d 位元組。"
 
+#, python-format
+msgid ""
+"Extension '%(extension_id)s' has reached the limit of %(limit)d shared "
+"keys created over the REST API. Remove a key or wait for one to expire."
+msgstr ""
+
 #, fuzzy
 msgid "Extensions"
 msgstr "维度"
@@ -11303,8 +11323,8 @@ msgid "Font size for the smallest value in the list"
 msgstr "列表中最小值的字體大小"
 
 msgid ""
-"For BigQuery, Presto, Trino, Postgres, Oracle, Snowflake and Redshift, "
-"shows a button to compute cost before running a query."
+"For BigQuery, Presto, Trino, Postgres, Oracle, Snowflake, Redshift and "
+"ClickHouse, shows a button to compute cost before running a query."
 msgstr ""
 
 msgid ""
@@ -13434,14 +13454,12 @@ msgid ""
 " server's time zone."
 msgstr ""
 
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, it, zh]
-#, fuzzy
 msgid ""
-"Limits the number of cells that get retrieved. Not applied when non-"
-"additive metrics (e.g. ratios, COUNT_DISTINCT, AVG, percentiles) are "
-"present, since totals and subtotals are then computed via a database "
-"rollup query that must see every row to stay correct."
-msgstr "限制擷取的儲存格數量。當存在非加性指標（例如比率、COUNT_DISTINCT、AVG、百分位數）時不會套用此限制，因為總計和小計是透過資料庫彙總查詢計算，該查詢必須查看每一列才能保持正確。"
+"Limits the number of cells that get retrieved. With non-additive metrics "
+"(e.g. ratios, COUNT_DISTINCT, AVG, percentiles), totals and subtotals are"
+" computed via a database rollup query over the groups kept by this limit,"
+" so they reflect those groups rather than the whole dataset."
+msgstr ""
 
 msgid "Limits the number of rows that get displayed."
 msgstr "限制顯示的行數。"
@@ -13994,6 +14012,9 @@ msgid ""
 "Marks charts created through the MCP geographic contract so Explore keeps"
 " their validation guards."
 msgstr "標記透過 MCP 地理合約建立的圖表，以便 Explore 保留其驗證防護。"
+
+msgid "Marks scanned"
+msgstr ""
 
 msgid ""
 "Marks the column as a time column for time range filters and time grains."
@@ -16467,6 +16488,9 @@ msgid ""
 " are pruned"
 msgstr "高度與父高度的比例低於此值的分區將被修剪"
 
+msgid "Parts scanned"
+msgstr ""
+
 msgid "Password"
 msgstr "密碼"
 
@@ -18643,6 +18667,9 @@ msgid "Rows per page, 0 means no pagination"
 msgstr "每頁行數，0 表示没有分頁"
 
 msgid "Rows per page. Viewers can change it under the table."
+msgstr ""
+
+msgid "Rows scanned"
 msgstr ""
 
 msgid "Rows shown per parent"
@@ -26480,6 +26507,9 @@ msgstr "無法連接到名為\\%(catalog_name)s\\的目錄。"
 #, python-format
 msgid "Unable to connect to database \"%(database)s\"."
 msgstr "不能連接到資料庫\"%(database)s\""
+
+msgid "Unable to connect to the metadata database."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ro, ru, sk, sl, sr, sr_Latn, tr,

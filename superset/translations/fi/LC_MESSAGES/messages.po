@@ -17,7 +17,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Superset VERSION\n"
 "Report-Msgid-Bugs-To: EMAIL@ADDRESS\n"
-"POT-Creation-Date: 2026-12-23 20:18+0000\n"
+"POT-Creation-Date: 2026-12-23 21:07+0000\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language: fi\n"
@@ -5666,6 +5666,12 @@ msgstr "Pylväskaavioita käytetään esittämään mittareita sarjana pylväit�
 msgid "Bar orientation"
 msgstr "Pylväiden suunta"
 
+msgid ""
+"Bar series on a numeric x-axis use a categorical axis by default, so bars"
+" do not overflow and tick labels line up with the data. Enable to use a "
+"continuous numeric axis that preserves spacing for missing values."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, ru, sk, sl, uk]
 #, fuzzy
@@ -9114,6 +9120,9 @@ msgstr "Jatka"
 msgid "Continuous"
 msgstr "Jatkuva"
 
+msgid "Continuous numeric axis"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, ru, sk, sl, uk]
 #, fuzzy
@@ -9168,6 +9177,14 @@ msgid ""
 msgstr ""
 "%s @import-sääntö(ä) muunnettu upotetuksi CSS:ksi. Tarkista tulos ennen "
 "tallentamista."
+
+#, python-format
+msgid ""
+"Converted %s @import rule(s), but the result still references external "
+"URLs, which cannot be saved: %s. Serve these files from the Superset host"
+" and reference them by relative path, or embed them as data: URIs before "
+"saving."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -11118,9 +11135,6 @@ msgstr "Tietolähde"
 #, fuzzy
 msgid "Date Time Format"
 msgstr "Päivämäärä- ja aikamuoto"
-
-msgid "Date arithmetic out of range"
-msgstr ""
 
 #, python-format
 msgid "Date arithmetic out of range: %(phrase)s"
@@ -14844,6 +14858,12 @@ msgstr ""
 "Laajennus '%(extension_id)s' on ylittänyt pysyvän tallennustilan "
 "kiintiönsä, joka on %(quota)d tavua."
 
+#, python-format
+msgid ""
+"Extension '%(extension_id)s' has reached the limit of %(limit)d shared "
+"keys created over the REST API. Remove a key or wait for one to expire."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ja, lv, ru,
 # uk]
 #, fuzzy
@@ -15907,8 +15927,8 @@ msgid "Font size for the smallest value in the list"
 msgstr "Fonttikoko listan pienimmälle arvolle"
 
 msgid ""
-"For BigQuery, Presto, Trino, Postgres, Oracle, Snowflake and Redshift, "
-"shows a button to compute cost before running a query."
+"For BigQuery, Presto, Trino, Postgres, Oracle, Snowflake, Redshift and "
+"ClickHouse, shows a button to compute cost before running a query."
 msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
@@ -18877,19 +18897,12 @@ msgid ""
 " server's time zone."
 msgstr ""
 
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, it, zh]
-#, fuzzy
 msgid ""
-"Limits the number of cells that get retrieved. Not applied when non-"
-"additive metrics (e.g. ratios, COUNT_DISTINCT, AVG, percentiles) are "
-"present, since totals and subtotals are then computed via a database "
-"rollup query that must see every row to stay correct."
+"Limits the number of cells that get retrieved. With non-additive metrics "
+"(e.g. ratios, COUNT_DISTINCT, AVG, percentiles), totals and subtotals are"
+" computed via a database rollup query over the groups kept by this limit,"
+" so they reflect those groups rather than the whole dataset."
 msgstr ""
-"Rajoittaa haettavien solujen määrää. Ei sovelleta, kun mukana on ei-"
-"additiivisia mittareita (esim. suhdeluvut, COUNT_DISTINCT, AVG, "
-"persentiilit), koska kokonaissummat ja välisummat lasketaan tällöin "
-"tietokannan rollup-kyselyllä, jonka on käsiteltävä jokainen rivi "
-"pysyäkseen oikeana."
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
@@ -19674,6 +19687,9 @@ msgid ""
 msgstr ""
 "Merkitsee MCP:n maantieteellisen sopimuksen kautta luodut kaaviot, jotta "
 "Explore säilyttää niiden validointisuojat."
+
+msgid "Marks scanned"
+msgstr ""
 
 msgid ""
 "Marks the column as a time column for time range filters and time grains."
@@ -23135,6 +23151,9 @@ msgstr ""
 "Osiot, joiden korkeusosuus suhteessa ylätason korkeuteen on pienempi kuin"
 " tämä arvo, poistetaan"
 
+msgid "Parts scanned"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, tr, uk, zh, zh_TW]
 #, fuzzy
@@ -26163,6 +26182,9 @@ msgid "Rows per page, 0 means no pagination"
 msgstr "Rivejä sivulla, 0 tarkoittaa ei sivutusta"
 
 msgid "Rows per page. Viewers can change it under the table."
+msgstr ""
+
+msgid "Rows scanned"
 msgstr ""
 
 msgid "Rows shown per parent"
@@ -36883,6 +36905,9 @@ msgstr "Yhteyden muodostaminen luetteloon \"%(catalog_name)s\" epäonnistui."
 #, fuzzy, python-format
 msgid "Unable to connect to database \"%(database)s\"."
 msgstr "Yhteyden muodostaminen tietokantaan \"%(database)s\" epäonnistui."
+
+msgid "Unable to connect to the metadata database."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk]

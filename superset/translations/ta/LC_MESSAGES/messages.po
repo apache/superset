@@ -17,7 +17,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: PROJECT VERSION\n"
 "Report-Msgid-Bugs-To: EMAIL@ADDRESS\n"
-"POT-Creation-Date: 2026-12-23 20:18+0000\n"
+"POT-Creation-Date: 2026-12-23 21:07+0000\n"
 "PO-Revision-Date: 2026-03-31 02:00-0700\n"
 "Last-Translator: Maazin Ahamed\n"
 "Language: ta\n"
@@ -4094,6 +4094,12 @@ msgstr ""
 msgid "Bar orientation"
 msgstr "பார் திசையமைப்பு (Bar orientation)"
 
+msgid ""
+"Bar series on a numeric x-axis use a categorical axis by default, so bars"
+" do not overflow and tick labels line up with the data. Enable to use a "
+"continuous numeric axis that preserves spacing for missing values."
+msgstr ""
+
 msgid "Base"
 msgstr "அடிமானம் (Base)"
 
@@ -6402,6 +6408,9 @@ msgstr "தொடரவும்"
 msgid "Continuous"
 msgstr "தொடர்ச்சியான (Continuous)"
 
+msgid "Continuous numeric axis"
+msgstr ""
+
 msgid "Contours"
 msgstr "வரையறைகள் (Contours)"
 
@@ -6440,6 +6449,14 @@ msgid ""
 msgstr ""
 "%s @import விதி(கள்) இன்லைன் CSS ஆக மாற்றப்பட்டன. சேமிக்கும் முன் முடிவை "
 "சரிபார்க்கவும்."
+
+#, python-format
+msgid ""
+"Converted %s @import rule(s), but the result still references external "
+"URLs, which cannot be saved: %s. Serve these files from the Superset host"
+" and reference them by relative path, or embed them as data: URIs before "
+"saving."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -7722,9 +7739,6 @@ msgstr "தரவு மூலம் (Datasource)"
 
 msgid "Date Time Format"
 msgstr "தேதி நேர வடிவம்"
-
-msgid "Date arithmetic out of range"
-msgstr ""
 
 #, python-format
 msgid "Date arithmetic out of range: %(phrase)s"
@@ -10178,6 +10192,12 @@ msgstr ""
 "'%(extension_id)s' நீட்சி அதன் %(quota)d பைட்டுகள் நிலையான சேமிப்பக "
 "ஒதுக்கீட்டை மீறியுள்ளது."
 
+#, python-format
+msgid ""
+"Extension '%(extension_id)s' has reached the limit of %(limit)d shared "
+"keys created over the REST API. Remove a key or wait for one to expire."
+msgstr ""
+
 msgid "Extensions"
 msgstr "நீட்டிப்புகள் (Extensions)"
 
@@ -10908,8 +10928,8 @@ msgid "Font size for the smallest value in the list"
 msgstr "பட்டியலில் உள்ள மிகச்சிறிய மதிப்பிற்கான எழுத்து அளவு"
 
 msgid ""
-"For BigQuery, Presto, Trino, Postgres, Oracle, Snowflake and Redshift, "
-"shows a button to compute cost before running a query."
+"For BigQuery, Presto, Trino, Postgres, Oracle, Snowflake, Redshift and "
+"ClickHouse, shows a button to compute cost before running a query."
 msgstr ""
 
 msgid ""
@@ -12831,19 +12851,12 @@ msgid ""
 " server's time zone."
 msgstr ""
 
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, it, zh]
-#, fuzzy
 msgid ""
-"Limits the number of cells that get retrieved. Not applied when non-"
-"additive metrics (e.g. ratios, COUNT_DISTINCT, AVG, percentiles) are "
-"present, since totals and subtotals are then computed via a database "
-"rollup query that must see every row to stay correct."
+"Limits the number of cells that get retrieved. With non-additive metrics "
+"(e.g. ratios, COUNT_DISTINCT, AVG, percentiles), totals and subtotals are"
+" computed via a database rollup query over the groups kept by this limit,"
+" so they reflect those groups rather than the whole dataset."
 msgstr ""
-"மீட்டெடுக்கப்படும் கலங்களின் எண்ணிக்கையை வரம்பிடுகிறது. கூட்டாத அளவீடுகள்"
-" (எ.கா. விகிதங்கள், COUNT_DISTINCT, AVG, சதமானங்கள்) இருக்கும்போது இது "
-"பயன்படுத்தப்படாது, ஏனெனில் மொத்தங்களும் துணை மொத்தங்களும் தரவுத்தள "
-"ரோல்அப் வினவல் மூலம் கணக்கிடப்படுகின்றன; சரியாக இருக்க அது ஒவ்வொரு "
-"வரிசையையும் பார்க்க வேண்டும்."
 
 msgid "Limits the number of rows that get displayed."
 msgstr "காட்டப்படும் வரிசைகளின் எண்ணிக்கையைக் கட்டுப்படுத்துகிறது."
@@ -13371,6 +13384,9 @@ msgstr ""
 "MCP புவியியல் ஒப்பந்தம் மூலம் உருவாக்கப்பட்ட விளக்கப்படங்களை Explore "
 "அவற்றின் சரிபார்ப்புப் பாதுகாப்புகளைத் தக்கவைத்துக்கொள்ளும் வகையில் "
 "குறிக்கிறது."
+
+msgid "Marks scanned"
+msgstr ""
 
 msgid ""
 "Marks the column as a time column for time range filters and time grains."
@@ -15694,6 +15710,9 @@ msgid ""
 " are pruned"
 msgstr "சிறிய பகுதிகள் நீக்கப்படுகின்றன."
 
+msgid "Parts scanned"
+msgstr ""
+
 msgid "Password"
 msgstr "கடவுச்சொல்"
 
@@ -17728,6 +17747,9 @@ msgid "Rows per page, 0 means no pagination"
 msgstr "ஒரு பக்கத்திற்கான வரிசைகள், 0 என்றால் பக்கமாக்கல் (pagination) இல்லை"
 
 msgid "Rows per page. Viewers can change it under the table."
+msgstr ""
+
+msgid "Rows scanned"
 msgstr ""
 
 msgid "Rows shown per parent"
@@ -25337,6 +25359,9 @@ msgstr "\"%(catalog_name)s\" என்ற பெயருடைய பட்ட�
 #, python-format
 msgid "Unable to connect to database \"%(database)s\"."
 msgstr "தரவுத்தளம் \"%(database)s\" உடன் இணைக்க முடியவில்லை."
+
+msgid "Unable to connect to the metadata database."
+msgstr ""
 
 msgid ""
 "Unable to connect. Verify that the following roles are set on the service"

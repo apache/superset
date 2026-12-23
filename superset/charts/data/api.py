@@ -1142,7 +1142,11 @@ class ChartDataRestApi(ChartRestApi):
         try:
             schema: ChartDataQueryContextSchema = ChartDataQueryContextSchema()
             schema.query_context_factory = QueryContextFactory(
-                authorize_semantic_before_metadata=True
+                authorize_semantic_before_metadata=True,
+                # Dashboard chart requests carry the dashboard id in the query
+                # string; Explore's never do, even for a chart opened from one.
+                dashboard_render=has_request_context()
+                and "dashboard_id" in request.args,
             )
             extra_form_data = (
                 dashboard_filter_context.extra_form_data

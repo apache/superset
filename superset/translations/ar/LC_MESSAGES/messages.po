@@ -24,7 +24,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version:  \n"
 "Report-Msgid-Bugs-To: EMAIL@ADDRESS\n"
-"POT-Creation-Date: 2026-12-23 20:18+0000\n"
+"POT-Creation-Date: 2026-12-23 21:07+0000\n"
 "PO-Revision-Date: 2024-07-14 15:10+0300\n"
 "Last-Translator: Abdalrahim G. Fakhouri <abdilra7eem@yahoo.com>\n"
 "Language: ar\n"
@@ -4294,6 +4294,12 @@ msgstr "تستخدم المخططات الشريطية لإظهار المقاي
 msgid "Bar orientation"
 msgstr "اتجاه الشريط"
 
+msgid ""
+"Bar series on a numeric x-axis use a categorical axis by default, so bars"
+" do not overflow and tick labels line up with the data. Enable to use a "
+"continuous numeric axis that preserves spacing for missing values."
+msgstr ""
+
 msgid "Base"
 msgstr "قاعدة"
 
@@ -6608,6 +6614,9 @@ msgstr "استمر"
 msgid "Continuous"
 msgstr "مستمر"
 
+msgid "Continuous numeric axis"
+msgstr ""
+
 msgid "Contours"
 msgstr "ملامح"
 
@@ -6644,6 +6653,14 @@ msgid ""
 "Converted %s @import rule(s) to inline CSS. Review the result before "
 "saving."
 msgstr "تم تحويل %s من قواعد @import إلى CSS مضمّن. راجع النتيجة قبل الحفظ."
+
+#, python-format
+msgid ""
+"Converted %s @import rule(s), but the result still references external "
+"URLs, which cannot be saved: %s. Serve these files from the Superset host"
+" and reference them by relative path, or embed them as data: URIs before "
+"saving."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -7947,9 +7964,6 @@ msgstr "مصادر البيانات"
 
 msgid "Date Time Format"
 msgstr "تنسيق التاريخ والوقت"
-
-msgid "Date arithmetic out of range"
-msgstr ""
 
 #, python-format
 msgid "Date arithmetic out of range: %(phrase)s"
@@ -10566,6 +10580,12 @@ msgstr ""
 "تجاوز الامتداد '%(extension_id)s' حصة التخزين الدائم البالغة %(quota)d "
 "بايت."
 
+#, python-format
+msgid ""
+"Extension '%(extension_id)s' has reached the limit of %(limit)d shared "
+"keys created over the REST API. Remove a key or wait for one to expire."
+msgstr ""
+
 msgid "Extensions"
 msgstr "الإضافات"
 
@@ -11328,8 +11348,8 @@ msgid "Font size for the smallest value in the list"
 msgstr "حجم الخط لأصغر قيمة في القائمة"
 
 msgid ""
-"For BigQuery, Presto, Trino, Postgres, Oracle, Snowflake and Redshift, "
-"shows a button to compute cost before running a query."
+"For BigQuery, Presto, Trino, Postgres, Oracle, Snowflake, Redshift and "
+"ClickHouse, shows a button to compute cost before running a query."
 msgstr ""
 
 msgid ""
@@ -13319,18 +13339,12 @@ msgid ""
 " server's time zone."
 msgstr ""
 
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, it, zh]
-#, fuzzy
 msgid ""
-"Limits the number of cells that get retrieved. Not applied when non-"
-"additive metrics (e.g. ratios, COUNT_DISTINCT, AVG, percentiles) are "
-"present, since totals and subtotals are then computed via a database "
-"rollup query that must see every row to stay correct."
+"Limits the number of cells that get retrieved. With non-additive metrics "
+"(e.g. ratios, COUNT_DISTINCT, AVG, percentiles), totals and subtotals are"
+" computed via a database rollup query over the groups kept by this limit,"
+" so they reflect those groups rather than the whole dataset."
 msgstr ""
-"يحد من عدد الخلايا التي يتم استرجاعها. لا يُطبَّق عند وجود مقاييس غير "
-"تجميعية (مثل النسب وCOUNT_DISTINCT وAVG والمئينات)، إذ يتم حينها حساب "
-"الإجماليات والإجماليات الفرعية عبر استعلام تجميع في قاعدة البيانات يجب أن"
-" يطّلع على كل صف ليبقى صحيحًا."
 
 msgid "Limits the number of rows that get displayed."
 msgstr "يحد من عدد الصفوف التي يتم عرضها."
@@ -13860,6 +13874,9 @@ msgid ""
 msgstr ""
 "يضع علامة على المخططات المنشأة عبر عقد MCP الجغرافي ليحتفظ Explore بضوابط"
 " التحقق الخاصة بها."
+
+msgid "Marks scanned"
+msgstr ""
 
 msgid ""
 "Marks the column as a time column for time range filters and time grains."
@@ -16269,6 +16286,9 @@ msgstr ""
 "يتم تقليم الأقسام التي تكون نسب ارتفاعها إلى ارتفاع الأصل أقل من هذه "
 "القيمة."
 
+msgid "Parts scanned"
+msgstr ""
+
 msgid "Password"
 msgstr "كلمه المرور"
 
@@ -18388,6 +18408,9 @@ msgid "Rows per page, 0 means no pagination"
 msgstr "الصفوف لكل صفحة، 0 يعني عدم وجود ترقيم للصفحات"
 
 msgid "Rows per page. Viewers can change it under the table."
+msgstr ""
+
+msgid "Rows scanned"
 msgstr ""
 
 msgid "Rows shown per parent"
@@ -26253,6 +26276,9 @@ msgstr "غير قادر على الاتصال بالكتالوج المسمى \"
 #, python-format
 msgid "Unable to connect to database \"%(database)s\"."
 msgstr "غير قادر على الاتصال بقاعدة البيانات \"%(database)s\"."
+
+msgid "Unable to connect to the metadata database."
+msgstr ""
 
 msgid ""
 "Unable to connect. Verify that the following roles are set on the service"

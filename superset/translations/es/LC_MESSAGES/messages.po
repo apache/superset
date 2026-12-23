@@ -17,7 +17,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: PROJECT VERSION\n"
 "Report-Msgid-Bugs-To: EMAIL@ADDRESS\n"
-"POT-Creation-Date: 2026-12-23 20:18+0000\n"
+"POT-Creation-Date: 2026-12-23 21:07+0000\n"
 "PO-Revision-Date: 2026-11-14 13:23+0100\n"
 "Last-Translator: David Muñoz "
 "<39565245+dmunozv04@users.noreply.github.com>\n"
@@ -3965,6 +3965,12 @@ msgstr ""
 msgid "Bar orientation"
 msgstr "Orientación de la barra"
 
+msgid ""
+"Bar series on a numeric x-axis use a categorical axis by default, so bars"
+" do not overflow and tick labels line up with the data. Enable to use a "
+"continuous numeric axis that preserves spacing for missing values."
+msgstr ""
+
 msgid "Base"
 msgstr "Base"
 
@@ -6204,6 +6210,9 @@ msgstr "Continuar"
 msgid "Continuous"
 msgstr "Continuo"
 
+msgid "Continuous numeric axis"
+msgstr ""
+
 msgid "Contours"
 msgstr "Contornos"
 
@@ -6237,6 +6246,14 @@ msgid ""
 msgstr ""
 "Se convirtieron %s regla(s) @import en CSS en línea. Revisa el resultado "
 "antes de guardar."
+
+#, python-format
+msgid ""
+"Converted %s @import rule(s), but the result still references external "
+"URLs, which cannot be saved: %s. Serve these files from the Superset host"
+" and reference them by relative path, or embed them as data: URIs before "
+"saving."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 msgid "Copied"
@@ -7493,9 +7510,6 @@ msgstr "Fuentes de datos"
 
 msgid "Date Time Format"
 msgstr "Formato de fecha y hora"
-
-msgid "Date arithmetic out of range"
-msgstr ""
 
 #, python-format
 msgid "Date arithmetic out of range: %(phrase)s"
@@ -9897,6 +9911,12 @@ msgstr ""
 "La extensión '%(extension_id)s' ha superado su cuota de almacenamiento "
 "persistente de %(quota)d bytes."
 
+#, python-format
+msgid ""
+"Extension '%(extension_id)s' has reached the limit of %(limit)d shared "
+"keys created over the REST API. Remove a key or wait for one to expire."
+msgstr ""
+
 #, fuzzy
 msgid "Extensions"
 msgstr "Dimensiones"
@@ -10603,8 +10623,8 @@ msgid "Font size for the smallest value in the list"
 msgstr "Tamaño de fuente para el valor más pequeño de la lista"
 
 msgid ""
-"For BigQuery, Presto, Trino, Postgres, Oracle, Snowflake and Redshift, "
-"shows a button to compute cost before running a query."
+"For BigQuery, Presto, Trino, Postgres, Oracle, Snowflake, Redshift and "
+"ClickHouse, shows a button to compute cost before running a query."
 msgstr ""
 
 msgid ""
@@ -12491,16 +12511,11 @@ msgid ""
 msgstr ""
 
 msgid ""
-"Limits the number of cells that get retrieved. Not applied when non-"
-"additive metrics (e.g. ratios, COUNT_DISTINCT, AVG, percentiles) are "
-"present, since totals and subtotals are then computed via a database "
-"rollup query that must see every row to stay correct."
+"Limits the number of cells that get retrieved. With non-additive metrics "
+"(e.g. ratios, COUNT_DISTINCT, AVG, percentiles), totals and subtotals are"
+" computed via a database rollup query over the groups kept by this limit,"
+" so they reflect those groups rather than the whole dataset."
 msgstr ""
-"Limita el número de celdas que se recuperan. No se aplica cuando hay "
-"métricas no aditivas (p. ej., ratios, COUNT_DISTINCT, AVG o percentiles),"
-" ya que los totales y subtotales se calculan mediante una consulta de "
-"agregación en la base de datos que necesita procesar todas las filas para"
-" obtener resultados correctos."
 
 msgid "Limits the number of rows that get displayed."
 msgstr "Limita el número de filas que se muestran."
@@ -13010,6 +13025,9 @@ msgid ""
 msgstr ""
 "Marca los gráficos creados mediante el contrato geográfico de MCP para "
 "que Explore conserve sus controles de validación."
+
+msgid "Marks scanned"
+msgstr ""
 
 msgid ""
 "Marks the column as a time column for time range filters and time grains."
@@ -15303,6 +15321,9 @@ msgstr ""
 "Las particiones cuya altura hasta las proporciones de altura primaria "
 "están por debajo de este valor se depuran"
 
+msgid "Parts scanned"
+msgstr ""
+
 msgid "Password"
 msgstr "Contraseña"
 
@@ -17278,6 +17299,9 @@ msgid "Rows per page, 0 means no pagination"
 msgstr "Filas por página: 0 significa sin paginación"
 
 msgid "Rows per page. Viewers can change it under the table."
+msgstr ""
+
+msgid "Rows scanned"
 msgstr ""
 
 msgid "Rows shown per parent"
@@ -24824,6 +24848,9 @@ msgstr "No se ha podido conectar al catálogo de nombre «%(catalog_name)s»."
 #, python-format
 msgid "Unable to connect to database \"%(database)s\"."
 msgstr "No se ha podido conectar a la base de datos «%(database)s»."
+
+msgid "Unable to connect to the metadata database."
+msgstr ""
 
 msgid ""
 "Unable to connect. Verify that the following roles are set on the service"

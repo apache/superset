@@ -48,6 +48,8 @@ from sqlglot.optimizer.pushdown_predicates import (
     pushdown_predicates,
 )
 from sqlglot.optimizer.scope import (
+    _traverse_ctes,
+    _traverse_scope,
     Scope,
     ScopeType,
     traverse_scope,
@@ -2023,8 +2025,10 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
         }
     )
 
-    # Functions that take or release locks shared with other sessions, or
-    # cancel other sessions' queries, per dialect (the PostgreSQL ones are in
+    # Functions that change server-side state when selected: they take or
+    # release locks shared with other sessions, cancel queries or transactions,
+    # control tasks and pipes, write log, trace or event records, or change
+    # references, per dialect (the PostgreSQL ones are in
     # _MUTATING_FUNCTION_NAMES). Names are uppercased for comparison.
     _DIALECT_MUTATING_FUNCTION_NAMES: dict[Dialects, frozenset[str]] = {
         Dialects.MYSQL: frozenset({"GET_LOCK", "RELEASE_LOCK", "RELEASE_ALL_LOCKS"}),
@@ -2033,6 +2037,35 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
                 "SYSTEM$CANCEL_QUERY",
                 "SYSTEM$ABORT_SESSION",
                 "SYSTEM$CANCEL_ALL_QUERIES",
+                "SYSTEM$ABORT_TRANSACTION",
+                # Task and pipe control.
+                "SYSTEM$PIPE_FORCE_RESUME",
+                "SYSTEM$USER_TASK_CANCEL_ONGOING_EXECUTIONS",
+                "SYSTEM$TASK_DEPENDENTS_ENABLE",
+                "SYSTEM$CANCEL_TASK_GRAPH",
+                "SYSTEM$SNOWPIPE_STREAMING_UPDATE_CHANNEL_OFFSET_TOKEN",
+                "SYSTEM$PIPE_REBINDING_WITH_NOTIFICATION_CHANNEL",
+                "SYSTEM$INGEST_REBIND_PIPE",
+                "SYSTEM$CONVERT_PIPES_SQS_TO_SNS",
+                # Log, trace and event writes.
+                "SYSTEM$LOG",
+                "SYSTEM$LOG_TRACE",
+                "SYSTEM$LOG_DEBUG",
+                "SYSTEM$LOG_INFO",
+                "SYSTEM$LOG_WARN",
+                "SYSTEM$LOG_ERROR",
+                "SYSTEM$LOG_FATAL",
+                "SYSTEM$ADD_EVENT",
+                "SYSTEM$SET_RETURN_VALUE",
+                "SYSTEM$SET_SPAN_ATTRIBUTES",
+                "SYSTEM$REPORT_HEALTH_STATUS",
+                "SYSTEM$CREATE_BILLING_EVENT",
+                "SYSTEM$CREATE_BILLING_EVENTS",
+                # Native app references.
+                "SYSTEM$ADD_REFERENCE",
+                "SYSTEM$REMOVE_REFERENCE",
+                "SYSTEM$REMOVE_ALL_REFERENCES",
+                "SYSTEM$SET_REFERENCE",
                 # `TABLE(GETNEXTVAL(seq))` advances the sequence.
                 "GETNEXTVAL",
             }
@@ -2915,6 +2948,12 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
             # from a file. Structured as its own node, so the exp.Command
             # fallback below never sees it.
             exp.LoadData,
+            # BigQuery `EXPORT DATA ... AS SELECT` writes the query result to
+            # external storage (for example a Cloud Storage bucket). sqlglot
+            # models it as a structured node wrapping the SELECT, so the
+            # "EXPORT" entry in _MUTATING_COMMAND_NAMES below, which only
+            # fires for the opaque exp.Command fallback, never sees it.
+            exp.Export,
             # Snowflake `UNDROP TABLE/SCHEMA/DATABASE` restores a dropped
             # object. Structured on Snowflake, so the exp.Command fallback
             # never sees it there.
@@ -3031,8 +3070,8 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
         ):
             return True
 
-        # The same walk for the MySQL and Snowflake functions that take locks
-        # or end other sessions' queries, gated on their own dialects.
+        # The same walk for the MySQL and Snowflake functions that change
+        # server-side state, gated on their own dialects.
         if (
             dialect_functions := self._DIALECT_MUTATING_FUNCTION_NAMES.get(
                 self._dialect
@@ -4562,7 +4601,7 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
 
         transformer = transformers[method](catalog, schema, predicates, catalog_schemas)
         subquery_transformer = transformer
-        scopes = traverse_scope(self._parsed)
+        scopes = _traverse_statement_scopes(self._parsed)
         subquery_scopes: set[int] = set()
         if subquery_predicates is not None:
             subquery_transformer = transformers[method](
@@ -5328,6 +5367,14 @@ def _find_table_sources(
         # target table but builds no SELECT scope for scope traversal to walk,
         # so the target table is read directly off the node.
         return list(statement.find_all(exp.Table))
+    if isinstance(statement, exp.Export):
+        # BigQuery `EXPORT DATA ... AS SELECT` wraps the query it reads in
+        # the export node, and scope traversal builds no scope for the
+        # wrapper, so the tables are read from the inner query instead.
+        inner = statement.this
+        if isinstance(inner, exp.Expression):
+            return _find_table_sources(inner, dialect, cte_forward_references)
+        return []
     if isinstance(statement, exp.Command):
         # Commands, like `SHOW COLUMNS FROM foo`, have to be converted into a
         # `SELECT` statetement in order to extract tables.
@@ -5344,7 +5391,7 @@ def _find_table_sources(
         return list(pseudo_query.find_all(exp.Table))
 
     try:
-        scopes = traverse_scope(statement)
+        scopes = _traverse_statement_scopes(statement)
     except OptimizeError:
         # A set operation (UNION/INTERSECT/EXCEPT) whose operand isn't a
         # query sqlglot can build a scope for (e.g. a bare predicate such as
@@ -5360,6 +5407,67 @@ def _find_table_sources(
         for scope in scopes
         for source in _find_scope_table_reads(scope, dialect, cte_forward_references)
     ]
+
+
+def _traverse_statement_scopes(statement: exp.Expression) -> list[Scope]:
+    """
+    Traverse a statement by its scopes, including the queries sqlglot leaves out.
+
+    ``traverse_scope`` doesn't descend into the rows of a ``VALUES`` list that is
+    the body of a ``LATERAL`` or the source of an ``INSERT`` or a ``CREATE TABLE
+    ... AS``, so a sub-query in one of those rows (``INSERT INTO t VALUES ((SELECT
+    ... FROM u))``) gets no scope, even though the engine runs it. Each query left
+    out is traversed here as a sub-query of the nearest scope around it, so it sees
+    the same CTEs any other sub-query written there would.
+
+    Only whole statements are completed this way. Anything else (a predicate, a
+    bare ``WITH`` clause) is left to ``traverse_scope`` alone. sqlglot has no
+    public entry point for traversing a query under an existing scope, hence the
+    two private helpers.
+
+    :param statement: The statement to traverse
+    :returns: The scopes found by ``traverse_scope``, followed by those of the
+        queries it left out
+    """
+    scopes = traverse_scope(statement)
+    if not isinstance(statement, (exp.Query, exp.DDL, exp.DML, exp.Values)):
+        return scopes
+
+    traversed = {id(scope.expression): scope for scope in scopes}
+    # breadth-first, so a query comes before the queries nested inside it
+    missed = [
+        query
+        for query in statement.find_all(exp.Select, exp.SetOperation)
+        if id(query) not in traversed
+    ]
+    if not missed:
+        return scopes
+
+    if scopes:
+        # the scope of the statement itself, which holds its CTEs
+        root = scopes[-1]
+        while root.parent:
+            root = root.parent
+    else:
+        # sqlglot stopped before reading the statement's own CTEs
+        root = Scope(statement)
+        scopes = list(_traverse_ctes(root))
+        traversed = {id(scope.expression): scope for scope in scopes}
+
+    for query in missed:
+        if id(query) in traversed:
+            continue
+        ancestor = query.parent
+        while ancestor is not None and id(ancestor) not in traversed:
+            ancestor = ancestor.parent
+        parent = traversed[id(ancestor)] if ancestor is not None else root
+        for scope in _traverse_scope(
+            parent.branch(query, scope_type=ScopeType.SUBQUERY)
+        ):
+            scopes.append(scope)
+            traversed[id(scope.expression)] = scope
+
+    return scopes
 
 
 def _find_scope_table_reads(
@@ -5453,10 +5561,10 @@ def count_referenced_tables(statement: str, dialect: Dialects | str | None) -> i
         parsed = sqlglot.parse_one(statement, dialect=dialect)
         if isinstance(parsed, exp.Show):
             return len(_find_show_statement_tables(parsed))
-        if isinstance(parsed, (exp.Describe, exp.Command)):
-            # Neither has join semantics for a per-table row cap to interact
-            # with, so the plain (unweighted) extraction already used for
-            # permissioning is fine here too.
+        if isinstance(parsed, (exp.Describe, exp.Command, exp.Export)):
+            # None of these has join semantics for a per-table row cap to
+            # interact with, so the plain (unweighted) extraction already
+            # used for permissioning is fine here too.
             return len(_find_table_sources(parsed, dialect))
         return _count_weighted_table_references(parsed)
     except Exception:  # pylint: disable=broad-except
@@ -6154,6 +6262,13 @@ class _CommentNormalizer:
         try:
             tokens = self._lexer.tokenize(self._prefix + text)
         except SqlglotError as ex:
+            raise _CommentRewriteError("text does not tokenize") from ex
+        except Exception as ex:
+            # Some dialect tokenizers (e.g. Athena's, which composes Trino's
+            # and Hive's) raise bare exceptions like NameError on malformed
+            # module state instead of a SqlglotError subclass, which would
+            # otherwise propagate as an unhandled 500 (see sanitize_clause's
+            # docstring for why this path is reached at all).
             raise _CommentRewriteError("text does not tokenize") from ex
         carried: list[str] = []
         if self._prefix:

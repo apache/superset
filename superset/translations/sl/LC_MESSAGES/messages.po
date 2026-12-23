@@ -17,7 +17,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version:  Superset\n"
 "Report-Msgid-Bugs-To: dkrat7 @github.com\n"
-"POT-Creation-Date: 2026-12-23 20:18+0000\n"
+"POT-Creation-Date: 2026-12-23 21:07+0000\n"
 "PO-Revision-Date: 2026-07-29 16:16+0200\n"
 "Last-Translator: lapor-kris <lapor-kris@github.com>\n"
 "Language: sl_SI\n"
@@ -4089,6 +4089,12 @@ msgstr "Stolpčni grafikoni se uporabljajo za prikaz mer z nizi stolpcev."
 msgid "Bar orientation"
 msgstr "Orientacija stolpcev"
 
+msgid ""
+"Bar series on a numeric x-axis use a categorical axis by default, so bars"
+" do not overflow and tick labels line up with the data. Enable to use a "
+"continuous numeric axis that preserves spacing for missing values."
+msgstr ""
+
 msgid "Base"
 msgstr "Osnoven"
 
@@ -6367,6 +6373,9 @@ msgstr "Nadaljuj"
 msgid "Continuous"
 msgstr "Zvezno"
 
+msgid "Continuous numeric axis"
+msgstr ""
+
 msgid "Contours"
 msgstr "Plastnice"
 
@@ -6403,6 +6412,14 @@ msgid ""
 msgstr ""
 "Pretvorjenih pravil @import v vrstični CSS: %s. Pred shranjevanjem "
 "preglejte rezultat."
+
+#, python-format
+msgid ""
+"Converted %s @import rule(s), but the result still references external "
+"URLs, which cannot be saved: %s. Serve these files from the Superset host"
+" and reference them by relative path, or embed them as data: URIs before "
+"saving."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -7673,9 +7690,6 @@ msgstr "Viri podatkov"
 
 msgid "Date Time Format"
 msgstr "Oblika zapisa za Datum-Čas"
-
-msgid "Date arithmetic out of range"
-msgstr ""
 
 #, python-format
 msgid "Date arithmetic out of range: %(phrase)s"
@@ -10137,6 +10151,12 @@ msgstr ""
 "Razširitev '%(extension_id)s' je presegla svojo kvoto trajnega "
 "shranjevanja %(quota)d bajtov."
 
+#, python-format
+msgid ""
+"Extension '%(extension_id)s' has reached the limit of %(limit)d shared "
+"keys created over the REST API. Remove a key or wait for one to expire."
+msgstr ""
+
 msgid "Extensions"
 msgstr "Razširitve"
 
@@ -10873,8 +10893,8 @@ msgid "Font size for the smallest value in the list"
 msgstr "Velikost pisave za najmanjšo vrednost na seznamu"
 
 msgid ""
-"For BigQuery, Presto, Trino, Postgres, Oracle, Snowflake and Redshift, "
-"shows a button to compute cost before running a query."
+"For BigQuery, Presto, Trino, Postgres, Oracle, Snowflake, Redshift and "
+"ClickHouse, shows a button to compute cost before running a query."
 msgstr ""
 
 msgid ""
@@ -12820,18 +12840,12 @@ msgid ""
 " server's time zone."
 msgstr ""
 
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, it, zh]
-#, fuzzy
 msgid ""
-"Limits the number of cells that get retrieved. Not applied when non-"
-"additive metrics (e.g. ratios, COUNT_DISTINCT, AVG, percentiles) are "
-"present, since totals and subtotals are then computed via a database "
-"rollup query that must see every row to stay correct."
+"Limits the number of cells that get retrieved. With non-additive metrics "
+"(e.g. ratios, COUNT_DISTINCT, AVG, percentiles), totals and subtotals are"
+" computed via a database rollup query over the groups kept by this limit,"
+" so they reflect those groups rather than the whole dataset."
 msgstr ""
-"Omeji število pridobljenih celic. Ne uporablja se, kadar so prisotne "
-"neaditivne metrike (npr. razmerja, COUNT_DISTINCT, AVG, percentili), saj "
-"se vsote in vmesne vsote tedaj izračunajo s poizvedbo rollup v zbirki "
-"podatkov, ki mora videti vsako vrstico, da ostane pravilna."
 
 msgid "Limits the number of rows that get displayed."
 msgstr "Omeji število vrstic za prikaz."
@@ -13347,6 +13361,9 @@ msgid ""
 msgstr ""
 "Označuje grafikone, ustvarjene prek geografske pogodbe MCP, da Explore "
 "ohrani njihova preverjanja veljavnosti."
+
+msgid "Marks scanned"
+msgstr ""
 
 msgid ""
 "Marks the column as a time column for time range filters and time grains."
@@ -15704,6 +15721,9 @@ msgstr ""
 "Particije z nižjim razmerjem med njihovo višino in dolžino starša so "
 "zanemarjene"
 
+msgid "Parts scanned"
+msgstr ""
+
 msgid "Password"
 msgstr "Geslo"
 
@@ -17737,6 +17757,9 @@ msgid "Rows per page, 0 means no pagination"
 msgstr "Vrstic na stran (0 pomeni brez številčenja strani)"
 
 msgid "Rows per page. Viewers can change it under the table."
+msgstr ""
+
+msgid "Rows scanned"
 msgstr ""
 
 msgid "Rows shown per parent"
@@ -25350,6 +25373,9 @@ msgstr "Povezava na katalog \"%(catalog_name)s\" ni uspela."
 #, python-format
 msgid "Unable to connect to database \"%(database)s\"."
 msgstr "Povezava s podatkovno bazo \"%(database)s\" ni uspela."
+
+msgid "Unable to connect to the metadata database."
+msgstr ""
 
 msgid ""
 "Unable to connect. Verify that the following roles are set on the service"

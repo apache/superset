@@ -271,6 +271,7 @@ from superset.utils.screenshots import (
     DEFAULT_DASHBOARD_WINDOW_SIZE,
     ScreenshotCacheError,
     ScreenshotCachePayload,
+    StatusValues,
 )
 from superset.utils.urls import get_url_path
 from superset.versioning.api_helpers import (
@@ -2915,6 +2916,14 @@ class DashboardRestApi(
         def should_enqueue(cache_payload: ScreenshotCachePayload) -> bool:
             if force_needs_new_generation(cache_payload):
                 return True
+            # The read path only serves the current digest, so re-render a
+            # finished entry carrying another (or none). In-progress entries are
+            # left alone: the worker stamps the current digest when it renders.
+            if (
+                not cache_payload.is_in_progress()
+                and cache_payload.get_digest() != screenshot_obj.digest
+            ):
+                return True
             return cache_payload.should_enqueue_task(
                 force,
                 expected_scope=cache_scope,
@@ -2995,7 +3004,9 @@ class DashboardRestApi(
                         request_cache_key,
                         cache_key,
                     )
-                    cache_payload = ScreenshotCachePayload(scope=cache_scope)
+                    cache_payload = ScreenshotCachePayload(
+                        scope=cache_scope, digest=screenshot_obj.digest
+                    )
                     cache_payload.pending()
                     # A force-less staleness refresh of a still-valid capture must
                     # not publish an imageless successor: carry the prior
@@ -3003,18 +3014,22 @@ class DashboardRestApi(
                     # the read path keeps serving it while the refresh renders, and
                     # a failed render retains it (ERROR keeps the image) instead of
                     # leaving image_url at 404 for the error backoff. Any valid,
-                    # scope-matching retained image qualifies -- not only UPDATED --
-                    # so the image also survives a retry that rotates to a fresh
-                    # generation after a prior render failed (whose predecessor is
-                    # ERROR, still carrying the last-good bytes). The successor
-                    # stays PENDING, so concurrent producers still coalesce and the
-                    # worker still recomputes it. Skipped for an explicit force (the
-                    # caller asked to discard the capture) and for a scope mismatch
-                    # (must never serve another object's image).
+                    # scope- and digest-matching retained image qualifies -- not
+                    # only UPDATED -- so the image also survives a retry that
+                    # rotates to a fresh generation after a prior render failed
+                    # (whose predecessor is ERROR, still carrying the last-good
+                    # bytes). The successor stays PENDING, so concurrent producers
+                    # still coalesce and the worker still recomputes it. Skipped for
+                    # an explicit force (the caller asked to discard the capture),
+                    # for a scope mismatch (must never serve another object's
+                    # image), and for a digest mismatch (the worker stamps the
+                    # current digest on this entry before it renders, so only an
+                    # image produced under that same digest may be carried over).
                     if (
                         not force
                         and cached_payload is not None
                         and cached_payload.get_scope() == cache_scope
+                        and cached_payload.get_digest() == screenshot_obj.digest
                         and cached_payload.get_invalid_image_reason() is None
                     ):
                         try:
@@ -3264,6 +3279,19 @@ class DashboardRestApi(
                     404,
                     message=gettext("Not found"),
                     extra={"task_status": cache_payload.get_status()},
+                )
+            # Refuse an image not rendered under the current request's digest
+            # (mirrors the chart read path). A finished entry never becomes
+            # servable, so report Error to stop pollers; an in-progress one keeps
+            # its status because the worker stamps the current digest.
+            if cache_payload.get_digest() != dashboard.digest:
+                status = (
+                    cache_payload.get_status()
+                    if cache_payload.is_in_progress()
+                    else StatusValues.ERROR.value
+                )
+                return self.response(
+                    404, message=gettext("Not found"), extra={"task_status": status}
                 )
 
             filename = get_filename(

@@ -127,6 +127,7 @@ export interface RootState {
   datasources?: { [uid: string]: unknown };
   sliceEntities?: { slices?: Record<string, { viz_type?: string }> };
   timeRangeLimits?: TimeRangeLimitsState;
+  user?: { userId?: number };
   explore: {
     form_data: QueryFormData;
     datasource?: { type: string };
@@ -1047,14 +1048,20 @@ export function exploreJSON(
       }
       dispatch(updateDataMask(formData.slice_id, dataMask));
     };
-    // Identifies this run to the backend so Stop can cancel the database query
-    // itself, not just abort the in-flight HTTP request. Matches SQL Lab's
-    // client id shape (see `postStopQuery`) and the `query.client_id` column.
-    // Only Explore offers Stop; dashboard charts carry a dashboard id, so they
-    // skip the id and the backend's per-query cancel bookkeeping.
-    const clientId = dashboardId ? undefined : nanoid(11);
+    // Identifies this run to the backend so Stop, or leaving Explore or the
+    // dashboard, can cancel the database query itself, not just abort the
+    // in-flight HTTP request. Matches SQL Lab's client id shape (see
+    // `postStopQuery`) and the `query.client_id` column. For dashboard
+    // renders the backend only does the cancel bookkeeping on engines that can
+    // cancel a running query; Explore keeps the id on every engine. The backend
+    // scopes each id to a user id, so a dashboard viewer without
+    // one (a guest or anonymous user) has nothing to stop and sends no id.
+    // Query B of a two-dataset chart uses a second id so Stop and leave can
+    // cancel both database queries.
+    const clientId =
+      dashboardId && !state.user?.userId ? undefined : nanoid(11);
     const secondaryClientId =
-      !dashboardId && needsMultiDatasetFanOut(formData as QueryFormData)
+      clientId && needsMultiDatasetFanOut(formData as QueryFormData)
         ? nanoid(11)
         : undefined;
     dispatch(

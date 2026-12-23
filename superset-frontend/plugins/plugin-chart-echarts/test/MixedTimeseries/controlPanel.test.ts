@@ -17,11 +17,13 @@
  * under the License.
  */
 import { ComponentType } from 'react';
+import { GenericDataType } from '@apache-superset/core/common';
 import { QueryFormData } from '@superset-ui/core';
-import { Dataset } from '@superset-ui/chart-controls';
+import { Dataset, isCustomControlItem } from '@superset-ui/chart-controls';
 import { ControlPanelsContainerProps } from '@superset-ui/chart-controls/types';
 import controlPanel from '../../src/MixedTimeseries/controlPanel';
 import { datasetMetadataCache } from '../../src/MixedTimeseries/multiDataset/datasetMetadata';
+import { EchartsTimeseriesSeriesType } from '../../src/Timeseries/types';
 
 // Narrow shape of the controls under test: enough to exercise `visibility`
 // without reaching for `any`.
@@ -52,6 +54,7 @@ const getControl = (controlName: string) => {
       }
     }
   }
+
   return null;
 };
 
@@ -155,6 +158,88 @@ test('keeps Query B data controls visible when Dataset B is disabled', () => {
   } as unknown as ControlPanelsContainerProps;
 
   expect(metricsBCtrl.config.visibility(props)).toBe(true);
+});
+
+const mixedXAxisState = (
+  typeGeneric: GenericDataType,
+  seriesType: EchartsTimeseriesSeriesType,
+  seriesTypeB: EchartsTimeseriesSeriesType,
+  extraControls: Record<string, { value: unknown }> = {},
+) =>
+  ({
+    controls: {
+      ...extraControls,
+      x_axis: { value: 'year' },
+      datasource: {
+        datasource: {
+          columns: [{ column_name: 'year', type_generic: typeGeneric }],
+        },
+      },
+      seriesType: { value: seriesType },
+      seriesTypeB: { value: seriesTypeB },
+    },
+  }) as unknown as ControlPanelsContainerProps;
+
+test('numeric x-axis opt-out follows a series type change between Line and Bar', () => {
+  const control = getControl('xAxisContinuousNumeric');
+  const visibility = isCustomControlItem(control)
+    ? control.config.visibility
+    : undefined;
+  expect(visibility).toBeDefined();
+
+  const { Bar, Line } = EchartsTimeseriesSeriesType;
+  // A new mixed chart starts as Line/Line: nothing to opt out of.
+  expect(
+    visibility!(mixedXAxisState(GenericDataType.Numeric, Line, Line), {}),
+  ).toBe(false);
+  // Switching either query to Bar puts the numeric axis on categories by
+  // default, so the opt-out appears without any stored default to refresh.
+  expect(
+    visibility!(mixedXAxisState(GenericDataType.Numeric, Line, Bar), {}),
+  ).toBe(true);
+  expect(
+    visibility!(mixedXAxisState(GenericDataType.Numeric, Bar, Line), {}),
+  ).toBe(true);
+  // Temporal axes keep their Time scale, so there is nothing to opt out of.
+  expect(
+    visibility!(mixedXAxisState(GenericDataType.Temporal, Bar, Bar), {}),
+  ).toBe(false);
+});
+
+test('numeric x-axis opt-out hides while Query A is stacked', () => {
+  const control = getControl('xAxisContinuousNumeric');
+  const visibility = isCustomControlItem(control)
+    ? control.config.visibility
+    : undefined;
+  expect(visibility).toBeDefined();
+
+  const { Bar } = EchartsTimeseriesSeriesType;
+  // Query A's `stack` decides the x-axis type, and a stacked axis is always
+  // categorical, so the box could not switch it.
+  expect(
+    visibility!(
+      mixedXAxisState(GenericDataType.Numeric, Bar, Bar, {
+        stack: { value: true },
+      }),
+      {},
+    ),
+  ).toBe(false);
+  // Stacking only Query B leaves the axis type to the opt-out.
+  expect(
+    visibility!(
+      mixedXAxisState(GenericDataType.Numeric, Bar, Bar, {
+        stackB: { value: true },
+      }),
+      {},
+    ),
+  ).toBe(true);
+});
+
+test('mixed chart does not expose x-axis sort controls it cannot apply', () => {
+  // Neither MixedTimeseries buildQuery nor transformProps read x_axis_sort /
+  // x_axis_sort_asc, so offering them would be a no-op for users.
+  expect(getControl('x_axis_sort')).toBeNull();
+  expect(getControl('x_axis_sort_asc')).toBeNull();
 });
 
 test('should show only_totalB based on the Query B value and stack controls', () => {

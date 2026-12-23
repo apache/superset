@@ -17,7 +17,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Superset VERSION\n"
 "Report-Msgid-Bugs-To: EMAIL@ADDRESS\n"
-"POT-Creation-Date: 2026-12-23 20:18+0000\n"
+"POT-Creation-Date: 2026-12-23 21:07+0000\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language: th\n"
@@ -5540,6 +5540,12 @@ msgstr "แผนภูมิแท่งใช้เพื่อแสดงต
 msgid "Bar orientation"
 msgstr "การวางแนวแท่ง"
 
+msgid ""
+"Bar series on a numeric x-axis use a categorical axis by default, so bars"
+" do not overflow and tick labels line up with the data. Enable to use a "
+"continuous numeric axis that preserves spacing for missing values."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, ru, sk, sl, uk]
 #, fuzzy
@@ -8948,6 +8954,9 @@ msgstr "ดำเนินการต่อ"
 msgid "Continuous"
 msgstr "ต่อเนื่อง"
 
+msgid "Continuous numeric axis"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, ru, sk, sl, uk]
 #, fuzzy
@@ -9002,6 +9011,14 @@ msgid ""
 msgstr ""
 "แปลงกฎ @import จำนวน %s รายการเป็น CSS แบบอินไลน์แล้ว "
 "โปรดตรวจสอบผลลัพธ์ก่อนบันทึก"
+
+#, python-format
+msgid ""
+"Converted %s @import rule(s), but the result still references external "
+"URLs, which cannot be saved: %s. Serve these files from the Superset host"
+" and reference them by relative path, or embed them as data: URIs before "
+"saving."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -10933,9 +10950,6 @@ msgstr "แหล่งข้อมูล"
 #, fuzzy
 msgid "Date Time Format"
 msgstr "รูปแบบวันที่และเวลา"
-
-msgid "Date arithmetic out of range"
-msgstr ""
 
 #, python-format
 msgid "Date arithmetic out of range: %(phrase)s"
@@ -14599,6 +14613,12 @@ msgid ""
 " %(quota)d bytes."
 msgstr "ส่วนขยาย '%(extension_id)s' ใช้พื้นที่จัดเก็บถาวรเกินโควตา %(quota)d ไบต์"
 
+#, python-format
+msgid ""
+"Extension '%(extension_id)s' has reached the limit of %(limit)d shared "
+"keys created over the REST API. Remove a key or wait for one to expire."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ja, lv, ru,
 # uk]
 #, fuzzy
@@ -15648,8 +15668,8 @@ msgid "Font size for the smallest value in the list"
 msgstr "ขนาดตัวอักษรสำหรับค่าที่เล็กที่สุดในรายการ"
 
 msgid ""
-"For BigQuery, Presto, Trino, Postgres, Oracle, Snowflake and Redshift, "
-"shows a button to compute cost before running a query."
+"For BigQuery, Presto, Trino, Postgres, Oracle, Snowflake, Redshift and "
+"ClickHouse, shows a button to compute cost before running a query."
 msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
@@ -18604,17 +18624,12 @@ msgid ""
 " server's time zone."
 msgstr ""
 
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, it, zh]
-#, fuzzy
 msgid ""
-"Limits the number of cells that get retrieved. Not applied when non-"
-"additive metrics (e.g. ratios, COUNT_DISTINCT, AVG, percentiles) are "
-"present, since totals and subtotals are then computed via a database "
-"rollup query that must see every row to stay correct."
+"Limits the number of cells that get retrieved. With non-additive metrics "
+"(e.g. ratios, COUNT_DISTINCT, AVG, percentiles), totals and subtotals are"
+" computed via a database rollup query over the groups kept by this limit,"
+" so they reflect those groups rather than the whole dataset."
 msgstr ""
-"จำกัดจำนวนเซลล์ที่ดึงมา จะไม่ถูกนำมาใช้เมื่อมีเมตริกที่ไม่สามารถบวกรวมได้"
-" (เช่น อัตราส่วน, COUNT_DISTINCT, AVG, เปอร์เซ็นไทล์) "
-"เนื่องจากผลรวมและผลรวมย่อยจะถูกคำนวณผ่านคิวรีสรุปรวมของฐานข้อมูลซึ่งต้องเห็นทุกแถวจึงจะถูกต้อง"
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
@@ -19391,6 +19406,9 @@ msgid ""
 msgstr ""
 "ทำเครื่องหมายแผนภูมิที่สร้างผ่านข้อกำหนดทางภูมิศาสตร์ของ MCP เพื่อให้ "
 "Explore คงการตรวจสอบความถูกต้องของแผนภูมิเหล่านั้นไว้"
+
+msgid "Marks scanned"
+msgstr ""
 
 msgid ""
 "Marks the column as a time column for time range filters and time grains."
@@ -22804,6 +22822,9 @@ msgid ""
 " are pruned"
 msgstr "พาร์ติชันที่มีสัดส่วนความสูงต่อความสูงของพาเรนต์ต่ำกว่าค่านี้จะถูกตัดออก"
 
+msgid "Parts scanned"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, tr, uk, zh, zh_TW]
 #, fuzzy
@@ -25815,6 +25836,9 @@ msgid "Rows per page, 0 means no pagination"
 msgstr "แถวต่อหน้า โดย 0 หมายถึงไม่มีการแบ่งหน้า"
 
 msgid "Rows per page. Viewers can change it under the table."
+msgstr ""
+
+msgid "Rows scanned"
 msgstr ""
 
 msgid "Rows shown per parent"
@@ -36375,6 +36399,9 @@ msgstr "ไม่สามารถเชื่อมต่อกับแคต
 #, fuzzy, python-format
 msgid "Unable to connect to database \"%(database)s\"."
 msgstr "ไม่สามารถเชื่อมต่อกับฐานข้อมูล \"%(database)s\" ได้"
+
+msgid "Unable to connect to the metadata database."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk]

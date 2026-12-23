@@ -73,6 +73,7 @@ import {
   xAxisLabelRotation,
   xAxisLabelInterval,
   forceMaxInterval,
+  createXAxisContinuousNumericControl,
 } from '../controls';
 
 const {
@@ -983,7 +984,18 @@ const config: ControlPanelConfig = {
     {
       label: t('Shared query fields'),
       expanded: true,
-      controlSetRows: [['x_axis'], [sharedTimeGrainControl]],
+      controlSetRows: [
+        ['x_axis'],
+        [sharedTimeGrainControl],
+        [
+          createXAxisContinuousNumericControl(controls =>
+            [controls?.seriesType?.value, controls?.seriesTypeB?.value].some(
+              value =>
+                (value ?? seriesType) === EchartsTimeseriesSeriesType.Bar,
+            ),
+          ),
+        ],
+      ],
     },
     createQuerySection(t('Query A'), ''),
     createAdvancedAnalyticsSection(t('Advanced analytics Query A'), ''),

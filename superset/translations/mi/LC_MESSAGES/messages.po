@@ -21,7 +21,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Superset VERSION\n"
 "Report-Msgid-Bugs-To: EMAIL@ADDRESS\n"
-"POT-Creation-Date: 2026-12-23 20:18+0000\n"
+"POT-Creation-Date: 2026-12-23 21:07+0000\n"
 "PO-Revision-Date: 2026-01-25 16:09+1300\n"
 "Last-Translator: karo.co.nz\n"
 "Language: mi\n"
@@ -4155,6 +4155,12 @@ msgstr "Ka whakamahia ngā Kauwhata Pae ki te whakaatu i ngā ine hei raupapa pa
 msgid "Bar orientation"
 msgstr "Ahunga pae"
 
+msgid ""
+"Bar series on a numeric x-axis use a categorical axis by default, so bars"
+" do not overflow and tick labels line up with the data. Enable to use a "
+"continuous numeric axis that preserves spacing for missing values."
+msgstr ""
+
 msgid "Base"
 msgstr "Pūtake"
 
@@ -6527,6 +6533,9 @@ msgstr "Haere tonu"
 msgid "Continuous"
 msgstr "Auau tonu"
 
+msgid "Continuous numeric axis"
+msgstr ""
+
 msgid "Contours"
 msgstr "Takotoranga"
 
@@ -6565,6 +6574,14 @@ msgid ""
 msgstr ""
 "Kua hurihia ngā ture @import e %s ki te CSS tuimotu. Arotakengia te hua i"
 " mua i te penapena."
+
+#, python-format
+msgid ""
+"Converted %s @import rule(s), but the result still references external "
+"URLs, which cannot be saved: %s. Serve these files from the Superset host"
+" and reference them by relative path, or embed them as data: URIs before "
+"saving."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -7887,9 +7904,6 @@ msgstr "Puna Raraunga"
 
 msgid "Date Time Format"
 msgstr "Hōputu Wā Rā"
-
-msgid "Date arithmetic out of range"
-msgstr ""
 
 #, python-format
 msgid "Date arithmetic out of range: %(phrase)s"
@@ -10459,6 +10473,12 @@ msgstr ""
 "Kua pau te taupori rokiroki pūmau o te toronga '%(extension_id)s' e "
 "%(quota)d paita."
 
+#, python-format
+msgid ""
+"Extension '%(extension_id)s' has reached the limit of %(limit)d shared "
+"keys created over the REST API. Remove a key or wait for one to expire."
+msgstr ""
+
 #, fuzzy
 msgid "Extensions"
 msgstr "Āhuahanga"
@@ -11232,8 +11252,8 @@ msgid "Font size for the smallest value in the list"
 msgstr "Rahi momotuhi mō te uara iti rawa i te rārangi"
 
 msgid ""
-"For BigQuery, Presto, Trino, Postgres, Oracle, Snowflake and Redshift, "
-"shows a button to compute cost before running a query."
+"For BigQuery, Presto, Trino, Postgres, Oracle, Snowflake, Redshift and "
+"ClickHouse, shows a button to compute cost before running a query."
 msgstr ""
 
 msgid ""
@@ -13277,19 +13297,12 @@ msgid ""
 " server's time zone."
 msgstr ""
 
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, it, zh]
-#, fuzzy
 msgid ""
-"Limits the number of cells that get retrieved. Not applied when non-"
-"additive metrics (e.g. ratios, COUNT_DISTINCT, AVG, percentiles) are "
-"present, since totals and subtotals are then computed via a database "
-"rollup query that must see every row to stay correct."
+"Limits the number of cells that get retrieved. With non-additive metrics "
+"(e.g. ratios, COUNT_DISTINCT, AVG, percentiles), totals and subtotals are"
+" computed via a database rollup query over the groups kept by this limit,"
+" so they reflect those groups rather than the whole dataset."
 msgstr ""
-"Ka whakawhāiti i te maha o ngā pūtau ka tiakina mai. Kāore e whakamahia "
-"ina whai ngā inenga kāore e tāpiri (hei tauira, ngā ōwehenga, "
-"COUNT_DISTINCT, AVG, ngā ōrau), i te mea ka tātaihia ngā tapeke me ngā "
-"tapeke āhua mā tētahi pātai rollup pātengi raraunga me kite i ia rārangi "
-"kia tika tonu ai."
 
 msgid "Limits the number of rows that get displayed."
 msgstr "Ka whakawhāiti i te maha o ngā rārangi ka whakaaturia."
@@ -13829,6 +13842,9 @@ msgid ""
 msgstr ""
 "Ka tohu i ngā kauwhata i hangaia mā te kirimana matawhenua MCP kia mau "
 "tonu ai ngā tūmau manatoko a Explore."
+
+msgid "Marks scanned"
+msgstr ""
 
 msgid ""
 "Marks the column as a time column for time range filters and time grains."
@@ -16255,6 +16271,9 @@ msgid ""
 " are pruned"
 msgstr "Karekau e hāngai ngā kupuhipa!"
 
+msgid "Parts scanned"
+msgstr ""
+
 msgid "Password"
 msgstr "Whakapiri Kī Matawhā ki konei"
 
@@ -18392,6 +18411,9 @@ msgid "Rows per page, 0 means no pagination"
 msgstr "Rārangi ia whārangi, 0 karekau he whārangitanga"
 
 msgid "Rows per page. Viewers can change it under the table."
+msgstr ""
+
+msgid "Rows scanned"
 msgstr ""
 
 msgid "Rows shown per parent"
@@ -26411,6 +26433,9 @@ msgstr "Kāore e taea te hono ki te kātaloka ko \"%(catalog_name)s\" te ingoa."
 #, python-format
 msgid "Unable to connect to database \"%(database)s\"."
 msgstr "Kāore e taea te hono ki te pātengi raraunga \"%(database)s\"."
+
+msgid "Unable to connect to the metadata database."
+msgstr ""
 
 msgid ""
 "Unable to connect. Verify that the following roles are set on the service"
