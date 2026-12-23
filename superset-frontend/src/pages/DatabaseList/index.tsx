@@ -283,6 +283,186 @@ function BooleanDisplay({ value }: { value: boolean }) {
   );
 }
 
+// Defined at module scope so the cells keep a stable component type across
+// renders; nested definitions would remount the cells on every render
+// (see #45312).
+function DatabaseAllowRunAsyncCell({
+  row: { original },
+}: CellProps<ConnectionItem>) {
+  return original.source_type === 'semantic_layer' ? (
+    <span>–</span>
+  ) : (
+    <BooleanDisplay value={Boolean(original.allow_run_async)} />
+  );
+}
+
+function DatabaseAllowDmlCell({
+  row: { original },
+}: CellProps<ConnectionItem>) {
+  return original.source_type === 'semantic_layer' ? (
+    <span>–</span>
+  ) : (
+    <BooleanDisplay value={Boolean(original.allow_dml)} />
+  );
+}
+
+function DatabaseAllowFileUploadCell({
+  row: { original },
+}: CellProps<ConnectionItem>) {
+  return original.source_type === 'semantic_layer' ? (
+    <span>–</span>
+  ) : (
+    <BooleanDisplay value={Boolean(original.allow_file_upload)} />
+  );
+}
+
+function DatabaseExposeInSqllabCell({
+  row: { original },
+}: CellProps<ConnectionItem>) {
+  return original.source_type === 'semantic_layer' ? (
+    <span>–</span>
+  ) : (
+    <BooleanDisplay value={Boolean(original.expose_in_sqllab)} />
+  );
+}
+
+function DatabaseLastModifiedCell({
+  row: {
+    original: { changed_by: changedBy, changed_on_delta_humanized: changedOn },
+  },
+}: CellProps<ConnectionItem>) {
+  return <ModifiedInfo date={changedOn || ''} user={changedBy} />;
+}
+
+function DatabaseActionsCell({
+  original,
+  canEdit,
+  canDelete,
+  canExport,
+  canManageOAuth2Tokens,
+  canWriteLayer,
+  isLoadingDependents,
+  onEdit,
+  onDelete,
+  onExport,
+  onSync,
+  onManageOAuth2Tokens,
+  onDeleteSemanticLayer,
+  onEditSemanticLayer,
+}: {
+  original: ConnectionItem;
+  canEdit: boolean;
+  canDelete: boolean;
+  canExport: boolean;
+  canManageOAuth2Tokens: boolean;
+  canWriteLayer: boolean;
+  isLoadingDependents: boolean;
+  onEdit: (database: ConnectionItem) => void;
+  onDelete: (database: ConnectionItem) => void;
+  onExport: (database: ConnectionItem) => void;
+  onSync: (database: ConnectionItem) => void;
+  onManageOAuth2Tokens: (database: ConnectionItem) => void;
+  onDeleteSemanticLayer: (item: ConnectionItem) => void;
+  onEditSemanticLayer: (uuid: string | null) => void;
+}) {
+  const isSemanticLayer = original.source_type === 'semantic_layer';
+
+  if (isSemanticLayer) {
+    if (!canWriteLayer) return null;
+    return (
+      <div className="actions">
+        <ActionButton
+          label={t('Delete')}
+          tooltip={
+            isLoadingDependents
+              ? t('Loading dependent semantic views')
+              : t('Delete')
+          }
+          placement="bottom"
+          icon={
+            isLoadingDependents ? (
+              <Icons.LoadingOutlined iconSize="l" spin />
+            ) : (
+              <Icons.DeleteOutlined iconSize="l" />
+            )
+          }
+          disabled={isLoadingDependents}
+          onClick={() => onDeleteSemanticLayer(original)}
+        />
+        <ActionButton
+          label={t('Edit')}
+          tooltip={t('Edit')}
+          placement="bottom"
+          icon={<Icons.EditOutlined iconSize="l" />}
+          onClick={() => onEditSemanticLayer(original.uuid ?? null)}
+        />
+      </div>
+    );
+  }
+
+  const handleEdit = () => onEdit(original);
+  const handleDelete = () => onDelete(original);
+  const handleExport = () => onExport(original);
+  const handleSync = () => onSync(original);
+  if (!canEdit && !canDelete && !canExport && !canManageOAuth2Tokens) {
+    return null;
+  }
+  return (
+    <div className="actions">
+      {canEdit && (
+        <ActionButton
+          label={t('Edit')}
+          tooltip={t('Edit')}
+          placement="bottom"
+          icon={<Icons.EditOutlined data-test="edit-alt" iconSize="l" />}
+          dataTest="database-edit"
+          onClick={handleEdit}
+        />
+      )}
+      {canExport && (
+        <ActionButton
+          label={t('Export')}
+          tooltip={t('Export')}
+          placement="bottom"
+          icon={<Icons.DownloadOutlined iconSize="l" />}
+          dataTest="database-export"
+          onClick={handleExport}
+        />
+      )}
+      {canEdit && (
+        <ActionButton
+          label={t('Sync Permissions')}
+          tooltip={t('Sync Permissions')}
+          placement="bottom"
+          icon={<Icons.SyncOutlined iconSize="l" />}
+          dataTest="database-sync-perm"
+          onClick={handleSync}
+        />
+      )}
+      {canManageOAuth2Tokens && original.engine_information?.oauth2_enabled && (
+        <ActionButton
+          label={t('Manage OAuth2 tokens')}
+          tooltip={t('Manage OAuth2 tokens')}
+          placement="bottom"
+          icon={<Icons.KeyOutlined iconSize="l" />}
+          dataTest="database-oauth2-tokens"
+          onClick={() => onManageOAuth2Tokens(original)}
+        />
+      )}
+      {canDelete && (
+        <ActionButton
+          label={t('Delete %s', databaseLabelLower())}
+          tooltip={t('Delete %s', databaseLabelLower())}
+          placement="bottom"
+          icon={<Icons.DeleteOutlined iconSize="l" />}
+          dataTest="database-delete"
+          onClick={handleDelete}
+        />
+      )}
+    </div>
+  );
+}
+
 function DatabaseList({
   addDangerToast,
   addInfoToast,
@@ -845,6 +1025,49 @@ function DatabaseList({
     }
   }
 
+  const handleEditDatabase = useCallback(
+    (database: ConnectionItem) =>
+      handleDatabaseEditModal({ database, modalOpen: true }),
+    [handleDatabaseEditModal],
+  );
+
+  const renderActionsCell = useCallback(
+    ({ row: { original } }: CellProps<ConnectionItem>) => (
+      <DatabaseActionsCell
+        original={original}
+        canEdit={canEdit}
+        canDelete={canDelete}
+        canExport={canExport}
+        canManageOAuth2Tokens={canManageOAuth2Tokens}
+        canWriteLayer={canWriteLayer}
+        isLoadingDependents={
+          slDeletePreview?.status === 'loading' &&
+          slDeletePreview.item.uuid === original.uuid
+        }
+        onEdit={handleEditDatabase}
+        onDelete={openDatabaseDeleteModal}
+        onExport={handleDatabaseExport}
+        onSync={handleDatabasePermSync}
+        onManageOAuth2Tokens={setTokensDatabase}
+        onDeleteSemanticLayer={openSemanticLayerDeleteModal}
+        onEditSemanticLayer={setSlCurrentlyEditing}
+      />
+    ),
+    [
+      canEdit,
+      canDelete,
+      canExport,
+      canManageOAuth2Tokens,
+      canWriteLayer,
+      slDeletePreview,
+      handleEditDatabase,
+      openDatabaseDeleteModal,
+      handleDatabaseExport,
+      handleDatabasePermSync,
+      openSemanticLayerDeleteModal,
+    ],
+  );
+
   const columns = useMemo<ListViewColumn<DatabaseObject>[]>(
     () => [
       {
@@ -873,12 +1096,7 @@ function DatabaseList({
             <span>{t('AQE')}</span>
           </Tooltip>
         ),
-        Cell: ({ row: { original } }: CellProps<ConnectionItem>) =>
-          original.source_type === 'semantic_layer' ? (
-            <span>–</span>
-          ) : (
-            <BooleanDisplay value={Boolean(original.allow_run_async)} />
-          ),
+        Cell: DatabaseAllowRunAsyncCell,
         layout: 'flag',
         id: 'allow_run_async',
       },
@@ -893,161 +1111,33 @@ function DatabaseList({
             <span>{t('DML')}</span>
           </Tooltip>
         ),
-        Cell: ({ row: { original } }: CellProps<ConnectionItem>) =>
-          original.source_type === 'semantic_layer' ? (
-            <span>–</span>
-          ) : (
-            <BooleanDisplay value={Boolean(original.allow_dml)} />
-          ),
+        Cell: DatabaseAllowDmlCell,
         layout: 'flag',
         id: 'allow_dml',
       },
       {
         accessor: 'allow_file_upload',
         Header: t('File upload'),
-        Cell: ({ row: { original } }: CellProps<ConnectionItem>) =>
-          original.source_type === 'semantic_layer' ? (
-            <span>–</span>
-          ) : (
-            <BooleanDisplay value={Boolean(original.allow_file_upload)} />
-          ),
+        Cell: DatabaseAllowFileUploadCell,
         layout: 'flag',
         id: 'allow_file_upload',
       },
       {
         accessor: 'expose_in_sqllab',
         Header: t('Expose in SQL Lab'),
-        Cell: ({ row: { original } }: CellProps<ConnectionItem>) =>
-          original.source_type === 'semantic_layer' ? (
-            <span>–</span>
-          ) : (
-            <BooleanDisplay value={Boolean(original.expose_in_sqllab)} />
-          ),
+        Cell: DatabaseExposeInSqllabCell,
         layout: 'flag',
         id: 'expose_in_sqllab',
       },
       {
-        Cell: ({
-          row: {
-            original: {
-              changed_by: changedBy,
-              changed_on_delta_humanized: changedOn,
-            },
-          },
-        }: CellProps<ConnectionItem>) => (
-          <ModifiedInfo date={changedOn || ''} user={changedBy} />
-        ),
+        Cell: DatabaseLastModifiedCell,
         Header: t('Last modified'),
         accessor: 'changed_on_delta_humanized',
         layout: 'dateRelative',
         id: 'changed_on_delta_humanized',
       },
       {
-        Cell: ({ row: { original } }: CellProps<ConnectionItem>) => {
-          const isSemanticLayer = original.source_type === 'semantic_layer';
-
-          if (isSemanticLayer) {
-            if (!canWriteLayer) return null;
-            const isLoadingDependents =
-              slDeletePreview?.status === 'loading' &&
-              slDeletePreview.item.uuid === original.uuid;
-            return (
-              <div className="actions">
-                <ActionButton
-                  label={t('Delete')}
-                  tooltip={
-                    isLoadingDependents
-                      ? t('Loading dependent semantic views')
-                      : t('Delete')
-                  }
-                  placement="bottom"
-                  icon={
-                    isLoadingDependents ? (
-                      <Icons.LoadingOutlined iconSize="l" spin />
-                    ) : (
-                      <Icons.DeleteOutlined iconSize="l" />
-                    )
-                  }
-                  disabled={isLoadingDependents}
-                  onClick={() => openSemanticLayerDeleteModal(original)}
-                />
-                <ActionButton
-                  label={t('Edit')}
-                  tooltip={t('Edit')}
-                  placement="bottom"
-                  icon={<Icons.EditOutlined iconSize="l" />}
-                  onClick={() => setSlCurrentlyEditing(original.uuid ?? null)}
-                />
-              </div>
-            );
-          }
-
-          const handleEdit = () =>
-            handleDatabaseEditModal({ database: original, modalOpen: true });
-          const handleDelete = () => openDatabaseDeleteModal(original);
-          const handleExport = () => handleDatabaseExport(original);
-          const handleSync = () => handleDatabasePermSync(original);
-          if (!canEdit && !canDelete && !canExport && !canManageOAuth2Tokens) {
-            return null;
-          }
-          return (
-            <div className="actions">
-              {canEdit && (
-                <ActionButton
-                  label={t('Edit')}
-                  tooltip={t('Edit')}
-                  placement="bottom"
-                  icon={
-                    <Icons.EditOutlined data-test="edit-alt" iconSize="l" />
-                  }
-                  dataTest="database-edit"
-                  onClick={handleEdit}
-                />
-              )}
-              {canExport && (
-                <ActionButton
-                  label={t('Export')}
-                  tooltip={t('Export')}
-                  placement="bottom"
-                  icon={<Icons.DownloadOutlined iconSize="l" />}
-                  dataTest="database-export"
-                  onClick={handleExport}
-                />
-              )}
-              {canEdit && (
-                <ActionButton
-                  label={t('Sync Permissions')}
-                  tooltip={t('Sync Permissions')}
-                  placement="bottom"
-                  icon={<Icons.SyncOutlined iconSize="l" />}
-                  dataTest="database-sync-perm"
-                  onClick={handleSync}
-                />
-              )}
-              {canManageOAuth2Tokens &&
-                original.engine_information?.oauth2_enabled && (
-                  <ActionButton
-                    label={t('Manage OAuth2 tokens')}
-                    tooltip={t('Manage OAuth2 tokens')}
-                    placement="bottom"
-                    icon={<Icons.KeyOutlined iconSize="l" />}
-                    dataTest="database-oauth2-tokens"
-                    onClick={() => setTokensDatabase(original)}
-                  />
-                )}
-              {canDelete && (
-                <ActionButton
-                  label={t('Delete %s', databaseLabelLower())}
-                  tooltip={t('Delete %s', databaseLabelLower())}
-                  placement="bottom"
-                  icon={<Icons.DeleteOutlined iconSize="l" />}
-                  dataTest="database-delete"
-                  onClick={handleDelete}
-                />
-              )}
-            </div>
-          );
-        },
+        Cell: renderActionsCell,
         Header: t('Actions'),
         id: 'actions',
         layout: 'actionsWide',
@@ -1076,13 +1166,8 @@ function DatabaseList({
       canEdit,
       canExport,
       canManageOAuth2Tokens,
-      handleDatabaseEditModal,
-      handleDatabaseExport,
-      handleDatabasePermSync,
-      openDatabaseDeleteModal,
-      openSemanticLayerDeleteModal,
       canWriteLayer,
-      slDeletePreview,
+      renderActionsCell,
     ],
   );
 
