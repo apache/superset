@@ -17,6 +17,7 @@
  * under the License.
  */
 import { ReactNode, useContext, useEffect, useMemo } from 'react';
+import type { canvas as canvasApi } from '@apache-superset/core';
 import type {
   CanvasChild,
   CanvasColors,
@@ -437,45 +438,45 @@ export default function CanvasGrid({
     [eventScopes, events],
   );
 
-  // What `canvas.getWidget` reports: the placed widgets, containers left out,
-  // with what each one's renderer is given. Lent to the namespace while this
-  // grid is on screen, the way the page lends the active canvas.
-  const placedWidgets = useMemo(
-    () =>
-      Object.keys(placements).flatMap(nodeId => {
-        const node = definition.nodes[nodeId];
-        const widgetType = widgetTypes[nodeId];
-        if (
-          node === undefined ||
-          widgetType === undefined ||
-          removed.has(nodeId) ||
-          Array.isArray(node.children)
-        ) {
-          return [];
-        }
-        return [
-          {
-            canvasId,
-            nodeId,
-            widgetId: node.widgetId,
-            widgetType,
-            props: (node.widgetId ? widgets[node.widgetId] : node)?.props,
-            filters: filtersByNode[nodeId] ?? NO_VALUES,
-            crossFilters: crossFiltersByNode[nodeId] ?? NO_VALUES,
-          },
-        ];
-      }),
-    [
-      canvasId,
-      placements,
-      definition.nodes,
-      widgetTypes,
-      widgets,
-      removed,
-      filtersByNode,
-      crossFiltersByNode,
-    ],
-  );
+  // What `canvas.getWidget` reports: every widget in the tree, containers
+  // left out, with what each one's renderer is given. Walked from the root
+  // rather than read off `placements`, which holds only grid children: a
+  // leaf inside tabs is drawn too. Lent to the namespace while this grid is
+  // on screen, the way the page lends the active canvas.
+  const placedWidgets = useMemo(() => {
+    const found: canvasApi.Widget[] = [];
+    const visit = (nodeId: string) => {
+      const node = definition.nodes[nodeId];
+      if (node === undefined || removed.has(nodeId)) return;
+      if (Array.isArray(node.children)) {
+        (childOrder?.[nodeId] ?? node.children).forEach(visit);
+        return;
+      }
+      const widgetType = widgetTypes[nodeId];
+      if (widgetType === undefined) return;
+      found.push({
+        canvasId,
+        nodeId,
+        widgetId: node.widgetId,
+        widgetType,
+        props: (node.widgetId ? widgets[node.widgetId] : node)?.props,
+        filters: filtersByNode[nodeId] ?? NO_VALUES,
+        crossFilters: crossFiltersByNode[nodeId] ?? NO_VALUES,
+      });
+    };
+    (childOrder?.[ROOT_NODE_ID] ?? definition.root.children).forEach(visit);
+    return found;
+  }, [
+    canvasId,
+    childOrder,
+    definition.root.children,
+    definition.nodes,
+    widgetTypes,
+    widgets,
+    removed,
+    filtersByNode,
+    crossFiltersByNode,
+  ]);
   useEffect(() => setWidgets(placedWidgets), [placedWidgets]);
   useEffect(() => () => setWidgets([]), []);
   const menuContexts = useMenuContexts(widgetTypes);
@@ -601,6 +602,7 @@ export default function CanvasGrid({
         >
           <MenuContextScope
             setMenuContext={menuContexts.setterOf(nodeId, widgetType)}
+            renderer={Renderer}
           >
             <Renderer
               canvasId={canvasId}

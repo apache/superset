@@ -17,7 +17,13 @@
  * under the License.
  */
 import { renderHook } from '@testing-library/react';
-import { act, render, screen, userEvent } from 'spec/helpers/testing-library';
+import {
+  act,
+  render,
+  screen,
+  userEvent,
+  waitFor,
+} from 'spec/helpers/testing-library';
 import { commands, menus, WIDGET_MENU_LOCATION } from 'src/core';
 import type { Disposable } from 'src/core/models';
 import {
@@ -192,6 +198,21 @@ test('an item with a context key shows only while the widget holds that key', as
   );
   await openMenu();
   expect(await screen.findByText('Copy value')).toBeInTheDocument();
+
+  rerender(
+    <HostedWidgetMenu
+      widget={widget}
+      widgetType={widgetType}
+      container={false}
+      contextKeys={[]}
+    >
+      <div>kpi</div>
+    </HostedWidgetMenu>,
+  );
+  // The second click closed the menu; a closed one keeps its old items.
+  await openMenu();
+  await waitFor(() => expect(screen.queryByText('Copy value')).toBeNull());
+  expect(screen.getByText('Send to chat')).toBeInTheDocument();
 });
 
 test("a widget's context keys are kept for its type, and dropped once it leaves the canvas or changes type", () => {

@@ -297,7 +297,7 @@ commands.registerCommand(
   { id: 'acme.kpi.copy', title: 'Copy as JSON' },
   ({ nodeId }: canvas.WidgetRef) => {
     const widget = canvas.getWidget(nodeId);
-    navigator.clipboard.writeText(JSON.stringify(widget?.props));
+    return navigator.clipboard.writeText(JSON.stringify(widget?.props));
   },
 );
 

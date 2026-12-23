@@ -184,16 +184,20 @@ export function useMenuContexts(
 
 /**
  * Wraps a widget's renderer so the context keys it set leave with it: a
- * renderer that is unmounted, by an error boundary say, sets none itself.
+ * renderer that is unmounted, by an error boundary or by another renderer of
+ * the same type taking its place, sets none itself.
  */
 export function MenuContextScope({
   setMenuContext,
+  renderer,
   children,
 }: {
   setMenuContext: (keys: readonly string[]) => void;
+  /** The renderer inside, so replacing it clears what it set. */
+  renderer?: unknown;
   children: ReactNode;
 }) {
-  useEffect(() => () => setMenuContext([]), [setMenuContext]);
+  useEffect(() => () => setMenuContext([]), [setMenuContext, renderer]);
   return <>{children}</>;
 }
 
