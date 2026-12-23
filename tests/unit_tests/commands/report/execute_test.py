@@ -7872,6 +7872,22 @@ def test_send_refuses_a_report_whose_filter_was_deleted(
     send.assert_not_called()
 
 
+def test_send_ignores_stored_dashboard_filters_when_a_chart_is_delivered(
+    mocker: MockerFixture,
+) -> None:
+    """A report moved to a chart can keep its old dashboard and ``extra``, but
+    delivery renders the chart, so a deleted filter there changes nothing."""
+    state = _reference_report_state(mocker, ["native filter NATIVE_FILTER-deleted"])
+    state._report_schedule.chart = mocker.Mock()
+    mocker.patch.object(BaseReportState, "_validate_recipients_policy")
+    mocker.patch.object(BaseReportState, "_get_notification_content")
+    send = mocker.patch.object(BaseReportState, "_send")
+
+    state.send()
+
+    send.assert_called_once()
+
+
 @with_feature_flags(ALERT_REPORT_TABS=True)
 def test_send_does_not_refuse_over_a_deleted_tab(
     mocker: MockerFixture,

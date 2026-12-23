@@ -1005,14 +1005,16 @@ class BaseReportState:
         Only ids delivery actually applies are worth refusing over. An
         attachment-free alert links to the plain dashboard and never applies
         its stored ids, so refusing on an id that is never applied would stop
-        a report that had been delivering correctly.
+        a report that had been delivering correctly. A report moved to a chart
+        keeps the dashboard and the stored ids it was saved with, and those
+        reach nothing it renders, so they are not asked about either.
 
         Tab anchors are left out. A deleted filter changes the numbers that
         are sent, which is what makes a silent success wrong; a deleted tab
         only changes which part of the layout is shown, and chart selection
         already falls back to the tabs the page renders.
         """
-        if not self._attachments_enabled():
+        if self._report_schedule.chart or not self._attachments_enabled():
             return
         if missing := self._report_schedule.missing_dashboard_references(
             include_tabs=False
