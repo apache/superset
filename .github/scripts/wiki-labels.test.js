@@ -1231,7 +1231,7 @@ test('parse: returns the labels of the sections it dropped a pattern or a headin
   assert.deepEqual([...wiki.parse('holds', UNSAFE_HEADING_PAGE).dropped], ['hold:audit-config (see @someone)']);
   // A heading the page may not assign, and a pattern that can never match.
   assert.deepEqual([...wiki.parse('holds', '## Hold:audit-config\n- `superset/config.py`\n').dropped], ['Hold:audit-config']);
-  assert.deepEqual([...wiki.parse('holds', '## hold:audit-x\n- `/superset/config.py`\nReviewers:\n- @someone\n').dropped], ['hold:audit-x']);
+  assert.deepEqual([...wiki.parse('holds', '## hold:audit-x\n- `a/**`\n- `/superset/config.py`\nReviewers:\n- @someone\n').dropped], ['hold:audit-x']);
   assert.deepEqual([...wiki.parse('holds', '## hold:audit-x\n- `superset/config.py superset/app.py`\nReviewers:\n- @someone\n').dropped], ['hold:audit-x']);
   // Notes and reviewer handles are not patterns.
   assert.deepEqual([...wiki.parse('holds', '## hold:audit-x\n- a note about this hold\n- `a/**`\nReviewers:\n- not a handle\n- @someone\n').dropped], []);
@@ -1315,8 +1315,61 @@ test('parse: a path under Reviewers:, after an @, or followed by a remark counts
   }
 });
 
+test('parse: a list item with another marker beside "- " items counts as dropped', () => {
+  for (const entry of [
+    '+ `superset/config.py`',
+    '1. `superset/config.py`',
+    '2) `superset/config.py`',
+    '-\t`superset/config.py`',
+    '*\t`superset/config.py`',
+    '  + superset/config.py',
+  ]) {
+    // Among the paths.
+    const paths = wiki.parse('holds', `## hold:audit-x\n- \`a/**\`\n${entry}\nReviewers:\n- @someone\n`);
+    assert.deepEqual(paths.rules.get('hold:audit-x'), ['a/**'], entry);
+    assert.deepEqual(paths.problems.map(problem => problem.line), [3], entry);
+    assert.match(paths.problems[0].message, /Start each list item with "- "/, entry);
+    assert.deepEqual([...paths.dropped], ['hold:audit-x'], entry);
+    // Among the reviewers.
+    const people = wiki.parse('holds', `## hold:audit-x\n- \`a/**\`\nReviewers:\n- @someone\n${entry.replace(/`?superset\/config\.py`?/, '@other')}\n`);
+    assert.deepEqual(people.reviewers.get('hold:audit-x'), ['someone'], entry);
+    assert.deepEqual(people.problems.map(problem => problem.line), [5], entry);
+    assert.deepEqual([...people.dropped], ['hold:audit-x'], entry);
+  }
+  // Prose that only starts like one, and such a line above the first section.
+  for (const line of ['+1 to keeping this hold', '1.5 reviewers on average', '2026 notes', '-- a remark', '**Note** on this hold']) {
+    const { problems, dropped } = wiki.parse('holds', `## hold:audit-x\n${line}\n- \`a/**\`\nReviewers:\n- @someone\n`);
+    assert.deepEqual(problems, [], line);
+    assert.deepEqual([...dropped], [], line);
+  }
+  const above = wiki.parse('holds', '---\n1. Edit this page\n+ Save it\n## hold:audit-x\n- `a/**`\nReviewers:\n- @someone\n');
+  assert.deepEqual(above.problems, []);
+  assert.deepEqual([...above.dropped], []);
+});
+
+test('setHoldCheck: a holds page with a "+ " item beside "- " items ends in "Not evaluated"', async () => {
+  const page = HOLD_PAGE.replace('## hold:audit-config\n', '## hold:audit-config\n+ `superset/app.py`\n');
+  assert.notEqual(page, HOLD_PAGE);
+  const { run, calls } = fakeHoldCheck({ removals: [['hold:audit-config', 'author']], page });
+  assert.deepEqual(await run(), {
+    state: 'failure',
+    description: 'Not evaluated: could not read the hold labels; re-run the Wiki Labeler',
+  });
+  assert.match(calls.failed[0], /hold:audit-config/);
+  assert.deepEqual(calls.added, []);
+});
+
+test('parse: a reviewer entry that is no handle says how to write one', () => {
+  for (const entry of ['- @apache/some-team', '- https://github.com/carol', '- @carol.']) {
+    const { problems, dropped } = wiki.parse('holds', `## hold:audit-x\n- \`a/**\`\nReviewers:\n- @someone\n${entry}\n`);
+    assert.equal(problems.length, 1, entry);
+    assert.match(problems[0].message, /Or, if this is a reviewer, write a single `@handle`\./, entry);
+    assert.deepEqual([...dropped], ['hold:audit-x'], entry);
+  }
+});
+
 test('parse: any other # heading below the rule line is a section CI can\'t use', () => {
-  for (const heading of ['### hold:audit-config', '# hold:audit-config', '#### `hold:audit-config`', ' ## hold:audit-config', '##\thold:audit-config', '###']) {
+  for (const heading of ['### hold:audit-config', '# hold:audit-config', '#### `hold:audit-config`', ' ## hold:audit-config', '##\thold:audit-config', '###', '##hold:audit-config', '###hold:audit-config', ' ##`hold:audit-config`']) {
     const page = `---\n## hold:audit-gha\n- \`.github/**\`\nReviewers:\n- @reviewer\n${heading}\n- \`superset/config.py\`\nReviewers:\n- @other\n`;
     const { rules, reviewers, problems, dropped } = wiki.parse('holds', page);
     // Its paths and reviewers do not join the section above.
@@ -1326,7 +1379,7 @@ test('parse: any other # heading below the rule line is a section CI can\'t use'
     assert.deepEqual([...dropped], [heading.trim()], heading);
   }
   // Above the rule line a heading is an editing note, and a "#" that starts no heading is prose.
-  const fine = wiki.parse('holds', '# Audit Hold Paths\n### Notes\n---\n## hold:audit-x\n#47790 added this section.\n- `a/**`\nReviewers:\n- @someone\n');
+  const fine = wiki.parse('holds', '# Audit Hold Paths\n### Notes\n---\n## hold:audit-x\n#47790 added this section.\n#123\n- `a/**`\nReviewers:\n- @someone\n');
   assert.deepEqual(fine.problems, []);
   assert.deepEqual([...fine.dropped], []);
 });
