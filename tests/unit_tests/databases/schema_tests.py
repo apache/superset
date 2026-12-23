@@ -228,6 +228,39 @@ def test_database_parameters_schema_mixin_invalid_type(
         assert err.messages == {"port": ["Not a valid integer."]}  # noqa: PT017
 
 
+def test_database_parameters_schema_mixin_parameters_not_a_mapping(
+    dummy_engine: None,
+    dummy_schema: "Schema",
+) -> None:
+    """
+    A malformed payload where ``parameters`` is a list (instead of a dict)
+    must raise a normal ``ValidationError``, not crash with a ``TypeError``
+    from calling ``list.pop(key, default)``.
+    """
+    from superset.models.core import ConfigurationMethod
+
+    payload = {
+        "engine": "dummy_engine",
+        "configuration_method": ConfigurationMethod.DYNAMIC_FORM,
+        "parameters": ["username", "password"],
+    }
+    with pytest.raises(ValidationError) as excinfo:
+        dummy_schema.load(payload)
+    assert "parameters" in excinfo.value.messages
+
+
+def test_database_parameters_schema_mixin_payload_not_a_mapping(
+    dummy_schema: "Schema",
+) -> None:
+    """
+    A malformed top-level payload (eg. a JSON list instead of an object)
+    must raise a normal ``ValidationError``, not crash with a ``TypeError``
+    from calling ``list.pop(key, default)``.
+    """
+    with pytest.raises(ValidationError):
+        dummy_schema.load(["not", "a", "mapping"])
+
+
 def test_rename_encrypted_extra() -> None:
     """
     Test that ``encrypted_extra`` gets renamed to ``masked_encrypted_extra``.
@@ -1229,16 +1262,16 @@ _CREDENTIALS = {"username": "embedded_svc", "password": "embedded_pw"}
 @pytest.mark.parametrize(
     "impersonate_user,client,global_client,credentials,expect_error",
     [
-        # sc-126624 case 4: impersonation off -> every viewer on the base account.
+        # Impersonation off -> every viewer on the base account.
         (False, _CLIENT, False, _CREDENTIALS, True),
-        # sc-126624 case 1: no OAuth2 client -> the credential never applies.
+        # No OAuth2 client -> the credential never applies.
         (True, None, False, _CREDENTIALS, True),
         (True, _CLIENT, False, _CREDENTIALS, False),
         # A deployment-wide client counts as OAuth2 on the connection.
         (True, None, True, _CREDENTIALS, False),
         # A cleared credential is "no credential", wherever it is saved.
         (False, None, False, {"username": "", "password": ""}, False),
-        # sc-127897: a blank client is no client, so impersonation alone can't
+        # A blank client is no client, so impersonation alone can't
         # make the credential apply.
         (True, {**_CLIENT, "id": "", "secret": ""}, False, _CREDENTIALS, True),
         (True, {**_CLIENT, "secret": "  "}, False, _CREDENTIALS, True),
@@ -1532,7 +1565,7 @@ def test_turning_impersonation_off_is_refused_while_a_credential_is_stored(
     mocker: MockerFixture,
 ) -> None:
     """
-    sc-130268: the API must refuse what the dialog refuses. An update that turns
+    The API must refuse what the dialog refuses. An update that turns
     impersonation off without resending Secure Extra keeps the stored credential
     attached, and every embedded viewer would then run as the base account.
     """
@@ -1720,7 +1753,7 @@ def test_a_new_credential_is_refused_while_the_fallback_is_off(
     mocker: MockerFixture, disabled_flag: str, credentials: dict[str, str]
 ) -> None:
     """
-    sc-130270: nothing validates a credential while the fallback is off, and one
+    Nothing validates a credential while the fallback is off, and one
     stored then goes live unchecked when the fallback is turned on.
     """
     from superset.databases.schemas import DatabasePostSchema
@@ -1822,7 +1855,7 @@ def test_a_stored_credential_is_left_alone_while_the_fallback_is_off(
     mocker: MockerFixture, payload: dict[str, Any]
 ) -> None:
     """
-    OEF-REG-07 (sc-125538): with the fallback off, the stored credential and the
+    With the fallback off, the stored credential and the
     edits around it keep working, so turning the fallback back on restores it.
     """
     from superset.databases.schemas import DatabasePutSchema
@@ -2170,3 +2203,80 @@ def test_import_schema_reveals_a_stored_null_secret(mocker: MockerFixture) -> No
             }
         )
     )
+
+
+_KEYS_THAT_ARE_NOT_JSONPATH = pytest.mark.parametrize(
+    "key",
+    ["a b", 'a"b', "a&b", "`parent`"],
+    ids=["space", "quote", "ampersand", "backticks"],
+)
+
+
+@_KEYS_THAT_ARE_NOT_JSONPATH
+@pytest.mark.parametrize("stored_value", [None, "stored"])
+def test_import_schema_handles_masked_key_that_is_not_a_jsonpath(
+    mocker: MockerFixture, key: str, stored_value: Optional[str]
+) -> None:
+    """
+    Overwriting a connection with a masked Secure Extra key whose name isn't
+    valid JSONPath asks for its value when nothing is stored for it, and loads
+    when a value is stored.
+    """
+    from superset.databases.schemas import ImportV1DatabaseSchema
+    from superset.db_engine_specs.sqlite import SqliteEngineSpec
+
+    existing = mocker.MagicMock()
+    existing.db_engine_spec = SqliteEngineSpec
+    existing.sqlalchemy_uri = "sqlite://"
+    existing.extra = "{}"
+    existing.encrypted_extra = json.dumps(
+        {"other": "x"} if stored_value is None else {key: stored_value}
+    )
+    mock_session = mocker.patch("superset.databases.schemas.db.session")
+    mock_session.query.return_value.filter_by.return_value.first.return_value = existing
+
+    config = {
+        "database_name": "test_db",
+        "sqlalchemy_uri": "sqlite://",
+        "uuid": "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee",
+        "masked_encrypted_extra": json.dumps({key: PASSWORD_MASK}),
+        "extra": {},
+        "version": "1.0.0",
+    }
+
+    if stored_value is None:
+        with pytest.raises(ValidationError) as excinfo:
+            ImportV1DatabaseSchema().load(config)
+        assert excinfo.value.messages == {
+            "_schema": [f"Must provide value for masked_encrypted_extra field: $.{key}"]
+        }
+    else:
+        ImportV1DatabaseSchema().load(config)
+
+
+@_KEYS_THAT_ARE_NOT_JSONPATH
+@with_feature_flags(EMBEDDED_CREDENTIAL_FALLBACK=True, EMBEDDED_SUPERSET=True)
+def test_update_schema_accepts_masked_key_that_is_not_a_jsonpath(
+    mocker: MockerFixture, key: str
+) -> None:
+    """
+    Updating a connection that stores an embedded credential, with a masked
+    Secure Extra key whose name isn't valid JSONPath next to it, loads: the key
+    is outside the credential, so the credential check has nothing to refuse.
+    """
+    from superset.databases.schemas import DatabasePutSchema
+
+    _stored_connection(mocker)
+    payload = {
+        "masked_encrypted_extra": json.dumps(
+            {
+                "oauth2_client_info": _CLIENT,
+                "embedded_credentials": _CREDENTIALS,
+                key: PASSWORD_MASK,
+            }
+        ),
+    }
+
+    loaded = DatabasePutSchema(database_id=1).load(payload)
+
+    assert loaded["masked_encrypted_extra"] == payload["masked_encrypted_extra"]

@@ -70,6 +70,9 @@ def test_convert_dttm(
         (None, "{col}"),
         ("PT1S", "toStartOfSecond(toDateTime64({col}, 3))"),
         ("PT1M", "toStartOfMinute(toDateTime({col}))"),
+        ("PT5S", "toDateTime(intDiv(toUInt32(toDateTime({col})), 5)*5)"),
+        ("PT30S", "toDateTime(intDiv(toUInt32(toDateTime({col})), 30)*30)"),
+        ("PT6H", "toStartOfInterval(toDateTime({col}), INTERVAL 6 HOUR)"),
     ],
 )
 def test_time_grain_expressions(time_grain: Optional[str], expected: str) -> None:
@@ -303,8 +306,6 @@ def test_adjust_engine_params_fully_qualified(
 
 def test_get_column_description_retry_sql_preserves_comments_and_zero_rows() -> None:
     """
-    Regression test for SC-114843.
-
     clickhouse-connect's cursor only backfills cursor.description for a
     zero-row result when the operation string starts with SELECT/WITH after
     stripping whitespace. SQL_QUERY_MUTATOR-inserted leading comments (e.g.

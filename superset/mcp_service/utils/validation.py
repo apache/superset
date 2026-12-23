@@ -42,6 +42,9 @@ _REASONS = {
         'No content remains after sanitization; pass an explicit empty string ("") '
         "to clear the field"
     ),
+    "start_time_not_numeric": (
+        "start_time must be a numeric epoch timestamp in milliseconds"
+    ),
     "bullet_label_comma": (
         "Bullet labels cannot contain commas; use labels without commas"
     ),

@@ -18,9 +18,7 @@
  */
 
 /**
- * Replaces the Cypress "Download Chart > download chart with image works"
- * spec, which was skipped once its hardcoded slice id stopped resolving. The
- * image capture itself is unit tested (src/utils/downloadAsImage.test.ts);
+ * Image capture itself is unit tested (src/utils/downloadAsImage.test.ts);
  * this proves the Explore menu wiring produces a real browser download.
  */
 import { readFile } from 'fs/promises';

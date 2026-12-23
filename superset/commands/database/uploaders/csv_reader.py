@@ -352,6 +352,7 @@ class CSVReader(BaseDataReader):
         kwargs: dict[str, Any],
     ) -> pd.DataFrame:
         encoding = kwargs.get("encoding", DEFAULT_ENCODING)
+        requested_types = kwargs.get("dtype")
 
         # PyArrow engine doesn't support iterator/chunksize/nrows
         # It also has known issues with date parsing and missing values
@@ -455,6 +456,9 @@ class CSVReader(BaseDataReader):
             detected_encoding = CSVReader._detect_encoding(file)
             if detected_encoding != encoding:
                 kwargs["encoding"] = detected_encoding
+                # The numeric types were split out of ``dtype`` above, so put the
+                # requested types back or the retry would silently skip the cast.
+                kwargs["dtype"] = requested_types
                 return CSVReader._read_csv(file, kwargs)
             raise DatabaseUploadFailed(
                 message=_("Parsing error: %(error)s", error=str(ex))
