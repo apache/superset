@@ -127,6 +127,23 @@ test('semantic raw table drops a server-side sort on a column no longer selected
   expect(query.orderby).toEqual([]);
 });
 
+test('semantic raw table keeps a grid sort on a Dynamic group by column', () => {
+  const [query] = buildQueryUncached(
+    {
+      ...basicFormData,
+      datasource: '1__semantic_view',
+      query_mode: QueryMode.Raw,
+      all_columns: ['played_at'],
+      server_pagination: true,
+      server_page_length: 10,
+      extra_form_data: { interactive_groupby: ['country'] },
+    },
+    { ownState: { sortBy: [{ key: 'country', desc: true }] } },
+  ).queries;
+
+  expect(query.orderby).toEqual([['country', false]]);
+});
+
 test('raw table on a dataset keeps an ordering on an unselected column', () => {
   const [query] = buildQueryUncached({
     ...basicFormData,
