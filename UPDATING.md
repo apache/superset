@@ -106,14 +106,16 @@ assists people when migrating to a new version.
   automatically. If the metadata tables aren't on the default `search_path`,
   use the schema-qualified name the check prints in the `DROP`, and
   `ON <schema>.ab_user` in the `CREATE`.
-- Import failures on the chart, dataset, database and saved-query
+- **Breaking:** Import failures on the chart, dataset, database and saved-query
   `/api/v1/*/import/` endpoints, and for annotation layers imported as part of
   one of those bundles, are reported the way dashboard imports have been since
   #46394. A failure Superset recognizes (an invalid asset, a missing driver, a
   connection, credential or catalog problem) now returns 400 instead of 500,
   and a permission failure returns 403. The message names the failing file or
-  import step (charts are imported together and reported as `chart bundle`),
-  says how to recover, and carries a reference to the server log entry.
+  import step (charts are imported together and reported as `chart bundle`; a
+  data load that fails after a dataset or database bundle's files are imported
+  is reported as `dataset bundle` or `database bundle`), says how to recover,
+  and carries a reference to the server log entry.
   Unexpected errors still return 500. The dataset endpoint still returns 422
   for a catalog its connection does not allow; the same failure inside a chart
   or database bundle returns 400. Code calling the import commands directly

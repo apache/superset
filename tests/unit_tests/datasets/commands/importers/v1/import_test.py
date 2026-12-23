@@ -5068,3 +5068,47 @@ def test_import_command_metadata_write_failure_stays_500(
     assert "An unexpected error occurred" in excinfo.value.message
     assert "Reference: " in excinfo.value.message
     assert "connection" not in excinfo.value.message
+
+
+def test_import_command_reports_failed_deferred_data_load(
+    mocker: MockerFixture, session: Session
+) -> None:
+    """
+    A data load that fails after the bundle's files are imported is reported
+    against the bundle with a reference, like a failure during the import step.
+    """
+    from sqlalchemy.exc import OperationalError
+
+    from superset.commands.dataset.importers.v1 import ImportDatasetsCommand, utils
+    from superset.commands.importers.v1.errors import ImportAssetError
+    from superset.databases.error_provenance import mark_database_engine_error
+    from tests.integration_tests.fixtures.importexport import metadata_files
+
+    mocker.patch.object(security_manager, "can_access", return_value=True)
+    mocker.patch("superset.commands.database.importers.v1.utils.add_permissions")
+    SqlaTable.metadata.create_all(db.session.get_bind())  # pylint: disable=no-member
+
+    dataset = copy.deepcopy(dataset_fixture)
+    dataset["data"] = "https://example.com/data.csv"
+    contents = {
+        "metadata.yaml": yaml.safe_dump(metadata_files["dataset"]),
+        "databases/imported_database.yaml": yaml.safe_dump(database_config),
+        "datasets/imported_dataset.yaml": yaml.safe_dump(dataset),
+    }
+    mocker.patch.object(Database, "has_table", return_value=False)
+    mocker.patch.object(utils, "_loads_inside_transaction", return_value=False)
+    mocker.patch.object(utils, "_drop_table")
+    error = OperationalError(None, None, Exception("secret-driver-text"))
+    # Raised by the destination connection's engine, which marks its errors.
+    mark_database_engine_error(SimpleNamespace(sqlalchemy_exception=error))
+    load_data = mocker.patch.object(utils, "load_data", side_effect=error)
+
+    with pytest.raises(ImportAssetError) as excinfo:
+        ImportDatasetsCommand(contents).run()
+
+    load_data.assert_called_once()
+    assert excinfo.value.__cause__ is error
+    assert excinfo.value.status == 500
+    assert "Could not import dataset bundle." in excinfo.value.message
+    assert "Reference: " in excinfo.value.message
+    assert "secret-driver-text" not in excinfo.value.message
