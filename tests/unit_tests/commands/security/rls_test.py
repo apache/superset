@@ -201,6 +201,43 @@ def test_create_rls_rule_translates_concurrent_duplicate_name() -> None:
     assert "name" in exc.value.messages
 
 
+def test_create_rls_rule_run_passes_resolved_tables_and_subjects() -> None:
+    """``run()`` persists the resolved tables and subjects, not the submitted IDs."""
+    tables = _mock_tables(1)
+    subjects = [MagicMock()]
+    command = CreateRLSRuleCommand({"name": "rule", "tables": [1], "subjects": [2]})
+    created = MagicMock()
+
+    with (
+        _patch_query("superset.commands.security.create", tables),
+        patch(
+            "superset.commands.security.create.RLSDAO.validate_uniqueness",
+            return_value=True,
+        ),
+        patch(
+            "superset.commands.security.utils.security_manager.can_access_datasource",
+            return_value=True,
+        ),
+        patch(
+            "superset.commands.security.create.populate_subject_list",
+            return_value=subjects,
+        ),
+        patch(
+            "superset.commands.security.create.RLSDAO.create",
+            return_value=created,
+        ) as create,
+        patch("superset.commands.security.create.db.session.flush"),
+    ):
+        assert command.run.__wrapped__(command) is created
+
+    create.assert_called_once()
+    attributes = create.call_args.kwargs["attributes"]
+    assert attributes["tables"] == tables
+    assert attributes["subjects"] == subjects
+    assert command._properties["tables"] == [1]  # noqa: SLF001
+    assert command._properties["subjects"] == [2]  # noqa: SLF001
+
+
 def test_update_rls_rule_translates_concurrent_duplicate_name() -> None:
     """Same as the create-command race, but for the update path."""
     command = UpdateRLSRuleCommand(1, {"name": "dup"})
@@ -222,6 +259,49 @@ def test_update_rls_rule_translates_concurrent_duplicate_name() -> None:
             command.run.__wrapped__(command)
 
     assert "name" in exc.value.messages
+
+
+def test_update_rls_rule_run_passes_resolved_tables_and_subjects() -> None:
+    """``run()`` persists the resolved tables and subjects, not the submitted IDs."""
+    tables = _mock_tables(1)
+    subjects = [MagicMock()]
+    rule = MagicMock()
+    rule.id = 1
+    rule.tables = tables
+    rule.filter_type = RowLevelSecurityFilterType.BASE.value
+    rule.subjects = []
+    command = UpdateRLSRuleCommand(1, {"tables": [1], "subjects": [2]})
+    updated = MagicMock()
+
+    with (
+        _patch_query("superset.commands.security.update", tables),
+        patch(
+            "superset.commands.security.update.RLSDAO.find_by_id",
+            return_value=rule,
+        ),
+        patch(
+            "superset.commands.security.update.populate_subject_list",
+            return_value=subjects,
+        ),
+        patch(
+            "superset.commands.security.utils.security_manager.can_access_datasource",
+            return_value=True,
+        ),
+        patch(
+            "superset.commands.security.update.RLSDAO.update",
+            return_value=updated,
+        ) as update,
+        patch("superset.commands.security.update.db.session.flush"),
+    ):
+        assert command.run.__wrapped__(command) is updated
+
+    update.assert_called_once()
+    model, properties = update.call_args.args
+    assert model is rule
+    assert properties["tables"] == tables
+    assert properties["subjects"] == subjects
+    assert command._properties["tables"] == [1]  # noqa: SLF001
+    assert command._properties["subjects"] == [2]  # noqa: SLF001
 
 
 def test_update_rls_rule_rejects_duplicate_name() -> None:
