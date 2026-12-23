@@ -52,6 +52,7 @@ import { logEvent } from 'src/logger/actions';
 import { Logger, LOG_ACTIONS_LOAD_CHART } from 'src/logger/LogUtils';
 import { allowCrossDomain as domainShardingEnabled } from 'src/utils/hostNamesConfig';
 import { updateDataMask } from 'src/dataMask/actions';
+import { createOwnStateWithChartState } from 'src/dashboard/util/chartStateConverter';
 import { releaseFilterKeyPublish } from 'src/dashboard/util/sharedFilterStateHold';
 import { AsyncJob, waitForAsyncData } from 'src/middleware/asyncEvent';
 import { getTabId } from 'src/hooks/useTabId';
@@ -105,8 +106,13 @@ export interface RootState {
   charts: ChartsState;
   common: CommonState;
   dashboardInfo: DashboardInfoState;
+  dashboardState?: {
+    chartStates?: Record<string, { state?: JsonObject }>;
+  };
   dataMask: DataMaskState;
+  sliceEntities?: { slices?: Record<string, { viz_type?: string }> };
   timeRangeLimits?: TimeRangeLimitsState;
+  user?: { userId?: number };
   explore: {
     form_data: QueryFormData;
     datasource?: { type: string };
@@ -886,12 +892,16 @@ export function exploreJSON(
       }
       dispatch(updateDataMask(formData.slice_id, dataMask));
     };
-    // Identifies this run to the backend so Stop can cancel the database query
-    // itself, not just abort the in-flight HTTP request. Matches SQL Lab's
-    // client id shape (see `postStopQuery`) and the `query.client_id` column.
-    // Only Explore offers Stop; dashboard charts carry a dashboard id, so they
-    // skip the id and the backend's per-query cancel bookkeeping.
-    const clientId = dashboardId ? undefined : nanoid(11);
+    // Identifies this run to the backend so Stop, or leaving Explore or the
+    // dashboard, can cancel the database query itself, not just abort the
+    // in-flight HTTP request. Matches SQL Lab's client id shape (see
+    // `postStopQuery`) and the `query.client_id` column. For dashboard
+    // renders the backend only does the cancel bookkeeping on engines that can
+    // cancel a running query; Explore keeps the id on every engine. The backend
+    // scopes each id to a user id, so a dashboard viewer without
+    // one (a guest or anonymous user) has nothing to stop and sends no id.
+    const clientId =
+      dashboardId && !state.user?.userId ? undefined : nanoid(11);
     dispatch(
       chartUpdateStarted(
         controller,
@@ -1144,7 +1154,12 @@ export function refreshChart(
     }
     const timeout =
       getState().dashboardInfo.common.conf.SUPERSET_WEBSERVER_TIMEOUT;
-    const ownState = getState().dataMask[chart.id]?.ownState;
+    // a sort restored from a permalink is only in chartStates
+    const ownState = createOwnStateWithChartState(
+      getState().dataMask[chart.id]?.ownState as JsonObject,
+      getState().dashboardState?.chartStates?.[chart.id],
+      getState().sliceEntities?.slices?.[chart.id]?.viz_type ?? '',
+    );
     const holdMode = chartHoldMode(getState().timeRangeLimits);
     const hold = getState().timeRangeLimits?.charts[chart.id];
     // A chart whose check couldn't get its ranges is checked again with the

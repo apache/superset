@@ -18,6 +18,7 @@
 import io
 from datetime import datetime
 
+import pandas as pd
 from openpyxl import load_workbook, Workbook
 
 from superset.utils.excel_display import (
@@ -25,10 +26,12 @@ from superset.utils.excel_display import (
     attach_datasource_formats,
     d3_number_to_excel,
     d3_time_to_excel,
+    detected_currency_from_frame,
     ExcelColumnDisplay,
     styles_from_pivot_form_data,
     styles_from_table_form_data,
 )
+from tests.conftest import with_config
 
 
 def test_d3_number_to_excel_common_specifiers() -> None:
@@ -39,6 +42,8 @@ def test_d3_number_to_excel_common_specifiers() -> None:
     assert d3_number_to_excel("d") == "0"
     assert d3_number_to_excel(".3s") is None
     assert d3_number_to_excel("SMART_NUMBER") is None
+    assert d3_number_to_excel(".2n") is None
+    assert d3_number_to_excel(".3r") is None
     assert (
         d3_number_to_excel(",.2f", {"symbol": "EUR", "symbolPosition": "prefix"})
         == '"€"#,##0.00'
@@ -61,6 +66,14 @@ def test_d3_number_to_excel_significant_digits_keep_full_value() -> None:
     # General has no thousands separator
     assert d3_number_to_excel("+,~g") == "+#,##0.00;-#,##0.00"
     assert d3_number_to_excel(",~g") == "#,##0.00"
+
+
+def test_d3_number_to_excel_keeps_currency_on_both_signs() -> None:
+    prefix = {"symbol": "EUR", "symbolPosition": "prefix"}
+    suffix = {"symbol": "EUR", "symbolPosition": "suffix"}
+    assert d3_number_to_excel("+,.2f", prefix) == '"€"+#,##0.00;"€"-#,##0.00'
+    assert d3_number_to_excel("+,.2f", suffix) == '+#,##0.00"€";-#,##0.00"€"'
+    assert d3_number_to_excel("(,.2f", prefix) == '"€"#,##0.00;"€"(#,##0.00)'
 
 
 def test_d3_time_to_excel_common_patterns() -> None:
@@ -120,6 +133,24 @@ def test_styles_from_table_form_data_column_config_overrides_dataset() -> None:
     assert styles["revenue"].number_format == "#,##0"
 
 
+def test_styles_from_table_form_data_verbose_label_collides_with_raw_name() -> None:
+    """A verbose label equal to another column's raw name keeps its own config."""
+    styles = styles_from_table_form_data(
+        ["count", "Order count"],
+        {
+            "column_config": {
+                "sales": {"horizontalAlign": "right", "d3NumberFormat": ",.0f"},
+                "count": {"horizontalAlign": "left", "d3NumberFormat": ",.2f"},
+            }
+        },
+        verbose_map={"sales": "count", "count": "Order count"},
+    )
+    assert styles["count"].alignment == "right"
+    assert styles["count"].number_format == "#,##0"
+    assert styles["Order count"].alignment == "left"
+    assert styles["Order count"].number_format == "#,##0.00"
+
+
 def test_styles_from_table_form_data_verbose_dataset_format() -> None:
     """Formats keyed by the physical column still match a verbose header."""
     styles = styles_from_table_form_data(
@@ -155,6 +186,56 @@ def test_styles_from_pivot_form_data_matches_flattened_metric() -> None:
         {"valueFormat": ".1%", "columnFormats": {"SUM(num)": ",.0f"}},
     )
     assert styles["2024 SUM(num)"].number_format == "#,##0"
+
+
+def test_styles_from_pivot_form_data_prefers_longer_metric() -> None:
+    """A shorter metric does not take the format of a longer name that contains it."""
+    styles = styles_from_pivot_form_data(
+        ["SUM(num)", "num"],
+        {"columnFormats": {"num": ".0f", "SUM(num)": ",.2f"}},
+    )
+    assert styles["SUM(num)"].number_format == "#,##0.00"
+    assert styles["num"].number_format == "0"
+
+
+def test_styles_from_table_form_data_resolves_auto_currency() -> None:
+    """AUTO uses one detected currency code and stays plain when currencies mix."""
+    styles = styles_from_table_form_data(
+        ["revenue"],
+        {
+            "column_config": {
+                "revenue": {
+                    "d3NumberFormat": ",.2f",
+                    "currencyFormat": {"symbol": "AUTO", "symbolPosition": "prefix"},
+                }
+            }
+        },
+        detected_currency="USD",
+    )
+    assert styles["revenue"].number_format == '"$"#,##0.00'
+    plain = styles_from_table_form_data(
+        ["revenue"],
+        {
+            "column_config": {
+                "revenue": {
+                    "d3NumberFormat": ",.2f",
+                    "currencyFormat": {"symbol": "AUTO"},
+                }
+            }
+        },
+    )
+    assert plain["revenue"].number_format == "#,##0.00"
+
+
+def test_detected_currency_uses_renamed_column_not_colliding_label() -> None:
+    """A verbose label equal to the currency column's raw name is not that column."""
+    frame = pd.DataFrame({"currency": ["not-a-code"], "Money": ["USD"]})
+    code = detected_currency_from_frame(
+        frame,
+        {"currency_code_column": "currency"},
+        verbose_map={"fx": "currency", "currency": "Money"},
+    )
+    assert code == "USD"
 
 
 def test_apply_column_display_on_generated_workbook() -> None:
@@ -197,3 +278,17 @@ def test_apply_column_display_formats_datetimes() -> None:
     cell = load_workbook(io.BytesIO(styled)).active["A2"]
     assert cell.number_format == "yyyy-mm-dd hh:mm:ss"
     assert cell.value == datetime(2024, 1, 15, 8, 30)
+
+
+def test_d3_number_to_excel_keeps_dollar_without_currency() -> None:
+    assert d3_number_to_excel("$,.2f") == '"$"#,##0.00'
+    assert d3_number_to_excel("$,.2f", {"symbol": ""}) == '"$"#,##0.00'
+    assert d3_number_to_excel("+$,.2f") == '+"$"#,##0.00;-"$"#,##0.00'
+    assert d3_number_to_excel("($,.2f") == '"$"#,##0.00;("$"#,##0.00)'
+    euro = {"symbol": "EUR", "symbolPosition": "prefix"}
+    assert d3_number_to_excel("$,.2f", euro) == '"€"#,##0.00'
+
+
+@with_config({"D3_FORMAT": {"currency": ["", " €"]}})
+def test_d3_number_to_excel_dollar_follows_d3_format_config() -> None:
+    assert d3_number_to_excel("$,.2f") == '#,##0.00" €"'

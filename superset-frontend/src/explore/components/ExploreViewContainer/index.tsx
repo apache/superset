@@ -85,6 +85,9 @@ import { mergeExtraFormData } from 'src/dashboard/components/nativeFilters/utils
 import { postFormData, putFormData } from 'src/explore/exploreUtils/formData';
 import { datasourcesActions } from 'src/explore/actions/datasourcesActions';
 import { mountExploreUrl, stopChartQuery } from 'src/explore/exploreUtils';
+import useStopChartQueriesOnLeave, {
+  getRunningChartQuery,
+} from 'src/components/Chart/useStopChartQueriesOnLeave';
 import {
   getChartStateFromHistoryState,
   isSameChartState,
@@ -111,7 +114,11 @@ import {
 } from 'src/explore/types';
 import { Slice } from 'src/types/Chart';
 import { User } from 'src/types/bootstrapTypes';
-import { selectIsChartVersionPreviewActive } from 'src/features/versionHistory/reducer';
+import {
+  selectIsChartVersionPreviewActive,
+  selectIsVersionHistoryPanelOpen,
+} from 'src/features/versionHistory/reducer';
+import { VERSION_HISTORY_PANEL_WIDTH } from 'src/features/versionHistory/constants';
 import ExploreChartPanel from '../ExploreChartPanel';
 import ConnectedControlPanelsContainer from '../ControlPanelsContainer';
 import SaveModal from '../SaveModal';
@@ -479,6 +486,14 @@ function ExploreViewContainer(props: ExploreViewContainerProps) {
   const isChartVersionPreviewActive = useSelector(
     selectIsChartVersionPreviewActive,
   );
+  const isVersionHistoryPanelOpen = useSelector(
+    selectIsVersionHistoryPanelOpen,
+  );
+  // ChartVersionPreview reserves the panel's width itself while previewing.
+  const reservesVersionHistorySpace =
+    isFeatureEnabled(FeatureFlag.VersionHistory) &&
+    isVersionHistoryPanelOpen &&
+    !isChartVersionPreviewActive;
 
   const { chartStatus, latestQueryFormData, queriesResponse } = props.chart;
   const { viz_type: vizType } = props.form_data;
@@ -727,46 +742,30 @@ function ExploreViewContainer(props: ExploreViewContainerProps) {
   // Leaving Explore (closing the tab, reloading, or navigating elsewhere in
   // the app) while the chart is still loading would otherwise leave its query
   // running in the database with nobody waiting for the result, so stop it the
-  // same way the Stop button does. A run is in flight from CHART_UPDATE_STARTED
-  // (which clears `chartUpdateEndTime`) until it succeeds, fails or stops;
-  // 'loading' alone also covers a queued trigger that still carries the
-  // previous, finished run's id. The ref keeps the listeners below reading the
-  // current run without re-registering them on every render.
-  const runningQueryRef = useRef<{
-    clientId?: string;
-    controller?: AbortController | null;
-  } | null>(null);
-  runningQueryRef.current =
-    isChartLoading && props.chart.chartUpdateEndTime === null
-      ? {
-          clientId: props.chart.latestQueryId,
-          controller: props.chart.queryController,
+  // same way the Stop button does. If the browser later restores the page from
+  // its back/forward cache, run the chart again, through the same checks as
+  // the mount run: the chart posts the current controls, which may have changed
+  // since the run that was stopped.
+  useStopChartQueriesOnLeave(
+    () => {
+      const running = getRunningChartQuery(props.chart);
+      return running ? [running] : [];
+    },
+    {
+      onRestore: () => {
+        if (hasControlErrors) {
+          return;
         }
-      : null;
-
-  useEffect(() => {
-    const stopRunningQuery = () => {
-      const running = runningQueryRef.current;
-      if (!running) {
-        return;
-      }
-      runningQueryRef.current = null;
-      running.controller?.abort();
-      if (running.clientId) {
-        // keepalive lets the request finish after the page is gone
-        stopChartQuery(running.clientId, { keepalive: true }).catch(
-          (error: unknown) => {
-            logging.error('Failed to stop chart query', error);
-          },
-        );
-      }
-    };
-    window.addEventListener('pagehide', stopRunningQuery);
-    return () => {
-      window.removeEventListener('pagehide', stopRunningQuery);
-      stopRunningQuery();
-    };
-  }, []);
+        if (limitsOn) {
+          // marks the controls as queried when the held run goes out
+          props.actions.setTimeRangeRunOnValid('mount');
+          return;
+        }
+        props.actions.triggerQuery(true, props.chart.id);
+        setLastQueriedControls(props.controls);
+      },
+    },
+  );
 
   function toggleCollapse() {
     setIsCollapsed(!isCollapsed);
@@ -1493,6 +1492,19 @@ function ExploreViewContainer(props: ExploreViewContainerProps) {
             'main-explore-content',
             isCollapsed ? 'col-sm-9' : 'col-sm-7',
           )}
+          data-test="explore-chart-version-history-gate"
+          // The history overlay covers the column's right edge: reserve its
+          // width inside the border-box so nothing in the column sits under it
+          // without changing the column's outer width. Inline, so it beats the
+          // class rule.
+          style={
+            reservesVersionHistorySpace
+              ? {
+                  paddingRight:
+                    VERSION_HISTORY_PANEL_WIDTH + theme.sizeUnit * 4,
+                }
+              : undefined
+          }
         >
           {/* Inside the chart column, not above the row: above it this
               spans the data panel and the controls too, and pushes all
