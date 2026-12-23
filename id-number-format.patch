@@ -1,0 +1,90 @@
+diff --git a/Dockerfile b/Dockerfile
+index f441e613f3..b293d075e3 100644
+--- a/Dockerfile
++++ b/Dockerfile
+@@ -20,8 +20,8 @@
+ ######################################################################
+ ARG PY_VER=3.11.14-slim-trixie
+ 
+-# If BUILDPLATFORM is null, set it to 'amd64' (or leave as is otherwise).
+-ARG BUILDPLATFORM=${BUILDPLATFORM:-amd64}
++# Set TARGETARCH for Podman compatibility (BUILDPLATFORM is implicit and causes redefinition errors in Podman).
++ARG TARGETARCH=amd64
+ 
+ # Include translations in the final build
+ ARG BUILD_TRANSLATIONS="false"
+@@ -29,7 +29,7 @@ ARG BUILD_TRANSLATIONS="false"
+ ######################################################################
+ # superset-node-ci used as a base for building frontend assets and CI
+ ######################################################################
+-FROM --platform=${BUILDPLATFORM} node:20-trixie-slim AS superset-node-ci
++FROM --platform=${TARGETARCH:-amd64} node:20-trixie-slim AS superset-node-ci
+ ARG BUILD_TRANSLATIONS
+ ENV BUILD_TRANSLATIONS=${BUILD_TRANSLATIONS}
+ ARG DEV_MODE="false"           # Skip frontend build in dev mode
+diff --git a/docker-compose.yml b/docker-compose.yml
+index bd474a83ef..c0b111a293 100644
+--- a/docker-compose.yml
++++ b/docker-compose.yml
+@@ -37,8 +37,6 @@ x-superset-volumes: &superset-volumes
+ x-common-build: &common-build
+   context: .
+   target: ${SUPERSET_BUILD_TARGET:-dev} # can use `dev` (default) or `lean`
+-  cache_from:
+-    - apache/superset-cache:3.10-slim-trixie
+   args:
+     DEV_MODE: "true"
+     INCLUDE_CHROMIUM: ${INCLUDE_CHROMIUM:-false}
+@@ -90,8 +88,7 @@ services:
+         required: true
+       - path: docker/.env-local # optional override
+         required: false
+-    build:
+-      <<: *common-build
++    image: superset-id:6.1.0
+     command: ["/app/docker/docker-bootstrap.sh", "app"]
+     restart: unless-stopped
+     ports:
+diff --git a/docker/pythonpath_dev/superset_config.py b/docker/pythonpath_dev/superset_config.py
+index 108305cf90..b4100e388c 100644
+--- a/docker/pythonpath_dev/superset_config.py
++++ b/docker/pythonpath_dev/superset_config.py
+@@ -105,6 +105,18 @@ class CeleryConfig:
+ 
+ CELERY_CONFIG = CeleryConfig
+ 
++# ------------------------------------------------------------------
++# Indonesian locale & number formatting (Superset ID)
++# ------------------------------------------------------------------
++D3_FORMAT = {
++    "decimal": ",",
++    "thousands": ".",
++    "grouping": [3, 3, 3],
++    "monetary": True,
++    "percent": True,
++    "short": True,
++}
++
+ FEATURE_FLAGS = {"ALERT_REPORTS": True, "DATASET_FOLDERS": True}
+ ALERT_REPORTS_NOTIFICATION_DRY_RUN = True
+ WEBDRIVER_BASEURL = f"http://superset_app{os.environ.get('SUPERSET_APP_ROOT', '/')}/"  # When using docker compose baseurl should be http://superset_nginx{ENV{BASEPATH}}/  # noqa: E501
+diff --git a/superset-frontend/packages/superset-ui-core/src/number-format/factories/createSmartNumberFormatter.ts b/superset-frontend/packages/superset-ui-core/src/number-format/factories/createSmartNumberFormatter.ts
+index 063b692fa8..7c219f955b 100644
+--- a/superset-frontend/packages/superset-ui-core/src/number-format/factories/createSmartNumberFormatter.ts
++++ b/superset-frontend/packages/superset-ui-core/src/number-format/factories/createSmartNumberFormatter.ts
+@@ -35,7 +35,14 @@ function formatValue(value: number) {
+   if (absoluteValue >= 1000) {
+     // Normal human being are more familiar
+     // with billion (B) that giga (G)
+-    return siFormatter(value).replace('G', 'B');
++    let formatted = siFormatter(value).replace('G', 'B');
++    // Indonesian compact number suffixes:
++    // k→rb (ribu), M→jt (juta), B→M (miliar), T→T (triliun)
++    formatted = formatted
++      .replace(/k$/, 'rb')
++      .replace(/M$/, 'jt')
++      .replace(/B$/, 'M');
++    return formatted;
+   }
+   if (absoluteValue >= 1) {
+     return float2PointFormatter(value);
