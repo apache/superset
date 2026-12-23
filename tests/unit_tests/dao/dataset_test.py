@@ -1539,3 +1539,71 @@ def test_dashboard_ids_targeting_datasets_excludes_soft_deleted_dashboards(
     db.session.flush()
 
     assert DatasetDAO._dashboard_ids_targeting_datasets([dataset.id]) == [live.id]
+
+
+def _snowflake_with_legacy_row(
+    catalog: str | None, allow_multi_catalog: bool = False
+) -> tuple[Any, Any]:
+    """A Snowflake connection whose default is ``MY_DB`` and a dataset on it."""
+    from superset import db
+    from superset.connectors.sqla.models import SqlaTable
+    from superset.models.core import Database
+    from superset.utils import json
+
+    SqlaTable.metadata.create_all(db.session.get_bind())
+    database = Database(
+        database_name="snowflake",
+        sqlalchemy_uri="snowflake://user:pass@account/my_db/public",
+        extra=json.dumps({"allow_multi_catalog": allow_multi_catalog}),
+    )
+    db.session.add(database)
+    db.session.flush()
+    dataset = SqlaTable(
+        table_name="orders", schema="PUBLIC", catalog=catalog, database=database
+    )
+    db.session.add(dataset)
+    db.session.flush()
+    return database, dataset
+
+
+@pytest.mark.parametrize("probe", ["MY_DB", "my_db", "My_Db", None])
+def test_validate_uniqueness_matches_legacy_default_catalog_spelling(
+    session: Session, probe: str | None
+) -> None:
+    """
+    A dataset stored under an earlier spelling of the default catalog is the
+    same physical table as one probed under any spelling of it.
+    """
+    database, _ = _snowflake_with_legacy_row("my_db")
+
+    assert DatasetDAO.default_catalog_aliases(database) == {"MY_DB", "my_db"}
+    assert not DatasetDAO.validate_uniqueness(
+        database, Table("orders", "PUBLIC", probe)
+    )
+
+
+def test_validate_uniqueness_keeps_spellings_distinct_with_multi_catalog(
+    session: Session,
+) -> None:
+    """With multi-catalog enabled another spelling may be a distinct catalog."""
+    database, _ = _snowflake_with_legacy_row("my_db", allow_multi_catalog=True)
+
+    assert DatasetDAO.default_catalog_aliases(database) == {"MY_DB"}
+    assert DatasetDAO.validate_uniqueness(database, Table("orders", "PUBLIC", "MY_DB"))
+
+
+def test_find_soft_deleted_logical_duplicate_matches_legacy_spelling(
+    session: Session,
+) -> None:
+    """A soft-deleted dataset under an earlier spelling is still a twin."""
+    from superset import db
+
+    database, dataset = _snowflake_with_legacy_row("my_db")
+    dataset.deleted_at = datetime.now()
+    db.session.flush()
+
+    twin = DatasetDAO.find_soft_deleted_logical_duplicate(
+        database, Table("orders", "PUBLIC", "MY_DB")
+    )
+    assert twin is not None
+    assert twin.id == dataset.id

@@ -340,11 +340,14 @@ class UpdateDatasetCommand(UpdateMixin, BaseCommand):
         new_db_connection = self._get_new_database_connection(database_id, exceptions)
         db = new_db_connection or self._model.database
         database_changed = new_db_connection is not None
-        self._derive_location_from_sql(db, database_changed)
-        if self._properties.get("catalog") and not db.allow_multi_catalog:
+        # Fold before deriving from the SQL: derivation keeps a case-only match
+        # of the submitted catalog, so an unfolded spelling would be kept and
+        # then refused as non-default, skipping the derived schema.
+        if self._properties.get("catalog"):
             self._properties["catalog"] = db.normalize_catalog(
                 self._properties["catalog"]
             )
+        self._derive_location_from_sql(db, database_changed)
 
         # Detect a caller-supplied change to the source binding, inspected
         # before the catalog normalization below injects derived values. The
@@ -466,7 +469,7 @@ class UpdateDatasetCommand(UpdateMixin, BaseCommand):
         if (
             derived_catalog is not None
             and not db.allow_multi_catalog
-            and derived_catalog != db.get_default_catalog()
+            and db.normalize_catalog(derived_catalog) != db.get_default_catalog()
         ):
             # The dataset can't be bound to another catalog on this connection,
             # and the derived schema belongs to that catalog.
@@ -518,7 +521,7 @@ class UpdateDatasetCommand(UpdateMixin, BaseCommand):
         # the default one, fail
         if (
             "catalog" in self._properties
-            and catalog != default_catalog
+            and db.normalize_catalog(catalog) != default_catalog
             and not db.allow_multi_catalog
         ):
             exceptions.append(MultiCatalogDisabledValidationError())
@@ -526,7 +529,8 @@ class UpdateDatasetCommand(UpdateMixin, BaseCommand):
         # If the DB connection does not support multi-catalog,
         # use the default catalog
         elif not db.allow_multi_catalog:
-            catalog = self._properties["catalog"] = default_catalog
+            # A submitted spelling of the default was folded above.
+            catalog = self._properties["catalog"] = catalog or default_catalog
 
         # Fallback to using the previous value if not provided
         elif "catalog" not in self._properties:

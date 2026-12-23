@@ -1512,8 +1512,11 @@ class Database(CoreDatabase, AuditMixinNullable, ImportExportMixin):  # pylint: 
     def normalize_catalog(self, catalog: str | None) -> str | None:
         """
         Return the stored name of a catalog; see ``BaseEngineSpec.normalize_catalog``.
+
+        Only a connection limited to its default catalog folds: with multi-catalog
+        enabled another spelling may name a distinct, case-sensitive catalog.
         """
-        if not catalog:
+        if not catalog or self.allow_multi_catalog:
             return catalog
         return self.db_engine_spec.normalize_catalog(self, catalog)
 
