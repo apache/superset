@@ -2665,3 +2665,16 @@ test('a grid sort on a removed column falls back to the Ordering of a raw semant
 
   expect(query.orderby).toEqual([['played_at', false]]);
 });
+
+test('inferred raw mode that still queries metrics keeps the metric ordering of a semantic view', () => {
+  const [query] = buildQueryUncached({
+    viz_type: VizType.TableAgGrid,
+    datasource: '1__semantic_view',
+    all_columns: ['state'],
+    metrics: ['count'],
+    order_by_cols: ['["count",false]'],
+  } as TableChartFormData).queries;
+
+  expect(query.metrics).toEqual(['count']);
+  expect(query.orderby).toEqual([['count', false]]);
+});

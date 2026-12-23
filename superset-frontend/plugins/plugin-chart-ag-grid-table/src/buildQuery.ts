@@ -433,8 +433,11 @@ export const buildQueryUncached: BuildQuery<TableChartFormData> = (
         ? sortByFromOwnState
         : undefined;
     let effectiveOrderby = gridOrderby ?? orderby;
-    if (isSemanticView && queryMode === QueryMode.Raw) {
-      // Same as Table: a raw semantic-view query orders only by its columns. A
+    // Without an explicit mode the query keeps its metrics, and may order by
+    // them.
+    const hasMetrics = ensureIsArray(baseQueryObject.metrics).length > 0;
+    if (isSemanticView && queryMode === QueryMode.Raw && !hasMetrics) {
+      // A raw semantic-view query orders only by its columns, as in Table. A
       // grid sort with none of them left falls back to the chart's Ordering.
       const { columns: rawColumns } = baseQueryObject;
       effectiveOrderby = semanticViewRawOrderby(gridOrderby, rawColumns);
