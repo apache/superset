@@ -29,18 +29,16 @@ import {
   makeSingleton,
 } from '@superset-ui/core';
 
-describe('index', () => {
-  test('exports modules', () => {
-    [
-      ExtensibleFunction,
-      Plugin,
-      Preset,
-      Registry,
-      RegistryWithDefaultKey,
-      convertKeysToCamelCase,
-      isDefined,
-      isRequired,
-      makeSingleton,
-    ].forEach(x => expect(x).toBeDefined());
-  });
+test('index exports modules', () => {
+  [
+    ExtensibleFunction,
+    Plugin,
+    Preset,
+    Registry,
+    RegistryWithDefaultKey,
+    convertKeysToCamelCase,
+    isDefined,
+    isRequired,
+    makeSingleton,
+  ].forEach(x => expect(x).toBeDefined());
 });
