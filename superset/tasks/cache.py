@@ -397,6 +397,7 @@ def cache_warmup(
 
     if not strategy.uses_webdriver:
         # pylint: disable=import-outside-toplevel
+        from superset.charts.data.form_data import scoped_query_context_form_data
         from superset.commands.chart.data.get_data_command import ChartDataCommand
         from superset.utils.core import override_user
 
@@ -410,8 +411,17 @@ def cache_warmup(
                 try:
                     logger.info("Warming up cache for %s", task_name)
                     command: Any = ChartDataCommand(task.query_context)
-                    command.validate()
-                    command.run(cache=True)
+                    # The task has no request body, so Jinja macros that read
+                    # the form data (``get_time_filter()``, ``url_param()``)
+                    # would not see the filter's time range. Expose the built
+                    # query while it runs, as chart warm-up does.
+                    with scoped_query_context_form_data(
+                        task.query_context,
+                        task.query_context.datasource.id,
+                        task.query_context.datasource.type,
+                    ):
+                        command.validate()
+                        command.run(cache=True)
                     results["success"].append(task_name)
                 except Exception:  # noqa: BLE001
                     logger.exception("Error warming up cache for %s", task_name)

@@ -14,6 +14,8 @@
 # KIND, either express or implied.  See the License for the
 # specific language governing permissions and limitations
 # under the License.
+from collections.abc import Callable
+from types import SimpleNamespace
 from typing import Any, Optional
 from unittest import mock
 
@@ -429,3 +431,146 @@ def test_native_filter_options_strategy_registered() -> None:
     from superset.tasks.cache import NativeFilterOptionsStrategy, strategy_registry
 
     assert strategy_registry["native_filter_options"] is NativeFilterOptionsStrategy
+
+
+FILTER_TIME_RANGE = "2024-01-01 : 2024-02-01"
+
+
+def _native_filter_task(native_filter_id: str, time_range: str | None) -> Any:
+    """A native filter warm-up task whose query carries ``time_range``, as
+    ``build_native_filter_option_query_context`` builds it."""
+    from superset.common.query_object import QueryObject
+    from superset.tasks.cache import CacheWarmupTask
+
+    query_context: Any = SimpleNamespace(
+        queries=[QueryObject(time_range=time_range)],
+        form_data={},
+        datasource=SimpleNamespace(id=7, type="table"),
+    )
+    return CacheWarmupTask(
+        query_context=query_context,
+        dashboard_id=10,
+        native_filter_id=native_filter_id,
+    )
+
+
+def _warm_up_native_filters(
+    tasks: list[Any], run: Callable[[Any], Any]
+) -> dict[str, list[str]] | str:
+    """Run the native filter warm-up over ``tasks``, calling ``run`` with each
+    task's query context in place of ``ChartDataCommand.run``."""
+    from superset.tasks.cache import cache_warmup, NativeFilterOptionsStrategy
+
+    with (
+        mock.patch(
+            "superset.tasks.cache.current_app",
+            _fake_app({"SUPERSET_CACHE_WARMUP_USER": "bot"}),
+        ),
+        mock.patch("superset.tasks.cache.security_manager") as mock_sm,
+        mock.patch.object(NativeFilterOptionsStrategy, "get_tasks", return_value=tasks),
+        mock.patch(
+            "superset.commands.chart.data.get_data_command.ChartDataCommand"
+        ) as command,
+    ):
+        mock_sm.find_user = mock.MagicMock(return_value=mock.MagicMock())
+        command.return_value.run.side_effect = lambda **kwargs: run(
+            command.call_args.args[0]
+        )
+        return cache_warmup("native_filter_options", dashboard_ids=[10])
+
+
+def _render_time_filter(query_context: Any) -> str:
+    """Render dataset SQL that bounds time with ``get_time_filter()``."""
+    from superset.jinja_context import get_template_processor
+    from superset.models.core import Database
+
+    database = Database(id=1, database_name="my_database", sqlalchemy_uri="sqlite://")
+    processor = get_template_processor(database, filter=query_context.queries[0].filter)
+    return processor.process_template(
+        "{% set tf = get_time_filter(strftime='%Y-%m-%d') %}"
+        "SELECT DISTINCT country FROM sales "
+        "WHERE ds >= '{{ tf.from_expr }}' AND ds < '{{ tf.to_expr }}'"
+    )
+
+
+def test_native_filter_warmup_time_range_reaches_get_time_filter(
+    app_context: None,
+) -> None:
+    """Dataset SQL using ``get_time_filter()`` sees the filter's time range
+    during the native filter warm-up, as it does when the dashboard requests
+    the filter options, and the form data is gone afterwards."""
+    from flask import g
+
+    rendered: list[str] = []
+    result = _warm_up_native_filters(
+        [_native_filter_task("filter-1", FILTER_TIME_RANGE)],
+        lambda query_context: rendered.append(_render_time_filter(query_context)),
+    )
+
+    assert result == {"success": ["dashboard:10:native_filter:filter-1"], "errors": []}
+    assert rendered == [
+        "SELECT DISTINCT country FROM sales "
+        "WHERE ds >= '2024-01-01' AND ds < '2024-02-01'"
+    ]
+    assert "form_data" not in g
+
+
+def test_native_filter_warmup_form_data_is_scoped_to_each_task(
+    app_context: None,
+) -> None:
+    """One filter's time range is not read by the next, and form data set
+    before the warm-up is put back."""
+    from flask import g
+
+    from superset.jinja_context import get_template_processor
+    from superset.models.core import Database
+
+    earlier: dict[str, Any] = {"queries": [{"time_range": "Last year"}]}
+    database = Database(id=1, database_name="my_database", sqlalchemy_uri="sqlite://")
+    seen: list[str] = []
+    g.form_data = earlier
+    try:
+        result = _warm_up_native_filters(
+            [
+                _native_filter_task("filter-1", FILTER_TIME_RANGE),
+                _native_filter_task("filter-2", None),
+            ],
+            lambda query_context: seen.append(
+                get_template_processor(database).process_template(
+                    "{{ get_time_filter().time_range }}"
+                )
+            ),
+        )
+        assert g.form_data is earlier
+    finally:
+        g.pop("form_data", None)
+
+    assert result == {
+        "success": [
+            "dashboard:10:native_filter:filter-1",
+            "dashboard:10:native_filter:filter-2",
+        ],
+        "errors": [],
+    }
+    assert seen == [FILTER_TIME_RANGE, "No filter"]
+
+
+def test_native_filter_warmup_failure_does_not_leave_form_data(
+    app_context: None,
+) -> None:
+    """A failing warm-up task does not leave its form data behind."""
+    from flask import g
+
+    set_while_running: list[bool] = []
+
+    def fail(query_context: Any) -> None:
+        set_while_running.append("form_data" in g)
+        raise RuntimeError("boom")
+
+    result = _warm_up_native_filters(
+        [_native_filter_task("filter-1", FILTER_TIME_RANGE)], fail
+    )
+
+    assert result == {"success": [], "errors": ["dashboard:10:native_filter:filter-1"]}
+    assert set_while_running == [True]
+    assert "form_data" not in g
