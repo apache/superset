@@ -71,11 +71,13 @@ class CreateChartCommand(CreateMixin, BaseCommand):
         self._properties["last_saved_by"] = g.user
         chart = ChartDAO.create(attributes=self._properties)
         if self._bind_query_context and chart.query_context:
-            from superset.commands.chart.query_context_builder import bind_slice_id
+            from superset.commands.chart.query_context_builder import (
+                bind_slice_id_to_stored_context,
+            )
 
             db.session.flush()
-            chart.query_context = json.dumps(
-                bind_slice_id(json.loads(chart.query_context), chart.id)
+            chart.query_context = bind_slice_id_to_stored_context(
+                chart.query_context, chart.id
             )
         # Touch attached dashboards to bump changed_on/changed_by (resolves #44305).
         # Ensures adding a chart updates the dashboard's last modified state.

@@ -164,10 +164,11 @@ const config: ControlPanelConfig = {
               ...sharedControls.row_limit,
               label: t('Cell limit'),
               description: t(
-                'Limits the number of cells that get retrieved. Not applied when ' +
-                  'non-additive metrics (e.g. ratios, COUNT_DISTINCT, AVG, percentiles) ' +
-                  'are present, since totals and subtotals are then computed via a ' +
-                  'database rollup query that must see every row to stay correct.',
+                'Limits the number of cells that get retrieved. With non-additive ' +
+                  'metrics (e.g. ratios, COUNT_DISTINCT, AVG, percentiles), totals ' +
+                  'and subtotals are computed via a database rollup query over the ' +
+                  'groups kept by this limit, so they reflect those groups rather ' +
+                  'than the whole dataset.',
               ),
             },
           },

@@ -2321,3 +2321,19 @@ test('Select border uses colorTextTertiary for non-text contrast', () => {
     supersetTheme.colorTextTertiary,
   );
 });
+
+test('counts the hidden tags in the overflow tag with responsive maxTagCount', () => {
+  // jsdom can't measure widths, so rc-overflow never lays the tags out; its
+  // hidden measuring rest node is handed every value after the first as omitted.
+  render(
+    <Select
+      {...defaultProps}
+      value={[OPTIONS[0], OPTIONS[1], OPTIONS[2], OPTIONS[3], OPTIONS[4]]}
+      mode="multiple"
+      maxTagCount="responsive"
+    />,
+  );
+  expect(
+    getElementByClassName('.ant-select-content-item-rest'),
+  ).toHaveTextContent('+ 4 ...');
+});
