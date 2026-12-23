@@ -63,7 +63,7 @@ test('creates the canvas with the given title and lists what was left out', asyn
   });
   setup();
 
-  const input = screen.getByTestId('convert-to-canvas-title');
+  const input = screen.getByRole('textbox', { name: 'Canvas title' });
   expect(input).toHaveValue('Sales');
   await userEvent.clear(input);
   await userEvent.type(input, 'Sales canvas');
@@ -107,14 +107,16 @@ test('shows the server error and keeps the form', async () => {
   await waitFor(() =>
     expect(screen.getByText('Forbidden')).toBeInTheDocument(),
   );
-  expect(screen.getByTestId('convert-to-canvas-title')).toBeInTheDocument();
+  expect(
+    screen.getByRole('textbox', { name: 'Canvas title' }),
+  ).toBeInTheDocument();
   expect(mockHistoryPush).not.toHaveBeenCalled();
 });
 
 test('cannot create a canvas without a title', async () => {
   setup();
 
-  await userEvent.clear(screen.getByTestId('convert-to-canvas-title'));
+  await userEvent.clear(screen.getByRole('textbox', { name: 'Canvas title' }));
 
   expect(screen.getByRole('button', { name: 'Create canvas' })).toBeDisabled();
 });

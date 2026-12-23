@@ -139,6 +139,7 @@ export default function ConvertToCanvasModal({
             </Typography.Paragraph>
             <Form.Item label={t('Canvas title')} required>
               <Input
+                aria-label={t('Canvas title')}
                 value={title}
                 maxLength={500}
                 onChange={event => setTitle(event.target.value)}
