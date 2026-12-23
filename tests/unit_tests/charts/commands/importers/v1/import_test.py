@@ -1098,6 +1098,41 @@ def test_import_charts_command_unexpected_chart_failure_has_reference(
     assert "internal-secret" not in caught.value.message
 
 
+def test_import_charts_command_never_overwrites_databases(
+    mocker: MockerFixture, session: Session
+) -> None:
+    """A chart bundle imported with ``overwrite=True`` still reuses its
+    databases: only the charts are overwritten."""
+    from superset.commands.chart.importers.v1 import ImportChartsCommand
+
+    Database.metadata.create_all(session.get_bind())  # pylint: disable=no-member
+    configs = _chart_bundle_configs()
+    database_config = copy.deepcopy(configs["databases/examples.yaml"])
+    import_database = mocker.patch(
+        "superset.commands.database.importers.v1.utils.import_database",
+        return_value=mocker.MagicMock(uuid=database_config["uuid"], id=1),
+    )
+    mocker.patch(
+        "superset.commands.chart.importers.v1.import_dataset",
+        return_value=mocker.MagicMock(id=1, table_name="video_game_sales"),
+    )
+    mocker.patch(
+        "superset.commands.chart.importers.v1.get_default_viewers_for_current_user",
+        return_value=[],
+    )
+    import_charts = mocker.patch(
+        "superset.commands.chart.importers.v1.import_charts", return_value=[]
+    )
+
+    ImportChartsCommand._import(configs, overwrite=True)
+
+    import_database.assert_called_once_with(
+        database_config, overwrite=False, partial_secure_extra=False
+    )
+    # the flag still reaches the charts themselves
+    assert import_charts.call_args.kwargs["overwrite"] is True
+
+
 DATASET_FILE = "datasets/imported_dataset.yaml"
 
 
