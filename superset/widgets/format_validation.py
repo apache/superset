@@ -130,8 +130,13 @@ def _comment_end(source: str, opening: int) -> int:
     return end + 2 if end >= 0 else -1
 
 
-def template_expressions(source: str) -> Iterator[tuple[int, str]]:
-    """Scan comments/raw blocks once, including whitespace-control comments."""
+def _segments(source: str) -> Iterator[tuple[int, int, str | None]]:
+    """Each raw block, comment and expression in one scan: its start, its end,
+    and an expression's body (``None`` for the other two).
+
+    An unclosed raw block or comment ends the scan, with an end of ``-1``:
+    such a template does not parse. An escaped ``\\{{`` starts nothing.
+    """
     cursor = 0
     while (start := source.find("{{", cursor)) >= 0:
         cursor = start + 2
@@ -140,53 +145,42 @@ def template_expressions(source: str) -> Iterator[tuple[int, str]]:
             back -= 1
         if (start - back) % 2:
             continue
-        if raw := RAW_OPEN.match(source, start):
-            end = source.find("{{{{/" + raw[1] + "}}}}", raw.end())
-            if end < 0:
-                return
-            cursor = end + len(raw[1]) + 9
-            continue
+        body: str | None = None
         opening = cursor + (source[cursor : cursor + 1] == "~")
-        if source.startswith("!", opening):
-            cursor = _comment_end(source, opening)
-            if cursor < 0:
-                return
+        if raw := RAW_OPEN.match(source, start):
+            closing = source.find("{{{{/" + raw[1] + "}}}}", raw.end())
+            end = closing + len(raw[1]) + 9 if closing >= 0 else -1
+        elif source.startswith("!", opening):
+            end = _comment_end(source, opening)
+        elif expression := EXPRESSION.match(source, start):
+            end, body = expression.end(), expression["body"]
+        else:
             continue
-        if expression := EXPRESSION.match(source, start):
-            cursor = expression.end()
-            yield start, expression["body"]
+        yield start, end, body
+        if end < 0:
+            return
+        cursor = end
+
+
+def template_expressions(source: str) -> Iterator[tuple[int, str]]:
+    """Each expression's start and body, skipping comments and raw blocks."""
+    for start, _, body in _segments(source):
+        if body is not None:
+            yield start, body
 
 
 def literal_text(source: str) -> Iterator[str]:
     """The runs of text a template draws as written, between its expressions.
 
     Comments draw nothing, and raw blocks are literal on purpose, so neither
-    is part of a run. Like ``template_expressions``, an unclosed comment or raw
-    block ends the scan: such a template does not parse.
+    is part of a run.
     """
     run = 0
-    cursor = 0
-    while (start := source.find("{{", cursor)) >= 0:
-        cursor = start + 2
-        back = start
-        while back and source[back - 1] == "\\":
-            back -= 1
-        if (start - back) % 2:
-            continue
-        end = -2
-        if raw := RAW_OPEN.match(source, start):
-            closing = source.find("{{{{/" + raw[1] + "}}}}", raw.end())
-            end = closing + len(raw[1]) + 9 if closing >= 0 else -1
-        elif source.startswith("!", cursor + (source[cursor : cursor + 1] == "~")):
-            end = _comment_end(source, cursor + (source[cursor : cursor + 1] == "~"))
-        elif expression := EXPRESSION.match(source, start):
-            end = expression.end()
-        if end == -2:
-            continue
+    for start, end, _ in _segments(source):
         yield source[run:start]
         if end < 0:
             return
-        run = cursor = end
+        run = end
     yield source[run:]
 
 
