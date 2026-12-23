@@ -202,9 +202,11 @@ class UserDAO(BaseDAO[User]):
         # reference each other (each last changed the other's account, or a
         # dashboard the other created) would otherwise lock those rows in
         # opposite order and deadlock. The lock also keeps two deletes of the
-        # last two administrators from both passing the check below. key_share
-        # (FOR NO KEY UPDATE on PostgreSQL) does not block anyone from being
-        # granted the role meanwhile, which a plain FOR UPDATE would.
+        # last two administrators from both passing the check below. On
+        # PostgreSQL, key_share (FOR NO KEY UPDATE) still lets the role be
+        # granted meanwhile. MySQL takes a plain FOR UPDATE instead, so granting
+        # the role waits for the delete, and can deadlock with it when the
+        # deleted user was the last to change the grantee's account.
         db.session.query(Role).filter_by(name=admin_role_name).with_for_update(
             key_share=True
         ).one_or_none()
