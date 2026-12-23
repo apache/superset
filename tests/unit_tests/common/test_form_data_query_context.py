@@ -26,6 +26,7 @@ from superset.common.form_data_query_context import (
     build_query_objects_from_form_data,
     columns_from_form_data,
     FORM_DATA_QUERY_FIELD_ALIASES,
+    orderby_from_form_data,
     query_fields_from_form_data,
 )
 from superset.utils.core import get_column_name, QueryObjectFilterClause
@@ -642,18 +643,41 @@ def test_raw_mode_inferred_from_all_columns_without_query_mode() -> None:
     assert "metrics" not in query
 
 
-def test_orderby_table_sort_metric_defaults_ascending() -> None:
-    # Table defaults order_desc to False → ascending (matching the chart), so a row
-    # limit keeps the chart's bottom-N rather than flipping it to top-N.
+@pytest.mark.parametrize("viz_type", ["table", "ag-grid-table"])
+def test_orderby_table_sort_metric_defaults_descending(viz_type: str) -> None:
+    # The control panels default ``order_desc`` to True and the frontend fills a
+    # missing value from that default before building the query, so a chart
+    # with no saved direction sorts descending: a row limit keeps its top-N.
     form_data = {
         "metrics": ["count"],
         "groupby": ["c"],
         "timeseries_limit_metric": "revenue",
     }
-    query = build_query_context_from_form_data(form_data, DATASOURCE, viz_type="table")[
-        "queries"
-    ][0]
-    assert query["orderby"] == [["revenue", True]]
+    query = build_query_context_from_form_data(
+        form_data, DATASOURCE, viz_type=viz_type
+    )["queries"][0]
+    assert query["orderby"] == [["revenue", False]]
+
+
+@pytest.mark.parametrize("viz_type", ["table", "ag-grid-table", "para", None])
+def test_orderby_sort_metric_default_direction_is_the_same_for_every_viz_type(
+    viz_type: str | None,
+) -> None:
+    form_data = {"timeseries_limit_metric": "revenue"}
+    assert orderby_from_form_data(form_data, ["count"], viz_type) == [
+        ["revenue", False]
+    ]
+
+
+@pytest.mark.parametrize("viz_type", ["table", "ag-grid-table", "para", None])
+@pytest.mark.parametrize("saved", [None, False, 0, ""])
+def test_orderby_sort_metric_saved_falsy_direction_ascending(
+    viz_type: str | None, saved: Any
+) -> None:
+    # Only a missing key takes the default. The frontend fills ``undefined``
+    # alone, so a saved null, 0 or empty string stays falsy and sorts ascending.
+    form_data = {"timeseries_limit_metric": "revenue", "order_desc": saved}
+    assert orderby_from_form_data(form_data, ["count"], viz_type) == [["revenue", True]]
 
 
 def test_orderby_unwraps_list_valued_sort_metric() -> None:
@@ -669,7 +693,7 @@ def test_orderby_unwraps_list_valued_sort_metric() -> None:
     query = build_query_context_from_form_data(form_data, DATASOURCE, viz_type="table")[
         "queries"
     ][0]
-    assert query["orderby"] == [["revenue", True]]
+    assert query["orderby"] == [["revenue", False]]
 
 
 def test_orderby_empty_list_sort_metric_falls_back_to_first_metric() -> None:
@@ -698,7 +722,7 @@ def test_orderby_adhoc_sort_metric_is_not_unwrapped() -> None:
     query = build_query_context_from_form_data(form_data, DATASOURCE, viz_type="table")[
         "queries"
     ][0]
-    assert query["orderby"] == [[adhoc_metric, True]]
+    assert query["orderby"] == [[adhoc_metric, False]]
 
 
 def test_raw_mode_order_by_cols_drops_non_pair_entries() -> None:
