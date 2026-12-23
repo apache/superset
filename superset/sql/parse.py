@@ -2023,8 +2023,10 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
         }
     )
 
-    # Functions that take or release locks shared with other sessions, or
-    # cancel other sessions' queries, per dialect (the PostgreSQL ones are in
+    # Functions that change server-side state when selected: they take or
+    # release locks shared with other sessions, cancel queries or transactions,
+    # control tasks and pipes, write log, trace or event records, or change
+    # references, per dialect (the PostgreSQL ones are in
     # _MUTATING_FUNCTION_NAMES). Names are uppercased for comparison.
     _DIALECT_MUTATING_FUNCTION_NAMES: dict[Dialects, frozenset[str]] = {
         Dialects.MYSQL: frozenset({"GET_LOCK", "RELEASE_LOCK", "RELEASE_ALL_LOCKS"}),
@@ -2033,6 +2035,35 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
                 "SYSTEM$CANCEL_QUERY",
                 "SYSTEM$ABORT_SESSION",
                 "SYSTEM$CANCEL_ALL_QUERIES",
+                "SYSTEM$ABORT_TRANSACTION",
+                # Task and pipe control.
+                "SYSTEM$PIPE_FORCE_RESUME",
+                "SYSTEM$USER_TASK_CANCEL_ONGOING_EXECUTIONS",
+                "SYSTEM$TASK_DEPENDENTS_ENABLE",
+                "SYSTEM$CANCEL_TASK_GRAPH",
+                "SYSTEM$SNOWPIPE_STREAMING_UPDATE_CHANNEL_OFFSET_TOKEN",
+                "SYSTEM$PIPE_REBINDING_WITH_NOTIFICATION_CHANNEL",
+                "SYSTEM$INGEST_REBIND_PIPE",
+                "SYSTEM$CONVERT_PIPES_SQS_TO_SNS",
+                # Log, trace and event writes.
+                "SYSTEM$LOG",
+                "SYSTEM$LOG_TRACE",
+                "SYSTEM$LOG_DEBUG",
+                "SYSTEM$LOG_INFO",
+                "SYSTEM$LOG_WARN",
+                "SYSTEM$LOG_ERROR",
+                "SYSTEM$LOG_FATAL",
+                "SYSTEM$ADD_EVENT",
+                "SYSTEM$SET_RETURN_VALUE",
+                "SYSTEM$SET_SPAN_ATTRIBUTES",
+                "SYSTEM$REPORT_HEALTH_STATUS",
+                "SYSTEM$CREATE_BILLING_EVENT",
+                "SYSTEM$CREATE_BILLING_EVENTS",
+                # Native app references.
+                "SYSTEM$ADD_REFERENCE",
+                "SYSTEM$REMOVE_REFERENCE",
+                "SYSTEM$REMOVE_ALL_REFERENCES",
+                "SYSTEM$SET_REFERENCE",
                 # `TABLE(GETNEXTVAL(seq))` advances the sequence.
                 "GETNEXTVAL",
             }
@@ -3037,8 +3068,8 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
         ):
             return True
 
-        # The same walk for the MySQL and Snowflake functions that take locks
-        # or end other sessions' queries, gated on their own dialects.
+        # The same walk for the MySQL and Snowflake functions that change
+        # server-side state, gated on their own dialects.
         if (
             dialect_functions := self._DIALECT_MUTATING_FUNCTION_NAMES.get(
                 self._dialect
