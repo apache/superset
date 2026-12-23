@@ -93,23 +93,66 @@ const requiredInMode = (
   validationDependencies: ['stats_input'],
 });
 
+// Fills an empty statistic from the dataset column with its default name, only
+// on a new chart in precomputed mode. A control the user just cleared (its
+// previous value was set) is not filled again.
+const autoMappedColumn = (
+  name: string,
+  state: ControlPanelState,
+  controlState: ControlState,
+) => {
+  if (
+    controlState?.value !== undefined ||
+    state?.controls?.[name]?.value !== undefined ||
+    state?.form_data?.stats_input !== 'precomputed' ||
+    state?.form_data?.slice_id ||
+    state?.slice?.slice_id
+  ) {
+    return {};
+  }
+  const stat = name.replace(/_column$/, '');
+  const match = (
+    (state?.datasource?.columns ?? []) as { column_name?: string }[]
+  ).find(column => column.column_name?.toLowerCase() === stat);
+  return match?.column_name ? { value: match.column_name } : {};
+};
+
+const statsInputChanged = (
+  prevState: ControlPanelState,
+  state: ControlPanelState,
+) => prevState?.form_data?.stats_input !== state?.form_data?.stats_input;
+
 const statColumn = (
   name: string,
   label: string,
   description: string,
   required: boolean,
-) => [
-  {
-    name,
-    config: {
-      ...sharedControls.series,
-      label,
-      description,
-      visibility: isPrecomputed,
-      ...(required ? requiredInMode(true, sharedControls.series) : {}),
+) => {
+  const mapStateToProps = (
+    state: ControlPanelState,
+    controlState: ControlState,
+  ) => ({
+    ...sharedControls.series.mapStateToProps?.(state, controlState),
+    ...autoMappedColumn(name, state, controlState),
+  });
+  return [
+    {
+      name,
+      config: {
+        ...sharedControls.series,
+        label,
+        description,
+        visibility: isPrecomputed,
+        resetOnHide: false,
+        ...(required
+          ? requiredInMode(true, { mapStateToProps })
+          : { mapStateToProps, validationDependencies: ['stats_input'] }),
+        // recomputed only when the mode changes, so a cleared control stays empty
+        shouldMapStateToProps: statsInputChanged,
+      },
     },
-  },
-];
+  ];
+};
 
 const config: ControlPanelConfig = {
   controlPanelSections: [
@@ -140,6 +183,7 @@ const config: ControlPanelConfig = {
             name: 'time_grain_sqla',
             config: {
               ...sharedControls.time_grain_sqla,
+              resetOnHide: false,
               visibility: props => {
                 const { controls } = props;
                 if (isPrecomputed(props)) {
@@ -232,6 +276,7 @@ const config: ControlPanelConfig = {
             override: {
               ...sortByAnyMetric(),
               visibility: isCalculated,
+              resetOnHide: false,
             },
           },
         ],
@@ -264,6 +309,7 @@ const config: ControlPanelConfig = {
               label: t('Whisker/outlier options'),
               default: 'Tukey',
               visibility: isCalculated,
+              resetOnHide: false,
               description: t(
                 'Determines how whiskers and outliers are calculated.',
               ),
@@ -411,8 +457,9 @@ const config: ControlPanelConfig = {
     metrics: {
       ...requiredInMode(false, sharedControls.metrics),
       visibility: isCalculated,
+      resetOnHide: false,
     },
-    series_limit: { visibility: isCalculated },
+    series_limit: { visibility: isCalculated, resetOnHide: false },
     row_limit: { visibility: isCalculated },
     groupby: {
       label: t('Dimensions'),
@@ -441,6 +488,7 @@ const config: ControlPanelConfig = {
       },
       ...requiredInMode(false, sharedControls.columns),
       visibility: isCalculated,
+      resetOnHide: false,
     },
   },
   formDataOverrides: formData => {

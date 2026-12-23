@@ -361,6 +361,100 @@ describe('precomputed statistics mode', () => {
     });
   });
 
+  test('keeps the values of controls hidden by the other mode', () => {
+    [
+      ...calculatedOnly.filter(name => name !== 'distribution_style'),
+      ...statControls,
+    ].forEach(name => {
+      expect(configOf(name).resetOnHide).toBe(false);
+    });
+  });
+
+  describe('default column mapping', () => {
+    const datasource = {
+      columns: [{ column_name: 'Q1' }, { column_name: 'Median' }],
+    } as unknown as Dataset;
+    const stateOf = (
+      statsInput: string | undefined,
+      extra: Record<string, unknown> = {},
+    ) =>
+      ({
+        datasource,
+        form_data: { stats_input: statsInput },
+        ...extra,
+      }) as unknown as ControlPanelState;
+    const mapped = (
+      name: string,
+      state: ControlPanelState,
+      value: unknown = undefined,
+    ) => configOf(name).mapStateToProps(state, { value } as ControlState);
+
+    test('maps a new precomputed chart from same-named columns, ignoring case', () => {
+      expect(mapped('q1_column', stateOf('precomputed')).value).toBe('Q1');
+      expect(mapped('median_column', stateOf('precomputed')).value).toBe(
+        'Median',
+      );
+    });
+
+    test('maps when the mode changes to precomputed, not before', () => {
+      statControls.forEach(name => {
+        const { shouldMapStateToProps, validationDependencies } =
+          configOf(name);
+        expect(validationDependencies).toContain('stats_input');
+        expect(
+          shouldMapStateToProps(stateOf('calculated'), stateOf('precomputed')),
+        ).toBe(true);
+        expect(
+          shouldMapStateToProps(stateOf('precomputed'), stateOf('precomputed')),
+        ).toBe(false);
+      });
+      expect(mapped('q1_column', stateOf('calculated')).value).toBeUndefined();
+      expect(mapped('q1_column', stateOf('precomputed')).value).toBe('Q1');
+    });
+
+    test('leaves a saved chart, a set value and an unmatched column alone', () => {
+      expect(
+        mapped('q1_column', stateOf('precomputed', { slice: { slice_id: 3 } }))
+          .value,
+      ).toBeUndefined();
+      expect(
+        mapped(
+          'q1_column',
+          stateOf('precomputed', {
+            form_data: { stats_input: 'precomputed', slice_id: 3 },
+          }),
+        ).value,
+      ).toBeUndefined();
+      expect(
+        mapped('q1_column', stateOf('precomputed'), 'mine').value,
+      ).toBeUndefined();
+      expect(
+        mapped('q1_column', stateOf('precomputed'), null).value,
+      ).toBeUndefined();
+      expect(mapped('q3_column', stateOf('precomputed')).value).toBeUndefined();
+    });
+
+    test('does not refill a control that held a value before the update', () => {
+      const cleared = stateOf('precomputed', {
+        controls: { q1_column: { value: 'Q1' } },
+      });
+      expect(mapped('q1_column', cleared).value).toBeUndefined();
+      // a mode switch or a first open has no previous value, so it maps
+      const switched = stateOf('precomputed', {
+        controls: { q1_column: { value: undefined } },
+      });
+      expect(mapped('q1_column', switched).value).toBe('Q1');
+      expect(mapped('q1_column', stateOf('precomputed')).value).toBe('Q1');
+    });
+
+    test('puts no statistic column into a calculated chart', () => {
+      statControls.forEach(name => {
+        expect(mapped(name, stateOf(undefined))).not.toHaveProperty('value');
+        expect(mapped(name, stateOf('calculated'))).not.toHaveProperty('value');
+      });
+    });
+  });
+
   test('keeps the optional statistics optional', () => {
     ['mean_column', 'count_column', 'outliers_column'].forEach(name => {
       expect(configOf(name).validators).toBeUndefined();
