@@ -34,6 +34,10 @@ assists people when migrating to a new version.
   straight back in may need to wait one second before logging in. API keys are
   compared by their creation time, which is stored in the server's local time,
   so Superset processes sharing a metadata database must run with the same `TZ`.
+  External MCP bearer tokens must include a usable `iat` claim in epoch seconds
+  for users with a recorded sign-out time. A missing or invalid issue time,
+  including an `iat` more than 30 seconds ahead of the server clock, is treated
+  as unknown and refused for those users.
 - [47805](https://github.com/apache/superset/pull/47805): An overwrite import
   that changes a database's OAuth2 endpoints (authorization request, token
   request or redirect URI) while leaving the client secret masked is now
