@@ -23,6 +23,7 @@ import {
   screen,
   selectOption,
   waitFor,
+  within,
 } from 'spec/helpers/testing-library';
 import { MemoryRouter } from 'react-router-dom';
 import { QueryParamProvider } from 'use-query-params';
@@ -52,6 +53,7 @@ const canvases = [0, 1].map(id => ({
   editors: [],
   changed_on_delta_humanized: '1 day ago',
   changed_by: { first_name: 'user', last_name: `${id}` },
+  can_edit: true,
 }));
 
 beforeEach(() => {
@@ -81,6 +83,30 @@ test('lists canvases linking to their pages', async () => {
   const link = await screen.findByRole('link', { name: 'canvas 1' });
   expect(link).toHaveAttribute('href', '/canvas/1/');
   expect(screen.getByText('canvas 0')).toBeInTheDocument();
+});
+
+test('offers sharing and deletion only on the canvases the user may change', async () => {
+  // A viewer of canvas 1 whose role still has can_write: its share form would
+  // open, and saving it would be refused.
+  fetchMock.removeRoutes();
+  fetchMock.get('glob:*/api/v1/canvas/_info*', {
+    permissions: ['can_write'],
+  });
+  fetchMock.get('glob:*/api/v1/canvas/related/*', { count: 0, result: [] });
+  fetchMock.get('glob:*/api/v1/canvas/?*', {
+    result: [canvases[0], { ...canvases[1], can_edit: false }],
+    count: 2,
+  });
+  renderList();
+
+  await screen.findByRole('link', { name: 'canvas 1' });
+
+  const edited = screen.getByRole('row', { name: /canvas 0/ });
+  const viewed = screen.getByRole('row', { name: /canvas 1/ });
+  expect(within(edited).getByTestId('share-action')).toBeInTheDocument();
+  expect(within(edited).getByTestId('delete-action')).toBeInTheDocument();
+  expect(within(viewed).queryByTestId('share-action')).not.toBeInTheDocument();
+  expect(within(viewed).queryByTestId('delete-action')).not.toBeInTheDocument();
 });
 
 test('creates a canvas and opens it', async () => {

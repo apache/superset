@@ -199,7 +199,10 @@ function CanvasList({
         id: 'changed_on',
       },
       {
-        Cell: ({ row: { original } }: any) => {
+        Cell: ({ row: { original } }: { row: { original: CanvasObject } }) => {
+          // Both change the canvas, so they're offered on the terms its page
+          // offers Share: the row says whether this user may change it.
+          if (!original.can_edit) return null;
           const actions: ListViewActionProps[] = [
             {
               label: 'share-action',

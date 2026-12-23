@@ -19,7 +19,7 @@
 from __future__ import annotations
 
 import logging
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from functools import wraps
 from typing import Any
 from uuid import UUID
@@ -313,9 +313,9 @@ def describe_widget(widget: type[Widget]) -> dict[str, Any]:
     }
 
 
-def _can_edit(canvas: Canvas) -> bool:
+def _editable(canvases: Iterable[Canvas]) -> set[int]:
     """
-    Whether the current user may change ``canvas``.
+    The ids of the ``canvases`` the current user may change.
 
     Both gates the write route applies: the route-level ``can_write`` on
     Canvas that ``@protect()`` enforces, and the object-level editorship
@@ -323,12 +323,20 @@ def _can_edit(canvas: Canvas) -> bool:
     editorship would advertise editing to a role the route itself refuses.
     """
     if not security_manager.can_access("can_write", "Canvas"):
-        return False
-    try:
-        security_manager.raise_for_editorship(canvas)
-    except SupersetSecurityException:
-        return False
-    return True
+        return set()
+    editable = set()
+    for canvas in canvases:
+        try:
+            security_manager.raise_for_editorship(canvas)
+        except SupersetSecurityException:
+            continue
+        editable.add(canvas.id)
+    return editable
+
+
+def _can_edit(canvas: Canvas) -> bool:
+    """Whether the current user may change ``canvas``; see ``_editable``."""
+    return canvas.id in _editable([canvas])
 
 
 def _get_canvas(id_or_uuid: str) -> Canvas:
@@ -484,6 +492,18 @@ class CanvasRestApi(BaseSupersetModelRestApi):
             ["type", subject_type_filter("SUBJECTS_RELATED_TYPES_CANVASES"), lambda: []]
         ],
     }
+
+    def pre_get_list(self, data: dict[str, Any]) -> None:
+        """
+        Say on each row whether the current user may change that canvas, on the
+        terms the canvas page's ``canEdit`` uses. Editorship can come through a
+        role or a group, so a client can't work it out from ``editors``.
+        """
+        super().pre_get_list(data)
+        ids = data.get("ids", [])
+        editable = _editable(CanvasDAO.find_by_ids(ids))
+        for row, row_id in zip(data.get("result", []), ids, strict=False):
+            row["can_edit"] = row_id in editable
 
     @expose("/", methods=("POST",))
     @protect()
