@@ -31,9 +31,11 @@ assists people when migrating to a new version.
   server's date and time were read as the dataset's local ones. So during the
   hours when the dataset's date differs from the server's, saved charts returned
   the wrong day's rows, and ranges ending at `now` were shifted by the zone's UTC
-  offset. In those hours, such charts now return different rows than before.
-  Time comparisons and time range limits use the same clock. Datasets without a
-  timezone are unaffected.
+  offset. In those hours, such charts, and the scheduled reports built on them,
+  now return different rows than before. Results cached before the upgrade are
+  served until they expire. Time comparisons, annotation layers sourced from a
+  chart, and the time range limits checks of chart queries use the same clock.
+  Datasets without a timezone are unaffected.
 - [47805](https://github.com/apache/superset/pull/47805): An overwrite import
   that changes a database's OAuth2 endpoints (authorization request, token
   request or redirect URI) while leaving the client secret masked is now
