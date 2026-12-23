@@ -993,7 +993,7 @@ pyyaml==6.0.3
     #   apispec
     #   fastmcp-slim
     #   jsonschema-path
-redis==8.1.0
+redis==8.2.1
     # via
     #   -c requirements/base-constraint.txt
     #   apache-superset
