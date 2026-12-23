@@ -251,6 +251,95 @@ test('drops an empty list, which the backend rejects', () => {
   );
 });
 
+test('an operator object with two keys applies both conditions', () => {
+  expect(parseRisonFilters('(year:(gte:2020,lte:2024))')).toEqual([
+    { subject: 'year', operator: '>=', comparator: 2020 },
+    { subject: 'year', operator: '<=', comparator: 2024 },
+  ]);
+});
+
+test('an operator object with two keys reads back after encoding', () => {
+  const filters = parseRisonFilters('(year:(gte:2020,lte:2024),country:USA)');
+  const readBack = parseRisonFilters(risonFiltersToString(filters));
+  expect(readBack).toHaveLength(filters.length);
+  expect(readBack).toEqual(expect.arrayContaining(filters));
+});
+
+test('an operator object with a key it does not know is dropped whole', () => {
+  const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+  try {
+    expect(parseRisonFilters('(year:(gte:2020,ilike:x),country:USA)')).toEqual([
+      { subject: 'country', operator: '==', comparator: 'USA' },
+    ]);
+    expect(warn).toHaveBeenCalledWith(
+      'Ignoring unsupported Rison condition:',
+      'year',
+    );
+  } finally {
+    warn.mockRestore();
+  }
+});
+
+test('NOT drops an operator object with two keys it cannot negate', () => {
+  const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+  try {
+    expect(
+      parseRisonFilters('(NOT:(year:(gte:2020,lte:2024)),country:USA)'),
+    ).toEqual([{ subject: 'country', operator: '==', comparator: 'USA' }]);
+    expect(warn).toHaveBeenCalledWith(
+      'Ignoring unsupported Rison NOT condition:',
+      'year',
+    );
+  } finally {
+    warn.mockRestore();
+  }
+});
+
+test('OR drops a branch with an operator object of two keys', () => {
+  expect(
+    parseRisonFilters('(OR:!((year:(gte:2020,lte:2024)),(year:2025)),x:1)'),
+  ).toEqual([{ subject: 'x', operator: '==', comparator: 1 }]);
+});
+
+test('an empty operator object is skipped and the other filters still apply', () => {
+  const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+  try {
+    expect(parseRisonFilters('(name:(),year:2024)')).toEqual([
+      { subject: 'year', operator: '==', comparator: 2024 },
+    ]);
+    expect(warn).toHaveBeenCalledWith(
+      'Ignoring unsupported Rison condition:',
+      'name',
+    );
+    expect(parseRisonFilters('(NOT:(name:()),year:2024)')).toEqual([
+      { subject: 'year', operator: '==', comparator: 2024 },
+    ]);
+    expect(parseRisonFilters('(OR:!((name:()),(name:x)),year:2024)')).toEqual([
+      { subject: 'year', operator: '==', comparator: 2024 },
+    ]);
+  } finally {
+    warn.mockRestore();
+  }
+});
+
+test.each(['(between:5)', '(between:!(5))', '(between:!(1,2,3))'])(
+  'a between that is not a two-value list is skipped: %s',
+  operatorObject => {
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      expect(parseRisonFilters(`(x:${operatorObject},year:2024)`)).toEqual([
+        { subject: 'year', operator: '==', comparator: 2024 },
+      ]);
+      expect(warn).toHaveBeenCalledWith(
+        'Ignoring unsupported Rison condition:',
+        'x',
+      );
+    } finally {
+      warn.mockRestore();
+    }
+  },
+);
+
 test('should parse comparison operators', () => {
   expect(parseRisonFilters('(sales:(gt:100000))')[0].operator).toBe('>');
   expect(parseRisonFilters('(age:(gte:18))')[0].operator).toBe('>=');
@@ -1235,3 +1324,26 @@ test.each([
     );
   },
 );
+
+test.each([
+  ['keeps a non-empty restored range', [2020, null], [2020, null]],
+  ['clears a range that is already empty', [null, null], [null, null]],
+])('a later-target clause on a range filter %s', (_, restored, expected) => {
+  const result = injectRisonFiltersIntelligently(
+    parseRisonFilters('(nation:(gte:5))'),
+    multiTargetFilters('filter_range'),
+    {
+      shared: {
+        id: 'shared',
+        filterState: { value: restored },
+        extraFormData: {},
+        ownState: {},
+      },
+    },
+  );
+
+  expect(result.unmatchedFilters).toEqual([
+    { subject: 'Nation', operator: '>=', comparator: 5 },
+  ]);
+  expect(result.updatedDataMask.shared.filterState?.value).toEqual(expected);
+});
