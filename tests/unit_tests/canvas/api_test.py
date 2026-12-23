@@ -208,6 +208,7 @@ def test_get_definition(client: Any, full_api_access: None, canvas: Any) -> None
     assert response.json["result"]["gridColumns"] == {}
     assert response.json["result"]["layoutConstraints"] == {}
     assert response.json["result"]["canEdit"] is True
+    assert response.json["result"]["openDraft"] is False
 
 
 def test_definition_reports_a_view_only_user_cannot_edit(
@@ -1170,3 +1171,20 @@ def test_mcp_query_permissions_preserve_classification_and_reconnect(
         )
     assert image is None
     render.assert_not_called()
+
+
+def test_list_columns_carry_viewers_as_well_as_editors(app: Any) -> None:
+    """
+    A canvas row has to carry both subject lists.
+
+    The share form is opened straight from a list row, so it can only show
+    what the row carried. While ``viewers`` was absent from ``list_columns``
+    that form opened blank and saving wrote the blank back over whatever the
+    canvas held.
+    """
+    from superset.canvas.api import CanvasRestApi
+
+    for column in CanvasRestApi._viewer_columns:  # noqa: SLF001
+        assert column in CanvasRestApi.list_columns
+    for column in CanvasRestApi._subject_columns:  # noqa: SLF001
+        assert column in CanvasRestApi.list_columns
