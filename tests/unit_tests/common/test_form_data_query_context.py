@@ -1395,6 +1395,71 @@ def test_raw_mode_box_plot_without_metrics(raw_trigger: dict[str, Any]) -> None:
     assert query["post_processing"][0]["options"]["metrics"] == []
 
 
+def test_precomputed_box_plot_selects_mapped_columns_without_aggregating() -> None:
+    form_data = {
+        "stats_input": "precomputed",
+        "groupby": ["team"],
+        "metrics": ["count"],
+        "columns": ["ignored"],
+        "series_limit": 5,
+        "whiskerOptions": "Tukey",
+        "lower_whisker_column": "lo",
+        "q1_column": "q1",
+        "median_column": "med",
+        "q3_column": "q3",
+        "upper_whisker_column": "hi",
+        "outliers_column": "outs",
+    }
+    query = build_query_context_from_form_data(form_data, DATASOURCE, "box_plot")[
+        "queries"
+    ][0]
+    assert query["columns"] == ["team", "lo", "q1", "med", "q3", "hi", "outs"]
+    assert query["orderby"] == [["team", True]]
+    assert "metrics" not in query
+    assert "series_columns" not in query
+    assert query["series_limit"] == 0
+    assert query["post_processing"] == []
+
+
+def test_precomputed_box_plot_sorts_an_adhoc_dimension_by_label() -> None:
+    adhoc = {
+        "label": "upper_team",
+        "sqlExpression": "upper(team)",
+        "expressionType": "SQL",
+    }
+    form_data = {
+        "stats_input": "precomputed",
+        "groupby": [adhoc, "region"],
+        "lower_whisker_column": "lo",
+    }
+    query = build_query_context_from_form_data(form_data, DATASOURCE, "box_plot")[
+        "queries"
+    ][0]
+    assert query["columns"] == [adhoc, "region", "lo"]
+    assert query["orderby"] == [["upper_team", True], ["region", True]]
+
+
+def test_calculated_box_plot_is_unchanged_by_the_statistics_mode() -> None:
+    form_data = {
+        "groupby": ["team"],
+        "columns": ["ds"],
+        "metrics": ["count"],
+        "whiskerOptions": "Tukey",
+        "q1_column": "q1",
+    }
+    explicit = build_query_context_from_form_data(
+        {**form_data, "stats_input": "calculated"}, DATASOURCE, "box_plot"
+    )
+    query = build_query_context_from_form_data(form_data, DATASOURCE, "box_plot")[
+        "queries"
+    ][0]
+    assert explicit["queries"][0] == query
+    assert query["columns"] == ["ds", "team"]
+    assert query["metrics"] == ["count"]
+    assert query["series_columns"] == ["team"]
+    assert query["post_processing"][0]["operation"] == "boxplot"
+
+
 def test_histogram_with_having_filter_keeps_count_metric() -> None:
     # A HAVING filter needs an aggregate, so the frontend adds COUNT(*).
     form_data = {
