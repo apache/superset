@@ -5987,9 +5987,6 @@ msgstr ""
 msgid "Date Time Format"
 msgstr ""
 
-msgid "Date arithmetic out of range"
-msgstr ""
-
 #, python-format
 msgid "Date arithmetic out of range: %(phrase)s"
 msgstr ""
