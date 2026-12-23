@@ -27,11 +27,13 @@ from typing import Any
 from unittest.mock import MagicMock, patch
 
 import pytest
-from marshmallow import ValidationError
 
 from superset.commands.security.create import CreateRLSRuleCommand
 from superset.commands.security.delete import DeleteRLSRuleCommand
-from superset.commands.security.exceptions import RLSRuleNotFoundError
+from superset.commands.security.exceptions import (
+    RLSDatasourceForbiddenError,
+    RLSRuleNotFoundError,
+)
 from superset.commands.security.update import UpdateRLSRuleCommand
 from superset.utils.core import RowLevelSecurityFilterType
 
@@ -65,10 +67,6 @@ def test_create_rls_rule_validate_does_not_mutate_state() -> None:
     with (
         _patch_query("superset.commands.security.create", tables),
         patch(
-            "superset.commands.security.create.RLSDAO.validate_uniqueness",
-            return_value=True,
-        ),
-        patch(
             "superset.commands.security.utils.security_manager.can_access_datasource",
             return_value=True,
         ),
@@ -81,22 +79,18 @@ def test_create_rls_rule_validate_does_not_mutate_state() -> None:
     assert submitted["tables"] == [1]
 
 
-def test_create_rls_rule_validate_restores_state_when_name_is_taken() -> None:
+def test_create_rls_rule_validate_leaves_state_when_access_is_denied() -> None:
     tables = _mock_tables(1)
-    command = CreateRLSRuleCommand({"name": "dup", "tables": [1], "subjects": []})
+    command = CreateRLSRuleCommand({"name": "rule", "tables": [1], "subjects": []})
     before = copy.deepcopy(command.__dict__)
 
     with (
         _patch_query("superset.commands.security.create", tables),
         patch(
-            "superset.commands.security.create.RLSDAO.validate_uniqueness",
+            "superset.commands.security.utils.security_manager.can_access_datasource",
             return_value=False,
         ),
-        patch(
-            "superset.commands.security.utils.security_manager.can_access_datasource",
-            return_value=True,
-        ),
-        pytest.raises(ValidationError),
+        pytest.raises(RLSDatasourceForbiddenError),
     ):
         command.validate()
 
@@ -121,10 +115,6 @@ def test_update_rls_rule_validate_does_not_mutate_state() -> None:
         patch(
             "superset.commands.security.update.RLSDAO.get_tables",
             return_value=tables,
-        ),
-        patch(
-            "superset.commands.security.update.RLSDAO.validate_uniqueness",
-            return_value=True,
         ),
         patch(
             "superset.commands.security.utils.security_manager.can_access_datasource",

@@ -24,6 +24,37 @@ assists people when migrating to a new version.
 
 ## Next
 
+- [47805](https://github.com/apache/superset/pull/47805): **Breaking:** an
+  overwrite import that changes a database's OAuth2 endpoints (authorization
+  request, token request or redirect URI) while leaving the client secret
+  masked is now refused, the same way an edit through the database API is. In
+  the import dialog the client secret is asked for instead. CLI and API imports
+  need a bundle that supplies the client secret again.
+- [47805](https://github.com/apache/superset/pull/47805): An overwrite import
+  that changes a database's connection (the SQLAlchemy URI or engine
+  parameters) without Secure Extra in the file is now refused when the stored
+  connection has Secure Extra secrets, the same way an edit through the
+  database API is. Include the Secure Extra for the new connection in the
+  bundle, or update the connection first.
+- [48287](https://github.com/apache/superset/pull/48287): An overwrite import
+  that changes only a database's engine parameters (`engine_params` in `extra`,
+  for example `pool_size` or a timeout) with no database password supplied is
+  now refused, as one that changes the SQLAlchemy URI already was. Supply the
+  password with the import, or update the connection first.
+- [48425](https://github.com/apache/superset/pull/48425): **Breaking:** when
+  Superset builds a chart's query on the server from saved form data (the MCP
+  chart tools, the dashboard Excel export, and the query context generated for
+  imported or duplicated charts), a Table or Table V2 (`table`,
+  `ag-grid-table`) chart with a Sort-by metric and no saved `order_desc` now
+  sorts descending, as it does in Explore and on dashboards. It used to sort
+  ascending, so on those paths the row order changes, and with a row limit the
+  rows returned can change too. Charts saved from Explore store `order_desc`
+  and are unaffected. To keep ascending order, set `order_desc: false` in the
+  chart's params (untick "Sort descending" and save). Query contexts already
+  generated and stored for such charts (by a chart import, MCP duplication or
+  `superset charts backfill-query-context`) are not rewritten: paths that read
+  the stored context keep the ascending order until the chart is re-saved in
+  Explore.
 - [47012](https://github.com/apache/superset/pull/47012): Custom dashboard CSS
   can no longer reference absolute or protocol-relative URLs (`url(https://...)`,
   `url(//...)`, or a string URL inside `image-set(...)`), matching the existing
@@ -54,6 +85,18 @@ assists people when migrating to a new version.
   authorized metadata. This metadata does not grant access or change query
   validation.
 - [47929](https://github.com/apache/superset/pull/47929): Database exports, and the database files bundled with dataset, chart, dashboard and saved-query exports, now include the database ID in their file names (`databases/<name>_<id>.yaml`, `datasets/<name>_<id>/...`). If you pass `passwords` or other secrets to the import API keyed by file name, use the new names. If managing assets as code, rename existing database YAMLs and dataset folders to match (and avoid duplicated files).
+- Extensions can now create at most 1000 shared ephemeral (Tier 2) keys each
+  through the storage REST API, which the frontend `ctx.storage.ephemeral.shared`
+  accessor uses. A request creating a new shared key past that is rejected
+  with a 413; updates to existing keys, user-scoped keys and backend writes are
+  not limited. A key counts until its TTL runs out. Change the limit with
+  `MAX_REST_SHARED_KEYS` in `EXTENSIONS_EPHEMERAL_STORAGE`, or set it to `None`
+  to turn it off. A deployment that replaces `EXTENSIONS_EPHEMERAL_STORAGE`
+  without that entry gets the default of 1000. A backend remove of a key, or an
+  overwrite while it is still stored, frees its slot. To reset an extension's
+  count, delete the cache entry `superset-ext:<extension id>:rest-shared-index`
+  from the ephemeral cache, or set the limit to `None` (the next REST write to a
+  new or REST-created shared key drops it). Hitting the limit logs a warning naming the extension.
 - [47982](https://github.com/apache/superset/pull/47982): On BigQuery, `%%` in
   SQL Superset executes is no longer collapsed to `%` by the driver. Saved
   queries, datasets or charts that wrote `%%` to get a single `%` (for example
@@ -136,6 +179,22 @@ assists people when migrating to a new version.
   database, catalog and schema, so a physical dataset cannot be registered
   while the same-named virtual one exists), register a physical dataset for the
   table, and grant the role `datasource_access` on it.
+- Embedded guest chart-data requests that do not resolve to a saved chart
+  (native filter values, Drill By, Drill to Detail and the layer charts of a
+  deck.gl Multiple Layers chart) now have `extras.where` / `extras.having`
+  compared with saved configuration, as requests for a saved chart already
+  are. Such a request may repeat the SQL pre-filters of the native filter it
+  names, the SQL filters its Drill By source chart was saved with, those of the
+  layer chart and its container, or (Drill to Detail) those of the dashboard's
+  charts on the same datasource, read from the dashboard named in `dashboardId`
+  when the guest token grants it. A request carrying other SQL there gets a 403
+  (`Guest user cannot modify chart payload`), and the server log names the kind
+  of request and the datasource. Requests built by the Superset frontend from
+  saved charts and filters are unaffected. In embedded mode, Drill By on a
+  custom SQL dimension now sends the clicked value as a filter on that
+  dimension rather than as a SQL comparison in `extras`. Integrations that add
+  their own SQL to `extras` for guest users need to save it on the chart or
+  filter instead.
 - `BaseTemplateProcessor.process_template` and `NoOpTemplateProcessor.process_template`
   now take the template text as a positional-only argument
   (`process_template(self, sql, /, **kwargs)`), so template parameters named
@@ -221,10 +280,10 @@ assists people when migrating to a new version.
 - Changing a chart's datasource with `PUT /api/v1/chart/<id>` without supplying
   `query_context` clears its saved query context. Send a context for the new
   datasource in the same request, or re-save the chart in Explore before using
-  saved chart-data requests or reports. A `PUT` that sets `query_context`,
-  `datasource_id` or `datasource_type` is rejected with "Chart changed; reload
-  before retrying." if another request changed the chart's datasource after it
-  was validated. Reload the chart before retrying the save.
+  saved chart-data requests or reports. A `PUT` that includes `query_context`,
+  `datasource_id` or `datasource_type` is rejected (422) with "Chart changed;
+  reload before retrying." if another request changed the chart's datasource
+  after it was validated. Reload the chart before retrying the save.
 
 - `PUT /api/v1/chart/<id>` now rejects (422) a `query_context` whose
   `datasource` does not match the chart's datasource, or the datasource the same
