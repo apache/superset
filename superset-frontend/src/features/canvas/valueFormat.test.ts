@@ -92,13 +92,33 @@ test.each([
   ['.2s', ','],
   ['+$~s', '+$,'],
   ['SMART_NUMBER', ','],
-  ['SMART_NUMBER_SIGNED', '+,'],
+  ['SMART_NUMBER_SIGNED', '+,.12~g'],
+  ['+.3s', '+,.12~g'],
   ['.1%', '.1%'],
   [',.2f', ',.2f'],
   ['DURATION', 'DURATION'],
 ])('exactFormat(%s) drops only compaction', (spec, expected) => {
   expect(exactFormat(spec)).toBe(expected);
 });
+
+test.each(['SMART_NUMBER_SIGNED', '+.3s'])(
+  'the exact figure of a signed %s metric keeps its decimals',
+  d3format => {
+    // As the app's setupFormatters registers it.
+    const registry = getNumberFormatterRegistry();
+    registry.registerValue(
+      '+,',
+      getNumberFormatter(NumberFormats.INTEGER_SIGNED),
+    );
+    try {
+      expect(formatMetric(1234.56, 0, { role: 'metric', d3format }).full).toBe(
+        '+1,234.56',
+      );
+    } finally {
+      registry.remove('+,');
+    }
+  },
+);
 
 test('saved ratios keep their units in both parts of a metric tile', () => {
   expect(formatMetric(0.125, 0, { role: 'metric', d3format: '.1%' })).toEqual({
