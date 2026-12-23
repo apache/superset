@@ -21,6 +21,7 @@ copied into ``String(255)`` subject columns. SQLite does not enforce VARCHAR
 length, so the assertions check the seeded lengths directly. Set
 ``SUBJECTS_SEED_PG_URL`` to also run against a real PostgreSQL database, where
 an untruncated seed fails with "value too long for type character varying(255)".
+That run happens in a throwaway schema, so existing tables are never touched.
 """
 
 from __future__ import annotations
@@ -28,6 +29,7 @@ from __future__ import annotations
 import os
 from importlib import import_module
 from typing import Iterator
+from uuid import uuid4
 
 import pytest
 from alembic.migration import MigrationContext
@@ -41,6 +43,7 @@ from sqlalchemy import (
     select,
     String,
     Table,
+    text,
 )
 from sqlalchemy.engine import Engine
 
@@ -62,7 +65,31 @@ def _engine_urls() -> list[str]:
 
 @pytest.fixture(params=_engine_urls(), ids=lambda url: url.split(":")[0])
 def engine(request: pytest.FixtureRequest) -> Iterator[Engine]:
-    engine = create_engine(request.param)
+    if request.param.startswith("sqlite"):
+        engine = create_engine(request.param)
+        _create_tables(engine)
+        yield engine
+        engine.dispose()
+        return
+
+    schema = f"subjects_seed_{uuid4().hex}"
+    admin_engine = create_engine(request.param)
+    with admin_engine.begin() as conn:
+        conn.execute(text(f"CREATE SCHEMA {schema}"))
+    engine = create_engine(
+        request.param, connect_args={"options": f"-csearch_path={schema}"}
+    )
+    try:
+        _create_tables(engine)
+        yield engine
+    finally:
+        engine.dispose()
+        with admin_engine.begin() as conn:
+            conn.execute(text(f"DROP SCHEMA {schema} CASCADE"))
+        admin_engine.dispose()
+
+
+def _create_tables(engine: Engine) -> None:
     metadata = MetaData()
     Table(
         "ab_user",
@@ -132,13 +159,7 @@ def engine(request: pytest.FixtureRequest) -> Iterator[Engine]:
             Column(owner_col, Integer),
             Column(resource_col, Integer),
         )
-    metadata.drop_all(engine)
     metadata.create_all(engine)
-    try:
-        yield engine
-    finally:
-        metadata.drop_all(engine)
-        engine.dispose()
 
 
 def test_seed_fits_subject_column_widths(engine: Engine) -> None:
