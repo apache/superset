@@ -82,6 +82,7 @@ def set_query_context_form_data(
             ],
             "form_data": form_data,
             "result_type": getattr(query_context, "result_type", None),
+            "chart_has_base_axis": getattr(query_context, "chart_has_base_axis", None),
         }
     )
 

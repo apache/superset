@@ -162,7 +162,9 @@ def _chart_x_axis_scoped() -> bool:
     """Return whether the chart data request's form data x-axis scopes its range.
 
     Read over all the request's queries, as the query context factory does; true
-    without a chart data request.
+    without a chart data request. A request that carries the chart-wide decision
+    (an async worker rebuilding one query of the chart) uses it, since its
+    queries are only the rebuilt one.
     """
     # pylint: disable=import-outside-toplevel
     from superset.views.utils import get_chart_data_request
@@ -170,6 +172,9 @@ def _chart_x_axis_scoped() -> bool:
     body: dict[str, Any] | None = get_chart_data_request()
     if not body:
         return True
+    stored: object = body.get("chart_has_base_axis")
+    if isinstance(stored, bool):
+        return stored or body.get("result_type") == ChartDataResultType.DRILL_DETAIL
     queries: object = body.get("queries")
     return chart_scopes_x_axis(
         queries if isinstance(queries, list) else None,
