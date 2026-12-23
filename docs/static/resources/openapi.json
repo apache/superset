@@ -22368,6 +22368,9 @@
           },
           "500": {
             "$ref": "#/components/responses/500"
+          },
+          "503": {
+            "description": "Chart lookup timed out"
           }
         },
         "security": [
