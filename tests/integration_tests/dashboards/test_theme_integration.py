@@ -111,7 +111,6 @@ class TestDashboardThemeIntegration(SupersetTestCase):
         data = response.get_json()
         result = data["result"]
 
-        # Verify theme is included
         assert "theme" in result
         assert result["theme"]["id"] == self.theme.id
         assert result["theme"]["theme_name"] == f"Test Theme {self.test_id}"
@@ -194,7 +193,6 @@ class TestDashboardThemeIntegration(SupersetTestCase):
         result = data["result"]
         theme_data = result["theme"]
 
-        # Verify theme data structure
         assert "id" in theme_data
         assert "theme_name" in theme_data
         assert "json_data" in theme_data
@@ -392,7 +390,6 @@ class TestDashboardThemeIntegration(SupersetTestCase):
         theme_path = theme_files[0]
         theme_content = yaml.safe_load(contents[theme_path]())
 
-        # Verify theme content
         assert theme_content["theme_name"] == f"Test Theme {self.test_id}"
         assert theme_content["uuid"] == str(self.theme.uuid)
         assert "json_data" in theme_content

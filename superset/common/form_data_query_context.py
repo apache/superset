@@ -1951,9 +1951,15 @@ def build_query_context_from_form_data(
     queries = build_query_objects_from_form_data(form_data, viz_type=viz_type)
     # The legacy export fallback has always sent an explicit no-filter range.
     # Keep that stable while MCP's direct QueryObject path may omit the field,
-    # matching JSON.stringify's handling of frontend ``undefined``.
+    # matching JSON.stringify's handling of frontend ``undefined``. A query whose
+    # range lives in a TEMPORAL_RANGE filter gets none, as from the frontend:
+    # the server copies any ``time_range`` over that filter's range.
     for query in queries:
-        query.setdefault("time_range", "No filter")
+        if not any(
+            filter_.get("op") == "TEMPORAL_RANGE"
+            for filter_ in query.get("filters") or []
+        ):
+            query.setdefault("time_range", "No filter")
         query.setdefault("orderby", [])
 
     return {

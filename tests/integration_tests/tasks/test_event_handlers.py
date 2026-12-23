@@ -167,11 +167,9 @@ class TestCleanupHandlers(SupersetTestCase):
             args=[str(task_obj.uuid), "test_cleanup_task", (), {}]
         )
 
-        # Verify task completed successfully
         assert result.successful()
         assert result.result["status"] == TaskStatus.SUCCESS.value
 
-        # Verify cleanup handler was called
         assert _handler_state["cleanup_called"]
 
     def test_multiple_cleanup_handlers_in_lifo_order(self):
@@ -256,7 +254,6 @@ class TestAbortHandlers(SupersetTestCase):
         # Run cleanup (simulating executor's finally block)
         ctx._run_cleanup()
 
-        # Verify abort handler was called
         assert _handler_state["abort_called"]
 
     def test_both_handlers_fire_on_abort(self):
