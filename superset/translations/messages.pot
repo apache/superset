@@ -467,6 +467,10 @@ msgstr ""
 msgid "%(start)s to %(end)s of %(total)s+"
 msgstr ""
 
+#, python-format
+msgid "%(statistic)s requires numeric values. Check column \"%(column)s\"."
+msgstr ""
+
 #. i18n: %(suggestion)s is one quoted parameter name.
 #, python-format
 msgid "%(suggestion)s instead of \"%(undefinedParameter)s\"?"
@@ -1098,6 +1102,9 @@ msgstr ""
 msgid "1T"
 msgstr ""
 
+msgid "1st quartile"
+msgstr ""
+
 msgid "2 (smoother)"
 msgstr ""
 
@@ -1150,6 +1157,9 @@ msgid "30 seconds"
 msgstr ""
 
 msgid "3D"
+msgstr ""
+
+msgid "3rd quartile"
 msgstr ""
 
 msgid "4 weeks (freq=4W-MON)"
@@ -3501,6 +3511,12 @@ msgstr ""
 msgid "Calculate from previous step"
 msgstr ""
 
+msgid "Calculate statistics from metrics, or read precomputed values from columns."
+msgstr ""
+
+msgid "Calculated"
+msgstr ""
+
 #, python-format
 msgid "Calculated column \"%s\" (%s)"
 msgstr ""
@@ -4610,6 +4626,21 @@ msgid "Column groups"
 msgstr ""
 
 msgid "Column header tooltip"
+msgstr ""
+
+msgid "Column holding the first quartile of each box."
+msgstr ""
+
+msgid "Column holding the lower whisker of each box."
+msgstr ""
+
+msgid "Column holding the median of each box."
+msgstr ""
+
+msgid "Column holding the third quartile of each box."
+msgstr ""
+
+msgid "Column holding the upper whisker of each box."
 msgstr ""
 
 msgid "Column is required"
@@ -10348,6 +10379,9 @@ msgstr ""
 msgid "Lower threshold must be lower than upper threshold"
 msgstr ""
 
+msgid "Lower whisker"
+msgstr ""
+
 msgid "Lowest value for each period."
 msgstr ""
 
@@ -10597,6 +10631,9 @@ msgid "May"
 msgstr ""
 
 msgid "May be affected:"
+msgstr ""
+
+msgid "Mean"
 msgstr ""
 
 msgid "Mean of values over specified period"
@@ -11785,6 +11822,9 @@ msgstr ""
 msgid "OVERWRITE"
 msgstr ""
 
+msgid "Observation count"
+msgstr ""
+
 msgid "October"
 msgstr ""
 
@@ -12011,6 +12051,15 @@ msgstr ""
 msgid "Optional CA_BUNDLE contents to validate HTTPS requests. Only available on certain database engines."
 msgstr ""
 
+msgid "Optional column holding an array of outlier values, such as a JSON array or a database array."
+msgstr ""
+
+msgid "Optional column holding the mean, shown in the tooltip."
+msgstr ""
+
+msgid "Optional column holding the number of observations, shown in the tooltip."
+msgstr ""
+
 msgid "Optional custom color for each range band, e.g. to match a brand palette. Bands left unset use the default shading."
 msgstr ""
 
@@ -12124,6 +12173,9 @@ msgid "Outer Radius"
 msgstr ""
 
 msgid "Outer edge of Pie chart"
+msgstr ""
+
+msgid "Outliers"
 msgstr ""
 
 msgid "Outside End"
@@ -12729,6 +12781,9 @@ msgid "Pre-filter available values"
 msgstr ""
 
 msgid "Pre-filter is required"
+msgstr ""
+
+msgid "Precomputed"
 msgstr ""
 
 msgid "Predictive"
@@ -15899,6 +15954,9 @@ msgid "State"
 msgstr ""
 
 msgid "Statistical"
+msgstr ""
+
+msgid "Statistics source"
 msgstr ""
 
 msgid "Stats"
@@ -19558,6 +19616,9 @@ msgid "Upper bound of the color scale. When both start and end are set, the lege
 msgstr ""
 
 msgid "Upper threshold must be greater than lower threshold"
+msgstr ""
+
+msgid "Upper whisker"
 msgstr ""
 
 msgid "Usage"
