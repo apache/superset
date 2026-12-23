@@ -1378,7 +1378,10 @@ def datetime_eval(datetime_expression: str | None = None) -> datetime | None:
             # e.g. LASTDAY(..., week) at datetime.max: the result is not
             # representable, which is a bad expression, not a server error.
             raise DateArithmeticOutOfRangeError(
-                _("Date arithmetic out of range")
+                _(
+                    "Date arithmetic out of range: %(phrase)s",
+                    phrase=datetime_expression,
+                )
             ) from ex
         except RecursionError as ex:
             # The expression grammar recurses once per nesting level, so a

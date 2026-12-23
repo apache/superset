@@ -190,9 +190,11 @@ def _currency_excel_format(number_body: str, currency: Mapping[str, Any] | None)
         return number_body
     symbol = _CURRENCY_EXCEL_SYMBOL.get(code, code)
     quoted = f'"{symbol}"'
+    # Excel formats negatives with the section after ";", so each one needs it
+    sections = number_body.split(";")
     if str(currency.get("symbolPosition") or "prefix").lower() == "suffix":
-        return f"{number_body}{quoted}"
-    return f"{quoted}{number_body}"
+        return ";".join(f"{section}{quoted}" for section in sections)
+    return ";".join(f"{quoted}{section}" for section in sections)
 
 
 def attach_datasource_formats(
