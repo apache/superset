@@ -34,15 +34,17 @@ import pandas as pd
 import pytest
 from fastmcp import Client, FastMCP
 from fastmcp.exceptions import ToolError
-from jinja2.exceptions import TemplateSyntaxError
+from jinja2.exceptions import TemplateSyntaxError, UndefinedError
 from superset_core.queries.types import QueryResult, QueryStatus, StatementResult
 
 from superset.errors import ErrorLevel, SupersetError, SupersetErrorType
 from superset.exceptions import (
     SupersetParseError,
     SupersetSecurityException,
+    SupersetTemplateEngineException,
     SupersetTemplateException,
 )
+from superset.jinja_context import UndefinedTemplateFunctionException
 from superset.mcp_service.app import mcp
 from superset.mcp_service.sql_lab.schemas import ColumnInfo
 from superset.mcp_service.utils.serialization import BINARY_PREFIX
@@ -546,22 +548,83 @@ class TestExecuteSql:
     @patch("superset.security_manager", new_callable=MagicMock)
     @patch("superset.db")
     @pytest.mark.asyncio
+    async def test_execute_sql_parse_error_keeps_invalid_sql_response(
+        self, mock_db, mock_security_manager, mcp_server
+    ):
+        """SQL the access check cannot parse is reported as invalid SQL, with
+        the generic text and without the parser's own message."""
+        mock_database = _mock_database()
+        mock_db.session.query.return_value.filter_by.return_value.first.return_value = (
+            mock_database
+        )
+        mock_security_manager.raise_for_access.side_effect = SupersetParseError(
+            "SELECT", "postgresql", message="cannot parse"
+        )
+
+        request = {"database_id": 1, "sql": "SELECT FROM WHERE", "limit": 10}
+
+        async with Client(mcp_server) as client:
+            result = await client.call_tool("execute_sql", {"request": request})
+            data = result.structured_content
+            assert data["success"] is False
+            assert data["error_type"] == SupersetErrorType.INVALID_SQL_ERROR.value
+            assert data["error"] == (
+                "SQL could not be parsed for security validation. "
+                "Please check your SQL syntax and try again."
+            )
+
+        mock_database.execute.assert_not_called()
+
+    @patch("superset.security_manager", new_callable=MagicMock)
+    @patch("superset.db")
+    @pytest.mark.asyncio
+    async def test_execute_sql_template_error_returns_its_message(
+        self, mock_db, mock_security_manager, mcp_server
+    ):
+        """A template error raised while rendering (by a macro such as
+        ``metric()``, or by an expression given the wrong kind of value) is
+        answered with its own message, as SQL Lab answers it, and the query
+        does not run."""
+        mock_database = _mock_database()
+        mock_db.session.query.return_value.filter_by.return_value.first.return_value = (
+            mock_database
+        )
+        mock_security_manager.raise_for_access.side_effect = SupersetTemplateException(
+            "Please specify the Dataset ID"
+        )
+
+        request = {"database_id": 1, "sql": "SELECT 1", "limit": 10}
+
+        async with Client(mcp_server) as client:
+            result = await client.call_tool("execute_sql", {"request": request})
+            data = result.structured_content
+            assert data["success"] is False
+            assert data["error"] == "Please specify the Dataset ID"
+            assert (
+                data["error_type"]
+                == SupersetErrorType.INVALID_TEMPLATE_PARAMS_ERROR.value
+            )
+
+        mock_database.execute.assert_not_called()
+
+    @patch("superset.security_manager", new_callable=MagicMock)
+    @patch("superset.db")
+    @pytest.mark.asyncio
     @pytest.mark.parametrize(
         "side_effect",
         [
             TemplateSyntaxError("unexpected end of template", 1),
-            # raised by macros such as ``metric()`` while rendering; a
-            # SupersetException rather than a jinja2 one, so it needs
-            # catching separately to avoid surfacing as a crash
-            SupersetTemplateException("Please specify the Dataset ID"),
-            SupersetParseError("SELECT", "postgresql", message="cannot parse"),
+            UndefinedError("'secret_internal_name' is undefined"),
+            # SQL Lab does not return this one's message either: it runs the
+            # unrendered SQL instead, which this tool has not authorized
+            UndefinedTemplateFunctionException("'my_macro' is undefined"),
         ],
     )
-    async def test_execute_sql_malformed_template(
+    async def test_execute_sql_jinja_error_returns_malformed_template_message(
         self, mock_db, mock_security_manager, mcp_server, side_effect
     ):
-        """Malformed Jinja is reported as invalid SQL, not as a crash: the
-        access check renders the template, so it fails there first."""
+        """A jinja2 error gets the same fixed message SQL Lab gives it, not
+        jinja2's own text, and the query does not run."""
         mock_database = _mock_database()
         mock_db.session.query.return_value.filter_by.return_value.first.return_value = (
             mock_database
@@ -578,7 +641,47 @@ class TestExecuteSql:
             result = await client.call_tool("execute_sql", {"request": request})
             data = result.structured_content
             assert data["success"] is False
-            assert data["error_type"] == SupersetErrorType.INVALID_SQL_ERROR.value
+            assert data["error"].startswith(
+                "The query contains one or more malformed template parameters."
+            )
+            assert "undefined" not in data["error"]
+            assert "unexpected end" not in data["error"]
+            assert (
+                data["error_type"]
+                == SupersetErrorType.INVALID_TEMPLATE_PARAMS_ERROR.value
+            )
+
+        mock_database.execute.assert_not_called()
+
+    @patch("superset.security_manager", new_callable=MagicMock)
+    @patch("superset.db")
+    @pytest.mark.asyncio
+    async def test_execute_sql_template_engine_failure_omits_details(
+        self, mock_db, mock_security_manager, mcp_server
+    ):
+        """A failure inside the template engine is the server's, so the
+        response says so without the engine's message, and the query does not
+        run."""
+        mock_database = _mock_database()
+        mock_db.session.query.return_value.filter_by.return_value.first.return_value = (
+            mock_database
+        )
+        mock_security_manager.raise_for_access.side_effect = (
+            SupersetTemplateEngineException(
+                "Internal Jinja2 template error (RuntimeError): /srv/app/x.py"
+            )
+        )
+
+        request = {"database_id": 1, "sql": "SELECT {{ 1 }}", "limit": 10}
+
+        async with Client(mcp_server) as client:
+            result = await client.call_tool("execute_sql", {"request": request})
+            data = result.structured_content
+            assert data["success"] is False
+            assert data["error"] == (
+                "The query's template could not be rendered because of a server error."
+            )
+            assert data["error_type"] == SupersetErrorType.GENERIC_BACKEND_ERROR.value
 
         mock_database.execute.assert_not_called()
 
