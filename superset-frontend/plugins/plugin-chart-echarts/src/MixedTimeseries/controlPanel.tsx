@@ -48,6 +48,7 @@ import {
   xAxisLabelRotation,
   xAxisLabelInterval,
   forceMaxInterval,
+  createXAxisContinuousNumericControl,
 } from '../controls';
 
 const {
@@ -384,6 +385,14 @@ const config: ControlPanelConfig = {
         ['x_axis'],
         ['x_axis_time_filter_declined'],
         ['time_grain_sqla'],
+        [
+          createXAxisContinuousNumericControl(controls =>
+            [controls?.seriesType?.value, controls?.seriesTypeB?.value].some(
+              value =>
+                (value ?? seriesType) === EchartsTimeseriesSeriesType.Bar,
+            ),
+          ),
+        ],
       ],
     },
     createQuerySection(t('Query A'), ''),

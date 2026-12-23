@@ -17,6 +17,7 @@
 import re
 from typing import Any, Mapping, Union
 
+from flask_babel import lazy_gettext as _
 from marshmallow import (
     fields,
     post_dump,
@@ -147,6 +148,12 @@ openapi_spec_methods_override = {
 CUSTOM_TIME_PRESET_REGEX = re.compile(
     r"^(Last) [1-9][0-9]{0,3} (second|minute|hour|day|week|month|quarter|year)s?$"
 )
+
+
+def validate_dashboard_title(value: str) -> None:
+    """Reject whitespace-only titles while preserving untitled dashboard support."""
+    if value and not value.replace("\ufeff", "").strip():
+        raise ValidationError([_("Name cannot consist of whitespace only.")])
 
 
 def validate_position_json(value: Union[bytes, bytearray, str]) -> None:
@@ -923,7 +930,7 @@ class DashboardPostSchema(TimeRangeLimitsMixin, BaseDashboardSchema):
     dashboard_title = fields.String(
         metadata={"description": dashboard_title_description},
         allow_none=True,
-        validate=Length(0, 500),
+        validate=[Length(0, 500), validate_dashboard_title],
     )
     slug = fields.String(
         metadata={"description": slug_description},
@@ -970,7 +977,7 @@ class DashboardCopySchema(TimeRangeLimitsMixin, Schema):
     dashboard_title = fields.String(
         metadata={"description": dashboard_title_description},
         allow_none=True,
-        validate=Length(0, 500),
+        validate=[Length(0, 500), validate_dashboard_title],
     )
     css = fields.String(
         metadata={"description": css_description}, validate=validate_css
@@ -1093,6 +1100,8 @@ class TimeRangeAdjustmentsImportErrorSchema(Schema):
 class DashboardPutSchema(
     TimeRangeLimitsMixin, DiscardIsManagedExternallyMixin, BaseDashboardSchema
 ):
+    # Whitespace-only titles are not rejected here, for the same reason as css
+    # below: UpdateDashboardCommand checks the title only when it changes.
     dashboard_title = fields.String(
         metadata={"description": dashboard_title_description},
         allow_none=True,

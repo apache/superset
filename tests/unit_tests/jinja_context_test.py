@@ -2983,6 +2983,26 @@ def test_get_time_filter_deeply_nested_default_raises_template_error() -> None:
             cache.get_time_filter(default=nested)
 
 
+def test_get_time_filter_unparseable_default_raises_template_error() -> None:
+    """
+    A ``default`` the date parser cannot read raises ``TimeRangeParseFailError``;
+    it must surface as a handled ``SupersetTemplateException``, not escape the
+    render as a 500.
+    """
+    database = Database(database_name="my_database", sqlalchemy_uri="sqlite://")
+    table = SqlaTable(
+        table_name="my_dataset",
+        columns=[TableColumn(column_name="dt", is_dttm=1, type="DATE")],
+        main_dttm_col="dt",
+        database=database,
+    )
+
+    with current_app.test_request_context(json={"queries": None}):
+        cache = ExtraCache(database=database, table=table)
+        with pytest.raises(SupersetTemplateException, match="Cannot parse time"):
+            cache.get_time_filter(default="not a date : also not a date")
+
+
 def test_jinja2_template_syntax_error_handling(mocker: MockerFixture) -> None:
     """Test TemplateSyntaxError handling with proper error message and 422 status"""
     from superset.errors import SupersetErrorType

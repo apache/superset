@@ -7291,3 +7291,52 @@ def test_mapper_reads_the_column_types_the_query_recorded(
         if isinstance(filter_, Filter)
     } == {"ship_date"}
     column_types_read.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "temporal,grains,remedy",
+    [
+        (
+            True,
+            frozenset({Grains.MONTH, Grains.DAY}),
+            "Choose one of: P1D (Day), P1M (Month).",
+        ),
+        (False, frozenset(), "Remove the time grain."),
+    ],
+)
+@pytest.mark.parametrize("explicit_column", [False, True])
+def test_validate_granularity_names_remedy(
+    mocker: MockerFixture,
+    temporal: bool,
+    grains: frozenset[Grain],
+    remedy: str,
+    explicit_column: bool,
+) -> None:
+    """Both chart-data validation refusals reuse the dimension's grain remedy."""
+    dimension: Dimension = Dimension(
+        "event_time",
+        "event_time",
+        pa.timestamp("us") if temporal else pa.string(),
+        "event_time",
+        "Event time",
+        grains,
+    )
+    query: MagicMock = mocker.MagicMock()
+    query.granularity = "event_time"
+    query.columns = (
+        [
+            {
+                "columnType": "BASE_AXIS",
+                "isColumnReference": True,
+                "sqlExpression": "event_time",
+                "timeGrain": "PT1H",
+            }
+        ]
+        if explicit_column
+        else ["event_time"]
+    )
+    query.extras = {} if explicit_column else {"time_grain_sqla": "PT1H"}
+    query.from_dttm = datetime(2026, 1, 1)
+    query.to_dttm = datetime(2026, 2, 1)
+    with pytest.raises(QueryObjectValidationError, match=re.escape(remedy)):
+        _validate_granularity(query, _ViewMetadata(metrics=(), dimensions=(dimension,)))

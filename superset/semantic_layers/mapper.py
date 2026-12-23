@@ -84,6 +84,7 @@ from superset.semantic_layers.capabilities import supported_view_features
 from superset.semantic_layers.dimension_resolution import (
     dimensions_by_name,
     DimensionUsage,
+    grain_remedy,
     GrainSelectionError,
     resolve_dimensions,
     select_dimension,
@@ -2065,7 +2066,8 @@ def _validate_granularity(
         ):
             raise QueryObjectValidationError(
                 "The time grain is not supported for the time column in the "
-                "Semantic View."
+                "Semantic View. "
+                + grain_remedy(all_dimensions[legacy_time_column], grain_requested=True)
             )
         time_grain = None
     if time_grain and (
@@ -2093,7 +2095,8 @@ def _validate_granularity(
         if grain not in supported_time_grains:
             raise QueryObjectValidationError(
                 "The time grain is not supported for the time column in the "
-                "Semantic View."
+                "Semantic View. "
+                + grain_remedy(all_dimensions[time_column], grain_requested=True)
             )
 
 
