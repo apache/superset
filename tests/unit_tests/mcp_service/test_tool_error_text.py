@@ -206,12 +206,12 @@ HOST_MESSAGE_HANDLERS: dict[tuple[str, str, str, int], str] = {
     (
         "chart/tool/get_chart_data.py",
         "_query_context_validation_error",
-        "parameter MarshmallowValidationError",
+        "parameter MarshmallowValidationError | DateArithmeticOutOfRangeError",
         0,
     ): (
         "query-context schema validation, such as the date parser's text "
-        "about an unparsable time range; normalized messages follow the "
-        "guest redaction rule"
+        "about an unparsable or out-of-range time range; it follows the "
+        "guest redaction rule and the message budget"
     ),
     (
         "dataset/tool/query_dataset.py",
@@ -220,7 +220,8 @@ HOST_MESSAGE_HANDLERS: dict[tuple[str, str, str, int], str] = {
         0,
     ): (
         "the date parser's text about the caller's unparsable time range; "
-        "normalized messages follow the guest redaction rule"
+        "normalized messages follow the guest redaction rule and the message "
+        "budget"
     ),
     (
         "chart/validation/dataset_validator.py",
