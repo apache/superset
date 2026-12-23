@@ -83,6 +83,14 @@ class QueryContext:
     # QueryContextProcessor.get_cache_timeout). Never set on the synchronous path.
     is_async_execution: bool = False
 
+    # Whether the run checks for a recorded Stop before and between its
+    # statements (see superset.tasks.query_cancel). Explore's Stop button needs
+    # those checkpoints; dashboard renders, stopped only when the viewer leaves,
+    # skip them and keep just the cancel handle, which saves the registry round
+    # trips on every chart of every dashboard load. A leave seen after a time
+    # offset or totals statement turns the checks on for the rest of the run.
+    honor_stop_intent: bool = True
+
     cache_values: dict[str, Any]
 
     _processor: QueryContextProcessor
@@ -103,6 +111,7 @@ class QueryContext:
         client_id: str | None = None,
         custom_cache_timeout: int | None = None,
         cache_values: dict[str, Any],
+        honor_stop_intent: bool = True,
     ) -> None:
         self.datasource = datasource
         self.slice_ = slice_
@@ -113,6 +122,7 @@ class QueryContext:
         self.force = force
         self.force_nonce = force_nonce
         self.client_id = client_id
+        self.honor_stop_intent = honor_stop_intent
         self.custom_cache_timeout = custom_cache_timeout
         self.cache_values = cache_values
         # The dashboard and chart a server-side caller names for the time range

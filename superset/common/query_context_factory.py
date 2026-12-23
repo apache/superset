@@ -44,6 +44,7 @@ from superset.extensions import security_manager
 from superset.models.slice import Slice
 from superset.security.manager import STOCK_RAISE_FOR_ACCESS
 from superset.superset_typing import Column
+from superset.tasks.query_cancel import supports_chart_query_cancel
 from superset.utils.core import (
     chart_scopes_x_axis,
     DatasourceDict,
@@ -81,10 +82,18 @@ def _is_unbounded(value: object) -> bool:
 class QueryContextFactory:  # pylint: disable=too-few-public-methods
     _query_object_factory: QueryObjectFactory
     _authorize_semantic_before_metadata: bool
+    _dashboard_render: bool
 
-    def __init__(self, authorize_semantic_before_metadata: bool = False) -> None:
+    def __init__(
+        self,
+        authorize_semantic_before_metadata: bool = False,
+        dashboard_render: bool = False,
+    ) -> None:
         self._query_object_factory = create_query_object_factory()
         self._authorize_semantic_before_metadata = authorize_semantic_before_metadata
+        # Whether the context renders a chart on a dashboard, as opposed to
+        # Explore; decides where the run's cancel bookkeeping is kept.
+        self._dashboard_render = dashboard_render
 
     def create(  # pylint: disable=too-many-arguments
         self,
@@ -230,12 +239,30 @@ class QueryContextFactory:  # pylint: disable=too-few-public-methods
             result_format=result_format,
             force=force,
             force_nonce=force_nonce,
-            client_id=client_id,
+            client_id=self._cancel_client_id(client_id, datasource_model_instance),
             custom_cache_timeout=custom_cache_timeout,
             cache_values=cache_values,
+            honor_stop_intent=not self._dashboard_render,
         )
         query_context.chart_has_base_axis = chart_has_base_axis
         return query_context
+
+    def _cancel_client_id(
+        self, client_id: str | None, datasource: Explorable | None
+    ) -> str | None:
+        """The run's ``client_id``, kept only where its cancel bookkeeping pays.
+
+        The id makes every statement of the run check the cancel registry
+        (see ``superset.tasks.query_cancel``). Explore keeps it on every engine:
+        its Stop skips the statements a run has not started yet even when the
+        engine cannot kill the one executing. Dashboard renders, far more
+        numerous and stopped only when the viewer leaves, keep it only on
+        engines that can cancel a running query.
+        """
+        if not client_id or not self._dashboard_render:
+            return client_id
+        database = getattr(datasource, "database", None)
+        return client_id if supports_chart_query_cancel(database) else None
 
     def _convert_to_model(self, datasource: DatasourceDict) -> Explorable:
         return DatasourceDAO.get_datasource(
