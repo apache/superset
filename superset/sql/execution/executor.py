@@ -1504,7 +1504,7 @@ class SQLExecutor:
 
         from superset.jinja_context import get_template_processor
 
-        tp = get_template_processor(database=self.database)
+        tp = get_template_processor(self.database)
         tp.set_default_location(opts.catalog, opts.schema)
         try:
             return tp.process_template(sql, **opts.template_params)
