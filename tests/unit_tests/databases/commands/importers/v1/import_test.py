@@ -643,7 +643,7 @@ def test_sync_permissions_best_effort_recovers_session_after_dbapi_error(
     session: Session,
 ) -> None:
     """
-    Regression for SUPERSET-PYTHON-1EXP: when ``add_permissions()`` raises a
+    Regression: when ``add_permissions()`` raises a
     mapped ``DBAPIError`` (eg an ``IntegrityError`` from a duplicate
     ``ab_view_menu``/``ab_permission`` row, such as a re-import after a
     prior partial failure), the session's pending flush is left in a failed
@@ -651,7 +651,8 @@ def test_sync_permissions_best_effort_recovers_session_after_dbapi_error(
     message used to trigger an autoflush of that still-broken state, raising
     a second, uncaught ``IntegrityError``/``PendingRollbackError`` that
     escaped the handler and failed the whole import over an error that was
-    already supposed to be tolerated. The handler must roll back first.
+    already supposed to be tolerated. The permission writes are scoped to a
+    savepoint so the imported database row survives the tolerated failure.
     """
     from superset.commands.database.importers.v1.utils import (
         _sync_permissions_best_effort,
@@ -682,7 +683,8 @@ def test_sync_permissions_best_effort_recovers_session_after_dbapi_error(
     # session is still broken.
     _sync_permissions_best_effort(database)
 
-    # The session must be usable afterwards instead of permanently wedged.
+    # The session must be usable afterwards and the imported database row
+    # (flushed before the permission sync) must not be discarded.
     assert db.session.query(Database).filter_by(id=database.id).one().database_name == (
         "my_database"
     )
