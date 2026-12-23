@@ -1326,8 +1326,65 @@ test.each([
 );
 
 test.each([
-  ['keeps a non-empty restored range', [2020, null], [2020, null]],
-  ['clears a range that is already empty', [null, null], [null, null]],
+  [
+    'known limit: two inclusive bounds lose the first one',
+    '(year:(gte:2020,lte:2024))',
+    [2020, null],
+    '(year:(lte:2024))',
+    [null, 2024],
+  ],
+  [
+    'known limit: a strict second bound clears the first one',
+    '(year:(gte:2020,lt:2024))',
+    [2020, null],
+    '(year:(lt:2024))',
+    [null, null],
+  ],
+  [
+    'between survives, since nothing is left in the URL',
+    '(year:(between:!(2020,2024)))',
+    [2020, 2024],
+    '',
+    [2020, 2024],
+  ],
+])(
+  'a range written in the URL, then reloaded: %s',
+  (_, url, loaded, rewrittenUrl, reloaded) => {
+    const firstLoad = injectRisonFiltersIntelligently(
+      parseRisonFilters(url),
+      mockNativeFilters,
+      mockDataMask,
+    );
+    expect(firstLoad.updatedDataMask.filter_2.filterState?.value).toEqual(
+      loaded,
+    );
+    const rewritten = risonFiltersToString(firstLoad.unmatchedFilters);
+    expect(rewritten).toBe(rewrittenUrl);
+
+    const reload = injectRisonFiltersIntelligently(
+      parseRisonFilters(rewritten),
+      mockNativeFilters,
+      firstLoad.updatedDataMask,
+    );
+    expect(reload.updatedDataMask.filter_2.filterState?.value).toEqual(
+      reloaded,
+    );
+  },
+);
+
+const yearClause = { filters: [{ col: 'year', op: '>=' as const, val: 2020 }] };
+
+test.each([
+  [
+    'keeps a non-empty restored range',
+    [2020, null],
+    { filterState: { value: [2020, null] }, extraFormData: yearClause },
+  ],
+  [
+    'clears a range that is already empty',
+    [null, null],
+    { filterState: { value: [null, null] }, extraFormData: {} },
+  ],
 ])('a later-target clause on a range filter %s', (_, restored, expected) => {
   const result = injectRisonFiltersIntelligently(
     parseRisonFilters('(nation:(gte:5))'),
@@ -1336,7 +1393,7 @@ test.each([
       shared: {
         id: 'shared',
         filterState: { value: restored },
-        extraFormData: {},
+        extraFormData: yearClause,
         ownState: {},
       },
     },
@@ -1345,5 +1402,7 @@ test.each([
   expect(result.unmatchedFilters).toEqual([
     { subject: 'Nation', operator: '>=', comparator: 5 },
   ]);
-  expect(result.updatedDataMask.shared.filterState?.value).toEqual(expected);
+  expect(result.updatedDataMask.shared).toEqual(
+    expect.objectContaining(expected),
+  );
 });
