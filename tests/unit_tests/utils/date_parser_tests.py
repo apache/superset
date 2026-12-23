@@ -1549,3 +1549,12 @@ def test_reference_now_replaces_the_server_clock() -> None:
         datetime(2026, 7, 2),
         datetime(2026, 7, 3),
     )
+
+
+@freezegun.freeze_time("2026-07-02T00:30:00")
+def test_reference_now_none_restores_the_server_clock() -> None:
+    """An inner ``reference_now(None)`` reads the server clock, then gives back."""
+    with reference_now(datetime(2026, 7, 1, 19, 30)):
+        with reference_now(None):
+            assert parse_human_datetime("now") == datetime(2026, 7, 2, 0, 30)
+        assert parse_human_datetime("now") == datetime(2026, 7, 1, 19, 30)

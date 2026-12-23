@@ -18,6 +18,7 @@
 
 from __future__ import annotations
 
+import logging
 import sqlite3
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -839,3 +840,13 @@ def test_is_date_only_column(column: object, expected: bool) -> None:
     datasource.get_column = lambda name: column if name == "day" else None
 
     assert ExploreMixin._is_date_only_column(datasource, "day") is expected
+
+
+def test_an_unreadable_zone_name_is_logged(caplog: pytest.LogCaptureFixture) -> None:
+    """A tz database directory reads as no zone, with a warning to find it by."""
+    from superset.utils.dates import get_zone
+
+    with caplog.at_level(logging.WARNING, logger="superset.utils.dates"):
+        assert get_zone("America") is None
+
+    assert "Time zone 'America' could not be read" in caplog.text
