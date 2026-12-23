@@ -55,6 +55,11 @@ _T = TypeVar("_T")
 _CUSTOMER_CAUSED_DB_ERROR_PATTERNS = (
     re.compile(r"account is suspended", re.IGNORECASE),
     re.compile(r"lack of payment", re.IGNORECASE),
+    # Statement/warehouse timeouts and cancellations are query-execution
+    # outcomes (data size, warehouse sizing, user cancellation), not bugs.
+    re.compile(r"statement or warehouse timeout", re.IGNORECASE),
+    re.compile(r"statement reached its statement timeout", re.IGNORECASE),
+    re.compile(r"sql execution canceled", re.IGNORECASE),
 )
 
 
