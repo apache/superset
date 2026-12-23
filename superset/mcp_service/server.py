@@ -36,7 +36,10 @@ from pydantic.fields import FieldInfo
 from starlette.requests import ClientDisconnect
 
 from superset.mcp_service.app import init_fastmcp_server
-from superset.mcp_service.jwt_verifier import BrowserHelloMiddleware
+from superset.mcp_service.jwt_verifier import (
+    BrowserHelloMiddleware,
+    TrailingSlashMiddleware,
+)
 from superset.mcp_service.mcp_config import (
     MCP_NATIVE_TOOL_LIST_CONFIG,
     MCP_STATELESS_HTTP,
@@ -1080,11 +1083,12 @@ def _build_starlette_middleware(
         mcp_hello_page = None
     page_config: dict[str, Any] = {**base_page_config, **(mcp_hello_page or {})}
     return [
+        StarletteMiddleware(TrailingSlashMiddleware),
         StarletteMiddleware(
             BrowserHelloMiddleware,
             auth_enabled=auth_enabled,
             page_config=page_config,
-        )
+        ),
     ]
 
 

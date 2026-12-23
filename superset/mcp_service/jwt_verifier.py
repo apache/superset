@@ -341,6 +341,49 @@ class BrowserHelloMiddleware(BaseHTTPMiddleware):
         return await call_next(request)
 
 
+class TrailingSlashMiddleware:
+    """Serve ``/mcp/`` as ``/mcp`` and never answer with a slash redirect.
+
+    FastMCP registers the streamable-HTTP endpoint at ``/mcp`` only. Starlette's
+    router answers any slash variant of a route with a 307 whose ``Location``
+    is built from the request's ``Host`` header. Behind an ingress or gateway
+    that header names the upstream (in-cluster) service, so the redirect both
+    discloses the internal host and sends MCP clients configured with a
+    trailing slash to an address they cannot reach. Uvicorn's proxy-header
+    support rewrites only the scheme and client address, never the host, so
+    this cannot be fixed by server flags.
+
+    This middleware rewrites a request for the MCP endpoint with a trailing
+    slash to the canonical path before routing, so both forms are served
+    directly, and turns off the router's slash redirects so other routes
+    (``/health/`` and the like) return 404 instead of a redirect.
+    """
+
+    def __init__(self, app: Any, mcp_path: str | None = None) -> None:
+        self.app = app
+        self._mcp_path = _normalize_path(
+            mcp_path or fastmcp.settings.streamable_http_path
+        )
+
+    async def __call__(self, scope: Any, receive: Any, send: Any) -> None:
+        if scope["type"] == "http":
+            router = getattr(scope.get("app"), "router", None)
+            if router is not None and getattr(router, "redirect_slashes", False):
+                router.redirect_slashes = False
+
+            route_path = get_route_path(scope)
+            if (
+                route_path != self._mcp_path
+                and _normalize_path(route_path) == self._mcp_path
+            ):
+                scope = dict(scope)
+                scope["path"] = scope["path"].rstrip("/")
+                raw_path = scope.get("raw_path")
+                if isinstance(raw_path, bytes):
+                    scope["raw_path"] = raw_path.rstrip(b"/")
+        await self.app(scope, receive, send)
+
+
 def _normalize_path(path: str) -> str:
     """Compare paths regardless of a trailing slash (``/mcp`` == ``/mcp/``)."""
     return path.rstrip("/") or "/"
