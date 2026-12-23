@@ -857,6 +857,66 @@ test('Clear All + Apply only dispatches for filters present in dataMask', async 
   updateDataMaskSpy.mockRestore();
 });
 
+test('a viewer can restore the selected default and apply it separately', async () => {
+  const id = 'NATIVE_FILTER-restore';
+  const defaultDataMask = {
+    filterState: { value: ['East'] },
+    extraFormData: {
+      filters: [{ col: 'test_column', op: 'IN', val: ['East'] }],
+    },
+  };
+  const filter = createFilter({
+    id,
+    defaultDataMask,
+    targets: [{ datasetId: 7, column: { name: 'test_column' } }],
+    chartsInScope: [18],
+  });
+  const state = createStateWithFilter(
+    filter,
+    createDataMask(id, ['East'], defaultDataMask.extraFormData),
+    { dash_edit_perm: false },
+  );
+  fetchMock.post(
+    'glob:*/api/v1/chart/data',
+    {
+      result: [
+        {
+          data: [{ test_column: 'East' }],
+          colnames: ['test_column'],
+          coltypes: [1],
+        },
+      ],
+    },
+    { name: 'restore-chart-data' },
+  );
+  const store: Store = createStore(state, reducerIndex);
+  const appliedMask = () => (store.getState() as RootState).dataMask[id];
+  renderFilterBar(createOpenedBarProps(), undefined, store);
+  await act(async () => {
+    jest.advanceTimersByTime(1000);
+  });
+  expect(await screen.findByTitle('East')).toBeVisible();
+
+  const apply = screen.getByTestId(getTestId('apply-button'));
+  await userEvent.click(screen.getByTestId(getTestId('clear-button')));
+  await userEvent.click(apply);
+  await waitFor(() => expect(appliedMask().filterState?.value).toBeNull());
+  expect(screen.queryByTitle('East')).not.toBeInTheDocument();
+
+  await userEvent.click(screen.getByTestId('filterbar-orientation-icon'));
+  expect(screen.getAllByRole('menuitem')).toHaveLength(1);
+  await userEvent.click(
+    screen.getByRole('menuitem', { name: 'Restore default values' }),
+  );
+  expect(await screen.findByTitle('East')).toBeVisible();
+  expect(apply).toBeEnabled();
+  expect(appliedMask().filterState?.value).toBeNull();
+
+  await userEvent.click(apply);
+  await waitFor(() => expect(appliedMask()).toMatchObject(defaultDataMask));
+  fetchMock.removeRoute('restore-chart-data');
+});
+
 test('Clear All in horizontal bar does not re-apply default values', async () => {
   fetchMock.post(
     'glob:*/api/v1/chart/data',
@@ -5608,3 +5668,34 @@ test.each([true, false])(
     }
   },
 );
+
+test('Restore default values puts a requiredFirst filter back on its first value', async () => {
+  // The saved default of a "Select first filter value by default" filter has
+  // no value, so the first option is what there is to restore.
+  const { appliedValue } = await renderRequiredFirstFilter();
+  await waitFor(() => expect(appliedValue()).toEqual(['2026-12-08']));
+  // Queried each time: the button is remounted when its tooltip changes.
+  const apply = () => screen.getByTestId(getTestId('apply-button'));
+
+  await userEvent.click(screen.getByRole('combobox'));
+  await userEvent.click(
+    await screen.findByRole('option', { name: '2026-12-07' }),
+  );
+  await waitFor(() => expect(apply()).toBeEnabled());
+  await userEvent.click(apply());
+  await waitFor(() => expect(appliedValue()).toEqual(['2026-12-07']));
+
+  await userEvent.click(screen.getByTestId('filterbar-orientation-icon'));
+  await userEvent.click(
+    screen.getByRole('menuitem', { name: 'Restore default values' }),
+  );
+  await act(async () => {
+    jest.advanceTimersByTime(1000);
+  });
+  await waitFor(() => expect(apply()).toBeEnabled());
+  expect(appliedValue()).toEqual(['2026-12-07']);
+
+  await userEvent.click(apply());
+  await waitFor(() => expect(appliedValue()).toEqual(['2026-12-08']));
+  fetchMock.removeRoute('required-first-reset-chart-data');
+});
