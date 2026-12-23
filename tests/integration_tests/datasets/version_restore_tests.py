@@ -565,7 +565,9 @@ class TestDatasetRestoreApi(SupersetTestCase):
             self.login(ADMIN_USERNAME)
             rv = self._restore(str(first_uuid), target_uuid)
             assert rv.status_code == 422, rv.data
-            assert b"another active dataset" in rv.data
+            assert (
+                b"another dataset already references the same physical table" in rv.data
+            )
 
             db.session.expire_all()
             first = db.session.query(SqlaTable).filter(SqlaTable.id == first_id).one()
@@ -645,7 +647,9 @@ class TestDatasetRestoreApi(SupersetTestCase):
             self.login(ADMIN_USERNAME)
             rv = self._restore(str(first_uuid), target_uuid)
             assert rv.status_code == 422, rv.data
-            assert b"another active dataset" in rv.data
+            assert (
+                b"another dataset already references the same physical table" in rv.data
+            )
 
             db.session.expire_all()
             first = db.session.query(SqlaTable).filter(SqlaTable.id == first_id).one()
