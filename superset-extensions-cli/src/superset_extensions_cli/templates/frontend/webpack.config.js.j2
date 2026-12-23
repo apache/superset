@@ -1,7 +1,6 @@
 const path = require("path");
 const { ModuleFederationPlugin } = require("webpack").container;
 const packageConfig = require("./package");
-const extensionConfig = require("../extension.json");
 
 module.exports = (env, argv) => {
   const isProd = argv.mode === "production";
@@ -20,7 +19,9 @@ module.exports = (env, argv) => {
       filename: isProd ? undefined : "[name].[contenthash].js",
       chunkFilename: "[name].[contenthash].js",
       path: path.resolve(__dirname, "dist"),
-      publicPath: `/api/v1/extensions/${extensionConfig.publisher}/${extensionConfig.name}/`,
+      // Chunks load from wherever the host loaded remoteEntry from, so the
+      // extension also works when Superset is served under a subpath.
+      publicPath: "auto",
     },
     resolve: {
       extensions: [".ts", ".tsx", ".js", ".jsx"],
