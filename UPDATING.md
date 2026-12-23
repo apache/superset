@@ -29,6 +29,10 @@ assists people when migrating to a new version.
   existing Table chart. Existing charts aren't changed, and the legacy
   Table chart stays available. To hide Table V2 again, set
   `FEATURE_FLAGS = {"AG_GRID_TABLE_ENABLED": False}` in `superset_config.py`.
+  Turning the flag off also unregisters the chart, so saved Table V2 charts
+  stop rendering. `superset migrate-viz downgrade --viz_type table` restores
+  charts that were converted with `migrate-viz upgrade`, but charts created as
+  Table V2 have no backup and can't be converted back that way.
   Importing a `table` chart (a dashboard or chart bundle, or
   `superset load-examples`) now keeps it a `table` chart whatever the flag is
   set to. Before, deployments that had turned the flag on got imported `table`
