@@ -236,6 +236,29 @@ test('mixed currencies share a neutral axis but preserve each series tooltip', (
   ).toEqual(['$ 1,200,000.00', '1,200,000.00 €']);
 });
 
+test.each(['boxplot', 'candlestick'])(
+  'a %s on the same value axis keeps the axis neutral',
+  type => {
+    const option = withNumberFormats(
+      { ...rawOption, series: [rawOption.series[0], { type, data: [[1, 2]] }] },
+      [usd, undefined],
+    );
+    expect(
+      ((option.yAxis as Rec).axisLabel as { formatter: Fn }).formatter(1200000),
+    ).toBe('1.2M');
+  },
+);
+
+test('a series off the grid, such as a pie, leaves the axis format alone', () => {
+  const option = withNumberFormats(
+    { ...rawOption, series: [rawOption.series[0], { type: 'pie', data: [1] }] },
+    [usd, undefined],
+  );
+  expect(
+    ((option.yAxis as Rec).axisLabel as { formatter: Fn }).formatter(1200000),
+  ).toBe('$ 1,200,000.00');
+});
+
 test('author templates and explicit functions do not inherit symbols or precision', () => {
   const option = withNumberFormats(
     {
