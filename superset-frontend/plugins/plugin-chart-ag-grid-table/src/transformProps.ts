@@ -25,7 +25,6 @@ import {
   DataRecord,
   ensureIsArray,
   extractTimegrain,
-  isAdhocColumn,
   getMetricLabel,
   getNumberFormatter,
   getTimeFormatter,
@@ -52,6 +51,7 @@ import {
   resolveHeaderGroups,
   toTotalsAggregate,
 } from '@superset-ui/chart-controls';
+import getColumnLabelToNameMap from './utils/getColumnLabelToNameMap';
 import isEqualColumns from './utils/isEqualColumns';
 import { BASIC_COLOR_FORMATTERS_ROW_KEY } from './consts';
 import { getPercentWindowRowLimit } from './buildQuery';
@@ -425,6 +425,7 @@ const processColumns = memoizePerChart(function processColumns(
       col.filterable,
     ]),
   );
+  const columnLabelToNameMap = getColumnLabelToNameMap(props.rawFormData);
   const {
     data: records,
     colnames,
@@ -543,7 +544,10 @@ const processColumns = memoizePerChart(function processColumns(
         config,
         description,
         currencyCodeColumn,
-        isFilterable: filterableByColumnName.get(key),
+        // A renamed adhoc column follows the dataset column it selects.
+        isFilterable: filterableByColumnName.get(
+          columnLabelToNameMap[key] ?? key,
+        ),
       };
     })
     .sort((a, b) => {
@@ -890,17 +894,7 @@ const transformProps = (
       : totalQuery?.data[0]
     : undefined;
 
-  // Map custom labels of adhoc (custom SQL) columns back to their SQL
-  // expression. Query results are keyed by the label, but a cross-filter has
-  // to name the expression for the receiving chart to be able to apply it.
-  const columnLabelToNameMap: Record<string, string> = {};
-  ensureIsArray(
-    queryMode === QueryMode.Raw ? formData.all_columns : formData.groupby,
-  ).forEach(col => {
-    if (isAdhocColumn(col) && col.label && col.label !== col.sqlExpression) {
-      columnLabelToNameMap[col.label] = col.sqlExpression;
-    }
-  });
+  const columnLabelToNameMap = getColumnLabelToNameMap(formData);
 
   // Map saved metric/calculated column labels to their SQL expressions for filter resolution
   const metricSqlExpressions: Record<string, string> = {};

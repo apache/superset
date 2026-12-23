@@ -166,6 +166,52 @@ test('clicking a not-filterable column after a filterable one sends nothing', as
   expect(setDataMask).not.toHaveBeenCalled();
 });
 
+test('a renamed adhoc column follows the filterable flag of its dataset column', async () => {
+  const props = {
+    ...adhocLabelProps(9110),
+    datasource: notFilterableProps(9110).datasource,
+  };
+  expect(
+    transformProps(props).columns.find(col => col.key === 'Name_Renamed')
+      ?.isFilterable,
+  ).toBe(false);
+
+  const setDataMask = jest.fn();
+  renderChart(props, setDataMask);
+  await waitFor(() => expect(captured.props?.onCellClicked).toBeDefined());
+
+  captured.props?.onCellClicked(clickEvent('Name_Renamed', 'Michael'));
+  captured.props?.onSelectionChanged(
+    selectionEvent([{ Name_Renamed: 'Michael', sum__num: 2467063 }]),
+  );
+
+  expect(setDataMask).not.toHaveBeenCalled();
+});
+
+test('pointing a renamed adhoc column at another expression updates its filterable flag', () => {
+  const props = {
+    ...adhocLabelProps(9111),
+    datasource: notFilterableProps(9111).datasource,
+  };
+  transformProps(props);
+  const { columns } = transformProps({
+    ...props,
+    rawFormData: {
+      ...props.rawFormData,
+      groupby: [
+        {
+          sqlExpression: 'UPPER(name)',
+          label: 'Name_Renamed',
+          expressionType: 'SQL' as const,
+        },
+      ],
+    },
+  });
+  expect(
+    columns.find(col => col.key === 'Name_Renamed')?.isFilterable,
+  ).toBeUndefined();
+});
+
 test('the context menu offers no cross-filter for a not-filterable column', async () => {
   const onContextMenu = jest.fn();
   renderChart(notFilterableProps(9104), jest.fn(), onContextMenu);

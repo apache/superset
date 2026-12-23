@@ -19,6 +19,7 @@
 import { isEqualArray, stringifyWithBigInt } from '@superset-ui/core';
 import { isEqual } from 'lodash-es';
 import { TableChartProps } from '../types';
+import getColumnLabelToNameMap from './getColumnLabelToNameMap';
 
 const getDescriptions = (props: TableChartProps) => {
   const colnames = props.queriesData?.[0]?.colnames || [];
@@ -108,6 +109,12 @@ export default function isEqualColumns(
     rawColumnConfig:
       stringifyWithBigInt(a.rawFormData?.column_config || null) ===
       stringifyWithBigInt(b.rawFormData?.column_config || null),
+    // Decides which dataset column a renamed adhoc column takes its
+    // filterable flag from.
+    columnLabelToNameMap: isEqual(
+      getColumnLabelToNameMap(a.rawFormData),
+      getColumnLabelToNameMap(b.rawFormData),
+    ),
     descriptions: stringifyWithBigInt(descA) === stringifyWithBigInt(descB),
   };
   return Object.values(checks).every(Boolean);
