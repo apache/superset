@@ -43,6 +43,7 @@ import gaugeBuildQuery from '../../plugins/plugin-chart-echarts/src/Gauge/buildQ
 import histogramBuildQuery from '../../plugins/plugin-chart-echarts/src/Histogram/buildQuery';
 import mixedTimeseriesBuildQuery from '../../plugins/plugin-chart-echarts/src/MixedTimeseries/buildQuery';
 import pieBuildQuery from '../../plugins/plugin-chart-echarts/src/Pie/buildQuery';
+import sankeyBuildQuery from '../../plugins/plugin-chart-echarts/src/Sankey/buildQuery';
 import sunburstBuildQuery from '../../plugins/plugin-chart-echarts/src/Sunburst/buildQuery';
 import timeseriesBuildQuery from '../../plugins/plugin-chart-echarts/src/Timeseries/buildQuery';
 import treemapBuildQuery from '../../plugins/plugin-chart-echarts/src/Treemap/buildQuery';
@@ -452,6 +453,34 @@ export const PARITY_CASES: Record<string, ParityVizEntry> = {
           sort_by_metric: true,
           adhoc_filters: [WHERE_COUNTRY],
           row_limit: 1000,
+          time_range: 'No filter',
+        },
+      },
+    ],
+  },
+  sankey_v2: {
+    buildQuery: sankeyBuildQuery,
+    cases: [
+      {
+        name: 'sorted',
+        formData: {
+          source: 'country',
+          target: 'region',
+          metric: SUM_NUM,
+          sort_by_metric: true,
+          adhoc_filters: [WHERE_COUNTRY],
+          row_limit: 1000,
+          time_range: 'No filter',
+        },
+      },
+      {
+        name: 'unbounded',
+        formData: {
+          source: 'country',
+          target: 'region',
+          metric: COUNT,
+          adhoc_filters: [],
+          row_limit: 0,
           time_range: 'No filter',
         },
       },

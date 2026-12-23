@@ -100,10 +100,6 @@ KNOWN_DIVERGENCES: dict[str, str] = {
     "echarts_timeseries_line/tooltip_metrics": (
         "tooltip-only metrics are not queried (#47097, fix in #47106)"
     ),
-    "echarts_timeseries_line/temporal_range_filter": (
-        "a form-data payload without `time_range` gets `No filter` injected, which "
-        "the server copies over the TEMPORAL_RANGE filter, unbounding the chart"
-    ),
     "gauge_chart/min_max_metrics": (
         "Gauge's `min_metric`/`max_metric` bounds are not queried"
     ),
@@ -119,6 +115,10 @@ def _drop_matching(values: dict[str, Any], defaults: dict[str, Any]) -> None:
 def normalize_query(query: dict[str, Any]) -> dict[str, Any]:
     """Drop values that the backend treats the same as an absent key."""
     normalized = json.loads(json.dumps(query))
+    # ``QueryObject._rename_deprecated_fields`` replaces ``columns`` with a
+    # non-empty legacy ``groupby`` (Sankey's buildQuery still sends one).
+    if groupby := normalized.pop("groupby", None):
+        normalized["columns"] = groupby
     defaults = dict(QUERY_OBJECT_DEFAULTS)
     if any(
         isinstance(flt, dict) and flt.get("op") == "TEMPORAL_RANGE"
