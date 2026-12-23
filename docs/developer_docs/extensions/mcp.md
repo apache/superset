@@ -1001,8 +1001,9 @@ with `symbol` and `symbolPosition`. Symbols can be ISO currency codes such as
 conversion instructions. The `currency` field is omitted when no symbol is
 configured, including empty legacy currency objects. Clients should accept this
 additive optional field. No default currency is inferred from a metric's name
-or numeric datatype. External semantic metrics expose these fields when their
-provider supplies them.
+or numeric datatype. Semantic-view metrics expose `d3format` when their provider
+supplies it; the provider SDK's `Metric` carries no currency, so `currency` is
+omitted for them.
 
 ## Next Steps
 
