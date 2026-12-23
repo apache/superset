@@ -73,7 +73,7 @@ class RestoreDashboardVersionCommand(BaseRestoreVersionCommand):
             # reclaim anything.
             return
         if not DashboardDAO.validate_update_slug_uniqueness(entity.id, snapshot.slug):
-            raise DashboardSlugConflictError()
+            raise DashboardSlugConflictError(snapshot.slug)
 
     def _before_revert(self, entity: Dashboard) -> str | None:
         return entity.json_metadata

@@ -285,6 +285,26 @@ class DatasetLogicalDuplicateError(CommandException):
         "then — before restoring."
     )
 
+    def __init__(self, table_name: str | None = None) -> None:
+        # Name the claimed table when the caller knows it, so the response
+        # says exactly which identity is taken; without one keep the
+        # generic class message.
+        if table_name is not None:
+            super().__init__(
+                _(
+                    "Dataset cannot be restored because table "
+                    "'%(table_name)s' is already in use: another dataset "
+                    "already references the same physical table (same "
+                    "database, catalog, schema, and table name). Rename the "
+                    "duplicate's table, or delete it permanently — an "
+                    "archived dataset still holds its table until then — "
+                    "before restoring.",
+                    table_name=table_name,
+                )
+            )
+            return
+        super().__init__()
+
 
 class DatasetDeleteFailedError(DeleteFailedError):
     message = _("Datasets could not be deleted.")

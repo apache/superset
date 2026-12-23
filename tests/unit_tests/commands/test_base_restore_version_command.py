@@ -321,7 +321,7 @@ def test_restore_checks_no_time_range_limits_while_the_flag_is_off(
 
 
 @pytest.mark.parametrize(
-    "command_cls, module, dao_name, dao_method, claimed",
+    "command_cls, module, dao_name, dao_method, claimed, message_fragment",
     [
         (
             RestoreDashboardVersionCommand,
@@ -329,6 +329,7 @@ def test_restore_checks_no_time_range_limits_while_the_flag_is_off(
             "DashboardDAO",
             "validate_update_slug_uniqueness",
             False,
+            "slug 'claimed-slug' is already in use",
         ),
         (
             RestoreDatasetVersionCommand,
@@ -336,6 +337,7 @@ def test_restore_checks_no_time_range_limits_while_the_flag_is_off(
             "DatasetDAO",
             "validate_update_uniqueness",
             False,
+            "table 'claimed_table' is already in use",
         ),
     ],
     ids=["dashboard", "dataset"],
@@ -346,11 +348,13 @@ def test_validate_snapshot_refuses_claimed_identity(
     dao_name: str,
     dao_method: str,
     claimed: bool,
+    message_fragment: str,
     app_context: None,
 ) -> None:
     """A snapshot whose identity another row has since claimed is refused
     with the command's conflict error — the check must actually run, not
-    merely be skippable."""
+    merely be skippable. The message names the claimed field and value, so
+    the API response tells the user exactly what to rename."""
     snapshot = MagicMock()
     snapshot.slug = "claimed-slug"
     snapshot.database_id = 1
@@ -373,10 +377,26 @@ def test_validate_snapshot_refuses_claimed_identity(
         mock_db.session.get.return_value = MagicMock()
         getattr(mock_dao, dao_method).return_value = claimed
 
-        with pytest.raises(command_cls.conflict_exc):
+        with pytest.raises(command_cls.conflict_exc) as excinfo:
             command_cls(uuid4(), uuid4())._validate_snapshot(entity, snapshot)
 
+        assert message_fragment in str(excinfo.value)
         getattr(mock_dao, dao_method).assert_called_once()
+
+
+def test_identity_conflict_errors_without_a_value_keep_generic_message() -> None:
+    """A missing slug/table name cannot be named in the message, so the
+    conflict errors fall back to their generic wording instead of
+    rendering ``None``."""
+    from superset.commands.dashboard.exceptions import DashboardSlugConflictError
+    from superset.commands.dataset.exceptions import DatasetLogicalDuplicateError
+
+    assert "slug is now used" in str(DashboardSlugConflictError())
+    assert "slug is now used" in str(DashboardSlugConflictError(None))
+    assert "same physical table" in str(DatasetLogicalDuplicateError())
+    assert "same physical table" in str(DatasetLogicalDuplicateError(None))
+    assert "None" not in str(DashboardSlugConflictError(None))
+    assert "None" not in str(DatasetLogicalDuplicateError(None))
 
 
 @pytest.mark.parametrize(

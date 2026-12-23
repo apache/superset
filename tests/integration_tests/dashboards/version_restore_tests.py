@@ -739,7 +739,7 @@ class TestDashboardRestoreApi(SupersetTestCase):
             self.login(ADMIN_USERNAME)
             rv = self._restore(str(first_uuid), target_uuid)
             assert rv.status_code == 422, rv.data
-            assert b"slug is now used by another active dashboard" in rv.data
+            assert f"slug '{original_slug}' is already in use".encode() in rv.data
 
             db.session.expire_all()
             first = db.session.query(Dashboard).filter(Dashboard.id == first_id).one()
