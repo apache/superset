@@ -286,6 +286,16 @@ def test_reformatted_functions_and_predicates_run(engine: Engine) -> None:
         # `STARTING WITH` doesn't
         ("SELECT id FROM pilot_spellings WHERE word STARTING WITH 'al'", [1]),
         ("SELECT id FROM pilot_spellings WHERE word STARTING 'Al'", [2]),
+        ("SELECT id FROM pilot_spellings WHERE word STARTS WITH 'al'", [1]),
+        # a sub-query operand of `MOD` keeps its parentheses
+        (
+            "SELECT MOD((SELECT MAX(id) FROM pilot_spellings), id) "
+            "FROM pilot_spellings",
+            [0, 0, 0, 1],
+        ),
+        # with no value after it, either keyword is a column alias
+        ("SELECT id containing FROM pilot_spellings", [1, 2, 3, 4]),
+        ("SELECT id starting FROM pilot_spellings", [1, 2, 3, 4]),
         (
             "SELECT id FROM pilot_spellings WHERE word NOT STARTING WITH 'al'",
             [2, 3, 4],

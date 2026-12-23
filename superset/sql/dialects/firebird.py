@@ -46,6 +46,9 @@ write in a form Firebird rejects, or can't read at all:
     MOD(x, 3)
     a CONTAINING 'x'
     a STARTING WITH 'x'
+
+Only Firebird's own names are mapped. ``LENGTH``, ``LEN`` and ``SUBSTR`` aren't
+Firebird built-ins, so a call to one of them is written back as typed.
 """
 
 from __future__ import annotations
@@ -70,7 +73,7 @@ class Containing(exp.Expression, exp.Binary, exp.Predicate):
 
 
 class StartingWith(exp.Expression, exp.Binary, exp.Predicate):
-    """``a [NOT] STARTING WITH b``: a case-sensitive prefix match."""
+    """``a [NOT] {STARTING | STARTS} [WITH] b``: a case-sensitive prefix match."""
 
     arg_types = {"this": True, "expression": True, "negate": False}
 
@@ -79,6 +82,7 @@ class StartingWith(exp.Expression, exp.Binary, exp.Predicate):
 PREDICATES: dict[str, type[exp.Binary]] = {
     "CONTAINING": Containing,
     "STARTING": StartingWith,
+    "STARTS": StartingWith,
 }
 
 
@@ -127,6 +131,16 @@ def _first_skip_value(expression: exp.Expr) -> str:
     return exp.paren(expression, copy=True).sql(dialect=Firebird)
 
 
+def _unparenthesized(expression: exp.Expr) -> exp.Expr:
+    """
+    Strip grouping parentheses. A sub-query is left alone: its parentheses are
+    part of its syntax.
+    """
+    while type(expression) is exp.Paren:
+        expression = expression.this
+    return expression
+
+
 def _substring_sql(self: generator.Generator, expression: exp.Substring) -> str:
     """
     Write ``SUBSTRING(a FROM m [FOR n])``, the only form Firebird has. A
@@ -147,8 +161,8 @@ def _mod_sql(self: generator.Generator, expression: exp.Mod) -> str:
     """
     return self.func(
         "MOD",
-        expression.this.unnest(),
-        expression.expression.unnest(),
+        _unparenthesized(expression.this),
+        _unparenthesized(expression.expression),
     )
 
 
@@ -168,6 +182,14 @@ class Firebird(Dialect):
 
     class Parser(parser.Parser):
         """Firebird SQL parser."""
+
+        # not Firebird built-ins: a call to one of these is a function the
+        # database declares itself, and is written back as typed
+        FUNCTIONS = {
+            name: builder
+            for name, builder in parser.Parser.FUNCTIONS.items()
+            if name not in {"LENGTH", "LEN", "SUBSTR"}
+        }
 
         # `FROM t ROWS 10` limits rows; it doesn't alias `t` as "ROWS"
         TABLE_ALIAS_TOKENS = parser.Parser.TABLE_ALIAS_TOKENS - {TokenType.ROWS}
@@ -227,10 +249,12 @@ class Firebird(Dialect):
             parse_is: bool = False,
         ) -> exp.Expr | None:
             """
-            Parse ``a [NOT] CONTAINING b`` and ``a [NOT] STARTING [WITH] b``
-            after the predicates sqlglot knows. Neither keyword has a token
-            type of its own, so they are matched by their text; a quoted
-            identifier spelled the same way is not a keyword.
+            Parse ``a [NOT] CONTAINING b`` and ``a [NOT] {STARTING | STARTS}
+            [WITH] b`` after the predicates sqlglot knows. None of the keywords
+            has a token type of its own, so they are matched by their text; a
+            quoted identifier spelled the same way is not a keyword. Neither
+            is an unquoted one with no value after it: Firebird reads that as
+            a column alias (``SELECT 1 containing FROM t``).
             """
             this = super()._parse_range(this, parse_is=parse_is)
             if this is None:
@@ -253,7 +277,8 @@ class Firebird(Dialect):
                 self._match(TokenType.WITH)
             value = self._parse_bitwise()
             if value is None:
-                self.raise_error(f"Expected a value after {keyword}")
+                self._retreat(index)
+                return this
             return self.expression(
                 predicate(this=this, expression=value, negate=negate or None)
             )
