@@ -41,6 +41,7 @@ from superset.commands.exceptions import (
     ForbiddenError,
     ImportFailedError,
 )
+from superset.databases.error_provenance import is_database_engine_error
 from superset.databases.utils import make_url_safe
 from superset.db_engine_specs.exceptions import SupersetDBAPIError
 from superset.errors import SupersetErrorType
@@ -150,6 +151,17 @@ def _database_error_type(
     except Exception:  # pylint: disable=broad-except
         # A classifier must not replace the import failure with a second error.
         return None
+
+
+def _is_metadata_storage_error(ex: Exception) -> bool:
+    """
+    Recognize a database error raised by Superset's own metadata storage.
+
+    Only the engine of a Database connection marks its errors. Any other
+    SQLAlchemy database error, such as a failed flush of the imported asset, is
+    an unexpected failure and not a problem with the connection being imported.
+    """
+    return isinstance(ex, DBAPIError) and not is_database_engine_error(ex)
 
 
 def _forbidden_message(ex: ForbiddenError) -> str:
@@ -356,7 +368,7 @@ def _asset_error(
 ) -> ImportAssetError:
     """Log the original failure and return only approved text to the client."""
     reference = uuid4().hex
-    recovery = _recovery_message(ex, config)
+    recovery = None if _is_metadata_storage_error(ex) else _recovery_message(ex, config)
     # A driver error classified from a stand-in URI came from the stored
     # connection, which the caller can't inspect or repair. Keep the client
     # text, but mark it server-side so the log level doesn't depend on who
