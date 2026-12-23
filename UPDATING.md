@@ -24,6 +24,12 @@ assists people when migrating to a new version.
 
 ## Next
 
+- [47805](https://github.com/apache/superset/pull/47805): An overwrite import
+  that changes a database's OAuth2 endpoints (authorization request, token
+  request or redirect URI) while leaving the client secret masked is now
+  refused, the same way an edit through the database API is. In the import
+  dialog the client secret is asked for instead. CLI and API imports need a
+  bundle that supplies the client secret again.
 - The `TABLE_V2_TIME_COMPARISON_ENABLED` feature flag is removed. Nothing has read it
   since [#37072](https://github.com/apache/superset/pull/37072) made time comparison
   in the AG Grid table (`ag-grid-table`) available without it. Remove it from `FEATURE_FLAGS` in
