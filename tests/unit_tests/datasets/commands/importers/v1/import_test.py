@@ -1502,7 +1502,7 @@ def test_import_dataset_binding_check_drops_reserved_params(
 ) -> None:
     """
     The import binding check renders with the submitted params minus the names
-    the processor consumes structurally, matching execution.
+    the processor takes as its own keyword arguments, matching execution.
     """
     existing, _ = _existing_dataset(sql="SELECT * FROM {{ t }}")
     binding_checks = _record_binding_checks(mocker)

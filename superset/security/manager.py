@@ -95,6 +95,7 @@ from sqlalchemy import (
     Table as SQLATable,
 )
 from sqlalchemy.engine.base import Connection
+from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import joinedload, object_session
 from sqlalchemy.orm.attributes import set_committed_value
 from sqlalchemy.orm.exc import MultipleResultsFound
@@ -110,6 +111,7 @@ from superset.errors import ErrorLevel, SupersetError, SupersetErrorType
 from superset.exceptions import (
     DatasetInvalidPermissionEvaluationException,
     SemanticViewGuestRLSUnsupportedError,
+    SupersetGenericErrorException,
     SupersetSecurityException,
 )
 from superset.security.guest_token import (
@@ -1694,12 +1696,14 @@ def _collect_stored_orderby_entries(
             freeze_value(entry)
             for entry in stored_chart.params_dict.get("tree_orderby") or []
         )
-    order_desc = stored_chart.params_dict.get("order_desc")
-    # An unsaved order_desc has no single default direction, so allow either.
-    directions = [not order_desc] if isinstance(order_desc, bool) else [True, False]
+    # The frontend fills a missing ``order_desc`` with its control default
+    # (descending) before building the query, for every chart type. It leaves
+    # a saved ``null`` as is, and the query builders negate it by truthiness,
+    # so ``null``, ``0`` and ``""`` all sort ascending.
+    order_desc = bool(stored_chart.params_dict.get("order_desc", True))
     for key in ("series_limit_metric", "timeseries_limit_metric"):
         for metric in _metric_control_values(stored_chart.params_dict.get(key)):
-            allowed.update(freeze_value([metric, asc]) for asc in directions)
+            allowed.add(freeze_value([metric, not order_desc]))
     if stored_query_context:
         for query in stored_query_context.get("queries") or []:
             allowed.update(freeze_value(entry) for entry in query.get("orderby") or [])
@@ -3082,6 +3086,28 @@ class SupersetSecurityManager(  # pylint: disable=too-many-public-methods
         database_name: str,
     ) -> Optional[str]:
         return f"[{database_name}].[{dataset_name}](id:{dataset_id})"
+
+    def is_item_public(self, permission_name: str, view_name: str) -> bool:
+        """
+        Return whether the FAB permission/view is public.
+
+        ``@protect()`` calls this before any of Superset's API error handling,
+        so a metadata database connection failure is raised as a typed error
+        the app-level handler can answer, rather than returned as ``False``.
+        """
+        try:
+            return super().is_item_public(permission_name, view_name)
+        except OperationalError as ex:
+            logger.error(
+                "is_item_public: public-role lookup for %s/%s failed with a "
+                "DB connection error: %s",
+                permission_name,
+                view_name,
+                ex,
+            )
+            raise SupersetGenericErrorException(
+                _("Unable to connect to the metadata database.")
+            ) from ex
 
     def can_access(self, permission_name: str, view_name: str) -> bool:
         """

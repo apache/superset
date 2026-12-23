@@ -178,6 +178,36 @@ def test_build_context_big_number_singular_metric_and_default_time_range() -> No
     assert "row_limit" not in query
 
 
+def test_build_context_keeps_temporal_range_filter_without_time_range() -> None:
+    """With the range only in a TEMPORAL_RANGE filter, no time_range is sent.
+
+    The frontend omits ``time_range`` here, and the server copies any
+    ``time_range`` (``No filter`` included) over TEMPORAL_RANGE filters.
+    """
+    form_data = {
+        "x_axis": "ds",
+        "metrics": ["count"],
+        "adhoc_filters": [
+            {
+                "expressionType": "SIMPLE",
+                "clause": "WHERE",
+                "subject": "ds",
+                "operator": "TEMPORAL_RANGE",
+                "comparator": "Last quarter",
+            },
+        ],
+    }
+
+    query = build_query_context_from_form_data(
+        form_data, DATASOURCE, viz_type="echarts_timeseries_line"
+    )["queries"][0]
+
+    assert query["filters"] == [
+        {"col": "ds", "op": "TEMPORAL_RANGE", "val": "Last quarter"}
+    ]
+    assert "time_range" not in query
+
+
 def test_build_context_merges_legacy_and_adhoc_filters() -> None:
     # Legacy charts store simple filters directly under ``filters`` (already in
     # QueryObject shape); they are honored alongside adhoc_filters, and malformed

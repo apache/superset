@@ -973,7 +973,6 @@ class TestFavoriteDashboardCommand(SupersetTestCase):
                 db.session.query(Dashboard).filter_by(slug="world_health").one()
             )
 
-            # Assert that the dashboard exists
             assert example_dashboard is not None
 
             with override_user(security_manager.find_user("admin")):
@@ -1017,7 +1016,6 @@ class TestFavoriteDashboardCommand(SupersetTestCase):
 
             mock_get.return_value = example_dashboard
 
-            # Assert that the dashboard exists
             assert example_dashboard is not None
 
             with override_user(security_manager.find_user("gamma")):
