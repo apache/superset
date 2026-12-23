@@ -1108,7 +1108,6 @@ def test_fetch_metadata_with_comment_field_new_columns(mocker: MockerFixture) ->
     # Execute fetch_metadata
     result = table.fetch_metadata()
 
-    # Verify results
     assert len(result.added) == 3
     assert set(result.added) == {"id", "name", "status"}
 
@@ -1183,7 +1182,6 @@ def test_fetch_metadata_with_comment_field_existing_columns(
     # Execute fetch_metadata
     result = table.fetch_metadata()
 
-    # Verify no new columns were added
     assert len(result.added) == 0
 
     # Check that descriptions were updated from comments
@@ -1338,7 +1336,6 @@ def test_fetch_metadata_mixed_comment_scenarios(mocker: MockerFixture) -> None:
     # Execute fetch_metadata
     result = table.fetch_metadata()
 
-    # Check added columns
     assert len(result.added) == 2
     assert set(result.added) == {"new_with_comment", "new_without_comment"}
 
@@ -1392,7 +1389,6 @@ def test_fetch_metadata_no_comment_field_safe_handling(
     # Execute fetch_metadata - should not raise any exceptions
     result = table.fetch_metadata()
 
-    # Check that columns were added successfully
     assert len(result.added) == 2
     assert set(result.added) == {"col1", "col2"}
 
@@ -1448,7 +1444,6 @@ def test_fetch_metadata_empty_comment_field_handling(mocker: MockerFixture) -> N
     # Execute fetch_metadata
     result = table.fetch_metadata()
 
-    # Check that all columns were added
     assert len(result.added) == 3
 
     columns_by_name = {col.column_name: col for col in table.columns}
@@ -3416,7 +3411,7 @@ def test_adhoc_column_to_sqla_wraps_undefined_error_in_metadata_lookup(
         metrics=[],
         database=database,
     )
-    template_processor = JinjaTemplateProcessor(database=database, table=sqla_table)
+    template_processor = JinjaTemplateProcessor(database, None, sqla_table)
 
     with pytest.raises(QueryObjectValidationError, match="Error in jinja expression"):
         sqla_table.adhoc_column_to_sqla(
@@ -3523,7 +3518,7 @@ def test_adhoc_metric_to_sqla_wraps_template_undefined_error(
         table.adhoc_metric_to_sqla(
             metric,
             {},
-            template_processor=JinjaTemplateProcessor(database=database, table=table),
+            template_processor=JinjaTemplateProcessor(database, None, table),
         )
 
 
@@ -3540,7 +3535,7 @@ def test_process_select_expression_wraps_template_undefined_error() -> None:
             "{{ [].x.y }}",
             "sqlite",
             "main",
-            JinjaTemplateProcessor(database=database, table=table),
+            JinjaTemplateProcessor(database, None, table),
         )
 
 
