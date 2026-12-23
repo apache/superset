@@ -17510,6 +17510,9 @@ msgstr ""
 msgid "The values overlap other breakpoint values"
 msgstr ""
 
+msgid "The version list could not be reloaded, so Restore is unavailable. Reopen the version history to try again."
+msgstr ""
+
 msgid "The version of the service"
 msgstr ""
 

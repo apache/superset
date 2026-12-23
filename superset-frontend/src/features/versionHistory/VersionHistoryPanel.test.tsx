@@ -84,6 +84,7 @@ const activity = (
   currentVersionStatus: timeline.some(entry => entry.type === 'group')
     ? 'known'
     : 'empty',
+  isListCurrent: true,
   count: timeline.length,
   isLoading: false,
   error: null,
@@ -480,6 +481,65 @@ test('a loading current-version probe withholds restore without an error', async
     screen.getAllByRole('button', { name: 'More actions' })[1],
   );
   expect(screen.queryByText('Restore this version')).not.toBeInTheDocument();
+});
+
+test('a list that failed to reload explains and withholds restore', async () => {
+  const { newest, older } = dashboardPair();
+  const props = defaultProps([newest, older], 'dashboard');
+  props.activity = activity([newest, older], {
+    isListCurrent: false,
+    error: 'Server error',
+  });
+  render(<VersionHistoryPanel {...props} />);
+
+  expect(screen.getByText('Server error')).toBeInTheDocument();
+  expect(
+    screen.getByText(
+      'The version list could not be reloaded, so Restore is unavailable. Reopen the version history to try again.',
+    ),
+  ).toBeInTheDocument();
+  await userEvent.click(
+    screen.getAllByRole('button', { name: 'More actions' })[1],
+  );
+  expect(await screen.findByText('Open as new dashboard')).toBeInTheDocument();
+  expect(screen.queryByText('Restore this version')).not.toBeInTheDocument();
+});
+
+test('a list still reloading withholds restore without a warning', async () => {
+  const { newest, older } = dashboardPair();
+  const props = defaultProps([newest, older], 'dashboard');
+  props.activity = activity([newest, older], {
+    isListCurrent: false,
+    isLoading: true,
+  });
+  render(<VersionHistoryPanel {...props} />);
+
+  expect(
+    screen.queryByText(/version list could not be reloaded/i),
+  ).not.toBeInTheDocument();
+  await userEvent.click(
+    screen.getAllByRole('button', { name: 'More actions' })[1],
+  );
+  expect(await screen.findByText('Open as new dashboard')).toBeInTheDocument();
+  expect(screen.queryByText('Restore this version')).not.toBeInTheDocument();
+});
+
+test('a failed "Load more" keeps restore on the loaded versions', async () => {
+  const { newest, older } = dashboardPair();
+  const props = defaultProps([newest, older], 'dashboard');
+  props.activity = activity([newest, older], {
+    hasMore: true,
+    error: 'Server error',
+  });
+  render(<VersionHistoryPanel {...props} />);
+
+  await userEvent.click(
+    screen.getAllByRole('button', { name: 'More actions' })[1],
+  );
+  expect(await screen.findByText('Restore this version')).toBeInTheDocument();
+  expect(
+    screen.queryByText(/version list could not be reloaded/i),
+  ).not.toBeInTheDocument();
 });
 
 test('header preview follows current-version probe transitions', () => {

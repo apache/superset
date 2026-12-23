@@ -266,6 +266,102 @@ test('a refresh whose probe fails keeps the previous ETag', async () => {
   expect(etagDispatches('uuid-1', undefined)).toBe(1);
 });
 
+test('a refresh whose list request fails leaves restore off until it reloads', async () => {
+  // The probe names the new live version, but the rows on screen predate it:
+  // restoring one with the new ETag would overwrite a save the list is missing.
+  let failList = false;
+  let liveTransactionId = 100;
+  mockedFetchActivity.mockImplementation(async (_type, _uuid, options) => {
+    if (options?.pageSize === 1) {
+      return {
+        count: 1,
+        result: [record(liveTransactionId, 0)],
+        etag: `"live-${liveTransactionId}"`,
+      };
+    }
+    if (failList) {
+      throw new Error('list failed');
+    }
+    return { count: 2 * PAGE_SIZE, result: [record(liveTransactionId, 0)] };
+  });
+  const { result } = renderHook(() =>
+    useVersionActivity('chart', 'uuid-1', 'all'),
+  );
+  await waitFor(() => expect(result.current.isListCurrent).toBe(true));
+  expect(etagDispatches('uuid-1', '"live-100"')).toBe(1);
+
+  failList = true;
+  liveTransactionId = 101;
+  act(() => result.current.refresh());
+  await waitFor(() => expect(result.current.error).not.toBeNull());
+  await waitFor(() =>
+    expect(result.current.currentVersionStatus).toBe('known'),
+  );
+
+  expect(result.current.timeline).toHaveLength(1);
+  expect(result.current.isListCurrent).toBe(false);
+  // The preview banner restores with the stored ETag, so the new one must not
+  // be stored either: the old one can only 412.
+  expect(etagDispatches('uuid-1', '"live-101"')).toBe(0);
+  expect(etagDispatches('uuid-1', undefined)).toBe(1);
+
+  // Paging on from outdated rows would leave the gap in place, so "Load more"
+  // reloads the list from the start.
+  failList = false;
+  mockedFetchActivity.mockClear();
+  await act(async () => result.current.loadMore());
+  await waitFor(() => expect(result.current.isListCurrent).toBe(true));
+  expect(
+    mockedFetchActivity.mock.calls.map(([, , options]) => options?.page),
+  ).toEqual([0, 0]);
+  expect(result.current.timeline).toHaveLength(1);
+  expect(etagDispatches('uuid-1', '"live-101"')).toBe(1);
+});
+
+test('the ETag is stored once the list lands, when the probe lands first', async () => {
+  const list = deferredProbe();
+  mockedFetchActivity.mockImplementation(async (_type, _uuid, options) =>
+    options?.pageSize === 1
+      ? { count: 1, result: [record(100, 0)], etag: '"live-100"' }
+      : list.promise,
+  );
+  const { result } = renderHook(() =>
+    useVersionActivity('chart', 'uuid-1', 'all'),
+  );
+  await waitFor(() =>
+    expect(result.current.currentVersionStatus).toBe('known'),
+  );
+  expect(result.current.isListCurrent).toBe(false);
+  expect(etagDispatches('uuid-1', '"live-100"')).toBe(0);
+
+  await act(async () => {
+    list.resolve({ count: 1, result: [record(100, 0)] });
+    await list.promise;
+  });
+
+  expect(result.current.isListCurrent).toBe(true);
+  expect(etagDispatches('uuid-1', '"live-100"')).toBe(1);
+});
+
+test('a failed "Load more" leaves the loaded list restorable', async () => {
+  mockedFetchActivity.mockImplementation(async (_type, _uuid, options) => {
+    if (options?.page) {
+      throw new Error('page failed');
+    }
+    return { count: 2 * PAGE_SIZE, result: [record(100, 0)] };
+  });
+  const { result } = renderHook(() =>
+    useVersionActivity('chart', 'uuid-1', 'all'),
+  );
+  await waitFor(() => expect(result.current.isListCurrent).toBe(true));
+
+  await act(async () => result.current.loadMore());
+
+  await waitFor(() => expect(result.current.error).not.toBeNull());
+  expect(result.current.isListCurrent).toBe(true);
+  expect(result.current.currentVersionStatus).toBe('known');
+});
+
 test('loadMore chases zero-yield pages until a new entry becomes visible', async () => {
   // One huge save (tx 100) spans pages 0-2; the next save (tx 99) only
   // appears on page 3. A single "Load more" click must chain through

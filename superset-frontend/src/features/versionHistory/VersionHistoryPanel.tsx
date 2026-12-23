@@ -226,6 +226,7 @@ export default function VersionHistoryPanel({
     timeline,
     newestGroup,
     currentVersionStatus,
+    isListCurrent,
     isLoading,
     error,
     hasMore,
@@ -257,7 +258,8 @@ export default function VersionHistoryPanel({
   // newestGroup comes from the hook's last unfiltered fetch — the visible
   // timeline is search-filtered, so its first group may be an older save.
   const currentTransactionId = newestGroup?.transactionId ?? null;
-  const canRestoreKnownVersion = canRestore && currentVersionStatus === 'known';
+  const canRestoreKnownVersion =
+    canRestore && currentVersionStatus === 'known' && isListCurrent;
   const restoreNotice =
     newestGroup?.actionKind === 'restore'
       ? t('Restored version · %s', formatVersionDateTime(newestGroup.issuedAt))
@@ -325,6 +327,20 @@ export default function VersionHistoryPanel({
             />
           </PaddedContent>
         )}
+        {currentVersionStatus === 'known' &&
+          !isListCurrent &&
+          !isLoading &&
+          timeline.length > 0 && (
+            <PaddedContent>
+              <Alert
+                type="warning"
+                message={t(
+                  'The version list could not be reloaded, so Restore is unavailable. Reopen the version history to try again.',
+                )}
+                closable={false}
+              />
+            </PaddedContent>
+          )}
         {isInitialLoading && (
           <PaddedContent>
             <Skeleton active />
