@@ -344,7 +344,7 @@ def test_prevent_overwrite_flags_existing_assets(
     ImportAssetsCommand._import(seed_configs)
 
     command = ImportAssetsCommand({}, overwrite=False)
-    command._configs = {
+    configs = {
         **copy.deepcopy(databases_config),
         **copy.deepcopy(datasets_config),
         **copy.deepcopy(charts_config_1),
@@ -352,7 +352,7 @@ def test_prevent_overwrite_flags_existing_assets(
     }
 
     exceptions: list[ValidationError] = []
-    command._prevent_overwrite_existing_assets(exceptions)
+    command._prevent_overwrite_existing_assets(exceptions, configs)
 
     # one exception for each of the seeded assets (db + datasets + charts + dashboards)
     expected_count = (
@@ -385,7 +385,7 @@ def test_prevent_overwrite_allows_new_assets(
     Slice.metadata.create_all(engine)  # pylint: disable=no-member
 
     command = ImportAssetsCommand({}, overwrite=False)
-    command._configs = {
+    configs = {
         **copy.deepcopy(databases_config),
         **copy.deepcopy(datasets_config),
         **copy.deepcopy(charts_config_1),
@@ -393,7 +393,7 @@ def test_prevent_overwrite_allows_new_assets(
     }
 
     exceptions: list[ValidationError] = []
-    command._prevent_overwrite_existing_assets(exceptions)
+    command._prevent_overwrite_existing_assets(exceptions, configs)
 
     assert exceptions == []
 
@@ -423,10 +423,10 @@ def test_prevent_overwrite_noop_when_overwrite_true(
     ImportAssetsCommand._import(seed_configs)
 
     command = ImportAssetsCommand({})  # overwrite defaults to True
-    command._configs = copy.deepcopy(seed_configs)
+    configs = copy.deepcopy(seed_configs)
 
     exceptions: list[ValidationError] = []
-    command._prevent_overwrite_existing_assets(exceptions)
+    command._prevent_overwrite_existing_assets(exceptions, configs)
 
     assert exceptions == []
 
@@ -456,10 +456,10 @@ def test_prevent_overwrite_flags_existing_saved_queries(
     db.session.flush()
 
     command = ImportAssetsCommand({}, overwrite=False)
-    command._configs = copy.deepcopy(saved_queries_config)
+    configs = copy.deepcopy(saved_queries_config)
 
     exceptions: list[ValidationError] = []
-    command._prevent_overwrite_existing_assets(exceptions)
+    command._prevent_overwrite_existing_assets(exceptions, configs)
 
     assert len(exceptions) == 1
     [(file_name, message)] = exceptions[0].messages.items()
@@ -491,7 +491,7 @@ def test_prevent_overwrite_partial_conflict(
     )
 
     command = ImportAssetsCommand({}, overwrite=False)
-    command._configs = {
+    configs = {
         **copy.deepcopy(databases_config),
         **copy.deepcopy(datasets_config),
         **copy.deepcopy(charts_config_1),
@@ -499,7 +499,7 @@ def test_prevent_overwrite_partial_conflict(
     }
 
     exceptions: list[ValidationError] = []
-    command._prevent_overwrite_existing_assets(exceptions)
+    command._prevent_overwrite_existing_assets(exceptions, configs)
 
     flagged_files = {next(iter(exc.messages)) for exc in exceptions}
     assert flagged_files == set(databases_config) | set(datasets_config)
@@ -534,9 +534,8 @@ def test_prevent_overwrite_queries_only_bundle_uuids(
     spy = mocker.spy(db.session, "query")
 
     command = ImportAssetsCommand({}, overwrite=False)
-    command._configs = bundle
     exceptions: list[ValidationError] = []
-    command._prevent_overwrite_existing_assets(exceptions)
+    command._prevent_overwrite_existing_assets(exceptions, bundle)
 
     # exactly one UUID query — for the only prefix with bundle entries — and
     # it targets the Database UUID column. Empty-bundle prefixes (datasets/
@@ -1046,10 +1045,10 @@ def test_validate_bundle_references_flags_missing_dataset(
     Slice.metadata.create_all(db.session.get_bind())  # pylint: disable=no-member
 
     command = ImportAssetsCommand({})
-    command._configs = copy.deepcopy(charts_config_1)
+    configs = copy.deepcopy(charts_config_1)
 
     exceptions: list[ValidationError] = []
-    command._validate_bundle_references(exceptions)
+    command._validate_bundle_references(exceptions, configs)
 
     dataset_uuid = next(iter(datasets_config.values()))["uuid"]
     assert len(exceptions) == len(charts_config_1)
@@ -1074,13 +1073,13 @@ def test_validate_bundle_references_flags_missing_database(
     Slice.metadata.create_all(db.session.get_bind())  # pylint: disable=no-member
 
     command = ImportAssetsCommand({})
-    command._configs = {
+    configs = {
         **copy.deepcopy(datasets_config),
         **copy.deepcopy(saved_queries_config),
     }
 
     exceptions: list[ValidationError] = []
-    command._validate_bundle_references(exceptions)
+    command._validate_bundle_references(exceptions, configs)
 
     database_uuid = next(iter(databases_config.values()))["uuid"]
     messages = {}
@@ -1109,7 +1108,7 @@ def test_validate_bundle_references_allows_bundle_references(
     Slice.metadata.create_all(db.session.get_bind())  # pylint: disable=no-member
 
     command = ImportAssetsCommand({})
-    command._configs = {
+    configs = {
         **copy.deepcopy(databases_config),
         **copy.deepcopy(datasets_config),
         **copy.deepcopy(charts_config_1),
@@ -1117,7 +1116,7 @@ def test_validate_bundle_references_allows_bundle_references(
     }
 
     exceptions: list[ValidationError] = []
-    command._validate_bundle_references(exceptions)
+    command._validate_bundle_references(exceptions, configs)
 
     assert exceptions == []
 
@@ -1145,10 +1144,10 @@ def test_validate_bundle_references_flags_dataset_missing_from_bundle(
     ImportAssetsCommand._import(seed_configs)
 
     command = ImportAssetsCommand({})
-    command._configs = copy.deepcopy(charts_config_1)
+    configs = copy.deepcopy(charts_config_1)
 
     exceptions: list[ValidationError] = []
-    command._validate_bundle_references(exceptions)
+    command._validate_bundle_references(exceptions, configs)
 
     dataset_uuid = next(iter(datasets_config.values()))["uuid"]
     assert len(exceptions) == len(charts_config_1)
@@ -1181,10 +1180,10 @@ def test_validate_bundle_references_allows_existing_dataset_when_sparse(
     ImportAssetsCommand._import(seed_configs)
 
     command = ImportAssetsCommand({}, sparse=True)
-    command._configs = copy.deepcopy(charts_config_1)
+    configs = copy.deepcopy(charts_config_1)
 
     exceptions: list[ValidationError] = []
-    command._validate_bundle_references(exceptions)
+    command._validate_bundle_references(exceptions, configs)
 
     assert exceptions == []
 

@@ -68,12 +68,12 @@ class ImportChartsCommand(ImportModelsCommand):
     }
     import_error = ChartImportError
 
-    def _reused_dependency_uuids(self) -> set[str]:
+    def _reused_dependency_uuids(self, configs: dict[str, Any]) -> set[str]:
         return get_dependency_chart_uuids(
             self.contents,
             [
                 config
-                for file_name, config in self._configs.items()
+                for file_name, config in configs.items()
                 if file_name.startswith("charts/")
             ],
         )

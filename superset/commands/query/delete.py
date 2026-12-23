@@ -16,7 +16,6 @@
 # under the License.
 import logging
 from functools import partial
-from typing import Optional
 
 from superset.commands.base import BaseCommand
 from superset.commands.query.exceptions import (
@@ -24,7 +23,7 @@ from superset.commands.query.exceptions import (
     SavedQueryNotFoundError,
 )
 from superset.daos.query import SavedQueryDAO
-from superset.models.dashboard import Dashboard
+from superset.models.sql_lab import SavedQuery
 from superset.utils.decorators import on_error, transaction
 
 logger = logging.getLogger(__name__)
@@ -33,16 +32,17 @@ logger = logging.getLogger(__name__)
 class DeleteSavedQueryCommand(BaseCommand):
     def __init__(self, model_ids: list[int]):
         self._model_ids = model_ids
-        self._models: Optional[list[Dashboard]] = None
 
     @transaction(on_error=partial(on_error, reraise=SavedQueryDeleteFailedError))
     def run(self) -> None:
-        self.validate()
-        assert self._models
-        SavedQueryDAO.delete(self._models)
+        SavedQueryDAO.delete(self._validated_models())
 
     def validate(self) -> None:
-        # Validate/populate model exists
-        self._models = SavedQueryDAO.find_by_ids(self._model_ids)
-        if not self._models or len(self._models) != len(self._model_ids):
+        self._validated_models()
+
+    def _validated_models(self) -> list[SavedQuery]:
+        """Load every selected saved query without storing it on the command."""
+        models = SavedQueryDAO.find_by_ids(self._model_ids)
+        if not models or len(models) != len(self._model_ids):
             raise SavedQueryNotFoundError()
+        return models

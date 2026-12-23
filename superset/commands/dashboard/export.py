@@ -432,9 +432,10 @@ class ExportDashboardsCommand(ExportModelsCommand):
         ):
             return
 
-        charts = [chart for model in self._models for chart in model.slices]
+        models = self._validated_models()
+        charts = [chart for model in models for chart in model.slices]
         yield from ExportTagsCommand(
-            dashboard_ids=[model.id for model in self._models],
+            dashboard_ids=[model.id for model in models],
             chart_ids=ExportChartsCommand.chart_ids_with_annotation_sources(charts),
         ).run()
 

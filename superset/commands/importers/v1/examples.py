@@ -128,12 +128,13 @@ class ImportExamplesCommand(ImportModelsCommand):
 
     @transaction()
     def run(self) -> None:
-        self.validate()
+        configs, warnings = self._validated_configs()
+        self.warnings = warnings
 
         try:
             with deferred_data_loads():
                 self._import(
-                    self._configs,
+                    configs,
                     self.overwrite,
                     force_data=self.force_data,
                 )

@@ -112,15 +112,12 @@ class SubmitTaskCommand(BaseCommand):
                 "surrounding transaction instead."
             )
 
-        self.validate()
-
-        # Extract and normalize parameters (no DB access — validate() has run and
-        # normalized ``scope``). Done before acquiring the lock so invalid input
-        # fails fast without taking a lock.
+        # Extract and normalize parameters (no DB access). Done before
+        # acquiring the lock so invalid input fails fast without taking a lock.
+        scope = self._validated_scope()
         task_type = self._properties["task_type"]
         task_key = self._properties.get("task_key") or generate_random_task_key()
         self._properties["task_key"] = task_key  # reuse the generated key downstream
-        scope = self._properties["scope"]
         user_id = get_user_id()
         # Embedded guests have no ab_user id; they subscribe by a token-derived
         # key so TaskFilter can grant them visibility of their own tasks.
@@ -353,6 +350,10 @@ class SubmitTaskCommand(BaseCommand):
 
     def validate(self) -> None:
         """Validate command parameters."""
+        self._validated_scope()
+
+    def _validated_scope(self) -> str:
+        """Return the normalized scope without rewriting command properties."""
         exceptions: list[ValidationError] = []
 
         if not self._properties.get("task_type"):
@@ -370,8 +371,7 @@ class SubmitTaskCommand(BaseCommand):
                     field_name="scope",
                 )
             )
-        # Store normalized value for use in run()
-        self._properties["scope"] = scope_value
 
         if exceptions:
             raise TaskInvalidError(exceptions=exceptions)
+        return str(scope_value)

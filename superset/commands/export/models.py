@@ -61,9 +61,6 @@ class ExportModelsCommand(BaseCommand):
         # references resolvable; the base (permission) filter still applies.
         self.include_deleted = include_deleted
 
-        # this will be set when calling validate()
-        self._models: list[Model] = []
-
     @staticmethod
     def _file_name(model: Model) -> str:
         raise NotImplementedError("Subclasses MUST implement _file_name")
@@ -81,7 +78,7 @@ class ExportModelsCommand(BaseCommand):
     def run(
         self, seen: set[str] | None = None
     ) -> Iterator[tuple[str, Callable[[], str]]]:
-        self.validate()
+        models = self._validated_models()
 
         # Use provided seen set or create new one
         if seen is None:
@@ -105,7 +102,7 @@ class ExportModelsCommand(BaseCommand):
                 )
                 seen.add(METADATA_FILE_NAME)
 
-        for model in self._models:
+        for model in models:
             for file_name, file_content in self._export(
                 model, self.export_related, seen
             ):
@@ -114,10 +111,15 @@ class ExportModelsCommand(BaseCommand):
                     seen.add(file_name)
 
     def validate(self) -> None:
-        self._models = (
+        self._validated_models()
+
+    def _validated_models(self) -> list[Model]:
+        """Load every requested model without storing it on the command."""
+        models = (
             self.dao.find_by_ids(self.model_ids, skip_visibility_filter=True)
             if self.include_deleted
             else self.dao.find_by_ids(self.model_ids)
         )
-        if len(self._models) != len(self.model_ids):
+        if len(models) != len(self.model_ids):
             raise self.not_found()
+        return models
