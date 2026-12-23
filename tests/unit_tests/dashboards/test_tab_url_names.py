@@ -331,3 +331,46 @@ def test_explicit_selection_beats_stale_nested_id_ancestors(
     assert "TOP-regions" not in resolved.tab_ids
     assert "TAB-emea" in resolved.tab_ids
     assert get_active_leaf_tabs(nested, resolved.tab_ids) == ["TOP-overview"]
+
+
+def _shared_cases() -> dict[str, Any]:
+    """
+    The cases ``tabUrlNames.test.ts`` runs as well, so the client's copy of
+    these rules cannot drift from this one. The file lives in the frontend
+    tree: its test image carries only ``superset-frontend``, while these tests
+    run on a full checkout and can read up into it.
+    """
+    from pathlib import Path
+
+    from superset.utils import json
+
+    path = (
+        Path(__file__).parents[3]
+        / "superset-frontend/src/dashboard/util/tabUrlNamesCases.json"
+    )
+    return json.loads(path.read_text())
+
+
+_SHARED_CASES = _shared_cases()
+
+
+@pytest.mark.parametrize(
+    "case", _SHARED_CASES["slugCases"], ids=lambda case: repr(case["title"])
+)
+def test_shared_slug_cases(case: dict[str, Any]) -> None:
+    assert slugify_tab_title(case["title"]) == case["urlName"]
+
+
+@pytest.mark.parametrize(
+    "case", _SHARED_CASES["layoutCases"], ids=lambda case: case["name"]
+)
+def test_shared_layout_cases(case: dict[str, Any]) -> None:
+    layout = case["layout"]
+    assert get_tab_url_names(layout) == case["urlNames"]
+    assert get_tab_url_paths(layout) == case["urlPaths"]
+    for active in case["activeTabsCases"]:
+        assert build_active_tabs_param(layout, active["activeTabs"]) == active["param"]
+    for expected in case["resolveCases"]:
+        resolved = resolve_active_tabs(layout, expected["entries"])
+        assert resolved.tab_ids == expected["tabIds"]
+        assert resolved.unresolved == expected["unresolved"]
