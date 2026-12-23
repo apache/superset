@@ -57,6 +57,7 @@ InitialOpsInput = Annotated[
 CanvasErrorType = Literal[
     "ValidationError",
     "CanvasNotFoundError",
+    "DashboardNotFoundError",
     "CanvasForbiddenError",
     "DatasetNotAccessible",
     "DefinitionVersionError",
@@ -152,6 +153,30 @@ class CanvasWriteResponse(_Compact):
     operation: int | None = Field(
         default=None, description="Index of the initial operation that failed."
     )
+
+
+class ConversionIssue(BaseModel):
+    """One part of a dashboard the canvas does not model."""
+
+    code: str
+    message: str
+    source: str | None = Field(
+        default=None, description="The dashboard component or filter concerned."
+    )
+
+
+class ConvertDashboardResponse(_Compact):
+    """The result of copying a dashboard into a canvas."""
+
+    id: int | None = None
+    url: str | None = None
+    revision: int | None = None
+    report: list[ConversionIssue] | None = Field(
+        default=None, description="What the dashboard had that was left out."
+    )
+    error: str | None = None
+    error_type: CanvasErrorType | None = None
+    errors: Any | None = None
 
 
 class PreviewWidgetResponse(_Compact):
