@@ -248,8 +248,30 @@ export class SqlLabPage {
     return this.editorTabs.getActiveTabName();
   }
 
+  private async waitForTabCount(expectedCount: number): Promise<void> {
+    await this.page.waitForFunction(
+      ([selector, expected]) => {
+        const container = document.querySelector(selector);
+        if (!container) return false;
+        const nav = container.querySelector(':scope > .ant-tabs-nav');
+        if (!nav) return false;
+        return nav.querySelectorAll('.ant-tabs-tab').length === expected;
+      },
+      [SqlLabPage.SELECTORS.SQL_EDITOR_TABS, expectedCount] as const,
+      { timeout: TIMEOUT.UI_TRANSITION },
+    );
+  }
+
   async addTab(): Promise<void> {
+    const countBefore = await this.getTabCount();
     await this.editorTabs.addTab();
+    await this.waitForTabCount(countBefore + 1);
+    await expect(this.editorTabs.getTabByIndex(countBefore)).toHaveAttribute(
+      'aria-selected',
+      'true',
+      { timeout: TIMEOUT.UI_TRANSITION },
+    );
+    await this.editor.waitForReady();
   }
 
   async addTabByShortcut(): Promise<void> {
@@ -260,22 +282,15 @@ export class SqlLabPage {
   async closeLastTab(): Promise<void> {
     const countBefore = await this.getTabCount();
     await this.editorTabs.removeLastTab();
-    // Wait for tab count to decrease
-    await this.page.waitForFunction(
-      ([selector, expected]) => {
-        const container = document.querySelector(selector);
-        if (!container) return false;
-        const nav = container.querySelector(':scope > .ant-tabs-nav');
-        if (!nav) return false;
-        return nav.querySelectorAll('.ant-tabs-tab').length === expected;
-      },
-      [SqlLabPage.SELECTORS.SQL_EDITOR_TABS, countBefore - 1] as const,
-      { timeout: TIMEOUT.UI_TRANSITION },
-    );
+    await this.waitForTabCount(countBefore - 1);
   }
 
   getTab(name: string): Locator {
     return this.editorTabs.getTab(name);
+  }
+
+  getTabByIndex(index: number): Locator {
+    return this.editorTabs.getTabByIndex(index);
   }
 
   // ── Database Selection (Left Sidebar) ──

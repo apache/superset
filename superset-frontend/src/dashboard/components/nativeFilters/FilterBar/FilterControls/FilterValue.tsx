@@ -854,7 +854,9 @@ const FilterValue: FC<FilterValueProps> = ({
       setFocusedFilter,
       unsetFocusedFilter,
       setFilterActive,
-      clearAllTrigger,
+      clearAllTrigger: clearAllTrigger === true,
+      restoredDataMask:
+        typeof clearAllTrigger === 'object' ? clearAllTrigger : undefined,
       onClearAllComplete,
       cascadeReinitPending: cascadeReinitTrigger,
       cascadeReinitTrigger: resolvedCascadeReinitTrigger,
