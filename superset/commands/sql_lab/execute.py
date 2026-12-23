@@ -58,6 +58,17 @@ logger = logging.getLogger(__name__)
 
 CommandResult = dict[str, Any]
 
+# Statuses a query ends with. One of these on a query that failed to run was
+# recorded by whatever ended it, and is not replaced by ``FAILED``.
+QUERY_ENDED_STATUSES = frozenset(
+    {
+        QueryStatus.FAILED,
+        QueryStatus.STOPPED,
+        QueryStatus.SUCCESS,
+        QueryStatus.TIMED_OUT,
+    }
+)
+
 
 class ExecuteSqlCommand(BaseCommand):
     _execution_context: SqlJsonExecutionContext
@@ -187,12 +198,53 @@ class ExecuteSqlCommand(BaseCommand):
             # value just computed from the query's own SQL LIMIT. Same race and
             # fix as apache/superset#40070.
             db.session.commit()  # pylint: disable=consider-using-transaction
+        except Exception:
+            # Nothing has been dispatched yet, so whatever is pending in the
+            # session (the recomputed limit, anything the access checks or the
+            # render left behind) belongs to a query that will not run and is
+            # discarded before the failure is recorded.
+            self._save_failed_status(query, discard_pending=True)
+            raise
+        try:
             return self._sql_json_executor.execute(
                 self._execution_context, rendered_query, self._log_params
             )
         except Exception:
-            self._query_dao.update(query, {"status": QueryStatus.FAILED})
+            # The session was committed just before the dispatch, so anything
+            # pending now is the executor's own record of the failure (the
+            # asynchronous executor sets the status, the message and the
+            # errors on the query without committing them) and is kept.
+            self._save_failed_status(query, discard_pending=False)
             raise
+
+    def _save_failed_status(self, query: Query, discard_pending: bool) -> None:
+        """
+        Commit the ``FAILED`` status of a query that could not be run.
+
+        The exception that follows makes ``@transaction()`` on ``run()`` roll
+        the session back, so a status that is only set on the query is lost
+        and the saved row stays ``pending``. It is committed here instead.
+
+        A status the query already ended with is left as it is: the executor
+        records its own outcome (``FAILED``, ``TIMED_OUT``), and a stop
+        request may have been committed in the meantime.
+
+        :param query: The SQL Lab query
+        :param discard_pending: Whether to roll back what is pending in the
+            session first, so that only the status is committed
+        """
+        try:
+            if discard_pending:
+                db.session.rollback()  # pylint: disable=consider-using-transaction
+            if query.status not in QUERY_ENDED_STATUSES:
+                self._query_dao.update(query, {"status": QueryStatus.FAILED})
+            db.session.commit()  # pylint: disable=consider-using-transaction
+        except Exception:  # pylint: disable=broad-except
+            # The caller re-raises the error that failed the query, which must
+            # not be replaced by a failure to record it.
+            # (The query's id is left out: reading it can query the database.)
+            logger.exception("The failed status of a query was not saved")
+            db.session.rollback()  # pylint: disable=consider-using-transaction
 
     def _get_the_query_db(self) -> Database:
         mydb: Any = self._database_dao.find_by_id(self._execution_context.database_id)
