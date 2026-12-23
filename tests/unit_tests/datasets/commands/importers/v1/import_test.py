@@ -2316,6 +2316,119 @@ def test_import_dataset_allows_default_catalog_when_multi_catalog_disabled(
     assert sqla_table.catalog == "primary"
 
 
+@pytest.mark.parametrize(
+    "uri_catalog,bundle_catalog",
+    [
+        ("my_db", "MY_DB"),
+        ("MY_DB", "my_db"),
+        ("My_Db", "MY_DB"),
+    ],
+)
+def test_import_dataset_folds_default_catalog_spelling(
+    mocker: MockerFixture, session: Session, uri_catalog: str, bundle_catalog: str
+) -> None:
+    """
+    A bundle exported from a deployment that spells a Snowflake catalog in one
+    case imports into one whose connection spells it in another: the catalog
+    is stored under the target's name instead of being refused as non-default.
+    """
+    mocker.patch.object(security_manager, "can_access", return_value=True)
+
+    engine = db.session.get_bind()
+    SqlaTable.metadata.create_all(engine)  # pylint: disable=no-member
+
+    database = Database(
+        database_name="my_database",
+        sqlalchemy_uri=f"snowflake://user:pass@account/{uri_catalog}/public",
+    )
+    db.session.add(database)
+    db.session.flush()
+    assert not database.allow_multi_catalog
+
+    config = {
+        "table_name": "my_table",
+        "schema": "PUBLIC",
+        "catalog": bundle_catalog,
+        "uuid": uuid.uuid4(),
+        "metrics": [],
+        "columns": [],
+        "database_uuid": database.uuid,
+        "database_id": database.id,
+    }
+
+    sqla_table = import_dataset(config)
+    assert sqla_table.catalog == "MY_DB"
+
+
+def test_import_dataset_keeps_catalog_spelling_when_multi_catalog_enabled(
+    mocker: MockerFixture, session: Session
+) -> None:
+    """
+    With multi-catalog enabled another spelling may be a distinct, quoted
+    catalog, so the bundle's value is stored as given.
+    """
+    mocker.patch.object(security_manager, "can_access", return_value=True)
+
+    engine = db.session.get_bind()
+    SqlaTable.metadata.create_all(engine)  # pylint: disable=no-member
+
+    database = Database(
+        database_name="my_database",
+        sqlalchemy_uri="snowflake://user:pass@account/MY_DB/public",
+        extra=json.dumps({"allow_multi_catalog": True}),
+    )
+    db.session.add(database)
+    db.session.flush()
+
+    config = {
+        "table_name": "my_table",
+        "schema": "PUBLIC",
+        "catalog": "my_db",
+        "uuid": uuid.uuid4(),
+        "metrics": [],
+        "columns": [],
+        "database_uuid": database.uuid,
+        "database_id": database.id,
+    }
+
+    sqla_table = import_dataset(config)
+    assert sqla_table.catalog == "my_db"
+
+
+def test_import_dataset_keeps_quoted_catalog_case(
+    mocker: MockerFixture, session: Session
+) -> None:
+    """
+    A quoted Snowflake catalog is case-sensitive, so another casing is a
+    different catalog and is still refused with multi-catalog disabled.
+    """
+    mocker.patch.object(security_manager, "can_access", return_value=True)
+
+    engine = db.session.get_bind()
+    SqlaTable.metadata.create_all(engine)  # pylint: disable=no-member
+
+    database = Database(
+        database_name="my_database",
+        sqlalchemy_uri="snowflake://user:pass@account/%22my_db%22/public",
+    )
+    db.session.add(database)
+    db.session.flush()
+
+    config = {
+        "table_name": "my_table",
+        "schema": "PUBLIC",
+        "catalog": "MY_DB",
+        "uuid": uuid.uuid4(),
+        "metrics": [],
+        "columns": [],
+        "database_uuid": database.uuid,
+        "database_id": database.id,
+    }
+
+    with pytest.raises(MultiCatalogDisabledValidationError):
+        import_dataset(config)
+
+
 def test_import_dataset_duplicate_column(
     mocker: MockerFixture, session: Session
 ) -> None:

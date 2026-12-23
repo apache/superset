@@ -1509,6 +1509,14 @@ class Database(CoreDatabase, AuditMixinNullable, ImportExportMixin):  # pylint: 
         """
         return self.db_engine_spec.get_default_catalog(self)
 
+    def normalize_catalog(self, catalog: str | None) -> str | None:
+        """
+        Return the stored name of a catalog; see ``BaseEngineSpec.normalize_catalog``.
+        """
+        if not catalog:
+            return catalog
+        return self.db_engine_spec.normalize_catalog(self, catalog)
+
     def get_default_schema(self, catalog: str | None) -> str | None:
         """
         Return the default schema for the database.

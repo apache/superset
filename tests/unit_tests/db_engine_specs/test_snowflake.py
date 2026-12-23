@@ -678,6 +678,38 @@ def test_default_catalog_resolves_only_unquoted_identifiers(
 
 
 @pytest.mark.parametrize(
+    "uri_catalog,catalog,expected",
+    [
+        # every spelling of an unquoted default folds onto its physical name
+        ("sales", "SALES", "SALES"),
+        ("sales", "sales", "SALES"),
+        ("sales", "Sales", "SALES"),
+        ("SALES", "sales", "SALES"),
+        ("Sales", "sales", "SALES"),
+        # a quoted default keeps its case; only that exact spelling matches
+        ('"sales"', "sales", "sales"),
+        ('"sales"', "SALES", "SALES"),
+        ("%22Sales%22", '"Sales"', "Sales"),
+        ("%22Sales%22", "%22Sales%22", "Sales"),
+        # other catalogs are left as given
+        ("sales", "marketing", "marketing"),
+        ("sales", "Marketing", "Marketing"),
+    ],
+)
+def test_normalize_catalog(uri_catalog: str, catalog: str, expected: str) -> None:
+    """Fold the default catalog's spellings onto its stored name, nothing else."""
+    from superset.db_engine_specs.snowflake import SnowflakeEngineSpec
+    from superset.models.core import Database
+
+    database = Database(
+        database_name="my_db",
+        sqlalchemy_uri=f"snowflake://user:pass@account/{uri_catalog}/public",
+    )
+    assert SnowflakeEngineSpec.normalize_catalog(database, catalog) == expected
+    assert database.normalize_catalog(catalog) == expected
+
+
+@pytest.mark.parametrize(
     "uri_catalog,selected_catalog,expected",
     [
         ('"Sales_Db"', None, "Sales_Db"),

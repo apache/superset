@@ -265,6 +265,26 @@ def validate_data_uri(data_uri: str) -> None:
     raise DatasetForbiddenDataURI()
 
 
+def normalize_catalog(config: dict[str, Any]) -> None:
+    """
+    Store the catalog under the name the target connection knows it by.
+
+    A bundle carries the catalog as its source stored it; the target may spell
+    the same catalog differently (eg, a Snowflake URI in lowercase and the
+    bundle in uppercase). Folding it first lets identity matching, uniqueness
+    and ``validate_catalog`` all see the target's spelling. Only a connection
+    limited to its default catalog folds: with multi-catalog enabled another
+    spelling may name a distinct, case-sensitive catalog.
+    """
+    catalog = config.get("catalog")
+    database_id = config.get("database_id")
+    if not catalog or database_id is None:
+        return
+    database = db.session.query(Database).filter_by(id=database_id).first()
+    if database is not None and not database.allow_multi_catalog:
+        config["catalog"] = database.normalize_catalog(catalog)
+
+
 def validate_catalog(config: dict[str, Any]) -> None:
     """
     Reject a non-default catalog when the target database has multi-catalog
@@ -879,6 +899,7 @@ def _import_dataset(  # noqa: C901
     # implicit-restore re-import is a clean replacement, not a merge.
     is_soft_deleted_match = False
 
+    normalize_catalog(config)
     existing = find_existing_for_import(SqlaTable, config["uuid"])
     if not existing and can_write:
         # A fresh UUID over the (database, catalog, schema, table) identity of

@@ -341,6 +341,10 @@ class UpdateDatasetCommand(UpdateMixin, BaseCommand):
         db = new_db_connection or self._model.database
         database_changed = new_db_connection is not None
         self._derive_location_from_sql(db, database_changed)
+        if self._properties.get("catalog") and not db.allow_multi_catalog:
+            self._properties["catalog"] = db.normalize_catalog(
+                self._properties["catalog"]
+            )
 
         # Detect a caller-supplied change to the source binding, inspected
         # before the catalog normalization below injects derived values. The
