@@ -278,22 +278,21 @@ class FullStreamingSqlResultExportCommand(StreamingSqlResultExportCommand):
         :raises SupersetErrorException: when the cap cannot be removed, so the
             export fails with an explanation instead of quietly re-applying it
         """
-        assert self._query is not None
         if self._resolved is self._UNRESOLVED:
             self._resolved = self._resolve_uncapped()
         return cast("tuple[str | None, int | None]", self._resolved)
 
     def _resolve_uncapped(self) -> tuple[str | None, int | None]:
-        assert self._query is not None
-        engine = self._query.database.db_engine_spec.engine
+        query = self._query_for_export()
+        engine = query.database.db_engine_spec.engine
 
-        if self._query.select_sql:
+        if query.select_sql:
             # A CTAS query reads its results back out of the created table,
             # but ``select_star`` builds that SELECT with ``limit=query.limit``
             # (see superset.sql_lab), so it carries the cap too.
-            return self._without_cap(SQLScript(self._query.select_sql, engine))
+            return self._without_cap(SQLScript(query.select_sql, engine))
 
-        script = SQLScript(self._query.executed_sql, engine)
+        script = SQLScript(query.executed_sql, engine)
         # ``executed_sql`` holds only the block that last ran, so a script the
         # engine executed statement by statement looks like a single statement
         # here. Counting what the user actually submitted is what catches it:
@@ -317,13 +316,13 @@ class FullStreamingSqlResultExportCommand(StreamingSqlResultExportCommand):
         engines), it is returned as a post-fetch bound instead, so their limit
         holds either way rather than the export silently running unbounded.
         """
-        assert self._query is not None
-        database = self._query.database
+        query = self._query_for_export()
+        database = query.database
         statement = script.statements[-1]
 
         if statement.get_limit_value() is None:
             return None, None
-        if self._query.limiting_factor in {
+        if query.limiting_factor in {
             LimitingFactor.QUERY,
             LimitingFactor.QUERY_AND_DROPDOWN,
         }:
@@ -371,7 +370,7 @@ class FullStreamingSqlResultExportCommand(StreamingSqlResultExportCommand):
             # ``get_limit_value`` reports none and it is kept as written.)
             logger.warning(
                 "Cannot remove the row cap of query %s (limit still %s)",
-                self._query.client_id,
+                query.client_id,
                 remaining,
             )
             raise self._refuse(str(_CANNOT_REMOVE_CAP))
@@ -406,17 +405,15 @@ class FullStreamingSqlResultExportCommand(StreamingSqlResultExportCommand):
         unreadable script counts as one statement, leaving the stored SQL's
         own count as the check.
         """
-        assert self._query is not None
+        query = self._query_for_export()
         try:
             return len(
-                SQLScript(
-                    self._query.sql, self._query.database.db_engine_spec.engine
-                ).statements
+                SQLScript(query.sql, query.database.db_engine_spec.engine).statements
             )
         except Exception:  # pylint: disable=broad-except
             logger.warning(
                 "Could not count the statements of query %s",
-                self._query.client_id,
+                query.client_id,
                 exc_info=True,
             )
             return 1
@@ -430,14 +427,14 @@ class FullStreamingSqlResultExportCommand(StreamingSqlResultExportCommand):
         unreadable, and "no limit" and "a limit we cannot see" are not the same
         answer when the difference is how many rows leave the warehouse.
         """
-        assert self._query is not None
-        authored = self._query.sql or ""
+        query = self._query_for_export()
+        authored = query.sql or ""
         try:
-            limit = self._query.database.db_engine_spec.get_limit_from_sql(authored)
+            limit = query.database.db_engine_spec.get_limit_from_sql(authored)
         except Exception:  # pylint: disable=broad-except
             logger.warning(
                 "Could not read the authored row limit of query %s",
-                self._query.client_id,
+                query.client_id,
                 exc_info=True,
             )
             return _UNREADABLE_LIMIT
@@ -463,13 +460,13 @@ class FullStreamingSqlResultExportCommand(StreamingSqlResultExportCommand):
         refusing an export that could have run, against running one that
         returns far more than they asked for.
         """
-        assert self._query is not None
+        query = self._query_for_export()
         try:
-            script = SQLScript(authored, self._query.database.db_engine_spec.engine)
+            script = SQLScript(authored, query.database.db_engine_spec.engine)
         except Exception:  # pylint: disable=broad-except
             logger.warning(
                 "Could not parse the authored SQL of query %s",
-                self._query.client_id,
+                query.client_id,
                 exc_info=True,
             )
             return True
@@ -500,7 +497,7 @@ class FullStreamingSqlResultExportCommand(StreamingSqlResultExportCommand):
         """
         if not is_feature_enabled("RLS_IN_SQLLAB"):
             return sql
-        assert self._query is not None
+        query = self._query_for_export()
         script = SQLScript(sql, database.db_engine_spec.engine)
         # Resolved the way SQL Lab resolves it when it applies RLS in the first
         # place (``resolve_query_default_schema`` in ``superset.sql_lab``), not
@@ -516,8 +513,8 @@ class FullStreamingSqlResultExportCommand(StreamingSqlResultExportCommand):
         # it again would fail to parse a templated query and fail the export.
         effective_schema = database.resolve_query_default_schema(
             sql,
-            self._query.schema,
-            self._query.catalog,
+            query.schema,
+            query.catalog,
             rendered=True,
         )
         table_schemas = get_unqualified_table_schemas(
@@ -530,7 +527,7 @@ class FullStreamingSqlResultExportCommand(StreamingSqlResultExportCommand):
             return sql
         logger.info(
             "Re-applied row-level security to the export of query %s",
-            self._query.client_id,
+            query.client_id,
         )
         return script.format()
 
