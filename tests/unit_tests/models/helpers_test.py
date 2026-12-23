@@ -4111,6 +4111,324 @@ def test_series_limit_others_keeps_top_null_group_with_limit_one(
     }
 
 
+def _run_series_limit_having_query(
+    database: Database,
+    *,
+    series_limit: int,
+    group_others: bool = False,
+    query_kwargs: dict[str, Any] | None = None,
+) -> set[tuple[Any, int]]:
+    """Execute a series-limit query over A=10, B=9, C=8 rows in SQLite."""
+    import sqlite3
+
+    table = _series_limit_null_table(database)
+    kwargs: dict[str, Any] = {"extras": {}, **(query_kwargs or {})}
+    sqla_query = table.get_sqla_query(
+        groupby=["category"],
+        metrics=["count"],
+        series_columns=["category"],
+        series_limit=series_limit,
+        group_others_when_limit_reached=group_others,
+        is_timeseries=False,
+        **kwargs,
+    )
+    sql = _compile(database, sqla_query)
+
+    connection = sqlite3.connect(":memory:")
+    connection.execute("CREATE TABLE series_limit_null_t (category TEXT)")
+    connection.executemany(
+        "INSERT INTO series_limit_null_t VALUES (?)",
+        [("A",)] * 10 + [("B",)] * 9 + [("C",)] * 8,
+    )
+    return set(connection.execute(sql).fetchall())
+
+
+def test_series_limit_ranks_after_metric_filter(database: Database) -> None:
+    """
+    A metric filter becomes a HAVING clause on the outer query, so the
+    ranking subquery must apply it too: with ``count < 10`` the top series
+    among the groups that pass is "B", not the excluded "A" (which used to
+    consume the only slot and leave the chart empty).
+    """
+    metric_filter = [{"col": "count", "op": "<", "val": 10}]
+    assert _run_series_limit_having_query(
+        database, series_limit=1, query_kwargs={"filter": metric_filter}
+    ) == {("B", 9)}
+    assert _run_series_limit_having_query(
+        database, series_limit=2, query_kwargs={"filter": metric_filter}
+    ) == {("B", 9), ("C", 8)}
+
+
+def test_series_limit_extras_having_alias_still_runs(database: Database) -> None:
+    """
+    The free-text ``extras.having`` clause is not pushed into the ranking
+    subquery: it may name a SELECT alias (``count`` here), which exists on
+    the outer query but not in the subquery, so pushing it down would break
+    a chart that runs today with an unknown-column error. It keeps
+    filtering only the outer query, so the top-ranked "A" is excluded there
+    and the result is empty, exactly as before this change.
+    """
+    assert (
+        _run_series_limit_having_query(
+            database,
+            series_limit=1,
+            query_kwargs={"extras": {"having": "count < 10"}},
+        )
+        == set()
+    )
+
+
+def test_series_limit_extras_having_not_pushed_to_ranking(
+    database: Database,
+) -> None:
+    """
+    Even a free-text ``extras.having`` that would resolve in the ranking
+    subquery stays on the outer query only; only metric-filter clauses rank
+    after HAVING. "A" therefore still consumes the slot and is then
+    excluded by the outer clause.
+    """
+    assert (
+        _run_series_limit_having_query(
+            database,
+            series_limit=1,
+            query_kwargs={"extras": {"having": "COUNT(*) < 10"}},
+        )
+        == set()
+    )
+
+
+def test_series_limit_others_ranks_after_metric_filter(
+    database: Database,
+) -> None:
+    """
+    With "Group remaining as Others", "B" is the top series that passes
+    ``count < 10``; the excluded "A" must not consume the slot. "A" and
+    "C" still fold into "Others", whose aggregate (18) fails the same
+    HAVING clause on the regrouped outer query, so only "B" is returned.
+    """
+    assert _run_series_limit_having_query(
+        database,
+        series_limit=1,
+        group_others=True,
+        query_kwargs={"filter": [{"col": "count", "op": "<", "val": 10}]},
+    ) == {("B", 9)}
+
+
+def test_series_limit_without_having_is_unchanged(database: Database) -> None:
+    """Without a HAVING clause the largest series still ranks first."""
+    assert _run_series_limit_having_query(database, series_limit=1) == {("A", 10)}
+
+
+def test_series_limit_having_not_applied_at_coarser_grain(
+    database: Database,
+) -> None:
+    """
+    When the outer query groups more finely than the series (here by
+    subcategory as well), the HAVING clause is evaluated per outer row,
+    while the ranking aggregates the whole series. Applying it in the
+    ranking subquery would compare the series total (12 for "A") against
+    a per-row threshold and drop a series whose displayed rows all pass,
+    so the ranking must stay unfiltered in that case.
+    """
+    import sqlite3
+
+    from superset.connectors.sqla.models import SqlaTable, SqlMetric, TableColumn
+
+    table = SqlaTable(
+        database=database,
+        schema=None,
+        table_name="series_limit_null_t",
+        columns=[
+            TableColumn(column_name="category", type="TEXT"),
+            TableColumn(column_name="subcategory", type="TEXT"),
+        ],
+        metrics=[SqlMetric(metric_name="count", expression="COUNT(*)")],
+    )
+    sqla_query = table.get_sqla_query(
+        groupby=["category", "subcategory"],
+        metrics=["count"],
+        series_columns=["category"],
+        series_limit=1,
+        extras={},
+        is_timeseries=False,
+        filter=[{"col": "count", "op": "<", "val": 10}],
+    )
+    sql = _compile(database, sqla_query)
+
+    connection = sqlite3.connect(":memory:")
+    connection.execute(
+        "CREATE TABLE series_limit_null_t (category TEXT, subcategory TEXT)"
+    )
+    connection.executemany(
+        "INSERT INTO series_limit_null_t VALUES (?, ?)",
+        [("A", "x")] * 6 + [("A", "y")] * 6 + [("B", "x")] * 9 + [("C", "x")] * 8,
+    )
+    assert set(connection.execute(sql).fetchall()) == {
+        ("A", "x", 6),
+        ("A", "y", 6),
+    }
+
+
+def test_series_limit_having_not_applied_at_time_grain(
+    database: Database,
+) -> None:
+    """
+    A time grain is the common coarser-ranking case: "A" totals 12 over
+    two days but each daily row passes ``count < 10``, so "A" stays the
+    top series and both of its daily rows are returned.
+    """
+    import sqlite3
+
+    from superset.connectors.sqla.models import SqlaTable, SqlMetric, TableColumn
+
+    table = SqlaTable(
+        database=database,
+        schema=None,
+        table_name="series_limit_null_t",
+        columns=[
+            TableColumn(column_name="category", type="TEXT"),
+            TableColumn(column_name="ds", type="TIMESTAMP", is_dttm=True),
+        ],
+        metrics=[SqlMetric(metric_name="count", expression="COUNT(*)")],
+    )
+    sqla_query = table.get_sqla_query(
+        groupby=["category"],
+        metrics=["count"],
+        series_columns=["category"],
+        series_limit=1,
+        granularity="ds",
+        extras={"time_grain_sqla": "P1D"},
+        is_timeseries=True,
+        filter=[{"col": "count", "op": "<", "val": 10}],
+    )
+    sql = _compile(database, sqla_query)
+
+    connection = sqlite3.connect(":memory:")
+    connection.execute("CREATE TABLE series_limit_null_t (category TEXT, ds TIMESTAMP)")
+    connection.executemany(
+        "INSERT INTO series_limit_null_t VALUES (?, ?)",
+        [("A", "2024-01-01 00:00:00")] * 6
+        + [("A", "2024-01-02 00:00:00")] * 6
+        + [("B", "2024-01-01 00:00:00")] * 9
+        + [("C", "2024-01-01 00:00:00")] * 8,
+    )
+    assert set(connection.execute(sql).fetchall()) == {
+        ("2024-01-01 00:00:00", "A", 6),
+        ("2024-01-02 00:00:00", "A", 6),
+    }
+
+
+def test_series_limit_having_skipped_without_inner_time_filter(
+    database: Database, mocker: MockerFixture
+) -> None:
+    """
+    On ``time_groupby_inline`` engines the ranking subquery has no inner
+    time filter, so pushing the metric filter into it would judge lifetime
+    totals instead of the chart's window: "A" totals 12 overall but 6 in
+    the window, and must stay the top series.
+    """
+    import sqlite3
+
+    from superset.connectors.sqla.models import SqlaTable, SqlMetric, TableColumn
+    from superset.db_engine_specs.sqlite import SqliteEngineSpec
+
+    mocker.patch.object(SqliteEngineSpec, "time_groupby_inline", True)
+    table = SqlaTable(
+        database=database,
+        schema=None,
+        table_name="series_limit_null_t",
+        columns=[
+            TableColumn(column_name="category", type="TEXT"),
+            TableColumn(column_name="ds", type="TIMESTAMP", is_dttm=True),
+        ],
+        metrics=[SqlMetric(metric_name="count", expression="COUNT(*)")],
+    )
+    sqla_query = table.get_sqla_query(
+        groupby=["category"],
+        metrics=["count"],
+        series_columns=["category"],
+        series_limit=1,
+        granularity="ds",
+        from_dttm=datetime(2024, 1, 1),
+        to_dttm=datetime(2024, 2, 1),
+        extras={},
+        is_timeseries=False,
+        filter=[{"col": "count", "op": "<", "val": 10}],
+    )
+    sql = _compile(database, sqla_query)
+
+    connection = sqlite3.connect(":memory:")
+    connection.execute("CREATE TABLE series_limit_null_t (category TEXT, ds TIMESTAMP)")
+    connection.executemany(
+        "INSERT INTO series_limit_null_t VALUES (?, ?)",
+        [("A", "2024-01-15 00:00:00")] * 6
+        + [("A", "2023-06-01 00:00:00")] * 6
+        + [("B", "2024-01-15 00:00:00")] * 5,
+    )
+    # In the window A=6 and B=5 both pass, and A is the top series.
+    assert set(connection.execute(sql).fetchall()) == {("A", 6)}
+
+
+def test_series_limit_fallback_levels_rank_alike(database: Database) -> None:
+    """
+    The grouping-sets fallback ranks every rollup level through the same
+    path with ``series_limit_all_levels``; the leaf level must not rank
+    with the metric filter while the totals level ranks without it.
+    """
+    table = _series_limit_null_table(database)
+
+    def ranking(groupby: list[str]) -> str:
+        sql = _compile(
+            database,
+            table.get_sqla_query(
+                groupby=groupby,
+                metrics=["count"],
+                series_columns=["category"],
+                series_limit=1,
+                is_timeseries=False,
+                extras={"series_limit_all_levels": True},
+                filter=[{"col": "count", "op": "<", "val": 10}],
+            ),
+        )
+        return sql.split(") AS series_limit")[0].split("JOIN (")[1]
+
+    assert ranking(["category"]) == ranking([])
+
+
+def test_series_limit_metric_filter_through_chart_query(
+    database: Database,
+) -> None:
+    """
+    End to end through the chart data query path: a QueryObject with a
+    series limit of 1 and a ``count < 10`` metric filter returns "B", the
+    top series that passes the filter, instead of an empty result.
+    """
+    from sqlalchemy import text
+
+    from superset.common.query_object import QueryObject
+
+    with database.get_sqla_engine() as engine, engine.begin() as connection:
+        connection.execute(text("CREATE TABLE series_limit_null_t (category TEXT)"))
+        connection.execute(
+            text("INSERT INTO series_limit_null_t VALUES (:category)"),
+            [{"category": value} for value in ["A"] * 10 + ["B"] * 9 + ["C"] * 8],
+        )
+
+    table = _series_limit_null_table(database)
+    query_object = QueryObject(
+        datasource=table,
+        columns=["category"],
+        metrics=["count"],
+        series_columns=["category"],
+        series_limit=1,
+        is_timeseries=False,
+        filters=[{"col": "count", "op": "<", "val": 10}],
+    )
+    result = table.get_query_result(query_object)
+
+    assert result.df.to_dict("records") == [{"category": "B", "count": 9}]
+
+
 def test_series_limit_join_keeps_plain_equality(database: Database) -> None:
     """
     The ranking subquery must not be joined with IS NOT DISTINCT FROM:
