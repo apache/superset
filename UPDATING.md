@@ -72,8 +72,8 @@ assists people when migrating to a new version.
   re-pointing (changing the SQL, template parameters or location of) a virtual
   dataset with such a value is rejected as invalid. A chart or dashboard whose
   stored value has one fails wherever that value is read, legacy (v0) imports
-  included, since they read every existing chart and dashboard; setting a
-  dashboard's time range limits replaces metadata it cannot read. Fix affected
+  included, since they read every existing chart and dashboard; setting or
+  clearing a dashboard's time range limits is rejected as invalid. Fix affected
   rows before upgrading. To find them, run this in `superset shell` on the
   current version (it lists every value that is not valid JSON, but not
   soft-deleted rows, which need the same fix before they are restored), then
