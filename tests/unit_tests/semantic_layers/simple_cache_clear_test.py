@@ -85,8 +85,14 @@ def test_save_rotates_only_changed_configuration(
     command: UpdateSemanticLayerCommand = UpdateSemanticLayerCommand(
         str(layer.uuid), properties
     )
-    with app.app_context(), patch.object(command, "validate"):
-        command._model = layer
+    with (
+        app.app_context(),
+        patch.object(
+            command,
+            "_validated_model_and_properties",
+            return_value=(layer, command._properties),  # noqa: SLF001
+        ),
+    ):
         command.run()
     session.expire_all()
     assert session.get(SemanticLayer, layer.uuid).cache_version == expected
@@ -119,8 +125,14 @@ def test_save_compares_configuration_content(
     command: UpdateSemanticLayerCommand = UpdateSemanticLayerCommand(
         str(layer.uuid), {"configuration": submitted}
     )
-    command._model = layer
-    with app.app_context(), patch.object(command, "validate"):
+    with (
+        app.app_context(),
+        patch.object(
+            command,
+            "_validated_model_and_properties",
+            return_value=(layer, command._properties),  # noqa: SLF001
+        ),
+    ):
         command.run()
     session.expire_all()
     assert session.get(SemanticLayer, layer.uuid).cache_version == expected
@@ -145,8 +157,14 @@ def test_noop_save_preserves_a_concurrent_configuration_change(
     command: UpdateSemanticLayerCommand = UpdateSemanticLayerCommand(
         str(layer.uuid), {"configuration": {"b": 2, "a": 1}}
     )
-    command._model = layer
-    with app.app_context(), patch.object(command, "validate"):
+    with (
+        app.app_context(),
+        patch.object(
+            command,
+            "_validated_model_and_properties",
+            return_value=(layer, command._properties),  # noqa: SLF001
+        ),
+    ):
         command.run()
     session.expire_all()
     assert layer.configuration == '{"new": true}'
@@ -163,10 +181,13 @@ def test_failed_save_rolls_back_configuration_and_version(
         str(layer.uuid),
         {"configuration": {"value": "new"}},
     )
-    command._model = layer
     with (
         app.app_context(),
-        patch.object(command, "validate"),
+        patch.object(
+            command,
+            "_validated_model_and_properties",
+            return_value=(layer, command._properties),  # noqa: SLF001
+        ),
         patch.object(
             session,
             "commit",

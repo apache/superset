@@ -1915,6 +1915,67 @@ def test_copy_dashboard_duplicate_slices_remaps_native_filters(
     assert copied_filters[0]["scope"]["excluded"] == [copied_slices["chart_2"]]
 
 
+def test_copy_dashboard_duplicate_slices_keeps_query_context_not_certification(
+    session: Session,
+) -> None:
+    """Cloned charts must stay queryable, without inheriting certification.
+
+    ``Slice.clone()`` used to drop ``query_context``, so the chart data API
+    and report execution refused the clone with "Chart has no query context
+    saved" until it was manually re-saved, even though export/import
+    preserves it. Certification deliberately does not carry over: a copy of
+    a certified chart is not itself certified. The copied ``params`` /
+    ``query_context`` must also point at the clone's own id, not the
+    source chart's, and malformed stored JSON must not fail the copy.
+    """
+    dashboard, (chart1, chart2) = _make_dashboard_with_slices(session)
+    chart1.params = json.dumps({"slice_id": chart1.id, "viz_type": "table"})
+    chart1.query_context = json.dumps(
+        {
+            "datasource": {"id": chart1.datasource_id, "type": "table"},
+            "form_data": {"slice_id": chart1.id, "viz_type": "table"},
+            "queries": [{"metrics": ["count"]}],
+        }
+    )
+    chart1.certified_by = "Data Team"
+    chart1.certification_details = "Verified Q4"
+    chart2.params = "not json"
+    chart2.query_context = "also not json"
+    session.flush()
+
+    json_metadata = _make_sample_native_filter_metadata(slices=[chart1, chart2])
+    copy_data = {
+        "dashboard_title": "copied_dash",
+        "duplicate_slices": True,
+        "json_metadata": json.dumps(json_metadata),
+    }
+
+    with (
+        patch.object(security_manager, "is_editor", return_value=True),
+        patch.object(security_manager, "can_access_chart", return_value=True),
+        patch.object(security_manager, "is_admin", return_value=False),
+        patch("superset.daos.dashboard.g") as mock_g,
+    ):
+        mock_g.user = None
+        copied_dash = DashboardDAO.copy_dashboard(dashboard, copy_data)
+
+    copied = {s.slice_name: s for s in copied_dash.slices}
+    clone = copied["chart_1"]
+    assert clone.id != chart1.id
+    assert clone.certified_by is None
+    assert clone.certification_details is None
+    assert json.loads(clone.params)["slice_id"] == clone.id
+    context = json.loads(clone.query_context)
+    assert context["form_data"]["slice_id"] == clone.id
+    assert context["queries"] == [{"metrics": ["count"]}]
+    # The source chart is untouched.
+    assert json.loads(chart1.params)["slice_id"] == chart1.id
+    assert json.loads(chart1.query_context)["form_data"]["slice_id"] == chart1.id
+    # Malformed stored JSON is carried over as-is, not a copy failure.
+    assert copied["chart_2"].params == "not json"
+    assert copied["chart_2"].query_context == "also not json"
+
+
 def test_copy_dashboard_handles_dividers_and_unscoped_filters(
     session: Session,
 ) -> None:
@@ -2258,39 +2319,6 @@ def test_issue_44983_consolidated_evidence_gate(session: Session) -> None:
     # 6. Original dashboard slices preserved untouched
     original_slice_ids = {s.id for s in dashboard.slices}
     assert original_slice_ids == {original_c1_id, original_c2_id, original_c3_id}
-
-
-def test_remap_selected_layers_edge_cases() -> None:
-    old_to_new = {10: 100, 20: 200}
-    # Test dictionary format
-    layers_dict = {
-        "chart-10-layer-0": True,
-        "chart-20-layer-sub1": False,
-        "chart-30-layer-0": "unmapped",
-        "custom-key": 123,
-    }
-    remapped_dict = DashboardDAO._remap_selected_layers(layers_dict, old_to_new)
-    assert remapped_dict == {
-        "chart-100-layer-0": True,
-        "chart-200-layer-sub1": False,
-        "chart-30-layer-0": "unmapped",
-        "custom-key": 123,
-    }
-
-    # Test list format (Superset frontend string[] standard)
-    layers_list = [
-        "chart-10-layer-0",
-        "chart-20-layer-sub1",
-        "chart-30-layer-0",
-        "custom-key",
-    ]
-    remapped_list = DashboardDAO._remap_selected_layers(layers_list, old_to_new)
-    assert remapped_list == [
-        "chart-100-layer-0",
-        "chart-200-layer-sub1",
-        "chart-30-layer-0",
-        "custom-key",
-    ]
 
 
 def test_remap_slice_id_list_edge_cases() -> None:

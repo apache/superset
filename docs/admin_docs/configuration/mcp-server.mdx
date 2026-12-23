@@ -196,7 +196,8 @@ full-population claims. Distribution responses without operation metadata also
 report unknown totals and unverified coverage conservatively.
 
 `get_chart_data` reports `row_limit` and `limit_reached`; when `limit_reached` is
-true the result may be cut. `total_rows` is null when the first query may be cut. `ignored_extra_form_data_keys`
+true the result may be cut. `total_rows` is the first query's total when it is known and null when it
+is unknown, for example when the query reached its row limit. `ignored_extra_form_data_keys`
 lists `extra_form_data` keys that were accepted but not applied to the query.
 
 Chart configuration examples use plain number formats. Currency formatting should
@@ -547,8 +548,8 @@ unsupported definition versions retain their existing responses.
 | `ValidationError` | Invalid canvas metadata, operations, or resulting definition. | Correct the reported fields; a rejected batch leaves the draft unchanged. |
 | `DraftUnavailable` | The token is malformed, unknown, expired, committed, discarded, or owned by another caller. These cases are intentionally indistinguishable. | Obtain an authorized fresh draft if needed; do not infer a reason or replay automatically. |
 | `DraftRevisionConflict` | The submitted draft revision differs from the loaded draft. | Reload the draft and base subsequent changes on its current revision. |
-| `CanvasRevisionConflict` | The published canvas changed before a mutating commit or conflicted with initial operations. | Start a fresh draft after a rejected mutating commit. |
-| `WidgetRevisionConflict` | A shared widget changed even though the canvas did not. `changed_widgets` identifies the conflicts and `canvas_changed` is `false`. | Start a fresh draft; the rejected commit publishes none of its changes. |
+| `CanvasRevisionConflict` | The published canvas changed before a mutating commit or conflicted with initial operations. | Call `create_canvas_draft` again: it resumes the draft and carries it onto the latest canvas, listing in `dropped` what no longer applies. |
+| `WidgetRevisionConflict` | A shared widget changed even though the canvas did not. `changed_widgets` identifies the conflicts and `canvas_changed` is `false`. | Call `create_canvas_draft` again: the rebase leaves out the draft's edits to those widgets, listed in `dropped`, and keeps the rest. The rejected commit publishes none of its changes. |
 
 Revision fields identify the state actually observed by the command:
 

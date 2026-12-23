@@ -467,7 +467,8 @@ def test_get_virtual_table_metadata_drops_reserved_template_params(
 
     get_virtual_table_metadata(dataset)
 
-    process_template.assert_called_once_with(dataset.sql, t="x")
+    # ``table`` is an ordinary template variable at execution, so it is kept.
+    process_template.assert_called_once_with(dataset.sql, table=1, t="x")
 
 
 def test_get_virtual_table_metadata_mutating(mocker: MockerFixture) -> None:

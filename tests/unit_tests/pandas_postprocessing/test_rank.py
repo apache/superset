@@ -77,3 +77,35 @@ def test_rank_single_cat():
 
     assert tmp_df["rank"].min() == 1.0 / len(tmp_df)
     assert tmp_df["rank"].max() == 1.0
+
+
+def test_rank_null_group_is_ranked() -> None:
+    """Rows whose group key is NULL form their own group and must be ranked."""
+    df = pd.DataFrame(
+        {
+            "dept": ["A", "A", None, None, "B"],
+            "value": [1, 3, 2, 4, 10],
+        }
+    )
+
+    result = pp.rank(df, "value", group_by="dept")
+
+    pd.testing.assert_series_equal(
+        result["rank"], pd.Series([0.5, 1.0, 0.5, 1.0, 1.0], name="rank")
+    )
+
+
+def test_rank_all_null_group_with_ties() -> None:
+    """An all-NULL group still ranks, with tied values sharing a rank."""
+    df = pd.DataFrame(
+        {
+            "dept": [None, None, None],
+            "value": [5, 5, 9],
+        }
+    )
+
+    result = pp.rank(df, "value", group_by="dept")
+
+    pd.testing.assert_series_equal(
+        result["rank"], pd.Series([0.5, 0.5, 1.0], name="rank")
+    )

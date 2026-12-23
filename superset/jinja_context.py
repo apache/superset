@@ -49,6 +49,7 @@ from superset.errors import ErrorLevel, SupersetError, SupersetErrorType
 from superset.exceptions import (
     SupersetParseError,
     SupersetSyntaxErrorException,
+    SupersetTemplateEngineException,
     SupersetTemplateException,
 )
 from superset.extensions import feature_flag_manager
@@ -1244,16 +1245,16 @@ def _discovery_value(value: Any) -> Any:
     return _OpaqueValue()
 
 
-# Names taken by ``BaseTemplateProcessor.__init__`` as structural arguments
-# rather than passed through ``set_context``, so they are never exposed as
-# Jinja variables in the render context. A define/repoint access check renders
-# the SQL with the submitted ``template_params``; dropping these first keeps
-# that render matching execution (see ``template_params_for_access_check``).
+# Keyword arguments ``BaseTemplateProcessor.__init__`` takes for itself rather
+# than passing through ``set_context``, so a template param with one of these
+# names is never exposed as a Jinja variable in the render context. A
+# define/repoint access check renders the SQL with the submitted
+# ``template_params``; dropping these first keeps that render matching execution
+# (see ``template_params_for_access_check``). ``database``, ``query`` and
+# ``table`` are positional-only there, so params with those names are ordinary
+# template variables and are not listed.
 RESERVED_TEMPLATE_PARAM_NAMES: frozenset[str] = frozenset(
     {
-        "database",
-        "query",
-        "table",
         "extra_cache_keys",
         "removed_filters",
         "applied_filters",
@@ -1274,6 +1275,7 @@ class BaseTemplateProcessor:
         database: "Database",
         query: "Query" | None = None,
         table: "SqlaTable" | None = None,
+        /,
         extra_cache_keys: list[Any] | None = None,
         removed_filters: list[str] | None = None,
         applied_filters: list[str] | None = None,
@@ -1304,7 +1306,7 @@ class BaseTemplateProcessor:
         self.env.filters["where_in"] = WhereInMacro(database.get_dialect())
         self.env.filters["to_datetime"] = to_datetime
 
-    def set_context(self, **kwargs: Any) -> None:
+    def set_context(self, /, **kwargs: Any) -> None:
         self._context.update(kwargs)
         self._context.update(context_addons())
 
@@ -1425,7 +1427,7 @@ class BaseTemplateProcessor:
                 exc_info=True,
             )
 
-            raise SupersetTemplateException(message) from ex
+            raise SupersetTemplateEngineException(message) from ex
 
         context = self.get_template_context(**kwargs)
 
@@ -1558,7 +1560,7 @@ class JinjaTemplateProcessor(BaseTemplateProcessor):
         }
     )
 
-    def set_context(self, **kwargs: Any) -> None:
+    def set_context(self, /, **kwargs: Any) -> None:
         super().set_context(**kwargs)
         extra_cache = ExtraCache(
             extra_cache_keys=self._extra_cache_keys,
@@ -1665,7 +1667,7 @@ class PrestoTemplateProcessor(JinjaTemplateProcessor):
 
     engine = "presto"
 
-    def set_context(self, **kwargs: Any) -> None:
+    def set_context(self, /, **kwargs: Any) -> None:
         super().set_context(**kwargs)
         self._context[self.engine] = {
             "first_latest_partition": partial(safe_proxy, self.first_latest_partition),
@@ -1810,15 +1812,27 @@ def get_template_processor(
     database: "Database",
     table: "SqlaTable" | None = None,
     query: "Query" | None = None,
+    /,
     **kwargs: Any,
 ) -> BaseTemplateProcessor:
+    """
+    Build the template processor for a database.
+
+    ``database``, ``table`` and ``query`` are positional-only, so a keyword
+    argument with one of those names is a template variable (a dataset's
+    template params can be named ``database`` or ``table``, for example). The
+    exceptions are the names in ``RESERVED_TEMPLATE_PARAM_NAMES``, which the
+    processor takes as its own keyword arguments. The processor class is called
+    as ``template_processor(database, query, table, **kwargs)``; note that
+    ``query`` comes before ``table`` there, unlike in this function.
+    """
     if feature_flag_manager.is_feature_enabled("ENABLE_TEMPLATE_PROCESSING"):
         template_processor = get_template_processors().get(
             database.backend, JinjaTemplateProcessor
         )
     else:
         template_processor = NoOpTemplateProcessor
-    return template_processor(database=database, table=table, query=query, **kwargs)
+    return template_processor(database, query, table, **kwargs)
 
 
 def i18n_macro(default_text: str) -> str:
