@@ -337,8 +337,8 @@ def preview_widget(
     queries: use it when asked what a chart computes. ``filters`` narrows the
     query the way the canvas's filters do, one ``{datasetId, column, values}``
     per select filter value or ``{datasetId, column, timeRange}`` per time
-    range filter value (``semanticViewId`` for a semantic view); filters on
-    other sources don't apply.
+    range filter value (``semanticViewId`` and its ``semanticSelectionVersion``
+    for a semantic view); filters on other sources don't apply.
     """
     result, image = _preview_widget_impl(
         canvas_id, placement_id, dark, draft_token, filters

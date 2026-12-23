@@ -97,9 +97,14 @@ class RuntimeFilter(BaseModel):
     time_range: str | None = Field(
         default=None, alias="timeRange", min_length=1, max_length=255
     )
-    # For a semantic view: the version the filter's column was picked under.
     semantic_selection_version: str | None = Field(
-        default=None, alias="semanticSelectionVersion", max_length=255
+        default=None,
+        alias="semanticSelectionVersion",
+        max_length=255,
+        description=(
+            "For a semantic view, the selection version the filter's column was "
+            "picked under; a versioned view refuses a filter without its current one."
+        ),
     )
 
     @field_validator("time_range")
@@ -282,6 +287,10 @@ VIEW_VERSION_CHANGED = (
 FILTER_VERSION_CHANGED = (
     "A filter's semantic view changed; an editor has to update the filter."
 )
+FILTER_VERSION_MISSING = (
+    "A filter on this widget's semantic view doesn't say which selection "
+    "version its column was picked under."
+)
 
 
 def _check_view_provider(datasource: Any) -> None:
@@ -335,10 +344,11 @@ def _check_semantic_view(
     given = payload["queries"][0]["extras"].get("semantic_selection_version")
     if given != current:
         raise QueryObjectValidationError(VIEW_VERSION_CHANGED)
-    if any(
-        runtime.semantic_selection_version != current for runtime in applied_filters
-    ):
-        raise QueryObjectValidationError(FILTER_VERSION_CHANGED)
+    for runtime in applied_filters:
+        if runtime.semantic_selection_version is None:
+            raise QueryObjectValidationError(FILTER_VERSION_MISSING)
+        if runtime.semantic_selection_version != current:
+            raise QueryObjectValidationError(FILTER_VERSION_CHANGED)
 
 
 def run_binding(

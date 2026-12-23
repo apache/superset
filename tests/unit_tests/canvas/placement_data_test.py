@@ -610,8 +610,13 @@ def test_a_filter_picked_under_an_older_view_version_is_refused(
 ) -> None:
     """The binding was rebound to the view's current version, but a filter
     picked under the older one would apply its column to whatever member
-    now carries that name."""
-    from superset.canvas.data import FILTER_VERSION_CHANGED, run_binding
+    now carries that name. One that gives no version is told so, rather than
+    that its view changed: an agent passing filters may have left it out."""
+    from superset.canvas.data import (
+        FILTER_VERSION_CHANGED,
+        FILTER_VERSION_MISSING,
+        run_binding,
+    )
 
     load, command = semantic_view_run
     load.return_value.datasource.implementation = SimpleNamespace(
@@ -623,8 +628,11 @@ def test_a_filter_picked_under_an_older_view_version_is_refused(
         "semanticSelectionVersion": "v2",
     }
 
-    for version in ("v1", None):
-        with pytest.raises(QueryObjectValidationError, match=FILTER_VERSION_CHANGED):
+    for version, refusal in (
+        ("v1", FILTER_VERSION_CHANGED),
+        (None, FILTER_VERSION_MISSING),
+    ):
+        with pytest.raises(QueryObjectValidationError, match=refusal):
             run_binding(
                 binding,
                 [
