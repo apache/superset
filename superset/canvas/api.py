@@ -110,11 +110,17 @@ from superset.subjects.filters import FilterRelatedSubjects, subject_type_filter
 from superset.utils import json
 from superset.utils.log import get_object_ids_from_view_args
 from superset.versioning.api_helpers import (
+    _stale_restore_message,
     list_versions_endpoint,
     PathEntityResponseError,
     resolve_endpoint_path_entity,
 )
-from superset.versioning.etag import set_version_etag_by_uuid
+from superset.versioning.etag import (
+    is_conditional_write,
+    set_version_etag,
+    set_version_etag_by_uuid,
+    StaleEntityError,
+)
 from superset.versioning.schemas import VersionListItemSchema
 from superset.views.base_api import (
     BaseSupersetModelRestApi,
@@ -1641,7 +1647,10 @@ class CanvasRestApi(BaseSupersetModelRestApi):
             The restore is a new save, so no history is lost. Placements of
             widgets deleted since the version, or that the caller may not
             place, are left out and listed in `skippedPlacements`. Open
-            drafts of the canvas can no longer be committed.
+            drafts of the canvas can no longer be committed. Send the `ETag`
+            from the history as `If-Match` to refuse the restore (412) when
+            the canvas was saved since; without it the restore is
+            unconditional.
           parameters:
           - in: path
             schema:
@@ -1680,6 +1689,10 @@ class CanvasRestApi(BaseSupersetModelRestApi):
               $ref: '#/components/responses/403'
             404:
               $ref: '#/components/responses/404'
+            412:
+              description: >-
+                The canvas was saved after the `If-Match` version; nothing
+                was written. The `ETag` header holds the live version.
             422:
               $ref: '#/components/responses/422'
         """
@@ -1688,13 +1701,27 @@ class CanvasRestApi(BaseSupersetModelRestApi):
             version_uuid = UUID(version_uuid_str)
         except ValueError:
             return self.response_400(message="Invalid UUID")
-        result = RestoreCanvasVersionCommand(canvas_uuid, version_uuid).run()
-        return self.response(
-            200,
-            result={
-                "revision": result.revision,
-                "skippedPlacements": result.skipped_placements,
-            },
+        try:
+            result = RestoreCanvasVersionCommand(
+                canvas_uuid,
+                version_uuid,
+                enforce_if_match=is_conditional_write(),
+            ).run()
+        except StaleEntityError as ex:
+            return set_version_etag(
+                self.response(412, message=_stale_restore_message(Canvas)),
+                ex.current_version_uuid,
+            )
+        return set_version_etag_by_uuid(
+            self.response(
+                200,
+                result={
+                    "revision": result.revision,
+                    "skippedPlacements": result.skipped_placements,
+                },
+            ),
+            Canvas,
+            canvas_uuid,
         )
 
     @expose("/schema", methods=("GET",))

@@ -543,6 +543,12 @@ def _stale_restore_message(model_cls: type[Model]) -> str:
             "opened it. Reopen it to pick up the latest version, then choose "
             "the version to restore again."
         ),
+        "Canvas": _(
+            "The canvas was saved by another user or browser tab after its "
+            "history loaded, so the restore was cancelled to keep that save. "
+            "The history now shows the latest version; choose the version to "
+            "restore again."
+        ),
     }
     return messages.get(
         model_cls.__name__,

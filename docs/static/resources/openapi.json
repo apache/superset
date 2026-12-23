@@ -20927,7 +20927,7 @@
     },
     "/api/v1/canvas/{uuid_str}/versions/{version_uuid_str}/restore": {
       "post": {
-        "description": "The restore is a new save, so no history is lost. Placements of widgets deleted since the version, or that the caller may not place, are left out and listed in `skippedPlacements`. Open drafts of the canvas can no longer be committed.",
+        "description": "The restore is a new save, so no history is lost. Placements of widgets deleted since the version, or that the caller may not place, are left out and listed in `skippedPlacements`. Open drafts of the canvas can no longer be committed. Send the `ETag` from the history as `If-Match` to refuse the restore (412) when the canvas was saved since; without it the restore is unconditional.",
         "parameters": [
           {
             "description": "Canvas UUID",
@@ -20988,6 +20988,9 @@
           },
           "404": {
             "$ref": "#/components/responses/404"
+          },
+          "412": {
+            "description": "The canvas was saved after the `If-Match` version; nothing was written. The `ETag` header holds the live version."
           },
           "422": {
             "$ref": "#/components/responses/422"

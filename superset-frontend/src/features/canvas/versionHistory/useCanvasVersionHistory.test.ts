@@ -277,3 +277,73 @@ test('a preview still loading when the history is turned off is not shown', asyn
   expect(result.current.preview).toBeUndefined();
   expect(result.current.loading).toBeUndefined();
 });
+
+const RESTORE = `glob:*/api/v1/canvas/${UUID}/versions/aaa/restore`;
+const listed = (etag: string) => ({
+  body: { result: [] },
+  headers: { ETag: etag },
+});
+const ifMatchSent = () =>
+  new Headers(fetchMock.callHistory.lastCall(RESTORE)?.options.headers).get(
+    'If-Match',
+  );
+
+test('a restore sends the ETag the version list was read with', async () => {
+  fetchMock.get(VERSIONS, listed('"v2"'));
+  fetchMock.post(RESTORE, {
+    result: { revision: 4, skippedPlacements: [] },
+  });
+  const { result } = renderHook(() => useCanvasVersionHistory(UUID, true, 7));
+  await waitFor(() => expect(result.current.versions).toEqual([]));
+
+  await act(async () => {
+    await result.current.restore('aaa');
+  });
+
+  expect(ifMatchSent()).toBe('"v2"');
+});
+
+test('a restore refused as stale reloads the list, and a retry sends its new ETag', async () => {
+  // Someone else saves once the list has loaded.
+  let live = '"v2"';
+  fetchMock.get(VERSIONS, () => listed(live));
+  fetchMock.post(RESTORE, {
+    status: 412,
+    body: { message: 'The canvas was changed' },
+    headers: { ETag: '"v3"' },
+  });
+  const { result } = renderHook(() => useCanvasVersionHistory(UUID, true, 7));
+  await waitFor(() => expect(result.current.versions).toEqual([]));
+  live = '"v3"';
+
+  await act(async () => {
+    await expect(result.current.restore('aaa')).rejects.toMatchObject({
+      status: 412,
+    });
+  });
+
+  expect(fetchMock.callHistory.calls(VERSIONS)).toHaveLength(2);
+  await act(async () => {
+    await result.current.restore('aaa').catch(() => {});
+  });
+  expect(ifMatchSent()).toBe('"v3"');
+});
+
+test('a stale restore whose reload fails keeps the old ETag, so a retry is refused again', async () => {
+  let reloadFails = false;
+  fetchMock.get(VERSIONS, () => (reloadFails ? 500 : listed('"v2"')));
+  fetchMock.post(RESTORE, { status: 412, body: { message: 'stale' } });
+  const { result } = renderHook(() => useCanvasVersionHistory(UUID, true, 7));
+  await waitFor(() => expect(result.current.versions).toEqual([]));
+  reloadFails = true;
+
+  await act(async () => {
+    await result.current.restore('aaa').catch(() => {});
+  });
+  await act(async () => {
+    await result.current.restore('aaa').catch(() => {});
+  });
+
+  expect(fetchMock.callHistory.calls(VERSIONS)).toHaveLength(3);
+  expect(ifMatchSent()).toBe('"v2"');
+});
