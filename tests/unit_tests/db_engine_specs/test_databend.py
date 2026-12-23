@@ -368,3 +368,49 @@ def test_execute_keeps_percent_signs_with_databend_cursor(value: str) -> None:
     DatabendEngineSpec.execute(cursor, sql, Mock())
 
     assert cursor.inner.query == sql
+
+
+@pytest.mark.parametrize("value", ["50%", "%s", "a%%b"])
+def test_no_parameters_execution_keeps_percent_signs(value: str) -> None:
+    """Driver SQL run with ``no_parameters`` does not go through ``execute``."""
+    pytest.importorskip("databend_sqlalchemy")
+    from databend_sqlalchemy.connector import Cursor
+    from databend_sqlalchemy.databend_dialect import DatabendDialect
+
+    import superset.db_engine_specs.databend  # noqa: F401
+
+    class Inner:
+        def execute(self, query: str) -> None:
+            self.query = query
+
+    cursor = Cursor.__new__(Cursor)
+    cursor.inner = Inner()
+    sql = f"SELECT '{value}' AS value"
+
+    DatabendDialect().do_execute_no_params(cursor, sql)
+
+    assert cursor.inner.query == sql
+
+
+@pytest.mark.parametrize("value", ["50%", "%s", "a%%b"])
+def test_no_parameters_compiled_statement_is_not_double_escaped(value: str) -> None:
+    """Compiled statements already have ``%`` doubled by SQLAlchemy's compiler."""
+    pytest.importorskip("databend_sqlalchemy")
+    from databend_sqlalchemy.connector import Cursor
+    from databend_sqlalchemy.databend_dialect import DatabendDialect
+    from sqlalchemy import text
+
+    import superset.db_engine_specs.databend  # noqa: F401
+
+    class Inner:
+        def execute(self, query: str) -> None:
+            self.query = query
+
+    dialect = DatabendDialect()
+    compiled = text(f"SELECT '{value}' AS value").compile(dialect=dialect)
+    cursor = Cursor.__new__(Cursor)
+    cursor.inner = Inner()
+
+    dialect.do_execute_no_params(cursor, str(compiled), context=Mock(compiled=compiled))
+
+    assert cursor.inner.query == f"SELECT '{value}' AS value"
