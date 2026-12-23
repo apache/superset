@@ -195,9 +195,12 @@ def markdown_arguments(source: str) -> Iterator[FormatArgument]:
 
 
 def markdown_bound(props: dict[str, Any]) -> bool:
-    """Match the Markdown renderer's effective data-binding condition."""
+    """Match the Markdown renderer's effective data-binding condition: a
+    dataset or a semantic view, as ``datasourceOf`` reads the binding."""
     binding = props.get("dataBinding")
-    return isinstance(binding, dict) and bool(binding.get("datasetId"))
+    return isinstance(binding, dict) and bool(
+        binding.get("datasetId") or binding.get("semanticViewId")
+    )
 
 
 @dataclass(frozen=True)

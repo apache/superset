@@ -527,7 +527,7 @@ class MarkdownControls(BaseModel):
         old = (info.context or {}).get("previous_values")
         if (
             self.data_binding
-            and self.data_binding.dataset_id
+            and (self.data_binding.dataset_id or self.data_binding.semantic_view_id)
             and not (
                 isinstance(old, dict)
                 and markdown_bound(old)

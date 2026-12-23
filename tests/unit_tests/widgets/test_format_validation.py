@@ -220,20 +220,21 @@ def test_multiple_invalid_fields_keep_distinct_paths() -> None:
     ]
 
 
+@pytest.mark.parametrize("source", ["datasetId", "semanticViewId"])
 def test_legacy_invalid_inline_formats_only_validate_changed_content(
     mocker: MockerFixture,
+    source: str,
 ) -> None:
     """Unrelated inline edits preserve legacy formats; new invalid text is refused."""
     from superset.canvas.definition.ops import OperationError
 
-    mocker.patch(
-        "superset.canvas.definition.ops.unreadable_datasets", return_value=set()
-    )
+    for check in ("unreadable_datasets", "unreadable_semantic_views"):
+        mocker.patch(f"superset.canvas.definition.ops.{check}", return_value=set())
     doc = empty_definition()
     doc["root"]["children"] = ["note"]
     props = {
         "content": "{{amount|,$,.2s}}",
-        "dataBinding": {"datasetId": 1, "metrics": []},
+        "dataBinding": {source: 1, "metrics": []},
     }
     doc["nodes"]["note"] = {
         "widgetType": "markdown",
@@ -246,7 +247,7 @@ def test_legacy_invalid_inline_formats_only_validate_changed_content(
         {
             "op": "set_props",
             "id": "note",
-            "props": {**props, "dataBinding": {"datasetId": 2, "metrics": []}},
+            "props": {**props, "dataBinding": {source: 2, "metrics": []}},
         },
     ]:
         result, _ = apply_operations(
@@ -322,7 +323,15 @@ def test_chrome_and_markdown_duplicate_currency_warnings() -> None:
     assert format_warnings("markdown", {"content": "{{amount|$,.2s}}"}) == []
 
 
-@pytest.mark.parametrize("binding", [None, {}, {"datasetId": 1, "metrics": []}])
+@pytest.mark.parametrize(
+    "binding",
+    [
+        None,
+        {},
+        {"datasetId": 1, "metrics": []},
+        {"semanticViewId": 4, "metrics": []},
+    ],
+)
 def test_markdown_only_validates_active_numeric_pipes(
     binding: dict[str, Any] | None,
 ) -> None:
