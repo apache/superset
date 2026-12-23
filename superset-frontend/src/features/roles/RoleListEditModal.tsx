@@ -53,6 +53,7 @@ import {
   sortPermissionOptions,
 } from './utils';
 import { toUserSelectOption } from 'src/features/groups/utils';
+import { getRefusalMessage } from 'src/features/users/utils';
 
 export interface RoleListEditModalProps extends BaseModalProps {
   role: RoleObject;
@@ -335,7 +336,8 @@ function RoleListEditModal({
       addSuccessToast(t('The role has been updated successfully.'));
     } catch (err) {
       addDangerToast(
-        t('There was an error updating the role. Please, try again.'),
+        (await getRefusalMessage(err)) ??
+          t('There was an error updating the role. Please, try again.'),
       );
       throw err;
     }

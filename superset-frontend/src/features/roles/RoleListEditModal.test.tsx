@@ -803,6 +803,30 @@ test('waits for all updates to settle before permitting a retry', async () => {
   );
   expect(mockProps.onSave).not.toHaveBeenCalled();
 });
+test('shows the reason the server gave for refusing the save', async () => {
+  const refusal =
+    'Superset needs at least one active administrator, and this change would leave none.';
+  mockUpdateRoleUsers.mockRejectedValueOnce(
+    new Response(JSON.stringify({ message: refusal }), { status: 422 }),
+  );
+  render(<RoleListEditModal {...mockProps} />);
+  fireEvent.change(screen.getByTestId('role-name-input'), {
+    target: { value: 'Renamed' },
+  });
+  await waitFor(() =>
+    expect(screen.getByTestId('form-modal-save-button')).toBeEnabled(),
+  );
+  fireEvent.click(screen.getByTestId('form-modal-save-button'));
+
+  await waitFor(() =>
+    expect(mockToasts.addDangerToast).toHaveBeenCalledWith(refusal),
+  );
+  expect(mockToasts.addDangerToast).not.toHaveBeenCalledWith(
+    'There was an error updating the role. Please, try again.',
+  );
+  expect(mockProps.onSave).not.toHaveBeenCalled();
+});
+
 test('closing and reopening starts fresh hydration and ignores old errors', async () => {
   let reject!: (error: Error) => void;
   const pending = new Promise<object>((_, fail) => {

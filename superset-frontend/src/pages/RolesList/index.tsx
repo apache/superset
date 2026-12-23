@@ -40,6 +40,7 @@ import { UserObject } from 'src/features/roles/types';
 import { isUserAdmin } from 'src/dashboard/util/permissionUtils';
 import { Icons } from '@superset-ui/core/components/Icons';
 import { fetchUserOptions } from 'src/features/groups/utils';
+import { getRefusalMessage } from 'src/features/users/utils';
 import {
   fetchGroupOptions,
   fetchPermissionOptions,
@@ -174,7 +175,12 @@ function RolesList({ addDangerToast, addSuccessToast, user }: RolesListProps) {
       setRoleCurrentlyDeleting(null);
       addSuccessToast(t('Deleted role: %s', name));
     } catch (error) {
-      addDangerToast(t('There was an issue deleting %s', name));
+      const refusal = await getRefusalMessage(error);
+      addDangerToast(
+        refusal
+          ? t('There was an issue deleting %s: %s', name, refusal)
+          : t('There was an issue deleting %s', name),
+      );
     }
   };
 
@@ -190,7 +196,12 @@ function RolesList({ addDangerToast, addSuccessToast, user }: RolesListProps) {
 
           deletedRoleNames.push(role.name);
         } catch (error) {
-          addDangerToast(t('Error deleting %s', role.name));
+          const refusal = await getRefusalMessage(error);
+          addDangerToast(
+            refusal
+              ? t('There was an issue deleting %s: %s', role.name, refusal)
+              : t('Error deleting %s', role.name),
+          );
         }
       }),
     );
