@@ -26,7 +26,9 @@
 //   descriptions and "Wiki labels applied to #N," marker as
 //   wiki-labeler.yml, so both can write it while they run side by side.
 // A head commit without that marker gets a full wiki pass first (roster and
-// path labels, review requests), like wiki-labeler.yml's full pass.
+// path labels, review requests), like wiki-labeler.yml's full pass. Both
+// apply the wiki path labels through `syncPathLabels` in wiki-labels.js,
+// which builds the rules for each PR on its own.
 //
 // Nothing here reads or runs PR code: PRs are read through the API only.
 
@@ -68,11 +70,14 @@ function labeledMarker(number) {
 
 /** Whether a check-hold-label status says this PR's wiki labels were applied on its commit. */
 function isLabeled(status, number) {
-  return Boolean(
-    status
-    && ['success', 'failure'].includes(status.state)
-    && status.description?.startsWith(labeledMarker(number)),
-  );
+  return markerNumber(status) === number;
+}
+
+/** The PR a check-hold-label status says was labeled on its commit, or null. */
+function markerNumber(status) {
+  if (!status || !['success', 'failure'].includes(status.state)) return null;
+  const match = /^Wiki labels applied to #(\d+),/.exec(status.description ?? '');
+  return match ? Number(match[1]) : null;
 }
 
 /**
@@ -125,15 +130,20 @@ function windowStart(lastSuccessStartedAt, now) {
  * - `waiting`: check-hold-label went `pending` a moment ago, so another
  *   writer is on it; this tick leaves that status and the wiki labels alone
  *   and a later tick looks again;
- * - `full`: its head commit has no labeling marker, so it needs a full pass;
+ * - `full`: its head commit has no labeling marker, so it needs a full pass.
+ *   A status belongs to the commit, so when one commit heads several open
+ *   PRs its marker names only one of them. The others are in `sharedHead`
+ *   (see `labeledOnSharedHead`) once they have had their own pass, and need
+ *   no other;
  * - `review`: request wiki reviewers (a full pass on a PR out of draft, or a
  *   PR marked ready for review inside the window);
  * - `lint`: the lint-check status to write, or null when it already matches.
  */
-function plan(prs, now = Date.now()) {
+function plan(prs, now = Date.now(), sharedHead = new Set()) {
   return prs.map(pr => {
     const waiting = isPending(pr.statuses[HOLD_CONTEXT], now);
-    const full = !waiting && !isLabeled(pr.statuses[HOLD_CONTEXT], pr.number);
+    const labeled = isLabeled(pr.statuses[HOLD_CONTEXT], pr.number) || sharedHead.has(pr.number);
+    const full = !waiting && !labeled;
     const lintWanted = lintStatus(pr.title);
     return {
       ...pr,
@@ -209,6 +219,43 @@ async function findPullRequests({ github, context }, { since, all }) {
   return prs;
 }
 
+/**
+ * The PRs that count as labeled although their commit's marker names
+ * another PR: the marker names an open PR on the same head commit, and an
+ * earlier check-hold-label status on that commit carries this PR's own
+ * marker, so each of them has had a labeling pass there. Without this, PRs
+ * sharing a head would take turns getting a full pass on every sweep.
+ *
+ * A PR that never had its own pass is left out and gets one: two PRs on one
+ * commit can have different bases, and so different files and labels. Any
+ * failed lookup leaves the PR out too.
+ */
+async function labeledOnSharedHead({ github, context, core }, prs) {
+  const shared = new Set();
+  const openOnSha = new Map();
+  for (const pr of prs) {
+    const other = markerNumber(pr.statuses[HOLD_CONTEXT]);
+    if (other === null || other === pr.number) continue;
+    try {
+      const key = `${other}@${pr.sha}`;
+      if (!openOnSha.has(key)) {
+        const seen = prs.find(each => each.number === other);
+        openOnSha.set(key, seen
+          ? seen.sha === pr.sha
+          : github.rest.pulls.get({ ...context.repo, pull_number: other })
+            .then(({ data }) => data.state === 'open' && data.head.sha === pr.sha));
+      }
+      if (!(await openOnSha.get(key))) continue;
+      const { data } = await github.rest.repos.listCommitStatusesForRef({ ...context.repo, ref: pr.sha, per_page: 100 });
+      const own = data.some(status => status.context === HOLD_CONTEXT && isLabeled(status, pr.number));
+      if (own) shared.add(pr.number);
+    } catch (error) {
+      core.warning(`Could not tell whether #${pr.number} was labeled on ${pr.sha} (${error.message}); giving it a full pass.`);
+    }
+  }
+  return shared;
+}
+
 /** When the last successful sweep started, or null. */
 async function lastSuccessStartedAt({ github, context }) {
   const { data } = await github.rest.actions.listWorkflowRuns({
@@ -239,7 +286,8 @@ function setStatus({ github, context }, sha, statusContext, { state, description
 async function planStep({ github, context, core }, { write, all }) {
   const now = Date.now();
   const since = windowStart(await lastSuccessStartedAt({ github, context }), now);
-  const prs = plan(await findPullRequests({ github, context }, { since, all }), now);
+  const found = await findPullRequests({ github, context }, { since, all });
+  const prs = plan(found, now, await labeledOnSharedHead({ github, context, core }, found));
   core.info(`${write ? 'Write' : 'Shadow'} mode; ${all ? 'all open PRs' : `PRs updated since ${since.toISOString()}`}: ${prs.length}`);
 
   let failures = 0;
@@ -291,6 +339,45 @@ async function rosterStep({ github, context, core }, prs) {
   }
 }
 
+/**
+ * pr-sweep.yml path step: the wiki path labels for each PR getting a full
+ * pass, through the same `syncPathLabels` wiki-labeler.yml uses, one PR at a
+ * time. Sets the outputs `labeled` (the PRs it succeeded for), `changes`
+ * (PR -> labels added and removed) and `reviewers`. In shadow mode it
+ * changes no label and reports what it would change.
+ *
+ * Throws if the page that gates merges cannot be read; no PR counts as
+ * labeled then. A failure on one PR only leaves that PR out of `labeled`.
+ */
+async function pathStep({ github, context, core }, { prs, write }) {
+  const wiki = require('./wiki-labels.js');
+  const { rules, reviewers } = await wiki.readPathRules({ context, core }, { required: ['holds'] });
+  core.setOutput('reviewers', JSON.stringify(Object.fromEntries(reviewers)));
+  const labeled = [];
+  const changes = {};
+  const rows = [];
+  for (const pr of prs.filter(each => each.full)) {
+    try {
+      const { added, removed, keptOff } = await wiki.syncPathLabels(
+        { github, context, core },
+        { rules, pull: { number: pr.number, sha: pr.sha }, write },
+      );
+      labeled.push(pr.number);
+      changes[pr.number] = { added, removed };
+      if (added.length || removed.length || keptOff.length) {
+        rows.push(`| #${pr.number} | ${added.join(', ') || '-'} | ${removed.join(', ') || '-'} | ${keptOff.join(', ') || '-'} |`);
+      }
+    } catch (error) {
+      core.warning(`Wiki path labels for #${pr.number}: ${error.message}`);
+    }
+  }
+  core.setOutput('labeled', JSON.stringify(labeled));
+  core.setOutput('changes', JSON.stringify(changes));
+  await core.summary
+    .addRaw(rows.length ? `| PR | ${write ? 'Added' : 'Would add'} | ${write ? 'Removed' : 'Would remove'} | Cleared, left off |\n|---|---|---|---|\n${rows.join('\n')}\n\n` : '')
+    .write();
+}
+
 /** pr-sweep.yml review step: wiki review requests. Only ever warns. */
 async function reviewStep({ github, context, core }, numbers, pathReviewers) {
   const wiki = require('./wiki-labels.js');
@@ -302,15 +389,16 @@ async function reviewStep({ github, context, core }, numbers, pathReviewers) {
 
 /**
  * pr-sweep.yml hold step: set check-hold-label on each PR's head commit.
- * Labels are read from the open PR list, after the labeler ran. Fails the
- * job if any PR could not be evaluated, so the next tick's window still
- * covers it.
+ * Labels are read from the open PR list, after the path step ran. `labeled`
+ * lists the PRs the path step succeeded for; `changes` is what it would have
+ * changed, applied to the labels read here in shadow mode, where it changed
+ * nothing. Fails the job if any PR could not be evaluated, so the next
+ * tick's window still covers it.
  */
-async function holdStep({ github, context, core }, { prs, labelerOk, write }) {
+async function holdStep({ github, context, core }, { prs, labeled = [], changes = {}, write }) {
   let failures = 0;
   const rows = [];
-  // In shadow mode no labeler ran, so a full-pass PR is reported as if it
-  // had succeeded. Statuses belong to a commit, so a commit that heads more than one open PR
+  // Statuses belong to a commit, so a commit that heads more than one open PR
   // is held if any of them is. Listed from the open PRs, since the
   // commit-to-PR lookup misses fork heads.
   let open = [];
@@ -320,6 +408,11 @@ async function holdStep({ github, context, core }, { prs, labelerOk, write }) {
     core.setFailed(`Could not list open PRs: ${error.message}`);
     return;
   }
+  const labelsOf = each => {
+    const names = each.labels.map(label => label.name);
+    const { added = [], removed = [] } = (!write && changes[each.number]) || {};
+    return [...names.filter(name => !removed.includes(name)), ...added.filter(name => !names.includes(name))];
+  };
   for (const pr of prs) {
     try {
       if (pr.waiting) {
@@ -331,18 +424,23 @@ async function holdStep({ github, context, core }, { prs, labelerOk, write }) {
         core.info(`#${pr.number} closed or moved past ${pr.sha}; the next tick covers its new head.`);
         continue;
       }
-      const labeled = pr.full ? labelerOk : isLabeled(pr.hold, pr.number);
-      // Read after the labeler ran, so these are the PR's labels as of now.
-      const held = holdLabels(head.labels.map(label => label.name));
-      for (const other of open.filter(each => each.number !== pr.number && each.head.sha === pr.sha)) {
-        held.push(...holdLabels(other.labels.map(label => label.name)).map(name => `${name} on #${other.number}`));
+      const onSha = open.filter(each => each.head.sha === pr.sha);
+      const wasLabeled = pr.full ? labeled.includes(pr.number) : true;
+      // The marker names one PR. When this PR counted as labeled through
+      // another open PR's marker, the status keeps naming that one, so PRs
+      // sharing a commit don't rewrite it in turn on every sweep.
+      const named = pr.full ? null : onSha.find(each => each.number === markerNumber(pr.hold));
+      const owner = named ?? head;
+      const held = holdLabels(labelsOf(owner));
+      for (const other of onSha.filter(each => each.number !== owner.number)) {
+        held.push(...holdLabels(labelsOf(other)).map(name => `${name} on #${other.number}`));
       }
-      const wanted = holdStatus({ number: pr.number, labeled, held });
+      const wanted = holdStatus({ number: owner.number, labeled: wasLabeled, held });
       if (sameStatus(pr.hold, wanted)) continue;
       rows.push(`| #${pr.number} | ${HOLD_CONTEXT} | ${pr.hold?.state ?? 'none'} | ${wanted.state}: ${wanted.description} |`);
       if (!write) continue;
       await setStatus({ github, context }, pr.sha, HOLD_CONTEXT, wanted);
-      if (!labeled) failures += 1;
+      if (!wasLabeled) failures += 1;
     } catch (error) {
       failures += 1;
       core.warning(`Could not set ${HOLD_CONTEXT} on #${pr.number} (${pr.sha}): ${error.message}`);
@@ -370,7 +468,10 @@ module.exports = {
   holdStep,
   isLabeled,
   isPending,
+  labeledOnSharedHead,
   lintStatus,
+  markerNumber,
+  pathStep,
   plan,
   planStep,
   reviewStep,

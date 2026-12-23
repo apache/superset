@@ -197,7 +197,6 @@ test('holdStep writes nothing for a PR whose check-hold-label is pending elsewhe
   const hold = { state: 'pending', description: 'Rechecking the hold labels', createdAt: '2026-12-11T11:58:00Z' };
   await sweep.holdStep({ github, context, core }, {
     prs: [{ number: 5, sha: 'abc', author: 'someone', labels: [], full: false, waiting: true, hold }],
-    labelerOk: true,
     write: true,
   });
   assert.deepEqual(written, []);
@@ -218,4 +217,319 @@ test('fromSearchNode keeps when each status was written', () => {
     ] } } }] },
   }, new Date('2026-12-11T12:00:00Z'));
   assert.equal(pr.statuses['check-hold-label'].createdAt, '2026-12-11T11:58:00Z');
+});
+
+const CONTEXT = { repo: { owner: 'apache', repo: 'superset' }, serverUrl: 'https://github.com', runId: 1 };
+const marker = (number, rest = 'no hold label', state = 'success') => ({
+  state,
+  description: `Wiki labels applied to #${number}, ${rest}`,
+});
+
+/** A `core` stand-in that keeps outputs, warnings and failures. */
+function fakeCore() {
+  const core = {
+    outputs: {},
+    warnings: [],
+    failed: [],
+    info() {},
+    warning: message => core.warnings.push(message),
+    setFailed: message => core.failed.push(message),
+    setOutput: (name, value) => { core.outputs[name] = value; },
+    summary: { addHeading() { return this; }, addRaw() { return this; }, write: async () => {} },
+  };
+  return core;
+}
+
+async function withWikiPage(page, run) {
+  const original = global.fetch;
+  global.fetch = async () => (page === null ? { ok: false, status: 503 } : { ok: true, text: async () => page });
+  try {
+    return await run();
+  } finally {
+    global.fetch = original;
+  }
+}
+
+// Stand-in for the calls `syncPathLabels` makes, for several PRs at once.
+// `pulls` is number -> { files, labels, cleared, failFiles }: `cleared` are
+// hold labels a reviewer removed while the PR was at `sha`, after a labeling
+// pass on it, so they stay off.
+function fakeLabeling(pulls, sha = 'abc') {
+  const calls = [];
+  const github = {
+    graphql: async (query, { number }) => ({
+      repository: {
+        pullRequest: {
+          author: { login: 'author' },
+          baseRefName: 'master',
+          headRefName: `branch-${number}`,
+          headRepository: { nameWithOwner: 'someone/superset' },
+          labels: { nodes: pulls[number].labels.map(name => ({ name })) },
+          timelineItems: {
+            nodes: (pulls[number].cleared ?? []).map(name => ({
+              createdAt: '2026-12-11T11:00:00Z',
+              label: { name },
+              actor: { __typename: 'User', login: 'reviewer' },
+            })),
+          },
+        },
+      },
+    }),
+    paginate: async (method, args) => method(args),
+    rest: {
+      actions: {
+        listWorkflowRuns: async () => ({
+          data: { workflow_runs: [{ head_sha: sha, head_repository: { full_name: 'someone/superset' } }] },
+        }),
+      },
+      repos: {
+        listCommitStatusesForRef: async () => ({
+          data: Object.keys(pulls).map(number => ({
+            context: 'check-hold-label',
+            ...marker(number),
+            created_at: '2026-12-11T10:00:00Z',
+          })),
+        }),
+      },
+      pulls: {
+        listFiles: async ({ pull_number }) => {
+          if (pulls[pull_number].failFiles) throw new Error('files down');
+          return pulls[pull_number].files.map(filename => ({ filename }));
+        },
+      },
+      issues: {
+        listLabelsOnIssue: async ({ issue_number }) => pulls[issue_number].labels.map(name => ({ name })),
+        addLabels: async ({ issue_number, labels }) => calls.push(['add', issue_number, labels]),
+        removeLabel: async ({ issue_number, name }) => calls.push(['remove', issue_number, name]),
+      },
+    },
+  };
+  return { github, calls };
+}
+
+const HOLD_PAGE = '## hold:audit-gha\n- `.github/**`\n- @Alice\n## hold:audit-config\n- `superset/config.py`\n';
+const fullPr = number => ({ number, sha: 'abc', author: 'someone', labels: [], full: true, waiting: false, hold: null });
+
+test('pathStep: a full pass keeps a cleared hold off, and still holds the other PRs', async () => {
+  const workflowFile = ['.github/workflows/ci.yml'];
+  const { github, calls } = fakeLabeling({
+    // A reviewer cleared hold:audit-gha on #7; nobody did on #8 and #9.
+    7: { files: workflowFile, labels: [], cleared: ['hold:audit-gha'] },
+    8: { files: workflowFile, labels: [] },
+    9: { files: ['README.md'], labels: ['hold:audit-config', 'hold:audit-gha'], cleared: [] },
+  });
+  const core = fakeCore();
+  await withWikiPage(HOLD_PAGE, () => sweep.pathStep({ github, context: CONTEXT, core }, {
+    prs: [fullPr(7), fullPr(8), fullPr(9), { ...fullPr(10), full: false }],
+    write: true,
+  }));
+  assert.deepEqual(calls, [
+    ['add', 8, ['hold:audit-gha']],
+    ['remove', 9, 'hold:audit-gha'],
+    ['remove', 9, 'hold:audit-config'],
+  ]);
+  assert.deepEqual(JSON.parse(core.outputs.labeled), [7, 8, 9]);
+  assert.deepEqual(JSON.parse(core.outputs.changes), {
+    7: { added: [], removed: [] },
+    8: { added: ['hold:audit-gha'], removed: [] },
+    9: { added: [], removed: ['hold:audit-gha', 'hold:audit-config'] },
+  });
+  assert.deepEqual(JSON.parse(core.outputs.reviewers), { 'hold:audit-gha': ['alice'] });
+});
+
+test('pathStep: shadow mode changes no label and reports what it would change', async () => {
+  const { github, calls } = fakeLabeling({ 8: { files: ['superset/config.py'], labels: ['hold:audit-gha'] } });
+  const core = fakeCore();
+  await withWikiPage(HOLD_PAGE, () => sweep.pathStep({ github, context: CONTEXT, core }, { prs: [fullPr(8)], write: false }));
+  assert.deepEqual(calls, []);
+  assert.deepEqual(JSON.parse(core.outputs.changes), { 8: { added: ['hold:audit-config'], removed: ['hold:audit-gha'] } });
+});
+
+test('pathStep: a PR that could not be labeled is left out, and an unreadable page fails the step', async () => {
+  const { github } = fakeLabeling({
+    7: { files: [], labels: [], failFiles: true },
+    8: { files: ['superset/config.py'], labels: [] },
+  });
+  const core = fakeCore();
+  await withWikiPage(HOLD_PAGE, () => sweep.pathStep({ github, context: CONTEXT, core }, { prs: [fullPr(7), fullPr(8)], write: true }));
+  assert.deepEqual(JSON.parse(core.outputs.labeled), [8]);
+  assert.match(core.warnings.join('\n'), /#7: files down/);
+
+  const none = fakeCore();
+  await assert.rejects(
+    withWikiPage(null, () => sweep.pathStep({ github, context: CONTEXT, core: none }, { prs: [fullPr(8)], write: true })),
+    /HTTP 503/,
+  );
+  assert.equal(none.outputs.labeled, undefined, 'no PR counts as labeled');
+});
+
+// Two open PRs, #5 and #6, on one head commit. A status belongs to the
+// commit, so its marker names only one of them.
+const sharedPr = (number, hold) => ({
+  number,
+  title: 'fix: a thing',
+  draft: false,
+  sha: 'abc',
+  author: 'someone',
+  labels: [],
+  readyInWindow: false,
+  statuses: { 'check-hold-label': hold },
+});
+
+/** `history` is the commit's check-hold-label statuses; `open` the PRs pulls.get finds. */
+function fakeSharedHead({ history = [], open = {}, fail = false } = {}) {
+  const calls = [];
+  return {
+    calls,
+    github: {
+      rest: {
+        pulls: {
+          get: async ({ pull_number }) => {
+            calls.push(['get', pull_number]);
+            if (fail) throw new Error('pulls down');
+            return { data: open[pull_number] ?? { state: 'closed', head: { sha: 'abc' } } };
+          },
+        },
+        repos: {
+          listCommitStatusesForRef: async ({ ref }) => {
+            calls.push(['statuses', ref]);
+            return { data: history.map(status => ({ context: 'check-hold-label', ...status })) };
+          },
+        },
+      },
+    },
+  };
+}
+
+test('two PRs on one head: each needs its own labeling pass once, not one per sweep', async () => {
+  const prs = [sharedPr(5, marker(6)), sharedPr(6, marker(6))];
+
+  // #5 was labeled on this commit before #6's pass moved the marker.
+  const both = fakeSharedHead({ history: [marker(6), marker(5)] });
+  const shared = await sweep.labeledOnSharedHead({ github: both.github, context: CONTEXT, core: fakeCore() }, prs);
+  assert.deepEqual([...shared], [5]);
+  assert.deepEqual(both.calls, [['statuses', 'abc']], '#6 is in the sweep, so no PR lookup');
+  const planned = sweep.plan(prs, Date.now(), shared);
+  assert.deepEqual(planned.map(pr => pr.full), [false, false]);
+
+  // #5 never had a pass of its own: its files can differ from #6's.
+  const one = fakeSharedHead({ history: [marker(6), { state: 'pending', description: 'Applying the wiki labels' }] });
+  const none = await sweep.labeledOnSharedHead({ github: one.github, context: CONTEXT, core: fakeCore() }, prs);
+  assert.deepEqual([...none], []);
+  assert.deepEqual(sweep.plan(prs, Date.now(), none).map(pr => pr.full), [true, false]);
+});
+
+test('two PRs on one head: the other PR is looked up when the sweep did not see it', async () => {
+  const history = [marker(6), marker(5)];
+  const open = fakeSharedHead({ history, open: { 6: { state: 'open', head: { sha: 'abc' } } } });
+  const step = github => ({ github, context: CONTEXT, core: fakeCore() });
+  assert.deepEqual([...await sweep.labeledOnSharedHead(step(open.github), [sharedPr(5, marker(6))])], [5]);
+  assert.deepEqual(open.calls, [['get', 6], ['statuses', 'abc']]);
+
+  // The marker of a PR that closed, or moved to another commit, counts for nobody.
+  const closed = fakeSharedHead({ history });
+  assert.deepEqual([...await sweep.labeledOnSharedHead(step(closed.github), [sharedPr(5, marker(6))])], []);
+  const moved = fakeSharedHead({ history, open: { 6: { state: 'open', head: { sha: 'def' } } } });
+  assert.deepEqual([...await sweep.labeledOnSharedHead(step(moved.github), [sharedPr(5, marker(6))])], []);
+  const elsewhere = [sharedPr(5, marker(6)), { ...sharedPr(6, marker(6)), sha: 'def' }];
+  assert.deepEqual([...await sweep.labeledOnSharedHead(step(fakeSharedHead({ history }).github), elsewhere)], []);
+
+  // A failed lookup means a full pass, with a warning.
+  const core = fakeCore();
+  const down = fakeSharedHead({ history, fail: true });
+  assert.deepEqual([...await sweep.labeledOnSharedHead({ github: down.github, context: CONTEXT, core }, [sharedPr(5, marker(6))])], []);
+  assert.equal(core.warnings.length, 1);
+
+  // A PR whose commit carries its own marker, or none, needs no lookup.
+  const quiet = fakeSharedHead();
+  await sweep.labeledOnSharedHead(step(quiet.github), [sharedPr(5, marker(5)), sharedPr(7, undefined)]);
+  assert.deepEqual(quiet.calls, []);
+});
+
+/** Run holdStep in write mode against open PRs given as [number, labels, sha]. */
+async function runHoldStep(open, options) {
+  const written = [];
+  const github = {
+    paginate: async () => open.map(([number, labels, sha = 'abc']) => ({
+      number,
+      head: { sha },
+      labels: labels.map(name => ({ name })),
+    })),
+    rest: {
+      pulls: { list() {} },
+      repos: { createCommitStatus: async ({ sha, state, description }) => { written.push({ sha, state, description }); } },
+    },
+  };
+  const core = fakeCore();
+  await sweep.holdStep({ github, context: CONTEXT, core }, { write: true, ...options });
+  return { written, core };
+}
+
+test('holdStep: PRs sharing a head keep the status naming one of them', async () => {
+  const status = { number: 6, sha: 'abc', full: false, waiting: false };
+  // The marker names #6; #5 counted as labeled through it.
+  const settled = await runHoldStep([[5, []], [6, []]], {
+    prs: [{ ...status, number: 5, hold: marker(6) }, { ...status, hold: marker(6) }],
+  });
+  assert.deepEqual(settled.written, [], 'nothing to rewrite on either PR');
+
+  // A hold on #5 is written from #6's side, and reads the same from both.
+  const held = await runHoldStep([[5, ['hold!']], [6, []]], {
+    prs: [{ ...status, number: 5, hold: marker(6) }, { ...status, hold: marker(6) }],
+  });
+  const wanted = { sha: 'abc', state: 'failure', description: 'Wiki labels applied to #6, hold label present (hold! on #5), merge is blocked' };
+  assert.deepEqual(held.written, [wanted, wanted]);
+
+  // Once #6 closes or moves on, #5's status names #5.
+  const alone = await runHoldStep([[5, []], [6, [], 'def']], { prs: [{ ...status, number: 5, hold: marker(6) }] });
+  assert.deepEqual(alone.written, [{ sha: 'abc', state: 'success', description: 'Wiki labels applied to #5, no hold label' }]);
+});
+
+test('holdStep: a full-pass PR counts as labeled only if the path step succeeded for it', async () => {
+  const { written, core } = await runHoldStep([[7, ['hold:audit-gha']]], { prs: [fullPr(7)], labeled: [7] });
+  assert.deepEqual(written, [
+    { sha: 'abc', state: 'failure', description: 'Wiki labels applied to #7, hold label present (hold:audit-gha), merge is blocked' },
+  ]);
+  assert.deepEqual(core.failed, []);
+
+  // Fails closed, without the marker, so the next tick gives it a full pass.
+  const failed = await runHoldStep([[7, []], [8, []]], { prs: [fullPr(8)], labeled: [7] });
+  assert.equal(failed.written.length, 1);
+  assert.equal(failed.written[0].state, 'failure');
+  assert.match(failed.written[0].description, /^Not evaluated: the wiki hold labels were not applied/);
+  assert.equal(sweep.markerNumber(failed.written[0]), null);
+  assert.equal(failed.core.failed.length, 1);
+});
+
+test('holdStep: shadow mode writes nothing and counts the labels the path step would change', async () => {
+  const rows = [];
+  const github = {
+    paginate: async () => [
+      { number: 7, head: { sha: 'abc' }, labels: [{ name: 'hold:audit-gha' }] },
+      { number: 8, head: { sha: 'def' }, labels: [] },
+    ],
+    rest: { pulls: { list() {} }, repos: { createCommitStatus: async () => assert.fail('shadow mode wrote a status') } },
+  };
+  const core = fakeCore();
+  core.summary.addRaw = function addRaw(text) { rows.push(text); return this; };
+  await sweep.holdStep({ github, context: CONTEXT, core }, {
+    prs: [fullPr(7), { ...fullPr(8), sha: 'def' }],
+    labeled: [7, 8],
+    changes: { 7: { added: [], removed: ['hold:audit-gha'] }, 8: { added: ['hold:audit-config'], removed: [] } },
+    write: false,
+  });
+  assert.match(rows.join(''), /#7 \| check-hold-label \| none \| success: Wiki labels applied to #7, no hold label/);
+  assert.match(rows.join(''), /#8 \| check-hold-label \| none \| failure: Wiki labels applied to #8, hold label present \(hold:audit-config\)/);
+  assert.deepEqual(core.failed, []);
+});
+
+test('the workflows apply the wiki path labels through wiki-labels.js, not actions/labeler', () => {
+  const workflows = path.join(__dirname, '../workflows');
+  for (const [name, call] of [['wiki-labeler.yml', 'wiki.labelPaths('], ['pr-sweep.yml', 'sweep.pathStep(']]) {
+    const text = fs.readFileSync(path.join(workflows, name), 'utf8');
+    assert.ok(text.includes(call), `${name} calls ${call}`);
+    // The labeler still applies .github/labeler.yml, and only that.
+    const configs = [...text.matchAll(/uses: actions\/labeler@[^\n]*\n\s+with:\n\s+configuration-path: ([^\n]*)/g)].map(match => match[1]);
+    assert.deepEqual(configs, ['.github/labeler.yml'], name);
+  }
 });
