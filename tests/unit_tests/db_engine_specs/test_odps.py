@@ -23,8 +23,9 @@ from sqlalchemy.dialects import sqlite
 
 from superset.daos.database import DatabaseDAO
 from superset.db_engine_specs.odps import OdpsBaseEngineSpec, OdpsEngineSpec
-from superset.exceptions import SupersetGenericDBErrorException
+from superset.models.core import Database
 from superset.sql.parse import Partition, Table
+from superset.utils import json
 
 
 def test_odps_properties() -> None:
@@ -274,11 +275,11 @@ def test_is_odps_partitioned_table_reads_connect_args(
     uri: str, connect_args: dict[str, Any], expected_kwargs: dict[str, str]
 ) -> None:
     """``project_as_schema`` from ``engine_params.connect_args`` is honored."""
-    database = MagicMock()
-    database.backend = "odps"
-    database.sqlalchemy_uri = uri
-    database.password = "mysecret"  # noqa: S105
-    database.get_extra.return_value = {"engine_params": {"connect_args": connect_args}}
+    database = Database(
+        database_name="odps",
+        sqlalchemy_uri=uri,
+        extra=json.dumps({"engine_params": {"connect_args": connect_args}}),
+    )
 
     mock_table = MagicMock()
     mock_table.exist_partition = False
@@ -291,13 +292,26 @@ def test_is_odps_partitioned_table_reads_connect_args(
     mock_odps_client.get_table.assert_called_once_with("my_table", **expected_kwargs)
 
 
-def test_is_odps_partitioned_table_unreadable_extra() -> None:
+@pytest.mark.parametrize(
+    "extra",
+    [
+        # not JSON
+        "{",
+        # ``engine_params`` or its ``connect_args`` isn't an object
+        '{"engine_params": null}',
+        '{"engine_params": ["project_as_schema"]}',
+        '{"engine_params": {"connect_args": null}}',
+        '{"engine_params": {"connect_args": ["project_as_schema"]}}',
+        '{"engine_params": {"connect_args": "project_as_schema"}}',
+    ],
+)
+def test_is_odps_partitioned_table_unreadable_extra(extra: str) -> None:
     """An ``extra`` that can't be read leaves the URI to settle the schema."""
-    database = MagicMock()
-    database.backend = "odps"
-    database.sqlalchemy_uri = f"{_ODPS_URI}&project_as_schema=true"
-    database.password = "mysecret"  # noqa: S105
-    database.get_extra.side_effect = SupersetGenericDBErrorException("bad JSON")
+    database = Database(
+        database_name="odps",
+        sqlalchemy_uri=f"{_ODPS_URI}&project_as_schema=true",
+        extra=extra,
+    )
 
     mock_table = MagicMock()
     mock_table.exist_partition = False
@@ -331,6 +345,126 @@ def test_get_odps_schema_kwargs_reads_the_uri_like_pyodps(
     """The URI's ``project_as_schema`` is read the way pyodps reads it."""
     uri = f"{_ODPS_URI}&project_as_schema={value}"
     assert DatabaseDAO._get_odps_schema_kwargs(uri, "name") == expected_kwargs
+
+
+def test_get_odps_schema_kwargs_unparseable_uri() -> None:
+    """A URI that can't be parsed carries no flag, so the schema is a schema."""
+    assert DatabaseDAO._get_odps_schema_kwargs("not a uri", "name") == {
+        "schema": "name"
+    }
+    assert DatabaseDAO._get_odps_schema_kwargs(
+        "not a uri", "name", {"project_as_schema": True}
+    ) == {"project": "name"}
+
+
+@pytest.mark.parametrize(
+    "uri, expected_client_args, expected_kwargs",
+    [
+        # ``endpoint`` first, the form the engine spec documents
+        (
+            "odps://mykey:mysecret@myproject/?endpoint=http://service.odps.test"
+            "&project_as_schema=true",
+            ("mykey", "myproject", "http://service.odps.test"),
+            {"project": "name"},
+        ),
+        # ... and anywhere else in the query string
+        (
+            "odps://mykey:mysecret@myproject/?project_as_schema=true"
+            "&endpoint=http://service.odps.test",
+            ("mykey", "myproject", "http://service.odps.test"),
+            {"project": "name"},
+        ),
+        (
+            "odps://mykey:mysecret@myproject/?project_as_schema=false"
+            "&endpoint=http://service.odps.test&tunnel_endpoint=http://tunnel.test",
+            ("mykey", "myproject", "http://service.odps.test"),
+            {"schema": "name"},
+        ),
+        (
+            "odps://mykey:mysecret@myproject/?reuse_odps=true"
+            "&endpoint=http://service.odps.test/api",
+            ("mykey", "myproject", "http://service.odps.test/api"),
+            {"schema": "name"},
+        ),
+        # percent-encoded values are decoded
+        (
+            "odps://my%40key:mysecret@myproject/?project_as_schema=true"
+            "&endpoint=http%3A%2F%2Fservice.odps.test%2Fapi",
+            ("my@key", "myproject", "http://service.odps.test/api"),
+            {"project": "name"},
+        ),
+        # a repeated ``endpoint`` uses the first value
+        (
+            "odps://mykey:mysecret@myproject/?endpoint=http://one.test"
+            "&endpoint=http://two.test",
+            ("mykey", "myproject", "http://one.test"),
+            {"schema": "name"},
+        ),
+    ],
+)
+def test_is_odps_partitioned_table_reads_uri_parameters_in_any_order(
+    uri: str,
+    expected_client_args: tuple[str, str, str],
+    expected_kwargs: dict[str, str],
+) -> None:
+    """The access id, project and endpoint don't depend on parameter order."""
+    database = MagicMock()
+    database.backend = "odps"
+    database.sqlalchemy_uri = uri
+    database.password = "mysecret"  # noqa: S105
+
+    mock_partition = MagicMock()
+    mock_partition.name = "pt"
+    mock_table = MagicMock()
+    mock_table.exist_partition = True
+    mock_table.table_schema.partitions = [mock_partition]
+    mock_odps_client = MagicMock()
+    mock_odps_client.get_table.return_value = mock_table
+    mock_odps_class = MagicMock(return_value=mock_odps_client)
+
+    with patch("superset.daos.database.ODPS", mock_odps_class):
+        result = DatabaseDAO.is_odps_partitioned_table(database, "my_table", "name")
+
+    access_id, project, endpoint = expected_client_args
+    assert result == (True, ["pt"])
+    mock_odps_class.assert_called_once_with(
+        access_id, "mysecret", project, endpoint=endpoint
+    )
+    mock_odps_client.get_table.assert_called_once_with("my_table", **expected_kwargs)
+
+
+@pytest.mark.parametrize(
+    "uri",
+    [
+        "not a uri",
+        # no access id
+        "odps://myproject/?endpoint=http://service.odps.test",
+        # no project
+        "odps://mykey:mysecret@/?endpoint=http://service.odps.test",
+        # no endpoint
+        "odps://mykey:mysecret@myproject/",
+        "odps://mykey:mysecret@myproject/?project_as_schema=true",
+        "odps://mykey:mysecret@myproject/?endpoint=",
+    ],
+)
+def test_is_odps_partitioned_table_incomplete_uri(
+    uri: str,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """A URI without an access id, project or endpoint makes no ODPS call."""
+    database = MagicMock()
+    database.backend = "odps"
+    database.sqlalchemy_uri = uri
+    database.password = "mysecret"  # noqa: S105
+    mock_odps_class = MagicMock()
+
+    with patch("superset.daos.database.ODPS", mock_odps_class):
+        with caplog.at_level(logging.WARNING, logger="superset.daos.database"):
+            result = DatabaseDAO.is_odps_partitioned_table(database, "my_table")
+
+    assert result == (False, [])
+    assert "did not match" in caplog.text
+    mock_odps_class.assert_not_called()
 
 
 def test_odps_metadata_has_required_fields() -> None:
