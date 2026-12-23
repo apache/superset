@@ -21,8 +21,13 @@ a change to one engine spec only needs the dialects whose tests import
 that spec, directly or through the spec modules and test helpers they
 import (a change to ``presto.py`` runs Trino, ``postgres.py`` runs Postgres
 and the engines built on it, ``base.py`` runs everything). A change to an
-engine no suite imports (Databricks, Snowflake, ...) or to the README runs
-none.
+engine no suite imports (Snowflake, Druid, ...) or to the README runs none.
+
+The suites also load the app, so a spec module that code under ``superset/``
+outside the spec package imports as it is loaded (``exceptions.py``, and
+today ``databricks.py``, ``gsheets.py`` and ``lib.py``) runs everything too.
+Imports inside a function or under ``TYPE_CHECKING`` don't count there, and
+neither do the spec modules those specs import in turn.
 
 Only ``import`` statements are followed. At run time the suites also load
 every engine spec module through ``load_engine_specs()``, which this cannot
@@ -58,6 +63,7 @@ from pathlib import Path
 
 SPEC_PACKAGE = "superset.db_engine_specs"
 SPEC_DIR = "superset/db_engine_specs/"
+APP_DIR = "superset"
 TESTS_PACKAGE = "tests.testcontainers"
 TESTS_DIR = "tests/testcontainers/"
 DIALECT_TESTS_DIR = "tests/testcontainers/db_engine_specs/"
@@ -107,14 +113,33 @@ def followed(name: str) -> str | None:
     return None
 
 
-def followed_imports(path: Path, module: str, root: Path) -> set[str]:
-    """Engine spec and test helper modules a file imports, anywhere in it
-    (lazy imports too)."""
+def on_load(tree: ast.Module) -> list[ast.AST]:
+    """The nodes that run when the module is imported: not the body of a
+    function, and not an ``if TYPE_CHECKING:`` block."""
+    nodes: list[ast.AST] = []
+    stack: list[ast.AST] = [tree]
+    while stack:
+        node = stack.pop()
+        nodes.append(node)
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)):
+            continue
+        if isinstance(node, ast.If) and "TYPE_CHECKING" in ast.unparse(node.test):
+            stack.extend(node.orelse)
+            continue
+        stack.extend(ast.iter_child_nodes(node))
+    return nodes
+
+
+def followed_imports(
+    path: Path, module: str, root: Path, on_load_only: bool = False
+) -> set[str]:
+    """Engine spec and test helper modules a file imports: anywhere in it
+    (lazy imports too), or only the ones that run when it is loaded."""
     tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
     is_package = path.name == "__init__.py"
     package = module if is_package else module.rpartition(".")[0]
     found: set[str] = set()
-    for node in ast.walk(tree):
+    for node in on_load(tree) if on_load_only else ast.walk(tree):
         if isinstance(node, ast.Import):
             found.update(alias.name for alias in node.names)
         elif isinstance(node, ast.ImportFrom):
@@ -163,21 +188,47 @@ def spec_closure(test_file: str, root: Path) -> set[str]:
     return {module for module in seen if followed(module) == SPEC_PACKAGE}
 
 
-def select(
-    matrix: list[dict[str, object]], changed: list[str], root: Path
-) -> tuple[list[dict[str, object]], str]:
-    """The matrix entries to run, and a one-line reason."""
+def app_imports(root: Path) -> dict[str, str]:
+    """Each engine spec module that code under ``superset/`` outside the spec
+    package imports when it is loaded, with one file that imports it."""
+    found: dict[str, str] = {}
+    for source in sorted((root / APP_DIR).rglob("*.py")):
+        path = source.relative_to(root).as_posix()
+        if path.startswith(SPEC_DIR):
+            continue
+        module = path[: -len(".py")].replace("/", ".").removesuffix(".__init__")
+        for name in followed_imports(source, module, root, on_load_only=True):
+            if followed(name) == SPEC_PACKAGE:
+                found.setdefault(name, path)
+    return found
+
+
+def full_run(changed: list[str], changed_modules: set[str], root: Path) -> str | None:
+    """Why this change runs every dialect, if it does."""
     for path in changed:
         if path in FULL_RUN_FILES or path.startswith(FULL_RUN_DIRS):
-            return matrix, f"full matrix: {path} changed"
+            return f"{path} changed"
         if (
             path.startswith(TESTS_DIR)
             and not path.startswith(VERSIONING_DIR)
             and not is_dialect_test(path)
         ):
-            return matrix, f"full matrix: shared test file {path} changed"
+            return f"shared test file {path} changed"
+    if changed_modules:
+        importers = app_imports(root)
+        for module in sorted(changed_modules & importers.keys()):
+            return f"{importers[module]} imports {module}"
+    return None
 
+
+def select(
+    matrix: list[dict[str, object]], changed: list[str], root: Path
+) -> tuple[list[dict[str, object]], str]:
+    """The matrix entries to run, and a one-line reason."""
     changed_modules = {m for m in map(module_for, changed) if m is not None}
+    if why := full_run(changed, changed_modules, root):
+        return matrix, f"full matrix: {why}"
+
     selected = []
     for entry in matrix:
         dialect = str(entry["dialect"])

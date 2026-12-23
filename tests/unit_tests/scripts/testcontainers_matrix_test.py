@@ -14,6 +14,9 @@
 # KIND, either express or implied.  See the License for the
 # specific language governing permissions and limitations
 # under the License.
+import re
+import shlex
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -290,3 +293,99 @@ def test_main_fails_without_a_usable_full_matrix(
         == 1
     )
     assert capsys.readouterr().out == ""
+
+
+ALL = ["postgres", "cockroachdb", "trino", "mysql"]
+
+
+def test_spec_the_app_imports_at_module_level_runs_every_dialect(repo: Path) -> None:
+    """Every suite loads the app, so a spec module that code outside the
+    engine specs imports when it is loaded reaches all of them, whether or
+    not a suite imports that spec itself."""
+    _write(
+        repo,
+        "superset/models/helpers.py",
+        "try:\n"
+        "    from superset.db_engine_specs.exceptions import SupersetDBAPIError\n"
+        "except ImportError:\n"
+        "    pass\n",
+    )
+    _write(
+        repo,
+        "superset/databases/api.py",
+        "class Api:\n    from ..db_engine_specs import databricks\n",
+    )
+    selected, reason = testcontainers_matrix.select(
+        MATRIX, ["superset/db_engine_specs/exceptions.py"], repo
+    )
+    assert selected == MATRIX
+    assert reason.startswith("full matrix")
+    assert "superset/models/helpers.py" in reason
+    assert _dialects(repo, "superset/db_engine_specs/databricks.py") == ALL
+    # Other specs are still narrowed.
+    assert _dialects(repo, "superset/db_engine_specs/presto.py") == ["trino"]
+
+
+def test_app_imports_that_do_not_run_on_load_are_not_followed(repo: Path) -> None:
+    """A spec imported inside a function, or only for type checking, is the
+    run-time load the selector leaves to the nightly run."""
+    _write(
+        repo,
+        "superset/models/helpers.py",
+        "from typing import TYPE_CHECKING\n"
+        "if TYPE_CHECKING:\n"
+        "    from superset.db_engine_specs.databricks import Spec\n"
+        "def lazy():\n"
+        "    from superset.db_engine_specs.exceptions import SupersetDBAPIError\n"
+        "async def later():\n"
+        "    import superset.db_engine_specs.databricks\n",
+    )
+    assert _dialects(repo, "superset/db_engine_specs/exceptions.py") == []
+    assert _dialects(repo, "superset/db_engine_specs/databricks.py") == []
+
+
+def test_exceptions_module_runs_every_dialect_in_this_repository() -> None:
+    root = Path(__file__).resolve().parents[3]
+    matrix: list[dict[str, object]] = [
+        {"dialect": path.stem[len("test_") :]}
+        for path in sorted(
+            (root / "tests/testcontainers/db_engine_specs").glob("test_*.py")
+        )
+    ]
+    assert len(matrix) > 1
+    selected, _ = testcontainers_matrix.select(
+        matrix, ["superset/db_engine_specs/exceptions.py"], root
+    )
+    assert selected == matrix
+
+
+def _git(repo: Path, *args: str) -> str:
+    return subprocess.run(  # noqa: S603
+        ["git", "-c", "user.name=t", "-c", "user.email=t@example.com", *args],  # noqa: S607
+        cwd=repo,
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout
+
+
+def test_renamed_test_file_runs_the_dialect_it_was_named_for(repo: Path) -> None:
+    """Runs the workflow's own diff command. With rename detection, the diff
+    lists only the new name, which is no dialect in the matrix, and the job
+    is skipped."""
+    workflow = (
+        Path(__file__)
+        .resolve()
+        .parents[3]
+        .joinpath(".github/workflows/testcontainers.yml")
+    )
+    found = re.search(r"git (diff --name-only .*HEAD\^1 HEAD)", workflow.read_text())
+    assert found, "the workflow's diff command has changed"
+    tests = "tests/testcontainers/db_engine_specs/"
+    _git(repo, "init", "-q")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-q", "--no-gpg-sign", "-m", "base")
+    _git(repo, "mv", f"{tests}test_trino.py", f"{tests}test_trino_legacy.py")
+    _git(repo, "commit", "-q", "--no-gpg-sign", "-m", "rename")
+    changed = _git(repo, *shlex.split(found.group(1))).split()
+    assert _dialects(repo, *changed) == ["trino"]
