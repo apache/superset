@@ -39,6 +39,7 @@ jobs:
     outputs:
       python: ${{ steps.check.outputs.python }}
       semantic-layers: ${{ steps.check.outputs.semantic-layers }}
+      db-backends: ${{ steps.check.outputs.db-backends }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -109,13 +110,22 @@ jobs:
   # gate runs the tests on `true`, and also when `changes` itself failed: a
   # broken detector runs the suites rather than letting the required checks
   # pass unseen.
+  #
+  # On pull requests, test-mysql and test-sqlite also need `db-backends`:
+  # Postgres runs the full suite on every Python change, and the other two
+  # backends run when the PR touches backend-sensitive code (the group's
+  # comment in scripts/change_detector.py). Pushes to master and release
+  # branches run all three on any Python change, so a MySQL- or SQLite-only
+  # break outside those paths shows up on the next master run.
   test-mysql:
     needs: changes
     if: >-
       ${{
         !cancelled() &&
         (needs.changes.result == 'failure' ||
-         needs.changes.outputs.python == 'true')
+         (needs.changes.outputs.python == 'true' &&
+          (github.event_name != 'pull_request' ||
+           needs.changes.outputs.db-backends == 'true')))
       }}
     runs-on: ubuntu-26.04
     timeout-minutes: 45
@@ -298,11 +308,14 @@ jobs:
 
   test-sqlite:
     needs: changes
+    # See test-mysql.
     if: >-
       ${{
         !cancelled() &&
         (needs.changes.result == 'failure' ||
-         needs.changes.outputs.python == 'true')
+         (needs.changes.outputs.python == 'true' &&
+          (github.event_name != 'pull_request' ||
+           needs.changes.outputs.db-backends == 'true')))
       }}
     runs-on: ubuntu-26.04
     timeout-minutes: 45

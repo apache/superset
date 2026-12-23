@@ -141,6 +141,37 @@ PATTERNS = {
         r"^tests/integration_tests/databases/api_tests\.py$",
         r"^tests/integration_tests/db_engine_specs/hive_tests\.py$",
     ],
+    # Scopes the MySQL and SQLite integration legs on pull requests. Postgres
+    # runs the full suite on every Python change; these two run on a pull
+    # request only when it touches code whose behavior depends on the
+    # database backend: dialect-specific SQL, the ORM models and queries,
+    # migrations, and the commands and DAOs where MySQL's case-insensitive
+    # collation or SQLite's transaction handling broke before. Pushes to
+    # master and release branches still run both on any "python" change.
+    # Checked against the MySQL- and SQLite-only failures on pull requests
+    # from September to December 2026: each real one touched a path below.
+    "db-backends": [
+        r"^\.github/workflows/superset-python-integrationtest\.yml$",
+        r"^\.github/actions/",
+        r"^scripts/change_detector\.py$",
+        r"^scripts/python_tests\.sh$",
+        r"^requirements/.+\.txt$",
+        r"^pyproject\.toml$",
+        r"^setup\.py$",
+        r"^superset/config\.py$",
+        r"^superset/db_engine_specs/",
+        r"^superset/models/",
+        r"^superset/migrations/",
+        r"^superset/connectors/",
+        r"^superset/sql/",
+        r"^superset/daos/",
+        r"^superset/key_value/",
+        r"^superset/distributed_lock/",
+        r"^superset/commands/(distributed_lock|report|security)/",
+        r"^superset/security/manager\.py$",
+        r"^superset/utils/core\.py$",
+        r"^tests/integration_tests/(conftest|superset_test_config|base_tests)\.py$",
+    ],
     "docker": [
         r"^Dockerfile$",
         r"^docker.*",

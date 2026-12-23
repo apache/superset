@@ -741,6 +741,57 @@ def test_unrelated_python_changes_skip_presto_hive(path: str) -> None:
     )
 
 
+@pytest.mark.parametrize(
+    "path",
+    [
+        # Paths touched by pull requests that failed on MySQL or SQLite only
+        # (September to December 2026).
+        "superset/migrations/versions/2026-10-16_00-00_b54f3bd8e69_tag.py",
+        "superset/models/helpers.py",
+        "superset/models/slice.py",
+        "superset/connectors/sqla/models.py",
+        "superset/sql/parse.py",
+        "superset/db_engine_specs/base.py",
+        "superset/daos/report.py",
+        "superset/commands/report/execute.py",
+        "superset/commands/security/import_roles.py",
+        "superset/security/manager.py",
+        "superset/key_value/types.py",
+        "superset/commands/distributed_lock/acquire.py",
+        # Dependencies and the suite's own setup.
+        "requirements/base.txt",
+        "pyproject.toml",
+        "superset/config.py",
+        "scripts/python_tests.sh",
+        "tests/integration_tests/conftest.py",
+        ".github/workflows/superset-python-integrationtest.yml",
+    ],
+)
+def test_backend_sensitive_changes_trigger_mysql_sqlite(path: str) -> None:
+    """The MySQL and SQLite legs run on pull requests for these paths."""
+    assert change_detector.detect_changes(
+        [path], change_detector.PATTERNS["db-backends"]
+    )
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "superset/mcp_service/chart/tool/get_chart_info.py",
+        "superset/dashboards/api.py",
+        "superset/translations/messages.pot",
+        "tests/unit_tests/dao/base_dao_test.py",
+        "tests/integration_tests/dashboards/api_tests.py",
+    ],
+)
+def test_other_python_changes_skip_mysql_sqlite(path: str) -> None:
+    """Other Python changes run Postgres only on pull requests."""
+    assert change_detector.detect_changes([path], change_detector.PATTERNS["python"])
+    assert not change_detector.detect_changes(
+        [path], change_detector.PATTERNS["db-backends"]
+    )
+
+
 PRESTO_HIVE_MARKERS = re.compile(
     r"pytest\.mark\.(chart_data_flow|sql_json_flow|hive_engine_spec)\b"
 )
