@@ -665,18 +665,15 @@ def _rebind_cloned_chart_identity(new_slice: Slice) -> None:
             params["slice_id"] = new_slice.id
             new_slice.params = json.dumps(params)
     if new_slice.query_context:
-        try:
-            context = json.loads(new_slice.query_context)
-        except (ValueError, TypeError):
-            context = None
-        if isinstance(context, dict):
-            # Local import: the builder module pulls in the chart command
-            # graph, which this DAO must not import at module load.
-            from superset.commands.chart.query_context_builder import (
-                bind_slice_id,
-            )
+        # Local import: the builder module pulls in the chart command
+        # graph, which this DAO must not import at module load.
+        from superset.commands.chart.query_context_builder import (
+            bind_slice_id_to_stored_context,
+        )
 
-            new_slice.query_context = json.dumps(bind_slice_id(context, new_slice.id))
+        new_slice.query_context = bind_slice_id_to_stored_context(
+            new_slice.query_context, new_slice.id
+        )
 
 
 class DashboardDAO(BaseDAO[Dashboard]):
