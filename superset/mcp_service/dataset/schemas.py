@@ -56,6 +56,7 @@ from superset.mcp_service.common.pagination_schemas import (
 )
 from superset.mcp_service.common.time_range_validation import (
     EXPLICIT_RANGE_EXAMPLE,
+    normalize_time_grain,
     validate_time_range,
 )
 from superset.mcp_service.privacy import (
@@ -93,11 +94,14 @@ class DatasetFilter(ColumnOperator):
         "editor",
         "created_by_fk",
         "changed_by_fk",
+        "certified",
     ] = Field(
         ...,
         description="Filter column; see get_schema(model_type='dataset'). "
         "For people, resolve names to IDs with find_users; filter by "
-        "created_by_fk or changed_by_fk with that integer ID.",
+        "created_by_fk or changed_by_fk with that integer ID. "
+        "'certified' is a boolean flag (eq with true or false) for datasets "
+        "whose extra JSON carries a certification block.",
     )
     opr: ColumnOperatorEnum = Field(
         ...,
@@ -107,6 +111,25 @@ class DatasetFilter(ColumnOperator):
     value: str | int | float | bool | List[str | int | float | bool] = Field(
         ..., description="Value to filter by (type depends on col and opr)"
     )
+
+    @model_validator(mode="after")
+    def certified_values_must_be_booleans(self) -> "DatasetFilter":
+        """Reject unsupported ``certified`` filters with caller-facing guidance.
+
+        Validating here, rather than in the DAO, keeps the message visible to
+        MCP callers instead of being sanitized into a generic error.
+        """
+        if self.col != "certified":
+            return self
+        if self.opr != ColumnOperatorEnum.eq:
+            raise PydanticCustomError(
+                "literal_error", "Filter 'certified' only supports 'eq'."
+            )
+        if not isinstance(self.value, bool):
+            raise PydanticCustomError(
+                "bool_type", "Filter value for 'certified' must be true or false."
+            )
+        return self
 
     @model_validator(mode="after")
     def uuid_values_must_be_uuids(self) -> "DatasetFilter":
@@ -346,12 +369,13 @@ class ListDatasetsRequest(
         Field(
             default=None,
             description=(
-                "Surface soft-deleted (trashed) datasets: 'only' returns just "
-                "trashed datasets, 'include' returns live and trashed datasets "
-                "together. Omit for live datasets only (default). Trashed rows "
-                "carry a non-null deleted_at and are limited to datasets the "
-                "caller owns (admins see all); requires the SOFT_DELETE "
-                "feature flag to have produced trashed rows."
+                "Find soft-deleted datasets in Recently archived (trash). "
+                "Use 'only' for archived datasets or 'include' for live and "
+                "archived datasets. Omit for live datasets only (default). "
+                "Archived rows have a non-null deleted_at and are limited to "
+                "datasets the caller can edit (admins see all). Some restorable "
+                "datasets may be missing. Only datasets deleted with SOFT_DELETE "
+                "enabled can appear in trash."
             ),
         ),
     ]
@@ -1130,12 +1154,14 @@ class DatasetColumnProperties(OmittedMeansUnchanged):
     @field_validator("python_date_format")
     @classmethod
     def python_date_format_must_be_valid(cls, value: str | None) -> str | None:
-        from superset.daos.dataset import DatasetDAO
+        from superset.utils.dates import is_valid_python_date_format
 
-        if value is not None and not DatasetDAO.validate_python_date_format(value):
+        if value is not None and not is_valid_python_date_format(value):
             raise ValueError(
-                "Invalid python_date_format: must be a strftime format that "
-                "produces an ISO 8601 timestamp, or 'epoch_s' / 'epoch_ms'"
+                "Invalid python_date_format: must be a strftime format such as "
+                "'%Y-%m-%d' (or a non-ISO one such as '%d/%m/%Y' on databases "
+                "that can parse it, e.g. PostgreSQL), or 'epoch_s' / 'epoch_ms' "
+                "/ 'epoch_us'"
             )
         return value
 
@@ -1655,8 +1681,17 @@ class QueryDatasetRequest(QueryCacheControl):
     time_column: str | None = Field(
         default=None,
         description=(
-            "Temporal column to apply time_range to. "
+            "Temporal column for time_range and time_grain. "
             "Defaults to the dataset's main datetime column."
+        ),
+    )
+    time_grain: str | None = Field(
+        default=None,
+        description=(
+            "Optional time grain as an ISO-8601 duration (P1D, P1W, P1M, P3M, "
+            "P1Y, PT1H, PT1M, PT1S) or grain name (day, week, month, quarter, "
+            "year, hour, minute, second). Applies to time_column, else the "
+            "first datetime column in columns, else main_dttm_col."
         ),
     )
     order_by: List[str] | None = Field(
@@ -1685,6 +1720,12 @@ class QueryDatasetRequest(QueryCacheControl):
     @classmethod
     def _validate_time_range(cls, v: str | None) -> str | None:
         return validate_time_range(v)
+
+    @field_validator("time_grain")
+    @classmethod
+    def _normalize_time_grain(cls, value: str | None) -> str | None:
+        """Normalize grain names while leaving durations for dataset validation."""
+        return normalize_time_grain(value)
 
     @model_validator(mode="after")
     def validate_metrics_or_columns(self) -> "QueryDatasetRequest":
