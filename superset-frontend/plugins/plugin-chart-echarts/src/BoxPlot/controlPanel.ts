@@ -61,18 +61,18 @@ export const validateDensityBandwidth = (value: unknown): string | false => {
   return false;
 };
 
-const getStyle = ({ controls }: ControlPanelsContainerProps) =>
-  controls?.distribution_style?.value ?? DEFAULT_FORM_DATA.distributionStyle;
-const isViolin = (props: ControlPanelsContainerProps) =>
-  getStyle(props) === 'violin';
-const isRidgeline = (props: ControlPanelsContainerProps) =>
-  getStyle(props) === 'ridgeline';
-
 const isPrecomputed = ({ controls }: ControlPanelsContainerProps) =>
   controls?.stats_input?.value === 'precomputed';
 
 const isCalculated = (props: ControlPanelsContainerProps) =>
   !isPrecomputed(props);
+
+const getStyle = ({ controls }: ControlPanelsContainerProps) =>
+  controls?.distribution_style?.value ?? DEFAULT_FORM_DATA.distributionStyle;
+const isViolin = (props: ControlPanelsContainerProps) =>
+  isCalculated(props) && getStyle(props) === 'violin';
+const isRidgeline = (props: ControlPanelsContainerProps) =>
+  isCalculated(props) && getStyle(props) === 'ridgeline';
 
 // Hidden controls are still validated, so a control that is only needed in
 // one statistics mode must be required in that mode alone.
@@ -97,23 +97,66 @@ const requiredInMode = (
   validationDependencies: ['stats_input'],
 });
 
+// Fills an empty statistic from the dataset column with its default name, only
+// on a new chart in precomputed mode. A control the user just cleared (its
+// previous value was set) is not filled again.
+const autoMappedColumn = (
+  name: string,
+  state: ControlPanelState,
+  controlState: ControlState,
+) => {
+  if (
+    controlState?.value !== undefined ||
+    state?.controls?.[name]?.value !== undefined ||
+    state?.form_data?.stats_input !== 'precomputed' ||
+    state?.form_data?.slice_id ||
+    state?.slice?.slice_id
+  ) {
+    return {};
+  }
+  const stat = name.replace(/_column$/, '');
+  const match = (
+    (state?.datasource?.columns ?? []) as { column_name?: string }[]
+  ).find(column => column.column_name?.toLowerCase() === stat);
+  return match?.column_name ? { value: match.column_name } : {};
+};
+
+const statsInputChanged = (
+  prevState: ControlPanelState,
+  state: ControlPanelState,
+) => prevState?.form_data?.stats_input !== state?.form_data?.stats_input;
+
 const statColumn = (
   name: string,
   label: string,
   description: string,
   required: boolean,
-) => [
-  {
-    name,
-    config: {
-      ...sharedControls.series,
-      label,
-      description,
-      visibility: isPrecomputed,
-      ...(required ? requiredInMode(true, sharedControls.series) : {}),
+) => {
+  const mapStateToProps = (
+    state: ControlPanelState,
+    controlState: ControlState,
+  ) => ({
+    ...sharedControls.series.mapStateToProps?.(state, controlState),
+    ...autoMappedColumn(name, state, controlState),
+  });
+  return [
+    {
+      name,
+      config: {
+        ...sharedControls.series,
+        label,
+        description,
+        visibility: isPrecomputed,
+        resetOnHide: false,
+        ...(required
+          ? requiredInMode(true, { mapStateToProps })
+          : { mapStateToProps, validationDependencies: ['stats_input'] }),
+        // recomputed only when the mode changes, so a cleared control stays empty
+        shouldMapStateToProps: statsInputChanged,
+      },
     },
-  },
-];
+  ];
+};
 
 const config: ControlPanelConfig = {
   controlPanelSections: [
@@ -144,6 +187,7 @@ const config: ControlPanelConfig = {
             name: 'time_grain_sqla',
             config: {
               ...sharedControls.time_grain_sqla,
+              resetOnHide: false,
               visibility: props => {
                 const { controls } = props;
                 if (isPrecomputed(props)) {
@@ -236,6 +280,7 @@ const config: ControlPanelConfig = {
             override: {
               ...sortByAnyMetric(),
               visibility: isCalculated,
+              resetOnHide: false,
             },
           },
         ],
@@ -269,6 +314,7 @@ const config: ControlPanelConfig = {
               label: t('Whisker/outlier options'),
               default: 'Tukey',
               visibility: isCalculated,
+              resetOnHide: false,
               description: t(
                 'Determines how whiskers and outliers are calculated.',
               ),
@@ -306,6 +352,7 @@ const config: ControlPanelConfig = {
               shouldMapStateToProps: () => true,
               mapStateToProps: state => ({
                 hasDensity:
+                  state?.form_data?.stats_input !== 'precomputed' &&
                   (state?.form_data?.distribution_style ??
                     DEFAULT_FORM_DATA.distributionStyle) !== 'box',
               }),
@@ -318,7 +365,7 @@ const config: ControlPanelConfig = {
                   t('Curve smoothness'),
                 ),
               ],
-              validationDependencies: ['distribution_style'],
+              validationDependencies: ['distribution_style', 'stats_input'],
               visibility: props => isViolin(props) || isRidgeline(props),
             },
           },
@@ -435,8 +482,9 @@ const config: ControlPanelConfig = {
     metrics: {
       ...requiredInMode(false, sharedControls.metrics),
       visibility: isCalculated,
+      resetOnHide: false,
     },
-    series_limit: { visibility: isCalculated },
+    series_limit: { visibility: isCalculated, resetOnHide: false },
     row_limit: { visibility: isCalculated },
     groupby: {
       label: t('Dimensions'),
@@ -467,6 +515,7 @@ const config: ControlPanelConfig = {
       },
       ...requiredInMode(false, sharedControls.columns),
       visibility: isCalculated,
+      resetOnHide: false,
     },
   },
   formDataOverrides: formData => {
