@@ -4769,19 +4769,20 @@ def test_dataset_get_template_processor_accepts_any_template_param_name(
 
 
 @pytest.mark.parametrize(
-    "template",
+    "template, exception_type",
     [
-        "{{ " + "(" * 200 + "1" + ")" * 200 + " }}",
-        "{{ " + "abs(" * 200 + "1" + ")" * 200 + " }}",
-        "{% if true %}" * 200 + "x" + "{% endif %}" * 200,
-        "{% for i in [1] %}" * 60 + "x" + "{% endfor %}" * 60,
+        ("{{ " + "(" * 200 + "1" + ")" * 200 + " }}", "RecursionError"),
+        ("{{ " + "abs(" * 200 + "1" + ")" * 200 + " }}", "RecursionError"),
+        ("{% if true %}" * 200 + "x" + "{% endif %}" * 200, "IndentationError"),
+        ("{% for i in [1] %}" * 60 + "x" + "{% endfor %}" * 60, "SyntaxError"),
     ],
     ids=["parentheses", "macro calls", "if blocks", "for blocks"],
 )
-def test_process_template_nested_too_deeply(template: str) -> None:
+def test_process_template_nested_too_deeply(template: str, exception_type: str) -> None:
     """
     A template nested too deeply to parse or compile is the template's error,
-    not a failure of the template engine.
+    not a failure of the template engine, and its message names the type of
+    the exception the nesting raised.
     """
     database = Database(id=1, database_name="my_database", sqlalchemy_uri="sqlite://")
     processor = get_template_processor(database)
@@ -4790,7 +4791,10 @@ def test_process_template_nested_too_deeply(template: str) -> None:
         processor.process_template(template)
 
     assert not isinstance(excinfo.value, SupersetTemplateEngineException)
-    assert excinfo.value.message == "The template is nested too deeply to be processed"
+    assert excinfo.value.message == (
+        f"Jinja2 template error ({exception_type}): "
+        "The template is nested too deeply to be processed"
+    )
 
 
 def test_process_template_nesting_within_limits() -> None:

@@ -867,6 +867,7 @@ def _post_execute_checked_by_the_real_validator(
     [
         (
             DEEPLY_NESTED_TEMPLATES["parentheses"],
+            "Jinja2 template error (RecursionError): "
             "The template is nested too deeply to be processed",
         ),
         ("SELECT {{ 1 + }}", "malformed template parameters"),

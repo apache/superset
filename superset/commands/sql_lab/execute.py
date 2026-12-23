@@ -264,12 +264,12 @@ class ExecuteSqlCommand(BaseCommand):
             # parser). The check did not pass, so the query stops here, before
             # anything renders, with the 400 the render gives such a template.
             # pylint: disable=import-outside-toplevel
-            from superset.jinja_context import TEMPLATE_NESTED_TOO_DEEPLY
+            from superset.jinja_context import template_nested_too_deeply_message
             from superset.sqllab.query_render import template_exception
 
             raise template_exception(
                 self._execution_context,
-                reason_message=TEMPLATE_NESTED_TOO_DEEPLY
+                reason_message=template_nested_too_deeply_message(ex)
                 if isinstance(ex, RecursionError)
                 else None,
             ) from ex
