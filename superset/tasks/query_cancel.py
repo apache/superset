@@ -445,8 +445,10 @@ class _StopSink:
         # least of all a pooled session that has moved on to other work. This
         # sink is the key's only writer, so whatever is there is its own last
         # publish (or nothing, once a Stop consumed it): delete without reading.
-        if self._published_id is not None:
-            _discard_cancel_handle(self._user_id, self._client_id)
+        # A failed delete keeps the id, so the end of the scope tries again.
+        if self._published_id is not None and _discard_cancel_handle(
+            self._user_id, self._client_id
+        ):
             self._published_id = None
 
 
@@ -520,8 +522,10 @@ def _publish_cancel_handle(
 
 def _discard_cancel_handle(
     user_id: int, client_id: str, expected_cancel_query_id: "str | None" = None
-) -> None:
+) -> bool:
     """Drop a cancel handle once its query is no longer running. Best-effort.
+
+    Returns False only when the registry could not be reached.
 
     When ``expected_cancel_query_id`` is given, the entry is only deleted if it
     still names that id. Sequential cursors within one query (e.g. the
@@ -541,10 +545,12 @@ def _discard_cancel_handle(
                 not current
                 or current.get("cancel_query_id") != expected_cancel_query_id
             ):
-                return
+                return True
         cache_manager.chart_query_cancel_cache.delete(key)
     except Exception:  # noqa: BLE001 pylint: disable=broad-except
         logger.warning("Could not discard chart query cancel handle", exc_info=True)
+        return False
+    return True
 
 
 def _request_chart_query_cancel(user_id: int, client_id: str) -> None:

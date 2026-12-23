@@ -1901,6 +1901,156 @@ def test_registry_calls_per_chart_data_run(
     assert store.store == {}
 
 
+_SALES_BY_MONTH: dict[str, Any] = {
+    "columns": [
+        {
+            "label": "ds",
+            "sqlExpression": "ds",
+            "columnType": "BASE_AXIS",
+            "timeGrain": "P1M",
+            "isColumnReference": True,
+        }
+    ],
+    "metrics": ["sum_revenue"],
+    "granularity": "ds",
+    "time_range": "2025-01-01 : 2026-01-01",
+    "extras": {"time_grain_sqla": "P1M"},
+}
+
+
+@pytest.mark.parametrize("dashboard_render", [True, False])
+@pytest.mark.parametrize(
+    ("queries", "leave_during_fetch", "fetches_run"),
+    [
+        # The shifted query, after the chart's own.
+        ([{**_SALES_BY_MONTH, "time_offsets": ["1 year ago"]}], 2, 2),
+        # The contribution totals, before the chart's own query.
+        (
+            [
+                {
+                    **_SALES_BY_MONTH,
+                    "post_processing": [
+                        {
+                            "operation": "contribution",
+                            "options": {
+                                "columns": ["sum_revenue"],
+                                "rename_columns": ["%sum_revenue"],
+                            },
+                        }
+                    ],
+                },
+                {**_SALES_BY_MONTH, "columns": [], "extras": {}},
+            ],
+            1,
+            1,
+        ),
+    ],
+    ids=["time-comparison", "contribution-totals"],
+)
+def test_leaving_during_a_secondary_statement_caches_nothing(
+    mocker: MockerFixture,
+    tmp_path: Any,
+    queries: list[dict[str, Any]],
+    leave_during_fetch: int,
+    fetches_run: int,
+    dashboard_render: bool,
+) -> None:
+    """A run cancelled in a statement feeding the chart's query is not cached.
+
+    A cancelled time-offset or totals query yields an empty frame that reads as
+    "no data", so without a check after it the chart would be cached as a success
+    with its shifted series or its percentages missing.
+    """
+    from superset.common.query_context_factory import QueryContextFactory
+    from superset.tasks.query_cancel import cancel_chart_query_for_user
+
+    _, query_object = _time_comparison(str(tmp_path / "sales.db"))
+    table = query_object.datasource
+    mocker.patch(
+        "superset.common.query_context_processor.security_manager.get_rls_cache_key",
+        return_value=[],
+    )
+    cached = mocker.patch(
+        "superset.common.utils.query_cache_manager.set_and_log_cache",
+        return_value=True,
+    )
+    mocker.patch(
+        "superset.common.query_context_factory.supports_chart_query_cancel",
+        return_value=True,
+    )
+    mocker.patch.object(
+        SqliteEngineSpec, "get_cancel_query_id", return_value="engine-1"
+    )
+    mocker.patch(
+        "superset.daos.datasource.DatasourceDAO.get_datasource", return_value=table
+    )
+    mocker.patch(
+        "superset.daos.database.DatabaseDAO.find_by_id", return_value=MagicMock()
+    )
+    cancel = mocker.patch(
+        "superset.tasks.query_cancel.cancel_chart_query", return_value=True
+    )
+    fetch_data = SqliteEngineSpec.fetch_data
+    fetches: list[int] = []
+
+    def fetch_and_leave(cursor: Any, limit: int | None = None) -> list[Any]:
+        fetches.append(1)
+        if len(fetches) == leave_during_fetch:
+            assert cancel_chart_query_for_user("client-1") is True
+            raise sqlite3.OperationalError("canceling statement due to user request")
+        return fetch_data(cursor, limit)
+
+    mocker.patch.object(SqliteEngineSpec, "fetch_data", side_effect=fetch_and_leave)
+    context = QueryContextFactory(dashboard_render=dashboard_render).create(
+        datasource={"id": 1, "type": "table"},
+        queries=copy.deepcopy(queries),
+        force=True,
+        client_id="client-1",
+    )
+
+    with _registry_env(1, _FakeCache()):
+        result = context.get_payload_result()
+
+    cancel.assert_called_once()
+    assert len(fetches) == fetches_run
+    for query in result.queries:
+        assert query.payload["status"] == "failed"
+        assert query.payload["error"] == "Query was stopped"
+    cached.assert_not_called()
+
+
+def test_a_failed_handle_delete_is_retried_when_the_scope_ends() -> None:
+    """A handle whose delete failed is dropped by the scope's final discard.
+
+    Otherwise it would name a pooled session until it expires.
+    """
+    from superset.tasks.query_cancel import cancellable_chart_query
+
+    cache = _FakeCache()
+    database = MagicMock()
+    database.id = 5
+    database.db_engine_spec = PostgresEngineSpec
+    cursor = MagicMock()
+    registry = MagicMock(wraps=cache)
+    delete = cache.delete
+    registry.delete.side_effect = [ConnectionError("registry down"), None]
+
+    with _registry_env(1, registry):
+        with patch(
+            "superset.tasks.query_cancel.capture_cancel_query_id",
+            return_value="engine-1",
+        ):
+            with cancellable_chart_query("client-1", database):
+                with tracked_cursor(cursor, database):
+                    pass
+                assert registry.delete.call_count == 1
+                assert "chart-query-cancel:1:client-1" in cache.store
+                registry.delete.side_effect = delete
+
+    assert registry.delete.call_count == 2
+    assert cache.store == {}
+
+
 def test_leaving_a_dashboard_still_cancels_its_running_query() -> None:
     """A dashboard run skips the Stop checks but keeps the handle a leave cancels.
 

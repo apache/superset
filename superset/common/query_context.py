@@ -87,7 +87,8 @@ class QueryContext:
     # statements (see superset.tasks.query_cancel). Explore's Stop button needs
     # those checkpoints; dashboard renders, stopped only when the viewer leaves,
     # skip them and keep just the cancel handle, which saves the registry round
-    # trips on every chart of every dashboard load.
+    # trips on every chart of every dashboard load. A leave seen after a time
+    # offset or totals statement turns the checks on for the rest of the run.
     honor_stop_intent: bool = True
 
     cache_values: dict[str, Any]
