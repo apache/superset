@@ -472,3 +472,23 @@ def test_served_control_order_leads_with_the_required_data_control(
         expected = [name for name in expected if name != "inheritMetricFormats"]
     assert list(schema["properties"]) == expected
     assert schema["required"] == ["dataBinding"]
+
+
+@pytest.mark.parametrize("widget_type", ["metric-tile", "ag-grid-table"])
+def test_shared_format_descriptions_hold_at_every_level(widget_type: str) -> None:
+    """Tiles, tables and table columns serve one number and currency format
+    text, so it names no single level; the table says what its own are for."""
+    schema = registry[widget_type].controls_class.model_json_schema(by_alias=True)
+    levels = [schema["properties"]]
+    if widget_type == "ag-grid-table":
+        levels.append(schema["$defs"]["TableColumnDisplayControls"]["properties"])
+        assert (
+            "defaults for its metric columns"
+            in schema["properties"]["columnDefs"]["description"]
+        )
+    for properties in levels:
+        for key in ("numberFormat", "currencyFormat"):
+            text = properties[key]["description"]
+            assert "decimals" not in text
+            assert "columnDefs" not in text
+            assert "On tables" not in text

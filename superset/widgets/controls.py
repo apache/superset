@@ -492,10 +492,8 @@ class NumberDisplayControls(BaseModel):
             "Classic d3-format specifier or registered number format. "
             "Examples: ',.2f' for grouped decimals, '.2s' for 10M, '$.2s' for "
             "$10M, '.1%' for percentages. Omit/null/empty to follow the existing "
-            "fallback/inheritance policy. Overrides legacy decimals when set. "
-            "currencyFormat takes precedence over a dollar directive in numberFormat. "
-            "On tables this is the default for metric columns; columnDefs can "
-            "override each numeric column."
+            "fallback/inheritance policy. currencyFormat takes precedence over a "
+            "dollar directive in numberFormat."
         ),
     )
     currency_format: DisplayCurrency | None = Field(
@@ -508,8 +506,7 @@ class NumberDisplayControls(BaseModel):
             "On a column, explicit null disables table/saved currency objects; "
             "at widget level null follows the existing fallback policy. "
             "Uses classic symbol spacing; for a compact literal dollar with no "
-            "currency metadata use numberFormat '$.2s'. Table columnDefs override "
-            "this metric-column default."
+            "currency metadata use numberFormat '$.2s'."
         ),
     )
 
@@ -678,9 +675,11 @@ class AgGridTableControls(NumberDisplayControls, MetricFormatInheritanceControls
         description=(
             "Optional AG Grid column definitions. When empty, columns are "
             "derived one-to-one from the query result columns. Each object names "
-            "a field and optional headerName; set numberFormat/currencyFormat "
-            "on that object to override one numeric column, including a numeric "
-            "dimension. Per-column formats beat table defaults, then saved metric "
+            "a field and optional headerName. The table's own numberFormat and "
+            "currencyFormat are the defaults for its metric columns; set "
+            "numberFormat/currencyFormat on a column object to override one "
+            "numeric column, including a numeric dimension. Per-column formats "
+            "beat table defaults, then saved metric "
             "metadata. Set currencyFormat to null on a column to opt out of "
             "table and saved currency objects; numberFormat remains independent. "
             "Set dateFormat on a temporal column for an opt-in d3 date display "
