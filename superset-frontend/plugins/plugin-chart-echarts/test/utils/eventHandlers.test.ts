@@ -200,7 +200,7 @@ test('cross-filter does not emit when pie Total pseudo-element is clicked (name 
   expect(setDataMask).not.toHaveBeenCalled();
 });
 
-test('cross-filter does not emit when pie Other slice is clicked (name not in labelMap)', () => {
+test('cross-filter does not emit for a name missing from labelMap', () => {
   const setDataMask = jest.fn();
   const props = buildProps({
     groupby: ['category'],
@@ -213,8 +213,8 @@ test('cross-filter does not emit when pie Other slice is clicked (name not in la
   });
 
   const handlers = allEventHandlers(props);
-  // "Other" is the aggregated slice rendered by thresholdForOther; it is never
-  // a labelMap key, so clicking it must not emit any cross-filter.
+  // A click on a name with no labelMap entry (here "Other" without its
+  // aggregated-slice key) must not emit any cross-filter.
   handlers.click({ name: 'Other' });
 
   expect(setDataMask).not.toHaveBeenCalled();

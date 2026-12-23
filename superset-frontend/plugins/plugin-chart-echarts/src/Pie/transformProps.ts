@@ -373,7 +373,8 @@ export default function transformProps(
       return false;
     });
     const otherName = t('Other');
-    const otherKey = getSliceKey(otherName, true);
+    // Keyed on the untranslated word, so a saved selection survives a locale change
+    const otherKey = getSliceKey('Other', true);
     otherTooltipData.push([
       t('Total'),
       numberFormatter(otherSum),

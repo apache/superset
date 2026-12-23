@@ -22,7 +22,7 @@ import {
   SqlaFormData,
 } from '@superset-ui/core';
 import { supersetTheme } from '@apache-superset/core/theme';
-import { t } from '@apache-superset/core/translation';
+import { configure, t } from '@apache-superset/core/translation';
 import type { PieSeriesOption } from 'echarts/charts';
 import type { LegendComponentOption } from 'echarts/components';
 import type {
@@ -662,6 +662,44 @@ test.each([
     });
   },
 );
+
+test('a saved Other selection still highlights under a translated label', () => {
+  const { transformed, data, setDataMask } = getOtherCollisionProps();
+  const otherIndex = data.findIndex(({ isOther }) => isOther);
+  allEventHandlers(transformed).click({
+    name: data[otherIndex].name,
+    data: data[otherIndex],
+  });
+  const [[{ filterState }]] = setDataMask.mock.calls;
+
+  configure({
+    languagePack: {
+      domain: 'superset',
+      locale_data: {
+        superset: {
+          '': {
+            domain: 'superset',
+            lang: 'fr',
+            plural_forms: 'nplurals=2; plural=(n != 1)',
+          },
+          Other: ['Autre'],
+        },
+      },
+    },
+  });
+  try {
+    const restored = getOtherCollisionProps(filterState.selectedValues);
+    expect(restored.data[otherIndex].name).toBe('Autre');
+    expect(Object.keys(restored.transformed.selectedValues)).toEqual([
+      String(otherIndex),
+    ]);
+    expect(restored.data[otherIndex].itemStyle.opacity).toBe(
+      OpacityEnum.NonTransparent,
+    );
+  } finally {
+    configure();
+  }
+});
 
 test('keeps a NULL metric as NULL while converting numeric strings', () => {
   const transformed = transformProps(
