@@ -43,9 +43,10 @@ export function metricFormat(field?: FieldMetadata): FieldMetadata | undefined {
 const D3_SPECIFIER =
   /^((?:.?[<>=^])?[-+( ]?[$#]?0?\d*),?(?:\.\d+)?~?([a-zA-Z%])?$/;
 
-// d3's `+,` spelled out: the app registers `+,` itself as a signed integer
-// format, which would round the exact figure.
-const SIGNED_FULL = '+,.12~g';
+// d3 reads a bare `,` as `,.12~g`. Spelled out, a spec cannot match a format
+// the app registers under a short name: `+,`, which is also what a currency
+// formatter leaves of `+$,`, is a signed integer format and would round.
+const FULL = ',.12~g';
 
 /**
  * `spec` without its compaction, for an exact figure beside a compact one.
@@ -56,11 +57,10 @@ const SIGNED_FULL = '+,.12~g';
 export function exactFormat(spec: string | undefined): string | undefined {
   if (!spec) return undefined;
   if (spec === NumberFormats.SMART_NUMBER) return ',';
-  if (spec === NumberFormats.SMART_NUMBER_SIGNED) return SIGNED_FULL;
+  if (spec === NumberFormats.SMART_NUMBER_SIGNED) return `+${FULL}`;
   const match = D3_SPECIFIER.exec(spec);
   // Keep fill, alignment, sign, currency and width; group the full figure.
-  if (match?.[2] !== 's') return spec;
-  return match[1] === '+' ? SIGNED_FULL : `${match[1]},`;
+  return match?.[2] === 's' ? `${match[1]}${FULL}` : spec;
 }
 
 /** Old-version payloads cannot opt into a default they have not migrated to. */
