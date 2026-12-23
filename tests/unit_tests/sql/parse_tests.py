@@ -314,6 +314,46 @@ def test_extract_tables_from_sql() -> None:
     ) == {Table("forbidden_table")}
 
 
+def test_extract_tables_copy_unload_reads() -> None:
+    """
+    A ``COPY`` unload reads its bare table, so extraction must report it.
+
+    The query form (``COPY (SELECT ...) TO ...``) builds a SELECT scope and
+    was already covered; the bare-table forms build no scope, so the table
+    a ``COPY <table> TO ...`` / ``COPY INTO @stage FROM <table>`` reads was
+    invisible to the per-table access check. The load forms write their
+    target instead, which extraction leaves out like other write targets.
+    """
+    assert extract_tables_from_sql(
+        "COPY secret_table TO '/tmp/out.csv'", "postgresql"
+    ) == {Table("secret_table")}
+    assert extract_tables_from_sql(
+        "COPY sch.secret_table (a, b) TO STDOUT", "postgresql"
+    ) == {Table("secret_table", "sch")}
+    assert extract_tables_from_sql("COPY secret_table TO 'out.parquet'", "duckdb") == {
+        Table("secret_table")
+    }
+    assert extract_tables_from_sql(
+        "COPY INTO @my_stage FROM secret_table", "snowflake"
+    ) == {Table("secret_table")}
+    assert extract_tables_from_sql(
+        "COPY INTO @my_stage FROM sch.secret_table", "snowflake"
+    ) == {Table("secret_table", "sch")}
+    # Query form keeps working.
+    assert extract_tables_from_sql(
+        "COPY (SELECT * FROM secret_table) TO '/tmp/out.csv'", "postgresql"
+    ) == {Table("secret_table")}
+    # Load forms write the target; it is not a read.
+    assert (
+        extract_tables_from_sql("COPY secret_table FROM '/tmp/in.csv'", "postgresql")
+        == set()
+    )
+    assert (
+        extract_tables_from_sql("COPY INTO secret_table FROM @my_stage", "snowflake")
+        == set()
+    )
+
+
 def test_count_referenced_tables() -> None:
     """
     Test that ``count_referenced_tables`` counts table reference occurrences

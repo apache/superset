@@ -5339,6 +5339,32 @@ def _find_show_statement_tables(statement: exp.Show) -> set[Table]:
     return show_tables
 
 
+def _find_copy_read_tables(statement: exp.Copy) -> list[exp.Table]:
+    """
+    Find the bare table a ``COPY`` unload reads, if any.
+
+    A COPY unload reads a bare table without building a SELECT scope for
+    scope traversal to walk, so the read table is taken directly off the
+    node: ``COPY <table> TO ...`` (kind=False) reads its target, and
+    ``COPY INTO @stage FROM <table>`` reads the table in ``files`` while
+    its target is the stage pseudo-table. The load forms write their
+    target, which extraction leaves out like other write targets. A
+    query-form unload is covered by scope traversal instead.
+    """
+    target = statement.this
+    if isinstance(target, exp.Schema):
+        target = target.this
+    if isinstance(target, exp.Table) and isinstance(target.this, exp.Var):
+        return [
+            source
+            for source in statement.args.get("files") or []
+            if isinstance(source, exp.Table) and not isinstance(source.this, exp.Var)
+        ]
+    if statement.args.get("kind") is False and isinstance(target, exp.Table):
+        return [target]
+    return []
+
+
 def _find_table_sources(
     statement: exp.Expression,
     dialect: Dialects | None,
@@ -5373,6 +5399,9 @@ def _find_table_sources(
         if isinstance(inner, exp.Expression):
             return _find_table_sources(inner, dialect, cte_forward_references)
         return []
+    copy_reads = (
+        _find_copy_read_tables(statement) if isinstance(statement, exp.Copy) else []
+    )
     if isinstance(statement, exp.Command):
         # Commands, like `SHOW COLUMNS FROM foo`, have to be converted into a
         # `SELECT` statetement in order to extract tables.
@@ -5398,9 +5427,9 @@ def _find_table_sources(
         # scope traversal raise rather than just skip that operand. Fall
         # back to a flat scan so table extraction stays best-effort instead
         # of blowing up the whole statement.
-        return list(statement.find_all(exp.Table))
+        return copy_reads + list(statement.find_all(exp.Table))
 
-    return [
+    return copy_reads + [
         source
         for scope in scopes
         for source in _find_scope_table_reads(scope, dialect, cte_forward_references)
