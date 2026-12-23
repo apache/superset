@@ -21,6 +21,7 @@ import io
 import re
 import uuid
 from datetime import datetime
+from types import SimpleNamespace
 from typing import Any
 from unittest.mock import Mock, patch
 from urllib import request
@@ -235,6 +236,49 @@ def test_import_dataset_changed_database_ambiguous_null_identity(
     assert (original.deleted_at is not None) == deleted
     assert original.schema == "main"
     assert original.catalog == "primary"
+
+
+def test_export_import_round_trip_keeps_a_cleared_default_datetime_column(
+    mocker: MockerFixture, session: Session
+) -> None:
+    """
+    The marker for a cleared default datetime column lives in ``extra``, so it
+    travels with the bundle like any other key, and the imported dataset keeps
+    no default.
+    """
+    from superset.commands.dataset.export import ExportDatasetsCommand
+    from superset.connectors.sqla.models import MAIN_DTTM_COL_CLEARED_KEY
+
+    mocker.patch.object(security_manager, "can_access", return_value=True)
+
+    engine = db.session.get_bind()
+    SqlaTable.metadata.create_all(engine)  # pylint: disable=no-member
+    database = Database(database_name="my_database", sqlalchemy_uri="sqlite://")
+    db.session.add(database)
+    db.session.flush()
+    extra = {MAIN_DTTM_COL_CLEARED_KEY: True, "warning_markdown": "careful"}
+    sqla_table = SqlaTable(
+        table_name="my_table",
+        database=database,
+        columns=[TableColumn(column_name="ds", type="TIMESTAMP", is_dttm=True)],
+        main_dttm_col=None,
+        extra=json.dumps(extra),
+    )
+    db.session.add(sqla_table)
+    db.session.flush()
+
+    config = yaml.safe_load(ExportDatasetsCommand._file_content(sqla_table))  # pylint: disable=protected-access
+    assert config["extra"] == extra
+
+    config = ImportV1DatasetSchema().load(config)
+    db.session.delete(sqla_table)
+    db.session.flush()
+    config["database_id"] = database.id
+
+    imported = import_dataset(config)
+
+    assert imported.main_dttm_col is None
+    assert imported.extra_dict == extra
 
 
 def test_import_dataset(mocker: MockerFixture, session: Session) -> None:
@@ -545,6 +589,201 @@ def test_export_import_round_trip_preserves_metric_folder_membership(
             ],
         },
     ]
+
+
+def _export_and_load_non_iso_dataset(
+    python_date_format: str = "%d/%m/%Y",
+) -> dict[str, Any]:
+    """Export a ``%d/%m/%Y`` dataset, load it with the import schema, delete it."""
+    from superset.commands.dataset.export import ExportDatasetsCommand
+
+    engine = db.session.get_bind()
+    SqlaTable.metadata.create_all(engine)  # pylint: disable=no-member
+
+    source_db = Database(
+        database_name="source_db", sqlalchemy_uri="postgresql://u:p@host/source"
+    )
+    db.session.add(source_db)
+    db.session.flush()
+
+    sqla_table = SqlaTable(
+        table_name="my_table",
+        database=source_db,
+        columns=[
+            TableColumn(
+                column_name="ds",
+                type="VARCHAR(10)",
+                is_dttm=True,
+                python_date_format=python_date_format,
+            ),
+        ],
+    )
+    db.session.add(sqla_table)
+    db.session.flush()
+
+    config = yaml.safe_load(ExportDatasetsCommand._file_content(sqla_table))  # pylint: disable=protected-access
+    assert config["columns"][0]["python_date_format"] == python_date_format
+
+    loaded = ImportV1DatasetSchema().load(config)
+    assert loaded["columns"][0]["python_date_format"] == python_date_format
+
+    db.session.delete(sqla_table)
+    db.session.flush()
+    loaded["uuid"] = uuid.uuid4()
+    return loaded
+
+
+def test_export_import_round_trip_keeps_non_iso_python_date_format(
+    mocker: MockerFixture, session: Session
+) -> None:
+    """
+    A PostgreSQL dataset whose temporal string column uses a non-ISO
+    ``python_date_format`` (``%d/%m/%Y``, which PostgreSQL parses with
+    ``TO_TIMESTAMP``) can be exported and imported again: the import schema
+    accepts the exported value and the imported column keeps it.
+    """
+    mocker.patch.object(security_manager, "can_access", return_value=True)
+    loaded = _export_and_load_non_iso_dataset()
+
+    target_db = Database(
+        database_name="target_db", sqlalchemy_uri="postgresql://u:p@host/target"
+    )
+    db.session.add(target_db)
+    db.session.flush()
+    loaded["database_id"] = target_db.id
+
+    imported = import_dataset(loaded)
+
+    imported_column = next(c for c in imported.columns if c.column_name == "ds")
+    assert imported_column.python_date_format == "%d/%m/%Y"
+    assert imported_column.is_dttm is True
+
+
+def test_export_import_round_trip_keeps_a_tz_name_date_format(
+    mocker: MockerFixture, session: Session
+) -> None:
+    """
+    ``%Y-%m-%dT%H:%M:%S%Z`` passed the earlier rule, where a naive date renders
+    ``%Z`` empty, so a dataset storing it still re-imports on any engine.
+    """
+    mocker.patch.object(security_manager, "can_access", return_value=True)
+    loaded = _export_and_load_non_iso_dataset("%Y-%m-%dT%H:%M:%S%Z")
+
+    target_db = Database(database_name="target_db", sqlalchemy_uri="sqlite://")
+    db.session.add(target_db)
+    db.session.flush()
+    loaded["database_id"] = target_db.id
+
+    imported = import_dataset(loaded)
+
+    imported_column = next(c for c in imported.columns if c.column_name == "ds")
+    assert imported_column.python_date_format == "%Y-%m-%dT%H:%M:%S%Z"
+
+
+def test_import_rejects_non_iso_python_date_format_on_other_engines(
+    mocker: MockerFixture, session: Session
+) -> None:
+    """
+    Importing that dataset into an engine that can't parse ``%d/%m/%Y`` fails,
+    as it did before non-ISO formats were accepted anywhere.
+    """
+    from superset.commands.importers.exceptions import IncorrectFormatError
+
+    mocker.patch.object(security_manager, "can_access", return_value=True)
+    loaded = _export_and_load_non_iso_dataset()
+
+    target_db = Database(database_name="target_db", sqlalchemy_uri="sqlite://")
+    db.session.add(target_db)
+    db.session.flush()
+    loaded["database_id"] = target_db.id
+
+    with pytest.raises(IncorrectFormatError, match="python_date_format"):
+        import_dataset(loaded)
+
+
+def test_import_reusing_an_existing_dataset_skips_the_date_format_check(
+    mocker: MockerFixture, session: Session
+) -> None:
+    """
+    A chart import reuses an existing dataset (``overwrite=False``) without
+    applying the bundle's columns, so their formats aren't checked against it.
+    """
+    mocker.patch.object(security_manager, "can_access", return_value=True)
+    loaded = _export_and_load_non_iso_dataset()
+
+    target_db = Database(database_name="target_db", sqlalchemy_uri="sqlite://")
+    db.session.add(target_db)
+    db.session.flush()
+    existing = SqlaTable(table_name="my_table", database=target_db, uuid=loaded["uuid"])
+    db.session.add(existing)
+    db.session.flush()
+    loaded["database_id"] = target_db.id
+
+    assert import_dataset(loaded, overwrite=False) is existing
+
+
+def test_import_overwrite_checks_the_stored_column_type(
+    mocker: MockerFixture, session: Session
+) -> None:
+    """
+    An overwrite keeps the stored column type the bundle omits, so a
+    ``%d/%m/%Y`` format landing on a stored INTEGER column is rejected.
+    """
+    from superset.commands.importers.exceptions import IncorrectFormatError
+
+    mocker.patch.object(security_manager, "can_access", return_value=True)
+    loaded = _export_and_load_non_iso_dataset()
+    del loaded["columns"][0]["type"]
+
+    target_db = Database(
+        database_name="target_db", sqlalchemy_uri="postgresql://u:p@host/target"
+    )
+    db.session.add(target_db)
+    db.session.flush()
+    existing = SqlaTable(
+        table_name="my_table",
+        database=target_db,
+        uuid=loaded["uuid"],
+        columns=[TableColumn(column_name="ds", type="INTEGER")],
+    )
+    db.session.add(existing)
+    db.session.flush()
+    loaded["database_id"] = target_db.id
+
+    with pytest.raises(IncorrectFormatError, match="python_date_format"):
+        import_dataset(loaded, overwrite=True)
+
+
+def test_import_overwrite_accepts_a_format_on_the_stored_string_column(
+    mocker: MockerFixture, session: Session
+) -> None:
+    """
+    The type an overwrite keeps comes from the stored column: ``%d/%m/%Y``
+    imports onto a stored ``VARCHAR(10)`` the bundle doesn't type.
+    """
+    mocker.patch.object(security_manager, "can_access", return_value=True)
+    loaded = _export_and_load_non_iso_dataset()
+    del loaded["columns"][0]["type"]
+
+    target_db = Database(
+        database_name="target_db", sqlalchemy_uri="postgresql://u:p@host/target"
+    )
+    db.session.add(target_db)
+    db.session.flush()
+    existing = SqlaTable(
+        table_name="my_table",
+        database=target_db,
+        uuid=loaded["uuid"],
+        columns=[TableColumn(column_name="ds", type="VARCHAR(10)")],
+    )
+    db.session.add(existing)
+    db.session.flush()
+    loaded["database_id"] = target_db.id
+
+    imported = import_dataset(loaded, overwrite=True)
+
+    imported_column = next(c for c in imported.columns if c.column_name == "ds")
+    assert imported_column.python_date_format == "%d/%m/%Y"
 
 
 def test_import_dataset_clone_with_duplicate_child_uuid_gets_fresh_uuid(
@@ -1264,7 +1503,7 @@ def test_import_dataset_binding_check_drops_reserved_params(
 ) -> None:
     """
     The import binding check renders with the submitted params minus the names
-    the processor consumes structurally, matching execution.
+    the processor takes as its own keyword arguments, matching execution.
     """
     existing, _ = _existing_dataset(sql="SELECT * FROM {{ t }}")
     binding_checks = _record_binding_checks(mocker)
@@ -1376,9 +1615,9 @@ def test_import_dataset_params_checked_as_execution_reads_them(
 ) -> None:
     """
     The import stores a config's params as ``json.dumps(params)`` and
-    execution reads them back with ``json_to_dict``, which rewrites ``", }"``
-    even inside a string value. The check must see what execution will see,
-    or it authorizes a branch of the template that never runs.
+    execution reads them back with ``json_to_dict``. A string value holding
+    ``", }"`` must reach the check exactly as execution will read it, or it
+    authorizes a branch of the template that never runs.
     """
     existing, _ = _existing_dataset()
     binding_checks = _record_binding_checks(mocker)
@@ -1386,14 +1625,14 @@ def test_import_dataset_params_checked_as_execution_reads_them(
     import_dataset(
         _overwrite_config(
             existing,
-            sql="SELECT * FROM {{ 'secret_t' if p == 'x}' else 'ok_t' }}",
+            sql="SELECT * FROM {{ 'secret_t' if p == 'x, }' else 'ok_t' }}",
             template_params={"p": "x, }"},
         ),
         overwrite=True,
     )
 
     assert len(binding_checks) == 1
-    assert binding_checks[0]["template_params"] == {"p": "x}"}
+    assert binding_checks[0]["template_params"] == {"p": "x, }"}
 
 
 @pytest.mark.parametrize(
@@ -4706,3 +4945,126 @@ def test_an_overwrite_resets_an_omitted_transform_but_keeps_the_mapping(
     event_time = next(c for c in dataset.columns if c.column_name == "event_time")
     assert event_time.partition_value_transform is None
     assert event_time.partition_transform_is_monotonic is False
+
+
+def test_import_command_names_failing_database(
+    mocker: MockerFixture, session: Session
+) -> None:
+    """
+    A recognized database failure is a 400 naming the database file, instead of
+    a generic 500 DatasetImportError.
+    """
+    from sqlalchemy.exc import OperationalError
+
+    from superset.commands.dataset.importers.v1 import ImportDatasetsCommand
+    from superset.commands.importers.v1.errors import ImportAssetError
+    from superset.databases.error_provenance import mark_database_engine_error
+
+    SqlaTable.metadata.create_all(db.session.get_bind())  # pylint: disable=no-member
+    db_config = copy.deepcopy(database_config)
+    db_config["sqlalchemy_uri"] = "postgresql://user@host/db"
+    configs = {
+        "databases/imported_database.yaml": db_config,
+        "datasets/imported_dataset.yaml": copy.deepcopy(dataset_fixture),
+    }
+    error = OperationalError(
+        None,
+        None,
+        Exception('password authentication failed for user "hidden-user"'),
+    )
+    # Raised by the imported connection's engine, which marks its errors.
+    mark_database_engine_error(SimpleNamespace(sqlalchemy_exception=error))
+    mocker.patch(
+        "superset.commands.dataset.importers.v1.import_database",
+        side_effect=error,
+    )
+
+    with pytest.raises(ImportAssetError) as excinfo:
+        ImportDatasetsCommand._import(configs, overwrite=False)
+
+    assert excinfo.value.status == 400
+    assert "databases/imported_database.yaml" in excinfo.value.message
+    assert "credentials" in excinfo.value.message
+    assert "hidden-user" not in excinfo.value.message
+
+
+def test_import_command_unexpected_dataset_failure_has_reference(
+    mocker: MockerFixture, session: Session
+) -> None:
+    """
+    An unexpected dataset failure stays a 500, but names the dataset file and
+    carries a log reference instead of the driver message.
+    """
+    from superset.commands.dataset.importers.v1 import ImportDatasetsCommand
+    from superset.commands.importers.v1.errors import ImportAssetError
+
+    mocker.patch.object(security_manager, "can_access", return_value=True)
+    SqlaTable.metadata.create_all(db.session.get_bind())  # pylint: disable=no-member
+    configs = {
+        "databases/imported_database.yaml": copy.deepcopy(database_config),
+        "datasets/imported_dataset.yaml": copy.deepcopy(dataset_fixture),
+    }
+    mocker.patch(
+        "superset.commands.dataset.importers.v1.import_dataset",
+        side_effect=RuntimeError("internal-secret"),
+    )
+
+    with pytest.raises(ImportAssetError) as excinfo:
+        ImportDatasetsCommand._import(configs, overwrite=False)
+
+    assert excinfo.value.status == 500
+    assert "datasets/imported_dataset.yaml" in excinfo.value.message
+    assert "Reference:" in excinfo.value.message
+    assert "internal-secret" not in excinfo.value.message
+
+
+def test_import_command_metadata_write_failure_stays_500(
+    mocker: MockerFixture, session: Session
+) -> None:
+    """
+    A failure writing the dataset to Superset's metadata storage stays a 500
+    with a reference, instead of a 400 pointing at the destination connection.
+    """
+    from sqlalchemy.exc import OperationalError
+
+    from superset.commands.dataset.importers import v1 as importer
+    from superset.commands.importers.v1.errors import ImportAssetError
+
+    mocker.patch.object(security_manager, "can_access", return_value=True)
+    SqlaTable.metadata.create_all(db.session.get_bind())  # pylint: disable=no-member
+    configs = {
+        "databases/imported_database.yaml": copy.deepcopy(database_config),
+        "datasets/imported_dataset.yaml": copy.deepcopy(dataset_fixture),
+    }
+    mocker.patch("superset.commands.database.importers.v1.utils.add_permissions")
+    import_database = importer.import_database
+    flush = db.session.flush
+
+    def fail_pending_writes(*args: Any, **kwargs: Any) -> None:
+        if db.session.new:
+            raise OperationalError(
+                "INSERT INTO tables",
+                {},
+                Exception("canceling statement due to statement timeout"),
+            )
+        flush(*args, **kwargs)
+
+    def import_database_then_fail_writes(*args: Any, **kwargs: Any) -> Database:
+        # The database is stored first, so the failing write is the dataset's.
+        database = import_database(*args, **kwargs)
+        mocker.patch.object(db.session, "flush", side_effect=fail_pending_writes)
+        return database
+
+    mocker.patch.object(
+        importer, "import_database", side_effect=import_database_then_fail_writes
+    )
+
+    with pytest.raises(ImportAssetError) as excinfo:
+        importer.ImportDatasetsCommand._import(configs, overwrite=False)
+
+    assert isinstance(excinfo.value.__cause__, OperationalError)
+    assert excinfo.value.status == 500
+    assert "datasets/imported_dataset.yaml" in excinfo.value.message
+    assert "An unexpected error occurred" in excinfo.value.message
+    assert "Reference: " in excinfo.value.message
+    assert "connection" not in excinfo.value.message
