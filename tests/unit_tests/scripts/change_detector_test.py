@@ -765,6 +765,11 @@ def test_unrelated_python_changes_skip_presto_hive(path: str) -> None:
         "superset/tags/models.py",
         "superset/initialization/__init__.py",
         "superset/cli/test.py",
+        "superset/versioning/queries.py",
+        "superset/tasks/utils.py",
+        "superset/semantic_layers/execution.py",
+        "superset/integrations/teams/models.py",
+        "superset/utils/database.py",
         # The integration tests themselves: some run on one backend only.
         "tests/integration_tests/query_context_tests.py",
         "tests/integration_tests/dashboards/api_tests.py",

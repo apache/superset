@@ -180,7 +180,12 @@ PATTERNS = {
         r"^superset/cli/",
         r"^superset/tags/",
         r"^superset/initialization/",
+        r"^superset/versioning/",
+        r"^superset/tasks/utils\.py$",
+        r"^superset/semantic_layers/execution\.py$",
+        r"^superset/integrations/teams/models\.py$",
         r"^superset/utils/core\.py$",
+        r"^superset/utils/database\.py$",
         r"^tests/integration_tests/",
     ],
     "docker": [
