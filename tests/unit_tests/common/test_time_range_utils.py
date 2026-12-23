@@ -1294,7 +1294,6 @@ def test_time_column_filter_matches_an_adhoc_filter_column() -> None:
     adhoc: AdhocColumn = {
         "label": "shipped",
         "sqlExpression": "shipped_at",
-        "expressionType": "SQL",
     }
     assert (
         get_time_column_filter(
