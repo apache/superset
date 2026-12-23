@@ -145,8 +145,8 @@ assists people when migrating to a new version.
   `azureBlobStorageCluster`, `redis`, `sqlite`, `cosn`, the `iceberg*` family
   (`iceberg`, `icebergS3`, `icebergAzure`, `icebergHDFS`, `icebergLocal`,
   their `*Cluster` forms and `icebergCluster`) and the `deltaLake*` family (`deltaLake`,
-  `deltaLakeS3`, `deltaLakeAzure`, `deltaLakeLocal` and their `*Cluster`
-  forms). New `hive`, `spark` and `databricks` entries name
+  `deltaLakeS3`, `deltaLakeAzure`, `deltaLakeLocal`, and the `*Cluster`
+  forms of the others). New `hive`, `spark` and `databricks` entries name
   the JVM reflection functions `reflect`, `java_method` and `try_reflect`. The
   `mysql` and `clickhouse` additions also apply to the `mariadb` and
   `clickhousedb` keys. Saved queries, charts and virtual datasets that call
