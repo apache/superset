@@ -661,6 +661,37 @@ test('does not enable removeIrrelevantConditions when clearing secondary_metric 
   expect(mappedFailed.removeIrrelevantConditions).toBe(false);
 });
 
+test('prunes cleared secondary_metric rules once the chart has rendered', () => {
+  const cfControl = findChartOptionControl('conditional_formatting');
+  const mapStateToProps = cfControl!.config.mapStateToProps!;
+
+  const mapped = mapStateToProps(
+    {
+      controls: {
+        metric: { value: 'completed' },
+        secondary_metric: { value: null },
+      },
+      form_data: { metric: 'completed', secondary_metric: null },
+      datasource: {
+        verbose_map: { completed: 'Completed', total: 'Total' },
+      },
+    } as unknown as ControlPanelState,
+    {} as never,
+    {
+      chartStatus: 'rendered',
+      latestQueryFormData: { metric: 'completed', secondary_metric: 'total' },
+      queriesResponse: [
+        {
+          colnames: ['completed', 'total'],
+          coltypes: [GenericDataType.Numeric, GenericDataType.Numeric],
+        },
+      ],
+    } as never,
+  );
+
+  expect(mapped.removeIrrelevantConditions).toBe(true);
+});
+
 test('does not inject synthetic __ratio__ or overwrite verboseMap when a non-numeric metric is literally named __ratio__', () => {
   const cfControl = findChartOptionControl('conditional_formatting');
   const mapStateToProps = cfControl!.config.mapStateToProps!;

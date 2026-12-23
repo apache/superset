@@ -199,7 +199,8 @@ export default {
                       }
                     : verboseMapObject;
                 const shouldPruneClearedSecondary =
-                  secondaryMetricCleared && chart?.chartStatus === 'success';
+                  secondaryMetricCleared &&
+                  ['success', 'rendered'].includes(chart?.chartStatus ?? '');
                 return {
                   columnOptions,
                   verboseMap,
