@@ -1952,6 +1952,126 @@ def test_task_creation_failure_without_a_metadata_db_error_is_not_a_503(
         mock_db.session.rollback.assert_not_called()
 
 
+def _submit_task_taking_the_lock(*, coordination_backend: bool) -> Any:
+    """
+    Build a stand-in for ``submit_chart_data_query_tasks`` that takes the real
+    GTF ``task_lock``, as ``SubmitTaskCommand.run_with_info`` does before
+    ``_create_or_join``. The lock command runs unmocked; only the
+    ``CoordinationService`` backend check is pinned, so it takes the key-value
+    path (metadata DB) or the Redis path as asked.
+    """
+    from superset.tasks.locks import task_lock
+
+    def submit(*args: Any, **kwargs: Any) -> None:
+        with patch(
+            "superset.coordination.base.CoordinationService.is_backend_defined",
+            return_value=coordination_backend,
+        ):
+            with task_lock("chart_query:key"):
+                pass
+
+    return submit
+
+
+@pytest.mark.parametrize("endpoint", ["data", "get_data"])
+def test_returns_503_on_metadata_db_timeout_taking_the_task_lock(
+    app: SupersetApp, endpoint: str
+) -> None:
+    """
+    Without ``DISTRIBUTED_COORDINATION_CONFIG`` the task lock lives in the
+    metadata DB's key-value table, and ``AcquireDistributedLock`` re-raises a
+    SQLAlchemy error there as ``AcquireDistributedLockFailedException``. A
+    statement timeout while taking the lock must surface as the 503, not as
+    that exception's 500.
+    """
+    from superset.exceptions import AcquireDistributedLockFailedException
+
+    submit = _submit_task_taking_the_lock(coordination_backend=False)
+    with patch(
+        "superset.commands.distributed_lock.acquire.KeyValueDAO.delete_expired_entries",
+        side_effect=_metadata_db_timeout(),
+    ):
+        with pytest.raises(AcquireDistributedLockFailedException):
+            submit()
+
+        with (
+            _chart_data_request(app, endpoint, run_async=True) as (route, command),
+            patch(
+                "superset.charts.data.api.submit_chart_data_query_tasks",
+                side_effect=submit,
+            ) as mock_submit,
+            patch("superset.charts.data.api.get_user_id", return_value=1),
+            patch("superset.charts.data.api.db") as mock_db,
+        ):
+            command.execute.side_effect = ChartDataCacheLoadError("cache miss")
+            response = route()
+
+    assert response.status_code == 503
+    assert "database error" in response.json["message"].lower()
+    mock_db.session.rollback.assert_called_once()
+    mock_submit.assert_called_once()
+
+
+def test_redis_task_lock_failure_is_not_a_metadata_503(app: SupersetApp) -> None:
+    """
+    With a coordination backend, a Redis error while taking the task lock
+    raises the same ``AcquireDistributedLockFailedException``. Redis is not
+    the metadata DB, so the error propagates unchanged.
+    """
+    import redis
+
+    from superset.exceptions import AcquireDistributedLockFailedException
+
+    with (
+        _chart_data_request(app, "data", run_async=True) as (route, command),
+        patch(
+            "superset.charts.data.api.submit_chart_data_query_tasks",
+            side_effect=_submit_task_taking_the_lock(coordination_backend=True),
+        ),
+        patch(
+            "superset.coordination.base.CoordinationService.set_value",
+            side_effect=redis.ConnectionError("connection refused"),
+        ),
+        patch("superset.charts.data.api.get_user_id", return_value=1),
+        patch("superset.charts.data.api.db") as mock_db,
+    ):
+        command.execute.side_effect = ChartDataCacheLoadError("cache miss")
+        with pytest.raises(AcquireDistributedLockFailedException) as excinfo:
+            route()
+
+    assert isinstance(excinfo.value.__cause__, redis.RedisError)
+    mock_db.session.rollback.assert_not_called()
+
+
+def test_task_lock_held_elsewhere_is_not_a_metadata_503(app: SupersetApp) -> None:
+    """
+    ``LockAlreadyHeldException`` subclasses ``AcquireDistributedLockFailedException``
+    but means another submit holds the lock: contention, not a metadata-DB
+    outage. It propagates unchanged whatever its cause.
+    """
+    from superset.exceptions import LockAlreadyHeldException
+
+    def submit(*args: Any, **kwargs: Any) -> None:
+        raise LockAlreadyHeldException("KV lock already held") from (
+            _metadata_db_timeout()
+        )
+
+    with (
+        _chart_data_request(app, "data", run_async=True) as (route, command),
+        patch(
+            "superset.charts.data.api.submit_chart_data_query_tasks",
+            side_effect=submit,
+        ),
+        patch("superset.charts.data.api.get_user_id", return_value=1),
+        patch("superset.charts.data.api.db") as mock_db,
+    ):
+        command.execute.side_effect = ChartDataCacheLoadError("cache miss")
+        with pytest.raises(LockAlreadyHeldException):
+            route()
+
+    mock_db.session.rollback.assert_not_called()
+
+
 # ``security_manager`` is a proxy, so a plain ``patch`` turns ``can_access`` into
 # an async mock whose (truthy) coroutine would grant every permission; the tests
 # below patch it with ``new_callable=MagicMock`` so a denied permission is honored.
