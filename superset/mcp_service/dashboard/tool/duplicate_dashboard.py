@@ -188,6 +188,7 @@ def _refetch_and_serialize(
     The eager load avoids lazy-loading on a session the command's commit may
     have invalidated. If the re-fetch fails, the failed transaction is rolled
     back and a minimal response is returned instead.
+    See docs/decisions/mcp-post-commit-responses.md.
     """
     from sqlalchemy.orm import subqueryload
 

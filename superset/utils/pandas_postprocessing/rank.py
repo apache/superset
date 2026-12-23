@@ -33,7 +33,7 @@ def rank(
     :return: a flat DataFrame
     """
     if group_by is not None:
-        df["rank"] = df.groupby(group_by)[metric].rank(pct=True)
+        df["rank"] = df.groupby(group_by, dropna=False)[metric].rank(pct=True)
     else:
         df["rank"] = df[metric].rank(pct=True)
     return df

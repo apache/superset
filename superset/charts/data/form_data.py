@@ -17,6 +17,8 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterator
+from contextlib import contextmanager
 from typing import Any, TYPE_CHECKING
 
 from flask import g
@@ -45,8 +47,17 @@ def _serialize_query(
     filter alone is not a published time range.
     """
     query_data = dict(query.to_dict())
-    query_data["filters"] = query.filter
-    resolved = time_range if time_range is not None else query.time_range
+    # A range the query context factory moved out of a TEMPORAL_RANGE filter
+    # goes back into that filter, as the request sent it, not out as
+    # ``time_range``. Every ``QueryObject`` has the list; the tolerant read is for
+    # callers that pass a stand-in without it.
+    range_filters = getattr(query, "folded_time_range_filters", None)
+    if not isinstance(range_filters, list):
+        range_filters = []
+    query_data["filters"] = [*query.filter, *range_filters]
+    resolved = time_range
+    if resolved is None and not range_filters:
+        resolved = query.time_range
     if resolved is not None:
         query_data["time_range"] = resolved
     if url_params := form_data.get("url_params"):
@@ -72,6 +83,32 @@ def set_query_context_form_data(
             "form_data": form_data,
         }
     )
+
+
+@contextmanager
+def scoped_query_context_form_data(
+    query_context: QueryContext,
+    datasource_id: int | str,
+    datasource_type: str,
+) -> Iterator[None]:
+    """
+    Expose a programmatically-created query like a chart data API request for
+    the duration of the block, then put back whatever ``g.form_data`` held.
+
+    For callers that run several query contexts in one app context (such as
+    cache warm-up over a dashboard's charts), so one chart's fields are not
+    read by the next.
+    """
+    missing = object()
+    previous = getattr(g, "form_data", missing)
+    set_query_context_form_data(query_context, datasource_id, datasource_type)
+    try:
+        yield
+    finally:
+        if previous is missing:
+            g.pop("form_data", None)
+        else:
+            g.form_data = previous
 
 
 def set_checked_form_data(query_context: QueryContext) -> None:
