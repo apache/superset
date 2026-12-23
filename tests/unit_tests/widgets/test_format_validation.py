@@ -568,6 +568,40 @@ def test_a_saved_widget_placed_and_edited_together_keeps_its_saved_formats(
         )
 
 
+def test_an_edit_through_a_removed_placement_is_still_checked(
+    mocker: MockerFixture,
+) -> None:
+    """The widget an edit changed is saved even when the same operations remove
+    the placement it was edited through, so its formats are checked anyway."""
+    mocker.patch(
+        "superset.canvas.definition.ops.unreadable_datasets", return_value=set()
+    )
+    doc = empty_definition()
+    doc["root"]["children"] = ["chart"]
+    doc["nodes"]["chart"] = {"widgetId": "echarts-1", "layout": {}}
+    resolver = FakeResolver()
+    resolver.props["echarts-1"] = chart_props("{{value}}")
+    broken = chart_props('{{formatDate value "MMM YYYY"}}')
+    remove = {"op": "remove", "id": "chart"}
+    with pytest.raises(DefinitionValidationError, match="/nodes/chart/props") as exc:
+        apply_operations(
+            doc,
+            ops({"op": "set_props", "id": "chart", "props": broken}, remove),
+            widget_types={"echarts": registry["echarts"]},
+            resolver=resolver,
+        )
+    assert exc.value.operation == 0
+    resolver.props["echarts-1"] = broken
+    unrelated = {**broken, "chrome": {"titleText": "Renamed"}}
+    result, _ = apply_operations(
+        doc,
+        ops({"op": "set_props", "id": "chart", "props": unrelated}, remove),
+        widget_types={"echarts": registry["echarts"]},
+        resolver=resolver,
+    )
+    assert "chart" not in result["nodes"]
+
+
 def axis_props(template: str) -> dict[str, Any]:
     """A bar chart whose value axis formats its labels with ``template``."""
     props = chart_props("{{value}}")

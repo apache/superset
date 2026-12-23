@@ -73,6 +73,7 @@ from superset.canvas.definition.schemas import (
 )
 from superset.canvas.definition.validation import (
     DefinitionValidationError,
+    Issue,
     normalize_definition,
     pointer,
 )
@@ -923,13 +924,14 @@ def apply_operations(
     # validated where they were written; the rest of the canvas keeps its
     # stored form even if a widget changed since.
     touches = [touch for op in applied for touch in op.touched]
+    props_nodes = {t.node_id for t in touches if t.group == FieldGroup.PROPS}
     try:
         definition = normalize_definition(
             applier.canvas,
             widget_types,
             applier.resolver,
             strict_nodes={touch.node_id for touch in touches},
-            props_nodes={t.node_id for t in touches if t.group == FieldGroup.PROPS},
+            props_nodes=props_nodes,
             tidy=applier.tidy,
             shrink=applier.shrink,
             # ``pending`` is still as it was before ``ops``: the applier
@@ -941,14 +943,55 @@ def apply_operations(
                 PendingWidgetResolver(resolver, pending),
             ),
         )
+        _check_unplaced_edits(
+            applied, applier, props_nodes, PendingWidgetResolver(resolver, pending)
+        )
     except DefinitionValidationError as ex:
-        ex.operation = _culprit(ex, applied)
+        if ex.operation is None:
+            ex.operation = _culprit(ex, applied)
         raise
     if not keep_unplaced:
         applier.forget_unplaced()
     pending.clear()
     pending.update(applier.pending)
     return definition, applied
+
+
+def _check_unplaced_edits(
+    applied: list[AppliedOperation],
+    applier: _Applier,
+    props_nodes: set[str],
+    saved: WidgetResolver,
+) -> None:
+    """
+    Check the props of each widget entity a ``set_props`` changed when no
+    placement left on the canvas checks them: the operations removed the
+    placement they edited it through, but the widget is still saved.
+    """
+    nodes = applier.canvas["nodes"]
+    checked = {nodes[node_id].get("widgetId") for node_id in props_nodes & set(nodes)}
+    edits: dict[str, tuple[int, str]] = {}
+    for index, change in enumerate(applied):
+        widget_id = change.op.get("widgetId")
+        if change.op.get("op") == "set_props" and widget_id and widget_id not in checked:
+            edits[widget_id] = (index, change.op["id"])
+    if not edits:
+        return
+    current = applier.resolver.widgets(edits)
+    before = saved.widgets(edits)
+    for widget_id, (index, node_id) in edits.items():
+        stored = current.get(widget_id)
+        widget = applier.widget_types.get(stored.widget_type) if stored else None
+        if stored is None or widget is None:
+            continue
+        previous = before[widget_id].props if widget_id in before else None
+        if issues := [
+            Issue(pointer("nodes", node_id, "props", *error["loc"]), error["message"])
+            for error in control_value_errors(widget, stored.props, previous)
+        ]:
+            failure = DefinitionValidationError(issues)
+            failure.operation = index
+            raise failure
 
 
 def _previous_props(
