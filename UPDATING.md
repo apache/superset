@@ -24,12 +24,23 @@ assists people when migrating to a new version.
 
 ## Next
 
+- [47805](https://github.com/apache/superset/pull/47805): **Breaking:** an
+  overwrite import that changes a database's OAuth2 endpoints (authorization
+  request, token request or redirect URI) while leaving the client secret
+  masked is now refused, the same way an edit through the database API is. In
+  the import dialog the client secret is asked for instead. CLI and API imports
+  need a bundle that supplies the client secret again.
 - [47805](https://github.com/apache/superset/pull/47805): An overwrite import
-  that changes a database's OAuth2 endpoints (authorization request, token
-  request or redirect URI) while leaving the client secret masked is now
-  refused, the same way an edit through the database API is. In the import
-  dialog the client secret is asked for instead. CLI and API imports need a
-  bundle that supplies the client secret again.
+  that changes a database's connection (the SQLAlchemy URI or engine
+  parameters) without Secure Extra in the file is now refused when the stored
+  connection has Secure Extra secrets, the same way an edit through the
+  database API is. Include the Secure Extra for the new connection in the
+  bundle, or update the connection first.
+- [48287](https://github.com/apache/superset/pull/48287): An overwrite import
+  that changes only a database's engine parameters (`engine_params` in `extra`,
+  for example `pool_size` or a timeout) with no database password supplied is
+  now refused, as one that changes the SQLAlchemy URI already was. Supply the
+  password with the import, or update the connection first.
 - [48425](https://github.com/apache/superset/pull/48425): **Breaking:** when
   Superset builds a chart's query on the server from saved form data (the MCP
   chart tools, the dashboard Excel export, and the query context generated for
