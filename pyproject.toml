@@ -215,8 +215,9 @@ fastmcp = [
     # authlib from its dependencies (#46566). authlib.jose is deprecated in
     # favour of joserfc, so stay below the next major in case it is removed.
     "authlib>=1.9.5,<2.0",
-    # JWT verification uses httpx directly; fastmcp 4.x depends on httpx2.
+    # JWT verification handles transport errors from both HTTP clients.
     "httpx>=0.28.1,<1.0",
+    "httpx2>=2.5.0,<3.0",
     # fastmcp 3.x requires mcp<2.0 and fastmcp 4.x (via fastmcp-slim[client])
     # requires mcp>=2.0,<3.0, so the mcp ceiling tracks the fastmcp ceiling
     # (#43876, #44200). The floors stay at fastmcp 3.4.7 / mcp 1.29.1 so
