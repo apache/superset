@@ -26,6 +26,8 @@ from sqlalchemy.dialects.mysql.base import MySQLDialect
 from sqlalchemy.dialects.postgresql.base import PGDialect
 from sqlalchemy.dialects.sqlite.base import SQLiteDialect
 
+from superset.migrations.shared.utils import create_index_concurrently
+
 migration: ModuleType = import_module(
     "superset.migrations.versions."
     "2026-10-22_12-00_f72b6e9c104a_add_oauth2_token_management_indexes"
@@ -66,7 +68,16 @@ def test_postgres_upgrade_rebuilds_invalid_index(mocker: MockerFixture) -> None:
     query, params = op.get_bind.return_value.scalar.call_args.args
     assert str(query) == _PG_INVALID_PROBE
     assert params == {"name": "idx_oauth2_tokens_database_id"}
-    op.get_context.return_value.autocommit_block.assert_called_once()
+    # CONCURRENTLY can't run in a transaction: the probe, DROP and CREATE all
+    # have to happen between entering and leaving the autocommit block.
+    calls = [name for name, _, _ in op.mock_calls]
+    enter = calls.index("get_context().autocommit_block().__enter__")
+    leave = calls.index("get_context().autocommit_block().__exit__")
+    inner = [
+        i for i, name in enumerate(calls) if name in {"execute", "get_bind().scalar"}
+    ]
+    assert inner
+    assert all(enter < i < leave for i in inner)
 
 
 @pytest.mark.parametrize("found", [None, 0], ids=["no_index", "valid_index"])
@@ -115,3 +126,24 @@ def test_other_dialects_use_create_index(mocker: MockerFixture) -> None:
     create_index.assert_called_once_with(
         "database_user_oauth2_tokens", "idx_oauth2_tokens_database_id", ["database_id"]
     )
+
+
+@pytest.mark.parametrize("as_sql", [False, True], ids=["online", "offline"])
+def test_create_index_concurrently_rejects_other_dialects(
+    mocker: MockerFixture, as_sql: bool
+) -> None:
+    # The helper emits PostgreSQL-only SQL, so a caller that forgot its
+    # dialect branch gets a clear error before anything runs.
+    op = _patch_op(mocker, MySQLDialect())
+    op.get_context.return_value.as_sql = as_sql
+
+    with pytest.raises(ValueError, match="PostgreSQL only, not mysql"):
+        create_index_concurrently(
+            "database_user_oauth2_tokens",
+            "idx_oauth2_tokens_database_id",
+            "database_id",
+        )
+
+    op.execute.assert_not_called()
+    op.get_bind.return_value.scalar.assert_not_called()
+    op.get_context.return_value.autocommit_block.assert_not_called()

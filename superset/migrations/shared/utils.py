@@ -524,18 +524,24 @@ def create_index_concurrently(
     with ``pg_index.indisvalid`` false is dropped (``DROP INDEX CONCURRENTLY``)
     and built again. A valid index is left alone.
 
-    Offline (``--sql``) mode has no live database to probe and can't use an
-    autocommit block, so a plain ``CREATE INDEX IF NOT EXISTS`` is emitted
+    Offline (``--sql``) mode has no live database to probe for an INVALID
+    index, so a plain ``CREATE INDEX IF NOT EXISTS`` is emitted
     instead. If a failed build left an INVALID index, drop it by hand first.
 
-    PostgreSQL only: callers pick other dialects' paths themselves.
+    PostgreSQL only: callers pick other dialects' paths themselves, and any
+    other dialect raises ``ValueError``.
 
     :param table_name: The table to index.
     :param index_name: The name of the index to build.
     :param expression: The indexed columns or expressions as SQL, without the
         surrounding parentheses, e.g. ``"database_id"`` or ``"lower(username)"``.
+    :raises ValueError: If the migration is not running against PostgreSQL.
     """
     context = op.get_context()
+    if context.dialect.name != "postgresql":
+        raise ValueError(
+            f"create_index_concurrently is PostgreSQL only, not {context.dialect.name}"
+        )
     if context.as_sql:
         op.execute(
             f"CREATE INDEX IF NOT EXISTS {index_name} ON {table_name} ({expression})"
