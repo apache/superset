@@ -346,7 +346,9 @@ class GetTableRequest(BaseModel):
         default=None,
         description=(
             "Name of the temporal column/dimension to apply time_range to. "
-            "Inferred from the dataset's main_dttm_col when omitted."
+            "If omitted: a dataset's main_dttm_col; on a view, the one "
+            "temporal dimension selected, else the view's default, else the "
+            "only one the metrics reach. Otherwise refused."
         ),
     )
     time_grain: str | None = Field(
