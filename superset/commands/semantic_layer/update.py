@@ -80,7 +80,6 @@ class UpdateSemanticViewCommand(BaseCommand):
     def __init__(self, model_id: int, data: dict[str, Any]):
         self._model_id = model_id
         self._properties = data.copy()
-        self._model: SemanticView | None = None
 
     @transaction(
         on_error=partial(
@@ -90,54 +89,64 @@ class UpdateSemanticViewCommand(BaseCommand):
         )
     )
     def run(self) -> Model:
-        self.validate()
-        assert self._model
-        if "configuration" in self._properties:
-            self._properties["configuration"] = json.dumps(
-                self._properties["configuration"]
-            )
-            self._model.semantic_layer.clear_metadata_cache()
-        return SemanticViewDAO.update(self._model, attributes=self._properties)
+        model, properties = self._validated_model_and_properties()
+        if "configuration" in properties:
+            properties["configuration"] = json.dumps(properties["configuration"])
+            model.semantic_layer.clear_metadata_cache()
+        return SemanticViewDAO.update(model, attributes=properties)
 
     def validate(self) -> None:
-        self._model = SemanticViewDAO.find_by_id(self._model_id)
-        if not self._model:
+        self._validated_model_and_properties()
+
+    def _validated_model_and_properties(
+        self,
+    ) -> tuple[SemanticView, dict[str, Any]]:
+        """
+        Load the view and normalize a copy of the submitted payload.
+
+        A replacement configuration is prepared on the copy.
+        ``self._properties`` stays the submitted payload.
+        """
+        model = SemanticViewDAO.find_by_id(self._model_id)
+        if not model:
             raise SemanticViewNotFoundError()
         try:
-            self._model.raise_for_access()
+            model.raise_for_access()
         except SupersetSecurityException as ex:
             raise SemanticViewForbiddenError() from ex
 
-        if not current_user_can_modify_object(self._model):
+        if not current_user_can_modify_object(model):
             raise SemanticViewForbiddenError()
 
-        if not {"name", "configuration"} & self._properties.keys():
-            return
-        name: str = self._properties.get("name", self._model.name)
-        layer_uuid: str = str(self._model.semantic_layer_uuid)
+        properties = dict(self._properties)
+        if not {"name", "configuration"} & properties.keys():
+            return model, properties
+        name: str = properties.get("name", model.name)
+        layer_uuid: str = str(model.semantic_layer_uuid)
         configuration: dict[str, Any] = (
-            self._properties["configuration"]
-            if "configuration" in self._properties
-            else json.loads(self._model.configuration)
+            properties["configuration"]
+            if "configuration" in properties
+            else json.loads(model.configuration)
         )
-        if "configuration" in self._properties:
+        if "configuration" in properties:
             configuration = self._prepare_configuration(
-                self._model.semantic_layer, name, configuration
+                model.semantic_layer, name, configuration
             )
-            self._properties["configuration"] = configuration
+            properties["configuration"] = configuration
         if not SemanticViewDAO.validate_update_uniqueness(
-            view_uuid=str(self._model.uuid),
+            view_uuid=str(model.uuid),
             name=name,
             layer_uuid=layer_uuid,
             configuration=configuration,
         ):
             raise twin_error(
                 SemanticViewDAO.find_twin(
-                    name, layer_uuid, configuration, str(self._model.uuid)
+                    name, layer_uuid, configuration, str(model.uuid)
                 ),
                 f"A semantic view with name '{name}' and the same "
                 "configuration already exists in this semantic layer.",
             )
+        return model, properties
 
     @staticmethod
     def _prepare_configuration(
@@ -189,7 +198,6 @@ class UpdateSemanticLayerCommand(BaseCommand):
     def __init__(self, uuid: str, data: dict[str, Any]):
         self._uuid = uuid
         self._properties = data.copy()
-        self._model: SemanticLayer | None = None
 
     @transaction(
         on_error=partial(
@@ -199,53 +207,61 @@ class UpdateSemanticLayerCommand(BaseCommand):
         )
     )
     def run(self) -> Model:
-        self.validate()
-        assert self._model
-        if isinstance(self._properties.get("configuration"), dict):
-            self._properties["configuration"] = json.dumps(
-                self._properties["configuration"]
-            )
-        if "configuration" in self._properties:
+        model, properties = self._validated_model_and_properties()
+        if isinstance(properties.get("configuration"), dict):
+            properties["configuration"] = json.dumps(properties["configuration"])
+        if "configuration" in properties:
             try:
                 unchanged: bool = json.dumps(
-                    json.loads(self._model.configuration), sort_keys=True
-                ) == json.dumps(
-                    json.loads(self._properties["configuration"]), sort_keys=True
-                )
+                    json.loads(model.configuration), sort_keys=True
+                ) == json.dumps(json.loads(properties["configuration"]), sort_keys=True)
             except (TypeError, ValueError):
                 unchanged = False
             if unchanged:
                 # Avoid overwriting a concurrent edit with this reader's old config.
-                self._properties.pop("configuration")
+                properties.pop("configuration")
             else:
-                self._model.clear_metadata_cache()
-        return SemanticLayerDAO.update(self._model, attributes=self._properties)
+                model.clear_metadata_cache()
+        return SemanticLayerDAO.update(model, attributes=properties)
 
     def validate(self) -> None:
-        self._model = _load_modifiable_layer(self._uuid)
+        self._validated_model_and_properties()
 
-        name = self._properties.get("name")
+    def _validated_model_and_properties(
+        self,
+    ) -> tuple[SemanticLayer, dict[str, Any]]:
+        """
+        Load the layer and normalize a copy of the submitted payload.
+
+        Masked credentials are restored on the copy. ``self._properties``
+        stays the submitted payload.
+        """
+        model = _load_modifiable_layer(self._uuid)
+        properties = dict(self._properties)
+
+        name = properties.get("name")
         if name and not SemanticLayerDAO.validate_update_uniqueness(self._uuid, name):
             raise SemanticLayerInvalidError(f"Name already exists: {name}")
-        if name and name != self._model.name:
+        if name and name != model.name:
             # A rename rewrites every view's permission. Lock the layer, then
             # its views, before the flush touches permission rows, so the lock
             # order matches view writes, layer delete and purge.
-            SemanticLayerDAO.lock_with_views(self._model.uuid)
+            SemanticLayerDAO.lock_with_views(model.uuid)
 
-        if isinstance(self._properties.get("configuration"), dict):
-            self._properties["configuration"] = _unmask_configuration(
-                self._model.configuration,
-                self._properties["configuration"],
-                self._model.type,
+        if isinstance(properties.get("configuration"), dict):
+            properties["configuration"] = _unmask_configuration(
+                model.configuration,
+                properties["configuration"],
+                model.type,
             )
 
-        if "configuration" in self._properties:
-            configuration: dict[str, Any] = self._properties["configuration"]
-            sl_type: str = self._model.type
+        if "configuration" in properties:
+            configuration: dict[str, Any] = properties["configuration"]
+            sl_type: str = model.type
             if sl_type not in registry:
                 raise SemanticLayerInvalidError(f"Unknown type: {sl_type}")
             validate_configuration(registry[sl_type], configuration)
+        return model, properties
 
 
 class ClearSemanticLayerCacheCommand(BaseCommand):
@@ -253,15 +269,18 @@ class ClearSemanticLayerCacheCommand(BaseCommand):
 
     def __init__(self, uuid: str) -> None:
         self._uuid: str = uuid
-        self._model: SemanticLayer | None = None
 
     def validate(self) -> None:
         """Require connection management authority, including for direct callers."""
+        self._validated_model()
+
+    def _validated_model(self) -> SemanticLayer:
+        """Load the layer after the management-authority check."""
         if security_manager.is_guest_user() or not security_manager.can_access(
             "can_write", "SemanticLayer"
         ):
             raise SemanticLayerForbiddenError()
-        self._model = _load_modifiable_layer(self._uuid)
+        return _load_modifiable_layer(self._uuid)
 
     @transaction(
         on_error=partial(
@@ -272,7 +291,6 @@ class ClearSemanticLayerCacheCommand(BaseCommand):
     )
     def run(self) -> Model:
         """Return only after the cache generation has committed."""
-        self.validate()
-        assert self._model
-        self._model.clear_metadata_cache()
-        return self._model
+        model = self._validated_model()
+        model.clear_metadata_cache()
+        return model
