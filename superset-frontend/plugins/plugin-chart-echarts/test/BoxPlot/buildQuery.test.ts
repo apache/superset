@@ -193,3 +193,77 @@ test('Box Plot query forwards raw violin settings as numeric density options', (
     },
   ]);
 });
+
+describe('BoxPlot buildQuery with precomputed statistics', () => {
+  const precomputed = {
+    datasource: '5__table',
+    viz_type: 'box_plot',
+    stats_input: 'precomputed',
+    groupby: ['team'],
+    metrics: ['stale'],
+    columns: ['stale_ds'],
+    whiskerOptions: 'Tukey',
+    series_limit: 5,
+    lower_whisker_column: 'lo',
+    q1_column: 'q1',
+    median_column: 'med',
+    q3_column: 'q3',
+    upper_whisker_column: 'hi',
+    outliers_column: 'outs',
+  } as unknown as BoxPlotQueryFormData;
+
+  test('selects the mapped columns without aggregating', () => {
+    const [query] = buildQuery(precomputed).queries;
+    expect(query.columns).toEqual([
+      'team',
+      'lo',
+      'q1',
+      'med',
+      'q3',
+      'hi',
+      'outs',
+    ]);
+    expect(query.metrics).toBeUndefined();
+    expect(query.post_processing).toEqual([]);
+    expect(query.series_columns).toBeUndefined();
+    expect(query.series_limit).toBe(0);
+    expect(query.orderby).toEqual([['team', true]]);
+  });
+
+  test('sorts by every Dimension, ascending', () => {
+    const [query] = buildQuery({
+      ...precomputed,
+      groupby: ['team', 'region'],
+    } as unknown as BoxPlotQueryFormData).queries;
+    expect(query.orderby).toEqual([
+      ['team', true],
+      ['region', true],
+    ]);
+  });
+
+  test('sorts an adhoc Dimension by its label, not as a metric', () => {
+    const adhoc = {
+      label: 'upper_team',
+      sqlExpression: 'upper(team)',
+      expressionType: 'SQL',
+    };
+    const [query] = buildQuery({
+      ...precomputed,
+      groupby: [adhoc, 'region'],
+    } as unknown as BoxPlotQueryFormData).queries;
+    expect(query.columns?.slice(0, 2)).toEqual([adhoc, 'region']);
+    expect(query.orderby).toEqual([
+      ['upper_team', true],
+      ['region', true],
+    ]);
+  });
+
+  test('keeps the calculated query when the mode is not set', () => {
+    const [query] = buildQuery({
+      ...precomputed,
+      stats_input: undefined,
+    } as unknown as BoxPlotQueryFormData).queries;
+    expect(query.metrics).toEqual(['stale']);
+    expect(query.post_processing?.length).toBe(1);
+  });
+});
