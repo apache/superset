@@ -259,7 +259,7 @@ def test_create_reports_422_when_catalog_listing_fails(
 ) -> None:
     """
     A DBAPI error raised while listing catalogs/schemas to sync permissions (eg, a
-    Snowflake connection with no default database selected, SUPERSET-PYTHON-1DY3)
+    Snowflake connection with no default database selected)
     should be reported as a typed `DatabaseConnectionFailedError` (422), logged as a
     warning rather than surfaced as an unhandled error.
     """
