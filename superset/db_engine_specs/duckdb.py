@@ -439,11 +439,15 @@ class DuckDBEngineSpec(DuckDBParametersMixin, BaseEngineSpec):
         # ``MAKE_TIMESTAMP`` propagates NULL, so a missing year stays NULL,
         # and it keeps the value a timestamp for every grain: ``MAKE_DATE``
         # returns a date, which the sub-day ``TIME_BUCKET`` grains preserve
-        # as a date instead of a timestamp. The year goes through DOUBLE
-        # before INTEGER, matching the Postgres conversion, so a float
-        # year stored as text (``2024.0``) reads the same as an integer,
-        # float or plain text year on both engines.
-        return "MAKE_TIMESTAMP(CAST(CAST({col} AS DOUBLE) AS INTEGER), 1, 1, 0, 0, 0)"
+        # as a date instead of a timestamp. Only the first four
+        # characters are read, matching the Postgres conversion, so
+        # integer, float and text years (including ``2024.0`` and
+        # season-style ``2014-15``) and an untyped calculated column
+        # returning a date all read the same way.
+        return (
+            "MAKE_TIMESTAMP(CAST(LEFT(CAST({col} AS TEXT), 4) AS INTEGER), "
+            "1, 1, 0, 0, 0)"
+        )
 
     @classmethod
     def convert_dttm(

@@ -899,14 +899,15 @@ def test_get_timestamp_expr_year_pdf(col_type: Any) -> None:
     dataset) is converted to January 1st before the grain is applied.
     ``DATE_TRUNC`` has no overload taking an integer, float or text year, so
     passing the raw column through fails the query. The conversion goes
-    through DOUBLE PRECISION first so a float year stored as text
-    (``2024.0``) also works: Postgres rejects ``CAST('2024.0' AS INTEGER)``
-    outright."""
+    reads only the first four characters, so a float year stored as text
+    (``2024.0``), season-style text (``2014-15``) and an untyped calculated
+    column returning a date also work: Postgres rejects casting any of
+    those straight to INTEGER."""
     col = column("year", type_=col_type)
     expr = spec.get_timestamp_expr(col, "%Y", "P1Y")
     assert _compile(expr) == (
         "DATE_TRUNC('year', MAKE_TIMESTAMP("
-        "CAST(CAST(year AS DOUBLE PRECISION) AS INTEGER), 1, 1, 0, 0, 0))"
+        "CAST(LEFT(CAST(year AS TEXT), 4) AS INTEGER), 1, 1, 0, 0, 0))"
     )
 
 
@@ -917,10 +918,10 @@ def test_get_timestamp_expr_year_pdf_compound_grain() -> None:
     expr = spec.get_timestamp_expr(col, "%Y", "PT5M")
     assert _compile(expr) == (
         "DATE_TRUNC('hour', MAKE_TIMESTAMP("
-        "CAST(CAST(year AS DOUBLE PRECISION) AS INTEGER), 1, 1, 0, 0, 0)) "
+        "CAST(LEFT(CAST(year AS TEXT), 4) AS INTEGER), 1, 1, 0, 0, 0)) "
         "+ INTERVAL '5 minutes' * "
         "FLOOR(EXTRACT(MINUTE FROM "
-        "MAKE_TIMESTAMP(CAST(CAST(year AS DOUBLE PRECISION) AS INTEGER), "
+        "MAKE_TIMESTAMP(CAST(LEFT(CAST(year AS TEXT), 4) AS INTEGER), "
         "1, 1, 0, 0, 0)) / 5)"
     )
 

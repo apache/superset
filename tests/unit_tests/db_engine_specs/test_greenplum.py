@@ -46,7 +46,7 @@ def test_greenplum_year_pdf_uses_make_timestamp() -> None:
     )
     assert str(expr) == (
         "DATE_TRUNC('year', MAKE_TIMESTAMP("
-        "CAST(CAST(year AS DOUBLE PRECISION) AS INTEGER), 1, 1, 0, 0, 0))"
+        "CAST(LEFT(CAST(year AS TEXT), 4) AS INTEGER), 1, 1, 0, 0, 0))"
     )
 
     expr = GreenplumEngineSpec.get_timestamp_expr(

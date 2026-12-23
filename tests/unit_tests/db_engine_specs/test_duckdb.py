@@ -122,10 +122,14 @@ def test_epoch_to_dttm(method: str, value: str, expected: datetime) -> None:
         ("BIGINT", "2013", datetime(2013, 1, 1)),
         ("DOUBLE", "2013.0", datetime(2013, 1, 1)),
         ("VARCHAR", "'2013'", datetime(2013, 1, 1)),
-        # A float year stored as text renders ``2013.0``; it must read the
-        # same as the float itself (Postgres rejects casting that text
-        # straight to INTEGER, so both engines go through a double cast).
+        # A float year stored as text renders ``2013.0``; only the first
+        # four characters are read, so it reads the same as the float.
         ("VARCHAR", "'2013.0'", datetime(2013, 1, 1)),
+        # Season-style text and an untyped calculated column that already
+        # returns a date hit the same first-four-characters read; neither
+        # casts straight to INTEGER.
+        ("VARCHAR", "'2013-14'", datetime(2013, 1, 1)),
+        ("DATE", "'2013-06-01'", datetime(2013, 1, 1)),
         ("BIGINT", "NULL", None),
     ],
 )
