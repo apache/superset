@@ -53,6 +53,27 @@ RETRYABLE_STATUS_CODES: frozenset[int] = frozenset({429})
 # of the repository's workflow runs share. The GitHub API is only the fallback.
 GIT_TIMEOUT_SECONDS: int = 120
 
+# Translation catalogs under superset/translations/. The app never reads
+# them from the repository (images compile the .mo files at build time), and
+# the Translations workflow checks them on their own, so a change touching
+# only catalogs leaves the "python" and "python-app" groups alone. Only .po
+# and .pot files are committed; .mo is listed so a compiled catalog that does
+# get committed is treated the same way.
+TRANSLATION_CATALOGS = r"translations/.+\.(po|pot|mo)$"
+
+# Modules under tests/unit_tests/ that the integration suites import. They
+# stay in "python-app" so a change to one still runs the suites that use it;
+# test_python_app_covers_unit_test_modules_the_app_suites_import keeps this
+# list in step with the imports.
+UNIT_TEST_MODULES_SHARED_WITH_APP_SUITES = [
+    r"^tests/unit_tests/__init__\.py$",
+    r"^tests/unit_tests/fixtures/",
+    r"^tests/unit_tests/annotation_layers/(__init__|fixtures)\.py$",
+    r"^tests/unit_tests/commands/(__init__|report/__init__)\.py$",
+    r"^tests/unit_tests/commands/report/execution_claim_test\.py$",
+    r"^tests/unit_tests/semantic_layers/conftest\.py$",
+]
+
 # Define patterns for each group of files you're interested in
 PATTERNS = {
     "python": [
@@ -60,9 +81,13 @@ PATTERNS = {
         # Sourced by the Python test jobs (database setup, test data).
         r"^\.github/workflows/bashlib\.sh$",
         r"^\.github/workflows/frontend-bundle-size-nightly\.yml$",
+        # tests/unit_tests/scripts/change_detector_test.py reads these
+        # workflows to pin their gates, so a change to one runs Python-Unit. They
+        # land in "python-app" too, so it also starts the app suites.
+        r"^\.github/workflows/superset-(translations|e2e|app-cli)\.yml$",
         r"^docker-compose-image-tag\.yml$",
         r"^tests/",
-        r"^superset/",
+        rf"^superset/(?!{TRANSLATION_CATALOGS})",
         r"^superset-core/",
         r"^scripts/",
         r"^setup\.py",
@@ -153,8 +178,8 @@ PATTERNS = {
     # `load-test-users` before pytest (cli, initialization, security).
     # The integration tests are in the group too: some of them run on one
     # backend only, so a pull request that edits one has to run it there.
-    # Pushes to master and release branches still run both on any "python"
-    # change.
+    # Pushes to master and release branches still run both on any
+    # "python-app" change.
     # Checked against the MySQL- and SQLite-only failures on pull requests
     # from September to December 2026: each real one touched a path below.
     "db-backends": [
@@ -187,6 +212,13 @@ PATTERNS = {
         r"^superset/utils/core\.py$",
         r"^superset/utils/database\.py$",
         r"^tests/integration_tests/",
+    ],
+    # The Translations workflow's catalog checks (babel-extract, and the
+    # frontend language-pack build, which reads the .po files).
+    "translations": [
+        r"^superset/translations/",
+        r"^scripts/translations/",
+        r"^\.github/workflows/superset-translations\.yml$",
     ],
     "docker": [
         r"^Dockerfile$",
@@ -303,6 +335,15 @@ PATTERNS = {
         r"^superset-frontend/packages/superset-ui-core/src/connection/",
     ],
 }
+# What the app-level suites (Integration, E2E, App CLI) need: "python" minus
+# unit tests, which only the Python-Unit workflow runs. Shared test support
+# (tests/conftest.py, tests/common/, tests/fixtures/, tests/example_data/,
+# tests/integration_tests/, ...) stays in, along with the unit-test modules
+# the integration suites import.
+PATTERNS["python-app"] = [
+    r"^tests/(?!unit_tests/)" if pattern == r"^tests/" else pattern
+    for pattern in PATTERNS["python"]
+] + UNIT_TEST_MODULES_SHARED_WITH_APP_SUITES
 GITHUB_TOKEN = os.environ.get("GITHUB_TOKEN")
 
 # Maps each PATTERNS group to the CodeQL language(s) its files are written

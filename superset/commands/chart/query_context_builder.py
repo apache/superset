@@ -77,6 +77,7 @@ from typing import Any
 from superset.common.form_data_query_context import (
     build_query_context_from_form_data,
 )
+from superset.utils import json
 from superset.utils.date_parser import is_no_time_range
 
 # Datasource-less viz types render static/markdown content rather than a
@@ -286,3 +287,23 @@ def bind_slice_id(context: dict[str, Any], slice_id: int) -> dict[str, Any]:
     if isinstance(form_data, dict):
         form_data["slice_id"] = slice_id
     return context
+
+
+def bind_slice_id_to_stored_context(raw: str | None, slice_id: int) -> str | None:
+    """
+    Bind a chart's stored ``query_context`` JSON string to ``slice_id``.
+
+    Parses ``raw``, applies ``bind_slice_id`` and returns the re-serialized
+    string. Returns ``raw`` unchanged when it is empty, is not valid JSON, or
+    does not decode to an object, so one chart's malformed payload never fails
+    the surrounding create, import or copy.
+    """
+    if not raw:
+        return raw
+    try:
+        context = json.loads(raw)
+    except (ValueError, TypeError):
+        return raw
+    if not isinstance(context, dict):
+        return raw
+    return json.dumps(bind_slice_id(context, slice_id))
