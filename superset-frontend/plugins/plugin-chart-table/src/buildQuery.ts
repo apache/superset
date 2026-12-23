@@ -292,7 +292,10 @@ export const buildQuery: BuildQuery<TableChartFormData> = (
           .map(getColumnLabel)
           .find(column => column === key) ??
         findMetric(key) ??
-        (isTimeComparison(formData, baseQueryObject) && mainPrefix
+        // `metrics` (not `baseQueryObject.metrics`) also holds the percent
+        // metrics, so a chart with only percent metrics counts as comparing.
+        (isTimeComparison(formData, { ...baseQueryObject, metrics }) &&
+        mainPrefix
           ? findMetric(key.slice(mainPrefix.length))
           : undefined);
       // the chart may no longer have the column

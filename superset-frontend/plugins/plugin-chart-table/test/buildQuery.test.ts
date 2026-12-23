@@ -546,6 +546,25 @@ test.each([
   },
 );
 
+test('sorts by the main value of a percent metric on a chart with only percent metrics', () => {
+  const [query] = buildQueryUncached(
+    {
+      ...basicFormData,
+      query_mode: QueryMode.Aggregate,
+      groupby: ['category'],
+      metrics: [],
+      percent_metrics: ['count'],
+      time_compare: ['1 year ago'],
+      comparison_type: 'values',
+      time_range: '2020-01-01 : 2021-01-01',
+      server_pagination: true,
+    },
+    { ownState: { sortBy: [{ key: 'Main %count', desc: false }] } },
+  ).queries;
+
+  expect(query.orderby).toEqual([['count', true]]);
+});
+
 test('semantic aggregate retains a paginated temporal column sort', () => {
   const [query] = buildQueryUncached(
     {

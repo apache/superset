@@ -596,6 +596,49 @@ test.each([
   },
 );
 
+test.each(['#', '%'])(
+  'a dimension labelled %s still sorts with time comparison and server pagination',
+  label => {
+    const [result] = testData.comparison.queriesData;
+    const props = transformProps({
+      ...testData.comparison,
+      rawFormData: {
+        ...testData.comparison.rawFormData,
+        groupby: [label],
+        server_pagination: true,
+      },
+      queriesData: [
+        {
+          ...result,
+          data: result.data.map(row => ({
+            ...row,
+            [label]: 'a',
+          })),
+          colnames: [...result.colnames, label],
+          coltypes: [...result.coltypes, GenericDataType.String],
+        },
+        ...testData.comparison.queriesData.slice(1),
+      ],
+    });
+
+    const { container } = render(<TableChart {...props} sticky={false} />);
+    const sameLabelHeaders = Array.from(
+      container.querySelectorAll<HTMLElement>('thead th[data-column-name]'),
+    ).filter(th => th.textContent === label);
+    // the dimension plus one comparison column per metric
+    expect(sameLabelHeaders).toHaveLength(3);
+    // dimensions render before the metrics
+    const [dimensionHeader, ...comparisonHeaders] = sameLabelHeaders;
+
+    comparisonHeaders.forEach(th =>
+      expect(th.querySelector('.anticon-column-height')).toBeNull(),
+    );
+    expect(
+      dimensionHeader?.querySelector('.anticon-column-height'),
+    ).toBeInTheDocument();
+  },
+);
+
 test('does not show a comparison hide toggle when a group spans mixed comparison keys', () => {
   const base = transformProps(testData.comparison);
   const mainColumn = base.columns.find(column => column.label === 'Main');

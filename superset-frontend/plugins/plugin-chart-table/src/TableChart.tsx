@@ -1222,9 +1222,12 @@ export default function TableChart<D extends DataRecord = DataRecord>(
       // With server pagination the "#", "△" and "%" columns can't be sorted:
       // they are computed after the query runs, so the server can't order by
       // them. "Main" is the metric itself and sorts on the server as usual.
+      // Only metric columns are comparison columns: a dimension can carry
+      // one of these labels too, and it still sorts.
       const disableSortBy =
         serverPagination &&
         isUsingTimeComparison &&
+        (isMetric || isPercentMetric) &&
         isComparisonColumn &&
         column.label !== t('Main');
 
