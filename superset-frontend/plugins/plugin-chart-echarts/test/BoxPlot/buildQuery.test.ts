@@ -24,61 +24,145 @@ import { DEFAULT_TITLE_FORM_DATA } from '../../src/constants';
 import buildQuery from '../../src/BoxPlot/buildQuery';
 import { BoxPlotQueryFormData } from '../../src/BoxPlot/types';
 
-describe('BoxPlot buildQuery', () => {
-  const formData: BoxPlotQueryFormData = {
-    ...DEFAULT_TITLE_FORM_DATA,
-    columns: [],
-    datasource: '5__table',
-    granularity_sqla: 'ds',
-    groupby: ['bar'],
-    metrics: ['foo'],
-    time_grain_sqla: 'P1Y',
-    viz_type: 'my_chart',
-    whiskerOptions: 'Tukey',
-    yAxisFormat: 'SMART_NUMBER',
-  };
+const formData: BoxPlotQueryFormData = {
+  ...DEFAULT_TITLE_FORM_DATA,
+  columns: [],
+  datasource: '5__table',
+  granularity_sqla: 'ds',
+  groupby: ['bar'],
+  metrics: ['foo'],
+  time_grain_sqla: 'P1Y',
+  viz_type: 'my_chart',
+  whiskerOptions: 'Tukey',
+  yAxisFormat: 'SMART_NUMBER',
+};
 
-  test('should build timeseries when series columns is empty', () => {
-    const queryContext = buildQuery(formData);
-    const [query] = queryContext.queries;
-    expect(query.metrics).toEqual(['foo']);
-    expect(query.columns).toEqual(['ds', 'bar']);
-    expect(query.series_columns).toEqual(['bar']);
-    const [rule] = query.post_processing || [];
-    expect(isPostProcessingBoxplot(rule)).toEqual(true);
-    expect((rule as PostProcessingBoxplot)?.options?.groupby).toEqual(['bar']);
+test('BoxPlot buildQuery should build timeseries when series columns is empty', () => {
+  const queryContext = buildQuery(formData);
+  const [query] = queryContext.queries;
+  expect(query.metrics).toEqual(['foo']);
+  expect(query.columns).toEqual(['ds', 'bar']);
+  expect(query.series_columns).toEqual(['bar']);
+  const [rule] = query.post_processing || [];
+  expect(isPostProcessingBoxplot(rule)).toEqual(true);
+  expect((rule as PostProcessingBoxplot)?.options?.groupby).toEqual(['bar']);
+});
+
+test('BoxPlot buildQuery should build non-timeseries query object when columns is defined', () => {
+  const queryContext = buildQuery({ ...formData, columns: ['qwerty'] });
+  const [query] = queryContext.queries;
+  expect(query.metrics).toEqual(['foo']);
+  expect(query.columns).toEqual(['qwerty', 'bar']);
+  expect(query.series_columns).toEqual(['bar']);
+  const [rule] = query.post_processing || [];
+  expect(isPostProcessingBoxplot(rule)).toEqual(true);
+  expect((rule as PostProcessingBoxplot)?.options?.groupby).toEqual(['bar']);
+});
+
+test('BoxPlot buildQuery omits a saved semantic limit when there are no series columns', () => {
+  const [semanticQuery] = buildQuery({
+    ...formData,
+    datasource: '5__semantic_view',
+    granularity_sqla: undefined,
+    groupby: [],
+    series_limit: 2,
+  }).queries;
+  const [sqlQuery] = buildQuery({
+    ...formData,
+    granularity_sqla: undefined,
+    groupby: [],
+    series_limit: 2,
+  }).queries;
+
+  expect(semanticQuery.series_columns).toEqual([]);
+  expect(semanticQuery.series_limit).toBe(0);
+  expect(sqlQuery.series_limit).toBe(2);
+});
+
+test('BoxPlot buildQuery marks a grained semantic-view time column as a column reference', () => {
+  const [query] = buildQuery({
+    ...formData,
+    datasource: '5__semantic_view',
+    temporal_columns_lookup: { ds: true },
+  }).queries;
+
+  expect(query.columns).toEqual([
+    {
+      timeGrain: 'P1Y',
+      columnType: 'BASE_AXIS',
+      sqlExpression: 'ds',
+      label: 'ds',
+      expressionType: 'SQL',
+      isColumnReference: true,
+    },
+    'bar',
+  ]);
+});
+
+test('BoxPlot buildQuery marks a grained semantic-view distribute-across column', () => {
+  const [query] = buildQuery({
+    ...formData,
+    columns: ['ds'],
+    datasource: '5__semantic_view',
+    granularity_sqla: undefined,
+    temporal_columns_lookup: { ds: true },
+  }).queries;
+
+  expect(query.columns?.[0]).toMatchObject({
+    sqlExpression: 'ds',
+    timeGrain: 'P1Y',
+    isColumnReference: true,
   });
+});
 
-  test('should build non-timeseries query object when columns is defined', () => {
-    const queryContext = buildQuery({ ...formData, columns: ['qwerty'] });
-    const [query] = queryContext.queries;
-    expect(query.metrics).toEqual(['foo']);
-    expect(query.columns).toEqual(['qwerty', 'bar']);
-    expect(query.series_columns).toEqual(['bar']);
-    const [rule] = query.post_processing || [];
-    expect(isPostProcessingBoxplot(rule)).toEqual(true);
-    expect((rule as PostProcessingBoxplot)?.options?.groupby).toEqual(['bar']);
-  });
+test('BoxPlot buildQuery leaves a semantic-view column bare without a grain or temporal lookup', () => {
+  const semantic = { ...formData, datasource: '5__semantic_view' };
+  const [noGrain] = buildQuery({
+    ...semantic,
+    time_grain_sqla: undefined,
+    temporal_columns_lookup: { ds: true },
+  }).queries;
+  const [notTemporal] = buildQuery({
+    ...semantic,
+    temporal_columns_lookup: { other: true },
+  }).queries;
 
-  test('omits a saved semantic limit when there are no series columns', () => {
-    const [semanticQuery] = buildQuery({
-      ...formData,
-      datasource: '5__semantic_view',
-      granularity_sqla: undefined,
-      groupby: [],
-      series_limit: 2,
-    }).queries;
-    const [sqlQuery] = buildQuery({
-      ...formData,
-      granularity_sqla: undefined,
-      groupby: [],
-      series_limit: 2,
-    }).queries;
+  expect(noGrain.columns).toEqual(['ds', 'bar']);
+  expect(notTemporal.columns).toEqual(['ds', 'bar']);
+});
 
-    expect(semanticQuery.series_columns).toEqual([]);
-    expect(semanticQuery.series_limit).toBe(0);
-    expect(sqlQuery.series_limit).toBe(2);
-  });
+test('BoxPlot buildQuery keeps the grained time column of an ordinary dataset unchanged', () => {
+  const [query] = buildQuery({
+    ...formData,
+    temporal_columns_lookup: { ds: true },
+  }).queries;
+
+  expect(query.columns).toEqual([
+    {
+      timeGrain: 'P1Y',
+      columnType: 'BASE_AXIS',
+      sqlExpression: 'ds',
+      label: 'ds',
+      expressionType: 'SQL',
+    },
+    'bar',
+  ]);
+});
+
+test('BoxPlot buildQuery ranks series by its limit metric without sorting by it', () => {
+  // On a semantic view the host refuses an order key that is not one of the
+  // query's metrics. Box Plot's "Series limit by" may name any metric, so it
+  // must reach the server as the series limit metric, never as `orderby`.
+  const [query] = buildQuery({
+    ...formData,
+    datasource: '5__semantic_view',
+    series_limit: 5,
+    series_limit_metric: 'baz',
+  }).queries;
+
+  expect(query.metrics).toEqual(['foo']);
+  expect(query.series_limit_metric).toBe('baz');
+  expect(query.orderby ?? []).toEqual([]);
 });
 
 test('Box Plot query forwards raw violin settings as numeric density options', () => {

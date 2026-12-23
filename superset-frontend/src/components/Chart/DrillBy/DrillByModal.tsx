@@ -18,6 +18,8 @@
  */
 
 import {
+  type MouseEventHandler,
+  type ReactNode,
   useCallback,
   useContext,
   useEffect,
@@ -74,6 +76,12 @@ import { useDisplayModeToggle } from './useDisplayModeToggle';
 import { useResultsTableView } from './useResultsTableView';
 
 const DEFAULT_ADHOC_FILTER_FIELD_NAME = 'adhoc_filters';
+
+// An embedded request may only carry SQL filters its source chart was saved
+// with, so a click on a custom SQL dimension is sent as a filter on that
+// dimension instead of a SQL comparison built here.
+const drillFilterToAdhoc = (filter: BinaryQueryObjectFilterClause) =>
+  simpleFilterToAdhoc(filter, undefined, { keepAdhocColumn: isEmbedded() });
 interface ModalFooterProps {
   closeModal?: () => void;
   formData: BaseFormData;
@@ -175,6 +183,42 @@ export interface DrillByModalProps {
 
 type DrillByConfigs = (ContextMenuFilters['drillBy'] & { column?: Column })[];
 
+interface DrillByBreadcrumbItem {
+  title?: ReactNode;
+  onClick?: MouseEventHandler<HTMLButtonElement>;
+}
+
+function renderDrillByBreadcrumbItem(
+  route: DrillByBreadcrumbItem,
+  _: unknown,
+  routes: DrillByBreadcrumbItem[],
+  paths: string[],
+) {
+  const isLastElement = routes.indexOf(route) === routes.length - 1;
+  return isLastElement ? (
+    <span data-test="drill-by-breadcrumb-item">
+      {route.title}
+      {paths}
+    </span>
+  ) : (
+    <button
+      type="button"
+      data-test="drill-by-breadcrumb-item"
+      onClick={route.onClick}
+      css={css`
+        appearance: none;
+        border: none;
+        background: none;
+        padding: 0;
+        font: inherit;
+        cursor: pointer;
+      `}
+    >
+      {route.title}
+    </button>
+  );
+}
+
 export default function DrillByModal({
   column,
   dataset,
@@ -252,9 +296,7 @@ export default function DrillByModal({
             config?.adhocFilterFieldName || DEFAULT_ADHOC_FILTER_FIELD_NAME;
           acc.formData[adhocFilterFieldName] = [
             ...ensureIsArray(acc[adhocFilterFieldName]),
-            ...ensureIsArray(config.filters).map(filter =>
-              simpleFilterToAdhoc(filter),
-            ),
+            ...ensureIsArray(config.filters).map(drillFilterToAdhoc),
           ];
           acc.overriddenAdhocFilterFields.add(adhocFilterFieldName);
 
@@ -276,7 +318,7 @@ export default function DrillByModal({
           config.adhocFilterFieldName || DEFAULT_ADHOC_FILTER_FIELD_NAME;
         acc[adhocFilterFieldName] = [
           ...(acc[adhocFilterFieldName] || []),
-          ...config.filters.map(filter => simpleFilterToAdhoc(filter)),
+          ...config.filters.map(drillFilterToAdhoc),
         ];
         return acc;
       }, {}),
@@ -451,6 +493,7 @@ export default function DrillByModal({
     handleDownloadCSV,
     handleDownloadXLSX,
     handleReload,
+    dataset.verbose_map,
   );
 
   useEffect(() => {
@@ -561,31 +604,7 @@ export default function DrillByModal({
             margin-bottom: ${theme.sizeUnit * 2}px;
           `}
           items={breadcrumbItems}
-          itemRender={(route, _, routes, paths) => {
-            const isLastElement = routes.indexOf(route) === routes.length - 1;
-            return isLastElement ? (
-              <span data-test="drill-by-breadcrumb-item">
-                {route.title}
-                {paths}
-              </span>
-            ) : (
-              <button
-                type="button"
-                data-test="drill-by-breadcrumb-item"
-                onClick={route.onClick}
-                css={css`
-                  appearance: none;
-                  border: none;
-                  background: none;
-                  padding: 0;
-                  font: inherit;
-                  cursor: pointer;
-                `}
-              >
-                {route.title}
-              </button>
-            );
-          }}
+          itemRender={renderDrillByBreadcrumbItem}
         />
         {displayModeToggle}
         {isChartDataLoading && <Loading />}

@@ -36,6 +36,7 @@ from __future__ import annotations
 
 import math
 import re
+import unicodedata
 from decimal import Decimal, ROUND_HALF_UP
 from functools import lru_cache
 from typing import Any, Iterable
@@ -63,6 +64,44 @@ UNSUPPORTED_FRONTEND_PRESETS: frozenset[str] = frozenset(
     }
 )
 
+# Deprecated or mistyped format strings that the frontend registry answers with
+# another formatter (``superset-frontend/src/setup/setupFormatters.ts``), so a
+# saved chart using one renders with the replacement format, not as d3 reads it.
+LEGACY_FORMAT_SHIMS: dict[str, str] = {
+    ",0": ",.4~f",
+    "null": ",.4~f",
+    "%": ".0%",
+    ".": ".4~f",
+    ",f": ",d",
+    ",r": ",.4f",
+    "0f": ",d",
+    ",#": ",.4~f",
+    "$,f": "$,d",
+    "0%": ".0%",
+    "f": ",d",
+    ",.": ",.4~f",
+    ".1%f": ".1%",
+    "1%": ".0%",
+    "3%": ".0%",
+    ",%": ",.0%",
+    ".r": ".4~f",
+    "$,.0": "$,d",
+    "$,.1": "$,.1~f",
+    ",0s": ",.4~f",
+    "%%%": ".0%",
+    ",0f": ",d",
+    "+,%": "+,.0%",
+    "$f": "$,d",
+    "+,": "+,d",
+    ",2f": ",.4~f",
+    ",g": ",.4~f",
+    "int": ",d",
+    ".0%f": ".1%",
+    "$,0": "$,.4f",
+    "$,0f": "$,.4f",
+    "$,.f": "$,.4f",
+}
+
 DEFAULT_LOCALE: str = "en"
 CURRENCY_SYMBOL_LOCALE: str = "en_US"
 
@@ -86,6 +125,9 @@ SI_PREFIXES: dict[int, str] = {
     7: "Z",
     8: "Y",
 }
+
+# Types d3-format knows, from ``d3-format/src/formatTypes.js``
+D3_FORMAT_TYPES: frozenset[str] = frozenset("%bcdefgoprsXx")
 
 # d3-format specifier grammar:
 # [[fill]align][sign][symbol][0][width][,][.precision][~][type]
@@ -216,10 +258,12 @@ def format_numeric(d3_format: str, value: float) -> str:
 
     Delegates to the port of ``createSmartNumberFormatter.ts`` for the two smart
     pseudo-formats and to the port of ``d3-format/src/locale.js`` for d3
-    specifiers. Registered frontend-only factories are rejected explicitly.
+    specifiers. Registered frontend-only factories are rejected explicitly, and
+    a legacy shim is replaced by the format the frontend registers for it.
 
     :return: a formatted number string
     """
+    d3_format = LEGACY_FORMAT_SHIMS.get(d3_format, d3_format)
     if d3_format in UNSUPPORTED_FRONTEND_PRESETS:
         raise ValueError(f"Frontend preset {d3_format!r} is not available in reports")
     if d3_format in (SMART_NUMBER, SMART_NUMBER_SIGNED):
@@ -235,7 +279,8 @@ def format_d3(d3_format: str, value: float) -> str:
     subset of the specifier grammar the Table/Pivot plugins emit:
     the ``+ - ( space`` sign modes, the ``$`` currency prefix, the ``,`` group
     separator, ``.precision``, the ``~`` trim flag, and the ``s`` (SI), ``r``
-    (significant), ``d`` (integer), ``f``/``e``/``g``/``%`` numeric types.
+    (significant), ``p`` (significant percentage), ``d`` (integer),
+    ``f``/``e``/``g``/``%`` numeric types.
     Returns the formatted string and raises ``ValueError`` for an unparseable
     specifier. Padding flags are rejected because they cannot be represented by
     the report table path.
@@ -253,18 +298,22 @@ def format_d3(d3_format: str, value: float) -> str:
     comma = "," if match.group(7) else ""
     precision = int(match.group(8)) if match.group(8) is not None else None
     trim = bool(match.group(9))
-    type_ = (match.group(10) or "").lower()
+    type_ = match.group(10) or ""
 
     if type_ == "n":
         comma = ","
         type_ = "g"
+    elif type_ not in D3_FORMAT_TYPES:
+        # d3 formats an unknown type, uppercase letters included, as no type
+        type_ = ""
 
     formatted = format_d3_magnitude(
         type_, abs(value), precision, trim, comma, d3_format
     )
 
     if currency_symbol:
-        formatted = f"${formatted}"
+        # d3 drops the percent sign when the specifier has a currency symbol
+        formatted = f"${formatted.removesuffix('%')}"
     return apply_sign(formatted, value, sign_mode)
 
 
@@ -286,13 +335,18 @@ def format_d3_magnitude(
         return format_si(
             magnitude, max(1, precision if precision is not None else 6), trim
         )
-    if type_ == "r":
-        return format_significant(
-            magnitude,
+    if type_ in ("r", "p"):
+        suffix = "%" if type_ == "p" else ""
+        if magnitude == 0:
+            # d3 has no significant digits to show for zero
+            return f"0{suffix}"
+        formatted = format_significant(
+            magnitude * 100 if type_ == "p" else magnitude,
             max(1, precision if precision is not None else 6),
             trim,
             comma,
         )
+        return f"{formatted}{suffix}"
     if type_ == "":
         return format_general(
             magnitude, precision if precision is not None else 12, True, comma
@@ -557,7 +611,14 @@ def resolve_symbol_position(code: str, locale: str) -> str:
     returns ``"prefix"`` on invalid locale/currency input.
     """
     try:
-        sample = format_currency(1, code, locale=locale)
+        # Right-to-left locales such as ``ar`` and ``he`` start the sample with
+        # a U+200F mark. It is a format character, not the symbol, so format
+        # characters are dropped before looking for the first digit.
+        sample = "".join(
+            char
+            for char in format_currency(1, code, locale=locale)
+            if unicodedata.category(char) != "Cf"
+        )
         first_digit = next(i for i, char in enumerate(sample) if char.isdigit())
         return "prefix" if first_digit > 0 else "suffix"
     except Exception:  # pylint: disable=broad-except  # noqa: BLE001
@@ -646,49 +707,21 @@ D3_FORMAT_VALIDATION_RE: re.Pattern[str] = re.compile(
 #     NumberFormats.ts (SMART_NUMBER, SMART_NUMBER_SIGNED, OVER_MAX_HIDDEN)
 #   - superset-frontend/src/setup/setupFormatters.ts (the registered named
 #     formatters -- already enumerated by UNSUPPORTED_FRONTEND_PRESETS, plus the
-#     throughput formatters -- and the "deprecated or common typo" shims)
+#     throughput formatters -- and the "deprecated or common typo" shims in
+#     LEGACY_FORMAT_SHIMS)
 #   - superset-frontend/src/explore/controls.tsx (D3_FORMAT_OPTIONS)
-NAMED_NUMBER_FORMATS: frozenset[str] = UNSUPPORTED_FRONTEND_PRESETS | frozenset(
-    {
-        SMART_NUMBER,
-        SMART_NUMBER_SIGNED,
-        OVER_MAX_HIDDEN,
-        "NETWORK_THROUGHPUT",
-        "NETWORK_THROUGHPUT_FROM_BYTES",
-        # deprecated / common-typo shims (setupFormatters.ts)
-        ",0",
-        "null",
-        "%",
-        ".",
-        ",f",
-        ",r",
-        "0f",
-        ",#",
-        "$,f",
-        "0%",
-        "f",
-        ",.",
-        ".1%f",
-        "1%",
-        "3%",
-        ",%",
-        ".r",
-        "$,.0",
-        "$,.1",
-        ",0s",
-        "%%%",
-        ",0f",
-        "+,%",
-        "$f",
-        "+,",
-        ",2f",
-        ",g",
-        "int",
-        ".0%f",
-        "$,0",
-        "$,0f",
-        "$,.f",
-    }
+NAMED_NUMBER_FORMATS: frozenset[str] = (
+    UNSUPPORTED_FRONTEND_PRESETS
+    | frozenset(
+        {
+            SMART_NUMBER,
+            SMART_NUMBER_SIGNED,
+            OVER_MAX_HIDDEN,
+            "NETWORK_THROUGHPUT",
+            "NETWORK_THROUGHPUT_FROM_BYTES",
+        }
+    )
+    | frozenset(LEGACY_FORMAT_SHIMS)
 )
 
 

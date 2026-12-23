@@ -31,6 +31,10 @@ import RangeFilterPlugin, { calculateStep } from './RangeFilterPlugin';
 import { RangeDisplayMode, type PluginFilterRangeProps } from './types';
 import { SingleValueType } from './SingleValueType';
 import transformProps from './transformProps';
+import {
+  injectRisonFiltersIntelligently,
+  parseRisonFilters,
+} from 'src/dashboard/util/risonFilters';
 
 const rangeProps = {
   formData: {
@@ -288,6 +292,65 @@ test('should call setDataMask with correct exact filter', () => {
   expect(inputs[0]).toHaveValue('10');
 });
 
+test('renders the value a ?f= between filter injects', () => {
+  const { updatedDataMask } = injectRisonFiltersIntelligently(
+    parseRisonFilters('(SP_POP_TOTL:(between:!(20,50)))'),
+    {
+      range: {
+        id: 'range',
+        filterType: 'filter_range',
+        targets: [{ column: { name: 'SP_POP_TOTL' }, datasetId: 3 }],
+      },
+    },
+    {},
+  );
+
+  getWrapper({
+    filterState: updatedDataMask.range.filterState,
+    formData: { defaultValue: undefined },
+  });
+
+  const inputs = screen.getAllByRole('spinbutton');
+  expect(inputs[0]).toHaveValue('20');
+  expect(inputs[1]).toHaveValue('50');
+  expect(setDataMask).toHaveBeenNthCalledWith(
+    1,
+    expect.objectContaining({
+      extraFormData: updatedDataMask.range.extraFormData,
+    }),
+  );
+});
+
+test('a range filter cleared by a routed ?f= clause comes up empty, not at its default', () => {
+  const { updatedDataMask } = injectRisonFiltersIntelligently(
+    parseRisonFilters('(SP_POP_TOTL:(gt:20))'),
+    {
+      range: {
+        id: 'range',
+        filterType: 'filter_range',
+        targets: [{ column: { name: 'SP_POP_TOTL' }, datasetId: 3 }],
+      },
+    },
+    {},
+  );
+
+  // The clause goes to URL Filters and the native filter is cleared.
+  expect(updatedDataMask.range.extraFormData).toEqual({});
+
+  getWrapper({
+    filterState: updatedDataMask.range.filterState,
+    formData: { defaultValue: [10, 70] },
+  });
+
+  const inputs = screen.getAllByRole('spinbutton');
+  expect(inputs[0]).toHaveValue('');
+  expect(inputs[1]).toHaveValue('');
+  expect(setDataMask).toHaveBeenCalled();
+  setDataMask.mock.calls.forEach(([mask]) => {
+    expect(mask.extraFormData).toEqual({});
+  });
+});
+
 test('should render only the slider in slider mode', () => {
   getWrapper({
     formData: {
@@ -387,7 +450,6 @@ test('should handle decimal ranges correctly (0.03 to 1.08)', () => {
   expect(inputs[0]).toHaveValue('0.5');
   expect(inputs[1]).toHaveValue('0.8');
 
-  // Verify the slider exists and can handle decimal values
   const sliders = screen.getAllByRole('slider');
   expect(sliders.length).toBeGreaterThan(0);
 });

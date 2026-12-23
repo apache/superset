@@ -396,6 +396,8 @@ export const useExploreAdditionalActionsMenu = (
   const [isDropdownVisible, setIsDropdownVisible] = useState(false);
   const [dashboardSearchTerm, setDashboardSearchTerm] = useState('');
   const deferredDashboardSearchTerm = useDeferredValue(dashboardSearchTerm);
+  // `chart.id` is the key Explore renders the chart under
+  // (`#chart-id-<key>`), which also covers unsaved charts with no slice.
   const chart = useSelector<ExploreState, ChartState | undefined>(state =>
     state.explore ? state.charts?.[getChartKey(state.explore)] : undefined,
   );
@@ -823,7 +825,7 @@ export const useExploreAdditionalActionsMenu = (
           icon: <Icons.FileOutlined />,
           disabled: !canDownloadCSV,
           onClick: () => {
-            const sliceSelector = `#chart-id-${slice?.slice_id}`;
+            const sliceSelector = `#chart-id-${chart?.id ?? slice?.slice_id}`;
             exportPivotExcel(
               `${sliceSelector} .pvtTable`,
               slice?.slice_name ?? t('pivoted_xlsx'),
@@ -1243,6 +1245,7 @@ export const useExploreAdditionalActionsMenu = (
     canEditProperties,
     canModifySlice,
     canViewQuery,
+    chart?.id,
     copyLink,
     dashboards,
     dashboardMenuItems,
