@@ -2032,7 +2032,12 @@ class ChartDataResponseResult(Schema):
         allow_none=True,
     )
     warning = fields.String(
-        metadata={"description": "Warning message when results were truncated"},
+        metadata={
+            "description": (
+                "Advisory warning about the query result, "
+                "including truncation or NULL metrics"
+            )
+        },
         allow_none=True,
     )
     timing = fields.Nested(

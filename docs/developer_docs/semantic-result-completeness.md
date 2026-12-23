@@ -85,4 +85,5 @@ results retain their existing behavior. Numeric types come from the provider's
 metric declarations, since an all-NULL integer column cannot be distinguished
 from an all-NULL string column by inspecting pandas values alone. Guidance is
 assembled after result-cache retrieval and does not alter native queries,
-aggregation, or cached values.
+aggregation, or cached values. If the advisory metric-type lookup fails with a
+classified provider fault, the successful result is kept without this guidance.

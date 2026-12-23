@@ -414,7 +414,7 @@ def test_get_query_falls_back_when_datasource_has_no_extended_form() -> None:
 @pytest.mark.parametrize(
     "result_type", [ChartDataResultType.FULL, ChartDataResultType.RESULTS]
 )
-@pytest.mark.parametrize("cache_status", ["HIT", "MISS"])
+@pytest.mark.parametrize("reported_cache_status", ["HIT", "MISS"])
 @pytest.mark.parametrize(
     "values,metric_type,grouped,expected",
     [
@@ -431,7 +431,7 @@ def test_get_query_falls_back_when_datasource_has_no_extended_form() -> None:
 )
 def test_semantic_null_result_guidance(
     result_type: ChartDataResultType,
-    cache_status: str,
+    reported_cache_status: str,
     values: list[int | None],
     metric_type: pa.DataType,
     grouped: bool,
@@ -453,7 +453,7 @@ def test_semantic_null_result_guidance(
         "df": frame.copy(),
         "status": QueryStatus.SUCCESS,
         "rowcount": len(frame),
-        "semantic_cache_status": cache_status,
+        "semantic_cache_status": reported_cache_status,
         "applied_filter_columns": [],
         "rejected_filter_columns": [],
     }
@@ -479,7 +479,7 @@ def test_semantic_null_result_guidance(
         assert result["warning"] == "No numeric metric values returned for this range."
     assert result["data"] == frame.to_dict(orient="records")
     assert result["rowcount"] == len(frame)
-    assert result["semantic_cache_status"] == cache_status
+    assert result["semantic_cache_status"] == reported_cache_status
 
 
 @pytest.mark.parametrize(

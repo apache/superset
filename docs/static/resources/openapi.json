@@ -2607,7 +2607,7 @@
             "type": "integer"
           },
           "warning": {
-            "description": "Warning message when results were truncated",
+            "description": "Advisory warning about the query result, including truncation or NULL metrics",
             "nullable": true,
             "type": "string"
           }

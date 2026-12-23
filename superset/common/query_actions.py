@@ -227,6 +227,7 @@ def _semantic_null_metric_warning(
     datasource: Explorable, query_obj: QueryObject, df: pd.DataFrame
 ) -> str | None:
     """Describe an all-NULL metric row without inferring source-row absence."""
+    # Avoid app-init regression: semantic model fields require initialized encryption.
     from superset.semantic_layers.exceptions import SemanticLayerExecutionError
     from superset.semantic_layers.models import SemanticView
 
