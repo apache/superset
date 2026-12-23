@@ -24,7 +24,7 @@ from superset.commands.base import BaseCommand
 from superset.commands.dataset.importers import v1
 from superset.commands.exceptions import (
     CommandInvalidError,
-    ImportFailedError,
+    ImportDatasetConflictError,
     ImportRefusedError,
 )
 from superset.commands.importers.exceptions import IncorrectVersionError
@@ -75,10 +75,9 @@ class ImportDatasetsCommand(BaseCommand):
             except ImportRefusedError:
                 # the bundle itself was refused; the handler logs it as a warning
                 raise
-            except ImportFailedError as ex:
-                # expected, client-caused failure (e.g. a naming conflict with
-                # another dataset); the API layer turns this into a 4xx, so
-                # don't log it as an unhandled exception / send it to Sentry
+            except ImportDatasetConflictError as ex:
+                # expected, client-caused naming conflict; the API layer turns
+                # this into a 409, so don't log it as an unhandled exception
                 logger.warning("Import command failed: %s", ex)
                 raise
             except Exception:

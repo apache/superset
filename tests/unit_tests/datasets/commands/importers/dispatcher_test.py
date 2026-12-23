@@ -73,3 +73,22 @@ def test_dataset_import_dispatcher_logs_conflict_as_warning_not_exception(
 
     mock_logger.exception.assert_not_called()
     mock_logger.warning.assert_called_once()
+
+
+def test_dataset_import_dispatcher_still_logs_unexpected_import_error(
+    mocker: MockerFixture,
+) -> None:
+    """A genuine server-side failure (wrapped as DatasetImportError, a 500)
+    must keep reaching ``logger.exception`` so its traceback is preserved."""
+    from superset.commands.dataset.exceptions import DatasetImportError
+    from superset.commands.dataset.importers import dispatcher
+
+    command = mocker.MagicMock()
+    command.return_value.run.side_effect = DatasetImportError()
+    mocker.patch.object(dispatcher, "command_versions", [command])
+    mock_logger = mocker.patch.object(dispatcher, "logger")
+
+    with pytest.raises(DatasetImportError):
+        dispatcher.ImportDatasetsCommand({}).run()
+
+    mock_logger.exception.assert_called_once()
