@@ -22265,3 +22265,7 @@ msgstr[1] ""
 
 msgid "№"
 msgstr ""
+
+#: superset/common/query_actions.py
+msgid "No numeric metric values returned for this range."
+msgstr ""
