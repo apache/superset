@@ -24,6 +24,20 @@ assists people when migrating to a new version.
 
 ## Next
 
+- [47807](https://github.com/apache/superset/pull/47807): JWT access and
+  refresh tokens, API keys and MCP bearer tokens follow a user's sign-out time
+  the way browser sessions do: after a password change or reset, an admin
+  ending the user's sessions, or a disable, a credential issued before that
+  moment is refused. Token issue times are in whole seconds and the sign-out
+  time is rounded up to the next second, so a token from a login in the same
+  second as the sign-out is refused too. Scripts that change a password and log
+  straight back in may need to wait one second before logging in. API keys are
+  compared by their creation time, which is stored in the server's local time,
+  so Superset processes sharing a metadata database must run with the same `TZ`.
+  External MCP bearer tokens must include a usable `iat` claim in epoch seconds
+  for users with a recorded sign-out time. A missing or invalid issue time,
+  including an `iat` more than 30 seconds ahead of the server clock, is treated
+  as unknown and refused for those users.
 - [47805](https://github.com/apache/superset/pull/47805): An overwrite import
   that changes a database's OAuth2 endpoints (authorization request, token
   request or redirect URI) while leaving the client secret masked is now
