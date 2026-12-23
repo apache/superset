@@ -23,6 +23,7 @@ import {
   getTextColorForBackground,
   ObjectFormattingEnum,
   ColorSchemeEnum,
+  getBasicColorStyle,
 } from '@superset-ui/chart-controls';
 import { supersetTheme } from '@apache-superset/core/theme';
 import {
@@ -51,7 +52,7 @@ import { GenericDataType } from '@apache-superset/core/common';
 import transformProps from '../src/transformProps';
 import testData from './testData';
 import { ProviderWrapper } from './testHelpers';
-import { TableChartFormData } from '../src/types';
+import { TableChartFormData, TableChartProps } from '../src/types';
 
 // The bar's width is written into the rule its styled component emits, so
 // reading that rule back is what tells a scaled bar apart from the full-width
@@ -3483,7 +3484,8 @@ describe('plugin-chart-table', () => {
         const [styledCell] = screen.getAllByTitle('100');
         expect(styledCell).toHaveTextContent('↑100');
         expect(getComputedStyle(styledCell).background).toContain(
-          'rgba(0, 150, 0, 0.2)',
+          getBasicColorStyle(1, ColorSchemeEnum.Green, supersetTheme)
+            .backgroundColor,
         );
 
         // the row missing a formatter entry falls back to the row-level
@@ -3496,7 +3498,8 @@ describe('plugin-chart-table', () => {
           .find(cell => cell.querySelector('span'));
         expect(arrowCell).toHaveTextContent('↑110');
         expect(getComputedStyle(arrowCell!).background).toContain(
-          'rgba(0, 150, 0, 0.2)',
+          getBasicColorStyle(1, ColorSchemeEnum.Green, supersetTheme)
+            .backgroundColor,
         );
         // the fallback arrow itself must also keep the "increase" color --
         // asserting only the cell background would still pass if the arrow's
@@ -5007,6 +5010,154 @@ test('does not push a column sort to the server own state when server pagination
   expect(pushedSort).toBe(false);
 });
 
+const sortableProps = (
+  serverPagination: boolean,
+  overrides: Partial<TableChartProps> = {},
+) =>
+  transformProps({
+    ...testData.raw,
+    rawFormData: {
+      ...testData.raw.rawFormData,
+      order_desc: false,
+      server_pagination: serverPagination,
+    },
+    queriesData: [
+      {
+        ...testData.raw.queriesData[0],
+        colnames: ['city', 'name'],
+        coltypes: [GenericDataType.String, GenericDataType.String],
+        data: [
+          { city: 'Paris', name: 'John' },
+          { city: 'Berlin', name: 'Michael' },
+          { city: 'Berlin', name: 'Anna' },
+        ],
+      },
+    ],
+    ...overrides,
+  });
+
+test('saves every sorted column by key in the chart state', () => {
+  const onChartStateChange = jest.fn();
+  render(
+    ProviderWrapper({
+      children: (
+        <TableChart
+          {...sortableProps(false, { hooks: { onChartStateChange } })}
+          sticky={false}
+        />
+      ),
+    }),
+  );
+  expect(onChartStateChange).not.toHaveBeenCalled();
+
+  fireEvent.click(screen.getByText('city'));
+  fireEvent.click(screen.getByText('name'), { shiftKey: true });
+  expect(onChartStateChange).toHaveBeenLastCalledWith(
+    expect.objectContaining({
+      serverPagination: false,
+      sortModel: [
+        { colId: 'city', sort: 'asc' },
+        { colId: 'name', sort: 'asc' },
+      ],
+    }),
+  );
+});
+
+test.each([false, true])(
+  'restores a saved sort without saving it again (server pagination: %s)',
+  serverPagination => {
+    const setDataMask = jest.fn();
+    const onChartStateChange = jest.fn();
+    render(
+      ProviderWrapper({
+        children: (
+          <TableChart
+            {...sortableProps(serverPagination, {
+              ownState: {
+                chartState: { sortModel: [{ colId: 'name', sort: 'desc' }] },
+                ...(serverPagination && {
+                  sortBy: [{ id: 'name', key: 'name', desc: true }],
+                }),
+              },
+              hooks: { setDataMask, onChartStateChange },
+            })}
+            sticky={false}
+          />
+        ),
+      }),
+    );
+
+    expect(screen.getByText('name').closest('th')).toHaveClass('is-sorted');
+    expect(screen.getByText('city').closest('th')).not.toHaveClass('is-sorted');
+    expect(onChartStateChange).not.toHaveBeenCalled();
+    expect(setDataMask).not.toHaveBeenCalledWith({
+      ownState: expect.objectContaining({ sortBy: expect.anything() }),
+    });
+  },
+);
+
+test.each([false, true])(
+  'keeps the sort on its column when the columns move (server pagination: %s)',
+  serverPagination => {
+    const savedSort = {
+      ownState: {
+        chartState: { sortModel: [{ colId: 'name', sort: 'desc' }] },
+        sortBy: [{ id: 'name', key: 'name', desc: true }],
+      },
+    };
+    const { data } = sortableProps(serverPagination);
+    const renderTable = (colnames: string[]) =>
+      ProviderWrapper({
+        children: (
+          <TableChart
+            {...sortableProps(serverPagination, {
+              ...savedSort,
+              queriesData: [
+                {
+                  ...testData.raw.queriesData[0],
+                  colnames,
+                  coltypes: colnames.map(() => GenericDataType.String),
+                  data,
+                },
+              ],
+            })}
+            sticky={false}
+          />
+        ),
+      });
+    const { rerender } = render(renderTable(['city', 'name']));
+    rerender(renderTable(['name', 'city']));
+
+    expect(screen.getByText('name').closest('th')).toHaveClass('is-sorted');
+    expect(screen.getByText('city').closest('th')).not.toHaveClass('is-sorted');
+  },
+);
+
+test('ignores a saved sort on a column the table no longer has', () => {
+  const { container } = render(
+    ProviderWrapper({
+      children: (
+        <TableChart
+          {...sortableProps(false, {
+            ownState: {
+              chartState: { sortModel: [{ colId: 'country', sort: 'asc' }] },
+            },
+          })}
+          sticky={false}
+        />
+      ),
+    }),
+  );
+
+  expect(container.querySelector('.is-sorted')).not.toBeInTheDocument();
+  expect(
+    Array.from(
+      container.querySelectorAll('tbody tr td:last-child'),
+      cell => cell.textContent,
+    ),
+  ).toEqual(['John', 'Michael', 'Anna']);
+});
+
 test('an explicit cell-bar rule keeps its scale on a time-comparison column', () => {
   // Time comparison paints these cells from the comparison colors, which is
   // why the generic bar is held back here. An explicit CELL_BAR rule is a
@@ -5060,4 +5211,51 @@ test('the generic bar stays out of a time-comparison column without an explicit 
   // The comparison colors own the cell background on this column, so the
   // global toggle alone must not paint a bar over it.
   expect(container.querySelectorAll('div.cell-bar').length).toBe(0);
+});
+
+test('positive/negative cell bars keep their tint for non-hex theme colors', () => {
+  const theme = {
+    ...supersetTheme,
+    colorSuccess: '#0a0',
+    colorError: 'rgb(200, 0, 0)',
+  };
+  const props = cellBarProps({
+    values: [5, -5],
+    showCellBars: true,
+    rule: [],
+    base: {
+      ...testData.raw,
+      rawFormData: { ...testData.raw.rawFormData, color_pn: true },
+    },
+  });
+  const { container } = render(
+    ProviderWrapper({
+      children: <TableChart {...props} sticky={false} />,
+      theme,
+    }),
+  );
+  // The bar's color comes from its own emotion class rule (cache key
+  // `test`), not an inline style; shared `.cell-bar` rules are skipped.
+  const barColor = (bar: Element | null) => {
+    const ownClasses = Array.from(bar!.classList)
+      .filter(cls => cls.startsWith('test-'))
+      .map(cls => `.${cls}`);
+    return Array.from(document.styleSheets)
+      .flatMap(sheet => Array.from(sheet.cssRules))
+      .filter(
+        rule =>
+          rule instanceof CSSStyleRule &&
+          rule.selectorText
+            .split(/[\s,>]+/)
+            .some(sel => ownClasses.includes(sel)),
+      )
+      .map(rule => rule.cssText.match(/background-color:\s*([^;]+)/)?.[1])
+      .find(Boolean);
+  };
+  const [positive, negative] = Array.from(
+    container.querySelectorAll('tbody tr'),
+  ).map(row => row.querySelector('td div.cell-bar'));
+
+  expect(barColor(positive)).toBe('rgba(0, 170, 0, 0.314)');
+  expect(barColor(negative)).toBe('rgba(200, 0, 0, 0.314)');
 });

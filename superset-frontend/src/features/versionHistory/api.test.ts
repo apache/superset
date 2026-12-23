@@ -22,6 +22,7 @@ import {
   createDashboardFromSnapshot,
   fetchActivity,
   fetchDashboardRestoreRemovalCount,
+  restoreVersion,
 } from './api';
 import type {
   ChartVersionSnapshot,
@@ -104,6 +105,42 @@ test('fetchActivity omits q when it is whitespace only', async () => {
 
   const url = new URL(fetchMock.callHistory.calls(ACTIVITY_ENDPOINT)[0].url);
   expect(url.searchParams.has('q')).toBe(false);
+});
+
+test('fetchActivity returns the ETag of the live version it was read against', async () => {
+  fetchMock.get(ACTIVITY_ENDPOINT, {
+    body: { result: [], count: 0 },
+    headers: { ETag: '"live-version"' },
+  });
+
+  const response = await fetchActivity('chart', 'chart-uuid');
+
+  expect(response.etag).toBe('"live-version"');
+});
+
+const RESTORE_ENDPOINT =
+  'glob:*/api/v1/chart/chart-uuid/versions/version-uuid/restore';
+
+test('restoreVersion sends the ETag it is given as If-Match', async () => {
+  fetchMock.post(RESTORE_ENDPOINT, { message: 'OK' });
+
+  await restoreVersion('chart', 'chart-uuid', 'version-uuid', '"live-version"');
+
+  const headers = new Headers(
+    fetchMock.callHistory.calls(RESTORE_ENDPOINT)[0].options.headers,
+  );
+  expect(headers.get('If-Match')).toBe('"live-version"');
+});
+
+test('restoreVersion restores unconditionally when it has no ETag', async () => {
+  fetchMock.post(RESTORE_ENDPOINT, { message: 'OK' });
+
+  await restoreVersion('chart', 'chart-uuid', 'version-uuid');
+
+  const headers = new Headers(
+    fetchMock.callHistory.calls(RESTORE_ENDPOINT)[0].options.headers,
+  );
+  expect(headers.has('If-Match')).toBe(false);
 });
 
 test('createDashboardFromSnapshot copies via the source dashboard with snapshot layout', async () => {

@@ -99,6 +99,40 @@ test('rosters: only allowlisted labels', () => {
   assert.deepEqual([...rules.keys()], ['utsc2026']);
 });
 
+test('rosters: org labels, with a handle on more than one roster', () => {
+  const page = [
+    '---',
+    '## preset-io',
+    '- @Someone',
+    '## Superset-Community-Partners',
+    '- someone',
+    '- other',
+    '## not-an-org',
+    '- someone',
+  ].join('\n');
+  const { rules, problems } = wiki.parse('rosters', page);
+  assert.deepEqual([...rules.keys()], ['preset-io', 'Superset-Community-Partners']);
+  assert.deepEqual(wiki.rosterLabels(rules, 'someone'), ['preset-io', 'Superset-Community-Partners']);
+  assert.deepEqual(wiki.rosterLabels(rules, 'Other'), ['Superset-Community-Partners']);
+  assert.deepEqual(problems.map(problem => problem.line), [7]);
+});
+
+test('rosters: labelRosterAuthor labels an issue from an org roster', async () => {
+  const original = global.fetch;
+  global.fetch = async () => ({ ok: true, text: async () => '## airbnb\n- issue-author\n' });
+  const added = [];
+  try {
+    await wiki.labelRosterAuthor({
+      github: { rest: { issues: { addLabels: async args => added.push(args) } } },
+      context: { repo: { owner: 'apache', repo: 'superset' }, payload: { issue: { number: 9, user: { login: 'Issue-Author' } } } },
+      core: { warning: () => {} },
+    });
+  } finally {
+    global.fetch = original;
+  }
+  assert.deepEqual(added, [{ owner: 'apache', repo: 'superset', issue_number: 9, labels: ['airbnb'] }]);
+});
+
 test('reserved labels', () => {
   assert.equal(wiki.isReserved('holds', 'hold'), true);
   assert.equal(wiki.isReserved('holds', 'threshold'), true);
@@ -186,9 +220,10 @@ function fakeGitHub({
   after = [CONFIG_CHANGE],
   runs = [OLD_HEAD],
   statuses = { [OLD_HEAD]: [applied(47531)] },
+  authorPermission = 'read',
   fail = null,
 } = {}) {
-  const calls = { compare: [], statuses: [] };
+  const calls = { compare: [], statuses: [], permission: [] };
   const github = {
     graphql: async () => {
       if (fail === 'graphql') throw new Error('graphql down');
@@ -227,6 +262,11 @@ function fakeGitHub({
         },
       },
       repos: {
+        getCollaboratorPermissionLevel: async ({ username }) => {
+          calls.permission.push(username);
+          if (fail === 'permission') throw new Error('permission down');
+          return { data: { permission: authorPermission } };
+        },
         listCommitStatusesForRef: async ({ ref }) => {
           calls.statuses.push(ref);
           if (fail === 'statuses') throw new Error('statuses down');
@@ -333,6 +373,14 @@ test('removedHolds: the latest removal decides', async () => {
   assert.deepEqual(await removedHoldsFor(github), []);
 });
 
+test('removedHolds: a later non-committer author removal replaces a reviewer removal', async () => {
+  const { github, calls } = fakeGitHub({
+    removals: [['hold:audit-config'], ['hold:audit-config', 'User', '2026-12-14T21:00:00Z', 'author']],
+  });
+  assert.deepEqual(await removedHoldsFor(github), []);
+  assert.deepEqual(calls.permission, ['author']);
+});
+
 test('removedHolds: no push since the removal leaves the hold off without a compare', async () => {
   const { github, calls } = fakeGitHub({
     removals: [['hold:audit-config']],
@@ -374,10 +422,38 @@ test('removedHolds: only a marker for this PR, set by the removal, counts as lab
   assert.deepEqual(await removedHoldsFor(github), []);
 });
 
-test('removedHolds: a hold the PR author removed comes back', async () => {
-  const { github, calls } = fakeGitHub({ removals: [['hold:audit-config', 'User', REMOVED_AT, 'author']] });
+test('removedHolds: a hold a non-committer PR author removed comes back', async () => {
+  for (const options of [{ authorPermission: 'read' }, { authorPermission: 'none' }, { fail: 'permission' }]) {
+    const { github, calls } = fakeGitHub({ removals: [['hold:audit-config', 'User', REMOVED_AT, 'author']], ...options });
+    assert.deepEqual(await removedHoldsFor(github), []);
+    assert.deepEqual(calls.permission, ['author']);
+    assert.deepEqual(calls.compare, []);
+  }
+});
+
+test('removedHolds: a hold a committer PR author removed stays off', async () => {
+  for (const authorPermission of ['write', 'admin']) {
+    const { github, calls } = fakeGitHub({
+      removals: [['hold:audit-config', 'User', REMOVED_AT, 'author'], ['hold:audit-gha', 'User', REMOVED_AT, 'author']],
+      authorPermission,
+    });
+    assert.deepEqual(await removedHoldsFor(github), ['hold:audit-config', 'hold:audit-gha']);
+    // One permission lookup per pass, however many holds the author removed.
+    assert.deepEqual(calls.permission, ['author']);
+  }
+  // Their own PR's change under the hold's paths still brings it back.
+  const { github } = fakeGitHub({
+    removals: [['hold:audit-config', 'User', REMOVED_AT, 'author']],
+    authorPermission: 'write',
+    after: [{ ...CONFIG_CHANGE, patch: `${CONFIG_CHANGE.patch}\n+NEW = 3` }],
+  });
   assert.deepEqual(await removedHoldsFor(github), []);
-  assert.deepEqual(calls.compare, []);
+});
+
+test('removedHolds: a reviewer removal needs no permission lookup', async () => {
+  const { github, calls } = fakeGitHub({ removals: [['hold:audit-config']] });
+  assert.deepEqual(await removedHoldsFor(github), ['hold:audit-config']);
+  assert.deepEqual(calls.permission, []);
 });
 
 test('removedHolds: a line moved to another function brings it back', async () => {

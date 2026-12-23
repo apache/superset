@@ -91,6 +91,29 @@ class CanvasPostSchema(Schema):
     )
 
 
+class CanvasFromDashboardSchema(Schema):
+    """What a conversion from a dashboard may set; the rest comes from it."""
+
+    title = fields.String(
+        allow_none=True,
+        validate=Length(1, 500),
+        metadata={
+            "description": "Title of the new canvas; the dashboard's by default."
+        },
+    )
+    slug = fields.String(
+        allow_none=True,
+        validate=[
+            Length(1, 255),
+            Regexp(
+                r"^(?!\d+$)(?!list$)[\w-]+$",
+                error="Use letters, digits, - and _; not all digits, not 'list'.",
+            ),
+        ],
+        metadata={"description": slug_description},
+    )
+
+
 class CanvasPutSchema(DiscardIsManagedExternallyMixin, Schema):
     title = fields.String(
         validate=Length(1, 500), metadata={"description": title_description}

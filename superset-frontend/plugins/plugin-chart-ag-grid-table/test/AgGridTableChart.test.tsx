@@ -339,10 +339,69 @@ test('AgGridTableChart renders with search enabled', async () => {
   const searchContainer = document.querySelector('.search-container');
   expect(searchContainer).toBeInTheDocument();
 
-  const searchInput = screen.getByPlaceholderText('Search');
+  const searchInput = screen.getByPlaceholderText('3 records...');
   expect(searchInput).toBeInTheDocument();
   expect(searchInput).toHaveAttribute('type', 'text');
   expect(searchInput).toHaveAttribute('id', 'filter-text-box');
+  expect(searchInput).toHaveAccessibleName('Search 3 records');
+});
+
+test('AgGridTableChart search box uses the singular form for one record', async () => {
+  const props = transformProps({
+    ...testData.basic,
+    rawFormData: { ...testData.basic.rawFormData, include_search: true },
+    queriesData: [
+      {
+        ...testData.basic.queriesData[0],
+        data: [testData.basic.queriesData[0].data[0]],
+      },
+    ],
+  });
+  props.includeSearch = true;
+
+  render(
+    ProviderWrapper({
+      children: (
+        <AgGridTableChart
+          {...props}
+          setDataMask={mockSetDataMask}
+          slice_id={1}
+        />
+      ),
+    }),
+  );
+
+  const searchInput = await screen.findByPlaceholderText('1 record...');
+  expect(searchInput).toHaveAccessibleName('Search 1 record');
+});
+
+test('AgGridTableChart search box counts every record under server pagination', async () => {
+  const props = transformProps({
+    ...testData.basic,
+    rawFormData: {
+      ...testData.basic.rawFormData,
+      include_search: true,
+      server_pagination: true,
+    },
+  });
+  props.includeSearch = true;
+
+  render(
+    ProviderWrapper({
+      children: (
+        <AgGridTableChart
+          {...props}
+          serverPagination
+          rowCount={1234}
+          setDataMask={mockSetDataMask}
+          slice_id={1}
+        />
+      ),
+    }),
+  );
+
+  const searchInput = await screen.findByPlaceholderText('1234 records...');
+  expect(searchInput).toHaveAccessibleName('Search 1234 records');
 });
 
 test('AgGridTableChart hides Search by dropdown if includeSearch is false', async () => {

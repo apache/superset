@@ -62,7 +62,8 @@ class Task(CoreModel):
     status: str
     dedup_key: str  # Computed deduplication key
 
-    # Timestamps (from AuditMixinNullable)
+    # Timestamps. ``changed_on`` is naive UTC; ``created_on`` (from
+    # AuditMixinNullable) is naive local time.
     created_on: datetime | None
     changed_on: datetime | None
     started_at: datetime | None

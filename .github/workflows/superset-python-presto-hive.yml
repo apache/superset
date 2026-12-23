@@ -24,6 +24,10 @@ permissions:
 
 jobs:
   changes:
+    # Draft PRs skip this workflow's jobs; marking the PR ready for review
+    # (`ready_for_review`) starts a full run. A job skipped by its `if:` takes
+    # no runner, and the jobs that `needs` it are skipped with it.
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ubuntu-slim
     timeout-minutes: 10
     permissions:
@@ -50,6 +54,8 @@ jobs:
   # "db-engines" group in scripts/change_detector.py); a skipped job still
   # reports success to the required check. Pushes run them on any Python
   # change, so a regression from outside the group still shows up on master.
+  # When a PR skips these legs, or they fail on a break the PR didn't make,
+  # check the latest master run of this workflow.
   test-postgres-presto:
     needs: changes
     if: >-
