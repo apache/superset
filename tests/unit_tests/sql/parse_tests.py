@@ -17,6 +17,7 @@
 # pylint: disable=invalid-name, redefined-outer-name, too-many-lines
 
 
+import inspect
 import itertools
 import logging
 import re
@@ -43,6 +44,7 @@ from superset.sql.parse import (
     _count_weighted_table_references,
     _EXPRESSION_CONTEXT,
     _find_last_token_node,
+    _find_table_sources,
     _get_select_trailing_child,
     _is_snowflake_nextval_column,
     _projection_end,
@@ -704,6 +706,138 @@ def test_starrocks_alter_table_drop_with_explicit_kind(clause: str) -> None:
 
     ast = sqlglot.parse_one(f"ALTER TABLE t {clause}", dialect=StarRocks)
     assert ast.find(exp.Drop) is not None
+
+
+@pytest.mark.parametrize("engine", ["postgresql", "trino", "mysql"])
+@pytest.mark.parametrize(
+    "sql, expected",
+    [
+        pytest.param(
+            "SELECT * FROM t0, LATERAL (VALUES ((SELECT a FROM t1))) v(x)",
+            {"t0", "t1"},
+            id="lateral",
+        ),
+        pytest.param(
+            "SELECT * FROM t0 CROSS JOIN LATERAL (VALUES ((SELECT a FROM t1))) v(x)",
+            {"t0", "t1"},
+            id="cross-join-lateral",
+        ),
+        pytest.param(
+            "SELECT * FROM t0, LATERAL "
+            "(VALUES ((SELECT a FROM t1)), ((SELECT a FROM t2 UNION SELECT a FROM t3)))"
+            " v(x)",
+            {"t0", "t1", "t2", "t3"},
+            id="lateral-several-rows",
+        ),
+        pytest.param(
+            "SELECT * FROM t0, LATERAL "
+            "(VALUES ((SELECT a FROM t1 WHERE a IN (SELECT a FROM t2)))) v(x)",
+            {"t0", "t1", "t2"},
+            id="lateral-nested",
+        ),
+        pytest.param(
+            "INSERT INTO t0 VALUES ((SELECT a FROM t1))",
+            {"t1"},
+            id="insert",
+        ),
+        pytest.param(
+            "INSERT INTO t0 VALUES (1, (SELECT a FROM t1)), (2, (SELECT a FROM t2))",
+            {"t1", "t2"},
+            id="insert-several-rows",
+        ),
+        pytest.param(
+            "CREATE TABLE x AS VALUES ((SELECT a FROM t1))",
+            {"t1"},
+            id="ctas",
+        ),
+        # A CTE referenced from the row resolves to the table it reads, and a
+        # CTE defined inside the row is not a table.
+        pytest.param(
+            "WITH c AS (SELECT * FROM t1) "
+            "SELECT * FROM t0, LATERAL (VALUES ((SELECT a FROM c))) v(x)",
+            {"t0", "t1"},
+            id="lateral-outer-cte",
+        ),
+        pytest.param(
+            "WITH c AS (SELECT * FROM t1) INSERT INTO t0 VALUES ((SELECT a FROM c))",
+            {"t1"},
+            id="insert-outer-cte",
+        ),
+        pytest.param(
+            "INSERT INTO t0 VALUES "
+            "((WITH c AS (SELECT * FROM t1) SELECT count(*) FROM c))",
+            {"t1"},
+            id="insert-inner-cte",
+        ),
+        # In an UPDATE or a DELETE the scopes sqlglot does build hang off the
+        # statement's own scope, which is where the CTEs are looked up.
+        pytest.param(
+            "UPDATE t0 SET a = (SELECT a FROM t1) "
+            "FROM LATERAL (VALUES ((SELECT a FROM t2))) v(x)",
+            {"t1", "t2"},
+            id="update-lateral",
+        ),
+        pytest.param(
+            "WITH c AS (SELECT * FROM t1) "
+            "UPDATE t0 SET a = 1 FROM LATERAL (VALUES ((SELECT a FROM c))) v(x)",
+            {"t1"},
+            id="update-lateral-outer-cte",
+        ),
+        pytest.param(
+            "WITH c AS (SELECT * FROM t1) "
+            "DELETE FROM t0 USING LATERAL (VALUES ((SELECT a FROM c))) v(x)",
+            {"t1"},
+            id="delete-lateral-outer-cte",
+        ),
+        # Rows with no sub-query read no tables.
+        pytest.param(
+            "SELECT * FROM t0, LATERAL (VALUES (1), (2)) v(x)",
+            {"t0"},
+            id="lateral-literals",
+        ),
+        pytest.param("INSERT INTO t0 VALUES (1, 2)", set(), id="insert-literals"),
+        pytest.param("CREATE TABLE x AS VALUES (1, 2)", set(), id="ctas-literals"),
+    ],
+)
+def test_extract_tables_values_subquery_in_statement(
+    sql: str,
+    expected: set[str],
+    engine: str,
+) -> None:
+    """
+    Test that sub-queries in the rows of a ``VALUES`` list inside a ``LATERAL``,
+    an ``INSERT`` or a ``CREATE TABLE ... AS`` have their tables extracted.
+
+    sqlglot's scope traversal doesn't descend into those rows, even though the
+    engine evaluates the sub-queries in them.
+    """
+    assert extract_tables_from_sql(sql, engine) == {Table(name) for name in expected}
+
+
+def test_extract_tables_insert_parenthesized_values_subquery() -> None:
+    """
+    Test that a parenthesized ``VALUES`` list as the source of an ``INSERT``,
+    which sqlglot reads as a column list, has its sub-query's tables extracted.
+    """
+    assert extract_tables_from_sql("INSERT INTO t0 (VALUES ((SELECT a FROM t1)))") == {
+        Table("t1")
+    }
+
+
+def test_extract_tables_values_subquery_counted_once() -> None:
+    """
+    Test that a table read from a ``VALUES`` row is reported once per reference,
+    including in the forms the scope traversal already covers.
+    """
+    for sql in (
+        "SELECT * FROM t0, LATERAL (VALUES ((SELECT a FROM t1))) v(x)",
+        "SELECT * FROM t0, (VALUES ((SELECT a FROM t1))) v(x)",
+        "SELECT * FROM t0 WHERE a IN (VALUES ((SELECT a FROM t1)))",
+        "WITH c AS (SELECT * FROM t1) "
+        "UPDATE t0 SET a = 1 FROM LATERAL (VALUES ((SELECT a FROM c))) v(x)",
+    ):
+        sources = _find_table_sources(sqlglot.parse_one(sql, "postgres"), None)
+        assert [source.name for source in sources].count("t1") == 1
 
 
 def test_extract_tables_show_create_table() -> None:
@@ -3416,6 +3550,37 @@ def test_load_data_is_mutating(engine: str) -> None:
     assert SQLStatement("LOAD DATA INPATH '/tmp/x' INTO TABLE t", engine).is_mutating()
 
 
+def test_bigquery_export_data_is_mutating() -> None:
+    """
+    BigQuery `EXPORT DATA ... AS SELECT` writes the query result to external
+    storage (for example a Cloud Storage bucket the caller controls), so it
+    is a mutating statement even though sqlglot models it as a structured
+    node wrapping a SELECT rather than an opaque command. The tables the
+    inner query reads are extracted for the data-access check, with CTE
+    references resolved to the tables behind them.
+    """
+    statement = SQLStatement(
+        "EXPORT DATA OPTIONS(uri='gs://bucket/*.csv', format='CSV') "
+        "AS SELECT * FROM my_dataset.my_table",
+        "bigquery",
+    )
+    assert statement.is_mutating()
+    assert statement.tables == {Table("my_table", "my_dataset")}
+
+    cte_statement = SQLStatement(
+        "EXPORT DATA OPTIONS(uri='gs://bucket/*.csv') "
+        "AS WITH recent AS (SELECT * FROM my_dataset.my_table) "
+        "SELECT * FROM recent",
+        "bigquery",
+    )
+    assert cte_statement.is_mutating()
+    assert cte_statement.tables == {Table("my_table", "my_dataset")}
+
+    no_query = SQLStatement("EXPORT DATA OPTIONS(uri='gs://bucket/*.csv')", "bigquery")
+    assert no_query.is_mutating()
+    assert no_query.tables == set()
+
+
 def test_import_database_pragma_is_mutating() -> None:
     """
     DuckDB `PRAGMA import_database('<dir>')` replays `EXPORT DATABASE` scripts,
@@ -3983,6 +4148,41 @@ def test_is_mutating_function_names_scoped_to_postgres(engine: str, sql: str) ->
         ("snowflake", "SELECT SYSTEM$ABORT_SESSION(123)"),
         ("snowflake", "SELECT SYSTEM$CANCEL_ALL_QUERIES(123)"),
         ("snowflake", "SELECT system$cancel_query('abc')"),
+        ("snowflake", "SELECT SYSTEM$ABORT_TRANSACTION(123)"),
+        # Task and pipe control.
+        ("snowflake", "SELECT SYSTEM$PIPE_FORCE_RESUME('db.s.p')"),
+        ("snowflake", "SELECT SYSTEM$USER_TASK_CANCEL_ONGOING_EXECUTIONS('t')"),
+        ("snowflake", "SELECT SYSTEM$TASK_DEPENDENTS_ENABLE('db.s.t')"),
+        ("snowflake", "SELECT SYSTEM$CANCEL_TASK_GRAPH(ROOT_NAME => 'db.s.t')"),
+        ("snowflake", "SELECT SYSTEM$CANCEL_TASK_GRAPH(GRAPH_NAME => 'g')"),
+        (
+            "snowflake",
+            "SELECT SYSTEM$SNOWPIPE_STREAMING_UPDATE_CHANNEL_OFFSET_TOKEN("
+            "'db.s.t', 'c', 'tok')",
+        ),
+        ("snowflake", "SELECT SYSTEM$PIPE_REBINDING_WITH_NOTIFICATION_CHANNEL('p')"),
+        ("snowflake", "SELECT SYSTEM$INGEST_REBIND_PIPE('p')"),
+        ("snowflake", "SELECT SYSTEM$CONVERT_PIPES_SQS_TO_SNS('b', 'arn')"),
+        # Log, trace and event writes.
+        ("snowflake", "SELECT SYSTEM$LOG('info', 'm')"),
+        ("snowflake", "SELECT SYSTEM$LOG_TRACE('m')"),
+        ("snowflake", "SELECT SYSTEM$LOG_DEBUG('m')"),
+        ("snowflake", "SELECT SYSTEM$LOG_INFO('m')"),
+        ("snowflake", "SELECT SYSTEM$LOG_WARN('m')"),
+        ("snowflake", "SELECT SYSTEM$LOG_ERROR('m')"),
+        ("snowflake", "SELECT SYSTEM$LOG_FATAL('m')"),
+        ("snowflake", "SELECT SYSTEM$ADD_EVENT('e')"),
+        ("snowflake", "SELECT SYSTEM$SET_RETURN_VALUE('v')"),
+        ("snowflake", "SELECT SYSTEM$SET_SPAN_ATTRIBUTES(OBJECT_CONSTRUCT('k', 1))"),
+        ("snowflake", "SELECT SYSTEM$REPORT_HEALTH_STATUS('OK')"),
+        ("snowflake", "SELECT SYSTEM$CREATE_BILLING_EVENT('c', '', 0, 0, 1, '', '')"),
+        ("snowflake", "SELECT SYSTEM$CREATE_BILLING_EVENTS('[]')"),
+        # Application references.
+        ("snowflake", "SELECT SYSTEM$ADD_REFERENCE('r', 'x')"),
+        ("snowflake", "SELECT SYSTEM$REMOVE_REFERENCE('r', 'x')"),
+        ("snowflake", "SELECT SYSTEM$REMOVE_ALL_REFERENCES('r')"),
+        ("snowflake", "SELECT SYSTEM$SET_REFERENCE('r', 'x')"),
+        ("snowflake", "SELECT a, system$log_info('m') FROM t"),
         # Sequence advance.
         ("snowflake", "SELECT s.nextval"),
         ("snowflake", "SELECT seq1.NEXTVAL, a FROM t"),
@@ -4134,6 +4334,9 @@ def test_snowflake_nextval_column_subquery_defined_elsewhere(
         ("postgresql", "SELECT get_lock('x', 0)"),
         ("snowflake", "SELECT SYSTEM$LAST_CHANGE_COMMIT_TIME('t')"),
         ("snowflake", "SELECT SYSTEM$TYPEOF(1)"),
+        ("snowflake", "SELECT SYSTEM$STREAM_HAS_DATA('s')"),
+        ("snowflake", "SELECT SYSTEM$WAIT(1)"),
+        ("snowflake", "SELECT SYSTEM$GET_ALL_REFERENCES('r')"),
         ("snowflake", "SELECT a FROM t"),
         ("snowflake", "SELECT nextval FROM t"),
         ("snowflake", 'SELECT t."nextval" FROM (SELECT 1 AS "nextval") t'),
@@ -7798,6 +8001,36 @@ def test_sanitize_clause(sql: str, expected: str | Exception, engine: str) -> No
             sanitize_clause(sql, engine)
 
 
+def test_sanitize_clause_wraps_bare_tokenizer_exceptions(
+    mocker: MockerFixture,
+) -> None:
+    """
+    Regression test for a 500: some dialect tokenizers (e.g.
+    Athena's, composed from Trino's and Hive's) can raise bare exceptions
+    like ``NameError`` instead of a ``SqlglotError`` subclass. Those must be
+    wrapped into ``QueryClauseValidationException`` rather than propagating
+    as an unhandled 500 out of ``ChartDataRestApi.data``.
+
+    Only the comment normalizer's tokenizer is broken here: parsing the clause
+    first has to succeed for the normalizer to be reached at all.
+    """
+    real_init = _CommentNormalizer.__init__
+
+    def broken_init(self: _CommentNormalizer, *args: Any, **kwargs: Any) -> None:
+        # Build the normalizer for real, then break only its lexer, so the
+        # initial parse of the clause is untouched.
+        mocker.patch.object(
+            Dialect.get_or_raise(args[2]).__class__,
+            "tokenize",
+            side_effect=NameError("name '_TrinoTokenizer' is not defined"),
+        )
+        real_init(self, *args, **kwargs)
+
+    mocker.patch.object(_CommentNormalizer, "__init__", broken_init)
+    with pytest.raises(QueryClauseValidationException):
+        sanitize_clause("1 = 1", "trino")
+
+
 @pytest.mark.parametrize(
     "engine",
     ["postgresql", "redshift", "cockroachdb", "netezza", "hana", "base", "mysql"],
@@ -11446,6 +11679,150 @@ def test_rls_subquery_predicates_lateral(sql: str, engine: str) -> None:
     # the enclosing ``a`` keeps only its own predicate, applied once
     assert "a.r = 1" in sql
     assert "a.g = 1" not in sql
+
+
+@pytest.mark.parametrize(
+    "sql, expected",
+    [
+        pytest.param(
+            "SELECT * FROM a, LATERAL (VALUES ((SELECT x FROM b))) AS l(x)",
+            "SELECT * FROM a, LATERAL (VALUES ((SELECT x FROM b WHERE b.r = 1 AND "
+            "b.g = 1))) AS l(x) WHERE a.r = 1",
+            id="lateral",
+        ),
+        pytest.param(
+            "WITH c AS (SELECT * FROM b) "
+            "SELECT * FROM a, LATERAL (VALUES ((SELECT x FROM c))) AS l(x)",
+            "WITH c AS (SELECT * FROM b WHERE b.r = 1 AND b.g = 1) "
+            "SELECT * FROM a, LATERAL (VALUES ((SELECT x FROM c))) AS l(x) "
+            "WHERE a.r = 1",
+            id="lateral-outer-cte",
+        ),
+        pytest.param(
+            "INSERT INTO t VALUES ((SELECT x FROM b))",
+            "INSERT INTO t VALUES ((SELECT x FROM b WHERE b.r = 1 AND b.g = 1))",
+            id="insert",
+        ),
+        pytest.param(
+            "CREATE TABLE t AS VALUES ((SELECT x FROM b))",
+            "CREATE TABLE t AS VALUES ((SELECT x FROM b WHERE b.r = 1 AND b.g = 1))",
+            id="ctas",
+        ),
+        pytest.param(
+            "VALUES ((SELECT x FROM b))",
+            "VALUES ((SELECT x FROM b WHERE b.r = 1 AND b.g = 1))",
+            id="values",
+        ),
+        pytest.param(
+            "UPDATE t SET x = (SELECT x FROM a) "
+            "FROM LATERAL (VALUES ((SELECT x FROM b))) AS l(x)",
+            "UPDATE t SET x = (SELECT x FROM a WHERE a.r = 1 AND a.g = 1) "
+            "FROM LATERAL (VALUES ((SELECT x FROM b WHERE b.r = 1 AND b.g = 1))) "
+            "AS l(x)",
+            id="update-lateral",
+        ),
+        pytest.param(
+            "WITH c AS (SELECT * FROM b) "
+            "UPDATE t SET x = 1 FROM LATERAL (VALUES ((SELECT x FROM c))) AS l(x)",
+            "WITH c AS (SELECT * FROM b WHERE b.r = 1 AND b.g = 1) "
+            "UPDATE t SET x = 1 FROM LATERAL (VALUES ((SELECT x FROM c))) AS l(x)",
+            id="update-lateral-outer-cte",
+        ),
+    ],
+)
+def test_rls_subquery_predicates_values_rows(sql: str, expected: str) -> None:
+    """
+    A table read by a sub-query in a ``VALUES`` row of a ``LATERAL``, an
+    ``INSERT``, a ``CREATE TABLE ... AS``, an ``UPDATE`` or a bare ``VALUES``
+    statement is a sub-query read like any other, so it gets
+    ``subquery_predicates``.
+    """
+    statement = SQLStatement(sql, "postgresql")
+    assert statement.apply_rls(
+        None,
+        None,
+        {Table("a"): [parse_one("r = 1")], Table("b"): [parse_one("r = 1")]},
+        RLSMethod.AS_PREDICATE,
+        subquery_predicates={
+            Table("a"): [parse_one("r = 1"), parse_one("g = 1")],
+            Table("b"): [parse_one("r = 1"), parse_one("g = 1")],
+        },
+    )
+    assert _compact_sql(statement) == expected
+
+
+@pytest.mark.parametrize(
+    "sql, engine, expected",
+    [
+        pytest.param(
+            "SELECT * FROM a, LATERAL (VALUES ((SELECT x FROM b))) AS l(x)",
+            "postgresql",
+            'SELECT * FROM (SELECT * FROM a WHERE r = 1) AS "a", '
+            "LATERAL (VALUES ((SELECT x FROM "
+            '(SELECT * FROM b WHERE r = 1 AND g = 1) AS "b"))) AS l(x)',
+            id="lateral",
+        ),
+        pytest.param(
+            "INSERT INTO t VALUES ((SELECT x FROM b))",
+            "postgresql",
+            "INSERT INTO t VALUES ((SELECT x FROM "
+            '(SELECT * FROM b WHERE r = 1 AND g = 1) AS "b"))',
+            id="insert",
+        ),
+        pytest.param(
+            "CREATE TABLE t AS VALUES ((SELECT x FROM b))",
+            "postgresql",
+            "CREATE TABLE t AS VALUES ((SELECT x FROM "
+            '(SELECT * FROM b WHERE r = 1 AND g = 1) AS "b"))',
+            id="ctas",
+        ),
+        pytest.param(
+            "SELECT * FROM a CROSS APPLY (VALUES ((SELECT x FROM b))) AS l(x)",
+            "mssql",
+            "SELECT * FROM (SELECT * FROM a WHERE r = 1) AS [a] "
+            "CROSS APPLY (VALUES ((SELECT x FROM "
+            "(SELECT * FROM b WHERE r = 1 AND g = 1) AS [b]))) AS l(x)",
+            id="cross-apply",
+        ),
+    ],
+)
+def test_rls_subquery_predicates_values_rows_as_subquery(
+    sql: str,
+    engine: str,
+    expected: str,
+) -> None:
+    """
+    The ``AS_SUBQUERY`` method wraps a table read by a sub-query in a ``VALUES``
+    row the same way, with ``subquery_predicates``.
+    """
+    statement = SQLStatement(sql, engine)
+    assert statement.apply_rls(
+        None,
+        None,
+        {Table("a"): [parse_one("r = 1")], Table("b"): [parse_one("r = 1")]},
+        RLSMethod.AS_SUBQUERY,
+        subquery_predicates={
+            Table("a"): [parse_one("r = 1"), parse_one("g = 1")],
+            Table("b"): [parse_one("r = 1"), parse_one("g = 1")],
+        },
+    )
+    assert _compact_sql(statement) == expected
+
+
+@pytest.mark.parametrize("name", ["_traverse_ctes", "_traverse_scope"])
+def test_sqlglot_private_scope_helpers(name: str) -> None:
+    """
+    ``superset.sql.parse`` imports two private helpers from sqlglot's scope
+    module, which a sqlglot release may rename or change without notice. If this
+    fails after a sqlglot upgrade, ``_traverse_statement_scopes`` needs updating.
+    """
+    helper = getattr(sqlglot.optimizer.scope, name, None)
+    assert callable(helper), f"sqlglot.optimizer.scope.{name} is gone"
+    parameters = list(inspect.signature(helper).parameters.values())
+    assert [parameter.name for parameter in parameters] == ["scope"]
+    scopes = list(helper(Scope(parse_one("WITH c AS (SELECT 1) SELECT * FROM c"))))
+    assert scopes
+    assert all(isinstance(scope, Scope) for scope in scopes)
 
 
 @pytest.mark.parametrize(

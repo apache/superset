@@ -49,12 +49,17 @@ is not provided, the import fails with a `Must provide value for masked_encrypte
 error naming the field.
 
 When the import overwrites an existing connection, Superset reuses the secrets already stored
-for it and asks only for those it does not have, or for all of them if the import changes the
-connection's identity (such as its host or user). Importing databases requires permission to
-edit them, and a database import that matches an existing connection is refused until you
-confirm the overwrite. When an existing connection comes in as part of a dashboard,
-chart, dataset, saved query or assets import, and that import doesn't overwrite or you can't
-edit databases, Superset leaves the connection unchanged and asks for none of its secrets.
+for it and asks only for the masked secrets it has no stored value for, or for all of them if
+the import changes the connection (the SQLAlchemy URI or the engine parameters). If the import
+changes the connection, the file has no Secure Extra at all and the stored connection has
+Secure Extra secrets, Superset does not ask: the import fails. Add the Secure Extra for the new
+connection to the file, or update the connection first.
+
+Importing databases requires permission to edit them, and a database import that matches an
+existing connection is refused until you confirm the overwrite. When an existing connection
+comes in as part of a dashboard, chart, dataset, saved query or assets import, and that import
+doesn't overwrite or you can't edit databases, Superset leaves the connection unchanged and
+asks for none of its secrets.
 :::
 
 ## Moving a Dataset to Another Database During Import

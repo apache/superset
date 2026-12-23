@@ -25,77 +25,65 @@ import {
   extendedDayjs,
 } from './dates';
 
-describe('extendedDayjs', () => {
-  test('returns dayjs object with extended methods', () => {
-    const dayjs = extendedDayjs();
-    expect(dayjs).toHaveProperty('utc');
-    expect(dayjs).toHaveProperty('calendar');
-    expect(dayjs).toHaveProperty('tz');
-    expect(dayjs).toHaveProperty('fromNow');
-    expect(
-      extendedDayjs(
-        '05/02/69 1:02:03 PM -05:00',
-        'MM/DD/YY H:mm:ss A Z',
-      ).toISOString(),
-    ).toEqual('1969-05-02T18:02:03.000Z');
-    expect(extendedDayjs).toHaveProperty('duration');
-    expect(extendedDayjs).toHaveProperty('updateLocale');
-  });
+test('extendedDayjs returns dayjs object with extended methods', () => {
+  const dayjs = extendedDayjs();
+  expect(dayjs).toHaveProperty('utc');
+  expect(dayjs).toHaveProperty('calendar');
+  expect(dayjs).toHaveProperty('tz');
+  expect(dayjs).toHaveProperty('fromNow');
+  expect(
+    extendedDayjs(
+      '05/02/69 1:02:03 PM -05:00',
+      'MM/DD/YY H:mm:ss A Z',
+    ).toISOString(),
+  ).toEqual('1969-05-02T18:02:03.000Z');
+  expect(extendedDayjs).toHaveProperty('duration');
+  expect(extendedDayjs).toHaveProperty('updateLocale');
 });
 
-describe('fDuration', () => {
-  test('is a function', () => {
-    expect(typeof fDuration).toBe('function');
-  });
-
-  test('returns a string', () => {
-    expect(typeof fDuration(new Date().getTime(), new Date().getTime())).toBe(
-      'string',
-    );
-  });
-
-  test('returns the expected output', () => {
-    const output = fDuration(1496293608897, 1496293623406);
-    expect(output).toBe('00:00:14.509');
-  });
+test('fDuration is a function', () => {
+  expect(typeof fDuration).toBe('function');
 });
 
-describe('now', () => {
-  test('is a function', () => {
-    expect(typeof now).toBe('function');
-  });
-
-  test('returns a number', () => {
-    expect(typeof now()).toBe('number');
-  });
+test('fDuration returns a string', () => {
+  expect(typeof fDuration(new Date().getTime(), new Date().getTime())).toBe(
+    'string',
+  );
 });
 
-describe('epochTimeXHoursAgo', () => {
-  test('is a function', () => {
-    expect(typeof epochTimeXHoursAgo).toBe('function');
-  });
-
-  test('returns a number', () => {
-    expect(typeof epochTimeXHoursAgo(1)).toBe('number');
-  });
+test('fDuration returns the expected output', () => {
+  const output = fDuration(1496293608897, 1496293623406);
+  expect(output).toBe('00:00:14.509');
 });
 
-describe('epochTimeXDaysAgo', () => {
-  test('is a function', () => {
-    expect(typeof epochTimeXDaysAgo).toBe('function');
-  });
-
-  test('returns a number', () => {
-    expect(typeof epochTimeXDaysAgo(1)).toBe('number');
-  });
+test('now is a function', () => {
+  expect(typeof now).toBe('function');
 });
 
-describe('epochTimeXYearsAgo', () => {
-  test('is a function', () => {
-    expect(typeof epochTimeXYearsAgo).toBe('function');
-  });
+test('now returns a number', () => {
+  expect(typeof now()).toBe('number');
+});
 
-  test('returns a number', () => {
-    expect(typeof epochTimeXYearsAgo(1)).toBe('number');
-  });
+test('epochTimeXHoursAgo is a function', () => {
+  expect(typeof epochTimeXHoursAgo).toBe('function');
+});
+
+test('epochTimeXHoursAgo returns a number', () => {
+  expect(typeof epochTimeXHoursAgo(1)).toBe('number');
+});
+
+test('epochTimeXDaysAgo is a function', () => {
+  expect(typeof epochTimeXDaysAgo).toBe('function');
+});
+
+test('epochTimeXDaysAgo returns a number', () => {
+  expect(typeof epochTimeXDaysAgo(1)).toBe('number');
+});
+
+test('epochTimeXYearsAgo is a function', () => {
+  expect(typeof epochTimeXYearsAgo).toBe('function');
+});
+
+test('epochTimeXYearsAgo returns a number', () => {
+  expect(typeof epochTimeXYearsAgo(1)).toBe('number');
 });
