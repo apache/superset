@@ -5308,7 +5308,7 @@ def _find_show_statement_tables(statement: exp.Show) -> set[Table]:
     return show_tables
 
 
-def _find_table_sources(
+def _find_table_sources(  # noqa: C901
     statement: exp.Expression,
     dialect: Dialects | None,
     cte_forward_references: bool = False,
