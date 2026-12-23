@@ -17,6 +17,7 @@
 # pylint: disable=invalid-name, redefined-outer-name, too-many-lines
 
 
+import inspect
 import logging
 import re
 import sqlite3
@@ -10770,6 +10771,80 @@ def test_rls_subquery_predicates_values_rows(sql: str, expected: str) -> None:
         },
     )
     assert _compact_sql(statement) == expected
+
+
+@pytest.mark.parametrize(
+    "sql, engine, expected",
+    [
+        pytest.param(
+            "SELECT * FROM a, LATERAL (VALUES ((SELECT x FROM b))) AS l(x)",
+            "postgresql",
+            'SELECT * FROM (SELECT * FROM a WHERE r = 1) AS "a", '
+            "LATERAL (VALUES ((SELECT x FROM "
+            '(SELECT * FROM b WHERE r = 1 AND g = 1) AS "b"))) AS l(x)',
+            id="lateral",
+        ),
+        pytest.param(
+            "INSERT INTO t VALUES ((SELECT x FROM b))",
+            "postgresql",
+            "INSERT INTO t VALUES ((SELECT x FROM "
+            '(SELECT * FROM b WHERE r = 1 AND g = 1) AS "b"))',
+            id="insert",
+        ),
+        pytest.param(
+            "CREATE TABLE t AS VALUES ((SELECT x FROM b))",
+            "postgresql",
+            "CREATE TABLE t AS VALUES ((SELECT x FROM "
+            '(SELECT * FROM b WHERE r = 1 AND g = 1) AS "b"))',
+            id="ctas",
+        ),
+        pytest.param(
+            "SELECT * FROM a CROSS APPLY (VALUES ((SELECT x FROM b))) AS l(x)",
+            "mssql",
+            "SELECT * FROM (SELECT * FROM a WHERE r = 1) AS [a] "
+            "CROSS APPLY (VALUES ((SELECT x FROM "
+            "(SELECT * FROM b WHERE r = 1 AND g = 1) AS [b]))) AS l(x)",
+            id="cross-apply",
+        ),
+    ],
+)
+def test_rls_subquery_predicates_values_rows_as_subquery(
+    sql: str,
+    engine: str,
+    expected: str,
+) -> None:
+    """
+    The ``AS_SUBQUERY`` method wraps a table read by a sub-query in a ``VALUES``
+    row the same way, with ``subquery_predicates``.
+    """
+    statement = SQLStatement(sql, engine)
+    assert statement.apply_rls(
+        None,
+        None,
+        {Table("a"): [parse_one("r = 1")], Table("b"): [parse_one("r = 1")]},
+        RLSMethod.AS_SUBQUERY,
+        subquery_predicates={
+            Table("a"): [parse_one("r = 1"), parse_one("g = 1")],
+            Table("b"): [parse_one("r = 1"), parse_one("g = 1")],
+        },
+    )
+    assert _compact_sql(statement) == expected
+
+
+@pytest.mark.parametrize("name", ["_traverse_ctes", "_traverse_scope"])
+def test_sqlglot_private_scope_helpers(name: str) -> None:
+    """
+    ``superset.sql.parse`` imports two private helpers from sqlglot's scope
+    module, which a sqlglot release may rename or change without notice. If this
+    fails after a sqlglot upgrade, ``_traverse_statement_scopes`` needs updating.
+    """
+    helper = getattr(sqlglot.optimizer.scope, name, None)
+    assert callable(helper), f"sqlglot.optimizer.scope.{name} is gone"
+    parameters = list(inspect.signature(helper).parameters.values())
+    assert [parameter.name for parameter in parameters] == ["scope"]
+    scopes = list(helper(Scope(parse_one("WITH c AS (SELECT 1) SELECT * FROM c"))))
+    assert scopes
+    assert all(isinstance(scope, Scope) for scope in scopes)
 
 
 @pytest.mark.parametrize(
