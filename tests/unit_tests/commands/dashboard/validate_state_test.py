@@ -34,8 +34,10 @@ from superset.commands.dashboard.export_example import ExportExampleCommand
 from superset.commands.dashboard.fave import AddFavoriteDashboardCommand
 from superset.commands.dashboard.unfave import DelFavoriteDashboardCommand
 from superset.commands.dashboard.update import (
+    UpdateDashboardChartCustomizationsCommand,
     UpdateDashboardColorsConfigCommand,
     UpdateDashboardCommand,
+    UpdateDashboardNativeFiltersCommand,
 )
 
 
@@ -104,6 +106,42 @@ def test_colors_validate_does_not_store_the_dashboard(mocker: MockerFixture) -> 
     mocker.patch("superset.commands.dashboard.update.compute_subjects")
     command = UpdateDashboardColorsConfigCommand(
         1, {"color_scheme_domain": ["#ffffff"]}
+    )
+
+    _assert_validate_leaves_state_unchanged(command)
+    assert command._model is None  # noqa: SLF001
+
+
+def test_native_filters_validate_does_not_store_the_dashboard(
+    mocker: MockerFixture,
+) -> None:
+    model = MagicMock(
+        id=1,
+        tags=[],
+        css=None,
+        is_managed_externally=False,
+        params_dict={},
+    )
+    _wire_update(mocker, model)
+    mocker.patch("superset.commands.dashboard.update.compute_subjects")
+    mocker.patch(
+        "superset.commands.dashboard.update.feature_flag_manager.is_feature_enabled",
+        return_value=False,
+    )
+    command = UpdateDashboardNativeFiltersCommand(1, {"modified": []})
+
+    _assert_validate_leaves_state_unchanged(command)
+    assert command._model is None  # noqa: SLF001
+
+
+def test_chart_customizations_validate_does_not_store_the_dashboard(
+    mocker: MockerFixture,
+) -> None:
+    model = MagicMock(id=1, tags=[], css=None, is_managed_externally=False)
+    _wire_update(mocker, model)
+    mocker.patch("superset.commands.dashboard.update.compute_subjects")
+    command = UpdateDashboardChartCustomizationsCommand(
+        1, {"chart_customization_config": []}
     )
 
     _assert_validate_leaves_state_unchanged(command)
