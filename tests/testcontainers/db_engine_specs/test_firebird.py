@@ -58,6 +58,7 @@ from sqlalchemy import (
     literal_column,
     MetaData,
     select,
+    String,
     Table as SATable,
     text,
 )
@@ -233,6 +234,61 @@ def test_reformatted_row_limits_run(engine: Engine) -> None:
             "SELECT id FROM pilot_rows WHERE id <= 2 "
             "UNION ALL SELECT FIRST 2 SKIP 1 99 FROM pilot_rows",
             [1, 2, 99, 99],
+        ),
+    ]
+    with engine.connect() as conn:
+        for sql, expected in queries:
+            formatted = SQLScript(sql, engine="firebird").format()
+            rows = conn.execute(text(formatted)).fetchall()
+            assert sorted(row[0] for row in rows) == expected, formatted
+
+
+def test_reformatted_functions_and_predicates_run(engine: Engine) -> None:
+    """
+    The Firebird sqlglot dialect writes `SUBSTRING(... FROM ... FOR ...)`,
+    `CHAR_LENGTH`, `MOD`, `CONTAINING` and `STARTING WITH` back in Firebird's
+    own spelling. The rewritten SQL has to run and return the same rows as the
+    query it came from.
+    """
+    metadata = MetaData()
+    t = SATable(
+        "pilot_spellings",
+        metadata,
+        Column("id", Integer, primary_key=True, autoincrement=False),
+        Column("word", String(20)),
+    )
+    metadata.create_all(engine)
+    with engine.begin() as conn:
+        conn.execute(
+            insert(t),
+            [
+                {"id": 1, "word": "alpha"},
+                {"id": 2, "word": "Albatross"},
+                {"id": 3, "word": "gamma"},
+                {"id": 4, "word": "medal"},
+            ],
+        )
+
+    queries = [
+        (
+            "SELECT SUBSTRING(word FROM 2 FOR 3) FROM pilot_spellings",
+            ["amm", "eda", "lba", "lph"],
+        ),
+        (
+            "SELECT SUBSTRING(word FROM 5) FROM pilot_spellings",
+            ["a", "a", "l", "tross"],
+        ),
+        ("SELECT CHAR_LENGTH(word) FROM pilot_spellings", [5, 5, 5, 9]),
+        ("SELECT MOD(id, 3) FROM pilot_spellings", [0, 1, 1, 2]),
+        # `CONTAINING` ignores case
+        ("SELECT id FROM pilot_spellings WHERE word CONTAINING 'AL'", [1, 2, 4]),
+        ("SELECT id FROM pilot_spellings WHERE word NOT CONTAINING 'AL'", [3]),
+        # `STARTING WITH` doesn't
+        ("SELECT id FROM pilot_spellings WHERE word STARTING WITH 'al'", [1]),
+        ("SELECT id FROM pilot_spellings WHERE word STARTING 'Al'", [2]),
+        (
+            "SELECT id FROM pilot_spellings WHERE word NOT STARTING WITH 'al'",
+            [2, 3, 4],
         ),
     ]
     with engine.connect() as conn:
