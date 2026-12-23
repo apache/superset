@@ -111,10 +111,6 @@ def _stub_create(
 ) -> Mock:
     mocker.patch.object(CreateReportScheduleCommand, "_populate_recipients")
     mocker.patch(
-        "superset.commands.report.create.ReportScheduleDAO.validate_update_uniqueness",
-        return_value=True,
-    )
-    mocker.patch(
         "superset.commands.report.create.ReportScheduleDAO.validate_unique_creation_method",
         return_value=True,
     )
@@ -506,8 +502,7 @@ def test_precommit_access_denial_is_terminalized_by_the_state_machine(
     from superset.commands.report.execution_claim import ExecutionClaim
 
     command = AsyncExecuteReportScheduleCommand(str(uuid4()), 11, datetime.utcnow())
-    command._model = _dashboard_report()
-    mocker.patch.object(command, "validate")
+    mocker.patch.object(command, "_load_model", return_value=_dashboard_report())
     mocker.patch(
         "superset.commands.report.execute._should_build_execution_context",
         return_value=False,

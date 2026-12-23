@@ -44,6 +44,8 @@ import {
   EventValues,
   ScopeValues,
 } from 'src/features/canvas/CanvasGrid';
+import CanvasShareModal from 'src/features/canvas/CanvasShareModal';
+import { useToasts } from 'src/components/MessageToasts/withToasts';
 import { useCanvasDefinition } from 'src/features/canvas/useCanvasDefinition';
 import { useCanvasMetadata } from 'src/features/canvas/useCanvasMetadata';
 import { useDraftToken } from 'src/features/canvas/useDraftToken';
@@ -181,6 +183,8 @@ function CanvasContent({ id }: { id: number }) {
     id,
   );
   const [historyOpen, setHistoryOpen] = useState(false);
+  const [shareOpen, setShareOpen] = useState(false);
+  const { addDangerToast, addSuccessToast } = useToasts();
   // The header's right-hand side, handed to the body so its toolbar lands on
   // the title row. State rather than a ref: the body renders into the node, so
   // it has to re-render once the node exists.
@@ -299,19 +303,33 @@ function CanvasContent({ id }: { id: number }) {
   const editing =
     Boolean(draft.token) &&
     !(state.draftToken === draft.token && state.refreshFailed === 'gone');
-  const menuItems: MenuItem[] = history.versions
-    ? [
-        {
-          key: 'version-history',
-          label: (
-            <span data-test="canvas-version-history-button">
-              {t('Version history')}
-            </span>
-          ),
-          onClick: () => setHistoryOpen(open => !open),
-        },
-      ]
-    : [];
+  const menuItems: MenuItem[] = [
+    ...(history.versions
+      ? [
+          {
+            key: 'version-history',
+            label: (
+              <span data-test="canvas-version-history-button">
+                {t('Version history')}
+              </span>
+            ),
+            onClick: () => setHistoryOpen(open => !open),
+          },
+        ]
+      : []),
+    // Sharing is editing who the canvas belongs to, so it is offered on the
+    // same terms as editing it. The toolbar only shows these while viewing,
+    // so it is out of the way of a draft.
+    ...(shown.canEdit
+      ? [
+          {
+            key: 'share',
+            label: <span data-test="canvas-share-button">{t('Share')}</span>,
+            onClick: () => setShareOpen(true),
+          },
+        ]
+      : []),
+  ];
   return (
     <CrudThemeProvider theme={metadata.result?.theme}>
       <Page data-test="canvas-page">
@@ -343,6 +361,18 @@ function CanvasContent({ id }: { id: number }) {
           </Heading>
           <div ref={setToolbarSlot} />
         </Header>
+        {shareOpen && (
+          <CanvasShareModal
+            addDangerToast={addDangerToast}
+            addSuccessToast={addSuccessToast}
+            canvasId={id}
+            canvasTitle={title ?? ''}
+            editors={metadata.result?.editors}
+            viewers={metadata.result?.viewers}
+            onHide={() => setShareOpen(false)}
+            show
+          />
+        )}
         {preview && (
           <VersionPreviewBanner
             version={preview._version}

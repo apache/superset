@@ -22,20 +22,13 @@ import { AuthPage } from '../../pages/AuthPage';
 import { URL } from '../../utils/urls';
 import { TIMEOUT } from '../../utils/constants';
 
-// Test credentials - can be overridden via environment variables
 const adminUsername = process.env.PLAYWRIGHT_ADMIN_USERNAME || 'admin';
 const adminPassword = process.env.PLAYWRIGHT_ADMIN_PASSWORD || 'general';
 
-/**
- * Auth/login tests use per-test navigation via beforeEach.
- * Each test starts fresh on the login page without global authentication.
- * This follows the Cypress pattern for auth testing - simple and isolated.
- */
-
+// Login tests start without the global authenticated session.
 let authPage: AuthPage;
 
 test.beforeEach(async ({ page }) => {
-  // Navigate to login page before each test (ensures clean state)
   authPage = new AuthPage(page);
   await authPage.goto();
   await authPage.waitForLoginForm();
@@ -54,16 +47,13 @@ test('should redirect to login with incorrect username and password', async ({
   // After the reload, wait for the React login form to render
   await authPage.waitForLoginForm();
 
-  // Verify we stay on login page
   expect(page.url()).toContain(URL.LOGIN);
 
-  // Verify error message is shown
   const hasError = await authPage.hasLoginError();
   expect(hasError).toBe(true);
 });
 
 test('should login with correct username and password', async ({ page }) => {
-  // Login with correct credentials
   await authPage.loginWithCredentials(adminUsername, adminPassword);
 
   // Use waitForLoginSuccess (proven in global-setup) — guards against race
@@ -75,7 +65,6 @@ test('should login with correct username and password', async ({ page }) => {
     timeout: TIMEOUT.PAGE_LOAD,
   });
 
-  // Verify specific session cookie exists
   const sessionCookie = await authPage.getSessionCookie();
   expect(sessionCookie).not.toBeNull();
   expect(sessionCookie?.value).toBeTruthy();

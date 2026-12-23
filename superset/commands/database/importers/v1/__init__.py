@@ -26,6 +26,7 @@ from superset.commands.database.exceptions import DatabaseImportError
 from superset.commands.database.importers.v1.utils import import_database
 from superset.commands.dataset.importers.v1.utils import import_dataset
 from superset.commands.importers.v1 import ImportModelsCommand
+from superset.commands.importers.v1.errors import import_error_context
 from superset.daos.database import DatabaseDAO
 from superset.databases.schemas import ImportV1DatabaseSchema
 from superset.datasets.schemas import ImportV1DatasetSchema
@@ -51,10 +52,18 @@ class ImportDatabasesCommand(ImportModelsCommand):
     ) -> None:
         # first import databases
         database_ids: dict[str, int] = {}
+        database_configs: dict[str, dict[str, Any]] = {}
         for file_name, config in configs.items():
             if file_name.startswith("databases/"):
-                database = import_database(config, overwrite=overwrite)
+                # Keep engine metadata after import_database consumes the config.
+                database_config = config.copy()
+                # An overwrite replaces the existing connection's name and URI.
+                with import_error_context(
+                    file_name, database_config, use_existing=not overwrite
+                ):
+                    database = import_database(config, overwrite=overwrite)
                 database_ids[str(database.uuid)] = database.id
+                database_configs[str(database.uuid)] = database_config
 
         # import related datasets
         for file_name, config in configs.items():
@@ -64,4 +73,7 @@ class ImportDatabasesCommand(ImportModelsCommand):
             ):
                 config["database_id"] = database_ids[config["database_uuid"]]
                 # overwrite=False prevents deleting any non-imported columns/metrics
-                import_dataset(config, overwrite=False)
+                with import_error_context(
+                    file_name, database_configs[config["database_uuid"]]
+                ):
+                    import_dataset(config, overwrite=False)

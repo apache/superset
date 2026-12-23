@@ -316,7 +316,7 @@ def test_alert_template_and_database_share_query_identity(
         assert get_user() is query_user
         return "SELECT 'query'"
 
-    def processor(**kwargs: object) -> Mock:
+    def processor(*args: object, **kwargs: object) -> Mock:
         assert get_user() is query_user
         return Mock(process_template=render)
 

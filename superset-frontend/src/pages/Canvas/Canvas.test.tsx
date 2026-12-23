@@ -31,6 +31,7 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from 'spec/helpers/testing-library';
 import { canvas, registerWidgetRenderer } from 'src/core';
 import { subscribeRealtime } from 'src/middleware/realtime';
@@ -411,6 +412,11 @@ test.each(['Save', 'Discard'])(
       expect(screen.getByRole('button', { name: action })).toBeEnabled(),
     );
     fireEvent.click(screen.getByRole('button', { name: action }));
+    if (action === 'Discard') {
+      // A draft with changes asks first.
+      const dialog = await screen.findByRole('dialog');
+      fireEvent.click(within(dialog).getByRole('button', { name: action }));
+    }
     await waitFor(() =>
       expect(
         screen.queryByTestId('canvas-editing-tag'),
