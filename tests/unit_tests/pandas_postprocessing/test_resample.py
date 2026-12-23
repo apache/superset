@@ -798,6 +798,7 @@ def test_normalize_resample_rule_long_rule_is_linear(
         # Business period-end rules on weekday and weekend period endings
         ("1BME", "2024-01-01", "2024-02-01", ["2024-01-31"]),
         ("1BME", "2024-06-01", "2024-07-01", ["2024-06-28"]),
+        ("1BME", "2025-01-01", "2025-02-02", ["2025-01-31", "2025-02-28"]),
         ("1BQE", "2024-04-01", "2024-07-01", ["2024-06-28"]),
         ("1BYE", "2023-01-01", "2024-01-01", ["2023-12-29"]),
         # Mid-period / non-midnight upper bounds still include the final partial period
@@ -900,6 +901,7 @@ def test_resample_right_closed_end_boundary_tz_aware(tz: str) -> None:
     "rule, start, end, expected_dates",
     [
         ("1ME", "2024-01-01", "2024-02-01", ["2024-01-31"]),
+        ("1ME", "2024-01-31", "2024-02-01", ["2024-01-31"]),
         ("1BME", "2024-06-01", "2024-07-01", ["2024-06-28"]),
     ],
 )
@@ -969,3 +971,15 @@ def test_resample_ffill_misaligned_fixed_step_and_multiple_rows() -> None:
     ]
     assert pd.isna(weekly["y"].iloc[0])
     assert weekly["y"].iloc[1:].tolist() == [10.0, 10.0]
+
+
+def test_resample_invalid_rule_with_time_range_end_raises() -> None:
+    df = pd.DataFrame({"y": [10.0]}, index=pd.DatetimeIndex(["2024-01-01"]))
+    with pytest.raises(InvalidPostProcessingError, match="Invalid resample rule"):
+        pp.resample(
+            df=df,
+            rule="not_a_rule",
+            method="sum",
+            time_range_start="2024-01-01",
+            time_range_end="2024-02-01",
+        )

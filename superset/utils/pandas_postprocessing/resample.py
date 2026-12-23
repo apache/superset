@@ -196,7 +196,10 @@ def _end_anchor(time_range_end: pd.Timestamp, rule: str) -> pd.Timestamp:
         last_instant = last_instant.normalize()
         if base_rule in _BUSINESS_END_RULES:
             # pylint: disable=consider-using-transaction
-            last_instant = pd.offsets.BusinessDay().rollback(last_instant)
+            business_day = pd.offsets.BusinessDay().rollback(last_instant)
+            # A weekend that opens a new month still belongs to that month
+            if business_day.month == last_instant.month:
+                last_instant = business_day
     return last_instant
 
 
@@ -231,7 +234,7 @@ def _pad_to_time_range(
         # the last instant that still belongs to the period
         last_instant = _end_anchor(time_range_end, rule)
         if (index.empty or last_instant > index.max()) and (
-            time_range_start is None or last_instant >= time_range_start
+            time_range_start is None or last_instant > time_range_start
         ):
             anchors.append(last_instant)
 
