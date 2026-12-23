@@ -43,11 +43,12 @@ assists people when migrating to a new version.
 - MCP `get_dataset_info` reports `total_column_count`, `total_metric_count`,
   `columns_truncated` and `metrics_truncated`; `get_dashboard_info` reports
   `native_filter_count`. When the response size guard cuts a list it names the
-  list in `_truncated_lists` with its counts and the tool call that returns
-  the rest. An oversized `get_dashboard_layout` is now truncated like the other
+  list in `_truncated_lists` with its counts and a continuation call when
+  available. An oversized `get_dashboard_layout` is now truncated like the other
   info tools instead of failing.
 - MCP data tools report `timezone` and `naive_time_bounds` with their time
-  bounds; `get_chart_data` and `get_dashboard_data` charts also return
+  bounds (both null for semantic views); `get_chart_data` and
+  `get_dashboard_data` charts also return
   `from_dttm`/`to_dttm`. `query_dataset` accepts inclusive `start_date` and
   `end_date`, and an explicit range ending on the last day of a month warns
   that the day is excluded.

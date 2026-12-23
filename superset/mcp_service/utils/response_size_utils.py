@@ -604,6 +604,27 @@ def _request_arguments(params: Dict[str, Any] | None) -> Dict[str, Any]:
     return request if isinstance(request, dict) else {}
 
 
+def _component_continuation(
+    request: Dict[str, Any], returned: int
+) -> Dict[str, Any] | None:
+    """Advance by the retained prefix, or shrink an empty page until it fits."""
+    offset = request.get("components_offset")
+    limit = returned
+    if not limit:
+        previous = request.get("components_limit", 100)
+        if not isinstance(previous, int) or previous <= 1:
+            return None
+        limit = min(_EMPTY_PAGE_RETRY_LIMIT, previous // 2)
+    return {
+        "tool": "get_dashboard_layout",
+        "arguments": {
+            **request,
+            "components_offset": (offset if isinstance(offset, int) else 0) + returned,
+            "components_limit": limit,
+        },
+    }
+
+
 def _list_continuation(
     tool_name: str,
     field: str,
@@ -641,23 +662,19 @@ def _list_continuation(
         }
     if tool_name == "get_dashboard_layout":
         if field == "components":
-            offset = request.get("components_offset")
-            return {
-                "tool": "get_dashboard_layout",
-                "arguments": {
-                    **request,
-                    "components_offset": (offset if isinstance(offset, int) else 0)
-                    + returned,
-                    # A page that fit nothing needs a smaller page, not a retry.
-                    "components_limit": returned or _EMPTY_PAGE_RETRY_LIMIT,
-                },
-            }
+            return _component_continuation(request, returned)
         if field in {"tabs", "tab_tree"}:
+            if request.get("tabs_only"):
+                return None
             return {
                 "tool": "get_dashboard_layout",
                 "arguments": {"identifier": identifier, "tabs_only": True},
             }
-    if tool_name in _SELECTABLE_INFO_TOOLS and identifier is not None:
+    if (
+        tool_name in _SELECTABLE_INFO_TOOLS
+        and identifier is not None
+        and request.get("select_columns") != [field]
+    ):
         return {
             "tool": tool_name,
             "arguments": {"identifier": identifier, "select_columns": [field]},

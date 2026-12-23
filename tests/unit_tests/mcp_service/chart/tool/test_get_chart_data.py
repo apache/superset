@@ -8161,3 +8161,22 @@ async def test_saved_semantic_query_context_hides_provider_time_range_text(
     assert "warehouse quota" not in data["error"]
     assert str(GENERIC_ERROR_MESSAGE) in data["error"]
     assert data["error_type"] == "DataError"
+
+
+def test_view_chart_bounds_leave_timezone_to_provider() -> None:
+    """A chart must not label a provider's time bounds as server-local."""
+    from types import SimpleNamespace
+
+    from superset.mcp_service.chart.schemas import ChartData
+    from superset.mcp_service.chart.tool.get_chart_data import (
+        _with_query_post_processing,
+    )
+
+    response = ChartData.model_construct(data=[], insights=[])
+    context = SimpleNamespace(datasource=SimpleNamespace(type="semantic_view"))
+    _with_query_post_processing(
+        response, context, [{"from_dttm": "2024-01-01T00:00:00", "data": []}]
+    )
+    assert response.from_dttm is not None
+    assert response.timezone is None
+    assert response.naive_time_bounds is None

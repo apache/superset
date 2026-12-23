@@ -426,15 +426,18 @@ def _as_datetime(value: Any) -> Any:
 
 
 def time_bounds_timezone(
-    from_dttm: Any, to_dttm: Any
+    from_dttm: Any, to_dttm: Any, *, semantic_view: bool = False
 ) -> tuple[str | None, bool | None]:
     """Return ``(timezone, naive)`` describing a result's primary time bounds.
 
     Aware bounds name their own zone. Naive bounds carry no offset: Superset
     resolves relative ranges on the server clock (named here) and compares
     the bounds with column values as wall-clock literals, with no conversion.
-    ``(None, None)`` when the result has no time bounds.
+    Semantic views can attach a dimension zone and apply provider-specific
+    conversions, so the engine bounds alone cannot establish either field.
     """
+    if semantic_view:
+        return None, None
     bounds = [_as_datetime(value) for value in (from_dttm, to_dttm)]
     present = [value for value in bounds if value is not None]
     if not present:

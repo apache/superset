@@ -52,11 +52,12 @@ STRICT_FILTERS_DESCRIPTION = (
 TIMEZONE_DESCRIPTION = (
     "Timezone of from_dttm/to_dttm. For naive bounds (naive_time_bounds=true) "
     "this is the server clock relative ranges were resolved on; null when the "
-    "result has no time bounds."
+    "result has no bounds or the semantic view provider determines the zone."
 )
 NAIVE_TIME_BOUNDS_DESCRIPTION = (
     "True when from_dttm/to_dttm carry no UTC offset: they are compared with "
     "column values as wall-clock literals, with no timezone conversion."
+    " Null for semantic views."
 )
 FROM_DTTM_DESCRIPTION = (
     "Resolved inclusive start of the query engine's primary time range; null "
@@ -75,8 +76,9 @@ class MetricDefinition(BaseModel):
     expression: str | None = Field(
         None,
         description=(
-            "SQL expression of a saved metric; null when the source does not "
-            "expose it (for example an external semantic view)"
+            "Definition of a saved metric: SQL for a dataset, or the provider's "
+            "own expression for a semantic view (may not be SQL); null when the "
+            "source does not expose it"
         ),
     )
     verbose_name: str | None = Field(None, description="Display name")

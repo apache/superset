@@ -618,7 +618,11 @@ def _with_query_post_processing(
         response.from_dttm = _as_bound(first.get("from_dttm"))
         response.to_dttm = _as_bound(first.get("to_dttm"))
         response.timezone, response.naive_time_bounds = time_bounds_timezone(
-            first.get("from_dttm"), first.get("to_dttm")
+            first.get("from_dttm"),
+            first.get("to_dttm"),
+            semantic_view=_is_semantic_view(
+                getattr(getattr(query_context, "datasource", None), "type", None)
+            ),
         )
     queries = getattr(query_context, "queries", None) or []
     response._query_post_processing = [

@@ -622,7 +622,9 @@ def _build_response(
     """Format the query result into a GetTableResponse."""
     data = query_result.get("data", [])
     zone, naive = time_bounds_timezone(
-        query_result.get("from_dttm"), query_result.get("to_dttm")
+        query_result.get("from_dttm"),
+        query_result.get("to_dttm"),
+        semantic_view=not is_builtin,
     )
     bounds: dict[str, Any] = {"timezone": zone, "naive_time_bounds": naive}
     evidence: dict[str, Any] = {}

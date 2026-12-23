@@ -4024,3 +4024,31 @@ def test_builtin_grain_error_names_the_supplied_argument(argument: str) -> None:
     )
     assert isinstance(result, SemanticLayerError)
     assert argument in result.error
+
+
+def test_view_bounds_leave_timezone_to_provider() -> None:
+    """Bounds alone do not establish how a provider interprets them."""
+    from superset.mcp_service.semantic_layer.tool.get_table import _build_response
+
+    result = _build_response(
+        GetTableRequest(view_id=5, metrics=["bookings"]),
+        False,
+        "view",
+        {"from_dttm": "2024-01-01T00:00:00"},
+        1,
+        [],
+    )
+    assert result.from_dttm is not None
+    assert result.timezone is None
+    assert result.naive_time_bounds is None
+
+
+def test_view_metric_expression_schema_allows_non_sql() -> None:
+    """The tool schema must not describe provider expressions as SQL."""
+    from superset.mcp_service.common.evidence_schemas import MetricDefinition
+
+    description = MetricDefinition.model_json_schema()["properties"]["expression"][
+        "description"
+    ]
+    assert "provider" in description
+    assert "may not be SQL" in description
