@@ -500,6 +500,9 @@ def _resolve_external_view_metadata(
         request.time_column is None
         and request.time_range
         and not is_no_time_range(request.time_range)
+        # Unknown names are reported by _validate_request_names.
+        and valid_metrics.issuperset(request.metrics)
+        and valid_columns.issuperset(request.dimensions)
     ):
         default_or_error: str | SemanticLayerError = time_col or (
             _default_time_column(

@@ -4290,6 +4290,48 @@ async def test_get_table_ambiguous_time_range_is_refused_before_execution(
     execute.assert_not_called()
 
 
+@pytest.mark.usefixtures("semantic_layers_enabled")
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "field,name,kind,suggestion",
+    [
+        ("metrics", "bokkings", "metric", "bookings"),
+        ("dimensions", "country_nam", "dimension", "country_name"),
+    ],
+)
+async def test_get_table_unknown_name_precedes_time_column_inference(
+    temporal_view: MagicMock,
+    mcp_server: FastMCP,
+    field: str,
+    name: str,
+    kind: str,
+    suggestion: str,
+) -> None:
+    """Unknown names retain their correction hint despite ambiguous dates."""
+    _add_temporal_dimension(temporal_view, "first_order_date")
+    request: dict[str, Any] = {
+        "view_id": 5,
+        "metrics": ["bookings"],
+        "time_range": "2025-04-01 : 2025-07-01",
+        field: [name],
+    }
+    execute: MagicMock
+    with patch.object(get_table_module, "execute_tabular_query") as execute:
+        async with Client(mcp_server) as client:
+            response: CallToolResult = await client.call_tool(
+                "get_table", {"request": request}
+            )
+        result: dict[str, Any] = json.loads(response.content[0].text)
+    assert result["success"] is False
+    assert result["error_type"] == "ValidationError"
+    assert f"Unknown {kind}" in result["error"]
+    assert name in result["error"]
+    assert "Did you mean" in result["error"]
+    assert suggestion in result["error"]
+    assert "time_column" not in result["error"]
+    execute.assert_not_called()
+
+
 def test_dataset_time_range_without_time_column_still_uses_main_dttm_col() -> None:
     """The built-in dataset path keeps using the dataset's main_dttm_col."""
     dataset: MagicMock = _make_dataset()
