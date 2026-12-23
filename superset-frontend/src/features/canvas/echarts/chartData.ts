@@ -120,6 +120,8 @@ export interface DataBinding extends DataSource {
 export interface SelectFilterValue {
   datasetId?: number;
   semanticViewId?: number;
+  /** For a semantic view: the version `column` was picked under. */
+  semanticSelectionVersion?: string;
   column: string;
   values: string[];
 }
@@ -134,6 +136,8 @@ export interface SelectFilterValue {
 export interface TimeRangeFilterValue {
   datasetId?: number;
   semanticViewId?: number;
+  /** For a semantic view: the version `column` was picked under. */
+  semanticSelectionVersion?: string;
   column?: string;
   /** A time range as Explore spells it, e.g. `Last month`. */
   timeRange: string;
@@ -159,7 +163,9 @@ export type RuntimeFilterValue =
   | SelectFilterValue
   | (TimeRangeFilterValue & FilterSource & { column: string });
 
-type FilterSource = { datasetId: number } | { semanticViewId: number };
+type FilterSource =
+  | { datasetId: number }
+  | { semanticViewId: number; semanticSelectionVersion?: string };
 
 // A filter needs exactly one source and a column: sent without them, the
 // server refuses the whole request and every widget in its scope fails.
@@ -167,12 +173,20 @@ const columnFilterSource = (
   value: unknown,
 ): (FilterSource & { column: string }) | null => {
   if (typeof value !== 'object' || value === null) return null;
-  const { datasetId, semanticViewId, column } = value as SelectFilterValue;
+  const { datasetId, semanticViewId, semanticSelectionVersion, column } =
+    value as SelectFilterValue;
   if (typeof column !== 'string' || column === '') return null;
   if (isId(datasetId) === isId(semanticViewId)) return null;
-  return isId(datasetId)
-    ? { datasetId, column }
-    : { semanticViewId: semanticViewId as number, column };
+  if (isId(datasetId)) return { datasetId, column };
+  return {
+    semanticViewId: semanticViewId as number,
+    // The server holds a filter to its view's current version, so a column
+    // picked under an older one can't name a different member.
+    ...(typeof semanticSelectionVersion === 'string'
+      ? { semanticSelectionVersion }
+      : {}),
+    column,
+  };
 };
 
 const toRuntimeFilter = (value: unknown): RuntimeFilterValue | null => {

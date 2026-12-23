@@ -58,14 +58,7 @@ function FilterTimeRange({
   useEffect(() => {
     let value: TimeRangeFilterValue | null = null;
     if (timeRange !== NO_TIME_RANGE) {
-      const { datasetId, semanticViewId } = source;
-      value = column
-        ? {
-            ...(datasetId ? { datasetId } : { semanticViewId }),
-            column,
-            timeRange,
-          }
-        : { timeRange };
+      value = column ? { ...source, column, timeRange } : { timeRange };
     }
     publish(value);
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -88,8 +81,10 @@ function FilterTimeRange({
  * A time range picker on one temporal column or semantic dimension, or on
  * every saved chart's own time column when it names none. Its value reaches
  * the widgets in its scope as `{datasetId, column, timeRange}`
- * (`semanticViewId` for a semantic view, `{timeRange}` alone for the global
- * form), or clears with no range.
+ * (`semanticViewId` and the `semanticSelectionVersion` its column was picked
+ * under for a semantic view, `{timeRange}` alone for the global form), or
+ * clears with no range. The server refuses a range picked under an older
+ * version of the view, as the select filter refuses its values.
  */
 export default function FilterTimeRangeRenderer(widget: CanvasRendererProps) {
   const source = filterSourceOf(widget.props);

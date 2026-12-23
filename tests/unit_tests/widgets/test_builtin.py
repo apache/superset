@@ -327,6 +327,26 @@ def test_filter_time_range_column_enum_lists_a_semantic_views_temporal_dimension
     ] == ["Value error, Set at most one of datasetId or semanticViewId"]
 
 
+def test_filter_time_range_keeps_the_shared_source_checks() -> None:
+    """Its own source check replaces the shared one, so it repeats the rest:
+    a half-filled form passes, and a version needs a semantic view."""
+    from pydantic import ValidationError
+    from superset_core.widgets.base import PARTIAL_VALUES
+
+    from superset.widgets.controls import FilterTimeRangeControls
+
+    FilterTimeRangeControls.model_validate(
+        {"datasetId": 1, "semanticViewId": 4}, context={PARTIAL_VALUES: True}
+    )
+    with pytest.raises(ValidationError, match="only applies to a semantic view"):
+        FilterTimeRangeControls.model_validate(
+            {"datasetId": 1, "column": "ds", "semanticSelectionVersion": "v1"}
+        )
+    FilterTimeRangeControls.model_validate(
+        {"semanticViewId": 4, "column": "ds", "semanticSelectionVersion": "v1"}
+    )
+
+
 @pytest.mark.parametrize(
     "default",
     [

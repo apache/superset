@@ -1005,8 +1005,13 @@ class FilterTimeRangeControls(SourceControls):
 
     @model_validator(mode="after")
     def _one_source(self, info: ValidationInfo) -> FilterTimeRangeControls:
+        # Overrides the parent's check, so it repeats the rest of it.
+        if info.context and info.context.get(PARTIAL_VALUES):
+            return self
         if self.dataset_id is not None and self.semantic_view_id is not None:
             raise ValueError("Set at most one of datasetId or semanticViewId")
+        if self.semantic_selection_version is not None and self.dataset_id:
+            raise ValueError("semanticSelectionVersion only applies to a semantic view")
         return self
 
 

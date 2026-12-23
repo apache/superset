@@ -104,12 +104,13 @@ test('publishes the range the viewer picks, and clears on No filter', () => {
   expect(widget.setFilterValue).toHaveBeenLastCalledWith(null);
 });
 
-test('publishes a semantic view source when the filter targets one', () => {
+test('publishes a semantic view source, with the version its column was picked under', () => {
   render(
     <FilterTimeRangeRenderer
       {...widget}
       props={{
         semanticViewId: 4,
+        semanticSelectionVersion: 'v1',
         column: 'order_date',
         defaultTimeRange: 'Last week',
       }}
@@ -118,6 +119,7 @@ test('publishes a semantic view source when the filter targets one', () => {
 
   expect(widget.setFilterValue).toHaveBeenLastCalledWith({
     semanticViewId: 4,
+    semanticSelectionVersion: 'v1',
     column: 'order_date',
     timeRange: 'Last week',
   });

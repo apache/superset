@@ -97,6 +97,10 @@ class RuntimeFilter(BaseModel):
     time_range: str | None = Field(
         default=None, alias="timeRange", min_length=1, max_length=255
     )
+    # For a semantic view: the version the filter's column was picked under.
+    semantic_selection_version: str | None = Field(
+        default=None, alias="semanticSelectionVersion", max_length=255
+    )
 
     @field_validator("time_range")
     @classmethod
@@ -275,6 +279,9 @@ VIEW_PROVIDER_MISSING = (
 VIEW_VERSION_CHANGED = (
     "This widget's semantic view changed; an editor has to update the widget."
 )
+FILTER_VERSION_CHANGED = (
+    "A filter's semantic view changed; an editor has to update the filter."
+)
 
 
 def _check_view_provider(datasource: Any) -> None:
@@ -306,18 +313,32 @@ def _check_view_provider_before_load(view_id: int) -> None:
         _check_view_provider(view)
 
 
-def _check_semantic_view(datasource: Any, payload: dict[str, Any]) -> None:
+def _check_semantic_view(
+    datasource: Any,
+    payload: dict[str, Any],
+    applied_filters: list[RuntimeFilter],
+) -> None:
     """
     Refuse, in plain words, what the pipeline would refuse with instructions
     for Explore and the API, which a canvas viewer can't act on: a view whose
     provider is gone, or whose members were selected under an older version.
+
+    A filter applied to the view is held to the same version: the pipeline checks
+    only the binding's, so a filter picked under an older one would apply
+    its column to whatever member now carries that name.
     """
     _check_view_provider(datasource)
     implementation = getattr(datasource, "implementation", None)
     current = getattr(implementation, "selection_identity_version", None)
+    if current is None:
+        return
     given = payload["queries"][0]["extras"].get("semantic_selection_version")
-    if current is not None and given != current:
+    if given != current:
         raise QueryObjectValidationError(VIEW_VERSION_CHANGED)
+    if any(
+        runtime.semantic_selection_version != current for runtime in applied_filters
+    ):
+        raise QueryObjectValidationError(FILTER_VERSION_CHANGED)
 
 
 def run_binding(
@@ -347,10 +368,18 @@ def run_binding(
     if source is not None and source.type == SEMANTIC_VIEW:
         _check_view_provider_before_load(source.id)
     query_context = schema.load(payload)
-    if query_context.datasource.type == SEMANTIC_VIEW:
-        _check_semantic_view(query_context.datasource, payload)
     command = ChartDataCommand(query_context)
     command.validate()
+    if query_context.datasource.type == SEMANTIC_VIEW:
+        _check_semantic_view(
+            query_context.datasource,
+            payload,
+            [
+                runtime
+                for runtime in runtime_filters or []
+                if runtime.source == source and (runtime.time_range or runtime.values)
+            ],
+        )
     noun = source.noun if source is not None else "dataset"
     # The pipeline runs a time range on any column: on a text column it
     # compares as text and quietly matches nothing. A semantic view's columns

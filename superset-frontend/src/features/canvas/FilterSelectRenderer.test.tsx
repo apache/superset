@@ -200,6 +200,7 @@ test('lists and publishes the values of a semantic view dimension', async () => 
   });
   expect(widget.setFilterValue).toHaveBeenCalledWith({
     semanticViewId: 4,
+    semanticSelectionVersion: 'v 2',
     column: 'region',
     values: ['north'],
   });

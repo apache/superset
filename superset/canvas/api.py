@@ -1316,6 +1316,12 @@ class CanvasRestApi(BaseSupersetModelRestApi):
                             items: {}
                           timeRange:
                             type: string
+                          semanticSelectionVersion:
+                            type: string
+                            description: >-
+                              For a semantic view, the selection version the
+                              filter's column was picked under; a versioned
+                              view refuses a filter without its current one.
           responses:
             200:
               description: The placement's datasets

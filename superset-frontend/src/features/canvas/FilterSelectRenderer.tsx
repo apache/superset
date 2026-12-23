@@ -132,13 +132,7 @@ function FilterSelect({
   );
   const publish = (values: string[]) => {
     const value: SelectFilterValue | null = values.length
-      ? {
-          ...(source.datasetId
-            ? { datasetId: source.datasetId }
-            : { semanticViewId: source.semanticViewId }),
-          column,
-          values,
-        }
+      ? { ...source, column, values }
       : null;
     publishValue(value);
   };

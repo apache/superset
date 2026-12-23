@@ -536,6 +536,57 @@ def test_a_view_selected_under_an_older_version_is_refused_in_plain_words(
     command.return_value.run.assert_called_once()
 
 
+def test_a_filter_picked_under_an_older_view_version_is_refused(
+    semantic_view_run: tuple[MagicMock, MagicMock],
+) -> None:
+    """The binding was rebound to the view's current version, but a filter
+    picked under the older one would apply its column to whatever member
+    now carries that name."""
+    from superset.canvas.data import FILTER_VERSION_CHANGED, run_binding
+
+    load, command = semantic_view_run
+    load.return_value.datasource.implementation = SimpleNamespace(
+        selection_identity_version="v2"
+    )
+    binding = {
+        "semanticViewId": 4,
+        "metrics": ["revenue"],
+        "semanticSelectionVersion": "v2",
+    }
+
+    for version in ("v1", None):
+        with pytest.raises(QueryObjectValidationError, match=FILTER_VERSION_CHANGED):
+            run_binding(
+                binding,
+                [
+                    RuntimeFilter(
+                        semanticViewId=4,
+                        column="order_date",
+                        timeRange="Last month",
+                        semanticSelectionVersion=version,
+                    )
+                ],
+            )
+    command.return_value.run.assert_not_called()
+
+    # A filter on another source doesn't reach this binding.
+    run_binding(
+        binding,
+        [
+            RuntimeFilter(
+                semanticViewId=5, column="order_date", timeRange="Last month"
+            ),
+            RuntimeFilter(
+                semanticViewId=4,
+                column="country",
+                values=["FR"],
+                semanticSelectionVersion="v2",
+            ),
+        ],
+    )
+    command.return_value.run.assert_called_once()
+
+
 def test_a_view_whose_provider_is_not_installed_is_refused_in_plain_words(
     semantic_view_run: tuple[MagicMock, MagicMock], mocker: MockerFixture
 ) -> None:
