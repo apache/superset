@@ -25,6 +25,7 @@ from zipfile import BadZipFile, ZipFile
 import yaml
 from flask import current_app
 from flask_babel import gettext as _
+from jsonpath_ng.exceptions import JSONPathError
 from marshmallow import fields, Schema, validate
 from marshmallow.exceptions import ValidationError
 from marshmallow.schema import SCHEMA
@@ -397,6 +398,27 @@ def load_configs(
                         config.get("extra"),
                     )
                 )
+                # The tunnel credentials below are written into ``ssh_tunnel``
+                # and its endpoint is compared with the stored one, both before
+                # schema validation, so it has to be a mapping by then. A null
+                # tunnel is fine unless a credential for it was supplied. In
+                # files other than databases, a key with no credential supplied
+                # is left to the schema's unknown-field handling.
+                if "ssh_tunnel" in config and not isinstance(
+                    config["ssh_tunnel"], dict
+                ):
+                    tunnel_credential_supplied = any(
+                        file_name in supplied
+                        for supplied in (
+                            ssh_tunnel_passwords,
+                            ssh_tunnel_private_keys,
+                            ssh_tunnel_priv_key_passwords,
+                        )
+                    )
+                    if tunnel_credential_supplied or (
+                        prefix == "databases" and config["ssh_tunnel"] is not None
+                    ):
+                        raise ValidationError({"ssh_tunnel": ["Must be a mapping."]})
                 incoming_tunnel = config.get("ssh_tunnel") or {}
                 stored_tunnel_server = db_ssh_tunnel_servers.get(
                     str(config.get("uuid"))
@@ -488,7 +510,21 @@ def load_configs(
                             {"masked_encrypted_extra": ["Must be a JSON string."]}
                         )
                     temp_dict = json.loads(config["masked_encrypted_extra"])
-                    temp_dict = json.set_masked_fields(temp_dict, normalized_secrets)
+                    try:
+                        temp_dict = json.set_masked_fields(
+                            temp_dict, normalized_secrets
+                        )
+                    except (JSONPathError, AttributeError) as ex:
+                        # A key that doesn't parse as JSONPath, or one that
+                        # resolves to something other than an object field
+                        # (``$``, ``$.foo[0]``), can't be written to.
+                        raise ValidationError(
+                            {
+                                "encrypted_extra_secrets": [
+                                    "Each key must be a JSONPath to an object field."
+                                ]
+                            }
+                        ) from ex
                     config["masked_encrypted_extra"] = json.dumps(temp_dict)
 
                 # Normalize example data URLs before schema validation

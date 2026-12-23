@@ -15,6 +15,7 @@
 # specific language governing permissions and limitations
 # under the License.
 import logging
+from typing import Any
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -22,6 +23,7 @@ from sqlalchemy.dialects import sqlite
 
 from superset.daos.database import DatabaseDAO
 from superset.db_engine_specs.odps import OdpsBaseEngineSpec, OdpsEngineSpec
+from superset.exceptions import SupersetGenericDBErrorException
 from superset.sql.parse import Partition, Table
 
 
@@ -184,6 +186,151 @@ def test_is_odps_partitioned_table_not_partitioned() -> None:
         result = DatabaseDAO.is_odps_partitioned_table(database, "my_table")
 
     assert result == (False, [])
+
+
+@pytest.mark.parametrize(
+    "uri, schema, expected_kwargs",
+    [
+        (
+            "odps://mykey:mysecret@myproject/?endpoint=http://service.odps.test",
+            "my_schema",
+            {"schema": "my_schema"},
+        ),
+        (
+            "odps://mykey:mysecret@myproject/?endpoint=http://service.odps.test",
+            None,
+            {},
+        ),
+        (
+            "odps://mykey:mysecret@myproject/?endpoint=http://service.odps.test"
+            "&project_as_schema=true",
+            "other_project",
+            {"project": "other_project"},
+        ),
+        (
+            "odps://mykey:mysecret@myproject/?endpoint=http://service.odps.test"
+            "&project_as_schema=false",
+            "my_schema",
+            {"schema": "my_schema"},
+        ),
+    ],
+)
+def test_is_odps_partitioned_table_passes_schema(
+    uri: str, schema: str | None, expected_kwargs: dict[str, str]
+) -> None:
+    """The table's schema reaches ``get_table``, the way the dialect resolves it."""
+    database = MagicMock()
+    database.backend = "odps"
+    database.sqlalchemy_uri = uri
+    database.password = "mysecret"  # noqa: S105
+
+    mock_partition = MagicMock()
+    mock_partition.name = "pt"
+    mock_table = MagicMock()
+    mock_table.exist_partition = True
+    mock_table.table_schema.partitions = [mock_partition]
+    mock_odps_client = MagicMock()
+    mock_odps_client.get_table.return_value = mock_table
+    mock_odps_class = MagicMock(return_value=mock_odps_client)
+
+    with patch("superset.daos.database.ODPS", mock_odps_class):
+        result = DatabaseDAO.is_odps_partitioned_table(database, "my_table", schema)
+
+    assert result == (True, ["pt"])
+    mock_odps_client.get_table.assert_called_once_with("my_table", **expected_kwargs)
+
+
+_ODPS_URI = "odps://mykey:mysecret@myproject/?endpoint=http://service.odps.test"
+
+
+@pytest.mark.parametrize(
+    "uri, connect_args, expected_kwargs",
+    [
+        # ``connect_args`` settle the flag when the URI doesn't carry it
+        (_ODPS_URI, {"project_as_schema": True}, {"project": "name"}),
+        (_ODPS_URI, {"project_as_schema": False}, {"schema": "name"}),
+        # ... and win over the URI, as they do when the engine is created
+        (
+            f"{_ODPS_URI}&project_as_schema=false",
+            {"project_as_schema": True},
+            {"project": "name"},
+        ),
+        (
+            f"{_ODPS_URI}&project_as_schema=true",
+            {"project_as_schema": False},
+            {"schema": "name"},
+        ),
+        # pyodps asks the server when the value is ``None``; nothing is passed
+        (_ODPS_URI, {"project_as_schema": None}, {}),
+        # pyodps takes the ``connect_args`` value by truthiness
+        (_ODPS_URI, {"project_as_schema": "false"}, {"project": "name"}),
+        (_ODPS_URI, {"project_as_schema": 0}, {"schema": "name"}),
+        # other ``connect_args`` don't change anything
+        (_ODPS_URI, {"hints": {}}, {"schema": "name"}),
+        (f"{_ODPS_URI}&project_as_schema=true", {}, {"project": "name"}),
+    ],
+)
+def test_is_odps_partitioned_table_reads_connect_args(
+    uri: str, connect_args: dict[str, Any], expected_kwargs: dict[str, str]
+) -> None:
+    """``project_as_schema`` from ``engine_params.connect_args`` is honored."""
+    database = MagicMock()
+    database.backend = "odps"
+    database.sqlalchemy_uri = uri
+    database.password = "mysecret"  # noqa: S105
+    database.get_extra.return_value = {"engine_params": {"connect_args": connect_args}}
+
+    mock_table = MagicMock()
+    mock_table.exist_partition = False
+    mock_odps_client = MagicMock()
+    mock_odps_client.get_table.return_value = mock_table
+
+    with patch("superset.daos.database.ODPS", MagicMock(return_value=mock_odps_client)):
+        DatabaseDAO.is_odps_partitioned_table(database, "my_table", "name")
+
+    mock_odps_client.get_table.assert_called_once_with("my_table", **expected_kwargs)
+
+
+def test_is_odps_partitioned_table_unreadable_extra() -> None:
+    """An ``extra`` that can't be read leaves the URI to settle the schema."""
+    database = MagicMock()
+    database.backend = "odps"
+    database.sqlalchemy_uri = f"{_ODPS_URI}&project_as_schema=true"
+    database.password = "mysecret"  # noqa: S105
+    database.get_extra.side_effect = SupersetGenericDBErrorException("bad JSON")
+
+    mock_table = MagicMock()
+    mock_table.exist_partition = False
+    mock_odps_client = MagicMock()
+    mock_odps_client.get_table.return_value = mock_table
+
+    with patch("superset.daos.database.ODPS", MagicMock(return_value=mock_odps_client)):
+        result = DatabaseDAO.is_odps_partitioned_table(database, "my_table", "name")
+
+    assert result == (False, [])
+    mock_odps_client.get_table.assert_called_once_with("my_table", project="name")
+
+
+@pytest.mark.parametrize(
+    "value, expected_kwargs",
+    [
+        ("true", {"project": "name"}),
+        ("TRUE", {"project": "name"}),
+        ("False", {"schema": "name"}),
+        # pyodps reads the URI value as ``value.lower() != "false"``, so these
+        # select project mode there too
+        ("0", {"project": "name"}),
+        ("no", {"project": "name"}),
+        # a blank value is dropped when the URI is parsed, so the flag is unset
+        ("", {"schema": "name"}),
+    ],
+)
+def test_get_odps_schema_kwargs_reads_the_uri_like_pyodps(
+    value: str, expected_kwargs: dict[str, str]
+) -> None:
+    """The URI's ``project_as_schema`` is read the way pyodps reads it."""
+    uri = f"{_ODPS_URI}&project_as_schema={value}"
+    assert DatabaseDAO._get_odps_schema_kwargs(uri, "name") == expected_kwargs
 
 
 def test_odps_metadata_has_required_fields() -> None:

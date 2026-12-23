@@ -600,6 +600,7 @@ def test_rejects_bool_identifier():
     [
         (100, 100, 100, (None, True)),  # equal-at-cap: the cap, not a real total
         (5, 12, 100, (12, True)),  # known total above returned -> preserved
+        (10, 25, 25, (None, True)),  # above returned but at the cap -> unknown
         (5, 5, 100, (5, False)),  # complete: source equals count
         (100, None, 100, (None, True)),  # capped, unknown total
         (1, None, 100, (1, False)),  # small, no source total
@@ -609,6 +610,66 @@ def test_completeness(row_count, source_total, limit, expected):
     from superset.mcp_service.chart.tool.get_chart_data import _completeness
 
     assert _completeness(row_count, source_total, limit) == expected
+
+
+@pytest.mark.parametrize(
+    "limit,total_rows",
+    [
+        (25, None),  # the rowcount is the capped fetch, not a total
+        (100, 25),  # below the cap the rowcount is the real total
+    ],
+)
+@pytest.mark.parametrize("multi_query", [False, True])
+def test_fallback_rowcount_at_the_cap_is_not_a_total(
+    limit: int, total_rows: int | None, multi_query: bool
+) -> None:
+    """Without sql_rowcount, a rowcount that reaches the limit is only the cap,
+    and the dashboard keeps the chart's cut result truncated."""
+    from superset.mcp_service.chart.tool.get_chart_data import (
+        _with_query_post_processing,
+    )
+    from superset.mcp_service.dashboard.schemas import GetDashboardDataRequest
+    from superset.mcp_service.dashboard.tool.get_dashboard_data import (
+        _summarize_chart_data,
+    )
+
+    rows = [{"country": "US", "cnt": i} for i in range(10)]
+    executed: list[dict[str, Any]] = [{"rowcount": 25, "data": rows}]
+    if multi_query:
+        executed.append({"rowcount": 3, "data": rows[:3]})
+    result = _chart_data(
+        1,
+        "Rows",
+        rows=rows,
+        total_rows=25,
+        query_results=(
+            [
+                ChartQueryResult(
+                    query_index=index,
+                    columns=["country", "cnt"],
+                    data=query["data"],
+                    row_count=len(query["data"]),
+                    total_rows=query["rowcount"],
+                )
+                for index, query in enumerate(executed)
+            ]
+            if multi_query
+            else None
+        ),
+    )
+    context = SimpleNamespace(
+        queries=[
+            SimpleNamespace(row_limit=limit, post_processing=[{"operation": "rename"}])
+            for _ in executed
+        ]
+    )
+    result = _with_query_post_processing(result, context, executed)
+    assert (result.total_rows, result.limit_reached) == (total_rows, True)
+
+    summary = _summarize_chart_data(
+        result, None, GetDashboardDataRequest(identifier=1, fetch_row_limit=limit)
+    )
+    assert (summary.total_rows, summary.truncated) == (total_rows, True)
 
 
 @pytest.mark.parametrize("chart_type", ["histogram", "histogram_v2"])
