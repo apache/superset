@@ -30,6 +30,8 @@ from uuid import uuid4
 import pytest
 from pytest_mock import MockerFixture
 
+from superset.commands.annotation_layer.exceptions import AnnotationLayerNotFoundError
+from superset.commands.annotation_layer.export import ExportAnnotationLayersCommand
 from superset.commands.exceptions import CommandException
 from superset.commands.export.models import ExportModelsCommand
 from superset.commands.importers.v1 import ImportModelsCommand
@@ -79,6 +81,27 @@ def test_export_models_validate_does_not_mutate_state(mocker: MockerFixture) -> 
     _assert_unchanged(command)
     assert command._validated_models() == [model]
     assert "_models" not in command.__dict__
+
+
+def test_export_annotation_layers_run_requires_annotation_read(
+    mocker: MockerFixture,
+) -> None:
+    mocker.patch(
+        "superset.commands.annotation_layer.export.security_manager.can_access",
+        return_value=False,
+    )
+    find_by_ids = mocker.patch.object(
+        ExportAnnotationLayersCommand.dao, "find_by_ids", return_value=[MagicMock()]
+    )
+
+    command = ExportAnnotationLayersCommand([1])
+    before = dict(command.__dict__)
+    with pytest.raises(AnnotationLayerNotFoundError):
+        command.validate()
+    assert command.__dict__ == before
+    with pytest.raises(AnnotationLayerNotFoundError):
+        next(command.run())
+    find_by_ids.assert_not_called()
 
 
 def test_export_models_validate_leaves_state_when_missing(
