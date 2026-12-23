@@ -2802,6 +2802,14 @@ class FavStarClassName(StrEnum):
 
 class FavStar(UUIDMixin, Model):
     __tablename__ = "favstar"
+    __table_args__ = (
+        UniqueConstraint(
+            "user_id",
+            "class_name",
+            "obj_id",
+            name="uq_favstar_user_id_class_name_obj_id",
+        ),
+    )
 
     id = Column(Integer, primary_key=True)
     user_id = Column(Integer, ForeignKey("ab_user.id"))
