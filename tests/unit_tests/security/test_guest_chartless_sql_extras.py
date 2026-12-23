@@ -33,6 +33,8 @@ from superset.models.dashboard import Dashboard
 from superset.models.slice import Slice
 from superset.security.manager import (
     _collect_allowed_sql,
+    _MAX_METADATA_ID,
+    _metadata_id,
     _native_filter_allowed_extras,
     query_context_modified,
     SupersetSecurityManager,
@@ -379,6 +381,48 @@ def test_dashboard_id_that_is_not_an_id_is_not_looked_up(
 
 
 @pytest.mark.parametrize("form_data", [DRILL_TO_DETAIL, NATIVE_FILTER])
+@pytest.mark.parametrize(
+    "dashboard_id",
+    [f" {DASHBOARD_ID} ", f"+{DASHBOARD_ID}", "1_0", "\uff11\uff10", "10.0"],
+)
+def test_dashboard_id_string_that_is_not_plain_digits_is_not_looked_up(
+    mocker: MockerFixture,
+    metadata: _Metadata,
+    form_data: dict[str, Any],
+    dashboard_id: str,
+) -> None:
+    """
+    Only a string of ASCII digits names a dashboard. The other spellings
+    ``int()`` accepts (padding, a sign, underscores, other scripts' digits) are
+    not ids, so every reader of ``dashboardId`` sees the same dashboard or none.
+    """
+    metadata.add_dashboard(
+        [_chart(1, adhoc_filters=[_sql_filter(SAVED_WHERE)])],
+        [_native_filter([_sql_filter(SAVED_WHERE)])],
+    )
+    qc = _ctx(mocker, {**form_data, "dashboardId": dashboard_id}, SAVED_EXTRAS)
+    assert query_context_modified(qc)
+    assert metadata.lookups == []
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        (0, None),
+        (1, 1),
+        (_MAX_METADATA_ID, 2**31 - 1),
+        (_MAX_METADATA_ID + 1, None),
+        ("0", None),
+        (str(2**31 - 1), 2**31 - 1),
+        (str(2**31), None),
+    ],
+)
+def test_metadata_id_range(value: Any, expected: Optional[int]) -> None:
+    """An id is between 1 and the largest 32-bit primary key, inclusive."""
+    assert _metadata_id(value, parse_str=True) == expected
+
+
+@pytest.mark.parametrize("form_data", [DRILL_TO_DETAIL, NATIVE_FILTER])
 def test_dashboard_id_sent_as_a_numeric_string(
     mocker: MockerFixture,
     metadata: _Metadata,
@@ -466,6 +510,11 @@ def test_drill_by_column_expression_is_not_an_allowed_predicate(
         ]
     )
     assert query_context_modified(_ctx(mocker, DRILL_BY, {"where": "(UPPER(region))"}))
+    # The comparison the Drill By modal builds from a click on that dimension
+    # (``simpleFilterToAdhoc``) is not saved anywhere either.
+    assert query_context_modified(
+        _ctx(mocker, DRILL_BY, {"where": "((UPPER(region)) = 'US')"})
+    )
 
 
 def test_collect_allowed_sql_reads_second_query_controls() -> None:
@@ -669,6 +718,107 @@ def test_native_filter_extras(mocker: MockerFixture, metadata: _Metadata) -> Non
     )
 
 
+NESTED_WHERE = "(a = 1) AND (b = 2)"
+
+
+@pytest.mark.parametrize(
+    "where",
+    [
+        f"({NESTED_WHERE})",
+        f"({NESTED_WHERE}) AND ({SAVED_WHERE})",
+        f"({SAVED_WHERE}) AND ({NESTED_WHERE})",
+        f"({SAVED_WHERE}) AND ({NESTED_WHERE}) AND (1 = 0)",
+    ],
+)
+def test_native_filter_extras_with_a_conjunction_inside_a_pre_filter(
+    mocker: MockerFixture, metadata: _Metadata, where: str
+) -> None:
+    """
+    A saved pre-filter may itself contain ``) AND (``. The frontend sends it
+    wrapped in one pair of parentheses like any other, alone or joined with the
+    filter's other pre-filters, and the request is not treated as modified.
+    """
+    metadata.add_dashboard(
+        native_filters=[
+            _native_filter([_sql_filter(NESTED_WHERE), _sql_filter(SAVED_WHERE)])
+        ]
+    )
+    assert not query_context_modified(_ctx(mocker, NATIVE_FILTER, {"where": where}))
+
+
+@pytest.mark.parametrize(
+    "where",
+    [
+        # one half of the saved pre-filter, or a changed half
+        "(a = 1)",
+        "((a = 1) AND (b = 3))",
+        "((a = 1) AND (b = 2) OR (1 = 1))",
+        # the saved pre-filter joined by something other than ``AND``
+        f"({NESTED_WHERE}) OR ({SAVED_WHERE})",
+        f"({NESTED_WHERE}) AND ({OTHER_WHERE})",
+        # not wrapped the way the frontend wraps it
+        NESTED_WHERE + " ",
+        f"({NESTED_WHERE}) AND ",
+    ],
+)
+def test_native_filter_extras_that_only_resemble_a_saved_conjunction(
+    mocker: MockerFixture, metadata: _Metadata, where: str
+) -> None:
+    """
+    Only the saved pre-filters, each wrapped once and joined with ``AND``,
+    account for a request's extras.
+    """
+    metadata.add_dashboard(
+        native_filters=[
+            _native_filter([_sql_filter(NESTED_WHERE), _sql_filter(SAVED_WHERE)])
+        ]
+    )
+    assert query_context_modified(_ctx(mocker, NATIVE_FILTER, {"where": where}))
+
+
+def test_drill_by_extras_with_a_conjunction_inside_a_saved_filter(
+    mocker: MockerFixture, metadata: _Metadata
+) -> None:
+    """
+    The same holds for a chart saved without a stored query context, which has
+    no whole composed clause to fall back on.
+    """
+    metadata.add_dashboard(
+        [_chart(SOURCE_CHART_ID, adhoc_filters=[_sql_filter(NESTED_WHERE)])]
+    )
+    assert not query_context_modified(
+        _ctx(mocker, DRILL_BY, {"where": f"({NESTED_WHERE})"})
+    )
+    assert query_context_modified(
+        _ctx(mocker, DRILL_BY, {"where": "((a = 1) AND (b = 3))"})
+    )
+
+
+@pytest.mark.parametrize(
+    "form_data",
+    [
+        {"dashboardId": DASHBOARD_ID, "slice_id": 0},
+        {"dashboardId": DASHBOARD_ID, "chart_id": SOURCE_CHART_ID},
+        {"dashboardId": DASHBOARD_ID, "slice_id": 0, "chart_id": 0},
+    ],
+)
+def test_request_of_no_recognized_kind_accounts_for_no_extras(
+    mocker: MockerFixture, metadata: _Metadata, form_data: dict[str, Any]
+) -> None:
+    """
+    A request that is none of the kinds the frontend builds (a Drill By
+    sentinel with no source chart, a ``chart_id`` with no ``slice_id``) may not
+    repeat the SQL saved on the dashboard's charts the way Drill to Detail may.
+    """
+    metadata.add_dashboard(
+        [_chart(SOURCE_CHART_ID, adhoc_filters=[_sql_filter(SAVED_WHERE)])]
+    )
+    assert not query_context_modified(_ctx(mocker, DRILL_TO_DETAIL, SAVED_EXTRAS))
+    metadata.lookups.clear()
+    assert query_context_modified(_ctx(mocker, form_data, SAVED_EXTRAS))
+    assert metadata.lookups == []
+
+
 @pytest.mark.parametrize(
     "json_metadata",
     [
@@ -709,8 +859,10 @@ def test_cache_replay_marker_does_not_skip_the_comparison(
     [
         (DRILL_TO_DETAIL, "Drill to Detail"),
         (DRILL_BY, "Drill By"),
-        (LAYER_CHART, "layer chart"),
+        (LAYER_CHART, "unresolved chart"),
+        ({"dashboardId": DASHBOARD_ID, "slice_id": 999}, "unresolved chart"),
         (NATIVE_FILTER, "native filter"),
+        ({"dashboardId": DASHBOARD_ID, "slice_id": 0}, "unrecognized"),
     ],
 )
 def test_rejection_log_names_the_flow_and_datasource(

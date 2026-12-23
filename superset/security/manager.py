@@ -1101,14 +1101,16 @@ def _metadata_id(value: Any, *, parse_str: bool = False) -> Optional[int]:
 
     ``form_data`` is free-form JSON, so an identifier read from it can be of
     any type. Only a positive integer in the primary key's range is one (or,
-    with ``parse_str``, a string that parses as one); anything else is not
-    sent to the database, where it would raise instead of matching nothing.
+    with ``parse_str``, a string of ASCII digits naming one); anything else is
+    not sent to the database, where it would raise instead of matching nothing.
+    ``int()`` also accepts padding, a sign, underscores and other scripts'
+    digits, which callers comparing the raw string would read differently, so
+    those are not ids either.
     """
     if isinstance(value, str) and parse_str:
-        try:
-            value = int(value)
-        except ValueError:
+        if not (value.isascii() and value.isdigit()):
             return None
+        value = int(value)
     if not isinstance(value, int) or isinstance(value, bool):
         return None
     return value if 0 < value <= _MAX_METADATA_ID else None
@@ -1966,6 +1968,41 @@ def _split_extras_clauses(composed: str) -> list[str]:
     return [expr.rstrip("\n") for expr in raw]
 
 
+_CLAUSE_JOIN = re.compile(r"\s+AND\s+", flags=re.IGNORECASE)
+
+
+def _composed_of_allowed_clauses(composed: str, allowed: set[str]) -> bool:
+    """
+    Whether ``composed`` is exactly a sequence of ``allowed`` expressions, each
+    wrapped in one pair of parentheses and joined with ``AND``, which is how
+    ``_sanitize_clause`` / ``processFilters.ts`` compose ``extras.where`` and
+    ``extras.having``.
+
+    Unlike ``_split_extras_clauses`` this reads the string from the allowed
+    expressions rather than from its ``) AND (`` boundaries, so a saved
+    expression that itself contains ``) AND (`` is matched whole.
+    """
+    pending: list[int] = [0]
+    seen: set[int] = {0}
+    while pending:
+        position = pending.pop()
+        for expression in allowed:
+            # ``_sanitize_clause`` ends an expression containing ``--`` with a
+            # newline inside the parentheses.
+            for wrapped in (f"({expression})", f"({expression}\n)"):
+                if not composed.startswith(wrapped, position):
+                    continue
+                end = position + len(wrapped)
+                if end == len(composed):
+                    return True
+                if (join := _CLAUSE_JOIN.match(composed, end)) and (
+                    join.end() not in seen
+                ):
+                    seen.add(join.end())
+                    pending.append(join.end())
+    return False
+
+
 def _add_allowed_sql_from_query_context(
     extras_allowed: set[str],
     col_allowed: set[str],
@@ -2059,8 +2096,9 @@ def _query_has_novel_extras(query: Any, allowed: set[str]) -> bool:
     The full composed value is checked first; if it is in ``allowed`` (which
     includes full composed values from the stored query context as a fallback)
     the split is skipped.  If a stored expression contains a literal
-    ``) AND (`` the split may break it into fragments that fail individually —
-    a false positive (403) rather than a bypass, and an acceptable trade-off.
+    ``) AND (`` the split breaks it into fragments that fail individually, so
+    the composed value is then read as a sequence of whole allowed expressions
+    instead (``_composed_of_allowed_clauses``).
 
     ``QueryObject.extras`` is a dict whose ``where``/``having`` are strings
     (``ChartDataExtrasSchema``). A non-empty value of any other type cannot be
@@ -2073,10 +2111,11 @@ def _query_has_novel_extras(query: Any, allowed: set[str]) -> bool:
             continue
         if not isinstance(composed, str):
             return True
-        if composed not in allowed:
-            for expr in _split_extras_clauses(composed):
-                if expr not in allowed:
-                    return True
+        if composed in allowed:
+            continue
+        if any(expr not in allowed for expr in _split_extras_clauses(composed)):
+            if not _composed_of_allowed_clauses(composed, allowed):
+                return True
     return False
 
 
@@ -2277,15 +2316,21 @@ def _layer_chart_allowed_extras(
     return _chart_allowed_extras(layer) | _chart_allowed_extras(container)
 
 
-def _chartless_flow(form_data: dict[str, Any]) -> str:
+_ChartlessFlow = Literal[
+    "native filter", "Drill By", "unresolved chart", "Drill to Detail", "unrecognized"
+]
+
+
+def _chartless_flow(form_data: dict[str, Any]) -> _ChartlessFlow:
     """
     The kind of request a chart-data request with no resolved chart is, as
     ``query_context_modified`` and ``raise_for_access`` tell them apart:
 
     * ``native filter``: ``NATIVE_FILTER`` type marker or ``native_filter_id``;
     * ``Drill By``: ``slice_id`` sentinel ``0`` plus a source ``chart_id``;
-    * ``layer chart``: a named chart that did not resolve (a deck.gl layer
-      chart reached through its container);
+    * ``unresolved chart``: a ``slice_id`` that did not resolve to a chart on
+      the dashboard, which is how a deck.gl layer chart reached through its
+      container arrives (and a ``slice_id`` naming no chart at all);
     * ``Drill to Detail``: no ``slice_id``/``chart_id``;
     * ``unrecognized``: anything else.
     """
@@ -2295,21 +2340,23 @@ def _chartless_flow(form_data: dict[str, Any]) -> str:
     if slice_id == 0:
         return "Drill By" if form_data.get("chart_id") else "unrecognized"
     if slice_id:
-        return "layer chart"
+        return "unresolved chart"
     if slice_id is None and form_data.get("chart_id") is None:
         return "Drill to Detail"
     return "unrecognized"
 
 
-def _chartless_allowed_extras(query_context: "QueryContext", flow: str) -> set[str]:
+def _chartless_allowed_extras(
+    query_context: "QueryContext", flow: _ChartlessFlow
+) -> set[str]:
     """
     The ``extras.where``/``extras.having`` expressions a request with no
     resolved chart may carry, by the kind of request (see ``_chartless_flow``):
 
     * native filter: the SQL pre-filters configured on that filter;
     * Drill By: what the source chart was saved with;
-    * layer chart: what that chart and its ``parent_slice_id`` container were
-      saved with;
+    * unresolved chart: what a deck.gl layer chart and its ``parent_slice_id``
+      container were saved with;
     * Drill to Detail: what the charts of the requesting dashboard that use
       the request's datasource were saved with, since the request does not say
       which chart it was opened from.
@@ -2332,9 +2379,11 @@ def _chartless_allowed_extras(query_context: "QueryContext", flow: str) -> set[s
         return _drill_by_allowed_extras(
             query_context, dashboard, _drill_by_source_chart_id(form_data)
         )
-    if flow == "layer chart":
+    if flow == "unresolved chart":
         return _layer_chart_allowed_extras(query_context, dashboard, form_data)
-    return _dashboard_charts_allowed_extras(query_context, dashboard)
+    if flow == "Drill to Detail":
+        return _dashboard_charts_allowed_extras(query_context, dashboard)
+    return set()
 
 
 def _chartless_sql_extras_modified(query_context: "QueryContext") -> bool:
@@ -2355,7 +2404,7 @@ def _chartless_sql_extras_modified(query_context: "QueryContext") -> bool:
     if not any(_query_has_novel_extras(q, allowed) for q in query_context.queries):
         return False
 
-    flow: str = _chartless_flow(query_context.form_data or {})
+    flow: _ChartlessFlow = _chartless_flow(query_context.form_data or {})
     allowed.update(_chartless_allowed_extras(query_context, flow))
     if any(_query_has_novel_extras(q, allowed) for q in query_context.queries):
         # The datasource's server-side id and a fixed reason only; request
