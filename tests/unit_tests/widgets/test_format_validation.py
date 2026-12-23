@@ -601,6 +601,29 @@ def test_an_edit_through_a_removed_placement_is_still_checked(
         resolver=resolver,
     )
     assert "chart" not in result["nodes"]
+    # Placing a saved widget writes none of its props, so nothing is checked.
+    apply_operations(
+        doc,
+        ops(
+            {"op": "add", "id": "again", "widgetId": "echarts-1"},
+            {"op": "remove", "id": "again"},
+        ),
+        widget_types={"echarts": registry["echarts"]},
+        resolver=resolver,
+    )
+    # A draft keeps a new widget it no longer places, and can place it later.
+    with pytest.raises(DefinitionValidationError, match="/nodes/fresh/props") as exc:
+        apply_operations(
+            doc,
+            ops(
+                {"op": "add", "id": "fresh", "widgetType": "echarts", "props": broken},
+                {"op": "remove", "id": "fresh"},
+            ),
+            widget_types={"echarts": registry["echarts"]},
+            resolver=resolver,
+            keep_unplaced=True,
+        )
+    assert exc.value.operation == 0
 
 
 def axis_props(template: str) -> dict[str, Any]:

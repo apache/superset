@@ -964,16 +964,24 @@ def _check_unplaced_edits(
     saved: WidgetResolver,
 ) -> None:
     """
-    Check the props of each widget entity a ``set_props`` changed when no
-    placement left on the canvas checks them: the operations removed the
-    placement they edited it through, but the widget is still saved.
+    Check the props of each widget entity a ``set_props`` or ``add`` wrote
+    when no placement left on the canvas checks them: the operations removed
+    the placement they wrote it through, but the widget is still saved, and a
+    draft can place it again later without writing its props.
     """
     nodes = applier.canvas["nodes"]
     checked = {nodes[node_id].get("widgetId") for node_id in props_nodes & set(nodes)}
     edits: dict[str, tuple[int, str]] = {}
     for index, change in enumerate(applied):
         widget_id = change.op.get("widgetId")
-        if change.op.get("op") == "set_props" and widget_id and widget_id not in checked:
+        # An ``add`` by ``widgetId`` places a widget without writing its props.
+        wrote = any(touch.group == FieldGroup.PROPS for touch in change.touched)
+        if (
+            change.op.get("op") in {"set_props", "add"}
+            and wrote
+            and widget_id
+            and widget_id not in checked
+        ):
             edits[widget_id] = (index, change.op["id"])
     if not edits:
         return
