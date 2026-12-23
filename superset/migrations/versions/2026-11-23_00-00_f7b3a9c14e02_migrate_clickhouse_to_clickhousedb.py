@@ -95,7 +95,7 @@ connections created on the ``clickhousedb`` key, are left alone -- and then
 drops the table.
 
 Revision ID: f7b3a9c14e02
-Revises: 5a779852c303
+Revises: 9aa4bdb1ec05
 Create Date: 2026-11-23 00:00:00.000000
 
 """
@@ -116,7 +116,7 @@ logger = logging.getLogger("alembic.env")
 
 # revision identifiers, used by Alembic.
 revision = "f7b3a9c14e02"
-down_revision = "5a779852c303"
+down_revision = "9aa4bdb1ec05"
 
 LEGACY_BACKEND = "clickhouse"
 TARGET_SCHEME = "clickhousedb+connect"
