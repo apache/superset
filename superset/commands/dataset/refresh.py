@@ -43,14 +43,23 @@ logger = logging.getLogger(__name__)
 class RefreshDatasetCommand(BaseCommand):
     def __init__(self, model_id: int):
         self._model_id = model_id
+        self._model: SqlaTable | None = None
         # False when run() skipped the column refresh (see below), so callers
         # that report on the refresh can tell it apart from a refresh that
         # left the columns unchanged.
         self.metadata_refreshed = False
 
+    @property
+    def model(self) -> SqlaTable | None:
+        """The dataset ``run()`` loaded, or None if it hasn't loaded one."""
+        return self._model
+
     @transaction(on_error=partial(on_error, reraise=DatasetRefreshFailedError))
     def run(self) -> Model:
         model = self._load_dataset()
+        # Kept so a failed refresh can still name the dataset's database
+        # without loading the row again. ``validate()`` does not store it.
+        self._model = model
         # Before the metadata lands as well as after, the way `DatasetDAO.update`
         # does it -- and for the reason spelled out on
         # `clear_unmapped_partition_transforms`: it reads the mapping as it

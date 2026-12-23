@@ -50,8 +50,13 @@ from superset.commands.dataset.exceptions import (
     TEMPLATE_RENDER_ERRORS,
     TemplateParamsInvalidValidationError,
 )
+from superset.commands.dataset.sql_location import derive_catalog_schema_from_sql
 from superset.commands.utils import compute_subjects, raise_if_managed_externally
-from superset.connectors.sqla.models import SqlaTable, validate_stored_expression
+from superset.connectors.sqla.models import (
+    MAIN_DTTM_COL_CLEARED_KEY,
+    SqlaTable,
+    validate_stored_expression,
+)
 from superset.connectors.sqla.partition_mapping import (
     follow_partition_column_renames,
     is_unfinished,
@@ -83,6 +88,7 @@ from superset.time_range_limits.policy import (
     TIME_RANGE_LIMITS_KEY,
     validate_extra_time_range_limits,
 )
+from superset.utils import json
 from superset.utils.decorators import on_error, transaction
 
 logger = logging.getLogger(__name__)
@@ -94,6 +100,17 @@ DEFAULT_COLUMNS_FOLDER_UUID = "83a7ae8f-2e8a-4f2b-a8cb-ebaebef95b9b"
 DEFAULT_FOLDER_UUIDS = frozenset(
     {DEFAULT_METRICS_FOLDER_UUID, DEFAULT_COLUMNS_FOLDER_UUID}
 )
+
+
+def _keep_case_only_match(derived: str | None, *candidates: str | None) -> str | None:
+    """
+    The first of ``candidates`` that ``derived`` names in a different case,
+    else ``derived``.
+    """
+    for current in candidates:
+        if derived and current and derived.casefold() == current.casefold():
+            return current
+    return derived
 
 
 def _template_params_differ(requested: str | None, stored: str | None) -> bool:
@@ -226,6 +243,75 @@ class UpdateDatasetCommand(UpdateMixin, BaseCommand):
         if exceptions:
             raise DatasetInvalidError(exceptions=exceptions)
 
+        self._mark_cleared_main_dttm_col(update)
+
+    def _mark_cleared_main_dttm_col(self, update: _DatasetUpdate) -> None:
+        """
+        Record an explicit clear of the default datetime column in ``extra``.
+
+        A cleared default and one that was never set are both stored as NULL, so
+        without a marker the next metadata sync would pick a date column again.
+        The marker is merged into the ``extra`` this request sends (or the
+        stored one), never replacing its other keys. Setting a column again
+        removes it. Saving NULL over NULL is not a clear: the editor echoes the
+        field back on every save. It does keep an existing marker when the
+        request replaces ``extra``, including a request that sends ``extra``
+        without ``main_dttm_col``. An ``extra`` that isn't a JSON object can't
+        hold the marker: it is saved as sent, and a warning is logged.
+
+        The marker is managed by the server: removing it from ``extra`` by hand
+        while the column is still empty has no effect, since the next save
+        that carries ``extra`` writes it back.
+        """
+        if (
+            "main_dttm_col" not in update.properties
+            and "extra" not in update.properties
+        ):
+            return
+        stored_extra = update.model.extra_dict
+        if not isinstance(stored_extra, dict):
+            stored_extra = {}
+        # A request without main_dttm_col keeps the stored one.
+        cleared = not update.properties.get("main_dttm_col", update.model.main_dttm_col)
+        if cleared and not update.model.main_dttm_col:
+            # Already cleared (or never set): only carry an existing marker
+            # into an `extra` the request replaces.
+            if "extra" not in update.properties or not stored_extra.get(
+                MAIN_DTTM_COL_CLEARED_KEY
+            ):
+                return
+
+        extra = self._extra_to_store(update, stored_extra)
+        if not isinstance(extra, dict):
+            if cleared:
+                logger.warning(
+                    "The extra sent for dataset %s is not a JSON object, so it "
+                    "can't record that the default datetime column was cleared; "
+                    "the next metadata sync may set one again",
+                    self._model_id,
+                )
+            return
+
+        if cleared:
+            extra[MAIN_DTTM_COL_CLEARED_KEY] = True
+        elif extra.pop(MAIN_DTTM_COL_CLEARED_KEY, None) is None:
+            return
+        update.properties["extra"] = json.dumps(extra)
+
+    def _extra_to_store(
+        self, update: _DatasetUpdate, stored_extra: dict[str, Any]
+    ) -> Any:
+        """
+        The ``extra`` the dataset has after this request: the parsed one it sends
+        (None if that isn't valid JSON), or a copy of the stored one.
+        """
+        if "extra" not in update.properties:
+            return dict(stored_extra)
+        try:
+            return json.loads(update.properties["extra"] or "{}")
+        except (TypeError, json.JSONDecodeError):
+            return None
+
     def _validate_time_range_limits(
         self, update: _DatasetUpdate, exceptions: list[ValidationError]
     ) -> None:
@@ -290,6 +376,7 @@ class UpdateDatasetCommand(UpdateMixin, BaseCommand):
         )
         db = new_db_connection or update.model.database
         database_changed = new_db_connection is not None
+        self._derive_location_from_sql(update, db, database_changed)
 
         # Detect a caller-supplied change to the source binding, inspected
         # before the catalog normalization below injects derived values. The
@@ -347,6 +434,97 @@ class UpdateDatasetCommand(UpdateMixin, BaseCommand):
         self._validate_sql_access(
             update, db, catalog, schema, location_changed, exceptions
         )
+
+    def _derive_location_from_sql(
+        self, update: _DatasetUpdate, db: Database, database_changed: bool
+    ) -> None:
+        """
+        Reconcile a virtual dataset's catalog and schema with its SQL.
+
+        Same derivation as ``CreateDatasetCommand``: when every table the SQL
+        reads is qualified with one ``(catalog, schema)``, that location wins
+        over the submitted (or stored) one, so the dataset is bound where its
+        SQL actually reads. Only asked when the request changes the SQL, its
+        template params, the database, the catalog or the schema; anything the
+        derivation can't settle keeps the values as sent.
+        Runs before the move detection, so a derived schema that differs from
+        the stored one counts as a move.
+        """
+        model = update.model
+        sql = update.properties.get("sql", model.sql)
+        if not sql:
+            return  # physical dataset
+
+        sql_changed = (
+            "sql" in update.properties and update.properties["sql"] != model.sql
+        )
+        schema_changed = "schema" in update.properties and (
+            (update.properties["schema"] or None) != (model.schema or None)
+        )
+        # A repoint can carry a stored schema the SQL doesn't read from.
+        catalog_changed = "catalog" in update.properties and (
+            (update.properties["catalog"] or None) != (model.catalog or None)
+        )
+        # A params-only edit can repoint a templated table reference.
+        params_changed = "template_params" in update.properties and (
+            _template_params_differ(
+                update.properties["template_params"], model.template_params
+            )
+        )
+        if not (
+            sql_changed
+            or schema_changed
+            or params_changed
+            or catalog_changed
+            or database_changed
+        ):
+            return
+
+        try:
+            template_params = parse_template_params(
+                update.properties.get("template_params", model.template_params)
+            )
+        except ValueError:
+            return  # reported by the access check, which fails closed on it
+
+        if not (location := derive_catalog_schema_from_sql(sql, db, template_params)):
+            return
+        derived_catalog, derived_schema = location
+        # Until identifiers are folded per dialect, a derived value that only
+        # differs in case from the submitted one, the connection's default
+        # catalog or the stored one (tried in that order) keeps that spelling,
+        # so an edit doesn't rebind the dataset and its permissions.
+        derived_catalog = _keep_case_only_match(
+            derived_catalog,
+            update.properties.get("catalog"),
+            db.get_default_catalog(),
+            model.catalog,
+        )
+        derived_schema = _keep_case_only_match(
+            derived_schema, update.properties.get("schema"), model.schema
+        )
+        if (
+            derived_catalog is not None
+            and not db.allow_multi_catalog
+            and derived_catalog != db.get_default_catalog()
+        ):
+            # The dataset can't be bound to another catalog on this connection,
+            # and the derived schema belongs to that catalog.
+            logger.debug(
+                "Keeping submitted dataset schema because the SQL reads a "
+                "non-default catalog on a single-catalog connection"
+            )
+            return
+        update.properties["schema"] = derived_schema
+        if derived_catalog is not None and not (
+            # A legacy row stored without a catalog already lives in the
+            # connection's default one; writing it in would read as a move.
+            not model.catalog
+            and not update.properties.get("catalog")
+            and db.id == model.database.id
+            and derived_catalog == db.get_default_catalog()
+        ):
+            update.properties["catalog"] = derived_catalog
 
     def _moves_location(self, update: _DatasetUpdate, database_changed: bool) -> bool:
         """Whether the request moves the dataset to another database or location."""

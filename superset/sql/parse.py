@@ -41,6 +41,7 @@ from sqlglot.dialects.dialect import (
 )
 from sqlglot.dialects.mysql import MySQL
 from sqlglot.dialects.singlestore import SingleStore
+from sqlglot.dialects.tsql import TSQL
 from sqlglot.errors import OptimizeError, ParseError, SqlglotError
 from sqlglot.generator import Generator
 from sqlglot.optimizer.pushdown_predicates import (
@@ -61,6 +62,7 @@ from superset.sql.dialects import (
     Firebird,
     Firebolt,
     Hana,
+    Odps,
     OpenSearch,
     Pinot,
     StarRocks,
@@ -223,6 +225,7 @@ SQLGLOT_DIALECTS = {
     "oceanbase": Dialects.MYSQL,
     # "ocient": ???
     "odelasticsearch": OpenSearch,
+    "odps": Odps,
     "openobserve": Dialects.POSTGRES,
     "oracle": Dialects.ORACLE,
     "parseable": Dialects.POSTGRES,
@@ -906,6 +909,12 @@ def _match_denylist_entries(
     return found
 
 
+class _TSQLStatementTokenizer(TSQL.Tokenizer):
+    """Tokenize the text after a command head instead of folding it into one token."""
+
+    COMMANDS: set[TokenType] = set()
+
+
 class BaseSQLStatement(Generic[InternalRepresentation]):
     """
     Base class for SQL statements.
@@ -1514,6 +1523,39 @@ def _deduplicate_oracle_output_names(query: exp.Expression) -> None:
             projection.replace(exp.alias_(projection.copy(), alias))
 
 
+def _oracle_wrap_may_reject_output_names(query: exp.Expression) -> bool:
+    """
+    Whether wrapping may still hit ORA-00918 after renaming repeated names.
+
+    Qualified stars hide their output names behind the schema, and a repeated
+    unaliased expression is named after its text, so neither can be made
+    unique by `_deduplicate_oracle_output_names`. A bare `*` is left alone:
+    Oracle accepts it over a join.
+    """
+    while isinstance(query, (exp.SetOperation, exp.Subquery)):
+        query = query.this
+    if not isinstance(query, exp.Select):
+        return False
+
+    projections = query.expressions
+    if (
+        any(
+            isinstance(projection, exp.Column) and isinstance(projection.this, exp.Star)
+            for projection in projections
+        )
+        and len(projections) > 1
+    ):
+        return True
+
+    unnamed = [
+        projection.sql(dialect="oracle").upper()
+        for projection in projections
+        if _oracle_output_identifier(projection) is None
+        and not isinstance(projection, exp.Star)
+    ]
+    return len(unnamed) != len(set(unnamed))
+
+
 def _strip_db_link(name: str) -> str:
     """Drop an Oracle database-link suffix (``REQUEST@lnk`` -> ``REQUEST``)."""
     return name.split("@", 1)[0]
@@ -1981,8 +2023,10 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
         }
     )
 
-    # Functions that take or release locks shared with other sessions, or
-    # cancel other sessions' queries, per dialect (the PostgreSQL ones are in
+    # Functions that change server-side state when selected: they take or
+    # release locks shared with other sessions, cancel queries or transactions,
+    # control tasks and pipes, write log, trace or event records, or change
+    # references, per dialect (the PostgreSQL ones are in
     # _MUTATING_FUNCTION_NAMES). Names are uppercased for comparison.
     _DIALECT_MUTATING_FUNCTION_NAMES: dict[Dialects, frozenset[str]] = {
         Dialects.MYSQL: frozenset({"GET_LOCK", "RELEASE_LOCK", "RELEASE_ALL_LOCKS"}),
@@ -1991,6 +2035,35 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
                 "SYSTEM$CANCEL_QUERY",
                 "SYSTEM$ABORT_SESSION",
                 "SYSTEM$CANCEL_ALL_QUERIES",
+                "SYSTEM$ABORT_TRANSACTION",
+                # Task and pipe control.
+                "SYSTEM$PIPE_FORCE_RESUME",
+                "SYSTEM$USER_TASK_CANCEL_ONGOING_EXECUTIONS",
+                "SYSTEM$TASK_DEPENDENTS_ENABLE",
+                "SYSTEM$CANCEL_TASK_GRAPH",
+                "SYSTEM$SNOWPIPE_STREAMING_UPDATE_CHANNEL_OFFSET_TOKEN",
+                "SYSTEM$PIPE_REBINDING_WITH_NOTIFICATION_CHANNEL",
+                "SYSTEM$INGEST_REBIND_PIPE",
+                "SYSTEM$CONVERT_PIPES_SQS_TO_SNS",
+                # Log, trace and event writes.
+                "SYSTEM$LOG",
+                "SYSTEM$LOG_TRACE",
+                "SYSTEM$LOG_DEBUG",
+                "SYSTEM$LOG_INFO",
+                "SYSTEM$LOG_WARN",
+                "SYSTEM$LOG_ERROR",
+                "SYSTEM$LOG_FATAL",
+                "SYSTEM$ADD_EVENT",
+                "SYSTEM$SET_RETURN_VALUE",
+                "SYSTEM$SET_SPAN_ATTRIBUTES",
+                "SYSTEM$REPORT_HEALTH_STATUS",
+                "SYSTEM$CREATE_BILLING_EVENT",
+                "SYSTEM$CREATE_BILLING_EVENTS",
+                # Native app references.
+                "SYSTEM$ADD_REFERENCE",
+                "SYSTEM$REMOVE_REFERENCE",
+                "SYSTEM$REMOVE_ALL_REFERENCES",
+                "SYSTEM$SET_REFERENCE",
                 # `TABLE(GETNEXTVAL(seq))` advances the sequence.
                 "GETNEXTVAL",
             }
@@ -2810,6 +2883,12 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
 
         :return: True if the statement mutates data.
         """
+        # Transact-SQL cursor statements and `GOTO <label>` parse as a bare
+        # alias, which holds no node the checks below look for, so the
+        # Transact-SQL scan decides them on its own.
+        if self._is_tsql_cursor_statement():
+            return self._has_tsql_unmodeled_write()
+
         mutating_nodes = (
             exp.Insert,
             exp.Update,
@@ -2867,6 +2946,12 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
             # from a file. Structured as its own node, so the exp.Command
             # fallback below never sees it.
             exp.LoadData,
+            # BigQuery `EXPORT DATA ... AS SELECT` writes the query result to
+            # external storage (for example a Cloud Storage bucket). sqlglot
+            # models it as a structured node wrapping the SELECT, so the
+            # "EXPORT" entry in _MUTATING_COMMAND_NAMES below, which only
+            # fires for the opaque exp.Command fallback, never sees it.
+            exp.Export,
             # Snowflake `UNDROP TABLE/SCHEMA/DATABASE` restores a dropped
             # object. Structured on Snowflake, so the exp.Command fallback
             # never sees it there.
@@ -2983,8 +3068,8 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
         ):
             return True
 
-        # The same walk for the MySQL and Snowflake functions that take locks
-        # or end other sessions' queries, gated on their own dialects.
+        # The same walk for the MySQL and Snowflake functions that change
+        # server-side state, gated on their own dialects.
         if (
             dialect_functions := self._DIALECT_MUTATING_FUNCTION_NAMES.get(
                 self._dialect
@@ -3021,7 +3106,455 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
             if inner is not None:
                 return inner
 
+        return self._has_tsql_unmodeled_write()
+
+    # Engines that speak Transact-SQL: SQL Server, and SAP ASE / SQL Anywhere,
+    # whose engine spec extends the SQL Server one.
+    _TSQL_ENGINES: frozenset[str] = frozenset({"mssql", "sybase"})
+
+    # Transact-SQL reserved words that only start statements which write data,
+    # change schema, permissions or session identity, or administer the server.
+    # Being reserved, none of them can be an unquoted name on the server, so one
+    # found outside a literal or quoted name in the text sent to the server
+    # means that text runs such a statement. A few of these are not reserved on
+    # SAP ASE; there an unquoted column with one of those names is classified
+    # as a write, which errs toward blocking.
+    _TSQL_MUTATING_KEYWORDS: frozenset[str] = frozenset(
+        {
+            "ADD",
+            "ALTER",
+            "BACKUP",
+            "CHECKPOINT",
+            "COMMIT",
+            "CREATE",
+            "DBCC",
+            "DELETE",
+            "DENY",
+            "DISK",
+            "DROP",
+            "DUMP",
+            "EXEC",
+            "EXECUTE",
+            "GRANT",
+            "INSERT",
+            "KILL",
+            "LOAD",
+            "MERGE",
+            "RECONFIGURE",
+            "RESTORE",
+            "REVERT",
+            "REVOKE",
+            "ROLLBACK",
+            "SETUSER",
+            "SHUTDOWN",
+            "TRUNCATE",
+            "UPDATE",
+            "UPDATETEXT",
+            # `USE db` switches the session's database (`USE PLAN` and
+            # `USE HINT` query hints are left out where the word is checked).
+            "USE",
+            "WRITETEXT",
+        }
+    )
+
+    # ``SET`` options that switch the session to another login, user or role,
+    # matching the ``SET ROLE`` / ``SET SESSION AUTHORIZATION`` forms that are
+    # already treated as mutating on PostgreSQL. The SQL Server generator drops
+    # ``SESSION`` from the latter, so ``AUTHORIZATION`` is matched as well.
+    _TSQL_IDENTITY_SET_OPTIONS: frozenset[str] = frozenset(
+        {"AUTHORIZATION", "PROXY", "ROLE", "SESSION"}
+    )
+
+    # ``SET`` options that change how the session runs later statements:
+    # explicit identity values, implicit or chained transactions, and
+    # compile-only execution (`ANSI_DEFAULTS ON` turns implicit transactions
+    # on as well).
+    _TSQL_SESSION_MODE_SET_OPTIONS: frozenset[str] = frozenset(
+        {
+            "ANSI_DEFAULTS",
+            "CHAINED",
+            "IDENTITY_INSERT",
+            "IMPLICIT_TRANSACTIONS",
+            "NOEXEC",
+        }
+    )
+
+    # Cursor management statements and ``GOTO <label>``, which sqlglot reads
+    # as ``<keyword> AS <name>``.
+    _TSQL_CURSOR_KEYWORDS: frozenset[str] = frozenset(
+        {"OPEN", "CLOSE", "DEALLOCATE", "GOTO"}
+    )
+
+    # Writes and server administration whose leading word is not reserved, so
+    # it can also be an unquoted name. These are matched only in text that
+    # sqlglot keeps opaque, and only where a statement can start: the word in
+    # a select list, after ``FROM`` or ``JOIN``, or as an ``AS`` alias is a
+    # name. Elsewhere a column or alias spelled the same way is classified as
+    # a write, which errs toward blocking.
+    _TSQL_UNRESERVED_WRITE_PHRASES: tuple[tuple[str, ...], ...] = (
+        ("DISABLE", "TRIGGER"),
+        ("ENABLE", "TRIGGER"),
+        # Service Broker: sending, receiving (which removes messages from the
+        # queue), and opening, moving or ending a conversation all write.
+        ("SEND",),
+        ("RECEIVE",),
+        ("BEGIN", "DIALOG"),
+        ("BEGIN", "CONVERSATION"),
+        ("END", "CONVERSATION"),
+        ("MOVE", "CONVERSATION"),
+        # Azure Synapse and Fabric rename.
+        ("RENAME",),
+        # SAP ASE table and database administration.
+        ("REORG",),
+        ("ONLINE", "DATABASE"),
+        ("MOUNT", "DATABASE"),
+        ("UNMOUNT", "DATABASE"),
+        ("QUIESCE", "DATABASE"),
+        # Transaction starts (`ROLLBACK` is reserved and listed above).
+        ("BEGIN", "TRAN"),
+        ("BEGIN", "TRANSACTION"),
+        ("BEGIN", "DISTRIBUTED"),
+    )
+
+    # A sequence advance is an expression rather than a statement, so it is
+    # matched at any position of opaque text, select lists included.
+    _TSQL_SEQUENCE_ADVANCE: tuple[str, ...] = ("NEXT", "VALUE", "FOR")
+
+    # Words after which an unreserved word is a name, not a statement head.
+    _TSQL_NAME_POSITION_WORDS: frozenset[str] = frozenset(
+        {"AS", "SELECT", "FROM", "JOIN", ",", "DISTINCT"}
+    )
+
+    # Tokens whose text is a literal or a quoted name rather than a keyword.
+    _TSQL_LITERAL_TOKEN_TYPES: frozenset[TokenType] = frozenset(
+        {
+            TokenType.STRING,
+            TokenType.NATIONAL_STRING,
+            TokenType.RAW_STRING,
+            TokenType.HEREDOC_STRING,
+            TokenType.UNICODE_STRING,
+            TokenType.BIT_STRING,
+            TokenType.HEX_STRING,
+            TokenType.BYTE_STRING,
+            TokenType.IDENTIFIER,
+        }
+    )
+
+    # ASCII control characters other than tab, LF and CR, which the scan treats
+    # as word separators. Line breaks stay as they are: they end a `--` comment.
+    _TSQL_CONTROL_CHARACTERS: re.Pattern[str] = re.compile(
+        r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]"
+    )
+
+    def _is_tsql_cursor_statement(self) -> bool:
+        """Recognize ``OPEN``/``CLOSE``/``DEALLOCATE <cursor>`` or ``GOTO <label>``."""
+        head = self._parsed.this
+        return (
+            self.engine in self._TSQL_ENGINES
+            and isinstance(self._parsed, exp.Alias)
+            and isinstance(head, exp.Column)
+            and len(head.parts) == 1
+            and not head.this.quoted
+            and head.name.upper() in self._TSQL_CURSOR_KEYWORDS
+        )
+
+    def _has_tsql_unmodeled_write(self) -> bool:
+        """
+        Check a Transact-SQL statement for writes the AST does not show.
+
+        Transact-SQL needs no terminator between the statements of a batch, so
+        the text of one parsed statement can carry several. sqlglot keeps the
+        extra ones as the opaque text of a command (``SET NOCOUNT ON`` or
+        ``DECLARE @x INT`` followed by an ``UPDATE``) or reads their keyword as
+        an implicit alias, so node-type matching never sees them. The text that
+        is sent to the server is scanned instead, since each of those forms
+        keeps the reserved keyword that starts the write.
+
+        A statement that is only a name, optionally with an alias-shaped
+        argument (``CHECKPOINT``, ``SHUTDOWN``, ``p``), runs that command or
+        stored procedure when it starts a batch. sqlglot reads it as a column
+        reference, so it is treated like ``EXEC``.
+
+        :return: True if the statement runs a write the AST does not model
+        """
+        if self.engine not in self._TSQL_ENGINES:
+            return False
+
+        # Database switches, transaction control and sequence advances that
+        # sqlglot does model, as `USE`, `BEGIN TRAN`, `ROLLBACK` and
+        # `NEXT VALUE FOR` nodes.
+        if self._parsed.find(exp.Use, exp.Transaction, exp.Rollback, exp.NextValueFor):
+            return True
+
+        if (
+            isinstance(self._parsed, (exp.Condition, exp.Alias))
+            and not self._is_tsql_cursor_statement()
+        ):
+            return True
+
+        # Command bodies and control-flow blocks are text sqlglot did not
+        # model, so writes with an unreserved leading word are looked for too.
+        opaque = bool(
+            self._parsed.find(exp.Command, exp.IfBlock, exp.WhileBlock, exp.Block)
+        )
+        # Control characters separate words for the scan, as whitespace does,
+        # but the tokenizer would otherwise fold them into a single name.
+        text = self._TSQL_CONTROL_CHARACTERS.sub(" ", self.format(comments=False))
+        tokens = _TSQLStatementTokenizer().tokenize(text)
+        # Multi-word keywords such as `UPDATE STATISTICS` are one token, so only
+        # the first word counts. Literals and quoted names get no word.
+        words = [
+            token.text.split(maxsplit=1)[0].upper()
+            if token.text and token.token_type not in self._TSQL_LITERAL_TOKEN_TYPES
+            else ""
+            for token in tokens
+        ]
+        return any(
+            self._tsql_write_starts_at(tokens, words, index, opaque)
+            for index in range(len(words))
+        )
+
+    def _tsql_write_starts_at(
+        self,
+        tokens: list[Token],
+        words: list[str],
+        index: int,
+        opaque: bool,
+    ) -> bool:
+        """
+        Check whether a write starts at one token of Transact-SQL text.
+
+        :param tokens: The tokens of the text sent to the server
+        :param words: The upper-cased first word of each token, empty for
+            literals and quoted names
+        :param index: The position of the candidate token
+        :param opaque: Whether the text holds parts sqlglot did not model
+        :return: True if a write starts at the token
+        """
+        word = words[index]
+        if not word:
+            return False
+        previous = tokens[index - 1] if index else None
+        following = tokens[index + 1] if index + 1 < len(tokens) else None
+        # `t.update`, `@update` and `#update` are names, not keywords. A sigil
+        # only makes a name of a word written directly after it: in `@ DELETE`
+        # the `@` stands alone and `DELETE` is still a keyword.
+        if previous and (
+            previous.token_type == TokenType.DOT
+            or (
+                previous.token_type in {TokenType.PARAMETER, TokenType.HASH}
+                and previous.end + 1 == tokens[index].start
+            )
+        ):
+            return False
+        # `SELECT ... INTO t` creates a table; `FETCH ... INTO @v` assigns.
+        if word == "INTO":
+            return not (following and following.token_type == TokenType.PARAMETER)
+        if word == "SET":
+            return self._tsql_set_changes_session(tokens, words, index)
+        # `CALL p` and `{call p}` call a procedure; `call` followed by anything
+        # but a name, or in a select list, FROM clause or alias, is a name.
+        if word == "CALL":
+            return (
+                opaque
+                and following is not None
+                and following.token_type in {TokenType.VAR, TokenType.IDENTIFIER}
+                and not self._tsql_in_name_position(tokens, words, index)
+            )
+        if opaque and (
+            words[index : index + len(self._TSQL_SEQUENCE_ADVANCE)]
+            == list(self._TSQL_SEQUENCE_ADVANCE)
+            or (
+                any(
+                    words[index : index + len(phrase)] == list(phrase)
+                    for phrase in self._TSQL_UNRESERVED_WRITE_PHRASES
+                )
+                and not self._tsql_in_name_position(tokens, words, index)
+            )
+        ):
+            return True
+        if word not in self._TSQL_MUTATING_KEYWORDS:
+            # `RAISERROR (...) WITH LOG` writes the message to the server's
+            # error log, as `xp_logevent` does.
+            return word == "RAISERROR" and self._tsql_raiserror_logs(words, index)
+        # `FOR UPDATE` declares an updatable cursor, and `MERGE JOIN` /
+        # `MERGE UNION` are join and union hints.
+        if word == "UPDATE" and previous and previous.text.upper() == "FOR":
+            return False
+        if word == "USE":
+            return not self._is_tsql_use_query_hint(previous, following)
+        return not (
+            word == "MERGE"
+            and following is not None
+            and following.text.upper() in {"JOIN", "UNION"}
+        )
+
+    @staticmethod
+    def _tsql_raiserror_logs(words: list[str], index: int) -> bool:
+        """
+        Check whether ``RAISERROR (...)`` carries the ``LOG`` option.
+
+        :param words: The upper-cased first word of each token, empty for
+            literals and quoted names
+        :param index: The position of the ``RAISERROR`` token
+        :return: True if the options after the argument list include ``LOG``
+        """
+        if words[index + 1 : index + 2] != ["("]:
+            return False
+        depth = 0
+        for position in range(index + 1, len(words)):
+            depth += {"(": 1, ")": -1}.get(words[position], 0)
+            if not depth:
+                break
+        # `WITH` then option names separated by commas; the list ends at the
+        # first name that no comma follows.
+        options = words[position + 1 :]
+        if options[:1] != ["WITH"]:
+            return False
+        names = options[1::2]
+        separators = options[2::2] + [""]
+        listed = next(i for i, separator in enumerate(separators) if separator != ",")
+        return "LOG" in names[: listed + 1]
+
+    @staticmethod
+    def _tsql_before_top_operand(tokens: list[Token], position: int) -> int:
+        """
+        Step back over a ``TOP`` operand: a number or ``(expression)``.
+
+        :param tokens: The tokens of the text sent to the server
+        :param position: The position where the operand would end
+        :return: The position before the operand; ``position`` itself when no
+            operand ends there, and -1 when its parentheses are unbalanced
+        """
+        if position < 0:
+            return position
+        if tokens[position].token_type == TokenType.NUMBER:
+            return position - 1
+        if tokens[position].token_type != TokenType.R_PAREN:
+            return position
+        depth = 0
+        for start in range(position, -1, -1):
+            if tokens[start].token_type == TokenType.R_PAREN:
+                depth += 1
+            elif tokens[start].token_type == TokenType.L_PAREN:
+                depth -= 1
+            if not depth:
+                return start - 1 if start < position else position
+        return -1
+
+    def _tsql_in_name_position(
+        self,
+        tokens: list[Token],
+        words: list[str],
+        index: int,
+    ) -> bool:
+        """
+        Check whether an unreserved word sits where only a name can.
+
+        That is the first item of a select list, or the word after ``AS``,
+        ``SELECT``, ``FROM``, ``JOIN``, ``DISTINCT`` or a comma: no statement
+        starts there. Literals and quoted names carry no word, so a string
+        spelled like one of those keywords does not count.
+
+        :param tokens: The tokens of the text sent to the server
+        :param words: The upper-cased first word of each token, empty for
+            literals and quoted names
+        :param index: The position of the candidate token
+        :return: True if the token can only be a name
+        """
+        return (
+            index > 0 and words[index - 1] in self._TSQL_NAME_POSITION_WORDS
+        ) or self._tsql_starts_select_list(tokens, words, index)
+
+    def _tsql_starts_select_list(
+        self,
+        tokens: list[Token],
+        words: list[str],
+        index: int,
+    ) -> bool:
+        """
+        Check whether a token is the first item of a ``SELECT`` list.
+
+        That is the token after ``SELECT [ALL | DISTINCT]`` and an optional
+        ``TOP n`` or ``TOP (expression)``, which ``PERCENT`` and ``WITH TIES``
+        can follow.
+
+        :param tokens: The tokens of the text sent to the server
+        :param words: The upper-cased first word of each token, empty for
+            literals and quoted names
+        :param index: The position of the candidate token
+        :return: True if the token starts a select list
+        """
+
+        def word(position: int) -> str:
+            return words[position] if position >= 0 else ""
+
+        position = index - 1
+        if word(position) == "TIES" and word(position - 1) == "WITH":
+            position -= 2
+        if word(position) == "PERCENT":
+            position -= 1
+        operand_end = position
+        position = self._tsql_before_top_operand(tokens, position)
+        if position < operand_end or operand_end < index - 1:
+            # An operand, `PERCENT` or `WITH TIES` only belongs to a `TOP`.
+            if position == operand_end or word(position) != "TOP":
+                return False
+            position -= 1
+        if word(position) in {"ALL", "DISTINCT"}:
+            position -= 1
+        return word(position) == "SELECT"
+
+    def _tsql_set_changes_session(
+        self,
+        tokens: list[Token],
+        words: list[str],
+        index: int,
+    ) -> bool:
+        """
+        Check whether a ``SET`` switches identity or a session mode.
+
+        ``SET a, b ON`` sets several options at once, so every option in the
+        comma-separated list is checked.
+
+        :param tokens: The tokens of the text sent to the server
+        :param words: The upper-cased first word of each token
+        :param index: The position of the ``SET`` token
+        :return: True if the ``SET`` names an identity or session-mode option
+        """
+        options = self._TSQL_IDENTITY_SET_OPTIONS | self._TSQL_SESSION_MODE_SET_OPTIONS
+        position = index + 1
+        while position < len(words):
+            if words[position] in options:
+                return True
+            if not (
+                position + 1 < len(tokens)
+                and tokens[position + 1].token_type == TokenType.COMMA
+            ):
+                return False
+            position += 2
         return False
+
+    def _is_tsql_use_query_hint(
+        self,
+        previous: Token | None,
+        following: Token | None,
+    ) -> bool:
+        """
+        Recognize ``USE PLAN`` / ``USE HINT`` inside an ``OPTION (...)`` clause.
+
+        :param previous: The token before ``USE``
+        :param following: The token after ``USE``
+        :return: True for a query hint rather than a database switch, which
+            ``USE [plan]`` still is
+        """
+        return (
+            previous is not None
+            and previous.token_type in {TokenType.L_PAREN, TokenType.COMMA}
+            and following is not None
+            and following.token_type not in self._TSQL_LITERAL_TOKEN_TYPES
+            and following.text.upper() in {"HINT", "PLAN"}
+        )
 
     def get_client_file_transfer_command(self) -> str | None:
         """
@@ -3638,6 +4171,17 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
             # restriction and let the executor cap returned rows instead.
             if self._dialect == Dialects.TSQL:
                 return
+
+            if self._dialect == Dialects.ORACLE:
+                # The derived-table wrapper rejects duplicate output names
+                # with ORA-00918, which `FETCH FIRST ... PERCENT`/`WITH TIES`
+                # accepts unwrapped. Rename repeated names the way the
+                # `ROWNUM` wrapper does; where the names can't be made
+                # unique (qualified stars, repeated unaliased expressions),
+                # preserve the restriction and let the executor cap rows.
+                if _oracle_wrap_may_reject_output_names(self._parsed):
+                    return
+                _deduplicate_oracle_output_names(self._parsed)
 
             # PERCENT, WITH TIES and expressions aren't fixed row counts. Keep
             # them intact: replacing them could enlarge a smaller result set.
@@ -4579,6 +5123,21 @@ class SQLScript:
             and SQLStatement._bigquery_body_has_mutation(self._opaque_bigquery_source)
         )
 
+    def mutation_count(self) -> int:
+        """
+        Count the mutating statements in the script.
+
+        :return: The number of statements that mutate state
+        """
+        count = sum(statement.is_mutating() for statement in self.statements)
+        # ``has_mutation`` also flags an opaque BigQuery scripting body that no
+        # individual statement reports as mutating (e.g. an ``INSERT`` inside an
+        # ``IF ... END IF``). Keep the count in step with it so such a body
+        # still counts as at least one mutation and the two never contradict.
+        if count == 0 and self.has_mutation():
+            return 1
+        return count
+
     def get_client_file_transfer_commands(self) -> list[str]:
         """
         Return the client-side file-transfer command heads in the script.
@@ -4806,6 +5365,14 @@ def _find_table_sources(
         # target table but builds no SELECT scope for scope traversal to walk,
         # so the target table is read directly off the node.
         return list(statement.find_all(exp.Table))
+    if isinstance(statement, exp.Export):
+        # BigQuery `EXPORT DATA ... AS SELECT` wraps the query it reads in
+        # the export node, and scope traversal builds no scope for the
+        # wrapper, so the tables are read from the inner query instead.
+        inner = statement.this
+        if isinstance(inner, exp.Expression):
+            return _find_table_sources(inner, dialect, cte_forward_references)
+        return []
     if isinstance(statement, exp.Command):
         # Commands, like `SHOW COLUMNS FROM foo`, have to be converted into a
         # `SELECT` statetement in order to extract tables.
@@ -4931,10 +5498,10 @@ def count_referenced_tables(statement: str, dialect: Dialects | str | None) -> i
         parsed = sqlglot.parse_one(statement, dialect=dialect)
         if isinstance(parsed, exp.Show):
             return len(_find_show_statement_tables(parsed))
-        if isinstance(parsed, (exp.Describe, exp.Command)):
-            # Neither has join semantics for a per-table row cap to interact
-            # with, so the plain (unweighted) extraction already used for
-            # permissioning is fine here too.
+        if isinstance(parsed, (exp.Describe, exp.Command, exp.Export)):
+            # None of these has join semantics for a per-table row cap to
+            # interact with, so the plain (unweighted) extraction already
+            # used for permissioning is fine here too.
             return len(_find_table_sources(parsed, dialect))
         return _count_weighted_table_references(parsed)
     except Exception:  # pylint: disable=broad-except
@@ -5632,6 +6199,13 @@ class _CommentNormalizer:
         try:
             tokens = self._lexer.tokenize(self._prefix + text)
         except SqlglotError as ex:
+            raise _CommentRewriteError("text does not tokenize") from ex
+        except Exception as ex:
+            # Some dialect tokenizers (e.g. Athena's, which composes Trino's
+            # and Hive's) raise bare exceptions like NameError on malformed
+            # module state instead of a SqlglotError subclass, which would
+            # otherwise propagate as an unhandled 500 (see sanitize_clause's
+            # docstring for why this path is reached at all).
             raise _CommentRewriteError("text does not tokenize") from ex
         carried: list[str] = []
         if self._prefix:
