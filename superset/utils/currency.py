@@ -19,11 +19,11 @@
 from __future__ import annotations
 
 import logging
-import re
 from datetime import datetime
 from typing import Any, TYPE_CHECKING
 
 from superset.common.db_query_status import QueryStatus
+from superset.utils.number_format import normalize_currency
 
 if TYPE_CHECKING:
     from superset.explorables.base import Explorable
@@ -32,25 +32,21 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-_CURRENCY_CODE_RE = re.compile(r"[A-Z]{3}")
-
 
 def _single_currency(values: Any) -> str | None:
     """
     Return the one valid currency code among ``values``, else ``None``.
 
-    Blank, padded, non-string and otherwise malformed values are skipped
-    rather than counted as a second currency, matching how
-    ``number_format.normalize_currency`` and the frontend
-    ``normalizeCurrency`` treat them. Without this, a single row with an
+    ``normalize_currency`` decides what counts as a valid code, so blank,
+    non-string and otherwise malformed values are skipped rather than
+    counted as a second currency. Without this, a single row with an
     empty currency code disables AUTO formatting for the whole chart even
     when every other row agrees on one currency.
     """
     currencies = {
         normalized
         for value in values
-        if isinstance(value, str)
-        and _CURRENCY_CODE_RE.fullmatch(normalized := value.strip().upper())
+        if (normalized := normalize_currency(value)) is not None
     }
     return currencies.pop() if len(currencies) == 1 else None
 
