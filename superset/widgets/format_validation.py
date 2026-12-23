@@ -61,6 +61,7 @@ MISSING = object()
 # built-ins. Any other helper given arguments renders as its error message.
 TEMPLATE_HELPERS = frozenset({"formatNumber", "formatDate", "default"})
 BUILTIN_HELPERS = frozenset({"if", "unless", "each", "with", "lookup", "log"})
+KNOWN_HELPERS = TEMPLATE_HELPERS | BUILTIN_HELPERS
 HELPER_NAME = re.compile(r"[A-Za-z_][\w-]*")
 # What separates the tokens of an expression; without one there are no arguments.
 ARGUMENT_SEPARATOR = re.compile(r"[\s()\"']")
@@ -137,8 +138,10 @@ def _segments(source: str) -> Iterator[tuple[int, int, str | None]]:
     """Each raw block, comment and expression in one scan: its start, its end,
     and an expression's body (``None`` for the other two).
 
-    An unclosed raw block or comment ends the scan, with an end of ``-1``:
-    such a template does not parse. An escaped ``\\{{`` starts nothing.
+    An unclosed raw block or comment, or a ``{{`` that opens no expression,
+    ends the scan with an end of ``-1``: Handlebars cannot parse such a
+    template, and scanning on would rescan the rest from every later ``{{``.
+    An escaped ``\\{{`` starts nothing.
     """
     cursor = 0
     while (start := source.find("{{", cursor)) >= 0:
@@ -158,7 +161,7 @@ def _segments(source: str) -> Iterator[tuple[int, int, str | None]]:
         elif expression := EXPRESSION.match(source, start):
             end, body = expression.end(), expression["body"]
         else:
-            continue
+            end = -1
         yield start, end, body
         if end < 0:
             return
@@ -220,16 +223,24 @@ class FormatArgument:
     start: int
 
 
-def _after_argument(tokens: list[str], cursor: int) -> int:
+def _closing_parentheses(tokens: list[str]) -> dict[int, int]:
+    """Where each ``(`` token's subexpression ends: the index of its ``)``."""
+    closing: dict[int, int] = {}
+    open_at: list[int] = []
+    for index, token in enumerate(tokens):
+        if token == "(":
+            open_at.append(index)
+        elif token == ")" and open_at:
+            closing[open_at.pop()] = index
+    return closing
+
+
+def _after_argument(tokens: list[str], cursor: int, closing: dict[int, int]) -> int:
     """Skip one helper argument, including a nested subexpression."""
     if cursor >= len(tokens) or tokens[cursor] != "(":
         return cursor + 1
-    depth = 1
-    cursor += 1
-    while cursor < len(tokens) and depth:
-        depth += (tokens[cursor] == "(") - (tokens[cursor] == ")")
-        cursor += 1
-    return cursor
+    # An unclosed subexpression runs to the end.
+    return closing.get(cursor, len(tokens) - 1) + 1
 
 
 def format_arguments(expressions: Iterable[Expression]) -> Iterator[FormatArgument]:
@@ -238,12 +249,13 @@ def format_arguments(expressions: Iterable[Expression]) -> Iterator[FormatArgume
         if "formatNumber" not in body and "formatDate" not in body:
             continue
         tokens = TOKEN.findall(body.strip().strip("~"))
+        closing = _closing_parentheses(tokens)
         for index, token in enumerate(tokens):
             if token not in {"formatNumber", "formatDate"}:
                 continue
             if index and tokens[index - 1] != "(":
                 continue
-            cursor = _after_argument(tokens, index + 1)
+            cursor = _after_argument(tokens, index + 1, closing)
             if cursor >= len(tokens) or tokens[cursor][:1] not in {"'", '"'}:
                 continue
             literal = tokens[cursor][1:-1]
@@ -316,17 +328,17 @@ def helper_calls(expressions: Iterable[Expression]) -> Iterator[HelperCall]:
 
 def unknown_helpers(calls: Iterable[HelperCall]) -> list[str]:
     """Helpers a template calls with arguments that the renderer does not have."""
-    names: list[str] = []
+    # Keyed for membership: a template may call many distinct names.
+    names: dict[str, None] = {}
     for call in calls:
         if (
             (call.params or call.named)
             and call.name != "this"
             and HELPER_NAME.fullmatch(call.name)
-            and call.name not in TEMPLATE_HELPERS | BUILTIN_HELPERS
-            and call.name not in names
+            and call.name not in KNOWN_HELPERS
         ):
-            names.append(call.name)
-    return names
+            names.setdefault(call.name, None)
+    return list(names)
 
 
 def ignored_arguments(calls: Iterable[HelperCall]) -> list[tuple[HelperCall, str]]:

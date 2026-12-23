@@ -384,6 +384,9 @@ def test_unsupported_date_directives_are_rejected(spec: str) -> None:
         "{{~!--" + "{{" * 500_000,
         "{{value}}" * 120_000,
         "{{!-- comment --}}" * 60_000,
+        # A quoted string that runs past every later `{{` to the end.
+        '{{"\\"' * 200_000,
+        "{{" + "formatNumber (" * 70_000 + "}}",
     ],
 )
 def test_megabyte_template_scans_have_bounded_runtime(source: str) -> None:
@@ -400,6 +403,29 @@ def test_megabyte_template_scans_have_bounded_runtime(source: str) -> None:
     )
     format_warnings("echarts", chart_props(source))
     assert perf_counter() - start < 2.0
+
+
+def test_many_distinct_unknown_helpers_are_found_in_bounded_time() -> None:
+    from time import perf_counter
+
+    from superset.widgets.format_validation import template_errors
+
+    source = "".join(f"{{{{helper{index} value}}}}" for index in range(40_000))
+    start = perf_counter()
+    errors = template_errors(source)
+    assert perf_counter() - start < 2.0
+    assert len(errors) == 40_000
+
+
+def test_a_template_that_does_not_parse_is_not_checked_past_the_break() -> None:
+    """Handlebars refuses a `{{` that opens nothing, so the widget reports the
+    template instead of drawing it. The checks stop there rather than rescan
+    the rest from every later `{{`."""
+    source = '{{"unclosed {{formatDate value "MMM YYYY"}}'
+    assert registry["echarts"].validate_control_values(chart_props(source)) == []
+    assert registry["echarts"].validate_control_values(
+        chart_props('{{formatDate value "MMM YYYY"}} {{"unclosed')
+    )
 
 
 def test_unchanged_format_exemption_does_not_skip_other_controls() -> None:
