@@ -1,3 +1,4 @@
+
 /**
  * Licensed to the Apache Software Foundation (ASF) under one
  * or more contributor license agreements.  See the NOTICE file
@@ -45,6 +46,109 @@ export interface TableReference {
   table_name: string;
 }
 
+export type ParsedTreeNodeId =
+  | {
+      type: 'schema';
+      dbId: number;
+      schema: string;
+    }
+  | {
+      type: 'table';
+      dbId: number;
+      schema: string;
+      tableName: string;
+    }
+  | {
+      type: 'column';
+      dbId: number;
+      schema: string;
+      tableName: string;
+      columnName: string;
+    };
+
+const encodeNodeSegment = (value: string): string =>
+  encodeURIComponent(value);
+
+export const getSchemaNodeId = (
+  dbId: number | undefined,
+  schema: string,
+): string => `schema:${dbId}:${encodeNodeSegment(schema)}`;
+
+export const getTableNodeId = (
+  dbId: number | undefined,
+  schema: string,
+  tableName: string,
+): string =>
+  `table:${dbId}:${encodeNodeSegment(schema)}:${encodeNodeSegment(tableName)}`;
+
+export const getColumnNodeId = (
+  dbId: number | undefined,
+  schema: string,
+  tableName: string,
+  columnName: string,
+): string =>
+  `column:${dbId}:${encodeNodeSegment(schema)}:${encodeNodeSegment(
+    tableName,
+  )}:${encodeNodeSegment(columnName)}`;
+
+export const parseTreeNodeId = (
+  id: string,
+): ParsedTreeNodeId | null => {
+  const [type, rawDbId, ...rawSegments] = id.split(':');
+
+  // Reject unsupported node types and malformed database IDs.
+  if (
+    !['schema', 'table', 'column'].includes(type) ||
+    !rawDbId ||
+    !/^\d+$/.test(rawDbId)
+  ) {
+    return null;
+  }
+
+  const dbId = Number(rawDbId);
+
+  if (!Number.isSafeInteger(dbId)) {
+    return null;
+  }
+
+  let segments: string[];
+
+  try {
+    segments = rawSegments.map(segment => decodeURIComponent(segment));
+  } catch {
+    return null;
+  }
+
+  if (type === 'schema' && segments.length === 1) {
+    return {
+      type,
+      dbId,
+      schema: segments[0],
+    };
+  }
+
+  if (type === 'table' && segments.length === 2) {
+    return {
+      type,
+      dbId,
+      schema: segments[0],
+      tableName: segments[1],
+    };
+  }
+
+  if (type === 'column' && segments.length === 3) {
+    return {
+      type,
+      dbId,
+      schema: segments[0],
+      tableName: segments[1],
+      columnName: segments[2],
+    };
+  }
+
+  return null;
+};
+
 export const tableReferenceKey = (table: TableReference): string =>
   JSON.stringify([table.schema, table.table_name]);
 
@@ -52,11 +156,22 @@ export const getSchemaKey = (
   dbId: number | string | undefined,
   catalog: string | null | undefined,
   schema: string,
-): string => `${dbId}:${catalog ?? ''}:${schema}`;
+): string =>
+  JSON.stringify([
+    dbId === undefined ? 'undefined' : String(dbId),
+    catalog ?? '',
+    schema,
+  ]);
 
 export const getTableKey = (
   dbId: number | string | undefined,
   catalog: string | null | undefined,
   schema: string,
   tableName: string,
-): string => `${getSchemaKey(dbId, catalog, schema)}:${tableName}`;
+): string =>
+  JSON.stringify([
+    dbId === undefined ? 'undefined' : String(dbId),
+    catalog ?? '',
+    schema,
+    tableName,
+  ]);
