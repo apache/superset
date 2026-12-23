@@ -51,7 +51,7 @@ from superset.commands.utils import (
 )
 from superset.daos.dashboard import DashboardDAO, reconcile_position_json
 from superset.daos.report import ReportScheduleDAO
-from superset.dashboards.schemas import validate_css
+from superset.dashboards.schemas import validate_css, validate_dashboard_title
 from superset.exceptions import SupersetSecurityException
 from superset.extensions import feature_flag_manager
 from superset.models.dashboard import Dashboard
@@ -221,11 +221,28 @@ class UpdateDashboardCommand(UpdateMixin, BaseCommand):
                     # of what's set here.
                     exceptions.append(ValidationError(ex.messages, field_name="css"))
 
+        self._validate_title(exceptions)
         self._validate_limits(exceptions)
         if exceptions:
             raise DashboardInvalidError(exceptions=exceptions)
 
         self._validate_layout_chart_nodes()
+
+    def _validate_title(self, exceptions: list[ValidationError]) -> None:
+        # Checked only when changing, like css: the dashboard header resends the
+        # stored title on every save, and that title can already be blank.
+        if "dashboard_title" not in self._properties:
+            return
+        assert self._model is not None
+        new_title = self._properties["dashboard_title"]
+        if new_title == self._model.dashboard_title:
+            return
+        try:
+            validate_dashboard_title(new_title)
+        except ValidationError as ex:
+            exceptions.append(
+                ValidationError(ex.messages, field_name="dashboard_title")
+            )
 
     def _validate_limits(self, exceptions: list[ValidationError]) -> None:
         # Partial writers (filters, customizations, colours) send no json_metadata.
