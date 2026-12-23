@@ -37,7 +37,7 @@ jobs:
       actions: read
       pull-requests: read
     outputs:
-      python: ${{ steps.check.outputs.python }}
+      python-app: ${{ steps.check.outputs.python-app }}
       semantic-layers: ${{ steps.check.outputs.semantic-layers }}
     steps:
       - name: Checkout
@@ -102,10 +102,11 @@ jobs:
         if: always()
         run: docker rm --force semantic-cache-sentinel || true
 
-  # test-mysql, test-postgres and test-sqlite each report a required
-  # context by their own name; a job skipped by its `if:` still reports it,
+  # test-mysql, test-postgres (as `test-postgres-required`) and test-sqlite
+  # each report a required context; a job skipped by its `if:` still reports it,
   # and GitHub counts a skipped check as passing. The change detector writes
-  # `python=true` only when Python files changed (nothing otherwise), so the
+  # `python-app=true` only when Python files other than unit tests and
+  # translation catalogs changed (nothing otherwise), so the
   # gate runs the tests on `true`, and also when `changes` itself failed: a
   # broken detector runs the suites rather than letting the required checks
   # pass unseen.
@@ -115,7 +116,7 @@ jobs:
       ${{
         !cancelled() &&
         (needs.changes.result == 'failure' ||
-         needs.changes.outputs.python == 'true')
+         needs.changes.outputs.python-app == 'true')
       }}
     runs-on: ubuntu-26.04
     timeout-minutes: 45
@@ -224,7 +225,7 @@ jobs:
       ${{
         !cancelled() &&
         (needs.changes.result == 'failure' ||
-         needs.changes.outputs.python == 'true')
+         needs.changes.outputs.python-app == 'true')
       }}
     runs-on: ubuntu-26.04
     timeout-minutes: 45
@@ -302,7 +303,7 @@ jobs:
       ${{
         !cancelled() &&
         (needs.changes.result == 'failure' ||
-         needs.changes.outputs.python == 'true')
+         needs.changes.outputs.python-app == 'true')
       }}
     runs-on: ubuntu-26.04
     timeout-minutes: 45
