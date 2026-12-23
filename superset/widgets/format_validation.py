@@ -24,7 +24,7 @@ from __future__ import annotations
 
 import inspect
 import re
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 from typing import Any, TYPE_CHECKING
 
@@ -61,6 +61,8 @@ MISSING = object()
 TEMPLATE_HELPERS = frozenset({"formatNumber", "formatDate", "default"})
 BUILTIN_HELPERS = frozenset({"if", "unless", "each", "with", "lookup", "log"})
 HELPER_NAME = re.compile(r"[A-Za-z_][\w-]*")
+# What separates the tokens of an expression; without one there are no arguments.
+ARGUMENT_SEPARATOR = re.compile(r"[\s()\"']")
 NAMED_ARGUMENT = re.compile(r"[^=\s]+=")
 # Text a template draws as written that only means something elsewhere: an
 # HTML line break, or a placeholder of ECharts' own template strings.
@@ -162,26 +164,33 @@ def _segments(source: str) -> Iterator[tuple[int, int, str | None]]:
         cursor = end
 
 
-def template_expressions(source: str) -> Iterator[tuple[int, str]]:
-    """Each expression's start and body, skipping comments and raw blocks."""
-    for start, _, body in _segments(source):
-        if body is not None:
-            yield start, body
+Expression = tuple[int, str]
 
 
-def literal_text(source: str) -> Iterator[str]:
-    """The runs of text a template draws as written, between its expressions.
+def _scan(source: str) -> tuple[list[Expression], list[str]]:
+    """A template's expressions, each as its start and body, and the runs of
+    text it draws as written between them, from one scan.
 
     Comments draw nothing, and raw blocks are literal on purpose, so neither
     is part of a run.
     """
+    expressions: list[Expression] = []
+    text: list[str] = []
     run = 0
-    for start, end, _ in _segments(source):
-        yield source[run:start]
+    for start, end, body in _segments(source):
+        text.append(source[run:start])
         if end < 0:
-            return
+            return expressions, text
         run = end
-    yield source[run:]
+        if body is not None:
+            expressions.append((start, body))
+    text.append(source[run:])
+    return expressions, text
+
+
+def template_expressions(source: str) -> list[Expression]:
+    """Each expression's start and body, skipping comments and raw blocks."""
+    return _scan(source)[0]
 
 
 def markdown_arguments(source: str) -> Iterator[FormatArgument]:
@@ -222,9 +231,11 @@ def _after_argument(tokens: list[str], cursor: int) -> int:
     return cursor
 
 
-def format_arguments(source: str) -> Iterator[FormatArgument]:
+def format_arguments(expressions: Iterable[Expression]) -> Iterator[FormatArgument]:
     """Yield literal format arguments without interpreting comments or expressions."""
-    for start, body in template_expressions(source):
+    for start, body in expressions:
+        if "formatNumber" not in body and "formatDate" not in body:
+            continue
         tokens = TOKEN.findall(body.strip().strip("~"))
         for index, token in enumerate(tokens):
             if token not in {"formatNumber", "formatDate"}:
@@ -283,10 +294,14 @@ def _calls(tokens: list[str], start: int) -> Iterator[HelperCall]:
         yield HelperCall(name, params[0], tuple(named), start)
 
 
-def helper_calls(source: str) -> Iterator[HelperCall]:
-    """Every call a template makes, nested subexpressions included."""
-    for start, body in template_expressions(source):
-        tokens = TOKEN.findall(body.strip().strip("~"))
+def helper_calls(expressions: Iterable[Expression]) -> Iterator[HelperCall]:
+    """Every call a template makes that passes arguments, nested ones included."""
+    for start, body in expressions:
+        body = body.strip().strip("~")
+        # A single token passes nothing; most expressions are one field read.
+        if not ARGUMENT_SEPARATOR.search(body):
+            continue
+        tokens = TOKEN.findall(body)
         if tokens[:1] == ["else"]:
             tokens = tokens[1:]
         if not tokens or tokens[0][:1] in {"/", ">", "*"}:
@@ -298,10 +313,10 @@ def helper_calls(source: str) -> Iterator[HelperCall]:
         yield from _calls(tokens, start)
 
 
-def unknown_helpers(source: str) -> list[str]:
+def unknown_helpers(calls: Iterable[HelperCall]) -> list[str]:
     """Helpers a template calls with arguments that the renderer does not have."""
     names: list[str] = []
-    for call in helper_calls(source):
+    for call in calls:
         if (
             (call.params or call.named)
             and call.name != "this"
@@ -313,10 +328,10 @@ def unknown_helpers(source: str) -> list[str]:
     return names
 
 
-def ignored_arguments(source: str) -> list[tuple[HelperCall, str]]:
+def ignored_arguments(calls: Iterable[HelperCall]) -> list[tuple[HelperCall, str]]:
     """Calls to registered helpers passing arguments those helpers never read."""
     found: list[tuple[HelperCall, str]] = []
-    for call in helper_calls(source):
+    for call in calls:
         if call.name not in HELPER_ARGUMENTS:
             continue
         if call.named:
@@ -361,11 +376,13 @@ def _error(path: tuple[str | int, ...], message: str) -> InitErrorDetails:
     return {"type": PydanticCustomError("widget_format", message), "loc": path}
 
 
-def _format_errors(source: str) -> list[str]:
+def _format_errors(
+    expressions: list[Expression], calls: list[HelperCall]
+) -> list[str]:
     """Malformed literal formats, then arguments helpers ignore, one per expression."""
     messages: list[str] = []
     refused: set[int] = set()
-    for argument in format_arguments(source):
+    for argument in format_arguments(expressions):
         spec = argument.format
         if argument.helper == "formatNumber" and not is_valid_d3_format(spec):
             refused.add(argument.start)
@@ -382,7 +399,7 @@ def _format_errors(source: str) -> list[str]:
                 "a registered named format such as 'smart_date'. "
                 "Put constant text outside formatDate."
             )
-    for call, ignored in ignored_arguments(source):
+    for call, ignored in ignored_arguments(calls):
         if call.start in refused:
             continue
         refused.add(call.start)
@@ -401,15 +418,18 @@ def _format_errors(source: str) -> list[str]:
 
 def template_errors(source: str) -> list[str]:
     """Why a template would not draw as its author wrote it, if it would not."""
+    # One scan feeds every check: templates can be large, and writes run this.
+    expressions, runs = _scan(source)
+    calls = list(helper_calls(expressions))
     messages = [
         f"Unknown template helper {name!r}: a template can call "
         "formatNumber, formatDate and default, and the Handlebars "
         "built-ins (if, unless, each, with, lookup). Any other "
         "helper draws its error instead of the value. To scale a "
         "number, use a d3 format such as '$,.3s' ($1.23M)."
-        for name in unknown_helpers(source)
+        for name in unknown_helpers(calls)
     ]
-    text = list(literal_text(source))
+    text = [run for run in runs if run]
     if found := next((m[0] for run in text for m in LINE_BREAK.finditer(run)), None):
         messages.append(
             f"{found} is HTML, but templates are drawn as plain text, so it "
@@ -424,15 +444,13 @@ def template_errors(source: str) -> list[str]:
             "{{name}} for {b}, {{value}} for {c} or {value}, and {{percent}} "
             "for {d}."
         )
-    if any(
-        source[start - 2 : start] == "$$" for start, _ in template_expressions(source)
-    ):
+    if any(source[start - 2 : start] == "$$" for start, _ in expressions):
         messages.append(
             "'$$' before a {{...}} value draws two dollar signs "
             "($$10M): write one '$', or use a currency format such as "
             "'$,.3s' with no literal dollar."
         )
-    return messages + _format_errors(source)
+    return messages + _format_errors(expressions, calls)
 
 
 def validate_template_formats(
@@ -526,7 +544,7 @@ def format_warnings(widget_type: str | None, props: dict[str, Any]) -> list[str]
     for path, source in templates:
         if any(
             _has_currency(arg.format) and source[arg.start - 1 : arg.start] == "$"
-            for arg in format_arguments(source)
+            for arg in format_arguments(template_expressions(source))
             if arg.helper == "formatNumber"
         ):
             location = "/props/" + "/".join(
