@@ -1232,10 +1232,8 @@ def test_csv_reader_pyarrow_feature_flag():
                 file = FileStorage(io.StringIO("col1\nval1"))
                 CSVReader._read_csv(file, clean_kwargs)
 
-                # Verify feature flag was checked
                 mock_flag.assert_called_with("CSV_UPLOAD_PYARROW_ENGINE")
 
-                # Verify engine selection method was called
                 mock_engine_select.assert_called_once()
 
                 # Verify pyarrow engine was selected
@@ -1259,7 +1257,6 @@ def test_csv_reader_pyarrow_feature_flag():
             file = FileStorage(io.StringIO("col1\nval1"))
             CSVReader._read_csv(file, clean_kwargs)
 
-            # Verify feature flag was checked
             mock_flag.assert_called_with("CSV_UPLOAD_PYARROW_ENGINE")
 
             # Verify c engine was selected when flag is disabled
