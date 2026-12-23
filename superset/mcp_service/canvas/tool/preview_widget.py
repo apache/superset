@@ -262,35 +262,47 @@ def _preview_widget_unbounded(
     }
     node = definition["nodes"].get(placement_id)
     if node is None:
-        return {
-            **result,
-            "error": f"No placement {placement_id!r} on this canvas",
-            "error_type": "CanvasPlacementNotFoundError",
-        }, None, []
+        return (
+            {
+                **result,
+                "error": f"No placement {placement_id!r} on this canvas",
+                "error_type": "CanvasPlacementNotFoundError",
+            },
+            None,
+            [],
+        )
     widget_type = node.get("widgetType")
     props = node.get("props") or {}
     if widget_id := node.get("widgetId"):
         widget = source.resolver.widgets({widget_id}).get(widget_id)
         if widget is None:
-            return {
-                **result,
-                "error": f"The widget {placement_id!r} holds no longer exists",
-                "error_type": "WidgetNotFoundError",
-            }, None, []
+            return (
+                {
+                    **result,
+                    "error": f"The widget {placement_id!r} holds no longer exists",
+                    "error_type": "WidgetNotFoundError",
+                },
+                None,
+                [],
+            )
         widget_type, props = widget.widget_type, widget.props
     result.update(placement_id=placement_id, widget_type=widget_type)
     advisory = format_warnings(widget_type, props)
     if widget_type == "echarts" and (
         found := javascript_functions(props.get("echartsOptions"))
     ):
-        return {
-            **result,
-            "error": (
-                f"echartsOptions.{found[0]} is a JavaScript function, which a "
-                f"JSON option cannot carry; {FUNCTION_ALTERNATIVES}"
-            ),
-            "error_type": "WidgetContentError",
-        }, None, advisory
+        return (
+            {
+                **result,
+                "error": (
+                    f"echartsOptions.{found[0]} is a JavaScript function, which a "
+                    f"JSON option cannot carry; {FUNCTION_ALTERNATIVES}"
+                ),
+                "error_type": "WidgetContentError",
+            },
+            None,
+            advisory,
+        )
     try:
         rows = _with_rows(result, props, runtime_filters)
     except Exception as ex:  # pylint: disable=broad-except

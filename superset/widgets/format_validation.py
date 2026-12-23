@@ -230,10 +230,10 @@ def _closing_parentheses(tokens: list[str]) -> dict[int, int]:
     """Where each ``(`` token's subexpression ends: the index of its ``)``."""
     closing: dict[int, int] = {}
     open_at: list[int] = []
-    for index, token in enumerate(tokens):
-        if token == "(":
+    for index, part in enumerate(tokens):
+        if part == "(":
             open_at.append(index)
-        elif token == ")" and open_at:
+        elif part == ")" and open_at:
             closing[open_at.pop()] = index
     return closing
 
@@ -392,9 +392,7 @@ def _error(path: tuple[str | int, ...], message: str) -> InitErrorDetails:
     return {"type": PydanticCustomError("widget_format", message), "loc": path}
 
 
-def _format_errors(
-    expressions: list[Expression], calls: list[HelperCall]
-) -> list[str]:
+def _format_errors(expressions: list[Expression], calls: list[HelperCall]) -> list[str]:
     """Malformed literal formats, then arguments helpers ignore, one per expression."""
     messages: list[str] = []
     refused: set[int] = set()
