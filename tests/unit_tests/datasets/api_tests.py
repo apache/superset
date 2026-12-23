@@ -800,7 +800,7 @@ def test_refresh_dataset_logs_warning_on_transient_connection_error(
     full_api_access: None,
     mocker: MockerFixture,
 ) -> None:
-    """SUPERSET-PYTHON-1DZ8: a dropped metadata-DB connection during refresh
+    """A dropped metadata-DB connection during refresh
     should still answer 422 (unchanged), but must log at warning, not error,
     so a transient infra blip doesn't read as an unhandled bug in Sentry.
     """
