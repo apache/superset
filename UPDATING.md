@@ -136,7 +136,9 @@ assists people when migrating to a new version.
   autocommit on, so turn off any client setting that opens a transaction
   automatically. If the metadata tables aren't on the default `search_path`,
   use the schema-qualified name the check prints in the `DROP`, and
-  `ON <schema>.ab_user` in the `CREATE`.
+  `ON <schema>.ab_user` in the `CREATE`. A manual `CREATE INDEX CONCURRENTLY`
+  that is cancelled or fails leaves a new INVALID index, so start again from
+  the `DROP`.
 - Import failures on the chart, dataset, database and saved-query
   `/api/v1/*/import/` endpoints, and for annotation layers imported as part of
   one of those bundles, are reported the way dashboard imports have been since
@@ -186,7 +188,10 @@ assists people when migrating to a new version.
   `self` itself, so `{{ self }}` does not render the param). `extra_cache_keys`,
   `removed_filters` and `applied_filters` are still keyword arguments of
   `BaseTemplateProcessor.__init__`, so template params with those names are not
-  exposed as template variables. Code that calls these by keyword
+  exposed as template variables. A template param named after a built-in macro
+  (such as `url_param` or `filter_values`), or after the engine's own namespace
+  on Presto, Hive, Spark and Trino (`presto`, `hive`, `spark`, `trino`), is
+  hidden by that macro: the name renders the macro, not the param. Code that calls these by keyword
   (`get_template_processor(database=db, table=t)`) should pass the arguments
   positionally (`get_template_processor(db, t)`). Custom template processors
   (set through `CUSTOM_TEMPLATE_PROCESSORS`) are now constructed positionally,

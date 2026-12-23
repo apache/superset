@@ -1822,8 +1822,11 @@ def get_template_processor(
     argument with one of those names is a template variable (a dataset's
     template params can be named ``database`` or ``table``, for example). The
     exceptions are the names in ``RESERVED_TEMPLATE_PARAM_NAMES``, which the
-    processor takes as its own keyword arguments. The processor class is called
-    as ``template_processor(database, query, table, **kwargs)``; note that
+    processor takes as its own keyword arguments. A template variable named
+    after a built-in macro (such as ``url_param`` or ``filter_values``), or
+    after the engine's own namespace on Presto, Hive, Spark and Trino, is hidden
+    by that macro. The processor class is called as
+    ``template_processor(database, query, table, **kwargs)``; note that
     ``query`` comes before ``table`` there, unlike in this function.
     """
     if feature_flag_manager.is_feature_enabled("ENABLE_TEMPLATE_PROCESSING"):

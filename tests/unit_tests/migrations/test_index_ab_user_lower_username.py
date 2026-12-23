@@ -185,6 +185,9 @@ def test_postgres_upgrade_builds_index_concurrently(mocker: MockerFixture) -> No
 
     migration.upgrade()
 
+    # CONCURRENTLY cannot run inside a transaction, so the build has to be
+    # inside the autocommit block.
+    op.get_context.return_value.autocommit_block.assert_called_once()
     op.execute.assert_called_once_with(
         f"CREATE INDEX CONCURRENTLY IF NOT EXISTS {migration.INDEX_NAME} "
         f"ON {migration.TABLE_NAME} (lower(username))"
