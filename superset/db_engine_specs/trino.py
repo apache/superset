@@ -971,13 +971,14 @@ class TrinoEngineSpec(BasicParametersMixin, PrestoBaseEngineSpec):
             base_cols = super().get_columns(inspector, table, options)
         except RecursionError:
             # The dialect parses each type recursively, so one deeply nested type
-            # fails the whole table. `SHOW COLUMNS` keeps ROWs as opaque columns.
+            # fails the whole table. List the columns with `SHOW COLUMNS` instead,
+            # keeping ROWs opaque even when `PRESTO_EXPAND_DATA` is on.
             logger.warning(
                 "A column type in %s is nested too deeply to parse; "
                 "listing its columns without expanding ROWs",
                 table,
             )
-            base_cols = super().get_columns(inspector, table, options)
+            base_cols = cls._get_columns_from_show(inspector, table, expand=False)
 
         if not (options or {}).get("expand_rows"):
             return base_cols

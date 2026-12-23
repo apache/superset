@@ -2390,18 +2390,25 @@ def test_expand_columns_survives_rows_nested_beyond_recursion_limit() -> None:
     assert isinstance(expanded[-1]["type"], datatype.ROW)
 
 
+@pytest.mark.parametrize("expand_data", [False, True])
 @pytest.mark.parametrize("options", [None, {"expand_rows": True}])
 def test_get_columns_survives_type_too_deep_for_the_dialect_parser(
-    mocker: MockerFixture, options: dict[str, Any] | None
+    mocker: MockerFixture, options: dict[str, Any] | None, expand_data: bool
 ) -> None:
     """
     The Trino dialect parses each type recursively, so a ROW nested beyond the
     recursion limit raises ``RecursionError`` in ``inspector.get_columns``. The
-    columns then come from ``SHOW COLUMNS``, with that ROW left unexpanded.
+    columns then come from ``SHOW COLUMNS``, with that ROW left unexpanded
+    whether or not ``PRESTO_EXPAND_DATA`` is on.
     """
     import sys
 
     from superset.db_engine_specs.trino import TrinoEngineSpec
+
+    mocker.patch(
+        "superset.db_engine_specs.presto.is_feature_enabled",
+        side_effect=lambda flag: flag == "PRESTO_EXPAND_DATA" and expand_data,
+    )
 
     depth = sys.getrecursionlimit() + 100
     deep_type = "row(a " * depth + "varchar" + ")" * depth
