@@ -343,6 +343,13 @@ def test_json_int_dttm_ser():
             {"($.d).e.b": "one", "$.d.(f.b)": "two"},
             {"d": {"e": {"b": "one"}, "f": {"b": "two"}}},
         ),
+        # Only the backticked operators are refused: fields simply named
+        # ``parent`` or ``this`` are set like any other field.
+        (
+            {"parent": "XXXXXXXXXX", "d": {"this": "XXXXXXXXXX"}},
+            {"$.parent": "one", "$.d.this": "two"},
+            {"parent": "one", "d": {"this": "two"}},
+        ),
     ],
 )
 def test_set_masked_fields(

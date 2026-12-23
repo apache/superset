@@ -30,7 +30,7 @@ assists people when migrating to a new version.
   key with any other step is no longer accepted: a wildcard (`$.*`, `$.a[*]`),
   a descendant step (`$..secret`), a slice (`$.a[0:2].b`), several names or
   positions in one step (`$.a,b`, `$.a[0,1].b`), a union (`$.a|b`), a `where`
-  clause (`$.a where $.b`), the `this` and `parent` steps, or the root after
+  clause (`$.a where $.b`), the `` `this` `` and `` `parent` `` operators, or the root after
   the start of the key (`$.a.$.b`). A field named exactly `*` can't be set
   through a key either, however it is quoted (`$."*"`). That file fails with a
   validation error on `encrypted_extra_secrets` instead of the value being

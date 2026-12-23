@@ -47,7 +47,7 @@ object mapping each database file name to an object of JSONPath and value pairs,
 `{"databases/my_db.yaml": {"$.credentials_info.private_key": "<value>"}}`. Each JSONPath names
 one field, using only field names and single list positions (`$.a.b`, `$.a[0].b`): wildcards
 (`*`), descendant steps (`..`), slices (`[0:2]`), unions (`a|b`), steps with several names or
-positions (`a,b`, `[0,1]`), `where` clauses, the `this` and `parent` steps and a `$` after the
+positions (`a,b`, `[0,1]`), `where` clauses, the `` `this` `` and `` `parent` `` operators and a `$` after the
 start of the path are not accepted, and neither is a field named exactly `*`. If a masked secret
 is not provided, the import fails with a `Must provide value for masked_encrypted_extra field`
 error naming the field.
