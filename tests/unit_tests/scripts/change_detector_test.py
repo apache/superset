@@ -1573,6 +1573,15 @@ def test_catalog_unit_tests_cover_every_test_that_reads_a_catalog() -> None:
     )
 
 
+def test_babel_extract_has_time_for_the_catalog_unit_tests() -> None:
+    """babel-extract is a required check. The catalog unit tests are a few
+    hundred serial tests on top of a job that took about as long without
+    them, so the 10 minutes it had before they were added is too tight."""
+    job = _workflow("superset-translations.yml")["jobs"]["babel-extract"]
+    assert any(step.get("name") == "Catalog unit tests" for step in job["steps"])
+    assert job["timeout-minutes"] >= 15
+
+
 APP_SUITE_WORKFLOWS = [
     "superset-python-integrationtest.yml",
     "superset-e2e.yml",

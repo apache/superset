@@ -76,7 +76,8 @@ jobs:
   # branch protection for every PR until .asf.yaml is updated to match.
   babel-extract:
     runs-on: ubuntu-26.04
-    timeout-minutes: 10
+    # Room for the Catalog unit tests step on a catalog-only change.
+    timeout-minutes: 15
     permissions:
       contents: read
       actions: read
