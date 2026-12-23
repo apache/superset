@@ -109,6 +109,9 @@ jobs:
         # the expensive build step.
         run: |
           yarn lint:docs-links
+      - name: Test docs scripts
+        run: |
+          node --test scripts/*.test.mjs
       - name: yarn typecheck
         run: |
           yarn typecheck
