@@ -328,13 +328,8 @@ def remove_chart_from_dashboard(  # noqa: C901 — complexity is structural (lay
             command = UpdateDashboardCommand(request.dashboard_id, update_data)
             updated_dashboard = command.run()
 
-        # Re-fetch the dashboard with eager-loaded relationships to avoid
-        # "Instance is not bound to a Session" errors when serializing
-        # chart tags.  The preceding command.run() commit may
-        # invalidate the session in multi-tenant environments; on failure,
-        # return a minimal response using only scalar attributes that are
-        # already loaded — relationship fields (tags, slices) would
-        # trigger lazy-loading on the same dead session.
+        # Return scalar fields if the re-fetch fails with a database error.
+        # See docs/decisions/mcp-post-commit-responses.md.
         from sqlalchemy.orm import subqueryload
 
         from superset.daos.dashboard import DashboardDAO

@@ -403,12 +403,14 @@ def safe_error(
             # semantic query.
             if code not in _SAFE_CODES and required:
                 message = str(GENERIC_ERROR_MESSAGE)
-            return SafeError(code=code, message=_bounded(message))
+            return SafeError(code=code, message=bounded_message(message))
     error = sanitize_superset_error(_superset_error(exc), required=required)
-    return SafeError(code=error.error_type.value, message=_bounded(str(error.message)))
+    return SafeError(
+        code=error.error_type.value, message=bounded_message(str(error.message))
+    )
 
 
-def _bounded(text: str) -> str:
+def bounded_message(text: str) -> str:
     """Cut ``text`` to ``MAX_MESSAGE_BYTES`` UTF-8 bytes."""
     encoded = text.encode("utf-8", errors="replace")
     if len(encoded) <= MAX_MESSAGE_BYTES:

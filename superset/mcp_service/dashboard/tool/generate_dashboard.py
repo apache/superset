@@ -490,13 +490,8 @@ def generate_dashboard(  # noqa: C901
             f"{get_superset_base_url()}/dashboard/{dashboard.slug or dashboard.id}/"
         )
 
-        # Re-fetch with eager-loaded relationships for serialization.
-        # The preceding commit may invalidate the session in multi-tenant
-        # environments, causing "Can't reconnect until invalid transaction
-        # is rolled back".  Wrap the DAO re-fetch in try/except; on failure,
-        # return a minimal response using only scalar attributes that are
-        # already loaded — relationship fields (editors, tags, slices) would
-        # trigger lazy-loading on the same dead session.
+        # Return scalar fields if the re-fetch fails with a database error.
+        # See docs/decisions/mcp-post-commit-responses.md.
         from superset.daos.dashboard import DashboardDAO
 
         try:

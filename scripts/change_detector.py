@@ -53,14 +53,39 @@ RETRYABLE_STATUS_CODES: frozenset[int] = frozenset({429})
 # of the repository's workflow runs share. The GitHub API is only the fallback.
 GIT_TIMEOUT_SECONDS: int = 120
 
+# Translation catalogs under superset/translations/. The app never reads
+# them from the repository (images compile the .mo files at build time), and
+# the Translations workflow checks them on their own, so a change touching
+# only catalogs leaves the "python" and "python-app" groups alone. Only .po
+# and .pot files are committed; .mo is listed so a compiled catalog that does
+# get committed is treated the same way.
+TRANSLATION_CATALOGS = r"translations/.+\.(po|pot|mo)$"
+
+# Modules under tests/unit_tests/ that the integration suites import. They
+# stay in "python-app" so a change to one still runs the suites that use it;
+# test_python_app_covers_unit_test_modules_the_app_suites_import keeps this
+# list in step with the imports.
+UNIT_TEST_MODULES_SHARED_WITH_APP_SUITES = [
+    r"^tests/unit_tests/__init__\.py$",
+    r"^tests/unit_tests/fixtures/",
+    r"^tests/unit_tests/annotation_layers/(__init__|fixtures)\.py$",
+    r"^tests/unit_tests/commands/(__init__|report/__init__)\.py$",
+    r"^tests/unit_tests/commands/report/execution_claim_test\.py$",
+    r"^tests/unit_tests/semantic_layers/conftest\.py$",
+]
+
 # Define patterns for each group of files you're interested in
 PATTERNS = {
     "python": [
         r"^\.github/workflows/.*python",
         r"^\.github/workflows/frontend-bundle-size-nightly\.yml$",
+        # tests/unit_tests/scripts/change_detector_test.py reads these
+        # workflows to pin their gates, so a change to one runs Python-Unit. They
+        # land in "python-app" too, so it also starts the app suites.
+        r"^\.github/workflows/superset-(translations|e2e|app-cli)\.yml$",
         r"^docker-compose-image-tag\.yml$",
         r"^tests/",
-        r"^superset/",
+        rf"^superset/(?!{TRANSLATION_CATALOGS})",
         r"^superset-core/",
         r"^scripts/",
         r"^setup\.py",
@@ -140,6 +165,13 @@ PATTERNS = {
         r"^tests/integration_tests/fixtures/",
         r"^tests/integration_tests/databases/api_tests\.py$",
         r"^tests/integration_tests/db_engine_specs/hive_tests\.py$",
+    ],
+    # The Translations workflow's catalog checks (babel-extract, and the
+    # frontend language-pack build, which reads the .po files).
+    "translations": [
+        r"^superset/translations/",
+        r"^scripts/translations/",
+        r"^\.github/workflows/superset-translations\.yml$",
     ],
     "docker": [
         r"^Dockerfile$",
@@ -256,6 +288,15 @@ PATTERNS = {
         r"^superset-frontend/packages/superset-ui-core/src/connection/",
     ],
 }
+# What the app-level suites (Integration, E2E, App CLI) need: "python" minus
+# unit tests, which only the Python-Unit workflow runs. Shared test support
+# (tests/conftest.py, tests/common/, tests/fixtures/, tests/example_data/,
+# tests/integration_tests/, ...) stays in, along with the unit-test modules
+# the integration suites import.
+PATTERNS["python-app"] = [
+    r"^tests/(?!unit_tests/)" if pattern == r"^tests/" else pattern
+    for pattern in PATTERNS["python"]
+] + UNIT_TEST_MODULES_SHARED_WITH_APP_SUITES
 GITHUB_TOKEN = os.environ.get("GITHUB_TOKEN")
 
 # Maps each PATTERNS group to the CodeQL language(s) its files are written
@@ -520,7 +561,9 @@ def get_push_event() -> dict[str, Any]:
         return json.load(event_file)
 
 
-def last_evaluated_sha(repo: str, sha: str, before_sha: str) -> str:
+def last_evaluated_sha(
+    repo: str, sha: str, before_sha: str, skip_failed: bool = False
+) -> str:
     """The newest commit an earlier push run of this workflow covered.
 
     Workflows that collapse queued push runs (a concurrency group without
@@ -534,9 +577,14 @@ def last_evaluated_sha(repo: str, sha: str, before_sha: str) -> str:
     running, against everything up to its head). "Not cancelled" is taken as
     "evaluated": a run that failed before its suites ran (a checkout or runner
     failure) still counts as covering its head. It shows as failed on the
-    branch, and re-running it recomputes the base.
+    branch, and re-running it recomputes the base. With `skip_failed`, only a
+    run that succeeded counts, for workflows whose output a failed run never
+    produced, such as published images. A run with no conclusion does not
+    count either: with one concurrency group per branch, an earlier push run
+    still pending is a re-run (it keeps its run id), and it has published
+    nothing yet.
 
-    Returns `EVALUATE_ALL` when every earlier run listed was cancelled, or
+    Returns `EVALUATE_ALL` when no earlier run listed counts, or
     when the API cannot answer: either way the last run that covered anything
     is out of reach, so diffing from `before_sha` could skip the replaced
     pushes for good. Falls back to `before_sha` only when there are no
@@ -563,7 +611,8 @@ def last_evaluated_sha(repo: str, sha: str, before_sha: str) -> str:
         return EVALUATE_ALL
     earlier_runs = [run for run in runs if run["id"] < int(run_id)]
     for run in earlier_runs:
-        if run.get("conclusion") == "cancelled":
+        conclusion = run.get("conclusion")
+        if conclusion == "cancelled" or (skip_failed and conclusion != "success"):
             continue
         if run["head_sha"] in (sha, before_sha):
             return before_sha
@@ -571,7 +620,8 @@ def last_evaluated_sha(repo: str, sha: str, before_sha: str) -> str:
         return run["head_sha"]
     if earlier_runs:
         print(
-            f"All {len(earlier_runs)} earlier runs were cancelled; checking everything"
+            f"None of {len(earlier_runs)} earlier runs covered anything; "
+            "checking everything"
         )
         return EVALUATE_ALL
     return before_sha
@@ -586,7 +636,12 @@ def push_changed_files(repo: str, sha: str) -> Optional[List[str]]:
         and before_sha != ZERO_SHA
         and os.getenv("CHANGE_DETECTOR_SINCE_LAST_RUN") == "true"
     ):
-        before_sha = last_evaluated_sha(repo, sha, before_sha)
+        before_sha = last_evaluated_sha(
+            repo,
+            sha,
+            before_sha,
+            skip_failed=os.getenv("CHANGE_DETECTOR_SKIP_FAILED_RUNS") == "true",
+        )
     if before_sha == EVALUATE_ALL:
         # No earlier run in reach covered anything, so the replaced pushes
         # can't be diffed: every group is changed.

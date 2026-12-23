@@ -52,14 +52,14 @@ jobs:
           since-last-run: true
 
       - name: Setup Node.js
-        if: steps.check.outputs.frontend
+        if: steps.check.outputs.frontend == 'true' || steps.check.outputs.translations == 'true'
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: "./superset-frontend/.nvmrc"
           cache: "npm"
           cache-dependency-path: "superset-frontend/package-lock.json"
       - name: Install dependencies
-        if: steps.check.outputs.frontend
+        if: steps.check.outputs.frontend == 'true' || steps.check.outputs.translations == 'true'
         # cached-dependencies is a git submodule (not a plain directory), and
         # the $/ self-repository syntax resolves action files directly from
         # the repository without performing a real (submodule-aware)
@@ -69,8 +69,9 @@ jobs:
         uses: ./.github/actions/cached-dependencies # zizmor: ignore[self-repository] - $/ cannot resolve an action that lives in a submodule; ./ is required here
         with:
           run: npm-install
+      # po2json reads the .po catalogs, so a catalog-only change runs it too.
       - name: lint
-        if: steps.check.outputs.frontend
+        if: steps.check.outputs.frontend == 'true' || steps.check.outputs.translations == 'true'
         working-directory: ./superset-frontend
         run: |
           npm run build-translation
@@ -79,7 +80,8 @@ jobs:
   # branch protection for every PR until .asf.yaml is updated to match.
   babel-extract:
     runs-on: ubuntu-26.04
-    timeout-minutes: 10
+    # Room for the Catalog unit tests step on a catalog-only change.
+    timeout-minutes: 15
     permissions:
       contents: read
       actions: read
@@ -100,7 +102,7 @@ jobs:
           since-last-run: true
 
       - name: Setup Python
-        if: steps.check.outputs.python == 'true' || steps.check.outputs.frontend == 'true'
+        if: steps.check.outputs.python == 'true' || steps.check.outputs.frontend == 'true' || steps.check.outputs.translations == 'true'
         uses: $/.github/actions/setup-backend/
 
       # Guards superset/translations/messages.pot itself: a source string can
@@ -111,7 +113,7 @@ jobs:
       # sides of its own comparison and never looks at whether the committed
       # template matches source.
       - name: Check messages.pot matches a fresh extraction
-        if: steps.check.outputs.python == 'true' || steps.check.outputs.frontend == 'true'
+        if: steps.check.outputs.python == 'true' || steps.check.outputs.frontend == 'true' || steps.check.outputs.translations == 'true'
         run: python scripts/translations/check_pot_drift.py
 
       # The do-not-translate registry is only advisory on its own: the stamped
@@ -119,22 +121,36 @@ jobs:
       # backfill_po.py only honours the registry for entries it generates. This
       # keeps a catalog from translating a machine-read token.
       - name: Check the do-not-translate registry is respected
-        if: steps.check.outputs.python == 'true' || steps.check.outputs.frontend == 'true'
+        if: steps.check.outputs.python == 'true' || steps.check.outputs.frontend == 'true' || steps.check.outputs.translations == 'true'
         run: python scripts/translations/check_do_not_translate.py
 
       - name: Install gettext tools
-        if: steps.check.outputs.python == 'true' || steps.check.outputs.frontend == 'true'
+        if: steps.check.outputs.python == 'true' || steps.check.outputs.frontend == 'true' || steps.check.outputs.translations == 'true'
         uses: awalsh128/cache-apt-pkgs-action@9b0ebd2696a96af6cadc7d8863f1facc97353a82 # v2.0.4
         with:
           packages: gettext
           version: 1.0
+
+      # Python-Unit carries the tests that read the committed catalogs (for
+      # example tests/unit_tests/translations/sk_czech_letters_test.py), but
+      # it skips a change that touches only catalogs. Run those tests here
+      # in that case; any other Python change runs them in Python-Unit.
+      - name: Catalog unit tests
+        if: steps.check.outputs.translations == 'true' && steps.check.outputs.python != 'true'
+        env:
+          PYTHONPATH: ${{ github.workspace }}
+          SUPERSET_TESTENV: true
+          SUPERSET_SECRET_KEY: not-a-secret
+        run: |
+          python -m pytest -q -p no:cacheprovider \
+            tests/unit_tests/translations tests/unit_tests/scripts/translations
 
       # Fetch the base ref so we can compare PR-introduced regressions
       # against a fair baseline (also runs babel_update against the base
       # source) — this isolates the PR's contribution from any pre-existing
       # drift on the base branch.
       - name: Fetch base ref and create comparison worktree
-        if: steps.check.outputs.python == 'true' || steps.check.outputs.frontend == 'true'
+        if: steps.check.outputs.python == 'true' || steps.check.outputs.frontend == 'true' || steps.check.outputs.translations == 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
@@ -153,12 +169,12 @@ jobs:
       # without .po updates) shows up here as fuzzies — and will also show
       # up in the PR run, so it cancels out in the comparison.
       - name: Baseline — run babel_update against BASE source
-        if: steps.check.outputs.python == 'true' || steps.check.outputs.frontend == 'true'
+        if: steps.check.outputs.python == 'true' || steps.check.outputs.frontend == 'true' || steps.check.outputs.translations == 'true'
         working-directory: /tmp/base-worktree
         run: ./scripts/translations/babel_update.sh
 
       - name: Record baseline translation counts
-        if: steps.check.outputs.python == 'true' || steps.check.outputs.frontend == 'true'
+        if: steps.check.outputs.python == 'true' || steps.check.outputs.frontend == 'true' || steps.check.outputs.translations == 'true'
         run: |
           python scripts/translations/check_translation_regression.py \
             --count \
@@ -169,12 +185,12 @@ jobs:
       # committed .po fixes in play while the base babel_update above still
       # cancels out translation drift already present on the base branch.
       - name: Run babel_update against PR source
-        if: steps.check.outputs.python == 'true' || steps.check.outputs.frontend == 'true'
+        if: steps.check.outputs.python == 'true' || steps.check.outputs.frontend == 'true' || steps.check.outputs.translations == 'true'
         run: ./scripts/translations/babel_update.sh
 
       - name: Check for translation regression
         id: regression
-        if: steps.check.outputs.python == 'true' || steps.check.outputs.frontend == 'true'
+        if: steps.check.outputs.python == 'true' || steps.check.outputs.frontend == 'true' || steps.check.outputs.translations == 'true'
         continue-on-error: true
         run: |
           python scripts/translations/check_translation_regression.py \
