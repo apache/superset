@@ -376,7 +376,7 @@ def test_failed_first_bump_leaves_no_entry(
     db.session.rollback()  # pylint: disable=consider-using-transaction
     assert (
         db.session.query(KeyValueEntry)
-        .filter(KeyValueEntry.uuid.in_(_revocation_uuids()))
+        .filter(KeyValueEntry.__table__.c.uuid.in_(_revocation_uuids()))
         .count()
         == 0
     )

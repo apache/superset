@@ -61,17 +61,20 @@ class GetPlacementDataCommand(BaseCommand):
         self._runtime_filters = runtime_filters
         self._draft_token = draft_token
         self._version_uuid = version_uuid
-        self._binding: dict[str, Any] = {}
 
     def run(self) -> PlacementData:
         """Return rows and their display metadata from the same authorized query."""
-        self.validate()
+        binding = self._validated_binding()
         try:
-            return run_binding(self._binding, self._runtime_filters)
+            return run_binding(binding, self._runtime_filters)
         except Exception as ex:  # pylint: disable=broad-except
             raise CanvasQueryFailedError(canvas_query_error(ex)) from ex
 
     def validate(self) -> None:
+        self._validated_binding()
+
+    def _validated_binding(self) -> dict[str, Any]:
+        """Resolve the placement's data binding without storing it."""
         canvas = CanvasDAO.find_by_id_or_uuid(self._id_or_uuid)
         if canvas is None:
             raise CanvasNotFoundError()
@@ -96,4 +99,4 @@ class GetPlacementDataCommand(BaseCommand):
         binding = props.get("dataBinding")
         if not isinstance(binding, dict) or source_of(binding) is None:
             raise CanvasPlacementUnboundError()
-        self._binding = binding
+        return binding

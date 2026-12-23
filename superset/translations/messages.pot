@@ -35,6 +35,10 @@ msgstr ""
 "Generated-By: Babel 2.17.0\n"
 
 #, python-format
+msgid "Changed access to: %s"
+msgstr ""
+
+#, python-format
 msgid "Column %(column)s: invalid python_date_format for this database. Use an ISO 8601 format such as %%Y-%%m-%%d or an epoch format"
 msgstr ""
 
@@ -607,6 +611,10 @@ msgstr ""
 
 #, python-format
 msgid "%s change(s)"
+msgstr ""
+
+#, python-format
+msgid "%s change(s) no longer apply to the latest canvas and were left out: %s"
 msgstr ""
 
 #, python-format
@@ -3127,6 +3135,9 @@ msgstr ""
 msgid "Bar orientation"
 msgstr ""
 
+msgid "Bar series on a numeric x-axis use a categorical axis by default, so bars do not overflow and tick labels line up with the data. Enable to use a continuous numeric axis that preserves spacing for missing values."
+msgstr ""
+
 msgid "Base"
 msgstr ""
 
@@ -3922,6 +3933,9 @@ msgid "Chart archived: %s"
 msgstr ""
 
 msgid "Chart cache timeout"
+msgstr ""
+
+msgid "Chart changed since you opened it"
 msgstr ""
 
 msgid "Chart changes"
@@ -4859,6 +4873,9 @@ msgstr ""
 msgid "Connect database"
 msgstr ""
 
+msgid "Connect null values"
+msgstr ""
+
 msgid "Connect this database using the dynamic form instead"
 msgstr ""
 
@@ -4917,6 +4934,9 @@ msgstr ""
 msgid "Continuous"
 msgstr ""
 
+msgid "Continuous numeric axis"
+msgstr ""
+
 msgid "Contours"
 msgstr ""
 
@@ -4943,6 +4963,10 @@ msgstr ""
 
 #, python-format
 msgid "Converted %s @import rule(s) to inline CSS. Review the result before saving."
+msgstr ""
+
+#, python-format
+msgid "Converted %s @import rule(s), but the result still references external URLs, which cannot be saved: %s. Serve these files from the Superset host and reference them by relative path, or embed them as data: URIs before saving."
 msgstr ""
 
 msgid "Copied"
@@ -5556,6 +5580,9 @@ msgid "Dashboard cannot be restored because its slug is now used by another acti
 msgstr ""
 
 msgid "Dashboard cannot be unfavorited."
+msgstr ""
+
+msgid "Dashboard changed since you opened it"
 msgstr ""
 
 msgid "Dashboard chart customizations could not be updated."
@@ -6774,6 +6801,9 @@ msgstr ""
 msgid "Draw split lines for the main value axis ticks."
 msgstr ""
 
+msgid "Draw the line through missing values instead of leaving a gap"
+msgstr ""
+
 msgid "Draws a narrow box plot inside each violin to mark the median and quartiles."
 msgstr ""
 
@@ -7104,6 +7134,9 @@ msgid "Editor"
 msgstr ""
 
 msgid "Editors"
+msgstr ""
+
+msgid "Editors is a list of subjects who can alter the canvas. Searchable by name."
 msgstr ""
 
 msgid "Editors is a list of subjects who can alter the dashboard."
@@ -10018,7 +10051,7 @@ msgstr ""
 msgid "Limits of a day or longer count whole calendar days, from midnight in the server's time zone."
 msgstr ""
 
-msgid "Limits the number of cells that get retrieved. Not applied when non-additive metrics (e.g. ratios, COUNT_DISTINCT, AVG, percentiles) are present, since totals and subtotals are then computed via a database rollup query that must see every row to stay correct."
+msgid "Limits the number of cells that get retrieved. With non-additive metrics (e.g. ratios, COUNT_DISTINCT, AVG, percentiles), totals and subtotals are computed via a database rollup query over the groups kept by this limit, so they reflect those groups rather than the whole dataset."
 msgstr ""
 
 msgid "Limits the number of rows that get displayed."
@@ -10086,6 +10119,10 @@ msgid "Linked to %(parent)s by"
 msgstr ""
 
 msgid "Linked to parent by"
+msgstr ""
+
+#, python-format
+msgid "Linking dataset %(table_name)s to row level security rules %(rule_names)s requires can_write on Row Level Security. Ask a user who can manage row level security rules to run this import."
 msgstr ""
 
 #, python-format
@@ -13566,6 +13603,9 @@ msgstr ""
 msgid "Response size"
 msgstr ""
 
+msgid "Restore default values"
+msgstr ""
+
 msgid "Restore filter"
 msgstr ""
 
@@ -13636,6 +13676,9 @@ msgid "Results backend needed for asynchronous queries is not configured."
 msgstr ""
 
 msgid "Resume auto-refresh"
+msgstr ""
+
+msgid "Resume editing"
 msgstr ""
 
 msgid "Retry"
@@ -15073,6 +15116,9 @@ msgstr ""
 msgid "Share"
 msgstr ""
 
+msgid "Share canvas"
+msgstr ""
+
 msgid "Share chart by email"
 msgstr ""
 
@@ -15364,6 +15410,9 @@ msgstr ""
 
 #, python-format
 msgid "Showing %s of %s items"
+msgstr ""
+
+msgid "Showing access as it was last loaded"
 msgstr ""
 
 msgid "Shows a list of all series available at that point in time"
@@ -16486,14 +16535,23 @@ msgstr ""
 msgid "The bundle is missing a %(asset_type)s required by an imported asset. Re-export the dashboard with its dependencies from a compatible Superset version, then retry."
 msgstr ""
 
-msgid "The canvas changed since this draft started; start a new draft."
+msgid "The canvas changed since this draft started, so your changes were reapplied to the latest version. Review them, then save."
+msgstr ""
+
+msgid "The canvas changed since this draft started; rebase the draft onto it to keep its changes."
 msgstr ""
 
 msgid "The canvas changed too much since your revision; reload it."
 msgstr ""
 
+msgid "The canvas was replaced since this draft started, so all your changes were reapplied to it without checking what they overwrite. Review them, then save."
+msgstr ""
+
 #, python-format
 msgid "The canvas will be restored to %s."
+msgstr ""
+
+msgid "The canvas' current access could not be read, so this may be out of date. Reopen to try again."
 msgstr ""
 
 #, python-format
@@ -17662,6 +17720,10 @@ msgid "There was an issue cancelling the task: %s"
 msgstr ""
 
 #, python-format
+msgid "There was an issue changing access to %s: %s"
+msgstr ""
+
+#, python-format
 msgid "There was an issue creating the canvas: %s"
 msgstr ""
 
@@ -17782,6 +17844,10 @@ msgstr ""
 
 #, python-format
 msgid "There was an issue fetching your saved queries: %s"
+msgstr ""
+
+#, python-format
+msgid "There was an issue loading access for %s: %s"
 msgstr ""
 
 #, python-format
@@ -18429,12 +18495,18 @@ msgstr ""
 msgid "This visualization type is not supported."
 msgstr ""
 
+msgid "This was saved after the version history loaded, so the restore was cancelled to keep that save. Reopen or refresh the version history to see the latest version, then choose the version to restore again."
+msgstr ""
+
 msgid "This was triggered by:"
 msgid_plural "This may be triggered by:"
 msgstr[0] ""
 msgstr[1] ""
 
 msgid "This widget is unavailable"
+msgstr ""
+
+msgid "This widget names no chart."
 msgstr ""
 
 msgid "This widget's data couldn't be loaded."
@@ -19100,6 +19172,9 @@ msgstr ""
 
 #, python-format
 msgid "Unable to connect to database \"%(database)s\"."
+msgstr ""
+
+msgid "Unable to connect to the metadata database."
 msgstr ""
 
 msgid "Unable to connect. Verify that the following roles are set on the service account: \"BigQuery Data Viewer\", \"BigQuery Metadata Viewer\", \"BigQuery Job User\" and the following permissions are set \"bigquery.readsessions.create\", \"bigquery.readsessions.getData\""
@@ -19826,6 +19901,9 @@ msgstr ""
 msgid "Viewers cannot be added while the ENABLE_VIEWERS feature flag is disabled"
 msgstr ""
 
+msgid "Viewers is a list of subjects who can view the canvas. Editors and admins can always view it."
+msgstr ""
+
 msgid "Viewers is a list of subjects who can view the dashboard. If no viewers are defined, the dashboard is accessible to all users with appropriate datasource permissions."
 msgstr ""
 
@@ -20301,7 +20379,7 @@ msgstr ""
 msgid "Widget parameters are invalid."
 msgstr ""
 
-msgid "Widgets this draft changes were changed since; start a new draft."
+msgid "Widgets this draft changes were saved since; rebase the draft onto the canvas to keep its other changes."
 msgstr ""
 
 msgid "Widgets you changed say this about what they ask of viewers."
@@ -20503,6 +20581,9 @@ msgid "Yes, overwrite changes"
 msgstr ""
 
 msgid "You"
+msgstr ""
+
+msgid "You already had unsaved changes to this canvas, so they were reopened. Discard them to start over."
 msgstr ""
 
 #, python-format
@@ -20730,6 +20811,9 @@ msgstr ""
 msgid "You have unsaved changes"
 msgstr ""
 
+msgid "You have unsaved changes to this canvas."
+msgstr ""
+
 msgid "You have unsaved changes."
 msgstr ""
 
@@ -20828,6 +20912,9 @@ msgid "Your admin's limit (%(global)s) is stricter than %(level)s, so %(global)s
 msgstr ""
 
 msgid "Your canvas is empty"
+msgstr ""
+
+msgid "Your changes could not be reapplied to the latest canvas."
 msgstr ""
 
 msgid "Your changes were accepted but are not live yet."
@@ -21028,6 +21115,18 @@ msgstr ""
 msgid "a few seconds"
 msgstr ""
 
+msgid "a move"
+msgstr ""
+
+msgid "a new widget"
+msgstr ""
+
+msgid "a removal"
+msgstr ""
+
+msgid "a resize"
+msgstr ""
+
 msgid "aggregate"
 msgstr ""
 
@@ -21047,6 +21146,9 @@ msgid "all"
 msgstr ""
 
 msgid "also copy (duplicate) charts"
+msgstr ""
+
+msgid "an edit"
 msgstr ""
 
 msgid "ancestor"
