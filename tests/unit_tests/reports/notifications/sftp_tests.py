@@ -761,6 +761,21 @@ def test_send_moves_on_when_the_deadline_cuts_the_connection(
     email.send.assert_called_once()
 
 
+def test_send_stops_when_the_deadline_passes_before_the_connection(
+    server: SftpTestServer, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    connect = paramiko.SSHClient.connect
+
+    def connect_late(client: paramiko.SSHClient, *args: Any, **kwargs: Any) -> None:
+        Event().wait(1)
+        connect(client, *args, **kwargs)
+
+    monkeypatch.setattr(paramiko.SSHClient, "connect", connect_late)
+    with pytest.raises(NotificationTransientError, match="ran out of time"):
+        _notification(delivery_deadline=time.monotonic() + 1).send()
+    assert f"incoming/{FILE_NAME}" not in server.files()
+
+
 @pytest.mark.parametrize(
     "notification",
     [

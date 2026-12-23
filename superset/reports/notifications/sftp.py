@@ -297,7 +297,7 @@ class SftpNotification(BaseNotification):
                 raise NotificationTransientError(
                     f"SFTP server {server.label} can't be reached"
                 ) from None
-            _set_timeout(sftp, timeout)
+            _set_timeout(sftp, self._get_timeout())
             yield sftp
 
     def _upload(
