@@ -249,13 +249,21 @@ def test_invalid_row_limits(sql: str, error: str) -> None:
         # a substring with no start position starts at 1
         ("SELECT SUBSTRING(a FOR 2) FROM t", "SELECT SUBSTRING(a FROM 1 FOR 2) FROM t"),
         ("SELECT CHAR_LENGTH(a) FROM t", None),
-        ("SELECT LENGTH(a) FROM t", "SELECT CHAR_LENGTH(a) FROM t"),
         ("SELECT CHARACTER_LENGTH(a) FROM t", "SELECT CHAR_LENGTH(a) FROM t"),
+        # names Firebird doesn't define are written back as typed; a database
+        # can declare its own function under any of them
+        ("SELECT LENGTH(a) FROM t", None),
+        ("SELECT LEN(a) FROM t", None),
+        ("SELECT SUBSTR(a, 2, 3) FROM t", None),
         ("SELECT MOD(x, 3) FROM t", None),
         ("SELECT MOD(x - 1, 3) FROM t", None),
         ("SELECT MOD(MOD(x, 7) + 1, 3) FROM t", None),
         # Firebird has no `%` operator
         ("SELECT (x + 1) % 3 FROM t", "SELECT MOD(x + 1, 3) FROM t"),
+        ("SELECT ((x + 1)) % (3) FROM t", "SELECT MOD(x + 1, 3) FROM t"),
+        # a sub-query operand keeps its parentheses
+        ("SELECT MOD((SELECT MAX(a) FROM u), 3) FROM t", None),
+        ("SELECT MOD(x, (SELECT MAX(a) FROM u)) FROM t", None),
         # the quarter time grain of the Firebird engine spec
         (
             "SELECT EXTRACT(MONTH FROM d) - MOD(EXTRACT(MONTH FROM d) - 1, 3) FROM t",
@@ -281,6 +289,15 @@ def test_function_spellings(sql: str, expected: str | None) -> None:
             "SELECT a FROM t WHERE a STARTING 'x'",
             "SELECT a FROM t WHERE a STARTING WITH 'x'",
         ),
+        # `STARTS [WITH]` is another spelling of `STARTING [WITH]`
+        (
+            "SELECT a FROM t WHERE a STARTS WITH 'x'",
+            "SELECT a FROM t WHERE a STARTING WITH 'x'",
+        ),
+        (
+            "SELECT a FROM t WHERE a NOT STARTS 'x'",
+            "SELECT a FROM t WHERE a NOT STARTING WITH 'x'",
+        ),
         ("SELECT a FROM t WHERE a NOT CONTAINING 'x'", None),
         ("SELECT a FROM t WHERE a NOT STARTING WITH 'x'", None),
         ("SELECT a FROM t WHERE NOT a CONTAINING 'x'", None),
@@ -296,6 +313,17 @@ def test_function_spellings(sql: str, expected: str | None) -> None:
         # a quoted identifier isn't a keyword
         ('SELECT a "containing" FROM t', 'SELECT a AS "containing" FROM t'),
         ('SELECT a "STARTING" FROM t', 'SELECT a AS "STARTING" FROM t'),
+        # with no value after it, an unquoted one is a column alias
+        (
+            "SELECT 1 containing FROM rdb$database",
+            "SELECT 1 AS containing FROM rdb$database",
+        ),
+        ("SELECT a, b starting, c FROM t", "SELECT a, b AS starting, c FROM t"),
+        ("SELECT a, b starts, c FROM t", "SELECT a, b AS starts, c FROM t"),
+        (
+            "SELECT a containing FROM t WHERE a CONTAINING 'x'",
+            "SELECT a AS containing FROM t WHERE a CONTAINING 'x'",
+        ),
     ],
 )
 def test_containing_starting_with(sql: str, expected: str | None) -> None:
@@ -327,18 +355,21 @@ def test_containing_starting_with_operands(sql: str, operand: str) -> None:
 
 
 @pytest.mark.parametrize(
-    "sql, error",
+    "sql",
     [
-        ("SELECT a FROM t WHERE a CONTAINING", "Expected a value after CONTAINING"),
-        ("SELECT a FROM t WHERE a STARTING WITH", "Expected a value after STARTING"),
-        ("SELECT a FROM t WHERE a not starting", "Expected a value after STARTING"),
+        "SELECT a FROM t WHERE a CONTAINING",
+        "SELECT a FROM t WHERE a STARTING WITH",
+        "SELECT a FROM t WHERE a not starting",
+        "SELECT a starting WITH FROM t",
     ],
 )
-def test_containing_starting_with_need_a_value(sql: str, error: str) -> None:
+def test_containing_starting_with_need_a_value(sql: str) -> None:
     """
-    A predicate with nothing after it is an error.
+    With no value after it the keyword is read as an alias, never as a
+    predicate with a missing operand. Where an alias can't go, the statement
+    doesn't parse.
     """
-    with pytest.raises(ParseError, match=error):
+    with pytest.raises(ParseError):
         parse_one(sql, dialect=Firebird)
 
 
