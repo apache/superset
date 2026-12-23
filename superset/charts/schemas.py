@@ -244,7 +244,8 @@ query_context_description = (
     "format the data should be returned."
 )
 query_context_basis_changed_on_description = (
-    "The chart's `changed_on` that the supplied query context was built from. "
+    "The chart's `changed_on` that the supplied query context was built from, "
+    "as returned by `/api/v1/explore/` (no UTC offset). "
     "When given, the update is refused if the chart has changed since, so a "
     "query context prepared from older settings is not stored."
 )
@@ -435,7 +436,9 @@ class ChartPutSchema(utils.DiscardIsManagedExternallyMixin, Schema):
     query_context_generation = fields.Boolean(
         metadata={"description": query_context_generation_description}, allow_none=True
     )
-    query_context_basis_changed_on = fields.DateTime(
+    # Naive, like the stored column: databases compare an offset-aware value
+    # against it differently.
+    query_context_basis_changed_on = fields.NaiveDateTime(
         metadata={"description": query_context_basis_changed_on_description},
         allow_none=True,
     )

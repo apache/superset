@@ -3242,7 +3242,7 @@
             "type": "string"
           },
           "query_context_basis_changed_on": {
-            "description": "The chart's `changed_on` that the supplied query context was built from. When given, the update is refused if the chart has changed since, so a query context prepared from older settings is not stored.",
+            "description": "The chart's `changed_on` that the supplied query context was built from, as returned by `/api/v1/explore/` (no UTC offset). When given, the update is refused if the chart has changed since, so a query context prepared from older settings is not stored.",
             "format": "date-time",
             "nullable": true,
             "type": "string"
@@ -4565,7 +4565,7 @@
             "type": "string"
           },
           "query_context_basis_changed_on": {
-            "description": "The chart's `changed_on` that the supplied query context was built from. When given, the update is refused if the chart has changed since, so a query context prepared from older settings is not stored.",
+            "description": "The chart's `changed_on` that the supplied query context was built from, as returned by `/api/v1/explore/` (no UTC offset). When given, the update is refused if the chart has changed since, so a query context prepared from older settings is not stored.",
             "format": "date-time",
             "nullable": true,
             "type": "string"

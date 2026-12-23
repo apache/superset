@@ -30,6 +30,7 @@ import {
   ChartMetadata,
   VizType,
 } from '@superset-ui/core';
+import { logging } from '@apache-superset/core/utils';
 import ChartContainerComponent from 'src/explore/components/ExploreChartPanel';
 import {
   ExploreStandaloneMode,
@@ -351,3 +352,60 @@ test('sends the chart changed_on its background query context was built from', a
     '2026-12-22T10:00:00.123456',
   );
 });
+
+test.each([
+  {
+    refusal: 'a chart that changed since it was loaded',
+    response: {
+      message: 'Chart changed; reload before retrying.',
+      reason: 'query_context_basis_changed',
+    },
+    level: 'debug' as const,
+  },
+  {
+    refusal: 'an invalid query context',
+    response: {
+      message: {
+        query_context: [
+          'The query context datasource does not match the chart datasource',
+        ],
+      },
+    },
+    level: 'warn' as const,
+  },
+])(
+  'a background query context save refused for $refusal is logged at $level',
+  async ({ response, level }) => {
+    const debugSpy = jest.spyOn(logging, 'debug').mockImplementation();
+    const warnSpy = jest.spyOn(logging, 'warn').mockImplementation();
+    const skipped = (spy: jest.SpyInstance) =>
+      spy.mock.calls.filter(
+        ([message]) => message === 'Skipped background query context backfill',
+      );
+    fetchMock.put('glob:*/api/v1/chart/319', { status: 422, body: response });
+    render(
+      <ChartContainer
+        {...createProps({
+          slice: {
+            slice_id: 319,
+            changed_on: '2026-12-22T10:00:00.123456',
+            query_context: null,
+            form_data: buildFormData(),
+          },
+        })}
+      />,
+      { useRedux: true },
+    );
+
+    try {
+      const [expected, other] =
+        level === 'debug' ? [debugSpy, warnSpy] : [warnSpy, debugSpy];
+      await waitFor(() => expect(skipped(expected)).toHaveLength(1));
+      expect(skipped(other)).toHaveLength(0);
+    } finally {
+      debugSpy.mockRestore();
+      warnSpy.mockRestore();
+      fetchMock.removeRoute('glob:*/api/v1/chart/319');
+    }
+  },
+);

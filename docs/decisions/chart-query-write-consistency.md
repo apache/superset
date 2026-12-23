@@ -58,6 +58,11 @@ can combine settings from one request with a saved query from another.
   store the replaced query again. The value is a precondition only, never
   written, and a backfill carrying it still counts as a query-context-only
   update. Callers that omit it keep the datasource-only fence.
+- Concurrent backfills refuse each other: storing one moves `changed_on`, so
+  when two sessions open the same chart without a saved context, the second
+  save gets the 422. That is expected, so the refusal has its own exception,
+  carries `"reason": "query_context_basis_changed"` in the response, and is
+  logged at info rather than error.
 - Retain the stronger expected-basis fence for callers that prepared a chart
   update from a certified snapshot. It runs before normal validation and
   refreshes the locked row, including under MySQL REPEATABLE READ.

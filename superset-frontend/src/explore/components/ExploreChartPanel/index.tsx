@@ -297,12 +297,23 @@ const ExploreChartPanel = ({
   );
 
   useEffect(() => {
-    updateQueryContext().catch(error => {
+    updateQueryContext().catch(async error => {
       // Best-effort backfill; the chart renders either way. A 403 (no write
-      // access, or a managed chart) and a 422 (the chart changed after this
-      // context was built) are expected, so they stay at debug.
+      // access, or a managed chart) and a chart that changed after this
+      // context was built are expected, so they stay at debug. Any other 422
+      // means the context itself was rejected.
       const message = 'Skipped background query context backfill';
-      if (error?.status === 403 || error?.status === 422) {
+      const body =
+        error?.status === 422 && typeof error.clone === 'function'
+          ? await error
+              .clone()
+              .json()
+              .catch(() => undefined)
+          : undefined;
+      if (
+        error?.status === 403 ||
+        body?.reason === 'query_context_basis_changed'
+      ) {
         logging.debug(message, error);
       } else {
         logging.warn(message, error);

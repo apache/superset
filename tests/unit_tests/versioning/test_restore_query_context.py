@@ -34,7 +34,7 @@ from sqlalchemy_continuum import version_class
 
 from superset import security_manager
 from superset.app import SupersetApp
-from superset.commands.chart.exceptions import ChartUpdateFailedError
+from superset.commands.chart.exceptions import ChartQueryContextBasisChangedError
 from superset.commands.chart.restore_version import RestoreChartVersionCommand
 from superset.commands.chart.update import UpdateChartCommand
 from superset.connectors.sqla.models import SqlaTable
@@ -245,7 +245,7 @@ def test_background_save_prepared_before_restore_does_not_undo_it(
 
     _restore(capture_session, chart, older)
 
-    with pytest.raises(ChartUpdateFailedError):
+    with pytest.raises(ChartQueryContextBasisChangedError):
         _background_query_context_save(
             chart_id, {"query_context_basis_changed_on": loaded_changed_on}
         )
