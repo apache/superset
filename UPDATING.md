@@ -24,6 +24,10 @@ assists people when migrating to a new version.
 
 ## Next
 
+- [47829](https://github.com/apache/superset/pull/47829): On Databend, `%%` in
+  SQL executed without DB-API parameters is no longer collapsed to `%` by the
+  driver. Saved queries, datasets or charts that deliberately used `%%`
+  expecting the driver to collapse it to `%` should update it to a single `%`.
 - [47805](https://github.com/apache/superset/pull/47805): An overwrite import
   that changes a database's OAuth2 endpoints (authorization request, token
   request or redirect URI) while leaving the client secret masked is now
