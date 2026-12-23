@@ -1012,7 +1012,7 @@ def test_import_charts_command_names_failing_database(
     # Raised by the imported connection's engine, which marks its errors.
     mark_database_engine_error(SimpleNamespace(sqlalchemy_exception=error))
     mocker.patch(
-        "superset.commands.chart.importers.v1.import_database",
+        "superset.commands.database.importers.v1.utils.import_database",
         side_effect=error,
     )
 
@@ -1039,7 +1039,7 @@ def test_import_charts_command_security_failure_is_403(
     configs = _chart_bundle_configs()
     database = mocker.MagicMock(uuid=configs["databases/examples.yaml"]["uuid"], id=1)
     mocker.patch(
-        "superset.commands.chart.importers.v1.import_database",
+        "superset.commands.database.importers.v1.utils.import_database",
         return_value=database,
     )
     mocker.patch(
@@ -1071,7 +1071,7 @@ def test_import_charts_command_unexpected_chart_failure_has_reference(
     Database.metadata.create_all(session.get_bind())  # pylint: disable=no-member
     configs = _chart_bundle_configs()
     mocker.patch(
-        "superset.commands.chart.importers.v1.import_database",
+        "superset.commands.database.importers.v1.utils.import_database",
         return_value=mocker.MagicMock(
             uuid=configs["databases/examples.yaml"]["uuid"], id=1
         ),
