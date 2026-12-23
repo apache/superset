@@ -39,8 +39,9 @@ assists people when migrating to a new version.
 - [48287](https://github.com/apache/superset/pull/48287): An overwrite import
   that changes only a database's engine parameters (`engine_params` in `extra`,
   for example `pool_size` or a timeout) with no database password supplied is
-  now refused, as one that changes the SQLAlchemy URI already was. Supply the
-  password with the import, or update the connection first.
+  now refused, as one that changes the SQLAlchemy URI already was. A stored
+  `extra` that isn't a JSON object counts as changed. Supply the password with
+  the import, or update the connection first.
 - [48425](https://github.com/apache/superset/pull/48425): **Breaking:** when
   Superset builds a chart's query on the server from saved form data (the MCP
   chart tools, the dashboard Excel export, and the query context generated for
