@@ -307,8 +307,10 @@ class SourceControls(BaseModel):
         title="Semantic selection version",
         description=(
             "For a semantic view: the selection version list_metrics returned "
-            "with the metrics and dimensions used. Required by versioned views; "
-            "left out, the view's current version is written."
+            "with the metrics and dimensions used. Required by versioned views. "
+            "Left out, the version stored for the same view is kept; a new "
+            "source, or one stored without a version whose column changes, "
+            "gets the view's current version."
         ),
         json_schema_extra=_dynamic_selection_version,
     )
@@ -352,8 +354,11 @@ class DataBinding(SourceControls, MetricControl):
         title="Semantic selection version",
         description=(
             "For a semantic view: the selection version list_metrics returned "
-            "with the metrics and dimensions used. Required by versioned views; "
-            "left out, the view's current version is written."
+            "with the metrics and dimensions used. Required by versioned views. "
+            "Left out, the version stored for the same view is kept; a new "
+            "binding, or one stored without a version whose metrics, "
+            "dimensions, filters or sorting change, gets the view's current "
+            "version."
         ),
         json_schema_extra=_dynamic_no_default,
     )

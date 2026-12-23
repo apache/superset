@@ -284,18 +284,31 @@ def current_selection_version(view_id: int) -> str | None:
     return version if isinstance(version, str) else None
 
 
+def _selected_members(source: dict[str, Any]) -> dict[str, Any]:
+    """What a binding or a filter picks from its view, which its selection
+    version vouches for: a binding's metrics, dimensions, filters and sorting,
+    or a filter's column."""
+    return {
+        key: source.get(key)
+        for key in ("metrics", "dimensions", "filters", "orderBy", "column")
+    }
+
+
 def with_selection_versions(
     props: dict[str, Any], previous: dict[str, Any] | None = None
 ) -> dict[str, Any]:
     """
     ``props`` with each versioned semantic view it binds without a selection
     version stamped with a version. A versioned view refuses a query without
-    the version its members were selected under, so a binding written without
-    one, by hand or by an agent, runs as one written with the version
+    the version its members were selected under, so a new binding written
+    without one, by hand or by an agent, runs as one written with the version
     ``list_metrics`` returned. A version that is set is kept: it says which
     members the binding meant, which the host can't know better. So is the one
     ``previous`` held for the same view: a write that omits it must not mark
-    a binding made under an older version as current.
+    a binding made under an older version as current. For the same reason a
+    binding ``previous`` held for the same view without a version takes the
+    current one only when the write picks its members again, never on a
+    retitle.
     """
     stamped = dict(props)
     for key in (None, "dataBinding"):
@@ -308,12 +321,12 @@ def with_selection_versions(
         if source.get("semanticSelectionVersion") is not None:
             continue
         before = previous if key is None else (previous or {}).get(key)
-        version = (
-            before.get("semanticSelectionVersion")
-            if isinstance(before, dict) and before.get("semanticViewId") == view_id
-            else None
-        )
-        if version is None:
+        if isinstance(before, dict) and before.get("semanticViewId") == view_id:
+            version = before.get("semanticSelectionVersion")
+            picked = _selected_members(source) != _selected_members(before)
+        else:
+            version, picked = None, True
+        if version is None and picked:
             version = current_selection_version(view_id)
         if version is None:
             continue

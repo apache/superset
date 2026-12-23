@@ -1325,6 +1325,78 @@ def test_a_props_write_without_a_version_keeps_the_previous_one(
     }
 
 
+def test_a_binding_stored_without_a_version_takes_one_only_once_repicked(
+    mocker: Any,
+) -> None:
+    """Stored for the same view without a version, the binding was made under
+    an older one, or before the view had one, and the query refuses it. A
+    retitle must not mark it current; picking its members again does."""
+    mocker.patch(
+        "superset.canvas.definition.ops.unreadable_semantic_views", return_value=set()
+    )
+    mocker.patch(
+        "superset.canvas.definition.ops.unsupported_semantic_views", return_value={}
+    )
+    mocker.patch(
+        "superset.canvas.definition.ops.current_selection_version",
+        return_value="v3",
+    )
+    binding = {"semanticViewId": 9, "metrics": ["revenue"]}
+    canvas = empty_definition()
+    canvas["root"]["children"] = ["n"]
+    canvas["nodes"]["n"] = {
+        "widgetType": "note",
+        "schemaVersion": 1,
+        "props": {"title": "a", "dataBinding": binding},
+        "layout": {},
+    }
+
+    result, _ = _apply_bound(
+        canvas,
+        {
+            "op": "set_props",
+            "id": "n",
+            "props": {"title": "b", "dataBinding": binding},
+        },
+    )
+    assert result["nodes"]["n"]["props"]["dataBinding"] == binding
+
+    repicked = {"semanticViewId": 9, "metrics": ["profit"]}
+    result, _ = _apply_bound(
+        canvas,
+        {
+            "op": "set_props",
+            "id": "n",
+            "props": {"title": "a", "dataBinding": repicked},
+        },
+    )
+    assert result["nodes"]["n"]["props"]["dataBinding"] == {
+        **repicked,
+        "semanticSelectionVersion": "v3",
+    }
+
+
+def test_a_filter_stored_without_a_version_takes_one_only_for_a_new_column(
+    mocker: Any,
+) -> None:
+    from superset.canvas.definition.ops import with_selection_versions
+
+    mocker.patch(
+        "superset.canvas.definition.ops.current_selection_version", return_value="v3"
+    )
+    stored = {"title": "Region", "semanticViewId": 9, "column": "region"}
+
+    assert with_selection_versions({**stored, "title": "Area"}, stored) == {
+        **stored,
+        "title": "Area",
+    }
+    assert with_selection_versions({**stored, "column": "country"}, stored) == {
+        **stored,
+        "column": "country",
+        "semanticSelectionVersion": "v3",
+    }
+
+
 def test_retitling_a_widget_bound_to_an_uninstalled_provider_is_allowed(
     mocker: Any,
 ) -> None:
