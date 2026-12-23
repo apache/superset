@@ -59,8 +59,11 @@ assists people when migrating to a new version.
   when the guest token grants it. A request carrying other SQL there gets a 403
   (`Guest user cannot modify chart payload`), and the server log names the kind
   of request and the datasource. Requests built by the Superset frontend from
-  saved charts and filters are unaffected; integrations that add their own SQL
-  to `extras` for guest users need to save it on the chart or filter instead.
+  saved charts and filters are unaffected. In embedded mode, Drill By on a
+  custom SQL dimension now sends the clicked value as a filter on that
+  dimension rather than as a SQL comparison in `extras`. Integrations that add
+  their own SQL to `extras` for guest users need to save it on the chart or
+  filter instead.
 - `BaseTemplateProcessor.process_template` and `NoOpTemplateProcessor.process_template`
   now take the template text as a positional-only argument
   (`process_template(self, sql, /, **kwargs)`), so template parameters named

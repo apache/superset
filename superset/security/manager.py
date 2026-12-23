@@ -2396,9 +2396,11 @@ def _chartless_sql_extras_modified(query_context: "QueryContext") -> bool:
     saved configuration the request derives from instead (see
     ``_chartless_allowed_extras``): the frontend builds every such request
     from a saved native filter or a saved chart, so a legitimate request only
-    repeats expressions found there. The ``(1 = 0)`` empty-filter sentinel is
-    always allowed. The saved configuration is only loaded when a query
-    carries extras other than the sentinel.
+    repeats expressions found there. That includes Drill By on a custom SQL
+    dimension: the embedded modal sends the clicked value as a filter on that
+    column (``filter[].col``), not as SQL in ``extras``. The ``(1 = 0)``
+    empty-filter sentinel is always allowed. The saved configuration is only
+    loaded when a query carries extras other than the sentinel.
     """
     allowed: set[str] = {_EMPTY_FILTER_SENTINEL}
     if not any(_query_has_novel_extras(q, allowed) for q in query_context.queries):

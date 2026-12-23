@@ -134,7 +134,10 @@ def metadata(mocker: MockerFixture) -> _Metadata:
     return _Metadata(mocker)
 
 
-def _query(extras: Optional[dict[str, Any]]) -> SimpleNamespace:
+def _query(
+    extras: Optional[dict[str, Any]],
+    filters: Optional[list[dict[str, Any]]] = None,
+) -> SimpleNamespace:
     return SimpleNamespace(
         columns=["region"],
         metrics=[],
@@ -142,6 +145,7 @@ def _query(extras: Optional[dict[str, Any]]) -> SimpleNamespace:
         orderby=[],
         result_type=None,
         extras=extras,
+        filter=filters or [],
     )
 
 
@@ -173,6 +177,7 @@ def _ctx(
     mocker: MockerFixture,
     form_data: dict[str, Any],
     extras: Optional[dict[str, Any]],
+    filters: Optional[list[dict[str, Any]]] = None,
 ) -> MagicMock:
     """A chart-data request with no resolved chart."""
     qc: MagicMock = mocker.MagicMock()
@@ -183,7 +188,7 @@ def _ctx(
     qc.datasource.type = "table"
     # Drill By also checks the query's columns against the source chart.
     qc.datasource.has_drill_by_columns.return_value = False
-    qc.queries = [_query(extras)]
+    qc.queries = [_query(extras, filters)]
     return qc
 
 
@@ -487,12 +492,14 @@ def test_drill_by_extras_saved_on_second_query_controls(
     assert query_context_modified(_ctx(mocker, DRILL_BY, {"where": f"({OTHER_WHERE})"}))
 
 
-def test_drill_by_column_expression_is_not_an_allowed_predicate(
+def test_drill_by_on_a_custom_sql_dimension_is_a_column_filter(
     mocker: MockerFixture, metadata: _Metadata
 ) -> None:
     """
     A custom SQL dimension of the source chart is a column, not a filter: its
-    expression does not count as a saved ``extras`` predicate.
+    expression does not count as a saved ``extras`` predicate. For a click on
+    that dimension the embedded Drill By modal sends a filter on the column
+    (``col`` is the saved dimension), which adds no SQL to ``extras``.
     """
     dimension = {
         "expressionType": "SQL",
@@ -509,11 +516,45 @@ def test_drill_by_column_expression_is_not_an_allowed_predicate(
             )
         ]
     )
+    # What the modal sends: the dimension and the clicked value, no SQL extras
+    # (``processFilters`` always sends both keys, empty).
+    assert not query_context_modified(
+        _ctx(
+            mocker,
+            DRILL_BY,
+            {"where": "", "having": ""},
+            [{"col": dimension, "op": "==", "val": "US"}],
+        )
+    )
+    # With the chart's own saved SQL filter beside it, as on a chart that has one.
+    metadata.add_dashboard(
+        [
+            _chart(
+                SOURCE_CHART_ID,
+                adhoc_filters=[_sql_filter(SAVED_WHERE)],
+                groupby=[dimension, "region"],
+            )
+        ]
+    )
+    assert not query_context_modified(
+        _ctx(
+            mocker,
+            DRILL_BY,
+            SAVED_EXTRAS,
+            [{"col": dimension, "op": "==", "val": "US"}],
+        )
+    )
+    # The same comparison written as SQL in ``extras`` is not saved anywhere.
     assert query_context_modified(_ctx(mocker, DRILL_BY, {"where": "(UPPER(region))"}))
-    # The comparison the Drill By modal builds from a click on that dimension
-    # (``simpleFilterToAdhoc``) is not saved anywhere either.
     assert query_context_modified(
         _ctx(mocker, DRILL_BY, {"where": "((UPPER(region)) = 'US')"})
+    )
+    assert query_context_modified(
+        _ctx(
+            mocker,
+            DRILL_BY,
+            {"where": f"({SAVED_WHERE}) AND ((UPPER(region)) = 'US')"},
+        )
     )
 
 
