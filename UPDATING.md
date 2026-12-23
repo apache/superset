@@ -31,7 +31,9 @@ assists people when migrating to a new version.
   moment is refused. Token issue times are in whole seconds and the sign-out
   time is rounded up to the next second, so a token from a login in the same
   second as the sign-out is refused too. Scripts that change a password and log
-  straight back in may need to wait one second before logging in.
+  straight back in may need to wait one second before logging in. API keys are
+  compared by their creation time, which is stored in the server's local time,
+  so Superset processes sharing a metadata database must run with the same `TZ`.
 - [47012](https://github.com/apache/superset/pull/47012): Custom dashboard CSS
   can no longer reference absolute or protocol-relative URLs (`url(https://...)`,
   `url(//...)`, or a string URL inside `image-set(...)`), matching the existing
