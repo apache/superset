@@ -210,10 +210,9 @@ which validation implementation is used with which database engine by adding a b
 following to your configuration file:
 
 ```python
-FEATURE_FLAGS = {
-    'SQL_VALIDATORS_BY_ENGINE': {
-        'presto': 'PrestoDBSQLValidator',
-    }
+SQL_VALIDATORS_BY_ENGINE = {
+    'presto': 'PrestoDBSQLValidator',
+    'postgresql': 'PostgreSQLValidator',
 }
 ```
 

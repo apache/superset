@@ -61,6 +61,7 @@ export function createEphemeralState(
           ttl: options.ttl,
           codec: payload.codec,
           isBinary: payload.isBinary,
+          frontendAccess: options.frontendAccess,
         }),
         headers: { 'Content-Type': 'application/json' },
       });

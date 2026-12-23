@@ -44,7 +44,6 @@ interface ExamplesSetupResult {
  * Requires `allow_dml=True` on the examples database (configured in CI setup).
  *
  * @param page - Playwright page instance
- * @param testAssets - Test assets tracker for cleanup
  * @param testInfo - Test info for parallelIndex to avoid name collisions
  * @returns Setup result with table name, database ID, and page object
  */
@@ -131,7 +130,6 @@ test.describe('create dataset wizard', () => {
       pathMatch: true,
     });
 
-    // Click "Create and explore dataset" button
     await createDatasetPage.clickCreateAndExploreDataset();
 
     // Wait for dataset creation and capture ID for cleanup
@@ -146,26 +144,20 @@ test.describe('create dataset wizard', () => {
       testAssets.trackDataset(newDatasetId);
     }
 
-    // Verify we navigated to Chart Creation page with dataset pre-selected
     await page.waitForURL(/.*\/chart\/add.*/);
     const chartCreationPage = new ChartCreationPage(page);
     await chartCreationPage.waitForPageLoad();
 
-    // Verify the dataset is pre-selected
     await chartCreationPage.expectDatasetSelected(tableName);
 
-    // Select a visualization type and create chart
     await chartCreationPage.selectVizType('Table');
 
-    // Click "Create new chart" to go to Explore
     await chartCreationPage.clickCreateNewChart();
 
-    // Verify we navigated to Explore page
     await page.waitForURL(/.*\/explore\/.*/);
     const explorePage = new ExplorePage(page);
     await explorePage.waitForPageLoad();
 
-    // Verify the dataset name is shown in Explore
     const loadedDatasetName = await explorePage.getDatasetName();
     expect(loadedDatasetName).toContain(tableName);
 
@@ -188,7 +180,6 @@ test.describe('create dataset wizard', () => {
       pathMatch: true,
     });
 
-    // Click "Create dataset" (not explore)
     await createDatasetPage.clickCreateDataset();
 
     // Capture dataset ID from response for cleanup
@@ -202,7 +193,6 @@ test.describe('create dataset wizard', () => {
       testAssets.trackDataset(datasetId);
     }
 
-    // Verify redirect to dataset list (not chart creation)
     // Note: "Create dataset" action does not show a toast
     await page.waitForURL(/.*tablemodelview\/list.*/);
 

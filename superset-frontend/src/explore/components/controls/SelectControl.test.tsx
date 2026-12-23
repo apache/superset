@@ -114,7 +114,6 @@ test('renders with allowNewOptions when freeForm', async () => {
   expect(selectorWrapper).toBeInTheDocument();
   expect(selectorInput).toBeInTheDocument();
 
-  // Expect a new option to be selectable.
   await user.click(selectorInput);
   await user.type(selectorInput, 'a new option');
   act(() => jest.runAllTimers());
@@ -132,7 +131,6 @@ test('renders with allowNewOptions=false when freeForm=false', async () => {
   expect(selectorWrapper).toBeInTheDocument();
   expect(selectorInput).toBeInTheDocument();
 
-  // Expect no new option to be selectable.
   await user.click(selectorInput);
   await user.type(selectorInput, 'a new option');
   act(() => jest.advanceTimersByTime(300));
@@ -359,8 +357,6 @@ test('applies numeric sorting to choices automatically', () => {
   ];
   renderSelectControl({ choices: numericChoices });
 
-  // The SelectControl should receive a sortComparator for numeric values
-  // This is tested by verifying the component renders without errors
   // antd v6 places the aria-label on the Select's input element.
   const selectorWrapper = screen.getByLabelText('Row Limit', {
     selector: 'input',
@@ -376,7 +372,6 @@ test('applies numeric sorting to options automatically', () => {
   ];
   renderSelectControl({ options: numericOptions, choices: undefined });
 
-  // The SelectControl should receive a sortComparator for numeric values
   // antd v6 places the aria-label on the Select's input element.
   const selectorWrapper = screen.getByLabelText('Row Limit', {
     selector: 'input',
@@ -392,7 +387,6 @@ test('does not apply numeric sorting to mixed-type choices', () => {
   ];
   renderSelectControl({ choices: mixedChoices });
 
-  // Should render without errors and not apply numeric sorting
   // antd v6 places the aria-label on the Select's input element.
   const selectorWrapper = screen.getByLabelText('Row Limit', {
     selector: 'input',

@@ -24,7 +24,10 @@ import {
   render as baseRender,
   screen,
 } from 'spec/helpers/testing-library';
-import CanvasGridSurface, { stepsAside } from './CanvasGridSurface';
+import CanvasGridSurface, {
+  crossGridSpans,
+  stepsAside,
+} from './CanvasGridSurface';
 import { CanvasWidgetChromeContext } from './widgetChrome';
 import { CanvasDragProvider, useCanvasDrag } from './useCanvasDrag';
 import {
@@ -269,6 +272,72 @@ test('resizing a widget persists the new spans and leaves its origin alone', () 
     },
     expect.anything(),
   );
+});
+
+test.each([
+  [
+    'e',
+    COL_PITCH * 3,
+    ROW_PITCH * 2,
+    { col: 1, row: 1, colSpan: 9, rowSpan: 4 },
+  ],
+  [
+    's',
+    COL_PITCH * 3,
+    ROW_PITCH * 2,
+    { col: 1, row: 1, colSpan: 6, rowSpan: 6 },
+  ],
+] as const)(
+  'dragging the %s edge resizes along that axis only',
+  (edge, dx, dy, expected) => {
+    const onPlace = renderSurface();
+    const zone = onPlace.container.querySelector(
+      `[data-node-id="kpi"] [data-edge="${edge}"]`,
+    ) as HTMLElement;
+
+    drag(zone, dx, dy);
+
+    expect(onPlace).toHaveBeenCalledWith('kpi', expected, expect.anything());
+  },
+);
+
+test('every widget can be resized from its four edges, by pointer only', () => {
+  const { container } = renderSurface();
+
+  const zones = container.querySelectorAll(
+    '[data-node-id="kpi"] [data-test="canvas-resize-edge"]',
+  );
+  expect(Array.from(zones).map(zone => zone.getAttribute('data-edge'))).toEqual(
+    ['n', 'e', 's', 'w'],
+  );
+  zones.forEach(zone => expect(zone).toHaveAttribute('tabindex', '-1'));
+});
+
+test('a drag shows where its edges line up with a neighbour', () => {
+  const onPlace = renderSurface();
+
+  pointer(handles('Move widget')[0], 'pointerdown', {
+    button: 0,
+    clientX: 0,
+    clientY: 0,
+  });
+  // Down two rows, still in column 1: its left edge meets the trend's.
+  pointer(handles('Move widget')[0], 'pointermove', {
+    clientX: 0,
+    clientY: ROW_PITCH * 2,
+  });
+
+  expect(
+    onPlace.container.querySelectorAll('[data-test="canvas-snap-guide"]')
+      .length,
+  ).toBeGreaterThan(0);
+  pointer(handles('Move widget')[0], 'pointerup', {
+    clientX: 0,
+    clientY: ROW_PITCH * 2,
+  });
+  expect(
+    onPlace.container.querySelector('[data-test="canvas-snap-guide"]'),
+  ).toBeNull();
 });
 
 test('a resize stops at the span limits the widget declares', () => {
@@ -824,16 +893,13 @@ test("the root grid's resize corner sits on the widget's own corner", () => {
   expect(cornerBottom(onPlace.container)).toBe('-8px');
 });
 
-test("a nested grid lifts its resize corner clear of its container's", () => {
-  // A container's box ends where its last child's does and the container's
-  // corner paints later, so sharing the pixel makes the child's unreachable.
+test("a nested grid's resize corner sits on its frame too", () => {
+  // Not stepped in for its container's: only the innermost hovered widget's
+  // handles take presses, so the two corners never compete.
   const onPlace = renderSurface({ depth: 1 });
 
-  const bottom = Number.parseInt(cornerBottom(onPlace.container), 10);
-  // Not on the container's, which sits on its frame at -8px.
-  expect(bottom).toBeGreaterThan(-8);
-  // Still inside the widget, like the grip offsets above.
-  expect(bottom).toBeLessThan(placements.kpi.rowSpan * 40);
+  expect(cornerBottom(onPlace.container)).toBe('-8px');
+  expect(cornerBottom(onPlace.container, 'sw')).toBe('-8px');
 });
 
 test('a drag follows the content when it scrolls under the pointer', () => {
@@ -918,28 +984,28 @@ test('a pointer resting on a boundary does not flicker the whole grid', () => {
   // what makes holding still look like holding still.
   renderSurface();
   const [handle] = handles('Move widget');
-  const previewRow = () =>
-    getComputedStyle(screen.getByTestId('canvas-drop-preview')).gridRow;
+  const previewCol = () =>
+    getComputedStyle(screen.getByTestId('canvas-drop-preview')).gridColumn;
 
-  // The boundary between rows 3 and 4 sits two and a half rows down.
-  const boundary = ROW_PITCH * 2.5;
+  // The boundary between columns 3 and 4 sits two and a half columns over.
+  const boundary = COL_PITCH * 2.5;
   pointer(handle, 'pointerdown', { button: 0, clientX: 0, clientY: 0 });
-  pointer(handle, 'pointermove', { clientX: 0, clientY: boundary - 2 });
+  pointer(handle, 'pointermove', { clientX: boundary - 2, clientY: 0 });
 
-  const settled = previewRow();
+  const settled = previewCol();
   const walk: string[] = [];
   [2, -2, 2, -2, 2].forEach(nudgeBy => {
-    pointer(handle, 'pointermove', { clientX: 0, clientY: boundary + nudgeBy });
-    walk.push(previewRow());
+    pointer(handle, 'pointermove', { clientX: boundary + nudgeBy, clientY: 0 });
+    walk.push(previewCol());
   });
 
   expect(walk).toEqual(walk.map(() => settled));
 
   // Not frozen, though: a pointer that has plainly moved on takes the cell it
   // moved to.
-  pointer(handle, 'pointermove', { clientX: 0, clientY: ROW_PITCH * 2.9 });
+  pointer(handle, 'pointermove', { clientX: COL_PITCH * 2.9, clientY: 0 });
 
-  expect(previewRow()).not.toBe(settled);
+  expect(previewCol()).not.toBe(settled);
 });
 
 test('a release inside the sticky band lands on the cell that was shown', () => {
@@ -950,24 +1016,24 @@ test('a release inside the sticky band lands on the cell that was shown', () => 
   // rule out.
   const onPlace = renderSurface();
   const [handle] = handles('Move widget');
-  const boundary = ROW_PITCH * 2.5;
+  const boundary = COL_PITCH * 2.5;
 
   pointer(handle, 'pointerdown', { button: 0, clientX: 0, clientY: 0 });
-  pointer(handle, 'pointermove', { clientX: 0, clientY: boundary - 2 });
+  pointer(handle, 'pointermove', { clientX: boundary - 2, clientY: 0 });
   // Just over the boundary, where the far cell is nearer but not by enough.
-  pointer(handle, 'pointermove', { clientX: 0, clientY: boundary + 2 });
+  pointer(handle, 'pointermove', { clientX: boundary + 2, clientY: 0 });
 
   expect(
-    getComputedStyle(screen.getByTestId('canvas-drop-preview')).gridRow,
-  ).toBe('3/span 4');
+    getComputedStyle(screen.getByTestId('canvas-drop-preview')).gridColumn,
+  ).toBe('3/span 6');
 
-  pointer(handle, 'pointerup', { clientX: 0, clientY: boundary + 2 });
+  pointer(handle, 'pointerup', { clientX: boundary + 2, clientY: 0 });
 
   expect(onPlace).toHaveBeenCalledWith(
     'kpi',
     {
-      col: 1,
-      row: 3,
+      col: 3,
+      row: 1,
       colSpan: 6,
       rowSpan: 4,
     },
@@ -2348,4 +2414,65 @@ test('a grid publishes the row a container keeps for its own chrome', () => {
   expect(
     getComputedStyle(grid).getPropertyValue('--canvas-chrome-rows').trim(),
   ).toBe('56px');
+});
+
+test('a widget dropped into a stacked grid fills one of its rows', () => {
+  const placement = { col: 3, row: 2, colSpan: 6, rowSpan: 4 };
+  expect(
+    crossGridSpans(
+      placement,
+      { stacked: false, gap: 16, rowUnit: 40, rowSpan: 4 },
+      { stacked: true, columns: 24, gap: 16, rowUnit: 56 },
+      { defaultColSpan: 6, defaultRowSpan: 4 },
+    ),
+  ).toEqual({ col: 1, row: 2, colSpan: 24, rowSpan: 1 });
+});
+
+test('a widget dragged out of a stacked grid takes its natural size back', () => {
+  const placement = { col: 20, row: 5, colSpan: 24, rowSpan: 1 };
+  expect(
+    crossGridSpans(
+      placement,
+      { stacked: true, gap: 16, rowUnit: 56, rowSpan: 1 },
+      { stacked: false, columns: 24, gap: 16, rowUnit: 40 },
+      { defaultColSpan: 6, defaultRowSpan: 4 },
+    ),
+  ).toEqual({ col: 19, row: 5, colSpan: 6, rowSpan: 4 });
+});
+
+test('without a natural size a widget keeps its height in pixels across row units', () => {
+  const placement = { col: 1, row: 1, colSpan: 24, rowSpan: 2 };
+  // Two 56px rows and a gap are 128px: three 40px rows with gaps hold them.
+  expect(
+    crossGridSpans(
+      placement,
+      { stacked: true, gap: 16, rowUnit: 56, rowSpan: 2 },
+      { stacked: false, columns: 24, gap: 16, rowUnit: 40 },
+    ),
+  ).toEqual({ col: 1, row: 1, colSpan: 24, rowSpan: 3 });
+});
+
+test("a widget's pixel height across row units stays within its span limits", () => {
+  const placement = { col: 1, row: 1, colSpan: 24, rowSpan: 6 };
+  // Six 56px rows would be eight 40px rows, past the widget's maximum.
+  expect(
+    crossGridSpans(
+      placement,
+      { stacked: true, gap: 16, rowUnit: 56, rowSpan: 6 },
+      { stacked: false, columns: 24, gap: 16, rowUnit: 40 },
+      { maxRowSpan: 5, maxColSpan: 12 },
+    ),
+  ).toEqual({ col: 1, row: 1, colSpan: 12, rowSpan: 5 });
+});
+
+test('a move between like grids leaves the placement alone', () => {
+  const placement = { col: 2, row: 3, colSpan: 6, rowSpan: 4 };
+  expect(
+    crossGridSpans(
+      placement,
+      { stacked: false, gap: 16, rowUnit: 40, rowSpan: 4 },
+      { stacked: false, columns: 24, gap: 16, rowUnit: 40 },
+      { defaultColSpan: 8, defaultRowSpan: 8 },
+    ),
+  ).toBe(placement);
 });

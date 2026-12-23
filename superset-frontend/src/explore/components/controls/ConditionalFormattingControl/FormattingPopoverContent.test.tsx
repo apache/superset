@@ -115,7 +115,6 @@ test('renders FormattingPopoverContent component', () => {
     />,
   );
 
-  // Assert that the component renders correctly
   expect(screen.getByLabelText('Column')).toBeInTheDocument();
   expect(screen.getByLabelText('Color scheme')).toBeInTheDocument();
   expect(screen.getByLabelText(/^Operator/)).toBeInTheDocument();
@@ -157,7 +156,6 @@ test('renders the correct input fields based on the selected operator', async ()
   });
   fireEvent.click(await screen.findByTitle('< x <'));
 
-  // Assert that the left and right value inputs are rendered
   expect(await screen.findByLabelText('Left value')).toBeInTheDocument();
   expect(await screen.findByLabelText('Right value')).toBeInTheDocument();
 });
@@ -292,7 +290,6 @@ test('Use gradient checkbox can be toggled', async () => {
   fireEvent.click(checkbox);
   expect(checkbox).not.toBeChecked();
 
-  // Check the checkbox again
   fireEvent.click(checkbox);
   expect(checkbox).toBeChecked();
 });
