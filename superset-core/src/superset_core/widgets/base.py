@@ -233,7 +233,8 @@ class Widget:
         independently discovered value can satisfy the schema. A top-level
         control whose field's ``json_schema_extra`` dict sets both
         ``x-hidden`` and ``x-preserve-on-omit`` is left out: the host keeps its
-        saved value when a replacement write omits it.
+        saved value when a replacement write omits it. It needs a default,
+        which a widget an agent adds then takes.
         """
         parsed: BaseModel | None = None
         if control_values:

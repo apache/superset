@@ -86,7 +86,8 @@ Other dynamic fields still enrich, and empty dynamic dropdown enums are removed
 before progressive disclosure. A top-level control whose field's
 `json_schema_extra` dict sets both `x-hidden` and `x-preserve-on-omit` is left
 out, because a replacement write that omits such a control keeps its saved
-value. A widget overriding `get_control_schema` must
+value. Such a control needs a default, which a widget an agent adds then takes.
+A widget overriding `get_control_schema` must
 accept the `for_mcp` keyword and honor this contract. The default REST path does
 not set `for_mcp`, so human forms retain all enrichers.
 
