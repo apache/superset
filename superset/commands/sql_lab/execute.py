@@ -36,6 +36,7 @@ from superset.exceptions import (
 )
 from superset.models.core import Database
 from superset.models.sql_lab import Query
+from superset.sql.execution.utils import commit_query_unless_stopped
 from superset.sql.parse import SQLScript
 from superset.sqllab.command_status import SqlJsonExecutionStatus
 from superset.sqllab.exceptions import (
@@ -57,17 +58,6 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 CommandResult = dict[str, Any]
-
-# Statuses a query ends with. One of these on a query that failed to run was
-# recorded by whatever ended it, and is not replaced by ``FAILED``.
-QUERY_ENDED_STATUSES = frozenset(
-    {
-        QueryStatus.FAILED,
-        QueryStatus.STOPPED,
-        QueryStatus.SUCCESS,
-        QueryStatus.TIMED_OUT,
-    }
-)
 
 
 class ExecuteSqlCommand(BaseCommand):
@@ -225,9 +215,12 @@ class ExecuteSqlCommand(BaseCommand):
         the session back, so a status that is only set on the query is lost
         and the saved row stays ``pending``. It is committed here instead.
 
-        A status the query already ended with is left as it is: the executor
-        records its own outcome (``FAILED``, ``TIMED_OUT``), and a stop
-        request may have been committed in the meantime.
+        An outcome that is already saved is left as it is: the executor can
+        commit its own (``FAILED``, ``TIMED_OUT``), and another session can
+        commit a stop or a result at any time. The write is conditional on the
+        saved row for that reason, since a status read beforehand can be out of
+        date. When it is declined, the saved row is reloaded and whatever was
+        set on the query is dropped.
 
         :param query: The SQL Lab query
         :param discard_pending: Whether to roll back what is pending in the
@@ -236,9 +229,8 @@ class ExecuteSqlCommand(BaseCommand):
         try:
             if discard_pending:
                 db.session.rollback()  # pylint: disable=consider-using-transaction
-            if query.status not in QUERY_ENDED_STATUSES:
-                self._query_dao.update(query, {"status": QueryStatus.FAILED})
-            db.session.commit()  # pylint: disable=consider-using-transaction
+            query.status = QueryStatus.FAILED
+            commit_query_unless_stopped(query, keep_ended=True)
         except Exception:  # pylint: disable=broad-except
             # The caller re-raises the error that failed the query, which must
             # not be replaced by a failure to record it.

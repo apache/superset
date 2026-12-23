@@ -16,11 +16,15 @@
 # under the License.
 """Unit tests for ExecuteSqlCommand's authorization of the SQL it executes."""
 
+from collections.abc import Callable, Iterator
+from pathlib import Path
 from typing import Any
 from unittest.mock import MagicMock, patch
 
 import pytest
 from pytest_mock import MockerFixture
+from sqlalchemy import create_engine, event
+from sqlalchemy.engine import Engine
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm.session import Session
 
@@ -35,6 +39,20 @@ from superset.sqllab.exceptions import (
     QueryIsForbiddenToAccessException,
     SqlLabException,
 )
+
+
+@pytest.fixture
+def session_engine(tmp_path: Path) -> Iterator[Engine]:
+    """
+    A file database, so another session has a connection of its own: with an
+    in-memory one, every session of the test shares a single connection.
+    """
+    # A short busy timeout turns a leaked write lock into a fast failure.
+    engine = create_engine(
+        f"sqlite:///{tmp_path / 'metadata.db'}", connect_args={"timeout": 1}
+    )
+    yield engine
+    engine.dispose()
 
 
 def _make_command(**overrides: MagicMock) -> ExecuteSqlCommand:
@@ -715,6 +733,86 @@ def test_run_keeps_the_status_the_executor_committed(
     )
 
 
+def _record_elsewhere_before_next_update(
+    engine: Engine, status: QueryStatus
+) -> Callable[[], bool]:
+    """
+    Let another session commit an outcome just before the next ``UPDATE``.
+
+    That is the latest point at which the command can still have read the row
+    as unfinished and be about to write its own outcome.
+
+    :returns: A callable telling whether the other session has committed
+    """
+    committed = False
+
+    def commit_first(*args: Any) -> None:
+        nonlocal committed
+        if committed or not args[2].startswith('UPDATE "query" '):
+            return
+        committed = True
+        with Session(bind=engine) as other_session:
+            other_session.query(Query).filter(Query.client_id == "failing").update(
+                {Query.status: status, Query.error_message: "recorded elsewhere"},
+                synchronize_session=False,
+            )
+            other_session.commit()
+
+    event.listen(engine, "before_cursor_execute", commit_first)
+    return lambda: committed
+
+
+@pytest.mark.parametrize(
+    "recorded",
+    [
+        QueryStatus.STOPPED,
+        QueryStatus.SUCCESS,
+        QueryStatus.TIMED_OUT,
+        QueryStatus.FAILED,
+    ],
+)
+@pytest.mark.parametrize("failure", ["before_dispatch", "staged_by_executor"])
+def test_run_keeps_an_outcome_another_session_committed_first(
+    mocker: MockerFixture,
+    session: Session,
+    session_engine: Engine,
+    failure: str,
+    recorded: QueryStatus,
+) -> None:
+    """
+    An outcome that another session commits after this one last read the row is
+    kept whole, whether the query failed before its dispatch or the executor
+    already set its own failure on the query.
+    """
+    command, query = _make_command_with_saved_query(mocker, session)
+    other_session_committed: list[Callable[[], bool]] = []
+
+    def fail(*args: Any, **kwargs: Any) -> None:
+        if failure == "staged_by_executor":
+            query.set_extra_json_key("errors", [{"message": "no worker"}])
+            query.status = QueryStatus.FAILED
+            query.error_message = "Failed to start remote query on a worker."
+        other_session_committed.append(
+            _record_elsewhere_before_next_update(session_engine, recorded)
+        )
+        raise ValueError("the query could not be run")
+
+    if failure == "before_dispatch":
+        command._sql_query_render.render.side_effect = fail  # type: ignore[attr-defined]
+    else:
+        command._sql_json_executor.execute.side_effect = fail  # type: ignore[attr-defined]
+
+    with pytest.raises(SqlLabException):
+        command.run()
+
+    assert other_session_committed[0]()
+    assert _read_saved(session, Query.status, Query.error_message) == (
+        recorded,
+        "recorded elsewhere",
+    )
+    assert "errors" not in query.extra
+
+
 def test_run_saves_failed_status_when_the_executor_recorded_nothing(
     mocker: MockerFixture, session: Session
 ) -> None:
@@ -728,25 +826,30 @@ def test_run_saves_failed_status_when_the_executor_recorded_nothing(
     assert _read_saved(session, Query.status) == QueryStatus.FAILED
 
 
-@patch("superset.commands.sql_lab.execute.db")
 def test_run_raises_the_original_error_when_the_status_cannot_be_saved(
-    mock_db: MagicMock,
+    mocker: MockerFixture, session: Session
 ) -> None:
     """
     A database error while saving the status does not replace the error that
     failed the query.
     """
-    command, sql_json_executor, _ = _make_command_with_rendered_sql("SELECT 1")
-    command._query_dao.find_one_or_none.return_value = None  # type: ignore[attr-defined]
+    command, _ = _make_command_with_saved_query(mocker, session)
     command._sql_query_render.render.side_effect = ValueError("bad template")  # type: ignore[attr-defined]
-    # The first commit saves the new query, the second one the status.
-    mock_db.session.commit.side_effect = [
-        None,
-        OperationalError("UPDATE query", {}, Exception("the database is gone")),
-    ]
+    real_commit = session.commit
+
+    def commit() -> None:
+        # The first commit saves the new query, the second one the status.
+        if mock_commit.call_count == 2:
+            raise OperationalError(
+                "UPDATE query", {}, Exception("the database is gone")
+            )
+        real_commit()
+
+    mock_commit = mocker.patch.object(session, "commit", side_effect=commit)
 
     with pytest.raises(SqlLabException) as excinfo:
         command.run()
 
+    assert mock_commit.call_count == 2
     assert isinstance(excinfo.value.__cause__, ValueError)
-    sql_json_executor.execute.assert_not_called()
+    command._sql_json_executor.execute.assert_not_called()  # type: ignore[attr-defined]
