@@ -24,6 +24,17 @@ assists people when migrating to a new version.
 
 ## Next
 
+- [47012](https://github.com/apache/superset/pull/47012): Custom dashboard CSS
+  can no longer reference absolute or protocol-relative URLs (`url(https://...)`,
+  `url(//...)`, or a string URL inside `image-set(...)`), matching the existing
+  `@import` restriction. Creating, copying or importing a dashboard, or changing
+  a dashboard's CSS, now fails validation when the CSS contains such a
+  reference. Existing dashboards keep rendering their saved CSS, and saves that
+  leave the CSS unchanged are unaffected. To migrate, serve images and fonts
+  from a relative path on the Superset host (for example under `/static/`) or
+  embed them as `data:` URIs, and update the `css` field of exported bundles
+  before importing them. The "Convert @import to inline CSS" action keeps
+  absolute font URLs, so its output needs the same treatment before saving.
 - GTF tasks (`/api/v1/task/`) now store `changed_on` as naive UTC, like
   `started_at` and `ended_at`, instead of the writing host's local time. It is
   read from the metastore's clock. `created_on` is unchanged. On hosts whose time zone
@@ -47,6 +58,16 @@ assists people when migrating to a new version.
   SQL Superset executes is no longer collapsed to `%` by the driver. Saved
   queries, datasets or charts that wrote `%%` to get a single `%` (for example
   `FORMAT_DATE('%%Y', d)`) should change it to `%`.
+- Pivot Table rollups now honor the chart's row limit. A rollup (`GROUPING SETS`)
+  query previously ignored `row_limit`, so a pivot with many high-cardinality
+  dimensions and a non-additive metric (for example `AVG` or a custom SQL metric)
+  could return every row at every subtotal level and exhaust the server. The leaf
+  groups are now ranked and capped at `row_limit`, and every subtotal level is
+  computed over only those kept groups, bounding the result to `row_limit` times
+  the number of levels. Subtotals of non-additive metrics therefore reflect the
+  kept groups rather than the whole dataset, as in 6.1.0. This applies to engines
+  with native `GROUPING SETS` support and no explicit series limit; the per-level
+  fallback used by other engines is unchanged for now.
 - `PUT /api/v1/tag/<pk>` (and the Edit Tag modal, which calls it) now follows
   the same rules as tag deletion for a tag's name and description. Only an
   admin or the user who created a custom tag can change them: anyone else

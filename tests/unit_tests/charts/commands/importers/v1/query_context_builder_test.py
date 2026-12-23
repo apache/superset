@@ -36,7 +36,7 @@ from superset.commands.chart.query_context_builder import (
 )
 
 
-@pytest.mark.parametrize("viz_type", ["sankey_v2", "graph_chart", "sankey", "nope"])
+@pytest.mark.parametrize("viz_type", ["graph_chart", "sankey", "nope"])
 def test_non_mapped_viz_type_is_non_derivable(viz_type: str) -> None:
     """
     A viz type the canonical builder has no explicit adapter for is left NULL.
@@ -48,6 +48,27 @@ def test_non_mapped_viz_type_is_non_derivable(viz_type: str) -> None:
     """
     params = {"viz_type": viz_type, "metric": "count", "groupby": ["source"]}
     assert build_query_context_config(params, viz_type, 1, "table") is None
+
+
+@pytest.mark.parametrize(
+    "nodes",
+    [
+        {},
+        {"source": "origin_country"},
+        {"target": "destination_country"},
+    ],
+)
+def test_sankey_v2_without_both_nodes_is_non_derivable(
+    app_context: None, nodes: dict[str, str]
+) -> None:
+    """
+    A ``sankey_v2`` chart missing its source or target control is left NULL.
+
+    The canonical builder would group by whichever node columns exist, giving an
+    aggregate (one row, or one per node) instead of source-to-target edges.
+    """
+    params = {"viz_type": "sankey_v2", "metric": "count", "row_limit": 100, **nodes}
+    assert build_query_context_config(params, "sankey_v2", 1, "table") is None
 
 
 @pytest.mark.parametrize(
