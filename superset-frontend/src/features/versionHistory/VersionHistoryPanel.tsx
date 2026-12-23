@@ -232,6 +232,7 @@ export default function VersionHistoryPanel({
     hasMore,
     truncated,
     loadMore,
+    refresh,
   } = activity;
 
   const includeOptions = useMemo(
@@ -335,9 +336,14 @@ export default function VersionHistoryPanel({
               <Alert
                 type="warning"
                 message={t(
-                  'The version list could not be reloaded, so Restore is unavailable. Reopen the version history to try again.',
+                  'The version list could not be reloaded, so Restore is unavailable.',
                 )}
                 closable={false}
+                action={
+                  <Button buttonSize="small" onClick={refresh}>
+                    {t('Retry')}
+                  </Button>
+                }
               />
             </PaddedContent>
           )}

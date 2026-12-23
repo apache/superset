@@ -318,6 +318,76 @@ test('a refresh whose list request fails leaves restore off until it reloads', a
   expect(etagDispatches('uuid-1', '"live-101"')).toBe(1);
 });
 
+test('an older reload landing after a newer one failed leaves restore off', async () => {
+  const olderList = deferredProbe();
+  let listRequests = 0;
+  mockedFetchActivity.mockImplementation(async (_type, _uuid, options) => {
+    if (options?.pageSize === 1) {
+      return { count: 1, result: [record(101, 0)], etag: '"live-101"' };
+    }
+    listRequests += 1;
+    if (listRequests === 1) {
+      return { count: 1, result: [record(100, 0)] };
+    }
+    if (listRequests === 2) {
+      return olderList.promise;
+    }
+    throw new Error('list failed');
+  });
+  const { result } = renderHook(() =>
+    useVersionActivity('chart', 'uuid-1', 'all'),
+  );
+  await waitFor(() => expect(result.current.isListCurrent).toBe(true));
+  const etagsStored = etagDispatches('uuid-1', '"live-101"');
+
+  act(() => result.current.refresh());
+  act(() => result.current.refresh());
+  await waitFor(() => expect(result.current.error).not.toBeNull());
+  await act(async () => {
+    olderList.resolve({ count: 1, result: [record(102, 0)] });
+    await olderList.promise;
+  });
+
+  expect(listRequests).toBe(3);
+  expect(result.current.isListCurrent).toBe(false);
+  expect(result.current.error).not.toBeNull();
+  expect(result.current.timeline).toEqual([
+    expect.objectContaining({ transactionId: 100 }),
+  ]);
+  expect(etagDispatches('uuid-1', '"live-101"')).toBe(etagsStored);
+});
+
+test('closing and reopening after a failed reload makes the list current again', async () => {
+  let failList = false;
+  mockedFetchActivity.mockImplementation(async (_type, _uuid, options) => {
+    if (options?.pageSize !== 1 && failList) {
+      throw new Error('list failed');
+    }
+    return { count: 1, result: [record(100, 0)], etag: '"live-100"' };
+  });
+  // The panel passes no uuid while it is closed.
+  const { result, rerender } = renderHook(
+    ({ uuid }: { uuid: string | undefined }) =>
+      useVersionActivity('chart', uuid, 'all'),
+    { initialProps: { uuid: 'uuid-1' as string | undefined } },
+  );
+  await waitFor(() => expect(result.current.isListCurrent).toBe(true));
+
+  failList = true;
+  act(() => result.current.refresh());
+  await waitFor(() => expect(result.current.error).not.toBeNull());
+  expect(result.current.isListCurrent).toBe(false);
+
+  failList = false;
+  rerender({ uuid: undefined });
+  rerender({ uuid: 'uuid-1' });
+
+  await waitFor(() => expect(result.current.isListCurrent).toBe(true));
+  expect(result.current.error).toBeNull();
+  expect(result.current.currentVersionStatus).toBe('known');
+  expect(result.current.timeline).toHaveLength(1);
+});
+
 test('the ETag is stored once the list lands, when the probe lands first', async () => {
   const list = deferredProbe();
   mockedFetchActivity.mockImplementation(async (_type, _uuid, options) =>

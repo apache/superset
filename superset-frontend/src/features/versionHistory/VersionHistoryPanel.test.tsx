@@ -495,7 +495,7 @@ test('a list that failed to reload explains and withholds restore', async () => 
   expect(screen.getByText('Server error')).toBeInTheDocument();
   expect(
     screen.getByText(
-      'The version list could not be reloaded, so Restore is unavailable. Reopen the version history to try again.',
+      'The version list could not be reloaded, so Restore is unavailable.',
     ),
   ).toBeInTheDocument();
   await userEvent.click(
@@ -503,6 +503,23 @@ test('a list that failed to reload explains and withholds restore', async () => 
   );
   expect(await screen.findByText('Open as new dashboard')).toBeInTheDocument();
   expect(screen.queryByText('Restore this version')).not.toBeInTheDocument();
+});
+
+test('Retry reloads a list that failed to reload and keeps the preview', async () => {
+  const { newest, older } = dashboardPair();
+  const props = defaultProps([newest, older], 'dashboard');
+  props.previewedTransactionId = older.transactionId;
+  props.activity = activity([newest, older], {
+    isListCurrent: false,
+    error: 'Server error',
+  });
+  render(<VersionHistoryPanel {...props} />);
+
+  await userEvent.click(screen.getByRole('button', { name: 'Retry' }));
+
+  expect(props.activity.refresh).toHaveBeenCalledTimes(1);
+  expect(props.onExitPreview).not.toHaveBeenCalled();
+  expect(props.onClose).not.toHaveBeenCalled();
 });
 
 test('a list still reloading withholds restore without a warning', async () => {
