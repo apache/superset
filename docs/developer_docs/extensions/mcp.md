@@ -397,10 +397,14 @@ The client retains metadata with its corresponding rows and clears or replaces
 both together on binding/context changes, errors and refresh responses.
 
 This transport does not itself change formatting, names, row values, query order
-or stored widget props. No widget schema migration is needed. Older servers may
-omit `fields`; consumers must treat absence as no display hints. External preview
-renderers must explicitly adopt this additive contract before using these hints;
-adding the payload does not by itself implement formatting in those renderers.
+or stored widget props, and needs no widget schema migration of its own. Older
+servers may omit `fields`; consumers must treat absence as no display hints.
+External preview renderers must explicitly adopt this additive contract before
+using these hints; adding the payload does not by itself implement formatting in
+those renderers. A renderer receives props already upgraded to the widget's
+current schema version: widgets saved before saved metric formats were inherited
+carry `inheritMetricFormats: false`, and like the canvas page, a renderer must not
+apply these hints to them.
 
 ### Response Format
 
