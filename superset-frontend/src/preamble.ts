@@ -44,10 +44,51 @@ let initPromise: Promise<void> | null = null;
 
 const LANGUAGE_PACK_REQUEST_TIMEOUT_MS = 5000;
 
+/**
+ * Whether a rejection reason is the DOMException a fetch/XHR request rejects
+ * with when its AbortController is aborted (e.g. a chart data request
+ * cancelled because the viewer navigated away from a dashboard, or because a
+ * newer query superseded it). This is expected, benign behavior, not an
+ * application error.
+ */
+function isAbortError(reason: unknown): boolean {
+  if (!reason || typeof reason !== 'object') {
+    return false;
+  }
+  const { name, message } = reason as { name?: unknown; message?: unknown };
+  return (
+    name === 'AbortError' ||
+    (typeof message === 'string' && message.includes('aborted a request'))
+  );
+}
+
+/**
+ * Some abort rejections slip past the explicit try/catch handling in chart
+ * and dashboard data-fetching code (e.g. when a request is left unawaited
+ * after being superseded, or when third-party code reads the signal without
+ * handling the rejection itself). Rather than audit every callsite, suppress
+ * these specific unhandled rejections globally so they don't get reported as
+ * unactionable noise by error-monitoring tools (e.g. Sentry's default
+ * GlobalHandlers integration, which listens on `unhandledrejection`).
+ * Anything else still bubbles through untouched.
+ */
+function suppressAbortErrorNoise(): void {
+  if (typeof window === 'undefined') {
+    return;
+  }
+  window.addEventListener('unhandledrejection', event => {
+    if (isAbortError(event.reason)) {
+      event.preventDefault();
+    }
+  });
+}
+
 export default function initPreamble(): Promise<void> {
   if (initPromise) {
     return initPromise;
   }
+
+  suppressAbortErrorNoise();
 
   initPromise = (async () => {
     configure();
