@@ -24,6 +24,17 @@ assists people when migrating to a new version.
 
 ## Next
 
+- The MCP `get_table` tool, given a time range but no `time_column` on a
+  semantic view, applies the range to the one temporal dimension in
+  `dimensions`, else the view's default time dimension, else the only temporal
+  dimension the selected metrics can reach, and names the column in
+  `warnings`. It used to take the first temporal dimension in the view's
+  catalog, which could be one the metrics aren't measured by. A view with
+  several such dimensions and no default now gets a `ValidationError` with
+  `error_code="INVALID_QUERY"` that lists them; set `time_column`. When the
+  metrics can reach no temporal dimension, the refusal reports
+  `error_code="UNRELATED_FIELDS"`. `time_range="No filter"` filters nothing and
+  is not applied to any dimension.
 - [48510](https://github.com/apache/superset/pull/48510): **Breaking:** an
   overwrite database import refused because it changes the connection without
   new credentials (the database password, SSH tunnel credentials or OAuth2
@@ -92,6 +103,18 @@ assists people when migrating to a new version.
   authorized metadata. This metadata does not grant access or change query
   validation.
 - [47929](https://github.com/apache/superset/pull/47929): Database exports, and the database files bundled with dataset, chart, dashboard and saved-query exports, now include the database ID in their file names (`databases/<name>_<id>.yaml`, `datasets/<name>_<id>/...`). If you pass `passwords` or other secrets to the import API keyed by file name, use the new names. If managing assets as code, rename existing database YAMLs and dataset folders to match (and avoid duplicated files).
+- Extensions can now create at most 1000 shared ephemeral (Tier 2) keys each
+  through the storage REST API, which the frontend `ctx.storage.ephemeral.shared`
+  accessor uses. A request creating a new shared key past that is rejected
+  with a 413; updates to existing keys, user-scoped keys and backend writes are
+  not limited. A key counts until its TTL runs out. Change the limit with
+  `MAX_REST_SHARED_KEYS` in `EXTENSIONS_EPHEMERAL_STORAGE`, or set it to `None`
+  to turn it off. A deployment that replaces `EXTENSIONS_EPHEMERAL_STORAGE`
+  without that entry gets the default of 1000. A backend remove of a key, or an
+  overwrite while it is still stored, frees its slot. To reset an extension's
+  count, delete the cache entry `superset-ext:<extension id>:rest-shared-index`
+  from the ephemeral cache, or set the limit to `None` (the next REST write to a
+  new or REST-created shared key drops it). Hitting the limit logs a warning naming the extension.
 - [47982](https://github.com/apache/superset/pull/47982): On BigQuery, `%%` in
   SQL Superset executes is no longer collapsed to `%` by the driver. Saved
   queries, datasets or charts that wrote `%%` to get a single `%` (for example
@@ -174,6 +197,22 @@ assists people when migrating to a new version.
   database, catalog and schema, so a physical dataset cannot be registered
   while the same-named virtual one exists), register a physical dataset for the
   table, and grant the role `datasource_access` on it.
+- Embedded guest chart-data requests that do not resolve to a saved chart
+  (native filter values, Drill By, Drill to Detail and the layer charts of a
+  deck.gl Multiple Layers chart) now have `extras.where` / `extras.having`
+  compared with saved configuration, as requests for a saved chart already
+  are. Such a request may repeat the SQL pre-filters of the native filter it
+  names, the SQL filters its Drill By source chart was saved with, those of the
+  layer chart and its container, or (Drill to Detail) those of the dashboard's
+  charts on the same datasource, read from the dashboard named in `dashboardId`
+  when the guest token grants it. A request carrying other SQL there gets a 403
+  (`Guest user cannot modify chart payload`), and the server log names the kind
+  of request and the datasource. Requests built by the Superset frontend from
+  saved charts and filters are unaffected. In embedded mode, Drill By on a
+  custom SQL dimension now sends the clicked value as a filter on that
+  dimension rather than as a SQL comparison in `extras`. Integrations that add
+  their own SQL to `extras` for guest users need to save it on the chart or
+  filter instead.
 - `BaseTemplateProcessor.process_template` and `NoOpTemplateProcessor.process_template`
   now take the template text as a positional-only argument
   (`process_template(self, sql, /, **kwargs)`), so template parameters named
