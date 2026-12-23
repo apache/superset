@@ -1868,6 +1868,10 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
     _MUTATING_COMMAND_NAMES: frozenset[str] = _NESTED_BODY_COMMAND_NAMES | frozenset(
         {
             "COPY",  # server-side file ingest into a table
+            # Redshift `UNLOAD ('SELECT ...') TO 's3://...'` writes the query
+            # result (or a whole table) to external storage. sqlglot has no
+            # node for it, so it always falls back to an opaque exp.Command.
+            "UNLOAD",
             "GRANT",
             "REVOKE",
             "REFRESH",  # REFRESH MATERIALIZED VIEW
@@ -5308,6 +5312,84 @@ def _find_show_statement_tables(statement: exp.Show) -> set[Table]:
     return show_tables
 
 
+def _find_unload_table_sources(
+    statement: exp.Command,
+    dialect: Dialects | None,
+    cte_forward_references: bool = False,
+) -> list[exp.Table]:
+    """
+    Find the tables a Redshift ``UNLOAD`` reads.
+
+    sqlglot has no node for ``UNLOAD``, so the whole tail arrives as one
+    opaque literal: ``('SELECT ...') TO 's3://...' IAM_ROLE '...'`` for the
+    query form, or ``(schema.table) TO 's3://...'`` for the table form. The
+    query form carries its SELECT as a string literal, so the literal is
+    unquoted (``''`` is an escaped quote) and parsed on its own, which also
+    resolves CTE references to the tables behind them; the table form is
+    read as a plain qualified name. Anything unrecognized yields no tables:
+    extraction is best-effort for the data-access check, and the mutating
+    classification does not depend on it.
+    """
+    body = statement.expression
+    text = (body.name if isinstance(body, exp.Literal) else str(body)).strip()
+    if text.startswith("("):
+        text = text[1:].lstrip()
+    unload_dialect = dialect or Dialects.REDSHIFT
+
+    if text.startswith("'"):
+        inner_sql = _unquote_sql_string_literal(text)
+        if inner_sql is None:
+            return []
+        try:
+            _check_script_length(inner_sql, None)
+            inner = sqlglot.parse_one(inner_sql, dialect=unload_dialect)
+        except (ParseError, SupersetParseError):
+            return []
+        if inner is None:
+            return []
+        return _find_table_sources(inner, unload_dialect, cte_forward_references)
+
+    identifier = r'(?:"(?:[^"]|"")+"|[A-Za-z_][\w$]*)'
+    match = re.match(rf"{identifier}(?:\.{identifier}){{0,2}}", text)
+    if not match or match.group(0).upper() == "TO":
+        return []
+    parts = [
+        exp.to_identifier(part[1:-1].replace('""', '"'), quoted=True)
+        if part.startswith('"')
+        else exp.to_identifier(part)
+        for part in re.findall(identifier, match.group(0))
+    ]
+    return [
+        exp.Table(
+            this=parts[-1],
+            db=parts[-2] if len(parts) > 1 else None,
+            catalog=parts[-3] if len(parts) > 2 else None,
+        )
+    ]
+
+
+def _unquote_sql_string_literal(text: str) -> str | None:
+    """
+    Return the value of the SQL string literal ``text`` starts with.
+
+    ``''`` inside the literal is an escaped quote. Returns ``None`` when
+    the literal is never closed.
+    """
+    chars: list[str] = []
+    index = 1
+    while index < len(text):
+        char = text[index]
+        if char == "'":
+            if text[index + 1 : index + 2] == "'":
+                chars.append("'")
+                index += 2
+                continue
+            return "".join(chars)
+        chars.append(char)
+        index += 1
+    return None
+
+
 def _find_table_sources(
     statement: exp.Expression,
     dialect: Dialects | None,
@@ -5343,6 +5425,13 @@ def _find_table_sources(
             return _find_table_sources(inner, dialect, cte_forward_references)
         return []
     if isinstance(statement, exp.Command):
+        if statement.name.upper() == "UNLOAD":
+            # Redshift `UNLOAD ('SELECT ...') TO 's3://...'` carries the
+            # query it reads as a string literal inside the opaque command,
+            # so the tables are read from that inner query instead.
+            return _find_unload_table_sources(
+                statement, dialect, cte_forward_references
+            )
         # Commands, like `SHOW COLUMNS FROM foo`, have to be converted into a
         # `SELECT` statetement in order to extract tables.
         literal = statement.find(exp.Literal)
