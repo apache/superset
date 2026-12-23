@@ -352,13 +352,12 @@ def preview_widget(
 
     Runs the placement's query as you and returns the row count and sample
     rows. For ``echarts`` widgets, when the deployment has a renderer, also
-    returns the option as rendered, warnings (duplicate currency affixes around
-    formatNumber or Markdown numeric
-    placeholders, unbound fields, empty data,
+    returns the option as rendered, warnings (unbound fields, empty data,
     tooltips or labels that would print raw objects) and a PNG at the
     placement's size; ``dark`` renders it with the dark theme. Fix what it
-    reports with ``apply_canvas_draft_ops`` and preview again. Format/currency
-    warnings are advisory and are returned by preview, not add/set_props. With
+    reports with ``apply_canvas_draft_ops`` and preview again. ECharts and
+    bound Markdown widgets also get advisory warnings for a literal dollar
+    before a currency format, which add/set_props don't return. With
     ``draft_token``, previews the placement as it is in that draft.
 
     Also returns ``query``, the query that ran, when the user can view
