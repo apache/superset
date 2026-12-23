@@ -167,17 +167,87 @@ def _monkeypatch_bigquery_string_literal() -> None:
             cache_ok = True
 
             def literal_processor(self, dialect: Any) -> Callable[[str], str]:
-                if dialect.name == "bigquery":
+                if dialect.name != "bigquery":
+                    return super().literal_processor(dialect)
+                # pylint: disable=protected-access
+                if not dialect.identifier_preparer._double_percents:
                     return _process_string_literal
-                return super().literal_processor(dialect)
+
+                # A dialect with a pyformat DB-API doubles the percent signs in
+                # everything else it compiles, and callers such as
+                # ``Database.compile_sqla_query`` halve them again afterwards.
+                def process(value: str) -> str:
+                    return _escape_percents(_process_string_literal(value))
+
+                return process
 
         BigQueryDialect.colspecs[types.String] = BigQuerySafeString
+
+        # The dialect's own bytes literals double their percent signs even when
+        # the dialect does not, which only works out when the driver halves
+        # them. ``BigQueryEngineSpec.execute`` keeps percent signs as written,
+        # so these have to follow the dialect as well.
+        binary_cls = BigQueryDialect.colspecs.get(types._Binary)
+        if binary_cls is not None and not getattr(
+            binary_cls, "_superset_patched", False
+        ):
+            upstream_literal_processor = binary_cls.literal_processor
+
+            def literal_processor(self: Any, dialect: Any) -> Callable[[bytes], str]:
+                if dialect.identifier_preparer._double_percents:
+                    return upstream_literal_processor(self, dialect)
+                return repr
+
+            binary_cls.literal_processor = literal_processor
+            binary_cls._superset_patched = True
+
+    except ImportError:
+        pass
+
+
+def _escape_percents(sql: str) -> str:
+    """
+    Double the percent signs in SQL that goes to the driver without parameters.
+
+    The BigQuery DB-API cursor replaces ``%%`` with ``%`` in every statement,
+    even when ``execute`` receives no parameters, so SQL that is not escaped
+    first reaches BigQuery with each ``%%`` turned into ``%``.
+    """
+    return sql.replace("%", "%%")
+
+
+def _monkeypatch_bigquery_no_parameters() -> None:
+    """
+    Patch the sqlalchemy-bigquery dialect so that a statement run with the
+    ``no_parameters`` execution option reaches BigQuery as written.
+
+    SQLAlchemy then calls ``cursor.execute(statement)``, expecting the driver
+    to leave percent signs alone when there are no parameters. The BigQuery
+    driver does not, see ``_escape_percents``. Only driver SQL
+    (``exec_driver_sql``) is escaped: a compiled statement already has its
+    percent signs doubled by the compiler.
+    """
+    try:
+        from sqlalchemy_bigquery import BigQueryDialect
+
+        def do_execute_no_params(
+            self: Any,  # pylint: disable=unused-argument
+            cursor: Any,
+            statement: str,
+            context: Any = None,
+        ) -> None:
+            if getattr(context, "compiled", None) is None:
+                statement = _escape_percents(statement)
+            cursor.execute(statement)
+
+        BigQueryDialect.do_execute_no_params = do_execute_no_params
 
     except ImportError:
         pass
 
 
 _monkeypatch_bigquery_string_literal()
+_monkeypatch_bigquery_no_parameters()
 
 
 CONNECTION_DATABASE_PERMISSIONS_REGEX = re.compile(
@@ -533,6 +603,22 @@ class BigQueryEngineSpec(BaseEngineSpec):  # pylint: disable=too-many-public-met
         # ``fetchall``.
         cursor._query_data = iter(())
         return data
+
+    @classmethod
+    def execute(
+        cls,
+        cursor: Any,
+        query: str,
+        database: Database,
+        **kwargs: Any,
+    ) -> None:
+        """
+        Execute a SQL query, keeping its percent signs as written.
+
+        The query is final SQL with no parameters, but the driver still halves
+        every ``%%`` in it, so the percent signs are doubled first.
+        """
+        super().execute(cursor, _escape_percents(query), database, **kwargs)
 
     @classmethod
     def fetch_data(cls, cursor: Any, limit: int | None = None) -> list[tuple[Any, ...]]:  # noqa: C901

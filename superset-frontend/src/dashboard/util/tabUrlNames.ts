@@ -26,8 +26,9 @@
  * outermost tab, e.g. `regions/emea`. Several paths are joined with commas.
  * Tab IDs are accepted as well, so links made before URL names keep working.
  *
- * The same rules are implemented in `superset/dashboards/tab_url_names.py`;
- * keep both in line.
+ * The same rules are implemented in `superset/dashboards/tab_url_names.py`.
+ * Both test suites run the shared cases in `tabUrlNamesCases.json`, so a rule
+ * changed on one side only fails the other side's tests.
  */
 import { DASHBOARD_ROOT_ID } from './constants';
 import { TAB_TYPE } from './componentTypes';
@@ -137,29 +138,31 @@ function getPreviousUrlNames(node?: TabLayoutNode): string[] {
   return Array.isArray(names) ? names.filter(isValidTabUrlName) : [];
 }
 
+function withSuffix(base: string, suffix: number): string {
+  const ending = `-${suffix}`;
+  return `${base.slice(0, TAB_URL_NAME_MAX_LENGTH - ending.length).replace(/-+$/, '')}${ending}`;
+}
+
 function claimName(base: string, taken: Set<string>): string {
   let name = base;
-  let suffix = 2;
-  while (taken.has(name)) {
-    const ending = `-${suffix}`;
-    name = `${base.slice(0, TAB_URL_NAME_MAX_LENGTH - ending.length).replace(/-+$/, '')}${ending}`;
-    suffix += 1;
+  for (let suffix = 2; taken.has(name); suffix += 1) {
+    name = withSuffix(base, suffix);
   }
   taken.add(name);
   return name;
 }
 
 /**
- * Returns the URL name of every tab reachable from the root. Stored names are
- * claimed first, in layout order; tabs without one get a name derived from
- * their title. Clashes within the same enclosing tab get a numeric suffix.
+ * Names the tabs as getTabUrlNames does, leaving out the `excluded` tabs (but
+ * not the tabs inside them).
  */
-export function getTabUrlNames(layout: TabLayout): Record<string, string> {
-  const cached = namesCache.get(layout);
-  if (cached) {
-    return cached;
-  }
-  const { order, scopeOf } = getTabTree(layout);
+function computeTabUrlNames(
+  layout: TabLayout,
+  excluded: ReadonlySet<string> = new Set(),
+): Record<string, string> {
+  const tree = getTabTree(layout);
+  const { scopeOf } = tree;
+  const order = tree.order.filter(id => !excluded.has(id));
   const takenByScope = new Map<string | null, Set<string>>();
   const taken = (scope: string | null) => {
     if (!takenByScope.has(scope)) {
@@ -188,6 +191,20 @@ export function getTabUrlNames(layout: TabLayout): Record<string, string> {
       );
     }
   });
+  return names;
+}
+
+/**
+ * Returns the URL name of every tab reachable from the root. Stored names are
+ * claimed first, in layout order; tabs without one get a name derived from
+ * their title. Clashes within the same enclosing tab get a numeric suffix.
+ */
+export function getTabUrlNames(layout: TabLayout): Record<string, string> {
+  const cached = namesCache.get(layout);
+  if (cached) {
+    return cached;
+  }
+  const names = computeTabUrlNames(layout);
   namesCache.set(layout, names);
   return names;
 }
@@ -412,8 +429,10 @@ export function fillTabUrlNames(layout: TabLayout): void {
 
 /**
  * Reconciles stored names after a scope change. Tabs already in a scope keep
- * their current and historical names before incoming tabs claim names. Tabs
- * without stored names remain title-derived until save. Mutates the layout.
+ * their current and historical names before incoming tabs claim names. An
+ * incoming tab without a stored name remains title-derived until save, unless
+ * deriving it would take the name of a resident whose name is derived too.
+ * Mutates the layout.
  */
 export function preserveTabUrlNamesOnMove(
   layout: TabLayout,
@@ -428,8 +447,8 @@ export function preserveTabUrlNamesOnMove(
   if (!moved.length) {
     return;
   }
-  const movedSet = new Set(moved);
-  const names = getTabUrlNames(previousLayout);
+  // The names residents resolve to in their scopes without the incoming tabs.
+  const residentNames = computeTabUrlNames(layout, new Set(moved));
   const takenByScope = new Map<string | null, Set<string>>();
   const taken = (scope: string | null) => {
     if (!takenByScope.has(scope)) {
@@ -437,36 +456,85 @@ export function preserveTabUrlNamesOnMove(
     }
     return takenByScope.get(scope)!;
   };
-  order
-    .filter(id => !movedSet.has(id))
-    .forEach(id => {
-      const scopeTaken = taken(scopeOf[id]);
-      const name = getStoredUrlName(layout[id]) ?? names[id];
-      if (name) {
-        scopeTaken.add(name);
-      }
-      getPreviousUrlNames(layout[id]).forEach(alias => scopeTaken.add(alias));
-    });
-  moved.forEach(id => {
-    const node = layout[id];
+  // Stored names and aliases are claimed before any derived name, so only a
+  // resident with a derived name can lose it to an incoming tab before it.
+  const position = new Map(order.map((id, index) => [id, index]));
+  const derivedResidents = new Map<string, string>();
+  Object.keys(residentNames).forEach(id => {
+    const scopeTaken = taken(scopeOf[id]);
+    scopeTaken.add(residentNames[id]);
+    getPreviousUrlNames(layout[id]).forEach(alias => scopeTaken.add(alias));
+    if (!getStoredUrlName(layout[id])) {
+      derivedResidents.set(`${scopeOf[id]}/${residentNames[id]}`, id);
+    }
+  });
+  const displacesResident = (id: string, name: string) => {
+    const resident = derivedResidents.get(`${scopeOf[id]}/${name}`);
+    return (
+      resident !== undefined && position.get(resident)! > position.get(id)!
+    );
+  };
+  // Incoming tabs claim in the same order as getTabUrlNames: stored names,
+  // then aliases, then names derived from titles.
+  const incoming = moved
+    .map(id => ({
+      id,
+      node: layout[id],
+      scopeTaken: taken(scopeOf[id]),
+    }))
+    .filter((entry): entry is typeof entry & { node: TabLayoutNode } =>
+      Boolean(entry.node),
+    );
+  const nextNames = new Map<string, string | undefined>();
+  incoming.forEach(({ id, node, scopeTaken }) => {
     const stored = getStoredUrlName(node);
-    if (node) {
-      const scopeTaken = taken(scopeOf[id]);
-      const previous = getPreviousUrlNames(node);
-      // Incoming aliases cannot take over links owned by the destination.
-      const aliases = previous.filter(alias => !scopeTaken.has(alias));
-      const name = stored ? claimName(stored, scopeTaken) : undefined;
-      if (name !== stored || aliases.length !== previous.length) {
-        layout[id] = {
-          ...node,
-          meta: {
-            ...node.meta,
-            ...(name && { urlName: name }),
-            previousUrlNames: aliases,
-          },
-        };
-      }
-      aliases.forEach(alias => scopeTaken.add(alias));
+    if (stored) {
+      nextNames.set(id, claimName(stored, scopeTaken));
+    }
+  });
+  const nextAliases = new Map<string, string[]>();
+  incoming.forEach(({ id, node, scopeTaken }) => {
+    // Incoming aliases cannot take over links owned by the destination.
+    const aliases = getPreviousUrlNames(node).filter(
+      alias => !scopeTaken.has(alias),
+    );
+    aliases.forEach(alias => scopeTaken.add(alias));
+    nextAliases.set(id, aliases);
+  });
+  incoming.forEach(({ id, node, scopeTaken }) => {
+    if (getStoredUrlName(node)) {
+      return;
+    }
+    // An unsaved tab keeps following its title unless deriving its name
+    // would pass over the name of a derived-name resident after it; then it
+    // stores the name it gets now, so it cannot push that resident off the
+    // name its links use.
+    const derived = slugifyTabTitle(node.meta?.text);
+    let name = derived;
+    let displaces = false;
+    for (let suffix = 2; scopeTaken.has(name); suffix += 1) {
+      displaces = displaces || displacesResident(id, name);
+      name = withSuffix(derived, suffix);
+    }
+    scopeTaken.add(name);
+    nextNames.set(id, displaces ? name : undefined);
+  });
+  incoming.forEach(({ id, node }) => {
+    const stored = getStoredUrlName(node);
+    const name = nextNames.get(id);
+    const aliases = nextAliases.get(id) ?? [];
+    if (
+      name !== stored ||
+      aliases.length !== getPreviousUrlNames(node).length
+    ) {
+      layout[id] = {
+        ...node,
+        meta: {
+          ...node.meta,
+          ...(name && { urlName: name }),
+          previousUrlNames: aliases,
+        },
+      };
     }
   });
   namesCache.delete(layout);
