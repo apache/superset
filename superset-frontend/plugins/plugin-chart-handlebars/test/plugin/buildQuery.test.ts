@@ -61,4 +61,15 @@ describe('Handlebars buildQuery', () => {
 
     expect(query.orderby).toEqual([['artist_name', false]]);
   });
+
+  test('an aggregate query on a semantic view keeps its metric ordering', () => {
+    const [query] = buildQuery({
+      ...formData,
+      datasource: '5__semantic_view',
+      query_mode: QueryMode.Aggregate,
+      metrics: ['count'],
+    }).queries;
+
+    expect(query.orderby).toEqual([['count', false]]);
+  });
 });

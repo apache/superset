@@ -2639,3 +2639,12 @@ test('the window orders by an ad hoc display metric through its definition', () 
   expect(window?.metrics).toEqual(['sum__num']);
   expect(window?.orderby).toEqual([[displayCount, false]]);
 });
+
+test('an aggregate query on a semantic view keeps its metric ordering', () => {
+  const [query] = buildQueryUncached({
+    ...basicFormData,
+    datasource: '1__semantic_view',
+  }).queries;
+
+  expect(query.orderby).toEqual([['count', false]]);
+});
