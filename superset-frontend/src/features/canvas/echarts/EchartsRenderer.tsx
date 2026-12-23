@@ -30,6 +30,7 @@ import {
 import {
   unmanagedCategoryAxes,
   updateCategoryLabels,
+  withNullCategoryNames,
 } from './categoryLabelLayout';
 import { applyStructuredChrome, EchartsChromeValue } from './chrome';
 import { dataFilters, useWidgetRows } from '../useWidgetRows';
@@ -111,9 +112,10 @@ export default function EchartsRenderer(widget: CanvasRendererProps) {
         const untitled = { ...chromed };
         delete untitled.title;
         const instance = echarts.init(container.current);
+        const named = withNullCategoryNames(title ? untitled : chromed);
         const formatted = withNumberFormats(
           themedOption(
-            withLabelColors(title ? untitled : chromed, colors.labelColors),
+            withLabelColors(named, colors.labelColors),
             theme,
             palette,
           ),

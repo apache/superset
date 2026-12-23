@@ -19,6 +19,7 @@
 
 import { isPlainObject } from 'lodash-es';
 import type { EChartsType } from 'echarts';
+import { NULL_STRING } from 'src/utils/common';
 
 type Option = Record<string, unknown>;
 type AxisDimension = 'xAxis' | 'yAxis';
@@ -98,6 +99,40 @@ interface LayoutContext {
   bands: Partial<Record<AxisDimension, number[]>>;
   measure: MeasureLabel;
   unmanagedAxes?: Partial<Record<AxisDimension, boolean[]>>;
+}
+
+/**
+ * Category axes with a null category named `<NULL>`, as Superset's own charts
+ * name it, where ECharts would draw the word "null". Only the names change:
+ * series values stay matched to them by index. Returns `option` itself when
+ * no category axis has a null category.
+ */
+export function withNullCategoryNames(option: Option): Option {
+  let next = option;
+  for (const dimension of AXES) {
+    const value = option[dimension];
+    if (value === undefined) continue;
+    let changed = false;
+    const updated = (Array.isArray(value) ? value : [value]).map(item => {
+      const axis = record(item);
+      const { data } = axis;
+      if (
+        (axis.type ?? (dimension === 'xAxis' ? 'category' : 'value')) !==
+          'category' ||
+        !Array.isArray(data) ||
+        !data.some(name => name === null || name === undefined)
+      )
+        return item;
+      changed = true;
+      return { ...axis, data: data.map(name => name ?? NULL_STRING) };
+    });
+    if (changed)
+      next = {
+        ...next,
+        [dimension]: Array.isArray(value) ? updated : updated[0],
+      };
+  }
+  return next;
 }
 
 /**

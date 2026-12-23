@@ -25,6 +25,7 @@ import {
   categoryLabelPatch,
   unmanagedCategoryAxes,
   updateCategoryLabels,
+  withNullCategoryNames,
 } from './categoryLabelLayout';
 import { themedOption } from './themedOption';
 import { withNumberFormats } from './numberFormat';
@@ -1172,4 +1173,43 @@ test('a relocated name returns to the end once it fits again', () => {
   } finally {
     chart.dispose();
   }
+});
+
+test('null categories are named <NULL> on every category axis, values untouched', () => {
+  const input = {
+    xAxis: [
+      { type: 'category', data: ['EMEA', null, 'APAC'] },
+      { type: 'value' },
+    ],
+    yAxis: { type: 'category', data: [undefined, 'Japan'] },
+    series: [{ type: 'bar', data: [3, null, 1] }],
+  };
+
+  const named = withNullCategoryNames(input);
+
+  expect(named.xAxis).toEqual([
+    { type: 'category', data: ['EMEA', '<NULL>', 'APAC'] },
+    { type: 'value' },
+  ]);
+  expect(named.yAxis).toEqual({ type: 'category', data: ['<NULL>', 'Japan'] });
+  expect(named.series).toBe(input.series);
+  expect(input.xAxis[0].data).toEqual(['EMEA', null, 'APAC']);
+});
+
+test('an option without a null category comes back as is', () => {
+  const values = { xAxis: { data: ['EMEA'] }, yAxis: { data: [null] } };
+  expect(withNullCategoryNames(option)).toBe(option);
+  // A y axis without a type is a value axis, whose data ECharts ignores.
+  expect(withNullCategoryNames(values)).toBe(values);
+});
+
+test('a named null category no longer keeps the label layout off its axis', () => {
+  const regions = {
+    ...option,
+    xAxis: { type: 'category', data: ['EMEA', null, 'APAC', 'Japan'] },
+  };
+  expect(categoryLabelPatch(regions, context)).toEqual({});
+  expect(
+    categoryLabelPatch(withNullCategoryNames(regions), context),
+  ).toHaveProperty('xAxis.axisLabel');
 });

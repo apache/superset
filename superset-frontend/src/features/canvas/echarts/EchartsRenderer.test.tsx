@@ -357,3 +357,44 @@ test('a failed label layout is logged and leaves the drawn chart in place', asyn
     request.mockRestore();
   }
 });
+
+// Vehicle Sales stores North America's territory as NULL; ECharts names a
+// null category "null".
+test('a null category is drawn as <NULL>, as in Superset charts', async () => {
+  Object.assign(mockRows, {
+    rows: [
+      { territory: 'EMEA', Revenue: 4979272 },
+      { territory: null, Revenue: 3852061 },
+      { territory: 'APAC', Revenue: 746122 },
+      { territory: 'Japan', Revenue: 455173 },
+    ],
+  });
+  render(
+    <EchartsRenderer
+      {...widget}
+      props={{
+        echartsOptions: {
+          xAxis: {
+            type: 'category',
+            data: { $bind: { source: 'dimension', alias: 'territory' } },
+          },
+          yAxis: { type: 'value' },
+          tooltip: { trigger: 'axis' },
+          series: [
+            {
+              type: 'bar',
+              name: 'Revenue',
+              data: { $bind: { source: 'metric', alias: 'Revenue' } },
+            },
+          ],
+        },
+      }}
+    />,
+    { useRedux: true, useRouter: true },
+  );
+  await waitFor(() => expect(mockSetOption).toHaveBeenCalled());
+
+  const [[drawn]] = mockSetOption.mock.calls;
+  expect(drawn.xAxis.data).toEqual(['EMEA', '<NULL>', 'APAC', 'Japan']);
+  expect(drawn.series[0].data).toEqual([4979272, 3852061, 746122, 455173]);
+});
