@@ -68,9 +68,9 @@ class RestoreCanvasVersionCommand(BaseCommand):
     Make an earlier version the canvas' latest one. The restore is itself a
     save, captured as a new version, so nothing in the history is lost.
 
-    It bumps the revision and clears the operation log, so open drafts can no
-    longer be committed and clients reload the whole definition instead of
-    replaying changes.
+    It bumps the revision and clears the operation log, so clients reload the
+    whole definition instead of replaying changes, and an open draft is
+    carried onto the restored canvas unchecked, for its editor to review.
     """
 
     def __init__(self, canvas_uuid: UUID, version_uuid: UUID) -> None:

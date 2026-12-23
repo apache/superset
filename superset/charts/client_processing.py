@@ -678,8 +678,10 @@ def pivot_df(  # pylint: disable=too-many-locals, too-many-arguments, too-many-s
     # totals below so each total divides by its own rollup, as the chart does.
     if not percent_mode:
         if aggfunc.endswith(" as Fraction of Total"):
+            # The grand total is a single number, so there are no per-column
+            # dtypes to cast to; dividing already gives fractions
             total = df.sum().sum()
-            df = df.astype(total.dtypes) / total
+            df = df / total
         elif aggfunc.endswith(" as Fraction of Columns"):
             total = df.sum(axis=axis["rows"])
             df = df.astype(total.dtypes).div(total, axis=axis["columns"])

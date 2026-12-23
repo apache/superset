@@ -117,6 +117,8 @@ we register the **cleaned_sales_data** table from the **examples** database.
 
 To finish, click the **Add** button in the bottom right corner. You should now see your dataset in the list of datasets.
 
+To register several tables from the same connection, select up to 100 tables in the dataset picker and submit them together. Superset creates one physical dataset per new table and reports **Created**, **Skipped**, or **Failed** for each selection.
+
 When Semantic Layers is enabled, the chart creation page calls datasets and semantic views
 **datasources**. Its **Add a datasource** link opens the Datasources list, where **New**
 offers both kinds. The adjacent **create a semantic view** link opens that creation form
@@ -951,7 +953,9 @@ previous names are reserved so older links keep working. Renaming a tab's title
 does not change its stored URL name. A new tab derives its URL name from its title
 when the dashboard is saved, unless you set the name explicitly in Tab settings.
 When moving tabs into another tab's scope, existing tabs keep their URL names and
-incoming tabs receive a numeric suffix if needed. A colliding name stays reserved
+incoming tabs receive a numeric suffix if needed. When a new, unsaved incoming
+tab lands ahead of another unsaved tab whose name it would otherwise take, it
+keeps its suffixed name even if you rename it before saving. A colliding name stays reserved
 for its existing owner rather than becoming an alias of the incoming tab. Incoming
 historical names that conflict with destination names or history are discarded.
 Save the dashboard to persist these changes.
@@ -968,6 +972,9 @@ selected tab in the same tab group.
 
 Dashboard slugs remain optional. Dashboard properties offers a suggestion derived
 from the title; use it to make the dashboard portion of the link readable too.
+No suggestion is offered when the title would give an all-digit or UUID-like
+slug (a title such as `2026`), since the dashboard URL reads those as a
+dashboard ID; type a readable slug such as `2026-plan` instead.
 
 For MCP clients, `get_dashboard_layout` returns each tab's `url_name` path and
 `url`. Use `tabs_only=true` for a compact tab tree containing URL names. Both
