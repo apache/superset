@@ -47,7 +47,13 @@ from superset.exceptions import (
 from superset.jinja_context import UndefinedTemplateFunctionException
 from superset.mcp_service.app import mcp
 from superset.mcp_service.sql_lab.schemas import ColumnInfo
+from superset.mcp_service.sql_lab.tool.execute_sql import (
+    _malformed_template_response,
+    _render_failure_response,
+)
 from superset.mcp_service.utils.serialization import BINARY_PREFIX
+from superset.mcp_service.utils.tool_errors import MAX_MESSAGE_BYTES
+from superset.utils.error_sanitization import GENERIC_ERROR_MESSAGE
 
 logging.basicConfig(level=logging.DEBUG)
 logger = logging.getLogger(__name__)
@@ -592,6 +598,7 @@ class TestExecuteSql:
         mock_security_manager.raise_for_access.side_effect = SupersetTemplateException(
             "Please specify the Dataset ID"
         )
+        mock_security_manager.is_guest_user.return_value = False
 
         request = {"database_id": 1, "sql": "SELECT 1", "limit": 10}
 
@@ -653,6 +660,82 @@ class TestExecuteSql:
 
         mock_database.execute.assert_not_called()
 
+    @patch("superset.jinja_context.feature_flag_manager")
+    @patch("superset.security_manager", new_callable=MagicMock)
+    @patch("superset.db")
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("sql", "expected"),
+        [
+            (
+                "SELECT * FROM {{ table",
+                "The query contains one or more malformed template parameters.",
+            ),
+            (
+                "SELECT {{ 1 / 0 }}",
+                "Jinja2 template error (ZeroDivisionError): division by zero",
+            ),
+        ],
+        ids=["does_not_compile", "fails_while_rendering"],
+    )
+    async def test_execute_sql_renders_real_template_errors(
+        self,
+        mock_db,
+        mock_security_manager,
+        mock_feature_flags,
+        mcp_server,
+        sql,
+        expected,
+    ):
+        """Templates that fail in the template processor itself are answered as
+        template errors, not as SQL that could not be parsed."""
+        mock_database = _mock_database()
+        mock_database.backend = "sqlite"
+        mock_feature_flags.is_feature_enabled.return_value = True
+        mock_security_manager.is_guest_user.return_value = False
+        mock_db.session.query.return_value.filter_by.return_value.first.return_value = (
+            mock_database
+        )
+
+        request = {"database_id": 1, "sql": sql, "limit": 10}
+
+        async with Client(mcp_server) as client:
+            result = await client.call_tool("execute_sql", {"request": request})
+            data = result.structured_content
+            assert data["success"] is False
+            assert data["error"].startswith(expected)
+            assert (
+                data["error_type"]
+                == SupersetErrorType.INVALID_TEMPLATE_PARAMS_ERROR.value
+            )
+
+        mock_database.execute.assert_not_called()
+
+    @pytest.mark.parametrize(
+        ("guest", "message", "expected"),
+        [
+            (False, "x" * 100_000, "x" * MAX_MESSAGE_BYTES + "..."),
+            (True, "'secret_key' is not in list", str(GENERIC_ERROR_MESSAGE)),
+            (False, "", _malformed_template_response().error),
+        ],
+        ids=["bounded", "guest", "empty"],
+    )
+    def test_template_error_message_is_safe_to_return(
+        self, guest: bool, message: str, expected: str
+    ) -> None:
+        """The template error's message is cut to the MCP limit, is generic for
+        an embedded guest, and is never empty."""
+        with patch(
+            "superset.utils.error_sanitization.is_sanitization_required",
+            return_value=guest,
+        ):
+            response = _render_failure_response(SupersetTemplateException(message))
+
+        assert response.error == expected
+        assert (
+            response.error_type == SupersetErrorType.INVALID_TEMPLATE_PARAMS_ERROR.value
+        )
+
     @patch("superset.security_manager", new_callable=MagicMock)
     @patch("superset.db")
     @pytest.mark.asyncio
@@ -693,8 +776,8 @@ class TestExecuteSql:
         self, mock_db, mock_security_manager, mock_feature_flags, mcp_server
     ):
         """A user with database access passes the access checks, so a Jinja
-        syntax error first surfaces when the template renders. It is still
-        reported as invalid SQL rather than raised as a tool error."""
+        syntax error first surfaces when the template renders. It is
+        reported as a malformed template rather than raised as a tool error."""
         mock_database = _mock_database()
         mock_db.session.query.return_value.filter_by.return_value.first.return_value = (
             mock_database
@@ -712,7 +795,10 @@ class TestExecuteSql:
             result = await client.call_tool("execute_sql", {"request": request})
             data = result.structured_content
             assert data["success"] is False
-            assert data["error_type"] == SupersetErrorType.INVALID_SQL_ERROR.value
+            assert (
+                data["error_type"]
+                == SupersetErrorType.INVALID_TEMPLATE_PARAMS_ERROR.value
+            )
 
         mock_database.execute.assert_not_called()
 

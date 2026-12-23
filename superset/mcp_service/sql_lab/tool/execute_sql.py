@@ -58,7 +58,7 @@ from superset.mcp_service.utils.oauth2_utils import (
     build_oauth2_redirect_message,
     OAUTH2_CONFIG_ERROR_MESSAGE,
 )
-from superset.mcp_service.utils.tool_errors import report_tool_error
+from superset.mcp_service.utils.tool_errors import report_tool_error, safe_error
 from superset.sql.parse import SQLScript
 
 logger = logging.getLogger(__name__)
@@ -120,13 +120,19 @@ def _render_failure_response(ex: Exception) -> ExecuteSqlResponse:
         # A macro or template expression failed while rendering (a missing
         # key, a value of the wrong type, a table name a macro can't use).
         # That is the query's problem, so the response carries the template
-        # error's own message, as SQL Lab's does.
+        # error's own message, as SQL Lab's does. The message can quote a value
+        # from the template or a custom macro, so ``safe_error`` bounds it and
+        # applies the guest rule.
+        if not (message := safe_error(ex).message):
+            return _malformed_template_response()
         return ExecuteSqlResponse(
             success=False,
-            error=ex.message,
+            error=message,
             error_type=SupersetErrorType.INVALID_TEMPLATE_PARAMS_ERROR.value,
         )
-    if isinstance(ex, TemplateError):
+    # The template processor reports a template that does not compile as a
+    # SupersetSyntaxErrorException.
+    if isinstance(ex, (TemplateError, SupersetSyntaxErrorException)):
         return _malformed_template_response()
     return _invalid_sql_response()
 
