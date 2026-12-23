@@ -1080,13 +1080,13 @@
         "readOnlyHint": true
       },
       "compact_description_chars": 230,
-      "description_chars": 2331,
+      "description_chars": 2454,
       "entry_bytes": {
-        "structured": 16056,
-        "text_only": 6844
+        "structured": 16436,
+        "text_only": 7097
       },
-      "input_schema_bytes": 4192,
-      "output_schema_bytes": 9196
+      "input_schema_bytes": 4319,
+      "output_schema_bytes": 9323
     },
     "list_layer_annotations": {
       "annotations": {
@@ -1683,12 +1683,12 @@
   },
   "totals": {
     "catalog_bytes": {
-      "structured": 729786,
-      "text_only": 295578
+      "structured": 730166,
+      "text_only": 295831
     },
     "compact_catalog_bytes": {
-      "structured": 654799,
-      "text_only": 220591
+      "structured": 655053,
+      "text_only": 220718
     },
     "largest_entry": {
       "structured": {
