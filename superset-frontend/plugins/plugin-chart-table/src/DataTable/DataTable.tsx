@@ -679,7 +679,7 @@ export default typedMemo(function DataTable<D extends object>({
               <span className="dt-total-records">
                 {totalRecords > rowCount
                   ? t(
-                      'Total rows: %s · Columns: %s (row limit: %s)',
+                      'Total rows: %s · Columns: %s (export limit: %s)',
                       totalRecords.toLocaleString(),
                       columns.length,
                       rowCount.toLocaleString(),

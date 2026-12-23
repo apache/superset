@@ -434,7 +434,7 @@ test.each([
     'the limited download when there are more records than the row limit',
     { show_total_records: true },
     { rowcount: 100000, total_rowcount: 312400 },
-    'Total rows: 312,400 · Columns: N (row limit: 100,000)',
+    'Total rows: 312,400 · Columns: N (export limit: 100,000)',
   ],
   [
     'only the total when every record fits the row limit',

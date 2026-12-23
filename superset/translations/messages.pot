@@ -18879,7 +18879,7 @@ msgid "Total rows: %s · Columns: %s"
 msgstr ""
 
 #, python-format
-msgid "Total rows: %s · Columns: %s (row limit: %s)"
+msgid "Total rows: %s · Columns: %s (export limit: %s)"
 msgstr ""
 
 msgid "Total value"
