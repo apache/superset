@@ -765,16 +765,22 @@ function ExploreViewContainer(props: ExploreViewContainerProps) {
   const queryStoppedOnLeaveRef = useRef(false);
   const rerunChartRef = useRef<() => void>(() => {});
   // Reassigned every render so the listener sees the current controls and
-  // gate. The re-run goes through the same checks as the mount run: the
-  // chart posts the current controls, which may have changed since the run
-  // that was stopped.
+  // gate. The re-run goes through the mount run's checks, and also records
+  // the queried controls: the chart posts the current controls, which may
+  // have changed since the run that was stopped.
   rerunChartRef.current = () => {
     if (hasControlErrors) {
       return;
     }
     if (limitsOn) {
-      // marks the controls as queried when the held run goes out
-      props.actions.setTimeRangeRunOnValid('mount');
+      // A user run already waiting for the time range check re-runs the
+      // chart when it goes out; replacing it with 'mount' would drop the
+      // history entry and the other steps `onQuery` takes.
+      if (props.timeRangeRunOnValid !== 'query') {
+        // `useExploreRunOnValid` records the queried controls when the held
+        // run goes out
+        props.actions.setTimeRangeRunOnValid('mount');
+      }
       return;
     }
     props.actions.triggerQuery(true, props.chart.id);
