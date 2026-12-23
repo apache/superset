@@ -18,6 +18,7 @@
 import builtins
 from datetime import datetime
 from decimal import Decimal
+from importlib import import_module
 from types import SimpleNamespace
 from typing import Any, Optional
 from unittest.mock import Mock, patch
@@ -1322,3 +1323,22 @@ def test_mysql_compatible_engines_keep_the_generic_epoch_ms_template(
     spec = getattr(import_module(module_name), class_name)
     assert spec.epoch_ms_to_dttm() == "from_unixtime((({col})/1000))"
     assert spec.epoch_us_to_dttm() == "from_unixtime((((({col})/1000))/1000))"
+
+
+@pytest.mark.parametrize(
+    "module,spec_name,expected",
+    [
+        ("mysql", "MySQLEngineSpec", 0),
+        ("mariadb", "MariaDBEngineSpec", 0),
+        ("oceanbase", "OceanBaseEngineSpec", 1),
+        ("starrocks", "StarRocksEngineSpec", 1),
+        ("doris", "DorisEngineSpec", 1),
+    ],
+)
+def test_get_column_description_limit_size(
+    module: str, spec_name: str, expected: int
+) -> None:
+    """Engines that only share the MySQL protocol don't inherit the zero-row probe."""
+    spec = getattr(import_module(f"superset.db_engine_specs.{module}"), spec_name)
+
+    assert spec.get_column_description_limit_size() == expected

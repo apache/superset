@@ -204,14 +204,43 @@ def get_columns_description(
     schema: str | None,
     query: str,
 ) -> list[ResultSetColumnType]:
+    """
+    Run a query as a probe and return the columns it describes.
+    """
+    limit = database.get_column_description_limit_size()
+    if limit == 0:
+        # A query can be valid on its own but not as a subquery, e.g. when two of
+        # its columns have the same name, and a driver can leave the types to be
+        # read from the rows. Both cases need the one-row probe.
+        try:
+            columns = _probe_columns(database, catalog, schema, query, limit)
+        except SupersetGenericDBErrorException as ex:
+            logger.debug("Zero-row column probe failed: %s", ex)
+        else:
+            if columns and all(column["type"] for column in columns):
+                return columns
+        limit = 1
+
+    return _probe_columns(database, catalog, schema, query, limit)
+
+
+def _probe_columns(
+    database: Database,
+    catalog: str | None,
+    schema: str | None,
+    query: str,
+    limit: int,
+) -> list[ResultSetColumnType]:
     # TODO(villebro): refactor to use same code that's used by
     #  sql_lab.py:execute_sql_statements
     db_engine_spec = database.db_engine_spec
     try:
         with database.get_raw_connection(catalog=catalog, schema=schema) as conn:
             cursor = conn.cursor()
-            limit = database.get_column_description_limit_size()
-            query = database.apply_limit_to_sql(query, limit=limit)
+            if limit == 0:
+                query = database.get_zero_row_probe_sql(query)
+            else:
+                query = database.apply_limit_to_sql(query, limit=limit)
             mutated_query = database.mutate_sql_based_on_config(query)
             # Callers validate the pre-mutation SQL is a single read-only
             # statement, but the mutator runs afterwards. Re-assert both on the

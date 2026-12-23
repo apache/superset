@@ -696,6 +696,12 @@ class MySQLEngineSpec(BasicParametersMixin, BaseEngineSpec):
         return None
 
     @classmethod
+    def get_column_description_limit_size(cls) -> int:
+        # With a `LIMIT 1` the server can still compute the whole result before
+        # returning a row: for a `GROUP BY`, and on MariaDB for a `UNION` too.
+        return 0
+
+    @classmethod
     def epoch_to_dttm(cls) -> str:
         return "from_unixtime({col})"
 

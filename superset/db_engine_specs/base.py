@@ -3380,6 +3380,12 @@ class BaseEngineSpec:  # pylint: disable=too-many-public-methods
         Get a minimum limit size for the sample SELECT column query
         to fetch the column metadata.
 
+        Returning 0 opts the engine into a zero-row probe: instead of getting a
+        ``LIMIT``, the query is wrapped as ``SELECT * FROM (<query>) WHERE 1 = 0``,
+        which some optimizers answer without running it. The one-row probe is still
+        used when the wrapped query fails or when its columns come back without a
+        type, as happens with drivers that leave the types to be read from the rows.
+
         :return: A number of limit size
         """
         return 1

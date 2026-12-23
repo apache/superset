@@ -16,7 +16,8 @@
 # under the License.
 
 import sqlite3
-from contextlib import closing
+from collections.abc import Iterator
+from contextlib import closing, contextmanager
 from pathlib import Path
 
 import pytest
@@ -30,6 +31,7 @@ from superset.connectors.sqla.utils import (
 from superset.db_engine_specs.exceptions import SupersetDBAPIConnectionError
 from superset.exceptions import (
     OAuth2RedirectError,
+    SupersetGenericDBErrorException,
     SupersetSecurityException,
     SupersetVirtualTableParseException,
 )
@@ -589,3 +591,142 @@ def test_get_columns_description_rejects_unsafe_sql_after_mutation(
         get_columns_description(database, None, None, "SELECT 1")
 
     db_engine_spec.execute.assert_not_called()
+
+
+def _create_probe_database(
+    mocker: MockerFixture, tmp_path: Path, limit_size: int, typed_driver: bool = True
+) -> tuple[Database, list[str]]:
+    """
+    Create a SQLite-backed ``Database`` and record the statements its driver runs.
+
+    :param limit_size: What the engine spec asks for to describe the columns
+    :param typed_driver: Whether the driver reports the column types. ``sqlite3``
+        doesn't, so by default the engine spec makes up for it
+    """
+    from superset.db_engine_specs.sqlite import SqliteEngineSpec
+
+    class ProbeEngineSpec(SqliteEngineSpec):
+        @classmethod
+        def get_column_description_limit_size(cls) -> int:
+            return limit_size
+
+        @classmethod
+        def get_datatype(cls, type_code: object) -> str | None:
+            return "TEXT" if typed_driver else None
+
+    db_path = tmp_path / f"probe_{limit_size}.db"
+    with closing(sqlite3.connect(db_path)) as conn:
+        conn.execute("CREATE TABLE events (id INTEGER, name TEXT)")
+        conn.execute("INSERT INTO events VALUES (1, 'a')")
+        conn.commit()
+
+    statements: list[str] = []
+
+    @contextmanager
+    def get_raw_connection(**kwargs: object) -> Iterator[sqlite3.Connection]:
+        with closing(sqlite3.connect(db_path)) as conn:
+            conn.set_trace_callback(
+                lambda statement: statements.append(" ".join(statement.split()))
+            )
+            yield conn
+
+    database = Database(database_name="probe_db", sqlalchemy_uri="sqlite://")
+    mocker.patch.object(database, "get_db_engine_spec", return_value=ProbeEngineSpec)
+    mocker.patch.object(database, "get_raw_connection", side_effect=get_raw_connection)
+    return database, statements
+
+
+@pytest.mark.parametrize(
+    ("limit_size", "expected"),
+    [
+        (
+            0,
+            "SELECT * FROM ( SELECT id, name FROM events UNION ALL "
+            "SELECT id, name FROM events ) AS __superset_probe WHERE 1 = 0",
+        ),
+        (
+            1,
+            "SELECT id, name FROM events UNION ALL SELECT id, name FROM events LIMIT 1",
+        ),
+    ],
+)
+def test_get_columns_description_probe_shape(
+    mocker: MockerFixture, tmp_path: Path, limit_size: int, expected: str
+) -> None:
+    """An engine asking for zero rows gets a wrapped probe, any other a limit."""
+    database, statements = _create_probe_database(mocker, tmp_path, limit_size)
+
+    columns = get_columns_description(
+        database,
+        None,
+        None,
+        "SELECT id, name FROM events UNION ALL SELECT id, name FROM events",
+    )
+
+    assert statements == [expected]
+    assert [column["column_name"] for column in columns] == ["id", "name"]
+
+
+def test_get_columns_description_zero_row_probe_keeps_column_names(
+    mocker: MockerFixture, tmp_path: Path
+) -> None:
+    """
+    A column without an alias has the same name in both probes.
+
+    The name is the text of the expression, so it depends on how an expression
+    that spans several lines is indented.
+    """
+    query = (
+        "SELECT CASE WHEN id = 1 THEN 'first' WHEN id = 2 THEN 'second' "
+        "WHEN id = 3 THEN 'third' ELSE 'something else' END FROM events"
+    )
+    names = []
+    for limit_size in (0, 1):
+        database, statements = _create_probe_database(mocker, tmp_path, limit_size)
+        columns = get_columns_description(database, None, None, query)
+        assert len(statements) == 1
+        names.append([column["column_name"] for column in columns])
+
+    assert "\n" in names[0][0]
+    assert names[0] == names[1]
+
+
+def test_get_columns_description_zero_row_probe_without_types(
+    mocker: MockerFixture, tmp_path: Path
+) -> None:
+    """The types are read from a row when the driver doesn't report them."""
+    database, statements = _create_probe_database(
+        mocker, tmp_path, limit_size=0, typed_driver=False
+    )
+
+    columns = get_columns_description(
+        database, None, None, "SELECT id, name FROM events"
+    )
+
+    assert statements == [
+        "SELECT * FROM ( SELECT id, name FROM events ) AS __superset_probe WHERE 1 = 0",
+        "SELECT id, name FROM events LIMIT 1",
+    ]
+    assert [column["type"] for column in columns] == ["INT", "STRING"]
+
+
+def test_get_columns_description_zero_row_probe_not_a_subquery(
+    mocker: MockerFixture, tmp_path: Path
+) -> None:
+    """A statement that can't be a subquery is still described."""
+    database, statements = _create_probe_database(mocker, tmp_path, limit_size=0)
+
+    columns = get_columns_description(database, None, None, "PRAGMA user_version")
+
+    assert statements == ["PRAGMA user_version"]
+    assert [column["column_name"] for column in columns] == ["user_version"]
+
+
+def test_get_columns_description_zero_row_probe_reports_query_error(
+    mocker: MockerFixture, tmp_path: Path
+) -> None:
+    """The error of a query that is not valid doesn't mention the wrapping."""
+    database, _ = _create_probe_database(mocker, tmp_path, limit_size=0)
+
+    with pytest.raises(SupersetGenericDBErrorException, match="no such column: nope"):
+        get_columns_description(database, None, None, "SELECT nope FROM events")
