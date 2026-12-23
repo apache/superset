@@ -27,6 +27,7 @@ from superset.common.db_query_status import QueryStatus
 from superset.constants import QUERY_TARGET_COMMITTED_KEY
 from superset.models.sql_lab import Query
 from superset.sql.execution.utils import (
+    commit_query_unless_stopped,
     commit_target_transaction,
     finish_query_stop,
     set_query_stopped,
@@ -65,6 +66,45 @@ def persisted_stop_query(session: Session) -> Query:
     session.add(query)
     session.commit()
     return query
+
+
+@pytest.mark.parametrize(
+    ("recorded", "written"),
+    [
+        (QueryStatus.RUNNING, True),
+        (QueryStatus.STOPPED, False),
+        (QueryStatus.SUCCESS, False),
+        (QueryStatus.FAILED, False),
+        (QueryStatus.TIMED_OUT, False),
+    ],
+)
+def test_commit_keeps_an_ended_query(
+    session: Session,
+    persisted_stop_query: Query,
+    recorded: QueryStatus,
+    written: bool,
+) -> None:
+    """
+    With ``keep_ended``, a write only lands on a row without an outcome.
+
+    Otherwise the recorded row is reloaded and the pending values are dropped.
+    """
+    query = persisted_stop_query
+    session.query(Query).update(
+        {Query.status: recorded, Query.error_message: "recorded"},
+        synchronize_session=False,
+    )
+    session.commit()
+
+    query.status = QueryStatus.FAILED
+    query.error_message = "pending"
+
+    assert commit_query_unless_stopped(query, keep_ended=True) is written
+    session.rollback()
+    session.expire_all()
+    assert (query.status, query.error_message) == (
+        (QueryStatus.FAILED, "pending") if written else (recorded, "recorded")
+    )
 
 
 @pytest.mark.parametrize(
