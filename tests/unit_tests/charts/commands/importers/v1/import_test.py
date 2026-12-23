@@ -696,6 +696,105 @@ def test_import_non_derivable_chart_leaves_query_context_null(
     assert chart.query_context is None
 
 
+def test_import_sankey_v2_chart_synthesizes_query_context(
+    mocker: MockerFixture, session_with_schema: Session
+) -> None:
+    """
+    An imported ``sankey_v2`` chart without a query_context gets one that
+    groups by its source/target columns and carries its metric, matching
+    ``plugin-chart-echarts/src/Sankey/buildQuery.ts`` (follow-up to #48282).
+    """
+    mocker.patch.object(security_manager, "can_access", return_value=True)
+
+    config = copy.deepcopy(chart_config)
+    config["datasource_id"] = 1
+    config["datasource_type"] = "table"
+    config["viz_type"] = "sankey_v2"
+    config["params"] = {
+        "viz_type": "sankey_v2",
+        "source": "origin_country",
+        "target": "destination_country",
+        "metric": "count",
+        "sort_by_metric": True,
+        "row_limit": 100,
+    }
+    config.pop("query_context", None)
+
+    chart = import_chart(config)
+
+    assert chart.query_context is not None
+    query = json.loads(chart.query_context)["queries"][0]
+    assert query["columns"] == ["origin_country", "destination_country"]
+    assert query["metrics"] == ["count"]
+    assert query["orderby"] == [
+        ["count", False],
+        ["origin_country", True],
+        ["destination_country", True],
+    ]
+
+
+def test_import_legacy_sankey_chart_synthesizes_query_context(
+    mocker: MockerFixture, session_with_schema: Session
+) -> None:
+    """
+    A legacy ``sankey`` chart is migrated to ``sankey_v2`` on import, and the
+    synthesized context comes from the migrated source/target controls.
+    """
+    mocker.patch.object(security_manager, "can_access", return_value=True)
+
+    config = copy.deepcopy(chart_config)
+    config["datasource_id"] = 1
+    config["datasource_type"] = "table"
+    config["viz_type"] = "sankey"
+    config["params"] = {
+        "viz_type": "sankey",
+        "groupby": ["origin_country", "destination_country"],
+        "metric": "count",
+        "row_limit": 100,
+    }
+    config.pop("query_context", None)
+
+    chart = import_chart(config)
+
+    assert chart.viz_type == "sankey_v2"
+    assert chart.query_context is not None
+    query = json.loads(chart.query_context)["queries"][0]
+    assert query["columns"] == ["origin_country", "destination_country"]
+    assert query["metrics"] == ["count"]
+    assert query["orderby"] == [
+        ["origin_country", True],
+        ["destination_country", True],
+    ]
+
+
+def test_import_legacy_sankey_with_one_groupby_leaves_query_context_null(
+    mocker: MockerFixture, session_with_schema: Session
+) -> None:
+    """
+    ``MigrateSankey`` sets source/target only when the legacy ``groupby`` has two
+    or more entries, so a single-column chart migrates to an incomplete
+    ``sankey_v2`` and must keep a NULL query_context.
+    """
+    mocker.patch.object(security_manager, "can_access", return_value=True)
+
+    config = copy.deepcopy(chart_config)
+    config["datasource_id"] = 1
+    config["datasource_type"] = "table"
+    config["viz_type"] = "sankey"
+    config["params"] = {
+        "viz_type": "sankey",
+        "groupby": ["origin_country"],
+        "metric": "count",
+        "row_limit": 100,
+    }
+    config.pop("query_context", None)
+
+    chart = import_chart(config)
+
+    assert chart.viz_type == "sankey_v2"
+    assert chart.query_context is None
+
+
 def test_import_existing_chart_reuse_requires_read_access(
     mocker: MockerFixture,
     session_with_data: Session,
@@ -894,21 +993,27 @@ def test_import_charts_command_names_failing_database(
     mocker: MockerFixture, session: Session
 ) -> None:
     """A recognized database failure is a 400 that names the file, not a 500."""
+    from types import SimpleNamespace
+
     from sqlalchemy.exc import OperationalError
 
     from superset.commands.chart.importers.v1 import ImportChartsCommand
     from superset.commands.importers.v1.errors import ImportAssetError
+    from superset.databases.error_provenance import mark_database_engine_error
 
     Database.metadata.create_all(session.get_bind())  # pylint: disable=no-member
     configs = _chart_bundle_configs()
     configs["databases/examples.yaml"]["sqlalchemy_uri"] = "postgresql://user@host/db"
+    error = OperationalError(
+        None,
+        None,
+        Exception('password authentication failed for user "hidden-user"'),
+    )
+    # Raised by the imported connection's engine, which marks its errors.
+    mark_database_engine_error(SimpleNamespace(sqlalchemy_exception=error))
     mocker.patch(
         "superset.commands.chart.importers.v1.import_database",
-        side_effect=OperationalError(
-            None,
-            None,
-            Exception('password authentication failed for user "hidden-user"'),
-        ),
+        side_effect=error,
     )
 
     with pytest.raises(ImportAssetError) as caught:

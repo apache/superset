@@ -22,8 +22,10 @@ import {
   PartialFilters,
   DataMaskStateWithId,
 } from '@superset-ui/core';
+import { isEqual } from 'lodash-es';
 import rison from 'rison';
 import { navigateWithState, stripAppRoot } from 'src/utils/navigationUtils';
+import { isEmptyFilterValue } from 'src/dataMask/utils';
 import { getRangeExtraFormData } from 'src/filters/utils';
 import { SingleValueType } from 'src/filters/components/Range/SingleValueType';
 import { SelectFilterOperatorType } from 'src/filters/components/Select/types';
@@ -547,29 +549,35 @@ export function updateUrlWithUnmatchedFilters(
 /**
  * Find a native filter that matches a Rison filter by column name.
  * Uses case-insensitive, trimmed comparison to handle column names with spaces.
+ * A filter can target several columns, so the result carries the name of the
+ * one that matched, in the native filter's spelling, and whether it is the
+ * first target (the only one the filter controls can show). A first-target
+ * match on any filter wins over a later-target match on another.
  */
 function findMatchingNativeFilter(
   risonFilter: RisonFilter,
   nativeFilters: PartialFilters,
-): string | null {
+): { filterId: string; columnName: string; isFirstTarget: boolean } | null {
   const normalizedSubject = risonFilter.subject.trim().toLowerCase();
+  let laterTargetMatch: ReturnType<typeof findMatchingNativeFilter> = null;
 
   for (const [filterId, nativeFilter] of Object.entries(nativeFilters)) {
     if (!nativeFilter?.targets) continue;
 
-    const hasMatchingTarget = nativeFilter.targets.some(target => {
+    for (const [index, target] of nativeFilter.targets.entries()) {
       if (typeof target === 'object' && target && 'column' in target) {
-        return target.column?.name?.trim().toLowerCase() === normalizedSubject;
+        const columnName = target.column?.name;
+        if (columnName?.trim().toLowerCase() === normalizedSubject) {
+          if (index === 0) {
+            return { filterId, columnName, isFirstTarget: true };
+          }
+          laterTargetMatch ??= { filterId, columnName, isFirstTarget: false };
+        }
       }
-      return false;
-    });
-
-    if (hasMatchingTarget) {
-      return filterId;
     }
   }
 
-  return null;
+  return laterTargetMatch;
 }
 
 /**
@@ -788,7 +796,8 @@ function buildDataMaskForFilter(
 
 /**
  * Intelligently inject Rison filters into native filters where possible,
- * falling back to brute-force injection for unmatched filters
+ * falling back to brute-force injection for unmatched filters. A native filter
+ * holds one clause, so further clauses that match it are returned as unmatched.
  */
 export function injectRisonFiltersIntelligently(
   risonFilters: RisonFilter[],
@@ -801,24 +810,39 @@ export function injectRisonFiltersIntelligently(
   let matchedNativeFilter = false;
 
   risonFilters.forEach(risonFilter => {
-    const matchingFilterId = findMatchingNativeFilter(
-      risonFilter,
-      nativeFilters,
-    );
+    const match = findMatchingNativeFilter(risonFilter, nativeFilters);
 
-    if (matchingFilterId) {
+    if (match) {
+      const { filterId: matchingFilterId, columnName, isFirstTarget } = match;
       const matchedFilter = nativeFilters[matchingFilterId];
       const filterId = matchedFilter?.id ?? matchingFilterId;
       if (matchedFilter && filterId) {
         matchedNativeFilter = true;
-        const columnName =
-          matchedFilter.targets?.[0]?.column?.name ?? risonFilter.subject;
+        // The filter controls only know the first target's column and rebuild
+        // their clause from it, so a clause on any other target can't be
+        // shown in the native filter without moving to the wrong column.
+        const dataMaskEntry = isFirstTarget
+          ? buildDataMaskForFilter(
+              risonFilter,
+              { ...matchedFilter, id: filterId } as MatchableNativeFilter,
+              columnName,
+            )
+          : null;
 
-        const dataMaskEntry = buildDataMaskForFilter(
-          risonFilter,
-          { ...matchedFilter, id: filterId } as MatchableNativeFilter,
-          columnName,
-        );
+        if (dataMaskEntry && injectedFilterIds.has(filterId)) {
+          // Overwriting would lose the first clause. One that repeats it is
+          // already applied. Known limit: the rewritten URL holds only the
+          // routed clause, so reloading it replaces or clears the first one.
+          if (
+            !isEqual(
+              updatedDataMask[filterId].extraFormData,
+              dataMaskEntry.extraFormData,
+            )
+          ) {
+            unmatchedFilters.push({ ...risonFilter, subject: columnName });
+          }
+          return;
+        }
 
         if (dataMaskEntry) {
           updatedDataMask[filterId] = {
@@ -834,9 +858,19 @@ export function injectRisonFiltersIntelligently(
         // AND-ed with the clause (a `country` default of USA plus
         // `NOT:(country:USA)` would return nothing). A required filter keeps
         // its default: it must hold a value, and hydration restores the
-        // default whenever the loaded value is empty.
+        // default whenever the loaded value is empty. A value restored from
+        // link state also stays when the clause is on a later target: it is on
+        // another column, and clearing it would drop the viewer's selection on
+        // every reload.
+        const keepsRestoredValue =
+          !isFirstTarget &&
+          !isEmptyFilterValue(
+            updatedDataMask[filterId]?.filterState?.value,
+            matchedFilter.filterType,
+          );
         if (
           !injectedFilterIds.has(filterId) &&
+          !keepsRestoredValue &&
           !(matchedFilter as MatchableNativeFilter).controlValues
             ?.enableEmptyFilter
         ) {
