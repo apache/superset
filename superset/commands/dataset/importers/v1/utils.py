@@ -21,6 +21,7 @@ import logging
 import os
 import re
 import socket
+from functools import partial
 from http.client import HTTPConnection, HTTPResponse, HTTPSConnection
 from typing import Any, NamedTuple
 from urllib import request
@@ -29,9 +30,20 @@ from urllib.request import HTTPRedirectHandler
 
 import pandas as pd
 from flask import current_app as app
+from flask_babel import gettext as __
 from jinja2.exceptions import TemplateError
 from pandas.errors import OutOfBoundsDatetime
-from sqlalchemy import BigInteger, Boolean, Date, DateTime, Float, String, Text
+from sqlalchemy import (
+    BigInteger,
+    Boolean,
+    Date,
+    DateTime,
+    Float,
+    MetaData,
+    String,
+    Table as SqlAlchemyTable,
+    Text,
+)
 from sqlalchemy.exc import MultipleResultsFound
 from sqlalchemy.types import TypeEngine
 
@@ -39,6 +51,7 @@ from superset import db, security_manager
 from superset.commands.dataset.exceptions import (
     DatasetAccessDeniedError,
     DatasetForbiddenDataURI,
+    DatasetRLSWriteRequiredError,
     get_template_render_error_msg,
     MultiCatalogDisabledValidationError,
     TEMPLATE_RENDER_ERRORS,
@@ -49,6 +62,7 @@ from superset.commands.exceptions import (
     ImportRefusedError,
 )
 from superset.commands.importers.exceptions import IncorrectFormatError
+from superset.commands.importers.v1.data_loads import defer_data_load
 from superset.commands.importers.v1.utils import (
     find_existing_by_import_identity,
     find_existing_for_import,
@@ -626,9 +640,9 @@ def import_dataset(
 
     # Checked before ``_import_dataset`` as well as after it: a dataset that
     # carries ``data`` can load its table into the target database outside the
-    # metadata transaction, where a later refusal cannot undo it. This covers
-    # only this dataset: data an earlier dataset of the same bundle loaded stays
-    # loaded when a later one is refused.
+    # metadata transaction, where a later refusal cannot undo it. Import
+    # commands defer such loads until the whole bundle is imported (see
+    # ``deferred_data_loads``); a direct call loads right away.
     _rls_filters_to_link(
         rls_filters, names, config["table_name"], existing, ignore_permissions
     )
@@ -671,17 +685,23 @@ def _can_write_rls() -> bool:
     return security_manager.can_access("can_write", "Row Level Security")
 
 
-def _rls_write_required(table_name: str, names: set[str]) -> ForbiddenError:
+def _rls_write_required(
+    table_name: str, names: set[str]
+) -> DatasetRLSWriteRequiredError:
     """
     The refusal for a user without RLS write permission.
 
     It names only what the bundle asked for, in the bundle's spelling, and
     reads the same whether a rule is missing or has to be linked.
     """
-    return ForbiddenError(
-        f"Linking dataset {table_name!r} to row level security rules "
-        f"{', '.join(sorted(names))} requires can_write on Row Level Security. "
-        "Ask a user who can manage row level security rules to run this import."
+    return DatasetRLSWriteRequiredError(
+        __(
+            "Linking dataset %(table_name)s to row level security rules "
+            "%(rule_names)s requires can_write on Row Level Security. Ask a "
+            "user who can manage row level security rules to run this import.",
+            table_name=repr(table_name),
+            rule_names=", ".join(sorted(names)),
+        )
     )
 
 
@@ -1293,7 +1313,15 @@ def _import_dataset(  # noqa: C901
             table_exists = True
 
         if not table_exists or force_data:
-            load_data(data_uri, dataset, dataset.database)
+            if _loads_inside_transaction(dataset.database):
+                load_data(data_uri, dataset, dataset.database)
+            else:
+                # Written outside the metadata transaction: wait until the whole
+                # bundle is imported, so a later refusal leaves no table behind.
+                defer_data_load(
+                    partial(load_data, data_uri, dataset, dataset.database),
+                    None if table_exists else partial(_drop_table, dataset),
+                )
 
     if user:
         from superset.subjects.utils import get_user_subject
@@ -1361,6 +1389,23 @@ def _read_bounded(stream: Any, max_bytes: int) -> io.BytesIO:
     return buffer
 
 
+def _loads_inside_transaction(database: Database) -> bool:
+    """Whether ``load_data`` writes to ``database`` in the import transaction."""
+    return database.sqlalchemy_uri == app.config.get("SQLALCHEMY_DATABASE_URI")
+
+
+def _drop_table(dataset: SqlaTable) -> None:
+    """Drop the table a deferred ``load_data`` created for ``dataset``."""
+    logger.warning("Dropping table %s loaded by a failed import", dataset.table_name)
+    with dataset.database.get_sqla_engine(
+        catalog=dataset.catalog,
+        schema=dataset.schema,
+    ) as engine:
+        SqlAlchemyTable(dataset.table_name, MetaData(), schema=dataset.schema).drop(
+            engine, checkfirst=True
+        )
+
+
 def load_data(data_uri: str, dataset: SqlaTable, database: Database) -> None:
     """
     Load data from a data URI into a dataset.
@@ -1401,7 +1446,7 @@ def load_data(data_uri: str, dataset: SqlaTable, database: Database) -> None:
     _convert_temporal_columns(df, dtype)
 
     # reuse session when loading data if possible, to make import atomic
-    if database.sqlalchemy_uri == app.config.get("SQLALCHEMY_DATABASE_URI"):
+    if _loads_inside_transaction(database):
         logger.info("Loading data inside the import transaction")
         connection = db.session.connection()
         df.to_sql(

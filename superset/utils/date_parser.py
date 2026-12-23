@@ -61,6 +61,11 @@ logging.getLogger("parsedatetime").setLevel(logging.WARNING)
 
 logger = logging.getLogger(__name__)
 
+
+class DateArithmeticOutOfRangeError(ValueError):
+    """Date arithmetic left the range the datetime type can represent."""
+
+
 # Source times used by ``is_constant_human_timedelta`` to tell a delta from an
 # anchor. The first two share a date and differ only in the hour, detecting
 # sensitivity to time of day. The third changes the date and weekday, detecting
@@ -350,7 +355,7 @@ def get_past_or_future(
         source_time.timetuple() if source_time else datetime.now().timetuple()
     )
     human_readable = _rewrite_quarters_as_months(human_readable)
-    out_of_range = ValueError(
+    out_of_range = DateArithmeticOutOfRangeError(
         _(
             "Date arithmetic out of range: %(phrase)s",
             phrase=human_readable,
@@ -969,7 +974,14 @@ def get_since_until(  # pylint: disable=too-many-arguments,too-many-locals,too-m
                 # default matched case
                 since_and_until.append(f"DATETIME('{part}')")
 
-        _since, _until = map(datetime_eval, since_and_until)
+        try:
+            _since, _until = map(datetime_eval, since_and_until)
+        except (TimeRangeParseFailError, DateArithmeticOutOfRangeError):
+            # Already say precisely what is wrong; wrapping them would
+            # replace that with the whole range.
+            raise
+        except ValueError as ex:
+            raise TimeRangeParseFailError(time_range) from ex
     else:
         # Only an omitted time_range may use the legacy separate bounds.
         # Explicit values must resolve through the range grammar above.
@@ -1365,7 +1377,9 @@ def datetime_eval(datetime_expression: str | None = None) -> datetime | None:
         except OverflowError as ex:
             # e.g. LASTDAY(..., week) at datetime.max: the result is not
             # representable, which is a bad expression, not a server error.
-            raise ValueError(_("Date arithmetic out of range")) from ex
+            raise DateArithmeticOutOfRangeError(
+                _("Date arithmetic out of range")
+            ) from ex
         except RecursionError as ex:
             # The expression grammar recurses once per nesting level, so a
             # pathological or pasted expression exhausts the interpreter stack
