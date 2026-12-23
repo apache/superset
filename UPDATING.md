@@ -189,9 +189,11 @@ assists people when migrating to a new version.
   `removed_filters` and `applied_filters` are still keyword arguments of
   `BaseTemplateProcessor.__init__`, so template params with those names are not
   exposed as template variables. A template param named after a built-in macro
-  (such as `url_param` or `filter_values`), or after the engine's own namespace
-  on Presto, Hive, Spark and Trino (`presto`, `hive`, `spark`, `trino`), is
-  hidden by that macro: the name renders the macro, not the param. Code that calls these by keyword
+  (such as `url_param` or `filter_values`), a `JINJA_CONTEXT_ADDONS` entry, or
+  the engine's namespace on Presto, Hive, Spark and Trino (`presto`, `hive`,
+  `spark`, `trino`; Spark also sets `hive`, Trino also sets `presto`) is hidden
+  by that macro: the name renders the macro, not the param. Code that calls
+  these functions by keyword
   (`get_template_processor(database=db, table=t)`) should pass the arguments
   positionally (`get_template_processor(db, t)`). Custom template processors
   (set through `CUSTOM_TEMPLATE_PROCESSORS`) are now constructed positionally,

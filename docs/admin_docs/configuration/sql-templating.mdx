@@ -144,7 +144,7 @@ class CustomPrestoTemplateProcessor(PrestoTemplateProcessor):
             "DATE": partial(DATE, datetime.utcnow())
         }  # type: Dict[str, Any]
         # Update with macros defined in context and kwargs.
-        macros.update(self.context)
+        macros.update(self.get_context())
         macros.update(kwargs)
 
         def replacer(match):

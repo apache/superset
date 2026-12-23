@@ -1823,9 +1823,10 @@ def get_template_processor(
     template params can be named ``database`` or ``table``, for example). The
     exceptions are the names in ``RESERVED_TEMPLATE_PARAM_NAMES``, which the
     processor takes as its own keyword arguments. A template variable named
-    after a built-in macro (such as ``url_param`` or ``filter_values``), or
-    after the engine's own namespace on Presto, Hive, Spark and Trino, is hidden
-    by that macro. The processor class is called as
+    after a built-in macro (such as ``url_param`` or ``filter_values``), a
+    ``JINJA_CONTEXT_ADDONS`` entry, or the engine's namespace on Presto, Hive,
+    Spark and Trino (Spark also sets ``hive``, Trino also sets ``presto``) is
+    hidden by that macro. The processor class is called as
     ``template_processor(database, query, table, **kwargs)``; note that
     ``query`` comes before ``table`` there, unlike in this function.
     """
