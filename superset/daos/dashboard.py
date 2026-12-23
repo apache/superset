@@ -42,7 +42,10 @@ from superset.commands.dashboard.exceptions import (
 )
 from superset.connectors.sqla.models import SqlaTable
 from superset.daos.base import BaseDAO, ColumnOperator, ColumnOperatorEnum
-from superset.dashboards.filter_scope import derive_metadata_scopes
+from superset.dashboards.filter_scope import (
+    derive_metadata_scopes,
+    remap_selected_layers,
+)
 from superset.dashboards.filters import DashboardAccessFilter
 from superset.dashboards.layout import repair_position
 from superset.exceptions import SupersetSecurityException
@@ -643,6 +646,38 @@ def _install_membership_baseline(dashboard: Dashboard) -> None:
         )
         return
     set_committed_value(dashboard, "slices", baseline)
+
+
+def _rebind_cloned_chart_identity(new_slice: Slice) -> None:
+    """Point a cloned chart's stored JSON at its own id.
+
+    ``params`` and the ``query_context``'s embedded ``form_data`` carry the
+    source chart's ``slice_id``; left as-is, the clone would resolve the
+    source chart at read time (its cache timeout and guest-token access)
+    instead of itself. Malformed stored JSON is left untouched rather than
+    failing the whole dashboard copy for one chart's bad payload.
+    """
+    if new_slice.params:
+        try:
+            params = json.loads(new_slice.params)
+        except (ValueError, TypeError):
+            params = None
+        if isinstance(params, dict) and "slice_id" in params:
+            params["slice_id"] = new_slice.id
+            new_slice.params = json.dumps(params)
+    if new_slice.query_context:
+        try:
+            context = json.loads(new_slice.query_context)
+        except (ValueError, TypeError):
+            context = None
+        if isinstance(context, dict):
+            # Local import: the builder module pulls in the chart command
+            # graph, which this DAO must not import at module load.
+            from superset.commands.chart.query_context_builder import (
+                bind_slice_id,
+            )
+
+            new_slice.query_context = json.dumps(bind_slice_id(context, new_slice.id))
 
 
 class DashboardDAO(BaseDAO[Dashboard]):
@@ -1307,38 +1342,6 @@ class DashboardDAO(BaseDAO[Dashboard]):
         return remapped
 
     @staticmethod
-    def _remap_layer_key(layer_key: Any, old_to_new_slice_ids: dict[int, int]) -> Any:
-        if not isinstance(layer_key, str):
-            return layer_key
-        if match := re.match(r"^chart-(\d+)(.*)$", layer_key):
-            old_id = int(match.group(1))
-            suffix = match.group(2)
-            new_id = old_to_new_slice_ids.get(old_id, old_id)
-            return f"chart-{new_id}{suffix}"
-        return layer_key
-
-    @classmethod
-    def _remap_selected_layers(
-        cls,
-        selected_layers: Any,
-        old_to_new_slice_ids: dict[int, int],
-    ) -> Any:
-        if isinstance(selected_layers, list):
-            return [
-                cls._remap_layer_key(k, old_to_new_slice_ids) for k in selected_layers
-            ]
-        if isinstance(selected_layers, dict):
-            return {
-                cls._remap_layer_key(k, old_to_new_slice_ids): v
-                for k, v in selected_layers.items()
-            }
-        if isinstance(selected_layers, set):
-            return {
-                cls._remap_layer_key(k, old_to_new_slice_ids) for k in selected_layers
-            }
-        return selected_layers
-
-    @staticmethod
     def _remap_filter_scope(
         container: dict[str, Any] | Any,
         old_to_new_slice_ids: dict[int, int],
@@ -1360,10 +1363,10 @@ class DashboardDAO(BaseDAO[Dashboard]):
                 scope["excluded"] = DashboardDAO._remap_slice_id_list(
                     scope["excluded"], old_to_new_slice_ids
                 )
-            if isinstance(scope.get("selectedLayers"), (list, dict, set)):
-                scope["selectedLayers"] = DashboardDAO._remap_selected_layers(
-                    scope["selectedLayers"], old_to_new_slice_ids
-                )
+            # ``_copy_chart_metadata`` prunes the keys of charts left out of the copy.
+            remap_selected_layers(
+                container, old_to_new_slice_ids, keep_unknown=True, any_suffix=True
+            )
 
         if isinstance(container.get("chartsInScope"), list):
             container["chartsInScope"] = DashboardDAO._remap_slice_id_list(
@@ -1510,6 +1513,7 @@ class DashboardDAO(BaseDAO[Dashboard]):
                 new_slice.viewers = list(creator_viewers)
                 db.session.add(new_slice)
                 db.session.flush()
+                _rebind_cloned_chart_identity(new_slice)
                 new_slice.dashboards.append(dash)
                 old_to_new_slice_ids[slc.id] = new_slice.id
 
