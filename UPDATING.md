@@ -35,6 +35,26 @@ assists people when migrating to a new version.
   metrics can reach no temporal dimension, the refusal reports
   `error_code="UNRELATED_FIELDS"`. `time_range="No filter"` filters nothing and
   is not applied to any dimension.
+- [47805](https://github.com/apache/superset/pull/47805): An overwrite import
+  that changes a database's OAuth2 endpoints (authorization request, token
+  request or redirect URI) while leaving the client secret masked is now
+  refused, the same way an edit through the database API is. In the import
+  dialog the client secret is asked for instead. CLI and API imports need a
+  bundle that supplies the client secret again.
+- [48425](https://github.com/apache/superset/pull/48425): **Breaking:** when
+  Superset builds a chart's query on the server from saved form data (the MCP
+  chart tools, the dashboard Excel export, and the query context generated for
+  imported or duplicated charts), a Table or Table V2 (`table`,
+  `ag-grid-table`) chart with a Sort-by metric and no saved `order_desc` now
+  sorts descending, as it does in Explore and on dashboards. It used to sort
+  ascending, so on those paths the row order changes, and with a row limit the
+  rows returned can change too. Charts saved from Explore store `order_desc`
+  and are unaffected. To keep ascending order, set `order_desc: false` in the
+  chart's params (untick "Sort descending" and save). Query contexts already
+  generated and stored for such charts (by a chart import, MCP duplication or
+  `superset charts backfill-query-context`) are not rewritten: paths that read
+  the stored context keep the ascending order until the chart is re-saved in
+  Explore.
 - [47012](https://github.com/apache/superset/pull/47012): Custom dashboard CSS
   can no longer reference absolute or protocol-relative URLs (`url(https://...)`,
   `url(//...)`, or a string URL inside `image-set(...)`), matching the existing
@@ -232,10 +252,10 @@ assists people when migrating to a new version.
 - Changing a chart's datasource with `PUT /api/v1/chart/<id>` without supplying
   `query_context` clears its saved query context. Send a context for the new
   datasource in the same request, or re-save the chart in Explore before using
-  saved chart-data requests or reports. A `PUT` that sets `query_context`,
-  `datasource_id` or `datasource_type` is rejected with "Chart changed; reload
-  before retrying." if another request changed the chart's datasource after it
-  was validated. Reload the chart before retrying the save.
+  saved chart-data requests or reports. A `PUT` that includes `query_context`,
+  `datasource_id` or `datasource_type` is rejected (422) with "Chart changed;
+  reload before retrying." if another request changed the chart's datasource
+  after it was validated. Reload the chart before retrying the save.
 
 - `PUT /api/v1/chart/<id>` now rejects (422) a `query_context` whose
   `datasource` does not match the chart's datasource, or the datasource the same
