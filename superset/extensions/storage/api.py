@@ -42,10 +42,13 @@ from flask.wrappers import Response
 from flask_appbuilder.api import expose, protect, safe
 from superset_core.extensions.storage.access import FRONTEND_ACCESS_LEVELS
 
+from superset.exceptions import AcquireDistributedLockFailedException
 from superset.extensions.storage.access import ExtensionStorageAccessDenied
 from superset.extensions.storage.codecs import DEFAULT_CODEC, get_codec, SAFE_CODECS
 from superset.extensions.storage.ephemeral_dao import (
     ExtensionEphemeralDAO,
+    ExtensionEphemeralKeyLimitInvalid,
+    ExtensionEphemeralKeyLimitReached,
     ExtensionEphemeralTTLInvalid,
     ExtensionEphemeralValueTooLarge,
 )
@@ -126,6 +129,20 @@ def _parse_frontend_access(
 def _is_shared_request() -> bool:
     """Whether the request asks for the shared (all-users) scope."""
     return request.args.get("shared", "false").lower() == "true"
+
+
+def _busy_as_503(func: Callable[..., Response]) -> Callable[..., Response]:
+    """Answer a write whose storage lock stayed held through every retry
+    with a 503."""
+
+    @wraps(func)
+    def wrapper(self: BaseSupersetApi, *args: Any, **kwargs: Any) -> Response:
+        try:
+            return func(self, *args, **kwargs)
+        except AcquireDistributedLockFailedException:
+            return self.response(503, message="Storage is busy; try again shortly.")
+
+    return wrapper
 
 
 #: Attribute `storage_route` sets on each route, read by the guard test that
@@ -310,6 +327,7 @@ class ExtensionStorageRestApi(BaseSupersetApi):
     @safe
     @expose("/<publisher>/<name>/storage/ephemeral/<key>", methods=("PUT",))
     @storage_route(write=True)
+    @_busy_as_503
     def set_ephemeral(
         self,
         publisher: str,
@@ -392,6 +410,13 @@ class ExtensionStorageRestApi(BaseSupersetApi):
                 API
             404:
               description: Extension not found
+            413:
+              description: Shared scope requested for a key that doesn't
+                exist yet, and the extension already holds
+                MAX_REST_SHARED_KEYS shared keys created over the REST API
+            503:
+              description: Another write held the storage lock until the
+                request gave up
         """
         extension_id = storage.extension_id
         shared = storage.shared
@@ -436,7 +461,11 @@ class ExtensionStorageRestApi(BaseSupersetApi):
             )
         except (ExtensionEphemeralTTLInvalid, ExtensionEphemeralValueTooLarge) as ex:
             return self.response_400(ex.message)
-        except ExtensionStorageAccessDenied as ex:
+        except (
+            ExtensionStorageAccessDenied,
+            ExtensionEphemeralKeyLimitReached,
+            ExtensionEphemeralKeyLimitInvalid,
+        ) as ex:
             return self.response(ex.status, message=ex.message)
         except (KeyValueCodecEncodeException, TypeError, ValueError):
             return self.response_400(
@@ -449,6 +478,7 @@ class ExtensionStorageRestApi(BaseSupersetApi):
     @safe
     @expose("/<publisher>/<name>/storage/ephemeral/<key>", methods=("DELETE",))
     @storage_route(write=True)
+    @_busy_as_503
     def delete_ephemeral(
         self,
         publisher: str,
@@ -495,6 +525,9 @@ class ExtensionStorageRestApi(BaseSupersetApi):
                 API
             404:
               description: Extension not found
+            503:
+              description: Another write held the storage lock until the
+                request gave up
         """
         extension_id = storage.extension_id
         shared = storage.shared
@@ -503,7 +536,7 @@ class ExtensionStorageRestApi(BaseSupersetApi):
             ExtensionEphemeralDAO.delete(
                 extension_id, key, shared=shared, from_rest=storage.from_rest
             )
-        except ExtensionStorageAccessDenied as ex:
+        except (ExtensionStorageAccessDenied, ExtensionEphemeralKeyLimitInvalid) as ex:
             return self.response(ex.status, message=ex.message)
 
         return self.response(200, message="Value deleted successfully")

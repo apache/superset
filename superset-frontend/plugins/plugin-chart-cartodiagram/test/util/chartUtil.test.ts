@@ -20,58 +20,52 @@
 import { ChartConfig } from '../../src/types';
 import { isChartConfigEqual, simplifyConfig } from '../../src/util/chartUtil';
 
-describe('chartUtil', () => {
-  const configA: ChartConfig = {
-    type: 'FeatureCollection',
-    features: [
-      {
-        type: 'Feature',
-        geometry: {
-          type: 'Point',
-          coordinates: [],
-        },
-        properties: {
-          refs: 'foo',
-        },
+const configA: ChartConfig = {
+  type: 'FeatureCollection',
+  features: [
+    {
+      type: 'Feature',
+      geometry: {
+        type: 'Point',
+        coordinates: [],
       },
-    ],
-  };
-
-  const configB: ChartConfig = {
-    type: 'FeatureCollection',
-    features: [
-      {
-        type: 'Feature',
-        geometry: {
-          type: 'Point',
-          coordinates: [],
-        },
-        properties: {
-          refs: 'foo',
-          foo: 'bar',
-        },
+      properties: {
+        refs: 'foo',
       },
-    ],
-  };
+    },
+  ],
+};
 
-  describe('simplifyConfig', () => {
-    test('removes the refs property from a feature', () => {
-      const simplifiedConfig = simplifyConfig(configA);
-      const propKeys = Object.keys(simplifiedConfig.features[0].properties);
+const configB: ChartConfig = {
+  type: 'FeatureCollection',
+  features: [
+    {
+      type: 'Feature',
+      geometry: {
+        type: 'Point',
+        coordinates: [],
+      },
+      properties: {
+        refs: 'foo',
+        foo: 'bar',
+      },
+    },
+  ],
+};
 
-      expect(propKeys).toHaveLength(0);
-    });
-  });
+test('chartUtil simplifyConfig removes the refs property from a feature', () => {
+  const simplifiedConfig = simplifyConfig(configA);
+  const propKeys = Object.keys(simplifiedConfig.features[0].properties);
 
-  describe('isChartConfigEqual', () => {
-    test('returns true, if configurations are equal', () => {
-      const isEqual = isChartConfigEqual(configA, structuredClone(configA));
-      expect(isEqual).toBe(true);
-    });
+  expect(propKeys).toHaveLength(0);
+});
 
-    test('returns false if configurations are not equal', () => {
-      const isEqual = isChartConfigEqual(configA, configB);
-      expect(isEqual).toBe(false);
-    });
-  });
+test('chartUtil isChartConfigEqual returns true, if configurations are equal', () => {
+  const isEqual = isChartConfigEqual(configA, structuredClone(configA));
+  expect(isEqual).toBe(true);
+});
+
+test('chartUtil isChartConfigEqual returns false if configurations are not equal', () => {
+  const isEqual = isChartConfigEqual(configA, configB);
+  expect(isEqual).toBe(false);
 });
