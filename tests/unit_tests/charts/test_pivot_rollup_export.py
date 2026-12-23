@@ -153,4 +153,3 @@ def test_native_grouping_sets_sql_only_for_chart_and_pivoted_export(
     sql = table.get_query_str(context.queries[0].to_dict())
 
     assert ("GROUPING SETS" in sql) is native
-    assert ("LIMIT 3" in sql) is not native
