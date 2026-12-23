@@ -134,7 +134,7 @@ def test_get_dataset_include_rendered_sql_passes_table_to_template_processor(
         )
 
     assert response.status_code == 200
-    mock_get_processor.assert_called_once_with(database=database, table=dataset)
+    mock_get_processor.assert_called_once_with(database, dataset)
 
 
 @pytest.mark.usefixtures("sqlite_supports_partition_filter_mapping")

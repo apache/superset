@@ -229,6 +229,8 @@ export type CellRendererProps = CustomCellRendererProps & {
     [Key: string]: BasicColorFormatterType;
   }[];
   valueRange: ValueRange;
+  cellBarFormatters?: ColorFormatters;
+  cellBarValueRange?: ValueRange;
   alignPositiveNegative: boolean;
   colorPositiveNegative: boolean;
   allowRenderHtml: boolean;
