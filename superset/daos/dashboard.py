@@ -647,6 +647,35 @@ def _install_membership_baseline(dashboard: Dashboard) -> None:
     set_committed_value(dashboard, "slices", baseline)
 
 
+def _rebind_cloned_chart_identity(new_slice: Slice) -> None:
+    """Point a cloned chart's stored JSON at its own id.
+
+    ``params`` and the ``query_context``'s embedded ``form_data`` carry the
+    source chart's ``slice_id``; left as-is, the clone would resolve the
+    source chart at read time (its cache timeout and guest-token access)
+    instead of itself. Malformed stored JSON is left untouched rather than
+    failing the whole dashboard copy for one chart's bad payload.
+    """
+    if new_slice.params:
+        try:
+            params = json.loads(new_slice.params)
+        except (ValueError, TypeError):
+            params = None
+        if isinstance(params, dict) and "slice_id" in params:
+            params["slice_id"] = new_slice.id
+            new_slice.params = json.dumps(params)
+    if new_slice.query_context:
+        # Local import: the builder module pulls in the chart command
+        # graph, which this DAO must not import at module load.
+        from superset.commands.chart.query_context_builder import (
+            bind_slice_id_to_stored_context,
+        )
+
+        new_slice.query_context = bind_slice_id_to_stored_context(
+            new_slice.query_context, new_slice.id
+        )
+
+
 class DashboardDAO(BaseDAO[Dashboard]):
     base_filter = DashboardAccessFilter
     # Column used by MCP tools for title-based identifier fallback, so a
@@ -1480,6 +1509,7 @@ class DashboardDAO(BaseDAO[Dashboard]):
                 new_slice.viewers = list(creator_viewers)
                 db.session.add(new_slice)
                 db.session.flush()
+                _rebind_cloned_chart_identity(new_slice)
                 new_slice.dashboards.append(dash)
                 old_to_new_slice_ids[slc.id] = new_slice.id
 

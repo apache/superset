@@ -82,13 +82,10 @@ class ConvertDashboardToCanvasCommand(BaseCommand):
         self._dashboard_ref = dashboard_id_or_slug
         self._title = title
         self._slug = slug
-        self._dashboard: Dashboard | None = None
 
     @transaction(on_error=partial(on_error, reraise=CanvasCreateFailedError))
     def run(self) -> ConvertedDashboard:
-        self.validate()
-        assert self._dashboard is not None  # noqa: S101
-        dashboard = self._dashboard
+        dashboard = self._validated_dashboard()
         metadata = (
             json.loads(dashboard.json_metadata) if dashboard.json_metadata else {}
         )
@@ -146,9 +143,13 @@ class ConvertDashboardToCanvasCommand(BaseCommand):
         return ConvertedDashboard(canvas, conversion.report)
 
     def validate(self) -> None:
+        self._validated_dashboard()
+
+    def _validated_dashboard(self) -> Dashboard:
+        """Load the dashboard the canvas is copied from."""
         # Raises DashboardNotFoundError or DashboardAccessDeniedError, which
         # read the same as they do for the dashboard's own API.
-        self._dashboard = DashboardDAO.get_by_id_or_slug(self._dashboard_ref)
+        return DashboardDAO.get_by_id_or_slug(self._dashboard_ref)
 
 
 def report_payload(report: list[Issue]) -> list[dict[str, Any]]:

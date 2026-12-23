@@ -190,13 +190,29 @@ const StylingSection = ({
       if (result.resolvedCount > 0) {
         onCustomCssChange(result.css);
       }
+      const externalUrlsText =
+        result.resolvedCount > 0 && result.externalUrls.length > 0
+          ? t(
+              'Converted %s @import rule(s), but the result still references external URLs, which cannot be saved: %s. Serve these files from the Superset host and reference them by relative path, or embed them as data: URIs before saving.',
+              result.resolvedCount,
+              result.externalUrls.join(', '),
+            )
+          : null;
       if (result.unresolvedUrls.length > 0) {
+        const unresolvedText = t(
+          'Could not automatically fetch: %s. This is often blocked by the remote server (CORS); copy its contents in manually instead.',
+          result.unresolvedUrls.join(', '),
+        );
         setCssImportConversionMessage({
           type: 'warning',
-          text: t(
-            'Could not automatically fetch: %s. This is often blocked by the remote server (CORS); copy its contents in manually instead.',
-            result.unresolvedUrls.join(', '),
-          ),
+          text: externalUrlsText
+            ? `${unresolvedText} ${externalUrlsText}`
+            : unresolvedText,
+        });
+      } else if (externalUrlsText) {
+        setCssImportConversionMessage({
+          type: 'warning',
+          text: externalUrlsText,
         });
       } else if (result.resolvedCount > 0) {
         setCssImportConversionMessage({

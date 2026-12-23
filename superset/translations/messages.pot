@@ -3135,6 +3135,9 @@ msgstr ""
 msgid "Bar orientation"
 msgstr ""
 
+msgid "Bar series on a numeric x-axis use a categorical axis by default, so bars do not overflow and tick labels line up with the data. Enable to use a continuous numeric axis that preserves spacing for missing values."
+msgstr ""
+
 msgid "Base"
 msgstr ""
 
@@ -4931,6 +4934,9 @@ msgstr ""
 msgid "Continuous"
 msgstr ""
 
+msgid "Continuous numeric axis"
+msgstr ""
+
 msgid "Contours"
 msgstr ""
 
@@ -4957,6 +4963,10 @@ msgstr ""
 
 #, python-format
 msgid "Converted %s @import rule(s) to inline CSS. Review the result before saving."
+msgstr ""
+
+#, python-format
+msgid "Converted %s @import rule(s), but the result still references external URLs, which cannot be saved: %s. Serve these files from the Superset host and reference them by relative path, or embed them as data: URIs before saving."
 msgstr ""
 
 msgid "Copied"
@@ -10041,7 +10051,7 @@ msgstr ""
 msgid "Limits of a day or longer count whole calendar days, from midnight in the server's time zone."
 msgstr ""
 
-msgid "Limits the number of cells that get retrieved. Not applied when non-additive metrics (e.g. ratios, COUNT_DISTINCT, AVG, percentiles) are present, since totals and subtotals are then computed via a database rollup query that must see every row to stay correct."
+msgid "Limits the number of cells that get retrieved. With non-additive metrics (e.g. ratios, COUNT_DISTINCT, AVG, percentiles), totals and subtotals are computed via a database rollup query over the groups kept by this limit, so they reflect those groups rather than the whole dataset."
 msgstr ""
 
 msgid "Limits the number of rows that get displayed."
@@ -19162,6 +19172,9 @@ msgstr ""
 
 #, python-format
 msgid "Unable to connect to database \"%(database)s\"."
+msgstr ""
+
+msgid "Unable to connect to the metadata database."
 msgstr ""
 
 msgid "Unable to connect. Verify that the following roles are set on the service account: \"BigQuery Data Viewer\", \"BigQuery Metadata Viewer\", \"BigQuery Job User\" and the following permissions are set \"bigquery.readsessions.create\", \"bigquery.readsessions.getData\""
