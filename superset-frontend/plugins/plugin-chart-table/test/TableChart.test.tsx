@@ -443,7 +443,7 @@ test.each([
     'Total rows: 2,591 · Columns: N',
   ],
   [
-    'the limited count when the source returns no total',
+    'nothing when the source returns no total',
     { show_total_records: true },
     { rowcount: 2591 },
     null,
