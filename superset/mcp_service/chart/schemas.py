@@ -3179,6 +3179,79 @@ class RadarChartConfig(BaseChartConfig):
         return self
 
 
+class SankeyChartConfig(BaseChartConfig):
+    """Config for sankey charts (viz_type ``sankey_v2``).
+
+    Matches the frontend Sankey buildQuery contract: a ``source`` and a
+    ``target`` column define the edges of the flow diagram and one ``metric``
+    weights each edge. When ``sort_by_metric`` is set the query orders by the
+    metric descending.
+    """
+
+    model_config = ConfigDict(extra="ignore", populate_by_name=True)
+
+    chart_type: Literal["sankey_v2"] = "sankey_v2"
+    source: ColumnRef = Field(
+        ...,
+        description="Column used as the source (origin) node of each edge",
+    )
+    target: ColumnRef = Field(
+        ...,
+        description="Column used as the target (destination) node of each edge",
+    )
+    metric: ColumnRef = Field(
+        ...,
+        description="Metric weighting each edge (use aggregate e.g. SUM, "
+        "COUNT for ad-hoc, or set saved_metric=True for a saved dataset metric)",
+    )
+    sort_by_metric: bool = Field(
+        False,
+        description="Order edges by the metric descending, so a row_limit keeps "
+        "the heaviest edges. Off by default, matching Explore: the shared "
+        "'Sort by metric' checkbox starts unchecked for Sankey.",
+    )
+    row_limit: int = Field(10000, description="Max edges queried", ge=1, le=100000)
+    filters: List[FilterConfig] | None = Field(
+        None,
+        description="Structured filters (column/op/value). "
+        "Do NOT use adhoc_filters or raw SQL expressions.",
+    )
+    color_scheme: str | None = Field(
+        None,
+        description=(
+            "Superset color scheme ID (e.g. 'supersetColors', 'lyftColors', "
+            "'googleCategory10c', 'd3Category10'). Defaults to 'supersetColors'."
+        ),
+        max_length=100,
+    )
+
+    @model_validator(mode="after")
+    def reject_metric_style_nodes(self) -> "SankeyChartConfig":
+        """source and target are node dimensions, not metrics."""
+        for col, name in ((self.source, "source"), (self.target, "target")):
+            _reject_sql_expression_on_dimension(col, name)
+            if col and col.is_metric:
+                raise ValueError(
+                    f"{name} must be a plain node column, not a metric; "
+                    "drop 'aggregate'/'saved_metric' (metrics belong in "
+                    "the 'metric' field)"
+                )
+        return self
+
+    @model_validator(mode="after")
+    def record_implicit_metric_aggregate(self) -> "SankeyChartConfig":
+        """metric is a metric slot, so a bare column is summed (as in Bubble).
+
+        ``create_metric_object`` applies that default when it builds the
+        form_data. Recording it here keeps the aggregate-compatibility check
+        from skipping the ref, so SUM of a text column is rejected with a
+        clear message instead of failing in the database.
+        """
+        if not self.metric.is_metric:
+            self.metric = self.metric.model_copy(update={"aggregate": "SUM"})
+        return self
+
+
 class PivotTableChartConfig(BaseChartConfig):
     model_config = ConfigDict(extra="ignore", populate_by_name=True)
 
@@ -6218,6 +6291,7 @@ ChartConfig = Annotated[
     | FunnelChartConfig
     | HeatmapChartConfig
     | RadarChartConfig
+    | SankeyChartConfig
     | PivotTableChartConfig
     | InteractivePivotChartConfig
     | MixedTimeseriesChartConfig
@@ -6235,8 +6309,7 @@ ChartConfig = Annotated[
         description=(
             "Chart configuration - specify chart_type as 'xy', 'bullet', 'table', "
             "'pie', 'sunburst', 'gauge', 'treemap_v2', 'bubble_v2', 'funnel', "
-            "'heatmap_v2', "
-            "'radar', "
+            "'heatmap_v2', 'radar', 'sankey_v2', "
             "'pivot_table', "
             "'interactive_pivot', 'mixed_timeseries', 'handlebars', "
             "'big_number', 'histogram', 'box_plot', 'waterfall', or 'gantt'"
@@ -7053,17 +7126,60 @@ class GetChartDataRequest(QueryCacheControl):
         default=None,
         description=(
             "Maximum number of data rows to return. If not specified, uses the "
-            "chart's configured row limit."
+            "chart's configured row limit. The response reports row_limit and "
+            "limit_reached: when true, more rows may exist, so re-read with a "
+            "higher limit before ranking (top/bottom N) or narrowing."
         ),
     )
     extra_form_data: dict[str, Any] | None = Field(
         default=None,
         description=(
-            "Extra form data to merge into the chart query, typically from "
-            "dashboard native filters. Format: "
-            '{"filters": [{"col": "country", "op": "IN", "val": ["US"]}]}'
+            "Extra form data merged into the query (e.g. dashboard filters). "
+            "Applied: filters, adhoc_filters, time_range, granularity_sqla, "
+            "time_grain_sqla; other keys are listed as ignored in "
+            'the response. Filter: {"filters": [{"col": "country", "op": "IN", '
+            '"val": ["US"]}]}. Time range: {"time_range": "2025-01-01 : '
+            '2026-01-01"} or "Last quarter".'
         ),
     )
+
+    @field_validator("extra_form_data")
+    @classmethod
+    def validate_extra_form_data(
+        cls, value: dict[str, Any] | None
+    ) -> dict[str, Any] | None:
+        """Reject malformed filter lists, which would otherwise be dropped."""
+        if not value:
+            return value
+        filters = value.get("filters")
+        if filters is not None and not (
+            isinstance(filters, list)
+            and all(
+                isinstance(f, dict) and f.get("col") and f.get("op") for f in filters
+            )
+        ):
+            raise ValueError(
+                "extra_form_data.filters must be a list of objects like "
+                '{"col": "country", "op": "IN", "val": ["US"]}.'
+            )
+        adhoc_filters = value.get("adhoc_filters")
+        # Mirrors split_adhoc_filters_into_base_filters, which drops other items.
+        if adhoc_filters is not None and not (
+            isinstance(adhoc_filters, list)
+            and all(
+                isinstance(f, dict)
+                and (f.get("expressionType"), f.get("clause"))
+                in [("SIMPLE", "WHERE"), ("SQL", "WHERE"), ("SQL", "HAVING")]
+                for f in adhoc_filters
+            )
+        ):
+            raise ValueError(
+                "extra_form_data.adhoc_filters must be a list of objects with "
+                'expressionType "SIMPLE" and clause "WHERE", or expressionType '
+                '"SQL" and clause "WHERE" or "HAVING".'
+            )
+        return value
+
     format: Literal["json", "csv", "excel"] = Field(
         default="json", description="Data export format"
     )
@@ -7105,7 +7221,12 @@ class ChartQueryResult(BaseModel):
     columns: list[str] = Field(description="Column names returned by the query")
     data: ExactJsonSafeRows = Field(description="Actual data rows")
     row_count: RowCount = Field(description="Rows returned")
-    total_rows: OptionalRowCount = Field(None, description="Total available rows")
+    total_rows: OptionalRowCount = Field(
+        None, description="Total available rows; null when unknown"
+    )
+    limit_reached: bool = Field(
+        False, description="True when this query may have been cut by its row limit"
+    )
 
 
 class BigNumberHeadline(BaseModel):
@@ -7152,6 +7273,7 @@ class ChartData(BaseModel):
     # Internal handoff to the dashboard tool; not part of the public chart payload.
     _query_row_limits: list[int | None] = PrivateAttr(default_factory=list)
     _query_post_processing: list[list[str]] = PrivateAttr(default_factory=list)
+    _query_time_offsets: list[list[Any]] = PrivateAttr(default_factory=list)
     _display_labels: dict[str, str] = PrivateAttr(default_factory=dict)
 
     # Enhanced data description
@@ -7177,7 +7299,28 @@ class ChartData(BaseModel):
 
     # Data insights
     row_count: RowCount = Field(description="Rows returned")
-    total_rows: OptionalRowCount = Field(description="Total available rows")
+    total_rows: OptionalRowCount = Field(
+        description="Total rows of the first query; null when unknown"
+    )
+    row_limit: int | None = Field(
+        None, description="Row limit the query ran with (saved or requested)"
+    )
+    limit_reached: bool = Field(
+        False,
+        description=(
+            "True when any query may be cut by its row limit: its raw SQL row count "
+            "reached the limit, or its output after post-processing exceeded it. "
+            "More rows may exist, so re-read with a higher limit before ranking or "
+            "narrowing."
+        ),
+    )
+
+    ignored_extra_form_data_keys: list[str] = Field(
+        default_factory=list,
+        description=(
+            "extra_form_data keys that were accepted but not applied to the query"
+        ),
+    )
 
     data_freshness: datetime | None = Field(description="When data was last updated")
 

@@ -22,10 +22,8 @@ import {
   getCategoricalSchemeRegistry,
 } from '@superset-ui/core';
 
-describe('CategoricalSchemeRegistry', () => {
-  test('has default value out-of-the-box', () => {
-    expect(getCategoricalSchemeRegistry().get()).toBeInstanceOf(
-      CategoricalScheme,
-    );
-  });
+test('CategoricalSchemeRegistry has default value out-of-the-box', () => {
+  expect(getCategoricalSchemeRegistry().get()).toBeInstanceOf(
+    CategoricalScheme,
+  );
 });

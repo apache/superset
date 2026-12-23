@@ -111,6 +111,22 @@ class ResourceSchema(PermissiveSchema):
         return data
 
 
+def validate_rls_clause_not_blank(value: str) -> None:
+    """
+    Reject an empty or whitespace-only RLS clause.
+
+    Each guest RLS rule is wrapped as ``({clause})`` in the query's WHERE
+    clause (see ``get_sqla_row_level_filters``), so a blank clause produces
+    ``WHERE ()`` and the query fails on the database with a syntax error that
+    gives no hint about the guest token. To apply no filter, send ``"rls": []``.
+    """
+    if not value.strip():
+        raise ValidationError(
+            "RLS rule clause must not be empty. To apply no row-level filter, "
+            "omit the rule (send an empty rls list)."
+        )
+
+
 class RlsRuleSchema(Schema):
     """
     Schema for a single row-level security rule attached to a guest token.
@@ -138,7 +154,7 @@ class RlsRuleSchema(Schema):
         unknown = RAISE
 
     dataset = fields.Integer(strict=True, validate=validate.Range(min=1))
-    clause = fields.String(required=True)  # todo other options?
+    clause = fields.String(required=True, validate=validate_rls_clause_not_blank)
 
 
 class GuestTokenCreateSchema(PermissiveSchema):
@@ -214,6 +230,7 @@ class SecurityRestApi(BaseSupersetApi):
     @safe
     @statsd_metrics
     @permission_name("grant_guest_token")
+    @requires_json
     def guest_token(self) -> Response:
         """Get a guest token that can be used for auth in embedded Superset.
         ---
@@ -243,15 +260,7 @@ class SecurityRestApi(BaseSupersetApi):
               $ref: '#/components/responses/500'
         """
         try:
-            request_json = request.get_json(silent=True)
-            if request_json is None:
-                return self.response_400(
-                    message=(
-                        "Request is not JSON. Ensure the Content-Type header "
-                        "is set to 'application/json'."
-                    )
-                )
-            body = guest_token_create_schema.load(request_json)
+            body = guest_token_create_schema.load(request.json)
             self.appbuilder.sm.validate_guest_token_resources(
                 body["resources"], datasets=body.get("datasets")
             )

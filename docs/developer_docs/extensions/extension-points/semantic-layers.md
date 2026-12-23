@@ -621,6 +621,55 @@ reserved member. Existing unsupported expressions are not converted or saved
 automatically; choose a saved dimension instead. Ordinary SQL datasets retain
 their expression modes.
 
+### Host operation metadata
+
+The authorized datasource-info endpoint (`GET /api/v1/datasource/<type>/<id>`)
+also exposes an optional `capabilities.operations` list. An operation is
+something a source can do; each name describes the source's ability, not the
+screen that uses it. These host operations are distinct from SDK `features`:
+
+- `RAW_ROWS`: row-level results without aggregation.
+- `ADHOC_METRICS`: metrics defined at query time rather than in the source.
+- `ROW_SAMPLE`: a bounded sample of rows.
+- `FILTERED_ROWS`: the rows behind a filtered aggregate.
+- `SQL_HANDOFF`: hand-off of executable SQL to another tool, not a promise of
+  non-executing SQL preview.
+
+Ad-hoc metrics do not imply saved metrics or metric/dimension compatibility
+discovery. Clients must ignore operation names they do not recognize rather
+than reject the response.
+
+SQL datasets and SQL Lab queries declare SQL operations. Semantic views expose
+their provider's recognized SDK features through the model adapter rather than
+an endpoint rule that infers capabilities from the source type. No SDK feature
+maps to an operation, so semantic views declare an empty operation list; SDK
+feature payloads and supported filter operators are reported separately, and
+providers need no extra method. The operation list can grow additively as
+future capabilities are agreed. There are no expression-kind operations.
+
+Host implementations can optionally expose an `ExplorableCapabilities` value
+through `explorable_capabilities`; it is not required by the `Explorable` protocol.
+An absent declaration leaves `operations` absent, preserving legacy clients and
+implementations. An explicit empty list means none of these operations, not
+unknown support. Malformed explicit declarations grant no operations. The existing
+capability keys remain available, including the separate `is_rls_supported` field.
+Existing `supports_samples`, `supports_drill_to_detail` and
+`supports_adhoc_metrics` keys are projected from the same declaration in
+authorized datasource-info, Explore and dashboard metadata. Payloads that did
+not carry a key do not gain it. Inaccessible dashboard placeholders expose only
+their existing host-safe flags and never bind a provider to discover capabilities.
+Declarations must also agree with the source's execution guards: metadata is not
+a replacement for those guards. The existing column-picker adapter exposes the
+optional operation list without changing picker modes or migrating consumers.
+Omitted `supported_operators` and `features` on the host declaration preserve
+their legacy projection; explicitly empty sets refuse those axes independently
+of the operation list. A malformed declaration refuses only operations.
+
+This is metadata, not an access grant or a replacement for query validation.
+Source-owned authorization, RLS, saved charts, caches, the chart-type picker and SQL Lab
+actions do not read it. A consumer that adopts it must treat an old server's
+missing list as unknown, not as an explicit refusal.
+
 ## Server pagination
 
 A view may declare `SemanticViewFeature.ROW_OFFSET` when it supports
@@ -879,3 +928,8 @@ restrictions locally. `dimension_support` and explicit `dimension_grains` keep
 their separate contracts; freshness is not a grant of grain support. Compatibility
 cache revision v4 excludes older cached representations. Deploy this SDK, API and
 expiry-aware UI together before enabling a provider that relies on finite evidence.
+
+Chart-data validation reports the supported grains when a requested time grain
+is unavailable for a semantic dimension. When there are no supported grains,
+the remedy explains whether to remove the time grain or the dimension from
+the query, using the dimension's declared native-grain support.

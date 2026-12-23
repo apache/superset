@@ -128,145 +128,143 @@ const chartProps = new ChartProps({
   theme: supersetTheme,
 });
 
-describe('BoxPlot transformProps', () => {
-  const buildChartProps = (formDataOverrides: Partial<SqlaFormData> = {}) =>
-    new ChartProps({
-      formData: { ...formData, ...formDataOverrides },
+const buildChartProps = (formDataOverrides: Partial<SqlaFormData> = {}) =>
+  new ChartProps({
+    formData: { ...formData, ...formDataOverrides },
+    width: 800,
+    height: 600,
+    queriesData: chartProps.queriesData,
+    theme: supersetTheme,
+  }) as EchartsBoxPlotChartProps;
+
+test('BoxPlot transformProps should transform chart props for viz', () => {
+  expect(transformProps(chartProps as EchartsBoxPlotChartProps)).toEqual(
+    expect.objectContaining({
       width: 800,
       height: 600,
-      queriesData: chartProps.queriesData,
-      theme: supersetTheme,
-    }) as EchartsBoxPlotChartProps;
-
-  test('should transform chart props for viz', () => {
-    expect(transformProps(chartProps as EchartsBoxPlotChartProps)).toEqual(
-      expect.objectContaining({
-        width: 800,
-        height: 600,
-        echartOptions: expect.objectContaining({
-          dataZoom: expect.arrayContaining([
-            {
-              moveOnMouseWheel: true,
-              type: 'inside',
-              zoomOnMouseWheel: false,
-            },
-          ]),
-          series: expect.arrayContaining([
-            expect.objectContaining({
-              name: 'boxplot',
-              data: expect.arrayContaining([
-                expect.objectContaining({
-                  name: 'organic, Charlotte',
-                  value: [
-                    1.4775,
-                    1.73875,
-                    1.9025,
-                    2.105,
-                    2.505,
-                    1.9405512820512825,
-                    39,
-                    [2.735],
-                  ],
-                }),
-                expect.objectContaining({
-                  name: 'organic, Hartford Springfield',
-                  value: [
-                    1.862,
-                    2.1285,
-                    2.265,
-                    2.32625,
-                    2.595,
-                    2.231141025641026,
-                    39,
-                    [],
-                  ],
-                }),
-              ]),
-            }),
-            expect.objectContaining({
-              name: 'outlier',
-              data: [['organic, Charlotte', 2.735]],
-            }),
-          ]),
-        }),
+      echartOptions: expect.objectContaining({
+        dataZoom: expect.arrayContaining([
+          {
+            moveOnMouseWheel: true,
+            type: 'inside',
+            zoomOnMouseWheel: false,
+          },
+        ]),
+        series: expect.arrayContaining([
+          expect.objectContaining({
+            name: 'boxplot',
+            data: expect.arrayContaining([
+              expect.objectContaining({
+                name: 'organic, Charlotte',
+                value: [
+                  1.4775,
+                  1.73875,
+                  1.9025,
+                  2.105,
+                  2.505,
+                  1.9405512820512825,
+                  39,
+                  [2.735],
+                ],
+              }),
+              expect.objectContaining({
+                name: 'organic, Hartford Springfield',
+                value: [
+                  1.862,
+                  2.1285,
+                  2.265,
+                  2.32625,
+                  2.595,
+                  2.231141025641026,
+                  39,
+                  [],
+                ],
+              }),
+            ]),
+          }),
+          expect.objectContaining({
+            name: 'outlier',
+            data: [['organic, Charlotte', 2.735]],
+          }),
+        ]),
       }),
-    );
-  });
+    }),
+  );
+});
 
-  test('should add a vertical Y-axis slider to dataZoom when yAxisSlider is enabled', () => {
-    const { echartOptions } = transformProps(
-      buildChartProps({ yAxisSlider: true }),
-    );
-    expect((echartOptions as any).dataZoom).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({
-          type: 'slider',
-          show: true,
-          yAxisIndex: [0],
-          filterMode: 'none',
-        }),
-      ]),
-    );
-  });
+test('BoxPlot transformProps should add a vertical Y-axis slider to dataZoom when yAxisSlider is enabled', () => {
+  const { echartOptions } = transformProps(
+    buildChartProps({ yAxisSlider: true }),
+  );
+  expect((echartOptions as any).dataZoom).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        type: 'slider',
+        show: true,
+        yAxisIndex: [0],
+        filterMode: 'none',
+      }),
+    ]),
+  );
+});
 
-  test('should not add a Y-axis slider when yAxisSlider is disabled', () => {
-    const { echartOptions } = transformProps(
-      buildChartProps({ yAxisSlider: false }),
-    );
-    expect((echartOptions as any).dataZoom).not.toContainEqual(
-      expect.objectContaining({ type: 'slider' }),
-    );
-  });
+test('BoxPlot transformProps should not add a Y-axis slider when yAxisSlider is disabled', () => {
+  const { echartOptions } = transformProps(
+    buildChartProps({ yAxisSlider: false }),
+  );
+  expect((echartOptions as any).dataZoom).not.toContainEqual(
+    expect.objectContaining({ type: 'slider' }),
+  );
+});
 
-  test('should combine zoomable and yAxisSlider dataZoom entries', () => {
-    const { echartOptions } = transformProps(
-      buildChartProps({ zoomable: true, yAxisSlider: true }),
-    );
-    expect((echartOptions as any).dataZoom).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({ type: 'inside' }),
-        expect.objectContaining({ type: 'slider', yAxisIndex: [0] }),
-      ]),
-    );
-  });
+test('BoxPlot transformProps should combine zoomable and yAxisSlider dataZoom entries', () => {
+  const { echartOptions } = transformProps(
+    buildChartProps({ zoomable: true, yAxisSlider: true }),
+  );
+  expect((echartOptions as any).dataZoom).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({ type: 'inside' }),
+      expect.objectContaining({ type: 'slider', yAxisIndex: [0] }),
+    ]),
+  );
+});
 
-  test('box mode ignores __density', () => {
-    const withoutDensity = transformProps(
-      buildChartPropsExt(
-        { distributionStyle: 'box' },
-        chartProps.queriesData as QuerySeriesData[],
-      ),
-    );
-    const withUnusedDensity = transformProps(
-      buildChartPropsExt({ distributionStyle: 'box' }, [
-        { data: seriesWithDensity(chartProps) },
-      ]),
-    );
-    const withDensityEchartOptions = withUnusedDensity.echartOptions as any;
-    const withoutDensityEchartOptions = withoutDensity.echartOptions as any;
-    //assert that the relevant props will be the same
-    expect(withDensityEchartOptions.series.map((s: any) => s.data)).toEqual(
-      withoutDensityEchartOptions.series.map((s: any) => s.data),
-    );
-    expect(withDensityEchartOptions.series.map((s: any) => s.type)).toEqual(
-      withoutDensityEchartOptions.series.map((s: any) => s.type),
-    );
-    expect(withDensityEchartOptions.xAxis.data).toEqual(
-      withoutDensityEchartOptions.xAxis.data,
-    );
-    expect(withUnusedDensity.labelMap).toEqual(withoutDensity.labelMap);
-  });
+test('BoxPlot transformProps box mode ignores __density', () => {
+  const withoutDensity = transformProps(
+    buildChartPropsExt(
+      { distributionStyle: 'box' },
+      chartProps.queriesData as QuerySeriesData[],
+    ),
+  );
+  const withUnusedDensity = transformProps(
+    buildChartPropsExt({ distributionStyle: 'box' }, [
+      { data: seriesWithDensity(chartProps) },
+    ]),
+  );
+  const withDensityEchartOptions = withUnusedDensity.echartOptions as any;
+  const withoutDensityEchartOptions = withoutDensity.echartOptions as any;
+  //assert that the relevant props will be the same
+  expect(withDensityEchartOptions.series.map((s: any) => s.data)).toEqual(
+    withoutDensityEchartOptions.series.map((s: any) => s.data),
+  );
+  expect(withDensityEchartOptions.series.map((s: any) => s.type)).toEqual(
+    withoutDensityEchartOptions.series.map((s: any) => s.type),
+  );
+  expect(withDensityEchartOptions.xAxis.data).toEqual(
+    withoutDensityEchartOptions.xAxis.data,
+  );
+  expect(withUnusedDensity.labelMap).toEqual(withoutDensity.labelMap);
+});
 
-  test('missing distribution style defaults to box', () => {
-    const plotProps = transformProps(
-      buildChartPropsExt({}, [{ data: seriesWithDensity(chartProps) }]),
-    );
+test('BoxPlot transformProps missing distribution style defaults to box', () => {
+  const plotProps = transformProps(
+    buildChartPropsExt({}, [{ data: seriesWithDensity(chartProps) }]),
+  );
 
-    const { series } = plotProps.echartOptions as any;
+  const { series } = plotProps.echartOptions as any;
 
-    expect(series[0].name).toBe('boxplot');
-    expect(series[0].type).toBe('boxplot');
-  });
+  expect(series[0].name).toBe('boxplot');
+  expect(series[0].type).toBe('boxplot');
 });
 
 test('violins use separate category slots when formatted labels repeat', () => {
@@ -288,141 +286,139 @@ test('violins use separate category slots when formatted labels repeat', () => {
   ]);
 });
 
-describe('ViolinPlot transformProps', () => {
-  const mockApi = {
-    value: jest.fn(() => 0),
-    size: jest.fn(() => [10, 10]),
-    coord: jest.fn(([, y]: [number, number]) => [100, y * 10]),
-  };
+const mockApi = {
+  value: jest.fn(() => 0),
+  size: jest.fn(() => [10, 10]),
+  coord: jest.fn(([, y]: [number, number]) => [100, y * 10]),
+};
 
-  test('should return a violin plot when distribution style is specified as violin', () => {
-    //create plot props with density metric in the query series and specifying the distribution style as violin
-    const plotProps = transformProps(
-      buildChartPropsExt({ distributionStyle: 'violin' }, [
-        { data: seriesWithDensity(chartProps) },
-      ]),
-    );
+test('ViolinPlot transformProps should return a violin plot when distribution style is specified as violin', () => {
+  //create plot props with density metric in the query series and specifying the distribution style as violin
+  const plotProps = transformProps(
+    buildChartPropsExt({ distributionStyle: 'violin' }, [
+      { data: seriesWithDensity(chartProps) },
+    ]),
+  );
 
-    const { series } = plotProps.echartOptions as any;
-    expect(series[0].name).toBe('violin');
-    expect(series[0].type).toBe('custom');
-  });
+  const { series } = plotProps.echartOptions as any;
+  expect(series[0].name).toBe('violin');
+  expect(series[0].type).toBe('custom');
+});
 
-  test('violin mode shows inner box only when showInnerBox is true', () => {
-    const distributionStyle = { distributionStyle: 'violin' } as const;
-    const withInnerBox = transformProps(
-      buildChartPropsExt({ ...distributionStyle, showInnerBox: true }, [
-        { data: seriesWithDensity(chartProps) },
-      ]),
-    );
-    const typesWithInnerBox = (withInnerBox.echartOptions as any).series.map(
-      (s: any) => s.type,
-    );
-    expect(typesWithInnerBox).toContain('boxplot');
+test('ViolinPlot transformProps violin mode shows inner box only when showInnerBox is true', () => {
+  const distributionStyle = { distributionStyle: 'violin' } as const;
+  const withInnerBox = transformProps(
+    buildChartPropsExt({ ...distributionStyle, showInnerBox: true }, [
+      { data: seriesWithDensity(chartProps) },
+    ]),
+  );
+  const typesWithInnerBox = (withInnerBox.echartOptions as any).series.map(
+    (s: any) => s.type,
+  );
+  expect(typesWithInnerBox).toContain('boxplot');
 
-    const withoutInnerBox = transformProps(
-      buildChartPropsExt({ ...distributionStyle, showInnerBox: false }, [
-        { data: seriesWithDensity(chartProps) },
-      ]),
-    );
-    const typesWithoutInnerBox = (
-      withoutInnerBox.echartOptions as any
-    ).series.map((s: any) => s.type);
-    expect(typesWithoutInnerBox).not.toContain('boxplot');
-  });
+  const withoutInnerBox = transformProps(
+    buildChartPropsExt({ ...distributionStyle, showInnerBox: false }, [
+      { data: seriesWithDensity(chartProps) },
+    ]),
+  );
+  const typesWithoutInnerBox = (
+    withoutInnerBox.echartOptions as any
+  ).series.map((s: any) => s.type);
+  expect(typesWithoutInnerBox).not.toContain('boxplot');
+});
 
-  test('violin with empty density curve renders nothing', () => {
-    const plotProps = transformProps(
-      buildChartPropsExt({ distributionStyle: 'violin' }, [
-        {
-          data: seriesWithDensity(chartProps).map((row, i) =>
-            i === 0 ? { ...row, 'AVG(averageprice)__density': [] } : row,
-          ),
-        },
-      ]),
-    );
-    const { series } = plotProps.echartOptions as any;
-    const [seriesFirstIndex] = series;
-    const { renderItem } = seriesFirstIndex;
+test('ViolinPlot transformProps violin with empty density curve renders nothing', () => {
+  const plotProps = transformProps(
+    buildChartPropsExt({ distributionStyle: 'violin' }, [
+      {
+        data: seriesWithDensity(chartProps).map((row, i) =>
+          i === 0 ? { ...row, 'AVG(averageprice)__density': [] } : row,
+        ),
+      },
+    ]),
+  );
+  const { series } = plotProps.echartOptions as any;
+  const [seriesFirstIndex] = series;
+  const { renderItem } = seriesFirstIndex;
 
-    expect(renderItem({ dataIndex: 0 }, mockApi)).toBeNull();
-    expect(renderItem({ dataIndex: 1 }, mockApi)).not.toBeNull();
-  });
+  expect(renderItem({ dataIndex: 0 }, mockApi)).toBeNull();
+  expect(renderItem({ dataIndex: 1 }, mockApi)).not.toBeNull();
+});
 
-  test('single-point density renders a circle', () => {
-    const plotProps = transformProps(
-      buildChartPropsExt({ distributionStyle: 'violin' }, [
-        {
-          data: seriesWithDensity(chartProps).map((row, i) =>
-            i === 0
-              ? { ...row, 'AVG(averageprice)__density': [[1.4775, 0.2]] }
-              : row,
-          ),
-        },
-      ]),
-    );
+test('ViolinPlot transformProps single-point density renders a circle', () => {
+  const plotProps = transformProps(
+    buildChartPropsExt({ distributionStyle: 'violin' }, [
+      {
+        data: seriesWithDensity(chartProps).map((row, i) =>
+          i === 0
+            ? { ...row, 'AVG(averageprice)__density': [[1.4775, 0.2]] }
+            : row,
+        ),
+      },
+    ]),
+  );
 
-    const { series } = plotProps.echartOptions as any;
-    const [seriesFirstIndex] = series;
-    const { renderItem } = seriesFirstIndex;
-    expect(renderItem({ dataIndex: 0 }, mockApi)).toEqual(
-      expect.objectContaining({
-        type: 'circle',
-        shape: expect.objectContaining({
-          cx: 100,
-          cy: 14.775,
-          r: 4,
-        }),
+  const { series } = plotProps.echartOptions as any;
+  const [seriesFirstIndex] = series;
+  const { renderItem } = seriesFirstIndex;
+  expect(renderItem({ dataIndex: 0 }, mockApi)).toEqual(
+    expect.objectContaining({
+      type: 'circle',
+      shape: expect.objectContaining({
+        cx: 100,
+        cy: 14.775,
+        r: 4,
       }),
-    );
-  });
+    }),
+  );
+});
 
-  test('violin series enables clipping for y-axis zoom', () => {
+test('ViolinPlot transformProps violin series enables clipping for y-axis zoom', () => {
+  const plotProps = transformProps(
+    buildChartPropsExt(
+      { distributionStyle: 'violin', yAxisSlider: true, zoomable: true },
+      [{ data: seriesWithDensity(chartProps) }],
+    ),
+  );
+  const clipSettings = (plotProps.echartOptions as any).series.map(
+    (s: any) => s.clip,
+  );
+  expect(clipSettings).toContain(true);
+});
+
+test('ViolinPlot transformProps violin width stays bounded for different density magnitudes', () => {
+  const scales = [0.5, 1, 1.5, 2, 3, 4, 5];
+
+  scales.forEach(scale => {
     const plotProps = transformProps(
-      buildChartPropsExt(
-        { distributionStyle: 'violin', yAxisSlider: true, zoomable: true },
-        [{ data: seriesWithDensity(chartProps) }],
-      ),
+      buildChartPropsExt({ distributionStyle: 'violin' }, [
+        {
+          data: seriesWithDensity(chartProps).map(row => ({
+            ...row,
+            'AVG(averageprice)__density': charlotteDensity.map(
+              ([value, density]) =>
+                [value, density * scale] as [number, number],
+            ),
+          })),
+        },
+      ]),
     );
-    const clipSettings = (plotProps.echartOptions as any).series.map(
-      (s: any) => s.clip,
-    );
-    expect(clipSettings).toContain(true);
-  });
 
-  test('violin width stays bounded for different density magnitudes', () => {
-    const scales = [0.5, 1, 1.5, 2, 3, 4, 5];
+    const { series } = plotProps.echartOptions as any;
+    const [seriesFirstIndex] = series;
+    const { renderItem } = seriesFirstIndex;
+    const result = renderItem({ dataIndex: 0 }, mockApi);
 
-    scales.forEach(scale => {
-      const plotProps = transformProps(
-        buildChartPropsExt({ distributionStyle: 'violin' }, [
-          {
-            data: seriesWithDensity(chartProps).map(row => ({
-              ...row,
-              'AVG(averageprice)__density': charlotteDensity.map(
-                ([value, density]) =>
-                  [value, density * scale] as [number, number],
-              ),
-            })),
-          },
-        ]),
-      );
+    expect(result.type).toBe('polygon');
 
-      const { series } = plotProps.echartOptions as any;
-      const [seriesFirstIndex] = series;
-      const { renderItem } = seriesFirstIndex;
-      const result = renderItem({ dataIndex: 0 }, mockApi);
+    const [bandwidth] = mockApi.size();
+    const maxWidthOfTheBand = 0.4;
+    const widthLimit = maxWidthOfTheBand * bandwidth;
+    const cx = 100;
 
-      expect(result.type).toBe('polygon');
-
-      const [bandwidth] = mockApi.size();
-      const maxWidthOfTheBand = 0.4;
-      const widthLimit = maxWidthOfTheBand * bandwidth;
-      const cx = 100;
-
-      const xValues = result.shape.points.map(([x]: number[]) => x);
-      expect(Math.min(...xValues)).toBeGreaterThanOrEqual(cx - widthLimit);
-      expect(Math.max(...xValues)).toBeLessThanOrEqual(cx + widthLimit);
-    });
+    const xValues = result.shape.points.map(([x]: number[]) => x);
+    expect(Math.min(...xValues)).toBeGreaterThanOrEqual(cx - widthLimit);
+    expect(Math.max(...xValues)).toBeLessThanOrEqual(cx + widthLimit);
   });
 });
