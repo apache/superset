@@ -300,10 +300,10 @@ def _run_default_schema_cache_operation(
         except Exception:  # pylint: disable=broad-except
             # Backstop for unexpected worker failures (app context setup or
             # teardown, bookkeeping bugs): cache I/O errors are caught and
-            # logged inside the operations themselves. Waiters see
-            # ``result is None`` and fall back to the uncached path; logging
-            # here routes the traceback through the logger, not the thread
-            # excepthook.
+            # logged inside the operations themselves. A failure before the
+            # result is set leaves waiters with ``result is None``, so they
+            # fall back to the uncached path; logging here routes the
+            # traceback through the logger, not the thread excepthook.
             logger.warning(
                 "Unexpected failure in the default schema cache worker", exc_info=True
             )
