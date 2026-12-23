@@ -105,6 +105,7 @@ from superset.constants import (
 from superset.databases.error_provenance import mark_database_engine_error
 from superset.databases.utils import make_url_safe
 from superset.db_engine_specs.base import BaseEngineSpec, MetricType, TimeGrain
+from superset.db_engine_specs.exceptions import SupersetDBAPIError
 from superset.errors import ErrorLevel, SupersetError, SupersetErrorType
 from superset.exceptions import SupersetErrorException, SupersetGenericDBErrorException
 from superset.extensions import (
@@ -641,7 +642,7 @@ class Database(CoreDatabase, AuditMixinNullable, ImportExportMixin):  # pylint: 
     def function_names(self) -> list[str]:
         try:
             return self.db_engine_spec.get_function_names(self)
-        except DBAPIError as ex:
+        except (DBAPIError, SupersetDBAPIError) as ex:
             # an unreachable database is an expected, transient condition
             logger.warning(
                 "Unable to fetch database function names: %s",
