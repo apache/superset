@@ -41,8 +41,8 @@ jobs:
           NAME: ${{ github.event.repository.name }}
           DRY_RUN: ${{ inputs.dry-run || false }}
         run: |
-          # shellcheck disable=SC2016 # GraphQL variables, not shell ones
           set -euo pipefail
+          # shellcheck disable=SC2016 # GraphQL variables, not shell ones
           fork=$(gh api graphql -f o="$OWNER" -f n="$NAME" -f query='
             query($o:String!,$n:String!){repository(owner:$o,name:$n){
               id deleteBranchOnMerge defaultBranchRef{name}}}' --jq .data.repository)
@@ -56,6 +56,7 @@ jobs:
           while IFS=$'\t' read -r branch oid number; do
             [ "$branch" != "$default" ] || continue
             # Keep branches that moved, are protected, or are used by an open PR.
+            # shellcheck disable=SC2016 # GraphQL variables, not shell ones
             ok=$(gh api graphql -f id="$id" -f ref="refs/heads/$branch" -f b="$branch" -f query='
               query($id:ID!,$ref:String!,$b:String!){node(id:$id){... on Repository{
                 ref(qualifiedName:$ref){target{oid} branchProtectionRule{id}
@@ -69,6 +70,7 @@ jobs:
             echo "$branch (#$number, $oid)"
             [ "$DRY_RUN" != "true" ] || continue
             # beforeOid: refuse the delete if the branch moved since the check.
+            # shellcheck disable=SC2016 # GraphQL variables, not shell ones
             gh api graphql -f id="$id" -f ref="refs/heads/$branch" -f before="$oid" \
               -f after=0000000000000000000000000000000000000000 -f query='
               mutation($id:ID!,$ref:GitRefname!,$before:GitObjectID!,$after:GitObjectID!){
