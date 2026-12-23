@@ -83,7 +83,10 @@ paths (for example, `dataBinding/datasetId`) to discovery guidance. The MCP tool
 calls `get_control_schema(..., for_mcp=True)`: declared fields skip their
 enrichers and omit enum constraints while preserving types and validation.
 Other dynamic fields still enrich, and empty dynamic dropdown enums are removed
-before progressive disclosure. A widget overriding `get_control_schema` must
+before progressive disclosure. A top-level control whose field's
+`json_schema_extra` dict sets both `x-hidden` and `x-preserve-on-omit` is left
+out, because a replacement write that omits such a control keeps its saved
+value. A widget overriding `get_control_schema` must
 accept the `for_mcp` keyword and honor this contract. The default REST path does
 not set `for_mcp`, so human forms retain all enrichers.
 

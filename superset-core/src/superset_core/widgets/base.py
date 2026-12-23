@@ -230,7 +230,10 @@ class Widget:
         With ``for_mcp=True``, paths declared in ``mcp_static_fields`` omit
         their enrichers and enumeration constraints. Other dynamic fields
         still enrich; unpopulated dynamic dropdowns omit empty enums so an
-        independently discovered value can satisfy the schema.
+        independently discovered value can satisfy the schema. A top-level
+        control whose field's ``json_schema_extra`` dict sets both
+        ``x-hidden`` and ``x-preserve-on-omit`` is left out: the host keeps its
+        saved value when a replacement write omits it.
         """
         parsed: BaseModel | None = None
         if control_values:
@@ -264,12 +267,19 @@ class Widget:
                     field["description"] = (
                         f"{field.get('description', '')} {guidance}"
                     ).strip()
-            # Hidden compatibility fields are safe to omit from agent writes
-            # only when replacement writes explicitly preserve their old value.
+            # Hidden controls are safe to leave out of agent writes only when
+            # replacement writes keep their saved value. The host reads that
+            # from the field's ``json_schema_extra`` dict, so this does too.
             properties = schema.get("properties", {})
-            for key in list(properties):
-                field = properties[key]
-                if field.get("x-hidden") and field.get("x-preserve-on-omit"):
+            for name, control in cls.controls_class.model_fields.items():
+                extra = control.json_schema_extra
+                key = control.alias or name
+                if (
+                    isinstance(extra, dict)
+                    and extra.get("x-hidden")
+                    and extra.get("x-preserve-on-omit")
+                    and key in properties
+                ):
                     del properties[key]
                     if key in schema.get("required", []):
                         schema["required"].remove(key)

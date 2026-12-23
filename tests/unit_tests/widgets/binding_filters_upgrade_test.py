@@ -210,6 +210,35 @@ def test_mcp_omits_only_sticky_hidden_compatibility_state(widget_type: str) -> N
     )
 
 
+def test_agents_are_spared_only_controls_the_host_keeps() -> None:
+    """A hidden control leaves the agent schema only when the host reads the
+    preserve marker too: both look at the field's `json_schema_extra` dict."""
+    from pydantic import BaseModel, Field
+    from superset_core.widgets import Widget
+
+    from superset.canvas.definition.ops import current_props
+
+    def marked(schema: dict[str, Any]) -> None:
+        schema.update({"x-hidden": True, "x-preserve-on-omit": True})
+
+    class Controls(BaseModel):
+        kept: bool = Field(
+            default=False,
+            json_schema_extra={"x-hidden": True, "x-preserve-on-omit": True},
+        )
+        computed: bool = Field(default=False, json_schema_extra=marked)
+
+    class Probe(Widget):
+        widget_type = "probe"
+        name = "Probe"
+        controls_class = Controls
+
+    assert set(Probe.get_control_schema(for_mcp=True)["properties"]) == {"computed"}
+    saved = {"kept": True, "computed": True}
+    # Only the dict-marked control survives a write that leaves both out.
+    assert current_props(Probe, {}, 1, saved) == {"kept": True}
+
+
 @pytest.mark.parametrize("widget_type", QUERYING)
 @pytest.mark.parametrize("version, pin", [(1, None), (2, None), (3, False), (3, True)])
 def test_set_props_preserves_the_omitted_compatibility_pin(
