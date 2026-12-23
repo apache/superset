@@ -2361,20 +2361,11 @@ def test_expand_columns_expands_deeply_nested_row() -> None:
     assert expanded[-1]["name"] == "field" + ".a" * depth
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=RecursionError,
-    reason="Known defect: _expand_columns has no recursion-depth guard.",
-)
 def test_expand_columns_survives_rows_nested_beyond_recursion_limit() -> None:
     """
-    Expanding a ROW nested deeper than the interpreter's recursion limit should
-    not crash column inspection for the whole table.
-
-    Known defect, hence ``xfail(strict=True)``: ``_expand_columns`` recurses
-    once per ROW level with no maximum depth and raises ``RecursionError``. Once
-    a guard lands this test passes, strict mode turns that into a failure, and
-    the marker should be removed.
+    Expanding a ROW nested deeper than the interpreter's recursion limit does
+    not crash column inspection for the whole table: expansion stops at
+    ``_MAX_ROW_EXPANSION_DEPTH`` and the column at that level stays unexpanded.
 
     The type is built programmatically because ``parse_sqltype`` is itself
     recursive and would fail first on a string this deep. Each level also
@@ -2399,7 +2390,34 @@ def test_expand_columns_survives_rows_nested_beyond_recursion_limit() -> None:
 
     expanded = TrinoEngineSpec._expand_columns(col)
 
+    max_depth = TrinoEngineSpec._MAX_ROW_EXPANSION_DEPTH
     assert expanded[0] == col
+    assert len(expanded) == max_depth + 1
+    assert expanded[-1]["name"] == "field" + ".a" * max_depth
+    assert isinstance(expanded[-1]["type"], datatype.ROW)
+
+
+def test_expand_columns_keeps_row_at_depth_limit_unexpanded(
+    mocker: MockerFixture,
+) -> None:
+    """
+    A ROW at the depth limit is listed as one column; its fields are not.
+    """
+    from superset.db_engine_specs.trino import TrinoEngineSpec
+
+    mocker.patch.object(TrinoEngineSpec, "_MAX_ROW_EXPANSION_DEPTH", 2)
+    col = ResultSetColumnType(
+        name="field",
+        column_name="field",
+        type=datatype.parse_sqltype("row(a row(b row(c varchar)))"),
+        is_dttm=False,
+    )
+
+    expanded = TrinoEngineSpec._expand_columns(col)
+
+    assert [c["name"] for c in expanded] == ["field", "field.a", "field.a.b"]
+    assert expanded[-1]["expression"] == '"field"."a"."b"'
+    assert isinstance(expanded[-1]["type"], datatype.ROW)
 
 
 # ---------------------------------------------------------------------------

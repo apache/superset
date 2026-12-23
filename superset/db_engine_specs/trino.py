@@ -885,8 +885,15 @@ class TrinoEngineSpec(BasicParametersMixin, PrestoBaseEngineSpec):
 
         return _CustomMapping()
 
+    # ROW levels expanded below a top-level column. Anything deeper is returned
+    # as its unexpanded ROW column, so a pathological type can't exhaust the
+    # interpreter's recursion limit and fail inspection of the whole table.
+    _MAX_ROW_EXPANSION_DEPTH = 100
+
     @classmethod
-    def _expand_columns(cls, col: ResultSetColumnType) -> list[ResultSetColumnType]:
+    def _expand_columns(
+        cls, col: ResultSetColumnType, depth: int = 0
+    ) -> list[ResultSetColumnType]:
         """
         Expand the given column out to one or more columns by analysing their types,
         descending into ROWS and expanding out their inner fields recursively.
@@ -904,6 +911,9 @@ class TrinoEngineSpec(BasicParametersMixin, PrestoBaseEngineSpec):
         alias), so that a physical `TableColumn` created from this metadata selects
         the column correctly instead of quoting the whole dotted name as a single
         (invalid) identifier.
+
+        Expansion stops after ``_MAX_ROW_EXPANSION_DEPTH`` levels: the column at
+        that level is kept, unexpanded, and its inner fields are not listed.
         """
         # pylint: disable=import-outside-toplevel
         from trino.sqlalchemy import datatype
@@ -911,7 +921,10 @@ class TrinoEngineSpec(BasicParametersMixin, PrestoBaseEngineSpec):
         cols = [col]
         col_type = col.get("type")
 
-        if not isinstance(col_type, datatype.ROW):
+        if (
+            not isinstance(col_type, datatype.ROW)
+            or depth >= cls._MAX_ROW_EXPANSION_DEPTH
+        ):
             return cols
 
         for inner_name, inner_type in col_type.attr_types:
@@ -929,7 +942,7 @@ class TrinoEngineSpec(BasicParametersMixin, PrestoBaseEngineSpec):
                 expression=query_name,
                 query_as=f'{query_name} AS "{name}"',
             )
-            cols.extend(cls._expand_columns(inner_col))
+            cols.extend(cls._expand_columns(inner_col, depth + 1))
 
         return cols
 
