@@ -28,12 +28,12 @@ assists people when migrating to a new version.
   filter's value lookup, Drill to Detail, Drill By and a deck.gl Multiple
   Layers layer -- may send only `extras.where`/`extras.having` SQL that a chart
   or filter on the requesting dashboard was saved with, plus the `1 = 0`
-  empty-filter predicate. The one addition is the filter Drill By builds when
-  drilling from a Custom SQL dimension: `(<saved expression>) <operator>
-  <values>`, where the expression is a SQL expression a chart on the
-  dashboard saved and the values are plain literals (a clicked value holding
-  `{{`, `{%` or `{#`, or that no longer reads as a literal on the database, is
-  refused). On SQL datasets, ad-hoc SQL columns (including string columns that
+  empty-filter predicate, and that SQL must also be what the request's own
+  flow was saved with (see the entry below on chart-data requests that do not
+  resolve to a saved chart). Drill By on a Custom SQL dimension sends the
+  clicked value as a filter on that dimension, not as SQL in `extras`; the
+  filter's column must then be the saved expression. On SQL datasets, ad-hoc
+  SQL columns (including string columns that
   are not dataset columns), metrics, order-by terms, series-limit metrics and
   structured-filter columns on these requests must be an expression saved on
   one of the dashboard's charts, the name of one of the dataset's own columns,

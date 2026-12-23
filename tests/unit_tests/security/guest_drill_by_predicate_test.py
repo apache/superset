@@ -110,6 +110,21 @@ def _assert_only_the_dashboard_rule_accepts(qc: Any) -> None:
     assert not _chartless_dashboard_extras_modified(qc)
 
 
+def _assert_the_dashboard_rule_refuses(qc: Any) -> None:
+    """
+    The request is refused, and the dashboard-wide rule on its own refuses it
+    too, so the refusal does not rest on the per-flow rule alone.
+    """
+    assert query_context_modified(qc)
+    assert _chartless_dashboard_extras_modified(qc)
+
+
+def _with_saved_extras_only(qc: Any) -> Any:
+    """``qc`` with only the chart's own saved SQL in ``extras``."""
+    qc.queries[0].extras = {"where": _composed_where(_SAVED_CHART_SQL)}
+    return qc
+
+
 @pytest.mark.parametrize(
     "predicate",
     [
@@ -169,7 +184,7 @@ def test_drill_by_predicate_other_sql_blocked(
     mocker: MockerFixture, predicate: str
 ) -> None:
     """An unsaved subject, or anything but plain values after it, is refused."""
-    assert query_context_modified(_drill_by_ctx(mocker, predicate))
+    _assert_the_dashboard_rule_refuses(_drill_by_ctx(mocker, predicate))
 
 
 @pytest.mark.parametrize("backend", ["mysql", "snowflake", "postgresql", "unknown"])
@@ -186,6 +201,7 @@ def test_drill_by_backslash_value_cannot_end_the_literal(
     ):
         qc = _drill_by_ctx(mocker, predicate, backend=backend)
         assert query_context_modified(qc), predicate
+        assert _chartless_dashboard_extras_modified(qc), predicate
 
 
 @pytest.mark.parametrize("saved_filters", [(), (_SAVED_CHART_SQL,)])
@@ -217,7 +233,9 @@ def test_drill_by_value_that_engine_may_not_read_as_literal_blocked(
     mocker: MockerFixture, backend: str, predicate: str
 ) -> None:
     """Double-quoted values and comments after a sign are refused."""
-    assert query_context_modified(_drill_by_ctx(mocker, predicate, backend=backend))
+    _assert_the_dashboard_rule_refuses(
+        _drill_by_ctx(mocker, predicate, backend=backend)
+    )
 
 
 def test_drill_by_backslash_inside_value_allowed(mocker: MockerFixture) -> None:
@@ -248,18 +266,21 @@ def test_structured_filter_on_saved_dimension_allowed(mocker: MockerFixture) -> 
 
 def test_structured_filter_unsaved_expression_blocked(mocker: MockerFixture) -> None:
     """A structured filter may not carry SQL no chart on the dashboard saved."""
-    qc = _drill_by_ctx(
-        mocker,
-        f"{_SUBJECT} = 'BOB'",
-        filters=[
-            {
-                "col": {"sqlExpression": "(SELECT MAX(ssn) FROM people)"},
-                "op": "==",
-                "val": 1,
-            }
-        ],
+    unsaved_filter: list[dict[str, Any]] = [
+        {
+            "col": {"sqlExpression": "(SELECT MAX(ssn) FROM people)"},
+            "op": "==",
+            "val": 1,
+        }
+    ]
+    qc = _drill_by_ctx(mocker, f"{_SUBJECT} = 'BOB'", filters=unsaved_filter)
+    _assert_the_dashboard_rule_refuses(qc)
+    # With only saved SQL in ``extras``, the filter alone is what is refused.
+    _assert_the_dashboard_rule_refuses(
+        _with_saved_extras_only(
+            _drill_by_ctx(mocker, f"{_SUBJECT} = 'BOB'", filters=unsaved_filter)
+        )
     )
-    assert query_context_modified(qc)
 
 
 def test_structured_filter_unsaved_expression_blocked_without_extras(
@@ -330,9 +351,10 @@ def test_form_data_sql_adhoc_filter_follows_same_rule(mocker: MockerFixture) -> 
         _sql_adhoc_filter(f"{_SUBJECT} = 'BOB'"),
     ]
     _assert_only_the_dashboard_rule_accepts(allowed)
-    refused = _drill_by_ctx(mocker, f"{_SUBJECT} = 'BOB'")
+    # With only saved SQL in ``extras``, the form-data filter alone is refused.
+    refused = _with_saved_extras_only(_drill_by_ctx(mocker, f"{_SUBJECT} = 'BOB'"))
     refused.form_data["adhoc_filters"] = [_sql_adhoc_filter("ssn IS NOT NULL")]
-    assert query_context_modified(refused)
+    _assert_the_dashboard_rule_refuses(refused)
 
 
 def test_drill_by_predicate_only_in_where(mocker: MockerFixture) -> None:
@@ -343,7 +365,7 @@ def test_drill_by_predicate_only_in_where(mocker: MockerFixture) -> None:
         "where": _composed_where(_SAVED_CHART_SQL),
         "having": _composed_where(f"{_SUBJECT} = 'BOB'"),
     }
-    assert query_context_modified(qc)
+    _assert_the_dashboard_rule_refuses(qc)
 
 
 def test_non_guest_chartless_request_not_compared(

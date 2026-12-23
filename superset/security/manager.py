@@ -2741,13 +2741,10 @@ def _chartless_dashboard_extras_modified(query_context: "QueryContext") -> bool:
     endpoint it served was removed, and inheriting it would hand a future
     replay endpoint an unchecked chartless path for free.
 
-    A query context that passed is marked as such on the server-side object.
-    Validation then renders its SQL in place, and a streaming CSV export checks
-    the same object again; the mark keeps that second check from comparing
-    rendered text with saved templates. Nothing in a request can set it.
+    The re-check of an already validated query context after its SQL is
+    rendered is skipped by ``_chartless_sql_extras_modified``, which owns the
+    mark that records a pass of both checks.
     """
-    if getattr(query_context, _CHARTLESS_SQL_CHECKED, False) is True:
-        return False
     # The commonest clause on an embedded dashboard is the sentinel an empty
     # required Select filter adds. Recognizing it needs no dashboard, and it
     # selects no rows, so it is allowed on every chartless request.
@@ -2771,10 +2768,7 @@ def _chartless_dashboard_extras_modified(query_context: "QueryContext") -> bool:
             )
             return True
 
-    if _chartless_sql_not_saved(query_context, carrying):
-        return True
-    setattr(query_context, _CHARTLESS_SQL_CHECKED, True)
-    return False
+    return _chartless_sql_not_saved(query_context, carrying)
 
 
 def _chartless_sql_extras_modified(query_context: "QueryContext") -> bool:
@@ -2796,10 +2790,13 @@ def _chartless_sql_extras_modified(query_context: "QueryContext") -> bool:
       requesting dashboard, and refuses row-restricting SQL on a
       datasource-metadata request.
 
-    A query context that has passed both is marked (``_CHARTLESS_SQL_CHECKED``)
-    so the re-check after its SQL is rendered in place does not compare
-    rendered text with saved templates. A refused query context never keeps
-    the mark.
+    The comparison is on the request's raw text: the payload check runs before
+    ``QueryObject.validate`` renders ``extras``. A query context that has
+    passed both checks is marked (``_CHARTLESS_SQL_CHECKED``) on the
+    server-side object, and only here, so the re-check a streaming CSV export
+    makes after its SQL is rendered in place does not compare rendered text
+    with saved templates. A refused query context never keeps the mark, and
+    nothing in a request can set it.
     """
     if getattr(query_context, _CHARTLESS_SQL_CHECKED, False) is True:
         return False
@@ -2808,10 +2805,12 @@ def _chartless_sql_extras_modified(query_context: "QueryContext") -> bool:
     ) or _chartless_dashboard_extras_modified(query_context):
         setattr(query_context, _CHARTLESS_SQL_CHECKED, False)
         return True
+    setattr(query_context, _CHARTLESS_SQL_CHECKED, True)
     return False
 
 
-#: Set on a query context whose chartless SQL check has passed.
+#: Set, by ``_chartless_sql_extras_modified`` only, on a query context whose
+#: SQL passed both chartless checks.
 _CHARTLESS_SQL_CHECKED = "_guest_chartless_sql_checked"
 
 #: Query fields the chartless checks read as lists.
