@@ -190,3 +190,19 @@ test('should NOT hint at a sync for other database errors', async () => {
   await userEvent.click(screen.getByText('See more'));
   expect(screen.queryByText(/may be out of sync/)).not.toBeInTheDocument();
 });
+
+test('should NOT hint that the dataset may be out of sync in SQL Lab', async () => {
+  const sqlLabMissingColumnProps = {
+    ...mockedProps,
+    source: 'sqllab' as ErrorSource,
+    error: {
+      ...mockedProps.error,
+      error_type: ErrorTypeEnum.COLUMN_DOES_NOT_EXIST_ERROR,
+    },
+  };
+  render(<DatabaseErrorMessage {...sqlLabMissingColumnProps} />, {
+    useRedux: true,
+  });
+  await userEvent.click(screen.getByText('See more'));
+  expect(screen.queryByText(/may be out of sync/)).not.toBeInTheDocument();
+});
