@@ -20,6 +20,7 @@ import type { SupersetTheme } from '@apache-superset/core/theme';
 import { graphic, init } from 'echarts';
 import { updateCategoryLabels } from './categoryLabelLayout';
 import { themedOption } from './themedOption';
+import { withNumberFormats } from './numberFormat';
 
 const theme = {
   colorText: '#eee',
@@ -603,4 +604,110 @@ test('moves a pie away from its legend unless the option places it', () => {
     center: ['30%', '50%'],
   });
   expect(pie({}, { center: ['30%', '50%'] })).not.toHaveProperty('radius');
+});
+
+// A bar chart placed 4 rows tall: its plot is a few pixels high, and ECharts
+// keeps every value tick.
+const shortBarChart = (yAxis: Record<string, unknown>) =>
+  withNumberFormats(
+    themedOption(
+      {
+        animation: false,
+        xAxis: {
+          type: 'category',
+          data: [
+            'Classic Cars',
+            'Vintage Cars',
+            'Motorcycles',
+            'Trucks and Buses',
+            'Planes',
+          ],
+        },
+        yAxis,
+        series: [
+          {
+            type: 'bar',
+            name: 'Total Sales',
+            data: [3919616, 1903151, 1166388, 1127790, 975004],
+          },
+        ],
+      },
+      theme,
+      [],
+    ),
+  );
+
+const valueLabelRects = (option: Record<string, unknown>, height: number) => {
+  const chart = init(null, null, {
+    renderer: 'svg',
+    ssr: true,
+    width: 656,
+    height,
+  });
+  try {
+    chart.setOption(option);
+    chart.renderToSVGString();
+    return chart
+      .getZr()
+      .storage.getDisplayList()
+      .filter(
+        element =>
+          element.type === 'tspan' &&
+          /^\d+(\.\d+)?M?$/.test(String(element.style.text)),
+      )
+      .map(bounds);
+  } finally {
+    chart.dispose();
+  }
+};
+
+test.each([140, 360])(
+  'value-axis labels never overlap in a %i px tall chart',
+  height => {
+    const rects = valueLabelRects(shortBarChart({ type: 'value' }), height);
+    expect(rects.length).toBeGreaterThan(1);
+    rects.forEach((rect, index) =>
+      rects.slice(index + 1).forEach(other => {
+        expect(
+          rect.y + rect.height <= other.y || other.y + other.height <= rect.y,
+        ).toBe(true);
+      }),
+    );
+    // A tall chart keeps every tick: only overlapping labels are hidden.
+    if (height === 360) expect(rects).toHaveLength(5);
+  },
+);
+
+test('only value axes hide overlapping labels, unless the option says otherwise', () => {
+  const hideOverlap = (axis: unknown) =>
+    (axis as { axisLabel?: Record<string, unknown> }).axisLabel?.hideOverlap;
+  const themed = themedOption(
+    {
+      xAxis: { type: 'category', data: categories },
+      yAxis: [
+        { type: 'value' },
+        { type: 'log' },
+        { type: 'value', axisLabel: { hideOverlap: false } },
+        { type: 'category', data: categories },
+      ],
+      series: [{ type: 'bar', data: [1, 2, 3, 4, 5] }],
+    },
+    theme,
+    [],
+  );
+  // The category label layout leaves an axis alone once it sets hideOverlap.
+  expect(hideOverlap(themed.xAxis)).toBeUndefined();
+  const [value, log, authored, category] = themed.yAxis as unknown[];
+  expect(hideOverlap(value)).toBe(true);
+  expect(hideOverlap(log)).toBe(true);
+  expect(hideOverlap(authored)).toBe(false);
+  expect(hideOverlap(category)).toBeUndefined();
+  // An x axis without a type is a category axis; a y axis is a value axis.
+  const untyped = themedOption(
+    { xAxis: {}, yAxis: {}, series: [{ type: 'bar', data: [1] }] },
+    theme,
+    [],
+  );
+  expect(hideOverlap(untyped.xAxis)).toBeUndefined();
+  expect(hideOverlap(untyped.yAxis)).toBe(true);
 });

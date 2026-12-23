@@ -261,6 +261,26 @@ function withLabelLineHeight(axes: unknown): unknown {
   return Array.isArray(axes) ? axes.map(apply) : apply(axes);
 }
 
+// Value axes keep ECharts' tick count however short the plot, so a chart a
+// few rows tall would draw its labels on top of each other. As in Superset's
+// own charts, labels that would overlap are left out instead.
+const VALUE_AXIS_TYPES = new Set(['value', 'log']);
+
+function withValueLabelOverlap(axes: unknown, defaultType: string): unknown {
+  const apply = (item: unknown): unknown => {
+    if (!isPlainObject(item)) return item;
+    const axisItem = item as Option;
+    if (!VALUE_AXIS_TYPES.has(String(axisItem.type ?? defaultType)))
+      return item;
+    const label = isPlainObject(axisItem.axisLabel)
+      ? (axisItem.axisLabel as Option)
+      : {};
+    if (label.hideOverlap !== undefined) return item;
+    return { ...axisItem, axisLabel: { ...label, hideOverlap: true } };
+  };
+  return Array.isArray(axes) ? axes.map(apply) : apply(axes);
+}
+
 /**
  * An ECharts option styled by the Superset theme: text, tooltips, legends and
  * the coordinate systems the option uses follow the theme (dark mode
@@ -310,7 +330,10 @@ export function themedOption(
   const themed = merge(defaults, option, overrides);
   (['xAxis', 'yAxis'] as const).forEach(key => {
     if (themed[key] !== undefined)
-      themed[key] = withLabelLineHeight(themed[key]);
+      themed[key] = withValueLabelOverlap(
+        withLabelLineHeight(themed[key]),
+        key === 'xAxis' ? 'category' : 'value',
+      );
   });
   const { series } = themed;
   const side = legendSide(themed.legend);
