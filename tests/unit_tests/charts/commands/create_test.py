@@ -149,6 +149,36 @@ def test_create_binds_context_before_hook(
     assert created.dashboards == []
 
 
+def test_create_keeps_malformed_query_context(
+    session: Session, mocker: MockerFixture
+) -> None:
+    """A query context that isn't valid JSON is stored as is, not rejected."""
+    Slice.metadata.create_all(session.get_bind())
+    user = User(
+        username="copy_author",
+        first_name="Copy",
+        last_name="Author",
+        email="copy@example.test",
+    )
+    session.add(user)
+    session.flush()
+    g.user = user
+    command = CreateChartCommand(
+        {
+            "slice_name": "Copy",
+            "datasource_id": 22,
+            "datasource_type": "table",
+            "viz_type": "mixed_timeseries",
+            "query_context": "{not json",
+        },
+        bind_query_context=True,
+    )
+    mocker.patch.object(command, "validate")
+    created = command.run()
+    assert created.id is not None
+    assert created.query_context == "{not json"
+
+
 def test_context_binding_failure_rolls_back_creation(
     session: Session, mocker: MockerFixture
 ) -> None:
