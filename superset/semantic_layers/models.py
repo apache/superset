@@ -23,7 +23,7 @@ import hashlib
 import logging
 import math
 import uuid
-from collections.abc import Hashable
+from collections.abc import Collection, Hashable
 from dataclasses import dataclass, field
 from typing import Any, cast, TYPE_CHECKING
 
@@ -647,6 +647,17 @@ class SemanticView(SoftDeleteMixin, AuditMixinNullable, Model):
     def _provider_metrics(self) -> set[Metric]:
         """Read the provider's metrics, classifying faults as backend errors."""
         return discover_metrics(lambda: self.implementation, DiscoveryTarget.of(self))
+
+    def has_only_numeric_metrics(self, names: Collection[str]) -> bool:
+        """Check declared metric types even when every returned value is NULL."""
+        numeric_names: set[str] = {
+            metric.name
+            for metric in self._provider_metrics()
+            if pa.types.is_integer(metric.type)
+            or pa.types.is_floating(metric.type)
+            or pa.types.is_decimal(metric.type)
+        }
+        return bool(names) and set(names) <= numeric_names
 
     def _provider_dimensions(self) -> set[Dimension]:
         """Read the provider's dimensions, classifying faults as backend errors."""

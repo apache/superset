@@ -570,6 +570,9 @@ def _build_response(
     valid_grains: dict[str, dict[str, str]] | None = None,
 ) -> GetTableResponse:
     """Format the query result into a GetTableResponse."""
+    query_warning: str | None = query_result.get("warning")
+    if query_warning and query_warning not in warnings:
+        warnings = [*warnings, query_warning]
     data = query_result.get("data", [])
     raw_columns = query_result.get("colnames", [])
     coltypes = query_result.get("coltypes", [])

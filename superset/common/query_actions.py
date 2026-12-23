@@ -20,6 +20,7 @@ import copy
 import time
 from typing import Any, Callable, TYPE_CHECKING
 
+import pandas as pd
 from flask_babel import _
 
 from superset.common.chart_data import ChartDataResultType
@@ -222,6 +223,33 @@ def _get_full_with_timing(
     return payload, acquired.timing, payload_assembly_ns
 
 
+def _semantic_null_metric_warning(
+    datasource: Explorable, query_obj: QueryObject, df: pd.DataFrame
+) -> str | None:
+    """Describe an all-NULL metric row without inferring source-row absence."""
+    # Avoid app-init regression: semantic model fields require initialized encryption.
+    from superset.semantic_layers.exceptions import SemanticLayerExecutionError
+    from superset.semantic_layers.models import SemanticView
+
+    if (
+        not isinstance(datasource, SemanticView)
+        or query_obj.columns
+        or query_obj.is_timeseries
+        or not query_obj.metrics
+        or len(df) != 1
+        or set(df.columns) != set(query_obj.metric_names)
+        or not df.isna().all().all()
+    ):
+        return None
+    try:
+        if datasource.has_only_numeric_metrics(query_obj.metric_names):
+            return _("No numeric metric values returned for this range.")
+    except SemanticLayerExecutionError:
+        # Discovery logs the classified fault; advisory guidance must not discard data.
+        return None
+    return None
+
+
 def _materialize_full_payload(
     query_context: QueryContext,
     query_obj: QueryObject,
@@ -243,6 +271,11 @@ def _materialize_full_payload(
         payload["detected_currency"] = _detect_currency(
             query_context, query_obj, datasource, df
         )
+        guidance: str | None = _semantic_null_metric_warning(datasource, query_obj, df)
+        if guidance:
+            payload["warning"] = "\n".join(
+                text for text in (payload.get("warning"), guidance) if text
+            )
     del payload["df"]
 
     applied_filter_columns = payload.get("applied_filter_columns", [])
@@ -268,6 +301,7 @@ def _materialize_full_payload(
             "sql_rowcount": payload.get("sql_rowcount"),
             "detected_currency": payload.get("detected_currency"),
             "semantic_cache_status": payload.get("semantic_cache_status"),
+            **({"warning": payload["warning"]} if payload.get("warning") else {}),
         }
     return payload
 

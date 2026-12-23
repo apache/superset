@@ -3464,3 +3464,27 @@ def test_temporal_preference_survives_catalog_order(
         ("order_date", "order_date"),
         ("ship_date", "ship_date"),
     ]
+
+
+@pytest.mark.parametrize(
+    "metric_type,names,expected",
+    [
+        (pa.int64(), ["value"], True),
+        (pa.float64(), ["value"], True),
+        (pa.decimal128(10, 2), ["value"], True),
+        (pa.string(), ["value"], False),
+        (pa.bool_(), ["value"], False),
+        (pa.int64(), ["value", "unknown"], False),
+        (pa.int64(), [], False),
+    ],
+)
+def test_declared_numeric_metrics_for_null_result_guidance(
+    metric_type: pa.DataType, names: list[str], expected: bool
+) -> None:
+    """Declared numeric types distinguish NULL numbers from NULL text or booleans."""
+    view: SemanticView = SemanticView()
+    metrics: set[Metric] = {
+        Metric(id="value", name="value", type=metric_type, definition="aggregate")
+    }
+    with patch.object(SemanticView, "_provider_metrics", return_value=metrics):
+        assert view.has_only_numeric_metrics(names) is expected
