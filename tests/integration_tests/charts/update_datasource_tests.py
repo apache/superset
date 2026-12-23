@@ -17,6 +17,7 @@
 """Chart updates keep a query context paired with its validated datasource."""
 
 from collections.abc import Iterator
+from typing import Any
 from unittest.mock import patch
 
 import pytest
@@ -111,9 +112,11 @@ def test_update_rejects_datasource_changed_after_validation(
         )
     command: UpdateChartCommand = UpdateChartCommand(chart_id, properties)
 
-    def validate_then_repoint() -> None:
+    load = command._validated_model_and_properties
+
+    def validate_then_repoint() -> tuple[Slice, dict[str, Any]]:
         """Commit a second request after the first validates its loaded row."""
-        UpdateChartCommand.validate(command)
+        validated = load()
         connection: Connection
         with db.engine.begin() as connection:
             connection.execute(
@@ -125,8 +128,11 @@ def test_update_rejects_datasource_changed_after_validation(
                     params='{"saved": "second"}',
                 )
             )
+        return validated
 
-    with patch.object(command, "validate", side_effect=validate_then_repoint):
+    with patch.object(
+        command, "_validated_model_and_properties", side_effect=validate_then_repoint
+    ):
         with pytest.raises(ChartUpdateFailedError, match="Chart changed; reload"):
             command.run()
 
@@ -186,9 +192,11 @@ def test_repoint_persists_context_after_concurrent_save(
         properties["query_context"] = replacement_context
     command: UpdateChartCommand = UpdateChartCommand(chart_id, properties)
 
-    def validate_then_save_context() -> None:
+    load = command._validated_model_and_properties
+
+    def validate_then_save_context() -> tuple[Slice, dict[str, Any]]:
         """Save a valid context for the old source through another connection."""
-        UpdateChartCommand.validate(command)
+        validated = load()
         connection: Connection
         with db.engine.begin() as connection:
             connection.execute(
@@ -196,8 +204,13 @@ def test_repoint_persists_context_after_concurrent_save(
                 .where(Slice.id == chart_id)
                 .values(query_context=first_context)
             )
+        return validated
 
-    with patch.object(command, "validate", side_effect=validate_then_save_context):
+    with patch.object(
+        command,
+        "_validated_model_and_properties",
+        side_effect=validate_then_save_context,
+    ):
         command.run()
     db.session.expire_all()
     stored: Slice = db.session.get(Slice, chart_id)
@@ -246,9 +259,11 @@ def test_concurrent_save_keeps_requested_query_definition_together(
         },
     )
 
-    def validate_then_save_definition() -> None:
+    load = command._validated_model_and_properties
+
+    def validate_then_save_definition() -> tuple[Slice, dict[str, Any]]:
         """Another writer commits P2/Q2 after this request validates P1/Q1."""
-        UpdateChartCommand.validate(command)
+        validated = load()
         connection: Connection
         with db.engine.begin() as connection:
             connection.execute(
@@ -268,8 +283,13 @@ def test_concurrent_save_keeps_requested_query_definition_together(
                     description="Concurrent description",
                 )
             )
+        return validated
 
-    with patch.object(command, "validate", side_effect=validate_then_save_definition):
+    with patch.object(
+        command,
+        "_validated_model_and_properties",
+        side_effect=validate_then_save_definition,
+    ):
         command.run()
 
     connection: Connection

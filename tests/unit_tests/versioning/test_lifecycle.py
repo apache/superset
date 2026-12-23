@@ -770,9 +770,9 @@ def test_fatal_capture_is_handled_by_chart_command_transaction(
     capture_session.commit()
     command = DeleteChartCommand([chart.id])
 
-    def validate() -> None:
+    def load_charts() -> list[Slice]:
         """Use the persisted chart without unrelated authorization setup."""
-        command._models = [chart]
+        return [chart]
 
     def delete(_models: list[Slice]) -> None:
         """Mutate caller data before the failed metadata boundary."""
@@ -782,7 +782,7 @@ def test_fatal_capture_is_handled_by_chart_command_transaction(
         """Model the fatal database boundary raised during commit finalization."""
         raise LifecycleCaptureFatalError("private savepoint state")
 
-    monkeypatch.setattr(command, "validate", validate)
+    monkeypatch.setattr(command, "_load_charts", load_charts)
     monkeypatch.setattr(ChartDAO, "delete", delete)
     from superset.extensions import db
 

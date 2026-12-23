@@ -139,8 +139,8 @@ def test_type_only_update_checks_retained_datasource(
         with pytest.raises(ChartForbiddenError):
             command.validate()
     else:
-        command.validate()
-        assert command._properties["datasource_name"] == "semantic name"
+        _, properties = command._validated_model_and_properties()
+        assert properties["datasource_name"] == "semantic name"
     if outcome in {"no_id", "null_id"}:
         lookup.assert_not_called()
     else:
@@ -628,11 +628,11 @@ def test_update_chart_accepts_semantic_view_datasource(
     cmd = UpdateChartCommand(
         1, {"datasource_id": 11, "datasource_type": "semantic_view"}
     )
-    cmd.validate()
+    _, properties = cmd._validated_model_and_properties()
 
     get_datasource_by_id.assert_called_once_with(11, "semantic_view")
     raise_for_access.assert_called_once_with(datasource=datasource)
-    assert cmd._properties["datasource_name"] == "my_semantic_view"
+    assert properties["datasource_name"] == "my_semantic_view"
 
 
 def test_update_chart_repoints_to_saved_query_datasource(
@@ -677,14 +677,14 @@ def test_update_chart_repoints_to_saved_query_datasource(
     )
 
     cmd = UpdateChartCommand(1, {"datasource_id": 11, "datasource_type": "saved_query"})
-    cmd.validate()
+    _, properties = cmd._validated_model_and_properties()
 
     # The effective id is the newly-supplied 11, not the chart's stored 42.
     get_datasource_by_id.assert_called_once_with(11, "saved_query")
     raise_for_access.assert_called_once_with(
         datasource=saved_query, allow_editorship=False
     )
-    assert cmd._properties["datasource_name"] == "My saved query"
+    assert properties["datasource_name"] == "My saved query"
 
 
 def test_update_chart_rejects_access_denied_saved_query_datasource(

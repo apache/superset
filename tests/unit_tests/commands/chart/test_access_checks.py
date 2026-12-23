@@ -106,7 +106,7 @@ def test_create_chart_command_allowed_when_access_passes() -> None:
 
 
 def test_create_chart_command_supports_saved_query_datasource() -> None:
-    """CreateChartCommand.validate() must populate ``datasource_name`` for a
+    """CreateChartCommand must resolve ``datasource_name`` for a
     ``saved_query`` datasource, which exposes ``label`` rather than ``name``.
 
     Regression test for https://github.com/apache/superset/issues/29697.
@@ -142,9 +142,10 @@ def test_create_chart_command_supports_saved_query_datasource() -> None:
                             "datasource_type": "saved_query",
                         }
                     )
-                    command.validate()  # should not raise AttributeError
+                    # should not raise AttributeError
+                    properties = command._validated_properties()
 
-    assert command._properties["datasource_name"] == "My saved query"
+    assert properties["datasource_name"] == "My saved query"
 
 
 def test_create_chart_command_rejects_saved_query_without_database() -> None:
@@ -420,9 +421,8 @@ def test_create_chart_command_enforces_saved_query_ownership(mocker: Any) -> Non
     create.assert_not_called()
 
     get_datasource.return_value = _saved_query_owned_by(caller)
-    command = CreateChartCommand(dict(properties))
-    command.validate()
-    assert command._properties["datasource_name"] == "My saved query"
+    validated = CreateChartCommand(dict(properties))._validated_properties()
+    assert validated["datasource_name"] == "My saved query"
 
 
 def test_update_chart_command_enforces_saved_query_ownership(mocker: Any) -> None:
@@ -453,5 +453,5 @@ def test_update_chart_command_enforces_saved_query_ownership(mocker: Any) -> Non
 
     get_datasource.return_value = _saved_query_owned_by(caller)
     command = UpdateChartCommand(1, dict(properties))
-    command.validate()
-    assert command._properties["datasource_name"] == "My saved query"
+    _, validated = command._validated_model_and_properties()
+    assert validated["datasource_name"] == "My saved query"
