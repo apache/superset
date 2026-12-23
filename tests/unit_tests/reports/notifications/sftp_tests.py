@@ -498,6 +498,26 @@ def test_send_keeps_the_previous_screenshots_when_a_rename_fails(
     assert server.files() == previous
 
 
+@pytest.mark.parametrize("dropped", [1, 2, 3, 4])
+def test_send_replaces_the_previous_screenshots_after_a_lost_connection(
+    server: SftpTestServer, monkeypatch: pytest.MonkeyPatch, dropped: int
+) -> None:
+    stem = f"incoming/{FILE_NAME.removesuffix('.csv')}"
+    for name in (f"{stem}_1.png", f"{stem}_2.png"):
+        (server.root / name).write_bytes(b"old")
+    rename = _Files.rename
+
+    def rename_then_drop(files: _Files, oldpath: str, newpath: str) -> int:
+        status = rename(files, oldpath, newpath)
+        if server.renames == dropped:
+            server.transport.close()
+        return status
+
+    monkeypatch.setattr(_Files, "rename", rename_then_drop)
+    _notification("PNG", csv=None, screenshots=[b"one", b"two"]).send()
+    assert server.files() == {f"{stem}_1.png": b"one", f"{stem}_2.png": b"two"}
+
+
 def test_send_writes_to_a_temporary_name(server: SftpTestServer) -> None:
     _notification().send()
     assert len(server.opened) == 1

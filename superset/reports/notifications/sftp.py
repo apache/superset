@@ -134,6 +134,15 @@ def _roll_back(sftp: SFTPClient, renames: list[tuple[str, str]]) -> None:
             sftp.rename(source, target)
 
 
+def _put_back(sftp: SFTPClient, path: str, temporaries: dict[str, str]) -> None:
+    for temporary, name in temporaries.items():
+        if _exists(sftp, f"{temporary}.old"):
+            target = posixpath.join(path, name)
+            if _exists(sftp, target):
+                sftp.remove(target)
+            sftp.rename(f"{temporary}.old", target)
+
+
 def _remove_files(sftp: SFTPClient, paths: list[str]) -> None:
     _set_timeout(sftp, CLEANUP_TIMEOUT)
     with suppress(OSError, *CONNECTION_ERRORS):
@@ -329,6 +338,7 @@ class SftpNotification(BaseNotification):
         undo: list[tuple[str, str]] = []
         previous: list[str] = []
         try:
+            _put_back(sftp, path, temporaries)
             for temporary, name in temporaries.items():
                 sftp.putfo(BytesIO(files[name]), temporary)
             for temporary, name in temporaries.items():
