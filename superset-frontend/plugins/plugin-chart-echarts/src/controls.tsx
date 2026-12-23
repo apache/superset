@@ -17,8 +17,15 @@
  * under the License.
  */
 import { t } from '@apache-superset/core/translation';
-import { ensureIsArray, VizType } from '@superset-ui/core';
 import {
+  ensureIsArray,
+  getColumnLabel,
+  QueryFormColumn,
+  VizType,
+} from '@superset-ui/core';
+import { GenericDataType } from '@apache-superset/core/common';
+import {
+  checkColumnType,
   ControlPanelsContainerProps,
   ControlSetItem,
   ControlSetRow,
@@ -642,6 +649,40 @@ export const truncateXAxis: ControlSetItem = {
     ),
   },
 };
+
+/**
+ * Opt-out from the Category axis that bar series get on a numeric x-axis.
+ * The default lives in transformProps (via `getAxisType`), not in stored
+ * control state, so it follows series-type changes and covers charts saved
+ * before this control existed. `hasBarSeries` tells whether the chart
+ * currently renders any bar series.
+ */
+export const createXAxisContinuousNumericControl = (
+  hasBarSeries: (controls: ControlPanelsContainerProps['controls']) => boolean,
+): ControlSetItem => ({
+  name: 'xAxisContinuousNumeric',
+  config: {
+    type: 'CheckboxControl',
+    label: t('Continuous numeric axis'),
+    default: DEFAULT_FORM_DATA.xAxisContinuousNumeric,
+    renderTrigger: true,
+    description: t(
+      'Bar series on a numeric x-axis use a categorical axis by default, so bars do not overflow and tick labels line up with the data. Enable to use a continuous numeric axis that preserves spacing for missing values.',
+    ),
+    visibility: ({ controls }: ControlPanelsContainerProps) =>
+      !controls?.xAxisForceCategorical?.value &&
+      // Stacked series always sit on a Category axis (see `getAxisType`), so
+      // the box could not change anything. On Mixed charts only Query A's
+      // `stack` feeds the x-axis type.
+      !controls?.stack?.value &&
+      hasBarSeries(controls) &&
+      checkColumnType(
+        getColumnLabel(controls?.x_axis?.value as QueryFormColumn),
+        controls?.datasource?.datasource,
+        [GenericDataType.Numeric],
+      ),
+  },
+});
 
 export const xAxisBounds: ControlSetItem = {
   name: 'xAxisBounds',
