@@ -135,6 +135,17 @@ test.each([
   expect(zoomed(zoom)).toEqual(zoom);
 });
 
+test.each([null, false, [{ type: 'inside' }, null]])(
+  'a dataZoom of %p gains no slider',
+  dataZoom => {
+    const option = { ...bound, dataZoom };
+    const result = withMonthlyFormats(resolve(option), option, {
+      month: '%b %Y',
+    });
+    expect(result.dataZoom).toEqual(dataZoom);
+  },
+);
+
 test('missing presentation metadata leaves categories unchanged', () => {
   const resolved = resolve(bound);
   expect(withMonthlyFormats(resolved, bound)).toEqual(resolved);

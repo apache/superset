@@ -123,7 +123,10 @@ export function withMonthlyFormats(
   // A slider's handle labels read the raw category, not the axis formatter.
   if (option.dataZoom !== undefined) {
     const zooms = entries(option.dataZoom).map(item => {
-      const zoom = record(item);
+      // ECharts skips an entry that is not an object; one with no type is a
+      // slider, so the entry must not become one.
+      if (!isPlainObject(item)) return item;
+      const zoom = item as Option;
       const target = zoomedAxes(zoom);
       if (
         (zoom.type !== undefined && zoom.type !== 'slider') ||
