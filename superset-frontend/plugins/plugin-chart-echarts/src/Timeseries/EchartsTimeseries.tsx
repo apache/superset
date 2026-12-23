@@ -1073,12 +1073,12 @@ export default function EchartsTimeseries({
     };
     eventHandlers.rendered = () => {
       if (!fitSideTitles || (!xWidth && !yWidth)) return;
-      if (!rebaseEnabled) {
+      if (!rebaseEnabled && !formData.zoomable) {
         fitTitles();
         return;
       }
-      // The original and rebased series can have different tick widths.
-      // Only measure the final grid once both setOption calls have settled.
+      // Rebased series and a restored zoom range can both change tick widths.
+      // Only measure the final grid once those updates have settled.
       if (titleFrame.current === undefined) {
         titleFrame.current = requestAnimationFrame(() => {
           titleFrame.current = undefined;

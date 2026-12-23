@@ -195,6 +195,9 @@ result = ctx.storage.ephemeral.shared.get('shared_result')
 - Subject to cache eviction under memory pressure
 - TTL-based expiration (data disappears after timeout)
 - TTL is required on every `set` call
+- Each value is limited to `EXTENSIONS_EPHEMERAL_STORAGE.MAX_VALUE_SIZE` bytes once encoded (default 100 KB)
+- The frontend can create at most `EXTENSIONS_EPHEMERAL_STORAGE.MAX_REST_SHARED_KEYS` shared keys per extension (default 1000). The limit is best-effort: the count is kept in the same cache, so it starts over if the cache evicts it. A frontend `shared.set()` on a key that doesn't exist yet past that limit is rejected with an HTTP 413. Updating an existing key is never refused, and user-scoped keys and backend writes don't count against it. A key counts until its TTL runs out, even if the cache evicts it earlier, unless the frontend removes it with `shared.remove()`, the backend removes it with `ctx.storage.ephemeral.shared.remove()`, or the backend overwrites it with `.set()` while it is still stored. A request that can't get the storage lock after retrying gets an HTTP 503.
+- The shared key limit is per extension, not per caller. Any user with permission to write through the storage REST API can create shared keys under any loaded extension, so one caller can use up another extension's limit, and that extension's frontend then gets the 413 until keys expire or are removed.
 
 ## Tier 3: Persistent State
 
@@ -497,10 +500,14 @@ EXTENSIONS_EPHEMERAL_STORAGE = {
     "CACHE_REDIS_URL": "redis://localhost:6379/2",
     "MAX_TTL": 604800,  # 7 days maximum TTL
     "MAX_VALUE_SIZE": 100 * 1024,  # 100 KB maximum per stored value
+    # Shared keys each extension may create over the REST API (None: no limit)
+    "MAX_REST_SHARED_KEYS": 1000,
 }
 ```
 
 For development, the default `SupersetMetastoreCache` stores data in the metadata database.
+
+Each extension's count of REST-created shared keys is a single cache entry, `superset-ext:<extension id>:rest-shared-index`, read and rewritten in full on each counted write. At the default limit it is about 90 KB; on memcached, whose default item size limit is 1 MB, keep `MAX_REST_SHARED_KEYS` well under about 11,000. To reset an extension's count, delete that cache entry (for example with `cache_manager.extension_ephemeral_state_cache.delete(...)` from `superset shell`), or set `MAX_REST_SHARED_KEYS` to `None`, which drops the entry the next time the frontend writes a shared key that is new or that it created (an update of a backend-created key leaves it). Keys created before a reset are counted again the next time the frontend updates them.
 
 ### Tier 3: Persistent Storage
 
