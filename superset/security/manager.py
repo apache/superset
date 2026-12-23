@@ -219,7 +219,7 @@ def _prepare_user_delete_on_legacy_view(session: Any, user: Model) -> None:
     try:
         _prepare_user_delete(session, user)
     except UserDeletionBlockedError:
-        session.rollback()
+        session.rollback()  # pylint: disable=consider-using-transaction
         raise
 
 
@@ -236,7 +236,7 @@ def _keeping_an_active_admin(api: Any, endpoint: Callable[[], Response]) -> Resp
         with UserDAO.keeping_an_active_admin():
             return endpoint()
     except ActiveAdminRequiredError as ex:
-        api.datamodel.session.rollback()
+        api.datamodel.session.rollback()  # pylint: disable=consider-using-transaction
         return api.response_422(message=str(ex))
 
 
@@ -284,7 +284,7 @@ def _keep_an_active_admin_on_legacy_view(view: Any, deletes: bool) -> None:
         try:
             UserDAO.check_active_admin_remains()
         except ActiveAdminRequiredError:
-            view.datamodel.session.rollback()
+            view.datamodel.session.rollback()  # pylint: disable=consider-using-transaction
             raise
 
     view._edit = edit_keeping_an_active_admin
@@ -298,7 +298,7 @@ def _keep_an_active_admin_on_legacy_view(view: Any, deletes: bool) -> None:
         with UserDAO.keeping_an_active_admin():
             delete(pk)
         # Undo what a refused commit had flushed; nothing is left otherwise.
-        view.datamodel.session.rollback()
+        view.datamodel.session.rollback()  # pylint: disable=consider-using-transaction
 
     view._delete = delete_keeping_an_active_admin
 
