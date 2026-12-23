@@ -606,8 +606,15 @@ class PostgresEngineSpec(BasicParametersMixin, PostgresBaseEngineSpec):
         # for which Postgres picks the ``timestamptz`` ``DATE_TRUNC`` and
         # the buckets shift with the session time zone. This lives on the
         # Postgres spec rather than the shared base for the same reason as
-        # the epoch overrides above.
-        return "MAKE_TIMESTAMP(CAST({col} AS INTEGER), 1, 1, 0, 0, 0)"
+        # the epoch overrides above. The year goes through DOUBLE PRECISION
+        # before INTEGER so every storage type works: a float year stored
+        # as text renders ``2024.0``, and ``CAST('2024.0' AS INTEGER)`` is
+        # an error in Postgres, while the double cast reads it (and plain
+        # integer/float/text years) fine.
+        return (
+            "MAKE_TIMESTAMP(CAST(CAST({col} AS DOUBLE PRECISION) AS INTEGER), "
+            "1, 1, 0, 0, 0)"
+        )
 
     temporal_literal_formats = POSTGRES_TEMPORAL_LITERAL_FORMATS
     supports_to_timestamp_template = True

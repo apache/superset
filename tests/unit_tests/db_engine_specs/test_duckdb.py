@@ -122,6 +122,10 @@ def test_epoch_to_dttm(method: str, value: str, expected: datetime) -> None:
         ("BIGINT", "2013", datetime(2013, 1, 1)),
         ("DOUBLE", "2013.0", datetime(2013, 1, 1)),
         ("VARCHAR", "'2013'", datetime(2013, 1, 1)),
+        # A float year stored as text renders ``2013.0``; it must read the
+        # same as the float itself (Postgres rejects casting that text
+        # straight to INTEGER, so both engines go through a double cast).
+        ("VARCHAR", "'2013.0'", datetime(2013, 1, 1)),
         ("BIGINT", "NULL", None),
     ],
 )

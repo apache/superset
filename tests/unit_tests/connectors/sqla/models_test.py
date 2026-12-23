@@ -255,7 +255,8 @@ def test_get_timestamp_expression_year_pdf_unknown_column_type(
     )
 
     assert rendered == (
-        "DATE_TRUNC('year', MAKE_TIMESTAMP(CAST(year AS INTEGER), 1, 1, 0, 0, 0))"
+        "DATE_TRUNC('year', MAKE_TIMESTAMP("
+        "CAST(CAST(year AS DOUBLE PRECISION) AS INTEGER), 1, 1, 0, 0, 0))"
     )
 
 
@@ -264,7 +265,8 @@ def test_get_timestamp_expression_year_pdf_unknown_column_type(
     [
         (
             "duckdb:///:memory:",
-            "DATE_TRUNC('year', MAKE_TIMESTAMP(CAST(year AS INTEGER), 1, 1, 0, 0, 0))",
+            "DATE_TRUNC('year', MAKE_TIMESTAMP("
+            "CAST(CAST(year AS DOUBLE) AS INTEGER), 1, 1, 0, 0, 0))",
         ),
         # BigQuery has no bare-year conversion, so an unrecognized type keeps
         # the historical DateTime fallback: the grain resolves through
