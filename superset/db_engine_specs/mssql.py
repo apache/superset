@@ -80,6 +80,10 @@ class MssqlEngineSpec(BasicParametersMixin, BaseEngineSpec):
     engine = "mssql"
     engine_name = "Microsoft SQL Server"
 
+    # AVG() returns the input's integer type here (AVG(bit) errors), so
+    # integer inputs are cast to decimal to keep the fractional mean.
+    avg_integer_cast = types.Numeric(38, 6)
+
     # SQL Server quotes identifiers with square brackets; only the closing bracket
     # needs escaping (by doubling).
     identifier_quote_start: str = "["

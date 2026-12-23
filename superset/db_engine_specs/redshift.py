@@ -101,6 +101,10 @@ CONNECTION_UNKNOWN_DATABASE_REGEX = re.compile(
 class RedshiftEngineSpec(BasicParametersMixin, PostgresBaseEngineSpec):
     engine = "redshift"
     engine_name = "Amazon Redshift"
+
+    # Unlike PostgreSQL, AVG() of an integer returns BIGINT here, so
+    # integer inputs are cast to decimal to keep the fractional mean.
+    avg_integer_cast = sa.Numeric(38, 6)
     max_column_name_length = 127
     default_driver = "psycopg2"
 
