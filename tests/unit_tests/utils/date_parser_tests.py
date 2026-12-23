@@ -28,6 +28,7 @@ from superset.commands.chart.exceptions import (
     TimeRangeParseFailError,
 )
 from superset.utils.date_parser import (
+    DateArithmeticOutOfRangeError,
     DateRangeMigration,
     datetime_eval,
     get_past_or_future,
@@ -1505,8 +1506,10 @@ def test_get_past_or_future_in_range_boundaries_still_work() -> None:
 
 def test_get_since_until_overflow_range_raises() -> None:
     """ "Last 3000 years" must error instead of returning an empty range."""
-    with pytest.raises(ValueError, match="out of range"):
+    with pytest.raises(DateArithmeticOutOfRangeError, match="out of range") as error:
         get_since_until("Last 3000 years : today")
+    # Callers tell this apart from an unreadable range.
+    assert not isinstance(error.value, TimeRangeParseFailError)
 
 
 def test_get_since_until_open_start_time_shift_shifts_end() -> None:
@@ -1558,3 +1561,11 @@ def test_reference_now_none_restores_the_server_clock() -> None:
         with reference_now(None):
             assert parse_human_datetime("now") == datetime(2026, 7, 2, 0, 30)
         assert parse_human_datetime("now") == datetime(2026, 7, 1, 19, 30)
+
+
+def test_datetime_eval_overflow_names_the_expression() -> None:
+    """The error says which expression could not be evaluated."""
+    expression: str = "LASTDAY(DATETIME('9999-12-31'), week)"
+    with pytest.raises(DateArithmeticOutOfRangeError) as error:
+        datetime_eval(expression)
+    assert str(error.value) == f"Date arithmetic out of range: {expression}"
