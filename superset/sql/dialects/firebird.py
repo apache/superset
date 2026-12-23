@@ -37,12 +37,21 @@ needs Firebird 3), and a ``FIRST``/``SKIP`` whose values aren't all integers
 bound parameters). For the same reason, an ``OFFSET`` with no row count whose
 value isn't an integer is written back as ``OFFSET``, after the ``WHERE``
 clause.
+
+The dialect also keeps a few spellings that sqlglot's generic dialect would
+write in a form Firebird rejects, or can't read at all:
+
+    SUBSTRING(a FROM 1 FOR 2)
+    CHAR_LENGTH(a)
+    MOD(x, 3)
+    a CONTAINING 'x'
+    a STARTING WITH 'x'
 """
 
 from __future__ import annotations
 
 from sqlglot import exp, generator, parser
-from sqlglot.dialects.dialect import Dialect
+from sqlglot.dialects.dialect import Dialect, rename_func
 from sqlglot.tokens import TokenType
 
 # tokens that can hold a FIRST/SKIP value: a number, a parameter, or `(expr)`
@@ -51,6 +60,25 @@ VALUE_TOKENS = {
     TokenType.PLACEHOLDER,
     TokenType.PARAMETER,
     TokenType.L_PAREN,
+}
+
+
+class Containing(exp.Expression, exp.Binary, exp.Predicate):
+    """``a [NOT] CONTAINING b``: a case-insensitive substring match."""
+
+    arg_types = {"this": True, "expression": True, "negate": False}
+
+
+class StartingWith(exp.Expression, exp.Binary, exp.Predicate):
+    """``a [NOT] STARTING WITH b``: a case-sensitive prefix match."""
+
+    arg_types = {"this": True, "expression": True, "negate": False}
+
+
+# the keyword that starts each predicate
+PREDICATES: dict[str, type[exp.Binary]] = {
+    "CONTAINING": Containing,
+    "STARTING": StartingWith,
 }
 
 
@@ -97,6 +125,40 @@ def _first_skip_value(expression: exp.Expr) -> str:
     ):
         return expression.sql(dialect=Firebird)
     return exp.paren(expression, copy=True).sql(dialect=Firebird)
+
+
+def _substring_sql(self: generator.Generator, expression: exp.Substring) -> str:
+    """
+    Write ``SUBSTRING(a FROM m [FOR n])``, the only form Firebird has. A
+    substring with no start position starts at 1.
+    """
+    this = self.sql(expression, "this")
+    start = self.sql(expression, "start") or "1"
+    length = self.sql(expression, "length")
+    for_length = f" FOR {length}" if length else ""
+    return f"SUBSTRING({this} FROM {start}{for_length})"
+
+
+def _mod_sql(self: generator.Generator, expression: exp.Mod) -> str:
+    """
+    Write ``MOD(a, b)``; Firebird has no ``%`` operator. sqlglot groups each
+    operand of the operator form in parentheses, which a function argument
+    doesn't need.
+    """
+    return self.func(
+        "MOD",
+        expression.this.unnest(),
+        expression.expression.unnest(),
+    )
+
+
+def _predicate_sql(
+    self: generator.Generator,
+    expression: Containing | StartingWith,
+    keyword: str,
+) -> str:
+    negate = "NOT " if expression.args.get("negate") else ""
+    return self.binary(expression, f"{negate}{keyword}")
 
 
 class Firebird(Dialect):
@@ -157,6 +219,43 @@ class Firebird(Dialect):
                     expression=exp.Literal.number(1),
                 ),
                 offset=exp.Sub(this=start, expression=exp.Literal.number(1)),
+            )
+
+        def _parse_range(
+            self,
+            this: exp.Expr | None = None,
+            parse_is: bool = False,
+        ) -> exp.Expr | None:
+            """
+            Parse ``a [NOT] CONTAINING b`` and ``a [NOT] STARTING [WITH] b``
+            after the predicates sqlglot knows. Neither keyword has a token
+            type of its own, so they are matched by their text; a quoted
+            identifier spelled the same way is not a keyword.
+            """
+            this = super()._parse_range(this, parse_is=parse_is)
+            if this is None:
+                return None
+
+            index = self._index
+            negate = self._match(TokenType.NOT)
+            keyword = self._curr.text.upper() if self._curr else ""
+            predicate = (
+                PREDICATES.get(keyword)
+                if self._match(TokenType.VAR, advance=False)
+                else None
+            )
+            if predicate is None:
+                self._retreat(index)
+                return this
+
+            self._advance()
+            if predicate is StartingWith:
+                self._match(TokenType.WITH)
+            value = self._parse_bitwise()
+            if value is None:
+                self.raise_error(f"Expected a value after {keyword}")
+            return self.expression(
+                predicate(this=this, expression=value, negate=negate or None)
             )
 
         def _parse_firebird_value(self, keyword: str) -> exp.Expr | None:
@@ -244,6 +343,15 @@ class Firebird(Dialect):
 
         # a UNION operand's limit is written as `FIRST`/`SKIP`, not parenthesized
         SET_OP_LIMITS = True
+
+        TRANSFORMS = {
+            **generator.Generator.TRANSFORMS,
+            exp.Length: rename_func("CHAR_LENGTH"),
+            exp.Mod: _mod_sql,
+            exp.Substring: _substring_sql,
+            Containing: lambda self, e: _predicate_sql(self, e, "CONTAINING"),
+            StartingWith: lambda self, e: _predicate_sql(self, e, "STARTING WITH"),
+        }
 
         def select_sql(self, expression: exp.Select) -> str:
             limit = expression.args.get("limit")
