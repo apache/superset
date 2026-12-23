@@ -388,6 +388,96 @@ test('matchColumn accepts one unambiguous near match', () => {
   expect(() => matchColumn(info, 'sales')).toThrow('has no column "sales"');
 });
 
+test('matchColumn tells non-Latin column names apart', () => {
+  const info = {
+    id: 1,
+    name: 'sales_kz',
+    columns: ['Қала', 'Выручка_₸', 'Расход', 'Скидка', '売上', '₸', '%'].map(
+      name => ({ name, temporal: false }),
+    ),
+    metrics: [],
+  };
+  expect(matchColumn(info, 'Расход')).toBe('Расход');
+  expect(matchColumn(info, 'Скидка')).toBe('Скидка');
+  expect(matchColumn(info, 'Выручка_₸')).toBe('Выручка_₸');
+  // Case and punctuation still don't matter, in any script.
+  expect(matchColumn(info, 'выручка')).toBe('Выручка_₸');
+  expect(matchColumn(info, 'қала')).toBe('Қала');
+  expect(matchColumn(info, '売上')).toBe('売上');
+  // A name with no letters or digits only matches itself.
+  expect(matchColumn(info, '%')).toBe('%');
+  expect(() => matchColumn(info, '€')).toThrow('has no column "€"');
+  expect(() => matchColumn(info, 'Прибыль')).toThrow('has no column "Прибыль"');
+  expect(checkMetric(info, 'SUM(Расход)')).toMatchObject({
+    sqlExpression: 'SUM(Расход)',
+  });
+});
+
+test('matchColumn does not treat a symbol-only column as a near match', () => {
+  const info = {
+    id: 1,
+    name: 'orders',
+    columns: ['%', 'region'].map(name => ({ name, temporal: false })),
+    metrics: [],
+  };
+  expect(() => matchColumn(info, 'discount')).toThrow(
+    'has no column "discount"',
+  );
+});
+
+test('update_chart finds a widget by a non-Latin title', async () => {
+  const mcp = fakeMcp({
+    create_canvas: () => ok({ id: 9 }),
+    create_canvas_draft: () => ok({ token: 't', draft_revision: 1 }),
+    list_datasets: () => ok({ datasets: [{ id: 3, table_name: 'sales_kz' }] }),
+    get_dataset_info: () =>
+      ok({
+        id: 3,
+        table_name: 'sales_kz',
+        columns: [{ column_name: 'Қала' }, { column_name: 'Расход' }],
+        metrics: [{ metric_name: 'count' }],
+      }),
+    apply_canvas_draft_ops: args =>
+      ok({
+        draft_revision: args.revision + 1,
+        ops: args.ops.map((op: any) => ({
+          op: op.op,
+          id: op.id ?? `n${args.revision}`,
+        })),
+      }),
+  });
+  const bridge = new ToolBridge(mcp);
+  await bridge.execute('create_canvas', { title: 'Продажи' });
+  await bridge.execute('add_chart', {
+    title: 'Продажи',
+    dataset: 'sales_kz',
+    chart_type: 'bar',
+    metric: 'count',
+    group_by: 'Қала',
+  });
+  await bridge.execute('add_chart', {
+    title: 'Счёт по Қала',
+    dataset: 'sales_kz',
+    chart_type: 'line',
+    metric: 'count',
+    group_by: 'Қала',
+  });
+  const result = await bridge.execute('update_chart', {
+    chart: 'счёт по қала',
+    group_by: 'Расход',
+  });
+  // The title follows the regrouping in any script, too.
+  expect(result).toEqual({ ok: true, data: { changed: 'Счёт по Расход' } });
+  const last = mcp.calls
+    .filter(c => c.name === 'apply_canvas_draft_ops')
+    .pop()!;
+  expect(last.args.ops[0]).toMatchObject({
+    op: 'set_props',
+    id: 'n2',
+    props: { dataBinding: { dimensions: ['Расход'] } },
+  });
+});
+
 test('a bare column metric means its SUM; unknown datasets list the real ones', async () => {
   const info = {
     id: 1,

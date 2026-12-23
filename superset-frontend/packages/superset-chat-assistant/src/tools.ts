@@ -141,22 +141,43 @@ export function plainTitle(
   };
 }
 
+/**
+ * A name reduced to what matching compares: its letters, marks and digits,
+ * in any script, lower-cased, with `separator` in place of everything else.
+ * (Keeping only `[a-z0-9]` turned every non-Latin name into "", so they all
+ * "matched" the first one.)
+ */
+export function comparable(value: string, separator = ''): string {
+  return value
+    .normalize('NFKC')
+    .toLowerCase()
+    .replace(/[^\p{L}\p{M}\p{N}]+/gu, separator)
+    .trim();
+}
+
 /** The dataset's own spelling of `column`, or an error listing the columns. */
 export function matchColumn(info: DatasetInfo, column: string): string {
-  const norm = (value: string) => value.toLowerCase().replace(/[^a-z0-9]/g, '');
   const singular = (value: string) => value.replace(/(es|s)$/, '');
-  const wanted = norm(column);
-  const exact = info.columns.find(c => norm(c.name) === wanted);
+  const verbatim = info.columns.find(c => c.name === column);
+  if (verbatim) return verbatim.name;
+  const wanted = comparable(column);
+  // A name with no letters or digits ("%", "₸") has nothing to compare on:
+  // it only ever matches verbatim, above.
+  const named = wanted
+    ? info.columns
+        .map(c => ({ name: c.name, key: comparable(c.name) }))
+        .filter(c => c.key)
+    : [];
+  const exact = named.find(c => c.key === wanted);
   if (exact) return exact.name;
   // Small models write "platforms", "Release Year" or "publisher_name":
   // accept one unambiguous near match.
-  const near = info.columns.filter(c => {
-    const name = norm(c.name);
-    return (
-      singular(name) === singular(wanted) ||
-      (wanted.length >= 4 && (name.includes(wanted) || wanted.includes(name)))
-    );
-  });
+  const near = named.filter(
+    c =>
+      singular(c.key) === singular(wanted) ||
+      (wanted.length >= 4 &&
+        (c.key.includes(wanted) || wanted.includes(c.key))),
+  );
   if (near.length === 1) return near[0].name;
   throw new ToolArgumentError(
     `${info.name} has no column "${column}". Columns: ${info.columns.map(c => c.name).join(', ')}`,
@@ -638,18 +659,20 @@ export class ToolBridge {
     const entries = [...this.widgets.entries()].filter(
       ([, w]) => w.widgetType !== 'markdown',
     );
-    const norm = (text: string) =>
-      text
-        .toLowerCase()
-        .replace(/[^a-z0-9]+/g, ' ')
-        .trim();
+    const norm = (text: string) => comparable(text, ' ');
     // Models copy the "echarts: Name" form from canvas_has.
     const wanted = norm(title.replace(/^[\w.-]+:\s*/, ''));
-    const exact = entries.find(([, w]) => norm(w.name) === wanted);
+    const exact =
+      entries.find(([, w]) => w.name === title) ??
+      (wanted ? entries.find(([, w]) => norm(w.name) === wanted) : undefined);
     if (exact) return exact;
-    const partial = entries.filter(
-      ([, w]) => norm(w.name).includes(wanted) || wanted.includes(norm(w.name)),
-    );
+    // Empty on either side (a title of symbols only) is not a partial match.
+    const partial = entries.filter(([, w]) => {
+      const name = norm(w.name);
+      return (
+        !!wanted && !!name && (name.includes(wanted) || wanted.includes(name))
+      );
+    });
     if (partial.length === 1) return partial[0];
     // "the bar chart": match on the chart type.
     const byType = entries.filter(([, w]) =>
@@ -998,7 +1021,14 @@ export class ToolBridge {
         const swapped =
           oldDim && newDim && oldDim !== newDim
             ? widget.name.replace(
-                new RegExp(`\\b${oldDim.replace(/_/g, '[ _]')}\\b`, 'i'),
+                // Whole-word in any script (`\\b` only knows ASCII), with the
+                // column name taken literally.
+                new RegExp(
+                  `(?<![\\p{L}\\p{N}_])${oldDim
+                    .replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+                    .replace(/_/g, '[ _]')}(?![\\p{L}\\p{N}_])`,
+                  'iu',
+                ),
                 match =>
                   match[0] === match[0].toUpperCase()
                     ? words(newDim)
