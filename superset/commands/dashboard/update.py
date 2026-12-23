@@ -94,7 +94,7 @@ class UpdateDashboardCommand(UpdateMixin, BaseCommand):
 
     @transaction(on_error=partial(on_error, reraise=DashboardUpdateFailedError))
     def run(self) -> Model:
-        self._model, self._properties = self._validated_model_and_properties()
+        self._model, self._properties = self._pair_from_validate()
         assert self._model is not None
         # Suppress autoflush during the update body so that Continuum's
         # before_flush baseline listener does not fire mid-operation while
@@ -170,8 +170,22 @@ class UpdateDashboardCommand(UpdateMixin, BaseCommand):
                 DashboardDAO.set_dash_metadata(dashboard, data=metadata)
         return dashboard
 
-    def validate(self) -> None:
-        self._validated_model_and_properties()
+    def validate(  # type: ignore[override]
+        self,
+    ) -> tuple[Dashboard, dict[str, Any]]:
+        return self._validated_model_and_properties()
+
+    def _pair_from_validate(self) -> tuple[Dashboard, dict[str, Any]]:
+        """Run ``validate()`` and return the dashboard and payload it checked.
+
+        ``validate()`` stays the extension point, so a subclass that only
+        overrides it still has those checks run. A built-in ``validate()``
+        returns the checked pair, and ``run()`` uses that pair.
+        """
+        validated = self.validate()
+        if validated is None:
+            return self._validated_model_and_properties()
+        return validated
 
     def _validated_model_and_properties(self) -> tuple[Dashboard, dict[str, Any]]:
         """Load the dashboard and check the update without storing either.
@@ -508,7 +522,7 @@ class UpdateDashboardNativeFiltersCommand(UpdateDashboardCommand):
         on_error=partial(on_error, reraise=DashboardNativeFiltersUpdateFailedError)
     )
     def run(self) -> Model:
-        self._model, self._properties = self._validated_model_and_properties()
+        self._model, self._properties = self._pair_from_validate()
         assert self._model
 
         # Diff the stored ids against the result rather than trusting the
@@ -549,8 +563,10 @@ class UpdateDashboardNativeFiltersCommand(UpdateDashboardCommand):
         self._deactivate_reports_on_deleted_filters(sorted(ids_before - ids_after))
         return configuration
 
-    def validate(self) -> None:
-        self._validated_model_and_properties()
+    def validate(  # type: ignore[override]
+        self,
+    ) -> tuple[Dashboard, dict[str, Any]]:
+        return self._validated_model_and_properties()
 
     def _validated_model_and_properties(self) -> tuple[Dashboard, dict[str, Any]]:
         """Apply the update checks, then the native-filter time-range limits."""
@@ -617,7 +633,7 @@ class UpdateDashboardChartCustomizationsCommand(UpdateDashboardCommand):
         )
     )
     def run(self) -> Model:
-        model, properties = self._validated_model_and_properties()
+        model, properties = self._pair_from_validate()
         return DashboardDAO.update_chart_customizations_config(model, properties)
 
 
@@ -642,8 +658,10 @@ class UpdateDashboardColorsConfigCommand(UpdateDashboardCommand):
         super().__init__(model_id, data)
         self._mark_updated = mark_updated
 
-    def validate(self) -> None:
-        self._validated_model_and_properties()
+    def validate(  # type: ignore[override]
+        self,
+    ) -> tuple[Dashboard, dict[str, Any]]:
+        return self._validated_model_and_properties()
 
     def _validated_model_and_properties(self) -> tuple[Dashboard, dict[str, Any]]:
         """Load the dashboard and refuse authoritative color edits when managed."""
@@ -686,7 +704,7 @@ class UpdateDashboardColorsConfigCommand(UpdateDashboardCommand):
         on_error=partial(on_error, reraise=DashboardColorsConfigUpdateFailedError)
     )
     def run(self) -> Model:
-        self._model, self._properties = self._validated_model_and_properties()
+        self._model, self._properties = self._pair_from_validate()
         assert self._model
 
         DashboardDAO.merge_colors_config(self._model, self._properties)

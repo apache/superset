@@ -27,6 +27,7 @@ from superset.commands.base import BaseCommand
 from superset.commands.dashboard.delete import DeleteDashboardCommand
 from superset.commands.dashboard.exceptions import (
     DashboardDeleteFailedReportsExistError,
+    DashboardForbiddenError,
     DashboardNotFoundError,
 )
 from superset.commands.dashboard.export_example import ExportExampleCommand
@@ -210,3 +211,23 @@ def test_export_example_validate_leaves_state_unchanged_when_missing(
         command.validate()
 
     assert command.__dict__ == before
+
+
+def test_update_run_honors_a_validate_override(mocker: MockerFixture) -> None:
+    """A subclass that only overrides validate() still has that check run."""
+
+    class RefusingUpdate(UpdateDashboardCommand):
+        def validate(self) -> None:  # type: ignore[override]
+            raise DashboardForbiddenError()
+
+    model = MagicMock(id=1, tags=[], css="", is_managed_externally=False)
+    dao = _wire_update(mocker, model)
+    mocker.patch("superset.commands.dashboard.update.compute_subjects")
+    mocker.patch("superset.commands.dashboard.update.db")
+
+    with pytest.raises(DashboardForbiddenError):
+        RefusingUpdate.run.__wrapped__(
+            RefusingUpdate(1, {"dashboard_title": "Renamed"})
+        )
+
+    dao.update.assert_not_called()

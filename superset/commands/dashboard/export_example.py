@@ -622,8 +622,8 @@ class ExportExampleCommand(BaseCommand):
         self._export_data = export_data
         self._sample_rows = sample_rows
 
-    def validate(self) -> None:
-        self._validated_dashboard()
+    def validate(self) -> Dashboard:  # type: ignore[override]
+        return self._validated_dashboard()
 
     def _validated_dashboard(self) -> Dashboard:
         """Load the dashboard and refuse an example export it cannot represent."""
@@ -655,7 +655,9 @@ class ExportExampleCommand(BaseCommand):
 
         Content generators return bytes (either YAML encoded or raw Parquet).
         """
-        dashboard = self._validated_dashboard()
+        dashboard = self.validate()
+        if dashboard is None:
+            dashboard = self._validated_dashboard()
 
         # Determine which member datasets the requester is entitled to, using
         # the same per-dataset access check (``raise_for_access``) that #40976

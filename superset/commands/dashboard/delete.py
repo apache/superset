@@ -59,10 +59,13 @@ class DeleteDashboardCommand(BaseCommand):
 
     @transaction(on_error=partial(on_error, reraise=DashboardDeleteFailedError))
     def run(self) -> None:
-        DashboardDAO.delete(self._validated_models())
+        models = self.validate()
+        if models is None:
+            models = self._validated_models()
+        DashboardDAO.delete(models)
 
-    def validate(self) -> None:
-        self._validated_models()
+    def validate(self) -> list[Dashboard]:  # type: ignore[override]
+        return self._validated_models()
 
     def _validated_models(self) -> list[Dashboard]:
         """Load every selected dashboard and refuse a blocked delete."""

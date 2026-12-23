@@ -34,10 +34,13 @@ class AddFavoriteDashboardCommand(BaseCommand):
 
     @transaction(on_error=partial(on_error, reraise=DashboardFaveError))
     def run(self) -> None:
-        return DashboardDAO.add_favorite(self._validated_dashboard())
+        dashboard = self.validate()
+        if dashboard is None:
+            dashboard = self._validated_dashboard()
+        return DashboardDAO.add_favorite(dashboard)
 
-    def validate(self) -> None:
-        self._validated_dashboard()
+    def validate(self) -> Dashboard:  # type: ignore[override]
+        return self._validated_dashboard()
 
     def _validated_dashboard(self) -> Dashboard:
         """Load the dashboard, raising when it is missing or inaccessible."""
