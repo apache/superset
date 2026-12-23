@@ -568,7 +568,9 @@ class TestGuestUserDatasourceAccess(SupersetTestCase):
         A deck.gl Multiple Layers container on the dashboard renders a layer
         chart that is not placed on the dashboard itself. The layer request
         Multi.tsx sends (``result_type: results``) is granted; the same request
-        asking for ``samples`` or ``drill_detail`` is rejected.
+        asking for ``samples`` or ``drill_detail`` is rejected. The request may
+        repeat the SQL filters the container and the layer chart were saved
+        with, and no other SQL.
         """
         datasource = self.datasource
         assert datasource is not None
@@ -577,7 +579,18 @@ class TestGuestUserDatasourceAccess(SupersetTestCase):
             viz_type="deck_scatter",
             datasource_id=datasource.id,
             datasource_type=datasource.type,
-            params=json.dumps({"viz_type": "deck_scatter"}),
+            params=json.dumps(
+                {
+                    "viz_type": "deck_scatter",
+                    "adhoc_filters": [
+                        {
+                            "expressionType": "SQL",
+                            "clause": "WHERE",
+                            "sqlExpression": "num > 0",
+                        }
+                    ],
+                }
+            ),
         )
         db.session.add(layer)
         db.session.flush()
@@ -586,28 +599,65 @@ class TestGuestUserDatasourceAccess(SupersetTestCase):
             viz_type="deck_multi",
             datasource_id=datasource.id,
             datasource_type=datasource.type,
-            params=json.dumps({"viz_type": "deck_multi", "deck_slices": [layer.id]}),
+            params=json.dumps(
+                {
+                    "viz_type": "deck_multi",
+                    "deck_slices": [layer.id],
+                    "adhoc_filters": [
+                        {
+                            "expressionType": "SQL",
+                            "clause": "WHERE",
+                            "sqlExpression": "gender = 'girl'",
+                        }
+                    ],
+                }
+            ),
         )
         db.session.add(container)
         self.dash.slices.append(container)
         db.session.flush()
 
-        def layer_payload(result_type: str) -> dict[str, Any]:
+        # What ``processFilters`` composes from both charts' saved filters.
+        saved_where = "(num > 0) AND (gender = 'girl')"
+
+        def layer_payload(
+            result_type: str,
+            where: str = saved_where,
+            **form_data: Any,
+        ) -> dict[str, Any]:
             return {
                 "datasource": {"id": datasource.id, "type": datasource.type},
-                "queries": [{"columns": ["gender"], "metrics": []}],
+                "queries": [
+                    {"columns": ["gender"], "metrics": [], "extras": {"where": where}}
+                ],
                 "form_data": {
                     "viz_type": "deck_scatter",
                     "slice_id": layer.id,
                     "parent_slice_id": container.id,
                     "dashboardId": self.dash.id,
+                    **form_data,
                 },
                 "result_type": result_type,
                 "result_format": "json",
             }
 
         try:
-            g.user = self.authorized_guest
+            # The embedded dashboard's uuid is assigned by the flush above, so
+            # the token is built here rather than taken from ``setUp``.
+            g.user = security_manager.get_guest_user_from_token(
+                {
+                    "user": {},
+                    "resources": [
+                        {
+                            "type": GuestTokenResourceType.DASHBOARD,
+                            "id": str(self.embedded.uuid),
+                        }
+                    ],
+                    "iat": 10,
+                    "exp": 20,
+                    "rls_rules": [],
+                }
+            )
             query_context = ChartDataQueryContextSchema().load(layer_payload("results"))
             # The layer resolves to no stored chart for the guest.
             assert query_context.slice_ is None
@@ -617,6 +667,18 @@ class TestGuestUserDatasourceAccess(SupersetTestCase):
                 query_context = ChartDataQueryContextSchema().load(
                     layer_payload(result_type)
                 )
+                with self.assertRaises(SupersetSecurityException):  # noqa: PT027
+                    query_context.raise_for_access()
+
+            for payload in (
+                # SQL neither chart was saved with.
+                layer_payload("results", where="(num > 1)"),
+                layer_payload("results", where=f"{saved_where} AND (num > 1)"),
+                # A dashboard id that is not one.
+                layer_payload("results", dashboardId={"id": self.dash.id}),
+            ):
+                query_context = ChartDataQueryContextSchema().load(payload)
+                assert query_context.slice_ is None
                 with self.assertRaises(SupersetSecurityException):  # noqa: PT027
                     query_context.raise_for_access()
         finally:

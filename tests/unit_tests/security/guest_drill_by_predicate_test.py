@@ -15,9 +15,19 @@
 # specific language governing permissions and limitations
 # under the License.
 """
-Guest chart-data requests that name no saved chart may carry the filter Drill By
-builds from a Custom SQL dimension saved on the dashboard, and structured
-filters only on saved column expressions.
+Guest chart-data requests that name no saved chart, and the filter Drill By
+builds from a Custom SQL dimension saved on the dashboard.
+
+The dashboard-wide rule (``_chartless_dashboard_extras_modified``) accepts that
+filter as SQL in ``extras.where`` when its subject is a saved expression and
+its values are plain literals. The per-flow rule
+(``_chartless_flow_extras_modified``) does not: the embedded Drill By modal
+sends a click on a Custom SQL dimension as a filter on that dimension instead
+(``test_drill_by_on_a_custom_sql_dimension_is_a_column_filter``), so a
+predicate in ``extras`` is not part of the source chart's saved
+configuration. Both rules apply, so such a request is refused; the tests below
+that build one check both halves. Structured filters are allowed only on
+saved column expressions.
 """
 
 from types import SimpleNamespace
@@ -27,7 +37,11 @@ import pytest
 from pytest_mock import MockerFixture
 
 from superset.extensions import appbuilder
-from superset.security.manager import query_context_modified, SupersetSecurityManager
+from superset.security.manager import (
+    _chartless_dashboard_extras_modified,
+    query_context_modified,
+    SupersetSecurityManager,
+)
 from tests.unit_tests.security.manager_test import (
     _chartless_extras_ctx,
     _composed_where,
@@ -87,6 +101,15 @@ def _drill_by_ctx(
     return qc
 
 
+def _assert_only_the_dashboard_rule_accepts(qc: Any) -> None:
+    """
+    The request is refused, while the dashboard-wide rule on its own accepts
+    its Drill By predicate (see the module docstring).
+    """
+    assert query_context_modified(qc)
+    assert not _chartless_dashboard_extras_modified(qc)
+
+
 @pytest.mark.parametrize(
     "predicate",
     [
@@ -111,8 +134,12 @@ def _drill_by_ctx(
 def test_drill_by_predicate_on_saved_dimension_allowed(
     mocker: MockerFixture, predicate: str
 ) -> None:
-    """Each filter Drill By builds on a saved Custom SQL dimension is accepted."""
-    assert not query_context_modified(_drill_by_ctx(mocker, predicate))
+    """
+    Each filter Drill By builds on a saved Custom SQL dimension is accepted by
+    the dashboard-wide rule, and refused as SQL in ``extras`` by the per-flow
+    rule.
+    """
+    _assert_only_the_dashboard_rule_accepts(_drill_by_ctx(mocker, predicate))
 
 
 @pytest.mark.parametrize(
@@ -168,7 +195,7 @@ def test_drill_by_value_with_parentheses_allowed(
 ) -> None:
     """Parentheses inside a clicked value do not split or unbalance the filter."""
     qc = _drill_by_ctx(mocker, f"{_SUBJECT} = '{value}'", saved_filters=saved_filters)
-    assert not query_context_modified(qc)
+    _assert_only_the_dashboard_rule_accepts(qc)
 
 
 def test_drill_by_on_dimension_also_saved_as_filter_allowed(
@@ -178,7 +205,7 @@ def test_drill_by_on_dimension_also_saved_as_filter_allowed(
     qc = _drill_by_ctx(
         mocker, f"{_SUBJECT} = FALSE", saved_filters=(_SAVED_CHART_SQL, _DIMENSION)
     )
-    assert not query_context_modified(qc)
+    _assert_only_the_dashboard_rule_accepts(qc)
 
 
 @pytest.mark.parametrize("backend", ["mysql", "bigquery", "databricks"])
@@ -196,23 +223,27 @@ def test_drill_by_value_that_engine_may_not_read_as_literal_blocked(
 def test_drill_by_backslash_inside_value_allowed(mocker: MockerFixture) -> None:
     """A backslash that cannot end the literal on any database stays allowed."""
     qc = _drill_by_ctx(mocker, f"{_SUBJECT} = 'C:\\\\temp'", backend="mysql")
-    assert not query_context_modified(qc)
+    _assert_only_the_dashboard_rule_accepts(qc)
 
 
 def test_structured_filter_on_saved_dimension_allowed(mocker: MockerFixture) -> None:
     """Drill to Detail may filter on a Custom SQL dimension a chart saved."""
-    qc = _drill_by_ctx(
-        mocker,
-        f"{_SUBJECT} = 'BOB'",
-        filters=[
-            {
-                "col": {"sqlExpression": _DIMENSION, "label": "Name"},
-                "op": "==",
-                "val": "BOB",
-            }
-        ],
-    )
+    structured_filter: list[dict[str, Any]] = [
+        {
+            "col": {"sqlExpression": _DIMENSION, "label": "Name"},
+            "op": "==",
+            "val": "BOB",
+        }
+    ]
+    qc = _drill_by_ctx(mocker, f"{_SUBJECT} = 'BOB'", filters=structured_filter)
+    # As the embedded modal sends it: the filter on the dimension, and only the
+    # chart's own saved SQL in ``extras``.
+    qc.queries[0].extras = {"where": _composed_where(_SAVED_CHART_SQL)}
     assert not query_context_modified(qc)
+    # With the same comparison also written as SQL in ``extras``.
+    _assert_only_the_dashboard_rule_accepts(
+        _drill_by_ctx(mocker, f"{_SUBJECT} = 'BOB'", filters=structured_filter)
+    )
 
 
 def test_structured_filter_unsaved_expression_blocked(mocker: MockerFixture) -> None:
@@ -298,7 +329,7 @@ def test_form_data_sql_adhoc_filter_follows_same_rule(mocker: MockerFixture) -> 
         _sql_adhoc_filter(_SAVED_CHART_SQL),
         _sql_adhoc_filter(f"{_SUBJECT} = 'BOB'"),
     ]
-    assert not query_context_modified(allowed)
+    _assert_only_the_dashboard_rule_accepts(allowed)
     refused = _drill_by_ctx(mocker, f"{_SUBJECT} = 'BOB'")
     refused.form_data["adhoc_filters"] = [_sql_adhoc_filter("ssn IS NOT NULL")]
     assert query_context_modified(refused)

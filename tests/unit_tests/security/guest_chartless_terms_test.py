@@ -246,12 +246,18 @@ def test_saved_filter_with_double_dash_allowed(
     matches.
     """
     where = " AND ".join(f"({sql}\n)" if "--" in sql else f"({sql})" for sql in saved)
+    # Drill to Detail forwards a chart's own saved filters, so the SQL is saved
+    # on a chart on the request's datasource (as well as on a native filter).
+    chart = _saved_chart(
+        7, params={"adhoc_filters": [_sql_adhoc_filter(sql) for sql in saved]}
+    )
     qc = _chartless_extras_ctx(
         mocker,
         [SimpleNamespace(columns=[], metrics=[], extras={"where": where})],
         form_data={"dashboardId": 10, "viz_type": "table"},
         dashboard=_dashboard_stub(
             mocker,
+            charts=[chart],
             native_filters=[
                 {"adhoc_filters": [_sql_adhoc_filter(sql) for sql in saved]}
             ],

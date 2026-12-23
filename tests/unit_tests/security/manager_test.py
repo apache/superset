@@ -3527,7 +3527,9 @@ def _layer_chart_ctx(
 
     ``saved_sql`` is Custom SQL the layer chart was saved with, which the
     request then carries in ``extras.where``; it stands the requesting
-    dashboard up so the clause can be recognized as saved.
+    dashboard up so the clause can be recognized as saved. Without it, the
+    container is on the guest's dashboard and saved with a ``num > 0`` SQL
+    filter, which ``Multi.tsx`` merges into each layer's request.
     """
     if saved_sql is not None:
         return _deck_layer_extras_ctx(
@@ -3536,10 +3538,62 @@ def _layer_chart_ctx(
             layer_sql=saved_sql,
             query=query,
         )
+    sql_filter = {
+        "expressionType": "SQL",
+        "clause": "WHERE",
+        "sqlExpression": "num > 0",
+    }
+    charts = {
+        41: Slice(
+            id=41,
+            params=json.dumps(
+                {
+                    "viz_type": "deck_multi",
+                    "deck_slices": [42],
+                    "adhoc_filters": [sql_filter],
+                }
+            ),
+        ),
+        42: Slice(id=42, datasource_id=20, datasource_type="table", params="{}"),
+    }
+    dashboard = Dashboard(id=10, slices=[charts[41]])
+
+    def session_query(model: type) -> MagicMock:
+        def filtered(criterion: Any) -> MagicMock:
+            key: Any = criterion.right.value
+            if isinstance(key, (list, tuple)):
+                # ``Slice.id.in_(...)``: the dashboard's deck.gl layer charts.
+                return MagicMock(
+                    all=MagicMock(return_value=[charts[k] for k in key if k in charts])
+                )
+            row: Any = dashboard if key == 10 else None
+            return MagicMock(
+                one_or_none=MagicMock(
+                    return_value=row if model is Dashboard else charts.get(key)
+                )
+            )
+
+        return MagicMock(filter=MagicMock(side_effect=filtered))
+
+    mocker.patch("superset.db.session.query", side_effect=session_query)
+    security_manager = MagicMock()
+    security_manager.has_guest_access.return_value = True
+    security_manager._validate_child_in_parent_multilayer.side_effect = (
+        lambda child_slice_id, parent_slice: (
+            SupersetSecurityManager._validate_child_in_parent_multilayer(
+                security_manager, child_slice_id, parent_slice
+            )
+        )
+    )
+    mocker.patch("superset.security_manager", new=security_manager)
     qc = mocker.MagicMock()
     qc.slice_ = None
     qc.result_type = None
     qc._from_cache_replay = False
+    qc.datasource.id = 20
+    qc.datasource.type = "table"
+    # The layer's dataset columns, which its request selects by name.
+    qc.datasource.column_names = ["LON", "LAT"]
     qc.form_data = {
         "dashboardId": 10,
         "slice_id": 42,
@@ -3597,6 +3651,27 @@ def test_query_context_modified_layer_chart_results_request_allowed(
         extras={"where": "(num > 0)"},
     )
     qc = _layer_chart_ctx(mocker, query, saved_sql="num > 0")
+    qc.result_type = result_type
+    assert not query_context_modified(qc)
+
+
+@pytest.mark.parametrize("result_type", ["results", "full", None])
+def test_query_context_modified_layer_chart_container_filter_allowed(
+    mocker: MockerFixture,
+    result_type: Optional[str],
+) -> None:
+    """
+    The same layer request when the ``(num > 0)`` clause is the container's
+    saved SQL filter, which ``Multi.tsx`` merges into each layer's request.
+    """
+    query = SimpleNamespace(
+        columns=["LON", "LAT"],
+        metrics=[],
+        groupby=[],
+        result_type=None,
+        extras={"where": "(num > 0)"},
+    )
+    qc = _layer_chart_ctx(mocker, query)
     qc.result_type = result_type
     assert not query_context_modified(qc)
 
@@ -3665,10 +3740,16 @@ def _saved_chart(
     *,
     params: Optional[dict[str, Any]] = None,
     query_context: Optional[dict[str, Any]] = None,
+    datasource_id: int = 20,
 ) -> Slice:
-    """A chart saved on the dashboard the chartless request was made from."""
+    """
+    A chart saved on the dashboard the chartless request was made from, on the
+    request's datasource (id 20) unless ``datasource_id`` says otherwise.
+    """
     return Slice(
         id=chart_id,
+        datasource_id=datasource_id,
+        datasource_type="table",
         params=json.dumps(params or {}),
         query_context=json.dumps(query_context) if query_context else None,
     )
@@ -3717,13 +3798,32 @@ def _chartless_extras_ctx(
         bool(names) and set(names).issubset(_DRILLABLE_COLUMNS)
     )
 
+    # A chart lookup by id finds that chart among the ones the request can
+    # reach (the source chart, the dashboard's charts and the deck.gl layer
+    # charts), else the source chart, as before.
+    charts_by_id: dict[Any, Slice] = {
+        chart.id: chart
+        for chart in [
+            *(layer_charts or []),
+            *(list(dashboard.slices) if dashboard is not None else []),
+            *([source_chart] if source_chart is not None else []),
+        ]
+    }
+
+    def _chart_lookup(criterion: Any) -> MagicMock:
+        found: MagicMock = mocker.MagicMock()
+        key: Any = getattr(getattr(criterion, "right", None), "value", None)
+        if not isinstance(key, (list, tuple)):  # ``Slice.id.in_(...)`` is ``.all()``
+            found.one_or_none.return_value = charts_by_id.get(key, source_chart)
+        found.all.return_value = layer_charts or []
+        return found
+
     def _session_query(model: Any) -> MagicMock:
         chain: MagicMock = mocker.MagicMock()
         if model is Dashboard:
             chain.filter.return_value.one_or_none.return_value = dashboard
         else:
-            chain.filter.return_value.one_or_none.return_value = source_chart
-            chain.filter.return_value.all.return_value = layer_charts or []
+            chain.filter.side_effect = _chart_lookup
         return chain
 
     mocker.patch("superset.db.session.query", side_effect=_session_query)
