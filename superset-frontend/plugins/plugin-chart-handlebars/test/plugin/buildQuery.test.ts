@@ -16,6 +16,7 @@
  * specific language governing permissions and limitations
  * under the License.
  */
+import { QueryMode } from '@superset-ui/core';
 import { HandlebarsQueryFormData } from '../../src/types';
 import buildQuery from '../../src/plugin/buildQuery';
 
@@ -33,5 +34,31 @@ describe('Handlebars buildQuery', () => {
     const queryContext = buildQuery(formData);
     const [query] = queryContext.queries;
     expect(query.columns).toEqual(['foo']);
+  });
+
+  test('semantic raw mode drops ordering for a column no longer selected', () => {
+    const [query] = buildQuery({
+      ...formData,
+      datasource: '5__semantic_view',
+      groupby: [],
+      query_mode: QueryMode.Raw,
+      all_columns: ['played_at', 'song_name'],
+      order_by_cols: ['["artist_name",false]', '["played_at",false]'],
+    }).queries;
+
+    expect(query.columns).toEqual(['played_at', 'song_name']);
+    expect(query.orderby).toEqual([['played_at', false]]);
+  });
+
+  test('raw mode on a dataset keeps an ordering on an unselected column', () => {
+    const [query] = buildQuery({
+      ...formData,
+      groupby: [],
+      query_mode: QueryMode.Raw,
+      all_columns: ['played_at'],
+      order_by_cols: ['["artist_name",false]'],
+    }).queries;
+
+    expect(query.orderby).toEqual([['artist_name', false]]);
   });
 });

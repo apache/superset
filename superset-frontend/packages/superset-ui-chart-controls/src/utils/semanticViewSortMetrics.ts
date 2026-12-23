@@ -24,6 +24,7 @@ import {
   isPhysicalColumn,
   QueryFormColumn,
   QueryFormMetric,
+  QueryFormOrderBy,
   QueryMode,
 } from '@superset-ui/core';
 
@@ -207,4 +208,49 @@ export function semanticViewOrderByChoices(
     [JSON.stringify([column, true]), `${column} ${t('[asc]')}`],
     [JSON.stringify([column, false]), `${column} ${t('[desc]')}`],
   ]);
+}
+
+type OrderingControls =
+  | Record<string, { value?: unknown } | null | undefined>
+  | null
+  | undefined;
+
+/**
+ * `mapStateToProps` result for a raw-records "Ordering" control on a semantic
+ * view, for the chart `vizType`. A viz switch first builds the controls
+ * against the previous chart's controls, and Explore sometimes rebuilds them
+ * in one pass from an empty set. In both cases the Columns are missing or
+ * belong to another chart, so the choices stay unset and the saved Ordering
+ * is checked only against this chart's own Columns.
+ */
+export function semanticViewOrderByProps(
+  controls: OrderingControls,
+  vizType: string,
+): { choices?: [string, string][] } {
+  if (
+    !controls?.all_columns ||
+    (controls.viz_type && controls.viz_type.value !== vizType)
+  ) {
+    return {};
+  }
+  return { choices: semanticViewOrderByChoices(controls.all_columns.value) };
+}
+
+/**
+ * A raw-records orderby on a semantic view, keeping only orderings on the
+ * physical columns the query selects. A stored form_data (from the API, or
+ * controls rebuilt in one pass) can carry an Ordering on a column that is
+ * no longer selected, and the provider can only order by columns in the
+ * query.
+ */
+export function semanticViewRawOrderby(
+  orderby: QueryFormOrderBy[] | null | undefined,
+  columns: QueryFormColumn[] | null | undefined,
+): QueryFormOrderBy[] {
+  const selectedColumns = new Set(
+    ensureIsArray(columns).filter(isPhysicalColumn),
+  );
+  return ensureIsArray(orderby).filter(
+    ([column]) => isPhysicalColumn(column) && selectedColumns.has(column),
+  );
 }

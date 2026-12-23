@@ -98,6 +98,46 @@ test('preserves saved semantic pagination offsets and ordering', () => {
   expect(ownState.currentPage).toBe(1);
 });
 
+test('semantic raw table drops ordering for a column no longer selected', () => {
+  const [query] = buildQueryUncached({
+    ...basicFormData,
+    datasource: '1__semantic_view',
+    query_mode: QueryMode.Raw,
+    all_columns: ['played_at', 'song_name'],
+    order_by_cols: ['["artist_name",false]', '["played_at",false]'],
+  }).queries;
+
+  expect(query.columns).toEqual(['played_at', 'song_name']);
+  expect(query.orderby).toEqual([['played_at', false]]);
+});
+
+test('semantic raw table drops a server-side sort on a column no longer selected', () => {
+  const [query] = buildQueryUncached(
+    {
+      ...basicFormData,
+      datasource: '1__semantic_view',
+      query_mode: QueryMode.Raw,
+      all_columns: ['played_at'],
+      server_pagination: true,
+      server_page_length: 10,
+    },
+    { ownState: { sortBy: [{ key: 'artist_name', desc: true }] } },
+  ).queries;
+
+  expect(query.orderby).toEqual([]);
+});
+
+test('raw table on a dataset keeps an ordering on an unselected column', () => {
+  const [query] = buildQueryUncached({
+    ...basicFormData,
+    query_mode: QueryMode.Raw,
+    all_columns: ['played_at'],
+    order_by_cols: ['["artist_name",false]'],
+  }).queries;
+
+  expect(query.orderby).toEqual([['artist_name', false]]);
+});
+
 const createAdhocColumn = (
   sqlExpression: string,
   label: string,

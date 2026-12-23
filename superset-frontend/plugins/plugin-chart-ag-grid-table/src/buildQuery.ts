@@ -41,6 +41,7 @@ import {
   getTotalsMetrics,
   omitDormantTimeGrain,
   isTimeComparison,
+  semanticViewRawOrderby,
   timeCompareOperator,
   toTotalsAggregate,
 } from '@superset-ui/chart-controls';
@@ -98,6 +99,9 @@ export const buildQueryUncached: BuildQuery<TableChartFormData> = (
     extra_form_data,
   } = formData;
   const queryMode = getQueryMode(formData);
+  const isSemanticView = formData.datasource?.endsWith(
+    `__${DatasourceType.SemanticView}`,
+  );
   const [sortByMetric] = ensureIsArray(formData.timeseries_limit_metric);
   const time_grain_sqla =
     extra_form_data?.time_grain_sqla || formData.time_grain_sqla;
@@ -424,6 +428,16 @@ export const buildQueryUncached: BuildQuery<TableChartFormData> = (
         : metrics;
     }
 
+    const requestedOrderby =
+      (formData.server_pagination || isDownloadQuery) && sortByFromOwnState
+        ? sortByFromOwnState
+        : orderby;
+    // Same as Table: a raw semantic-view query orders only by its columns.
+    const effectiveOrderby =
+      isSemanticView && queryMode === QueryMode.Raw
+        ? semanticViewRawOrderby(requestedOrderby, baseQueryObject.columns)
+        : requestedOrderby;
+
     let queryObject = {
       ...baseQueryObject,
       columns: orderedColumns,
@@ -436,10 +450,7 @@ export const buildQueryUncached: BuildQuery<TableChartFormData> = (
           ? { column_order: ownState.columnOrder }
           : {}),
       },
-      orderby:
-        (formData.server_pagination || isDownloadQuery) && sortByFromOwnState
-          ? sortByFromOwnState
-          : orderby,
+      orderby: effectiveOrderby,
       metrics: orderedMetrics,
       post_processing: postProcessing,
       time_offsets: timeOffsets,
