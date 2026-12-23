@@ -102,6 +102,10 @@ Changes since `apache-superset-core` 0.2.0, the version on the 7.0 release line.
   only to an override that accepts it (or `**kwargs`). Such an override gets no
   grandfathering; accept `*, previous_values=None` and forward it to `super()`
   to keep it.
+- `Widget.validate_control_values` now validates with a context, holding
+  `PREVIOUS_VALUES`, where it passed none. A rule that took any context to mean a
+  form being edited should test for `PARTIAL_VALUES` instead. The saved props it
+  carries are as stored, at their stored schema version.
 - The conformance kit's row-count, declared-grain and selection identity
   checks run on the fixtures providers already supply, so a provider that
   passed the kit before can fail them. See `UPDATING.md`.

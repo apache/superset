@@ -318,7 +318,9 @@ class Widget:
         every rule lives declaratively on the model; this method just surfaces
         whatever the model enforces. ``previous_values`` is trusted saved state
         supplied by the host, allowing opt-in rules to grandfather unchanged
-        values. It does not disable any other model or unknown-key checks.
+        values: the props as saved, at their stored schema version and not
+        upgraded, so a rule comparing them allows for this widget's migrators.
+        It does not disable any other model or unknown-key checks.
         The validation context always carries the ``PREVIOUS_VALUES`` key here,
         so rules that need saved state can run only at this write boundary;
         ``normalize_control_values`` (no context) and ``get_control_schema``
