@@ -1492,7 +1492,16 @@ def pivot_table_v2(
         """
         return verbose_map.get(raw_name, raw_name) if verbose_map else raw_name
 
-    metrics = [frame_label(name) for name in get_metric_names(form_data["metrics"])]
+    requested_metrics = form_data.get("metrics")
+    # No metrics key and ``null`` always crash below, as does an empty list
+    # once rows are grouped. An empty list with no row grouping still renders
+    # (an empty pivot), so it is left alone.
+    if requested_metrics is None or (
+        not requested_metrics and form_data.get("groupbyRows")
+    ):
+        raise QueryObjectValidationError(__("A pivot table needs at least one metric"))
+
+    metrics = [frame_label(name) for name in get_metric_names(requested_metrics)]
     # A non-additive metric makes the chart query every rollup level at once:
     # the leaf rows describe the table, the rest are its database-computed
     # totals.
@@ -1526,9 +1535,7 @@ def pivot_table_v2(
         "show_values_as": percent_mode,
         "metric_rollup_reducers": {
             frame_label(name): reducer
-            for name, reducer in get_metric_rollup_reducers(
-                form_data["metrics"]
-            ).items()
+            for name, reducer in get_metric_rollup_reducers(requested_metrics).items()
         },
         # The GROUPING() markers keep the raw labels (``verbose_map`` never
         # renames them), so key each level by the frame names its rows use.
