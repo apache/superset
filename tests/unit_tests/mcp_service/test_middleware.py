@@ -2002,14 +2002,24 @@ class TestToolResultWrapping:
         assert audit["truncation_notes"][0] in caplog.text
 
     @pytest.mark.asyncio
-    async def test_info_rejects_payload_when_even_short_warning_cannot_fit(
-        self,
+    @pytest.mark.parametrize(
+        "payload",
+        [
+            pytest.param({"id": 1, "description": "x" * 1000}, id="warning-too-large"),
+            pytest.param(
+                {"id": 1, **{f"field_{i}": i for i in range(10)}},
+                id="nothing-to-truncate",
+            ),
+        ],
+    )
+    async def test_info_rejects_payload_that_cannot_fit(
+        self, payload: dict[str, Any]
     ) -> None:
         guard = ResponseSizeGuardMiddleware(max_bytes=100)
         context = MagicMock()
         context.message.name = "get_dataset_info"
         context.message.arguments = {}
-        original = self._make_tool_result({"id": 1, "description": "x" * 1000})
+        original = self._make_tool_result(payload)
         with (
             patch("superset.mcp_service.middleware.get_user_id", return_value=1),
             patch(
