@@ -8960,6 +8960,14 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
                 # Silently skip - this can happen for removed columns or invalid filters
                 pass
         where_clause_and += self.get_sqla_row_level_filters(template_processor)
+        # Snapshot the metric-filter HAVING clauses before the free-text
+        # ``extras.having`` is appended. Only the metric-filter clauses are
+        # safe to push into the series-limit ranking subquery below: they are
+        # built from metric expressions, while the free-text clause may name
+        # a SELECT alias (``count < 10``) that exists on the outer query but
+        # not in the ranking subquery, where it would fail as an unknown
+        # column on engines that allow aliases in HAVING.
+        metric_filter_having_clause_and = list(having_clause_and)
         if extras:
             where = extras.get("where")
             if where:
@@ -9065,11 +9073,16 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
             limit: int,
             order_expr: Optional[ColumnElement],
             null_safe: bool,
+            ranking_having_clause_and: Optional[list[ColumnElement]] = None,
         ) -> Select:
             """Build the subquery keeping the top ``limit`` groups ranked by metric.
 
             Shared by the series-limit and rollup row-limit paths so the inner
             aliases, time filter, ranking direction and NULL markers stay in sync.
+            ``ranking_having_clause_and`` carries metric-filter HAVING clauses
+            the caller has established aggregate over exactly the groups being
+            ranked; they are applied here only when this subquery's time
+            window matches the outer query's (see below).
             """
             # Some dialects require ORDER BY expressions to also be selected;
             # others (e.g. Vertica) require a unique inner alias.
@@ -9138,6 +9151,14 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
                 )
             )
             subq = subq.group_by(*self._groupby_clause_exprs(inner_groupby_exprs))
+            # Rank after the metric-filter HAVING clauses, so a group they
+            # exclude does not consume a limit slot -- but only when this
+            # subquery aggregates the outer query's window. On
+            # ``time_groupby_inline`` engines it has no inner time filter, so
+            # the clauses would judge lifetime totals instead of the chart's
+            # window and could drop groups whose displayed rows all pass.
+            if ranking_having_clause_and and (inner_time_filter or not time_filters):
+                subq = subq.having(and_(*ranking_having_clause_and))
             ob = inner_main_metric_expr if order_expr is None else order_expr
             direction = sa.desc if order_desc else sa.asc
             # The group columns break metric ties at the cutoff: the subquery is
@@ -9234,12 +9255,41 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
                 null_safe_series_join = getattr(
                     db_engine_spec, "supports_series_limit_null_join", True
                 )
+                # A metric filter is a HAVING clause on the outer query.
+                # When the outer query groups by exactly the series columns,
+                # its rows are the groups the ranking subquery ranks, so the
+                # clause has to filter the ranking too -- otherwise a group
+                # the HAVING clause excludes still consumes a series-limit
+                # slot and the chart can come back empty even though other
+                # groups pass. The ranking stays unfiltered when the
+                # aggregates would not match the outer rows: a finer outer
+                # grain (a time grain, extra dimensions, grouping-sets
+                # rollups) evaluates the clause per outer row while the
+                # subquery aggregates the whole series, so applying it there
+                # would compare a series total against a per-row threshold
+                # and drop series whose displayed rows all pass; and the
+                # grouping-sets fallback ranks every rollup level through
+                # this same path (``series_limit_all_levels``), so filtering
+                # only the leaf level would rank the levels inconsistently.
+                # The free-text ``extras.having`` is never pushed down (see
+                # the snapshot above), so it keeps filtering only the outer
+                # query.
+                ranking_having_clause_and = (
+                    metric_filter_having_clause_and
+                    if (
+                        not use_grouping_sets
+                        and not extras.get("series_limit_all_levels")
+                        and set(groupby_all_columns) == set(groupby_series_columns)
+                    )
+                    else None
+                )
                 subq = _ranked_limit_subquery(
                     tbl,
                     groupby_series_columns,
                     series_limit,
                     ob,
                     null_safe_series_join,
+                    ranking_having_clause_and,
                 )
 
                 if null_safe_series_join:
