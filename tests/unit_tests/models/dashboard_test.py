@@ -1052,3 +1052,58 @@ def test_export_dashboards_accepts_null_metadata(
 
     assert len(exported["dashboards"]) == 1
     assert exported["datasources"] == []
+
+
+def test_export_dashboards_skips_chart_without_dataset(
+    session: Session, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A chart whose dataset is gone is left out and logged, not fatal."""
+    Dashboard.metadata.create_all(session.get_bind())
+    chart = Slice(
+        slice_name="Orphaned chart",
+        datasource_id=999,
+        datasource_type="table",
+        viz_type="table",
+        params="{}",
+    )
+    dashboard = Dashboard(
+        dashboard_title="My dashboard",
+        json_metadata="{}",
+        position_json="{}",
+        slices=[chart],
+    )
+    session.add(dashboard)
+    session.flush()
+
+    with caplog.at_level(logging.WARNING, logger="superset.models.dashboard"):
+        exported = json.loads(Dashboard.export_dashboards({dashboard.id}))
+
+    (exported_dashboard,) = exported["dashboards"]
+    assert exported_dashboard["__Dashboard__"].get("slices", []) == []
+    assert exported["datasources"] == []
+    assert "Orphaned chart" in caplog.text
+
+
+def test_export_dashboards_skips_filter_target_without_dataset(
+    session: Session, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A native filter target whose dataset is gone is logged, not fatal."""
+    Dashboard.metadata.create_all(session.get_bind())
+    json_metadata = {
+        "native_filter_configuration": [
+            {"id": "NATIVE_FILTER-1", "targets": [{"datasetId": 999}]}
+        ]
+    }
+    dashboard = Dashboard(
+        dashboard_title="My dashboard",
+        json_metadata=json.dumps(json_metadata),
+    )
+    session.add(dashboard)
+    session.flush()
+
+    with caplog.at_level(logging.WARNING, logger="superset.models.dashboard"):
+        exported = json.loads(Dashboard.export_dashboards({dashboard.id}))
+
+    assert len(exported["dashboards"]) == 1
+    assert exported["datasources"] == []
+    assert "NATIVE_FILTER-1" in caplog.text

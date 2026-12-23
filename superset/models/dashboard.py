@@ -50,6 +50,7 @@ from superset.connectors.sqla.models import (
     SqlaTable,
 )
 from superset.daos.datasource import Datasource, DatasourceDAO
+from superset.daos.exceptions import DatasourceNotFound
 from superset.explorables.capabilities import (
     declared_capabilities,
     ExplorableCapabilities,
@@ -1049,6 +1050,36 @@ class Dashboard(CoreDashboard, SoftDeleteMixin, AuditMixinNullable, ImportExport
             force=True,
         )
 
+    @staticmethod
+    def _native_filter_datasource_ids(dashboard: Dashboard) -> set[tuple[int, str]]:
+        """The datasets the dashboard's native filters target, skipping (and
+        logging) any that no longer exist."""
+        datasource_ids: set[tuple[int, str]] = set()
+        json_metadata = json.loads(dashboard.json_metadata or "{}")
+        native_filter_configuration: list[dict[str, Any]] = (
+            json_metadata.get("native_filter_configuration") or []
+        )
+        for native_filter in native_filter_configuration:
+            for target in native_filter.get("targets") or []:
+                id_ = target.get("datasetId")
+                if id_ is None:
+                    continue
+                try:
+                    datasource = DatasourceDAO.get_datasource(
+                        utils.DatasourceType.TABLE, id_
+                    )
+                except DatasourceNotFound:
+                    logger.warning(
+                        "Skipping dataset %s of native filter %s in the export "
+                        "of dashboard %s: the dataset no longer exists",
+                        id_,
+                        native_filter.get("id"),
+                        dashboard.id,
+                    )
+                    continue
+                datasource_ids.add((datasource.id, datasource.type))
+        return datasource_ids
+
     @classmethod
     def export_dashboards(  # pylint: disable=too-many-locals
         cls,
@@ -1068,6 +1099,15 @@ class Dashboard(CoreDashboard, SoftDeleteMixin, AuditMixinNullable, ImportExport
             # remove ids and relations (like editors, created by, slices, ...)
             copied_dashboard = dashboard.copy()
             for slc in dashboard.slices:
+                if slc.datasource is None:
+                    logger.warning(
+                        "Skipping chart %s (%s) in the export of dashboard %s: "
+                        "its dataset no longer exists",
+                        slc.id,
+                        slc.slice_name,
+                        dashboard_id,
+                    )
+                    continue
                 datasource_ids.add((slc.datasource_id, slc.datasource_type))
                 copied_slc = slc.copy()
                 # save original id into json
@@ -1084,19 +1124,7 @@ class Dashboard(CoreDashboard, SoftDeleteMixin, AuditMixinNullable, ImportExport
                 slices = copied_dashboard.__dict__.setdefault("slices", [])
                 slices.append(copied_slc)
 
-            json_metadata = json.loads(dashboard.json_metadata or "{}")
-            native_filter_configuration: list[dict[str, Any]] = (
-                json_metadata.get("native_filter_configuration") or []
-            )
-            for native_filter in native_filter_configuration:
-                for target in native_filter.get("targets") or []:
-                    id_ = target.get("datasetId")
-                    if id_ is None:
-                        continue
-                    datasource = DatasourceDAO.get_datasource(
-                        utils.DatasourceType.TABLE, id_
-                    )
-                    datasource_ids.add((datasource.id, datasource.type))
+            datasource_ids |= cls._native_filter_datasource_ids(dashboard)
 
             copied_dashboard.alter_params(remote_id=dashboard_id)
             copied_dashboards.append(copied_dashboard)
