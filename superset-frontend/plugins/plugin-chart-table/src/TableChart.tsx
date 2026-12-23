@@ -484,7 +484,7 @@ export default function TableChart<D extends DataRecord = DataRecord>(
     totals,
     isRawRecords,
     rowCount = 0,
-    totalRecords = rowCount,
+    totalRecords,
     showTotalRecords = false,
     columns: columnsMeta,
     alignPositiveNegative: defaultAlignPN = false,

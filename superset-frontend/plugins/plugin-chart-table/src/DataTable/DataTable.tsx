@@ -253,6 +253,7 @@ export default typedMemo(function DataTable<D extends object>({
     paginationRef,
     resultsSize,
     paginationData,
+    totalRecords,
   ]);
 
   const defaultGlobalFilter: FilterType<D> = useCallback(
@@ -678,13 +679,13 @@ export default typedMemo(function DataTable<D extends object>({
               <span className="dt-total-records">
                 {totalRecords > rowCount
                   ? t(
-                      'Total rows: %s · Total columns: %s (downloads include the first %s rows)',
+                      'Total rows: %s · Columns: %s (row limit: %s)',
                       totalRecords.toLocaleString(),
                       columns.length,
                       rowCount.toLocaleString(),
                     )
                   : t(
-                      'Total rows: %s · Total columns: %s',
+                      'Total rows: %s · Columns: %s',
                       totalRecords.toLocaleString(),
                       columns.length,
                     )}

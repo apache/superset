@@ -1442,3 +1442,27 @@ def test_server_built_unaggregated_query_keeps_duplicate_rows(
         with engine.connect() as connection:
             rows = connection.execute(text(sql)).fetchall()
     assert sorted(row[0] for row in rows) == ["Alice", "Alice", "Bob"]
+
+
+@pytest.mark.parametrize("show_total_records", [True, False])
+def test_table_row_count_asks_for_the_total_only_when_shown(
+    show_total_records: bool,
+) -> None:
+    """The full count is opt-in: other paged tables keep the limited count."""
+    queries = build_query_context_from_form_data(
+        {
+            "viz_type": "table",
+            "query_mode": "aggregate",
+            "groupby": ["region"],
+            "metrics": ["revenue"],
+            "server_pagination": True,
+            "row_limit": 100,
+            "show_total_records": show_total_records,
+        },
+        DATASOURCE,
+    )["queries"]
+
+    rowcount = queries[1]
+    assert rowcount["is_rowcount"] is True
+    assert rowcount.get("is_total_rowcount", False) is show_total_records
+    assert "is_total_rowcount" not in queries[0]

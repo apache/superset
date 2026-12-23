@@ -434,19 +434,25 @@ test.each([
     'the limited download when there are more records than the row limit',
     { show_total_records: true },
     { rowcount: 100000, total_rowcount: 312400 },
-    'Total rows: 312,400 · Total columns: N (downloads include the first 100,000 rows)',
+    'Total rows: 312,400 · Columns: N (row limit: 100,000)',
   ],
   [
     'only the total when every record fits the row limit',
     { show_total_records: true },
     { rowcount: 2591, total_rowcount: 2591 },
-    'Total rows: 2,591 · Total columns: N',
+    'Total rows: 2,591 · Columns: N',
   ],
   [
     'the limited count when the source returns no total',
     { show_total_records: true },
     { rowcount: 2591 },
-    'Total rows: 2,591 · Total columns: N',
+    null,
+  ],
+  [
+    'nothing without server pagination',
+    { show_total_records: true, server_pagination: false },
+    { rowcount: 2591, total_rowcount: 2591 },
+    null,
   ],
   [
     'nothing when the setting is off',

@@ -1478,3 +1478,20 @@ test('the window orders by an ad hoc display metric through its definition', () 
   expect(window?.metrics).toEqual(['sum__num']);
   expect(window?.orderby).toEqual([[displayCount, false]]);
 });
+
+test.each([true, false])(
+  'the row count query asks for the total only when shown (%s)',
+  showTotalRecords => {
+    const { queries } = buildQueryUncached({
+      viz_type: 'table',
+      datasource: '11__table',
+      query_mode: QueryMode.Raw,
+      all_columns: ['name'],
+      server_pagination: true,
+      show_total_records: showTotalRecords,
+    });
+    expect(queries[1].is_rowcount).toBe(true);
+    expect(queries[1].is_total_rowcount ?? false).toBe(showTotalRecords);
+    expect(queries[0].is_total_rowcount).toBeUndefined();
+  },
+);

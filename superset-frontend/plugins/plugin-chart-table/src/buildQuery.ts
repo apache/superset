@@ -447,6 +447,7 @@ export const buildQuery: BuildQuery<TableChartFormData> = (
           row_offset: 0,
           post_processing: [],
           is_rowcount: true,
+          ...(formData.show_total_records && { is_total_rowcount: true }),
         },
         ...(windowContribution
           ? [

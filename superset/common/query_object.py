@@ -142,6 +142,7 @@ class QueryObject:  # pylint: disable=too-many-instance-attributes
     inner_to_dttm: datetime | None
     is_rowcount: bool
     is_timeseries: bool
+    is_total_rowcount: bool
     is_window_totals: bool
     metrics: list[Metric] | None
     order_desc: bool
@@ -174,6 +175,7 @@ class QueryObject:  # pylint: disable=too-many-instance-attributes
         granularity: str | None = None,
         is_rowcount: bool = False,
         is_timeseries: bool | None = None,
+        is_total_rowcount: bool | None = False,
         is_window_totals: bool | None = False,
         metrics: list[Metric] | None = None,
         order_desc: bool = True,
@@ -204,6 +206,7 @@ class QueryObject:  # pylint: disable=too-many-instance-attributes
         self.granularity = granularity
         self.is_rowcount = is_rowcount
         self._set_is_timeseries(is_timeseries)
+        self.is_total_rowcount = bool(is_total_rowcount)
         # The column sums of the first ``row_limit`` rows: the denominators of
         # "Row limit" percentages when the chart is paged (see
         # ``normalize_contribution_totals``).
@@ -694,6 +697,8 @@ class QueryObject:  # pylint: disable=too-many-instance-attributes
         # stays as it was before the flag existed.
         if self.is_window_totals:
             query_object_dict["is_window_totals"] = True
+        if self.is_total_rowcount:
+            query_object_dict["is_total_rowcount"] = True
         return query_object_dict
 
     def __repr__(self) -> str:

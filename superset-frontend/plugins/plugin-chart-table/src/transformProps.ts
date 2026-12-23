@@ -743,13 +743,12 @@ const transformProps = (
   if (serverPagination) {
     [baseQuery, countQuery] = queriesData;
     rowCount = (countQuery?.data?.[0]?.rowcount as number) ?? 0;
-    // Missing for sources that only return the limited count (semantic layers)
-    totalRecords =
-      (countQuery?.data?.[0]?.total_rowcount as number) ?? rowCount;
+    // Missing for sources that only return the limited count (semantic layers),
+    // which must not be shown as a total.
+    totalRecords = countQuery?.data?.[0]?.total_rowcount as number | undefined;
   } else {
     [baseQuery] = queriesData;
     rowCount = baseQuery?.rowcount ?? 0;
-    totalRecords = rowCount;
   }
   // `buildQuery` may prepend an extra query (used to compute percent metrics
   // against the entire result set when `percent_metric_calculation` is set to
@@ -850,7 +849,8 @@ const transformProps = (
     includeSearch,
     rowCount,
     totalRecords,
-    showTotalRecords,
+    // Only the server pagination count query knows the total
+    showTotalRecords: serverPagination && showTotalRecords,
     pageSize: serverPagination
       ? serverPaginationData?.pageSize
         ? serverPaginationData?.pageSize

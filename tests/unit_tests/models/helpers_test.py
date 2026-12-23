@@ -3028,7 +3028,9 @@ def test_get_sqla_query_rowcount_returns_limited_and_total(
         is_timeseries=False,
         orderby=[("a", True)],
         row_limit=row_limit,
+        row_offset=1,
         is_rowcount=True,
+        is_total_rowcount=True,
     )
     assert result.labels_expected == ["rowcount", "total_rowcount"]
 
@@ -3042,6 +3044,43 @@ def test_get_sqla_query_rowcount_returns_limited_and_total(
             row = connection.exec_driver_sql(sql).fetchone()
     assert tuple(row) == expected
     assert "ORDER BY" not in sql
+    assert "OFFSET" not in sql
+
+
+def test_get_sqla_query_plain_rowcount_keeps_the_early_stop(
+    database: Database,
+) -> None:
+    """Without ``is_total_rowcount`` the counted subquery keeps its limit."""
+    from superset.connectors.sqla.models import SqlaTable, TableColumn
+
+    table = SqlaTable(
+        database=database,
+        schema=None,
+        table_name="t",
+        sql="SELECT 1 AS a UNION ALL SELECT 2 UNION ALL SELECT 3",
+        columns=[TableColumn(column_name="a", type="INTEGER")],
+    )
+    result = table.get_sqla_query(
+        columns=["a"],
+        metrics=[],
+        extras={},
+        filter=[],
+        granularity=None,
+        is_timeseries=False,
+        orderby=[("a", True)],
+        row_limit=2,
+        is_rowcount=True,
+    )
+    assert result.labels_expected == ["rowcount"]
+
+    with database.get_sqla_engine() as engine:
+        sql = str(
+            result.sqla_query.compile(
+                dialect=engine.dialect, compile_kwargs={"literal_binds": True}
+            )
+        )
+    assert "ORDER BY" in sql
+    assert "LIMIT 2" in sql
 
 
 def test_get_sqla_query_virtual_dataset_filter_values_drill_to_detail(

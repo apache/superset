@@ -695,11 +695,12 @@ const config: ControlPanelConfig = {
             config: {
               type: 'CheckboxControl',
               label: t('Show total rows and columns'),
-              renderTrigger: true,
               default: false,
               description: t(
                 'Show the number of rows that match the current filters, and the number of columns, at the top right of the table',
               ),
+              visibility: ({ controls }) =>
+                Boolean(controls?.server_pagination?.value),
             },
           },
         ],

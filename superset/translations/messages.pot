@@ -18875,11 +18875,11 @@ msgid "Total label"
 msgstr ""
 
 #, python-format
-msgid "Total rows: %s · Total columns: %s"
+msgid "Total rows: %s · Columns: %s"
 msgstr ""
 
 #, python-format
-msgid "Total rows: %s · Total columns: %s (downloads include the first %s rows)"
+msgid "Total rows: %s · Columns: %s (row limit: %s)"
 msgstr ""
 
 msgid "Total value"
