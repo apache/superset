@@ -62,7 +62,6 @@ from superset.utils.json import json_int_dttm_ser
 
 if TYPE_CHECKING:
     from superset.connectors.sqla.models import BaseDatasource
-    from superset.models.core import Database
     from superset.semantic_layers.models import SemanticView
 
 logger = logging.getLogger(__name__)
@@ -135,6 +134,7 @@ class QueryObject:  # pylint: disable=too-many-instance-attributes
     datasource: BaseDatasource | None
     extras: dict[str, Any]
     filter: list[QueryObjectFilterClause]
+    folded_time_range_filters: list[QueryObjectFilterClause]
     force_query: bool
     from_dttm: datetime | None
     granularity: str | None
@@ -221,6 +221,12 @@ class QueryObject:  # pylint: disable=too-many-instance-attributes
         self.group_others_when_limit_reached = group_others_when_limit_reached
         self.grouping_sets = grouping_sets or []
         self.time_range = time_range
+        # TEMPORAL_RANGE filters whose range the query context factory moved
+        # into ``time_range`` (see ``QueryContextFactory._apply_granularity``).
+        # Not part of the query or its cache key; kept so request-dependent
+        # Jinja macros see the request as it was sent. Code that reassigns
+        # ``time_range`` must clear the list, since it describes the old range.
+        self.folded_time_range_filters: list[QueryObjectFilterClause] = []
         self.time_shift = time_shift
         self.from_dttm = kwargs.get("from_dttm")
         self.to_dttm = kwargs.get("to_dttm")
@@ -610,33 +616,6 @@ class QueryObject:  # pylint: disable=too-many-instance-attributes
             # YYYY-MM-DD:YYYY-MM-DD
             return False
 
-    def _get_datasource_database_retrying(self, datasource: BaseDatasource) -> Database:
-        """
-        Resolve ``datasource.database``, retrying once on a transient
-        SQLAlchemy race.
-
-        This attribute access triggers a lazy-load through SQLAlchemy's ORM,
-        which dispatches through class-level event listener collections
-        backed by a plain ``deque``. A concurrent ``event.listen``/``remove``
-        call on another thread (e.g. a different request registering a
-        mapper event) can mutate that deque while this thread iterates it,
-        raising ``RuntimeError: deque mutated during iteration``. The race is
-        inherent to SQLAlchemy's event dispatch under a threaded app server
-        and clears on its own, so retrying once avoids surfacing a transient
-        500 to chart-data requests.
-        """
-        try:
-            return datasource.database
-        except RuntimeError as ex:
-            if "deque mutated during iteration" not in str(ex):
-                raise
-            logger.warning(
-                "Retrying datasource.database lookup after a transient "
-                "event-dispatch race: %s",
-                ex,
-            )
-            return datasource.database
-
     def _sanitize_filters(self) -> None:
         from superset.jinja_context import get_template_processor
 
@@ -646,10 +625,8 @@ class QueryObject:  # pylint: disable=too-many-instance-attributes
             clause = self.extras.get(param)
             if clause and self.datasource:
                 try:
-                    database = self._get_datasource_database_retrying(self.datasource)
-                    processor = get_template_processor(
-                        database=database, table=self.datasource
-                    )
+                    database = self.datasource.database
+                    processor = get_template_processor(database, self.datasource)
                     try:
                         clause = processor.process_template(clause, force=True)
                     except TemplateError as ex:

@@ -41,6 +41,10 @@ function computeEndTimeFromGranularity(
   switch (granularity) {
     case TimeGranularity.SECOND:
       return new Date(time.getTime() + MS_IN_SECOND - 1);
+    case TimeGranularity.FIVE_SECONDS:
+      return new Date(time.getTime() + MS_IN_SECOND * 5 - 1);
+    case TimeGranularity.THIRTY_SECONDS:
+      return new Date(time.getTime() + MS_IN_SECOND * 30 - 1);
     case TimeGranularity.MINUTE:
       return new Date(time.getTime() + MS_IN_MINUTE - 1);
     case TimeGranularity.FIVE_MINUTES:
@@ -49,8 +53,11 @@ function computeEndTimeFromGranularity(
       return new Date(time.getTime() + MS_IN_MINUTE * 10 - 1);
     case TimeGranularity.FIFTEEN_MINUTES:
       return new Date(time.getTime() + MS_IN_MINUTE * 15 - 1);
+    case TimeGranularity.HALF_HOUR:
     case TimeGranularity.THIRTY_MINUTES:
       return new Date(time.getTime() + MS_IN_MINUTE * 30 - 1);
+    case TimeGranularity.SIX_HOURS:
+      return new Date(time.getTime() + MS_IN_HOUR * 6 - 1);
     case TimeGranularity.HOUR:
       return new Date(time.getTime() + MS_IN_HOUR - 1);
     // For the day granularity and above, using Date overflow is better than adding timestamp
@@ -61,6 +68,7 @@ function computeEndTimeFromGranularity(
       return deductOneMs(createTime(mode, year, month, date + 7));
     case TimeGranularity.MONTH:
       return deductOneMs(createTime(mode, year, month + 1));
+    case TimeGranularity.QUARTER_YEAR:
     case TimeGranularity.QUARTER:
       return deductOneMs(
         createTime(mode, year, (Math.floor(month / 3) + 1) * 3),

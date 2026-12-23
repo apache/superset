@@ -84,6 +84,7 @@ from flask_babel import lazy_gettext as _
 from flask_jwt_extended import get_jwt_identity, verify_jwt_in_request
 from flask_jwt_extended.exceptions import NoAuthorizationError
 from flask_login import AnonymousUserMixin, LoginManager
+from jinja2.exceptions import TemplateError
 from jwt.api_jwt import _jwt_global_obj
 from sqlalchemy import (
     and_,
@@ -94,6 +95,7 @@ from sqlalchemy import (
     Table as SQLATable,
 )
 from sqlalchemy.engine.base import Connection
+from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import joinedload, object_session
 from sqlalchemy.orm.attributes import set_committed_value
 from sqlalchemy.orm.exc import MultipleResultsFound
@@ -109,6 +111,7 @@ from superset.errors import ErrorLevel, SupersetError, SupersetErrorType
 from superset.exceptions import (
     DatasetInvalidPermissionEvaluationException,
     SemanticViewGuestRLSUnsupportedError,
+    SupersetGenericErrorException,
     SupersetSecurityException,
 )
 from superset.security.guest_token import (
@@ -124,7 +127,7 @@ from superset.security.guest_token import (
     GuestUser,
     incr_security_metric,
 )
-from superset.sql.parse import process_jinja_sql, Table
+from superset.sql.parse import JinjaSQLResult, process_jinja_sql, SQLScript, Table
 from superset.tasks.utils import get_current_user
 from superset.utils import json
 from superset.utils.core import (
@@ -1126,12 +1129,12 @@ def _native_filter_allowed_targets(
 
     allowed_columns: set[str] = set()
     allowed_metrics: set[str] = set()
-    for fltr in metadata.get("native_filter_configuration", []):
+    for fltr in metadata.get("native_filter_configuration") or []:
         if fltr.get("id") != native_filter_id:
             continue
         matching_targets: list[dict[str, Any]] = [
             target
-            for target in fltr.get("targets", [])
+            for target in fltr.get("targets") or []
             if _datasource_matches(
                 datasource,
                 target.get("datasetId"),
@@ -1220,6 +1223,18 @@ def _any_row_expanding_result_type(query_context: "QueryContext") -> bool:
     )
 
 
+def _drill_by_source_chart_id(form_data: dict[str, Any]) -> Any:
+    """
+    Return the source ``chart_id`` of a Drill By request, or ``None``.
+
+    The Drill By modal sends ``slice_id`` as the sentinel ``0`` and identifies
+    the chart being drilled from with ``chart_id``.
+    """
+    if form_data.get("slice_id") == 0:
+        return form_data.get("chart_id") or None
+    return None
+
+
 def _drill_by_row_expanding_result_type(query_context: "QueryContext") -> bool:
     """
     Whether a chartless Drill By request (``slice_id`` sentinel ``0`` plus a
@@ -1235,8 +1250,236 @@ def _drill_by_row_expanding_result_type(query_context: "QueryContext") -> bool:
     (no ``slice_id``/``chart_id`` at all), which is already meant to expose a
     full dataset already attached to the dashboard.
     """
+    if _drill_by_source_chart_id(query_context.form_data or {}) is None:
+        return False
+    return _any_row_expanding_result_type(query_context)
+
+
+def _drill_by_query_modified(query_context: "QueryContext") -> bool:
+    """
+    Whether a chartless Drill By request (``slice_id`` sentinel ``0`` plus a
+    source ``chart_id``) queries something the Drill By modal does not build.
+
+    The modal re-runs the source chart's own query with its group-by control
+    replaced by the drilled column, so every query it sends is grouped and
+    reads only:
+
+    * columns the source chart already has (for example its x-axis, which the
+      frontend sends as a ``BASE_AXIS`` column) or drillable dimensions of the
+      datasource (``has_drill_by_columns``), and
+    * the source chart's own metrics.
+
+    Column and metric values are compared with the source chart's params and
+    stored query context the same way chart requests are compared with their
+    stored chart (see ``_columns_metrics_modified``). The same allowance applies
+    to the other query terms that select, group or rank rows: the temporal
+    ``granularity`` of a timeseries query, series-limit metrics and order-by
+    terms. ``raise_for_access`` checks that the requested ``groupby`` is
+    drillable; this checks the ``queries`` that are actually executed. SQL
+    extras, adhoc filters and annotation layers are not validated here, as on
+    every chartless path (see ``query_context_modified``). A request whose
+    source chart cannot be loaded or whose stored query context cannot be read
+    is rejected.
+    """
+    # pylint: disable=import-outside-toplevel
+    from superset import db
+    from superset.models.slice import Slice
+
+    chart_id: Any = _drill_by_source_chart_id(query_context.form_data or {})
+    if chart_id is None:
+        return False
+
+    source_chart: Optional[Slice] = (
+        db.session.query(Slice).filter(Slice.id == chart_id).one_or_none()
+    )
+    if source_chart is None:
+        logger.warning("Guest Drill By request rejected: source chart not found")
+        return True
+
+    source_values: Optional[tuple[set[str], set[str]]] = _drill_by_source_values(
+        source_chart
+    )
+    reason: Optional[str] = None
+    if source_values is None:
+        reason = "stored query_context of the source chart is not readable"
+    else:
+        for query in query_context.queries:
+            if reason := _drill_by_query_rejection(
+                query, query_context.datasource, *source_values
+            ):
+                break
+    if reason is None:
+        return False
+    # Only the source chart's server-side id and a fixed reason are logged, not
+    # request values.
+    logger.warning(
+        "Guest Drill By request rejected for source chart %s: %s",
+        source_chart.id,
+        reason,
+    )
+    return True
+
+
+def _drill_by_source_values(
+    source_chart: "Slice",
+) -> Optional[tuple[set[str], set[str]]]:
+    """
+    Return the ``(columns, metrics)`` identities the Drill By source chart
+    carries in its params and stored query context, or ``None`` when the
+    stored query context cannot be read (see ``_stored_guest_queries``).
+    """
+    stored_queries: Optional[list[dict[str, Any]]] = _stored_guest_queries(source_chart)
+    if stored_queries is None:
+        return None
+
+    params: dict[str, Any] = source_chart.params_dict
+    columns: set[str] = _stored_param_values(params, _STORED_COLUMN_PARAMS)
+    metrics: set[str] = _stored_param_values(params, _STORED_METRIC_PARAMS)
+    for stored_query in stored_queries:
+        for key in ("columns", "groupby"):
+            columns.update(
+                _payload_value_identity(value, is_metric=False)
+                for value in _ensure_list(stored_query.get(key))
+            )
+        for key in ("metrics", "series_limit_metric", "timeseries_limit_metric"):
+            metrics.update(
+                _payload_value_identity(value, is_metric=True)
+                for value in _metric_control_values(stored_query.get(key))
+            )
+    return columns, metrics
+
+
+def _drill_by_query_rejection(
+    query: Any,
+    datasource: "BaseDatasource | Explorable",
+    allowed_columns: set[str],
+    allowed_metrics: set[str],
+) -> Optional[str]:
+    """
+    Why one Drill By query is not one the Drill By modal builds, or ``None``.
+
+    The query must be grouped, use only the source chart's metrics (including
+    as series-limit metric), and select, group or sort only by the source
+    chart's columns, drillable dimensions of ``datasource``, or the query's own
+    metrics and columns.
+    """
+    metrics: Any = getattr(query, "metrics", None)
+    if metrics is None:
+        # An ungrouped query: the modal always sends a metric list, which is
+        # empty only for a table grouping by dimensions alone.
+        return "query is not grouped"
+    requested_metrics: list[Any] = list(_ensure_list(metrics))
+    for key in ("series_limit_metric", "timeseries_limit_metric"):
+        requested_metrics.extend(_metric_control_values(getattr(query, key, None)))
+    if any(
+        _payload_value_identity(metric, is_metric=True) not in allowed_metrics
+        for metric in requested_metrics
+    ):
+        return "metric is not on the source chart"
+
+    columns: list[Any] = list(_ensure_list(getattr(query, "columns", None)))
+    granularity: Any
+    if getattr(query, "is_timeseries", False) and (
+        granularity := getattr(query, "granularity", None)
+    ):
+        # A timeseries query selects and groups by its granularity column.
+        columns.append(granularity)
+
+    column_names: Optional[list[str]] = _drill_by_member_names(columns, allowed_columns)
+    if column_names is None:
+        return "column is neither on the source chart nor drillable"
+
+    orderby_terms: Optional[list[Any]] = _orderby_terms(getattr(query, "orderby", None))
+    if orderby_terms is None:
+        return "order-by is malformed"
+    # Sorting by one of the query's own metrics or columns (by value or label)
+    # or by a saved metric of the source chart reads nothing new. Only labels
+    # of ``metrics`` and ``columns`` resolve as such when the query is built.
+    # A ``BASE_AXIS`` column reference was checked by the column it references,
+    # so its label is that column's name, not the label the request gives it.
+    own_columns: list[Any] = [
+        _denormalize_base_axis_column(column) for column in columns
+    ]
+    label: Optional[str]
+    query_labels: set[str] = {
+        label
+        for is_metric, values in ((True, _ensure_list(metrics)), (False, own_columns))
+        for value in values
+        if (label := _get_form_data_item_label(value, is_metric=is_metric))
+    }
+    orderby_names: Optional[list[str]] = _drill_by_member_names(
+        [
+            term
+            for term in orderby_terms
+            if not (isinstance(term, str) and term in query_labels)
+            and _payload_value_identity(term, is_metric=True) not in allowed_metrics
+        ],
+        allowed_columns,
+    )
+    if orderby_names is None:
+        return "order-by term is neither on the source chart nor drillable"
+
+    drilled_columns: list[str] = column_names + orderby_names
+    if drilled_columns and not datasource.has_drill_by_columns(drilled_columns):
+        return "column is neither on the source chart nor drillable"
+    return None
+
+
+def _drill_by_member_names(
+    terms: list[Any], allowed_columns: set[str]
+) -> Optional[list[str]]:
+    """
+    Return the column names among ``terms`` that are not on the Drill By
+    source chart, so the caller can check they are drillable, or ``None`` when
+    a term is neither on the source chart nor a plain column reference.
+    """
+    names: list[str] = []
+    name: Optional[str]
+    for term in terms:
+        if _payload_value_identity(term, is_metric=False) in allowed_columns:
+            continue
+        if (name := _column_member_name(term, collapse_base_axis=True)) is None:
+            return None
+        names.append(name)
+    return names
+
+
+def _orderby_terms(orderby: Any) -> Optional[list[Any]]:
+    """
+    Return the sort terms of a query's ``orderby``, or ``None`` when it is not
+    a list of ``[term, ascending]`` pairs.
+    """
+    if not orderby:
+        return []
+    if not isinstance(orderby, (list, tuple)) or not all(
+        _is_valid_orderby_entry(entry) for entry in orderby
+    ):
+        return None
+    return [entry[0] for entry in orderby]
+
+
+def _unresolved_chart_row_expanding_result_type(query_context: "QueryContext") -> bool:
+    """
+    Whether a request that names a chart (a non-zero ``slice_id``) which did
+    not resolve to a stored chart asks for a result type that expands a query
+    to every column on the datasource.
+
+    The query context factory looks ``slice_id`` up through the chart filter,
+    so for a guest only charts placed on one of the token's dashboards
+    resolve. A deck.gl Multiple Layers layer chart that is referenced only by
+    its container's ``deck_slices`` does not, so its requests arrive here with
+    no stored chart to compare against. The container renders each layer with
+    a plain ``results`` query (see ``Multi.tsx``), never ``samples`` or
+    ``drill_detail``, so those result types are rejected, as
+    ``_result_type_modified`` does for a stored chart that never uses them.
+
+    Drill By (``slice_id`` sentinel ``0``) is covered by
+    ``_drill_by_row_expanding_result_type``; Drill to Detail carries no
+    ``slice_id``.
+    """
     form_data = query_context.form_data or {}
-    if not (form_data.get("slice_id") == 0 and form_data.get("chart_id")):
+    slice_id = form_data.get("slice_id")
+    if slice_id is None or slice_id == 0:
         return False
     return _any_row_expanding_result_type(query_context)
 
@@ -1249,8 +1492,10 @@ def _native_filter_request_modified(query_context: "QueryContext") -> bool:
     type marker or a ``native_filter_id``) are constrained here; other chartless
     paths (drill-to-detail, drill-by, samples) carry neither and are validated by
     the datasource-access checks in raise_for_access, so they are not treated as
-    modified here beyond the Drill By result-type guard in
-    ``_drill_by_row_expanding_result_type``.
+    modified here beyond the result-type guards in
+    ``_drill_by_row_expanding_result_type`` and
+    ``_unresolved_chart_row_expanding_result_type``; Drill By also has its
+    query check in ``_drill_by_query_modified``.
 
     A native filter may only read the column(s) it targets on the dashboard it
     belongs to. The request is treated as modified (and therefore rejected for
@@ -1451,6 +1696,14 @@ def _collect_stored_orderby_entries(
             freeze_value(entry)
             for entry in stored_chart.params_dict.get("tree_orderby") or []
         )
+    # The frontend fills a missing ``order_desc`` with its control default
+    # (descending) before building the query, for every chart type. It leaves
+    # a saved ``null`` as is, and the query builders negate it by truthiness,
+    # so ``null``, ``0`` and ``""`` all sort ascending.
+    order_desc = bool(stored_chart.params_dict.get("order_desc", True))
+    for key in ("series_limit_metric", "timeseries_limit_metric"):
+        for metric in _metric_control_values(stored_chart.params_dict.get(key)):
+            allowed.add(freeze_value([metric, not order_desc]))
     if stored_query_context:
         for query in stored_query_context.get("queries") or []:
             allowed.update(freeze_value(entry) for entry in query.get("orderby") or [])
@@ -1881,7 +2134,7 @@ def _sql_filters_modified(
 #: types store their metrics under control-specific keys (``metric`` for
 #: big number, ``x``/``y``/``size`` for bubble, and so on); a guest requesting
 #: the exact stored value reads nothing beyond what the chart already shows.
-_STORED_METRIC_PARAMS = (
+_STORED_METRIC_PARAMS: tuple[str, ...] = (
     "metrics",
     "metric",
     "percent_metrics",
@@ -1896,8 +2149,9 @@ _STORED_METRIC_PARAMS = (
 
 #: Chart params keys that hold the columns/group-bys a chart renders, across
 #: the control names chart types use for them (``entity``/``series`` for
-#: bubble and world map, ``granularity_sqla`` for the temporal axis, etc.).
-_STORED_COLUMN_PARAMS = (
+#: bubble and world map, ``granularity_sqla`` for the temporal axis,
+#: ``groupbyRows``/``groupbyColumns`` for pivot tables, etc.).
+_STORED_COLUMN_PARAMS: tuple[str, ...] = (
     "columns",
     "groupby",
     "all_columns",
@@ -1906,6 +2160,8 @@ _STORED_COLUMN_PARAMS = (
     "series_columns",
     "x_axis",
     "granularity_sqla",
+    "groupbyRows",
+    "groupbyColumns",
 )
 
 
@@ -2162,6 +2418,45 @@ def _result_type_modified(
     return False
 
 
+def _any_comparator_objects(
+    comparators: list[tuple[Callable[[], bool], str]],
+    chart_id: int,
+    stored_context_state: str,
+) -> bool:
+    """
+    Run the guest payload comparators in order and return True on the first one
+    that objects, logging its reason server-side (no payload values).
+
+    The chart API accepts stored values of the wrong shape (a number for
+    ``columns``/``orderby``, a string for ``extras``, ...), which the comparators
+    cannot compare and raise on. Any such ``TypeError``/``AttributeError`` is
+    treated as modified, like the malformed query_context/params cases in
+    ``query_context_modified``, so the whole class is handled in one place.
+    """
+    for is_modified, reason in comparators:
+        try:
+            modified = is_modified()
+        except (TypeError, AttributeError):
+            logger.warning(
+                "Guest chart payload rejected for slice %s: stored chart has an "
+                "unexpected shape (%s)",
+                chart_id,
+                reason,
+            )
+            return True
+        if modified:
+            logger.warning(
+                "Guest chart payload rejected for slice %s: %s "
+                "(stored query_context %s)",
+                chart_id,
+                reason,
+                stored_context_state,
+            )
+            return True
+
+    return False
+
+
 def query_context_modified(query_context: "QueryContext") -> bool:
     """
     Check if a query context has been modified.
@@ -2175,10 +2470,15 @@ def query_context_modified(query_context: "QueryContext") -> bool:
     # Native-filter data requests have no associated chart (no slice_id). Rather
     # than accepting any payload, constrain them to the column(s) the dashboard's
     # native filter is allowed to target; other chartless paths keep prior
-    # behavior (see _native_filter_request_modified), except Drill By is still
-    # rejected when it asks for a row-expanding result type, since that would
-    # bypass the drillable-column allowlist raise_for_access checked for it
-    # (see _drill_by_row_expanding_result_type).
+    # behavior (see _native_filter_request_modified), except Drill By: its
+    # queries must be ones the Drill By modal builds from the source chart
+    # (see _drill_by_query_modified), and it may not ask for a row-expanding
+    # result type, which would return every column instead of the drillable
+    # dimensions raise_for_access checked for it
+    # (see _drill_by_row_expanding_result_type). A request naming a chart that
+    # did not resolve (a deck.gl layer chart reached through its container) is
+    # likewise limited to non-row-expanding result types
+    # (see _unresolved_chart_row_expanding_result_type).
     #
     # SQL extras (extras.where/having) are NOT validated on chartless paths:
     # without a stored chart there is nothing to validate against, and
@@ -2187,9 +2487,12 @@ def query_context_modified(query_context: "QueryContext") -> bool:
     # are still protected by datasource-access checks in raise_for_access.
     # The _sql_filters_modified check below covers chart payloads only.
     if stored_chart is None:
-        return _native_filter_request_modified(
-            query_context
-        ) or _drill_by_row_expanding_result_type(query_context)
+        return (
+            _native_filter_request_modified(query_context)
+            or _drill_by_row_expanding_result_type(query_context)
+            or _drill_by_query_modified(query_context)
+            or _unresolved_chart_row_expanding_result_type(query_context)
+        )
 
     if form_data is None:
         return False
@@ -2220,6 +2523,34 @@ def query_context_modified(query_context: "QueryContext") -> bool:
         logger.warning(
             "Guest chart payload rejected for slice %s: stored query_context "
             "is not valid JSON",
+            stored_chart.id,
+        )
+        return True
+
+    # Valid JSON that is not an object (e.g. ``[1, 2, 3]``, ``123``, ``true``,
+    # ``null``) is just as impossible to compare against, so it is rejected the
+    # same way; the comparators below expect a dict. Only an absent (NULL/empty)
+    # stored query_context falls back to the params-only comparison.
+    if stored_chart.query_context and not isinstance(stored_query_context, dict):
+        logger.warning(
+            "Guest chart payload rejected for slice %s: stored query_context "
+            "is not a JSON object",
+            stored_chart.id,
+        )
+        return True
+
+    # The comparators read the stored chart's params through ``params_dict``,
+    # which parses them without a guard. Parse them once here so that malformed
+    # or non-object params are rejected like a malformed query_context rather
+    # than raising out of the comparators.
+    try:
+        stored_params = stored_chart.params_dict
+    except (ValueError, TypeError):  # json.JSONDecodeError is a ValueError
+        stored_params = None
+    if not isinstance(stored_params, dict):
+        logger.warning(
+            "Guest chart payload rejected for slice %s: stored params are not "
+            "a valid JSON object",
             stored_chart.id,
         )
         return True
@@ -2292,18 +2623,7 @@ def query_context_modified(query_context: "QueryContext") -> bool:
             "annotation layer not on the stored chart",
         ),
     ]
-    for is_modified, reason in comparators:
-        if is_modified():
-            logger.warning(
-                "Guest chart payload rejected for slice %s: %s "
-                "(stored query_context %s)",
-                stored_chart.id,
-                reason,
-                stored_context_state,
-            )
-            return True
-
-    return False
+    return _any_comparator_objects(comparators, stored_chart.id, stored_context_state)
 
 
 class SupersetSecurityManager(  # pylint: disable=too-many-public-methods
@@ -2369,6 +2689,7 @@ class SupersetSecurityManager(  # pylint: disable=too-many-public-methods
         "UserGroupModelView",
         "Row Level Security",
         "Row Level Security Filters",
+        "TimeRangeLimits",
         "Security",
         "SQL Lab",
         "User Registrations",
@@ -2418,6 +2739,7 @@ class SupersetSecurityManager(  # pylint: disable=too-many-public-methods
         "can_set_embedded",
         "can_warm_up_cache",
         "can_export_as_example",
+        "all_dashboards_view",
     }
 
     READ_ONLY_PERMISSION = {
@@ -2438,6 +2760,8 @@ class SupersetSecurityManager(  # pylint: disable=too-many-public-methods
         "muldelete",
         "all_database_access",
         "all_datasource_access",
+        "all_published_dashboards_view",
+        "all_charts_view",
     }
 
     OBJECT_SPEC_PERMISSIONS = {
@@ -2769,6 +3093,28 @@ class SupersetSecurityManager(  # pylint: disable=too-many-public-methods
     ) -> Optional[str]:
         return f"[{database_name}].[{dataset_name}](id:{dataset_id})"
 
+    def is_item_public(self, permission_name: str, view_name: str) -> bool:
+        """
+        Return whether the FAB permission/view is public.
+
+        ``@protect()`` calls this before any of Superset's API error handling,
+        so a metadata database connection failure is raised as a typed error
+        the app-level handler can answer, rather than returned as ``False``.
+        """
+        try:
+            return super().is_item_public(permission_name, view_name)
+        except OperationalError as ex:
+            logger.error(
+                "is_item_public: public-role lookup for %s/%s failed with a "
+                "DB connection error: %s",
+                permission_name,
+                view_name,
+                ex,
+            )
+            raise SupersetGenericErrorException(
+                _("Unable to connect to the metadata database.")
+            ) from ex
+
     def can_access(self, permission_name: str, view_name: str) -> bool:
         """
         Return True if the user can access the FAB permission/view, False otherwise.
@@ -2997,6 +3343,33 @@ class SupersetSecurityManager(  # pylint: disable=too-many-public-methods
         """
         return self.can_access("all_database_access", "all_database_access")
 
+    def can_view_all_published_dashboards(self) -> bool:
+        """
+        Return True if the user can view all published dashboards, False otherwise.
+
+        :returns: Whether the user can view all published dashboards
+        """
+        return self.can_access(
+            "all_published_dashboards_view", "all_published_dashboards_view"
+        )
+
+    def can_view_all_dashboards(self) -> bool:
+        """
+        Return True if the user can view all dashboards, including drafts,
+        False otherwise.
+
+        :returns: Whether the user can view all dashboards
+        """
+        return self.can_access("all_dashboards_view", "all_dashboards_view")
+
+    def can_view_all_charts(self) -> bool:
+        """
+        Return True if the user can access all the charts, False otherwise.
+
+        :returns: Whether the user can access all the charts
+        """
+        return self.can_access("all_charts_view", "all_charts_view")
+
     def can_access_database(self, database: "Database") -> bool:
         """
         Return True if the user can access the specified database, False otherwise.
@@ -3089,7 +3462,7 @@ class SupersetSecurityManager(  # pylint: disable=too-many-public-methods
         A ``datasource_access`` grant on a semantic layer covers every view
         under it — the data path enforces this in
         ``SemanticView.raise_for_access``; object authorization mirrors the
-        same fallback (sc-119501). Only a ``SemanticView`` is ever consulted:
+        same fallback. Only a ``SemanticView`` is ever consulted:
         the isinstance guard (rather than attribute sniffing) keeps
         mock-shaped or future ``semantic_layer``-bearing datasources from
         reaching the permission lookup, and a view with no layer or layer
@@ -3983,6 +4356,11 @@ class SupersetSecurityManager(  # pylint: disable=too-many-public-methods
 
         self.add_permission_view_menu("all_datasource_access", "all_datasource_access")
         self.add_permission_view_menu("all_database_access", "all_database_access")
+        self.add_permission_view_menu(
+            "all_published_dashboards_view", "all_published_dashboards_view"
+        )
+        self.add_permission_view_menu("all_dashboards_view", "all_dashboards_view")
+        self.add_permission_view_menu("all_charts_view", "all_charts_view")
         self.add_permission_view_menu("all_query_access", "all_query_access")
         self.add_permission_view_menu(
             REALTIME_NOTIFICATION_PERMISSION,
@@ -6094,6 +6472,162 @@ class SupersetSecurityManager(  # pylint: disable=too-many-public-methods
         """
         return []
 
+    def has_datasource_access(
+        self,
+        datasource: "BaseDatasource | Explorable",
+        form_data: Optional[dict[str, Any]] = None,
+        *,
+        allow_editorship: bool = True,
+        through_dashboard: bool = True,
+    ) -> bool:
+        """
+        Whether the current user may read ``datasource`` on a request with
+        ``form_data``: the datasource check of :meth:`raise_for_access`.
+
+        :param datasource: The datasource
+        :param form_data: The request's form data, which names the chart and
+            the dashboard the request is bound to
+        :param allow_editorship: As in :meth:`raise_for_access`
+        :param through_dashboard: When False, the access a dashboard named in
+            ``form_data`` gives to its charts' datasources does not count
+        :returns: Whether the user may read the datasource
+        """
+        # pylint: disable=import-outside-toplevel
+        from superset import is_feature_enabled
+        from superset.models.dashboard import Dashboard
+        from superset.models.slice import Slice
+
+        def has_promiscuous_chart_access() -> bool:
+            # Bound to the request's chart: the datasource must be its own.
+            return bool(
+                form_data
+                and self._promiscuous_mode_applies()
+                and (viewer_slice_id := form_data.get("slice_id"))
+                and (
+                    viewer_slc := self.session.query(Slice)
+                    .filter(Slice.id == viewer_slice_id)
+                    .one_or_none()
+                )
+                and _datasource_matches(
+                    datasource, viewer_slc.datasource_id, viewer_slc.datasource_type
+                )
+                and self.has_promiscuous_chart_access(viewer_slc)
+            )
+
+        return bool(
+            self.can_access_schema(datasource)
+            or self.can_access("datasource_access", datasource.perm or "")
+            # A grant on a semantic view's parent layer covers the view,
+            # matching SemanticView.raise_for_access.
+            or self._semantic_layer_grant_allows(datasource)
+            # ``allow_editorship`` is honored here too so a caller that opts
+            # out of the editorship accept (e.g. dataset define/repoint
+            # validation) gets consistent behavior across both branches,
+            # rather than the flag silently applying only to the
+            # database+table / query branch above.
+            or (allow_editorship and self.is_editor(datasource))
+            or (
+                # Grant access to the datasource only if dashboard RBAC is enabled
+                # or the user is an embedded guest user with access to the dashboard
+                # and said datasource is associated with the dashboard chart in
+                # question.
+                through_dashboard
+                and form_data
+                and (dashboard_id := form_data.get("dashboardId"))
+                and (
+                    dashboard_ := self.session.query(Dashboard)
+                    .filter(Dashboard.id == dashboard_id)
+                    .one_or_none()
+                )
+                and (
+                    (is_feature_enabled("EMBEDDED_SUPERSET") and self.is_guest_user())
+                    or self.has_promiscuous_dashboard_access(dashboard_)
+                )
+                and (
+                    (
+                        # Native filter.
+                        form_data.get("type") == "NATIVE_FILTER"
+                        and (native_filter_id := form_data.get("native_filter_id"))
+                        and dashboard_.json_metadata
+                        and (json_metadata := json.loads(dashboard_.json_metadata))
+                        and any(
+                            _datasource_matches(
+                                datasource,
+                                target.get("datasetId"),
+                                target.get("datasourceType") or DatasourceType.TABLE,
+                            )
+                            for fltr in json_metadata.get("native_filter_configuration")
+                            or []
+                            for target in fltr.get("targets") or []
+                            if native_filter_id == fltr.get("id")
+                        )
+                    )
+                    or (
+                        form_data.get("type") != "NATIVE_FILTER"
+                        and (
+                            (
+                                # Chart.
+                                (slice_id := form_data.get("slice_id"))
+                                and (
+                                    # Direct chart access (no parent)
+                                    (
+                                        form_data.get("parent_slice_id") is None
+                                        and (
+                                            slc := self.session.query(Slice)
+                                            .filter(Slice.id == slice_id)
+                                            .one_or_none()
+                                        )
+                                        and slc in dashboard_.slices
+                                        and _datasource_matches(
+                                            datasource,
+                                            slc.datasource_id,
+                                            slc.datasource_type,
+                                        )
+                                    )
+                                    or
+                                    # Multi-layer chart child access (has parent)
+                                    (
+                                        (parent_id := form_data.get("parent_slice_id"))
+                                        and (
+                                            parent_slc := self.session.query(Slice)
+                                            .filter(Slice.id == parent_id)
+                                            .one_or_none()
+                                        )
+                                        and parent_slc in dashboard_.slices
+                                        # Validate child is actually part of parent's config    # noqa: E501
+                                        and self._validate_child_in_parent_multilayer(  # noqa: E501
+                                            child_slice_id=slice_id,
+                                            parent_slice=parent_slc,
+                                        )
+                                        # Bind the request to the child
+                                        # chart's own datasource, mirroring
+                                        # the direct-chart leg above.
+                                        and (
+                                            child_slc := self.session.query(Slice)
+                                            .filter(Slice.id == slice_id)
+                                            .one_or_none()
+                                        )
+                                        and _datasource_matches(
+                                            datasource,
+                                            child_slc.datasource_id,
+                                            child_slc.datasource_type,
+                                        )
+                                    )
+                                )
+                            )
+                            # D2D or Drill By
+                            or self.has_drill_access(form_data, dashboard_, datasource)
+                        )
+                    )
+                )
+                and self.can_access_dashboard(dashboard_)
+            )
+            # Chart-viewer/editor promiscuous mode: bypass datasource
+            # access if the user is a viewer or editor of the chart
+            # and promiscuous mode is enabled.
+            or has_promiscuous_chart_access()
+        )
+
     def raise_for_access(  # noqa: C901
         # pylint: disable=too-many-arguments,too-many-branches,too-many-locals,too-many-statements
         self,
@@ -6111,6 +6645,7 @@ class SupersetSecurityManager(  # pylint: disable=too-many-public-methods
         force_dataset_match: bool = False,
         allow_query_authorship_bypass: bool = False,
         allow_editorship: bool = True,
+        rendered_sql: Optional[str] = None,
     ) -> None:
         """
         Raise an exception if the user cannot access the resource.
@@ -6166,6 +6701,14 @@ class SupersetSecurityManager(  # pylint: disable=too-many-public-methods
             catalog/schema fallthroughs, so ``schema_access`` still authorizes
             defining a dataset. Ignored when ``force_dataset_match`` is True
             (editorship is already excluded there).
+        :param rendered_sql: The already-rendered text of ``sql`` (requires
+            ``sql`` and ``database``) or of ``query.sql`` (with ``query``).
+            When given, the template is not rendered again: the tables named
+            in its partition macros are read from the template and
+            ``rendered_sql`` is checked as-is, so callers that execute
+            ``rendered_sql`` check exactly the text they run. An empty string
+            checks only the partition macro tables, which callers use to
+            authorize them before rendering runs those macros.
         :raises SupersetSecurityException: If the user cannot access the resource
         """
         # pylint: disable=import-outside-toplevel
@@ -6174,7 +6717,6 @@ class SupersetSecurityManager(  # pylint: disable=too-many-public-methods
         from superset import is_feature_enabled
         from superset.common.db_query_status import QueryStatus
         from superset.connectors.sqla.models import SqlaTable
-        from superset.models.dashboard import Dashboard
         from superset.models.slice import Slice
         from superset.models.sql_lab import Query
         from superset.utils.core import shortid
@@ -6321,42 +6863,77 @@ class SupersetSecurityManager(  # pylint: disable=too-many-public-methods
                 # inspector to read it.
                 from superset.models.sql_lab import Query
 
-                # Prefer the rendered ``executed_sql`` when it is set so
-                # re-validation (results fetch, CSV / streaming export)
-                # authorises against the SQL that actually ran, not a
-                # re-render of the Jinja source with the wrong (or
-                # missing) ``template_params``. At execute time
-                # ``executed_sql`` is unset and we fall back to
-                # ``query.sql`` + ``template_params``. The same rendered
-                # SQL must also flow into engine-spec schema resolution
-                # (e.g. Postgres ``search_path`` detection) so it does
-                # not choke on unrendered ``{{ ... }}`` Jinja.
+                # Prefer the caller's ``rendered_sql`` (SQL Lab execution hands
+                # over the text it is about to run), then the rendered
+                # ``executed_sql`` when it is set, so re-validation (results
+                # fetch, CSV / streaming export) authorises against the stored
+                # rendered SQL, not a re-render of the Jinja source with the
+                # wrong (or missing) ``template_params``. Without either, the
+                # check falls back to rendering ``query.sql`` with
+                # ``template_params``. The same rendered SQL also flows,
+                # as-is, into engine-spec schema resolution (e.g. Postgres
+                # ``search_path`` detection).
                 typed_query = cast(Query, query)
                 executed_sql = getattr(typed_query, "executed_sql", None)
-                sql_for_parse = (
+                stored_executed_sql: str | None = (
                     executed_sql
-                    if isinstance(executed_sql, str) and executed_sql
-                    else typed_query.sql
+                    if rendered_sql is None
+                    and isinstance(executed_sql, str)
+                    and executed_sql
+                    else None
                 )
-                use_executed_sql = sql_for_parse is executed_sql
-                parse_template_params = None if use_executed_sql else template_params
+                if stored_executed_sql is not None:
+                    rendered_sql = stored_executed_sql
+                # Already-rendered text is checked as-is, never rendered again,
+                # so the text checked here is the text that runs.
+                use_rendered_sql = rendered_sql is not None
+                parse_template_params = None if use_rendered_sql else template_params
                 parse_query: Any = (
                     SimpleNamespace(
-                        sql=sql_for_parse,
+                        sql=rendered_sql,
                         schema=typed_query.schema,
                         catalog=typed_query.catalog,
                     )
-                    if use_executed_sql
+                    if use_rendered_sql
                     else typed_query
                 )
 
                 default_schema = database.get_default_schema_for_query(
                     cast(Query, parse_query),
                     parse_template_params,
+                    rendered=use_rendered_sql,
                 )
-                parse_result = process_jinja_sql(
-                    sql_for_parse, database, parse_template_params
-                )
+                if stored_executed_sql is not None:
+                    # Parse the SQL that ran without rendering it again.
+                    parsed_script = SQLScript(
+                        stored_executed_sql,
+                        engine=database.db_engine_spec.engine,
+                    )
+                    parsed_tables: set[Table] = set()
+                    for parsed_statement in parsed_script.statements:
+                        parsed_tables |= parsed_statement.tables
+                    # A query-backed chart can run the partition macros again.
+                    # Only their results appear in the executed SQL.
+                    try:
+                        parsed_tables |= process_jinja_sql(
+                            typed_query.sql or "",
+                            database,
+                            partition_macros_only=True,
+                        ).tables
+                    except TemplateError:
+                        # SQL executed with templating off can be invalid Jinja.
+                        pass
+                    parse_result = JinjaSQLResult(
+                        script=parsed_script,
+                        tables=parsed_tables,
+                    )
+                else:
+                    parse_result = process_jinja_sql(
+                        typed_query.sql or "",
+                        database,
+                        parse_template_params,
+                        rendered_sql=rendered_sql,
+                    )
                 # Under strict scoping, refuse any statement the parser
                 # could not fully model: sqlglot ``exp.Command`` nodes
                 # (e.g. dynamic SQL inside a stored-procedure call) and
@@ -6554,8 +7131,7 @@ class SupersetSecurityManager(  # pylint: disable=too-many-public-methods
                     # directly, so only a physical dataset describes the same
                     # object. A virtual (SQL-backed) dataset merely shares the
                     # name while wrapping its own stored query, so it is skipped
-                    # here, keeping this loop consistent with the physical-only
-                    # write-target lookup (``physical_datasets``).
+                    # here.
                     if force_dataset_match and datasource_.is_virtual:
                         continue
                     # ``datasource_access`` on a registered dataset is always
@@ -6626,146 +7202,8 @@ class SupersetSecurityManager(  # pylint: disable=too-many-public-methods
             assert datasource
             self.raise_for_unsupported_guest_rls(datasource)
 
-            def has_promiscuous_chart_access() -> bool:
-                # Bound to the request's chart: the datasource must be its own.
-                return bool(
-                    form_data
-                    and self._promiscuous_mode_applies()
-                    and (viewer_slice_id := form_data.get("slice_id"))
-                    and (
-                        viewer_slc := self.session.query(Slice)
-                        .filter(Slice.id == viewer_slice_id)
-                        .one_or_none()
-                    )
-                    and _datasource_matches(
-                        datasource, viewer_slc.datasource_id, viewer_slc.datasource_type
-                    )
-                    and self.has_promiscuous_chart_access(viewer_slc)
-                )
-
-            if not (
-                self.can_access_schema(datasource)
-                or self.can_access("datasource_access", datasource.perm or "")
-                # A grant on a semantic view's parent layer covers the view,
-                # matching SemanticView.raise_for_access (sc-119501).
-                or self._semantic_layer_grant_allows(datasource)
-                # ``allow_editorship`` is honored here too so a caller that opts
-                # out of the editorship accept (e.g. dataset define/repoint
-                # validation) gets consistent behavior across both branches,
-                # rather than the flag silently applying only to the
-                # database+table / query branch above.
-                or (allow_editorship and self.is_editor(datasource))
-                or (
-                    # Grant access to the datasource only if dashboard RBAC is enabled
-                    # or the user is an embedded guest user with access to the dashboard
-                    # and said datasource is associated with the dashboard chart in
-                    # question.
-                    form_data
-                    and (dashboard_id := form_data.get("dashboardId"))
-                    and (
-                        dashboard_ := self.session.query(Dashboard)
-                        .filter(Dashboard.id == dashboard_id)
-                        .one_or_none()
-                    )
-                    and (
-                        (
-                            is_feature_enabled("EMBEDDED_SUPERSET")
-                            and self.is_guest_user()
-                        )
-                        or self.has_promiscuous_dashboard_access(dashboard_)
-                    )
-                    and (
-                        (
-                            # Native filter.
-                            form_data.get("type") == "NATIVE_FILTER"
-                            and (native_filter_id := form_data.get("native_filter_id"))
-                            and dashboard_.json_metadata
-                            and (json_metadata := json.loads(dashboard_.json_metadata))
-                            and any(
-                                _datasource_matches(
-                                    datasource,
-                                    target.get("datasetId"),
-                                    target.get("datasourceType")
-                                    or DatasourceType.TABLE,
-                                )
-                                for fltr in json_metadata.get(
-                                    "native_filter_configuration",
-                                    [],
-                                )
-                                for target in fltr.get("targets", [])
-                                if native_filter_id == fltr.get("id")
-                            )
-                        )
-                        or (
-                            form_data.get("type") != "NATIVE_FILTER"
-                            and (
-                                (
-                                    # Chart.
-                                    (slice_id := form_data.get("slice_id"))
-                                    and (
-                                        # Direct chart access (no parent)
-                                        (
-                                            form_data.get("parent_slice_id") is None
-                                            and (
-                                                slc := self.session.query(Slice)
-                                                .filter(Slice.id == slice_id)
-                                                .one_or_none()
-                                            )
-                                            and slc in dashboard_.slices
-                                            and _datasource_matches(
-                                                datasource,
-                                                slc.datasource_id,
-                                                slc.datasource_type,
-                                            )
-                                        )
-                                        or
-                                        # Multi-layer chart child access (has parent)
-                                        (
-                                            (
-                                                parent_id := form_data.get(
-                                                    "parent_slice_id"
-                                                )
-                                            )
-                                            and (
-                                                parent_slc := self.session.query(Slice)
-                                                .filter(Slice.id == parent_id)
-                                                .one_or_none()
-                                            )
-                                            and parent_slc in dashboard_.slices
-                                            # Validate child is actually part of parent's config    # noqa: E501
-                                            and self._validate_child_in_parent_multilayer(  # noqa: E501
-                                                child_slice_id=slice_id,
-                                                parent_slice=parent_slc,
-                                            )
-                                            # Bind the request to the child
-                                            # chart's own datasource, mirroring
-                                            # the direct-chart leg above.
-                                            and (
-                                                child_slc := self.session.query(Slice)
-                                                .filter(Slice.id == slice_id)
-                                                .one_or_none()
-                                            )
-                                            and _datasource_matches(
-                                                datasource,
-                                                child_slc.datasource_id,
-                                                child_slc.datasource_type,
-                                            )
-                                        )
-                                    )
-                                )
-                                # D2D or Drill By
-                                or self.has_drill_access(
-                                    form_data, dashboard_, datasource
-                                )
-                            )
-                        )
-                    )
-                    and self.can_access_dashboard(dashboard_)
-                )
-                # Chart-viewer/editor promiscuous mode: bypass datasource
-                # access if the user is a viewer or editor of the chart
-                # and promiscuous mode is enabled.
-                or has_promiscuous_chart_access()
+            if not self.has_datasource_access(
+                datasource, form_data, allow_editorship=allow_editorship
             ):
                 raise SupersetSecurityException(
                     self.get_datasource_access_error_object(datasource)
@@ -6799,7 +7237,12 @@ class SupersetSecurityManager(  # pylint: disable=too-many-public-methods
                     self.get_dashboard_access_error_object(dashboard)
                 )
 
-            if self.is_admin() or self.is_editor(dashboard):
+            if (
+                self.is_admin()
+                or self.is_editor(dashboard)
+                or self.can_view_all_dashboards()
+                or (dashboard.published and self.can_view_all_published_dashboards())
+            ):
                 return
 
             if dashboard.viewers:
@@ -6852,6 +7295,9 @@ class SupersetSecurityManager(  # pylint: disable=too-many-public-methods
 
         if chart:
             if self.is_admin() or self.is_editor(chart):
+                return
+
+            if self.can_view_all_charts() and not self.is_guest_user():
                 return
 
             if chart.viewers:
@@ -7333,6 +7779,22 @@ class SupersetSecurityManager(  # pylint: disable=too-many-public-methods
             claims["datasets"] = datasets
         return self.pyjwt_for_guest_token.encode(claims, secret, algorithm=algo)
 
+    def encode_guest_token(self, token: GuestToken) -> str:
+        """
+        Sign an already-validated guest token payload, unchanged.
+
+        Background jobs (e.g. dashboard screenshots) carry the decoded payload of
+        the guest token that made the request. This turns it back into a token
+        the request loader accepts, with the same claims: same user, resources,
+        RLS rules, issue time and expiry, so the job acts as exactly that guest.
+        """
+        secret = get_conf()["GUEST_TOKEN_JWT_SECRET"]
+        algo = get_conf()["GUEST_TOKEN_JWT_ALGO"]
+        encoded = self.pyjwt_for_guest_token.encode(
+            cast(dict[str, Any], token), secret, algorithm=algo
+        )
+        return encoded.decode() if isinstance(encoded, bytes) else encoded
+
     @staticmethod
     def _get_guest_token_revocation_version() -> int:
         """
@@ -7746,7 +8208,14 @@ class SupersetSecurityManager(  # pylint: disable=too-many-public-methods
             r for r in user.resources if r["type"] == GuestTokenResourceType.DASHBOARD
         ]
 
-        if not dashboard.embedded:
+        # Materialize the lazy-loaded relationship into a plain list once.
+        # Re-reading ``dashboard.embedded`` on each loop iteration below used
+        # to re-touch the ORM-backed collection; under concurrent requests
+        # sharing the same identity-mapped ``dashboard`` instance, a second
+        # lazy load firing mid-iteration could raise "RuntimeError: deque
+        # mutated during iteration" from SQLAlchemy's loader callables.
+        embedded = list(dashboard.embedded)
+        if not embedded:
             return False
 
         # TODO (embedded): remove this check once uuids are rolled out
@@ -7755,7 +8224,7 @@ class SupersetSecurityManager(  # pylint: disable=too-many-public-methods
                 return True
 
         for resource in dashboards:
-            if str(resource["id"]) == str(dashboard.embedded[0].uuid):
+            if str(resource["id"]) == str(embedded[0].uuid):
                 return True
         return False
 

@@ -128,6 +128,8 @@ import {
 } from './notificationMethods';
 import { buildErrorTooltipMessage } from './buildErrorTooltipMessage';
 import { useReportConfiguration } from './hooks/useReportConfiguration';
+import useDashboardFilterLimits from './hooks/useDashboardFilterLimits';
+import ReportTimeRangeFilter from './components/ReportTimeRangeFilter';
 
 const EXECUTOR_TYPE_OPTIONS = [
   { value: 'fixed_user', label: t('Specific user') },
@@ -205,7 +207,8 @@ type AlertFormState = Partial<
 const DEFAULT_WORKING_TIMEOUT = 3600;
 const DEFAULT_CRON_VALUE = '0 0 * * *'; // every day
 const DEFAULT_RETENTION = 90;
-const EMAIL_REGEX = /^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$/;
+const EMAIL_REGEX =
+  /^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9](?:[a-zA-Z0-9-]*[a-zA-Z0-9])?(?:\.[a-zA-Z0-9](?:[a-zA-Z0-9-]*[a-zA-Z0-9])?)*$/;
 
 const DEFAULT_NOTIFICATION_METHODS: NotificationMethodOption[] = [
   NotificationMethodOption.Email,
@@ -596,6 +599,18 @@ const NotificationMethodAdd: FunctionComponent<NotificationMethodAddProps> = ({
   );
 };
 
+/**
+ * Collect every tab id in the tree, depth-first, a parent immediately before
+ * its own sub-tabs.
+ *
+ * A report anchors one screenshot per tab id, and the backend does not expand
+ * a parent anchor into its sub-tabs — an anchored parent renders with its
+ * nested tabs falling back to their first child. So a nested tab missing from
+ * this list is never captured and never delivered.
+ */
+const collectTabValues = (nodes: TabNode[]): string[] =>
+  nodes.flatMap(node => [node.value, ...collectTabValues(node.children ?? [])]);
+
 const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
   addDangerToast,
   onAdd,
@@ -624,6 +639,16 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
 
   const [currentAlert, setCurrentAlert] = useState<AlertFormState | null>();
   const [isHidden, setIsHidden] = useState<boolean>(true);
+  // Inline General errors show only once the user has touched the field, so
+  // a new alert does not open with errors. They read the current values
+  // rather than validationStatus, which only catches up in an effect after
+  // render and would briefly announce a stale "required" error.
+  const [touchedFields, setTouchedFields] = useState<{
+    name?: boolean;
+    editors?: boolean;
+  }>({});
+  const markTouched = (field: 'name' | 'editors') =>
+    setTouchedFields(prev => (prev[field] ? prev : { ...prev, [field]: true }));
 
   const [activeCollapsePanel, setActiveCollapsePanel] = useState<
     string | string[]
@@ -1392,6 +1417,15 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
   );
 
   const dashboard = currentAlert?.dashboard;
+  const {
+    limitsFor: dashboardFilterLimits,
+    retry: retryDashboardFilterLimits,
+  } = useDashboardFilterLimits(
+    filtersEnabled && isReport && dashboard?.value
+      ? Number(dashboard.value)
+      : undefined,
+    currentAlert?.extra?.dashboard,
+  );
   useEffect(() => {
     if (!tabsEnabled && !filtersEnabled) return;
 
@@ -1405,14 +1439,19 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
             all_tabs: allTabs,
             native_filters: nativeFilters,
           }: DashboardTabsResponse = response.json.result;
-          const allTabsWithOrder = tabTree.map(tab => tab.value);
+          const allTabsWithOrder = collectTabValues(tabTree);
+          // select tree only works with string value
+          const allTabsAnchor = JSON.stringify(allTabsWithOrder);
+          // What an "All Tabs" report saved before nested sub-tabs were
+          // collected holds in its anchor: the top-level ids alone. Read
+          // before the synthetic node below joins the tree.
+          const topLevelTabs = tabTree.map(tab => tab.value);
 
           // Only show all tabs when there are more than one tab
           if (allTabsWithOrder.length > 1) {
             tabTree.push({
               title: 'All Tabs',
-              // select tree only works with string value
-              value: JSON.stringify(allTabsWithOrder),
+              value: allTabsAnchor,
             });
           }
 
@@ -1445,11 +1484,29 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
                 );
               }
               if (Array.isArray(parsedAnchor)) {
-                // Check if all elements in parsedAnchor list are in allTabs
-                const isValidSubset =
-                  allTabs && parsedAnchor.every(tab => tab in allTabs);
-                if (!isValidSubset) {
-                  updateAnchorState(undefined);
+                // An "All Tabs" report saved before nested sub-tabs were
+                // collected still names real tabs, so it passes the subset
+                // check below while matching no option in the tree: the
+                // picker would show a raw value and re-saving would keep the
+                // nested tabs out. Carry it over to the expanded list.
+                // The length guard matters twice over: it keeps this a no-op
+                // for a dashboard with no nested tabs, where the two lists
+                // are already equal, and it stops the rewrite from matching
+                // its own result, which would re-trigger this effect for as
+                // long as the modal stayed open.
+                const isLegacyAllTabs =
+                  allTabsWithOrder.length > topLevelTabs.length &&
+                  parsedAnchor.length === topLevelTabs.length &&
+                  parsedAnchor.every((tab, i) => tab === topLevelTabs[i]);
+                if (isLegacyAllTabs) {
+                  updateAnchorState(allTabsAnchor);
+                } else {
+                  // Check if all elements in parsedAnchor list are in allTabs
+                  const isValidSubset =
+                    allTabs && parsedAnchor.every(tab => tab in allTabs);
+                  if (!isValidSubset) {
+                    updateAnchorState(undefined);
+                  }
                 }
               } else {
                 throw new Error('Parsed value is not an array');
@@ -1632,6 +1689,7 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
     updateAlertState(name, parsedValue);
 
     if (name === 'name') {
+      markTouched('name');
       updateEmailSubject();
     }
   };
@@ -1689,6 +1747,7 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
   };
 
   const onEditorsChange = (value: SubjectPickerValue[]) => {
+    markTouched('editors');
     updateAlertState('editors', value || []);
   };
 
@@ -2094,8 +2153,15 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
     let mode = 'multiple';
     if (filterType === 'filter_time') {
       return (
-        <DateFilterComponent
-          name="time_range"
+        <ReportTimeRangeFilter
+          DateFilterComponent={DateFilterComponent}
+          filterId={filter.nativeFilterId ?? `time_range-${idx}`}
+          limits={dashboardFilterLimits(
+            Object.values(tabNativeFilters)
+              .flatMap(filters => filters ?? [])
+              .find(({ id }) => id === filter.nativeFilterId)?.chartsInScope,
+          )}
+          onRetry={retryDashboardFilterLimits}
           onChange={timeRange => {
             setNativeFilterData(
               nativeFilterData.map((f: any) =>
@@ -2467,6 +2533,7 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
   // Show/hide
   if (isHidden && show) {
     setIsHidden(false);
+    setTouchedFields({});
   }
 
   const getTitleText = () => {
@@ -2561,6 +2628,15 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
                   <ModalFormField
                     label={isReport ? t('Report name') : t('Alert name')}
                     required
+                    error={
+                      currentAlert &&
+                      touchedFields.name &&
+                      !currentAlert.name?.length
+                        ? isReport
+                          ? t('Report name is required')
+                          : t('Alert name is required')
+                        : undefined
+                    }
                   >
                     <Input
                       name="name"
@@ -2571,9 +2647,20 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
                       }
                       value={currentAlert ? currentAlert.name : ''}
                       onChange={onInputChange}
+                      onBlur={() => markTouched('name')}
                     />
                   </ModalFormField>
-                  <ModalFormField label={t('Editors')} required>
+                  <ModalFormField
+                    label={t('Editors')}
+                    required
+                    error={
+                      currentAlert &&
+                      touchedFields.editors &&
+                      !currentAlert.editors?.length
+                        ? t('At least one editor is required')
+                        : undefined
+                    }
+                  >
                     <SubjectPicker
                       relatedUrl="/api/v1/report/related/editors"
                       ariaLabel={t('Editors')}

@@ -17,6 +17,9 @@
  * under the License.
  */
 import { useMemo } from 'react';
+// `.f16 .flag.<code>` sprite classes used below; bundled here so the picker
+// does not rely on Flask-AppBuilder's static folder.
+import 'world-flags-sprite/stylesheets/flags16.css';
 import { MenuItem } from '@superset-ui/core/components/Menu';
 import { t } from '@apache-superset/core/translation';
 import { styled } from '@apache-superset/core/theme';
