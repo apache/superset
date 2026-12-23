@@ -681,7 +681,11 @@ class EchartsChrome(BaseModel):
         le=90,
         alias="xAxisRotate",
         title="X axis label rotation (°)",
-        description="0 leaves the axis's own `axisLabel.rotate` (or none) untouched.",
+        description=(
+            "0 keeps the axis's own `axisLabel.rotate`; without one, Canvas may "
+            "wrap, rotate or truncate category labels to fit. A non-zero value "
+            "sets the rotation and turns that automatic layout off."
+        ),
     )
     x_axis_format: str = Field(
         default="",
@@ -704,7 +708,11 @@ class EchartsChrome(BaseModel):
         le=90,
         alias="yAxisRotate",
         title="Y axis label rotation (°)",
-        description="0 leaves the axis's own `axisLabel.rotate` (or none) untouched.",
+        description=(
+            "0 keeps the axis's own `axisLabel.rotate`; without one, Canvas may "
+            "wrap, rotate or truncate category labels to fit. A non-zero value "
+            "sets the rotation and turns that automatic layout off."
+        ),
     )
     y_axis_format: str = Field(
         default="",
