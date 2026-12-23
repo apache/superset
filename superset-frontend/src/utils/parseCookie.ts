@@ -24,6 +24,14 @@ export default function parseCookie(cookie = document.cookie): CookieMap {
     cookie
       .split('; ')
       .filter(x => x)
-      .map(x => x.split('=')),
+      .map(x => {
+        // Only the first equals sign separates the name from the value.
+        // Cookie values can contain equals signs of their own, for example
+        // base64 padding, and splitting on every one truncates them.
+        const separatorIndex = x.indexOf('=');
+        return separatorIndex === -1
+          ? [x, '']
+          : [x.slice(0, separatorIndex), x.slice(separatorIndex + 1)];
+      }),
   );
 }
