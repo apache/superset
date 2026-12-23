@@ -106,7 +106,7 @@ def test_update_validate_does_not_mutate_state(mocker: MockerFixture) -> None:
     assert command._properties == submitted  # noqa: SLF001
     assert not hasattr(command, "_model")
 
-    UpdateCanvasCommand.run.__wrapped__(command)  # noqa: SLF001
+    UpdateCanvasCommand._update.__wrapped__(command)  # noqa: SLF001
     assert dao.update.call_args.args[1]["editors"] == [model.id]
     assert submitted == {"title": "Renamed"}
 
