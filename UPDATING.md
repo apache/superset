@@ -38,6 +38,9 @@ assists people when migrating to a new version.
   No schema migration or currency default is added.
   `preview_widget` returns non-blocking warnings for duplicate dollar affixes
   without rewriting templates.
+  A changed template that calls a helper other than `formatNumber`,
+  `formatDate`, `default` and the Handlebars built-ins is rejected as well: it
+  drew `Missing helper: "…"` in place of the value.
 - [47805](https://github.com/apache/superset/pull/47805): An overwrite import
   that changes a database's OAuth2 endpoints (authorization request, token
   request or redirect URI) while leaving the client secret masked is now

@@ -499,3 +499,64 @@ def test_an_unchanged_template_that_moved_is_still_grandfathered() -> None:
     assert [error["loc"] for error in errors] == [
         ["echartsOptions", "series", "0", "label", "formatter", "$template"]
     ]
+
+
+def axis_props(template: str) -> dict[str, Any]:
+    """A bar chart whose value axis formats its labels with ``template``."""
+    props = chart_props("{{value}}")
+    props["echartsOptions"]["yAxis"] = {
+        "type": "value",
+        "axisLabel": {"formatter": {"$template": template}},
+    }
+    return props
+
+
+AXIS_TEMPLATE = ["echartsOptions", "yAxis", "axisLabel", "formatter", "$template"]
+
+
+@pytest.mark.parametrize(
+    "source,helper",
+    [
+        # Drew 'Missing helper: "divide"' on the axis instead of $K values.
+        ("${{formatNumber (divide value 1000) ',.0f'}}K", "divide"),
+        ("{{formatNumber (multiply value 100) '.1f'}}%", "multiply"),
+        ("{{upper name}}", "upper"),
+        ("{{#ifEquals value 1}}one{{/ifEquals}}", "ifEquals"),
+        ("{{shout name=true}}", "shout"),
+    ],
+)
+def test_an_unknown_template_helper_is_refused(source: str, helper: str) -> None:
+    """A helper the renderer does not have would draw its error, not the value."""
+    errors = registry["echarts"].validate_control_values(axis_props(source))
+    assert [error["loc"] for error in errors] == [AXIS_TEMPLATE]
+    assert f"'{helper}'" in errors[0]["message"]
+    assert "formatNumber" in errors[0]["message"]
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "{{#each items}}{{seriesName}}: {{value}}\n{{/each}}",
+        "{{#if value}}yes{{else}}no{{/if}}",
+        "{{#if value}}a{{else if name}}b{{/if}}",
+        "{{#unless value}}-{{/unless}}",
+        "{{#with data}}{{name}}{{/with}}",
+        "{{lookup items 0}}",
+        "{{missingField}}",
+        "{{default (lookup data 'label') name}}",
+        "{{this}} {{@index}} {{../name}}",
+    ],
+)
+def test_handlebars_builtins_and_field_reads_are_not_unknown_helpers(
+    source: str,
+) -> None:
+    assert registry["echarts"].validate_control_values(axis_props(source)) == []
+
+
+def test_a_saved_unknown_helper_is_kept_until_its_template_changes() -> None:
+    saved = axis_props("${{formatNumber (divide value 1000) ',.0f'}}K")
+    renamed = {**saved, "chrome": {"titleText": "Revenue"}}
+    assert (
+        registry["echarts"].validate_control_values(renamed, previous_values=saved)
+        == []
+    )

@@ -52,6 +52,12 @@ TOKEN = re.compile(r"\"(?:\\.|[^\"\\])*\"|'(?:\\.|[^'\\])*'|[()]|[^\s()\"']+")
 MARKDOWN_FORMAT = re.compile(r"\{\{([^{}]*)\}\}")
 MARKDOWN_FIELD = re.compile(r"[^|#/\s]+")
 MISSING = object()
+# Registered by src/features/canvas/echarts/template.ts, beside the Handlebars
+# built-ins. Any other helper given arguments renders as its error message.
+TEMPLATE_HELPERS = frozenset({"formatNumber", "formatDate", "default"})
+BUILTIN_HELPERS = frozenset({"if", "unless", "each", "with", "lookup", "log"})
+HELPER_NAME = re.compile(r"[A-Za-z_][\w-]*")
+NAMED_ARGUMENT = re.compile(r"[^=\s]+=")
 
 
 def format_rules_apply(info: ValidationInfo) -> bool:
@@ -187,6 +193,80 @@ def format_arguments(source: str) -> Iterator[FormatArgument]:
             yield FormatArgument(token, literal, start)
 
 
+@dataclass(frozen=True)
+class HelperCall:
+    """A helper invocation: a mustache or subexpression that passes arguments."""
+
+    name: str
+    params: int
+    named: tuple[str, ...]
+    start: int
+
+
+def _calls(tokens: list[str], start: int) -> Iterator[HelperCall]:
+    """The calls in one expression's tokens, without recursing on nesting."""
+    # Each open call: its name, positional argument count and named arguments.
+    stack: list[tuple[str, list[int], list[str]]] = [(tokens[0], [0], [])]
+    value_follows = False
+    cursor = 1
+    while cursor < len(tokens):
+        part = tokens[cursor]
+        cursor += 1
+        if part == "(":
+            if cursor < len(tokens) and tokens[cursor] not in {"(", ")"}:
+                if not value_follows:
+                    stack[-1][1][0] += 1
+                stack.append((tokens[cursor], [0], []))
+                cursor += 1
+            value_follows = False
+        elif part == ")":
+            if len(stack) > 1:
+                name, params, named = stack.pop()
+                yield HelperCall(name, params[0], tuple(named), start)
+            value_follows = False
+        elif value_follows:
+            value_follows = False
+        elif part[:1] not in {"'", '"'} and (key := NAMED_ARGUMENT.match(part)):
+            stack[-1][2].append(key[0][:-1])
+            # ``key="text"`` and ``key=(sub)`` split into two tokens.
+            value_follows = part == key[0]
+        else:
+            stack[-1][1][0] += 1
+    while stack:
+        name, params, named = stack.pop()
+        yield HelperCall(name, params[0], tuple(named), start)
+
+
+def helper_calls(source: str) -> Iterator[HelperCall]:
+    """Every call a template makes, nested subexpressions included."""
+    for start, body in template_expressions(source):
+        tokens = TOKEN.findall(body.strip().strip("~"))
+        if tokens[:1] == ["else"]:
+            tokens = tokens[1:]
+        if not tokens or tokens[0][:1] in {"/", ">", "*"}:
+            continue
+        if tokens[0][:1] in {"#", "^", "&"}:
+            tokens = [tokens[0][1:], *tokens[1:]] if tokens[0][1:] else tokens[1:]
+        if not tokens or tokens[0] in {"(", ")"}:
+            continue
+        yield from _calls(tokens, start)
+
+
+def unknown_helpers(source: str) -> list[str]:
+    """Helpers a template calls with arguments that the renderer does not have."""
+    names: list[str] = []
+    for call in helper_calls(source):
+        if (
+            (call.params or call.named)
+            and call.name != "this"
+            and HELPER_NAME.fullmatch(call.name)
+            and call.name not in TEMPLATE_HELPERS | BUILTIN_HELPERS
+            and call.name not in names
+        ):
+            names.append(call.name)
+    return names
+
+
 def template_strings(
     value: object, path: tuple[str | int, ...] = ()
 ) -> Iterator[tuple[tuple[str | int, ...], str]]:
@@ -210,7 +290,8 @@ def _error(path: tuple[str | int, ...], message: str) -> InitErrorDetails:
 def validate_template_formats(
     value: str | dict[str, Any], previous: object = MISSING
 ) -> None:
-    """Reject malformed literal number formats and constant date-helper formats."""
+    """Reject unknown helpers, malformed literal number formats and constant
+    date-helper formats."""
     templates = [((), value)] if isinstance(value, str) else template_strings(value)
     old: dict[tuple[str | int, ...], object] = (
         {(): previous}
@@ -223,6 +304,17 @@ def validate_template_formats(
     for path, source in templates:
         if source in unchanged:
             continue
+        for name in unknown_helpers(source):
+            errors.append(
+                _error(
+                    path,
+                    f"Unknown template helper {name!r}: a template can call "
+                    "formatNumber, formatDate and default, and the Handlebars "
+                    "built-ins (if, unless, each, with, lookup). Any other "
+                    "helper draws its error instead of the value. To scale a "
+                    "number, use a d3 format such as '$,.3s' ($1.23M).",
+                )
+            )
         for argument in format_arguments(source):
             spec = argument.format
             if argument.helper == "formatNumber" and not is_valid_d3_format(spec):

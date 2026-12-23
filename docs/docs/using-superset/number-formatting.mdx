@@ -129,6 +129,13 @@ argument must contain a `%` directive or a registered name (`smart_date`,
 the default, `smart_date`, as omitting the format does. Put constant text outside
 the helper. Native ECharts time templates such as `{MMM} {yyyy}` are unchanged.
 
+Templates can call `formatNumber`, `formatDate` and `default`, and the
+Handlebars built-ins (`if`, `unless`, `each`, `with`, `lookup`). A new or
+changed template that calls any other helper is rejected, because it would draw
+the helper's error (`Missing helper: "divide"`) in place of the value. To show
+thousands or millions, use a d3 format that scales, such as
+`{{formatNumber value "$,.3s"}}` for `$1.23M`.
+
 `preview_widget` warns when a literal dollar immediately precedes a helper that
 already adds currency, for example `${{formatNumber value "$,.2s"}}`. Use
 `{{formatNumber value "$,.2s"}}` instead. These warnings do not rewrite templates
