@@ -68,6 +68,9 @@ class SerializedQuery(TypedDict):
     # (``QueryContext.limit_slice_id`` / ``limit_dashboard_id``).
     limit_slice_id: NotRequired[int]
     limit_dashboard_id: NotRequired[int]
+    # Whether any query of the chart has a base axis column: a rebuild sees one
+    # query only, and must scope the time range as the whole chart did.
+    chart_has_base_axis: NotRequired[bool]
 
 
 def _preserve_null_row_limit(
@@ -120,6 +123,8 @@ def serialize_query(
             payload["limit_slice_id"] = query_context.limit_slice_id
         if query_context.limit_dashboard_id is not None:
             payload["limit_dashboard_id"] = query_context.limit_dashboard_id
+    if query_context.chart_has_base_axis is not None:
+        payload["chart_has_base_axis"] = query_context.chart_has_base_axis
     if dashboard_id is not None:
         payload["dashboard_id"] = dashboard_id
     return payload
@@ -149,6 +154,7 @@ def load_serialized_query(payload: SerializedQuery) -> "QueryContext":
         force_nonce=payload.get("force_nonce"),
         custom_cache_timeout=payload["custom_cache_timeout"],
         preserve_null_row_limit=bool(payload.get("preserve_null_row_limit")),
+        chart_has_base_axis=payload.get("chart_has_base_axis"),
     )
     query_context.limit_slice_id = payload.get("limit_slice_id")
     query_context.limit_dashboard_id = payload.get("limit_dashboard_id")

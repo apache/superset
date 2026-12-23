@@ -4578,6 +4578,9 @@ def _time_scope_request_body() -> dict[str, Any]:
         "datasource": {"id": 1, "type": "table"},
         "queries": [
             {
+                "columns": [
+                    {"columnType": "BASE_AXIS", "sqlExpression": "ds", "label": "ds"}
+                ],
                 "filters": [
                     {"col": "ds", "op": "TEMPORAL_RANGE", "val": "No filter"},
                     {
@@ -4640,6 +4643,7 @@ def _samples_g_form_data() -> dict[str, Any]:
         "datasource": body["datasource"],
         "queries": [{**body["queries"][0], "columns": [], "metrics": []}],
         "form_data": body["form_data"],
+        "result_type": "drill_detail",
     }
 
 

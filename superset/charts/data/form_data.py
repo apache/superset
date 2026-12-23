@@ -81,6 +81,7 @@ def set_query_context_form_data(
                 for query in query_context.queries
             ],
             "form_data": form_data,
+            "result_type": getattr(query_context, "result_type", None),
         }
     )
 

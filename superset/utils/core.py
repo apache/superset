@@ -1263,6 +1263,7 @@ def _time_range_target_filters(  # pylint: disable=too-many-arguments
     datasource: Any,
     chart_form_data: dict[str, Any] | None,
     append_adhoc_filters: list[AdhocFilterClause] | None = None,
+    x_axis_scoped: bool = True,
 ) -> tuple[list[AdhocFilterClause], AdhocFilterClause | None, bool, list[str]]:
     """Return the temporal adhoc filters a time range applies to.
 
@@ -1274,6 +1275,8 @@ def _time_range_target_filters(  # pylint: disable=too-many-arguments
     :param chart_form_data: the chart's form data when ``form_data`` is a
         query of a chart data request, which lacks the x-axis
     :param append_adhoc_filters: the dashboard's adhoc filters appended as extra
+    :param x_axis_scoped: whether the form data ``x_axis`` scopes the range (see
+        ``chart_scopes_x_axis``); when not, it is ignored, as in the factory
     :returns: the targets, the time filter an override re-subjects, whether
         the targets are scoped (otherwise every target is re-subjected), and the
         columns the factory adds a filter on (see ``select_time_range_filters``)
@@ -1308,6 +1311,12 @@ def _time_range_target_filters(  # pylint: disable=too-many-arguments
             *(chart_adhoc_filters if isinstance(chart_adhoc_filters, list) else []),
         ],
     }
+    if not x_axis_scoped:
+        chart = {
+            key: value
+            for key, value in chart.items()
+            if key not in ("x_axis", "x_axis_time_filter_declined")
+        }
     time_column: object = (
         granularity_sqla_override
         or form_data.get("granularity_sqla")
@@ -1366,6 +1375,7 @@ def merge_extra_form_data(  # noqa: C901
     datasource: Any = None,
     chart_form_data: dict[str, Any] | None = None,
     insert_filters: bool = False,
+    x_axis_scoped: bool = True,
 ) -> list[AdhocFilterClause]:
     """
     Merge extra form data (appends and overrides) into the main payload
@@ -1374,6 +1384,8 @@ def merge_extra_form_data(  # noqa: C901
     With the ``datasource``, a time range and a Time Column override apply to
     the chart's time filters only, as in the query context factory.
 
+    :param x_axis_scoped: whether the chart's form data ``x_axis`` scopes the
+        range, from ``chart_scopes_x_axis`` over a chart data request's queries
     :param insert_filters: also add the filters the query context factory adds
         (a temporal x-axis's, the main datetime column's), as the time macros
         need: ``remove_filter`` then keeps them out of the outer query
@@ -1463,6 +1475,7 @@ def merge_extra_form_data(  # noqa: C901
             datasource,
             chart_form_data,
             append_adhoc_filters,
+            x_axis_scoped,
         )
         if temporal_filters or insert_filters
         else ([], None, datasource is not None, [])
@@ -1503,6 +1516,7 @@ def merge_extra_filters(  # noqa: C901
     datasource: Any = None,
     chart_form_data: dict[str, Any] | None = None,
     insert_filters: bool = False,
+    x_axis_scoped: bool = True,
 ) -> None:
     # extra_filters are temporary/contextual filters (using the legacy constructs)
     # that are external to the slice definition. We use those for dynamic
@@ -1511,7 +1525,9 @@ def merge_extra_filters(  # noqa: C901
     form_data.setdefault("applied_time_extras", {})
     adhoc_filters = form_data.get("adhoc_filters", [])
     form_data["adhoc_filters"] = adhoc_filters
-    merge_extra_form_data(form_data, datasource, chart_form_data, insert_filters)
+    merge_extra_form_data(
+        form_data, datasource, chart_form_data, insert_filters, x_axis_scoped
+    )
     if "extra_filters" in form_data:
         # __form and __to are special extra_filters that target time
         # boundaries. The rest of extra_filters are simple
@@ -1631,6 +1647,29 @@ def is_base_axis(column: Column) -> bool:
 
 def get_base_axis_columns(columns: list[Column] | None) -> list[Column]:
     return [column for column in columns or [] if is_base_axis(column)]
+
+
+def chart_scopes_x_axis(
+    queries: Iterable[object] | None, drill_detail: bool = False
+) -> bool:
+    """Return whether a chart's form data ``x_axis`` scopes its time range.
+
+    It does for a chart with a base axis column in any of its queries, or for
+    Drill to Detail, whose query drops the chart's columns but bounds what the
+    chart bounds. A chart without one, such as a table whose form data still
+    carries an ``x_axis`` from another chart type, gets no filter on that
+    column. The query context factory and the time macros both read this.
+
+    :param queries: the chart's queries: dicts with ``columns``, or query objects
+    """
+    return drill_detail or any(
+        get_base_axis_columns(
+            query.get("columns")
+            if isinstance(query, dict)
+            else getattr(query, "columns", None)
+        )
+        for query in queries or []
+    )
 
 
 def get_non_base_axis_columns(columns: list[Column] | None) -> list[Column]:

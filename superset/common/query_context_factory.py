@@ -45,9 +45,9 @@ from superset.models.slice import Slice
 from superset.security.manager import STOCK_RAISE_FOR_ACCESS
 from superset.superset_typing import Column
 from superset.utils.core import (
+    chart_scopes_x_axis,
     DatasourceDict,
     DatasourceType,
-    get_base_axis_columns,
     is_adhoc_column,
     QueryObjectFilterClause,
 )
@@ -101,8 +101,14 @@ class QueryContextFactory:  # pylint: disable=too-few-public-methods
         custom_cache_timeout: int | None = None,
         preserve_null_row_limit: bool = False,
         drill_detail: bool = False,
+        chart_has_base_axis: bool | None = None,
     ) -> QueryContext:
         """Create the query context of a chart data request.
+
+        :param chart_has_base_axis: whether any query of the chart has a base
+            axis column, when decided over all its queries (a rebuild of a
+            single serialized query cannot see the others); read from
+            ``queries`` when omitted
 
         :param drill_detail: the queries are a Drill to Detail request's, as
             with ``result_type`` ``DRILL_DETAIL``; its row count runs as a
@@ -187,9 +193,10 @@ class QueryContextFactory:  # pylint: disable=too-few-public-methods
         ]
         # Decided once for the chart: its queries share one time scope even
         # when only some carry the base axis column.
-        chart_has_base_axis = any(
-            get_base_axis_columns(getattr(query_object, "columns", None))
-            for query_object in query_objects
+        chart_has_base_axis = (
+            chart_has_base_axis
+            if chart_has_base_axis is not None
+            else chart_scopes_x_axis(query_objects)
         )
         queries_ = [
             self._process_query_object(
@@ -214,7 +221,7 @@ class QueryContextFactory:  # pylint: disable=too-few-public-methods
             "result_type": result_type,
             "result_format": result_format,
         }
-        return QueryContext(
+        query_context = QueryContext(
             datasource=datasource_model_instance,
             queries=queries_,
             slice_=slice_,
@@ -227,6 +234,8 @@ class QueryContextFactory:  # pylint: disable=too-few-public-methods
             custom_cache_timeout=custom_cache_timeout,
             cache_values=cache_values,
         )
+        query_context.chart_has_base_axis = chart_has_base_axis
+        return query_context
 
     def _convert_to_model(self, datasource: DatasourceDict) -> Explorable:
         return DatasourceDAO.get_datasource(
@@ -628,9 +637,7 @@ class QueryContextFactory:  # pylint: disable=too-few-public-methods
             return
         form_data = form_data or {}
         if chart_has_base_axis is None:
-            chart_has_base_axis = bool(
-                get_base_axis_columns(getattr(query_object, "columns", None))
-            )
+            chart_has_base_axis = chart_scopes_x_axis([query_object])
         if not drill_detail and not chart_has_base_axis:
             form_data = {
                 key: value
