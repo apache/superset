@@ -24,7 +24,10 @@ import {
   render as baseRender,
   screen,
 } from 'spec/helpers/testing-library';
-import CanvasGridSurface, { stepsAside } from './CanvasGridSurface';
+import CanvasGridSurface, {
+  crossGridSpans,
+  stepsAside,
+} from './CanvasGridSurface';
 import { CanvasWidgetChromeContext } from './widgetChrome';
 import { CanvasDragProvider, useCanvasDrag } from './useCanvasDrag';
 import {
@@ -2411,4 +2414,65 @@ test('a grid publishes the row a container keeps for its own chrome', () => {
   expect(
     getComputedStyle(grid).getPropertyValue('--canvas-chrome-rows').trim(),
   ).toBe('56px');
+});
+
+test('a widget dropped into a stacked grid fills one of its rows', () => {
+  const placement = { col: 3, row: 2, colSpan: 6, rowSpan: 4 };
+  expect(
+    crossGridSpans(
+      placement,
+      { stacked: false, gap: 16, rowUnit: 40, rowSpan: 4 },
+      { stacked: true, columns: 24, gap: 16, rowUnit: 56 },
+      { defaultColSpan: 6, defaultRowSpan: 4 },
+    ),
+  ).toEqual({ col: 1, row: 2, colSpan: 24, rowSpan: 1 });
+});
+
+test('a widget dragged out of a stacked grid takes its natural size back', () => {
+  const placement = { col: 20, row: 5, colSpan: 24, rowSpan: 1 };
+  expect(
+    crossGridSpans(
+      placement,
+      { stacked: true, gap: 16, rowUnit: 56, rowSpan: 1 },
+      { stacked: false, columns: 24, gap: 16, rowUnit: 40 },
+      { defaultColSpan: 6, defaultRowSpan: 4 },
+    ),
+  ).toEqual({ col: 19, row: 5, colSpan: 6, rowSpan: 4 });
+});
+
+test('without a natural size a widget keeps its height in pixels across row units', () => {
+  const placement = { col: 1, row: 1, colSpan: 24, rowSpan: 2 };
+  // Two 56px rows and a gap are 128px: three 40px rows with gaps hold them.
+  expect(
+    crossGridSpans(
+      placement,
+      { stacked: true, gap: 16, rowUnit: 56, rowSpan: 2 },
+      { stacked: false, columns: 24, gap: 16, rowUnit: 40 },
+    ),
+  ).toEqual({ col: 1, row: 1, colSpan: 24, rowSpan: 3 });
+});
+
+test("a widget's pixel height across row units stays within its span limits", () => {
+  const placement = { col: 1, row: 1, colSpan: 24, rowSpan: 6 };
+  // Six 56px rows would be eight 40px rows, past the widget's maximum.
+  expect(
+    crossGridSpans(
+      placement,
+      { stacked: true, gap: 16, rowUnit: 56, rowSpan: 6 },
+      { stacked: false, columns: 24, gap: 16, rowUnit: 40 },
+      { maxRowSpan: 5, maxColSpan: 12 },
+    ),
+  ).toEqual({ col: 1, row: 1, colSpan: 12, rowSpan: 5 });
+});
+
+test('a move between like grids leaves the placement alone', () => {
+  const placement = { col: 2, row: 3, colSpan: 6, rowSpan: 4 };
+  expect(
+    crossGridSpans(
+      placement,
+      { stacked: false, gap: 16, rowUnit: 40, rowSpan: 4 },
+      { stacked: false, columns: 24, gap: 16, rowUnit: 40 },
+      { defaultColSpan: 8, defaultRowSpan: 8 },
+    ),
+  ).toBe(placement);
 });
