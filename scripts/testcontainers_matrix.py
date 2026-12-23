@@ -26,8 +26,13 @@ engine no suite imports (Snowflake, Druid, ...) or to the README runs none.
 The suites also load the app, so a spec module that code under ``superset/``
 outside the spec package imports as it is loaded (``exceptions.py``, and
 today ``databricks.py``, ``gsheets.py`` and ``lib.py``) runs everything too.
-Imports inside a function or under ``TYPE_CHECKING`` don't count there, and
-neither do the spec modules those specs import in turn.
+Imports inside a function or under ``if TYPE_CHECKING:`` don't count there.
+Neither do the spec modules those specs import in turn, although the app
+loads them as well: ``databricks.py`` imports ``hive.py``, which imports
+``presto.py``, so following the chain would make a ``presto.py`` change a
+full run and leave little to narrow. A change to ``hive.py`` or
+``presto.py`` that breaks the app's load is caught the way any other spec's
+is (next paragraph).
 
 Only ``import`` statements are followed. At run time the suites also load
 every engine spec module through ``load_engine_specs()``, which this cannot
@@ -49,7 +54,8 @@ Reads the full matrix (JSON list of ``{"dialect": ...}`` entries) from
 ``--changed-files``. Prints the JSON list of entries to run.
 
 Only the standard library is used, and PR code is parsed with ``ast``,
-never imported or run.
+never imported or run. The workflow prints what this writes to stderr in the
+step log, so file names and error text are escaped first (``log_safe``).
 """
 
 from __future__ import annotations
@@ -115,7 +121,9 @@ def followed(name: str) -> str | None:
 
 def on_load(tree: ast.Module) -> list[ast.AST]:
     """The nodes that run when the module is imported: not the body of a
-    function, and not an ``if TYPE_CHECKING:`` block."""
+    function, and not an ``if TYPE_CHECKING:`` block. Only that plain form
+    (or ``typing.TYPE_CHECKING``) is skipped: any other condition, such as
+    ``if not TYPE_CHECKING:``, has both branches followed."""
     nodes: list[ast.AST] = []
     stack: list[ast.AST] = [tree]
     while stack:
@@ -123,7 +131,10 @@ def on_load(tree: ast.Module) -> list[ast.AST]:
         nodes.append(node)
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)):
             continue
-        if isinstance(node, ast.If) and "TYPE_CHECKING" in ast.unparse(node.test):
+        if isinstance(node, ast.If) and ast.unparse(node.test) in (
+            "TYPE_CHECKING",
+            "typing.TYPE_CHECKING",
+        ):
             stack.extend(node.orelse)
             continue
         stack.extend(ast.iter_child_nodes(node))
@@ -248,6 +259,15 @@ def select(
     return selected, f"dialects whose tests load a changed file: {names}"
 
 
+def log_safe(text: object) -> str:
+    """Text for one line of the step log. A file name can hold a newline, and
+    a log line that starts with ``::`` (or holds the older ``##[`` form) is
+    read as a workflow command, so control and non-ASCII characters are
+    backslash-escaped and ``##[`` is broken up."""
+    escaped = str(text).encode("unicode_escape").decode("ascii")
+    return escaped.replace("##[", "#\\x23[")
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--changed-files", required=True)
@@ -260,7 +280,10 @@ def main(argv: list[str] | None = None) -> int:
             raise ValueError("FULL_MATRIX is not a JSON list")
     except (KeyError, ValueError) as error:
         # Nothing to fall back to here: the caller runs its own full matrix.
-        print(f"::warning::No usable FULL_MATRIX: {error!r}", file=sys.stderr)
+        print(
+            f"::warning::No usable FULL_MATRIX: {log_safe(repr(error))}",
+            file=sys.stderr,
+        )
         return 1
     try:
         changed = [
@@ -272,9 +295,9 @@ def main(argv: list[str] | None = None) -> int:
             raise ValueError("no changed files listed")
         selected, reason = select(matrix, changed, Path(args.root))
     except Exception as error:  # any failure runs everything
-        print(f"::warning::Running the full matrix: {error}", file=sys.stderr)
+        print(f"::warning::Running the full matrix: {log_safe(error)}", file=sys.stderr)
         selected, reason = matrix, f"full matrix: selector failed ({error})"
-    print(reason, file=sys.stderr)
+    print(log_safe(reason), file=sys.stderr)
     print(json.dumps(selected, separators=(",", ":")))
     return 0
 

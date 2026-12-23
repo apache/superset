@@ -344,6 +344,80 @@ def test_app_imports_that_do_not_run_on_load_are_not_followed(repo: Path) -> Non
     assert _dialects(repo, "superset/db_engine_specs/databricks.py") == []
 
 
+def test_other_type_checking_conditions_are_followed(repo: Path) -> None:
+    """Only a plain ``if TYPE_CHECKING:`` is skipped. ``if not TYPE_CHECKING:``
+    runs on load, so its imports count."""
+    _write(
+        repo,
+        "superset/models/helpers.py",
+        "import typing\n"
+        "from typing import TYPE_CHECKING\n"
+        "if typing.TYPE_CHECKING:\n"
+        "    from superset.db_engine_specs.presto import Spec\n"
+        "if not TYPE_CHECKING:\n"
+        "    from superset.db_engine_specs.databricks import Spec\n",
+    )
+    assert _dialects(repo, "superset/db_engine_specs/databricks.py") == ALL
+    assert _dialects(repo, "superset/db_engine_specs/presto.py") == ["trino"]
+
+
+HOSTILE_NAME = "superset/x\n::error::injected ##[error]injected.py"
+
+
+def _stderr_of_main(
+    repo: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    changed: str,
+) -> str:
+    listing = tmp_path / "changed.txt"
+    listing.write_text(changed)
+    monkeypatch.setenv("FULL_MATRIX", json.dumps(MATRIX))
+    testcontainers_matrix.main(["--changed-files", str(listing), "--root", str(repo)])
+    captured = capsys.readouterr()
+    assert json.loads(captured.out) == MATRIX
+    return captured.err
+
+
+def test_file_name_with_a_newline_stays_on_the_reason_line(
+    repo: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """The workflow prints the reason to the step log, where a line starting
+    with ``::`` is a workflow command. The importing file's name comes from
+    disk, not from git, so nothing has quoted it."""
+    _write(repo, HOSTILE_NAME, "import superset.db_engine_specs.exceptions\n")
+    err = _stderr_of_main(
+        repo, tmp_path, monkeypatch, capsys, "superset/db_engine_specs/exceptions.py\n"
+    )
+    assert err.splitlines() == [
+        "full matrix: superset/x\\n::error::injected #\\x23[error]injected.py "
+        "imports superset.db_engine_specs.exceptions"
+    ]
+
+
+def test_file_name_with_a_newline_stays_on_the_warning_line(
+    repo: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """A syntax error names the file it is in."""
+    _write(repo, HOSTILE_NAME, "def broken(:\n")
+    err = _stderr_of_main(
+        repo, tmp_path, monkeypatch, capsys, "superset/db_engine_specs/exceptions.py\n"
+    )
+    warning, reason = err.splitlines()
+    assert warning.startswith("::warning::Running the full matrix: ")
+    assert reason.startswith("full matrix: selector failed (")
+    for line in (warning, reason):
+        assert "x\\n::error::injected #\\x23[error]injected.py" in line
+        assert "##[" not in line
+
+
 def test_exceptions_module_runs_every_dialect_in_this_repository() -> None:
     root = Path(__file__).resolve().parents[3]
     matrix: list[dict[str, object]] = [
