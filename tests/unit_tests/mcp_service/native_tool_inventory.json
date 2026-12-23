@@ -1386,10 +1386,10 @@
       "compact_description_chars": 146,
       "description_chars": 1567,
       "entry_bytes": {
-        "structured": 15480,
-        "text_only": 13149
+        "structured": 15787,
+        "text_only": 13456
       },
-      "input_schema_bytes": 11262,
+      "input_schema_bytes": 11569,
       "output_schema_bytes": 2315
     },
     "move_dashboard_component": {
@@ -1683,12 +1683,12 @@
   },
   "totals": {
     "catalog_bytes": {
-      "structured": 711280,
-      "text_only": 294681
+      "structured": 711587,
+      "text_only": 294988
     },
     "compact_catalog_bytes": {
-      "structured": 636167,
-      "text_only": 219568
+      "structured": 636474,
+      "text_only": 219875
     },
     "largest_entry": {
       "structured": {
@@ -1696,7 +1696,7 @@
         "name": "update_chart"
       },
       "text_only": {
-        "bytes": 13149,
+        "bytes": 13456,
         "name": "manage_native_filters"
       }
     },

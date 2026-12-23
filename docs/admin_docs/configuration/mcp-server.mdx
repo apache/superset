@@ -167,6 +167,12 @@ a first-item filter also clears a defined legacy stored selection (including
 Select filters with legacy string-column
 targets support both default updates and applied selections.
 
+`sort_metric` orders a select filter's values by a saved metric of its dataset
+instead of by the values themselves; `sort_ascending` sets the direction. On
+update, an empty string clears it, and changing `dataset_id` drops a metric the
+new dataset does not have. Enabling `default_to_first_item` applies the first
+value when the dashboard loads, as it does when the option is set in the UI.
+
 ## Dashboard copying, ownership and data limits
 
 `duplicate_dashboard` defaults to `duplicate_slices=true`, creating independent
