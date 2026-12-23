@@ -21,7 +21,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Superset VERSION\n"
 "Report-Msgid-Bugs-To: EMAIL@ADDRESS\n"
-"POT-Creation-Date: 2026-12-22 21:50+0000\n"
+"POT-Creation-Date: 2026-12-23 20:18+0000\n"
 "PO-Revision-Date: 2024-10-20 00:07+0330\n"
 "Last-Translator: Emad Rad <codewithemad@gmail.com>\n"
 "Language: fa\n"
@@ -5136,6 +5136,13 @@ msgid "Chart \"%(chart)s\" is used by alerts or reports: %(names)s."
 msgstr ""
 "نمودار \"%(chart)s\" توسط هشدارها یا گزارش‌های زیر استفاده می‌شود: "
 "%(names)s."
+
+#, python-format
+msgid ""
+"Chart \"%(name)s\" uses two datasets and cannot be exported or imported "
+"yet. Dataset B is stored as a numeric id and would not remap on another "
+"instance."
+msgstr ""
 
 #, python-format
 msgid "Chart \"%s\" (%s)"

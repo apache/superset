@@ -22,7 +22,6 @@ from typing import Any
 from uuid import UUID
 
 import yaml
-from flask_babel import _
 
 from superset import db, security_manager
 from superset.commands.chart.query_context_builder import (
@@ -36,6 +35,7 @@ from superset.commands.importers.v1.utils import (
 )
 from superset.dashboards.excel_export.multi_dataset import (
     chart_config_queries_two_datasets,
+    two_dataset_portability_error,
 )
 from superset.extensions import feature_flag_manager
 from superset.migrations.shared.migrate_viz import processors
@@ -278,11 +278,7 @@ def _refuse_unportable_two_dataset_chart(config: dict[str, Any]) -> None:
     """Refuse a two-dataset chart whose Dataset B id cannot be remapped."""
     if chart_config_queries_two_datasets(config):
         raise ImportRefusedError(
-            _(
-                "Charts that use two datasets cannot be exported or imported yet. "
-                "Dataset B is stored as a numeric id and would not remap "
-                "on another instance."
-            )
+            two_dataset_portability_error(config.get("slice_name"))
         )
 
 

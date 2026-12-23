@@ -21,6 +21,8 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any
 
+from flask_babel import _
+
 from superset.utils import json
 
 
@@ -82,6 +84,26 @@ TWO_DATASET_PORTABILITY_ERROR = (
     "Charts that use two datasets cannot be exported or imported yet. "
     "Dataset B is stored as a numeric id and would not remap on another instance."
 )
+
+
+def two_dataset_portability_error(chart_name: object = None) -> str:
+    """Return the refusal for exporting or importing a two-dataset chart.
+
+    When the chart's name is known, include it so a dashboard or assets
+    export tells the caller which chart is blocking the bundle.
+    """
+    if isinstance(chart_name, str) and chart_name:
+        return _(
+            'Chart "%(name)s" uses two datasets and cannot be exported or '
+            "imported yet. Dataset B is stored as a numeric id and would not "
+            "remap on another instance.",
+            name=chart_name,
+        )
+    return _(
+        "Charts that use two datasets cannot be exported or imported yet. "
+        "Dataset B is stored as a numeric id and would not remap on another instance."
+    )
+
 
 _MIXED_TARGET_FIELD = "_mixed_target"
 

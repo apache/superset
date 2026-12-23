@@ -17,7 +17,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: PROJECT VERSION\n"
 "Report-Msgid-Bugs-To: EMAIL@ADDRESS\n"
-"POT-Creation-Date: 2026-12-22 21:50+0000\n"
+"POT-Creation-Date: 2026-12-23 20:18+0000\n"
 "PO-Revision-Date: 2019-02-02 22:28+0900\n"
 "Last-Translator: \n"
 "Language: ko\n"
@@ -4331,6 +4331,13 @@ msgstr "차트"
 #, python-format
 msgid "Chart \"%(chart)s\" is used by alerts or reports: %(names)s."
 msgstr "차트 \"%(chart)s\"은(는) 알림 또는 리포트에서 사용 중입니다: %(names)s."
+
+#, python-format
+msgid ""
+"Chart \"%(name)s\" uses two datasets and cannot be exported or imported "
+"yet. Dataset B is stored as a numeric id and would not remap on another "
+"instance."
+msgstr ""
 
 #, python-format
 msgid "Chart \"%s\" (%s)"

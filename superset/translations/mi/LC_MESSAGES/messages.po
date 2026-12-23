@@ -21,7 +21,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Superset VERSION\n"
 "Report-Msgid-Bugs-To: EMAIL@ADDRESS\n"
-"POT-Creation-Date: 2026-12-22 21:50+0000\n"
+"POT-Creation-Date: 2026-12-23 20:18+0000\n"
 "PO-Revision-Date: 2026-01-25 16:09+1300\n"
 "Last-Translator: karo.co.nz\n"
 "Language: mi\n"
@@ -5124,6 +5124,13 @@ msgid "Chart \"%(chart)s\" is used by alerts or reports: %(names)s."
 msgstr ""
 "E whakamahia ana te tūtohi \"%(chart)s\" e ngā whakatūpato, ngā pūrongo "
 "rānei: %(names)s."
+
+#, python-format
+msgid ""
+"Chart \"%(name)s\" uses two datasets and cannot be exported or imported "
+"yet. Dataset B is stored as a numeric id and would not remap on another "
+"instance."
+msgstr ""
 
 #, python-format
 msgid "Chart \"%s\" (%s)"

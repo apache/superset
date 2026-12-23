@@ -18,6 +18,7 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Generator
 
 import pytest
@@ -39,7 +40,7 @@ from superset.commands.importers.v1.assets import ImportAssetsCommand
 from superset.connectors.sqla.models import Database, SqlaTable
 from superset.daos.dataset import DatasetDAO
 from superset.dashboards.excel_export.multi_dataset import (
-    TWO_DATASET_PORTABILITY_ERROR,
+    two_dataset_portability_error,
 )
 from superset.models.dashboard import Dashboard
 from superset.models.slice import Slice
@@ -150,7 +151,10 @@ def test_export_refuses_a_two_dataset_chart(
     )
     db.session.flush()
 
-    with pytest.raises(ChartInvalidError, match=TWO_DATASET_PORTABILITY_ERROR):
+    with pytest.raises(
+        ChartInvalidError,
+        match=re.escape(two_dataset_portability_error(chart_on_dataset.slice_name)),
+    ):
         _export(chart_on_dataset)
 
 

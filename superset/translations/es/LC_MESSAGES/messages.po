@@ -17,7 +17,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: PROJECT VERSION\n"
 "Report-Msgid-Bugs-To: EMAIL@ADDRESS\n"
-"POT-Creation-Date: 2026-12-22 21:50+0000\n"
+"POT-Creation-Date: 2026-12-23 20:18+0000\n"
 "PO-Revision-Date: 2026-11-14 13:23+0100\n"
 "Last-Translator: David Muñoz "
 "<39565245+dmunozv04@users.noreply.github.com>\n"
@@ -4900,6 +4900,13 @@ msgstr "Gráfico"
 #, python-format
 msgid "Chart \"%(chart)s\" is used by alerts or reports: %(names)s."
 msgstr "El gráfico \"%(chart)s\" es utilizado por alertas o informes: %(names)s."
+
+#, python-format
+msgid ""
+"Chart \"%(name)s\" uses two datasets and cannot be exported or imported "
+"yet. Dataset B is stored as a numeric id and would not remap on another "
+"instance."
+msgstr ""
 
 #, python-format
 msgid "Chart \"%s\" (%s)"

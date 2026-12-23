@@ -331,16 +331,22 @@ function hasNoRule(
   payload: DashboardLimitsPayload,
   formData: ChartFormData,
 ): boolean {
+  // Only a table datasource has a dataset policy. A non-table primary
+  // (a semantic view, say) must not skip the check: Dataset B would
+  // otherwise be first in the id list and a missing Dataset B policy
+  // would be treated as "the chart's own dataset has no rule".
+  if (tableDatasetId(formData.datasource) === null) {
+    return false;
+  }
   const datasetIds = chartDatasetIds(formData);
   if (!datasetIds.length) {
     return false;
   }
+  const secondaryId = isSecondaryDatasetRequested(formData)
+    ? tableDatasetId((formData as { datasource_b?: unknown }).datasource_b)
+    : null;
   // A two-dataset chart whose Dataset B is missing cannot skip the check.
-  if (
-    isSecondaryDatasetRequested(formData) &&
-    tableDatasetId((formData as { datasource_b?: unknown }).datasource_b) ===
-      null
-  ) {
+  if (isSecondaryDatasetRequested(formData) && secondaryId === null) {
     return false;
   }
   const datasets = payload.datasets ?? [];
@@ -354,9 +360,8 @@ function hasNoRule(
   // Dataset B may not be used by a chart of this dashboard, so its policy might
   // be absent from the payload. For the chart's own dataset, absent means no rule.
   if (
-    datasetIds
-      .slice(1)
-      .some(datasetId => !datasets.some(d => d.id === datasetId))
+    secondaryId !== null &&
+    !datasets.some(dataset => dataset.id === secondaryId)
   ) {
     return false;
   }

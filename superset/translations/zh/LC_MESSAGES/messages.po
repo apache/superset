@@ -18,7 +18,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Apache Superset 0.22.1\n"
 "Report-Msgid-Bugs-To: zhouyao94@qq.com\n"
-"POT-Creation-Date: 2026-12-22 21:50+0000\n"
+"POT-Creation-Date: 2026-12-23 20:18+0000\n"
 "PO-Revision-Date: 2019-01-04 22:19+0800\n"
 "Last-Translator: cdmikechen\n"
 "Language: zh\n"
@@ -4500,6 +4500,13 @@ msgstr "图表"
 #, python-format
 msgid "Chart \"%(chart)s\" is used by alerts or reports: %(names)s."
 msgstr "图表“%(chart)s”正被告警或报表使用：%(names)s。"
+
+#, python-format
+msgid ""
+"Chart \"%(name)s\" uses two datasets and cannot be exported or imported "
+"yet. Dataset B is stored as a numeric id and would not remap on another "
+"instance."
+msgstr ""
 
 #, python-format
 msgid "Chart \"%s\" (%s)"

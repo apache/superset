@@ -1440,6 +1440,45 @@ test('a two-dataset chart still waits when Dataset B is missing from the payload
   expect(rangeCalls()).toHaveLength(1);
 });
 
+test('a two-dataset chart whose primary is not a table still waits when Dataset B is missing from the payload', async () => {
+  ranges = { 1: [LAST_WEEK] };
+  const store = setup({
+    charts: {
+      1: chartOf(1, {
+        latestQueryFormData: formDataOf(1, {
+          viz_type: 'mixed_timeseries',
+          datasource: '7__semantic_view',
+          use_secondary_dataset: true,
+          datasource_b: '8__table',
+        }),
+      }),
+    },
+    timeRangeLimits: limitsOf({
+      payload: {
+        ...PAYLOAD,
+        global: UNSET,
+        dashboard: UNSET,
+        datasets: [{ id: 9, name: 'other', policy: SPAN_90 }],
+      },
+    }),
+  });
+
+  await dispatchOn(
+    store,
+    checkChartRanges(
+      1,
+      formDataOf(1, {
+        viz_type: 'mixed_timeseries',
+        datasource: '7__semantic_view',
+        use_secondary_dataset: true,
+        datasource_b: '8__table',
+      }),
+    ),
+  );
+
+  expect(rangeCalls()).toHaveLength(1);
+});
+
 test('no rule for the chart: no endpoint call and the chart runs; a chart with a rule is still checked', async () => {
   ranges = { 1: [LAST_WEEK], 2: [LAST_WEEK] };
   const onlyDatasetEight = limitsOf({

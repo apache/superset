@@ -22,6 +22,8 @@ from superset.dashboards.excel_export.multi_dataset import (
     chart_single_result_error,
     form_data_queries_two_datasets,
     parse_datasource_uid,
+    TWO_DATASET_PORTABILITY_ERROR,
+    two_dataset_portability_error,
     TWO_DATASET_SINGLE_RESULT_ERROR,
     unstamped_two_dataset_request_error,
 )
@@ -79,3 +81,10 @@ def test_parse_datasource_uid() -> None:
     assert parse_datasource_uid("2__table") == (2, "table")
     assert parse_datasource_uid("nope") is None
     assert parse_datasource_uid(None) is None
+
+
+def test_portability_error_names_the_chart_when_known(app_context: None) -> None:
+    assert two_dataset_portability_error() == TWO_DATASET_PORTABILITY_ERROR
+    named = two_dataset_portability_error("Sales mix")
+    assert "Sales mix" in named
+    assert "cannot be exported or imported yet" in named
