@@ -357,6 +357,39 @@ def test_csv_reader_encoding_detection_iso88591():
     assert df.values.tolist() == [["Café", "naïve"]]
 
 
+@pytest.mark.parametrize("encoding", ["utf-8", "latin-1"])
+def test_csv_reader_column_types_kept_for_detected_encoding(encoding: str) -> None:
+    """Requested column types apply whichever encoding the file turns out to use."""
+    csv_reader = CSVReader(
+        options=CSVReaderOptions(
+            column_data_types={"code": "string", "amount": "float64"}
+        ),
+    )
+    binary_data = "city,code,amount\nSão Paulo,007,10\nMünchen,008,20\n".encode(
+        encoding
+    )
+
+    df = csv_reader.file_to_dataframe(FileStorage(io.BytesIO(binary_data)))
+
+    assert df["amount"].dtype == "float64"
+    assert df.values.tolist() == [["São Paulo", "007", 10.0], ["München", "008", 20.0]]
+
+
+@pytest.mark.parametrize("encoding", ["utf-8", "latin-1"])
+def test_csv_reader_invalid_value_reported_for_detected_encoding(encoding: str) -> None:
+    """A value that does not fit its column type fails in any encoding."""
+    csv_reader = CSVReader(
+        options=CSVReaderOptions(column_data_types={"amount": "int64"}),
+    )
+    binary_data = "city,amount\nSão Paulo,10\nMünchen,oops\n".encode(encoding)
+
+    with pytest.raises(DatabaseUploadFailed) as ex:
+        csv_reader.file_to_dataframe(FileStorage(io.BytesIO(binary_data)))
+
+    assert "Cannot convert column 'amount' to int64" in str(ex.value)
+    assert "Line 3: 'oops'" in str(ex.value)
+
+
 def test_csv_reader_explicit_encoding():
     """Test that explicit encoding is respected."""
     csv_reader = CSVReader(
@@ -1199,10 +1232,8 @@ def test_csv_reader_pyarrow_feature_flag():
                 file = FileStorage(io.StringIO("col1\nval1"))
                 CSVReader._read_csv(file, clean_kwargs)
 
-                # Verify feature flag was checked
                 mock_flag.assert_called_with("CSV_UPLOAD_PYARROW_ENGINE")
 
-                # Verify engine selection method was called
                 mock_engine_select.assert_called_once()
 
                 # Verify pyarrow engine was selected
@@ -1226,7 +1257,6 @@ def test_csv_reader_pyarrow_feature_flag():
             file = FileStorage(io.StringIO("col1\nval1"))
             CSVReader._read_csv(file, clean_kwargs)
 
-            # Verify feature flag was checked
             mock_flag.assert_called_with("CSV_UPLOAD_PYARROW_ENGINE")
 
             # Verify c engine was selected when flag is disabled

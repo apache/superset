@@ -50,6 +50,7 @@ from superset.errors import ErrorLevel, SupersetError, SupersetErrorType
 from superset.exceptions import (
     SupersetParseError,
     SupersetSyntaxErrorException,
+    SupersetTemplateEngineException,
     SupersetTemplateException,
 )
 from superset.extensions import feature_flag_manager
@@ -78,6 +79,36 @@ logger = logging.getLogger(__name__)
 
 _metric_expansion_path: ContextVar[tuple[tuple[int, str], ...]] = ContextVar(
     "metric_expansion_path", default=()
+)
+
+# No-value operators other than IS NULL / IS NOT NULL, in both spellings
+# the adhoc ("IS TRUE") and native ("IS_TRUE") filter formats use.
+# ``get_filters`` returns them so templates can inspect and remove them,
+# but ``filter_values`` has no value to return for them, so it leaves
+# them in place for the outer query instead of removing them.
+PRESERVED_NO_VALUE_OPERATORS = frozenset(
+    {
+        FilterOperator.IS_TRUE,
+        FilterOperator.IS_FALSE,
+        FilterOperator.IS_EMPTY,
+        FilterOperator.IS_NOT_EMPTY,
+        "IS_TRUE",
+        "IS_FALSE",
+        "LATEST PARTITION",
+        "LATEST_PARTITION",
+    }
+)
+
+# Every operator that carries no comparator value. IS NULL / IS NOT NULL
+# have always been returned by ``get_filters``, so ``filter_values``
+# removing them is established behaviour and is kept as is.
+NO_VALUE_OPERATORS = PRESERVED_NO_VALUE_OPERATORS | frozenset(
+    {
+        FilterOperator.IS_NULL,
+        FilterOperator.IS_NOT_NULL,
+        "IS_NULL",
+        "IS_NOT_NULL",
+    }
 )
 
 
@@ -413,7 +444,7 @@ class ExtraCache:
         if has_request_context() and request.args.get(param):
             result = request.args.get(param, default)
         else:
-            form_data, _ = get_form_data()
+            form_data, _ = get_form_data(checked=True)
             url_params = form_data.get("url_params") or {}
             result = url_params.get(param, default)
         # Escape the value regardless of its source (request args or form
@@ -541,7 +572,23 @@ class ExtraCache:
         :return: returns a list of filter values
         """
         return_val: list[Any] = []
+        was_removed = column in self.removed_filters
+        was_applied = column in self.applied_filters
         filters = self.get_filters(column, remove_filter)
+        if filters and all(
+            flt.get("op") in PRESERVED_NO_VALUE_OPERATORS
+            and flt.get("val") in (None, "", [])
+            for flt in filters
+        ):
+            # ``get_filters`` marked the column as applied (and, with
+            # ``remove_filter``, removed), but there is no value here for
+            # the template to apply in its place. Undo that marking so
+            # these filters stay on the outer query, unless an earlier
+            # macro call already marked the column.
+            if not was_removed and column in self.removed_filters:
+                self.removed_filters.remove(column)
+            if not was_applied and column in self.applied_filters:
+                self.applied_filters.remove(column)
         for flt in filters:
             val = flt.get("val")
             if isinstance(val, list):
@@ -696,7 +743,7 @@ class ExtraCache:
         # pylint: disable=import-outside-toplevel
         from superset.views.utils import get_form_data
 
-        form_data, _ = get_form_data()
+        form_data, _ = get_form_data(checked=True)
         convert_legacy_filters_into_adhoc(form_data)
         merge_extra_filters(form_data)
 
@@ -709,15 +756,7 @@ class ExtraCache:
                 flt.get("expressionType") == "SIMPLE"
                 and flt.get("clause") == "WHERE"
                 and flt.get("subject") == column
-                and (
-                    val not in (None, "", [])
-                    # IS_NULL and IS_NOT_NULL operators do not have a value
-                    or op
-                    in (
-                        FilterOperator.IS_NULL,
-                        FilterOperator.IS_NOT_NULL,
-                    )
-                )
+                and (val not in (None, "", []) or op in NO_VALUE_OPERATORS)
             ):
                 if remove_filter:
                     if column not in self.removed_filters:
@@ -755,10 +794,7 @@ class ExtraCache:
             col = flt.get("col")
             val = flt.get("val")
             op = (flt.get("op") or FilterOperator.IN).upper()
-            if col != column or (
-                val is None
-                and op not in ("IS NULL", "IS NOT NULL", "IS_NULL", "IS_NOT_NULL")
-            ):
+            if col != column or (val is None and op not in NO_VALUE_OPERATORS):
                 continue
             if op in (
                 FilterOperator.IN,
@@ -844,7 +880,7 @@ class ExtraCache:
         # pylint: disable=import-outside-toplevel
         from superset.views.utils import get_form_data
 
-        form_data, _ = get_form_data()
+        form_data, _ = get_form_data(checked=True)
         convert_legacy_filters_into_adhoc(form_data)
         merge_extra_filters(form_data)
         time_range = form_data.get("time_range")
@@ -1034,9 +1070,13 @@ def to_datetime(
     :param value: the string to parse.
     :param format: the format to parse the string with.
     :returns: the parsed datetime object.
+    :raises ValueError: If the value is not a string or does not match the format
     """
-    if not value:
+    if value is None or value == "":
         return None
+
+    if not isinstance(value, str):
+        raise ValueError(f"to_datetime expects a string, got {type(value).__name__}")
 
     # This value might come from a macro that could be including wrapping quotes
     value = value.strip("'\"")
@@ -1210,16 +1250,16 @@ def _discovery_value(value: Any) -> Any:
     return _OpaqueValue()
 
 
-# Names taken by ``BaseTemplateProcessor.__init__`` as structural arguments
-# rather than passed through ``set_context``, so they are never exposed as
-# Jinja variables in the render context. A define/repoint access check renders
-# the SQL with the submitted ``template_params``; dropping these first keeps
-# that render matching execution (see ``template_params_for_access_check``).
+# Keyword arguments ``BaseTemplateProcessor.__init__`` takes for itself rather
+# than passing through ``set_context``, so a template param with one of these
+# names is never exposed as a Jinja variable in the render context. A
+# define/repoint access check renders the SQL with the submitted
+# ``template_params``; dropping these first keeps that render matching execution
+# (see ``template_params_for_access_check``). ``database``, ``query`` and
+# ``table`` are positional-only there, so params with those names are ordinary
+# template variables and are not listed.
 RESERVED_TEMPLATE_PARAM_NAMES: frozenset[str] = frozenset(
     {
-        "database",
-        "query",
-        "table",
         "extra_cache_keys",
         "removed_filters",
         "applied_filters",
@@ -1240,6 +1280,7 @@ class BaseTemplateProcessor:
         database: "Database",
         query: "Query" | None = None,
         table: "SqlaTable" | None = None,
+        /,
         extra_cache_keys: list[Any] | None = None,
         removed_filters: list[str] | None = None,
         applied_filters: list[str] | None = None,
@@ -1270,7 +1311,7 @@ class BaseTemplateProcessor:
         self.env.filters["where_in"] = WhereInMacro(database.get_dialect())
         self.env.filters["to_datetime"] = to_datetime
 
-    def set_context(self, **kwargs: Any) -> None:
+    def set_context(self, /, **kwargs: Any) -> None:
         self._context.update(kwargs)
         self._context.update(context_addons())
 
@@ -1312,7 +1353,7 @@ class BaseTemplateProcessor:
         """
         return self._context.copy()
 
-    def get_template_context(self, **kwargs: Any) -> dict[str, Any]:
+    def get_template_context(self, /, **kwargs: Any) -> dict[str, Any]:
         """
         Build the validated context used to render a template.
 
@@ -1324,7 +1365,7 @@ class BaseTemplateProcessor:
         kwargs.update(self._context)
         return validate_template_context(self.engine, kwargs)
 
-    def process_template(self, sql: str, **kwargs: Any) -> str:
+    def process_template(self, sql: str, /, **kwargs: Any) -> str:
         """Processes a sql template
 
         >>> sql = "SELECT '{{ datetime(2017, 1, 1).isoformat() }}'"
@@ -1391,7 +1432,7 @@ class BaseTemplateProcessor:
                 exc_info=True,
             )
 
-            raise SupersetTemplateException(message) from ex
+            raise SupersetTemplateEngineException(message) from ex
 
         context = self.get_template_context(**kwargs)
 
@@ -1409,7 +1450,7 @@ class BaseTemplateProcessor:
             ):
                 raise UndefinedTemplateFunctionException(str(ex)) from ex
             raise
-        except (ArithmeticError, TypeError, ValueError) as ex:
+        except (ArithmeticError, LookupError, TypeError, ValueError) as ex:
             # Evaluating the template's own expressions can fail on the shape
             # of the values they are given, and such a failure is the
             # template's, not the server's. ``{{ ('abc'|int(default=none)) + 1
@@ -1420,10 +1461,12 @@ class BaseTemplateProcessor:
             # exception out of here is one no caller expects and every caller
             # passes on as a 500.
             #
-            # Only these three families are translated, because only they mean
-            # "an expression was given the wrong kind of value". A macro's own
-            # typed failure, jinja's own errors and the worker's time limit
-            # are none of them, so they keep their meaning and their status.
+            # Only these families are translated, because only they mean "an
+            # expression was given the wrong kind of value" (``LookupError``
+            # covers a missing key or index, as in ``{{ "{a}".format() }}``).
+            # A macro's own typed failure, jinja's own errors and the worker's
+            # time limit are none of them, so they keep their meaning and
+            # their status.
             error_msg = str(ex)
             exception_type = type(ex).__name__
 
@@ -1438,7 +1481,10 @@ class BaseTemplateProcessor:
                     "error_type": "CLIENT_TEMPLATE_ERROR",
                     "exception_type": exception_type,
                 },
-                exc_info=False,
+                # ``LookupError`` can also come from a macro's or a driver's
+                # own lookups (a server bug, not the template's), so keep the
+                # traceback to tell the two apart.
+                exc_info=isinstance(ex, LookupError),
             )
 
             raise SupersetTemplateException(message) from ex
@@ -1519,7 +1565,7 @@ class JinjaTemplateProcessor(BaseTemplateProcessor):
         }
     )
 
-    def set_context(self, **kwargs: Any) -> None:
+    def set_context(self, /, **kwargs: Any) -> None:
         super().set_context(**kwargs)
         extra_cache = ExtraCache(
             extra_cache_keys=self._extra_cache_keys,
@@ -1602,7 +1648,7 @@ class JinjaTemplateProcessor(BaseTemplateProcessor):
 
 
 class NoOpTemplateProcessor(BaseTemplateProcessor):
-    def process_template(self, sql: str, **kwargs: Any) -> str:
+    def process_template(self, sql: str, /, **kwargs: Any) -> str:
         """
         Makes processing a template a noop
         """
@@ -1626,7 +1672,7 @@ class PrestoTemplateProcessor(JinjaTemplateProcessor):
 
     engine = "presto"
 
-    def set_context(self, **kwargs: Any) -> None:
+    def set_context(self, /, **kwargs: Any) -> None:
         super().set_context(**kwargs)
         self._context[self.engine] = {
             "first_latest_partition": partial(safe_proxy, self.first_latest_partition),
@@ -1643,9 +1689,11 @@ class PrestoTemplateProcessor(JinjaTemplateProcessor):
         macro argument, and that same table is both checked and read. Parts
         the name leaves out resolve to the processor's catalog and schema.
 
-        :raises ValueError: If the name is not ``schema.table`` or ``table``
+        :raises SupersetParseError: If the name has more than three parts or an
+            empty part, or names a table outside the allowed set
+        :raises ValueError: If the name has a catalog part
         """
-        table = partition_macro_table(table_name)
+        table = partition_macro_table(table_name, self.engine)
         if table.catalog is not None:
             raise ValueError(
                 "Partition macros take a table name as `schema.table` or `table`"
@@ -1729,7 +1777,7 @@ class HiveTemplateProcessor(PrestoTemplateProcessor):
 class SparkTemplateProcessor(HiveTemplateProcessor):
     engine = "spark"
 
-    def get_template_context(self, **kwargs: Any) -> dict[str, Any]:
+    def get_template_context(self, /, **kwargs: Any) -> dict[str, Any]:
         context = super().get_template_context(**kwargs)
         # Backwards compatibility if migrating from Hive.
         context["hive"] = context["spark"]
@@ -1739,7 +1787,7 @@ class SparkTemplateProcessor(HiveTemplateProcessor):
 class TrinoTemplateProcessor(PrestoTemplateProcessor):
     engine = "trino"
 
-    def get_template_context(self, **kwargs: Any) -> dict[str, Any]:
+    def get_template_context(self, /, **kwargs: Any) -> dict[str, Any]:
         context = super().get_template_context(**kwargs)
         # Backwards compatibility if migrating from Presto.
         context["presto"] = context["trino"]
@@ -1769,15 +1817,27 @@ def get_template_processor(
     database: "Database",
     table: "SqlaTable" | None = None,
     query: "Query" | None = None,
+    /,
     **kwargs: Any,
 ) -> BaseTemplateProcessor:
+    """
+    Build the template processor for a database.
+
+    ``database``, ``table`` and ``query`` are positional-only, so a keyword
+    argument with one of those names is a template variable (a dataset's
+    template params can be named ``database`` or ``table``, for example). The
+    exceptions are the names in ``RESERVED_TEMPLATE_PARAM_NAMES``, which the
+    processor takes as its own keyword arguments. The processor class is called
+    as ``template_processor(database, query, table, **kwargs)``; note that
+    ``query`` comes before ``table`` there, unlike in this function.
+    """
     if feature_flag_manager.is_feature_enabled("ENABLE_TEMPLATE_PROCESSING"):
         template_processor = get_template_processors().get(
             database.backend, JinjaTemplateProcessor
         )
     else:
         template_processor = NoOpTemplateProcessor
-    return template_processor(database=database, table=table, query=query, **kwargs)
+    return template_processor(database, query, table, **kwargs)
 
 
 def i18n_macro(default_text: str) -> str:

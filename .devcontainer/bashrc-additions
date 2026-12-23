@@ -5,7 +5,6 @@
 WORKSPACE_DIR=$(find /workspaces -maxdepth 1 -name "superset*" -type d | head -1)
 
 if [ -n "$WORKSPACE_DIR" ]; then
-    # Check if virtual environment exists
     if [ -d "$WORKSPACE_DIR/.venv" ]; then
         # Activate the virtual environment
         source "$WORKSPACE_DIR/.venv/bin/activate"
@@ -40,7 +39,6 @@ echo ""
 echo "🚀 Superset Codespaces Environment"
 echo "=================================="
 
-# Check if Superset is running
 if docker ps 2>/dev/null | grep -q "superset"; then
     echo "✅ Superset is running!"
     echo "   - Check the 'Ports' tab for your live Superset URL"
@@ -48,7 +46,6 @@ if docker ps 2>/dev/null | grep -q "superset"; then
     echo "   - Login: admin/admin"
 else
     echo "⚠️  Superset is not running. Use: start-superset"
-    # Check if there's a startup log
     if [ -f "/tmp/superset-startup.log" ]; then
         echo "   📋 Startup log found: cat /tmp/superset-startup.log"
     fi

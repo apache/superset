@@ -63,7 +63,12 @@ class ChartAllTextFilter(BaseFilter):  # pylint: disable=too-few-public-methods
                 Slice.slice_name.ilike(ilike_value),
                 Slice.description.ilike(ilike_value),
                 Slice.viz_type.ilike(ilike_value),
-                SqlaTable.table_name.ilike(ilike_value),
+                Slice.table.has(
+                    and_(
+                        SqlaTable.table_name.ilike(ilike_value),
+                        SqlaTable.where_not_deleted(),
+                    )
+                ),
                 # Type-guarded through the relationship, so a semantic view's
                 # name never matches a same-id dataset's chart. ``has()``
                 # renders an EXISTS the soft-delete listener does not reach,
@@ -179,7 +184,10 @@ class ChartFilter(BaseFilter):  # pylint: disable=too-few-public-methods
         # charts from a dashboard they were legitimately granted.
         query = apply_extra_access_exclusions(query, "charts", Slice.id)
 
-        if security_manager.can_access_all_datasources():
+        if (
+            security_manager.can_access_all_datasources()
+            or security_manager.can_view_all_charts()
+        ):
             return query
 
         return self._apply_viewers(query)
