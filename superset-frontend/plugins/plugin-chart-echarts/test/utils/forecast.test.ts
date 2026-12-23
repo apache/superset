@@ -33,82 +33,128 @@ import {
 } from '../../src/utils/forecast';
 import { ForecastSeriesEnum } from '../../src/types';
 
-describe('extractForecastSeriesContext', () => {
-  test('should extract the correct series name and type', () => {
-    expect(extractForecastSeriesContext('abcd')).toEqual({
-      name: 'abcd',
-      type: ForecastSeriesEnum.Observation,
-    });
-    expect(extractForecastSeriesContext('qwerty__yhat')).toEqual({
-      name: 'qwerty',
-      type: ForecastSeriesEnum.ForecastTrend,
-    });
-    expect(extractForecastSeriesContext('X Y Z___yhat_upper')).toEqual({
-      name: 'X Y Z_',
-      type: ForecastSeriesEnum.ForecastUpper,
-    });
-    expect(extractForecastSeriesContext('1 2 3__yhat_lower')).toEqual({
-      name: '1 2 3',
-      type: ForecastSeriesEnum.ForecastLower,
-    });
+test('extractForecastSeriesContext should extract the correct series name and type', () => {
+  expect(extractForecastSeriesContext('abcd')).toEqual({
+    name: 'abcd',
+    type: ForecastSeriesEnum.Observation,
+  });
+  expect(extractForecastSeriesContext('qwerty__yhat')).toEqual({
+    name: 'qwerty',
+    type: ForecastSeriesEnum.ForecastTrend,
+  });
+  expect(extractForecastSeriesContext('X Y Z___yhat_upper')).toEqual({
+    name: 'X Y Z_',
+    type: ForecastSeriesEnum.ForecastUpper,
+  });
+  expect(extractForecastSeriesContext('1 2 3__yhat_lower')).toEqual({
+    name: '1 2 3',
+    type: ForecastSeriesEnum.ForecastLower,
   });
 });
 
-describe('reorderForecastSeries', () => {
-  test('should reorder the forecast series and preserve values', () => {
-    const input: SeriesOption[] = [
-      { id: `series${ForecastSeriesEnum.Observation}`, data: [10, 20, 30] },
-      { id: `series${ForecastSeriesEnum.ForecastTrend}`, data: [15, 25, 35] },
-      { id: `series${ForecastSeriesEnum.ForecastLower}`, data: [5, 15, 25] },
-      { id: `series${ForecastSeriesEnum.ForecastUpper}`, data: [25, 35, 45] },
-    ];
-    const expectedOutput: SeriesOption[] = [
-      { id: `series${ForecastSeriesEnum.ForecastLower}`, data: [5, 15, 25] },
-      { id: `series${ForecastSeriesEnum.ForecastUpper}`, data: [25, 35, 45] },
-      { id: `series${ForecastSeriesEnum.ForecastTrend}`, data: [15, 25, 35] },
-      { id: `series${ForecastSeriesEnum.Observation}`, data: [10, 20, 30] },
-    ];
-    expect(reorderForecastSeries(input)).toEqual(expectedOutput);
-  });
-
-  test('should handle an empty array', () => {
-    expect(reorderForecastSeries([])).toEqual([]);
-  });
-
-  test('should not reorder if no relevant series are present', () => {
-    const input: SeriesOption[] = [{ id: 'some-other-series' }];
-    expect(reorderForecastSeries(input)).toEqual(input);
-  });
-
-  test('should handle undefined ids', () => {
-    const input: SeriesOption[] = [
-      { id: `series${ForecastSeriesEnum.ForecastLower}` },
-      { id: undefined },
-      { id: `series${ForecastSeriesEnum.ForecastTrend}` },
-    ];
-    const expectedOutput: SeriesOption[] = [
-      { id: `series${ForecastSeriesEnum.ForecastLower}` },
-      { id: `series${ForecastSeriesEnum.ForecastTrend}` },
-      { id: undefined },
-    ];
-    expect(reorderForecastSeries(input)).toEqual(expectedOutput);
-  });
+test('reorderForecastSeries should reorder the forecast series and preserve values', () => {
+  const input: SeriesOption[] = [
+    { id: `series${ForecastSeriesEnum.Observation}`, data: [10, 20, 30] },
+    { id: `series${ForecastSeriesEnum.ForecastTrend}`, data: [15, 25, 35] },
+    { id: `series${ForecastSeriesEnum.ForecastLower}`, data: [5, 15, 25] },
+    { id: `series${ForecastSeriesEnum.ForecastUpper}`, data: [25, 35, 45] },
+  ];
+  const expectedOutput: SeriesOption[] = [
+    { id: `series${ForecastSeriesEnum.ForecastLower}`, data: [5, 15, 25] },
+    { id: `series${ForecastSeriesEnum.ForecastUpper}`, data: [25, 35, 45] },
+    { id: `series${ForecastSeriesEnum.ForecastTrend}`, data: [15, 25, 35] },
+    { id: `series${ForecastSeriesEnum.Observation}`, data: [10, 20, 30] },
+  ];
+  expect(reorderForecastSeries(input)).toEqual(expectedOutput);
 });
 
-describe('rebaseForecastDatum', () => {
-  test('should subtract lower confidence level from upper value', () => {
-    expect(
-      rebaseForecastDatum([
+test('reorderForecastSeries should handle an empty array', () => {
+  expect(reorderForecastSeries([])).toEqual([]);
+});
+
+test('reorderForecastSeries should not reorder if no relevant series are present', () => {
+  const input: SeriesOption[] = [{ id: 'some-other-series' }];
+  expect(reorderForecastSeries(input)).toEqual(input);
+});
+
+test('reorderForecastSeries should handle undefined ids', () => {
+  const input: SeriesOption[] = [
+    { id: `series${ForecastSeriesEnum.ForecastLower}` },
+    { id: undefined },
+    { id: `series${ForecastSeriesEnum.ForecastTrend}` },
+  ];
+  const expectedOutput: SeriesOption[] = [
+    { id: `series${ForecastSeriesEnum.ForecastLower}` },
+    { id: `series${ForecastSeriesEnum.ForecastTrend}` },
+    { id: undefined },
+  ];
+  expect(reorderForecastSeries(input)).toEqual(expectedOutput);
+});
+
+test('rebaseForecastDatum should subtract lower confidence level from upper value', () => {
+  expect(
+    rebaseForecastDatum([
+      {
+        __timestamp: new Date('2001-01-01'),
+        abc: 10,
+        abc__yhat_lower: 1,
+        abc__yhat_upper: 20,
+      },
+      {
+        __timestamp: new Date('2001-01-01'),
+        abc: 10,
+        abc__yhat_lower: -10,
+        abc__yhat_upper: 20,
+      },
+      {
+        __timestamp: new Date('2002-01-01'),
+        abc: 10,
+        abc__yhat_lower: null,
+        abc__yhat_upper: 20,
+      },
+      {
+        __timestamp: new Date('2003-01-01'),
+        abc: 10,
+        abc__yhat_lower: 1,
+        abc__yhat_upper: null,
+      },
+    ]),
+  ).toEqual([
+    {
+      __timestamp: new Date('2001-01-01'),
+      abc: 10,
+      abc__yhat_lower: 1,
+      abc__yhat_upper: 19,
+    },
+    {
+      __timestamp: new Date('2001-01-01'),
+      abc: 10,
+      abc__yhat_lower: -10,
+      abc__yhat_upper: 30,
+    },
+    {
+      __timestamp: new Date('2002-01-01'),
+      abc: 10,
+      abc__yhat_lower: null,
+      abc__yhat_upper: 20,
+    },
+    {
+      __timestamp: new Date('2003-01-01'),
+      abc: 10,
+      abc__yhat_lower: 1,
+      abc__yhat_upper: null,
+    },
+  ]);
+});
+
+test('rebaseForecastDatum should rename all series based on verboseMap but leave __timestamp alone', () => {
+  expect(
+    rebaseForecastDatum(
+      [
         {
           __timestamp: new Date('2001-01-01'),
           abc: 10,
           abc__yhat_lower: 1,
-          abc__yhat_upper: 20,
-        },
-        {
-          __timestamp: new Date('2001-01-01'),
-          abc: 10,
-          abc__yhat_lower: -10,
           abc__yhat_upper: 20,
         },
         {
@@ -123,84 +169,32 @@ describe('rebaseForecastDatum', () => {
           abc__yhat_lower: 1,
           abc__yhat_upper: null,
         },
-      ]),
-    ).toEqual([
+      ],
       {
-        __timestamp: new Date('2001-01-01'),
-        abc: 10,
-        abc__yhat_lower: 1,
-        abc__yhat_upper: 19,
+        abc: 'Abracadabra',
+        __timestamp: 'Time',
       },
-      {
-        __timestamp: new Date('2001-01-01'),
-        abc: 10,
-        abc__yhat_lower: -10,
-        abc__yhat_upper: 30,
-      },
-      {
-        __timestamp: new Date('2002-01-01'),
-        abc: 10,
-        abc__yhat_lower: null,
-        abc__yhat_upper: 20,
-      },
-      {
-        __timestamp: new Date('2003-01-01'),
-        abc: 10,
-        abc__yhat_lower: 1,
-        abc__yhat_upper: null,
-      },
-    ]);
-  });
-
-  test('should rename all series based on verboseMap but leave __timestamp alone', () => {
-    expect(
-      rebaseForecastDatum(
-        [
-          {
-            __timestamp: new Date('2001-01-01'),
-            abc: 10,
-            abc__yhat_lower: 1,
-            abc__yhat_upper: 20,
-          },
-          {
-            __timestamp: new Date('2002-01-01'),
-            abc: 10,
-            abc__yhat_lower: null,
-            abc__yhat_upper: 20,
-          },
-          {
-            __timestamp: new Date('2003-01-01'),
-            abc: 10,
-            abc__yhat_lower: 1,
-            abc__yhat_upper: null,
-          },
-        ],
-        {
-          abc: 'Abracadabra',
-          __timestamp: 'Time',
-        },
-      ),
-    ).toEqual([
-      {
-        __timestamp: new Date('2001-01-01'),
-        Abracadabra: 10,
-        Abracadabra__yhat_lower: 1,
-        Abracadabra__yhat_upper: 19,
-      },
-      {
-        __timestamp: new Date('2002-01-01'),
-        Abracadabra: 10,
-        Abracadabra__yhat_lower: null,
-        Abracadabra__yhat_upper: 20,
-      },
-      {
-        __timestamp: new Date('2003-01-01'),
-        Abracadabra: 10,
-        Abracadabra__yhat_lower: 1,
-        Abracadabra__yhat_upper: null,
-      },
-    ]);
-  });
+    ),
+  ).toEqual([
+    {
+      __timestamp: new Date('2001-01-01'),
+      Abracadabra: 10,
+      Abracadabra__yhat_lower: 1,
+      Abracadabra__yhat_upper: 19,
+    },
+    {
+      __timestamp: new Date('2002-01-01'),
+      Abracadabra: 10,
+      Abracadabra__yhat_lower: null,
+      Abracadabra__yhat_upper: 20,
+    },
+    {
+      __timestamp: new Date('2003-01-01'),
+      Abracadabra: 10,
+      Abracadabra__yhat_lower: 1,
+      Abracadabra__yhat_upper: null,
+    },
+  ]);
 });
 
 test('extractForecastValuesFromTooltipParams should extract the proper data from tooltip params', () => {
@@ -424,81 +418,77 @@ test('formatForecastTooltipSeries should skip non-finite forecast values', () =>
   ).toEqual([`${marker}qwerty`, '10']);
 });
 
-describe('formatForecastTooltipSeries truncation', () => {
-  const longName = 'prod-us-east-1-service-checkout-latency-p99'; // 43 chars
-  const intFormatter = getNumberFormatter(NumberFormats.INTEGER);
+const longName = 'prod-us-east-1-service-checkout-latency-p99'; // 43 chars
+const intFormatter = getNumberFormatter(NumberFormats.INTEGER);
 
-  const format = (truncation?: 'off' | 'end' | 'start' | 'middle') =>
-    formatForecastTooltipSeries({
-      seriesName: longName,
-      observation: 1,
-      color: '#1f77b4',
-      formatter: intFormatter,
-      ...(truncation ? { truncation } : {}),
-    })[0];
+const format = (truncation?: 'off' | 'end' | 'start' | 'middle') =>
+  formatForecastTooltipSeries({
+    seriesName: longName,
+    observation: 1,
+    color: '#1f77b4',
+    formatter: intFormatter,
+    ...(truncation ? { truncation } : {}),
+  })[0];
 
-  test('leaves the name intact by default and for off/end', () => {
-    expect(format()).toContain(longName);
-    expect(format('off')).toContain(longName);
-    expect(format('end')).toContain(longName);
-  });
-
-  test('slices the start of the name without harming the marker', () => {
-    const cell = format('start');
-    expect(cell).toContain(marker);
-    expect(cell).toContain('…-us-east-1-service-checkout-latency-p99');
-    expect(cell).not.toContain('prod-us-east');
-  });
-
-  test('slices the middle of the name without harming the marker', () => {
-    const cell = format('middle');
-    expect(cell).toContain(marker);
-    expect(cell).toContain('prod-us-east-1-servi…heckout-latency-p99');
-  });
-
-  test('measures the budget against the name, not the marker markup', () => {
-    // The marker alone is far longer than the budget. If truncation were
-    // applied to the concatenated cell, a short name would be mangled.
-    expect(marker.length).toBeGreaterThan(TRUNCATION_MAX_CHARS);
-    const [cell] = formatForecastTooltipSeries({
-      seriesName: 'cpu',
-      observation: 1,
-      color: '#1f77b4',
-      formatter: intFormatter,
-      truncation: 'start',
-    });
-    expect(cell).toBe(`${marker}cpu`);
-  });
+test('formatForecastTooltipSeries truncation leaves the name intact by default and for off/end', () => {
+  expect(format()).toContain(longName);
+  expect(format('off')).toContain(longName);
+  expect(format('end')).toContain(longName);
 });
 
-describe('collapseForecastKeys', () => {
-  test('leaves plain observation series untouched and in order', () => {
-    expect(collapseForecastKeys(['foo', 'bar'])).toEqual(['foo', 'bar']);
-  });
+test('formatForecastTooltipSeries truncation slices the start of the name without harming the marker', () => {
+  const cell = format('start');
+  expect(cell).toContain(marker);
+  expect(cell).toContain('…-us-east-1-service-checkout-latency-p99');
+  expect(cell).not.toContain('prod-us-east');
+});
 
-  test('folds a forecast bundle down to a single key', () => {
-    expect(
-      collapseForecastKeys([
-        'foo',
-        'foo__yhat',
-        'foo__yhat_lower',
-        'foo__yhat_upper',
-      ]),
-    ).toEqual(['foo']);
-  });
+test('formatForecastTooltipSeries truncation slices the middle of the name without harming the marker', () => {
+  const cell = format('middle');
+  expect(cell).toContain(marker);
+  expect(cell).toContain('prod-us-east-1-servi…heckout-latency-p99');
+});
 
-  test('keeps a key for metrics whose labels are entirely forecast suffixes', () => {
-    // Charts can carry metrics literally labelled `ci__yhat*` with no plain
-    // observation series. Callers match these against forecast-stripped keys,
-    // so an uncollapsed id here would match nothing and drop every row.
-    expect(
-      collapseForecastKeys(['ci__yhat', 'ci__yhat_lower', 'ci__yhat_upper']),
-    ).toEqual(['ci']);
+test('formatForecastTooltipSeries truncation measures the budget against the name, not the marker markup', () => {
+  // The marker alone is far longer than the budget. If truncation were
+  // applied to the concatenated cell, a short name would be mangled.
+  expect(marker.length).toBeGreaterThan(TRUNCATION_MAX_CHARS);
+  const [cell] = formatForecastTooltipSeries({
+    seriesName: 'cpu',
+    observation: 1,
+    color: '#1f77b4',
+    formatter: intFormatter,
+    truncation: 'start',
   });
+  expect(cell).toBe(`${marker}cpu`);
+});
 
-  test('preserves the incoming order of distinct series', () => {
-    expect(
-      collapseForecastKeys(['b__yhat_lower', 'a__yhat', 'b__yhat']),
-    ).toEqual(['b', 'a']);
-  });
+test('collapseForecastKeys leaves plain observation series untouched and in order', () => {
+  expect(collapseForecastKeys(['foo', 'bar'])).toEqual(['foo', 'bar']);
+});
+
+test('collapseForecastKeys folds a forecast bundle down to a single key', () => {
+  expect(
+    collapseForecastKeys([
+      'foo',
+      'foo__yhat',
+      'foo__yhat_lower',
+      'foo__yhat_upper',
+    ]),
+  ).toEqual(['foo']);
+});
+
+test('collapseForecastKeys keeps a key for metrics whose labels are entirely forecast suffixes', () => {
+  // Charts can carry metrics literally labelled `ci__yhat*` with no plain
+  // observation series. Callers match these against forecast-stripped keys,
+  // so an uncollapsed id here would match nothing and drop every row.
+  expect(
+    collapseForecastKeys(['ci__yhat', 'ci__yhat_lower', 'ci__yhat_upper']),
+  ).toEqual(['ci']);
+});
+
+test('collapseForecastKeys preserves the incoming order of distinct series', () => {
+  expect(collapseForecastKeys(['b__yhat_lower', 'a__yhat', 'b__yhat'])).toEqual(
+    ['b', 'a'],
+  );
 });

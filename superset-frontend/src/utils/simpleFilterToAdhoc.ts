@@ -66,6 +66,9 @@ export const simpleFilterToAdhoc = (
     layerFilterScope?: Record<string, any>;
   },
   clause: Clauses = Clauses.Where,
+  // keepAdhocColumn: filter on an adhoc column as a column (a simple filter
+  // whose subject is that column) rather than compiling the comparison to SQL.
+  { keepAdhocColumn = false }: { keepAdhocColumn?: boolean } = {},
 ) => {
   // Find matching filter key
   const matchingFilterKey = findMatchingFilterKey(filterClause);
@@ -91,6 +94,17 @@ export const simpleFilterToAdhoc = (
           timeGrain: filterClause.col.timeGrain || filterClause.grain,
         },
         timeGrain: filterClause.grain,
+        comparator: 'val' in filterClause ? filterClause.val : undefined,
+      } as unknown as SimpleAdhocFilter;
+    } else if (keepAdhocColumn) {
+      result = {
+        expressionType: 'SIMPLE',
+        clause,
+        operator: filterClause.op,
+        operatorId: Object.entries(OPERATOR_ENUM_TO_OPERATOR_TYPE).find(
+          operatorEntry => operatorEntry[1].operation === filterClause.op,
+        )?.[0],
+        subject: filterClause.col,
         comparator: 'val' in filterClause ? filterClause.val : undefined,
       } as unknown as SimpleAdhocFilter;
     } else {
