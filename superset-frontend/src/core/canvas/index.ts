@@ -124,10 +124,10 @@ const deepFreeze = <T>(value: T): T => {
 };
 
 /**
- * Called by the canvas grid with the widgets it draws, as they change, and
- * with none when it unmounts. Each is copied and frozen all the way down:
- * extensions read them, and the grid's own objects would otherwise be theirs
- * to change.
+ * Called by the canvas grid with the widgets it draws, as they change, and by
+ * the canvas page with none once the canvas is left or draws no grid. Each is
+ * copied and frozen all the way down: extensions read them, and the grid's
+ * own objects would otherwise be theirs to change.
  */
 export const setWidgets = (value: readonly canvasApi.Widget[]) => {
   // A definition refetch rebuilds equal widgets; extensions hear only changes.

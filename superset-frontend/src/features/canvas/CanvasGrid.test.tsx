@@ -257,8 +257,8 @@ test('filter values reach the nodes in the filter scope', () => {
   expect(onValueChange).toHaveBeenCalledWith('filter', 'f', 'EMEA');
 });
 
-test('the placed widgets are lent to the canvas namespace while the grid is shown', () => {
-  const { unmount } = renderGrid({
+test('the placed widgets are lent to the canvas namespace', () => {
+  renderGrid({
     ...emptyScopeValues(),
     filter: { f: 'EMEA' },
   });
@@ -279,10 +279,6 @@ test('the placed widgets are lent to the canvas namespace while the grid is show
     filters: [{ filterNodeId: 'f', value: 'EMEA' }],
     crossFilters: [],
   });
-
-  unmount();
-
-  expect(canvas.getWidgets()).toEqual([]);
 });
 
 test('an item with a context key shows on the widgets whose renderer set it, and on no other', () => {

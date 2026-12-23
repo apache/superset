@@ -441,8 +441,9 @@ export default function CanvasGrid({
   // What `canvas.getWidget` reports: every widget in the tree, containers
   // left out, with what each one's renderer is given. Walked from the root
   // rather than read off `placements`, which holds only grid children: a
-  // leaf inside tabs is drawn too. Lent to the namespace while this grid is
-  // on screen, the way the page lends the active canvas.
+  // leaf inside tabs is drawn too. Not taken back when this grid unmounts:
+  // a version preview remounts it while the canvas stays open, so the page
+  // clears them, as it does the active canvas.
   const placedWidgets = useMemo(() => {
     const found: canvasApi.Widget[] = [];
     const visit = (nodeId: string) => {
@@ -478,7 +479,6 @@ export default function CanvasGrid({
     crossFiltersByNode,
   ]);
   useEffect(() => setWidgets(placedWidgets), [placedWidgets]);
-  useEffect(() => () => setWidgets([]), []);
   const menuContexts = useMenuContexts(widgetTypes);
 
   // How deeply a grid is nested, so its handles can sit clear of the handles
