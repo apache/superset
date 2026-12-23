@@ -768,6 +768,28 @@ def test_save_check_names_the_failing_range_on_the_dataset_clock(
     assert [item["range"] for item in result["charts"]] == ["Last week"]
 
 
+@with_feature_flags(**FLAG_ON)
+def test_a_chart_on_the_filter_default_is_matched_on_the_dataset_clock(
+    world: Any,
+) -> None:
+    """
+    At 00:30 UTC on July 2 a Chicago dataset's "Last year" still ends on July 1.
+    The chart's range is the filter default read on that clock, so only the
+    filter is reported, not the chart as well.
+    """
+    world[7].extra = json.dumps({"timezone": "America/Chicago"})
+    dashboard = make_dash(
+        [modern(85, "Supplied", 7, [tr("Last month")])],
+        [named_filter("Time range", "Last year")],
+    )
+
+    with freeze_time("2026-07-02 00:30:00"):
+        result = check(dashboard, P(span=90))
+
+    assert result["charts"] == []
+    assert [item["range"] for item in result["filters"]] == ["Last year"]
+
+
 def test_chart_range_label_resolves_on_the_given_clock() -> None:
     """The failing range was read on a Chicago dataset's clock, still July 1."""
     from superset.models.slice import Slice
