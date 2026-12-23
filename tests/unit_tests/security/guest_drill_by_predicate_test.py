@@ -39,6 +39,7 @@ from pytest_mock import MockerFixture
 from superset.extensions import appbuilder
 from superset.security.manager import (
     _chartless_dashboard_extras_modified,
+    _chartless_flow_extras_modified,
     query_context_modified,
     SupersetSecurityManager,
 )
@@ -103,10 +104,11 @@ def _drill_by_ctx(
 
 def _assert_only_the_dashboard_rule_accepts(qc: Any) -> None:
     """
-    The request is refused, while the dashboard-wide rule on its own accepts
-    its Drill By predicate (see the module docstring).
+    The request is refused by the per-flow rule, while the dashboard-wide rule
+    on its own accepts its Drill By predicate (see the module docstring).
     """
     assert query_context_modified(qc)
+    assert _chartless_flow_extras_modified(qc)
     assert not _chartless_dashboard_extras_modified(qc)
 
 
@@ -245,7 +247,7 @@ def test_drill_by_backslash_inside_value_allowed(mocker: MockerFixture) -> None:
 
 
 def test_structured_filter_on_saved_dimension_allowed(mocker: MockerFixture) -> None:
-    """Drill to Detail may filter on a Custom SQL dimension a chart saved."""
+    """Drill By may filter on a Custom SQL dimension a chart saved."""
     structured_filter: list[dict[str, Any]] = [
         {
             "col": {"sqlExpression": _DIMENSION, "label": "Name"},
@@ -345,12 +347,12 @@ def test_structured_filter_column_reference(
 
 def test_form_data_sql_adhoc_filter_follows_same_rule(mocker: MockerFixture) -> None:
     """A form-data Custom SQL filter is held to the same rule as ``extras``."""
-    allowed = _drill_by_ctx(mocker, f"{_SUBJECT} = 'BOB'")
-    allowed.form_data["adhoc_filters"] = [
+    dashboard_only = _drill_by_ctx(mocker, f"{_SUBJECT} = 'BOB'")
+    dashboard_only.form_data["adhoc_filters"] = [
         _sql_adhoc_filter(_SAVED_CHART_SQL),
         _sql_adhoc_filter(f"{_SUBJECT} = 'BOB'"),
     ]
-    _assert_only_the_dashboard_rule_accepts(allowed)
+    _assert_only_the_dashboard_rule_accepts(dashboard_only)
     # With only saved SQL in ``extras``, the form-data filter alone is refused.
     refused = _with_saved_extras_only(_drill_by_ctx(mocker, f"{_SUBJECT} = 'BOB'"))
     refused.form_data["adhoc_filters"] = [_sql_adhoc_filter("ssn IS NOT NULL")]

@@ -2720,9 +2720,13 @@ def _chartless_dashboard_extras_modified(query_context: "QueryContext") -> bool:
     column expression. The legitimate chartless flows send only SQL an editor
     saved: Drill to Detail forwards the source chart's own ``extras``
     (``getDrillPayload``), a native filter sends its configured Custom SQL
-    pre-filter, Drill By re-runs the source chart's query plus the filter it
-    builds on the clicked value (see ``_is_drill_by_predicate``), and a
-    deck.gl container renders each layer chart's own query.
+    pre-filter, Drill By re-runs the source chart's query with a structured
+    filter on the clicked value, and a deck.gl container renders each layer
+    chart's own query. This rule on its own also accepts, in a WHERE clause,
+    the SQL comparison on a saved column expression an older Drill By modal
+    built (see ``_is_drill_by_predicate``); the per-flow rule
+    (``_chartless_flow_extras_modified``) refuses that, so the request as a
+    whole is refused.
 
     Datasource-metadata requests (column and time-grain options) are answered
     from the datasource and select no rows, so a row-restricting clause on one
@@ -2783,8 +2787,8 @@ def _chartless_sql_extras_modified(query_context: "QueryContext") -> bool:
       configuration of the request's own flow: the native filter's
       pre-filters, the Drill By source chart, the deck.gl layer chart and its
       container, or, for Drill to Detail, the dashboard's charts on the
-      request's datasource. A request of no recognized kind is refused here
-      without loading anything;
+      request's datasource. A request of no recognized kind that carries
+      SQL extras is refused here without loading anything;
     * ``_chartless_dashboard_extras_modified`` compares the request's
       ``extras`` and other ad hoc SQL terms with what was saved on the
       requesting dashboard, and refuses row-restricting SQL on a
@@ -2858,8 +2862,9 @@ def _chartless_sql_not_saved(
     Whether a chartless request's SQL goes beyond what its dashboard saved.
 
     ``extras`` and form-data Custom SQL filters must be saved SQL, or, in a
-    WHERE clause, the filter Drill By builds on a saved column expression
-    (``_is_drill_by_predicate``). An ad hoc SQL term - a selected column, a
+    WHERE clause, a comparison on a saved column expression
+    (``_is_drill_by_predicate``; ``extras`` must also pass the per-flow rule,
+    which accepts only the flow's saved SQL). An ad hoc SQL term - a selected column, a
     metric, an order-by term, a series-limit metric or a structured filter's
     column - must be an expression saved on the dashboard's charts, the name
     of one of the datasource's own columns (a Base Axis column carries its
@@ -3411,13 +3416,12 @@ def query_context_modified(query_context: "QueryContext") -> bool:
     # SQL extras (extras.where/having) have no stored chart to be compared
     # against on these paths, so they are checked twice, and either check can
     # refuse the request (see _chartless_sql_extras_modified): against the
-    # dashboard the request was made from (only SQL a chart or filter editor
-    # saved on that dashboard, and the filter Drill By builds on a saved
-    # column expression), and against the saved configuration each chartless
-    # flow builds its request from (the native filter's pre-filters, the Drill
-    # By source chart, the named layer chart and its container, or - for Drill
-    # to Detail - the dashboard's charts on the request's datasource). The
-    # _sql_filters_modified check below covers chart payloads.
+    # saved configuration each chartless flow builds its request from (the
+    # native filter's pre-filters, the Drill By source chart, the named layer
+    # chart and its container, or - for Drill to Detail - the dashboard's
+    # charts on the request's datasource), and against the dashboard the
+    # request was made from (only SQL a chart or filter editor saved on that
+    # dashboard). The _sql_filters_modified check below covers chart payloads.
     if stored_chart is None:
         # As for chart payloads (see ``_any_comparator_objects``), a value of
         # a shape these checks cannot read counts as modified.

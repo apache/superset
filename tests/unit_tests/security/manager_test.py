@@ -3813,9 +3813,12 @@ def _chartless_extras_ctx(
     def _chart_lookup(criterion: Any) -> MagicMock:
         found: MagicMock = mocker.MagicMock()
         key: Any = getattr(getattr(criterion, "right", None), "value", None)
-        if not isinstance(key, (list, tuple)):  # ``Slice.id.in_(...)`` is ``.all()``
+        if isinstance(key, (list, tuple)):  # ``Slice.id.in_(ids)``: the layer charts
+            found.all.return_value = [
+                chart for chart in layer_charts or [] if chart.id in set(key)
+            ]
+        else:
             found.one_or_none.return_value = charts_by_id.get(key, source_chart)
-        found.all.return_value = layer_charts or []
         return found
 
     def _session_query(model: Any) -> MagicMock:
