@@ -161,6 +161,9 @@ const NewTabPopup = forwardRef<
       }
     }}
     onClick={e => e.stopPropagation()}
+    // Focusable so antd's focus() on the forwarded ref actually lands
+    // (a plain div silently ignores it); -1 keeps it out of tab order.
+    tabIndex={-1}
   >
     {children}
   </div>
