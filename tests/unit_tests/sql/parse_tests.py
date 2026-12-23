@@ -28,6 +28,7 @@ import pytest
 import sqlglot
 from pytest_mock import MockerFixture
 from sqlglot import Dialect, Dialects, exp, parse_one
+from sqlglot.dialects.postgres import Postgres
 from sqlglot.optimizer.scope import build_scope, Scope
 from sqlglot.tokens import Token, TokenType
 
@@ -9181,6 +9182,143 @@ def test_sqlstatement_format_preserves_multi_arg_distinct(engine: str) -> None:
     formatted = SQLScript(sql, engine).format()
     assert "DISTINCT_AVG(DISTINCT a, b)" in formatted
     assert "CASE WHEN" not in formatted
+
+
+@pytest.mark.parametrize("engine", ["postgresql", "redshift", "duckdb"])
+@pytest.mark.parametrize(
+    "literal",
+    [
+        "1 day 02:30:00",
+        "-1 days +02:03",
+        "1 day ago",
+        "+1 day",
+        ".5 days",
+        "@ 1 day",
+        "P1M",
+        "1 day 2 hours",
+        "02:30:00",
+    ],
+)
+def test_sqlstatement_format_keeps_interval_literals(engine: str, literal: str) -> None:
+    """
+    An interval literal that is more than one number and unit is kept as written.
+
+    sqlglot reads only the number and unit it finds in the literal, so the time part
+    or ``ago`` would be dropped, and ``P1M`` (a month) would become a minute.
+    """
+    sql = f"SELECT NOW() - INTERVAL '{literal}' AS a, 1 AS b"
+    formatted = SQLStatement(sql, engine).format()
+    assert f"INTERVAL '{literal}' AS a" in formatted
+    # formatting again, as the async SQL Lab path does, changes nothing
+    assert SQLStatement(formatted, engine).format() == formatted
+
+
+@pytest.mark.parametrize(
+    "engine, sql, expected",
+    [
+        ("postgresql", "SELECT INTERVAL '1 day'", "INTERVAL '1 DAY'"),
+        ("postgresql", "SELECT INTERVAL ' 1.5 days '", "INTERVAL '1.5 DAYS'"),
+        ("postgresql", "SELECT INTERVAL '1' DAY", "INTERVAL '1 DAY'"),
+        ("duckdb", "SELECT INTERVAL '-1 day'", "INTERVAL '-1' DAY"),
+        ("mysql", "SELECT INTERVAL 1 DAY", "INTERVAL '1' DAY"),
+        (
+            "postgresql",
+            "SELECT INTERVAL '2-3' YEAR TO MONTH",
+            "INTERVAL '2-3' YEAR TO MONTH",
+        ),
+    ],
+)
+def test_sqlstatement_format_single_unit_intervals(
+    engine: str, sql: str, expected: str
+) -> None:
+    """
+    Intervals made of one number and one unit are still normalized.
+    """
+    assert expected in SQLStatement(sql, engine).format()
+
+
+@pytest.mark.parametrize("engine", ["postgresql", "redshift"])
+@pytest.mark.parametrize("step", ["1 day 12:00", "1 day ago", "1 day 2 hours", "1 day"])
+def test_sqlstatement_format_keeps_generate_series_step(engine: str, step: str) -> None:
+    """
+    An interval is kept as a ``generate_series`` step too, which sqlglot parses again.
+    """
+    sql = f"SELECT * FROM GENERATE_SERIES(a, b, INTERVAL '{step}') AS t"  # noqa: S608
+    formatted = SQLStatement(sql, engine).format()
+    assert f"INTERVAL '{step}'".lower() in formatted.lower()
+
+
+@pytest.mark.parametrize("engine", ["mysql", "bigquery", "starrocks"])
+def test_sqlstatement_format_does_not_invent_an_interval_unit(engine: str) -> None:
+    """
+    Dialects that need the unit after the literal don't get ``DAY`` in place of it.
+    """
+    sql = "SELECT DATE_ADD(a, INTERVAL '+2 hour') FROM t"
+    formatted = SQLStatement(sql, engine).format()
+    assert "HOUR" in formatted
+    assert "DAY" not in formatted
+
+
+def test_generate_series_of_a_custom_dialect_is_kept(mocker: MockerFixture) -> None:
+    """
+    A dialect that builds ``GENERATE_SERIES`` its own way keeps its builder.
+    """
+
+    class CustomPostgres(Postgres):
+        class Parser(Postgres.Parser):
+            FUNCTIONS = {
+                **Postgres.Parser.FUNCTIONS,
+                "GENERATE_SERIES": lambda args: exp.Anonymous(
+                    this="MY_SERIES", expressions=args
+                ),
+            }
+
+    mocker.patch.dict("superset.sql.parse.SQLGLOT_DIALECTS", {"custom": CustomPostgres})
+    formatted = SQLStatement("SELECT GENERATE_SERIES(1, 5, 1)", "custom").format()
+    assert "MY_SERIES(1, 5, 1)" in formatted
+
+
+def test_transpile_to_the_same_dialect_keeps_interval_literals() -> None:
+    """
+    Chart filters are transpiled to the dialect they are written in.
+    """
+    clause = "ts > NOW() - INTERVAL '1 day 02:30:00'"
+    transpiled = transpile_to_dialect(clause, "postgresql", "postgresql")
+    assert "INTERVAL '1 day 02:30:00'" in transpiled
+
+
+def test_sanitize_clause_accepts_a_comment_next_to_an_interval_literal() -> None:
+    """
+    Rewriting the comment is checked against a tree with the same interval.
+    """
+    clause = "ts > NOW() - INTERVAL '1 day 02:30:00' -- last shift"
+    sanitized = sanitize_clause(clause, "postgresql")
+    assert "INTERVAL '1 day 02:30:00'" in sanitized
+    assert "last shift" in sanitized
+
+
+def test_parse_predicate_keeps_interval_literal() -> None:
+    """
+    An RLS predicate filters on the interval it was configured with.
+    """
+    statement = SQLStatement("SELECT * FROM t", "postgresql")
+    predicate = statement.parse_predicate("ts > NOW() - INTERVAL '1 day 12:00'")
+    statement.apply_rls(None, None, {Table("t"): [predicate]}, RLSMethod.AS_PREDICATE)
+    assert "INTERVAL '1 day 12:00'" in statement.format()
+
+
+def test_parsing_leaves_a_configured_dialect_instance_unchanged(
+    mocker: MockerFixture,
+) -> None:
+    """
+    ``SQLGLOT_DIALECTS_EXTENSIONS`` can hold dialect instances, shared by all parses.
+    """
+    dialect = Dialect.get_or_raise("postgres")
+    parser_class = dialect.parser_class
+    mocker.patch.dict("superset.sql.parse.SQLGLOT_DIALECTS", {"custom": dialect})
+    formatted = SQLStatement("SELECT INTERVAL '1 day ago'", "custom").format()
+    assert "INTERVAL '1 day ago'" in formatted
+    assert dialect.parser_class is parser_class
 
 
 @with_feature_flags(ENABLE_TEMPLATE_PROCESSING=True)
