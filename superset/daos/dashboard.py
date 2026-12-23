@@ -27,6 +27,7 @@ from flask_appbuilder.models.sqla.interface import SQLAInterface
 from marshmallow import ValidationError
 from sqlalchemy import inspect as sa_inspect, or_, select, Table
 from sqlalchemy.engine import CursorResult, Row
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import lazyload, Query, selectinload
 from sqlalchemy.orm.attributes import set_committed_value
 from sqlalchemy.orm.state import InstanceState
@@ -645,6 +646,35 @@ def _install_membership_baseline(dashboard: Dashboard) -> None:
         )
         return
     set_committed_value(dashboard, "slices", baseline)
+
+
+def _rebind_cloned_chart_identity(new_slice: Slice) -> None:
+    """Point a cloned chart's stored JSON at its own id.
+
+    ``params`` and the ``query_context``'s embedded ``form_data`` carry the
+    source chart's ``slice_id``; left as-is, the clone would resolve the
+    source chart at read time (its cache timeout and guest-token access)
+    instead of itself. Malformed stored JSON is left untouched rather than
+    failing the whole dashboard copy for one chart's bad payload.
+    """
+    if new_slice.params:
+        try:
+            params = json.loads(new_slice.params)
+        except (ValueError, TypeError):
+            params = None
+        if isinstance(params, dict) and "slice_id" in params:
+            params["slice_id"] = new_slice.id
+            new_slice.params = json.dumps(params)
+    if new_slice.query_context:
+        # Local import: the builder module pulls in the chart command
+        # graph, which this DAO must not import at module load.
+        from superset.commands.chart.query_context_builder import (
+            bind_slice_id_to_stored_context,
+        )
+
+        new_slice.query_context = bind_slice_id_to_stored_context(
+            new_slice.query_context, new_slice.id
+        )
 
 
 class DashboardDAO(BaseDAO[Dashboard]):
@@ -1480,6 +1510,7 @@ class DashboardDAO(BaseDAO[Dashboard]):
                 new_slice.viewers = list(creator_viewers)
                 db.session.add(new_slice)
                 db.session.flush()
+                _rebind_cloned_chart_identity(new_slice)
                 new_slice.dashboards.append(dash)
                 old_to_new_slice_ids[slc.id] = new_slice.id
 
@@ -1737,30 +1768,47 @@ class DashboardDAO(BaseDAO[Dashboard]):
 
     @staticmethod
     def add_favorite(dashboard: Dashboard) -> None:
-        ids = DashboardDAO.favorited_ids([dashboard])
-        if dashboard.id not in ids:
-            db.session.add(
-                FavStar(
-                    class_name=FavStarClassName.DASHBOARD,
-                    obj_id=dashboard.id,
-                    user_id=get_user_id(),
-                    dttm=datetime.now(),
+        """
+        Mark the dashboard as a favorite of the current user.
+
+        The unique constraint on ``(user_id, class_name, obj_id)`` decides
+        whether the dashboard is already a favorite, so concurrent requests cannot
+        add a duplicate. The insert runs in a SAVEPOINT, so a duplicate only
+        rolls back the savepoint and leaves the session usable.
+
+        Without a user id there is nothing to attach the favorite to, and the
+        constraint cannot catch duplicates (NULLs never collide), so nothing
+        is stored.
+        """
+        if (user_id := get_user_id()) is None:
+            return
+        # Flush unrelated pending changes outside the SAVEPOINT so the
+        # ``except IntegrityError`` below only sees this favorite's own insert.
+        db.session.flush()
+        try:
+            with db.session.begin_nested():
+                db.session.add(
+                    FavStar(
+                        class_name=FavStarClassName.DASHBOARD,
+                        obj_id=dashboard.id,
+                        user_id=user_id,
+                        dttm=datetime.now(),
+                    )
                 )
-            )
+        except IntegrityError:
+            # Already a favorite.
+            pass
 
     @staticmethod
     def remove_favorite(dashboard: Dashboard) -> None:
-        fav = (
-            db.session.query(FavStar)
-            .filter(
-                FavStar.class_name == FavStarClassName.DASHBOARD,
-                FavStar.obj_id == dashboard.id,
-                FavStar.user_id == get_user_id(),
-            )
-            .one_or_none()
-        )
-        if fav:
-            db.session.delete(fav)
+        # Delete every matching row instead of expecting exactly one, so
+        # duplicate rows left from before the unique constraint cannot make
+        # this raise.
+        db.session.query(FavStar).filter(
+            FavStar.class_name == FavStarClassName.DASHBOARD,
+            FavStar.obj_id == dashboard.id,
+            FavStar.user_id == get_user_id(),
+        ).delete(synchronize_session="fetch")
 
 
 class EmbeddedDashboardDAO(BaseDAO[EmbeddedDashboard]):

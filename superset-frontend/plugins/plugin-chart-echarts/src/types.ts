@@ -50,6 +50,8 @@ export interface EchartsProps {
   height: number;
   width: number;
   echartOptions: EChartsCoreOption;
+  /** Restore overlays after setOption. Cleanup runs before the next update or unmount. */
+  onOptionsApplied?: () => void | (() => void);
   eventHandlers?: EventHandlers;
   queryEventHandlers?: QueryEventHandlers;
   zrEventHandlers?: EventHandlers;

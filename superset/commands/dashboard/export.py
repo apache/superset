@@ -419,6 +419,25 @@ class ExportDashboardsCommand(ExportModelsCommand):
         file_content = yaml.safe_dump(payload, sort_keys=False, allow_unicode=True)
         return file_content
 
+    def run(
+        self, seen: set[str] | None = None
+    ) -> Iterator[tuple[str, Callable[[], str]]]:
+        yield from super().run(seen=seen)
+
+        # Tags are exported once for all requested dashboards (rather than per
+        # dashboard in `_export`) so a multi-dashboard export doesn't lose tags
+        # to the per-file-name de-duplication of `tags.yaml`.
+        if not self.export_related or not feature_flag_manager.is_feature_enabled(
+            "TAGGING_SYSTEM"
+        ):
+            return
+
+        charts = [chart for model in self._models for chart in model.slices]
+        yield from ExportTagsCommand(
+            dashboard_ids=[model.id for model in self._models],
+            chart_ids=ExportChartsCommand.chart_ids_with_annotation_sources(charts),
+        ).run()
+
     @staticmethod
     # ruff: noqa: C901
     def _export(
@@ -435,7 +454,6 @@ class ExportDashboardsCommand(ExportModelsCommand):
 
         if export_related:
             chart_ids = [chart.id for chart in model.slices]
-            dashboard_ids = model.id
             command = ExportChartsCommand(chart_ids)
             command.disable_tag_export()
             try:
@@ -443,14 +461,6 @@ class ExportDashboardsCommand(ExportModelsCommand):
                 yield from command.run(seen=seen)
             finally:
                 command.enable_tag_export()
-            if feature_flag_manager.is_feature_enabled("TAGGING_SYSTEM"):
-                yield from ExportTagsCommand(
-                    dashboard_ids=dashboard_ids,
-                    chart_ids=ExportChartsCommand.chart_ids_with_annotation_sources(
-                        model.slices
-                    ),
-                ).run()
-
             # Export related theme
             if model.theme:
                 from superset.commands.theme.export import ExportThemesCommand
