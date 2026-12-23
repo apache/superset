@@ -634,8 +634,8 @@ def _is_select_into_variable(select: exp.Select, dialect: Dialect) -> bool:
     """
     Whether ``select`` has an ``INTO`` clause whose target is a variable.
 
-    ``SELECT ... INTO @v`` (MySQL-family, BigQuery; MySQL also allows dots, as
-    in ``@my.var``) and ``INTO :v`` (Oracle, Snowflake) assign the result to a
+    ``SELECT ... INTO @v`` (MySQL-family; MySQL also allows dots, as in
+    ``@my.var``) and ``INTO :v`` (Oracle, Snowflake) assign the result to a
     variable. Any other target names a table, including a typed query parameter
     such as ClickHouse ``{dest:Identifier}``, an anonymous ``?``, and Hive-family
     ``${name}``, which is text substitution rather than a variable.
@@ -2063,6 +2063,16 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
         }
     )
 
+    # Dialects with no `SELECT ... INTO` of their own, variable targets
+    # included, whose generator regenerates every `INTO` as
+    # `CREATE TABLE ... AS SELECT` (Athena's delegates to the Hive and Trino
+    # generators). Every `INTO` is mutating there too.
+    _SELECT_INTO_ALWAYS_REGENERATED_DIALECTS: frozenset[Dialects] = frozenset(
+        {
+            Dialects.ATHENA,
+        }
+    )
+
     # Dialects where `SELECT ... INTO target` only ever assigns into a variable
     # and is sent as written. Oracle `SELECT col INTO v FROM t` is PL/SQL
     # variable assignment, and Db2 and SAP HANA `SELECT ... INTO` assign host,
@@ -2081,7 +2091,7 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
     )
 
     # Dialects where a standalone `END [TRANSACTION | WORK]` is COMMIT.
-    _END_COMMITS_DIALECTS: frozenset[Dialects] = frozenset(
+    _END_COMMITS_DIALECTS: frozenset[Dialects | type[Dialect]] = frozenset(
         {
             Dialects.POSTGRES,
             Dialects.REDSHIFT,
@@ -2089,6 +2099,7 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
             Dialects.RISINGWAVE,
             Dialects.SQLITE,
             Dialects.DUCKDB,
+            Vertica,
         }
     )
 
@@ -3062,7 +3073,7 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
             return True
 
         # A standalone `END` (`END TRANSACTION`, `END WORK`) is COMMIT on
-        # PostgreSQL-compatible dialects, SQLite and DuckDB. After another
+        # PostgreSQL-compatible dialects, Vertica, SQLite and DuckDB. After another
         # statement sqlglot parses it as `exp.EndStatement`, which the
         # `exp.Commit` check above doesn't see. Elsewhere `END` closes a
         # procedural block whose statements are checked on their own.
@@ -3203,7 +3214,10 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
         for select in self._parsed.find_all(exp.Select):
             if not select.args.get("into"):
                 continue
-            if self._dialect in self._SELECT_INTO_CTAS_DIALECTS:
+            if (
+                self._dialect in self._SELECT_INTO_CTAS_DIALECTS
+                or self._dialect in self._SELECT_INTO_ALWAYS_REGENERATED_DIALECTS
+            ):
                 return True
             try:
                 dialect = Dialect.get_or_raise(self._dialect)

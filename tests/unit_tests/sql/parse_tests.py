@@ -3829,6 +3829,10 @@ def test_is_mutating_select_into_ctas_dialects(engine: str, sql: str) -> None:
         ("clickhouse", "SELECT 1 INTO {dest:Identifier}"),
         ("mysql", "SELECT 1 INTO ?"),
         ("spark", "SELECT 1 INTO ${target}"),
+        # Athena has no variable INTO, and every INTO is regenerated as CTAS.
+        ("awsathena", "SELECT a INTO scratch_u FROM scratch_t"),
+        ("awsathena", "SELECT a INTO @scratch_u FROM scratch_t"),
+        ("awsathena", "SELECT a INTO :scratch_u FROM scratch_t"),
         # Native SELECT ... INTO new_table.
         ("vertica", "SELECT a INTO scratch_u FROM scratch_t"),
         # The INTO can sit on one branch of a set operation, or inside
@@ -3876,6 +3880,11 @@ def test_is_mutating_select_into_table_any_dialect(engine: str, sql: str) -> Non
             "SELECT a INTO scratch_u FROM scratch_t",
             "CREATE TABLE scratch_u AS SELECT\n  a\nFROM scratch_t",
         ),
+        (
+            "awsathena",
+            "SELECT a INTO @scratch_u FROM scratch_t",
+            "CREATE TABLE @scratch_u AS SELECT\n  a\nFROM scratch_t",
+        ),
     ],
 )
 def test_format_select_into_variable_kept(engine: str, sql: str, expected: str) -> None:
@@ -3914,6 +3923,8 @@ def test_is_mutating_select_into_unresolved_dialect(mocker: MockerFixture) -> No
         ("cockroachdb", "SELECT 1; END"),
         ("risingwave", "SELECT 1; END"),
         ("materialize", "SELECT 1; END"),
+        ("vertica", "END"),
+        ("vertica", "SELECT 1; END"),
     ],
 )
 def test_has_mutation_end_statement(engine: str, sql: str) -> None:
