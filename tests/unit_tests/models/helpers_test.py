@@ -9040,6 +9040,117 @@ def test_time_comparison_keeps_row_cap_for_full_range(database: Database) -> Non
     ]
 
 
+def test_time_comparison_keeps_offset_only_grouping_column(
+    database: Database,
+) -> None:
+    """
+    A column the offset query groups by but the main frame does not carry
+    must stay in the offset grouping.
+
+    The main frame groups by ``a`` only, while the query (and therefore the
+    offset clone) groups by ``a`` and ``b``. There are no main-page values
+    for ``b`` to bound it with, but dropping ``b`` from the offset grouping
+    -- or keeping the main page's row cap, which is sized in ``a`` groups --
+    loses ``b`` groups in the offset period and the rows no longer line up
+    with the main frame. Bounding ``a`` to the main page is enough to drop
+    the cap, the way the time axis needs no IN filter either.
+    """
+    from datetime import timedelta
+
+    import pandas as pd
+
+    from superset.common.query_object import QueryObject
+    from superset.connectors.sqla.models import SqlaTable, TableColumn
+    from superset.models.helpers import QueryResult
+
+    table = SqlaTable(
+        database=database,
+        schema=None,
+        table_name="events",
+        columns=[
+            TableColumn(column_name="event_ts", is_dttm=True, type="TIMESTAMP"),
+            TableColumn(column_name="a", type="TEXT"),
+            TableColumn(column_name="b", type="TEXT"),
+        ],
+    )
+    metric: AdhocMetric = {
+        "expressionType": "SQL",
+        "sqlExpression": "COUNT(*)",
+        "label": "COUNT(*)",
+    }
+    query_object = QueryObject(
+        datasource=table,
+        columns=[_BASE_AXIS, "a", "b"],
+        metrics=[metric],
+        orderby=[(metric, False)],
+        row_limit=2,
+        time_offsets=["1 week ago"],
+        filters=[
+            {
+                "col": "event_ts",
+                "op": FilterOperator.TEMPORAL_RANGE,
+                "val": "2026-06-12 : 2026-06-13",
+            }
+        ],
+    )
+    main_df = pd.DataFrame(
+        {
+            "event_ts": pd.to_datetime(["2026-06-12", "2026-06-12"]),
+            "a": ["p", "q"],
+            "COUNT(*)": [100, 90],
+        }
+    )
+    previous = pd.DataFrame(
+        {
+            "event_ts": pd.to_datetime(["2026-06-05"] * 4),
+            "a": ["p", "p", "q", "r"],
+            "b": ["u", "v", "u", "u"],
+            "COUNT(*)": [40, 30, 90, 80],
+        }
+    )
+    seen: list[dict[str, Any]] = []
+
+    def fake_query(query_dict: dict[str, Any]) -> QueryResult:
+        seen.append(query_dict)
+        frame = previous
+        for flt in query_dict.get("filter", []):
+            if flt.get("op") == FilterOperator.IN:
+                frame = frame[frame[flt["col"]].isin(flt["val"])]
+        if query_dict.get("orderby"):
+            frame = frame.sort_values("COUNT(*)", ascending=False)
+        if query_dict.get("row_limit"):
+            frame = frame.iloc[: query_dict["row_limit"]]
+        return QueryResult(
+            df=frame.reset_index(drop=True),
+            query="SELECT 1",
+            duration=timedelta(0),
+            sql_shifted_temporal_labels=set(),
+        )
+
+    with patch.object(table, "query", side_effect=fake_query):
+        result = table.processing_time_offsets(main_df.copy(), query_object)
+
+    # The offset grouping still contains the offset-only column, bounded
+    # only by the main page's ``a`` values and no row cap.
+    assert "b" in seen[0]["columns"]
+    assert seen[0]["row_limit"] is None
+    assert not seen[0].get("orderby")
+    in_filters = {
+        flt["col"]: flt["val"]
+        for flt in seen[0].get("filter", [])
+        if flt.get("op") == FilterOperator.IN
+    }
+    assert in_filters == {"a": ["p", "q"]}
+
+    df = result["df"].sort_values(["a", "b"]).reset_index(drop=True)
+    rows = zip(df["a"], df["b"], df[RELATIVE_COMPARISON_COLUMN], strict=False)
+    assert list(rows) == [
+        ("p", "u", 40),
+        ("p", "v", 30),
+        ("q", "u", 90),
+    ]
+
+
 def test_get_from_clause_aliases_unnamed_projections_for_trino(
     mocker: MockerFixture,
     database: Database,

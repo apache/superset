@@ -3653,12 +3653,20 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
         # value even though the offset period has data for it. The offset
         # query therefore runs without a limit or ordering, restricted to the
         # groups already on the main page so it stays bounded -- but only
-        # when every non-time dimension actually got its IN filter. When a
-        # dimension cannot be filtered (an adhoc column, the series column
-        # under "group others", an inexact float group, or no dimension
-        # besides the time axis), dropping the limit would pull every group
-        # in the offset period, so those queries keep the previous
-        # ``row_limit + row_offset`` cap (and its ordering) as the bound.
+        # when every non-time dimension on the main frame actually got its
+        # IN filter. When such a dimension cannot be filtered (an adhoc
+        # column, the series column under "group others", an inexact float
+        # group, or no dimension besides the time axis), dropping the limit
+        # would pull every group in the offset period, so those queries keep
+        # the previous ``row_limit + row_offset`` cap (and its ordering) as
+        # the bound. A dimension the offset query groups by but the main
+        # frame does not carry is different: it stays in the offset grouping
+        # (dropping it would group the offset period coarser than the query
+        # asks and the rows would not line up), it has no main-page values
+        # to filter on, and the cap is sized in main-frame groups, so it
+        # must not force the cap back on either -- the IN filters on the
+        # main-frame dimensions bound the query, the way the time axis
+        # needs no IN filter.
         # A full-range comparison also keeps groups that only exist in the
         # offset period, so it cannot be restricted that way either and
         # likewise keeps the cap below.
@@ -3710,8 +3718,16 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
             unfiltered_dimension = not dimensions
             oversized_in_list = False
             for col in dimensions:
-                if not isinstance(col, str) or col not in df.columns:
+                if not isinstance(col, str):
                     unfiltered_dimension = True
+                    continue
+                if col not in df.columns:
+                    # Grouped by the offset query but absent from the main
+                    # frame, so there are no main-page values to bound it
+                    # with. It stays in the clone's columns below; it does
+                    # not make the query unbounded as long as every
+                    # main-frame dimension got its filter (and at least one
+                    # filter exists, checked below).
                     continue
                 # With "group others" the main frame holds a synthetic
                 # "Others" series that no stored value matches.
