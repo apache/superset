@@ -192,7 +192,7 @@ def test_restore_from_a_stale_history_is_refused(
     )
 
     assert response.status_code == 412
-    assert "canvas was saved by another user" in response.json["message"]
+    assert "canvas was saved after its history loaded" in response.json["message"]
     assert response.headers["ETag"] == live
     db.session.refresh(canvas)
     assert canvas.revision == revision

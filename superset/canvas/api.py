@@ -110,10 +110,10 @@ from superset.subjects.filters import FilterRelatedSubjects, subject_type_filter
 from superset.utils import json
 from superset.utils.log import get_object_ids_from_view_args
 from superset.versioning.api_helpers import (
-    _stale_restore_message,
     list_versions_endpoint,
     PathEntityResponseError,
     resolve_endpoint_path_entity,
+    stale_restore_message,
 )
 from superset.versioning.etag import (
     is_conditional_write,
@@ -1647,10 +1647,7 @@ class CanvasRestApi(BaseSupersetModelRestApi):
             The restore is a new save, so no history is lost. Placements of
             widgets deleted since the version, or that the caller may not
             place, are left out and listed in `skippedPlacements`. Open
-            drafts of the canvas can no longer be committed. Send the `ETag`
-            from the history as `If-Match` to refuse the restore (412) when
-            the canvas was saved since; without it the restore is
-            unconditional.
+            drafts of the canvas can no longer be committed.
           parameters:
           - in: path
             schema:
@@ -1664,6 +1661,16 @@ class CanvasRestApi(BaseSupersetModelRestApi):
               format: uuid
             name: version_uuid_str
             description: Version UUID as returned by the list endpoint
+          - in: header
+            schema:
+              type: string
+            name: If-Match
+            required: false
+            description: >-
+              Optional optimistic-concurrency guard. Pass the ``ETag``
+              returned by a prior read of this canvas' version list; the
+              restore is refused with 412 if the canvas was saved since.
+              Without the header the restore runs unconditionally.
           responses:
             200:
               description: The canvas' revision after the restore
@@ -1691,8 +1698,18 @@ class CanvasRestApi(BaseSupersetModelRestApi):
               $ref: '#/components/responses/404'
             412:
               description: >-
-                The canvas was saved after the `If-Match` version; nothing
-                was written. The `ETag` header holds the live version.
+                The canvas was saved since the version identified by the
+                request's ``If-Match`` header; nothing was restored. The
+                response's ``ETag`` carries the live version: refetch the
+                history before retrying, since the same request will fail
+                again.
+              content:
+                application/json:
+                  schema:
+                    type: object
+                    properties:
+                      message:
+                        type: string
             422:
               $ref: '#/components/responses/422'
         """
@@ -1709,7 +1726,7 @@ class CanvasRestApi(BaseSupersetModelRestApi):
             ).run()
         except StaleEntityError as ex:
             return set_version_etag(
-                self.response(412, message=_stale_restore_message(Canvas)),
+                self.response(412, message=stale_restore_message(Canvas)),
                 ex.current_version_uuid,
             )
         return set_version_etag_by_uuid(

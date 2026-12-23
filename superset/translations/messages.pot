@@ -16541,7 +16541,7 @@ msgstr ""
 msgid "The canvas was replaced since this draft started, so all your changes were reapplied to it without checking what they overwrite. Review them, then save."
 msgstr ""
 
-msgid "The canvas was saved by another user or browser tab after its history loaded, so the restore was cancelled to keep that save. The history now shows the latest version; choose the version to restore again."
+msgid "The canvas was saved after its history loaded, so the restore was cancelled to keep that save. Reload the history and choose the version to restore again."
 msgstr ""
 
 #, python-format

@@ -332,7 +332,11 @@ test('a restore refused as stale reloads the list, and a retry sends its new ETa
 test('a stale restore whose reload fails keeps the old ETag, so a retry is refused again', async () => {
   let reloadFails = false;
   fetchMock.get(VERSIONS, () => (reloadFails ? 500 : listed('"v2"')));
-  fetchMock.post(RESTORE, { status: 412, body: { message: 'stale' } });
+  fetchMock.post(RESTORE, {
+    status: 412,
+    body: { message: 'stale' },
+    headers: { ETag: '"v3"' },
+  });
   const { result } = renderHook(() => useCanvasVersionHistory(UUID, true, 7));
   await waitFor(() => expect(result.current.versions).toEqual([]));
   reloadFails = true;
