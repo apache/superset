@@ -993,21 +993,27 @@ def test_import_charts_command_names_failing_database(
     mocker: MockerFixture, session: Session
 ) -> None:
     """A recognized database failure is a 400 that names the file, not a 500."""
+    from types import SimpleNamespace
+
     from sqlalchemy.exc import OperationalError
 
     from superset.commands.chart.importers.v1 import ImportChartsCommand
     from superset.commands.importers.v1.errors import ImportAssetError
+    from superset.databases.error_provenance import mark_database_engine_error
 
     Database.metadata.create_all(session.get_bind())  # pylint: disable=no-member
     configs = _chart_bundle_configs()
     configs["databases/examples.yaml"]["sqlalchemy_uri"] = "postgresql://user@host/db"
+    error = OperationalError(
+        None,
+        None,
+        Exception('password authentication failed for user "hidden-user"'),
+    )
+    # Raised by the imported connection's engine, which marks its errors.
+    mark_database_engine_error(SimpleNamespace(sqlalchemy_exception=error))
     mocker.patch(
         "superset.commands.chart.importers.v1.import_database",
-        side_effect=OperationalError(
-            None,
-            None,
-            Exception('password authentication failed for user "hidden-user"'),
-        ),
+        side_effect=error,
     )
 
     with pytest.raises(ImportAssetError) as caught:
