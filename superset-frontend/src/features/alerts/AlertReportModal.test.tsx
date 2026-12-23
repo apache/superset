@@ -5741,7 +5741,9 @@ test('with limits on, the report time range picker hides No filter and shows the
     expect(
       await screen.findByText('Limit on this dashboard: up to 365 days'),
     ).toBeInTheDocument();
-    fireEvent.mouseDown(screen.getByRole('combobox', { name: 'Range type' }));
+    fireEvent.mouseDown(
+      screen.getByRole('combobox', { name: /^Range type(: |$)/ }),
+    );
     expect(
       screen.queryByRole('option', { name: 'No filter' }),
     ).not.toBeInTheDocument();
@@ -5804,7 +5806,7 @@ test.each(['off', 'on without a rule'])(
 
       await userEvent.click(await screen.findByTestId('time-range-trigger'));
       fireEvent.mouseDown(
-        await screen.findByRole('combobox', { name: 'Range type' }),
+        await screen.findByRole('combobox', { name: /^Range type(: |$)/ }),
       );
       expect(
         await screen.findByRole('option', { name: 'No filter' }),
@@ -6070,7 +6072,7 @@ test('a dashboard alert with both flags on keeps the plain time range picker', a
 
     await userEvent.click(await screen.findByTestId('time-range-trigger'));
     fireEvent.mouseDown(
-      await screen.findByRole('combobox', { name: 'Range type' }),
+      await screen.findByRole('combobox', { name: /^Range type(: |$)/ }),
     );
     expect(
       await screen.findByRole('option', { name: 'No filter' }),
@@ -6101,7 +6103,7 @@ test.each([
 
     await userEvent.click(await screen.findByTestId('time-range-trigger'));
     const rangeType = await screen.findByRole('combobox', {
-      name: 'Range type',
+      name: /^Range type(: |$)/,
     });
     fireEvent.mouseDown(rangeType);
     await userEvent.click(await screen.findByRole('option', { name: 'Last' }));
