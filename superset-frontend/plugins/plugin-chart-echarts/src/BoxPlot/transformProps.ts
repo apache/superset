@@ -25,6 +25,7 @@ import {
   getNumberFormatter,
   getTimeFormatter,
 } from '@superset-ui/core';
+import { parseNumericValue } from '@superset-ui/chart-controls';
 import { t } from '@apache-superset/core/translation';
 import type { EChartsCoreOption } from 'echarts/core';
 import type { BoxplotSeriesOption } from 'echarts/charts';
@@ -204,10 +205,10 @@ export default function transformProps(
         const value = row[columnName];
         if (stat === 'outliers') {
           return parseOutliers(value).some(
-            item => item != null && !Number.isFinite(item),
+            item => item != null && parseNumericValue(item) === undefined,
           );
         }
-        return value != null && !Number.isFinite(value);
+        return value != null && parseNumericValue(value) === undefined;
       });
       if (hasInvalidValue) {
         dataError = t(
@@ -227,10 +228,13 @@ export default function transformProps(
       return datum[`${metric}__${stat}`] as number;
     }
     const { column } = precomputedColumns[stat];
-    return (column ? datum[getColumnLabel(column)] : undefined) as number;
+    const value = column ? datum[getColumnLabel(column)] : undefined;
+    return (parseNumericValue(value) ?? value) as number;
   };
   const toOutliers = (value: unknown): number[] =>
-    parseOutliers(value).filter(item => item != null) as number[];
+    parseOutliers(value)
+      .map(parseNumericValue)
+      .filter((item): item is number => item !== undefined);
 
   const statFormatter = (name: string, stats: Stats): string => {
     const headline = name
