@@ -62,6 +62,31 @@ describe('Handlebars buildQuery', () => {
     expect(query.orderby).toEqual([['artist_name', false]]);
   });
 
+  test('inferred raw mode on a semantic view drops an unselected ordering', () => {
+    const [query] = buildQuery({
+      ...formData,
+      datasource: '5__semantic_view',
+      groupby: [],
+      all_columns: ['played_at', 'song_name'],
+      order_by_cols: ['["artist_name",false]', '["played_at",false]'],
+    }).queries;
+
+    expect(query.orderby).toEqual([['played_at', false]]);
+  });
+
+  test('inferred raw mode that still queries metrics keeps the metric ordering', () => {
+    const [query] = buildQuery({
+      ...formData,
+      datasource: '5__semantic_view',
+      groupby: [],
+      all_columns: ['played_at'],
+      metrics: ['count'],
+    }).queries;
+
+    expect(query.metrics).toEqual(['count']);
+    expect(query.orderby).toEqual([['count', false]]);
+  });
+
   test('an aggregate query on a semantic view keeps its metric ordering', () => {
     const [query] = buildQuery({
       ...formData,

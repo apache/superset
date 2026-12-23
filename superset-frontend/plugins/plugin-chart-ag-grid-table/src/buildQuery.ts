@@ -428,15 +428,20 @@ export const buildQueryUncached: BuildQuery<TableChartFormData> = (
         : metrics;
     }
 
-    const requestedOrderby =
-      (formData.server_pagination || isDownloadQuery) && sortByFromOwnState
+    const gridOrderby =
+      formData.server_pagination || isDownloadQuery
         ? sortByFromOwnState
-        : orderby;
-    // Same as Table: a raw semantic-view query orders only by its columns.
-    const effectiveOrderby =
-      isSemanticView && queryMode === QueryMode.Raw
-        ? semanticViewRawOrderby(requestedOrderby, baseQueryObject.columns)
-        : requestedOrderby;
+        : undefined;
+    let effectiveOrderby = gridOrderby ?? orderby;
+    if (isSemanticView && queryMode === QueryMode.Raw) {
+      // Same as Table: a raw semantic-view query orders only by its columns. A
+      // grid sort with none of them left falls back to the chart's Ordering.
+      const { columns: rawColumns } = baseQueryObject;
+      effectiveOrderby = semanticViewRawOrderby(gridOrderby, rawColumns);
+      if (effectiveOrderby.length === 0) {
+        effectiveOrderby = semanticViewRawOrderby(orderby, rawColumns);
+      }
+    }
 
     let queryObject = {
       ...baseQueryObject,

@@ -52,7 +52,10 @@ test('semanticViewOrderByProps offers choices when viz_type is not a control', (
 
 test.each([
   ['no controls', undefined],
-  ['no Columns control yet (one-pass rebuild)', { viz_type: { value: 'x' } }],
+  [
+    'no Columns control yet (one-pass rebuild)',
+    { viz_type: { value: VizType.TableAgGrid } },
+  ],
   [
     "another chart's controls (viz switch)",
     { viz_type: { value: VizType.Bar }, all_columns: { value: ['state'] } },

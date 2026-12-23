@@ -240,8 +240,8 @@ export function semanticViewOrderByProps(
  * A raw-records orderby on a semantic view, keeping only orderings on the
  * physical columns the query selects. A stored form_data (from the API, or
  * controls rebuilt in one pass) can carry an Ordering on a column that is
- * no longer selected, and the provider can only order by columns in the
- * query.
+ * no longer selected, and providers may reject an ordering on a column the
+ * query doesn't select.
  */
 export function semanticViewRawOrderby(
   orderby: QueryFormOrderBy[] | null | undefined,

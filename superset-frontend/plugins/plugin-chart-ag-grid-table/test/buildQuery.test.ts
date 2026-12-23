@@ -2648,3 +2648,20 @@ test('an aggregate query on a semantic view keeps its metric ordering', () => {
 
   expect(query.orderby).toEqual([['count', false]]);
 });
+
+test('a grid sort on a removed column falls back to the Ordering of a raw semantic view', () => {
+  const [query] = buildQueryUncached(
+    {
+      ...basicFormData,
+      datasource: '1__semantic_view',
+      query_mode: QueryMode.Raw,
+      all_columns: ['played_at', 'song_name'],
+      order_by_cols: ['["artist_name",false]', '["played_at",false]'],
+      server_pagination: true,
+      server_page_length: 10,
+    },
+    { ownState: { sortBy: [{ key: 'artist_name', desc: true }] } },
+  ).queries;
+
+  expect(query.orderby).toEqual([['played_at', false]]);
+});

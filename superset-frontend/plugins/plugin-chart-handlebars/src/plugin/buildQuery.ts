@@ -39,13 +39,17 @@ export default function buildQuery(formData: QueryFormData) {
     isRawMode(formData);
   return buildQueryContext(formData, baseQueryObject => {
     const { orderby } = normalizeOrderBy(baseQueryObject);
+    // Without an explicit mode the query keeps its metrics, and may order by
+    // them.
+    const hasMetrics = ensureIsArray(baseQueryObject.metrics).length > 0;
     return [
       {
         ...baseQueryObject,
         // A raw semantic-view query orders only by its columns, as in Table.
-        orderby: isSemanticRaw
-          ? semanticViewRawOrderby(orderby, baseQueryObject.columns)
-          : orderby,
+        orderby:
+          isSemanticRaw && !hasMetrics
+            ? semanticViewRawOrderby(orderby, baseQueryObject.columns)
+            : orderby,
       },
     ];
   });
