@@ -25,9 +25,12 @@ import {
   LOG_ACTIONS_CANVAS_ERROR,
 } from 'src/logger/LogUtils';
 import { useCanvasLogger } from './useCanvasLogger';
+import { DroppedOperation, droppedMessage, UNCHECKED } from './draftRebase';
 
 /**
- * Starting a draft on a canvas.
+ * Starting a draft on a canvas, or reopening the one the user already has
+ * open on it -- in another tab, or through the assistant -- which the server
+ * returns instead of a new one, carried onto the latest canvas if needed.
  *
  * The draft is only ever opened on the canvas that asked for it: if the user
  * has moved on, or left the page, the token belongs to a canvas that is no
@@ -38,7 +41,7 @@ export function useStartDraft(
   canvasId: number,
   onStarted: (token: string) => void,
 ) {
-  const { addDangerToast } = useToasts();
+  const { addDangerToast, addInfoToast, addWarningToast } = useToasts();
   const [starting, setStarting] = useState(false);
   const current = useRef<number | undefined>(canvasId);
 
@@ -63,11 +66,23 @@ export function useStartDraft(
       if (typeof token === 'string') {
         // Opens the draft funnel that `canvas_draft_end` closes. The token
         // itself is never recorded.
-        log(LOG_ACTIONS_CANVAS_DRAFT_START);
+        const { resumed, empty, dropped, unchecked } = json.result;
+        log(LOG_ACTIONS_CANVAS_DRAFT_START, { resumed: Boolean(resumed) });
         onStarted(token);
+        if (resumed && !empty) {
+          addInfoToast(
+            t(
+              'You already had unsaved changes to this canvas, so they were reopened. Discard them to start over.',
+            ),
+          );
+        }
+        if (unchecked) addWarningToast(UNCHECKED(), { duration: 0 });
+        const lost = droppedMessage(dropped as DroppedOperation[] | undefined);
+        // Stays until dismissed: it names changes that are gone.
+        if (lost) addDangerToast(lost, { duration: 0 });
       } else {
         log(LOG_ACTIONS_CANVAS_ERROR, { scope: 'draft_start', has_err: true });
-        addDangerToast(t('That draft could not be started.'));
+        addDangerToast(t('Editing could not be started.'));
       }
     } catch (response) {
       if (current.current !== startedFor) return;
@@ -77,11 +92,11 @@ export function useStartDraft(
         status,
         has_err: true,
       });
-      addDangerToast(message || error || t('That draft could not be started.'));
+      addDangerToast(message || error || t('Editing could not be started.'));
     } finally {
       setStarting(false);
     }
-  }, [canvasId, log, onStarted, addDangerToast]);
+  }, [canvasId, log, onStarted, addDangerToast, addInfoToast, addWarningToast]);
 
   return { start, starting };
 }

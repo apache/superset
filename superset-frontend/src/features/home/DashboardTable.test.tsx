@@ -34,7 +34,6 @@ import * as hooks from 'src/views/CRUD/hooks';
 import handleResourceExport from 'src/utils/export';
 import DashboardTable from './DashboardTable';
 
-// Mock the export module
 jest.mock('src/utils/export', () => ({
   __esModule: true,
   default: jest.fn(),
@@ -58,7 +57,6 @@ jest.mock('src/views/CRUD/utils', () => ({
     }),
 }));
 
-// Mock the CRUD hooks
 jest.mock('src/views/CRUD/hooks', () => ({
   ...jest.requireActual('src/views/CRUD/hooks'),
   useListViewResource: jest.fn().mockReturnValue({
@@ -411,7 +409,6 @@ test('handles dashboard deletion confirmation', async () => {
   const deleteOption = screen.getByText('Delete');
   await userEvent.click(deleteOption);
 
-  // Verify Delete button is initially disabled
   const confirmDeleteButton = screen.getByTestId('modal-confirm-button');
   expect(confirmDeleteButton).toBeDisabled();
 
@@ -419,7 +416,6 @@ test('handles dashboard deletion confirmation', async () => {
   const deleteInput = screen.getByTestId('delete-modal-input');
   await userEvent.type(deleteInput, 'DELETE');
 
-  // Verify Delete button becomes enabled
   await waitFor(() => {
     expect(confirmDeleteButton).toBeEnabled();
   });

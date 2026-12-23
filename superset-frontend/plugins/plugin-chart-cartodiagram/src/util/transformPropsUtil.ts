@@ -264,7 +264,13 @@ export const getChartConfigs = (
   chartProps: ChartProps,
   chartTransformer: any,
 ) => {
-  const chartFormDataSnake = selectedChart.params;
+  const chartFormDataSnake: SelectedChartConfig['params'] = {
+    ...selectedChart.params,
+    // Charts saved only once store params without a slice_id. The inner charts
+    // need one to register their labels in the shared dashboard color map,
+    // otherwise every location starts again from the first color.
+    slice_id: selectedChart.params.slice_id ?? selectedChart.id,
+  };
   const chartFormData = convertKeysToCamelCase(chartFormDataSnake);
 
   const baseConfig = {
@@ -327,6 +333,9 @@ export const getChartConfigs = (
       geometry: JSON.parse(location),
       properties: {
         ...transformedProps,
+        // Layout-dependent options must use the final overlay size, including zoom changes.
+        getSizedProps: (width: number, height: number) =>
+          chartTransformer({ ...config, width, height }),
       },
     };
 

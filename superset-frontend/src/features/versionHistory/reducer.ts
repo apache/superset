@@ -33,6 +33,8 @@ export const SET_VERSION_PREVIEW = 'SET_VERSION_PREVIEW';
 export const CLEAR_VERSION_PREVIEW = 'CLEAR_VERSION_PREVIEW';
 export const VERSION_PREVIEW_APPLIED = 'VERSION_PREVIEW_APPLIED';
 export const VERSION_RESTORED = 'VERSION_RESTORED';
+export const VERSION_ETAG_LOADED = 'VERSION_ETAG_LOADED';
+export const VERSION_ACTIVITY_STALE = 'VERSION_ACTIVITY_STALE';
 export const APPEND_VERSION_SESSION_LOG = 'APPEND_VERSION_SESSION_LOG';
 export const CLEAR_VERSION_SESSION_LOG = 'CLEAR_VERSION_SESSION_LOG';
 export const HYDRATE_CHART_NORMALIZATION = 'HYDRATE_CHART_NORMALIZATION';
@@ -86,6 +88,18 @@ interface VersionRestoredAction {
   entityUuid: string;
 }
 
+interface VersionEtagLoadedAction {
+  type: typeof VERSION_ETAG_LOADED;
+  entityUuid: string;
+  /** Undefined clears it: the history is reloading or had no validator. */
+  etag: string | undefined;
+}
+
+interface VersionActivityStaleAction {
+  type: typeof VERSION_ACTIVITY_STALE;
+  entityUuid: string;
+}
+
 interface AppendSessionLogAction {
   type: typeof APPEND_VERSION_SESSION_LOG;
   entry: SessionLogEntry;
@@ -128,6 +142,8 @@ export type VersionHistoryAction =
   | ClearPreviewAction
   | PreviewAppliedAction
   | VersionRestoredAction
+  | VersionEtagLoadedAction
+  | VersionActivityStaleAction
   | AppendSessionLogAction
   | ClearSessionLogAction
   | HydrateChartNormalizationAction
@@ -190,6 +206,32 @@ export const versionRestored = (entityUuid: string): VersionRestoredAction => ({
   entityUuid,
 });
 
+/**
+ * Records the `ETag` the history panel's "Current version" was read against,
+ * so a restore from the panel or the preview banner can send it as
+ * `If-Match`.
+ */
+export const versionEtagLoaded = (
+  entityUuid: string,
+  etag: string | undefined,
+): VersionEtagLoadedAction => ({
+  type: VERSION_ETAG_LOADED,
+  entityUuid,
+  etag,
+});
+
+/**
+ * Signals that *entityUuid*'s loaded history is out of date (a restore came
+ * back 412), so its panel reloads. Unlike `versionRestored`, the page is not
+ * rehydrated: nothing was written.
+ */
+export const versionActivityStale = (
+  entityUuid: string,
+): VersionActivityStaleAction => ({
+  type: VERSION_ACTIVITY_STALE,
+  entityUuid,
+});
+
 export const appendVersionSessionLog = (
   entry: SessionLogEntry,
 ): AppendSessionLogAction => ({
@@ -248,6 +290,9 @@ const initialState: VersionHistoryState = {
   sessionLog: [],
   restoreCount: 0,
   lastRestoredEntityUuid: null,
+  currentEtag: null,
+  activityStaleCount: 0,
+  lastStaleEntityUuid: null,
   chartNormalization: null,
 };
 
@@ -303,6 +348,19 @@ export default function versionHistoryReducer(
         ...state,
         restoreCount: state.restoreCount + 1,
         lastRestoredEntityUuid: action.entityUuid,
+      };
+    case VERSION_ETAG_LOADED:
+      return {
+        ...state,
+        currentEtag: action.etag
+          ? { entityUuid: action.entityUuid, etag: action.etag }
+          : null,
+      };
+    case VERSION_ACTIVITY_STALE:
+      return {
+        ...state,
+        activityStaleCount: (state.activityStaleCount ?? 0) + 1,
+        lastStaleEntityUuid: action.entityUuid,
       };
     case APPEND_VERSION_SESSION_LOG: {
       const last = state.sessionLog[state.sessionLog.length - 1];
@@ -430,6 +488,25 @@ export const selectVersionRestoreCount = (state: VersionHistoryRootState) =>
 
 export const selectVersionLastRestoredUuid = (state: VersionHistoryRootState) =>
   selectVersionHistory(state).lastRestoredEntityUuid;
+
+export const selectVersionActivityStaleCount = (
+  state: VersionHistoryRootState,
+) => selectVersionHistory(state).activityStaleCount ?? 0;
+
+export const selectVersionActivityStaleUuid = (
+  state: VersionHistoryRootState,
+) => selectVersionHistory(state).lastStaleEntityUuid ?? null;
+
+/** The stored `ETag`, only when it was read for *entityUuid*. */
+export const selectVersionEtag = (
+  state: VersionHistoryRootState,
+  entityUuid: string | undefined,
+): string | undefined => {
+  const { currentEtag } = selectVersionHistory(state);
+  return currentEtag && currentEtag.entityUuid === entityUuid
+    ? currentEtag.etag
+    : undefined;
+};
 
 export const selectVersionSessionLog = (state: VersionHistoryRootState) =>
   selectVersionHistory(state).sessionLog;

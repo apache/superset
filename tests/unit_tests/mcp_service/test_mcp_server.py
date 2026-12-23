@@ -76,13 +76,10 @@ def test_create_event_store_creates_event_store_with_redis():
 
             result = create_event_store(config)
 
-            # Verify EventStore was created
             assert result is mock_event_store
-            # Verify _create_redis_store was called with prefix wrapper
             mock_create_store.assert_called_once_with(
                 config, prefix="mcp_events_", wrap=True
             )
-            # Verify EventStore was initialized with correct params
             mock_event_store_class.assert_called_once_with(
                 storage=mock_redis_store,
                 max_events_per_stream=50,
@@ -112,7 +109,6 @@ def test_create_event_store_uses_default_config_values():
             result = create_event_store(config)
 
             assert result is mock_event_store
-            # Verify defaults are used
             mock_event_store_class.assert_called_once_with(
                 storage=mock_redis_store,
                 max_events_per_stream=100,  # default

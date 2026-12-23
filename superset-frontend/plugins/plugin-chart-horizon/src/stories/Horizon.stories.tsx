@@ -62,6 +62,8 @@ export const Basic = ({
     formData={{
       horizon_color_scale: horizonColorScale,
       series_height: String(seriesHeight),
+      groupby: ['name'],
+      metrics: ['count'],
     }}
   />
 );

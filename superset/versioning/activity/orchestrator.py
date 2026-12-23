@@ -51,6 +51,7 @@ from uuid import UUID
 
 from flask import Response
 from flask_appbuilder import Model
+from flask_babel import gettext as _
 
 from superset.utils import json
 from superset.versioning.activity.kinds import EntityWindows
@@ -190,11 +191,13 @@ def _record_matches(record: dict[str, Any], q: str) -> bool:
     values like ``False`` / ``0`` must not collapse to unsearchable
     empty strings).
 
-    The author name comes from the projected ``changed_by`` DTO, which
-    decoration redacts to ``None`` for a tombstoned related entity
-    (whose editor identity must not be disclosed) — so a redacted
-    record contributes no author text and stays unsearchable by author,
-    preserving that security contract.
+    The author text is what the panel shows for ``changed_by``: the
+    name, "Unknown user" for a user with no name, or "System" when there
+    is no author. Decoration redacts ``changed_by`` to ``None`` for a
+    tombstoned related entity, or a related entity the requester cannot
+    edit (whose editor identity must not be disclosed), so a redacted
+    record matches only "System", as shown, and never its hidden
+    author's name.
     """
 
     def _value_text(value: Any) -> str:
@@ -205,12 +208,14 @@ def _record_matches(record: dict[str, Any], q: str) -> bool:
         except (TypeError, ValueError):
             return str(value)
 
-    changed_by = record.get("changed_by") or {}
-    author_name = " ".join(
-        str(part)
-        for part in (changed_by.get("first_name"), changed_by.get("last_name"))
-        if part
-    )
+    if (changed_by := record.get("changed_by")) is not None:
+        author_name = " ".join(
+            str(part)
+            for part in (changed_by.get("first_name"), changed_by.get("last_name"))
+            if part
+        ) or _("Unknown user")
+    else:
+        author_name = _("System")
 
     needle = q.lower()
     haystacks = (
@@ -327,7 +332,7 @@ def get_activity(
     if q:
         records = [r for r in records if _record_matches(r, q)]
 
-    # Synthetic starting-version row (sc-120488): op=0 transactions emit
+    # Synthetic starting-version row: op=0 transactions emit
     # zero change records by design, so the entity's creation — INSERT,
     # import, or retroactive pre-tracking baseline — never rides the
     # stream above. Appended as the OLDEST entry, and only when the
@@ -405,6 +410,8 @@ def activity_endpoint(
     without a live Flask context.
     """
     # pylint: disable=import-outside-toplevel
+    from superset.daos.version import VersionDAO
+    from superset.versioning.etag import set_version_etag
     from superset.versioning.schemas import ActivityResponseSchema
 
     try:
@@ -417,13 +424,22 @@ def activity_endpoint(
     except ActivityParamsError as exc:
         return api.response_400(message=str(exc))
 
+    # Same validator as the ``/versions/`` reads: the history panel replays
+    # it as ``If-Match`` on restore, so a restore chosen from a history the
+    # entity has since moved past is refused with 412. It is read *before*
+    # the records: a save committing in between then makes the validator
+    # older than the records (a spurious 412), never newer (a restore that
+    # passes and overwrites a save the panel never showed).
+    live_version_uuid = VersionDAO.current_live_version_uuid(
+        model_cls, entity.id, entity.uuid
+    )
     records, count, truncated = get_activity(
         model_cls, entity.uuid, resolved_entity=entity, **params
     )
     payload = ActivityResponseSchema().dump(
         {"result": records, "count": count, "truncated": truncated}
     )
-    return api.response(200, **payload)
+    return set_version_etag(api.response(200, **payload), live_version_uuid)
 
 
 # ---- Observability -------------------------------------------------------

@@ -59,11 +59,20 @@ export interface FetchActivityOptions {
   q?: string;
 }
 
+export interface FetchActivityResult extends ActivityResponse {
+  /**
+   * The entity's live version when the page was read, from the response's
+   * `ETag`. Replayed as `If-Match` on restore; absent when the server has no
+   * validator (version capture off, or no version rows yet).
+   */
+  etag?: string;
+}
+
 export async function fetchActivity(
   entityType: VersionedEntityType,
   uuid: string,
   { include = 'all', page = 0, pageSize = 25, q }: FetchActivityOptions = {},
-): Promise<ActivityResponse> {
+): Promise<FetchActivityResult> {
   const params = new URLSearchParams({
     include,
     page: String(page),
@@ -73,10 +82,13 @@ export async function fetchActivity(
   if (trimmedQ) {
     params.set('q', trimmedQ);
   }
-  const { json } = await SupersetClient.get({
+  const { json, response } = await SupersetClient.get({
     endpoint: `/api/v1/${API_RESOURCE[entityType]}/${encodeURIComponent(uuid)}/activity/?${params.toString()}`,
   });
-  return json as ActivityResponse;
+  return {
+    ...(json as ActivityResponse),
+    etag: response.headers.get('ETag') ?? undefined,
+  };
 }
 
 export async function fetchVersionSnapshot(
@@ -121,13 +133,20 @@ export async function fetchDashboardRestoreRemovalCount(
   return count;
 }
 
+/**
+ * Restores a version. With `etag` (the live version the history was read
+ * against) the server refuses with 412 when the entity has moved on since,
+ * rather than overwriting a save the user never saw.
+ */
 export async function restoreVersion(
   entityType: VersionedEntityType,
   uuid: string,
   versionUuid: string,
+  etag?: string,
 ): Promise<{ message: string }> {
   const { json } = await SupersetClient.post({
     endpoint: `/api/v1/${API_RESOURCE[entityType]}/${encodeURIComponent(uuid)}/versions/${encodeURIComponent(versionUuid)}/restore`,
+    ...(etag ? { headers: { 'If-Match': etag } } : {}),
   });
   return json as { message: string };
 }

@@ -51,7 +51,7 @@ from superset.errors import ErrorLevel, SupersetError, SupersetErrorType
 from superset.exceptions import SupersetException, SupersetSecurityException
 from superset.models.sql_lab import Query
 from superset.sql.dialects.postgres import normalize_date_trunc_units
-from superset.sql.parse import process_jinja_sql, SQLScript
+from superset.sql.parse import SQLScript
 from superset.utils import core as utils, json
 from superset.utils.core import GenericDataType, QuerySource
 
@@ -415,7 +415,7 @@ class PostgresBaseEngineSpec(BaseEngineSpec):
 
     @classmethod
     def epoch_to_dttm(cls) -> str:
-        return "(timestamp 'epoch' + {col} * interval '1 second')"
+        return "(timestamp 'epoch' + ({col}) * interval '1 second')"
 
     @classmethod
     def get_timestamp_expr(
@@ -470,17 +470,30 @@ class PostgresBaseEngineSpec(BaseEngineSpec):
         goes first because ``TO_TIMESTAMP`` ignores input past the end of the
         template, so text the format doesn't describe is never read as an offset.
         """
+        if pdf not in cls.temporal_literal_formats and (
+            template := cls.get_string_to_timestamp_template(pdf)
+        ):
+            return template
+        return "CAST({col} AS TIMESTAMP)"
+
+    @classmethod
+    def get_string_to_timestamp_template(cls, pdf: str | None) -> str | None:
+        """
+        ``TO_TIMESTAMP`` with the template for ``pdf``, parsed as UTC (see
+        `_string_to_timestamp`), where the engine has PostgreSQL's
+        ``TO_TIMESTAMP(text, text)`` and ``pdf`` translates to a template.
+        """
         if (
             pdf
+            and pdf not in EPOCH_FORMATS
             and cls.supports_to_timestamp_template
-            and pdf not in cls.temporal_literal_formats
             and (template := python_date_format_to_postgres(pdf)) is not None
         ):
             return (
                 "(TO_TIMESTAMP('+00 ' || ({col}), "
                 f"'TZH {template}') AT TIME ZONE 'UTC')"
             )
-        return "CAST({col} AS TIMESTAMP)"
+        return None
 
     @classmethod
     def convert_dttm(
@@ -549,6 +562,30 @@ class PostgresEngineSpec(BasicParametersMixin, PostgresBaseEngineSpec):
     engine_name = "PostgreSQL"
     engine_aliases = {"postgres"}
 
+    @classmethod
+    def epoch_ms_to_dttm(cls) -> str:
+        # Scale by interval rather than dividing by 1000: for integer
+        # columns ``{col}/1000`` is integer division, which truncates
+        # toward zero and rounds pre-1970 timestamps up into the next
+        # bucket (ts=-1, i.e. 1969-12-31 23:59:59.999, became
+        # 1970-01-01). Interval multiplication is exact for negatives
+        # and keeps millisecond resolution. These overrides live on
+        # the Postgres spec rather than the shared base because other
+        # base subclasses (HANA, Netezza, Vertica) speak different
+        # SQL dialects; HANA cannot use this expression at all.
+        return "(timestamp 'epoch' + ({col}) * interval '1 millisecond')"
+
+    @classmethod
+    def epoch_us_to_dttm(cls) -> str:
+        # Split into whole seconds plus a microsecond remainder so the
+        # interval multiplier stays below 2**53: ``bigint * interval``
+        # goes through float8 and would round values past year 2255.
+        return (
+            "(timestamp 'epoch' + floor(({col}) / 1000000.0) * interval '1 second'"
+            " + (({col}) - floor(({col}) / 1000000.0) * 1000000)"
+            " * interval '1 microsecond')"
+        )
+
     temporal_literal_formats = POSTGRES_TEMPORAL_LITERAL_FORMATS
     supports_to_timestamp_template = True
 
@@ -588,7 +625,12 @@ class PostgresEngineSpec(BasicParametersMixin, PostgresBaseEngineSpec):
             "port": "Default 5432",
             "database": "Database name",
         },
-        "notes": "The psycopg2 library comes bundled with Superset Docker images.",
+        "notes": (
+            "The psycopg2 library comes bundled with Superset Docker images. "
+            "Leave Allow changing catalogs unchecked in the advanced connection "
+            "settings to register permissions only for the database in the URI. "
+            "Enable it to enumerate other PostgreSQL databases as catalogs."
+        ),
         "connection_examples": [
             {
                 "description": "Basic connection",
@@ -980,25 +1022,6 @@ class PostgresEngineSpec(BasicParametersMixin, PostgresBaseEngineSpec):
             for table, names in spellings.items()
         }
         return schemas, {table: found for table, found in resolved.items() if found}
-
-    @classmethod
-    def get_default_schema_for_query(
-        cls,
-        database: Database,
-        query: Query,
-        template_params: Optional[dict[str, Any]] = None,
-    ) -> str | None:
-        """
-        Return the default schema for a given query.
-
-        This method simply uses the parent method after checking that the query
-        cannot rebind the schema used to resolve unqualified table names.
-        """
-        cls.raise_for_default_schema_change(
-            process_jinja_sql(query.sql, database, template_params).script
-        )
-
-        return super().get_default_schema_for_query(database, query, template_params)
 
     @classmethod
     def raise_for_default_schema_change(cls, script: SQLScript) -> None:

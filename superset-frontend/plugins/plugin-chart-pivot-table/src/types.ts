@@ -132,6 +132,7 @@ interface PivotTableCustomizeProps {
   time_grain_sqla?: TimeGranularity;
   granularity_sqla?: string;
   allowRenderHtml?: boolean;
+  rowLabelMaxWidth?: number;
   defaultRowExpansionDepth?: number;
   defaultColExpansionDepth?: number;
 }
