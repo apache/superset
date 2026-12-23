@@ -33,7 +33,8 @@ assists people when migrating to a new version.
   unrelated column properties, explicit axis formats and earlier compatibility
   pins survive. New controls authored at v4 are active.
   New monthly category axes default to UTC `%b %Y` (`Jan 2003`), with matching
-  axis-trigger tooltip headers. Item-trigger tooltips retain raw values. Table
+  axis-trigger tooltip headers and slider zoom handle labels. Item-trigger
+  tooltips retain raw values. Table
   dates change only with an opt-in `columnDefs[].dateFormat` on a temporal result
   column; omitted formats preserve table display. Column currency null opts out
   of table/saved currency objects. Any KPI affix conflicts with an explicit

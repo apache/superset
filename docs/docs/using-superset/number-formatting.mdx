@@ -219,7 +219,8 @@ migration is needed. Per-series ECharts typed formats are not part of these cont
 ### Canvas date displays
 
 New monthly (`P1M`) category axes default to UTC `%b %Y`, for example `Jan 2003`.
-Axis-trigger tooltip headers match the tick labels. An explicit chrome axis
+Axis-trigger tooltip headers and the handle labels of a slider zoom on the axis
+match the tick labels; a zoom's own `labelFormatter` takes precedence. An explicit chrome axis
 format or `axisLabel.formatter` takes precedence; `{value}` keeps the canonical
 `YYYY-MM` label. Custom axis-trigger tooltip templates can use
 `{{axisValueLabel}}` for the displayed label or `{{axisValue}}` for the raw value.
