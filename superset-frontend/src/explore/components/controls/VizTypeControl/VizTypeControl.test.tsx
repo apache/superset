@@ -362,7 +362,6 @@ test('Search input is focused when modal opens', async () => {
 
   const searchInput = screen.getByTestId(getTestId('search-input'));
 
-  // Verify that focus() was called on the search input
   expect(focusSpy).toHaveBeenCalled();
   expect(searchInput).toBeInTheDocument();
 
@@ -394,7 +393,6 @@ test('Navigate categories and select visualization type', async () => {
   expect(selectButton).toBeInTheDocument();
   await userEvent.click(selectButton);
 
-  // Verify onChange was called with Big Number viz type
   expect(defaultProps.onChange).toHaveBeenCalledWith(VizType.BigNumberTotal);
 });
 

@@ -29,7 +29,7 @@ from unittest.mock import patch
 import pytest
 from flask import current_app
 from flask_appbuilder.security.sqla.models import Role, User
-from sqlalchemy import event
+from sqlalchemy import event, update
 from sqlalchemy.dialects import postgresql
 
 from superset import db
@@ -378,6 +378,22 @@ def test_deleting_the_last_active_admin_with_an_inactive_one_is_refused(
     inactive_admin = _make_user("inactive_admin", _admin_role(), active=False)
     with pytest.raises(UserDeletionBlockedError, match="administrator"):
         UserDAO.delete([inactive_admin, admin])
+
+
+def test_an_admin_reactivated_after_it_was_loaded_is_not_deleted(
+    after_each: None,  # noqa: F811
+) -> None:
+    inactive_admin = _make_user("inactive_admin", _admin_role(), active=False)
+    # Another request reactivates the account after this one loaded it, so
+    # the loaded object still says inactive. It is now the only active admin.
+    db.session.execute(
+        update(User.__table__)
+        .where(User.__table__.c.id == inactive_admin.id)
+        .values(active=True)
+    )
+    assert inactive_admin.active is False
+    with pytest.raises(UserDeletionBlockedError, match="changed"):
+        _delete(inactive_admin)
 
 
 @pytest.mark.parametrize(
