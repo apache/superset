@@ -400,6 +400,28 @@ test('runs that another open PR with the same head still needs are left alone', 
   assert.deepEqual(log.failed, []);
 });
 
+test('a second PR that opens on the same head between passes spares the later runs', async () => {
+  const first = workflowRun();
+  const late = workflowRun();
+  const log = await run(cancelScript, {
+    action: 'synchronize',
+    labels: ['hold!'],
+    runs: [first],
+    onWait: (count, state) => {
+      if (count === 1) {
+        state.others.push({
+          number: 2,
+          head: { sha: SHA, ref: 'feature', repo: BASE },
+        });
+        state.runs.push(late);
+      }
+    },
+  });
+  assert.deepEqual(log.cancelled, [first.id]);
+  assert.ok(log.info.some(line => line.includes(`Left run ${late.id}`) && line.includes('#2')));
+  assert.deepEqual(log.failed, []);
+});
+
 test('an open PR on the same branch at another commit does not spare the runs', async () => {
   const frontend = workflowRun();
   const log = await run(cancelScript, {

@@ -133,6 +133,8 @@ jobs:
             // opened against two bases), and its runs look the same as
             // this PR's. Those are left alone, and so is a run whose head
             // can't be checked. cancel-runs-on-pr-close.yml does the same.
+            // The answer is kept for one pass only (cancelActive clears
+            // it): such a PR can be opened between two passes.
             const sharedWith = new Map();
             const othersAt = async run => {
               const key = `${run.head_repository.full_name}:${run.head_branch}`;
@@ -167,6 +169,7 @@ jobs:
 
             // Returns how many runs this pass tried to cancel.
             async function cancelActive() {
+              sharedWith.clear();
               const runs = await github.paginate(
                 github.rest.actions.listWorkflowRunsForRepo,
                 { owner, repo, head_sha: sha, per_page: 100 },
