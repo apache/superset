@@ -53,7 +53,7 @@ services:
     image: nginx:latest
     restart: unless-stopped
     ports:
-      - "${NGINX_PORT:-80}:80"
+      - "${NGINX_PORT:-8090}:80"
     extra_hosts:
       - "host.docker.internal:host-gateway"
     volumes:
@@ -92,9 +92,9 @@ services:
     command: ["/app/docker/docker-bootstrap.sh", "app"]
     restart: unless-stopped
     ports:
-      - ${SUPERSET_PORT:-8088}:8088
+      - ${SUPERSET_PORT:-8091}:8088
       # When in cypress-mode ->
-      - ${CYPRESS_PORT:-8081}:8081
+      - ${CYPRESS_PORT:-8093}:8081
     extra_hosts:
       - "host.docker.internal:host-gateway"
     user: *superset-user
@@ -106,7 +106,7 @@ services:
   superset-websocket:
     build: ./superset-websocket
     ports:
-      - ${WEBSOCKET_PORT:-8080}:8080
+      - ${WEBSOCKET_PORT:-8092}:8080
     extra_hosts:
       - "host.docker.internal:host-gateway"
     depends_on:
