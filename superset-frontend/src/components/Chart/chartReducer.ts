@@ -139,18 +139,10 @@ export default function chartReducer(
     [actions.UPDATE_QUERY_FORM_DATA](state) {
       return { ...state, latestQueryFormData: action.value };
     },
-    // Applies re-fetched changes to the chart's saved definition. Both the
-    // definition and the last queried form data take the changed keys, while
-    // the dashboard-applied keys of `latestQueryFormData` stay as they are.
+    // Replaces the chart's definition with one re-fetched on Force refresh.
+    // The query that follows sets `latestQueryFormData` as usual.
     [actions.UPDATE_CHART_FORM_DATA](state) {
-      return {
-        ...state,
-        form_data: { ...state.form_data, ...action.formData },
-        latestQueryFormData: {
-          ...state.latestQueryFormData,
-          ...action.formData,
-        },
-      };
+      return { ...state, form_data: action.formData };
     },
     [actions.ANNOTATION_QUERY_STARTED](state) {
       if (state.annotationQuery?.[action.annotation.name]) {

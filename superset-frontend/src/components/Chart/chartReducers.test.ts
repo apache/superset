@@ -16,7 +16,7 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import { JsonObject } from '@superset-ui/core';
+import { JsonObject, QueryFormData } from '@superset-ui/core';
 import chartReducer, { chart } from 'src/components/Chart/chartReducer';
 import * as actions from 'src/components/Chart/chartAction';
 import { ChartState } from 'src/explore/types';
@@ -132,29 +132,35 @@ test('CHART_UPDATE_SUCCEEDED leaves the chart definition untouched', () => {
   expect(newState[chartKey].form_data).toBe(definition);
 });
 
-test('UPDATE_CHART_FORM_DATA applies definition changes without dropping dashboard filters', () => {
-  const extraFormData = { time_range: 'Last week' };
+test('UPDATE_CHART_FORM_DATA replaces the chart definition and leaves the last query alone', () => {
+  const latestQueryFormData = {
+    slice_id: chartKey,
+    viz_type: 'table',
+    groupby: ['country'],
+    extra_form_data: { time_range: 'Last week' },
+  };
+  const definition = {
+    slice_id: chartKey,
+    viz_type: 'big_number_total',
+    metric: 'count',
+  };
   const newState = chartReducer(
     {
       [chartKey]: {
         ...testChart,
-        form_data: { slice_id: chartKey, metric: 'count' },
-        latestQueryFormData: {
+        form_data: {
           slice_id: chartKey,
-          metric: 'count',
-          extra_form_data: extraFormData,
+          viz_type: 'table',
+          groupby: ['country'],
         },
+        latestQueryFormData,
       },
     },
-    actions.updateChartFormData({ metric: 'sum__num' }, chartKey),
+    actions.updateChartFormData(
+      definition as unknown as QueryFormData,
+      chartKey,
+    ),
   );
-  expect(newState[chartKey].form_data).toEqual({
-    slice_id: chartKey,
-    metric: 'sum__num',
-  });
-  expect(newState[chartKey].latestQueryFormData).toEqual({
-    slice_id: chartKey,
-    metric: 'sum__num',
-    extra_form_data: extraFormData,
-  });
+  expect(newState[chartKey].form_data).toBe(definition);
+  expect(newState[chartKey].latestQueryFormData).toBe(latestQueryFormData);
 });
