@@ -7945,6 +7945,11 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
                 ) or outer.name in series_column_labels:
                     groupby_series_columns[outer.name] = outer
                 select_exprs.append(outer)
+            if extras.get("series_limit_all_levels"):
+                # The ranked subquery breaks metric ties by these columns, so
+                # every level must list them in the same order to keep the same
+                # groups.
+                groupby_series_columns = dict(sorted(groupby_series_columns.items()))
         elif columns:
             for selected in columns:
                 # Resolve a known column directly to its ``TableColumn`` so that

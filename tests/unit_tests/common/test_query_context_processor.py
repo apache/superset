@@ -2899,6 +2899,68 @@ def test_grouping_sets_fallback_limits_every_level_by_series_columns() -> None:
     assert "series_limit_all_levels" not in query_obj.extras
 
 
+@pytest.mark.parametrize(
+    "engine_flags,series_limit,expected",
+    [
+        ({}, 0, (["region", "product"], 1000, None, True)),
+        # An explicit series limit takes precedence, as on the native path.
+        ({}, 2, (["region"], 2, "other_metric", True)),
+        # Engines that cannot run the NULL-safe join stay unlimited.
+        ({"allows_joins": False}, 0, (["region"], 0, "other_metric", None)),
+        ({"allows_subqueries": False}, 0, (["region"], 0, "other_metric", None)),
+        (
+            {"supports_series_limit_null_join": False},
+            0,
+            (["region"], 0, "other_metric", None),
+        ),
+    ],
+)
+def test_grouping_sets_fallback_limits_every_level_by_leaf_groups(
+    engine_flags: dict[str, bool],
+    series_limit: int,
+    expected: tuple[list[str], int, str | None, bool | None],
+) -> None:
+    """
+    A row limit keeps the top leaf groups at every level (#47655), like the
+    native GROUPING SETS query, instead of being ignored or applied per level.
+    """
+    from superset.common.query_object import QueryObject
+
+    mock_datasource = MagicMock()
+    mock_datasource.db_engine_spec.configure_mock(**engine_flags)
+    query_obj = QueryObject(
+        datasource=mock_datasource,
+        columns=["region", "product"],
+        series_columns=["region"],
+        series_limit=series_limit,
+        series_limit_metric="other_metric",
+        metrics=["avg_metric"],
+        row_limit=1000,
+        grouping_sets=[["region", "product"], ["product"], []],
+    )
+    processor = QueryContextProcessor(MagicMock())
+    processor._qc_datasource = mock_datasource
+    mock_datasource.get_query_result.side_effect = lambda _: _stub_result()
+
+    processor._grouping_sets_fallback(query_obj)
+
+    sub_queries = [
+        call.args[0] for call in mock_datasource.get_query_result.call_args_list
+    ]
+    assert [q.columns for q in sub_queries] == [["region", "product"], ["product"], []]
+    assert [q.row_limit for q in sub_queries] == [None, None, None]
+    for q in sub_queries:
+        assert (
+            q.series_columns,
+            q.series_limit,
+            q.series_limit_metric,
+            q.extras.get("series_limit_all_levels"),
+        ) == expected
+    # The original query, whose cache key is already computed, is untouched.
+    assert query_obj.series_columns == ["region"]
+    assert query_obj.series_limit == series_limit
+
+
 def test_grouping_sets_fallback_applies_row_offset_once_globally() -> None:
     """
     The native GROUPING SETS path applies `row_offset` exactly once, to the
