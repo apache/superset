@@ -44,6 +44,16 @@ _TRAILING_CHARS = "._-"
 # model id) so database folder names stay stable across export commands.
 _HASH_LENGTH = 8
 
+# Windows device names. A file or folder with one of these names cannot be
+# created on Windows, with or without an extension, so an export archive
+# containing one cannot be extracted there. The export code appends the
+# extension itself, which does not help: CON.yaml is as reserved as CON.
+_WINDOWS_RESERVED_NAMES = frozenset(
+    {"CON", "PRN", "AUX", "NUL"}
+    | {f"COM{number}" for number in range(1, 10)}
+    | {f"LPT{number}" for number in range(1, 10)}
+)
+
 
 def sanitize_title(title: str) -> str:
     """Remove all C0/C1 control characters from a title string."""
@@ -81,6 +91,14 @@ def get_filename(
     slug = secure_filename(model_name)
     if not slug:
         return str(model_id)
+
+    # The id suffix moves a plain reserved name clear of the device word
+    # (CON_132 is fine), but it lands after any dot, so a slug such as
+    # CON.yaml stays reserved either way and always needs the prefix.
+    if slug.split(".", 1)[0].upper() in _WINDOWS_RESERVED_NAMES and (
+        skip_id or "." in slug
+    ):
+        slug = f"_{slug}"
 
     if skip_id:
         if len(slug) <= max_length:
