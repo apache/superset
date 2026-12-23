@@ -15,18 +15,25 @@
 # specific language governing permissions and limitations
 # under the License.
 
+from copy import deepcopy
 from types import SimpleNamespace
 from typing import Any, cast
+from unittest.mock import patch
 
+import pytest
 from flask import current_app, g
 
 from superset.charts.data.form_data import (
     set_form_data,
     set_query_context_form_data,
 )
+from superset.common.query_context_factory import QueryContextFactory
+from superset.common.query_context_processor import _apply_time_range
 from superset.common.query_object import QueryObject
+from superset.connectors.sqla.models import SqlaTable, TableColumn
 from superset.constants import NO_TIME_RANGE
 from superset.jinja_context import ExtraCache, get_dataset_id_from_context
+from superset.models.core import Database
 
 
 def _jinja_query_context(
@@ -113,6 +120,107 @@ def test_query_context_form_data_does_not_hoist_temporal_range_filter() -> None:
     with current_app.test_request_context():
         set_query_context_form_data(cast(Any, query_context), 7, "table")
         assert ExtraCache().get_time_filter().time_range == NO_TIME_RANGE
+
+
+def _adhoc_axis_request() -> tuple[SqlaTable, dict[str, Any]]:
+    """A chart whose range is only in a TEMPORAL_RANGE filter on ``ds``."""
+    dataset = SqlaTable(
+        id=7,
+        table_name="events",
+        main_dttm_col="ds",
+        database=Database(database_name="test", sqlalchemy_uri="sqlite://"),
+        columns=[TableColumn(column_name="ds", type="DATETIME", is_dttm=True)],
+    )
+    x_axis = {
+        "columnType": "BASE_AXIS",
+        "expressionType": "SQL",
+        "sqlExpression": "DATE_TRUNC('day', ds)",
+        "label": "DATE_TRUNC('day', ds)",
+    }
+    temporal_filter = {
+        "col": "ds",
+        "op": "TEMPORAL_RANGE",
+        "val": "2024-01-10 : 2024-01-20",
+    }
+    request_body: dict[str, Any] = {
+        "datasource": {"id": 7, "type": "table"},
+        "queries": [
+            {
+                "columns": [x_axis],
+                "metrics": ["count"],
+                "filters": [temporal_filter],
+            }
+        ],
+        "form_data": {"x_axis": x_axis},
+    }
+    return dataset, request_body
+
+
+def test_inferred_time_column_publishes_the_request_time_range() -> None:
+    """Jinja sees the same time range on every path when granularity is inferred.
+
+    With an adhoc x-axis and no ``time_range``, the factory folds the
+    TEMPORAL_RANGE filter on the main datetime column into the granularity and
+    carries its range as ``QueryObject.time_range``. Warm-up, async and checked
+    requests read the built query, the synchronous chart-data request reads the
+    request body, which has no ``time_range``: all of them must render the same.
+    """
+    dataset, request_body = _adhoc_axis_request()
+    time_range = request_body["queries"][0]["filters"][0]["val"]
+
+    with current_app.test_request_context(json=request_body):
+        request_time = ExtraCache().get_time_filter()
+        request_column_time = ExtraCache().get_time_filter("ds")
+
+    with patch(
+        "superset.daos.datasource.DatasourceDAO.get_datasource",
+        return_value=dataset,
+    ):
+        query_context = QueryContextFactory().create(**deepcopy(request_body))
+    query = query_context.queries[0]
+    # The factory still resolves the range for its own consumers.
+    assert query.granularity == "ds"
+    assert query.time_range == time_range
+
+    with current_app.test_request_context():
+        set_query_context_form_data(query_context, 7, "table")
+        built_time = ExtraCache().get_time_filter()
+        built_column_time = ExtraCache().get_time_filter("ds")
+
+    assert request_time.time_range == NO_TIME_RANGE
+    assert request_column_time.time_range == time_range
+    assert built_time == request_time
+    assert built_column_time == request_column_time
+
+
+@pytest.mark.parametrize("time_column", [None, "ds"])
+def test_annotation_time_range_replaces_the_folded_range(
+    time_column: str | None,
+) -> None:
+    """A layer's time range is the one Jinja sees on its source chart.
+
+    ``_apply_time_range`` reassigns ``time_range`` after the factory folded the
+    source chart's saved TEMPORAL_RANGE filter into it. The saved range must not
+    come back through the recorded filters.
+    """
+    dataset, request_body = _adhoc_axis_request()
+    with patch(
+        "superset.daos.datasource.DatasourceDAO.get_datasource",
+        return_value=dataset,
+    ):
+        query_context = QueryContextFactory().create(**deepcopy(request_body))
+
+    layer_range = "2024-03-01 : 2024-03-05"
+    _apply_time_range(query_context, layer_range, {"timeColumn": time_column})
+
+    with current_app.test_request_context():
+        set_query_context_form_data(query_context, 7, "table")
+        cache = ExtraCache()
+        assert cache.get_time_filter().time_range == layer_range
+        assert cache.get_time_filter("ds").time_range == layer_range
+        ranges = [filter_["val"] for filter_ in ExtraCache().get_filters("ds")]
+
+    assert ranges == ([layer_range] if time_column else [])
 
 
 def test_query_context_form_data_accepts_explicit_time_range() -> None:
