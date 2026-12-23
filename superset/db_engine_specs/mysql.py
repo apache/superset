@@ -700,6 +700,26 @@ class MySQLEngineSpec(BasicParametersMixin, BaseEngineSpec):
         return "from_unixtime({col})"
 
     @classmethod
+    def epoch_ms_to_dttm(cls) -> str:
+        # ``FROM_UNIXTIME`` returns NULL for negative values (and MariaDB also
+        # for 0), so values up to the epoch are added to ``FROM_UNIXTIME(1)``
+        # (less one second) as a microsecond interval instead. Anchoring on
+        # ``FROM_UNIXTIME`` keeps the two branches contiguous at the epoch in
+        # non-UTC sessions, but every pre-epoch value takes the zone's offset
+        # at the epoch, so DST rules before 1970 are not applied. ``/`` is decimal
+        # division, so both branches keep milliseconds. The value is cast to
+        # DECIMAL before scaling so a BIGINT UNSIGNED 0 can't go negative and a
+        # very negative BIGINT can't overflow (MySQL ERROR 1690 in both cases);
+        # out-of-range values come back NULL instead. The default
+        # ``epoch_us_to_dttm`` routes through this.
+        return (
+            "CASE WHEN ({col}) <= 0 "
+            "THEN TIMESTAMPADD(MICROSECOND, CAST(({col}) AS DECIMAL(65, 3)) * 1000, "
+            "FROM_UNIXTIME(1) - INTERVAL 1 SECOND) "
+            "ELSE FROM_UNIXTIME(({col}) / 1000) END"
+        )
+
+    @classmethod
     def _extract_error_message(cls, ex: Exception) -> str:
         """Extract error message for queries"""
         message = str(ex)

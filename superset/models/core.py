@@ -297,6 +297,16 @@ def _run_default_schema_cache_operation(
         try:
             with application.app_context():
                 flight.result = operation()
+        except Exception:  # pylint: disable=broad-except
+            # Backstop for unexpected worker failures (app context setup or
+            # teardown, bookkeeping bugs): cache I/O errors are caught and
+            # logged inside the operations themselves. A failure before the
+            # result is set leaves waiters with ``result is None``, so they
+            # fall back to the uncached path; logging here routes the
+            # traceback through the logger, not the thread excepthook.
+            logger.warning(
+                "Unexpected failure in the default schema cache worker", exc_info=True
+            )
         finally:
             finish()
 
@@ -540,24 +550,6 @@ class Theme(AuditMixinNullable, ImportExportMixin, Model):
     )
 
     export_fields = ["theme_name", "json_data"]
-
-
-# Event listeners to clear the memoized bootstrap data cache when a theme is modified
-@sqla.event.listens_for(Theme, "after_insert")
-@sqla.event.listens_for(Theme, "after_update")
-@sqla.event.listens_for(Theme, "after_delete")
-def clear_bootstrap_cache(
-    _mapper: sqla.orm.Mapper,
-    _connection: sqla.engine.Connection,
-    _target: Theme,
-) -> None:
-    from superset.extensions import cache_manager
-    from superset.views.base import cached_common_bootstrap_data
-
-    try:
-        cache_manager.cache.delete_memoized(cached_common_bootstrap_data)
-    except Exception as ex:  # pylint: disable=broad-except
-        logger.warning("Failed to clear theme bootstrap cache: %s", ex)
 
 
 class ConfigurationMethod(StrEnum):
@@ -1432,7 +1424,7 @@ class Database(CoreDatabase, AuditMixinNullable, ImportExportMixin):  # pylint: 
                         # SQLAlchemy 2 doesn't dispatch ``handle_error`` for a
                         # failed ``raw_connection()``, which is how chart data on
                         # a physical table connects, so log a rejected embedded
-                        # sign-in here too (sc-127710).
+                        # sign-in here too.
                         if engine in _EMBEDDED_FALLBACK_ENGINES:
                             _log_embedded_rejection(self.id, self.database_name, ex)
                         raise
@@ -1783,7 +1775,7 @@ class Database(CoreDatabase, AuditMixinNullable, ImportExportMixin):  # pylint: 
         with self._timed_raw_connection(
             engine_suffix, catalog=catalog, schema=schema
         ) as conn:
-            cursor = conn.cursor()
+            cursor = self.db_engine_spec.get_chart_cursor(conn, self)
             rows = None
             description = None
 
@@ -1971,21 +1963,19 @@ class Database(CoreDatabase, AuditMixinNullable, ImportExportMixin):  # pylint: 
     ) -> str:
         """Cap SQL for callers that do not enforce a separate cursor row budget.
 
-        Preserve smaller fixed limits unless forced. For SQL Server, retain the
-        legacy replacement of non-fixed limits: safely wrapping arbitrary output
-        columns is impossible, and these callers cannot rely on SQLExecutor's
-        bounded cursor to enforce the cap.
+        Preserve smaller fixed limits unless forced. When a non-fixed limit
+        cannot be wrapped safely, replace it with the cap: these callers
+        cannot rely on SQLExecutor's bounded cursor to enforce it.
         """
         script = SQLScript(sql, self.db_engine_spec.engine)
         statement = script.statements[-1]
         limit_method = self.db_engine_spec.get_limit_method(self)
-        if force or (
-            self.db_engine_spec.engine == "mssql"
-            and statement.get_limit_value() is None
-        ):
+        if force:
             statement.set_limit_value(limit, limit_method)
         else:
             statement.cap_limit_value(limit, limit_method)
+            if statement.get_limit_value() is None:
+                statement.set_limit_value(limit, limit_method)
 
         return script.format()
 
@@ -2259,6 +2249,11 @@ class Database(CoreDatabase, AuditMixinNullable, ImportExportMixin):  # pylint: 
             pk_constraint = inspector.get_pk_constraint(table.table, table.schema) or {}
 
             def _convert(value: Any) -> Any:
+                # base_json_conv only handles types json can't serialize natively
+                if value is None or isinstance(
+                    value, (str, int, float, bool, list, dict)
+                ):
+                    return value
                 try:
                     return json.base_json_conv(value)
                 except TypeError:
@@ -2807,6 +2802,14 @@ class FavStarClassName(StrEnum):
 
 class FavStar(UUIDMixin, Model):
     __tablename__ = "favstar"
+    __table_args__ = (
+        UniqueConstraint(
+            "user_id",
+            "class_name",
+            "obj_id",
+            name="uq_favstar_user_id_class_name_obj_id",
+        ),
+    )
 
     id = Column(Integer, primary_key=True)
     user_id = Column(Integer, ForeignKey("ab_user.id"))

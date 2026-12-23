@@ -1938,7 +1938,7 @@ def test_connections_all_access_user_sees_all_databases(
     full_api_access: None,
     mocker: MockerFixture,
 ) -> None:
-    """A user with all-database access has the DB branch left unfiltered (sc-119878).
+    """A user with all-database access has the DB branch left unfiltered.
 
     With no name filter and full access, DatabaseFilter is a no-op, so no
     ``filter`` is applied to the database query -- the caller sees everything.
@@ -1964,7 +1964,7 @@ def test_connections_limited_user_access_filters_databases(
     full_api_access: None,
     mocker: MockerFixture,
 ) -> None:
-    """A user WITHOUT all-database access has the DB branch access-filtered (sc-119878).
+    """A user WITHOUT all-database access has the DB branch access-filtered.
 
     Reaching this ``can_read`` endpoint must not expose databases the caller
     cannot access. DatabaseFilter applies its access predicate to the database

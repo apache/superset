@@ -67,6 +67,7 @@ export type EchartsTimeseriesFormData = QueryFormData & {
   annotationLayers: AnnotationLayer[];
   area: boolean;
   colorScheme?: string;
+  connectNulls?: boolean;
   timeShiftColor?: boolean;
   contributionMode?: ContributionType;
   forecastEnabled: boolean;
@@ -103,6 +104,7 @@ export type EchartsTimeseriesFormData = QueryFormData & {
   truncateYAxis: boolean;
   yAxisFormat?: string;
   xAxisForceCategorical?: boolean;
+  xAxisContinuousNumeric?: boolean;
   xAxisTimeFormat?: string;
   xAxisNumberFormat?: string;
   timeGrainSqla?: TimeGranularity;
