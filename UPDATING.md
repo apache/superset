@@ -24,6 +24,11 @@ assists people when migrating to a new version.
 
 ## Next
 
+- `DELETE /api/v1/dataset/<pk>/column/<column_id>` and
+  `DELETE /api/v1/dataset/<pk>/metric/<metric_id>` refuse externally managed
+  datasets (`is_managed_externally = True`) with HTTP 403, including for Admins,
+  matching `PUT /api/v1/dataset/<pk>`. Make the change in the dataset's external
+  source instead.
 - Import failures on the chart, dataset, database and saved-query
   `/api/v1/*/import/` endpoints, and for annotation layers imported as part of
   one of those bundles, are reported the way dashboard imports have been since
