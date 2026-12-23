@@ -77,11 +77,9 @@ def row(filter_: str, condition: str, value: str, source: str) -> FilterRow:
 
 @pytest.fixture
 def custom_sql_visible() -> Iterator[None]:
-    """Run as a user who is not an embedded guest."""
-    with patch(
-        "superset.utils.error_sanitization.is_sanitization_required",
-        return_value=False,
-    ):
+    """Run as a user with "can view query on Dashboard"."""
+    with patch("superset.security_manager", new_callable=MagicMock) as security_manager:
+        security_manager.can_access.return_value = True
         yield
 
 
@@ -378,15 +376,18 @@ def test_custom_sql_is_listed_as_written_not_as_rendered(
     ]
 
 
-def test_custom_sql_is_hidden_from_guests_without_query_access(
-    app_context: None,
+@pytest.mark.parametrize("sanitization_required", [True, False])
+def test_custom_sql_is_hidden_without_query_access(
+    app_context: None, sanitization_required: bool
 ) -> None:
+    # Embedded guests and regular users alike need "can view query on
+    # Dashboard" to see custom SQL.
     query = make_query(raw_clauses={"where": "(tenant_id = 1)"})
 
     with (
         patch(
             "superset.utils.error_sanitization.is_sanitization_required",
-            return_value=True,
+            return_value=sanitization_required,
         ),
         patch("superset.security_manager", new_callable=MagicMock) as security_manager,
     ):
@@ -397,13 +398,16 @@ def test_custom_sql_is_hidden_from_guests_without_query_access(
     security_manager.can_access.assert_called_once_with("can_view_query", "Dashboard")
 
 
-def test_custom_sql_is_shown_to_guests_with_query_access(app_context: None) -> None:
+@pytest.mark.parametrize("sanitization_required", [True, False])
+def test_custom_sql_is_shown_with_query_access(
+    app_context: None, sanitization_required: bool
+) -> None:
     query = make_query(raw_clauses={"where": "(tenant_id = 1)"})
 
     with (
         patch(
             "superset.utils.error_sanitization.is_sanitization_required",
-            return_value=True,
+            return_value=sanitization_required,
         ),
         patch("superset.security_manager", new_callable=MagicMock) as security_manager,
     ):

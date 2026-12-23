@@ -34,6 +34,7 @@ from superset.charts.schemas import (
     ChartDataAggregateOptionsSchema,
     ChartDataBoxplotOptionsSchema,
     ChartDataExtrasSchema,
+    ChartDataFilterSchema,
     ChartDataPivotOptionsSchema,
     ChartDataPostProcessingOperationSchema,
     ChartDataProphetOptionsSchema,
@@ -1030,3 +1031,15 @@ def test_chart_data_filter_metadata_rejects_unsupported_values(value: str) -> No
         _load_query_context_request(result_format="csv", filter_metadata=value)
 
     assert "filter_metadata" in excinfo.value.messages
+
+
+def test_filter_grain_null_selects_the_native_value(app_context: None) -> None:
+    """`grain: null` asks for the native value; an omitted grain uses the default."""
+    explicit: dict[str, object] = ChartDataFilterSchema().load(
+        {"col": "event_time", "op": "==", "val": "2026-01-15", "grain": None}
+    )
+    assert "grain" in explicit
+    assert explicit["grain"] is None
+    assert "grain" not in ChartDataFilterSchema().load(
+        {"col": "event_time", "op": "==", "val": "2026-01-15"}
+    )

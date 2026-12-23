@@ -24,6 +24,7 @@ import {
   useImperativeHandle,
   useLayoutEffect,
   useCallback,
+  useContext,
   Ref,
   useState,
 } from 'react';
@@ -60,6 +61,7 @@ import {
   GridComponent,
   VisualMapComponent,
   LegendComponent,
+  type LegendComponentOption,
   DataZoomComponent,
   type DataZoomComponentOption,
   ToolboxComponent,
@@ -67,16 +69,13 @@ import {
   AriaComponent,
   MarkAreaComponent,
   MarkLineComponent,
+  MarkPointComponent,
 } from 'echarts/components';
 import { LabelLayout, LegacyGridContainLabel } from 'echarts/features';
-import {
-  EchartsHandler,
-  EchartsProps,
-  EchartsStylesProps,
-  QueryEventHandlers,
-} from '../types';
+import { EchartsHandler, EchartsProps, EchartsStylesProps } from '../types';
 import { DEFAULT_LOCALE } from '../constants';
 import { mergeEchartsThemeOverrides } from '../utils/themeOverrides';
+import { ChartLegendNamesContext } from './ChartLegendNamesContext';
 import { loadLocale } from './echartsLocale';
 import type { SpacedXAxisFormatter } from '../utils/formatters';
 
@@ -121,6 +120,7 @@ use([
   GridComponent,
   MarkAreaComponent,
   MarkLineComponent,
+  MarkPointComponent,
   LegendComponent,
   ToolboxComponent,
   TooltipComponent,
@@ -160,6 +160,7 @@ function Echart(
     width,
     height,
     echartOptions,
+    onOptionsApplied,
     eventHandlers,
     queryEventHandlers,
     zrEventHandlers,
@@ -178,12 +179,29 @@ function Echart(
   }
   const [didMount, setDidMount] = useState(false);
   const chartRef = useRef<EChartsType>();
-  const previousQueryEventHandlers = useRef<QueryEventHandlers>([]);
   const currentSelection = useMemo(
     () => Object.keys(selectedValues) || [],
     [selectedValues],
   );
   const previousSelection = useRef<string[]>([]);
+
+  const reportLegendNames = useContext(ChartLegendNamesContext);
+  const legend = echartOptions.legend as
+    | LegendComponentOption
+    | LegendComponentOption[]
+    | undefined;
+  useEffect(() => {
+    if (!reportLegendNames) return;
+
+    const legends = ensureIsArray(legend).filter(option =>
+      Array.isArray(option?.data),
+    );
+    const names = legends
+      .flatMap(option => option.data ?? [])
+      .map(item => (typeof item === 'string' ? item : item?.name))
+      .filter((name): name is string => typeof name === 'string');
+    reportLegendNames(legends.length ? [...new Set(names)] : undefined);
+  }, [legend, reportLegendNames]);
 
   useImperativeHandle(ref, () => ({
     getEchartInstance: () => chartRef.current,
@@ -231,21 +249,28 @@ function Echart(
     });
   }, [locale, width, height, handleSizeChange]);
 
+  // Replace listeners before resize can emit 'rendered' for the new layout.
+  useLayoutEffect(() => {
+    const chart = chartRef.current;
+    if (!didMount || !chart) return undefined;
+
+    const handlers = Object.entries(eventHandlers ?? {});
+    handlers.forEach(([name, handler]) => chart.on(name, handler));
+    queryEventHandlers?.forEach(({ name, query, handler }) => {
+      chart.on(name, query, handler);
+    });
+
+    return () => {
+      if (chart.isDisposed?.()) return;
+      handlers.forEach(([name, handler]) => chart.off(name, handler));
+      queryEventHandlers?.forEach(({ name, handler }) => {
+        chart.off(name, handler);
+      });
+    };
+  }, [didMount, eventHandlers, queryEventHandlers]);
+
   useEffect(() => {
     if (didMount) {
-      previousQueryEventHandlers.current.forEach(({ name, handler }) => {
-        chartRef.current?.off(name, handler);
-      });
-      Object.entries(eventHandlers || {}).forEach(([name, handler]) => {
-        chartRef.current?.off(name);
-        chartRef.current?.on(name, handler);
-      });
-
-      (queryEventHandlers || []).forEach(({ name, query, handler }) => {
-        chartRef.current?.on(name, query, handler);
-      });
-      previousQueryEventHandlers.current = queryEventHandlers || [];
-
       Object.entries(zrEventHandlers || {}).forEach(([name, handler]) => {
         chartRef.current?.getZr().off(name);
         chartRef.current?.getZr().on(name, handler);
@@ -433,11 +458,14 @@ function Echart(
           }
         }
       }
+      return onOptionsApplied?.();
     }
+    return undefined;
     // eslint-disable-next-line react-hooks/exhaustive-deps -- isDashboardRefreshing intentionally excluded to prevent extra setOption calls
   }, [
     didMount,
     echartOptions,
+    onOptionsApplied,
     eventHandlers,
     queryEventHandlers,
     zrEventHandlers,

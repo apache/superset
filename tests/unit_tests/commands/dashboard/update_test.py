@@ -29,6 +29,7 @@ from superset.commands.dashboard.update import (
     UpdateDashboardCommand,
     UpdateDashboardNativeFiltersCommand,
 )
+from superset.dashboards.schemas import DashboardPutSchema
 from superset.subjects.types import SubjectType
 from superset.utils import json
 
@@ -209,6 +210,70 @@ def test_process_native_filter_diff_only_touches_reports_on_the_updated_dashboar
     report_dao.update.assert_called_once_with(own_report, {"active": False})
 
 
+def _native_filter_diff_command(
+    new_metadata: dict[str, object],
+) -> UpdateDashboardCommand:
+    """A command on dashboard 1 that stores NATIVE_FILTER-1."""
+    command = UpdateDashboardCommand(1, {"json_metadata": json.dumps(new_metadata)})
+    model = MagicMock()
+    model.id = 1
+    model.json_metadata = json.dumps(
+        {"native_filter_configuration": [{"id": "NATIVE_FILTER-1"}]}
+    )
+    command._model = model  # noqa: SLF001
+    return command
+
+
+def _filter_report_with_editor() -> MagicMock:
+    report = _filter_report(10, 1, "NATIVE_FILTER-1")
+    editor = MagicMock()
+    editor.type = SubjectType.USER
+    editor.user.email = "editor@example.com"
+    report.editors = [editor]
+    return report
+
+
+def test_process_native_filter_diff_ignores_metadata_without_native_filters(
+    app_context: None,
+) -> None:
+    """Metadata that omits ``native_filter_configuration`` keeps the stored
+    filters, so the reports that use them stay active and nobody is emailed.
+    """
+    command = _native_filter_diff_command({"color_scheme": "supersetColors"})
+    report = _filter_report_with_editor()
+
+    with (
+        patch("superset.commands.dashboard.update.ReportScheduleDAO") as report_dao,
+        patch("superset.commands.dashboard.update.send_email_smtp") as send_email,
+    ):
+        report_dao.find_by_native_filter_id.return_value = [report]
+        command.process_native_filter_diff()
+
+    report_dao.update.assert_not_called()
+    send_email.assert_not_called()
+
+
+def test_process_native_filter_diff_deactivates_reports_on_removed_filters(
+    app_context: None,
+) -> None:
+    """Metadata whose ``native_filter_configuration`` drops a filter still
+    deactivates and emails the reports that use it.
+    """
+    command = _native_filter_diff_command({"native_filter_configuration": []})
+    report = _filter_report_with_editor()
+
+    with (
+        patch("superset.commands.dashboard.update.ReportScheduleDAO") as report_dao,
+        patch("superset.commands.dashboard.update.send_email_smtp") as send_email,
+    ):
+        report_dao.find_by_native_filter_id.return_value = [report]
+        command.process_native_filter_diff()
+
+    report_dao.find_by_native_filter_id.assert_called_once_with("NATIVE_FILTER-1")
+    report_dao.update.assert_called_once_with(report, {"active": False})
+    send_email.assert_called_once()
+
+
 def test_run_repairs_a_position_json_with_a_detached_cycle(
     mocker: MockerFixture, app_context: None
 ) -> None:
@@ -253,9 +318,15 @@ def test_run_repairs_a_position_json_with_a_detached_cycle(
     assert saved["CHART-trapped"]["parents"] == ["ROOT_ID", "GRID_ID", new_row_id]
 
 
-def _mock_dependencies(mocker: MockerFixture, existing_css: str) -> None:
+def _mock_dependencies(
+    mocker: MockerFixture, existing_css: str = "", existing_title: str = "Sales"
+) -> None:
     model = mocker.MagicMock(
-        id=1, tags=[], css=existing_css, is_managed_externally=False
+        id=1,
+        tags=[],
+        css=existing_css,
+        dashboard_title=existing_title,
+        is_managed_externally=False,
     )
     mocker.patch(
         "superset.commands.dashboard.update.DashboardDAO.find_by_id",
@@ -335,6 +406,37 @@ def test_update_dashboard_skips_css_check_when_css_absent(
     _mock_dependencies(mocker, existing_css="@import url('https://evil.example.com');")
 
     UpdateDashboardCommand(1, {"dashboard_title": "Renamed"}).validate()
+
+
+@pytest.mark.parametrize("title", ["   ", "\t\u00a0 ", "\ufeff"])
+def test_update_dashboard_accepts_unchanged_blank_title(
+    title: str, mocker: MockerFixture
+) -> None:
+    """The dashboard header resends the stored title on every save, so a
+    dashboard whose title is already blank must stay editable. The payload
+    goes through the PUT schema first, as it does in the API."""
+    _mock_dependencies(mocker, existing_title=title)
+
+    properties = DashboardPutSchema().load(
+        {"dashboard_title": title, "position_json": "{}"}
+    )
+    UpdateDashboardCommand(1, properties).validate()
+
+
+@pytest.mark.parametrize("existing_title", ["Sales", "   "])
+def test_update_dashboard_rejects_changing_title_to_whitespace(
+    existing_title: str, mocker: MockerFixture
+) -> None:
+    """A new whitespace-only title is rejected under "dashboard_title", even
+    when it replaces a different blank one."""
+    _mock_dependencies(mocker, existing_title=existing_title)
+
+    properties = DashboardPutSchema().load({"dashboard_title": "\t\u00a0 "})
+    with pytest.raises(DashboardInvalidError) as exc_info:
+        UpdateDashboardCommand(1, properties).validate()
+    assert exc_info.value.normalized_messages() == {
+        "dashboard_title": ["Name cannot consist of whitespace only."]
+    }
 
 
 def _layout(*tab_ids: str) -> dict[str, object]:

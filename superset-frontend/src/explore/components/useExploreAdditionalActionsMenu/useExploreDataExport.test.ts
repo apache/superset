@@ -398,3 +398,47 @@ test('exposes streaming export modal state and handlers', () => {
     }),
   );
 });
+
+test('uses streaming export for SQL table charts at or above threshold', async () => {
+  mockQueriesResponse = [{ sql_rowcount: 1500 }];
+  const { result } = renderHook(() => useExploreDataExport(defaultProps));
+
+  await act(async () => {
+    await result.current.exportCSV();
+  });
+
+  expect(mockExportChart).toHaveBeenCalledWith(
+    expect.objectContaining({
+      resultType: 'full',
+      resultFormat: 'csv',
+      onStartStreamingExport: expect.any(Function),
+    }),
+  );
+});
+
+test('skips streaming export for semantic_view charts even above threshold', async () => {
+  mockQueriesResponse = [{ sql_rowcount: 1500 }];
+  const { result } = renderHook(() =>
+    useExploreDataExport({
+      ...defaultProps,
+      latestQueryFormData: {
+        ...defaultProps.latestQueryFormData,
+        datasource: '1__semantic_view',
+      },
+    }),
+  );
+
+  await act(async () => {
+    await result.current.exportCSV();
+  });
+
+  expect(mockExportChart).toHaveBeenCalledWith(
+    expect.objectContaining({
+      resultType: 'full',
+      resultFormat: 'csv',
+      onStartStreamingExport: null,
+    }),
+  );
+  expect(mockStartExport).not.toHaveBeenCalled();
+  expect(result.current.csvWillStream).toBe(false);
+});

@@ -20,6 +20,7 @@
 import { useCallback, useMemo, useState } from 'react';
 import { useSelector } from 'react-redux';
 import {
+  DatasourceType,
   JsonObject,
   LatestQueryFormData,
   QueryFormData,
@@ -143,7 +144,7 @@ export const useExploreDataExport = ({
       isTableViz &&
       queriesResponse &&
       queriesResponse.length > 1 &&
-      queriesResponse[1]?.data?.[0]?.rowcount
+      queriesResponse[1]?.data?.[0]?.rowcount != null
     ) {
       return queriesResponse[1].data[0].rowcount;
     }
@@ -156,11 +157,16 @@ export const useExploreDataExport = ({
     return latestQueryFormData?.row_limit;
   }, [chart, latestQueryFormData]);
 
+  const isSemanticView =
+    typeof latestQueryFormData?.datasource === 'string' &&
+    latestQueryFormData.datasource.endsWith(`__${DatasourceType.SemanticView}`);
+
   // A full CSV this large is streamed, so it cannot carry a separate filters
-  // file. The menus grey that choice out using this flag.
-  const csvWillStream = Boolean(
-    actualRowCount && actualRowCount >= streamingThreshold,
-  );
+  // file. The menus grey that choice out using this flag. Semantic views
+  // never stream.
+  const csvWillStream =
+    !isSemanticView &&
+    Boolean(actualRowCount && actualRowCount >= streamingThreshold);
 
   const exportCSV = useCallback(
     async (option?: FilterMetadata) => {

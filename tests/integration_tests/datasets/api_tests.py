@@ -452,6 +452,30 @@ class TestDatasetApi(SupersetTestCase):
         gamma_role.permissions.remove(main_db_pvm)
         self.items_to_delete = [dataset]
 
+    def test_get_dataset_list_gamma_editor_without_grant(self):
+        """
+        Dataset API: a gamma editor without any datasource, schema or database
+        grant sees the dataset they edit, and not one they don't edit
+        """
+        gamma = self.get_user(GAMMA_USERNAME)
+        get_or_create_user_subject(gamma.id)
+        db.session.commit()
+        main_db = get_main_database()
+        edited = self.insert_dataset(
+            "ab_user", [gamma.id], main_db, fetch_metadata=False
+        )
+        not_edited = self.insert_dataset(
+            "ab_role", [self.get_user(ADMIN_USERNAME).id], main_db, fetch_metadata=False
+        )
+        self.items_to_delete = [edited, not_edited]
+
+        self.login(GAMMA_USERNAME)
+        rv = self.get_assert_metric("api/v1/dataset/", "get_list")
+        assert rv.status_code == 200
+        ids = {row["id"] for row in json.loads(rv.data.decode("utf-8"))["result"]}
+        assert edited.id in ids
+        assert not_edited.id not in ids
+
     def test_get_dataset_related_database_gamma(self):
         """
         Dataset API: Test get dataset related databases gamma
@@ -2671,13 +2695,15 @@ class TestDatasetApi(SupersetTestCase):
 
             assert any(
                 filename.endswith(
-                    f"datasets/test_db_connection_1/test_dataset_{first_dataset.id}.yaml"
+                    f"datasets/test_db_connection_1_{first_connection.id}"
+                    f"/test_dataset_{first_dataset.id}.yaml"
                 )
                 for filename in filenames
             )
             assert any(
                 filename.endswith(
-                    f"datasets/test_db_connection_2/test_dataset_{second_dataset.id}.yaml"
+                    f"datasets/test_db_connection_2_{second_connection.id}"
+                    f"/test_dataset_{second_dataset.id}.yaml"
                 )
                 for filename in filenames
             )
@@ -4138,7 +4164,7 @@ class TestDatasetApi(SupersetTestCase):
 
 
 class TestRequiresJsonReturns400(SupersetTestCase):
-    """sc-120966: a body-less POST to a @safe + @requires_json endpoint
+    """A body-less POST to a @safe + @requires_json endpoint
     must be the structured 400, not FAB safe's generic 500 "Fatal error".
 
     ``requires_json`` returns the response directly (built with the same
@@ -4155,7 +4181,7 @@ class TestRequiresJsonReturns400(SupersetTestCase):
         from superset.daos.dataset import DatasetDAO
 
         table: SqlaTable = SqlaTable(
-            table_name=f"sc120966_{uuidlib.uuid4().hex[:8]}",
+            table_name=f"body_less_purge_{uuidlib.uuid4().hex[:8]}",
             database=get_main_database(),
             schema=None,
         )

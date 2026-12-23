@@ -26,12 +26,19 @@
 import type { ComponentProps } from 'react';
 import fetchMock from 'fetch-mock';
 
-import { canvas, registerWidgetRenderer, setActiveCanvas } from 'src/core';
+import {
+  canvas,
+  chat,
+  registerWidgetRenderer,
+  setActiveCanvas,
+} from 'src/core';
+import ChatProvider from 'src/core/chat/ChatProvider';
 import {
   fireEvent,
   render,
   screen,
   waitFor,
+  within,
 } from 'spec/helpers/testing-library';
 import CanvasBody from './CanvasBody';
 import { emptyScopeValues } from './CanvasGrid';
@@ -112,6 +119,7 @@ beforeAll(() => {
 beforeEach(() => {
   fetchMock.removeRoutes();
   fetchMock.clearHistory();
+  fetchMock.get('glob:*/api/v1/canvas/draft/notes', { result: [] });
   jest.clearAllMocks();
 });
 
@@ -167,6 +175,13 @@ const renderBody = () => renderWith('tok-123');
 const renderPublished = () => renderWith(undefined);
 
 const publishButton = () => screen.getByRole('button', { name: 'Save' });
+
+/** Discard, confirmed: a draft the server hasn't called empty asks first. */
+const discardDraft = async () => {
+  fireEvent.click(screen.getByRole('button', { name: 'Discard' }));
+  const dialog = await screen.findByRole('dialog');
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Discard' }));
+};
 
 test('Publish waits for queued layout writes, then commits the acknowledged revision', async () => {
   // The first draft write is held open so a second drop queues behind it.
@@ -292,7 +307,7 @@ test('a draft that ended elsewhere stops editing and offers the published canvas
     screen.queryByRole('button', { name: 'Save' }),
   ).not.toBeInTheDocument();
   fireEvent.click(
-    screen.getByRole('button', { name: 'Show the published canvas' }),
+    screen.getByRole('button', { name: 'Show the saved canvas' }),
   );
   expect(onDraftClosed).toHaveBeenCalled();
 });
@@ -601,7 +616,7 @@ test('an undo whose refetch never lands can still be discarded', async () => {
 
   fireEvent.click(screen.getByRole('button', { name: 'Undo' }));
   await waitFor(() => expect(reload).toHaveBeenCalled());
-  fireEvent.click(screen.getByRole('button', { name: 'Discard' }));
+  await discardDraft();
 
   await waitFor(() => expect(onDraftClosed).toHaveBeenCalled());
   expect(
@@ -696,7 +711,7 @@ test('the draft is pending while a discard is, and settled again if it fails', a
   renderWith(DRAFT, { active: active(true) });
   const { seen, stop } = recordActiveCanvas();
 
-  fireEvent.click(screen.getByRole('button', { name: 'Discard' }));
+  await discardDraft();
 
   await waitFor(() =>
     expect(canvas.getActiveCanvas()).toStrictEqual(pendingDraft()),
@@ -754,4 +769,31 @@ test('what extensions are told is frozen, the draft and version included', () =>
   });
   expect(Object.isFrozen(previewing)).toBe(true);
   expect(Object.isFrozen(previewing?.previewedVersion)).toBe(true);
+});
+
+test('an empty canvas says what to do, without a button when there is no chat', () => {
+  renderWith(undefined, { isEmpty: true });
+
+  expect(screen.getByText('Your canvas is empty')).toBeInTheDocument();
+  expect(
+    screen.getByText('Tell the AI assistant what you want to see.'),
+  ).toBeInTheDocument();
+  expect(
+    screen.queryByRole('button', { name: 'Open AI assistant' }),
+  ).not.toBeInTheDocument();
+});
+
+test('an empty canvas opens the registered chat from its button', () => {
+  ChatProvider.getInstance().reset();
+  chat.registerChat(
+    { id: 'acme.chat', name: 'Acme Chat' },
+    () => null,
+    () => null,
+  );
+  renderWith(undefined, { isEmpty: true });
+
+  fireEvent.click(screen.getByRole('button', { name: 'Open AI assistant' }));
+
+  expect(chat.isOpen()).toBe(true);
+  ChatProvider.getInstance().reset();
 });

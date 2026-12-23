@@ -54,6 +54,7 @@ class ReportExecutionLogRestApi(BaseSupersetModelRestApi):
     class_permission_name = "ReportSchedule"
     resource_name = "report"
     allow_browser_login = True
+    max_page_size = 500
     # Ownership scoping. Without a base filter the only scoping on these
     # routes is the caller-controlled ``pk`` path parameter (folded into the
     # rison filters below), so any role with ReportSchedule read could

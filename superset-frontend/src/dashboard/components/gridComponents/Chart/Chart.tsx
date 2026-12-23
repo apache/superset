@@ -29,10 +29,15 @@ import {
   memo,
   RefObject,
 } from 'react';
-import type { ChartCustomization, JsonObject } from '@superset-ui/core';
+import type {
+  ChartCustomization,
+  JsonObject,
+  QueryFormData,
+} from '@superset-ui/core';
 import { DatasourceType, VizType } from '@superset-ui/core';
 import { styled } from '@apache-superset/core/theme';
 import { t } from '@apache-superset/core/translation';
+import { Loading } from '@superset-ui/core/components';
 import { debounce } from 'lodash-es';
 import { bindActionCreators } from 'redux';
 import { shallowEqual, useDispatch, useSelector } from 'react-redux';
@@ -55,10 +60,7 @@ import {
 import { DEFAULT_CSV_STREAMING_ROW_THRESHOLD } from 'src/constants';
 import { enforceSharedLabelsColorsArray } from 'src/utils/colorScheme';
 import exportPivotExcel from 'src/utils/downloadAsPivotExcel';
-import {
-  FilterMetadata,
-  toFilterMetadata,
-} from 'src/utils/exportFilterMetadata';
+import { FilterMetadata } from 'src/utils/exportFilterMetadata';
 import type { RootState, Datasource, Slice } from 'src/dashboard/types';
 import { withChartDisplayLabels } from 'src/dashboard/util/withChartDisplayLabels';
 import { selectHasCrossFilterTargets } from 'src/dashboard/util/crossFilters';
@@ -93,6 +95,8 @@ import getFormDataWithExtraFilters from '../../../util/charts/getFormDataWithExt
 import { useChartCustomizationFromRedux } from '../../nativeFilters/state';
 import { PLACEHOLDER_DATASOURCE } from '../../../constants';
 import { DashboardDatasetsContext } from '../../../contexts/DashboardDatasetsContext';
+import useChartTimeRangeHold from './useChartTimeRangeHold';
+import HeldChartPlaceholder from './HeldChartPlaceholder';
 
 interface ChartProps {
   id: number;
@@ -115,6 +119,14 @@ interface ChartProps {
 const RESIZE_TIMEOUT = 500;
 const DEFAULT_HEADER_HEIGHT = 22;
 const QUERIED_LABEL_HEIGHT = 24;
+
+const getCsvExportOptions = (
+  filterMetadata?: FilterMetadata,
+  customFilename?: string,
+): { filterMetadata: FilterMetadata; filename?: string } => ({
+  filterMetadata: filterMetadata ?? FilterMetadata.None,
+  filename: customFilename,
+});
 
 const ChartWrapper = styled.div`
   overflow: hidden;
@@ -605,6 +617,12 @@ const Chart = (props: ChartProps) => {
       ),
     [dataMaskOwnState, chartState, formData, sliceVizType],
   );
+  const hold = useChartTimeRangeHold({
+    chartId: props.id,
+    chart,
+    formData: formData as unknown as QueryFormData,
+    ownState,
+  });
 
   // The number of rows an export of this chart holds, which decides whether a
   // CSV export is streamed.
@@ -634,12 +652,21 @@ const Chart = (props: ChartProps) => {
     [formData, queriesResponse],
   );
 
+  // Semantic view exports never stream.
+  const isSemanticView =
+    datasource?.type === DatasourceType.SemanticView ||
+    (typeof (formData as JsonObject)?.datasource === 'string' &&
+      ((formData as JsonObject).datasource as string).endsWith(
+        `__${DatasourceType.SemanticView}`,
+      ));
+
   const exportTable = useCallback(
     async (
       format: string,
       isFullCSV: boolean,
-      isPivot = false,
+      isPivot: boolean,
       filterMetadata: FilterMetadata = FilterMetadata.None,
+      customFilename?: string,
     ) => {
       const logAction =
         format === 'csv'
@@ -660,13 +687,14 @@ const Chart = (props: ChartProps) => {
       // Handle streaming CSV exports based on row threshold. A separate
       // filters file comes back in a ZIP, which cannot be streamed.
       const shouldUseStreaming =
+        !isSemanticView &&
         format === 'csv' &&
         !isPivot &&
         filterMetadata !== FilterMetadata.Separate &&
         actualRowCount !== undefined &&
         actualRowCount >= streamingThreshold;
-      let filename: string | undefined;
-      if (shouldUseStreaming) {
+      let filename = customFilename ? `${customFilename}.${format}` : undefined;
+      if (shouldUseStreaming && !filename) {
         const now = new Date();
         const date = now.toISOString().slice(0, 10);
         const time = now.toISOString().slice(11, 19).replace(/:/g, '');
@@ -704,6 +732,7 @@ const Chart = (props: ChartProps) => {
           resultFormat: format,
           ownState: exportOwnState,
           filterMetadata,
+          filename,
           onStartStreamingExport: shouldUseStreaming
             ? (exportParams: JsonObject) => {
                 setIsStreamingModalVisible(true);
@@ -743,6 +772,7 @@ const Chart = (props: ChartProps) => {
       sliceSliceId,
       sliceVizType,
       isCached,
+      isSemanticView,
       formData,
       maxRows,
       dataMaskOwnState,
@@ -761,42 +791,86 @@ const Chart = (props: ChartProps) => {
   // filters file. A pivoted CSV never streams.
   const csvWillStream = useMemo(() => {
     const rowCount = getExportRowCount(formData as JsonObject);
-    return rowCount !== undefined && rowCount >= streamingThreshold;
-  }, [getExportRowCount, formData, streamingThreshold]);
+    return (
+      !isSemanticView &&
+      rowCount !== undefined &&
+      rowCount >= streamingThreshold
+    );
+  }, [isSemanticView, getExportRowCount, formData, streamingThreshold]);
 
   const fullCsvWillStream = useMemo(() => {
     const rowCount = getExportRowCount({ ...formData, row_limit: maxRows });
-    return rowCount !== undefined && rowCount >= streamingThreshold;
-  }, [getExportRowCount, formData, maxRows, streamingThreshold]);
+    return (
+      !isSemanticView &&
+      rowCount !== undefined &&
+      rowCount >= streamingThreshold
+    );
+  }, [
+    isSemanticView,
+    getExportRowCount,
+    formData,
+    maxRows,
+    streamingThreshold,
+  ]);
 
   const exportCSV = useCallback(
-    (_sliceId?: number, option?: FilterMetadata) => {
-      exportTable('csv', false, false, toFilterMetadata(option));
+    (
+      _sliceId?: number,
+      filterMetadataOption?: FilterMetadata,
+      customFilename?: string,
+    ) => {
+      const { filterMetadata, filename } = getCsvExportOptions(
+        filterMetadataOption,
+        customFilename,
+      );
+      exportTable('csv', false, false, filterMetadata, filename);
     },
     [exportTable],
   );
 
   const exportFullCSV = useCallback(
-    (_sliceId?: number, option?: FilterMetadata) => {
-      exportTable('csv', true, false, toFilterMetadata(option));
+    (
+      _sliceId?: number,
+      filterMetadataOption?: FilterMetadata,
+      customFilename?: string,
+    ) => {
+      const { filterMetadata, filename } = getCsvExportOptions(
+        filterMetadataOption,
+        customFilename,
+      );
+      exportTable('csv', true, false, filterMetadata, filename);
     },
     [exportTable],
   );
 
   const exportPivotCSV = useCallback(
-    (_sliceId?: number, option?: FilterMetadata) => {
-      exportTable('csv', false, true, toFilterMetadata(option));
+    (
+      _sliceId?: number,
+      filterMetadataOption?: FilterMetadata,
+      customFilename?: string,
+    ) => {
+      const { filterMetadata, filename } = getCsvExportOptions(
+        filterMetadataOption,
+        customFilename,
+      );
+      exportTable('csv', false, true, filterMetadata, filename);
     },
     [exportTable],
   );
 
-  const exportXLSX = useCallback(() => {
-    exportTable('xlsx', false);
-  }, [exportTable]);
+  const exportXLSX = useCallback(
+    (_sliceId?: number, filename?: string) => {
+      exportTable('xlsx', false, false, FilterMetadata.None, filename);
+    },
+    [exportTable],
+  );
 
-  const exportFullXLSX = useCallback(() => {
-    exportTable('xlsx', true);
-  }, [exportTable]);
+  const exportFullXLSX = useCallback(
+    (_sliceId?: number, filename?: string) => {
+      exportTable('xlsx', true, false, FilterMetadata.None, filename);
+    },
+    [exportTable],
+  );
 
   const forceRefresh = useCallback(() => {
     boundActionCreators.logEvent(LOG_ACTIONS_FORCE_REFRESH_CHART, {
@@ -956,41 +1030,62 @@ const Chart = (props: ChartProps) => {
           />
         )}
 
-        <ChartContainer
-          width={width}
-          height={getChartHeight()}
-          addFilter={addFilter}
-          onFilterMenuOpen={handleFilterMenuOpen}
-          onFilterMenuClose={handleFilterMenuClose}
-          annotationData={chart.annotationData ?? undefined}
-          chartAlert={chart.chartAlert ?? undefined}
-          chartId={props.id}
-          chartStatus={chartStatus ?? undefined}
-          chartStackTrace={chart.chartStackTrace ?? undefined}
-          datasource={chartDatasource}
-          dashboardId={props.dashboardId}
-          initialValues={EMPTY_OBJECT}
-          formData={
-            formData as unknown as import('@superset-ui/core').QueryFormData
-          }
-          ownState={ownState}
-          queriesResponse={chart.queriesResponse ?? null}
-          latestQueryFormData={chart.latestQueryFormData}
-          timeout={timeout}
-          triggerQuery={chart.triggerQuery && !waitingForTemporalMetadata}
-          vizType={slice.viz_type}
-          sliceName={displayName || undefined}
-          setControlValue={props.setControlValue ?? NOOP}
-          datasetsStatus={
-            datasetsStatus as 'loading' | 'error' | 'complete' | undefined
-          }
-          isInView={props.isInView}
-          emitCrossFilters={emitCrossFilters}
-          hasCrossFilterTargets={hasCrossFilterTargets}
-          onChartStateChange={handleChartStateChange}
-          suppressLoadingSpinner={suppressLoadingSpinner}
-          filterState={dataMask[props.id]?.filterState}
-        />
+        {hold.heldView === 'loading' && hold.hasChartOnScreen && (
+          <ChartOverlay
+            data-test="chart-held"
+            style={{
+              width,
+              height: getChartHeight(),
+            }}
+          >
+            <Loading size="s" muted />
+          </ChartOverlay>
+        )}
+        {hold.showHeldPlaceholder ? (
+          <HeldChartPlaceholder
+            view={hold.heldView}
+            width={width}
+            height={getChartHeight()}
+          />
+        ) : (
+          <ChartContainer
+            width={width}
+            height={getChartHeight()}
+            addFilter={addFilter}
+            onFilterMenuOpen={handleFilterMenuOpen}
+            onFilterMenuClose={handleFilterMenuClose}
+            annotationData={chart.annotationData ?? undefined}
+            chartAlert={chart.chartAlert ?? undefined}
+            chartId={props.id}
+            chartStatus={chartStatus ?? undefined}
+            chartStackTrace={chart.chartStackTrace ?? undefined}
+            datasource={chartDatasource}
+            dashboardId={props.dashboardId}
+            initialValues={EMPTY_OBJECT}
+            formData={
+              formData as unknown as import('@superset-ui/core').QueryFormData
+            }
+            ownState={ownState}
+            queriesResponse={chart.queriesResponse ?? null}
+            latestQueryFormData={chart.latestQueryFormData}
+            timeout={timeout}
+            triggerQuery={
+              hold.releasedTriggerQuery && !waitingForTemporalMetadata
+            }
+            vizType={slice.viz_type}
+            sliceName={displayName || undefined}
+            setControlValue={props.setControlValue ?? NOOP}
+            datasetsStatus={
+              datasetsStatus as 'loading' | 'error' | 'complete' | undefined
+            }
+            isInView={props.isInView}
+            emitCrossFilters={emitCrossFilters}
+            hasCrossFilterTargets={hasCrossFilterTargets}
+            onChartStateChange={handleChartStateChange}
+            suppressLoadingSpinner={suppressLoadingSpinner}
+            filterState={dataMask[props.id]?.filterState}
+          />
+        )}
       </ChartWrapper>
 
       {!isLoading && showChartTimestamps && queriedDttm != null && (

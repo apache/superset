@@ -65,6 +65,7 @@ SAFE_ERROR_TYPES = frozenset(
         SupersetErrorType.INVALID_PAYLOAD_SCHEMA_ERROR,
         SupersetErrorType.MARSHMALLOW_ERROR,
         SupersetErrorType.CSRF_ERROR,
+        SupersetErrorType.TIME_RANGE_LIMIT_ERROR,
     }
 )
 
@@ -74,6 +75,26 @@ SAFE_ERROR_TYPES = frozenset(
 # upstream provider response ``OAuth2TokenRefreshError`` stores under
 # ``extra["error"]``, which reaches the client under an allowlisted type.
 SAFE_EXTRA_KEYS = frozenset({"issue_codes", "url", "tab_id", "redirect_uri"})
+
+# Further keys a single allowlisted type may keep. A time range limit error
+# carries only the limit and the guest's own request values (range, dashboard,
+# filter, time offset), which the dashboard alert shows; the policy level's raw
+# value, dataset id and field of a ``POLICY_UNAVAILABLE`` error are dropped.
+SAFE_EXTRA_KEYS_BY_TYPE: dict[SupersetErrorType, frozenset[str]] = {
+    SupersetErrorType.TIME_RANGE_LIMIT_ERROR: frozenset(
+        {
+            "reason_code",
+            "rule",
+            "source",
+            "limit",
+            "actual",
+            "timezone",
+            "dashboard_id",
+            "filter_id",
+            "time_offset",
+        }
+    ),
+}
 
 # Statuses reporting an authentication or authorization decision. The message is
 # still replaced, but with one that reads as a denial rather than a data error.
@@ -168,23 +189,14 @@ def sanitize_error_message(
     return str(GENERIC_ERROR_MESSAGE)
 
 
-def can_view_query_sql(required: bool | None = None) -> bool:
+def can_view_query_sql() -> bool:
     """
     Whether the current principal may see the SQL of a chart's query.
 
-    Embedded (guest token) viewers only see it when the role attached to their
-    guest token carries "can view query on Dashboard", the same permission the
-    frontend uses to expose the "View query" action; other principals always
-    see it. Responses and exports that carry query SQL share this rule.
-
-    `required` lets a caller that has already resolved the sanitization decision
-    thread it in so the principal is not looked up again (``None`` computes it).
+    Only principals with "can view query on Dashboard", the same permission the
+    frontend uses to expose the "View query" action, may see it. Responses and
+    exports that carry query SQL share this rule.
     """
-    if required is None:
-        required = is_sanitization_required()
-    if not required:
-        return True
-
     # pylint: disable=import-outside-toplevel
     from superset import security_manager
 
@@ -195,35 +207,41 @@ def redact_sensitive_query_fields(results: list[dict[str, Any]]) -> None:
     """
     Redact generated SQL, stacktraces and raw errors from query results in place.
 
-    Embedded (guest token) viewers must not receive the generated ``query`` --
-    it exposes the underlying virtual-dataset SQL, table names, joins and
-    applied filter/RLS clauses -- unless the role attached to their guest token
-    carries "can view query on Dashboard", the same permission the frontend uses
-    to expose the "View query" action. ``stacktrace`` and raw driver ``error``
-    text describe the deployment itself and are redacted for guests regardless.
+    The generated ``query`` is returned only to principals whose roles carry
+    "can view query on Dashboard", the same permission the frontend uses to
+    show the "View query" action. This applies to every principal (Public,
+    logged-in roles and embedded guests alike), so a role without the permission
+    receives chart data without the SQL that produced it. Admin and the built-in
+    Alpha and Gamma roles hold the permission, so their responses are unchanged.
 
-    Used by ``/api/v1/chart/data``, ``/datasource/samples`` (Drill to detail)
-    and the legacy ``/api/v1/query/``, which all return query-context payloads
-    to embedded guests, so the three apply one rule: the chart-data response has
-    stripped the SQL for guests since CVE-2025-55673.
+    ``stacktrace`` and raw driver ``error`` text describe the deployment itself
+    and are redacted for embedded (guest token) viewers regardless of the
+    permission.
 
-    The sanitization decision is resolved once here -- ``is_sanitization_required``
+    Used by ``/api/v1/chart/data``, ``/datasource/samples`` (Drill to detail),
+    ``/api/v1/datasource/<type>/<id>/query`` and the legacy ``/api/v1/query/``,
+    which all return query-context payloads, so they apply one rule.
+
+    The guest decision is resolved once here -- ``is_sanitization_required``
     fails closed for a guest whose principal can't be resolved -- and threaded
     into the error sanitization, so a result is never half-redacted (its
-    ``stacktrace`` popped while the raw ``error`` leaks). The call is a no-op for
-    principals that don't require sanitization, so callers invoke it
+    ``stacktrace`` popped while the raw ``error`` leaves). Callers invoke this
     unconditionally.
     """
-    if not is_sanitization_required():
+    sanitization_required = is_sanitization_required()
+    can_view_query = can_view_query_sql()
+    if can_view_query and not sanitization_required:
         return
 
-    can_view_query = can_view_query_sql(required=True)
     for result in results:
         if not can_view_query:
             result.pop("query", None)
-        result.pop("stacktrace", None)
-        if result.get("error"):
-            result["error"] = sanitize_error_message(result["error"], required=True)
+        if sanitization_required:
+            result.pop("stacktrace", None)
+            if result.get("error"):
+                result["error"] = sanitize_error_message(
+                    result["error"], required=sanitization_required
+                )
 
 
 def sanitize_superset_error(
@@ -234,8 +252,9 @@ def sanitize_superset_error(
 
     ``extra`` is dropped along with the message: it carries engine names and, for
     some error types, the offending SQL. An allowlisted error keeps its message
-    and type, but its ``extra`` is still filtered to `SAFE_EXTRA_KEYS` -- an
-    allowlisted type is not a promise that everything hanging off it is safe.
+    and type, but its ``extra`` is still filtered to `SAFE_EXTRA_KEYS` plus the
+    type's own `SAFE_EXTRA_KEYS_BY_TYPE` -- an allowlisted type is not a promise
+    that everything hanging off it is safe.
 
     `required` lets a caller that has already resolved the sanitization decision
     thread it in so the principal is not looked up again (``None`` computes it).
@@ -247,7 +266,10 @@ def sanitize_superset_error(
     if error.error_type in SAFE_ERROR_TYPES:
         if not error.extra:
             return error
-        extra = {k: v for k, v in error.extra.items() if k in SAFE_EXTRA_KEYS}
+        allowed = SAFE_EXTRA_KEYS | SAFE_EXTRA_KEYS_BY_TYPE.get(
+            error.error_type, frozenset()
+        )
+        extra = {k: v for k, v in error.extra.items() if k in allowed}
         if extra == error.extra:
             return error
         return SupersetError(

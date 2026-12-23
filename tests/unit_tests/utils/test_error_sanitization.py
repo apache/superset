@@ -16,6 +16,7 @@
 # under the License.
 from __future__ import annotations
 
+import dataclasses
 import io
 from typing import Any, Iterator, TYPE_CHECKING
 from unittest.mock import patch
@@ -83,10 +84,15 @@ def test_db_error_is_replaced_for_guest_users(app: SupersetApp, guest: None) -> 
     assert "engine_name" not in (sanitized.extra or {})
 
 
-def test_regular_users_can_view_query_sql(app: SupersetApp, not_guest: None) -> None:
-    with patch("superset.security.SupersetSecurityManager.can_access") as can_access:
-        assert can_view_query_sql() is True
-    can_access.assert_not_called()
+def test_regular_users_need_query_permission_to_view_sql(
+    app: SupersetApp, not_guest: None
+) -> None:
+    with patch(
+        "superset.security.SupersetSecurityManager.can_access",
+        return_value=False,
+    ) as can_access:
+        assert can_view_query_sql() is False
+    can_access.assert_called_once_with("can_view_query", "Dashboard")
 
 
 @pytest.mark.parametrize("has_permission", [True, False])
@@ -143,13 +149,58 @@ def test_redact_query_fields_sanitizes_error_for_guest(
     assert results[0]["error"] == str(GENERIC_ERROR_MESSAGE)
 
 
-def test_redact_query_fields_is_noop_for_regular_users(
+def test_redact_query_fields_is_noop_for_regular_users_who_may_view_query(
     app: SupersetApp, not_guest: None
 ) -> None:
     original = {"query": "SELECT 1", "stacktrace": "Traceback", "error": DB_ERROR}
     results = [dict(original)]
-    redact_sensitive_query_fields(results)
+    with patch(
+        "superset.security.SupersetSecurityManager.can_access",
+        return_value=True,
+    ) as can_access:
+        redact_sensitive_query_fields(results)
     assert results[0] == original
+    can_access.assert_called_once_with("can_view_query", "Dashboard")
+
+
+def test_redact_query_fields_strips_sql_for_regular_user_without_permission(
+    app: SupersetApp, not_guest: None
+) -> None:
+    """A logged-in or Public role without "can view query on Dashboard" gets the
+    chart data without the generated SQL; stacktrace and error are left as-is
+    since those are only redacted for embedded guests."""
+    results = [
+        {
+            "query": "SELECT 1",
+            "stacktrace": "Traceback",
+            "error": DB_ERROR,
+            "data": [{"a": 1}],
+        }
+    ]
+    with patch(
+        "superset.security.SupersetSecurityManager.can_access",
+        return_value=False,
+    ) as can_access:
+        redact_sensitive_query_fields(results)
+    assert "query" not in results[0]
+    assert results[0]["stacktrace"] == "Traceback"
+    assert results[0]["error"] == DB_ERROR
+    assert results[0]["data"] == [{"a": 1}]
+    can_access.assert_called_once_with("can_view_query", "Dashboard")
+
+
+def test_redact_query_fields_empties_query_result_type_without_permission(
+    app: SupersetApp, not_guest: None
+) -> None:
+    """``result_type=query`` returns only the SQL and its language; without the
+    permission the SQL is removed and only the language remains."""
+    results = [{"query": "SELECT 1", "language": "sql"}]
+    with patch(
+        "superset.security.SupersetSecurityManager.can_access",
+        return_value=False,
+    ):
+        redact_sensitive_query_fields(results)
+    assert results == [{"language": "sql"}]
 
 
 def test_redact_query_fields_on_samples_payload_keeps_rendering_fields(
@@ -285,6 +336,93 @@ def test_allowlisted_error_keeps_the_oauth2_redirect_payload(
         )
     )
     assert sanitized.extra == extra
+
+
+LIMIT_EXTRA = {
+    "reason_code": "MAX_SPAN_EXCEEDED",
+    "rule": "max_span",
+    "source": "dashboard",
+    "limit": {"quantity": 30, "time_grain": "P1D"},
+    "actual": {"start": "2026-09-02T00:00:00", "end": "2026-11-01T00:00:00"},
+    "timezone": "UTC",
+    "dashboard_id": 1,
+    "filter_id": "NATIVE_FILTER-1",
+    "time_offset": "1 year ago",
+}
+
+
+def test_time_range_limit_error_keeps_its_own_extra_keys_for_guests(
+    app: SupersetApp, guest: None
+) -> None:
+    error = SupersetError(
+        message="Range can't be longer than 30 days. This one is 60 days.",
+        error_type=SupersetErrorType.TIME_RANGE_LIMIT_ERROR,
+        level=ErrorLevel.ERROR,
+        extra={**LIMIT_EXTRA, "sql": "SELECT 1", "value": {"raw": 1}},
+    )
+
+    sanitized = sanitize_superset_error(error)
+
+    assert sanitized.message == error.message
+    assert sanitized.error_type == SupersetErrorType.TIME_RANGE_LIMIT_ERROR
+    assert sanitized.extra is not None
+    assert sanitized.extra.pop("issue_codes")[0]["code"] == 1042
+    assert sanitized.extra == LIMIT_EXTRA
+
+
+def test_unverifiable_time_range_limits_keep_only_reason_and_source_for_guests(
+    app: SupersetApp, guest: None
+) -> None:
+    from superset.time_range_limits.policy import unavailable_error
+
+    error = unavailable_error(source="dataset", field="max_span.quantity", dataset_id=7)
+    assert {"field", "dataset_id"} <= set(error.extra or {})
+
+    sanitized = sanitize_superset_error(error)
+
+    assert sanitized.error_type == SupersetErrorType.TIME_RANGE_LIMIT_ERROR
+    assert sanitized.message == error.message
+    assert set(sanitized.extra or {}) == {"reason_code", "source", "issue_codes"}
+    assert (sanitized.extra or {})["reason_code"] == "POLICY_UNAVAILABLE"
+
+
+def test_the_rules_of_a_removed_unit_are_never_kept_for_guests(
+    app: SupersetApp, guest: None
+) -> None:
+    from superset.time_range_limits.policy import unavailable_error
+
+    error = unavailable_error(
+        source="dashboard", field="max_span.time_grain", value="P1W-old"
+    )
+    error = dataclasses.replace(
+        error,
+        extra={
+            **(error.extra or {}),
+            "global": {"max_span": None},
+            "dashboard": {"max_span": {"quantity": 2, "time_grain": "P1W-old"}},
+            "eligible_time_grains": [{"value": "P1D", "label": "Day"}],
+            "time_grain_labels": {"P1D": "Day"},
+        },
+    )
+
+    sanitized = sanitize_superset_error(error)
+
+    assert set(sanitized.extra or {}) == {"reason_code", "source", "issue_codes"}
+
+
+def test_limit_extra_keys_are_not_kept_for_other_types(
+    app: SupersetApp, guest: None
+) -> None:
+    sanitized = sanitize_superset_error(
+        SupersetError(
+            message="You don't have access to this datasource",
+            error_type=SupersetErrorType.DATASOURCE_SECURITY_ACCESS_ERROR,
+            level=ErrorLevel.ERROR,
+            extra=dict(LIMIT_EXTRA),
+        )
+    )
+
+    assert not set(LIMIT_EXTRA) & set(sanitized.extra or {})
 
 
 def test_access_status_selects_the_denial_message(

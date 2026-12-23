@@ -16,7 +16,7 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import { JsonObject, QueryFormData } from '@superset-ui/core';
+import { JsonObject, QueryData, QueryFormData } from '@superset-ui/core';
 import type { FilterMetadata } from 'src/utils/exportFilterMetadata';
 
 export interface SliceHeaderControlsProps {
@@ -53,15 +53,27 @@ export interface SliceHeaderControlsProps {
   logExploreChart?: (sliceId: number) => void;
   logEvent?: (eventName: string, eventData?: object) => void;
   toggleExpandSlice?: (sliceId: number) => void;
-  exportCSV?: (sliceId: number, filterMetadata?: FilterMetadata) => void;
-  exportPivotCSV?: (sliceId: number, filterMetadata?: FilterMetadata) => void;
-  exportFullCSV?: (sliceId: number, filterMetadata?: FilterMetadata) => void;
+  exportCSV?: (
+    sliceId: number,
+    filterMetadata?: FilterMetadata,
+    filename?: string,
+  ) => void;
+  exportPivotCSV?: (
+    sliceId: number,
+    filterMetadata?: FilterMetadata,
+    filename?: string,
+  ) => void;
+  exportFullCSV?: (
+    sliceId: number,
+    filterMetadata?: FilterMetadata,
+    filename?: string,
+  ) => void;
   /** The CSV export will stream, so it cannot include a separate filters file. */
   csvWillStream?: boolean;
   /** The full CSV export will stream, so it cannot include a filters file. */
   fullCsvWillStream?: boolean;
-  exportXLSX?: (sliceId: number) => void;
-  exportFullXLSX?: (sliceId: number) => void;
+  exportXLSX?: (sliceId: number, filename?: string) => void;
+  exportFullXLSX?: (sliceId: number, filename?: string) => void;
   handleToggleFullSize: () => void;
 
   addDangerToast: (message: string) => void;
@@ -74,4 +86,7 @@ export interface SliceHeaderControlsProps {
 
   crossFiltersEnabled?: boolean;
   ownState?: JsonObject;
+  queriesResponse?: QueryData[] | null;
+  chartUpdateStartTime?: number;
+  chartUpdateEndTime?: number | null;
 }

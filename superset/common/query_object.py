@@ -134,6 +134,7 @@ class QueryObject:  # pylint: disable=too-many-instance-attributes
     datasource: BaseDatasource | None
     extras: dict[str, Any]
     filter: list[QueryObjectFilterClause]
+    folded_time_range_filters: list[QueryObjectFilterClause]
     force_query: bool
     from_dttm: datetime | None
     granularity: str | None
@@ -221,6 +222,12 @@ class QueryObject:  # pylint: disable=too-many-instance-attributes
         self.group_others_when_limit_reached = group_others_when_limit_reached
         self.grouping_sets = grouping_sets or []
         self.time_range = time_range
+        # TEMPORAL_RANGE filters whose range the query context factory moved
+        # into ``time_range`` (see ``QueryContextFactory._apply_granularity``).
+        # Not part of the query or its cache key; kept so request-dependent
+        # Jinja macros see the request as it was sent. Code that reassigns
+        # ``time_range`` must clear the list, since it describes the old range.
+        self.folded_time_range_filters: list[QueryObjectFilterClause] = []
         self.time_shift = time_shift
         self.from_dttm = kwargs.get("from_dttm")
         self.to_dttm = kwargs.get("to_dttm")
@@ -628,9 +635,7 @@ class QueryObject:  # pylint: disable=too-many-instance-attributes
             if clause and self.datasource:
                 try:
                     database = self.datasource.database
-                    processor = get_template_processor(
-                        database=database, table=self.datasource
-                    )
+                    processor = get_template_processor(database, self.datasource)
                     try:
                         clause = processor.process_template(clause, force=True)
                     except TemplateError as ex:

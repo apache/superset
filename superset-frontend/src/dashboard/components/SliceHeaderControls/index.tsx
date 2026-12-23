@@ -40,6 +40,7 @@ import {
   VizType,
   BinaryQueryObjectFilterClause,
   JsonObject,
+  QueryData,
   QueryFormData,
 } from '@superset-ui/core';
 import { logging } from '@apache-superset/core/utils';
@@ -50,6 +51,7 @@ import {
   NoAnimationDropdown,
   Tooltip,
   Button,
+  Input,
   ModalTrigger,
 } from '@superset-ui/core/components';
 import { useShareMenuItems } from 'src/dashboard/components/menu/ShareMenuItems';
@@ -96,6 +98,35 @@ const RefreshTooltip = styled.div`
 
 const getScreenshotNodeSelector = (chartId: string | number) =>
   `.dashboard-chart-id-${chartId}`;
+
+// Owns its value because the open submenu popup does not re-render with the
+// parent, which would leave a parent-controlled input stuck on a stale value.
+const DownloadFilenameInput = ({
+  onChange,
+}: {
+  onChange: (filename: string) => void;
+}) => {
+  const [value, setValue] = useState('');
+  return (
+    <Input
+      data-test="download-filename-input"
+      aria-label={t('File name')}
+      placeholder={t('File name (optional)')}
+      value={value}
+      onChange={e => {
+        const filename = e.target.value.replace(/\s/g, '');
+        setValue(filename);
+        onChange(filename);
+      }}
+      onClick={e => e.stopPropagation()}
+      onKeyDown={e => {
+        if (e.key !== 'Escape') {
+          e.stopPropagation();
+        }
+      }}
+    />
+  );
+};
 
 // A bare button around the exit icon, so it keeps the icon's footprint and
 // inherited color while staying focusable and keyboard-operable.
@@ -159,15 +190,27 @@ export interface SliceHeaderControlsProps {
   logExploreChart?: (sliceId: number) => void;
   logEvent?: (eventName: string, eventData?: object) => void;
   toggleExpandSlice?: (sliceId: number) => void;
-  exportCSV?: (sliceId: number, filterMetadata?: FilterMetadata) => void;
-  exportPivotCSV?: (sliceId: number, filterMetadata?: FilterMetadata) => void;
-  exportFullCSV?: (sliceId: number, filterMetadata?: FilterMetadata) => void;
+  exportCSV?: (
+    sliceId: number,
+    filterMetadata?: FilterMetadata,
+    filename?: string,
+  ) => void;
+  exportPivotCSV?: (
+    sliceId: number,
+    filterMetadata?: FilterMetadata,
+    filename?: string,
+  ) => void;
+  exportFullCSV?: (
+    sliceId: number,
+    filterMetadata?: FilterMetadata,
+    filename?: string,
+  ) => void;
   /** The CSV export will stream, so it cannot include a separate filters file. */
   csvWillStream?: boolean;
   /** The full CSV export will stream, so it cannot include a filters file. */
   fullCsvWillStream?: boolean;
-  exportXLSX?: (sliceId: number) => void;
-  exportFullXLSX?: (sliceId: number) => void;
+  exportXLSX?: (sliceId: number, filename?: string) => void;
+  exportFullXLSX?: (sliceId: number, filename?: string) => void;
   handleToggleFullSize: () => void;
   exportPivotExcel?: (tableSelector: string, sliceName: string) => void;
 
@@ -182,6 +225,9 @@ export interface SliceHeaderControlsProps {
   crossFiltersEnabled?: boolean;
 
   ownState?: JsonObject;
+  queriesResponse?: QueryData[] | null;
+  chartUpdateStartTime?: number;
+  chartUpdateEndTime?: number | null;
 }
 type SliceHeaderControlsPropsWithRouter = SliceHeaderControlsProps &
   RouteComponentProps;
@@ -207,6 +253,7 @@ const SliceHeaderControls = (
   const [drillModalIsOpen, setDrillModalIsOpen] = useState(false);
   // setting openKeys undefined falls back to uncontrolled behaviour
   const [isDropdownVisible, setIsDropdownVisible] = useState(false);
+  const downloadFilenameRef = useRef('');
   const [openScopingModal, scopingModal] = useCrossFiltersScopingModal(
     props.slice.slice_id,
   );
@@ -231,19 +278,16 @@ const SliceHeaderControls = (
   const { canDrillToDetail, canGetDrillInfo, canViewQuery, canViewTable } =
     usePermissions();
 
-  // Single predicate for the "View as table" entry, so the fetch that feeds its
-  // column headers cannot drift from the set of users who can open it.
   const canViewResultsTable = canExplore || canViewTable;
 
-  // The dataset's verbose map resolves friendly Labels for both the drill-to-detail
-  // pane and the results grid, and those are separate permissions — so fetch it for
-  // either one, as long as the drill_info endpoint itself is readable (it is gated
-  // by `can_get_drill_info` on Dataset).
+  // The dataset's verbose map feeds the drill-to-detail pane only (the results
+  // grid reads `collabels` from the chart data response), and the drill_info
+  // endpoint is gated by `can_get_drill_info` on Dataset.
   const datasetResource = useDatasetDrillInfo(
     props.slice.datasource,
     props.dashboardId,
     props.formData,
-    !canGetDrillInfo || !(canDrillToDetail || canViewResultsTable),
+    !canGetDrillInfo || !canDrillToDetail,
   );
 
   const datasetWithVerboseMap =
@@ -292,6 +336,9 @@ const SliceHeaderControls = (
     });
   };
 
+  // Undefined when the field is blank, so each export keeps its own default name.
+  const getDownloadFilename = () => downloadFilenameRef.current || undefined;
+
   const handleMenuClick = ({
     key,
     domEvent,
@@ -318,6 +365,32 @@ const SliceHeaderControls = (
           history.push(props.exploreUrl);
         }
         break;
+      case MenuKeys.ExportCsv: {
+        const filename = getDownloadFilename();
+        if (filename) {
+          props.exportCSV?.(
+            props.slice.slice_id,
+            FilterMetadata.None,
+            filename,
+          );
+        } else {
+          props.exportCSV?.(props.slice.slice_id, FilterMetadata.None);
+        }
+        break;
+      }
+      case MenuKeys.ExportPivotCsv: {
+        const filename = getDownloadFilename();
+        if (filename) {
+          props.exportPivotCSV?.(
+            props.slice.slice_id,
+            FilterMetadata.None,
+            filename,
+          );
+        } else {
+          props.exportPivotCSV?.(props.slice.slice_id, FilterMetadata.None);
+        }
+        break;
+      }
       case MenuKeys.Fullscreen: {
         if (props.isFullSize) {
           if (document.fullscreenElement) {
@@ -331,13 +404,26 @@ const SliceHeaderControls = (
         }
         break;
       }
+      case MenuKeys.ExportFullCsv: {
+        const filename = getDownloadFilename();
+        if (filename) {
+          props.exportFullCSV?.(
+            props.slice.slice_id,
+            FilterMetadata.None,
+            filename,
+          );
+        } else {
+          props.exportFullCSV?.(props.slice.slice_id, FilterMetadata.None);
+        }
+        break;
+      }
       case MenuKeys.ExportFullXlsx:
         // eslint-disable-next-line no-unused-expressions
-        props.exportFullXLSX?.(props.slice.slice_id);
+        props.exportFullXLSX?.(props.slice.slice_id, getDownloadFilename());
         break;
       case MenuKeys.ExportXlsx:
         // eslint-disable-next-line no-unused-expressions
-        props.exportXLSX?.(props.slice.slice_id);
+        props.exportXLSX?.(props.slice.slice_id, getDownloadFilename());
         break;
       case MenuKeys.DownloadAsImage: {
         // Hide the dropdown menu so it is not captured in the screenshot
@@ -353,7 +439,7 @@ const SliceHeaderControls = (
             props.slice.slice_name,
             true,
             theme,
-            undefined,
+            { filename: getDownloadFilename() },
             props.addWarningToast,
           )(domEvent),
         ).finally(() => {
@@ -385,7 +471,7 @@ const SliceHeaderControls = (
             props.slice.slice_name,
             true,
             theme,
-            { format: 'png', backgroundType },
+            { format: 'png', backgroundType, filename: getDownloadFilename() },
             props.addWarningToast,
           )(domEvent),
         ).finally(() => {
@@ -415,6 +501,8 @@ const SliceHeaderControls = (
             props.slice.slice_name,
             true,
             props.addWarningToast,
+            undefined,
+            getDownloadFilename(),
           )(domEvent),
         ).finally(() => {
           if (menu) {
@@ -432,7 +520,7 @@ const SliceHeaderControls = (
         const sliceSelector = `#chart-id-${props.slice.slice_id}`;
         props.exportPivotExcel?.(
           `${sliceSelector} .pvtTable`,
-          props.slice.slice_name,
+          getDownloadFilename() ?? props.slice.slice_name,
         );
         break;
       }
@@ -500,7 +588,7 @@ const SliceHeaderControls = (
         return t(
           'Cached %s, expires %s',
           cachedWhen[index],
-          expiresAt.fromNow(),
+          extendedDayjs.utc(expiresAt.valueOf()).fromNow(),
         );
       }
     }
@@ -633,20 +721,31 @@ const SliceHeaderControls = (
     newMenuItems.push({ type: 'divider' });
   }
 
-  if (canExplore || canViewQuery) {
+  // The generated SQL is returned only to roles with "can view query on
+  // Dashboard", so the entry is offered on that permission alone; without it
+  // the modal would open empty.
+  if (canViewQuery) {
     newMenuItems.push({
       key: MenuKeys.ViewQuery,
       label: (
         <ModalTrigger
           triggerNode={
-            <div data-test="view-query-menu-item">{t('View query')}</div>
+            <div data-test="view-query-menu-item">{t('Query inspector')}</div>
           }
-          modalTitle={t('View query')}
+          modalTitle={t('Query inspector')}
           modalBody={
             <ViewQueryModal
               chartId={props.slice.slice_id}
               latestQueryFormData={props.formData}
               ownState={props.ownState}
+              queriesResponse={props.queriesResponse}
+              chartUpdateStartTime={props.chartUpdateStartTime}
+              chartUpdateEndTime={
+                props.chartStatus === 'stopped'
+                  ? null
+                  : props.chartUpdateEndTime
+              }
+              showResponse={canViewResultsTable}
             />
           }
           draggable
@@ -681,7 +780,6 @@ const SliceHeaderControls = (
               isRequest
               isVisible
               canDownload={!!props.supersetCanDownload}
-              columnDisplayNames={datasetWithVerboseMap?.verbose_map}
             />
           }
         />
@@ -729,6 +827,17 @@ const SliceHeaderControls = (
       key: MenuKeys.Download,
       label: t('Download'),
       children: [
+        {
+          key: 'download_filename',
+          label: (
+            <DownloadFilenameInput
+              onChange={filename => {
+                downloadFilenameRef.current = filename;
+              }}
+            />
+          ),
+          style: { height: 'auto', lineHeight: 'initial' },
+        },
         ...(isImageOnlyExport
           ? []
           : [
@@ -741,8 +850,14 @@ const SliceHeaderControls = (
                 children: getCsvFilterMetadataItems({
                   keyPrefix: MenuKeys.ExportCsv,
                   separateDisabled: props.csvWillStream,
-                  onSelect: option =>
-                    props.exportCSV?.(props.slice.slice_id, option),
+                  onSelect: option => {
+                    const filename = getDownloadFilename();
+                    if (filename) {
+                      props.exportCSV?.(props.slice.slice_id, option, filename);
+                    } else {
+                      props.exportCSV?.(props.slice.slice_id, option);
+                    }
+                  },
                 }),
               },
             ]),
@@ -758,8 +873,18 @@ const SliceHeaderControls = (
                 // available.
                 children: getCsvFilterMetadataItems({
                   keyPrefix: MenuKeys.ExportPivotCsv,
-                  onSelect: option =>
-                    props.exportPivotCSV?.(props.slice.slice_id, option),
+                  onSelect: option => {
+                    const filename = getDownloadFilename();
+                    if (filename) {
+                      props.exportPivotCSV?.(
+                        props.slice.slice_id,
+                        option,
+                        filename,
+                      );
+                    } else {
+                      props.exportPivotCSV?.(props.slice.slice_id, option);
+                    }
+                  },
                 }),
               },
               {
@@ -795,8 +920,18 @@ const SliceHeaderControls = (
                 children: getCsvFilterMetadataItems({
                   keyPrefix: MenuKeys.ExportFullCsv,
                   separateDisabled: props.fullCsvWillStream,
-                  onSelect: option =>
-                    props.exportFullCSV?.(props.slice.slice_id, option),
+                  onSelect: option => {
+                    const filename = getDownloadFilename();
+                    if (filename) {
+                      props.exportFullCSV?.(
+                        props.slice.slice_id,
+                        option,
+                        filename,
+                      );
+                    } else {
+                      props.exportFullCSV?.(props.slice.slice_id, option);
+                    }
+                  },
                 }),
               },
               {

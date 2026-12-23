@@ -17,6 +17,8 @@
 
 """Tests for the update_dashboard MCP tool."""
 
+from collections.abc import Callable
+from contextlib import ExitStack
 from datetime import datetime
 from unittest.mock import AsyncMock, Mock, patch
 
@@ -24,8 +26,10 @@ import pytest
 from fastmcp import Client, Context
 
 from superset.mcp_service.app import mcp
+from superset.mcp_service.chart.chart_utils import DatasetValidationResult
 from superset.mcp_service.dashboard.schemas import serialize_dashboard_object
 from superset.utils import json
+from tests.fixtures.time_range_policy import patch_limits_flag, span_policy
 
 
 @pytest.fixture
@@ -57,7 +61,8 @@ def _mock_dashboard(
     """Build a Mock with EVERY field the DashboardInfo serializer touches
     explicitly set. Without this, Mock returns auto-Mock objects for
     unset attributes, which Pydantic rejects as wrong-type."""
-    dashboard = Mock()
+    # This serializer fixture has no persistent SQLAlchemy row to lock.
+    dashboard: Mock = Mock(_sa_instance_state=None)
     dashboard.id = id
     dashboard.dashboard_title = title
     dashboard.slug = slug
@@ -805,3 +810,217 @@ async def test_update_dashboard_literal_less_than_storage_round_trip(
     payload = json.loads(result.content[0].text)
     assert payload.get("error") is None
     assert payload["dashboard"]["dashboard_title"] == title
+
+
+LIMITS_GLOBAL = span_policy(12)
+
+
+@pytest.fixture
+def limits_on(app_context: None):
+    from flask import current_app
+
+    with (
+        patch_limits_flag(),
+        patch.dict(current_app.config, {"TIME_RANGE_LIMITS_GLOBAL": LIMITS_GLOBAL}),
+    ):
+        yield
+
+
+class TestUpdateDashboardTimeRangeLimits:
+    """update_dashboard runs the dashboard write check on its metadata."""
+
+    @patch("superset.daos.dashboard.DashboardDAO.get_by_id_or_slug")
+    @patch("superset.extensions.db.session")
+    @pytest.mark.asyncio
+    async def test_looser_time_range_limits_are_refused_before_any_write(
+        self,
+        mock_session: Mock,
+        mock_get: Mock,
+        mcp_server: object,
+        limits_on: None,
+    ) -> None:
+        stored = json.dumps({"label_colors": {}})
+        dash = _mock_dashboard(id=42, json_metadata=stored)
+        mock_get.return_value = dash
+
+        async with Client(mcp_server) as client:
+            result = await client.call_tool(
+                "update_dashboard",
+                {
+                    "request": {
+                        "identifier": 42,
+                        "json_metadata_overrides": {
+                            "time_range_limits": span_policy(13)
+                        },
+                    }
+                },
+            )
+
+        payload = json.loads(result.content[0].text)
+        assert payload["error_type"] == "TimeRangeLimitsInvalid"
+        assert "Dashboard maximum span must be 12 weeks or less." in payload["error"]
+        assert dash.json_metadata == stored
+        mock_session.commit.assert_not_called()
+
+    @patch("superset.daos.dashboard.DashboardDAO.get_by_id_or_slug")
+    @patch("superset.extensions.db.session")
+    @pytest.mark.asyncio
+    async def test_unavailable_global_refuses_the_update_before_any_write(
+        self,
+        mock_session: Mock,
+        mock_get: Mock,
+        mcp_server: object,
+        limits_on: None,
+    ) -> None:
+        from flask import current_app
+
+        stored = json.dumps({"label_colors": {}})
+        dash = _mock_dashboard(id=42, json_metadata=stored)
+        mock_get.return_value = dash
+
+        with patch.dict(
+            current_app.config, {"TIME_RANGE_LIMITS_GLOBAL": {"schema_version": 1}}
+        ):
+            async with Client(mcp_server) as client:
+                result = await client.call_tool(
+                    "update_dashboard",
+                    {
+                        "request": {
+                            "identifier": 42,
+                            "json_metadata_overrides": {
+                                "time_range_limits": span_policy(1)
+                            },
+                        }
+                    },
+                )
+
+        payload = json.loads(result.content[0].text)
+        assert payload["error_type"] == "TimeRangeLimitsUnavailable"
+        assert dash.json_metadata == stored
+        mock_session.commit.assert_not_called()
+
+    @patch("superset.daos.dashboard.DashboardDAO.get_by_id_or_slug")
+    @patch("superset.extensions.db.session")
+    @pytest.mark.asyncio
+    async def test_unchanged_stale_time_range_limits_are_kept(
+        self,
+        mock_session: Mock,
+        mock_get: Mock,
+        mcp_server: object,
+        limits_on: None,
+    ) -> None:
+        stale = span_policy(20)
+        dash = _mock_dashboard(
+            id=42, json_metadata=json.dumps({"time_range_limits": stale})
+        )
+        mock_get.return_value = dash
+
+        async with Client(mcp_server) as client:
+            result = await client.call_tool(
+                "update_dashboard",
+                {
+                    "request": {
+                        "identifier": 42,
+                        "json_metadata_overrides": {
+                            "time_range_limits": stale,
+                            "color_scheme": "x",
+                        },
+                    }
+                },
+            )
+
+        payload = json.loads(result.content[0].text)
+        assert not payload.get("error"), payload
+        assert json.loads(dash.json_metadata)["time_range_limits"] == stale
+        mock_session.commit.assert_called()
+
+
+def _update_dashboard_request(stack: ExitStack) -> dict[str, object]:
+    stack.enter_context(
+        patch(
+            "superset.daos.dashboard.DashboardDAO.get_by_id_or_slug",
+            return_value=_mock_dashboard(id=42, json_metadata="{}"),
+        )
+    )
+    stack.enter_context(patch("superset.extensions.db.session"))
+    return {
+        "identifier": 42,
+        "json_metadata_overrides": {"time_range_limits": span_policy(1)},
+    }
+
+
+def _generate_dashboard_request(stack: ExitStack) -> dict[str, object]:
+    from tests.unit_tests.mcp_service.dashboard.tool import (
+        test_dashboard_generation as generation,
+    )
+
+    dashboard_cls = stack.enter_context(patch("superset.models.dashboard.Dashboard"))
+    find_by_id = stack.enter_context(
+        patch("superset.daos.dashboard.DashboardDAO.find_by_id")
+    )
+    session = stack.enter_context(patch("superset.db.session"))
+    stack.enter_context(
+        patch("superset.security_manager.can_access_chart", return_value=True)
+    )
+    stack.enter_context(
+        patch(
+            "superset.mcp_service.auth.check_chart_data_access",
+            return_value=DatasetValidationResult(
+                is_valid=True,
+                dataset_id=1,
+                dataset_name="test_dataset",
+                warnings=[],
+                error=None,
+            ),
+        )
+    )
+    # The helper starts a patch that its own module's autouse fixture stops.
+    stack.callback(patch.stopall)
+    generation._setup_generate_dashboard_mocks(
+        session,
+        find_by_id,
+        dashboard_cls,
+        [generation._mock_chart(id=1, slice_name="Sales")],
+        generation._mock_dashboard(id=71, title="Limited Dashboard"),
+    )
+    return {
+        "chart_ids": [1],
+        "dashboard_title": "Limited Dashboard",
+        "json_metadata_overrides": {"time_range_limits": span_policy(1)},
+    }
+
+
+@pytest.mark.parametrize(
+    ("tool", "build_request"),
+    [
+        ("update_dashboard", _update_dashboard_request),
+        ("generate_dashboard", _generate_dashboard_request),
+    ],
+)
+@pytest.mark.asyncio
+async def test_unavailable_global_on_an_mcp_write_counts_under_mcp(
+    tool: str,
+    build_request: Callable[[ExitStack], dict[str, object]],
+    mcp_server: object,
+    limits_on: None,
+) -> None:
+    from flask import current_app
+
+    with ExitStack() as stack:
+        request = build_request(stack)
+        stack.enter_context(
+            patch.dict(
+                current_app.config,
+                {"TIME_RANGE_LIMITS_GLOBAL": {"schema_version": 1}},
+            )
+        )
+        stats = stack.enter_context(
+            patch("superset.time_range_limits.telemetry.stats_logger_manager")
+        )
+        async with Client(mcp_server) as client:
+            result = await client.call_tool(tool, {"request": request})
+
+    assert json.loads(result.content[0].text)["error"]
+    stats.instance.incr.assert_called_once_with(
+        "time_range_limit.unavailable.mcp.global"
+    )

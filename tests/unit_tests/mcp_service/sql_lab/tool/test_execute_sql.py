@@ -22,8 +22,10 @@ These tests mock Database.execute() to test the MCP tool's parameter mapping
 and response conversion logic.
 """
 
+import asyncio
 import base64
 import logging
+import threading
 from decimal import Decimal
 from typing import Any
 from unittest.mock import MagicMock, Mock, patch
@@ -160,6 +162,61 @@ async def test_execute_sql_limit_schema_is_a_safety_cap(mcp_server: FastMCP) -> 
     assert "overrides any SQL LIMIT" not in description
 
 
+@patch("superset.security_manager")
+@patch("superset.db")
+@pytest.mark.asyncio
+async def test_execute_sql_concurrent_calls_do_not_block_event_loop(
+    mock_db: Mock, mock_security_manager: Mock, mcp_server: FastMCP
+) -> None:
+    """A blocking ``Database.execute()`` must not hold the server's event loop.
+
+    Both calls must be inside ``Database.execute()`` at once (a barrier), and
+    the transport loop must keep running while they block there (#47714).
+    Neither check reads a clock; the timeouts only stop a regression hanging.
+    """
+    loop_thread = threading.get_ident()
+    execute_threads: list[int] = []
+    both_executing = threading.Barrier(2)
+    loop_ran_during_execute = threading.Event()
+
+    def slow_execute(sql: str, options: Any) -> QueryResult:
+        execute_threads.append(threading.get_ident())
+        # Breaks (and fails the call) unless the other call is executing too.
+        both_executing.wait(timeout=5)
+        # Fails the call if the loop never ran while both calls were blocked here.
+        assert loop_ran_during_execute.wait(timeout=5)
+        return _create_select_result(rows=[{"id": 1}], columns=["id"])
+
+    mock_database = _mock_database()
+    mock_database.execute.side_effect = slow_execute
+    mock_db.session.query.return_value.filter_by.return_value.first.return_value = (
+        mock_database
+    )
+
+    async def ticker() -> None:
+        while True:
+            await asyncio.sleep(0.01)
+            if both_executing.n_waiting == 0 and len(execute_threads) == 2:
+                loop_ran_during_execute.set()
+
+    request = {"database_id": 1, "sql": "SELECT 1", "timeout": 5}
+    async with Client(mcp_server) as client:
+        ticking = asyncio.create_task(ticker())
+        try:
+            results = await asyncio.gather(
+                client.call_tool("execute_sql", {"request": request}),
+                client.call_tool("execute_sql", {"request": request}),
+            )
+        finally:
+            ticking.cancel()
+
+    assert all(result.structured_content["success"] for result in results)
+    assert len(execute_threads) == 2
+    assert loop_thread not in execute_threads
+    assert not both_executing.broken
+    assert loop_ran_during_execute.is_set()
+
+
 class TestExecuteSql:
     """Tests for execute_sql MCP tool."""
 
@@ -202,7 +259,6 @@ class TestExecuteSql:
             assert data["statements"][0]["data"] is None
             assert data["statements"][0]["executed_sql"] is None
 
-            # Verify Database.execute() was called with correct QueryOptions
             mock_database.execute.assert_called_once()
             call_args = mock_database.execute.call_args
             assert call_args[0][0] == request["sql"]
@@ -655,7 +711,6 @@ class TestExecuteSql:
             data = result.structured_content
             assert data["success"] is True
 
-            # Verify schema and catalog were passed to QueryOptions
             call_args = mock_database.execute.call_args
             options = call_args[0][1]
             assert options.schema == "sales"
@@ -703,7 +758,6 @@ class TestExecuteSql:
             # Use structured_content for dictionary access (Pydantic model responses)
             data = result.structured_content
             assert data["success"] is True
-            # Verify dry_run was passed
             call_args = mock_database.execute.call_args
             options = call_args[0][1]
             assert options.dry_run is True
@@ -1063,7 +1117,6 @@ class TestExecuteSql:
     @pytest.mark.asyncio
     async def test_execute_sql_invalid_limit(self, mcp_server):
         """Test validation of invalid limit values."""
-        # Test limit too low
         request = {
             "database_id": 1,
             "sql": "SELECT 1",
@@ -1074,7 +1127,6 @@ class TestExecuteSql:
             with pytest.raises(ToolError, match="greater than or equal to 1"):
                 await client.call_tool("execute_sql", {"request": request})
 
-        # Test limit too high
         request = {
             "database_id": 1,
             "sql": "SELECT 1",
@@ -1148,7 +1200,6 @@ class TestExecuteSql:
             data = result.structured_content
             assert data["success"] is True
 
-            # Verify force_refresh was passed to CacheOptions
             call_args = mock_database.execute.call_args
             options = call_args[0][1]
             assert options.cache is not None
