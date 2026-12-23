@@ -70,7 +70,7 @@ async def save_sql_query(
     try:
         from flask import g
 
-        from superset import db
+        from superset import db, security_manager
         from superset.daos.database import DatabaseDAO
         from superset.daos.query import SavedQueryDAO
         from superset.mcp_service.utils.url_utils import get_superset_base_url
@@ -84,6 +84,19 @@ async def save_sql_query(
         # one and its name is not leaked in the error.
         with event_logger.log_context(action="mcp.save_sql_query.db_validation"):
             database = DatabaseDAO.find_by_id(request.database_id)
+            if not database and security_manager.can_access(
+                "all_datasource_access", "all_datasource_access"
+            ):
+                # DatabaseFilter does not count all_datasource_access, so a
+                # custom role holding only that permission resolves to
+                # None above even though can_access_database (the previous
+                # check, and the one execute_sql still uses) allows every
+                # database for them. Re-resolve without the base filter
+                # for exactly that permission so their access is preserved;
+                # everyone else keeps the not-found behaviour below.
+                database = DatabaseDAO.find_by_id(
+                    request.database_id, skip_base_filter=True
+                )
             if not database:
                 raise SupersetErrorException(
                     SupersetError(
