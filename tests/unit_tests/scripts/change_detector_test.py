@@ -1307,3 +1307,21 @@ def test_e2e_app_root_group_patterns_each_have_a_case() -> None:
         assert any(
             expected and re.match(pattern, path) for path, expected in APP_ROOT_CASES
         ), pattern
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "docs/docs/intro.md",
+        "superset/db_engine_specs/postgres.py",
+        ".github/workflows/superset-docs-verify.yml",
+    ],
+)
+def test_docs_group_covers_docs_build_inputs(path: str) -> None:
+    assert change_detector.detect_changes([path], change_detector.PATTERNS["docs"])
+
+
+def test_docs_group_skips_unrelated_files() -> None:
+    assert not change_detector.detect_changes(
+        ["superset/views/core.py"], change_detector.PATTERNS["docs"]
+    )

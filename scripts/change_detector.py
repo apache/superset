@@ -218,6 +218,9 @@ PATTERNS = {
     ],
     "docs": [
         r"^docs/",
+        # Database pages are generated from the engine specs.
+        r"^superset/db_engine_specs/",
+        r"^\.github/workflows/superset-docs-verify\.yml$",
     ],
     "superset-extensions-cli": [
         r"^\.github/workflows/superset-python-checks\.yml$",
