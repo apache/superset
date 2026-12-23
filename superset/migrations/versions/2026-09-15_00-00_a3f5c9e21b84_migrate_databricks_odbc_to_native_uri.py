@@ -74,7 +74,7 @@ run that stops partway leaves every row either fully migrated or untouched and
 is safe to re-run.
 
 Revision ID: a3f5c9e21b84
-Revises: 5a779852c303
+Revises: 2b6281b2a760
 Create Date: 2026-09-15 00:00:00.000000
 
 """
@@ -95,7 +95,7 @@ from superset.utils import json
 
 # revision identifiers, used by Alembic.
 revision = "a3f5c9e21b84"
-down_revision = "5a779852c303"
+down_revision = "2b6281b2a760"
 
 logger = logging.getLogger("alembic.env")
 
