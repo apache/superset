@@ -88,9 +88,9 @@ Changes since `apache-superset-core` 0.2.0, the version on the 7.0 release line.
   as what it asks of viewers. No notes by default.
 - `Widget.validate_control_values(control_values, *, previous_values=None)`:
   the host passes the widget's saved props, and the validation context carries
-  a `previous_values` key, so a controls model can grandfather unchanged values
-  at the write boundary. `normalize_control_values` and `get_control_schema`
-  validate without that key.
+  them under `superset_core.widgets.base.PREVIOUS_VALUES`, so a controls model
+  can grandfather unchanged values at the write boundary.
+  `normalize_control_values` and `get_control_schema` validate without that key.
 - `superset_core.widgets.base.PARTIAL_VALUES`, set in the validation context while
   `Widget.get_control_schema` parses a form being edited, so a controls model can
   hold a cross-field rule for `validate_control_values` alone.

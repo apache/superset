@@ -524,7 +524,7 @@ class MarkdownControls(BaseModel):
         """Validate only active, changed numeric placeholders."""
         if not format_rules_apply(info):
             return self
-        old = (info.context or {}).get("previous_values")
+        old = previous_value(info)
         if (
             self.data_binding
             and (self.data_binding.dataset_id or self.data_binding.semantic_view_id)

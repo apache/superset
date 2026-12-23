@@ -60,6 +60,10 @@ logger = logging.getLogger(__name__)
 # ``Widget.get_control_schema``.
 PARTIAL_VALUES = "partial_values"
 
+# Set in the Pydantic validation context by ``Widget.validate_control_values``
+# to the trusted saved props it was given (``None`` for a new widget).
+PREVIOUS_VALUES = "previous_values"
+
 # Upgrades stored props by one schema version.
 PropsMigrator = Callable[[dict[str, Any]], dict[str, Any]]
 
@@ -315,7 +319,7 @@ class Widget:
         whatever the model enforces. ``previous_values`` is trusted saved state
         supplied by the host, allowing opt-in rules to grandfather unchanged
         values. It does not disable any other model or unknown-key checks.
-        The validation context always carries a ``previous_values`` key here,
+        The validation context always carries the ``PREVIOUS_VALUES`` key here,
         so rules that need saved state can run only at this write boundary;
         ``normalize_control_values`` (no context) and ``get_control_schema``
         (``PARTIAL_VALUES`` only) carry no such key. Hosts pass
@@ -326,7 +330,7 @@ class Widget:
             return []
         try:
             parsed = cls.controls_class.model_validate(
-                control_values, context={"previous_values": previous_values}
+                control_values, context={PREVIOUS_VALUES: previous_values}
             )
         except ValidationError as ex:
             return [

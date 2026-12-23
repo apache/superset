@@ -30,6 +30,7 @@ from typing import Any, TYPE_CHECKING
 
 from pydantic import ValidationError, ValidationInfo
 from pydantic_core import InitErrorDetails, PydanticCustomError
+from superset_core.widgets.base import PREVIOUS_VALUES
 
 from superset.utils.number_format import D3_FORMAT_RE, is_valid_d3_format
 from superset.utils.time_format import (
@@ -82,10 +83,10 @@ def format_rules_apply(info: ValidationInfo) -> bool:
     """Format rules run only at the write boundary, which passes previous props.
 
     Reads that parse saved props (normalization, schema enrichment) carry no
-    ``previous_values`` key, so a grandfathered legacy format never makes them
+    ``PREVIOUS_VALUES`` key, so a grandfathered legacy format never makes them
     fall back to the raw props.
     """
-    return isinstance(info.context, dict) and "previous_values" in info.context
+    return isinstance(info.context, dict) and PREVIOUS_VALUES in info.context
 
 
 def control_value_errors(
@@ -115,7 +116,7 @@ def control_value_errors(
 
 def previous_value(info: ValidationInfo, *path: str) -> object:
     """Read trusted prior props passed by the write boundary, never by the client."""
-    value = (info.context or {}).get("previous_values")
+    value = (info.context or {}).get(PREVIOUS_VALUES)
     for part in path:
         if not isinstance(value, dict) or part not in value:
             return MISSING
