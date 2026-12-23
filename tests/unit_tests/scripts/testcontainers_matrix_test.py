@@ -17,6 +17,7 @@
 import re
 import shlex
 import subprocess
+import warnings
 from pathlib import Path
 
 import pytest
@@ -416,6 +417,23 @@ def test_file_name_with_a_newline_stays_on_the_warning_line(
     for line in (warning, reason):
         assert "x\\n::error::injected #\\x23[error]injected.py" in line
         assert "##[" not in line
+
+
+def test_parser_warnings_are_not_printed(repo: Path) -> None:
+    """Python prints a parser warning to stderr with the file's name and the
+    source line as they are, which would reach the step log unescaped."""
+    _write(
+        repo,
+        HOSTILE_NAME,
+        'import superset.db_engine_specs.exceptions\nx = "\\d"  ##[error]injected\n',
+    )
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        selected, _ = testcontainers_matrix.select(
+            MATRIX, ["superset/db_engine_specs/exceptions.py"], repo
+        )
+    assert selected == MATRIX
+    assert caught == []
 
 
 def test_exceptions_module_runs_every_dialect_in_this_repository() -> None:

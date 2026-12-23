@@ -55,7 +55,8 @@ Reads the full matrix (JSON list of ``{"dialect": ...}`` entries) from
 
 Only the standard library is used, and PR code is parsed with ``ast``,
 never imported or run. The workflow prints what this writes to stderr in the
-step log, so file names and error text are escaped first (``log_safe``).
+step log, so file names and error text are escaped first (``log_safe``) and
+parser warnings are not printed.
 """
 
 from __future__ import annotations
@@ -65,6 +66,7 @@ import ast
 import json
 import os
 import sys
+import warnings
 from pathlib import Path
 
 SPEC_PACKAGE = "superset.db_engine_specs"
@@ -146,7 +148,11 @@ def followed_imports(
 ) -> set[str]:
     """Engine spec and test helper modules a file imports: anywhere in it
     (lazy imports too), or only the ones that run when it is loaded."""
-    tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+    with warnings.catch_warnings():
+        # Python prints a parser warning (an invalid escape sequence, say) to
+        # stderr with the file name and source line as they are.
+        warnings.simplefilter("ignore")
+        tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
     is_package = path.name == "__init__.py"
     package = module if is_package else module.rpartition(".")[0]
     found: set[str] = set()
