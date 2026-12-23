@@ -15,6 +15,7 @@
 # specific language governing permissions and limitations
 # under the License.
 
+import atexit
 import io
 import struct
 import threading
@@ -22,6 +23,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import replace
 from importlib import reload
+from typing import Any
 from unittest.mock import ANY, MagicMock, patch
 from uuid import UUID
 
@@ -72,6 +74,11 @@ def _playwright_unavailable() -> Iterator[None]:
                 reload(module)
         yield
     finally:
+        # Reloading webdriver registers an exit handler for its new manager. If
+        # the reload failed before that, the manager is still the original one.
+        manager = webdriver._browser_manager
+        if manager is not namespaces[1]["_browser_manager"]:
+            atexit.unregister(manager._cleanup_at_exit)
         for module, namespace in zip(modules, namespaces, strict=True):
             vars(module).clear()
             vars(module).update(namespace)
@@ -873,9 +880,9 @@ class TestWebDriverConstantsWithImportError:
         with _playwright_unavailable():
             assert webdriver.sync_playwright is None
             assert webdriver.PLAYWRIGHT_AVAILABLE is False
-            assert hasattr(webdriver, "BrowserContext")
-            assert hasattr(webdriver, "Locator")
-            assert hasattr(webdriver, "Page")
+            assert webdriver.BrowserContext is Any
+            assert webdriver.Locator is Any
+            assert webdriver.Page is Any
 
     def test_fallback_exceptions_when_playwright_unavailable(self) -> None:
         """Test the fallback exceptions are shared with screenshot_utils."""
@@ -910,8 +917,15 @@ class TestWebDriverConstantsWithImportError:
                 assert webdriver.WebDriverPlaywright is not WebDriverPlaywright
                 raise AssertionError("failed test")
 
-        with pytest.raises(AssertionError, match="failed test"):
+        with (
+            patch.object(atexit, "register") as register,
+            patch.object(atexit, "unregister") as unregister,
+            pytest.raises(AssertionError, match="failed test"),
+        ):
             fail_while_reloaded()
+
+        assert register.call_args_list
+        assert unregister.call_args_list == register.call_args_list
 
         for module, original in zip(modules, originals, strict=True):
             restored = vars(module)
