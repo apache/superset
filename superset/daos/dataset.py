@@ -290,7 +290,9 @@ class DatasetDAO(BaseDAO[SqlaTable]):
             return False
 
     @staticmethod
-    def default_catalog_aliases(database: Database) -> set[str]:
+    def default_catalog_aliases(
+        database: Database, default_catalog: str | None
+    ) -> set[str]:
         """Stored spellings that name the database's default catalog.
 
         A connection limited to its default catalog can only mean that catalog,
@@ -301,10 +303,9 @@ class DatasetDAO(BaseDAO[SqlaTable]):
         multi-catalog enabled another spelling may be a distinct catalog, so
         only the default itself is returned.
         """
-        default_catalog = database.get_default_catalog()
         if default_catalog is None:
             return set()
-        if database.allow_multi_catalog or database.id is None:
+        if not database.folds_catalog_spellings() or database.id is None:
             return {default_catalog}
 
         # avoid app-init regression: see ``validate_uniqueness``.
@@ -352,7 +353,7 @@ class DatasetDAO(BaseDAO[SqlaTable]):
         """
         if catalog is not None and catalog == default_catalog:
             aliases = (
-                DatasetDAO.default_catalog_aliases(database)
+                DatasetDAO.default_catalog_aliases(database, default_catalog)
                 if database is not None
                 else {catalog}
             )
@@ -396,10 +397,26 @@ class DatasetDAO(BaseDAO[SqlaTable]):
         )
 
         with skip_visibility_filter(db.session, SqlaTable):
+            # Another stored spelling of the default catalog only claims the
+            # table for a new dataset, or for a save that moves this one to
+            # another catalog value. A legacy twin pair (``my_db`` and ``MY_DB``
+            # rows for one table) predates this matching; widening an unchanged
+            # save would block every edit and re-import of either row.
+            widen = dataset_id is None or (
+                (
+                    db.session.query(SqlaTable.catalog)
+                    .filter(SqlaTable.id == dataset_id)
+                    .scalar()
+                    or default_catalog
+                )
+                != catalog
+            )
             dataset_query = db.session.query(SqlaTable).filter(
                 SqlaTable.table_name == table.table,
                 SqlaTable.schema == table.schema,
-                DatasetDAO._catalog_identity_filter(catalog, default_catalog, database),
+                DatasetDAO._catalog_identity_filter(
+                    catalog, default_catalog, database if widen else None
+                ),
                 SqlaTable.database_id == database.id,
             )
 

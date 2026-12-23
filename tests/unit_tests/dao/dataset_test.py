@@ -1576,7 +1576,7 @@ def test_validate_uniqueness_matches_legacy_default_catalog_spelling(
     """
     database, _ = _snowflake_with_legacy_row("my_db")
 
-    assert DatasetDAO.default_catalog_aliases(database) == {"MY_DB", "my_db"}
+    assert DatasetDAO.default_catalog_aliases(database, "MY_DB") == {"MY_DB", "my_db"}
     assert not DatasetDAO.validate_uniqueness(
         database, Table("orders", "PUBLIC", probe)
     )
@@ -1588,7 +1588,7 @@ def test_validate_uniqueness_keeps_spellings_distinct_with_multi_catalog(
     """With multi-catalog enabled another spelling may be a distinct catalog."""
     database, _ = _snowflake_with_legacy_row("my_db", allow_multi_catalog=True)
 
-    assert DatasetDAO.default_catalog_aliases(database) == {"MY_DB"}
+    assert DatasetDAO.default_catalog_aliases(database, "MY_DB") == {"MY_DB"}
     assert DatasetDAO.validate_uniqueness(database, Table("orders", "PUBLIC", "MY_DB"))
 
 
@@ -1607,3 +1607,74 @@ def test_find_soft_deleted_logical_duplicate_matches_legacy_spelling(
     )
     assert twin is not None
     assert twin.id == dataset.id
+
+
+def test_validate_update_uniqueness_ignores_legacy_twin_on_unchanged_save(
+    session: Session,
+) -> None:
+    """
+    A legacy twin pair (``my_db`` and ``MY_DB`` rows for one table) predates
+    spelling-aware matching: saving the ``MY_DB`` row without changing its
+    catalog is not blocked by the legacy one. Saving the legacy row stores
+    ``MY_DB`` and is blocked by its twin, as before.
+    """
+    from superset import db
+    from superset.connectors.sqla.models import SqlaTable
+
+    database, legacy = _snowflake_with_legacy_row("my_db")
+    current = SqlaTable(
+        table_name="orders", schema="PUBLIC", catalog="MY_DB", database=database
+    )
+    db.session.add(current)
+    db.session.flush()
+
+    assert DatasetDAO.validate_update_uniqueness(
+        database, Table("orders", "PUBLIC", "MY_DB"), current.id
+    )
+    assert not DatasetDAO.validate_update_uniqueness(
+        database, Table("orders", "PUBLIC", "MY_DB"), legacy.id
+    )
+
+
+def test_validate_update_uniqueness_ignores_soft_deleted_legacy_twin(
+    session: Session,
+) -> None:
+    """An unchanged save is not sent to restore a soft-deleted legacy twin."""
+    from superset import db
+    from superset.connectors.sqla.models import SqlaTable
+
+    database, legacy = _snowflake_with_legacy_row("my_db")
+    legacy.deleted_at = datetime.now()
+    current = SqlaTable(
+        table_name="orders", schema="PUBLIC", catalog="MY_DB", database=database
+    )
+    db.session.add(current)
+    db.session.flush()
+
+    assert DatasetDAO.validate_update_uniqueness(
+        database, Table("orders", "PUBLIC", "MY_DB"), current.id
+    )
+
+
+def test_default_catalog_aliases_skips_engines_that_do_not_fold(
+    session: Session,
+) -> None:
+    """
+    Engines without spelling folding return the default as is, without
+    listing stored catalogs or resolving the default again (which opens a
+    connection on some engines).
+    """
+    from superset import db
+    from superset.connectors.sqla.models import SqlaTable
+    from superset.models.core import Database
+
+    SqlaTable.metadata.create_all(db.session.get_bind())
+    database = Database(
+        database_name="pg", sqlalchemy_uri="postgresql://user:pass@host/db"
+    )
+    db.session.add(database)
+    db.session.flush()
+
+    with patch.object(Database, "get_default_catalog") as get_default_catalog:
+        assert DatasetDAO.default_catalog_aliases(database, "db") == {"db"}
+    get_default_catalog.assert_not_called()

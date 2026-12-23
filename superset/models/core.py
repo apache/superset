@@ -1509,6 +1509,21 @@ class Database(CoreDatabase, AuditMixinNullable, ImportExportMixin):  # pylint: 
         """
         return self.db_engine_spec.get_default_catalog(self)
 
+    def folds_catalog_spellings(self) -> bool:
+        """
+        Whether this connection can know its default catalog under several
+        stored spellings: its engine folds them (see ``normalize_catalog``) and
+        it is limited to its default catalog. Checked before anything that would
+        resolve the default catalog, which can open a connection on some engines.
+        """
+        # pylint: disable=import-outside-toplevel
+        from superset.db_engine_specs.base import BaseEngineSpec
+
+        return not self.allow_multi_catalog and (
+            self.db_engine_spec.normalize_catalog.__func__  # type: ignore[attr-defined]
+            is not BaseEngineSpec.normalize_catalog.__func__  # type: ignore[attr-defined]
+        )
+
     def normalize_catalog(self, catalog: str | None) -> str | None:
         """
         Return the stored name of a catalog; see ``BaseEngineSpec.normalize_catalog``.

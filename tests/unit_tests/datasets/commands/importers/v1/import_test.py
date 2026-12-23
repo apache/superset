@@ -5283,3 +5283,64 @@ def test_import_dataset_keeps_legacy_spelling_distinct_with_multi_catalog(
 
     assert sqla_table.id != existing.id
     assert sqla_table.catalog == "MY_DB"
+
+
+def test_import_dataset_overwrite_with_legacy_twin(
+    mocker: MockerFixture, session: Session
+) -> None:
+    """
+    Re-importing a ``MY_DB`` dataset over itself is not blocked by a legacy
+    ``my_db`` twin of the same table that predates spelling-aware matching.
+    """
+    mocker.patch.object(security_manager, "can_access", return_value=True)
+    mocker.patch(
+        "superset.commands.dataset.importers.v1.utils._raise_for_import_binding_access"
+    )
+    database, _ = _snowflake_with_dataset("my_db")
+    current = SqlaTable(
+        table_name="my_table", schema="PUBLIC", catalog="MY_DB", database=database
+    )
+    db.session.add(current)
+    db.session.flush()
+
+    sqla_table = import_dataset(
+        _bundle_config(database, "MY_DB", uuid=current.uuid, description="new"),
+        overwrite=True,
+    )
+
+    assert sqla_table.id == current.id
+    assert sqla_table.description == "new"
+
+
+def test_import_identity_lookup_skips_engines_that_do_not_fold(
+    mocker: MockerFixture, session: Session
+) -> None:
+    """
+    A new dataset on an engine without spelling folding does not resolve the
+    default catalog for the alias lookup (which opens a connection on some
+    engines).
+    """
+    from superset.commands.dataset.importers.v1.utils import (
+        find_existing_dataset_by_identity,
+    )
+
+    SqlaTable.metadata.create_all(db.session.get_bind())  # pylint: disable=no-member
+    database = Database(
+        database_name="pg", sqlalchemy_uri="postgresql://user:pass@host/db"
+    )
+    db.session.add(database)
+    db.session.flush()
+    get_default_catalog = mocker.patch.object(Database, "get_default_catalog")
+
+    assert (
+        find_existing_dataset_by_identity(
+            {
+                "database_id": database.id,
+                "catalog": "db",
+                "schema": "public",
+                "table_name": "new_table",
+            }
+        )
+        is None
+    )
+    get_default_catalog.assert_not_called()

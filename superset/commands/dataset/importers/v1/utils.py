@@ -287,14 +287,14 @@ def find_existing_dataset_by_identity(config: dict[str, Any]) -> SqlaTable | Non
     if not catalog or database_id is None or table_name is None:
         return None
     database = db.session.query(Database).filter_by(id=database_id).first()
-    if (
-        database is None
-        or database.allow_multi_catalog
-        or catalog != database.get_default_catalog()
-    ):
+    # Checked before resolving the default, which can open a connection.
+    if database is None or not database.folds_catalog_spellings():
+        return None
+    default_catalog = database.get_default_catalog()
+    if catalog != default_catalog:
         return None
 
-    aliases = DatasetDAO.default_catalog_aliases(database) - {catalog}
+    aliases = DatasetDAO.default_catalog_aliases(database, default_catalog) - {catalog}
     query = db.session.query(SqlaTable).filter(
         SqlaTable.database_id == database_id,
         SqlaTable.table_name == table_name,
