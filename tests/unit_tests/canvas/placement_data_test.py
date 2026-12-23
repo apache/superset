@@ -19,10 +19,11 @@ from __future__ import annotations
 import sqlite3
 from collections.abc import Iterator
 from copy import deepcopy
+from functools import partial
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, PropertyMock
 
 import pytest
 from pytest_mock import MockerFixture
@@ -455,6 +456,7 @@ def semantic_view_run(mocker: MockerFixture) -> tuple[MagicMock, MagicMock]:
         "superset.common.query_context_factory.authorize_semantic_view_before_metadata",
         return_value=True,
     )
+    mocker.patch("superset.security_manager.raise_for_access")
     return load, command
 
 
@@ -534,6 +536,73 @@ def test_a_view_selected_under_an_older_version_is_refused_in_plain_words(
         {"semanticViewId": 4, "metrics": ["revenue"], "semanticSelectionVersion": "v2"}
     )
     command.return_value.run.assert_called_once()
+
+
+def test_an_older_version_is_refused_in_plain_words_before_the_pipeline_checks_it(
+    mocker: MockerFixture,
+) -> None:
+    """The pipeline's own validation refuses an older version too, with
+    instructions for Explore and the API. Only the provider and the query's
+    execution are faked here, so that validation runs."""
+    import pyarrow as pa
+    from superset_core.semantic_layers.types import Metric
+    from superset_core.semantic_layers.view import SemanticView as ProviderView
+
+    from superset.canvas.data import run_binding, VIEW_VERSION_CHANGED
+    from superset.commands.chart.data.get_data_command import ChartDataCommand
+    from superset.common.query_object import QueryObject
+    from superset.semantic_layers.models import SemanticView
+
+    provider = MagicMock(spec=ProviderView)
+    provider.features = frozenset()
+    provider.selection_identity_version = "v2"
+    provider.validate_selection_version.side_effect = partial(
+        ProviderView.validate_selection_version, provider
+    )
+    provider.uid.return_value = "canvas-placement-data-test"
+    provider.get_dimensions.return_value = set()
+    provider.get_metrics.return_value = {
+        Metric(id="revenue", name="revenue", type=pa.int64(), definition="SUM(x)")
+    }
+    mocker.patch.object(
+        SemanticView, "implementation", new_callable=PropertyMock, return_value=provider
+    )
+    mocker.patch(
+        "superset.daos.datasource.DatasourceDAO.get_datasource",
+        return_value=SemanticView(id=4, name="Orders", configuration="{}"),
+    )
+    # Not the stock check, so the early one before load is skipped, as it is
+    # for a guest or a custom security manager.
+    access = mocker.patch("superset.security_manager.raise_for_access")
+    validate = mocker.spy(QueryObject, "validate")
+    mocker.patch.object(
+        ChartDataCommand, "run", return_value={"queries": [{"data": []}]}
+    )
+    binding = {
+        "semanticViewId": 4,
+        "metrics": ["revenue"],
+        "semanticSelectionVersion": "v1",
+    }
+
+    with pytest.raises(QueryObjectValidationError, match=VIEW_VERSION_CHANGED):
+        run_binding(binding)
+    access.assert_called_once()
+    validate.assert_not_called()
+
+    # The caller's access is checked before the version is read.
+    access.side_effect = SupersetSecurityException(
+        SupersetError(
+            "denied",
+            SupersetErrorType.DATASOURCE_SECURITY_ACCESS_ERROR,
+            ErrorLevel.ERROR,
+        )
+    )
+    with pytest.raises(SupersetSecurityException):
+        run_binding(binding)
+
+    access.side_effect = None
+    run_binding({**binding, "semanticSelectionVersion": "v2"})
+    validate.assert_called_once()
 
 
 def test_a_filter_picked_under_an_older_view_version_is_refused(

@@ -353,6 +353,7 @@ def run_binding(
     without source access, ``DatasourceNotFound``, ``QueryObjectValidationError``
     or ``ChartDataQueryFailedError``.
     """
+    from superset import security_manager
     from superset.charts.schemas import ChartDataQueryContextSchema
     from superset.commands.chart.data.get_data_command import ChartDataCommand
     from superset.common.query_context_factory import QueryContextFactory
@@ -369,8 +370,11 @@ def run_binding(
         _check_view_provider_before_load(source.id)
     query_context = schema.load(payload)
     command = ChartDataCommand(query_context)
-    command.validate()
     if query_context.datasource.type == SEMANTIC_VIEW:
+        # Access before the version, even where the early check was skipped,
+        # and the version before validate(), which refuses a stale one with
+        # instructions for Explore and the API.
+        security_manager.raise_for_access(query_context=query_context)
         _check_semantic_view(
             query_context.datasource,
             payload,
@@ -380,6 +384,7 @@ def run_binding(
                 if runtime.source == source and (runtime.time_range or runtime.values)
             ],
         )
+    command.validate()
     noun = source.noun if source is not None else "dataset"
     # The pipeline runs a time range on any column: on a text column it
     # compares as text and quietly matches nothing. A semantic view's columns
