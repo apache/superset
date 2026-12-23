@@ -70,7 +70,6 @@ def test_extension_json_template_renders_with_both_frontend_and_backend(
     # Parse the rendered JSON to ensure it's valid
     parsed = json.loads(rendered)
 
-    # Verify basic fields
     assert parsed["publisher"] == "test-org"
     assert parsed["name"] == "test-extension"
     assert parsed["displayName"] == "Test Extension"
@@ -126,27 +125,23 @@ def test_frontend_package_json_template_renders_correctly(jinja_env, template_co
 
     parsed = json.loads(rendered)
 
-    # Verify basic package info
     assert parsed["name"] == "@test-org/test-extension"
     assert parsed["version"] == "0.1.0"
     assert parsed["license"] == "Apache-2.0"
     assert parsed["private"] is True
 
-    # Verify scripts section
     assert "scripts" in parsed
     scripts = parsed["scripts"]
     assert "start" in scripts
     assert "build" in scripts
     assert "webpack" in scripts["build"]
 
-    # Verify dependencies
     assert "peerDependencies" in parsed
     peer_deps = parsed["peerDependencies"]
     assert "@apache-superset/core" in peer_deps
     assert "react" in peer_deps
     assert "react-dom" in peer_deps
 
-    # Verify dev dependencies
     assert "devDependencies" in parsed
     dev_deps = parsed["devDependencies"]
     assert "webpack" in dev_deps
