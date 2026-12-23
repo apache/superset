@@ -88,9 +88,9 @@ test('a compact saved format still leaves the exact figure for the tooltip', () 
 
 test.each([
   [undefined, undefined],
-  ['$,.3s', '$,'],
-  ['.2s', ','],
-  ['+$~s', '+$,'],
+  ['$,.3s', '$,.12~g'],
+  ['.2s', ',.12~g'],
+  ['+$~s', '+$,.12~g'],
   ['SMART_NUMBER', ','],
   ['SMART_NUMBER_SIGNED', '+,.12~g'],
   ['+.3s', '+,.12~g'],
@@ -101,9 +101,14 @@ test.each([
   expect(exactFormat(spec)).toBe(expected);
 });
 
-test.each(['SMART_NUMBER_SIGNED', '+.3s'])(
+test.each<[string, FieldMetadata['currency'], string]>([
+  ['SMART_NUMBER_SIGNED', undefined, '+1,234.56'],
+  ['+.3s', undefined, '+1,234.56'],
+  // The currency formatter drops the `$` directive before formatting.
+  ['+$,.3s', { symbol: 'USD' }, '$ +1,234.56'],
+])(
   'the exact figure of a signed %s metric keeps its decimals',
-  d3format => {
+  (d3format, currency, expected) => {
     // As the app's setupFormatters registers it.
     const registry = getNumberFormatterRegistry();
     registry.registerValue(
@@ -111,9 +116,9 @@ test.each(['SMART_NUMBER_SIGNED', '+.3s'])(
       getNumberFormatter(NumberFormats.INTEGER_SIGNED),
     );
     try {
-      expect(formatMetric(1234.56, 0, { role: 'metric', d3format }).full).toBe(
-        '+1,234.56',
-      );
+      expect(
+        formatMetric(1234.56, 0, { role: 'metric', d3format, currency }).full,
+      ).toBe(expected);
     } finally {
       registry.remove('+,');
     }
