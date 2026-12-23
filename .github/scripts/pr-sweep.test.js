@@ -152,3 +152,70 @@ test('fromSearchNode reads the head commit statuses', () => {
   assert.deepEqual(bare.statuses, {});
   assert.equal(bare.readyInWindow, false, 'marked ready before the window');
 });
+
+test('plan leaves a PR alone while another writer has check-hold-label pending', () => {
+  const now = Date.parse('2026-12-11T12:00:00Z');
+  const base = {
+    number: 5,
+    title: 'fix: a thing',
+    draft: false,
+    sha: 'abc',
+    author: 'someone',
+    labels: [],
+    readyInWindow: false,
+  };
+  const pending = createdAt => ({ state: 'pending', description: 'Rechecking the hold labels', createdAt });
+
+  const [recent] = sweep.plan([{ ...base, statuses: { 'check-hold-label': pending('2026-12-11T11:58:00Z') } }], now);
+  assert.equal(recent.waiting, true);
+  assert.equal(recent.full, false, 'no full pass while wiki-labeler.yml is mid-run');
+  assert.equal(recent.review, false);
+  assert.equal(recent.lint.state, 'success', 'lint-check is still written');
+
+  // A run that died before its hold step leaves the pending status behind.
+  const [stale] = sweep.plan([{ ...base, statuses: { 'check-hold-label': pending('2026-12-11T11:00:00Z') } }], now);
+  assert.equal(stale.waiting, false);
+  assert.equal(stale.full, true);
+
+  const [undated] = sweep.plan([{ ...base, statuses: { 'check-hold-label': pending(undefined) } }], now);
+  assert.equal(undated.full, true, 'a pending status of unknown age gets a full pass');
+});
+
+test('holdStep writes nothing for a PR whose check-hold-label is pending elsewhere', async () => {
+  const written = [];
+  const github = {
+    paginate: async () => [{ number: 5, head: { sha: 'abc' }, labels: [] }],
+    rest: {
+      pulls: { list() {} },
+      repos: { createCommitStatus: async status => { written.push(status); } },
+    },
+  };
+  const context = { repo: { owner: 'apache', repo: 'superset' }, serverUrl: 'https://github.com', runId: 1 };
+  const summary = { addRaw() { return this; }, write: async () => {} };
+  const failed = [];
+  const core = { info() {}, warning() {}, setFailed: message => failed.push(message), summary };
+  const hold = { state: 'pending', description: 'Rechecking the hold labels', createdAt: '2026-12-11T11:58:00Z' };
+  await sweep.holdStep({ github, context, core }, {
+    prs: [{ number: 5, sha: 'abc', author: 'someone', labels: [], full: false, waiting: true, hold }],
+    labelerOk: true,
+    write: true,
+  });
+  assert.deepEqual(written, []);
+  assert.deepEqual(failed, []);
+});
+
+test('fromSearchNode keeps when each status was written', () => {
+  const pr = sweep.fromSearchNode({
+    number: 9,
+    title: 'ci: x',
+    isDraft: false,
+    headRefOid: 'def',
+    author: null,
+    labels: { nodes: [] },
+    readyEvents: { nodes: [] },
+    commits: { nodes: [{ commit: { oid: 'def', status: { contexts: [
+      { context: 'check-hold-label', state: 'PENDING', description: 'Applying the wiki labels', createdAt: '2026-12-11T11:58:00Z' },
+    ] } } }] },
+  }, new Date('2026-12-11T12:00:00Z'));
+  assert.equal(pr.statuses['check-hold-label'].createdAt, '2026-12-11T11:58:00Z');
+});

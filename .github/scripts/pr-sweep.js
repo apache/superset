@@ -42,6 +42,9 @@ const WINDOW_OVERLAP_MS = 5 * 60 * 1000;
 // ever looks back. A failed tick leaves the window open for the next one.
 const FIRST_WINDOW_MS = 60 * 60 * 1000;
 const MAX_WINDOW_MS = 24 * 60 * 60 * 1000;
+// How long a `pending` check-hold-label is taken to be a wiki-labeler.yml run
+// in progress. An older one was left by a run that died before its hold step.
+const PENDING_GRACE_MS = 30 * 60 * 1000;
 
 /** The lint-check status a title should have. */
 function lintStatus(title) {
@@ -93,6 +96,19 @@ function holdStatus({ number, labeled, held }) {
   return { state: 'success', description: `${labeledMarker(number)} no hold label` };
 }
 
+/**
+ * Whether another writer is partway through setting check-hold-label:
+ * wiki-labeler.yml writes `pending` at the start of every pass, the
+ * status-only pass after a label was removed included. A full pass started
+ * from that status would run the labelers on a PR that only needed its
+ * status recomputed.
+ */
+function isPending(status, now) {
+  if (status?.state !== 'pending' || !status.createdAt) return false;
+  const age = now - Date.parse(status.createdAt);
+  return age >= 0 && age < PENDING_GRACE_MS;
+}
+
 function sameStatus(current, wanted) {
   return Boolean(current && current.state === wanted.state && current.description === wanted.description);
 }
@@ -106,17 +122,22 @@ function windowStart(lastSuccessStartedAt, now) {
 
 /**
  * What a tick does for each PR, from the search results alone:
+ * - `waiting`: check-hold-label went `pending` a moment ago, so another
+ *   writer is on it; this tick leaves that status and the wiki labels alone
+ *   and a later tick looks again;
  * - `full`: its head commit has no labeling marker, so it needs a full pass;
  * - `review`: request wiki reviewers (a full pass on a PR out of draft, or a
  *   PR marked ready for review inside the window);
  * - `lint`: the lint-check status to write, or null when it already matches.
  */
-function plan(prs) {
+function plan(prs, now = Date.now()) {
   return prs.map(pr => {
-    const full = !isLabeled(pr.statuses[HOLD_CONTEXT], pr.number);
+    const waiting = isPending(pr.statuses[HOLD_CONTEXT], now);
+    const full = !waiting && !isLabeled(pr.statuses[HOLD_CONTEXT], pr.number);
     const lintWanted = lintStatus(pr.title);
     return {
       ...pr,
+      waiting,
       full,
       review: !pr.draft && (full || pr.readyInWindow),
       lint: sameStatus(pr.statuses[LINT_CONTEXT], lintWanted) ? null : lintWanted,
@@ -140,7 +161,7 @@ query($q: String!, $after: String) {
         readyEvents: timelineItems(itemTypes: [READY_FOR_REVIEW_EVENT], last: 1) {
           nodes { ... on ReadyForReviewEvent { createdAt } }
         }
-        commits(last: 1) { nodes { commit { oid status { contexts { context state description } } } } }
+        commits(last: 1) { nodes { commit { oid status { contexts { context state description createdAt } } } } }
       }
     }
   }
@@ -154,8 +175,8 @@ query($q: String!, $after: String) {
 function fromSearchNode(node, since) {
   const commit = node.commits?.nodes?.[0]?.commit;
   const statuses = {};
-  for (const { context, state, description } of commit?.status?.contexts ?? []) {
-    statuses[context] = { state: state.toLowerCase(), description };
+  for (const { context, state, description, createdAt } of commit?.status?.contexts ?? []) {
+    statuses[context] = { state: state.toLowerCase(), description, createdAt };
   }
   return {
     number: node.number,
@@ -218,7 +239,7 @@ function setStatus({ github, context }, sha, statusContext, { state, description
 async function planStep({ github, context, core }, { write, all }) {
   const now = Date.now();
   const since = windowStart(await lastSuccessStartedAt({ github, context }), now);
-  const prs = plan(await findPullRequests({ github, context }, { since, all }));
+  const prs = plan(await findPullRequests({ github, context }, { since, all }), now);
   core.info(`${write ? 'Write' : 'Shadow'} mode; ${all ? 'all open PRs' : `PRs updated since ${since.toISOString()}`}: ${prs.length}`);
 
   let failures = 0;
@@ -239,8 +260,9 @@ async function planStep({ github, context, core }, { write, all }) {
 
   const full = prs.filter(pr => pr.full);
   const review = prs.filter(pr => pr.review);
-  core.setOutput('prs', JSON.stringify(prs.map(({ number, sha, author, labels, full: needsFull, statuses }) => (
-    { number, sha, author, labels, full: needsFull, hold: statuses[HOLD_CONTEXT] ?? null }
+  const waiting = prs.filter(pr => pr.waiting);
+  core.setOutput('prs', JSON.stringify(prs.map(({ number, sha, author, labels, full: needsFull, waiting, statuses }) => (
+    { number, sha, author, labels, full: needsFull, waiting, hold: statuses[HOLD_CONTEXT] ?? null }
   ))));
   core.setOutput('full', full.map(pr => pr.number).join('\n'));
   core.setOutput('review', review.map(pr => pr.number).join('\n'));
@@ -249,7 +271,8 @@ async function planStep({ github, context, core }, { write, all }) {
   await core.summary
     .addHeading(`PR sweep (${write ? 'write' : 'shadow'} mode)`, 3)
     .addRaw(`${prs.length} PR(s) ${all ? 'open' : `updated since ${since.toISOString()}`}; `
-      + `${full.length} need a full wiki pass, ${review.length} a review request.\n\n`)
+      + `${full.length} need a full wiki pass, ${review.length} a review request; `
+      + `${waiting.length} left for a later tick (${HOLD_CONTEXT} is pending).\n\n`)
     .addRaw(rows.length ? `| PR | Status | Current | ${write ? 'Written' : 'Would write'} |\n|---|---|---|---|\n${rows.join('\n')}\n\n` : '')
     .write();
   if (failures) core.setFailed(`${failures} ${LINT_CONTEXT} status(es) could not be written; the next tick retries them.`);
@@ -299,6 +322,10 @@ async function holdStep({ github, context, core }, { prs, labelerOk, write }) {
   }
   for (const pr of prs) {
     try {
+      if (pr.waiting) {
+        core.info(`#${pr.number}: ${HOLD_CONTEXT} is pending on ${pr.sha}; leaving it to the run that set it.`);
+        continue;
+      }
       const head = open.find(each => each.number === pr.number);
       if (!head || head.head.sha !== pr.sha) {
         core.info(`#${pr.number} closed or moved past ${pr.sha}; the next tick covers its new head.`);
@@ -342,6 +369,7 @@ module.exports = {
   holdStatus,
   holdStep,
   isLabeled,
+  isPending,
   lintStatus,
   plan,
   planStep,
