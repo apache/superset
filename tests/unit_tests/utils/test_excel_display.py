@@ -31,6 +31,7 @@ from superset.utils.excel_display import (
     styles_from_pivot_form_data,
     styles_from_table_form_data,
 )
+from tests.conftest import with_config
 
 
 def test_d3_number_to_excel_common_specifiers() -> None:
@@ -269,3 +270,17 @@ def test_apply_column_display_formats_datetimes() -> None:
     cell = load_workbook(io.BytesIO(styled)).active["A2"]
     assert cell.number_format == "yyyy-mm-dd hh:mm:ss"
     assert cell.value == datetime(2024, 1, 15, 8, 30)
+
+
+def test_d3_number_to_excel_keeps_dollar_without_currency() -> None:
+    assert d3_number_to_excel("$,.2f") == '"$"#,##0.00'
+    assert d3_number_to_excel("$,.2f", {"symbol": ""}) == '"$"#,##0.00'
+    assert d3_number_to_excel("+$,.2f") == '+"$"#,##0.00;-"$"#,##0.00'
+    assert d3_number_to_excel("($,.2f") == '"$"#,##0.00;("$"#,##0.00)'
+    euro = {"symbol": "EUR", "symbolPosition": "prefix"}
+    assert d3_number_to_excel("$,.2f", euro) == '"€"#,##0.00'
+
+
+@with_config({"D3_FORMAT": {"currency": ["", " €"]}})
+def test_d3_number_to_excel_dollar_follows_d3_format_config() -> None:
+    assert d3_number_to_excel("$,.2f") == '#,##0.00" €"'
