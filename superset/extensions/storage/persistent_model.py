@@ -21,6 +21,7 @@ from flask_appbuilder import Model
 from sqlalchemy import (
     Boolean,
     Column,
+    false,
     ForeignKey,
     Index,
     Integer,
@@ -111,7 +112,7 @@ class ExtensionStorage(CoreExtensionStorageEntry, AuditMixinNullable, Model):
     # PersistentSetOptions(server_only=True), so a server-only row and a
     # regular row can share a key. The storage REST API only ever sees rows
     # where this is false.
-    server_only = Column(Boolean, nullable=False, default=False)
+    server_only = Column(Boolean, nullable=False, default=False, server_default=false())
     # How much of a shared row the storage REST routes serve: "none", "read"
     # or "readwrite" (see `superset.extensions.storage.access`). Only the
     # extension's backend sets or widens it; rows from before the column
