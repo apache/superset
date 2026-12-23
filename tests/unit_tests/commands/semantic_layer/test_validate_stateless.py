@@ -247,6 +247,24 @@ def test_update_semantic_layer_validate_does_not_mutate_state(
     assert submitted["configuration"] == {"password": PASSWORD_MASK}
 
 
+def test_update_semantic_layer_rename_locks_layer_and_views(
+    mocker: MockerFixture,
+) -> None:
+    model = MagicMock()
+    model.name = "old"
+    model.uuid = "layer-uuid"
+    dao = mocker.patch("superset.commands.semantic_layer.update.SemanticLayerDAO")
+    dao.validate_update_uniqueness.return_value = True
+    mocker.patch(
+        "superset.commands.semantic_layer.update._load_modifiable_layer",
+        return_value=model,
+    )
+
+    UpdateSemanticLayerCommand("layer-uuid", {"name": "new"}).validate()
+
+    dao.lock_with_views.assert_called_once_with("layer-uuid")
+
+
 def test_update_semantic_layer_validate_restores_state_when_name_is_taken(
     mocker: MockerFixture,
 ) -> None:
