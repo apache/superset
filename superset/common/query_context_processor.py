@@ -454,6 +454,7 @@ def _apply_time_range(
     )
     for query_object in query_context.queries:
         query_object.time_range = time_range
+        query_object.folded_time_range_filters = []
         if interval_columns:
             _apply_interval_overlap(query_object, *interval_columns)
             continue
