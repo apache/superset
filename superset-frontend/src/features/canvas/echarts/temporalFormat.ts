@@ -43,7 +43,8 @@ const pointerFormatter = (value: unknown): unknown =>
  * runs along, as ECharts picks it. One that names axes by id is left alone.
  */
 function zoomedAxes(zoom: Option): [string, number[]] | undefined {
-  if (zoom.xAxisId !== undefined || zoom.yAxisId !== undefined) return undefined;
+  if (zoom.xAxisId !== undefined || zoom.yAxisId !== undefined)
+    return undefined;
   if (zoom.xAxisIndex !== undefined)
     return ['xAxis', entries(zoom.xAxisIndex) as number[]];
   if (zoom.yAxisIndex !== undefined)
