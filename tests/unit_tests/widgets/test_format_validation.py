@@ -758,3 +758,11 @@ def test_native_echarts_templates_keep_their_placeholders_and_markup() -> None:
     props = chart_props("{{value}}")
     props["echartsOptions"]["tooltip"] = {"formatter": "{a}<br/>{b}: {c}"}
     assert registry["echarts"].validate_control_values(props) == []
+
+
+def test_a_bracketed_path_with_a_space_is_one_argument() -> None:
+    props = chart_props("{{formatNumber data.[Total Sales] ',.2f'}}")
+    assert registry["echarts"].validate_control_values(props) == []
+    props = chart_props("{{formatNumber data.[Total Sales] ',$,.2s'}}")
+    (error,) = registry["echarts"].validate_control_values(props)
+    assert "Invalid d3 number format" in error["message"]

@@ -47,7 +47,11 @@ EXPRESSION = re.compile(
     r"\{\{\{?~?(?P<body>(?:\"(?:\\.|[^\"\\])*\"|"
     r"'(?:\\.|[^'\\])*'|[^\"'{}])*)~?\}\}\}?"
 )
-TOKEN = re.compile(r"\"(?:\\.|[^\"\\])*\"|'(?:\\.|[^'\\])*'|[()]|[^\s()\"']+")
+# A bracketed path segment such as ``data.[Total Sales]`` is one token, as in
+# Handlebars, even with a space inside.
+TOKEN = re.compile(
+    r"\"(?:\\.|[^\"\\])*\"|'(?:\\.|[^'\\])*'|[()]|(?:\[[^\[\]]*\]|[^\s()\"'])+"
+)
 # Match bounded bodies first; overlapping whitespace quantifiers can backtrack.
 MARKDOWN_FORMAT = re.compile(r"\{\{([^{}]*)\}\}")
 MARKDOWN_FIELD = re.compile(r"[^|#/\s]+")
