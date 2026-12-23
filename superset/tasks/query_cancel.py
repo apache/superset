@@ -340,11 +340,23 @@ class _StopSink:
     databases never publish, since their id would be cancelled against the wrong
     database, but a Stop still keeps their statements from starting. Annotation
     layer queries run after this scope ends, so a Stop does not reach them.
+
+    Without ``honor_stop_intent`` (dashboard renders) the sink only publishes
+    and retires the handle: two registry calls per cursor and no Stop checks.
+    A leave that lands before a handle is up then lets that statement finish,
+    which costs the warehouse the query but no viewer anything.
     """
 
-    def __init__(self, user_id: int, client_id: str, database: "Database") -> None:
+    def __init__(
+        self,
+        user_id: int,
+        client_id: str,
+        database: "Database",
+        honor_stop_intent: bool = True,
+    ) -> None:
         self._user_id = user_id
         self._client_id = client_id
+        self._honor_stop_intent = honor_stop_intent
         self._database = database
         self._database_id = database.id
         # Engines without an id before execution (Impala) expose the id of a
@@ -358,7 +370,6 @@ class _StopSink:
             or not database.db_engine_spec.has_query_id_before_execute
         )
         self._published_id: str | None = None
-        self.captured = False
 
     def __call__(
         self, cursor: Any, cursor_database: "Database", phase: CursorPhase
@@ -372,7 +383,7 @@ class _StopSink:
                 self._retire()
             # A Stop recorded before this statement had a handle to cancel is
             # honoured by not running the statement at all.
-            if chart_query_cancel_requested(self._client_id):
+            if self._stop_requested():
                 raise ChartQueryStoppedError(_("Query was stopped"))
         elif phase == CursorPhase.SUBMITTED:
             if own and self._after_submission:
@@ -387,7 +398,7 @@ class _StopSink:
         if self._during_execution and cancel_id == self._published_id:
             # The driver's callback already published this statement. Keep the
             # post-execute Stop checkpoint without resurrecting a retired handle.
-            if chart_query_cancel_requested(self._client_id):
+            if self._stop_requested():
                 if (
                     self._database.backend == "trino"
                     and self._database.driver == "rest"
@@ -400,14 +411,13 @@ class _StopSink:
                         )
                 raise ChartQueryStoppedError(_("Query was stopped"))
             return
-        self.captured = True
         self._published_id = cancel_id
         _publish_cancel_handle(
             self._user_id, self._client_id, self._database_id, cancel_id
         )
         # A Stop landing before the publish saw no handle to kill; recheck now
         # that the handle is visible.
-        if chart_query_cancel_requested(self._client_id):
+        if self._stop_requested():
             if self._during_execution:
                 # A failed early kill must not replace a subsequent driver error
                 # with a claim that the warehouse query stopped successfully.
@@ -422,17 +432,30 @@ class _StopSink:
                 cancel_chart_query(self._database, cancel_id)
             raise ChartQueryStoppedError(_("Query was stopped"))
 
+    def _stop_requested(self) -> bool:
+        return self._honor_stop_intent and chart_query_cancel_requested(self._client_id)
+
+    @property
+    def published(self) -> bool:
+        """Whether a handle this sink published may still be in the registry."""
+        return self._published_id is not None
+
     def _retire(self) -> None:
         # The operation the handle names is over: a Stop must never cancel it,
-        # least of all a pooled session that has moved on to other work.
+        # least of all a pooled session that has moved on to other work. This
+        # sink is the key's only writer, so whatever is there is its own last
+        # publish (or nothing, once a Stop consumed it): delete without reading.
         if self._published_id is not None:
-            _discard_cancel_handle(self._user_id, self._client_id, self._published_id)
+            _discard_cancel_handle(self._user_id, self._client_id)
             self._published_id = None
 
 
 @contextmanager
 def cancellable_chart_query(
-    client_id: "str | None", database: "Database | None"
+    client_id: "str | None",
+    database: "Database | None",
+    *,
+    honor_stop_intent: bool = True,
 ) -> Iterator[None]:
     """Let the requesting user cancel this synchronous chart query by ``client_id``.
 
@@ -448,6 +471,9 @@ def cancellable_chart_query(
     unauthenticated request — an anonymous viewer of a public dashboard has no
     user id to scope the handle to, and an unscoped handle would be cancellable
     by any other anonymous visitor.
+
+    ``honor_stop_intent=False`` (dashboard renders) skips the Stop checkpoints;
+    see ``_StopSink``.
     """
     # Inline (also below, and in _publish_cancel_handle/_discard_cancel_handle/
     # cancel_chart_query_for_user): the unit tests patch get_user_id and
@@ -463,12 +489,14 @@ def cancellable_chart_query(
         yield
         return
 
-    sink = _StopSink(user_id, client_id, database)
+    sink = _StopSink(user_id, client_id, database, honor_stop_intent)
     try:
         with capture_cancel_id(sink):
             yield
     finally:
-        if sink.captured:
+        # Each cursor retires its own handle when it ends; this only catches
+        # one that never reported its end.
+        if sink.published:
             _discard_cancel_handle(user_id, client_id)
 
 
@@ -571,7 +599,9 @@ def chart_query_cancel_requested(client_id: "str | None") -> bool:
 
 
 @contextmanager
-def chart_query_run(client_id: "str | None") -> Iterator[None]:
+def chart_query_run(
+    client_id: "str | None", *, honor_stop_intent: bool = True
+) -> Iterator[None]:
     """Scope one chart-data run so its cancel intent is cleared when it ends.
 
     The intent is deliberately *not* cleared on entry: a Stop that arrives
@@ -579,13 +609,16 @@ def chart_query_run(client_id: "str | None") -> Iterator[None]:
     run carries a fresh ``client_id``, so an intent recorded for a run that is
     already over can never leak into a later one; clearing it here just keeps
     the registry tidy rather than leaving it to the TTL.
+
+    Runs that don't check the intent (``honor_stop_intent=False``) don't clear
+    it either; a leave's intent simply expires with the TTL.
     """
     # Inline for test-patchability; see cancellable_chart_query's comment.
     from superset.extensions import cache_manager
     from superset.utils.core import get_user_id
 
     user_id = get_user_id()
-    if not client_id or user_id is None:
+    if not client_id or user_id is None or not honor_stop_intent:
         yield
         return
 

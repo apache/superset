@@ -785,6 +785,7 @@ class QueryContextProcessor:
                 with cancellable_chart_query(
                     self._query_context.client_id,
                     getattr(self._qc_datasource, "database", None),
+                    honor_stop_intent=self._query_context.honor_stop_intent,
                 ):
                     query_result = self.get_query_result(query_obj)
                 with timed("chart_data.query.annotations"):
@@ -1273,16 +1274,27 @@ class QueryContextProcessor:
         is honoured at the next one instead of being lost. Cancelling the
         statement executing right now is ``cancellable_chart_query``'s job.
         """
-        if chart_query_cancel_requested(self._query_context.client_id):
+        if self._stop_requested():
             return self._stopped_query_result()
         with fetch_memory_cap_disabled() if self._is_download() else nullcontext():
             result = self._qc_datasource.get_query_result(query_object)
         # A Stop that kills a statement the datasource ran internally (e.g. a
         # time-offset subquery) leaves a partial frame behind with a SUCCESS
         # status; recheck so that result is never served or cached.
-        if chart_query_cancel_requested(self._query_context.client_id):
+        if self._stop_requested():
             return self._stopped_query_result()
         return result
+
+    def _stop_requested(self) -> bool:
+        """Whether the run's owner asked to stop it, for runs that check.
+
+        Dashboard renders don't: their only Stop is the viewer leaving, which
+        cancels the statement executing through its handle, and nobody is left
+        waiting on whatever the run would still do.
+        """
+        return self._query_context.honor_stop_intent and (
+            chart_query_cancel_requested(self._query_context.client_id)
+        )
 
     @staticmethod
     def _stopped_query_result() -> QueryResult:
@@ -1551,6 +1563,7 @@ class QueryContextProcessor:
             with cancellable_chart_query(
                 self._query_context.client_id,
                 getattr(self._qc_datasource, "database", None),
+                honor_stop_intent=self._query_context.honor_stop_intent,
             ):
                 result = self._query_context.get_query_result(totals_query)
             df = result.df
@@ -1592,7 +1605,10 @@ class QueryContextProcessor:
         # grouping-sets fallback, one query object after another). Scope the
         # run so a Stop issued before or between them is honoured at the next
         # statement, and the recorded intent is cleared once the run is over.
-        with chart_query_run(self._query_context.client_id):
+        with chart_query_run(
+            self._query_context.client_id,
+            honor_stop_intent=self._query_context.honor_stop_intent,
+        ):
             return self._run_payload_result(cache_query_context, force_cached)
 
     def _run_payload_result(
