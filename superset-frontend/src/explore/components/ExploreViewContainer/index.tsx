@@ -85,6 +85,9 @@ import { mergeExtraFormData } from 'src/dashboard/components/nativeFilters/utils
 import { postFormData, putFormData } from 'src/explore/exploreUtils/formData';
 import { datasourcesActions } from 'src/explore/actions/datasourcesActions';
 import { mountExploreUrl, stopChartQuery } from 'src/explore/exploreUtils';
+import useStopChartQueriesOnLeave, {
+  getRunningChartQuery,
+} from 'src/components/Chart/useStopChartQueriesOnLeave';
 import {
   getChartStateFromHistoryState,
   isSameChartState,
@@ -739,86 +742,36 @@ function ExploreViewContainer(props: ExploreViewContainerProps) {
   // Leaving Explore (closing the tab, reloading, or navigating elsewhere in
   // the app) while the chart is still loading would otherwise leave its query
   // running in the database with nobody waiting for the result, so stop it the
-  // same way the Stop button does. A run is in flight from CHART_UPDATE_STARTED
-  // (which clears `chartUpdateEndTime`) until it succeeds, fails or stops;
-  // 'loading' alone also covers a queued trigger that still carries the
-  // previous, finished run's id. The ref keeps the listeners below reading the
-  // current run without re-registering them on every render.
-  const runningQueryRef = useRef<{
-    clientId?: string;
-    controller?: AbortController | null;
-  } | null>(null);
-  runningQueryRef.current =
-    isChartLoading && props.chart.chartUpdateEndTime === null
-      ? {
-          clientId: props.chart.latestQueryId,
-          controller: props.chart.queryController,
+  // same way the Stop button does. If the browser later restores the page from
+  // its back/forward cache, run the chart again, through the same checks as
+  // the mount run: the chart posts the current controls, which may have changed
+  // since the run that was stopped.
+  useStopChartQueriesOnLeave(
+    () => {
+      const running = getRunningChartQuery(props.chart);
+      return running ? [running] : [];
+    },
+    {
+      onRestore: () => {
+        if (hasControlErrors) {
+          return;
         }
-      : null;
-
-  // `pagehide` also fires when the page enters the back/forward cache. If the
-  // browser later restores it, the chart would sit at "Updating chart was
-  // stopped" with nothing re-running it, so remember that leaving stopped a
-  // run and re-run it on a `pageshow` with `persisted` set. The unmount
-  // cleanup sets the flag too, but it also removes the `pageshow` listener,
-  // so only a `pagehide` stop can lead to a re-run.
-  const queryStoppedOnLeaveRef = useRef(false);
-  const rerunChartRef = useRef<() => void>(() => {});
-  // Reassigned every render so the listener sees the current controls and
-  // gate. The re-run goes through the mount run's checks, and also records
-  // the queried controls: the chart posts the current controls, which may
-  // have changed since the run that was stopped.
-  rerunChartRef.current = () => {
-    if (hasControlErrors) {
-      return;
-    }
-    if (limitsOn) {
-      // A user run already waiting for the time range check re-runs the
-      // chart when it goes out; replacing it with 'mount' would drop the
-      // history entry and the other steps `onQuery` takes.
-      if (props.timeRangeRunOnValid !== 'query') {
-        // `useExploreRunOnValid` records the queried controls when the held
-        // run goes out
-        props.actions.setTimeRangeRunOnValid('mount');
-      }
-      return;
-    }
-    props.actions.triggerQuery(true, props.chart.id);
-    setLastQueriedControls(props.controls);
-  };
-
-  useEffect(() => {
-    const stopRunningQuery = () => {
-      const running = runningQueryRef.current;
-      if (!running) {
-        return;
-      }
-      runningQueryRef.current = null;
-      queryStoppedOnLeaveRef.current = true;
-      running.controller?.abort();
-      if (running.clientId) {
-        // keepalive lets the request finish after the page is gone
-        stopChartQuery(running.clientId, { keepalive: true }).catch(
-          (error: unknown) => {
-            logging.error('Failed to stop chart query', error);
-          },
-        );
-      }
-    };
-    const rerunAfterRestore = (event: PageTransitionEvent) => {
-      if (event.persisted && queryStoppedOnLeaveRef.current) {
-        queryStoppedOnLeaveRef.current = false;
-        rerunChartRef.current();
-      }
-    };
-    window.addEventListener('pagehide', stopRunningQuery);
-    window.addEventListener('pageshow', rerunAfterRestore);
-    return () => {
-      window.removeEventListener('pagehide', stopRunningQuery);
-      window.removeEventListener('pageshow', rerunAfterRestore);
-      stopRunningQuery();
-    };
-  }, []);
+        if (limitsOn) {
+          // A user run already waiting for the time range check re-runs the
+          // chart when it goes out; replacing it with 'mount' would drop the
+          // history entry and the other steps `onQuery` takes.
+          if (props.timeRangeRunOnValid !== 'query') {
+            // `useExploreRunOnValid` records the queried controls when the
+            // held run goes out
+            props.actions.setTimeRangeRunOnValid('mount');
+          }
+          return;
+        }
+        props.actions.triggerQuery(true, props.chart.id);
+        setLastQueriedControls(props.controls);
+      },
+    },
+  );
 
   function toggleCollapse() {
     setIsCollapsed(!isCollapsed);
