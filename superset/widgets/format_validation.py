@@ -44,9 +44,12 @@ if TYPE_CHECKING:
 TIME_DIRECTIVE = re.compile(D3_TIME_DIRECTIVE)
 COMMENT_END = re.compile(r"--~?\}\}")
 RAW_OPEN = re.compile(r"\{\{\{\{([^\s{}]+)\}\}\}\}")
+# Whitespace control sits outside a triple stash's third brace (``{{~{x}~}}``),
+# and a bracketed path segment may hold quotes or braces (``data.[Men's]``).
+# A ``[`` only ever opens a segment, so no text matches two ways.
 EXPRESSION = re.compile(
-    r"\{\{\{?~?(?P<body>(?:\"(?:\\.|[^\"\\])*\"|"
-    r"'(?:\\.|[^'\\])*'|[^\"'{}])*)~?\}\}\}?"
+    r"\{\{~?\{?~?(?P<body>(?:\"(?:\\.|[^\"\\])*\"|"
+    r"'(?:\\.|[^'\\])*'|\[[^\[\]]*\]|[^\"'{}\[])*)~?\}?~?\}\}"
 )
 # A bracketed path segment such as ``data.[Total Sales]`` is one token, as in
 # Handlebars, even with a space inside.

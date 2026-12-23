@@ -386,6 +386,7 @@ def test_unsupported_date_directives_are_rejected(spec: str) -> None:
         "{{!-- comment --}}" * 60_000,
         # A quoted string that runs past every later `{{` to the end.
         '{{"\\"' * 200_000,
+        "{{" + "[a" * 300_000,
         "{{" + "formatNumber (" * 70_000 + "}}",
     ],
 )
@@ -826,3 +827,18 @@ def test_a_bracketed_path_with_a_space_is_one_argument() -> None:
     props = chart_props("{{formatNumber data.[Total Sales] ',$,.2s'}}")
     (error,) = registry["echarts"].validate_control_values(props)
     assert "Invalid d3 number format" in error["message"]
+
+
+@pytest.mark.parametrize(
+    "opening",
+    ["{{~{name}~}}", "{{{name}~}}", "{{data.[Men's Sales]}}", "{{data.[a}b]}}"],
+)
+def test_valid_handlebars_before_a_format_does_not_end_the_checks(
+    opening: str,
+) -> None:
+    """A whitespace-controlled triple stash and a bracketed segment holding a
+    quote or a brace are expressions, so the checks go on past them."""
+    errors = registry["echarts"].validate_control_values(
+        chart_props(opening + ' {{formatDate value "MMM YYYY"}}')
+    )
+    assert len(errors) == 1
