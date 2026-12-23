@@ -2810,6 +2810,50 @@ def test_execute_with_cursor_copies_nested_containers_but_shares_objects(
     assert cache == (user, {"checks": [1]})
 
 
+def test_execute_with_cursor_copies_cyclic_and_shared_containers(
+    app, mocker: MockerFixture
+) -> None:
+    """
+    A container on ``g`` that contains itself is copied with the cycle intact,
+    and a container reachable from two ``g`` values stays one object.
+    """
+    _record_query_ids_seen_by_handle_cursor(mocker)
+    mock_cursor = mocker.MagicMock(query_id="existing-query-id")
+    shared: dict[str, Any] = {"checks": []}
+    cyclic_dict: dict[str, Any] = {}
+    cyclic_dict["self"] = cyclic_dict
+    cyclic_list: list[Any] = []
+    cyclic_list.append(cyclic_list)
+    cyclic_tuple: tuple[Any, ...] = ([],)
+    cyclic_tuple[0].append(cyclic_tuple)
+    g_values = {
+        "first": shared,
+        "second": [shared],
+        "cyclic_dict": cyclic_dict,
+        "cyclic_list": cyclic_list,
+        "cyclic_tuple": cyclic_tuple,
+    }
+    seen: dict[str, Any] = {}
+
+    def _record_in_worker(*args: Any, **kwargs: Any) -> None:
+        seen.update({key: getattr(g, key) for key in g_values})
+        g.first["checks"].append(1)
+
+    _run_execute_with_cursor(app, mock_cursor, _record_in_worker, g_values=g_values)
+
+    assert seen["first"] is not shared
+    assert seen["second"][0] is seen["first"]
+    assert seen["first"] == {"checks": [1]}
+    assert shared == {"checks": []}
+
+    assert seen["cyclic_dict"] is not cyclic_dict
+    assert seen["cyclic_dict"]["self"] is seen["cyclic_dict"]
+    assert seen["cyclic_list"] is not cyclic_list
+    assert seen["cyclic_list"][0] is seen["cyclic_list"]
+    assert seen["cyclic_tuple"] is not cyclic_tuple
+    assert seen["cyclic_tuple"][0][0] is seen["cyclic_tuple"]
+
+
 @pytest.mark.parametrize("exception", [RuntimeError("boom"), MemoryError("oom")])
 def test_execute_with_cursor_reraises_worker_exception_before_query_id(
     app, mocker: MockerFixture, exception: Exception

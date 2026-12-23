@@ -70,22 +70,36 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 
-def _copy_containers(value: Any) -> Any:
+def _copy_containers(value: Any, memo: dict[int, Any]) -> Any:
     """
     Copy plain ``dict``, ``list``, ``set`` and ``tuple`` values, recursively.
 
     Anything else, including subclasses of those types, is returned as is, so
     objects that must not be copied (such as SQLAlchemy models) stay shared.
+
+    ``memo`` maps the ``id()`` of each container already copied to its copy, so
+    cycles end and a container referenced twice stays one object.
     """
+    if id(value) in memo:
+        return memo[id(value)]
+
     value_type = type(value)
     if value_type is dict:
-        return {key: _copy_containers(item) for key, item in value.items()}
+        copied_dict = memo[id(value)] = {}
+        for key, item in value.items():
+            copied_dict[key] = _copy_containers(item, memo)
+        return copied_dict
     if value_type is list:
-        return [_copy_containers(item) for item in value]
+        copied_list = memo[id(value)] = []
+        for item in value:
+            copied_list.append(_copy_containers(item, memo))
+        return copied_list
     if value_type is tuple:
-        return tuple(_copy_containers(item) for item in value)
+        copied_tuple = tuple(_copy_containers(item, memo) for item in value)
+        # If the tuple is part of a cycle, copying its items already stored a copy.
+        return memo.setdefault(id(value), copied_tuple)
     if value_type is set:
-        return set(value)
+        return memo.setdefault(id(value), set(value))
     return value
 
 
@@ -669,7 +683,7 @@ class TrinoEngineSpec(BasicParametersMixin, PrestoBaseEngineSpec):
         # can't change it mid-copy. Plain containers are copied so the worker
         # can't mutate the request's dicts, lists and sets in place; other
         # values (``g.user`` and other session-bound models) stay shared.
-        g_values = {key: _copy_containers(value) for key, value in g.__dict__.items()}
+        g_values = _copy_containers(g.__dict__, {})
 
         @copy_current_request_context
         def _execute(
