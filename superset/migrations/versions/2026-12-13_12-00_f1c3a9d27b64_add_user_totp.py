@@ -17,7 +17,7 @@
 """Add the user_totp table for the built-in TOTP second factor.
 
 Revision ID: f1c3a9d27b64
-Revises: 9aa4bdb1ec05
+Revises: 2b6281b2a760
 Create Date: 2026-12-13 12:00:00.000000
 
 """
@@ -29,7 +29,7 @@ from superset.migrations.shared.utils import create_table, drop_table
 
 # revision identifiers, used by Alembic.
 revision = "f1c3a9d27b64"
-down_revision = "9aa4bdb1ec05"
+down_revision = "2b6281b2a760"
 
 TABLE_NAME = "user_totp"
 
