@@ -100,6 +100,7 @@ def test_archived_view_message_requires_chart_access(
     mocker.patch.object(
         security_manager, "can_access_all_datasources", return_value=allowed
     )
+    mocker.patch.object(security_manager, "can_view_all_charts", return_value=allowed)
     mocker.patch.object(security_manager, "user_view_menu_names", return_value=set())
     mocker.patch.object(
         security_manager, "get_accessible_databases", return_value=set()
