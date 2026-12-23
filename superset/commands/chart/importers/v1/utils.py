@@ -25,7 +25,7 @@ import yaml
 
 from superset import db, security_manager
 from superset.commands.chart.query_context_builder import (
-    bind_slice_id,
+    bind_slice_id_to_stored_context,
     build_query_context_config,
 )
 from superset.commands.exceptions import ForbiddenError
@@ -258,15 +258,7 @@ def _bind_synthesized_slice_id(chart: Slice) -> None:
     ``QueryContextFactory`` resolves THIS chart at read time (#33615 review).
     Only called for contexts this importer synthesized.
     """
-    raw = chart.query_context
-    if not raw:
-        return
-    try:
-        context = json.loads(raw)
-    except (json.JSONDecodeError, TypeError):
-        return
-    if isinstance(context, dict):
-        chart.query_context = json.dumps(bind_slice_id(context, chart.id))
+    chart.query_context = bind_slice_id_to_stored_context(chart.query_context, chart.id)
 
 
 def import_chart(

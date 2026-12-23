@@ -24,27 +24,23 @@ assists people when migrating to a new version.
 
 ## Next
 
+- [47805](https://github.com/apache/superset/pull/47805): **Breaking:** an
+  overwrite import that changes a database's OAuth2 endpoints (authorization
+  request, token request or redirect URI) while leaving the client secret
+  masked is now refused, the same way an edit through the database API is. In
+  the import dialog the client secret is asked for instead. CLI and API imports
+  need a bundle that supplies the client secret again.
 - [47805](https://github.com/apache/superset/pull/47805): An overwrite import
-  that changes a database's OAuth2 endpoints (authorization request, token
-  request or redirect URI) while leaving the client secret masked is now
-  refused, the same way an edit through the database API is. In the import
-  dialog the client secret is asked for instead. CLI and API imports need a
-  bundle that supplies the client secret again.
-- The `AG_GRID_TABLE_ENABLED` feature flag is now on by default, so the
-  Table V2 (AG Grid) chart shows up in the chart picker next to the
-  existing Table chart. Existing charts aren't changed, and the legacy
-  Table chart stays available. To hide Table V2 again, set
-  `FEATURE_FLAGS = {"AG_GRID_TABLE_ENABLED": False}` in `superset_config.py`.
-  Turning the flag off also unregisters the chart, so saved Table V2 charts
-  stop rendering. `superset migrate-viz downgrade --viz_type table` restores
-  charts that were converted with `migrate-viz upgrade`, but charts created as
-  Table V2 have no backup and can't be converted back that way.
-  Importing a `table` chart (a dashboard or chart bundle, or
-  `superset load-examples`) now keeps it a `table` chart whatever the flag is
-  set to. Before, deployments that had turned the flag on got imported `table`
-  charts converted to Table V2. Moving `table` charts over is opt-in, with
-  `superset migrate-viz upgrade --viz_type table`. The legacy Table chart
-  is planned for removal in the next major release (SIP-123).
+  that changes a database's connection (the SQLAlchemy URI or engine
+  parameters) without Secure Extra in the file is now refused when the stored
+  connection has Secure Extra secrets, the same way an edit through the
+  database API is. Include the Secure Extra for the new connection in the
+  bundle, or update the connection first.
+- [48287](https://github.com/apache/superset/pull/48287): An overwrite import
+  that changes only a database's engine parameters (`engine_params` in `extra`,
+  for example `pool_size` or a timeout) with no database password supplied is
+  now refused, as one that changes the SQLAlchemy URI already was. Supply the
+  password with the import, or update the connection first.
 - [48425](https://github.com/apache/superset/pull/48425): **Breaking:** when
   Superset builds a chart's query on the server from saved form data (the MCP
   chart tools, the dashboard Excel export, and the query context generated for
@@ -103,6 +99,21 @@ assists people when migrating to a new version.
   kept groups rather than the whole dataset, as in 6.1.0. This applies to engines
   with native `GROUPING SETS` support and no explicit series limit; the per-level
   fallback used by other engines is unchanged for now.
+- The `AG_GRID_TABLE_ENABLED` feature flag is now on by default, so the
+  Table V2 (AG Grid) chart shows up in the chart picker next to the
+  existing Table chart. Existing charts aren't changed, and the legacy
+  Table chart stays available. To hide Table V2 again, set
+  `FEATURE_FLAGS = {"AG_GRID_TABLE_ENABLED": False}` in `superset_config.py`.
+  Turning the flag off also unregisters the chart, so saved Table V2 charts
+  stop rendering. `superset migrate-viz downgrade --viz_type table` restores
+  charts that were converted with `migrate-viz upgrade`, but charts created as
+  Table V2 have no backup and can't be converted back that way.
+  Importing a `table` chart (a dashboard or chart bundle, or
+  `superset load-examples`) now keeps it a `table` chart whatever the flag is
+  set to. Before, deployments that had turned the flag on got imported `table`
+  charts converted to Table V2. Moving `table` charts over is opt-in, with
+  `superset migrate-viz upgrade --viz_type table`. The legacy Table chart
+  is planned for removal in the next major release (SIP-123).
 - `PUT /api/v1/tag/<pk>` (and the Edit Tag modal, which calls it) now follows
   the same rules as tag deletion for a tag's name and description. Only an
   admin or the user who created a custom tag can change them: anyone else
@@ -256,10 +267,10 @@ assists people when migrating to a new version.
 - Changing a chart's datasource with `PUT /api/v1/chart/<id>` without supplying
   `query_context` clears its saved query context. Send a context for the new
   datasource in the same request, or re-save the chart in Explore before using
-  saved chart-data requests or reports. A `PUT` that sets `query_context`,
-  `datasource_id` or `datasource_type` is rejected with "Chart changed; reload
-  before retrying." if another request changed the chart's datasource after it
-  was validated. Reload the chart before retrying the save.
+  saved chart-data requests or reports. A `PUT` that includes `query_context`,
+  `datasource_id` or `datasource_type` is rejected (422) with "Chart changed;
+  reload before retrying." if another request changed the chart's datasource
+  after it was validated. Reload the chart before retrying the save.
 
 - `PUT /api/v1/chart/<id>` now rejects (422) a `query_context` whose
   `datasource` does not match the chart's datasource, or the datasource the same
