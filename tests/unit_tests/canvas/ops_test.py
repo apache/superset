@@ -614,6 +614,38 @@ def test_a_bar_that_stacks_its_filters_holds_them_one_row_each() -> None:
         )
 
 
+def test_a_bar_that_stacks_its_filters_grows_none_on_a_drop_or_a_tidy() -> None:
+    # Dropped beside a one-row filter, or evened out by a tidy, a filter grows
+    # to its row's height, clamped to its row limits. In a vertical bar none
+    # apply, so it stays one row rather than taking the two a canvas row needs.
+    rules = stacking_widget_types()
+    half = {"col": 1, "row": 1, "colSpan": 12, "rowSpan": 1}
+    doc = normalize_definition(
+        canvas(
+            {
+                "down": filter_bar("vertical", ["g", "f"]),
+                "g": node("filter-1", layout=half),
+                "f": node("filter-2", layout={**half, "row": 2}),
+            },
+            children=["down"],
+        ),
+        rules,
+        FakeResolver(),
+    )
+
+    def applied(op: dict[str, Any]) -> dict[str, Any]:
+        result, _ = apply_operations(
+            doc, ops(op), widget_types=rules, resolver=FakeResolver()
+        )
+        return result["nodes"]
+
+    dropped = applied({"op": "place", "id": "f", "layout": {**half, "col": 13}})
+    tidied = applied({"op": "tidy", "parent": "down"})
+
+    assert dropped["f"]["layout"] == {**half, "col": 13}
+    assert [tidied[child]["layout"]["rowSpan"] for child in ("g", "f")] == [1, 1]
+
+
 def test_move_puts_a_node_at_the_index_it_was_given_and_leaves_it_there() -> None:
     """
     The half of a drag between grids the client cannot see.
