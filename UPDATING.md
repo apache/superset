@@ -355,11 +355,7 @@ assists people when migrating to a new version.
   on every engine, including partition-filter mirroring; date-only string
   columns round except on SQLite and D1, where the engine's own literal
   takes precedence and such a column is not treated as a calendar date.
-  Coarser formats compare at their own resolution: a month-only format
-  such as `%Y-%m` rounds bounds outward to whole months and a year-only
-  format such as `%Y` to whole years, so an end bound at midnight on the
-  last day of a month or year still includes that month or year, while
-  an end bound already at the next month or year stays exclusive.
+  Coarser formats such as `%Y-%m` still compare at their own resolution.
   In the Jinja `get_time_filter` macro this applies where the bounds
   render as date-typed literals — a `DATE` column or
   `target_type="DATE"` — and without `strftime`, compare `from_expr` with
@@ -372,11 +368,10 @@ assists people when migrating to a new version.
   day it touches, adjacent time-comparison periods whose bounds carry a
   time of day can share the boundary day. Oracle `DATE` columns store a
   time of day, but Superset renders their literals as whole days, so they
-  round outward like other `DATE` columns. Bounds already at a period
-  start are unchanged — including on date-only string columns whose
-  dataset timezone or Hour Offset shifts them off that start, which
-  render exactly as before — so date-picker and "today"-anchored ranges
-  behave exactly as before.
+  round outward like other `DATE` columns. Midnight bounds are unchanged —
+  including on date-only string columns whose dataset timezone or Hour
+  Offset shifts them off midnight, which render exactly as before — so
+  date-picker and "today"-anchored ranges behave exactly as before.
 - MCP `get_dashboard_layout` chart positions include `component_id` for moves.
   Optional chart-position and component-placement fields with no value are
   omitted rather than serialized as null. Opt-in component text and

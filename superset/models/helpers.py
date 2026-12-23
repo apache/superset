@@ -211,9 +211,6 @@ from superset.utils.date_parser import (
     TimeDeltaAmbiguousError,
 )
 from superset.utils.dates import (
-    bound_is_period_aligned,
-    CalendarDateResolution,
-    date_only_format_resolution,
     datetime_to_epoch,
     get_zone,
     has_time_of_day,
@@ -6528,19 +6525,14 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
         }
 
         if LiteralResolution.DAY in resolutions:
-            # The predicate compares whole calendar periods, so its lower
-            # bound is the start of that period and its upper bound admits
-            # the whole of the period before. Anything finer excludes rows
-            # it keeps. Both adjusted bounds round here, through the same
-            # helper `get_time_filter` uses: the filter itself rounds only
-            # bounds that sat inside a period before adjustment, so
-            # rounding both keeps the mirror at least as wide as the
-            # predicate.
-            start_dttm, end_dttm = round_date_bounds_outward(
-                start_dttm,
-                end_dttm,
-                resolution=self.calendar_date_resolution(col) or "day",
-            )
+            # The predicate compares whole days, so its lower bound is the
+            # start of that day and its upper bound admits the whole of the
+            # day before. Anything finer excludes rows it keeps. Both
+            # adjusted bounds round here, through the same helper
+            # `get_time_filter` uses: the filter itself rounds only bounds
+            # that carried a time of day before adjustment, so rounding both
+            # keeps the mirror at least as wide as the predicate.
+            start_dttm, end_dttm = round_date_bounds_outward(start_dttm, end_dttm)
         elif LiteralResolution.SECOND in resolutions:
             if start_dttm is not None:
                 start_dttm = start_dttm.replace(microsecond=0)
@@ -7136,39 +7128,25 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
         self, time_col: Optional["TableColumn"], *, target_type: str | None = None
     ) -> bool:
         """Match calendar semantics to the representation used by SQL literals."""
-        return (
-            self.calendar_date_resolution(time_col, target_type=target_type) is not None
-        )
-
-    def calendar_date_resolution(
-        self, time_col: Optional["TableColumn"], *, target_type: str | None = None
-    ) -> CalendarDateResolution | None:
-        """The calendar period the column's literals compare at, if any.
-
-        A native ``DATE`` column compares whole days. A string column in a
-        date-only format compares at that format's period, so a month-only
-        format such as ``%Y-%m`` compares whole months and a year-only
-        format whole years.
-        """
         column_type = target_type or (time_col.type if time_col is not None else None)
         if column_type:
             sqla_type = self.db_engine_spec.get_sqla_column_type(column_type)
             if isinstance(sqla_type, sa.Date) and not isinstance(
                 sqla_type, sa.DateTime
             ):
-                return "day"
+                return True
             # Native datetime conversion takes precedence over a string format,
             # just as it does in dttm_sql_literal.
             if self.db_engine_spec.convert_dttm(
                 column_type, datetime(2000, 1, 1), db_extra=self.db_extra
             ):
-                return None
+                return False
         if time_col is None:
-            return None
+            return False
         fmt = time_col.python_date_format or (self.db_extra or {}).get(
             "python_date_format_by_column_name", {}
         ).get(time_col.column_name)
-        return date_only_format_resolution(fmt)
+        return is_date_only_format(fmt)
 
     def adjust_time_bounds(
         self,
@@ -7267,29 +7245,23 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
             )
         )
 
-        # Read before adjustment: whether each bound sat inside a calendar
-        # period decides rounding below, and the dataset timezone or Hour
-        # Offset can move a period-aligned bound off its start in between.
-        resolution = self.calendar_date_resolution(time_col)
-        start_inside_period = resolution is not None and not bound_is_period_aligned(
-            start_dttm, resolution
-        )
-        end_inside_period = resolution is not None and not bound_is_period_aligned(
-            end_dttm, resolution
-        )
+        # Read before adjustment: whether each bound carried a time of day
+        # decides rounding below, and the dataset timezone or Hour Offset
+        # can move a midnight bound off midnight in between.
+        start_had_time = has_time_of_day(start_dttm)
+        end_had_time = has_time_of_day(end_dttm)
         start_dttm, end_dttm = self.adjust_time_bounds(start_dttm, end_dttm, time_col)
 
-        if resolution is not None:
-            # Calendar-date columns hold whole periods, so round here, where
-            # each bound's direction is known. Only bounds that sat inside a
-            # period before adjust_time_bounds round, so a period-aligned
-            # bound the dataset shift moved renders as it did before.
+        if self.is_calendar_date_column(time_col):
+            # Calendar-date columns hold whole days, so round here, where each
+            # bound's direction is known. Only bounds that carried a time of
+            # day before adjust_time_bounds round, so a midnight bound the
+            # dataset shift moved renders as it did before.
             start_dttm, end_dttm = round_date_bounds_outward(
                 start_dttm,
                 end_dttm,
-                round_start=start_inside_period,
-                round_end=end_inside_period,
-                resolution=resolution,
+                round_start=start_had_time,
+                round_end=end_had_time,
             )
 
         literal = self.dttm_sql_literal
