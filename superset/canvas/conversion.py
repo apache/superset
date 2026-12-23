@@ -31,7 +31,8 @@ content, so most of a dashboard maps one to one:
   ``HEADER`` and ``DIVIDER`` become ``markdown``;
 - native filters become filter widgets in a ``filter.bar`` at the top, their
   scope ``auto`` when it was the whole dashboard and an explicit list otherwise;
-- cross-filter scopes and page settings map to canvas scopes and settings.
+- page settings map to canvas settings. No canvas widget emits cross-filters,
+  so a dashboard with cross-filtering on gets one report entry for it.
 
 Anything a canvas doesn't model is listed in the conversion report rather
 than blocking the conversion, so the result is reviewed, not guessed at.
@@ -730,25 +731,18 @@ class _Converter:
                 self.set_scope("filter", node_id, targets)
 
     def cross_filter_scopes(self) -> None:
-        configured = self.metadata.get("chart_configuration")
-        configured = configured if isinstance(configured, dict) else {}
-        global_scope = (self.metadata.get("global_chart_configuration") or {}).get(
-            "scope"
-        )
-        for chart_id in self.result.chart_nodes:
-            entry = configured.get(str(chart_id)) or configured.get(chart_id) or {}
-            scope = (entry.get("crossFilters") or {}).get("scope", "global")
-            if scope == "global":
-                scope = global_scope
-            # No canvas widget emits cross-filters, so a narrowed scope has no
-            # node to hold it; a set_scope on a chart would fail validation.
-            if self.charts_in_scope(scope) is not None:
-                self.report(
-                    "unsupported_setting",
-                    f"Chart {chart_id}'s cross-filter scope has no canvas "
-                    "equivalent: canvas charts don't emit cross-filters.",
-                    "chart_configuration",
-                )
+        # No canvas widget emits cross-filters, so cross-filtering is lost
+        # whatever its scope, the dashboard-wide default included. A dashboard
+        # leaves the key out when it is on.
+        if self.metadata.get("cross_filters_enabled") is False:
+            return
+        if self.result.chart_nodes:
+            self.report(
+                "unsupported_setting",
+                "Cross-filtering has no canvas equivalent: clicking a chart "
+                "on the canvas does not filter the others.",
+                "cross_filters_enabled",
+            )
 
     # -- settings ---------------------------------------------------------
 
