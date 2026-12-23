@@ -19,15 +19,18 @@
 import { act } from 'react';
 import fetchMock from 'fetch-mock';
 import {
+  createStore,
   fireEvent,
   render,
   screen,
   waitFor,
 } from 'spec/helpers/testing-library';
+import reducerIndex from 'spec/helpers/reducerIndex';
 import { useDraftHistory } from './useDraftHistory';
 
 const undoEndpoint = 'glob:*/api/v1/canvas/draft/undo';
 const redoEndpoint = 'glob:*/api/v1/canvas/draft/redo';
+const rebaseEndpoint = 'glob:*/api/v1/canvas/draft/rebase';
 
 beforeEach(() => {
   fetchMock.removeRoutes();
@@ -55,6 +58,9 @@ function Harness({
       </button>
       <button type="button" onClick={history.redo} disabled={!history.canRedo}>
         Redo
+      </button>
+      <button type="button" onClick={history.rebase}>
+        Rebase
       </button>
     </>
   );
@@ -362,4 +368,70 @@ test('a step asked for while the last one settles is not sent', async () => {
   await settle();
 
   expect(fetchMock.callHistory.calls()).toHaveLength(1);
+});
+
+const toastTexts = (store: ReturnType<typeof createStore>) =>
+  (
+    store.getState() as unknown as { messageToasts: { text: string }[] }
+  ).messageToasts.map(toast => toast.text);
+
+const renderWithStore = () => {
+  const reload = jest.fn();
+  const store = createStore({}, reducerIndex);
+  render(<Harness revision={3} fetched={{ canUndo: true }} reload={reload} />, {
+    store,
+  });
+  return { reload, store };
+};
+
+test('rebasing names the draft revision and says what it left out', async () => {
+  fetchMock.post(rebaseEndpoint, {
+    result: {
+      revision: 4,
+      canUndo: true,
+      canRedo: false,
+      dropped: [
+        { op: 'place', nodeId: 'b', title: 'Revenue', reason: 'unknown node' },
+      ],
+    },
+  });
+  const { reload, store } = renderWithStore();
+
+  fireEvent.click(screen.getByRole('button', { name: 'Rebase' }));
+
+  await waitFor(() => expect(reload).toHaveBeenCalled());
+  const [call] = fetchMock.callHistory.calls();
+  expect(JSON.parse(call.options.body as string)).toEqual({ revision: 3 });
+  expect(
+    (call.options.headers as Record<string, string>)['x-canvas-draft'],
+  ).toBe('tok-123');
+  const texts = toastTexts(store);
+  expect(texts).toHaveLength(2);
+  expect(texts).toEqual(
+    expect.arrayContaining([
+      expect.stringContaining('reapplied to the latest version'),
+      expect.stringContaining('left out: Revenue'),
+    ]),
+  );
+});
+
+test('an undo refused because the canvas moved on rebases the draft', async () => {
+  fetchMock.post(undoEndpoint, {
+    status: 409,
+    body: { message: 'The canvas changed', canvasChanged: true },
+  });
+  fetchMock.post(rebaseEndpoint, {
+    result: { revision: 4, canUndo: true, canRedo: false, dropped: [] },
+  });
+  const { reload, store } = renderWithStore();
+
+  fireEvent.click(undo());
+
+  await waitFor(() =>
+    expect(fetchMock.callHistory.calls(rebaseEndpoint)).toHaveLength(1),
+  );
+  await waitFor(() => expect(reload).toHaveBeenCalled());
+  const texts = toastTexts(store);
+  expect(texts).toHaveLength(1);
+  expect(texts[0]).toContain('reapplied to the latest version');
 });

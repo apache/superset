@@ -19,7 +19,8 @@
 
 from __future__ import annotations
 
-from unittest.mock import MagicMock
+from collections.abc import Iterator
+from unittest.mock import MagicMock, patch
 
 import pytest
 from flask import Flask, g
@@ -38,6 +39,14 @@ def app() -> Flask:
     flask_app.config["EXTENSIONS_EPHEMERAL_STORAGE"] = {}
     flask_app.config["EXTENSIONS_PERSISTENT_STORAGE"] = {}
     return flask_app
+
+
+@pytest.fixture(autouse=True)
+def ephemeral_shared_lock() -> Iterator[MagicMock]:
+    """Shared Tier 2 writes take a `DistributedLock`, which needs a lock
+    backend; these tests replace it with a no-op they can inspect."""
+    with patch("superset.extensions.storage.ephemeral_dao.DistributedLock") as mock:
+        yield mock
 
 
 def create_manifest(publisher: str = "test-org", name: str = "test-ext") -> Manifest:

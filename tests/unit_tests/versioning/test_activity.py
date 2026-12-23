@@ -39,6 +39,7 @@ from uuid import uuid4
 
 import pytest
 import sqlalchemy as sa
+from flask import Response
 from flask_appbuilder import Model
 from pytest_mock import MockerFixture
 
@@ -1393,8 +1394,8 @@ def test_record_matches_searches_author_name() -> None:
 def test_record_matches_author_partial_and_missing_name() -> None:
     """A user with only one name part still matches on it, and a record
     whose author is redacted/absent (``changed_by`` is None — the
-    tombstoned-related-entity security contract) contributes no author
-    text and is not matchable by author."""
+    tombstoned-related-entity security contract) is not matchable by the
+    hidden name, only by the label it is shown with."""
     from superset.versioning.activity.orchestrator import _record_matches
 
     first_only = {
@@ -1412,13 +1413,60 @@ def test_record_matches_author_partial_and_missing_name() -> None:
     assert not _record_matches(redacted, "ada")
 
     # A present DTO with both name parts null (a user row with no names) is
-    # distinct from redaction: it yields an empty author name and is likewise
-    # unsearchable by author, without matching on the literal 'None'.
+    # distinct from redaction: it is shown as "Unknown user" and never
+    # matches on the literal 'None'.
     nameless = {
         **first_only,
         "changed_by": {"id": 3, "first_name": None, "last_name": None},
     }
     assert not _record_matches(nameless, "none")
+
+
+def test_record_matches_the_author_labels_the_panel_shows() -> None:
+    """A change with no author is shown as "System", and one by a user with
+    no name as "Unknown user"; searching either label finds it. A redacted
+    author still matches only the label, never the hidden name."""
+    from superset.versioning.activity.orchestrator import _record_matches
+
+    named: dict[str, Any] = {
+        "summary": "",
+        "entity_name": "",
+        "kind": "field",
+        "path": [],
+        "from_value": None,
+        "to_value": None,
+        "changed_by": {"id": 2, "first_name": "Ada", "last_name": "Lovelace"},
+    }
+    no_author: dict[str, Any] = {**named, "changed_by": None}
+    nameless: dict[str, Any] = {
+        **named,
+        "changed_by": {"id": 3, "first_name": None, "last_name": ""},
+    }
+
+    assert _record_matches(no_author, "system")
+    assert _record_matches(nameless, "Unknown user")
+    assert _record_matches(nameless, "unknown")
+    assert not _record_matches(no_author, "unknown user")
+    assert not _record_matches(nameless, "system")
+    assert not _record_matches(no_author, "ada")
+    assert _record_matches(named, "lovelace")
+    assert not _record_matches(named, "system")
+    assert not _record_matches(named, "unknown user")
+
+
+def test_record_matches_the_translated_author_label() -> None:
+    """The labels are matched as translated for the user, as the panel
+    shows them, not as their English source text."""
+    from superset.versioning.activity.orchestrator import _record_matches
+
+    translated: dict[str, str] = {"System": "Système"}
+    record: dict[str, Any] = {"kind": "field", "changed_by": None}
+    with patch(
+        "superset.versioning.activity.orchestrator._",
+        side_effect=lambda text: translated.get(text, text),
+    ):
+        assert _record_matches(record, "système")
+        assert not _record_matches(record, "system")
 
 
 def test_build_summary_meta_headline_branches() -> None:
@@ -1639,3 +1687,73 @@ def test_batch_chart_impacts_stays_under_sqlite_bind_floor(app_context: None) ->
         )
         n_binds = len(compiled.params)
         assert n_binds < 999, f"statement binds {n_binds} params (SQLite floor 999)"
+
+
+def test_activity_etag_is_read_before_the_records(
+    mocker: MockerFixture,
+) -> None:
+    """The ``ETag`` names the live version as of *before* the records were read.
+
+    The history panel replays it as ``If-Match`` on restore. If a save commits
+    between the record read and the validator read, the panel would show
+    version N with N+1's validator, and a restore would overwrite the save
+    nobody saw. Reading the validator first turns that skew into a spurious
+    412 instead.
+    """
+    api: MagicMock = MagicMock()
+    api.response.side_effect = lambda status, **body: Response(status=status)
+    model_cls: MagicMock = MagicMock()
+    entity: SimpleNamespace = SimpleNamespace(id=17, uuid=uuid4())
+    before_save, after_save = uuid4(), uuid4()
+    live: dict[str, Any] = {"version": before_save}
+    mocker.patch.object(
+        orchestrator,
+        "resolve_endpoint_path_entity",
+        return_value=(entity, entity.uuid),
+    )
+    mocker.patch(
+        "superset.daos.version.VersionDAO.current_live_version_uuid",
+        side_effect=lambda *_args, **_kwargs: live["version"],
+    )
+
+    def get_activity_while_a_save_commits(*_args: Any, **_kwargs: Any) -> Any:
+        live["version"] = after_save
+        return [], 0, False
+
+    mocker.patch.object(
+        orchestrator, "get_activity", side_effect=get_activity_while_a_save_commits
+    )
+
+    response = orchestrator.activity_endpoint(
+        api, model_cls, str(entity.uuid), {"include": "self"}
+    )
+
+    assert response.status_code == 200
+    assert response.headers["ETag"] == f'"{before_save}"'
+
+
+def test_activity_response_has_no_etag_without_version_rows(
+    mocker: MockerFixture,
+) -> None:
+    """No live version (capture off, or nothing saved yet) means no validator,
+    so the panel restores unconditionally, as before ``If-Match`` existed."""
+    api: MagicMock = MagicMock()
+    api.response.side_effect = lambda status, **body: Response(status=status)
+    entity: SimpleNamespace = SimpleNamespace(id=17, uuid=uuid4())
+    mocker.patch.object(
+        orchestrator,
+        "resolve_endpoint_path_entity",
+        return_value=(entity, entity.uuid),
+    )
+    mocker.patch(
+        "superset.daos.version.VersionDAO.current_live_version_uuid",
+        return_value=None,
+    )
+    mocker.patch.object(orchestrator, "get_activity", return_value=([], 0, False))
+
+    response = orchestrator.activity_endpoint(
+        api, MagicMock(), str(entity.uuid), {"include": "self"}
+    )
+
+    assert response.status_code == 200
+    assert "ETag" not in response.headers

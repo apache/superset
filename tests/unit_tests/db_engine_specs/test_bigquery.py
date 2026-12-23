@@ -1191,6 +1191,226 @@ def test_fetch_data_keeps_memory_cap_outside_download_scope(
     assert flask_g.bq_memory_limited is True
 
 
+def _storage_batches() -> list[Any]:
+    """Two Storage API record batches with nulls and nested values."""
+    import pyarrow as pa
+
+    schema = pa.schema(
+        [
+            ("n", pa.int64()),
+            ("label", pa.string()),
+            ("ts", pa.timestamp("us", tz="UTC")),
+            ("tags", pa.list_(pa.string())),
+        ]
+    )
+    return [
+        pa.RecordBatch.from_pylist(
+            [
+                {
+                    "n": i,
+                    "label": None if i % 3 == 0 else f"v{i}",
+                    "ts": datetime(2024, 1, 1, 0, 0, i % 60),
+                    "tags": [f"t{i}"] if i % 2 else None,
+                }
+                for i in range(start, start + 5)
+            ],
+            schema=schema,
+        )
+        for start in (0, 5)
+    ]
+
+
+def _storage_cursor(
+    mocker: MockerFixture,
+    batches: list[Any],
+    *,
+    bqstorage_client: Any = None,
+    uses_storage: bool = True,
+    billing_project: str = "my-project",
+) -> tuple[Any, list[tuple[Any, ...]]]:
+    """
+    A BigQuery DB-API cursor over ``batches`` read from the Storage API, and
+    the rows the DB-API itself returns for them.
+    """
+    from google.cloud.bigquery.dbapi import _helpers as dbapi_helpers, Cursor
+
+    def storage_rows() -> Any:
+        # bigquery_storage_v1.reader._ArrowStreamParser.to_rows
+        for batch in batches:
+            for row in zip(*batch.columns, strict=True):
+                yield dict(zip(batch.schema.names, row, strict=True))
+
+    dbapi_rows = [
+        row.values() for row in dbapi_helpers.to_bq_table_rows(storage_rows())
+    ]
+    connection = SimpleNamespace(
+        _client=None,
+        _bqstorage_client=bqstorage_client
+        if bqstorage_client is not None
+        else mock.sentinel.bqstorage_client,
+    )
+    cursor = Cursor(connection)
+    cursor.description = [
+        (name, "STRING", None, None, None, None, True)
+        for name in batches[0].schema.names
+    ]
+    query_rows = mock.MagicMock()
+    query_rows._should_use_bqstorage.return_value = uses_storage
+    query_rows._table.project = "my-project"
+    query_rows._billing_project = billing_project
+    query_rows.to_arrow_iterable.return_value = iter(batches)
+    cursor._query_rows = query_rows
+
+    # What ``Cursor.fetchall`` returns when it reads these batches itself.
+    mocker.patch.object(
+        Cursor,
+        "fetchall",
+        autospec=True,
+        side_effect=lambda _cursor: list(
+            dbapi_helpers.to_bq_table_rows(storage_rows())
+        ),
+    )
+    return cursor, dbapi_rows
+
+
+def test_download_fetch_reads_storage_batches_by_column(
+    mocker: MockerFixture,
+) -> None:
+    """
+    A download reads the Storage API record batches a column at a time instead
+    of converting every cell through the DB-API, and returns the same rows.
+    """
+    from google.cloud.bigquery.dbapi import Cursor
+
+    from superset.db_engine_specs.bigquery import BigQueryEngineSpec
+    from superset.utils.fetch_memory_cap import fetch_memory_cap_disabled
+
+    flask_g, _ = _patch_bq_fetch_deps(mocker, max_mb=200)
+    cursor, dbapi_rows = _storage_cursor(mocker, _storage_batches())
+
+    with fetch_memory_cap_disabled():
+        result = BigQueryEngineSpec.fetch_data(cursor, limit=100)
+
+    assert result == dbapi_rows
+    assert [type(value) for value in result[1]] == [
+        type(value) for value in dbapi_rows[1]
+    ]
+    Cursor.fetchall.assert_not_called()
+    cursor._query_rows.to_arrow_iterable.assert_called_once_with(
+        bqstorage_client=mock.sentinel.bqstorage_client, max_stream_count=1
+    )
+    # The rows are consumed, as after ``fetchall``.
+    assert cursor.fetchmany(10) == []
+    assert flask_g.bq_memory_limited is False
+    assert flask_g.bq_memory_limited_row_count == 10
+
+
+def test_download_fetch_storage_batches_honor_fetch_many_limit(
+    mocker: MockerFixture,
+) -> None:
+    """The column read keeps ``BaseEngineSpec.fetch_data``'s row limit."""
+    from superset.db_engine_specs.base import LimitMethod
+    from superset.db_engine_specs.bigquery import BigQueryEngineSpec
+    from superset.utils.fetch_memory_cap import fetch_memory_cap_disabled
+
+    _patch_bq_fetch_deps(mocker, max_mb=200)
+    mocker.patch.object(BigQueryEngineSpec, "limit_method", LimitMethod.FETCH_MANY)
+    cursor, dbapi_rows = _storage_cursor(mocker, _storage_batches())
+
+    with fetch_memory_cap_disabled():
+        result = BigQueryEngineSpec.fetch_data(cursor, limit=7)
+
+    assert result == dbapi_rows[:7]
+
+
+def test_download_fetch_without_storage_read_uses_dbapi(
+    mocker: MockerFixture,
+) -> None:
+    """
+    A result the DB-API would page through the REST API (small or cached
+    results) keeps the DB-API fetch, whose value conversion differs.
+    """
+    from google.cloud.bigquery.dbapi import Cursor
+
+    from superset.db_engine_specs.bigquery import BigQueryEngineSpec
+    from superset.utils.fetch_memory_cap import fetch_memory_cap_disabled
+
+    _patch_bq_fetch_deps(mocker, max_mb=200)
+    cursor, dbapi_rows = _storage_cursor(mocker, _storage_batches(), uses_storage=False)
+
+    with fetch_memory_cap_disabled():
+        result = BigQueryEngineSpec.fetch_data(cursor)
+
+    assert result == dbapi_rows
+    Cursor.fetchall.assert_called_once()
+    cursor._query_rows.to_arrow_iterable.assert_not_called()
+
+
+def test_download_fetch_result_in_other_project_uses_dbapi(
+    mocker: MockerFixture,
+) -> None:
+    """
+    A result table outside the client's project keeps the DB-API read, whose
+    read session is opened in the table's project.
+    """
+    from google.cloud.bigquery.dbapi import Cursor
+
+    from superset.db_engine_specs.bigquery import BigQueryEngineSpec
+    from superset.utils.fetch_memory_cap import fetch_memory_cap_disabled
+
+    _patch_bq_fetch_deps(mocker, max_mb=200)
+    cursor, dbapi_rows = _storage_cursor(
+        mocker, _storage_batches(), billing_project="other-project"
+    )
+
+    with fetch_memory_cap_disabled():
+        result = BigQueryEngineSpec.fetch_data(cursor)
+
+    assert result == dbapi_rows
+    Cursor.fetchall.assert_called_once()
+    cursor._query_rows.to_arrow_iterable.assert_not_called()
+
+
+def test_download_fetch_after_fetching_started_uses_dbapi(
+    mocker: MockerFixture,
+) -> None:
+    """Rows the DB-API already started reading are not read a second time."""
+    from google.cloud.bigquery.dbapi import Cursor
+
+    from superset.db_engine_specs.bigquery import BigQueryEngineSpec
+    from superset.utils.fetch_memory_cap import fetch_memory_cap_disabled
+
+    _patch_bq_fetch_deps(mocker, max_mb=200)
+    cursor, _ = _storage_cursor(mocker, _storage_batches())
+    cursor._query_data = iter(())
+
+    with fetch_memory_cap_disabled():
+        BigQueryEngineSpec.fetch_data(cursor)
+
+    Cursor.fetchall.assert_called_once()
+    cursor._query_rows.to_arrow_iterable.assert_not_called()
+
+
+def test_download_fetch_storage_error_is_mapped(mocker: MockerFixture) -> None:
+    """A Storage API failure surfaces like any other fetch error."""
+    from superset.db_engine_specs.bigquery import BigQueryEngineSpec
+    from superset.utils.fetch_memory_cap import fetch_memory_cap_disabled
+
+    _patch_bq_fetch_deps(mocker, max_mb=200)
+    cursor, _ = _storage_cursor(mocker, _storage_batches())
+    cursor._query_rows.to_arrow_iterable.side_effect = RuntimeError("stream reset")
+    mapped = mocker.patch.object(
+        BigQueryEngineSpec,
+        "get_dbapi_mapped_exception",
+        return_value=ValueError("mapped"),
+    )
+
+    with fetch_memory_cap_disabled(), pytest.raises(ValueError, match="mapped"):
+        BigQueryEngineSpec.fetch_data(cursor)
+
+    assert str(mapped.call_args.args[0]) == "stream reset"
+
+
 @pytest.mark.parametrize("max_mb", [None, 0])
 def test_fetch_data_memory_cap_can_be_disabled(
     mocker: MockerFixture, max_mb: int | None
@@ -1883,3 +2103,255 @@ def test_get_catalog_names_forbidden_mentioning_quota_propagates(
 
     with pytest.raises(Forbidden):
         BigQueryEngineSpec.get_catalog_names(mock.MagicMock(), mock.MagicMock())
+
+
+@pytest.mark.parametrize(
+    "pdf,conversion",
+    [
+        ("epoch_s", "TIMESTAMP_SECONDS(ts)"),
+        ("epoch_ms", "TIMESTAMP_MILLIS(ts)"),
+        ("epoch_us", "TIMESTAMP_MICROS(ts)"),
+    ],
+)
+@pytest.mark.parametrize(
+    "time_grain,expected_template",
+    [
+        (
+            "PT1S",
+            "CAST(TIMESTAMP_SECONDS("
+            "UNIX_SECONDS(CAST({conversion} AS TIMESTAMP))"
+            ") AS TIMESTAMP)",
+        ),
+        (
+            "PT5M",
+            "CAST(TIMESTAMP_SECONDS("
+            "5*60 * DIV(UNIX_SECONDS(CAST({conversion} AS TIMESTAMP)), 5*60)"
+            ") AS TIMESTAMP)",
+        ),
+        ("PT1H", "TIMESTAMP_TRUNC({conversion}, HOUR)"),
+        ("P1D", "TIMESTAMP_TRUNC({conversion}, DAY)"),
+        ("P1Y", "TIMESTAMP_TRUNC({conversion}, YEAR)"),
+    ],
+)
+def test_epoch_column_time_grain_expressions(
+    pdf: str, conversion: str, time_grain: str, expected_template: str
+) -> None:
+    """
+    Epoch temporal columns are INT64 in BigQuery, but the epoch conversion
+    yields a TIMESTAMP, so grained expressions must resolve the trunc
+    function and cast type from that converted type instead of leaving
+    ``{func}``/``{type}`` placeholders in the generated SQL.
+    """
+    from superset.db_engine_specs.bigquery import BigQueryEngineSpec
+
+    col = column("ts", type_=sqltypes.BigInteger())
+    actual = BigQueryEngineSpec.get_timestamp_expr(
+        col=col, pdf=pdf, time_grain=time_grain
+    )
+    assert str(actual) == expected_template.format(conversion=conversion)
+
+
+def _bigquery_client_mock() -> mock.MagicMock:
+    """
+    A stand-in for the BigQuery client, so the real DB-API cursor can run.
+    """
+    client = mock.MagicMock()
+    rows = client.query_and_wait.return_value
+    rows.schema = None
+    rows.total_rows = 0
+    rows.num_dml_affected_rows = None
+    return client
+
+
+def _bigquery_engine(client: mock.MagicMock) -> Any:
+    """
+    An engine on the real dialect and DB-API, talking to a mocked client.
+    """
+    from sqlalchemy import create_engine
+
+    return create_engine(
+        "bigquery://project?user_supplied_client=True",
+        connect_args={"client": client},
+    )
+
+
+PERCENT_SQL = [
+    "SELECT '100%%'",
+    "SELECT '100%'",
+    "SELECT '%%%'",
+    "SELECT '%s', '%(value)s'",
+    "SELECT * FROM t WHERE a LIKE '%%foo%' AND MOD(b, 2) = 0",
+    "SELECT 1",
+]
+
+
+@pytest.mark.parametrize("sql", PERCENT_SQL)
+def test_execute_keeps_percent_signs(sql: str) -> None:
+    """
+    The SQL the client receives is the SQL Superset executed.
+
+    The driver's ``_format_operation`` halves ``%%`` even when ``execute`` gets
+    no parameters, so ``execute`` has to double the percent signs first. The
+    real DB-API cursor is used here, only the client is mocked.
+    """
+    from google.cloud.bigquery.dbapi import connect
+
+    from superset.db_engine_specs.bigquery import BigQueryEngineSpec
+
+    client = _bigquery_client_mock()
+    cursor = connect(client=client).cursor()
+    database = mock.MagicMock()
+
+    BigQueryEngineSpec.execute(cursor, sql, database)
+
+    assert client.query_and_wait.call_args.args[0] == sql
+
+
+def test_execute_with_cursor_keeps_percent_signs(mocker: MockerFixture) -> None:
+    """
+    SQL Lab reaches the cursor through ``execute_with_cursor``.
+    """
+    from google.cloud.bigquery.dbapi import connect
+
+    from superset.db_engine_specs.bigquery import BigQueryEngineSpec
+
+    mocker.patch("superset.db_engine_specs.base.db")
+    client = _bigquery_client_mock()
+    cursor = connect(client=client).cursor()
+    query = mock.MagicMock()
+
+    BigQueryEngineSpec.execute_with_cursor(cursor, "SELECT '100%%'", query)
+
+    assert client.query_and_wait.call_args.args[0] == "SELECT '100%%'"
+
+
+def test_compiled_query_keeps_percent_signs(mocker: MockerFixture) -> None:
+    """
+    A chart query keeps its percent signs from compilation to the client.
+
+    ``compile_sqla_query`` halves ``%%`` when the dialect doubles percent signs,
+    so the string literal processor has to double them like the rest of the
+    compiler does.
+    """
+    from google.cloud.bigquery.dbapi import connect
+    from sqlalchemy import String, text
+
+    from superset.db_engine_specs.bigquery import BigQueryEngineSpec
+    from superset.models.core import Database
+
+    client = _bigquery_client_mock()
+    engine = _bigquery_engine(client)
+    assert engine.dialect.identifier_preparer._double_percents
+
+    database = Database(database_name="bq", sqlalchemy_uri="bigquery://project")
+    get_sqla_engine = mocker.patch.object(Database, "get_sqla_engine")
+    get_sqla_engine.return_value.__enter__.return_value = engine
+
+    query = (
+        select(column("a"))
+        .where(column("a", String) == "x%%y")
+        .where(column("b", String) == "50%")
+        .where(text("c LIKE '7%%'"))
+    )
+    sql = database.compile_sqla_query(query)
+    expected = "SELECT `a` \nWHERE `a` = 'x%%y' AND `b` = '50%' AND c LIKE '7%%'"
+    assert sql == expected
+
+    cursor = connect(client=client).cursor()
+    BigQueryEngineSpec.execute(cursor, sql, database)
+
+    assert client.query_and_wait.call_args.args[0] == expected
+
+
+def test_string_literal_percent_signs_follow_the_dialect() -> None:
+    """
+    String literals double ``%`` only when the dialect doubles percent signs.
+    """
+    safe_cls = BigQueryDialect.colspecs[sqltypes.String]
+
+    plain = BigQueryDialect()
+    assert not plain.identifier_preparer._double_percents
+    assert safe_cls().literal_processor(plain)("a%%b'c") == "'a%%b\\'c'"
+
+    doubling = _bigquery_engine(_bigquery_client_mock()).dialect
+    assert doubling.identifier_preparer._double_percents
+    assert safe_cls().literal_processor(doubling)("a%%b'c") == "'a%%%%b\\'c'"
+
+
+@pytest.mark.parametrize("sql", PERCENT_SQL)
+def test_driver_sql_without_parameters_keeps_percent_signs(sql: str) -> None:
+    """
+    The streaming export runs ``exec_driver_sql`` with ``no_parameters``.
+    """
+    import superset.db_engine_specs.bigquery  # noqa: F401
+
+    client = _bigquery_client_mock()
+    with _bigquery_engine(client).connect() as connection:
+        connection.execution_options(
+            stream_results=True, no_parameters=True
+        ).exec_driver_sql(sql)
+
+    assert client.query_and_wait.call_args.args[0] == sql
+
+
+def test_driver_sql_with_parameters_is_unchanged() -> None:
+    """
+    With parameters the driver formats the statement, as before.
+    """
+    import superset.db_engine_specs.bigquery  # noqa: F401
+
+    client = _bigquery_client_mock()
+    with _bigquery_engine(client).connect() as connection:
+        connection.execution_options(no_parameters=True).exec_driver_sql(
+            "SELECT %(value)s, '100%%'", {"value": 1}
+        )
+
+    assert client.query_and_wait.call_args.args[0] == "SELECT @`value`, '100%'"
+
+
+def test_compiled_statement_without_parameters_is_unchanged() -> None:
+    """
+    A compiled statement has its percent signs doubled by the compiler already.
+    """
+    from sqlalchemy import text
+
+    import superset.db_engine_specs.bigquery  # noqa: F401
+
+    client = _bigquery_client_mock()
+    with _bigquery_engine(client).connect() as connection:
+        connection.execution_options(no_parameters=True).execute(text("SELECT '50%'"))
+
+    assert client.query_and_wait.call_args.args[0] == "SELECT '50%'"
+
+
+def test_bytes_literal_keeps_percent_signs(mocker: MockerFixture) -> None:
+    """
+    Bytes literals reach the client as written, whichever dialect compiled them.
+    """
+    from google.cloud.bigquery.dbapi import connect
+    from sqlalchemy import LargeBinary, literal
+
+    from superset.db_engine_specs.bigquery import BigQueryEngineSpec
+    from superset.models.core import Database
+
+    client = _bigquery_client_mock()
+    engine = _bigquery_engine(client)
+    database = Database(database_name="bq", sqlalchemy_uri="bigquery://project")
+    get_sqla_engine = mocker.patch.object(Database, "get_sqla_engine")
+    get_sqla_engine.return_value.__enter__.return_value = engine
+
+    query = select(literal(b"50%", LargeBinary), literal(b"a%%b", LargeBinary))
+    expected = "SELECT b'50%' AS `anon_1`, b'a%%b' AS `anon_2`"
+
+    # The way Jinja macros and RLS predicates compile: no DB-API, no doubling.
+    plain = str(
+        query.compile(dialect=BigQueryDialect(), compile_kwargs={"literal_binds": True})
+    )
+    # The way chart queries compile: doubled, then halved.
+    compiled = database.compile_sqla_query(query)
+
+    for sql in (plain, compiled):
+        assert sql == expected
+        cursor = connect(client=client).cursor()
+        BigQueryEngineSpec.execute(cursor, sql, database)
+        assert client.query_and_wait.call_args.args[0] == expected
