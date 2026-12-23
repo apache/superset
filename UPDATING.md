@@ -24,6 +24,12 @@ assists people when migrating to a new version.
 
 ## Next
 
+- [48510](https://github.com/apache/superset/pull/48510): **Breaking:** an
+  overwrite database import refused because it changes the connection without
+  new credentials (the database password, SSH tunnel credentials or OAuth2
+  client secret) returns HTTP 400 instead of 500, as the Secure Extra refusal
+  already did. The import commands raise `ImportRefusedError`, a subclass of
+  `ImportFailedError`. What gets refused is unchanged.
 - [47805](https://github.com/apache/superset/pull/47805): **Breaking:** an
   overwrite import that changes a database's OAuth2 endpoints (authorization
   request, token request or redirect URI) while leaving the client secret
