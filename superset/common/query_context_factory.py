@@ -160,35 +160,46 @@ class QueryContextFactory:  # pylint: disable=too-few-public-methods
             if datasource_model_instance is not None
             else None
         )
+        query_objects = [
+            self._query_object_factory.create(
+                result_type,
+                datasource=datasource,
+                datasource_model_instance=cast(
+                    "BaseDatasource", datasource_model_instance
+                ),
+                force_query=force,
+                server_pagination=server_pagination,
+                preserve_null_row_limit=preserve_null_row_limit,
+                # The chart's x-axis is read from the form data; an
+                # ``x_axis`` key in a stored query dict is ignored.
+                x_axis=(form_data or {}).get("x_axis"),
+                x_axis_time_filter_declined=(form_data or {}).get(
+                    "x_axis_time_filter_declined"
+                ),
+                column_types=column_types,
+                **{
+                    key: value
+                    for key, value in query_obj.items()
+                    if key not in ("x_axis", "x_axis_time_filter_declined")
+                },
+            )
+            for query_obj in queries
+        ]
+        # Decided once for the chart: its queries share one time scope even
+        # when only some carry the base axis column.
+        chart_has_base_axis = any(
+            get_base_axis_columns(getattr(query_object, "columns", None))
+            for query_object in query_objects
+        )
         queries_ = [
             self._process_query_object(
                 datasource_model_instance,
                 form_data,
-                self._query_object_factory.create(
-                    result_type,
-                    datasource=datasource,
-                    datasource_model_instance=cast(
-                        "BaseDatasource", datasource_model_instance
-                    ),
-                    force_query=force,
-                    server_pagination=server_pagination,
-                    preserve_null_row_limit=preserve_null_row_limit,
-                    # The chart's x-axis is read from the form data; an
-                    # ``x_axis`` key in a stored query dict is ignored.
-                    x_axis=(form_data or {}).get("x_axis"),
-                    x_axis_time_filter_declined=(form_data or {}).get(
-                        "x_axis_time_filter_declined"
-                    ),
-                    column_types=column_types,
-                    **{
-                        key: value
-                        for key, value in query_obj.items()
-                        if key not in ("x_axis", "x_axis_time_filter_declined")
-                    },
-                ),
+                query_object,
                 drill_detail=drill_detail,
+                chart_has_base_axis=chart_has_base_axis,
             )
-            for query_obj in queries
+            for query_object in query_objects
         ]
         if (
             result_format in ChartDataResultFormat.table_like()
@@ -233,6 +244,7 @@ class QueryContextFactory:  # pylint: disable=too-few-public-methods
         query_object: QueryObject,
         *,
         drill_detail: bool = False,
+        chart_has_base_axis: bool | None = None,
     ) -> QueryObject:
         main_dttm_col: object = getattr(datasource, "main_dttm_col", None)
         self._apply_granularity(
@@ -244,6 +256,7 @@ class QueryContextFactory:  # pylint: disable=too-few-public-methods
             datasource,
             main_dttm_col=main_dttm_col,
             drill_detail=drill_detail,
+            chart_has_base_axis=chart_has_base_axis,
         )
         self._add_tooltip_columns(query_object, form_data)
         self._add_currency_column(query_object, form_data, datasource)
@@ -592,6 +605,7 @@ class QueryContextFactory:  # pylint: disable=too-few-public-methods
         *,
         main_dttm_col: object = FROM_DATASOURCE,
         drill_detail: bool = False,
+        chart_has_base_axis: bool | None = None,
     ) -> None:
         """Apply the time range to the chart's time columns (see ``TimeScope``).
 
@@ -602,20 +616,22 @@ class QueryContextFactory:  # pylint: disable=too-few-public-methods
         dashboard range marks the unbounded targets it fills as extra, retaining
         their provenance.
 
-        The form data ``x_axis`` scopes the range only for a query that has a
-        base axis column, as in ``get_time_range_filter``, or for Drill to
-        Detail (``drill_detail``), whose query drops the chart's columns but
-        bounds what the chart bounds. Another query without one, such as a table
-        whose form data still carries an ``x_axis`` from another chart type,
-        gets no filter on that column.
+        The form data ``x_axis`` scopes the range only for a chart with a
+        base axis column in any query (``chart_has_base_axis``), as in
+        ``get_time_range_filter``, or for Drill to Detail (``drill_detail``),
+        whose query drops the chart's columns but bounds what the chart bounds.
+        A chart without one, such as a table whose form data still carries an
+        ``x_axis`` from another chart type, gets no filter on that column.
         """
         query_object.time_range_targets = None
         if not (time_range := query_object.time_range):
             return
         form_data = form_data or {}
-        if not drill_detail and not get_base_axis_columns(
-            getattr(query_object, "columns", None)
-        ):
+        if chart_has_base_axis is None:
+            chart_has_base_axis = bool(
+                get_base_axis_columns(getattr(query_object, "columns", None))
+            )
+        if not drill_detail and not chart_has_base_axis:
             form_data = {
                 key: value
                 for key, value in form_data.items()

@@ -2369,3 +2369,48 @@ def test_query_creation_reads_the_column_metadata_as_master_does(
         )
     assert columns_read.call_count == 2
     assert main_read.call_count == 1
+
+
+def test_a_chart_scopes_every_query_by_one_base_axis_decision() -> None:
+    """A query without a base axis column takes the chart's x-axis scope.
+
+    Big Number with Trendline sends a second query with no columns; both
+    queries bound the same column.
+    """
+    time_range = "2024-01-01 : 2025-01-01"
+    with patch(
+        "superset.daos.datasource.DatasourceDAO.get_datasource",
+        return_value=_two_datetime_dataset(),
+    ):
+        context = QueryContextFactory().create(
+            datasource={"id": 1, "type": "table"},
+            queries=[
+                {
+                    "columns": [
+                        {
+                            "columnType": "BASE_AXIS",
+                            "label": "ds",
+                            "sqlExpression": "ds",
+                        }
+                    ],
+                    "metrics": ["count"],
+                    "time_range": time_range,
+                    "filters": [],
+                },
+                {
+                    "columns": [],
+                    "metrics": ["count"],
+                    "time_range": time_range,
+                    "filters": [],
+                },
+            ],
+            form_data={
+                "x_axis": "ds",
+                "extra_form_data": {"time_range": time_range},
+            },
+        )
+    bounded = [
+        {f["col"] for f in query.filter if f["op"] == "TEMPORAL_RANGE"}
+        for query in context.queries
+    ]
+    assert bounded[0] == bounded[1]

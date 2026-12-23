@@ -41,6 +41,8 @@ from superset.mcp_service.chart.schemas import (
 )
 from superset.mcp_service.dashboard.schemas import GetDashboardDataRequest
 from superset.mcp_service.dashboard_scope import (
+    _query_filter,
+    _rewrite_dataset_request,
     apply_call_dashboard_scope,
     compose_extra_form_data,
     dashboard_constraints,
@@ -2454,3 +2456,32 @@ def test_query_dataset_time_grain_allows_matching_dashboard_time_column() -> Non
         rewritten = _rewrite("query_dataset", request)
     assert rewritten.time_column == "ds"
     assert rewritten.time_grain == "P1M"
+
+
+def test_query_dataset_windows_on_several_columns_keep_the_grain_column() -> None:
+    """Windows sent as filters leave the caller's time_column for time_grain."""
+    dataset = SimpleNamespace(
+        id=3,
+        table_name="orders",
+        main_dttm_col="ds",
+        columns=[
+            SimpleNamespace(column_name="ds", is_dttm=True),
+            SimpleNamespace(column_name="ship_date", is_dttm=True),
+        ],
+    )
+    request = QueryDatasetRequest(
+        dataset_id=3,
+        metrics=["count"],
+        columns=["ship_date"],
+        time_column="ship_date",
+        time_grain="P1M",
+    )
+    constraints = DashboardConstraints(
+        clauses=(),
+        time_range="Last year",
+        time_column="ds",
+        extra_time_columns=("ship_date",),
+    )
+    rewritten = _rewrite_dataset_request(request, constraints, dataset, _query_filter)
+    assert rewritten.time_column == "ship_date"
+    assert rewritten.time_range is None

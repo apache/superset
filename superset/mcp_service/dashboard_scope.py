@@ -1522,6 +1522,15 @@ def _rewrite_dataset_request(
                 "the dashboard's charts.",
             )
     scope_filters = [make_filter(clause) for clause in filters[len(request_filters) :]]
+    if (
+        time_column is None
+        and time_range is None
+        and original_time_column is not None
+        and _field(request, "time_grain")
+    ):
+        # Windows that went out as filters need no time column, but the
+        # caller's time_grain still buckets the column they named.
+        time_column = original_time_column
     return _with_fields(
         request,
         filters=[*request_filters, *scope_filters],
