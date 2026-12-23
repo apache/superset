@@ -184,7 +184,7 @@ test('BoxPlot transformProps should transform chart props for viz', () => {
           }),
           expect.objectContaining({
             name: 'outlier',
-            data: [['organic, Charlotte', 2.735]],
+            data: [[0, 2.735]],
           }),
         ]),
       }),
@@ -420,5 +420,125 @@ test('ViolinPlot transformProps violin width stays bounded for different density
     const xValues = result.shape.points.map(([x]: number[]) => x);
     expect(Math.min(...xValues)).toBeGreaterThanOrEqual(cx - widthLimit);
     expect(Math.max(...xValues)).toBeLessThanOrEqual(cx + widthLimit);
+  });
+});
+
+describe('BoxPlot transformProps with precomputed statistics', () => {
+  const row = {
+    team: 'a',
+    lo: 1,
+    q1: 2,
+    med: 3,
+    q3: 4,
+    hi: 5,
+    outs: [9, 10],
+  };
+  const precomputedFormData = {
+    stats_input: 'precomputed',
+    groupby: ['team'],
+    metrics: [],
+    lower_whisker_column: 'lo',
+    q1_column: 'q1',
+    median_column: 'med',
+    q3_column: 'q3',
+    upper_whisker_column: 'hi',
+    outliers_column: 'outs',
+  };
+  const transform = (data: Record<string, unknown>[], overrides = {}) =>
+    transformProps(
+      buildChartPropsExt({ ...precomputedFormData, ...overrides }, [
+        { data },
+      ] as unknown as QuerySeriesData[]),
+    );
+
+  const build = (data: Record<string, unknown>[], overrides = {}) =>
+    transform(data, overrides).echartOptions as any;
+
+  test('reads the mapped columns, one box per row', () => {
+    const options = build([row, { ...row, team: 'b', med: 30 }]);
+    expect(options.xAxis.data).toEqual(['a', 'b']);
+    expect(options.series[0].data[1].value.slice(0, 5)).toEqual([
+      1, 2, 30, 4, 5,
+    ]);
+    expect(options.series[1].data).toEqual([
+      [0, 9],
+      [0, 10],
+    ]);
+  });
+
+  test('draws boxes even when the form data asks for violins', () => {
+    const options = build([row], {
+      distribution_style: 'violin',
+      show_inner_box: false,
+    });
+    expect(options.series[0].type).toBe('boxplot');
+  });
+
+  test('places the outliers of same-named boxes by box index', () => {
+    const options = build([row, { ...row, outs: [11] }]);
+    expect(options.series[1].data).toEqual([
+      [0, 9],
+      [0, 10],
+    ]);
+    expect(options.series[2].data).toEqual([[1, 11]]);
+  });
+
+  test('accepts outliers as a JSON string and tolerates bad values', () => {
+    const outliers = (value: unknown) =>
+      build([{ ...row, outs: value }]).series[1]?.data ?? [];
+    expect(outliers('[9, 10]')).toEqual([
+      [0, 9],
+      [0, 10],
+    ]);
+    expect(outliers('not json')).toEqual([]);
+    expect(outliers(null)).toEqual([]);
+  });
+
+  test.each([[[1, 2]], ['low'], ['8']])(
+    'reports a nonnumeric Lower whisker value (%j)',
+    value => {
+      expect(transform([row, { ...row, lo: value }]).dataError).toBe(
+        'Lower whisker requires numeric values. Check column "lo".',
+      );
+    },
+  );
+
+  test('reports nonnumeric items inside the outliers, as an array or JSON', () => {
+    const message = 'Outliers requires numeric values. Check column "outs".';
+    expect(transform([{ ...row, outs: [9, 'x'] }]).dataError).toBe(message);
+    expect(transform([{ ...row, outs: '[9, "x"]' }]).dataError).toBe(message);
+    expect(transform([{ ...row, outs: [] }]).dataError).toBeUndefined();
+    expect(transform([{ ...row, outs: null }]).dataError).toBeUndefined();
+  });
+
+  test('skips a null inside the outliers', () => {
+    const result = transform([{ ...row, outs: [3.2, null] }]);
+    expect(result.dataError).toBeUndefined();
+    expect((result.echartOptions as any).series[1].data).toEqual([[0, 3.2]]);
+    expect(transform([{ ...row, outs: [3.2, '4'] }]).dataError).toBe(
+      'Outliers requires numeric values. Check column "outs".',
+    );
+  });
+
+  test('validates mapped optional numeric statistics and accepts nulls', () => {
+    const overrides = { mean_column: 'avg' };
+    expect(transform([{ ...row, avg: 'low' }], overrides).dataError).toBe(
+      'Mean requires numeric values. Check column "avg".',
+    );
+    expect(
+      transform([{ ...row, avg: null }], overrides).dataError,
+    ).toBeUndefined();
+  });
+
+  test('renders without the optional columns and omits them in the tooltip', () => {
+    const options = build([row], { outliers_column: undefined });
+    const html = options.series[0].tooltip.formatter({
+      name: 'a',
+      value: [0, ...options.series[0].data[0].value],
+    });
+    expect(html).toContain('Median: 3');
+    expect(html).not.toContain('Mean');
+    expect(html).not.toContain('Observations');
+    expect(options.series[1].data).toEqual([]);
   });
 });
