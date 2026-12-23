@@ -23,6 +23,29 @@ import type { FieldMetadata, PlacementData } from './chartData';
 
 type Option = Record<string, unknown>;
 
+/** Series types ECharts puts on a cartesian grid unless told otherwise. */
+const GRID_SERIES = new Set([
+  'bar',
+  'line',
+  'scatter',
+  'effectScatter',
+  'pictorialBar',
+  'boxplot',
+  'candlestick',
+  'k',
+  'heatmap',
+  'custom',
+]);
+
+/** The grid series whose values a saved metric format can describe. */
+const FORMATTED_SERIES = new Set([
+  'bar',
+  'line',
+  'scatter',
+  'effectScatter',
+  'pictorialBar',
+]);
+
 /** Scalar metric bindings only: datasets/tuples/unknown lineage stay neutral. */
 export function seriesFieldFormats(
   option: Option,
@@ -82,15 +105,14 @@ export function axisFieldFormat(
   const attached = series.flatMap((item, i) => {
     if (!isPlainObject(item)) return [];
     const record = item as Option;
-    if (
-      !['bar', 'line', 'scatter', 'effectScatter', 'pictorialBar'].includes(
-        String(record.type),
-      ) ||
-      (record.coordinateSystem !== undefined &&
-        record.coordinateSystem !== 'cartesian2d') ||
-      selectedAxisIndex(option, record, axis) !== index
-    )
-      return [];
+    const type = String(record.type);
+    const onGrid =
+      record.coordinateSystem === undefined
+        ? GRID_SERIES.has(type)
+        : record.coordinateSystem === 'cartesian2d';
+    if (!onGrid || selectedAxisIndex(option, record, axis) !== index) return [];
+    // Another series on this axis, such as a boxplot, has no metric lineage.
+    if (!FORMATTED_SERIES.has(type)) return [undefined];
     const otherAxis = axes[selectedAxisIndex(option, record, other)];
     // Two numeric axes or an encode need dimension lineage, not a series guess.
     const categorical =
