@@ -391,9 +391,10 @@ export class ChatSession {
       this.update({ status: { state: 'thinking' } });
       await agent.send(text, {
         // Writes run as the user and land in an unsaved draft, so asking
-        // before each one is opt-in (`confirm_writes`).
-        confirm: call =>
-          this.confirmWrites
+        // before each one is opt-in (`confirm_writes`). A publish the person
+        // did not clearly ask for (`required`) is always asked about.
+        confirm: (call, required) =>
+          this.confirmWrites || required
             ? new Promise<boolean>(resolve => {
                 this.resolveConfirm = resolve;
                 this.update({ pending: call });

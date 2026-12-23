@@ -3478,7 +3478,8 @@ BUILTIN_CHAT_ASSISTANT: dict[str, Any] = {
     # Same-origin route that the deployment forwards to the MCP service.
     "mcp_url": "/mcp",
     # Ask the user before each write tool runs. Off by default: writes run
-    # as the user and land in an unsaved canvas draft.
+    # as the user and land in an unsaved canvas draft. Publishing a draft
+    # asks first regardless, unless the user plainly asked to publish.
     "confirm_writes": False,
     # Lifetime of the MCP tokens minted for the chat, in seconds (60-900).
     "mcp_token_ttl": 600,

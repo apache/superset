@@ -189,7 +189,44 @@ export function looksGarbled(text: string): boolean {
   return straight % 2 === 1 || open !== close;
 }
 
-const PUBLISH_INTENT = /\b(publish|save|commit|ship)\b/i;
+/** A plain request to publish, in English. */
+const PUBLISH_ASK = /\b(?:publish|save|commit|ship)\b/i;
+/** Any mention of publishing ("publishing", "saved"), to read "don't" against. */
+const PUBLISH_MENTION = /\b(?:publish|sav|commit|ship)\w*/gi;
+const NEGATION =
+  /(?:\b(?:not|never|no|without|cannot|dont|wont|cant|stop|avoid|skip|before|until|unless|hold off|instead of|rather than)\b|n['\u2019]t\b)/i;
+
+export type PublishIntent = 'asked' | 'declined' | 'unclear';
+
+/**
+ * What a message says about publishing, as far as a keyword check can tell.
+ *
+ * - `asked`: it names publishing and nothing in it says "don't".
+ * - `declined`: every mention of publishing has a "don't" just before it
+ *   ("Do not publish this canvas", "without publishing").
+ * - `unclear`: anything else. No keyword, mixed signals, a question, or a
+ *   language this check can't read ("Опубликуй этот холст"). The caller
+ *   must not take this as a yes or as a no: it asks the person.
+ */
+export function publishIntent(text: string): PublishIntent {
+  const mentions = [...text.matchAll(PUBLISH_MENTION)];
+  if (!mentions.length) return 'unclear';
+  if (!NEGATION.test(text)) {
+    return PUBLISH_ASK.test(text) ? 'asked' : 'unclear';
+  }
+  const negated = mentions.filter(mention => {
+    // The few words before the mention, within its own clause.
+    const clause =
+      text
+        .slice(0, mention.index)
+        .split(/[.,;:!?\n]/)
+        .pop() ?? '';
+    return NEGATION.test(clause.trim().split(/\s+/).slice(-4).join(' '));
+  });
+  return negated.length === mentions.length && !text.includes('?')
+    ? 'declined'
+    : 'unclear';
+}
 
 export type TranscriptEntry =
   | { kind: 'user'; text: string }
@@ -203,8 +240,12 @@ export type TranscriptEntry =
     };
 
 export interface AgentHooks {
-  /** Asked before a write tool runs; resolve false to decline. */
-  confirm(call: ParsedToolCall): Promise<boolean>;
+  /**
+   * Asked before a write tool runs; resolve false to decline. `required` is
+   * true when the person has to be asked whatever the deployment's
+   * `confirm_writes` says: a publish they did not clearly ask for.
+   */
+  confirm(call: ParsedToolCall, required: boolean): Promise<boolean>;
   onEntry?(entry: TranscriptEntry): void;
   onNavigate?(url: string): void;
 }
@@ -216,7 +257,7 @@ export class ChatAgent {
 
   private history: ChatMessage[];
 
-  private lastUserText = '';
+  private publishIntent: PublishIntent = 'unclear';
 
   private addedThisTurn: string[] = [];
 
@@ -248,16 +289,18 @@ export class ChatAgent {
     signal?: AbortSignal,
   ): Promise<string> {
     this.history.push({ role: 'user', content: text });
-    this.lastUserText = text;
+    this.publishIntent = publishIntent(text);
     this.addedThisTurn = [];
     this.failedWrites = [];
-    // Offer publish_canvas only on turns where the person asked to publish:
-    // small models publish (or claim to) whenever the tool is in view.
-    const asked = PUBLISH_INTENT.test(text);
+    // Leave publish_canvas out on turns where the person said not to
+    // publish. On every other turn it is offered, since a keyword check
+    // can't tell what a request in another language asks for; runTool asks
+    // the person before a publish they did not clearly request.
+    const offered = this.publishIntent !== 'declined';
     this.history[0] = {
       role: 'system',
       content: buildSystemPrompt(
-        TOOL_SPECS.filter(spec => asked || spec.name !== 'publish_canvas'),
+        TOOL_SPECS.filter(spec => offered || spec.name !== 'publish_canvas'),
         this.datasets,
         this.bridge.describeCanvas?.(),
       ),
@@ -328,17 +371,15 @@ export class ChatAgent {
     hooks: AgentHooks,
   ): Promise<ToolResult> {
     const spec = TOOL_SPECS.find(s => s.name === call.name);
-    // Small models publish on their own even when told not to; publishing
-    // needs the person to have asked for it in this turn.
-    if (
-      call.name === 'publish_canvas' &&
-      !PUBLISH_INTENT.test(this.lastUserText)
-    ) {
+    const publishing = call.name === 'publish_canvas';
+    // Publishing is the one write that leaves the draft. Small models call
+    // it on their own, so it never runs on the model's say-so alone.
+    if (publishing && this.publishIntent === 'declined') {
       const refused = {
         ok: false,
         data: {
           error:
-            'Not published: the user did not ask to publish. Tell them the draft is ready to review.',
+            'Not published: the user asked not to publish. Tell them the draft is ready to review.',
         },
       };
       hooks.onEntry?.({
@@ -351,8 +392,11 @@ export class ChatAgent {
       return refused;
     }
     if (spec?.write) {
+      // A publish the person did not clearly ask for always needs their
+      // click; other writes only change the draft, and follow confirm_writes.
+      const required = publishing && this.publishIntent !== 'asked';
       // eslint-disable-next-line no-await-in-loop
-      const approved = await hooks.confirm(call);
+      const approved = await hooks.confirm(call, required);
       if (!approved) {
         hooks.onEntry?.({
           kind: 'tool',

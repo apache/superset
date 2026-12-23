@@ -23,6 +23,7 @@ import {
   LlmProvider,
   looksGarbled,
   parseToolCalls,
+  publishIntent,
   TranscriptEntry,
   visibleText,
 } from './agent';
@@ -123,10 +124,10 @@ test('runs tools, feeds results back, and asks before writes', async () => {
   });
   expect(answer).toBe('Created the canvas.');
   expect(confirm).toHaveBeenCalledTimes(1);
-  expect(confirm).toHaveBeenCalledWith({
-    name: 'create_canvas',
-    arguments: { title: 'Games' },
-  });
+  expect(confirm).toHaveBeenCalledWith(
+    { name: 'create_canvas', arguments: { title: 'Games' } },
+    false,
+  );
   expect(onNavigate).toHaveBeenCalledWith('/canvas/1/?draft=t');
   expect(entries.map(e => e.kind)).toEqual(['tool', 'tool', 'assistant']);
   const toolMessage = provider.seen[1][provider.seen[1].length - 1];
@@ -135,19 +136,88 @@ test('runs tools, feeds results back, and asks before writes', async () => {
   );
 });
 
-test('publish needs the user to ask for it', async () => {
-  const provider = scripted([
-    '<tool_call>{"name":"publish_canvas","arguments":{}}</tool_call>',
-    'The draft is ready.',
-  ]);
+const PUBLISH_CALL =
+  '<tool_call>{"name":"publish_canvas","arguments":{}}</tool_call>';
+
+test('publishIntent reads a clear ask, a clear "don\'t", and nothing else', () => {
+  expect(publishIntent('Publish it')).toBe('asked');
+  expect(publishIntent('looks good, save and ship')).toBe('asked');
+  expect(publishIntent('Do not publish this canvas')).toBe('declined');
+  expect(publishIntent("Don't publish yet")).toBe('declined');
+  expect(publishIntent('Add a table without publishing')).toBe('declined');
+  expect(publishIntent('never ship this')).toBe('declined');
+  // Not sure either way: no keyword, another language, or mixed signals.
+  expect(publishIntent('add a chart')).toBe('unclear');
+  expect(publishIntent('Опубликуй этот холст')).toBe('unclear');
+  expect(publishIntent('Не публикуй этот холст')).toBe('unclear');
+  expect(publishIntent("Publish it, don't wait")).toBe('unclear');
+  expect(publishIntent("Don't add the table. Publish.")).toBe('unclear');
+  expect(publishIntent('Why not publish it?')).toBe('unclear');
+});
+
+test('"Do not publish" hides the publish tool and refuses the call', async () => {
+  const provider = scripted([PUBLISH_CALL, 'The draft is ready.']);
   const execute = jest.fn();
   const confirm = jest.fn(async () => true);
   const agent = new ChatAgent(provider, { execute } as unknown as ToolBridge);
-  await agent.send('add a chart', { confirm });
+  const entries: TranscriptEntry[] = [];
+  await agent.send('Do not publish this canvas', {
+    confirm,
+    onEntry: e => entries.push(e),
+  });
   expect(provider.seen[0][0].content).not.toContain('publish_canvas');
   expect(execute).not.toHaveBeenCalled();
   expect(confirm).not.toHaveBeenCalled();
-  expect(provider.seen[1].at(-1)!.content).toContain('did not ask to publish');
+  expect(entries[0]).toMatchObject({ kind: 'tool', status: 'declined' });
+  expect(provider.seen[1].at(-1)!.content).toContain('asked not to publish');
+});
+
+test('a clear ask publishes without a required click', async () => {
+  const provider = scripted([PUBLISH_CALL, 'Published.']);
+  const execute = jest.fn(async () => ({
+    ok: true,
+    data: { published: true },
+  }));
+  const confirm = jest.fn(async () => true);
+  const agent = new ChatAgent(provider, { execute } as unknown as ToolBridge);
+  await agent.send('Publish it', { confirm });
+  expect(provider.seen[0][0].content).toContain('"name":"publish_canvas"');
+  expect(confirm).toHaveBeenCalledWith(
+    { name: 'publish_canvas', arguments: {} },
+    false,
+  );
+  expect(execute).toHaveBeenCalledWith('publish_canvas', {});
+});
+
+test('a request it cannot read can publish, after a required click', async () => {
+  const provider = scripted([PUBLISH_CALL, 'Опубликовано.']);
+  const execute = jest.fn(async () => ({
+    ok: true,
+    data: { published: true },
+  }));
+  const confirm = jest.fn(async () => true);
+  const agent = new ChatAgent(provider, { execute } as unknown as ToolBridge);
+  await agent.send('Опубликуй этот холст', { confirm });
+  expect(provider.seen[0][0].content).toContain('"name":"publish_canvas"');
+  expect(confirm).toHaveBeenCalledWith(
+    { name: 'publish_canvas', arguments: {} },
+    true,
+  );
+  expect(execute).toHaveBeenCalledWith('publish_canvas', {});
+});
+
+test('a publish nobody clearly asked for waits for the click', async () => {
+  const provider = scripted([PUBLISH_CALL, 'The draft is ready.']);
+  const execute = jest.fn();
+  const confirm = jest.fn(async () => false);
+  const agent = new ChatAgent(provider, { execute } as unknown as ToolBridge);
+  await agent.send('add a chart', { confirm });
+  expect(confirm).toHaveBeenCalledWith(
+    { name: 'publish_canvas', arguments: {} },
+    true,
+  );
+  expect(execute).not.toHaveBeenCalled();
+  expect(provider.seen[1].at(-1)!.content).toContain('declined');
 });
 
 test('a declined write does not run and tells the model', async () => {

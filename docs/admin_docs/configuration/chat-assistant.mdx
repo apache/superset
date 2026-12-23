@@ -78,7 +78,7 @@ Canvas building needs the `CANVAS` feature flag. Lookups work without it.
 | `endpoint_url` | `None` | OpenAI-compatible base URL, such as `http://localhost:11434/v1` or a same-origin path like `/llm/v1`. Also used when a browser has no WebGPU. |
 | `endpoint_model` | `None` | Model name to send to the endpoint. |
 | `mcp_url` | `"/mcp"` | Where the browser reaches the MCP service. |
-| `confirm_writes` | `False` | Ask the user before each write. Off by default, since writes only change an unsaved draft. |
+| `confirm_writes` | `False` | Ask the user before each write. Off by default, since writes only change an unsaved draft. Publishing is the exception: unless the user plainly asked to publish in that message, the assistant asks first, whatever this is set to. |
 | `mcp_token_ttl` | `600` | Lifetime of the MCP tokens, in seconds (clamped to 60–900). |
 | `extend_csp` | `True` | Add the CSP sources the assistant needs to the Talisman policy. See [Content Security Policy](#content-security-policy). |
 
@@ -158,7 +158,7 @@ Allow cross-origin `GET` from Superset's origin on that server, or serve it unde
 ## Security notes
 
 - Tokens are minted per user by `POST /api/v1/chat_assistant/mcp_token/`, last `mcp_token_ttl` seconds and are refreshed on expiry. Guest users (embedded dashboards) get a 403.
-- Tool results are passed to the model as data, but small models can still be steered by text stored in Superset, such as a chart description written to look like instructions. Writes only change an unsaved draft and the tool calls are always visible; turn on `confirm_writes` to approve each one.
+- Tool results are passed to the model as data, but small models can still be steered by text stored in Superset, such as a chart description written to look like instructions. Writes only change an unsaved draft and the tool calls are always visible; turn on `confirm_writes` to approve each one. Publishing a draft needs either a plain request from the user in that message or their click, so text in a tool result can't publish on its own.
 - The tool set is deliberately small: lookups, and building and changing canvas widgets in a draft, plus publishing when the user asks.
 
 ## Known limitations

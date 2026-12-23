@@ -16,6 +16,7 @@
  * specific language governing permissions and limitations
  * under the License.
  */
+import { waitFor } from '@apache-superset/core/testing';
 import type { ChatAssistantHost } from './index';
 import { MODEL_CHOICE_KEY } from './modelChoice';
 import { ChatCompletionsProvider, WebLlmProvider } from './providers';
@@ -259,4 +260,45 @@ test('switching models frees the previous provider', async () => {
     model: 'm',
   });
   expect(dispose).toHaveBeenCalled();
+});
+
+test('a publish the person did not clearly ask for waits for a click, even with confirm_writes off', async () => {
+  let turn = 0;
+  jest.spyOn(globalThis, 'fetch').mockImplementation(async input => {
+    const url = String(input);
+    if (url.endsWith('/config/')) {
+      return json({
+        result: { ...CONFIG, provider: 'endpoint', confirm_writes: false },
+      });
+    }
+    if (url.endsWith('/chat/completions')) {
+      turn += 1;
+      const content =
+        turn === 1
+          ? '<tool_call>{"name":"publish_canvas","arguments":{}}</tool_call>'
+          : 'Черновик готов.';
+      return json({ choices: [{ message: { content } }] });
+    }
+    return { ok: false, status: 500, json: async () => ({}) } as Response;
+  });
+  const session = new ChatSession(makeHost());
+
+  const sent = session.send('Опубликуй этот холст');
+  await waitFor(() =>
+    expect(session.getSnapshot().pending).toEqual({
+      name: 'publish_canvas',
+      arguments: {},
+    }),
+  );
+  session.answer(false);
+  await sent;
+
+  expect(session.getSnapshot().pending).toBeUndefined();
+  expect(session.getSnapshot().entries).toContainEqual(
+    expect.objectContaining({
+      kind: 'tool',
+      name: 'publish_canvas',
+      status: 'declined',
+    }),
+  );
 });
