@@ -35,6 +35,7 @@ import {
   TIME_SERIES_DESCRIPTION_TEXT,
 } from '../../constants';
 import {
+  connectNullsControl,
   legendSection,
   highlightSection,
   minorTicks,
@@ -128,6 +129,7 @@ const config: ControlPanelConfig = {
             },
           },
         ],
+        [connectNullsControl],
         [
           {
             name: 'markerEnabled',
