@@ -25,6 +25,7 @@ import rison
 
 from superset import db, security_manager
 from superset.connectors.sqla.models import RowLevelSecurityFilter, SqlaTable
+from superset.models.slice import Slice
 from superset.models.sql_lab import Query
 from superset.subjects.models import Subject
 from superset.subjects.types import SubjectType
@@ -32,11 +33,13 @@ from superset.security.guest_token import (
     GuestTokenResourceType,
     GuestUser,
 )
+from superset.tasks.types import Executor, ExecutorType, FixedExecutor
+from superset.thumbnails.digest import prefetch_chart_digest_rls
 from superset.utils import json
 from superset.utils.core import shortid
 from flask_babel import lazy_gettext as _  # noqa: F401
 from flask_appbuilder.models.sqla import filters
-from tests.integration_tests.base_tests import SupersetTestCase
+from tests.integration_tests.base_tests import capture_statements, SupersetTestCase
 from tests.integration_tests.constants import ADMIN_USERNAME
 from tests.integration_tests.fixtures.birth_names_dashboard import (
     load_birth_names_dashboard_with_slices,  # noqa: F401
@@ -1656,4 +1659,147 @@ def test_rls_predicates_apply_with_case_mismatched_table_name() -> None:
     assert mismatched == exact, (
         "case-mismatched table name must yield the same RLS predicates as the "
         "exact-case reference"
+    )
+
+
+# ===========================================================================
+# Tests: chart digests with RLS filters fetched for several datasets at once
+# ===========================================================================
+
+DIGEST_DATASETS = ("birth_names", "energy_usage", UNICODE_TBL_NAME)
+
+
+def _set_digest_principal(principal: str) -> None:
+    births = _get_table(name="birth_names")
+    guest_rules: dict[str, list[dict[str, Any]]] = {
+        "guest_dataset_rule": [_default_rls_rule()],
+        "guest_rule_for_all_datasets": [{"clause": "name = 'Alice'"}],
+        "guest_multiple_rules": [
+            _default_rls_rule(),
+            {"dataset": births.id, "clause": "gender = 'girl'"},
+        ],
+        "guest_string_dataset_id": [
+            {"dataset": str(births.id), "clause": "name = 'Alice'"}
+        ],
+        "guest_without_rules": [],
+    }
+    if principal == "anonymous":
+        g.user = security_manager.get_anonymous_user()
+    elif principal in guest_rules:
+        g.user = _guest_user_with_rls(rules=guest_rules[principal])
+    else:
+        g.user = _get_user(principal)
+
+
+def _digest_and_filters(chart: Slice) -> tuple[Optional[str], list[str]]:
+    return (
+        chart.digest,
+        [str(clause) for clause in chart.table.get_sqla_row_level_filters()],
+    )
+
+
+@mock.patch.dict(
+    "superset.extensions.feature_flag_manager._feature_flags",
+    EMBEDDED_SUPERSET=True,
+)
+@pytest.mark.usefixtures(
+    "load_birth_names_dashboard_with_slices",
+    "load_energy_table_with_slice",
+    "load_unicode_dashboard_with_slice",
+    "rls_filters",
+    "public_role_rls_filter",
+)
+@pytest.mark.parametrize(
+    "principal",
+    [
+        "admin",
+        "alpha",
+        "gamma",
+        "NoRlsRoleUser",
+        "anonymous",
+        "guest_dataset_rule",
+        "guest_rule_for_all_datasets",
+        "guest_multiple_rules",
+        "guest_string_dataset_id",
+        "guest_without_rules",
+    ],
+)
+@pytest.mark.parametrize(
+    "executors",
+    [
+        [ExecutorType.CURRENT_USER],
+        [FixedExecutor("gamma")],
+        [ExecutorType.CREATOR, ExecutorType.CURRENT_USER],
+    ],
+)
+def test_chart_digest_rls_prefetch_matches_per_chart_fetch(
+    executors: list[Executor], principal: str
+) -> None:
+    """
+    Fetching the RLS filters of a page of charts in one statement gives every
+    chart the digest and the filters it gets when fetched on its own.
+    """
+    charts = [
+        db.session.query(Slice)
+        .filter(
+            Slice.datasource_id == _get_table(name=name).id,
+            Slice.datasource_type == "table",
+        )
+        .first()
+        for name in DIGEST_DATASETS
+    ]
+    assert all(charts)
+    _set_digest_principal(principal)
+
+    with mock.patch.dict(app.config, {"THUMBNAIL_EXECUTORS": executors}):
+        one_at_a_time = {}
+        for chart in charts:
+            g.pop("_rls_filter_cache", None)
+            one_at_a_time[chart.id] = _digest_and_filters(chart)
+
+        g.pop("_rls_filter_cache", None)
+        with capture_statements() as prefetch_statements:
+            prefetch_chart_digest_rls(charts)
+        with capture_statements() as digest_statements:
+            digests = {chart.id: chart.digest for chart in charts}
+        together = {chart.id: _digest_and_filters(chart) for chart in charts}
+    g.pop("_rls_filter_cache", None)
+
+    assert together == one_at_a_time
+    filter_fetches = [
+        statement
+        for statement in prefetch_statements
+        if "FROM rls_filter_tables" in statement
+    ]
+    if any(digests.values()):
+        # every dataset on the page in one statement, none left for the digests
+        assert len(filter_fetches) == 1
+        assert not [
+            statement
+            for statement in digest_statements
+            if "row_level_security_filters" in statement
+        ]
+    else:
+        assert filter_fetches == []
+    if principal == "gamma":
+        births_chart = charts[0]
+        assert len(one_at_a_time[births_chart.id][1]) == 2
+
+
+def test_prefetch_rls_filters_orders_each_tables_filters(app_context: None) -> None:
+    """
+    A table's filters come back in the same order whether it is fetched alone
+    or with other tables, since the digest depends on that order.
+    """
+    g.user = _get_user("gamma")
+    g.pop("_rls_filter_cache", None)
+    with capture_statements() as statements:
+        security_manager.prefetch_rls_filters([1, 2])
+    g.pop("_rls_filter_cache", None)
+
+    (statement,) = [s for s in statements if "FROM rls_filter_tables" in s]
+    assert re.search(
+        r"ORDER BY \S*rls_filter_tables\S*table_id\S*, "
+        r"\S*row_level_security_filters\S*id\b",
+        statement,
     )

@@ -18,6 +18,8 @@
 from __future__ import annotations
 
 import logging
+from collections import defaultdict
+from collections.abc import Iterable
 from typing import TYPE_CHECKING
 
 from flask import current_app as app, has_request_context, request
@@ -76,6 +78,41 @@ def _find_executor_user(executor: str) -> User | None:
     if executor not in cache:
         cache[executor] = security_manager.find_user(executor)
     return cache[executor]
+
+
+def prefetch_chart_digest_rls(charts: Iterable[Slice]) -> None:
+    """
+    Fetch the RLS filters behind several charts' digests in one statement.
+
+    A chart's digest reads the RLS filters of its dataset, so a list endpoint
+    that computes a digest per row would otherwise fetch them one dataset at a
+    time. This resolves each chart's executor exactly as ``get_chart_digest``
+    does and fills the request-scoped cache ``get_rls_filters()`` reads, one
+    statement per executor, so the digests come out the same.
+    """
+    if app.config["THUMBNAIL_CHART_DIGEST_FUNC"]:
+        return
+
+    table_ids_by_executor: dict[str, set[int]] = defaultdict(set)
+    for chart in charts:
+        if not (chosen := _get_thumbnail_executor(chart)):
+            continue
+        table = chart.table
+        if table and getattr(table, "is_rls_supported", False):
+            table_ids_by_executor[chosen[1]].add(table.id)
+
+    for executor, table_ids in table_ids_by_executor.items():
+        # A single dataset is fetched by the digest itself
+        if len(table_ids) < 2:
+            continue
+        # Same user resolution as _adjust_string_with_rls
+        user = (
+            security_manager.get_current_guest_user_if_guest()
+            or _find_executor_user(executor)
+        )
+        if user:
+            with override_user(user):
+                security_manager.prefetch_rls_filters(sorted(table_ids))
 
 
 def _adjust_string_with_rls(

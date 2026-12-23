@@ -23,7 +23,7 @@ from typing import Any, Callable, cast, ClassVar, Optional
 from zipfile import is_zipfile, ZipFile
 
 from flask import current_app, redirect, request, Response, url_for
-from flask_appbuilder import permission_name
+from flask_appbuilder import Model, permission_name
 from flask_appbuilder.api import (
     expose,
     merge_response_func,
@@ -41,6 +41,7 @@ from flask_appbuilder.const import (
     API_SELECT_SEL_COLUMNS_RIS_KEY,
 )
 from flask_appbuilder.hooks import before_request
+from flask_appbuilder.models.filters import Filters
 from flask_appbuilder.models.sqla.interface import SQLAInterface
 from flask_babel import ngettext
 from marshmallow import Schema, ValidationError
@@ -140,6 +141,7 @@ from superset.subjects.filters import (
 )
 from superset.tasks.thumbnails import cache_chart_thumbnail
 from superset.tasks.utils import get_current_user
+from superset.thumbnails.digest import prefetch_chart_digest_rls
 from superset.utils import json
 from superset.utils.core import (
     parse_boolean_string,
@@ -237,6 +239,33 @@ class ChartSQLAInterface(SQLAInterface):
         if add_pk and primary_key is not None:
             order_by_columns.append(direction(primary_key))
         return query.order_by(*order_by_columns)
+
+    def query(
+        self,
+        filters: Filters | None = None,
+        order_column: str = "",
+        order_direction: str = "",
+        page: int | None = None,
+        page_size: int | None = None,
+        select_columns: list[str] | None = None,
+        outer_default_load: bool = False,
+    ) -> tuple[int, list[Model]]:
+        count, charts = super().query(
+            filters,
+            order_column,
+            order_direction,
+            page=page,
+            page_size=page_size,
+            select_columns=select_columns,
+            outer_default_load=outer_default_load,
+        )
+        # ``thumbnail_url`` computes a digest per chart, which reads the RLS
+        # filters of the chart's dataset: fetch them for the whole page at once.
+        if select_columns and "thumbnail_url" in select_columns:
+            prefetch_chart_digest_rls(
+                chart for chart in charts if isinstance(chart, Slice)
+            )
+        return count, charts
 
 
 class ChartRestApi(SoftDeleteApiMixin, BaseSupersetModelRestApi):

@@ -26,6 +26,7 @@ from zipfile import is_zipfile
 import pytest
 import rison
 from cachelib import SimpleCache
+from flask import g
 from flask_babel import lazy_gettext as _
 from parameterized import parameterized
 from sqlalchemy import and_
@@ -2314,6 +2315,70 @@ class TestChartApi(ApiEditorsTestCaseMixin, InsertChartMixin, SupersetTestCase):
             for chart in charts:
                 db.session.delete(chart)
             db.session.delete(table)
+            db.session.delete(database)
+            db.session.commit()
+
+    def test_get_list_chart_statement_count_is_per_page_across_datasets(self) -> None:
+        """
+        Chart API: Test get list does not run a statement per dataset
+        """
+        admin = self.get_user("admin")
+        database = Database(
+            database_name="per_dataset_database", sqlalchemy_uri="sqlite://"
+        )
+        db.session.add(database)
+        db.session.flush()
+        # One dataset per chart: the row level filters of every dataset on the
+        # page are fetched together, so the count does not grow with the page.
+        tables = [
+            SqlaTable(table_name=f"per_dataset_table{cx}", database=database)
+            for cx in range(CHARTS_FIXTURE_COUNT)
+        ]
+        db.session.add_all(tables)
+        db.session.commit()
+        charts = [
+            self.insert_chart(f"per_dataset{cx}", [admin.id], table.id)
+            for cx, table in enumerate(tables)
+        ]
+        page_sizes = (1, 2, CHARTS_FIXTURE_COUNT)
+
+        def get_list(page_size: int) -> TestResponse:
+            query = {
+                "page_size": page_size,
+                "filters": [{"col": "slice_name", "opr": "sw", "value": "per_dataset"}],
+            }
+            return self.client.get(f"api/v1/chart/?q={rison.dumps(query)}")
+
+        try:
+            self.login(ADMIN_USERNAME)
+            get_list(page_sizes[0])
+            counts = {}
+            for page_size in page_sizes:
+                # The test's app context outlives each request, and so would
+                # the filters it cached: start every request without them.
+                g.pop("_rls_filter_cache", None)
+                with capture_statements() as statements:
+                    rv = get_list(page_size)
+                assert rv.status_code == 200
+                result = json.loads(rv.data.decode("utf-8"))["result"]
+                assert len(result) == page_size
+                assert all(chart["thumbnail_url"] for chart in result)
+                counts[page_size] = len(statements)
+            assert len(set(counts.values())) == 1, counts
+            # Each digest on the page is the one the chart gets on its own.
+            digests = {
+                chart["id"]: chart["thumbnail_url"].rstrip("/").split("/")[-1]
+                for chart in result
+            }
+            with override_user(admin):
+                for chart in charts:
+                    g.pop("_rls_filter_cache", None)
+                    assert digests[chart.id] == chart.digest
+        finally:
+            for chart in charts:
+                db.session.delete(chart)
+            for table in tables:
+                db.session.delete(table)
             db.session.delete(database)
             db.session.commit()
 
