@@ -17,6 +17,7 @@
 """Saved-query and annotation-layer imports report failures per file."""
 
 import copy
+from types import SimpleNamespace
 
 import pytest
 from marshmallow import ValidationError
@@ -35,6 +36,7 @@ from superset.commands.importers.v1.errors import (
     ImportAssetError,
 )
 from superset.commands.query.importers.v1 import ImportSavedQueriesCommand
+from superset.databases.error_provenance import mark_database_engine_error
 from superset.models.core import Database
 from tests.unit_tests.fixtures.assets_configs import databases_config
 
@@ -60,13 +62,16 @@ def test_saved_query_import_names_failing_database(
     Database.metadata.create_all(session.get_bind())  # pylint: disable=no-member
     configs = _saved_query_configs()
     configs["databases/examples.yaml"]["sqlalchemy_uri"] = "postgresql://user@host/db"
+    error = OperationalError(
+        None,
+        None,
+        Exception('password authentication failed for user "hidden-user"'),
+    )
+    # Raised by the imported connection's engine, which marks its errors.
+    mark_database_engine_error(SimpleNamespace(sqlalchemy_exception=error))
     mocker.patch(
         "superset.commands.query.importers.v1.import_database",
-        side_effect=OperationalError(
-            None,
-            None,
-            Exception('password authentication failed for user "hidden-user"'),
-        ),
+        side_effect=error,
     )
 
     with pytest.raises(ImportAssetError) as caught:

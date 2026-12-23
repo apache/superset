@@ -20,7 +20,7 @@
 import json  # noqa: TID251
 import logging
 from types import SimpleNamespace
-from typing import Any, Optional
+from typing import Any, cast, Optional
 from unittest.mock import MagicMock
 
 import pytest
@@ -2402,6 +2402,246 @@ def test_query_context_modified_control_specific_column_params(
         )
     ]
     assert not query_context_modified(query_context)
+
+
+@pytest.mark.parametrize(
+    ("groupby_rows", "groupby_columns", "requested_columns"),
+    [
+        (["region", "city"], ["year"], ["region", "city", "year"]),
+        (["region", "city"], [], ["region", "city"]),
+        ([], ["year"], ["year"]),
+    ],
+)
+def test_query_context_modified_pivot_columns_without_stored_query(
+    mocker: MockerFixture,
+    groupby_rows: list[str],
+    groupby_columns: list[str],
+    requested_columns: list[AdhocColumn | str],
+) -> None:
+    """
+    A pivot table stores its dimensions under ``groupbyRows`` and
+    ``groupbyColumns``. With no saved query context, a guest replaying those
+    dimensions (and the chart's own metric, which the pivot query sorts by)
+    is not tampering. Covers rows and columns, rows only, and columns only.
+    """
+    metric: AdhocMetric = {
+        "expressionType": "SIMPLE",
+        "aggregate": "SUM",
+        "column": {"column_name": "n"},
+        "label": "SUM(n)",
+    }
+    query_context = mocker.MagicMock()
+    query_context.slice_.id = 42
+    query_context.slice_.viz_type = "pivot_table_v2"
+    query_context.slice_.query_context = None
+    query_context.slice_.params_dict = {
+        "viz_type": "pivot_table_v2",
+        "groupbyRows": groupby_rows,
+        "groupbyColumns": groupby_columns,
+        "metrics": [metric],
+        "order_desc": True,
+    }
+    query_context.form_data = {
+        "slice_id": 42,
+        "viz_type": "pivot_table_v2",
+        "groupbyRows": groupby_rows,
+        "groupbyColumns": groupby_columns,
+        "metrics": [metric],
+        "order_desc": True,
+    }
+    query_context.queries = [
+        QueryObject(
+            columns=requested_columns,
+            metrics=[metric],
+            orderby=[(metric, False)],
+        )
+    ]
+    query_context.result_type = None
+    assert not query_context_modified(query_context)
+
+
+def test_query_context_modified_pivot_novel_column_still_tampered(
+    mocker: MockerFixture,
+) -> None:
+    """
+    Recognizing pivot row and column controls does not authorize a column the
+    chart does not store, including an adhoc column that reuses a saved label
+    with different SQL.
+    """
+    metric: AdhocMetric = {
+        "expressionType": "SIMPLE",
+        "aggregate": "SUM",
+        "column": {"column_name": "n"},
+        "label": "SUM(n)",
+    }
+    query_context = mocker.MagicMock()
+    query_context.slice_.id = 42
+    query_context.slice_.viz_type = "pivot_table_v2"
+    query_context.slice_.query_context = None
+    query_context.slice_.params_dict = {
+        "viz_type": "pivot_table_v2",
+        "groupbyRows": ["region"],
+        "groupbyColumns": ["year"],
+        "metrics": [metric],
+    }
+    query_context.form_data = {"slice_id": 42, "metrics": [metric]}
+    query_context.queries = [
+        QueryObject(columns=["region", "year", "secret"], metrics=[metric])
+    ]
+    query_context.result_type = None
+    assert query_context_modified(query_context)
+
+    # Same label as a saved adhoc dimension, different SQL.
+    saved_region: AdhocColumn = {"label": "region", "sqlExpression": "region"}
+    spoofed_region: AdhocColumn = {
+        "label": "region",
+        "sqlExpression": "secret_col",
+    }
+    query_context.slice_.params_dict = {
+        "viz_type": "pivot_table_v2",
+        "groupbyRows": [saved_region],
+        "groupbyColumns": [],
+        "metrics": [metric],
+    }
+    query_context.queries = [QueryObject(columns=[spoofed_region], metrics=[metric])]
+    assert query_context_modified(query_context)
+
+
+@pytest.mark.parametrize("dimension_key", ["groupbyRows", "groupbyColumns"])
+def test_query_context_modified_pivot_adhoc_dimension_structured_filter(
+    mocker: MockerFixture,
+    dimension_key: str,
+) -> None:
+    """
+    A saved adhoc pivot dimension's ``sqlExpression`` is an allowed structured
+    filter column. ``groupbyRows`` and ``groupbyColumns`` both feed
+    ``_add_column_sql_expressions``, so replaying that expression as
+    ``filter[].col`` is not tampering. A different expression is still
+    rejected. The dimension is stored under each key in turn.
+    """
+    metric = "SUM(n)"
+    region: AdhocColumn = {
+        "label": "region",
+        "sqlExpression": "UPPER(region)",
+    }
+    other_key = "groupbyColumns" if dimension_key == "groupbyRows" else "groupbyRows"
+    query_context = mocker.MagicMock()
+    query_context.slice_.id = 42
+    query_context.slice_.viz_type = "pivot_table_v2"
+    query_context.slice_.query_context = None
+    query_context.slice_.params_dict = {
+        "viz_type": "pivot_table_v2",
+        dimension_key: [region],
+        other_key: [],
+        "metrics": [metric],
+    }
+    query_context.form_data = {"slice_id": 42, "metrics": [metric]}
+    query_context.result_type = None
+    query_context.queries = [
+        QueryObject(
+            columns=[region],
+            metrics=[metric],
+            filters=[
+                {
+                    "col": region,
+                    "op": "==",
+                    "val": "WEST",
+                }
+            ],
+        )
+    ]
+    assert not query_context_modified(query_context)
+
+    query_context.queries = [
+        QueryObject(
+            columns=[region],
+            metrics=[metric],
+            filters=[
+                {
+                    "col": {
+                        "label": "region",
+                        "sqlExpression": "secret_col",
+                    },
+                    "op": "==",
+                    "val": "WEST",
+                }
+            ],
+        )
+    ]
+    assert query_context_modified(query_context)
+
+
+def test_query_context_modified_pivot_base_axis_column_reference(
+    mocker: MockerFixture,
+) -> None:
+    """
+    A temporal pivot dimension sent as a ``BASE_AXIS`` column reference
+    matches the physical column saved under ``groupbyColumns``.
+
+    The pivot query sets ``isColumnReference`` only for a semantic view.
+    ``_base_axis_physical_column`` always sets that flag, so this covers
+    that shape only. A regular dataset pivot with a time grain omits it
+    and is still rejected; that chart still needs a saved query context.
+    """
+    metric = "SUM(n)"
+    year_axis = _base_axis_physical_column("year", "P1Y")
+    query_context = mocker.MagicMock()
+    query_context.slice_.id = 42
+    query_context.slice_.viz_type = "pivot_table_v2"
+    query_context.slice_.query_context = None
+    query_context.slice_.params_dict = {
+        "viz_type": "pivot_table_v2",
+        "groupbyRows": ["region"],
+        "groupbyColumns": ["year"],
+        "metrics": [metric],
+    }
+    query_context.form_data = {"slice_id": 42, "metrics": [metric]}
+    query_context.queries = [
+        QueryObject(
+            columns=["region", cast(AdhocColumn, year_axis)],
+            metrics=[metric],
+        )
+    ]
+    query_context.result_type = None
+    assert not query_context_modified(query_context)
+
+
+def test_query_context_modified_pivot_dataset_time_grain_still_rejected(
+    mocker: MockerFixture,
+) -> None:
+    """
+    A regular-dataset pivot with a time grain sends the temporal dimension
+    as a ``BASE_AXIS`` column and does not set ``isColumnReference``. That
+    dict does not match the string saved in ``groupbyColumns``, so a guest
+    is still rejected when the chart has no saved query context.
+    """
+    metric = "SUM(n)"
+    year_axis = cast(
+        AdhocColumn,
+        {
+            "timeGrain": "P1Y",
+            "columnType": "BASE_AXIS",
+            "sqlExpression": "year",
+            "label": "year",
+            "expressionType": "SQL",
+        },
+    )
+    query_context = mocker.MagicMock()
+    query_context.slice_.id = 42
+    query_context.slice_.viz_type = "pivot_table_v2"
+    query_context.slice_.query_context = None
+    query_context.slice_.params_dict = {
+        "viz_type": "pivot_table_v2",
+        "groupbyRows": ["region"],
+        "groupbyColumns": ["year"],
+        "metrics": [metric],
+    }
+    query_context.form_data = {"slice_id": 42, "metrics": [metric]}
+    query_context.queries = [
+        QueryObject(columns=["region", year_axis], metrics=[metric])
+    ]
+    query_context.result_type = None
+    assert query_context_modified(query_context)
 
 
 def test_query_context_modified_novel_values_still_tampered(
