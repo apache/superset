@@ -84,7 +84,6 @@ jobs:
         uses: chromaui/action@0d3e4f43ea1ef503ce91c195428961bf55e57300 # v19.0.0
         with:
           projectToken: ${{ env.CHROMATIC_PROJECT_TOKEN }}
-          token: ${{ secrets.GITHUB_TOKEN }}
           workingDir: superset-frontend
           storybookBuildDir: storybook-static
           storybookBaseDir: superset-frontend
