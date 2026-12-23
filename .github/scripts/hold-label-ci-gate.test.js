@@ -69,6 +69,10 @@ const refused = () =>
   Object.assign(new Error('Resource not accessible by integration'), {
     status: 403,
   });
+const alreadyRunning = () =>
+  Object.assign(new Error('This workflow is already running'), {
+    status: 403,
+  });
 const unavailable = () =>
   Object.assign(new Error('Service Unavailable'), { status: 503 });
 
@@ -98,6 +102,8 @@ const workflowRun = (fields = {}) => {
 //   runs        the runs at SHA
 //   others      other open PRs, as pulls.list returns them
 //   failCancel  run id -> list of errors, one per cancel attempt
+//   failRerun   run id -> the error its re-run is refused with
+//   runNow      run id -> what the run looks like when it is read again
 //   onWait      called with the number of waits so far, before each resolves
 async function run(script, options) {
   const state = {
@@ -108,6 +114,7 @@ async function run(script, options) {
     failCancel: options.failCancel ?? {},
     failOthersLookup: options.failOthersLookup ?? false,
     failRerun: options.failRerun ?? {},
+    runNow: options.runNow ?? {},
   };
   const log = {
     info: [],
@@ -168,6 +175,11 @@ async function run(script, options) {
         reRunWorkflow: async ({ run_id: id }) => {
           if (state.failRerun[id]) throw state.failRerun[id];
           log.rerun.push(id);
+        },
+        getWorkflowRun: async ({ run_id: id }) => {
+          if (state.runNow[id] instanceof Error) throw state.runNow[id];
+          const found = state.runs.find(r => r.id === id);
+          return { data: { ...found, ...state.runNow[id] } };
         },
       },
     },
@@ -601,4 +613,39 @@ test('a re-run that fails fails the job, and a read-only token explains itself',
   assert.equal(readOnly.warning.length, 1);
   assert.match(readOnly.warning[0], /read-only/);
   assert.deepEqual(readOnly.failed, []);
+});
+
+test('a run that another unhold job re-ran first is not a failure', async () => {
+  // Two holds come off together. Both jobs see no hold and list the same
+  // cancelled run; the other job re-runs it first, so this one is refused.
+  const taken = workflowRun({ status: 'completed', conclusion: 'cancelled' });
+  const mine = workflowRun({ status: 'completed', conclusion: 'cancelled' });
+  const log = await run(rerunScript, {
+    action: 'unlabeled',
+    labels: [],
+    runs: [taken, mine],
+    failRerun: { [taken.id]: alreadyRunning() },
+    runNow: {
+      [taken.id]: { status: 'queued', conclusion: null, run_attempt: 2 },
+    },
+  });
+  assert.deepEqual(log.rerun, [mine.id]);
+  assert.deepEqual(log.warning, []);
+  assert.deepEqual(log.failed, []);
+  assert.ok(log.info.some(line => /already/.test(line) && line.includes(taken.id)));
+});
+
+test('a refused re-run of a run that is still cancelled fails the job', async () => {
+  const stuck = workflowRun({ status: 'completed', conclusion: 'cancelled' });
+  const unread = workflowRun({ status: 'completed', conclusion: 'cancelled' });
+  const log = await run(rerunScript, {
+    action: 'unlabeled',
+    labels: [],
+    runs: [stuck, unread],
+    failRerun: { [stuck.id]: alreadyRunning(), [unread.id]: unavailable() },
+    runNow: { [unread.id]: unavailable() },
+  });
+  assert.deepEqual(log.rerun, []);
+  assert.equal(log.warning.length, 2);
+  assert.equal(log.failed.length, 1);
 });

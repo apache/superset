@@ -367,6 +367,26 @@ jobs:
             const isReadOnly = err =>
               err.status === 403 && /not accessible/i.test(`${err.message}`);
 
+            // Two holds taken off together start two of these jobs. Both
+            // find no hold left and list the same cancelled runs, and the
+            // slower one's re-runs are refused. So after a refusal the run
+            // is read again: one that is no longer the cancelled attempt
+            // in the list was re-run by someone else, which is the result
+            // this job wanted.
+            const rerunElsewhere = async run => {
+              try {
+                const { data: now } = await github.rest.actions.getWorkflowRun({
+                  owner,
+                  repo,
+                  run_id: run.id,
+                });
+                return now.run_attempt > run.run_attempt
+                  || now.status !== 'completed';
+              } catch {
+                return false;
+              }
+            };
+
             let failed = 0;
             for (const run of cancelled) {
               try {
@@ -382,6 +402,10 @@ jobs:
                   core.warning(why);
                   await core.summary.addRaw(`${why}\n`).write();
                   return;
+                }
+                if (await rerunElsewhere(run)) {
+                  core.info(`Run ${run.id} (${run.name}) had already been re-run.`);
+                  continue;
                 }
                 failed += 1;
                 core.warning(`Could not re-run ${run.id} (${run.name}): ${err}`);
