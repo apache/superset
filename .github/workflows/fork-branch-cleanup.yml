@@ -41,6 +41,7 @@ jobs:
           NAME: ${{ github.event.repository.name }}
           DRY_RUN: ${{ inputs.dry-run || false }}
         run: |
+          # shellcheck disable=SC2016 # GraphQL variables, not shell ones
           set -euo pipefail
           fork=$(gh api graphql -f o="$OWNER" -f n="$NAME" -f query='
             query($o:String!,$n:String!){repository(owner:$o,name:$n){
