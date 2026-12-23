@@ -1110,7 +1110,10 @@ def _metadata_id(value: Any, *, parse_str: bool = False) -> Optional[int]:
     if isinstance(value, str) and parse_str:
         if not (value.isascii() and value.isdigit()):
             return None
-        value = int(value)
+        try:
+            value = int(value)
+        except ValueError:  # longer than int() will parse
+            return None
     if not isinstance(value, int) or isinstance(value, bool):
         return None
     return value if 0 < value <= _MAX_METADATA_ID else None

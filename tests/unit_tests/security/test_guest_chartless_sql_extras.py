@@ -427,6 +427,11 @@ def test_metadata_id_range(value: Any, expected: Optional[int]) -> None:
     assert _metadata_id(value, parse_str=True) == expected
 
 
+def test_metadata_id_digit_string_too_long_to_parse() -> None:
+    """A digit string longer than ``int()`` will parse is not an id."""
+    assert _metadata_id("9" * 4301, parse_str=True) is None
+
+
 @pytest.mark.parametrize("form_data", [DRILL_TO_DETAIL, NATIVE_FILTER])
 def test_dashboard_id_sent_as_a_numeric_string(
     mocker: MockerFixture,
