@@ -4375,6 +4375,25 @@ def test_has_mutation_unparsed_command_heads_reads(engine: str, sql: str) -> Non
 
 
 @pytest.mark.parametrize(
+    "name, body, expected",
+    [
+        ("COMMENT ON", " scratch_t 'x'", True),
+        ("comment on", " scratch_t is 'x'", True),
+        ("COMMENT ON", " scratch_t", False),
+    ],
+)
+def test_is_mutating_comment_command_folded_head(
+    name: str, body: str, expected: bool
+) -> None:
+    """
+    An opaque `COMMENT` is matched on its leading keyword, so a sqlglot release
+    that folds `COMMENT ON` into the command name is classified the same way.
+    """
+    ast = exp.Command(this=name, expression=body)
+    assert SQLStatement(ast=ast, engine="teradatasql").is_mutating() is expected
+
+
+@pytest.mark.parametrize(
     "sql, engine, expected",
     [
         # Extension/loader statement heads that bring code or files into the

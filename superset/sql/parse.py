@@ -3119,9 +3119,12 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
             # writes the catalog, like COMMENT ON. Teradata's `COMMENT <object>`
             # with no text reads the comment back, so only a body carrying text
             # or an AS/IS clause counts as a write.
-            if command_name == "COMMENT" and self._COMMENT_WRITE_RE.search(
-                self._COMMENT_IGNORED_TEXT_RE.sub(
-                    "", str(self._parsed.expression or "")
+            # Matched on the leading keyword, like the check above.
+            if command_name.partition(" ")[0] == "COMMENT" and (
+                self._COMMENT_WRITE_RE.search(
+                    self._COMMENT_IGNORED_TEXT_RE.sub(
+                        "", str(self._parsed.expression or "")
+                    )
                 )
             ):
                 return True
