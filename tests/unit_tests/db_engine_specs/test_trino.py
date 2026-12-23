@@ -2368,22 +2368,15 @@ def test_expand_columns_survives_rows_nested_beyond_recursion_limit() -> None:
     ``_MAX_ROW_EXPANSION_DEPTH`` and the column at that level stays unexpanded.
 
     The type is built programmatically because ``parse_sqltype`` is itself
-    recursive and would fail first on a string this deep. Each level also
-    renders as a fixed string: ``_expand_columns`` serializes every inner type
-    (``str(inner_type)``) before recursing, and that rendering must not be what
-    raises, or a depth guard would never make this test pass.
+    recursive and would fail first on a string this deep.
     """
     import sys
 
     from superset.db_engine_specs.trino import TrinoEngineSpec
 
-    class _FixedStrRow(datatype.ROW):
-        def __str__(self) -> str:
-            return "row(a varchar)"
-
     col_type: Any = types.String()
     for _ in range(sys.getrecursionlimit() + 100):
-        col_type = _FixedStrRow([("a", col_type)])
+        col_type = datatype.ROW([("a", col_type)])
     col = ResultSetColumnType(
         name="field", column_name="field", type=col_type, is_dttm=False
     )
@@ -2395,6 +2388,47 @@ def test_expand_columns_survives_rows_nested_beyond_recursion_limit() -> None:
     assert len(expanded) == max_depth + 1
     assert expanded[-1]["name"] == "field" + ".a" * max_depth
     assert isinstance(expanded[-1]["type"], datatype.ROW)
+
+
+@pytest.mark.parametrize("options", [None, {"expand_rows": True}])
+def test_get_columns_survives_type_too_deep_for_the_dialect_parser(
+    mocker: MockerFixture, options: dict[str, Any] | None
+) -> None:
+    """
+    The Trino dialect parses each type recursively, so a ROW nested beyond the
+    recursion limit raises ``RecursionError`` in ``inspector.get_columns``. The
+    columns then come from ``SHOW COLUMNS``, with that ROW left unexpanded.
+    """
+    import sys
+
+    from superset.db_engine_specs.trino import TrinoEngineSpec
+
+    depth = sys.getrecursionlimit() + 100
+    deep_type = "row(a " * depth + "varchar" + ")" * depth
+
+    def _inspect(*args: Any, **kwargs: Any) -> list[dict[str, Any]]:
+        return [
+            {"name": name, "type": datatype.parse_sqltype(type_)}
+            for name, type_ in [("id", "bigint"), ("deep", deep_type)]
+        ]
+
+    with pytest.raises(RecursionError):
+        _inspect()
+
+    inspector = mocker.MagicMock()
+    inspector.engine.dialect = sqlite.dialect()
+    inspector.get_columns.side_effect = _inspect
+    Row = namedtuple("Row", ["Column", "Type"])
+    connection = inspector.engine.connect().__enter__.return_value
+    connection.execute().fetchall.return_value = [
+        Row("id", "bigint"),
+        Row("deep", deep_type),
+    ]
+
+    columns = TrinoEngineSpec.get_columns(inspector, Table("table", "schema"), options)
+
+    assert [col["name"] for col in columns] == ["id", "deep"]
+    assert str(columns[1]["type"]) == "ROW"
 
 
 def test_expand_columns_keeps_row_at_depth_limit_unexpanded(

@@ -886,8 +886,9 @@ class TrinoEngineSpec(BasicParametersMixin, PrestoBaseEngineSpec):
         return _CustomMapping()
 
     # ROW levels expanded below a top-level column. Anything deeper is returned
-    # as its unexpanded ROW column, so a pathological type can't exhaust the
-    # interpreter's recursion limit and fail inspection of the whole table.
+    # as its unexpanded ROW column, which bounds both the recursion and the
+    # number of columns listed. A type too deep for the dialect to parse never
+    # gets this far; `get_columns` handles that.
     _MAX_ROW_EXPANSION_DEPTH = 100
 
     @classmethod
@@ -967,6 +968,15 @@ class TrinoEngineSpec(BasicParametersMixin, PrestoBaseEngineSpec):
             base_cols = convert_inspector_columns(sqla_columns)
         except NoSuchTableError:
             # `SHOW COLUMNS FROM ...`
+            base_cols = super().get_columns(inspector, table, options)
+        except RecursionError:
+            # The dialect parses each type recursively, so one deeply nested type
+            # fails the whole table. `SHOW COLUMNS` keeps ROWs as opaque columns.
+            logger.warning(
+                "A column type in %s is nested too deeply to parse; "
+                "listing its columns without expanding ROWs",
+                table,
+            )
             base_cols = super().get_columns(inspector, table, options)
 
         if not (options or {}).get("expand_rows"):
