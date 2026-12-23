@@ -358,6 +358,17 @@ def _without_ids(values: Any, ids: set[str]) -> Any:
     return values
 
 
+def _is_bound_to_chart(item: Any, chart_ids: set[str]) -> bool:
+    """Whether a legacy-format display control is bound to one of ``chart_ids``."""
+    chart_id = item.get("chartId") if isinstance(item, dict) else None
+    if not isinstance(chart_id, (int, str)) or isinstance(chart_id, bool):
+        return False
+    try:
+        return str(int(chart_id)) in chart_ids
+    except ValueError:
+        return False
+
+
 def _drop_charts_from_scope(container: Any, chart_ids: set[str]) -> None:
     """Remove ``chart_ids`` from a filter's or a cross-filter's scope."""
     if not isinstance(container, dict):
@@ -375,7 +386,9 @@ def _drop_charts_from_scope(container: Any, chart_ids: set[str]) -> None:
         layer_keys = {
             str(key)
             for key in selected_layers
-            if (match := CHART_KEY_RE.match(str(key))) and match.group(1) in chart_ids
+            if (match := CHART_KEY_RE.match(str(key)))
+            # the id of a layer key may be zero-padded
+            and str(int(match.group(1))) in chart_ids
         }
         scope["selectedLayers"] = _without_ids(selected_layers, layer_keys)
 
@@ -440,8 +453,14 @@ def _drop_charts_from_metadata(metadata: dict[str, Any], chart_ids: set[str]) ->
             _drop_charts_from_scope(chart_configuration.get("crossFilters"), chart_ids)
     _drop_charts_from_scope(metadata.get("global_chart_configuration"), chart_ids)
     for key in ("native_filter_configuration", "chart_customization_config"):
-        for item in metadata.get(key) or []:
-            _drop_charts_from_scope(item, chart_ids)
+        if isinstance(items := metadata.get(key), list):
+            # A legacy-format display control has no scope, only the ``chartId``
+            # it is bound to: without that chart it would apply to every chart.
+            items[:] = [
+                item for item in items if not _is_bound_to_chart(item, chart_ids)
+            ]
+            for item in items:
+                _drop_charts_from_scope(item, chart_ids)
 
 
 def _drop_skipped_references(

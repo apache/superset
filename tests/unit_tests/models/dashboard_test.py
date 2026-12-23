@@ -1145,7 +1145,11 @@ def test_export_dashboards_drops_references_to_skipped_chart(
         },
     }
     both = [kept.id, orphan.id]
-    layer_keys = [f"chart-{kept.id}-layer-0", f"chart-{orphan.id}-layer-0"]
+    layer_keys = [
+        f"chart-{kept.id}-layer-0",
+        f"chart-{orphan.id}-layer-0",
+        f"chart-0{orphan.id}-layer-1",
+    ]
     metadata = {
         "expanded_slices": {str(kept.id): True, str(orphan.id): True},
         "timed_refresh_immune_slices": both,
@@ -1192,7 +1196,11 @@ def test_export_dashboards_drops_references_to_skipped_chart(
                     "selectedLayers": dict.fromkeys(layer_keys, True),
                 },
                 "chartsInScope": both,
-            }
+            },
+            # the legacy format binds a display control to one chart
+            {"id": "legacy-kept", "chartId": kept.id, "customization": {}},
+            {"id": "legacy-orphan", "chartId": orphan.id, "customization": {}},
+            {"id": "legacy-orphan-str", "chartId": str(orphan.id), "customization": {}},
         ],
     }
     dashboard = Dashboard(
@@ -1240,7 +1248,14 @@ def test_export_dashboards_drops_references_to_skipped_chart(
     assert native_filter["scope"]["excluded"] == [kept.id]
     assert native_filter["scope"]["selectedLayers"] == [f"chart-{kept.id}-layer-0"]
     assert native_filter["chartsInScope"] == [kept.id]
-    (display_control,) = exported_metadata["chart_customization_config"]
+    display_control, legacy_display_control = exported_metadata[
+        "chart_customization_config"
+    ]
+    assert legacy_display_control == {
+        "id": "legacy-kept",
+        "chartId": kept.id,
+        "customization": {},
+    }
     assert display_control["scope"]["excluded"] == [kept.id]
     assert display_control["scope"]["selectedLayers"] == {
         f"chart-{kept.id}-layer-0": True
@@ -1249,6 +1264,36 @@ def test_export_dashboards_drops_references_to_skipped_chart(
     # only the exported copy changes
     assert (dashboard.position_json, dashboard.json_metadata) == stored
     assert not session.is_modified(dashboard)
+
+
+def test_export_dashboards_tolerates_display_controls_that_are_not_a_list(
+    session: Session,
+) -> None:
+    """A malformed display control configuration is exported as stored when a
+    chart is skipped."""
+    Dashboard.metadata.create_all(session.get_bind())
+    orphan = Slice(
+        slice_name="Orphaned chart",
+        datasource_id=999,
+        datasource_type="table",
+        viz_type="table",
+        params="{}",
+    )
+    session.add(orphan)
+    session.flush()
+    metadata = {"chart_customization_config": True}
+    dashboard = Dashboard(
+        dashboard_title="My dashboard",
+        json_metadata=json.dumps(metadata),
+        slices=[orphan],
+    )
+    session.add(dashboard)
+    session.flush()
+
+    exported = _exported_dashboard(Dashboard.export_dashboards({dashboard.id}))
+
+    assert exported.get("slices", []) == []
+    assert json.loads(exported["json_metadata"])["chart_customization_config"] is True
 
 
 def test_export_dashboards_keeps_position_as_stored_when_nothing_is_skipped(
