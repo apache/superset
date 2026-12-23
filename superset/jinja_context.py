@@ -67,7 +67,8 @@ from superset.utils.core import (
     merge_extra_filters,
 )
 from superset.utils.dates import (
-    has_time_of_day,
+    bound_is_period_aligned,
+    CalendarDateResolution,
     normalize_time_bound,
     round_date_bounds_outward,
 )
@@ -810,10 +811,10 @@ class ExtraCache:
             filters.append(entry)
         return filters
 
-    def _is_calendar_date_bound(
+    def _calendar_date_resolution(
         self, time_col: TableColumn | None, target_type: str | None
-    ) -> bool:
-        """Whether the rendered bounds compare as whole calendar days.
+    ) -> CalendarDateResolution | None:
+        """The calendar period the rendered bounds compare at, if any.
 
         With a table this is the dataset's own check, the same one the
         chart query's time filter uses. Without one, only the requested
@@ -823,11 +824,15 @@ class ExtraCache:
         renders through `strftime` instead, which skips rounding.
         """
         if self.table:
-            return self.table.is_calendar_date_column(time_col, target_type=target_type)
+            return self.table.calendar_date_resolution(
+                time_col, target_type=target_type
+            )
         if not self.database or not target_type:
-            return False
+            return None
         sql_type = self.database.db_engine_spec.get_sqla_column_type(target_type)
-        return isinstance(sql_type, Date) and not isinstance(sql_type, DateTime)
+        if isinstance(sql_type, Date) and not isinstance(sql_type, DateTime):
+            return "day"
+        return None
 
     # pylint: disable=too-many-arguments
     def _normalize_time_filter_bounds(
@@ -840,11 +845,12 @@ class ExtraCache:
     ) -> tuple[datetime | None, datetime | None]:
         """Normalize explicit offsets while retaining the macro's naive bounds.
 
-        Calendar-date bounds that carried a time of day round outward to
-        whole days, matching the chart query's time filter, so the
-        rendered literal stays date-typed and keeps every day the range
-        touches; a midnight bound is left as given, exactly as the chart
-        filter leaves one the dataset shift moved off midnight. A custom
+        Calendar-date bounds that sat inside a calendar period round
+        outward to whole periods, matching the chart query's time filter,
+        so the rendered literal stays date-typed and keeps every period
+        the range touches; a period-aligned bound is left as given,
+        exactly as the chart filter leaves one the dataset shift moved
+        off its period start. A custom
         ``strftime`` format is the caller's own rendering of the bounds
         (and already ignores ``target_type``), so bounds rendered through
         one are left exactly as given.
@@ -861,7 +867,7 @@ class ExtraCache:
             adjusted = self.table.adjust_time_bounds(
                 start, end, time_col, target_type=target_type
             )
-            is_date = self._is_calendar_date_bound(time_col, target_type)
+            resolution = self._calendar_date_resolution(time_col, target_type)
             # Naive bounds keep their wall clock; only explicit offsets
             # take the adjusted value.
             start_bound = (
@@ -873,21 +879,24 @@ class ExtraCache:
                 adjusted[1] if end is not None and end.utcoffset() is not None else end
             )
         else:
-            is_date = self._is_calendar_date_bound(None, target_type)
+            resolution = self._calendar_date_resolution(None, target_type)
             start_bound = (
-                normalize_time_bound(start, is_date=is_date)
+                normalize_time_bound(start, is_date=resolution is not None)
                 if start is not None
                 else None
             )
             end_bound = (
-                normalize_time_bound(end, is_date=is_date) if end is not None else None
+                normalize_time_bound(end, is_date=resolution is not None)
+                if end is not None
+                else None
             )
-        if is_date and not strftime:
+        if resolution is not None and not strftime:
             return round_date_bounds_outward(
                 start_bound,
                 end_bound,
-                round_start=has_time_of_day(start),
-                round_end=has_time_of_day(end),
+                round_start=not bound_is_period_aligned(start, resolution),
+                round_end=not bound_is_period_aligned(end, resolution),
+                resolution=resolution,
             )
         return start_bound, end_bound
 

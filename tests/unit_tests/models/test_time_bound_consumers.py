@@ -238,6 +238,67 @@ def test_date_only_string_column_bounds_round_outward(app: Flask, fmt: str) -> N
     assert f"'{datetime(2024, 6, 16).strftime(fmt)}'" in sql
 
 
+@pytest.mark.parametrize(
+    "fmt,start,end,expected_start,expected_end",
+    [
+        # A month-only column keeps its final month: an end bound at
+        # midnight on the last day rounds up to the next month, rather
+        # than rendering as the month it should include.
+        ("%Y-%m", datetime(2024, 1, 1), datetime(2024, 1, 31), "2024-01", "2024-02"),
+        # A mid-month end bound rounds to the next month too.
+        (
+            "%Y-%m",
+            datetime(2024, 1, 1),
+            datetime(2024, 1, 15, 12),
+            "2024-01",
+            "2024-02",
+        ),
+        # An end bound already at the next month is exclusive and stays.
+        ("%Y-%m", datetime(2024, 1, 1), datetime(2024, 2, 1), "2024-01", "2024-02"),
+        # A year-only column keeps its final year the same way.
+        ("%Y", datetime(2024, 1, 1), datetime(2024, 12, 31), "2024", "2025"),
+        ("%Y", datetime(2024, 1, 1), datetime(2024, 6, 15, 12), "2024", "2025"),
+        # An end bound already at the next year is exclusive and stays.
+        ("%Y", datetime(2024, 1, 1), datetime(2025, 1, 1), "2024", "2025"),
+    ],
+)
+def test_coarse_date_only_string_column_bounds_round_outward(
+    app: Flask,
+    fmt: str,
+    start: datetime,
+    end: datetime,
+    expected_start: str,
+    expected_end: str,
+) -> None:
+    """Month-only and year-only columns round to whole months and years."""
+    table, col = _dataset(column_type="VARCHAR", uri="postgresql://")
+    col.python_date_format = fmt
+    with app.app_context():
+        sql = str(table.get_time_filter(col, start, end))
+    assert f">= '{expected_start}'" in sql
+    assert f"< '{expected_end}'" in sql
+
+
+@pytest.mark.parametrize(
+    "fmt,end,expected_end",
+    [
+        ("%Y-%m", datetime(2024, 1, 31), datetime(2024, 2, 1)),
+        ("%Y", datetime(2024, 12, 31), datetime(2025, 1, 1)),
+    ],
+)
+def test_partition_mirror_bounds_round_outward_on_coarse_date_only_string(
+    app: Flask, fmt: str, end: datetime, expected_end: datetime
+) -> None:
+    """The mirror widens coarse bounds as far as the predicate does."""
+    table, col = _dataset(column_type="VARCHAR", uri="postgresql://")
+    col.python_date_format = fmt
+    with app.app_context():
+        rounded = table._round_bounds_outward(  # pylint: disable=protected-access
+            datetime(2024, 1, 1), end, col
+        )
+    assert rounded == (datetime(2024, 1, 1), expected_end)
+
+
 def test_date_column_time_grain_bounds_round_outward(app: Flask) -> None:
     """Graining a DATE column does not change its whole-day bounds."""
     table, col = _dataset(column_type="DATE", uri="postgresql://")
@@ -322,6 +383,8 @@ def test_date_bound_on_last_representable_day_does_not_overflow() -> None:
     assert round_date_bound(datetime(9999, 12, 31), is_end=True) == datetime(
         9999, 12, 31
     )
+    assert round_date_bound(end, is_end=True, resolution="month") == end
+    assert round_date_bound(end, is_end=True, resolution="year") == end
 
 
 @pytest.mark.parametrize("extra", [None, '{"timezone": "Invalid/Zone"}'])
