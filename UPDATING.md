@@ -24,6 +24,18 @@ assists people when migrating to a new version.
 
 ## Next
 
+- [47805](https://github.com/apache/superset/pull/47805): **Breaking:** an
+  overwrite import that changes a database's OAuth2 endpoints (authorization
+  request, token request or redirect URI) while leaving the client secret
+  masked is now refused, the same way an edit through the database API is. In
+  the import dialog the client secret is asked for instead. CLI and API imports
+  need a bundle that supplies the client secret again.
+- [47805](https://github.com/apache/superset/pull/47805): An overwrite import
+  that changes a database's connection (the SQLAlchemy URI or engine
+  parameters) without Secure Extra in the file is now refused when the stored
+  connection has Secure Extra secrets, the same way an edit through the
+  database API is. Include the Secure Extra for the new connection in the
+  bundle, or update the connection first.
 - [48318](https://github.com/apache/superset/pull/48318): **Breaking:** The keys of
   `encrypted_extra_secrets` on the import endpoints must each name one field,
   using only field names and single list positions (`$.a.b`, `$.a[0].b`). A
@@ -41,12 +53,11 @@ assists people when migrating to a new version.
   are refused the same way. The validation error for a refused key now says
   what is wrong with it, in place of the fixed `Each key must be a JSONPath to
   an object field.`
-- [47805](https://github.com/apache/superset/pull/47805): An overwrite import
-  that changes a database's OAuth2 endpoints (authorization request, token
-  request or redirect URI) while leaving the client secret masked is now
-  refused, the same way an edit through the database API is. In the import
-  dialog the client secret is asked for instead. CLI and API imports need a
-  bundle that supplies the client secret again.
+- [48287](https://github.com/apache/superset/pull/48287): An overwrite import
+  that changes only a database's engine parameters (`engine_params` in `extra`,
+  for example `pool_size` or a timeout) with no database password supplied is
+  now refused, as one that changes the SQLAlchemy URI already was. Supply the
+  password with the import, or update the connection first.
 - [48425](https://github.com/apache/superset/pull/48425): **Breaking:** when
   Superset builds a chart's query on the server from saved form data (the MCP
   chart tools, the dashboard Excel export, and the query context generated for
@@ -258,10 +269,10 @@ assists people when migrating to a new version.
 - Changing a chart's datasource with `PUT /api/v1/chart/<id>` without supplying
   `query_context` clears its saved query context. Send a context for the new
   datasource in the same request, or re-save the chart in Explore before using
-  saved chart-data requests or reports. A `PUT` that sets `query_context`,
-  `datasource_id` or `datasource_type` is rejected with "Chart changed; reload
-  before retrying." if another request changed the chart's datasource after it
-  was validated. Reload the chart before retrying the save.
+  saved chart-data requests or reports. A `PUT` that includes `query_context`,
+  `datasource_id` or `datasource_type` is rejected (422) with "Chart changed;
+  reload before retrying." if another request changed the chart's datasource
+  after it was validated. Reload the chart before retrying the save.
 
 - `PUT /api/v1/chart/<id>` now rejects (422) a `query_context` whose
   `datasource` does not match the chart's datasource, or the datasource the same
