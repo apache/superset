@@ -9713,7 +9713,11 @@ def test_oracle_read_only_rls_subquery(sql: str) -> None:
     statement = script.statements[0]
     rule = statement.parse_predicate("tenant_id = 7 AND owner = USER")
     statement.apply_rls(
-        None, None, {Table("orders", "sales"): [rule]}, RLSMethod.AS_SUBQUERY
+        None,
+        None,
+        {Table("orders", "sales"): [rule]},
+        RLSMethod.AS_SUBQUERY,
+        read_only=True,
     )
     rendered = script.format()
     assert "orders.tenant_id = 7 AND orders.owner = USER" in rendered
@@ -9727,7 +9731,9 @@ def test_oracle_rls_keeps_nested_column_in_its_own_scope() -> None:
     rule = statement.parse_predicate(
         'tenant_id = 7 AND "Orders".region IN (SELECT region FROM allowed)'
     )
-    statement.apply_rls(None, None, {Table("Orders"): [rule]}, RLSMethod.AS_SUBQUERY)
+    statement.apply_rls(
+        None, None, {Table("Orders"): [rule]}, RLSMethod.AS_SUBQUERY, read_only=True
+    )
     rendered = " ".join(script.format().split())
     assert '"Orders".tenant_id = 7 AND "Orders".region IN' in rendered
     assert "SELECT region FROM allowed" in rendered

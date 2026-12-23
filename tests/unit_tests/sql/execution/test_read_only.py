@@ -298,6 +298,28 @@ def test_celery_message_preserves_mutation_count_and_read_only_payload(
         get.assert_called_once()
 
 
+@pytest.mark.parametrize(
+    "read_only, rule, expected",
+    [
+        (False, "tenant_id = current_tenant", "tenant_id = current_tenant"),
+        (True, "tenant_id = 7", "orders.tenant_id = 7"),
+    ],
+)
+def test_oracle_rls_qualification_is_opt_in(
+    mocker: MockerFixture, read_only: bool, rule: str, expected: str
+) -> None:
+    database = Database(id=1, database_name="test", sqlalchemy_uri="oracle://")
+    mocker.patch.object(database, "get_default_schema_for_query", return_value="sales")
+    mocker.patch(
+        "superset.utils.rls.get_rls_predicates",
+        return_value=({Table("orders", "sales"): [rule]}, None),
+    )
+    _, script, *_ = SQLExecutor(database)._prepare_sql(
+        "SELECT o.amount FROM sales.orders o", QueryOptions(read_only=read_only)
+    )
+    assert f"WHERE {expected}" in " ".join(script.format().split())
+
+
 def test_read_only_preserves_rls_at_dispatch(
     mocker: MockerFixture, database_with_dml: Database
 ) -> None:

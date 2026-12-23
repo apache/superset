@@ -479,6 +479,8 @@ def apply_rls(
     parsed_statement: BaseSQLStatement[Any],
     exclude_dataset_id: int | None = None,
     include_global_guest_rls: bool = True,
+    *,
+    read_only: bool = False,
 ) -> bool:
     """
     Modify statement inplace to ensure RLS rules are applied.
@@ -497,6 +499,7 @@ def apply_rls(
         since the outer query does not constrain those. Any other statement, such
         as a SQL Lab query or an adhoc sub-query, is not constrained by such an
         outer query.
+    :param read_only: Qualify generated Oracle predicates for read-only validation.
     :returns: True if any RLS predicates were actually applied, False otherwise.
     """
     # There are two ways to insert RLS: either replacing the table with a subquery
@@ -531,6 +534,7 @@ def apply_rls(
         method,
         None if subquery_predicates is None else parse(subquery_predicates),
         get_catalog_schemas(database, [parsed_statement]),
+        read_only=read_only,
     )
 
 

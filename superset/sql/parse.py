@@ -633,7 +633,10 @@ class RLSTransformer:
         rules: dict[Table, list[exp.Expression]],
         catalog_schemas: Mapping[str, str | None] | None = None,
         dialect: DialectType = None,
+        *,
+        read_only: bool = False,
     ) -> None:
+        self.read_only = read_only
         self.catalog = catalog
         self.schema = schema
         self.rules = rules
@@ -771,9 +774,10 @@ class RLSAsSubqueryTransformer(RLSTransformer):
 
     def __call__(self, node: exp.Table) -> exp.Expression:
         if predicate := self.get_predicate(node):
-            if self.dialect == Dialects.ORACLE:
-                # Only the physical table is visible inside the RLS wrapper.
-                # Leave nested queries, explicit qualifiers and Oracle built-ins alone.
+            # A bare name may be a no-argument function on Oracle. Preserve
+            # normal name resolution unless the caller requires a proven read.
+            qualify = self.read_only and self.dialect == Dialects.ORACLE
+            if qualify:
                 for column in find_all_in_scope(predicate, exp.Column):
                     if not column.table and not _oracle_bare_read_name(column):
                         column.set("table", node.this.copy())
@@ -782,7 +786,7 @@ class RLSAsSubqueryTransformer(RLSTransformer):
                 # Reuse the parsed alias node, not the ``node.alias`` string: that drops
                 # quoting (SQL in an alias re-emits as SQL) and the column-alias list.
                 alias = existing_alias
-            elif self.dialect == Dialects.ORACLE:
+            elif qualify:
                 # Quoting an unquoted name would change its case in Oracle.
                 alias = exp.TableAlias(this=node.this.copy())
             else:
@@ -1232,6 +1236,8 @@ class BaseSQLStatement(Generic[InternalRepresentation]):
         method: RLSMethod,
         subquery_predicates: dict[Table, list[InternalRepresentation]] | None = None,
         catalog_schemas: Mapping[str, str | None] | None = None,
+        *,
+        read_only: bool = False,
     ) -> bool:
         """
         Apply relevant RLS rules to the statement inplace.
@@ -1239,6 +1245,7 @@ class BaseSQLStatement(Generic[InternalRepresentation]):
         :param catalog: The default catalog for non-qualified table names
         :param schema: The default schema for non-qualified table names
         :param method: The method to use for applying the rules.
+        :param read_only: Qualify generated Oracle predicates for read-only validation.
         :param subquery_predicates: The rules for tables read inside a sub-query
             (scalar, ``IN`` or ``EXISTS``, correlated or not) or a ``LATERAL``/
             ``CROSS APPLY`` body, which the enclosing query's own predicates don't
@@ -4855,6 +4862,8 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
         method: RLSMethod,
         subquery_predicates: dict[Table, list[exp.Expression]] | None = None,
         catalog_schemas: Mapping[str, str | None] | None = None,
+        *,
+        read_only: bool = False,
     ) -> bool:
         """
         Apply relevant RLS rules to the statement inplace.
@@ -4862,6 +4871,7 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
         :param catalog: The default catalog for non-qualified table names
         :param schema: The default schema for non-qualified table names
         :param method: The method to use for applying the rules.
+        :param read_only: Qualify generated Oracle predicates for read-only validation.
         :param subquery_predicates: The rules for tables read inside a sub-query
             (scalar, ``IN`` or ``EXISTS``, correlated or not) or a ``LATERAL``/
             ``CROSS APPLY`` body, which the enclosing query's own predicates don't
@@ -4883,14 +4893,24 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
             raise ValueError(f"Invalid RLS method: {method}")
 
         transformer = transformers[method](
-            catalog, schema, predicates, catalog_schemas, self._dialect
+            catalog,
+            schema,
+            predicates,
+            catalog_schemas,
+            self._dialect,
+            read_only=read_only,
         )
         subquery_transformer = transformer
         scopes = traverse_scope(self._parsed)
         subquery_scopes: set[int] = set()
         if subquery_predicates is not None:
             subquery_transformer = transformers[method](
-                catalog, schema, subquery_predicates, catalog_schemas, self._dialect
+                catalog,
+                schema,
+                subquery_predicates,
+                catalog_schemas,
+                self._dialect,
+                read_only=read_only,
             )
             subquery_scopes = _find_subquery_scopes(scopes)
 

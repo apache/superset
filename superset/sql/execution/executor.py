@@ -1096,7 +1096,9 @@ class SQLExecutor:
         )
 
         # 5. Apply RLS to transformed script only
-        self._apply_rls_to_script(transformed_script, catalog, table_schemas)
+        self._apply_rls_to_script(
+            transformed_script, catalog, table_schemas, read_only=opts.read_only
+        )
 
         # 6. Apply limit only if not a mutation
         if not transformed_script.has_mutation():
@@ -1713,7 +1715,12 @@ class SQLExecutor:
         )
 
     def _apply_rls_to_script(
-        self, script: SQLScript, catalog: str | None, schema: RLSSchema
+        self,
+        script: SQLScript,
+        catalog: str | None,
+        schema: RLSSchema,
+        *,
+        read_only: bool,
     ) -> None:
         """
         Apply Row-Level Security to SQLScript statements in place.
@@ -1726,7 +1733,7 @@ class SQLExecutor:
 
         # Apply RLS to each statement in the script
         for statement in script.statements:
-            apply_rls(self.database, catalog, schema, statement)
+            apply_rls(self.database, catalog, schema, statement, read_only=read_only)
 
     def _create_query_record(
         self,
