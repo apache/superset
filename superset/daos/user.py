@@ -31,8 +31,8 @@ from flask_appbuilder.security.sqla.models import (
     User,
 )
 from flask_babel import gettext as _
-from sqlalchemy import Column, delete, event, ForeignKey, or_, select, Table, update
-from sqlalchemy.orm import Session
+from sqlalchemy import Column, delete, event, ForeignKey, or_, Table, update
+from sqlalchemy.orm import Query, Session
 
 from superset.daos.base import BaseDAO
 from superset.extensions import db, security_manager
@@ -249,30 +249,35 @@ class UserDAO(BaseDAO[User]):
         :param excluding: ids of users that do not count
         """
         admin_role_name = current_app.config["AUTH_ROLE_ADMIN"]
-        direct_admins = (
-            select(assoc_user_role.c.user_id)
+
+        # A locking read of the user, membership and role rows, which are
+        # joined because a subquery inside a locking read is still a plain
+        # read. On MySQL it reads rows committed while this transaction waited
+        # for the role lock, which a plain read would not under REPEATABLE
+        # READ. On PostgreSQL under REPEATABLE READ it fails with a
+        # serialization error rather than count a row that another change has
+        # removed since. Under READ COMMITTED both read the committed rows.
+        def exists(query: Query) -> bool:
+            query = query.filter(User.active.is_(True), Role.name == admin_role_name)
+            if excluding:
+                query = query.filter(User.id.notin_(excluding))
+            return query.with_for_update(read=True).first() is not None
+
+        directly = (
+            db.session.query(User.id)
+            .join(assoc_user_role, assoc_user_role.c.user_id == User.id)
             .join(Role, Role.id == assoc_user_role.c.role_id)
-            .where(Role.name == admin_role_name)
         )
-        group_admins = (
-            select(assoc_user_group.c.user_id)
+        through_a_group = (
+            db.session.query(User.id)
+            .join(assoc_user_group, assoc_user_group.c.user_id == User.id)
             .join(
                 assoc_group_role,
                 assoc_group_role.c.group_id == assoc_user_group.c.group_id,
             )
             .join(Role, Role.id == assoc_group_role.c.role_id)
-            .where(Role.name == admin_role_name)
         )
-        # A locking read sees rows committed while this transaction waited for
-        # the role lock. A plain read would not under REPEATABLE READ, and
-        # would still count an administrator another change has just removed.
-        query = db.session.query(User.id).filter(
-            User.active.is_(True),
-            or_(User.id.in_(direct_admins), User.id.in_(group_admins)),
-        )
-        if excluding:
-            query = query.filter(User.id.notin_(excluding))
-        return query.with_for_update(read=True).first() is not None
+        return exists(directly) or exists(through_a_group)
 
     @classmethod
     def active_admin_to_keep(cls) -> bool:

@@ -28,12 +28,15 @@ assists people when migrating to a new version.
   roles or groups that would leave no active admin is now refused (HTTP 422
   from the Users, Roles and Groups APIs, a flash message on the legacy
   `/users/`, `/groups/` and `/roles/` views): deactivating the last active
-  admin, taking the `Admin` role away from it or from the group it has the
-  role through, removing it from that group, deleting the group, or renaming
-  or deleting the role. Until now only deleting the last active admin was
-  refused. The change goes through once another active user holds the role.
-  Deployments with no active admin are not affected, and roles synced at login
-  (`AUTH_ROLES_SYNC_AT_LOGIN`) are not checked.
+  admin, taking the admin role (the one named by `AUTH_ROLE_ADMIN`, `Admin`
+  by default) away from it or from the group it has the role through,
+  removing it from that group, or deleting the group. These go through once
+  another active user holds the role. Renaming or deleting the admin role
+  itself is refused while any active user holds it, however many do. Until
+  now only deleting the last active admin was refused. Deployments with no
+  active admin are not affected. Roles synced at login
+  (`AUTH_ROLES_SYNC_AT_LOGIN`) and changes made with the `fab` or `superset`
+  CLI are not checked.
 - [47805](https://github.com/apache/superset/pull/47805): An overwrite import
   that changes a database's OAuth2 endpoints (authorization request, token
   request or redirect URI) while leaving the client secret masked is now

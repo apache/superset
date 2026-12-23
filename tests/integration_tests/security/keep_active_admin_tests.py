@@ -28,7 +28,8 @@ from typing import Any
 from unittest.mock import patch
 
 from flask import current_app
-from flask_appbuilder.security.sqla.models import Group, Role
+from flask_appbuilder.security.sqla.models import assoc_user_role, Group, Role
+from sqlalchemy.exc import DBAPIError
 
 from superset import db, security_manager
 from superset.daos.user import ActiveAdminRequiredError, UserDAO
@@ -302,6 +303,66 @@ class TestKeepActiveAdminApi(KeepActiveAdminTestCase):
             assert self.active_admin_ids() == {second_id}
         finally:
             other.join(timeout=60)
+
+    def test_two_admins_losing_the_role_at_once_leave_one(self) -> None:
+        """
+        The membership version of the race above, under REPEATABLE READ: each
+        change takes the role from the other administrator, and the second one
+        read the tables before the first committed.
+        """
+        if db.session.get_bind().dialect.name == "sqlite":
+            self.skipTest("SQLite has no row locks to make the changes take turns")
+
+        first_id = self.make_user("first")
+        second_id = self.make_user("second")
+        app = current_app._get_current_object()
+        repeatable_read = {"isolation_level": "REPEATABLE READ"}
+        has_read = threading.Event()
+        started = threading.Event()
+        outcome: dict[str, Any] = {}
+
+        def take_the_role_from_first() -> None:
+            with app.app_context():
+                try:
+                    db.session.connection(execution_options=repeatable_read)
+                    # A request reads before it reaches the check (its own
+                    # user, at least), which is when its snapshot is taken.
+                    db.session.query(assoc_user_role).count()
+                    has_read.set()
+                    with UserDAO.keeping_an_active_admin():
+                        started.set()
+                        user = db.session.get(security_manager.user_model, first_id)
+                        user.roles = []
+                        db.session.commit()
+                except Exception as ex:  # noqa: BLE001
+                    db.session.rollback()
+                    outcome["error"] = ex
+                finally:
+                    db.session.remove()
+
+        other = threading.Thread(target=take_the_role_from_first)
+        db.session.connection(execution_options=repeatable_read)
+        try:
+            with UserDAO.keeping_an_active_admin():
+                db.session.get(security_manager.user_model, second_id).roles = []
+                db.session.flush()
+                other.start()
+                assert has_read.wait(timeout=60)
+                # The other change waits for this one's lock on the role.
+                assert not started.wait(timeout=2)
+                db.session.commit()
+            other.join(timeout=60)
+
+            assert not other.is_alive()
+            # Refused outright where the locking read sees the first change
+            # (MySQL), a serialization failure where it cannot (PostgreSQL).
+            assert isinstance(
+                outcome.get("error"), (ActiveAdminRequiredError, DBAPIError)
+            )
+            assert self.active_admin_ids() == {first_id}
+        finally:
+            other.join(timeout=60)
+            db.session.rollback()
 
 
 class TestKeepActiveAdminLegacyViews(KeepActiveAdminTestCase):
