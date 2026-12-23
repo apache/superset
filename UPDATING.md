@@ -179,6 +179,22 @@ assists people when migrating to a new version.
   database, catalog and schema, so a physical dataset cannot be registered
   while the same-named virtual one exists), register a physical dataset for the
   table, and grant the role `datasource_access` on it.
+- Embedded guest chart-data requests that do not resolve to a saved chart
+  (native filter values, Drill By, Drill to Detail and the layer charts of a
+  deck.gl Multiple Layers chart) now have `extras.where` / `extras.having`
+  compared with saved configuration, as requests for a saved chart already
+  are. Such a request may repeat the SQL pre-filters of the native filter it
+  names, the SQL filters its Drill By source chart was saved with, those of the
+  layer chart and its container, or (Drill to Detail) those of the dashboard's
+  charts on the same datasource, read from the dashboard named in `dashboardId`
+  when the guest token grants it. A request carrying other SQL there gets a 403
+  (`Guest user cannot modify chart payload`), and the server log names the kind
+  of request and the datasource. Requests built by the Superset frontend from
+  saved charts and filters are unaffected. In embedded mode, Drill By on a
+  custom SQL dimension now sends the clicked value as a filter on that
+  dimension rather than as a SQL comparison in `extras`. Integrations that add
+  their own SQL to `extras` for guest users need to save it on the chart or
+  filter instead.
 - `BaseTemplateProcessor.process_template` and `NoOpTemplateProcessor.process_template`
   now take the template text as a positional-only argument
   (`process_template(self, sql, /, **kwargs)`), so template parameters named
