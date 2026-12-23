@@ -107,6 +107,34 @@ test.each([
   expect(format(option)).toEqual(resolve(option));
 });
 
+type Zoom = Record<string, unknown>;
+const zoomed = (zoom: Zoom): Zoom => {
+  const option = { ...bound, dataZoom: [zoom] };
+  const result = withMonthlyFormats(resolve(option), option, {
+    month: '%b %Y',
+  });
+  return (result.dataZoom as Zoom[])[0];
+};
+
+test.each([
+  ['a slider', { type: 'slider' }],
+  ['an untyped (slider)', {}],
+  ['an axis-indexed slider', { xAxisIndex: [0] }],
+])('%s zoom labels its handles as the monthly axis does', (_name, zoom) => {
+  const { labelFormatter } = zoomed(zoom);
+  expect(
+    (labelFormatter as (value: unknown, text: unknown) => string)(1, '2003-01'),
+  ).toBe('Jan 2003');
+});
+
+test.each([
+  ['an inside zoom', { type: 'inside' }],
+  ['an authored label formatter', { labelFormatter: '{value}' }],
+  ['a zoom on another axis', { yAxisIndex: 0 }],
+])('%s keeps its labels as authored', (_name, zoom) => {
+  expect(zoomed(zoom)).toEqual(zoom);
+});
+
 test('missing presentation metadata leaves categories unchanged', () => {
   const resolved = resolve(bound);
   expect(withMonthlyFormats(resolved, bound)).toEqual(resolved);

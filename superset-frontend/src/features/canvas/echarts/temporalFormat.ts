@@ -39,10 +39,24 @@ const pointerFormatter = (value: unknown): unknown =>
   record(record(record(value).axisPointer).label).formatter;
 
 /**
+ * The axes a dataZoom controls: its explicit index, else the first axis it
+ * runs along, as ECharts picks it. One that names axes by id is left alone.
+ */
+function zoomedAxes(zoom: Option): [string, number[]] | undefined {
+  if (zoom.xAxisId !== undefined || zoom.yAxisId !== undefined) return undefined;
+  if (zoom.xAxisIndex !== undefined)
+    return ['xAxis', entries(zoom.xAxisIndex) as number[]];
+  if (zoom.yAxisIndex !== undefined)
+    return ['yAxis', entries(zoom.yAxisIndex) as number[]];
+  return [zoom.orient === 'vertical' ? 'yAxis' : 'xAxis', [0]];
+}
+
+/**
  * Display monthly categories without replacing their values or query-owned order.
  * `structured` retains $bind lineage after structured series, before resolution; an
  * unrelated axis containing the same date-like strings must not inherit a format.
  * Call after chrome so every explicit axis formatter wins over the default.
+ * A slider zoom on a formatted axis labels its handles the same way.
  * Category-label layout must run after this pass and preserve its formatter;
  * measure displayed labels, not canonical values, if applying density rules.
  */
@@ -52,6 +66,10 @@ export function withMonthlyFormats(
   formats: MonthlyFormats = {},
 ): Option {
   const next = { ...option };
+  const formatted: Record<string, Set<number>> = {
+    xAxis: new Set(),
+    yAxis: new Set(),
+  };
   const inheritedPointer =
     pointerFormatter(option) !== undefined ||
     entries(option.tooltip).some(item => pointerFormatter(item) !== undefined);
@@ -76,6 +94,7 @@ export function withMonthlyFormats(
       ) {
         return item;
       }
+      formatted[key].add(index);
       const pointer = record(axis.axisPointer);
       const pointerLabel = record(pointer.label);
       return {
@@ -101,5 +120,26 @@ export function withMonthlyFormats(
     });
     next[key] = Array.isArray(option[key]) ? axes : axes[0];
   });
+  // A slider's handle labels read the raw category, not the axis formatter.
+  if (option.dataZoom !== undefined) {
+    const zooms = entries(option.dataZoom).map(item => {
+      const zoom = record(item);
+      const target = zoomedAxes(zoom);
+      if (
+        (zoom.type !== undefined && zoom.type !== 'slider') ||
+        zoom.labelFormatter !== undefined ||
+        !target ||
+        !target[1].some(index => formatted[target[0]].has(index))
+      ) {
+        return item;
+      }
+      return {
+        ...zoom,
+        labelFormatter: (_value: unknown, valueStr: unknown) =>
+          monthlyLabel(valueStr),
+      };
+    });
+    next.dataZoom = Array.isArray(option.dataZoom) ? zooms : zooms[0];
+  }
   return next;
 }
