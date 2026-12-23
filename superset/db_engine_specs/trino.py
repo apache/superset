@@ -27,7 +27,7 @@ from decimal import Decimal
 from typing import Any, Callable, TYPE_CHECKING
 
 import requests
-from flask import copy_current_request_context, ctx, current_app as app, Flask, g
+from flask import copy_current_request_context, current_app as app, Flask, g
 from flask_babel import gettext as __, lazy_gettext as _
 from marshmallow import fields
 from sqlalchemy.engine.reflection import Inspector
@@ -68,6 +68,26 @@ if TYPE_CHECKING:
         from trino.dbapi import Cursor
 
 logger = logging.getLogger(__name__)
+
+
+def _copy_containers(value: Any) -> Any:
+    """
+    Copy plain ``dict``, ``list``, ``set`` and ``tuple`` values, recursively.
+
+    Anything else, including subclasses of those types, is returned as is, so
+    objects that must not be copied (such as SQLAlchemy models) stay shared.
+    """
+    value_type = type(value)
+    if value_type is dict:
+        return {key: _copy_containers(item) for key, item in value.items()}
+    if value_type is list:
+        return [_copy_containers(item) for item in value]
+    if value_type is tuple:
+        return tuple(_copy_containers(item) for item in value)
+    if value_type is set:
+        return set(value)
+    return value
+
 
 try:
     # since trino is an optional dependency, we need to handle the ImportError
@@ -645,12 +665,18 @@ class TrinoEngineSpec(BasicParametersMixin, PrestoBaseEngineSpec):
         execute_result: dict[str, Any] = {}
         execute_event = threading.Event()
 
+        # Snapshot ``g`` here, before the worker starts, so the request thread
+        # can't change it mid-copy. Plain containers are copied so the worker
+        # can't mutate the request's dicts, lists and sets in place; other
+        # values (``g.user`` and other session-bound models) stay shared.
+        g_values = {key: _copy_containers(value) for key, value in g.__dict__.items()}
+
         @copy_current_request_context
         def _execute(
             results: dict[str, Any],
             event: threading.Event,
             app: Flask,
-            g_copy: ctx._AppCtxGlobals,
+            g_copy: dict[str, Any],
         ) -> None:
             logger.debug("Query %d: Running query: %s", query_id, sql)
 
@@ -661,7 +687,7 @@ class TrinoEngineSpec(BasicParametersMixin, PrestoBaseEngineSpec):
                 # meaning the g object and other context-bound variables are not
                 # accessible
                 with app.app_context():
-                    for key, value in g_copy.__dict__.items():
+                    for key, value in g_copy.items():
                         setattr(g, key, value)
                     cls.execute(cursor, sql, query_database)
             # BaseException too: a worker that dies with SystemExit or similar
@@ -677,7 +703,7 @@ class TrinoEngineSpec(BasicParametersMixin, PrestoBaseEngineSpec):
                 execute_result,
                 execute_event,
                 app._get_current_object(),  # pylint: disable=protected-access
-                g._get_current_object(),  # pylint: disable=protected-access
+                g_values,
             ),
         )
         execute_thread.start()

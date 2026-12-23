@@ -2757,21 +2757,12 @@ def _record_query_ids_seen_by_handle_cursor(
     return observed
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="Known defect: g is copied shallowly into the worker thread.",
-)
 def test_execute_with_cursor_isolates_mutable_g_state_from_worker(
     app, mocker: MockerFixture
 ) -> None:
     """
-    A mutation the worker thread makes to a value on ``g`` should not leak back
-    into the request thread's ``g``.
-
-    Known defect, hence ``xfail(strict=True)``: the worker rebuilds ``g`` with
-    ``setattr(g, key, value)`` per attribute, a shallow copy, so a mutable value
-    (here a dict) is the same object on both sides.
+    A mutation the worker thread makes to a value on ``g`` does not leak back
+    into the request thread's ``g``: plain containers are copied for the worker.
     """
     _record_query_ids_seen_by_handle_cursor(mocker)
     mock_cursor = mocker.MagicMock(query_id="existing-query-id")
@@ -2785,6 +2776,38 @@ def test_execute_with_cursor_isolates_mutable_g_state_from_worker(
     )
 
     assert shared_state["count"] == 0
+
+
+def test_execute_with_cursor_copies_nested_containers_but_shares_objects(
+    app, mocker: MockerFixture
+) -> None:
+    """
+    Containers nested inside ``g`` values are copied too, while other objects
+    (such as ``g.user``, a session-bound model) reach the worker unchanged.
+    """
+    _record_query_ids_seen_by_handle_cursor(mocker)
+    mock_cursor = mocker.MagicMock(query_id="existing-query-id")
+    user = object()
+    cache = (user, {"checks": [1]})
+    seen: dict[str, Any] = {}
+
+    def _mutate_in_worker(*args: Any, **kwargs: Any) -> None:
+        seen["user"] = g.user
+        seen["cache_user"] = g.cache[0]
+        g.cache[1]["checks"].append(2)
+        g.cache[1]["new"] = True
+
+    _run_execute_with_cursor(
+        app,
+        mock_cursor,
+        _mutate_in_worker,
+        g_values={"user": user, "cache": cache},
+    )
+
+    assert seen == {"user": user, "cache_user": user}
+    assert seen["user"] is user
+    assert seen["cache_user"] is user
+    assert cache == (user, {"checks": [1]})
 
 
 @pytest.mark.parametrize("exception", [RuntimeError("boom"), MemoryError("oom")])
