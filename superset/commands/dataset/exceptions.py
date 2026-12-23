@@ -278,6 +278,24 @@ class DatasetSoftDeletedTwinExistsError(CommandException):
 class DatasetLogicalDuplicateError(CommandException):
     status = 422
     message = _(
+        "Dataset cannot be restored because another active dataset already "
+        "references the same physical table (same database, catalog, schema, "
+        "and table name). Delete the duplicate or rename the table before "
+        "restoring."
+    )
+
+
+class DatasetVersionRestoreDuplicateError(DatasetLogicalDuplicateError):
+    """Version-restore variant of the logical-duplicate conflict.
+
+    Unlike the trash restore, which only looks at active datasets, a
+    version restore is also blocked by an archived dataset holding the
+    table, so its wording must not promise that archiving the duplicate
+    is enough. It subclasses the base error so existing conflict
+    handling (``conflict_exc``, the MCP restore tool) still matches.
+    """
+
+    message = _(
         "Dataset cannot be restored because another dataset already "
         "references the same physical table (same database, catalog, schema, "
         "and table name). Rename the duplicate's table, or delete it "
@@ -300,7 +318,7 @@ class DatasetLogicalDuplicateError(CommandException):
                     "archived dataset still holds its table until then — "
                     "before restoring.",
                     table_name=table_name,
-                )
+                ),
             )
             return
         super().__init__()

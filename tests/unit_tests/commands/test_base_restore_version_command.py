@@ -389,14 +389,26 @@ def test_identity_conflict_errors_without_a_value_keep_generic_message() -> None
     conflict errors fall back to their generic wording instead of
     rendering ``None``."""
     from superset.commands.dashboard.exceptions import DashboardSlugConflictError
-    from superset.commands.dataset.exceptions import DatasetLogicalDuplicateError
+    from superset.commands.dataset.exceptions import (
+        DatasetLogicalDuplicateError,
+        DatasetVersionRestoreDuplicateError,
+    )
 
     assert "slug is now used" in str(DashboardSlugConflictError())
     assert "slug is now used" in str(DashboardSlugConflictError(None))
-    assert "same physical table" in str(DatasetLogicalDuplicateError())
-    assert "same physical table" in str(DatasetLogicalDuplicateError(None))
+    # The base error keeps its original active-only wording for the trash
+    # restore; the version-restore subclass carries the archived-aware
+    # wording, generic when no table name is known.
+    assert "another active dataset" in str(DatasetLogicalDuplicateError())
+    assert "archived dataset still holds" in str(DatasetVersionRestoreDuplicateError())
+    assert "archived dataset still holds" in str(
+        DatasetVersionRestoreDuplicateError(None)
+    )
+    assert isinstance(
+        DatasetVersionRestoreDuplicateError("t"), DatasetLogicalDuplicateError
+    )
     assert "None" not in str(DashboardSlugConflictError(None))
-    assert "None" not in str(DatasetLogicalDuplicateError(None))
+    assert "None" not in str(DatasetVersionRestoreDuplicateError(None))
 
 
 @pytest.mark.parametrize(

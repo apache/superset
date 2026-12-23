@@ -26,6 +26,7 @@ from superset.commands.dataset.exceptions import (
     DatasetLogicalDuplicateError,
     DatasetNotFoundError,
     DatasetUpdateFailedError,
+    DatasetVersionRestoreDuplicateError,
 )
 from superset.commands.version_restore import BaseRestoreVersionCommand
 from superset.connectors.sqla.models import SqlaTable
@@ -91,7 +92,7 @@ class RestoreDatasetVersionCommand(BaseRestoreVersionCommand):
         # permanently block its own restore from trash).
         identity = Table(snapshot.table_name, snapshot.schema, snapshot.catalog)
         if not DatasetDAO.validate_update_uniqueness(database, identity, entity.id):
-            raise DatasetLogicalDuplicateError(snapshot.table_name)
+            raise DatasetVersionRestoreDuplicateError(snapshot.table_name)
 
     def _after_revert(self, entity: SqlaTable, live: str | None) -> None:
         check_restored_limits(entity.extra, live, "dataset", "extra.time_range_limits")

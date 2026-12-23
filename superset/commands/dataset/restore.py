@@ -56,5 +56,5 @@ class RestoreDatasetCommand(BaseRestoreCommand[SqlaTable]):
         # one was soft-deleted — a clean 422 instead of an IntegrityError
         # or a silent twin.
         if DatasetDAO.has_active_logical_duplicate(model):
-            raise DatasetLogicalDuplicateError(model.table_name)
+            raise DatasetLogicalDuplicateError()
         return model
