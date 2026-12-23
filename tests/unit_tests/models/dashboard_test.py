@@ -1054,6 +1054,11 @@ def test_export_dashboards_accepts_null_metadata(
     assert exported["datasources"] == []
 
 
+def _exported_dashboard(exported: str) -> dict[str, Any]:
+    (dashboard,) = json.loads(exported)["dashboards"]
+    return dashboard["__Dashboard__"]
+
+
 def test_export_dashboards_skips_chart_without_dataset(
     session: Session, caplog: pytest.LogCaptureFixture
 ) -> None:
@@ -1074,24 +1079,194 @@ def test_export_dashboards_skips_chart_without_dataset(
     )
     session.add(dashboard)
     session.flush()
+    skipped: list[str] = []
 
     with caplog.at_level(logging.WARNING, logger="superset.models.dashboard"):
-        exported = json.loads(Dashboard.export_dashboards({dashboard.id}))
+        exported = json.loads(Dashboard.export_dashboards({dashboard.id}, skipped))
 
     (exported_dashboard,) = exported["dashboards"]
     assert exported_dashboard["__Dashboard__"].get("slices", []) == []
     assert exported["datasources"] == []
     assert "Orphaned chart" in caplog.text
+    # the message names the reference, which need not be a dataset that is gone
+    assert "it has no dataset this export can carry (table 999)" in caplog.text
+    (message,) = skipped
+    assert "Orphaned chart" in message
 
 
-def test_export_dashboards_skips_filter_target_without_dataset(
-    session: Session, caplog: pytest.LogCaptureFixture
+def test_export_dashboards_drops_references_to_skipped_chart(
+    session: Session,
 ) -> None:
-    """A native filter target whose dataset is gone is logged, not fatal."""
+    """The exported copy carries no layout node or metadata for a skipped chart,
+    and the stored dashboard is left as it is."""
+    Dashboard.metadata.create_all(session.get_bind())
+    dataset = SqlaTable(
+        table_name="my_table",
+        database=Database(database_name="my_database", sqlalchemy_uri="sqlite://"),
+    )
+    session.add(dataset)
+    session.flush()
+    kept = Slice(
+        slice_name="Kept chart",
+        datasource_id=dataset.id,
+        datasource_type="table",
+        viz_type="table",
+        params="{}",
+    )
+    orphan = Slice(
+        slice_name="Orphaned chart",
+        datasource_id=999,
+        datasource_type="table",
+        viz_type="table",
+        params="{}",
+    )
+    session.add_all([kept, orphan])
+    session.flush()
+    position = {
+        "DASHBOARD_VERSION_KEY": "v2",
+        "ROOT_ID": {"type": "ROOT", "id": "ROOT_ID", "children": ["GRID_ID"]},
+        "GRID_ID": {"type": "GRID", "id": "GRID_ID", "children": ["ROW-1"]},
+        "ROW-1": {
+            "type": "ROW",
+            "id": "ROW-1",
+            "children": ["CHART-kept", "CHART-orphan"],
+        },
+        "CHART-kept": {
+            "type": "CHART",
+            "id": "CHART-kept",
+            "children": [],
+            "meta": {"chartId": kept.id},
+        },
+        "CHART-orphan": {
+            "type": "CHART",
+            "id": "CHART-orphan",
+            "children": [],
+            "meta": {"chartId": orphan.id},
+        },
+    }
+    both = [kept.id, orphan.id]
+    metadata = {
+        "expanded_slices": {str(kept.id): True, str(orphan.id): True},
+        "timed_refresh_immune_slices": both,
+        "filter_scopes": {
+            str(kept.id): {"region": {"scope": ["ROOT_ID"], "immune": both}},
+            str(orphan.id): {"region": {"scope": ["ROOT_ID"], "immune": []}},
+        },
+        "default_filters": json.dumps(
+            {str(kept.id): {"region": ["a"]}, str(orphan.id): {"region": ["b"]}}
+        ),
+        "chart_configuration": {
+            str(kept.id): {
+                "id": kept.id,
+                "crossFilters": {
+                    "scope": {"rootPath": ["ROOT_ID"], "excluded": both},
+                    "chartsInScope": both,
+                },
+            },
+            str(orphan.id): {"id": orphan.id, "crossFilters": {"scope": "global"}},
+        },
+        "global_chart_configuration": {
+            "scope": {"rootPath": ["ROOT_ID"], "excluded": [orphan.id]},
+            "chartsInScope": both,
+        },
+        "native_filter_configuration": [
+            {
+                "id": "NATIVE_FILTER-1",
+                "targets": [{}],
+                "scope": {"rootPath": ["ROOT_ID"], "excluded": both},
+                "chartsInScope": both,
+            }
+        ],
+    }
+    dashboard = Dashboard(
+        dashboard_title="My dashboard",
+        json_metadata=json.dumps(metadata),
+        position_json=json.dumps(position),
+        slices=[kept, orphan],
+    )
+    session.add(dashboard)
+    session.flush()
+    stored = (dashboard.position_json, dashboard.json_metadata)
+
+    exported = _exported_dashboard(Dashboard.export_dashboards({dashboard.id}))
+
+    assert [slc["__Slice__"]["slice_name"] for slc in exported["slices"]] == [
+        "Kept chart"
+    ]
+    exported_position = json.loads(exported["position_json"])
+    assert "CHART-orphan" not in exported_position
+    assert exported_position["ROW-1"]["children"] == ["CHART-kept"]
+    assert exported_position["CHART-kept"] == position["CHART-kept"]
+    exported_metadata = json.loads(exported["json_metadata"])
+    assert exported_metadata["expanded_slices"] == {str(kept.id): True}
+    assert exported_metadata["timed_refresh_immune_slices"] == [kept.id]
+    assert exported_metadata["filter_scopes"] == {
+        str(kept.id): {"region": {"scope": ["ROOT_ID"], "immune": [kept.id]}}
+    }
+    assert json.loads(exported_metadata["default_filters"]) == {
+        str(kept.id): {"region": ["a"]}
+    }
+    assert exported_metadata["chart_configuration"] == {
+        str(kept.id): {
+            "id": kept.id,
+            "crossFilters": {
+                "scope": {"rootPath": ["ROOT_ID"], "excluded": [kept.id]},
+                "chartsInScope": [kept.id],
+            },
+        }
+    }
+    assert exported_metadata["global_chart_configuration"] == {
+        "scope": {"rootPath": ["ROOT_ID"], "excluded": []},
+        "chartsInScope": [kept.id],
+    }
+    (native_filter,) = exported_metadata["native_filter_configuration"]
+    assert native_filter["scope"]["excluded"] == [kept.id]
+    assert native_filter["chartsInScope"] == [kept.id]
+    # only the exported copy changes
+    assert (dashboard.position_json, dashboard.json_metadata) == stored
+    assert not session.is_modified(dashboard)
+
+
+def test_export_dashboards_keeps_position_as_stored_when_nothing_is_skipped(
+    session: Session,
+) -> None:
+    """With nothing skipped, the layout is exported exactly as stored."""
+    Dashboard.metadata.create_all(session.get_bind())
+    position_json = '{"CHART-1":   {"type": "CHART", "meta": {"chartId": 42}}}'
+    dashboard = Dashboard(
+        dashboard_title="My dashboard",
+        json_metadata="{}",
+        position_json=position_json,
+    )
+    session.add(dashboard)
+    session.flush()
+    skipped: list[str] = []
+
+    exported = _exported_dashboard(Dashboard.export_dashboards({dashboard.id}, skipped))
+
+    assert exported["position_json"] == position_json
+    assert skipped == []
+
+
+@pytest.mark.parametrize(
+    "dataset_id",
+    [
+        pytest.param(999, id="missing"),
+        pytest.param("not-an-id", id="neither-id-nor-uuid"),
+    ],
+)
+def test_export_dashboards_skips_filter_target_without_dataset(
+    session: Session, caplog: pytest.LogCaptureFixture, dataset_id: Any
+) -> None:
+    """A native filter target with no dataset to export is logged, not fatal,
+    and the exported copy drops its dataset id."""
     Dashboard.metadata.create_all(session.get_bind())
     json_metadata = {
         "native_filter_configuration": [
-            {"id": "NATIVE_FILTER-1", "targets": [{"datasetId": 999}]}
+            {
+                "id": "NATIVE_FILTER-1",
+                "targets": [{"datasetId": dataset_id, "column": {"name": "region"}}],
+            }
         ]
     }
     dashboard = Dashboard(
@@ -1100,10 +1275,20 @@ def test_export_dashboards_skips_filter_target_without_dataset(
     )
     session.add(dashboard)
     session.flush()
+    stored = dashboard.json_metadata
+    skipped: list[str] = []
 
     with caplog.at_level(logging.WARNING, logger="superset.models.dashboard"):
-        exported = json.loads(Dashboard.export_dashboards({dashboard.id}))
+        exported = json.loads(Dashboard.export_dashboards({dashboard.id}, skipped))
 
-    assert len(exported["dashboards"]) == 1
     assert exported["datasources"] == []
     assert "NATIVE_FILTER-1" in caplog.text
+    (message,) = skipped
+    assert "NATIVE_FILTER-1" in message
+    (exported_dashboard,) = exported["dashboards"]
+    exported_metadata = json.loads(exported_dashboard["__Dashboard__"]["json_metadata"])
+    (native_filter,) = exported_metadata["native_filter_configuration"]
+    assert native_filter["targets"] == [{"column": {"name": "region"}}]
+    # only the exported copy changes
+    assert dashboard.json_metadata == stored
+    assert not session.is_modified(dashboard)
