@@ -22,6 +22,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -197,7 +198,9 @@ export function MenuContextScope({
   renderer?: unknown;
   children: ReactNode;
 }) {
-  useEffect(() => () => setMenuContext([]), [setMenuContext, renderer]);
+  // A layout cleanup runs before the next renderer's effects, layout ones
+  // included, so it never wipes the keys that renderer sets.
+  useLayoutEffect(() => () => setMenuContext([]), [setMenuContext, renderer]);
   return <>{children}</>;
 }
 

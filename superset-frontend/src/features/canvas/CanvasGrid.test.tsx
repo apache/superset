@@ -16,7 +16,7 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import { useEffect } from 'react';
+import { useEffect, useLayoutEffect } from 'react';
 import type { CanvasRendererProps } from 'src/core/canvas/types';
 import {
   act,
@@ -364,36 +364,38 @@ test('a widget inside a container that is not a grid is lent to the namespace to
   expect(canvas.getWidget('c1')?.props).toEqual({ title: 'Revenue' });
 });
 
+/** A canvas of one `test.kpi` widget, a type no other test renders. */
+const kpiCanvas: CanvasDefinitionResult = {
+  ...result,
+  definition: {
+    ...result.definition,
+    root: { ...result.definition.root, children: ['k1'] },
+    nodes: {
+      k1: {
+        widgetType: 'test.kpi',
+        schemaVersion: 1,
+        props: {},
+        layout: { colSpan: 12 },
+      },
+    },
+  },
+  filterScopes: {},
+  crossFilterScopes: {},
+  eventScopes: {},
+  placements: { k1: { col: 1, row: 1, colSpan: 12, rowSpan: 1 } },
+  layouts: { k1: { colSpan: 12 } },
+  childOrder: { root: ['k1'] },
+  widgetTypes: { k1: 'test.kpi' },
+  gridColumns: {},
+  layoutConstraints: {},
+};
+
 test("a renderer replaced by another of the same type takes the old one's context keys with it", async () => {
   const Keyed = ({ setMenuContext }: CanvasRendererProps) => {
     useEffect(() => setMenuContext?.(['acme.kpi.hasValue']), [setMenuContext]);
     return <span>kpi keyed</span>;
   };
   const Plain = () => <span>kpi plain</span>;
-  const keyed: CanvasDefinitionResult = {
-    ...result,
-    definition: {
-      ...result.definition,
-      root: { ...result.definition.root, children: ['k1'] },
-      nodes: {
-        k1: {
-          widgetType: 'test.kpi',
-          schemaVersion: 1,
-          props: {},
-          layout: { colSpan: 12 },
-        },
-      },
-    },
-    filterScopes: {},
-    crossFilterScopes: {},
-    eventScopes: {},
-    placements: { k1: { col: 1, row: 1, colSpan: 12, rowSpan: 1 } },
-    layouts: { k1: { colSpan: 12 } },
-    childOrder: { root: ['k1'] },
-    widgetTypes: { k1: 'test.kpi' },
-    gridColumns: {},
-    layoutConstraints: {},
-  };
   const disposables = [
     registerWidgetRenderer('test.kpi', Keyed),
     commands.registerCommand(
@@ -407,7 +409,7 @@ test("a renderer replaced by another of the same type takes the old one's contex
     ),
   ];
   try {
-    renderGrid(emptyScopeValues(), jest.fn(), keyed);
+    renderGrid(emptyScopeValues(), jest.fn(), kpiCanvas);
     expect(
       screen.getByRole('button', { name: 'More Options' }),
     ).toBeInTheDocument();
@@ -420,6 +422,44 @@ test("a renderer replaced by another of the same type takes the old one's contex
     await waitFor(() =>
       expect(screen.queryByRole('button', { name: 'More Options' })).toBeNull(),
     );
+  } finally {
+    disposables.forEach(disposable => disposable.dispose());
+  }
+});
+
+test('a renderer that takes over keeps the context keys it sets in a layout effect', async () => {
+  const Plain = () => <span>kpi plain</span>;
+  const Keyed = ({ setMenuContext }: CanvasRendererProps) => {
+    useLayoutEffect(
+      () => setMenuContext?.(['acme.kpi.hasValue']),
+      [setMenuContext],
+    );
+    return <span>kpi keyed</span>;
+  };
+  const disposables = [
+    registerWidgetRenderer('test.kpi', Plain),
+    commands.registerCommand(
+      { id: 'acme.kpi.copy', title: 'Copy value' },
+      jest.fn(),
+    ),
+    menus.registerMenuItem(
+      { view: 'test.kpi', command: 'acme.kpi.copy', when: 'acme.kpi.hasValue' },
+      WIDGET_MENU_LOCATION,
+      'primary',
+    ),
+  ];
+  try {
+    renderGrid(emptyScopeValues(), jest.fn(), kpiCanvas);
+    expect(screen.queryByRole('button', { name: 'More Options' })).toBeNull();
+
+    act(() => {
+      disposables.push(registerWidgetRenderer('test.kpi', Keyed));
+    });
+
+    expect(await screen.findByText('kpi keyed')).toBeInTheDocument();
+    expect(
+      await screen.findByRole('button', { name: 'More Options' }),
+    ).toBeInTheDocument();
   } finally {
     disposables.forEach(disposable => disposable.dispose());
   }
