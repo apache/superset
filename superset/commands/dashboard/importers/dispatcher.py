@@ -71,9 +71,6 @@ class ImportDashboardsCommand(BaseCommand):
                 logger.info("Command failed validation")
                 raise
             except CommandException as ex:
-                # expected, client-caused failure (e.g. a bundle missing a
-                # required asset); log without a traceback so Sentry's
-                # logging integration doesn't treat a 4xx as an incident
                 log_method, _level = get_logger_from_status(ex.status)
                 log_method("Import command failed: %s", ex.message)
                 raise
