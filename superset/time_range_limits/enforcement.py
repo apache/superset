@@ -326,6 +326,7 @@ def get_sourced_query_ranges(
     column_names = {col.column_name for col in datasource.columns}
     dttm_col = granularity if granularity in column_names else None
 
+    now = get_dataset_now(datasource)
     ranges: list[ColumnRange] = []
     if granularity and result_type != ChartDataResultType.SAMPLES:
         since, until = query.get("from_dttm"), query.get("to_dttm")
@@ -350,6 +351,7 @@ def get_sourced_query_ranges(
             query,
             filters,
             lambda flt: ((kind, positions.get(id(flt))), *shifted),
+            now,
         )
     )
 
@@ -359,7 +361,7 @@ def get_sourced_query_ranges(
         ranges.append((None, None, None, None, ()))
 
     if query_object.time_offsets:
-        ranges.extend(_time_offset_ranges(query_object, filters))
+        ranges.extend(_time_offset_ranges(query_object, filters, now))
     if _is_templated(datasource):
         return [
             (naive_bound(since), naive_bound(until), offset, origins)
@@ -373,6 +375,7 @@ def _filter_ranges(
     query: Mapping[str, Any],
     filters: list[tuple[str, dict[str, Any]]],
     origins_of: Callable[[dict[str, Any]], tuple[Origin, ...]],
+    now: datetime | None,
 ) -> list[ColumnRange]:
     """
     The range of each bounding filter, on its column. The pair an Interval
@@ -380,7 +383,6 @@ def _filter_ranges(
     start column, see ``_interval_overlap_pair``.
     """
     overlap = _interval_overlap_pair(query_object, filters)
-    now = get_dataset_now(query_object.datasource)
     ranges: list[ColumnRange] = []
     for column, flt in filters:
         value = flt.get("val")
@@ -807,13 +809,14 @@ def _combine(ranges: list[ColumnRange]) -> list[SourcedRange]:
 
 
 def _time_offset_ranges(
-    query_object: QueryObject, filters: list[tuple[str, dict[str, Any]]]
+    query_object: QueryObject,
+    filters: list[tuple[str, dict[str, Any]]],
+    now: datetime | None = None,
 ) -> list[ColumnRange]:
     outer_since, outer_until = get_since_until_from_query_object(query_object)
     if not outer_since or not outer_until:
         return []
 
-    now = get_dataset_now(query_object.datasource)
     ranges: list[ColumnRange] = []
     for position, name in enumerate(query_object.time_offsets):
         origins: tuple[Origin, ...] = (("time_comparison", position),)
@@ -1703,6 +1706,7 @@ def _check_limits(
 
     dashboard_id = dashboard.id if dashboard is not None else None
     timezone = _limits_timezone(datasource, now)
+    zone = get_dataset_zone(datasource)
     for ranges, allow_open in checks:
         for since, until, offset in ranges:
             if allow_open and since is None and until is None:
@@ -1715,6 +1719,7 @@ def _check_limits(
                 dashboard_id=dashboard_id,
                 filter_preview=filter_preview,
                 timezone=timezone,
+                zone=zone,
             )
 
 
@@ -2326,9 +2331,14 @@ def request_date_ranges(query_context: QueryContext) -> RequestRanges:
     )
 
 
-def _resolves_to(value: str, since: datetime | None, until: datetime | None) -> bool:
+def _resolves_to(
+    value: str,
+    since: datetime | None,
+    until: datetime | None,
+    now: datetime | None = None,
+) -> bool:
     try:
-        resolved = get_since_until_from_time_range(time_range=value)
+        resolved = get_since_until_from_time_range(time_range=value, now=now)
         return tuple(map(naive_bound, resolved)) == (since, until)
     except (ValueError, OverflowError, ValidationError):
         return False
@@ -2337,12 +2347,14 @@ def _resolves_to(value: str, since: datetime | None, until: datetime | None) -> 
 def chart_range_label(
     chart: Slice,
     failing: tuple[datetime | None, datetime | None] | None = None,
+    now: datetime | None = None,
 ) -> str | None:
     """
     The saved time range of ``chart`` to show, read from its ``params``: the
     ``TEMPORAL_RANGE`` filter value, or else the ``time_range``, that resolves
     to the ``failing`` range, else the first ``TEMPORAL_RANGE`` filter value,
     else ``time_range``. ``None`` when there is none or it is "No filter".
+    Relative values resolve on ``now``, the clock ``failing`` was read on.
     """
     try:
         params = json.loads(chart.params or "{}")
@@ -2366,7 +2378,8 @@ def chart_range_label(
         if isinstance(time_range, str) and time_range != NO_TIME_RANGE:
             candidates.append(time_range)
         label = next(
-            (value for value in candidates if _resolves_to(value, *failing)), label
+            (value for value in candidates if _resolves_to(value, *failing, now)),
+            label,
         )
     return (
         label if isinstance(label, str) and label != NO_TIME_RANGE and label else None
