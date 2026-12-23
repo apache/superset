@@ -177,8 +177,14 @@ def _explicit_catalog(uri: str, extra: dict[str, Any]) -> str | None:
     """
     catalog = parse_qs(urlsplit(uri).query).get("catalog", [None])[0]
     if not catalog:
-        connect_args = (extra.get("engine_params") or {}).get("connect_args") or {}
-        catalog = connect_args.get("catalog")
+        engine_params = extra.get("engine_params")
+        connect_args = (
+            engine_params.get("connect_args")
+            if isinstance(engine_params, dict)
+            else None
+        )
+        if isinstance(connect_args, dict):
+            catalog = connect_args.get("catalog")
     return catalog if isinstance(catalog, str) and catalog else None
 
 

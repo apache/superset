@@ -246,6 +246,48 @@ def test_upgrade_and_downgrade_apply_catalog_perms_for_rows_with_a_catalog(
         assert apply_perms.call_args.kwargs == {"upgrade": False}
 
 
+@pytest.mark.parametrize(
+    "extra",
+    [
+        {"engine_params": ["legacy"]},
+        {"engine_params": {"connect_args": ["legacy"]}},
+        {"engine_params": {"connect_args": "catalog=main"}},
+    ],
+)
+def test_upgrade_ignores_non_object_engine_params_and_connect_args(
+    engine, extra
+) -> None:
+    """
+    Valid JSON that isn't an object where ``engine_params`` or ``connect_args``
+    should be doesn't abort the run: the row has no explicit catalog.
+    """
+    odbc_uri = f"databricks+pyodbc://token:{MASK}@h:443/db"
+    with Session(engine) as seed:
+        seed.add_all(
+            [
+                Database(id=1, sqlalchemy_uri=odbc_uri, extra=json.dumps(extra)),
+                Database(
+                    id=2,
+                    sqlalchemy_uri=f"{odbc_uri}?catalog=from_uri",
+                    extra=json.dumps(extra),
+                ),
+            ]
+        )
+        seed.commit()
+
+    with patch.object(migration, "_apply_catalog_perms") as apply_perms:
+        with engine.begin() as conn:
+            _run(migration.upgrade, conn)
+        assert apply_perms.call_args.args[1] == {2: "from_uri"}
+
+        with engine.begin() as conn:
+            _run(migration.downgrade, conn)
+        assert apply_perms.call_args.args[1] == {2: "from_uri"}
+
+    with Session(engine) as verify:
+        assert verify.get(Database, 1).sqlalchemy_uri == odbc_uri
+
+
 def test_schema_only_role_keeps_access_after_upgrade(mocker, session) -> None:
     """
     A role holding only a ``[db].[schema]`` grant is moved onto the catalog-aware
