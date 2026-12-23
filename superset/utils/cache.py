@@ -139,7 +139,9 @@ def skip_oversized_cache_value(
     """Decide whether a data-cache write must be skipped for size, and if so remove
     any older value stored under the same key.
 
-    Every writer to the data cache calls this before writing. Without the delete,
+    The chart, SQL executor, filter-value and compatible-metric writers call this
+    before writing; ``.memoize()`` call sites (e.g. the Presto metadata caches) do
+    not. Without the delete,
     an older, smaller value under ``cache_key`` would survive the skipped write and
     be served on the next read, even though a fresher result was just computed.
     With the delete, the next read misses and recomputes. Deleting is best-effort:

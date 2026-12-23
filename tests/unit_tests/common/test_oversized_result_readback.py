@@ -272,8 +272,31 @@ def test_contribution_task_after_totals_task(
     contribution.get_query_result.assert_not_called()
     contribution_task.update_task.assert_not_called()
     assert data_cache.get("contribution-key") is None
-    # The synchronous follow-up misses the cache and computes the query.
-    payload = contribution.get_df_payload_result(_contribution_query_object()).payload
-    contribution.get_query_result.assert_called_once()
-    assert payload["error"] is None
-    assert payload["rowcount"] == 2
+    # The synchronous follow-up misses the cache, so it must compute the totals
+    # itself and hand them to the contribution post-processing.
+    follow_up = _processor(mocker, 2, force=False, cache_key="contribution-key")
+    contribution_query = _contribution_query_object()
+    totals_query = _query_object(None)
+    totals_query.is_window_totals = False
+    contribution_query.is_window_totals = False
+    follow_up._query_context.queries = [contribution_query, totals_query]
+    follow_up._query_context.cache_values = {"queries": [{}, {}]}
+    follow_up._query_context.prepare_contribution_totals.return_value = ([0], 1)
+    follow_up._query_context.client_id = None
+    contribution_query.to_dict = lambda: {}
+    totals_query.to_dict = lambda: {}
+    follow_up._query_context.get_query_result.return_value.df = pd.DataFrame(
+        {"count": [3, 4]}
+    )
+    timed_results = mocker.patch(
+        "superset.common.query_context_processor.get_query_results_with_timing",
+        return_value=MagicMock(),
+    )
+
+    follow_up.get_payload_result()
+
+    follow_up._query_context.get_query_result.assert_called_once_with(totals_query)
+    assert contribution_query.post_processing[0]["options"]["contribution_totals"] == {
+        "count": 7
+    }
+    assert timed_results.call_count == 2

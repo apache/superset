@@ -319,6 +319,35 @@ class SemanticCacheRepository:
 
         return self._mutate(bucket_key, register, SemanticCacheStoreError)
 
+    def invalidate(self, meta: ViewMeta, query: SemanticQuery) -> bool:
+        """Remove the entry stored under this query's exact identity.
+
+        Used when a forced refresh produces a result that cannot be stored, so
+        the superseded value is not served (and re-cached) by the next ordinary
+        load. Entries for other queries are left alone.
+        """
+        bucket_key: str = self._bucket_key(meta)
+        value_key: str = SemanticCacheIdentityFactory.value(bucket_key, query)
+        now: float = self._clock()
+
+        def remove() -> None:
+            entries: list[CachedEntry] = self._entries(
+                self._get(bucket_key, SemanticCacheStoreError)
+            )
+            retained: list[CachedEntry] = [
+                entry for entry in entries if entry.value_key != value_key
+            ]
+            if len(retained) != len(entries):
+                self._set(
+                    bucket_key,
+                    retained,
+                    self._bucket_timeout(retained, meta.timeout, now),
+                    SemanticCacheStoreError,
+                )
+            self._delete(value_key, SemanticCacheStoreError)
+
+        return self._mutate(bucket_key, remove, SemanticCacheStoreError)
+
     @staticmethod
     def _serves(entry: CachedEntry, meta: ViewMeta, now: float) -> bool:
         """Whether a stored value may answer a request with ``meta``'s timeout.

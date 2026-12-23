@@ -255,9 +255,9 @@ retention policy, it keeps async results in the cache longer and modestly increa
 ## Limiting Cached Result Size
 
 Very large chart or SQL query results can flood the cache backend (Redis/Memcached), evicting many
-smaller useful entries or exhausting memory. The size of any single value written to the data cache
-(chart and SQL query results, filter dropdown values, and compatible metrics/dimensions) is bounded
-by `DATA_CACHE_MAX_VALUE_SIZE` (in bytes), which defaults to `10 * 1024 * 1024` (10 MB). To change it,
+smaller useful entries or exhausting memory. The size of a single value written to the data cache
+by the chart and SQL query result paths, filter dropdown values, and compatible metrics/dimensions is
+bounded by `DATA_CACHE_MAX_VALUE_SIZE` (in bytes), which defaults to `10 * 1024 * 1024` (10 MB). To change it,
 set it in `superset_config.py`:
 
 ```python
@@ -274,7 +274,9 @@ For an async chart that shows contributions (percent of total), if the totals re
 cache, the follow-up request computes the totals and the chart in the same way.
 Each skip emits a
 WARNING log naming the key and byte size, and increments the `skip_cache_value_too_large` statsd
-metric. Set to `None` to disable the check entirely (no serialization overhead is then incurred).
+metric. The semantic-layer containment cache applies the same limit with its own check and counter,
+and the Presto/Trino metadata caches (function names, latest partition) are not subject to it.
+Set to `None` to disable the check entirely (no serialization overhead is then incurred).
 
 ## Warming the Data Cache
 

@@ -1981,10 +1981,17 @@ limit is recomputed synchronously on the follow-up request, subject to the web
 server's request timeout; if that is a concern for your largest charts, raise
 `DATA_CACHE_MAX_VALUE_SIZE`.
 
-The limit applies to every writer to the data cache: chart results, SQL query
-results from the SQL executor, filter dropdown column values, and compatible
-metrics/dimensions. Each skipped write logs a WARNING naming the key and byte size
-and increments the `skip_cache_value_too_large` statsd counter. The limit keeps a
+The limit applies to the writers that go through the size check: chart results,
+SQL query results from the SQL executor, filter dropdown column values, and
+compatible metrics/dimensions. The semantic-layer containment cache
+(`SEMANTIC_LAYER_CONTAINMENT_CACHE`) reads the same setting but enforces it with its
+own Arrow-size check and `store_skipped` counter; on a forced refresh whose result
+exceeds the limit it also drops the entry it previously held for that query. The
+Presto/Trino engine spec's metadata caches (`get_function_names` and
+`latest_partition`) write through `cache_manager.data_cache.memoize()` and are not
+subject to the limit; their values are small. Each skipped write logs a WARNING
+naming the key and byte size and increments the `skip_cache_value_too_large` statsd
+counter (the semantic cache uses its own counter). The limit keeps a
 few very large results from filling the cache backend (e.g. Redis) and pushing out
 many smaller entries. To keep the previous unlimited behavior, set
 `DATA_CACHE_MAX_VALUE_SIZE = None`; to cache larger results, raise the limit.
