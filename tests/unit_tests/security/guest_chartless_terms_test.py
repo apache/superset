@@ -1,0 +1,463 @@
+# Licensed to the Apache Software Foundation (ASF) under one
+# or more contributor license agreements.  See the NOTICE file
+# distributed with this work for additional information
+# regarding copyright ownership.  The ASF licenses this file
+# to you under the Apache License, Version 2.0 (the
+# "License"); you may not use this file except in compliance
+# with the License.  You may obtain a copy of the License at
+#
+#   http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing,
+# software distributed under the License is distributed on an
+# "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+# KIND, either express or implied.  See the License for the
+# specific language governing permissions and limitations
+# under the License.
+"""
+Guest chart-data requests that name no saved chart may select, aggregate and
+sort only by SQL expressions saved on the dashboard's charts.
+"""
+
+from types import SimpleNamespace
+from typing import Any, Optional
+
+import pytest
+from pytest_mock import MockerFixture
+
+from superset.security.manager import _query_has_novel_extras, query_context_modified
+from tests.unit_tests.security.manager_test import (
+    _chartless_extras_ctx,
+    _dashboard_stub,
+    _native_filter_ctx,
+    _saved_chart,
+    _sql_adhoc_filter,
+)
+
+_SAVED_COLUMN = {
+    "expressionType": "SQL",
+    "sqlExpression": "UPPER(name)",
+    "label": "Name",
+}
+_SAVED_METRIC = {
+    "expressionType": "SQL",
+    "sqlExpression": "SUM(num) / COUNT(*)",
+    "label": "Average",
+}
+_UNSAVED_COLUMN = {"expressionType": "SQL", "sqlExpression": "ssn", "label": "x"}
+_UNSAVED_METRIC = {"expressionType": "SQL", "sqlExpression": "MAX(ssn)", "label": "m"}
+#: A simple metric as the frontend sends it: ``sqlExpression`` is null.
+_SIMPLE_METRIC: dict[str, Any] = {
+    "expressionType": "SIMPLE",
+    "aggregate": "SUM",
+    "column": {"column_name": "num"},
+    "sqlExpression": None,
+    "label": "SUM(num)",
+}
+
+
+def _request(
+    mocker: MockerFixture,
+    *,
+    columns: Optional[list[Any]] = None,
+    series_columns: Optional[list[Any]] = None,
+    metrics: Optional[list[Any]] = None,
+    orderby: Optional[list[Any]] = None,
+    series_limit_metric: Any = None,
+    filter: Optional[list[Any]] = None,  # noqa: A002
+    charts: Optional[list[Any]] = None,
+    form_data: Optional[dict[str, Any]] = None,
+) -> Any:
+    """A chartless guest request made from dashboard 10."""
+    query = SimpleNamespace(
+        columns=columns or [],
+        series_columns=series_columns or [],
+        metrics=metrics or [],
+        orderby=orderby or [],
+        series_limit_metric=series_limit_metric,
+        extras={},
+        filter=filter or [],
+    )
+    qc = _chartless_extras_ctx(
+        mocker,
+        [query],
+        form_data=form_data or {"dashboardId": 10, "viz_type": "table"},
+        dashboard=_dashboard_stub(
+            mocker,
+            charts=charts
+            if charts is not None
+            else [
+                _saved_chart(
+                    7,
+                    params={
+                        "groupbyRows": [_SAVED_COLUMN],
+                        "metrics": [_SAVED_METRIC],
+                    },
+                )
+            ],
+        ),
+    )
+    qc.datasource.column_names = ["name", "num", "ds"]
+    return qc
+
+
+@pytest.mark.parametrize(
+    "terms",
+    [
+        {"columns": [_UNSAVED_COLUMN]},
+        {"metrics": [_UNSAVED_METRIC]},
+        {"orderby": [[_UNSAVED_METRIC, False]]},
+        {"orderby": [[_UNSAVED_COLUMN, True]]},
+        {"series_limit_metric": _UNSAVED_METRIC},
+        {"columns": [{"sqlExpression": "ssn", "isColumnReference": True}]},
+        {"metrics": [{"expressionType": "SQL", "sqlExpression": "COUNT(*) + 1"}]},
+        {"columns": ["(SELECT MAX(ssn) FROM people)"], "metrics": ["count"]},
+        {"columns": ["UPPER(ssn)"]},
+        {"columns": [{"sqlExpression": ["x"]}]},
+        {"metrics": [{"expressionType": "SQL", "sqlExpression": 1}]},
+    ],
+)
+def test_unsaved_sql_terms_blocked(
+    mocker: MockerFixture, terms: dict[str, Any]
+) -> None:
+    """A chartless request may not select, aggregate or sort by unsaved SQL."""
+    assert query_context_modified(_request(mocker, **terms))
+
+
+def test_unsaved_sql_terms_blocked_without_dashboard(mocker: MockerFixture) -> None:
+    """With no dashboard named there is no saved SQL to match."""
+    qc = _request(mocker, columns=[_SAVED_COLUMN], form_data={"viz_type": "table"})
+    assert query_context_modified(qc)
+
+
+def test_string_column_holding_saved_sql_allowed(mocker: MockerFixture) -> None:
+    """A string column is SQL too; one a chart saved is allowed."""
+    qc = _request(mocker, columns=[_SAVED_COLUMN["sqlExpression"], "name"])
+    assert not query_context_modified(qc)
+
+
+def test_dataset_columns_and_count_need_no_dashboard(mocker: MockerFixture) -> None:
+    """Dataset columns and ``COUNT(*)`` are checked without loading the dashboard."""
+    qc = _request(
+        mocker,
+        columns=["name", {"sqlExpression": "ds", "columnType": "BASE_AXIS"}],
+        metrics=[{"expressionType": "SQL", "sqlExpression": "COUNT(*)"}],
+    )
+    lookup = mocker.patch("superset.security.manager._dashboard_allowed_extras_sql")
+    assert not query_context_modified(qc)
+    lookup.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "terms",
+    [
+        {"columns": [_SAVED_COLUMN]},
+        {"metrics": [_SAVED_METRIC]},
+        {"orderby": [[_SAVED_METRIC, False]]},
+        {"series_limit_metric": _SAVED_METRIC},
+        {"columns": ["name"], "metrics": ["count"], "orderby": [["count", False]]},
+        {
+            "columns": [
+                {
+                    "columnType": "BASE_AXIS",
+                    "sqlExpression": "ds",
+                    "label": "ds",
+                    "expressionType": "SQL",
+                }
+            ]
+        },
+        {"metrics": [{"expressionType": "SIMPLE", "aggregate": "MAX", "column": {}}]},
+        {"metrics": [_SIMPLE_METRIC]},
+        {"orderby": [[_SIMPLE_METRIC, False]]},
+        {"series_limit_metric": _SIMPLE_METRIC},
+        {"columns": [{"label": "name", "sqlExpression": None}]},
+        {"series_columns": [{"label": "name", "sqlExpression": None}]},
+        {"columns": ["name"], "filter": [{"col": {"sqlExpression": None}}]},
+    ],
+)
+def test_saved_or_plain_terms_allowed(
+    mocker: MockerFixture, terms: dict[str, Any]
+) -> None:
+    """
+    Saved SQL, plain names, a Base Axis column named by its dataset column
+    (Box Plot omits ``isColumnReference``) and simple aggregates are allowed.
+    """
+    assert not query_context_modified(_request(mocker, **terms))
+
+
+def test_drill_to_detail_count_query_allowed(mocker: MockerFixture) -> None:
+    """Drill to Detail's row count asks for ``COUNT(*)``, built by the server."""
+    qc = _request(
+        mocker,
+        metrics=[
+            {"expressionType": "SQL", "sqlExpression": "COUNT(*)", "label": "COUNT(*)"}
+        ],
+    )
+    assert not query_context_modified(qc)
+
+
+def test_deck_layer_saved_metric_allowed(mocker: MockerFixture) -> None:
+    """A deck.gl layer chart's saved SQL counts, though only its container is placed."""
+    container = _saved_chart(41, params={"viz_type": "deck_multi", "deck_slices": [42]})
+    layer = _saved_chart(42, params={"size": _UNSAVED_METRIC})
+    qc = _request(mocker, metrics=[_UNSAVED_METRIC], charts=[container])
+    qc_layers = _chartless_extras_ctx(
+        mocker,
+        qc.queries,
+        form_data={"dashboardId": 10, "viz_type": "deck_scatter"},
+        dashboard=_dashboard_stub(mocker, charts=[container]),
+        layer_charts=[layer],
+    )
+    qc_layers.datasource.column_names = []
+    assert not query_context_modified(qc_layers)
+
+
+def test_stored_query_context_terms_allowed(mocker: MockerFixture) -> None:
+    """Terms the chart's stored query context carries count as saved."""
+    chart = _saved_chart(
+        7,
+        query_context={
+            "queries": [{"columns": [_UNSAVED_COLUMN], "metrics": [_UNSAVED_METRIC]}]
+        },
+    )
+    qc = _request(
+        mocker,
+        columns=[_UNSAVED_COLUMN],
+        orderby=[[_UNSAVED_METRIC, False]],
+        charts=[chart],
+    )
+    assert not query_context_modified(qc)
+
+
+@pytest.mark.parametrize(
+    "saved",
+    [
+        ["label = 'north--west('"],
+        ["num > 100", "label = 'north--west('"],
+        ["label = 'a' -- note", "num > 100"],
+    ],
+)
+def test_saved_filter_with_double_dash_allowed(
+    mocker: MockerFixture, saved: list[str]
+) -> None:
+    """
+    ``processFilters`` ends a filter holding ``--`` with a newline, so a
+    comment inside it cannot swallow what follows; the saved filter still
+    matches.
+    """
+    where = " AND ".join(f"({sql}\n)" if "--" in sql else f"({sql})" for sql in saved)
+    qc = _chartless_extras_ctx(
+        mocker,
+        [SimpleNamespace(columns=[], metrics=[], extras={"where": where})],
+        form_data={"dashboardId": 10, "viz_type": "table"},
+        dashboard=_dashboard_stub(
+            mocker,
+            native_filters=[
+                {"adhoc_filters": [_sql_adhoc_filter(sql) for sql in saved]}
+            ],
+        ),
+    )
+    assert not query_context_modified(qc)
+
+
+@pytest.mark.parametrize(
+    ("column", "modified"),
+    [
+        ("REPLACE(name, ' ', '')", False),
+        ("REPLACE(ssn, ' ', '')", True),
+        ("REPLACE(name, ' ', 'x')", True),
+    ],
+)
+def test_deck_geometry_cross_filter_column(
+    mocker: MockerFixture, column: str, modified: bool
+) -> None:
+    """
+    deck.gl Path and GeoJSON cross-filters compare ``REPLACE(<column>, ' ',
+    '')``, built in the browser; only that shape over a dataset column passes.
+    """
+    query = SimpleNamespace(
+        columns=[],
+        metrics=[],
+        extras={},
+        filter=[{"col": {"expressionType": "SQL", "sqlExpression": column}}],
+    )
+    qc = _chartless_extras_ctx(
+        mocker,
+        [query],
+        form_data={"dashboardId": 10, "viz_type": "table"},
+        dashboard=_dashboard_stub(mocker, charts=[_saved_chart(7)]),
+    )
+    qc.datasource.column_names = ["name"]
+    assert query_context_modified(qc) is modified
+
+
+def test_second_series_saved_filter_allowed(mocker: MockerFixture) -> None:
+    """A mixed chart's second-series Custom SQL filter counts as saved."""
+    qc = _chartless_extras_ctx(
+        mocker,
+        [SimpleNamespace(columns=[], metrics=[], extras={"where": "(num < 5)"})],
+        form_data={"dashboardId": 10, "viz_type": "table"},
+        dashboard=_dashboard_stub(
+            mocker,
+            charts=[
+                _saved_chart(
+                    7,
+                    params={
+                        "viz_type": "mixed_timeseries",
+                        "adhoc_filters_b": [_sql_adhoc_filter("num < 5")],
+                    },
+                )
+            ],
+        ),
+    )
+    assert not query_context_modified(qc)
+
+
+def test_recheck_after_rendering_allowed(mocker: MockerFixture) -> None:
+    """
+    A streaming export checks its query context again after validation has
+    rendered the saved SQL in place; that same context still passes.
+    """
+    query = SimpleNamespace(
+        columns=[], metrics=[], extras={"where": "(name = '{{ current_username() }}')"}
+    )
+    qc = _chartless_extras_ctx(
+        mocker,
+        [query],
+        form_data={"dashboardId": 10, "viz_type": "table"},
+        dashboard=_dashboard_stub(
+            mocker,
+            charts=[
+                _saved_chart(
+                    7,
+                    params={
+                        "adhoc_filters": [
+                            _sql_adhoc_filter("name = '{{ current_username() }}'")
+                        ]
+                    },
+                )
+            ],
+        ),
+    )
+    assert not query_context_modified(qc)
+    query.extras["where"] = "(name = 'guest')"
+    assert not query_context_modified(qc)
+
+
+def test_recheck_does_not_carry_to_another_context(mocker: MockerFixture) -> None:
+    """Passing once does not pass a different request with unsaved SQL."""
+    passed = _request(mocker, columns=[_SAVED_COLUMN])
+    assert not query_context_modified(passed)
+    assert query_context_modified(_request(mocker, columns=[_UNSAVED_COLUMN]))
+
+
+@pytest.mark.parametrize("col", ["order_day", "Customer Name", "count"])
+def test_string_filter_column_is_a_reference(mocker: MockerFixture, col: str) -> None:
+    """
+    A string filter column names a column, verbose name, metric or ad hoc
+    column label (temporal Drill By filters on ``order_day``); the query
+    resolves it or drops it, never runs it as SQL.
+    """
+    query = SimpleNamespace(
+        columns=[
+            {
+                "expressionType": "SQL",
+                "sqlExpression": "DATE_TRUNC('day', order_date)",
+                "label": "order_day",
+            }
+        ],
+        metrics=[],
+        extras={},
+        filter=[{"col": col, "op": "==", "val": "x"}],
+    )
+    qc = _request(
+        mocker,
+        charts=[
+            _saved_chart(
+                7,
+                params={
+                    "x_axis": {
+                        "expressionType": "SQL",
+                        "sqlExpression": "DATE_TRUNC('day', order_date)",
+                        "label": "order_day",
+                    }
+                },
+            )
+        ],
+    )
+    qc.queries = [query]
+    assert not query_context_modified(qc)
+
+
+@pytest.mark.parametrize(
+    "fields",
+    [
+        {"extras": {"where": 1}},
+        {"extras": {"having": ["name = 'x'"]}},
+        {"extras": {"where": {"sql": "1 = 1"}}},
+        {"extras": "name = 'x'"},
+        {"series_columns": "name"},
+        {"series_columns": 5},
+        {"orderby": 5},
+        {"columns": "name"},
+        {"metrics": {"expressionType": "SQL", "sqlExpression": "MAX(ssn)"}},
+        {"orderby": "name"},
+        {"filter": {"col": "name", "op": "==", "val": "x"}},
+    ],
+)
+def test_query_fields_of_the_wrong_type_refused(
+    mocker: MockerFixture, fields: dict[str, Any]
+) -> None:
+    """
+    A request built without the chart-data schema can carry a clause that is
+    not a string or a list field that is not a list; it is refused rather
+    than compared.
+    """
+    qc: Any = _request(mocker)
+    for name, value in fields.items():
+        setattr(qc.queries[0], name, value)
+    assert query_context_modified(qc)
+
+
+@pytest.mark.parametrize(
+    "fields",
+    [{"series_columns": 5}, {"orderby": 5}, {"extras": {"where": 1}}],
+)
+def test_native_filter_query_fields_of_the_wrong_type_refused(
+    mocker: MockerFixture, fields: dict[str, Any]
+) -> None:
+    """The type check runs before the native filter's own query checks."""
+    query: SimpleNamespace = SimpleNamespace(
+        **{"columns": ["region"], "metrics": [], "groupby": [], "extras": {}, **fields}
+    )
+    assert query_context_modified(_native_filter_ctx(mocker, [query]))
+
+
+def test_adhoc_filters_of_the_wrong_type_refused(mocker: MockerFixture) -> None:
+    """A form-data ``adhoc_filters`` that is not a list is refused."""
+    qc: Any = _request(
+        mocker, form_data={"dashboardId": 10, "viz_type": "table", "adhoc_filters": 5}
+    )
+    assert query_context_modified(qc)
+
+
+def test_native_filter_metric_of_the_wrong_shape_refused(
+    mocker: MockerFixture,
+) -> None:
+    """A native-filter metric whose column is not an object is refused."""
+    metric: dict[str, Any] = {
+        "expressionType": "SIMPLE",
+        "aggregate": "MAX",
+        "column": "region",
+    }
+    query: SimpleNamespace = SimpleNamespace(
+        columns=[], metrics=[metric], groupby=[], extras={}
+    )
+    assert query_context_modified(_native_filter_ctx(mocker, [query]))
+
+
+@pytest.mark.parametrize("clause", [1, ["name = 'x'"], {"sql": "1 = 1"}])
+def test_saved_chart_clause_of_the_wrong_type_is_novel(clause: Any) -> None:
+    """A saved chart's request whose clause is not a string is not saved SQL."""
+    query: SimpleNamespace = SimpleNamespace(extras={"where": clause})
+    assert _query_has_novel_extras(query, {"name = 'x'"})

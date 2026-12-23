@@ -6444,6 +6444,84 @@ def sanitize_clause(clause: str, engine: str) -> str:
         raise QueryClauseValidationException(f"Invalid SQL clause: {clause}") from ex
 
 
+_LITERAL_VALUE_TOKENS = {
+    TokenType.STRING,
+    TokenType.NUMBER,
+    TokenType.NULL,
+    TokenType.TRUE,
+    TokenType.FALSE,
+    TokenType.L_PAREN,
+    TokenType.R_PAREN,
+    TokenType.COMMA,
+    TokenType.DASH,
+}
+_PLAIN_NUMBER = re.compile(r"\d+(\.\d+)?([eE][+-]?\d+)?")
+
+
+def _are_plain_value_tokens(text: str, tokens: list[Token]) -> bool:
+    """
+    Whether ``tokens`` are only literal-list tokens, with single-quoted strings,
+    plain numbers, no comments, no empty list or trailing comma, and nothing
+    but whitespace between them.
+    """
+    if not tokens:
+        return False
+    bounds = [-1] + [i for token in tokens for i in (token.start, token.end)]
+    gaps = [text[bounds[i] + 1 : bounds[i + 1]] for i in range(0, len(bounds) - 1, 2)]
+    if any(gap.strip() for gap in gaps + [text[tokens[-1].end + 1 :]]):
+        return False
+    for previous, token in zip([None, *tokens], tokens, strict=False):
+        kind = token.token_type
+        if (
+            token.comments
+            or kind not in _LITERAL_VALUE_TOKENS
+            or (kind == TokenType.STRING and text[token.start] != "'")
+            or (kind == TokenType.NUMBER and not _PLAIN_NUMBER.fullmatch(token.text))
+            or (
+                kind == TokenType.R_PAREN
+                and previous is not None
+                and previous.token_type in (TokenType.COMMA, TokenType.L_PAREN)
+            )
+        ):
+            return False
+    return True
+
+
+def is_literal_values(text: str, dialect: DialectType, *, many: bool) -> bool:
+    """
+    Whether ``text`` parses in ``dialect`` as one literal (``many=False``) or a
+    parenthesised list of literals (``many=True``): single-quoted strings,
+    plain numbers, NULL, TRUE or FALSE, and nothing else. Only whitespace may
+    separate the tokens, so no comment can hide between them.
+    """
+    try:
+        tokens = Dialect.get_or_raise(dialect).tokenize(text)
+        statements = sqlglot.parse(text, read=dialect)
+    except (SqlglotError, ValueError):
+        return False
+    if (
+        not _are_plain_value_tokens(text, tokens)
+        or len(statements) != 1
+        or statements[0] is None
+    ):
+        return False
+    root = statements[0]
+    if many != isinstance(root, (exp.Tuple, exp.Paren)):
+        return False
+    for node in root.walk():
+        if node.comments or not isinstance(
+            node, (exp.Literal, exp.Null, exp.Boolean, exp.Neg, exp.Tuple, exp.Paren)
+        ):
+            return False
+        if isinstance(node, (exp.Tuple, exp.Paren)) and node is not root:
+            return False
+        if isinstance(node, exp.Neg) and not (
+            isinstance(node.this, exp.Literal) and not node.this.is_string
+        ):
+            return False
+    return True
+
+
 def transpile_to_dialect(
     sql: str,
     target_engine: str,
