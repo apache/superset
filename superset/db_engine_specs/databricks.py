@@ -1052,6 +1052,24 @@ class DatabricksPythonConnectorEngineSpec(DatabricksDynamicBaseEngineSpec):
             return {catalog for (catalog,) in conn.execute(text("SHOW CATALOGS"))}
 
     @classmethod
+    def register_engine_events(cls, engine: sa.Engine) -> None:
+        """Point the dialect's metadata queries at the session's catalog."""
+        super().register_engine_events(engine)
+        dialect: Any = engine.dialect
+        if not hasattr(dialect, "catalog") or dialect.catalog is not None:
+            return
+
+        def set_session_catalog(dbapi_connection: Any, _connection_record: Any) -> None:
+            cursor = dbapi_connection.cursor()
+            try:
+                cursor.execute("SELECT current_catalog()")
+                dialect.catalog = cursor.fetchone()[0]
+            finally:
+                cursor.close()
+
+        sa.event.listen(engine, "first_connect", set_session_catalog)
+
+    @classmethod
     def adjust_engine_params(
         cls,
         uri: URL,

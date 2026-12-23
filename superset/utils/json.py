@@ -430,14 +430,21 @@ def unrevealable_masked_fields(
     :param sensitive_fields: The set of fields to check, as JSONPath expressions
     :returns: JSONPath expressions for masked fields with nothing to reveal
     """
-    return [
-        field
-        for field in get_masked_fields(new_payload, sensitive_fields)
-        if old_payload is None
-        or not any(
-            match.value != PASSWORD_MASK for match in parse(field).find(old_payload)
-        )
-    ]
+    unrevealable = []
+    for json_path in sensitive_fields:
+        for match in _parse_sensitive_path(json_path).find(new_payload):
+            if match.value != PASSWORD_MASK:
+                continue
+            # Look the stored value up with the match's own path, as
+            # `reveal_sensitive` does. The rendered string is for reporting
+            # only: a key such as `a b` or `a"b` doesn't render to a JSONPath
+            # that parses, so it can't be read back.
+            if old_payload is None or not any(
+                stored.value != PASSWORD_MASK
+                for stored in match.full_path.find(old_payload)
+            ):
+                unrevealable.append(f"$.{_render_jsonpath(match.full_path)}")
+    return unrevealable
 
 
 # A PEM block with an RFC 7468 label (`PRIVATE KEY`, `PKCS7`, `X509 CRL`, ...).

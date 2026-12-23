@@ -399,6 +399,19 @@ def test_image_tag_compose_changes_trigger_python_tests() -> None:
     )
 
 
+@pytest.mark.parametrize(
+    "path",
+    [
+        "superset-frontend/src/features/canvas/gridCases.json",
+        "superset-frontend/src/dashboard/util/tabUrlNamesCases.json",
+    ],
+)
+def test_shared_test_fixtures_trigger_python_tests(path: str) -> None:
+    """Python tests read these frontend files, so editing one alone must
+    still run them."""
+    assert change_detector.detect_changes([path], change_detector.PATTERNS["python"])
+
+
 def test_docker_workflow_changes_trigger_docker_build() -> None:
     """A change to only the docker-build workflow file itself (no
     Dockerfile/docker-compose/app-code changes) must still be classified as
@@ -429,6 +442,84 @@ def test_grype_config_changes_trigger_docker_build() -> None:
         [".grype.yaml"],
         change_detector.PATTERNS["docker"],
     )
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "requirements/base.txt",
+        "pyproject.toml",
+        "setup.py",
+        "superset-core/pyproject.toml",
+        "superset-extensions-cli/pyproject.toml",
+        "superset-frontend/package.json",
+        "superset-frontend/package-lock.json",
+        "superset-frontend/packages/superset-ui-core/package.json",
+        "superset-frontend/.npmrc",
+        "superset-websocket/package-lock.json",
+        "scripts/docker-build-plan.sh",
+        "scripts/docker-build-extra-flags.sh",
+        "scripts/docker-publish-guard.sh",
+        ".github/actions/setup-docker/action.yml",
+        ".github/actions/setup-supersetbot/action.yml",
+        ".dockerignore",
+        "superset-frontend/webpack.config.js",
+        "superset-frontend/webpack.proxy-config.js",
+        "superset-frontend/babel.config.js",
+        "superset-frontend/tsconfig.json",
+    ],
+)
+def test_dependency_manifests_trigger_pr_docker_build(path: str) -> None:
+    assert change_detector.detect_changes(
+        [path], change_detector.PATTERNS["docker-deps"]
+    )
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "superset/views/core.py",
+        "superset-frontend/src/views/App.tsx",
+        "superset-frontend/packages/superset-ui-core/src/index.ts",
+        "tests/unit_tests/conftest.py",
+        "superset-frontend/src/webpack.config.js",
+        "superset-frontend/packages/superset-ui-core/tsconfig.json",
+        "scripts/docker-build-plan.sh.bak",
+        ".github/actions/setup-backend/action.yml",
+    ],
+)
+def test_app_code_does_not_trigger_pr_docker_build(path: str) -> None:
+    assert not change_detector.detect_changes(
+        [path],
+        [*change_detector.PATTERNS["docker"], *change_detector.PATTERNS["docker-deps"]],
+    )
+
+
+@pytest.mark.parametrize(
+    ("job", "expected"),
+    [
+        # One reference for the pull_request branch, one for the push branch.
+        ("docker-build", 2),
+        # Runs on master pushes only.
+        ("docker-build-arm64", 1),
+    ],
+)
+def test_docker_jobs_build_on_docker_deps_for_every_event(
+    job: str, expected: int
+) -> None:
+    """A push changing only a "docker-deps" path (`.dockerignore`, `MANIFEST.in`,
+    ...) matches none of python/frontend/docker, so the image jobs have to read
+    the group themselves on pushes as well as on pull requests."""
+    # pylint: disable=import-outside-toplevel
+    import yaml
+
+    workflow = yaml.safe_load(
+        (
+            Path(change_detector.__file__).parents[1] / ".github/workflows/docker.yml"
+        ).read_text(encoding="utf-8")
+    )
+    condition = workflow["jobs"][job]["if"]
+    assert condition.count("needs.setup.outputs.docker-deps == 'true'") == expected
 
 
 def test_fetch_changed_files_push_uses_full_push_range() -> None:
@@ -615,6 +706,16 @@ def test_lease_backend_changes_trigger_semantic_cache_coordination(path: str) ->
         "requirements/base.txt",
         "tests/integration_tests/charts/data/api_tests.py",
         ".github/workflows/superset-python-presto-hive.yml",
+        ".github/workflows/bashlib.sh",
+        "superset/databases/api.py",
+        "tests/conftest.py",
+        "tests/common/query_context_generator.py",
+        "tests/example_data/data_loading/pandas/pandas_data_loader.py",
+        "tests/integration_tests/base_tests.py",
+        "tests/integration_tests/test_app.py",
+        "tests/integration_tests/constants.py",
+        "tests/integration_tests/fixtures/birth_names_dashboard.py",
+        "tests/integration_tests/fixtures/energy_dashboard.py",
     ],
 )
 def test_engine_flow_changes_trigger_presto_hive(path: str) -> None:
@@ -818,6 +919,9 @@ def test_sdk_changes_trigger_python_unit_workflow(path: str) -> None:
             "superset-frontend/playwright/tests/dashboard/dashboard-test-helpers.ts",
             True,
         ),
+        ("superset/charts/schemas.py", True),
+        ("superset/commands/chart/data/get_data_command.py", True),
+        ("superset-frontend/src/explore/exploreUtils/index.ts", True),
         ("superset-frontend/playwright/tests/explore/chart.spec.ts", False),
         ("superset/app.py", False),
         ("superset-frontend/src/dashboard/components/Header/index.tsx", False),
@@ -876,6 +980,79 @@ def test_last_evaluated_sha_skips_cancelled_and_newer_runs(
 
     api_mock.assert_called_once_with(RUNS_URL)
     assert base == "ran"
+
+
+def test_last_evaluated_sha_skip_failed_passes_over_failed_runs(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A failed build published nothing, so the diff starts at the last run
+    that succeeded."""
+    _run_env(monkeypatch)
+    runs = {
+        "workflow_runs": [
+            {"id": 499, "head_sha": "failed", "conclusion": "failure"},
+            {"id": 498, "head_sha": "replaced", "conclusion": "cancelled"},
+            {"id": 497, "head_sha": "timed-out", "conclusion": "timed_out"},
+            {"id": 496, "head_sha": "built", "conclusion": "success"},
+        ]
+    }
+    with mock.patch.object(
+        change_detector, "fetch_files_github_api", return_value=runs
+    ):
+        base = change_detector.last_evaluated_sha(
+            "apache/superset", "this", "prev", skip_failed=True
+        )
+
+    assert base == "built"
+
+
+def test_last_evaluated_sha_skip_failed_passes_over_a_queued_rerun(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A re-run of a failed build keeps its run id and has no conclusion while
+    it waits behind this run, so it has published nothing yet: the diff starts
+    at the last run that succeeded, not at the re-run's head."""
+    _run_env(monkeypatch)
+    runs = {
+        "workflow_runs": [
+            {"id": 499, "head_sha": "rerun-of-failed", "conclusion": None},
+            {"id": 498, "head_sha": "built", "conclusion": "success"},
+        ]
+    }
+    with mock.patch.object(
+        change_detector, "fetch_files_github_api", return_value=runs
+    ):
+        base = change_detector.last_evaluated_sha(
+            "apache/superset", "this", "prev", skip_failed=True
+        )
+
+    assert base == "built"
+
+
+def test_main_push_skip_failed_runs_rebuilds_after_a_failed_code_push(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A docs-only push after a code push whose build failed still diffs from
+    the last successful run, so the code change is built."""
+    _run_env(monkeypatch)
+    monkeypatch.setenv("CHANGE_DETECTOR_SINCE_LAST_RUN", "true")
+    monkeypatch.setenv("CHANGE_DETECTOR_SKIP_FAILED_RUNS", "true")
+    monkeypatch.setattr(change_detector, "get_push_event", lambda: {"before": "failed"})
+    runs = {
+        "workflow_runs": [
+            {"id": 499, "head_sha": "failed", "conclusion": "failure"},
+            {"id": 498, "head_sha": "built", "conclusion": "success"},
+        ]
+    }
+    monkeypatch.setattr(change_detector, "fetch_files_github_api", lambda url: runs)
+    diff_mock = mock.MagicMock(return_value=["docs/README.md", "superset/app.py"])
+    monkeypatch.setattr(change_detector, "changed_files_push", diff_mock)
+
+    assert change_detector.push_changed_files("apache/superset", "this") == [
+        "docs/README.md",
+        "superset/app.py",
+    ]
+    diff_mock.assert_called_once_with("apache/superset", "this", "built")
 
 
 def test_last_evaluated_sha_counts_an_in_progress_run(
@@ -1103,6 +1280,9 @@ APP_ROOT_CASES = [
     ("superset-frontend/playwright/pages/DashboardPage.ts", True),
     ("superset-frontend/playwright/components/core/Modal.ts", True),
     ("superset-frontend/playwright/tests/explore/chart.spec.ts", True),
+    ("superset-frontend/src/explore/exploreUtils/index.ts", True),
+    ("tests/integration_tests/superset_test_config.py", True),
+    ("superset-frontend/src/SqlLab/components/ResultSet/index.tsx", True),
     ("superset/tasks/async_queries.py", False),
     ("superset/extensions/metastore_cache.py", False),
     ("superset-frontend/src/dashboard/components/Header/index.tsx", False),
