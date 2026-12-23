@@ -248,10 +248,11 @@ def _preview_widget_unbounded(
     dark: bool,
     draft_token: str | None = None,
     runtime_filters: list[RuntimeFilter] | None = None,
-) -> tuple[dict[str, Any], str | None]:
+) -> tuple[dict[str, Any], str | None, list[str]]:
+    """The preview, its image, and the widget's advisory format warnings."""
     source = _definition(canvas_id, draft_token)
     if isinstance(source, dict):
-        return source, None
+        return source, None, []
     definition = source.definition
     result: dict[str, Any] = {
         "canvas_id": source.canvas.id,
@@ -265,7 +266,7 @@ def _preview_widget_unbounded(
             **result,
             "error": f"No placement {placement_id!r} on this canvas",
             "error_type": "CanvasPlacementNotFoundError",
-        }, None
+        }, None, []
     widget_type = node.get("widgetType")
     props = node.get("props") or {}
     if widget_id := node.get("widgetId"):
@@ -275,13 +276,10 @@ def _preview_widget_unbounded(
                 **result,
                 "error": f"The widget {placement_id!r} holds no longer exists",
                 "error_type": "WidgetNotFoundError",
-            }, None
+            }, None, []
         widget_type, props = widget.widget_type, widget.props
     result.update(placement_id=placement_id, widget_type=widget_type)
-    result.setdefault("warnings", []).extend(
-        warning[:MAX_RENDER_WARNING_LENGTH]
-        for warning in format_warnings(widget_type, props)[:MAX_RENDER_WARNINGS]
-    )
+    advisory = format_warnings(widget_type, props)
     if widget_type == "echarts" and (
         found := javascript_functions(props.get("echartsOptions"))
     ):
@@ -292,12 +290,12 @@ def _preview_widget_unbounded(
                 f"JSON option cannot carry; {FUNCTION_ALTERNATIVES}"
             ),
             "error_type": "WidgetContentError",
-        }, None
+        }, None, advisory
     try:
         rows = _with_rows(result, props, runtime_filters)
     except Exception as ex:  # pylint: disable=broad-except
         result.update(query_error(ex))
-        return result, None
+        return result, None, advisory
     if widget_type == "echarts" and not _draws_series(props):
         result.setdefault("warnings", []).append(
             "The ECharts option has no series, so the chart draws only its "
@@ -305,10 +303,10 @@ def _preview_widget_unbounded(
         )
     url = current_app.config.get("CANVAS_WIDGET_RENDERER_URL")
     if widget_type != "echarts" or not url:
-        return result, None
+        return result, None, advisory
     size = _pixel_size(definition, placement_id)
     image = _with_render(result, url, props, rows, definition, size, dark)
-    return result, image
+    return result, image, advisory
 
 
 def _preview_widget_impl(
@@ -318,14 +316,17 @@ def _preview_widget_impl(
     draft_token: str | None = None,
     runtime_filters: list[RuntimeFilter] | None = None,
 ) -> tuple[dict[str, Any], str | None]:
-    """Bound the combined format, query and renderer warning payload."""
-    result, image = _preview_widget_unbounded(
+    """Bound the combined query, renderer and format warning payload."""
+    result, image, advisory = _preview_widget_unbounded(
         canvas_id, placement_id, dark, draft_token, runtime_filters
     )
-    if "warnings" in result:
+    # The format warnings are advisory, so they come last: what the query and
+    # the renderer report (no rows, no series, a chart that was not verified)
+    # must survive the cap.
+    if warnings := [*result.get("warnings", []), *advisory]:
         result["warnings"] = [
             warning[:MAX_RENDER_WARNING_LENGTH]
-            for warning in result["warnings"][:MAX_RENDER_WARNINGS]
+            for warning in warnings[:MAX_RENDER_WARNINGS]
         ]
     return result, image
 

@@ -1055,4 +1055,10 @@ def test_preview_caps_the_combined_warning_sources() -> None:
         dao.load.return_value = _preview_canvas(node)
         app.config = {"CANVAS_WIDGET_RENDERER_URL": "http://renderer"}
         result, _ = _preview_widget_impl(1, "chart", False)
-    assert len(result["warnings"]) == MAX_RENDER_WARNINGS
+    warnings = result["warnings"]
+    assert len(warnings) == MAX_RENDER_WARNINGS
+    # The advisory format warnings go last, so the query, series and renderer
+    # warnings survive the cap.
+    assert warnings[0] == "The widget's query returned no rows"
+    assert warnings[1].startswith("The ECharts option has no series")
+    assert warnings[2:] == ["renderer warning"] * (MAX_RENDER_WARNINGS - 2)
