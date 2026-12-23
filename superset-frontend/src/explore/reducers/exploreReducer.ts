@@ -775,6 +775,13 @@ export default function exploreReducer(
     },
     [actions.SET_COMPATIBILITY]() {
       const typedAction = action as SetCompatibilityAction;
+      // Fencing an already idle result must not produce a new Explore state.
+      if (
+        typedAction.compatibility.status === 'idle' &&
+        state.compatibility?.status === 'idle'
+      ) {
+        return state;
+      }
       return {
         ...state,
         compatibility: typedAction.compatibility,
