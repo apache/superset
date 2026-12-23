@@ -3416,6 +3416,37 @@ def test_load_data_is_mutating(engine: str) -> None:
     assert SQLStatement("LOAD DATA INPATH '/tmp/x' INTO TABLE t", engine).is_mutating()
 
 
+def test_bigquery_export_data_is_mutating() -> None:
+    """
+    BigQuery `EXPORT DATA ... AS SELECT` writes the query result to external
+    storage (for example a Cloud Storage bucket the caller controls), so it
+    is a mutating statement even though sqlglot models it as a structured
+    node wrapping a SELECT rather than an opaque command. The tables the
+    inner query reads are extracted for the data-access check, with CTE
+    references resolved to the tables behind them.
+    """
+    statement = SQLStatement(
+        "EXPORT DATA OPTIONS(uri='gs://bucket/*.csv', format='CSV') "
+        "AS SELECT * FROM my_dataset.my_table",
+        "bigquery",
+    )
+    assert statement.is_mutating()
+    assert statement.tables == {Table("my_table", "my_dataset")}
+
+    cte_statement = SQLStatement(
+        "EXPORT DATA OPTIONS(uri='gs://bucket/*.csv') "
+        "AS WITH recent AS (SELECT * FROM my_dataset.my_table) "
+        "SELECT * FROM recent",
+        "bigquery",
+    )
+    assert cte_statement.is_mutating()
+    assert cte_statement.tables == {Table("my_table", "my_dataset")}
+
+    no_query = SQLStatement("EXPORT DATA OPTIONS(uri='gs://bucket/*.csv')", "bigquery")
+    assert no_query.is_mutating()
+    assert no_query.tables == set()
+
+
 def test_import_database_pragma_is_mutating() -> None:
     """
     DuckDB `PRAGMA import_database('<dir>')` replays `EXPORT DATABASE` scripts,
@@ -7796,6 +7827,36 @@ def test_sanitize_clause(sql: str, expected: str | Exception, engine: str) -> No
     else:
         with pytest.raises(expected):
             sanitize_clause(sql, engine)
+
+
+def test_sanitize_clause_wraps_bare_tokenizer_exceptions(
+    mocker: MockerFixture,
+) -> None:
+    """
+    Regression test for a 500: some dialect tokenizers (e.g.
+    Athena's, composed from Trino's and Hive's) can raise bare exceptions
+    like ``NameError`` instead of a ``SqlglotError`` subclass. Those must be
+    wrapped into ``QueryClauseValidationException`` rather than propagating
+    as an unhandled 500 out of ``ChartDataRestApi.data``.
+
+    Only the comment normalizer's tokenizer is broken here: parsing the clause
+    first has to succeed for the normalizer to be reached at all.
+    """
+    real_init = _CommentNormalizer.__init__
+
+    def broken_init(self: _CommentNormalizer, *args: Any, **kwargs: Any) -> None:
+        # Build the normalizer for real, then break only its lexer, so the
+        # initial parse of the clause is untouched.
+        mocker.patch.object(
+            Dialect.get_or_raise(args[2]).__class__,
+            "tokenize",
+            side_effect=NameError("name '_TrinoTokenizer' is not defined"),
+        )
+        real_init(self, *args, **kwargs)
+
+    mocker.patch.object(_CommentNormalizer, "__init__", broken_init)
+    with pytest.raises(QueryClauseValidationException):
+        sanitize_clause("1 = 1", "trino")
 
 
 @pytest.mark.parametrize(
