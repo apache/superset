@@ -21,6 +21,7 @@ The rewritten SQL is executed against a real SQLite database, so these tests
 check the numbers a scoped query returns, not just the SQL text.
 """
 
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 from unittest.mock import Mock, patch
@@ -63,6 +64,17 @@ ORDERS = [
     (None, 1000, "2024-01-25 00:00:00"),
 ]
 REFUNDS = [("A", 1), ("B", 50)]
+
+
+@pytest.fixture(autouse=True)
+def caller_sees_every_database() -> Iterator[None]:
+    """Let the caller resolve the warehouse, as a user with
+    ``all_datasource_access`` does."""
+    with patch(
+        "superset.security.SupersetSecurityManager.can_access_all_datasources",
+        return_value=True,
+    ):
+        yield
 
 
 @pytest.fixture

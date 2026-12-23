@@ -102,13 +102,13 @@ def scope_execute_sql_request(
     """Return ``request`` with its SQL constrained by the dashboard filters."""
     from jinja2.exceptions import TemplateError
 
-    from superset import db, security_manager
+    from superset import security_manager
     from superset.exceptions import (
         SupersetParseError,
         SupersetSecurityException,
         SupersetTemplateException,
     )
-    from superset.models.core import Database
+    from superset.mcp_service.utils.database_utils import find_database_for_sql
 
     sql: str = request.sql
     if request.template_params or _TEMPLATE_MARKERS.search(sql):
@@ -118,9 +118,10 @@ def scope_execute_sql_request(
             "Send plain SQL without Jinja templates or template_params.",
         )
 
-    database = db.session.query(Database).filter_by(id=request.database_id).first()
+    database = find_database_for_sql(request.database_id)
     if database is None:
-        # execute_sql reports the missing database itself and runs nothing.
+        # execute_sql reports the missing (or out-of-scope) database itself
+        # and runs nothing, with the same answer for both.
         return request
 
     # Authorize first, exactly as execute_sql does, so a refusal below never

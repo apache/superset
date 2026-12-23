@@ -56,6 +56,7 @@ from superset.utils import json
 RAW_SQL = "SELECT '{% raw %}{{ 1 + 1 }}{% endraw %}' AS lit, {{ tick() }} AS n"
 EXPECTED_RAW_SQL = "SELECT '{{ 1 + 1 }}' AS lit, 1 AS n"
 COUNTER_SQL = "SELECT {{ tick() }} AS n"
+FIND_DATABASE = "superset.mcp_service.sql_lab.tool.execute_sql.find_database_for_sql"
 
 
 class Recorder:
@@ -166,11 +167,9 @@ async def _run_mcp(rec: Recorder, sql: str, template_params: Any) -> None:
         request["template_params"] = template_params
     with (
         patch("superset.security_manager", security_manager),
-        patch("superset.db") as mock_db,
+        patch(FIND_DATABASE) as mock_find_database,
     ):
-        mock_db.session.query.return_value.filter_by.return_value.first.return_value = (  # noqa: E501
-            database
-        )
+        mock_find_database.return_value = database
         async with Client(mcp) as client:
             result = await client.call_tool("execute_sql", {"request": request})
     assert result.structured_content["success"] is True, result.structured_content

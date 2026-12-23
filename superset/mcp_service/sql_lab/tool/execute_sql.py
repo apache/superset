@@ -53,6 +53,7 @@ from superset.mcp_service.sql_lab.schemas import (
     StatementData,
     StatementInfo,
 )
+from superset.mcp_service.utils.database_utils import find_database_for_sql
 from superset.mcp_service.utils.oauth2_utils import (
     build_oauth2_redirect_message,
     OAUTH2_CONFIG_ERROR_MESSAGE,
@@ -144,8 +145,7 @@ async def execute_sql(request: ExecuteSqlRequest, ctx: Context) -> ExecuteSqlRes
 
     try:
         # Import inside function to avoid initialization issues
-        from superset import db, is_feature_enabled
-        from superset.models.core import Database
+        from superset import is_feature_enabled
         from superset.sqllab.utils import render_and_authorize_sql
 
         # Rendered once below; the access check, the DDL guard and execution
@@ -153,11 +153,11 @@ async def execute_sql(request: ExecuteSqlRequest, ctx: Context) -> ExecuteSqlRes
         # defaults to ``{}`` as well, so templates always render.
         template_params = request.template_params or {}
 
-        # 1. Get database and check access
+        # 1. Get database and check access. A database the caller has no
+        # grant on resolves to None, so it gets the same answer as a
+        # missing one and its name is never sent back.
         with event_logger.log_context(action="mcp.execute_sql.db_validation"):
-            database = (
-                db.session.query(Database).filter_by(id=request.database_id).first()
-            )
+            database = find_database_for_sql(request.database_id)
             if not database:
                 await ctx.warning(
                     "Database not found: database_id=%s" % request.database_id
@@ -188,7 +188,7 @@ async def execute_sql(request: ExecuteSqlRequest, ctx: Context) -> ExecuteSqlRes
                 )
             except SupersetSecurityException as ex:
                 await ctx.warning(
-                    "Access denied for query on database: %s" % database.database_name
+                    "Access denied for query on database_id=%s" % request.database_id
                 )
                 return ExecuteSqlResponse(
                     success=False,

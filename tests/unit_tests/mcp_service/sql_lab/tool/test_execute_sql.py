@@ -50,6 +50,8 @@ from superset.mcp_service.utils.serialization import BINARY_PREFIX
 logging.basicConfig(level=logging.DEBUG)
 logger = logging.getLogger(__name__)
 
+FIND_DATABASE = "superset.mcp_service.sql_lab.tool.execute_sql.find_database_for_sql"
+
 
 @pytest.fixture
 def mcp_server():
@@ -163,10 +165,10 @@ async def test_execute_sql_limit_schema_is_a_safety_cap(mcp_server: FastMCP) -> 
 
 
 @patch("superset.security_manager")
-@patch("superset.db")
+@patch(FIND_DATABASE)
 @pytest.mark.asyncio
 async def test_execute_sql_concurrent_calls_do_not_block_event_loop(
-    mock_db: Mock, mock_security_manager: Mock, mcp_server: FastMCP
+    mock_find_database: Mock, mock_security_manager: Mock, mcp_server: FastMCP
 ) -> None:
     """A blocking ``Database.execute()`` must not hold the server's event loop.
 
@@ -189,9 +191,7 @@ async def test_execute_sql_concurrent_calls_do_not_block_event_loop(
 
     mock_database = _mock_database()
     mock_database.execute.side_effect = slow_execute
-    mock_db.session.query.return_value.filter_by.return_value.first.return_value = (
-        mock_database
-    )
+    mock_find_database.return_value = mock_database
 
     async def ticker() -> None:
         while True:
@@ -221,10 +221,10 @@ class TestExecuteSql:
     """Tests for execute_sql MCP tool."""
 
     @patch("superset.security_manager")
-    @patch("superset.db")
+    @patch(FIND_DATABASE)
     @pytest.mark.asyncio
     async def test_execute_sql_basic_select(
-        self, mock_db, mock_security_manager, mcp_server
+        self, mock_find_database, mock_security_manager, mcp_server
     ):
         """Test basic SELECT query execution."""
         mock_database = _mock_database()
@@ -232,9 +232,7 @@ class TestExecuteSql:
             rows=[{"id": 1, "name": "test_name"}],
             columns=["id", "name"],
         )
-        mock_db.session.query.return_value.filter_by.return_value.first.return_value = (
-            mock_database
-        )
+        mock_find_database.return_value = mock_database
 
         request = {
             "database_id": 1,
@@ -268,10 +266,10 @@ class TestExecuteSql:
             assert options.cache is None
 
     @patch("superset.security_manager")
-    @patch("superset.db")
+    @patch(FIND_DATABASE)
     @pytest.mark.asyncio
     async def test_execute_sql_with_template_params(
-        self, mock_db, mock_security_manager, mcp_server
+        self, mock_find_database, mock_security_manager, mcp_server
     ):
         """Test SQL execution with Jinja2 template parameters."""
         mock_database = _mock_database()
@@ -281,9 +279,7 @@ class TestExecuteSql:
             original_sql="SELECT * FROM {{ table }} WHERE status = '{{ status }}'",
             executed_sql="SELECT * FROM orders WHERE status = 'active'",
         )
-        mock_db.session.query.return_value.filter_by.return_value.first.return_value = (
-            mock_database
-        )
+        mock_find_database.return_value = mock_database
 
         request = {
             "database_id": 1,
@@ -319,10 +315,14 @@ class TestExecuteSql:
 
     @patch("superset.is_feature_enabled")
     @patch("superset.security_manager")
-    @patch("superset.db")
+    @patch(FIND_DATABASE)
     @pytest.mark.asyncio
     async def test_template_warning_when_flag_disabled(
-        self, mock_db, mock_security_manager, mock_is_feature_enabled, mcp_server
+        self,
+        mock_find_database,
+        mock_security_manager,
+        mock_is_feature_enabled,
+        mcp_server,
     ):
         """Warn when template_params is set but ENABLE_TEMPLATE_PROCESSING is off."""
         mock_database = _mock_database()
@@ -332,9 +332,7 @@ class TestExecuteSql:
             original_sql="SELECT * FROM users WHERE id = '{{ user_id }}'",
             executed_sql="SELECT * FROM users WHERE id = '{{ user_id }}'",
         )
-        mock_db.session.query.return_value.filter_by.return_value.first.return_value = (
-            mock_database
-        )
+        mock_find_database.return_value = mock_database
         mock_is_feature_enabled.return_value = False
 
         request = {
@@ -354,10 +352,14 @@ class TestExecuteSql:
 
     @patch("superset.is_feature_enabled")
     @patch("superset.security_manager")
-    @patch("superset.db")
+    @patch(FIND_DATABASE)
     @pytest.mark.asyncio
     async def test_no_template_warning_when_flag_enabled(
-        self, mock_db, mock_security_manager, mock_is_feature_enabled, mcp_server
+        self,
+        mock_find_database,
+        mock_security_manager,
+        mock_is_feature_enabled,
+        mcp_server,
     ):
         """No warning when ENABLE_TEMPLATE_PROCESSING is on."""
         mock_database = _mock_database()
@@ -367,9 +369,7 @@ class TestExecuteSql:
             original_sql="SELECT * FROM users WHERE id = '42'",
             executed_sql="SELECT * FROM users WHERE id = '42'",
         )
-        mock_db.session.query.return_value.filter_by.return_value.first.return_value = (
-            mock_database
-        )
+        mock_find_database.return_value = mock_database
         mock_is_feature_enabled.return_value = True
 
         request = {
@@ -387,10 +387,14 @@ class TestExecuteSql:
 
     @patch("superset.is_feature_enabled")
     @patch("superset.security_manager")
-    @patch("superset.db")
+    @patch(FIND_DATABASE)
     @pytest.mark.asyncio
     async def test_no_template_warning_without_template_params(
-        self, mock_db, mock_security_manager, mock_is_feature_enabled, mcp_server
+        self,
+        mock_find_database,
+        mock_security_manager,
+        mock_is_feature_enabled,
+        mcp_server,
     ):
         """No warning when template_params is not supplied, even with flag off."""
         mock_database = _mock_database()
@@ -398,9 +402,7 @@ class TestExecuteSql:
             rows=[{"id": 1}],
             columns=["id"],
         )
-        mock_db.session.query.return_value.filter_by.return_value.first.return_value = (
-            mock_database
-        )
+        mock_find_database.return_value = mock_database
         mock_is_feature_enabled.return_value = False
 
         request = {"database_id": 1, "sql": "SELECT id FROM users"}
@@ -414,20 +416,18 @@ class TestExecuteSql:
             mock_is_feature_enabled.assert_not_called()
 
     @patch("superset.security_manager")
-    @patch("superset.db")
+    @patch(FIND_DATABASE)
     @pytest.mark.asyncio
     async def test_execute_sql_database_not_found(
         self,
-        mock_db,
+        mock_find_database,
         mock_security_manager,  # noqa: PT019
         mcp_server,
     ):
         """Test graceful error when database is not found."""
         # mock_security_manager is patched but not used (error happens first)
         del mock_security_manager  # Silence unused variable warning
-        mock_db.session.query.return_value.filter_by.return_value.first.return_value = (
-            None
-        )
+        mock_find_database.return_value = None
 
         request = {
             "database_id": 999,
@@ -446,7 +446,7 @@ class TestExecuteSql:
     # ``side_effect`` fires only when awaited. ``raise_for_access`` is called
     # synchronously, so the deny path would never be exercised.
     @patch("superset.security_manager", new_callable=MagicMock)
-    @patch("superset.db")
+    @patch(FIND_DATABASE)
     @pytest.mark.asyncio
     @pytest.mark.parametrize(
         "error_type, message",
@@ -462,14 +462,13 @@ class TestExecuteSql:
         ],
     )
     async def test_execute_sql_access_denied(
-        self, mock_db, mock_security_manager, mcp_server, error_type, message
+        self, mock_find_database, mock_security_manager, mcp_server, error_type, message
     ):
         """A query the user is not authorized to run, at either the database or
-        the table level, is rejected and never executed."""
-        mock_database = _mock_database()
-        mock_db.session.query.return_value.filter_by.return_value.first.return_value = (
-            mock_database
-        )
+        the table level, is rejected and never executed. The database name is
+        not sent back in the tool's log messages."""
+        mock_database = _mock_database(database_name="hidden_finance_warehouse")
+        mock_find_database.return_value = mock_database
         mock_security_manager.raise_for_access.side_effect = SupersetSecurityException(
             SupersetError(
                 message=message,
@@ -483,13 +482,20 @@ class TestExecuteSql:
             "sql": "SELECT * FROM secret_table",
             "limit": 10,
         }
+        logs: list[str] = []
 
-        async with Client(mcp_server) as client:
+        async def log_handler(log_message: object) -> None:
+            logs.append(str(getattr(log_message, "data", log_message)))
+
+        async with Client(mcp_server, log_handler=log_handler) as client:
             result = await client.call_tool("execute_sql", {"request": request})
             data = result.structured_content
             assert data["success"] is False
             assert data["error"] == message
             assert data["error_type"] == error_type.value
+
+        assert any("Access denied" in line for line in logs)
+        assert not [line for line in logs if "hidden_finance_warehouse" in line]
 
         mock_security_manager.raise_for_access.assert_called_once_with(
             database=mock_database,
@@ -503,11 +509,11 @@ class TestExecuteSql:
         mock_database.execute.assert_not_called()
 
     @patch("superset.security_manager", new_callable=MagicMock)
-    @patch("superset.db")
+    @patch(FIND_DATABASE)
     @pytest.mark.asyncio
     @pytest.mark.parametrize("template_params", [None, {}, {"a": 1}])
     async def test_execute_sql_authorizes_the_sql_that_executes(
-        self, mock_db, mock_security_manager, mcp_server, template_params
+        self, mock_find_database, mock_security_manager, mcp_server, template_params
     ):
         """The access check is handed the rendered text along with the
         template it came from, and the executor runs that same text as-is,
@@ -521,9 +527,7 @@ class TestExecuteSql:
             rows=[{"id": 1}],
             columns=["id"],
         )
-        mock_db.session.query.return_value.filter_by.return_value.first.return_value = (
-            mock_database
-        )
+        mock_find_database.return_value = mock_database
 
         request: dict[str, Any] = {
             "database_id": 1,
@@ -544,7 +548,7 @@ class TestExecuteSql:
         assert options.template_params is None
 
     @patch("superset.security_manager", new_callable=MagicMock)
-    @patch("superset.db")
+    @patch(FIND_DATABASE)
     @pytest.mark.asyncio
     @pytest.mark.parametrize(
         "side_effect",
@@ -558,14 +562,12 @@ class TestExecuteSql:
         ],
     )
     async def test_execute_sql_malformed_template(
-        self, mock_db, mock_security_manager, mcp_server, side_effect
+        self, mock_find_database, mock_security_manager, mcp_server, side_effect
     ):
         """Malformed Jinja is reported as invalid SQL, not as a crash: the
         access check renders the template, so it fails there first."""
         mock_database = _mock_database()
-        mock_db.session.query.return_value.filter_by.return_value.first.return_value = (
-            mock_database
-        )
+        mock_find_database.return_value = mock_database
         mock_security_manager.raise_for_access.side_effect = side_effect
 
         request = {
@@ -584,18 +586,16 @@ class TestExecuteSql:
 
     @patch("superset.jinja_context.feature_flag_manager")
     @patch("superset.security_manager", new_callable=MagicMock)
-    @patch("superset.db")
+    @patch(FIND_DATABASE)
     @pytest.mark.asyncio
     async def test_execute_sql_template_syntax_error_with_database_access(
-        self, mock_db, mock_security_manager, mock_feature_flags, mcp_server
+        self, mock_find_database, mock_security_manager, mock_feature_flags, mcp_server
     ):
         """A user with database access passes the access checks, so a Jinja
         syntax error first surfaces when the template renders. It is still
         reported as invalid SQL rather than raised as a tool error."""
         mock_database = _mock_database()
-        mock_db.session.query.return_value.filter_by.return_value.first.return_value = (
-            mock_database
-        )
+        mock_find_database.return_value = mock_database
         mock_security_manager.can_access_database.return_value = True
         mock_feature_flags.is_feature_enabled.return_value = True
 
@@ -614,10 +614,10 @@ class TestExecuteSql:
         mock_database.execute.assert_not_called()
 
     @patch("superset.security_manager")
-    @patch("superset.db")
+    @patch(FIND_DATABASE)
     @pytest.mark.asyncio
     async def test_execute_sql_dml_success(
-        self, mock_db, mock_security_manager, mcp_server
+        self, mock_find_database, mock_security_manager, mcp_server
     ):
         """Test successful DML execution."""
         mock_database = _mock_database(allow_dml=True)
@@ -626,9 +626,7 @@ class TestExecuteSql:
             affected_rows=3,
             original_sql=dml_sql,
         )
-        mock_db.session.query.return_value.filter_by.return_value.first.return_value = (
-            mock_database
-        )
+        mock_find_database.return_value = mock_database
 
         request = {
             "database_id": 1,
@@ -648,10 +646,10 @@ class TestExecuteSql:
             assert data["row_count"] is None
 
     @patch("superset.security_manager")
-    @patch("superset.db")
+    @patch(FIND_DATABASE)
     @pytest.mark.asyncio
     async def test_execute_sql_empty_results(
-        self, mock_db, mock_security_manager, mcp_server
+        self, mock_find_database, mock_security_manager, mcp_server
     ):
         """Test query that returns no results."""
         mock_database = _mock_database()
@@ -659,9 +657,7 @@ class TestExecuteSql:
             rows=[],
             columns=["id", "name"],
         )
-        mock_db.session.query.return_value.filter_by.return_value.first.return_value = (
-            mock_database
-        )
+        mock_find_database.return_value = mock_database
 
         request = {
             "database_id": 1,
@@ -681,10 +677,10 @@ class TestExecuteSql:
             assert len(data["columns"]) == 2  # Column metadata still returned
 
     @patch("superset.security_manager")
-    @patch("superset.db")
+    @patch(FIND_DATABASE)
     @pytest.mark.asyncio
     async def test_execute_sql_with_schema_and_catalog(
-        self, mock_db, mock_security_manager, mcp_server
+        self, mock_find_database, mock_security_manager, mcp_server
     ):
         """Test SQL execution with schema and catalog specification."""
         mock_database = _mock_database()
@@ -692,9 +688,7 @@ class TestExecuteSql:
             rows=[{"total": 100}],
             columns=["total"],
         )
-        mock_db.session.query.return_value.filter_by.return_value.first.return_value = (
-            mock_database
-        )
+        mock_find_database.return_value = mock_database
 
         request = {
             "database_id": 1,
@@ -717,10 +711,10 @@ class TestExecuteSql:
             assert options.catalog == "prod_catalog"
 
     @patch("superset.security_manager")
-    @patch("superset.db")
+    @patch(FIND_DATABASE)
     @pytest.mark.asyncio
     async def test_execute_sql_dry_run(
-        self, mock_db, mock_security_manager, mcp_server
+        self, mock_find_database, mock_security_manager, mcp_server
     ):
         """Test dry_run mode returns transformed SQL without executing."""
         mock_database = _mock_database()
@@ -740,9 +734,7 @@ class TestExecuteSql:
             total_execution_time_ms=0,
             is_cached=False,
         )
-        mock_db.session.query.return_value.filter_by.return_value.first.return_value = (
-            mock_database
-        )
+        mock_find_database.return_value = mock_database
 
         request = {
             "database_id": 1,
@@ -768,10 +760,10 @@ class TestExecuteSql:
             assert "users" in data["statements"][0]["executed_sql"]
 
     @patch("superset.security_manager")
-    @patch("superset.db")
+    @patch(FIND_DATABASE)
     @pytest.mark.asyncio
     async def test_execute_sql_timeout_error(
-        self, mock_db, mock_security_manager, mcp_server
+        self, mock_find_database, mock_security_manager, mcp_server
     ):
         """Test that SQL injection attempts are handled safely.
 
@@ -783,9 +775,7 @@ class TestExecuteSql:
             error_message="Query exceeded the timeout limit",
             status=QueryStatus.TIMED_OUT,
         )
-        mock_db.session.query.return_value.filter_by.return_value.first.return_value = (
-            mock_database
-        )
+        mock_find_database.return_value = mock_database
 
         request = {
             "database_id": 1,
@@ -804,10 +794,10 @@ class TestExecuteSql:
             assert data["error_type"] == "timed_out"
 
     @patch("superset.security_manager")
-    @patch("superset.db")
+    @patch(FIND_DATABASE)
     @pytest.mark.asyncio
     async def test_execute_sql_multi_statement(
-        self, mock_db, mock_security_manager, mcp_server
+        self, mock_find_database, mock_security_manager, mcp_server
     ):
         """Test multi-statement SQL execution."""
         mock_database = _mock_database()
@@ -833,9 +823,7 @@ class TestExecuteSql:
             total_execution_time_ms=8.0,
             is_cached=False,
         )
-        mock_db.session.query.return_value.filter_by.return_value.first.return_value = (
-            mock_database
-        )
+        mock_find_database.return_value = mock_database
 
         request = {
             "database_id": 1,
@@ -874,10 +862,10 @@ class TestExecuteSql:
             assert "2 data-bearing statements" in data["multi_statement_warning"]
 
     @patch("superset.security_manager")
-    @patch("superset.db")
+    @patch(FIND_DATABASE)
     @pytest.mark.asyncio
     async def test_execute_sql_multi_statement_set_then_select(
-        self, mock_db, mock_security_manager, mcp_server
+        self, mock_find_database, mock_security_manager, mcp_server
     ):
         """Test multi-statement where first stmt is SET (no data) and second is SELECT.
 
@@ -914,9 +902,7 @@ class TestExecuteSql:
             total_execution_time_ms=13.0,
             is_cached=False,
         )
-        mock_db.session.query.return_value.filter_by.return_value.first.return_value = (
-            mock_database
-        )
+        mock_find_database.return_value = mock_database
 
         request = {
             "database_id": 1,
@@ -959,10 +945,10 @@ class TestExecuteSql:
             assert data["multi_statement_warning"] is None
 
     @patch("superset.security_manager")
-    @patch("superset.db")
+    @patch(FIND_DATABASE)
     @pytest.mark.asyncio
     async def test_execute_sql_multi_statement_all_dml(
-        self, mock_db, mock_security_manager, mcp_server
+        self, mock_find_database, mock_security_manager, mcp_server
     ):
         """Test multi-statement where all statements are DML (no data).
 
@@ -992,9 +978,7 @@ class TestExecuteSql:
             total_execution_time_ms=9.0,
             is_cached=False,
         )
-        mock_db.session.query.return_value.filter_by.return_value.first.return_value = (
-            mock_database
-        )
+        mock_find_database.return_value = mock_database
 
         request = {
             "database_id": 1,
@@ -1020,10 +1004,10 @@ class TestExecuteSql:
             assert data["multi_statement_warning"] is None
 
     @patch("superset.security_manager")
-    @patch("superset.db")
+    @patch(FIND_DATABASE)
     @pytest.mark.asyncio
     async def test_execute_sql_multi_statement_preserves_all_data(
-        self, mock_db, mock_security_manager, mcp_server
+        self, mock_find_database, mock_security_manager, mcp_server
     ) -> None:
         """Test that multi-statement SQL returns per-statement data for ALL results.
 
@@ -1055,9 +1039,7 @@ class TestExecuteSql:
             total_execution_time_ms=12.0,
             is_cached=False,
         )
-        mock_db.session.query.return_value.filter_by.return_value.first.return_value = (
-            mock_database
-        )
+        mock_find_database.return_value = mock_database
 
         request = {
             "database_id": 1,
@@ -1138,10 +1120,10 @@ class TestExecuteSql:
                 await client.call_tool("execute_sql", {"request": request})
 
     @patch("superset.security_manager")
-    @patch("superset.db")
+    @patch(FIND_DATABASE)
     @pytest.mark.asyncio
     async def test_execute_sql_no_limit_respects_sql(
-        self, mock_db, mock_security_manager, mcp_server
+        self, mock_find_database, mock_security_manager, mcp_server
     ):
         """Test that omitting limit lets the SQL LIMIT clause be respected."""
         mock_database = _mock_database()
@@ -1150,9 +1132,7 @@ class TestExecuteSql:
             columns=["id"],
             original_sql="SELECT id FROM users LIMIT 5",
         )
-        mock_db.session.query.return_value.filter_by.return_value.first.return_value = (
-            mock_database
-        )
+        mock_find_database.return_value = mock_database
 
         # No 'limit' key — should default to None (no override)
         request = {
@@ -1172,10 +1152,10 @@ class TestExecuteSql:
             assert options.limit is None
 
     @patch("superset.security_manager")
-    @patch("superset.db")
+    @patch(FIND_DATABASE)
     @pytest.mark.asyncio
     async def test_execute_sql_force_refresh(
-        self, mock_db, mock_security_manager, mcp_server
+        self, mock_find_database, mock_security_manager, mcp_server
     ):
         """Test force_refresh bypasses cache."""
         mock_database = _mock_database()
@@ -1183,9 +1163,7 @@ class TestExecuteSql:
             rows=[{"id": 1}],
             columns=["id"],
         )
-        mock_db.session.query.return_value.filter_by.return_value.first.return_value = (
-            mock_database
-        )
+        mock_find_database.return_value = mock_database
 
         request = {
             "database_id": 1,
@@ -1206,10 +1184,10 @@ class TestExecuteSql:
             assert options.cache.force_refresh is True
 
     @patch("superset.security_manager")
-    @patch("superset.db")
+    @patch(FIND_DATABASE)
     @pytest.mark.asyncio
     async def test_execute_sql_bytes_in_dataframe(
-        self, mock_db, mock_security_manager, mcp_server
+        self, mock_find_database, mock_security_manager, mcp_server
     ):
         """Test that bytes/memoryview values in DataFrame are sanitized for JSON.
 
@@ -1242,9 +1220,7 @@ class TestExecuteSql:
             total_execution_time_ms=5.0,
             is_cached=False,
         )
-        mock_db.session.query.return_value.filter_by.return_value.first.return_value = (
-            mock_database
-        )
+        mock_find_database.return_value = mock_database
 
         request = {
             "database_id": 1,
@@ -1268,10 +1244,10 @@ class TestExecuteSql:
             )
 
     @patch("superset.security_manager")
-    @patch("superset.db")
+    @patch(FIND_DATABASE)
     @pytest.mark.asyncio
     async def test_execute_sql_decimal_in_dataframe(
-        self, mock_db, mock_security_manager, mcp_server
+        self, mock_find_database, mock_security_manager, mcp_server
     ):
         """Test that Decimal values in DataFrame are converted to float for JSON.
 
@@ -1303,9 +1279,7 @@ class TestExecuteSql:
             total_execution_time_ms=5.0,
             is_cached=False,
         )
-        mock_db.session.query.return_value.filter_by.return_value.first.return_value = (
-            mock_database
-        )
+        mock_find_database.return_value = mock_database
 
         request = {
             "database_id": 1,
@@ -1395,10 +1369,10 @@ class TestExecuteSqlOAuth2:
     """Tests for OAuth2 error handling in execute_sql."""
 
     @patch("superset.security_manager")
-    @patch("superset.db")
+    @patch(FIND_DATABASE)
     @pytest.mark.asyncio
     async def test_execute_sql_oauth2_redirect_error(
-        self, mock_db, mock_security_manager, mcp_server
+        self, mock_find_database, mock_security_manager, mcp_server
     ):
         """Test that OAuth2RedirectError is caught and returns a clear message."""
         from superset.exceptions import OAuth2RedirectError
@@ -1409,9 +1383,7 @@ class TestExecuteSqlOAuth2:
             tab_id="test-tab-id",
             redirect_uri="https://superset.example.com/callback",
         )
-        mock_db.session.query.return_value.filter_by.return_value.first.return_value = (
-            mock_database
-        )
+        mock_find_database.return_value = mock_database
 
         request = {
             "database_id": 1,
@@ -1429,10 +1401,10 @@ class TestExecuteSqlOAuth2:
             assert data["error_type"] == "OAUTH2_REDIRECT"
 
     @patch("superset.security_manager")
-    @patch("superset.db")
+    @patch(FIND_DATABASE)
     @pytest.mark.asyncio
     async def test_execute_sql_oauth2_error(
-        self, mock_db, mock_security_manager, mcp_server
+        self, mock_find_database, mock_security_manager, mcp_server
     ):
         """Test that OAuth2Error is caught and returns a clear message."""
         from superset.exceptions import OAuth2Error
@@ -1441,9 +1413,7 @@ class TestExecuteSqlOAuth2:
         mock_database.execute.side_effect = OAuth2Error(
             "Unable to determine the OAuth2 redirect URI."
         )
-        mock_db.session.query.return_value.filter_by.return_value.first.return_value = (
-            mock_database
-        )
+        mock_find_database.return_value = mock_database
 
         request = {
             "database_id": 1,
@@ -1520,13 +1490,12 @@ class TestDestructiveDDLBlocking:
     def ddl_mocks(self):
         """Common mock wiring for DDL blocking tests."""
         with (
-            patch("superset.db") as mock_db,
+            patch(FIND_DATABASE) as mock_find_database,
             patch("superset.security_manager"),
         ):
             mock_database = _mock_database()
             mock_database.db_engine_spec.engine = "postgresql"
-            query_chain = mock_db.session.query.return_value
-            query_chain.filter_by.return_value.first.return_value = mock_database
+            mock_find_database.return_value = mock_database
             yield mock_database
 
     @pytest.mark.asyncio
