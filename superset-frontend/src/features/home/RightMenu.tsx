@@ -418,6 +418,7 @@ const RightMenu = ({
     hasLocalOverride: hasDevOverride(),
     onClearLocalSettings: clearLocalOverrides,
     allowOSPreference: canDetectOSPreference(),
+    allowModeSelection: canSetMode(),
   });
 
   const languageMenuItem = useLanguageMenuItems({
@@ -676,7 +677,9 @@ const RightMenu = ({
       });
     }
 
-    if (canSetMode()) {
+    // Without a dark theme there is no mode to pick, but a user still holding
+    // a local theme needs the menu to clear it.
+    if (canSetMode() || hasDevOverride()) {
       items.push(themeMenuItem);
     }
 
@@ -699,6 +702,7 @@ const RightMenu = ({
     navbarRight,
     showActionDropdown,
     canSetMode,
+    hasDevOverride,
     theme.colorPrimary,
     themeMenuItem,
     languageMenuItem,

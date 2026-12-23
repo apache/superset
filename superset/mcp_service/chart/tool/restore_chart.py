@@ -87,13 +87,13 @@ def _rollback() -> None:
 async def restore_chart(
     request: RestoreChartRequest, ctx: Context
 ) -> RestoreChartResponse:
-    """Restore a soft-deleted chart from trash.
+    """Restore a soft-deleted chart from Recently archived (trash).
 
-    Identify the chart by numeric ID or UUID string (NOT chart name). Only
-    charts that were soft-deleted (moved to trash while the ``SOFT_DELETE``
-    feature flag was enabled) can be restored; permanently deleted charts are
-    unrecoverable. The caller must be an editor of the chart (owners and
-    Admins qualify).
+    Permanent deletions cannot be undone. Only charts archived with
+    SOFT_DELETE enabled can be restored.
+
+    Identify the chart by numeric ID or UUID string (NOT chart name).
+    The caller must be an editor of the chart (owners and Admins qualify).
 
     Example:
     ```json

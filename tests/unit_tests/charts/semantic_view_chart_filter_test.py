@@ -248,6 +248,7 @@ def _apply_chart_filter(
     sm: MagicMock = MagicMock()
     sm.is_admin.return_value = False
     sm.can_access_all_datasources.return_value = all_datasources
+    sm.can_view_all_charts.return_value = False
     sm.get_accessible_databases.return_value = accessible_databases
     sm.user_view_menu_names.side_effect = lambda perm: view_menus[perm]
 
@@ -477,6 +478,7 @@ def test_hard_deleted_dataset_hides_orphaned_chart_for_every_grant(
     with (
         patch.object(security_manager, "is_admin", return_value=False),
         patch.object(security_manager, "is_editor", return_value=False),
+        patch.object(security_manager, "can_view_all_charts", return_value=False),
         patch.object(security_manager, "is_guest_user", return_value=False),
         patch.object(
             security_manager, "get_chart_access_error_object", return_value=MagicMock()
@@ -522,6 +524,64 @@ def test_chart_all_text_semantic_view_name_is_type_guarded(
         "semantic chart 2",
     }
     assert _search_chart_names(chart_fixtures.session, "birth_names") == {"table chart"}
+
+
+def test_chart_all_text_table_name_without_table_join(
+    chart_fixtures: SimpleNamespace,
+) -> None:
+    """Match a dataset name on a query that does not join ``Slice.table``.
+
+    Requests that narrow ``select_columns`` to chart fields never join the
+    dataset, so the dataset-name term must be self-contained rather than turn
+    the query into a cartesian product that returns every chart.
+    """
+    # pylint: disable=import-outside-toplevel
+    from superset.charts.filters import ChartAllTextFilter
+    from superset.models.slice import Slice
+
+    query: ORMQuery = chart_fixtures.session.query(Slice.slice_name)
+    names: set[str] = {
+        row.slice_name
+        for row in ChartAllTextFilter("slice_name", MagicMock()).apply(
+            query, "birth_names"
+        )
+    }
+    assert names == {"table chart"}
+
+
+def test_chart_all_text_skips_archived_dataset_name(
+    chart_fixtures: SimpleNamespace,
+) -> None:
+    """A soft-deleted dataset's name does not match its charts.
+
+    The soft-delete listener does not reach the ``has()`` subquery, so the
+    ``where_not_deleted()`` predicate must be explicit.
+    """
+    # pylint: disable=import-outside-toplevel
+    from datetime import datetime
+
+    from superset.connectors.sqla.models import SqlaTable
+    from superset.models.slice import Slice
+
+    session: Session = chart_fixtures.session
+    archived: SqlaTable = SqlaTable(
+        table_name="archived_names",
+        database_id=10,
+        deleted_at=datetime(2026, 1, 1),
+    )
+    session.add(archived)
+    session.flush()
+    session.add(
+        Slice(
+            slice_name="archived chart",
+            datasource_id=archived.id,
+            datasource_type="table",
+            viz_type="table",
+        )
+    )
+    session.flush()
+
+    assert _search_chart_names(session, "archived_names") == set()
 
 
 def test_chart_all_text_skips_archived_semantic_view(

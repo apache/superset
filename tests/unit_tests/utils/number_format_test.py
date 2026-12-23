@@ -592,6 +592,22 @@ def test_significant_digit_types_match_d3(
 @pytest.mark.parametrize(
     "d3_format,value,expected",
     [
+        (".3R", 1234.5678, "1.23e+3"),
+        (".3P", 0.123456, "0.123"),
+        (".1E", -1234.5678, "-1e+3"),
+        ("S", 1234.5678, "1234.5678"),
+        (".3a", 1234.5678, "1.23e+3"),
+    ],
+)
+def test_unknown_types_format_like_no_type(
+    d3_format: str, value: float, expected: str
+) -> None:
+    assert format_number_with_config(d3_format, None, value) == expected
+
+
+@pytest.mark.parametrize(
+    "d3_format,value,expected",
+    [
         ("~g", 0.00005, "0.00005"),
         ("~g", 0.000005, "0.000005"),
         (".0s", 4725, "5k"),

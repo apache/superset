@@ -38,7 +38,7 @@ from sqlalchemy.engine.interfaces import Dialect
 from sqlalchemy.engine.reflection import Inspector
 from sqlalchemy.engine.result import Row as ResultRow
 from sqlalchemy.engine.url import URL
-from sqlalchemy.exc import NoSuchTableError
+from sqlalchemy.exc import NoResultFound, NoSuchTableError
 from sqlalchemy.sql.expression import ColumnClause, Select
 
 from superset import cache_manager, db, is_feature_enabled
@@ -46,7 +46,7 @@ from superset.common.db_query_status import QueryStatus
 from superset.constants import TimeGrain
 from superset.db_engine_specs.base import BaseEngineSpec, DatabaseCategory
 from superset.db_engine_specs.exceptions import SupersetDBAPIProgrammingError
-from superset.errors import SupersetError, SupersetErrorType
+from superset.errors import SupersetErrorType
 from superset.exceptions import SupersetParseError, SupersetTemplateException
 from superset.models.sql_lab import Query
 from superset.models.sql_types.presto_sql_types import (
@@ -100,9 +100,6 @@ SEQUENCE_FUNCTION_LIMIT_EXCEEDED_REGEX = re.compile(
 )
 
 logger = logging.getLogger(__name__)
-
-# Named placeholders in an error message template, e.g. ``%(hostname)s``
-MESSAGE_PLACEHOLDER_REGEX = re.compile(r"%\((?P<name>[^)]+)\)")
 
 
 def get_children(column: ResultSetColumnType) -> list[ResultSetColumnType]:
@@ -619,20 +616,30 @@ class PrestoBaseEngineSpec(BaseEngineSpec, metaclass=ABCMeta):
                 l.append(f"{field} = '{escaped_value}'")
             where_clause = "WHERE " + " AND ".join(l)
 
+        # Quote both parts, escaping embedded double quotes by doubling
+        # them: a dot or quote inside a part (``"my.table"`` as named in a
+        # partition macro) belongs to that identifier, and interpolating it
+        # raw would read as extra qualifiers or close the identifier early.
+        def quote_identifier(name: str) -> str:
+            return '"' + name.replace('"', '""') + '"'
+
+        quoted_schema = quote_identifier(table.schema) if table.schema else None
+
         # Partition select syntax changed in v0.199, so check here.
         # Default to the new syntax if version is unset.
         presto_version = database.get_extra().get("version")
 
         if presto_version and Version(presto_version) < Version("0.199"):
+            quoted_table = quote_identifier(table.table)
             full_table_name = (
-                f"{table.schema}.{table.table}" if table.schema else table.table
+                f"{quoted_schema}.{quoted_table}" if quoted_schema else quoted_table
             )
             partition_select_clause = f"SHOW PARTITIONS FROM {full_table_name}"
         else:
-            system_table_name = f'"{table.table}$partitions"'
+            system_table_name = quote_identifier(f"{table.table}$partitions")
             full_table_name = (
-                f"{table.schema}.{system_table_name}"
-                if table.schema
+                f"{quoted_schema}.{system_table_name}"
+                if quoted_schema
                 else system_table_name
             )
             partition_select_clause = f"SELECT * FROM {full_table_name}"  # noqa: S608
@@ -1146,33 +1153,9 @@ class PrestoEngineSpec(PrestoBaseEngineSpec):
             return False
         try:
             return Version(version) >= Version("0.319")
-        except InvalidVersion:
+        except (InvalidVersion, TypeError):
             logger.warning("Unable to parse Presto version %r", version)
             return False
-
-    @classmethod
-    def extract_errors(
-        cls,
-        ex: Exception,
-        context: dict[str, Any] | None = None,
-        database_name: str | None = None,
-    ) -> list[SupersetError]:
-        """
-        Fill in any placeholder a matching message template needs but the context
-        lacks, so a sparse context yields a readable message instead of a KeyError.
-        """
-        raw_message = cls._extract_error_message(ex)
-        context = dict(context or {})
-        for regex, (message, _error_type, _extra) in [
-            *cls.get_database_custom_errors(database_name).items(),
-            *cls.custom_errors.items(),
-        ]:
-            if regex.search(raw_message):
-                # the first match is the one the base class formats
-                for name in MESSAGE_PLACEHOLDER_REGEX.findall(str(message or "")):
-                    context.setdefault(name, "")
-                break
-        return super().extract_errors(ex, context, database_name)
 
     @classmethod
     def impersonate_user(
@@ -1585,7 +1568,16 @@ class PrestoEngineSpec(PrestoBaseEngineSpec):
             # Update the object and wait for the kill signal.
             stats = polled.get("stats", {})
 
-            query = db.session.query(type(query)).filter_by(id=query_id).one()
+            try:
+                query = db.session.query(type(query)).filter_by(id=query_id).one()
+            except NoResultFound:
+                # Removing a running query from SQL Lab stops it, then deletes
+                # the row. If the delete lands first, the missing row is the
+                # only stop signal left. Raise rather than leave the loop, so
+                # the run always ends through ``_execute_query``'s handler,
+                # which treats the missing row as a stop.
+                cursor.cancel()
+                raise
             if query.status in [QueryStatus.STOPPED, QueryStatus.TIMED_OUT]:
                 cursor.cancel()
                 break
