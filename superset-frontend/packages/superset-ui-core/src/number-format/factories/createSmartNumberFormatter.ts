@@ -35,7 +35,14 @@ function formatValue(value: number) {
   if (absoluteValue >= 1000) {
     // Normal human being are more familiar
     // with billion (B) that giga (G)
-    return siFormatter(value).replace('G', 'B');
+    let formatted = siFormatter(value).replace('G', 'B');
+    // Indonesian compact number suffixes:
+    // k→rb (ribu), M→jt (juta), B→M (miliar), T→T (triliun)
+    formatted = formatted
+      .replace(/k$/, 'rb')
+      .replace(/M$/, 'jt')
+      .replace(/B$/, 'M');
+    return formatted;
   }
   if (absoluteValue >= 1) {
     return float2PointFormatter(value);

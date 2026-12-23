@@ -20,8 +20,8 @@
 ######################################################################
 ARG PY_VER=3.11.14-slim-trixie
 
-# If BUILDPLATFORM is null, set it to 'amd64' (or leave as is otherwise).
-ARG BUILDPLATFORM=${BUILDPLATFORM:-amd64}
+# Set TARGETARCH for Podman compatibility (BUILDPLATFORM is implicit and causes redefinition errors in Podman).
+ARG TARGETARCH=amd64
 
 # Include translations in the final build
 ARG BUILD_TRANSLATIONS="false"
@@ -29,7 +29,7 @@ ARG BUILD_TRANSLATIONS="false"
 ######################################################################
 # superset-node-ci used as a base for building frontend assets and CI
 ######################################################################
-FROM --platform=${BUILDPLATFORM} node:20-trixie-slim AS superset-node-ci
+FROM --platform=${TARGETARCH:-amd64} node:20-trixie-slim AS superset-node-ci
 ARG BUILD_TRANSLATIONS
 ENV BUILD_TRANSLATIONS=${BUILD_TRANSLATIONS}
 ARG DEV_MODE="false"           # Skip frontend build in dev mode
