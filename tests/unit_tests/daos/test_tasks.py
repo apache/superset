@@ -34,6 +34,7 @@ from superset.tasks.utils import (
     get_active_dedup_key,
     get_finished_dedup_key,
     naive_utcnow,
+    STATUS_CURSOR_LAG,
 )
 
 # Test constants
@@ -114,6 +115,8 @@ def non_utc_host(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
         with monkeypatch.context() as env:
             env.setenv("TZ", "America/New_York")
             time.tzset()
+            # ``tzset`` falls back to UTC silently when the zone is unknown.
+            assert time.localtime().tm_gmtoff != 0
             yield
     finally:
         # The context has put ``TZ`` back by here; make the process re-read it.
@@ -820,7 +823,7 @@ def test_get_statuses_changed_since_baseline_returns_no_statuses(
     # MySQL DATETIME) and lags by one second, so compare against a baseline
     # adjusted the same way.
     assert cursor.microsecond == 0
-    assert cursor >= before.replace(microsecond=0) - timedelta(seconds=1)
+    assert cursor >= before.replace(microsecond=0) - STATUS_CURSOR_LAG
     assert cursor <= naive_utcnow()
 
 
@@ -1337,7 +1340,7 @@ def test_status_cursor_comes_from_database_clock(mocker: MockerFixture) -> None:
         return_value=DB_CLOCK_UTC.replace(microsecond=750_000),
     )
 
-    assert floored_status_cursor() == DB_CLOCK_UTC - timedelta(seconds=1)
+    assert floored_status_cursor() == DB_CLOCK_UTC - STATUS_CURSOR_LAG
 
 
 @pytest.mark.usefixtures("non_utc_host")
