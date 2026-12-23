@@ -1526,8 +1526,9 @@ async def test_query_dataset_reversed_time_range(
     [
         ("foo : bar", "Cannot parse time string [foo"),
         ("3 days : now", "Time string is ambiguous"),
+        ("Last 3000 years : today", "Date arithmetic out of range"),
     ],
-    ids=["unparsable", "ambiguous"],
+    ids=["unparsable", "ambiguous", "out_of_range"],
 )
 async def test_query_dataset_unparsable_time_range(
     mcp_server: FastMCP, guest: bool, time_range: str, guidance: str
@@ -1535,10 +1536,10 @@ async def test_query_dataset_unparsable_time_range(
     """An explicit range the parser cannot read is a ValidationError with the
     parser's text for a signed-in user, not an internal error.
 
-    Both ranges carry the separator, so the request guard leaves them to the
-    parser, which raises ``TimeRangeParseFailError`` or
-    ``TimeRangeAmbiguousError``. The client is also notified, as for the
-    request guard's ValueError.
+    The ranges carry the separator, so the request guard leaves them to the
+    parser, which raises ``TimeRangeParseFailError``,
+    ``TimeRangeAmbiguousError`` or ``DateArithmeticOutOfRangeError``.
+    The client is also notified, as for the request guard's ValueError.
     """
     dataset: Any = _make_dataset(main_dttm_col="order_date")
     notifications: list[str] = []
