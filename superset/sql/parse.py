@@ -2946,6 +2946,12 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
             # from a file. Structured as its own node, so the exp.Command
             # fallback below never sees it.
             exp.LoadData,
+            # BigQuery `EXPORT DATA ... AS SELECT` writes the query result to
+            # external storage (for example a Cloud Storage bucket). sqlglot
+            # models it as a structured node wrapping the SELECT, so the
+            # "EXPORT" entry in _MUTATING_COMMAND_NAMES below, which only
+            # fires for the opaque exp.Command fallback, never sees it.
+            exp.Export,
             # Snowflake `UNDROP TABLE/SCHEMA/DATABASE` restores a dropped
             # object. Structured on Snowflake, so the exp.Command fallback
             # never sees it there.
@@ -5359,6 +5365,14 @@ def _find_table_sources(
         # target table but builds no SELECT scope for scope traversal to walk,
         # so the target table is read directly off the node.
         return list(statement.find_all(exp.Table))
+    if isinstance(statement, exp.Export):
+        # BigQuery `EXPORT DATA ... AS SELECT` wraps the query it reads in
+        # the export node, and scope traversal builds no scope for the
+        # wrapper, so the tables are read from the inner query instead.
+        inner = statement.this
+        if isinstance(inner, exp.Expression):
+            return _find_table_sources(inner, dialect, cte_forward_references)
+        return []
     if isinstance(statement, exp.Command):
         # Commands, like `SHOW COLUMNS FROM foo`, have to be converted into a
         # `SELECT` statetement in order to extract tables.
@@ -5484,10 +5498,10 @@ def count_referenced_tables(statement: str, dialect: Dialects | str | None) -> i
         parsed = sqlglot.parse_one(statement, dialect=dialect)
         if isinstance(parsed, exp.Show):
             return len(_find_show_statement_tables(parsed))
-        if isinstance(parsed, (exp.Describe, exp.Command)):
-            # Neither has join semantics for a per-table row cap to interact
-            # with, so the plain (unweighted) extraction already used for
-            # permissioning is fine here too.
+        if isinstance(parsed, (exp.Describe, exp.Command, exp.Export)):
+            # None of these has join semantics for a per-table row cap to
+            # interact with, so the plain (unweighted) extraction already
+            # used for permissioning is fine here too.
             return len(_find_table_sources(parsed, dialect))
         return _count_weighted_table_references(parsed)
     except Exception:  # pylint: disable=broad-except
@@ -6185,6 +6199,13 @@ class _CommentNormalizer:
         try:
             tokens = self._lexer.tokenize(self._prefix + text)
         except SqlglotError as ex:
+            raise _CommentRewriteError("text does not tokenize") from ex
+        except Exception as ex:
+            # Some dialect tokenizers (e.g. Athena's, which composes Trino's
+            # and Hive's) raise bare exceptions like NameError on malformed
+            # module state instead of a SqlglotError subclass, which would
+            # otherwise propagate as an unhandled 500 (see sanitize_clause's
+            # docstring for why this path is reached at all).
             raise _CommentRewriteError("text does not tokenize") from ex
         carried: list[str] = []
         if self._prefix:

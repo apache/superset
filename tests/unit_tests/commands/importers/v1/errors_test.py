@@ -17,11 +17,14 @@
 
 import logging
 import ssl
+from types import SimpleNamespace
+from typing import Any
 
 import pytest
 from marshmallow import ValidationError
 from pytest_mock import MockerFixture
 from sqlalchemy.exc import (
+    DBAPIError,
     NoSuchModuleError,
     OperationalError,
     ProgrammingError,
@@ -32,8 +35,21 @@ from sqlalchemy.orm.session import Session
 from superset.commands.dataset.exceptions import MultiCatalogDisabledValidationError
 from superset.commands.exceptions import CommandInvalidError, ForbiddenError
 from superset.commands.importers.v1.errors import import_error_context, ImportAssetError
+from superset.databases.error_provenance import mark_database_engine_error
 from superset.errors import ErrorLevel, SupersetError, SupersetErrorType
 from superset.exceptions import OAuth2RedirectError, SupersetErrorException
+
+
+def _connection_error(
+    statement: str | None,
+    params: Any,
+    message: str,
+    error_class: type[DBAPIError] = OperationalError,
+) -> Exception:
+    """Build an error marked like one from the imported connection's engine."""
+    error = error_class(statement, params, Exception(message))
+    mark_database_engine_error(SimpleNamespace(sqlalchemy_exception=error))
+    return error
 
 
 @pytest.mark.parametrize(
@@ -69,8 +85,8 @@ def test_database_import_error_is_actionable_and_redacted(
     uri: str, message: str, expected: str
 ) -> None:
     """Different engines provide safe instructions, without driver text or SQL."""
-    cause = OperationalError(
-        "SELECT 'secret-sql'", {"password": "secret-param"}, Exception(message)
+    cause = _connection_error(
+        "SELECT 'secret-sql'", {"password": "secret-param"}, message
     )
     with pytest.raises(ImportAssetError) as caught:
         with import_error_context("databases/example.yaml", {"sqlalchemy_uri": uri}):
@@ -143,17 +159,17 @@ def test_unknown_import_error_has_log_reference(
             logging.ERROR,
         ),
         (
-            ProgrammingError("SELECT 1", {}, Exception("secret-driver-text")),
+            _connection_error("SELECT 1", {}, "secret-driver-text", ProgrammingError),
             {"sqlalchemy_uri": "postgresql://user@host/db"},
             logging.ERROR,
         ),
         (TimeoutError("secret-host"), {}, logging.WARNING),
         (ForbiddenError("Cannot create charts."), {}, logging.WARNING),
         (
-            OperationalError(
+            _connection_error(
                 "SELECT 1",
                 {},
-                Exception('password authentication failed for user "secret-user"'),
+                'password authentication failed for user "secret-user"',
             ),
             {"sqlalchemy_uri": "postgresql://user@host/db"},
             logging.WARNING,
@@ -229,10 +245,10 @@ def test_import_error_retains_engine_after_config_is_consumed() -> None:
     def fail_after_consuming_config() -> None:
         with import_error_context("databases/example.yaml", config):
             config.pop("sqlalchemy_uri")
-            raise OperationalError(
+            raise _connection_error(
                 None,
                 None,
-                Exception('password authentication failed for user "hidden-user"'),
+                'password authentication failed for user "hidden-user"',
             )
 
     with pytest.raises(ImportAssetError) as caught:
@@ -309,6 +325,30 @@ def test_trino_auth_failure_without_transport_cause() -> None:
     assert "secret-token" not in caught.value.message
 
 
+def test_metadata_database_error_is_not_a_connection_problem() -> None:
+    """
+    A database error that did not come from a Database connection's engine,
+    such as a write timeout on Superset's metadata storage, stays a 500 with a
+    reference instead of sending the user to check the destination connection.
+    """
+    cause = OperationalError(
+        "INSERT INTO dbs (database_name) VALUES ('secret-sql')",
+        {},
+        Exception("canceling statement due to statement timeout"),
+    )
+    with pytest.raises(ImportAssetError) as caught:
+        with import_error_context(
+            "databases/example.yaml", {"sqlalchemy_uri": "postgresql://user@host/db"}
+        ):
+            raise cause
+    assert caught.value.status == 500
+    assert "An unexpected error occurred" in caught.value.message
+    assert "Reference: " in caught.value.message
+    assert "connection" not in caught.value.message
+    assert "secret-sql" not in caught.value.message
+    assert caught.value.__cause__ is cause
+
+
 @pytest.mark.parametrize(
     "can_access,expected_name,expected_recovery,expected_level",
     [
@@ -359,8 +399,8 @@ def test_existing_connection_context_follows_database_access(
     }
     # Only the MySQL engine spec recognizes this driver message, so the
     # recovery text shows which URI classified the failure.
-    cause = OperationalError(
-        None, None, Exception("Access denied for user 'hidden-user'@'hidden-host'")
+    cause = _connection_error(
+        None, None, "Access denied for user 'hidden-user'@'hidden-host'"
     )
     with caplog.at_level(logging.WARNING), pytest.raises(ImportAssetError) as caught:
         with import_error_context("datasets/example.yaml", config):
