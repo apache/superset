@@ -8897,7 +8897,7 @@ def _offset_query_dict(
     return seen[0]
 
 
-_BASE_AXIS: dict[str, Any] = {
+_BASE_AXIS: AdhocColumn = {
     "label": "event_ts",
     "sqlExpression": "event_ts",
     "columnType": "BASE_AXIS",
@@ -9149,6 +9149,94 @@ def test_time_comparison_keeps_offset_only_grouping_column(
         ("p", "v", 30),
         ("q", "u", 90),
     ]
+
+
+def test_time_comparison_offset_query_keeps_having_on_grouped_column(
+    database: Database,
+) -> None:
+    """
+    The offset query groups by ``b``, which the main frame does not carry,
+    and the chart's ``extras["having"]`` filters on that same column. The
+    HAVING clause must travel with the grouping into the offset query, or
+    the offset series includes ``b`` groups the main query filtered out.
+    """
+    from datetime import timedelta
+
+    import pandas as pd
+
+    from superset.common.query_object import QueryObject
+    from superset.connectors.sqla.models import SqlaTable, TableColumn
+    from superset.models.helpers import QueryResult
+
+    table = SqlaTable(
+        database=database,
+        schema=None,
+        table_name="events",
+        columns=[
+            TableColumn(column_name="event_ts", is_dttm=True, type="TIMESTAMP"),
+            TableColumn(column_name="a", type="TEXT"),
+            TableColumn(column_name="b", type="TEXT"),
+        ],
+    )
+    metric: AdhocMetric = {
+        "expressionType": "SQL",
+        "sqlExpression": "COUNT(*)",
+        "label": "COUNT(*)",
+    }
+    query_object = QueryObject(
+        datasource=table,
+        columns=[_BASE_AXIS, "a", "b"],
+        metrics=[metric],
+        orderby=[(metric, False)],
+        row_limit=2,
+        time_offsets=["1 week ago"],
+        extras={"having": "b <> 'v'"},
+        filters=[
+            {
+                "col": "event_ts",
+                "op": FilterOperator.TEMPORAL_RANGE,
+                "val": "2026-06-12 : 2026-06-13",
+            }
+        ],
+    )
+    main_df = pd.DataFrame(
+        {
+            "event_ts": pd.to_datetime(["2026-06-12", "2026-06-12"]),
+            "a": ["p", "q"],
+            "COUNT(*)": [100, 90],
+        }
+    )
+    seen: list[dict[str, Any]] = []
+
+    def fake_query(query_dict: dict[str, Any]) -> QueryResult:
+        seen.append(query_dict)
+        return QueryResult(
+            df=main_df.copy(),
+            query="SELECT 1",
+            duration=timedelta(0),
+            sql_shifted_temporal_labels=set(),
+        )
+
+    with patch.object(table, "query", side_effect=fake_query):
+        table.processing_time_offsets(main_df.copy(), query_object)
+
+    assert "b" in seen[0]["columns"]
+    assert seen[0]["extras"].get("having") == "b <> 'v'"
+
+    # And the clause must survive SQL generation for that offset query, not
+    # just sit in the dict: compile the query the offset path built.
+    sqla_query = table.get_sqla_query(
+        columns=seen[0]["columns"],
+        metrics=seen[0]["metrics"],
+        extras=seen[0]["extras"],
+        filter=seen[0]["filter"],
+        granularity="event_ts",
+        orderby=[],
+        row_limit=None,
+    )
+    sql = _compile(database, sqla_query)
+    assert "HAVING" in sql, sql
+    assert "b <> 'v'" in sql, sql
 
 
 def test_get_from_clause_aliases_unnamed_projections_for_trino(

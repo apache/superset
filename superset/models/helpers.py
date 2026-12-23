@@ -3780,6 +3780,11 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
             # across offsets.
             query_object_clone = copy.copy(query_object)
             query_object_clone.filter = copy.deepcopy(query_object.filter)
+            # The offset query keeps the main query's grouping, so the
+            # clauses filtering those groups (extras where/having) travel
+            # with the clone too, deep-copied so offset processing cannot
+            # mutate the original query's extras.
+            query_object_clone.extras = copy.deepcopy(query_object.extras)
             temporal_col: str | None = None
             try:
                 original_offset = offset
