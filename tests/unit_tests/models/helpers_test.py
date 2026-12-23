@@ -9040,6 +9040,39 @@ def test_time_comparison_keeps_row_cap_for_full_range(database: Database) -> Non
     ]
 
 
+def test_time_comparison_skips_in_filter_for_datetime_dimension(
+    database: Database,
+) -> None:
+    """
+    A time column grouped with no time grain sits in the main frame as
+    datetimes; filtering the offset query to those main-period timestamps
+    would match nothing in the offset period, so it is left unfiltered
+    (and the row cap stays as the bound) while plain dimensions still
+    get their IN filter.
+    """
+    import pandas as pd
+
+    main_df = pd.DataFrame(
+        {
+            "event_ts": pd.to_datetime(["2026-06-12", "2026-06-12"]),
+            "grp": ["a", "b"],
+            "other_ts": pd.to_datetime(["2026-06-12 08:00", "2026-06-12 09:00"]),
+            "COUNT(*)": [100, 90],
+        }
+    )
+    query_dict = _offset_query_dict(
+        database, columns=[_BASE_AXIS, "grp", "other_ts"], main_df=main_df
+    )
+
+    in_filters = {
+        flt["col"]: flt["val"]
+        for flt in query_dict.get("filter", [])
+        if flt.get("op") == FilterOperator.IN
+    }
+    assert in_filters == {"grp": ["a", "b"]}
+    assert query_dict["row_limit"] == 2
+
+
 def test_time_comparison_keeps_offset_only_grouping_column(
     database: Database,
 ) -> None:

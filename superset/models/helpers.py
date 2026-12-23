@@ -3737,6 +3737,13 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
                 ):
                     unfiltered_dimension = True
                     continue
+                # A time column grouped with no time grain is in the main
+                # frame as datetimes; its main-period values never match
+                # the offset period, so an IN filter on it would empty
+                # the comparison. Leave it unfiltered and keep the cap.
+                if pd.api.types.is_datetime64_any_dtype(df[col]):
+                    unfiltered_dimension = True
+                    continue
                 try:
                     values = list(dict.fromkeys(df[col].tolist()))
                 except TypeError:
