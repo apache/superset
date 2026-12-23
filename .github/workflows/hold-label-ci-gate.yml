@@ -113,9 +113,14 @@ jobs:
             // workflow_run with the default branch's head SHA, so it is
             // never in this list.) This workflow's own runs are left
             // alone too, so a rerun-on-unhold in flight is never cut off.
+            // The close and Showtime triggers are left alone as well:
+            // cancel-runs-on-pr-close.yml and showtime.yml only act when
+            // their trigger run succeeds.
             const keep = [
               '.github/workflows/wiki-labeler-trigger.yml',
               '.github/workflows/hold-label-ci-gate.yml',
+              '.github/workflows/cancel-runs-on-pr-close-trigger.yml',
+              '.github/workflows/showtime-trigger.yml',
             ];
             // A run waiting for a maintainer's approval is not here: it is
             // `completed` with the conclusion `action_required`, and holds
@@ -292,6 +297,10 @@ jobs:
               repo,
               pull_number: pr.number,
             });
+            if (live.state === 'closed') {
+              core.info('PR is closed; skipping re-run.');
+              return;
+            }
             // Taking off a hold that isn't hold:audit-* re-runs CI even if
             // audit holds stay: cancel-on-hold ignores those on a push, so
             // it was the other hold that cancelled the runs (or an audit

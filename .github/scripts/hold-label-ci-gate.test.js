@@ -92,6 +92,7 @@ const workflowRun = (fields = {}) => {
 
 // Runs one of the scripts for PR #1.
 //   labels      the PR's labels when the API is asked
+//   prState     the PR's state when the API is asked (default: `open`)
 //   payload     the labels in the event payload (default: `labels`)
 //   label       the label the event is about (default: `hold!`)
 //   runs        the runs at SHA
@@ -101,6 +102,7 @@ const workflowRun = (fields = {}) => {
 async function run(script, options) {
   const state = {
     labels: options.labels ?? [],
+    prState: options.prState ?? 'open',
     runs: options.runs ?? [],
     others: options.others ?? [],
     failCancel: options.failCancel ?? {},
@@ -138,7 +140,9 @@ async function run(script, options) {
       method === page ? state.runs : method(params),
     rest: {
       pulls: {
-        get: async () => ({ data: { labels: named(state.labels) } }),
+        get: async () => ({
+          data: { state: state.prState, labels: named(state.labels) },
+        }),
         list: async ({ state: wanted, head }) => {
           if (state.failOthersLookup) throw unavailable();
           const mine = {
@@ -207,6 +211,36 @@ test('a hold label added by hand cancels the active runs in one pass', async () 
   assert.deepEqual(log.cancelled, [frontend.id, rerunByHand.id]);
   assert.deepEqual(log.waits, []);
   assert.deepEqual(log.failed, []);
+});
+
+test('the PR-close and Showtime trigger runs are left alone', async () => {
+  const triggers = () => [
+    workflowRun({
+      path: '.github/workflows/cancel-runs-on-pr-close-trigger.yml',
+    }),
+    workflowRun({ path: '.github/workflows/showtime-trigger.yml' }),
+  ];
+  // On a hold label added by hand.
+  const frontend = workflowRun();
+  const labeled = await run(cancelScript, {
+    action: 'labeled',
+    labels: ['hold!'],
+    runs: [frontend, ...triggers()],
+  });
+  assert.deepEqual(labeled.cancelled, [frontend.id]);
+
+  // On a push, where the PR is closed while the job is still looking.
+  const backend = workflowRun();
+  const pushed = await run(cancelScript, {
+    action: 'synchronize',
+    labels: ['hold!'],
+    runs: [backend],
+    onWait: (n, state) => {
+      if (n === 1) state.runs.push(...triggers());
+    },
+  });
+  assert.deepEqual(pushed.cancelled, [backend.id]);
+  assert.deepEqual(pushed.failed, []);
 });
 
 test('nothing is cancelled when the hold is already off the PR', async () => {
@@ -453,6 +487,24 @@ test('removing the last hold re-runs the newest cancelled run of each workflow',
   });
   assert.deepEqual(log.rerun, [newer.id]);
   assert.deepEqual(log.failed, []);
+});
+
+test('taking a hold off a closed PR re-runs nothing', async () => {
+  const cancelled = workflowRun({ status: 'completed', conclusion: 'cancelled' });
+  const closed = await run(rerunScript, {
+    action: 'unlabeled',
+    labels: [],
+    prState: 'closed',
+    runs: [cancelled],
+  });
+  assert.deepEqual(closed.rerun, []);
+  assert.deepEqual(closed.failed, []);
+  const open = await run(rerunScript, {
+    action: 'unlabeled',
+    labels: [],
+    runs: [cancelled],
+  });
+  assert.deepEqual(open.rerun, [cancelled.id]);
 });
 
 test('the re-run reads every page of runs', async () => {
