@@ -685,14 +685,19 @@ def execute_sql_statements(  # noqa: C901
         ):
             raise SupersetInvalidCVASException()
 
+        query.select_as_cta_used = True
+
+    # Apply limits before wrapping the last SELECT in CREATE TABLE/VIEW AS:
+    # once wrapped as exp.Create, parsed_statement.is_mutating() returns True
+    # and apply_limit() would skip it even when SQLLAB_CTAS_NO_LIMIT is False.
+    for statement in parsed_script.statements:
+        apply_limit(query, statement)
+
+    if query.select_as_cta:
         parsed_script.statements[-1] = apply_ctas(  # type: ignore
             query,
             parsed_script.statements[-1],
         )
-        query.select_as_cta_used = True
-
-    for statement in parsed_script.statements:
-        apply_limit(query, statement)
 
     # Build the execution blocks, applying `SQL_QUERY_MUTATOR` per
     # `MUTATE_AFTER_SPLIT` (shared with the async path in `celery_task` so the

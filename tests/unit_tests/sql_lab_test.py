@@ -3574,3 +3574,115 @@ def test_execute_sql_statements_rejects_search_path_set_by_template_param(
             log_params={},
         )
     connect.assert_not_called()
+
+
+@pytest.mark.parametrize("ctas_method", ["TABLE", "VIEW"])
+@pytest.mark.parametrize(
+    ("sqllab_ctas_no_limit", "query_limit", "sql_max_row", "expected_limit"),
+    [
+        (False, 100, 1000, "LIMIT 101"),
+        (False, None, 500, "LIMIT 501"),
+        (True, 100, 1000, None),
+    ],
+)
+def test_execute_sql_statements_ctas_respects_sqllab_ctas_no_limit(
+    mocker: MockerFixture,
+    app: SupersetApp,
+    ctas_method: str,
+    sqllab_ctas_no_limit: bool,
+    query_limit: int | None,
+    sql_max_row: int,
+    expected_limit: str | None,
+) -> None:
+    """
+    CTAS/CVAS queries must apply row limits to the underlying SELECT when
+    SQLLAB_CTAS_NO_LIMIT is False, and omit them when it is True.
+    """
+    from contextlib import contextmanager
+    from datetime import datetime, timezone
+
+    from superset import sql_lab
+    from superset.models.sql_lab import Query
+    from superset.sql.parse import LimitMethod
+
+    database = Database(
+        database_name="pg_ctas_limit",
+        sqlalchemy_uri="postgresql://user:pass@host/db",
+    )
+    mocker.patch.object(
+        database.db_engine_spec,
+        "get_limit_method",
+        return_value=LimitMethod.FORCE_LIMIT,
+    )
+    mocker.patch.object(
+        database.db_engine_spec,
+        "get_cancel_query_id",
+        return_value=None,
+    )
+
+    cursor = MagicMock()
+
+    @contextmanager
+    def _raw_conn(**_kwargs: Any) -> Any:
+        conn = MagicMock()
+        conn.cursor.return_value = cursor
+        yield conn
+
+    mocker.patch.object(database, "get_raw_connection", side_effect=_raw_conn)
+    mocker.patch.object(
+        database,
+        "select_star",
+        return_value="SELECT * FROM tmp_test_table",
+    )
+
+    query = Query(
+        sql="SELECT id, name FROM users",
+        schema="public",
+        limit=query_limit,
+        select_as_cta=True,
+        ctas_method=ctas_method,
+        tmp_table_name="tmp_test_table",
+        status=QueryStatus.RUNNING,
+        start_time=1700000000000,
+        changed_on=datetime.now(timezone.utc),
+    )
+    query.database = database
+
+    executed_sqls: list[str] = []
+
+    def _capture_execute(q: Query, _cursor: Any, _log_params: Any = None) -> Any:
+        executed_sqls.append(q.executed_sql)
+        return MagicMock(size=0, columns=[])
+
+    mocker.patch.object(sql_lab, "get_query", return_value=query)
+    mocker.patch.object(sql_lab, "commit_query_unless_stopped", return_value=True)
+    mocker.patch.object(sql_lab, "execute_query", side_effect=_capture_execute)
+    mocker.patch.object(sql_lab, "refresh_query_recovering_session")
+    mocker.patch.object(sql_lab.db, "session")
+    mocker.patch.dict(
+        app.config,
+        {
+            "SQLLAB_CTAS_NO_LIMIT": sqllab_ctas_no_limit,
+            "SQL_MAX_ROW": sql_max_row,
+            "MUTATE_AFTER_SPLIT": False,
+            "SQL_QUERY_MUTATOR": None,
+        },
+    )
+
+    execute_sql_statements(
+        query_id=1,
+        rendered_query=query.sql,
+        return_results=False,
+        store_results=False,
+        start_time=1700000000.0,
+        expand_data=False,
+        log_params={},
+    )
+
+    assert len(executed_sqls) == 1
+    executed_upper = executed_sqls[0].upper()
+    assert f"CREATE {ctas_method}" in executed_upper
+    if expected_limit is not None:
+        assert expected_limit in executed_upper
+    else:
+        assert "LIMIT" not in executed_upper
