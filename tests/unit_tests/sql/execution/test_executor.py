@@ -5011,3 +5011,158 @@ def test_build_statement_blocks_rejects_statementless_sql(
         build_statement_blocks(
             parsed_script, mock_database.db_engine_spec, mock_database
         )
+
+
+# =============================================================================
+# DML commit against a real transactional engine
+# =============================================================================
+
+
+@pytest.fixture
+def transactional_target(
+    mocker: MockerFixture, tmp_path: Any, app_context: None
+) -> Any:
+    """
+    Back ``get_raw_connection`` with a real on-disk SQLite connection.
+
+    A DBAPI connection that is closed without ``commit()`` rolls back its open
+    transaction, which is what a pooled warehouse connection does. Tests read
+    the table through a separate connection, so only committed rows are seen.
+    """
+    from contextlib import contextmanager
+
+    path = str(tmp_path / "target.db")
+    with closing(sqlite3.connect(path)) as setup:
+        setup.execute("CREATE TABLE t (id INTEGER)")
+        setup.commit()
+
+    def count_rows() -> int:
+        with closing(sqlite3.connect(path)) as conn:
+            return conn.execute("SELECT COUNT(*) FROM t").fetchone()[0]
+
+    mocker.patch.dict(
+        current_app.config,
+        {
+            "SQL_QUERY_MUTATOR": None,
+            "SQLLAB_TIMEOUT": 30,
+            "SQL_MAX_ROW": None,
+            "QUERY_LOGGER": None,
+        },
+    )
+    return path, count_rows, contextmanager
+
+
+def _patch_real_connection(
+    mocker: MockerFixture, database: Database, path: str, contextmanager: Any
+) -> None:
+    @contextmanager
+    def raw_connection(*args: Any, **kwargs: Any) -> Any:
+        conn = sqlite3.connect(path)
+        try:
+            yield conn
+        finally:
+            conn.close()
+
+    mocker.patch.object(database, "get_raw_connection", raw_connection)
+
+
+def test_execute_dml_is_committed_to_target(
+    mocker: MockerFixture,
+    database_with_dml: Database,
+    transactional_target: Any,
+) -> None:
+    """An INSERT reported as successful is visible to other connections."""
+    path, count_rows, contextmanager = transactional_target
+    _patch_real_connection(mocker, database_with_dml, path, contextmanager)
+
+    result = database_with_dml.execute("INSERT INTO t VALUES (1)")
+
+    assert result.status == QueryStatus.SUCCESS
+    assert result.statements[0].row_count == 1
+    assert count_rows() == 1
+
+
+def test_execute_multi_statement_dml_is_committed_to_target(
+    mocker: MockerFixture,
+    database_with_dml: Database,
+    transactional_target: Any,
+) -> None:
+    """Every statement of a DML script is committed together."""
+    path, count_rows, contextmanager = transactional_target
+    _patch_real_connection(mocker, database_with_dml, path, contextmanager)
+
+    result = database_with_dml.execute(
+        "INSERT INTO t VALUES (1); INSERT INTO t VALUES (2); SELECT COUNT(*) FROM t"
+    )
+
+    assert result.status == QueryStatus.SUCCESS
+    assert count_rows() == 2
+
+
+def test_execute_dml_refused_without_allow_dml_writes_nothing(
+    mocker: MockerFixture,
+    database: Database,
+    transactional_target: Any,
+) -> None:
+    """With DML disallowed the call fails explicitly and the target is untouched."""
+    path, count_rows, contextmanager = transactional_target
+    _patch_real_connection(mocker, database, path, contextmanager)
+
+    result = database.execute("INSERT INTO t VALUES (1)")
+
+    assert result.status == QueryStatus.FAILED
+    assert result.error_message is not None
+    assert "DML queries are not allowed" in result.error_message
+    assert count_rows() == 0
+
+
+def test_execute_dml_stopped_before_commit_is_not_committed(
+    mocker: MockerFixture,
+    database_with_dml: Database,
+    transactional_target: Any,
+    mock_db_session: MagicMock,
+) -> None:
+    """A Stop recorded before the target commit declines it and reports STOPPED."""
+    from superset.common.db_query_status import QueryStatus as DbQueryStatus
+
+    path, count_rows, contextmanager = transactional_target
+    _patch_real_connection(mocker, database_with_dml, path, contextmanager)
+
+    stopped = {"value": False}
+
+    def stop_on_locking_read(query: Any, *args: Any, **kwargs: Any) -> None:
+        if kwargs.get("with_for_update"):
+            query.status = DbQueryStatus.STOPPED
+            stopped["value"] = True
+
+    def guarded_update(*args: Any, **kwargs: Any) -> int:
+        # The guarded write declines once the row is stopped.
+        return 0 if stopped["value"] else 1
+
+    mock_db_session.refresh.side_effect = stop_on_locking_read
+    mock_db_session.query.return_value.filter.return_value.update.side_effect = (
+        guarded_update
+    )
+
+    result = database_with_dml.execute("INSERT INTO t VALUES (1)")
+
+    assert result.status == QueryStatus.STOPPED
+    assert count_rows() == 0
+
+
+def test_execute_select_does_not_commit_target(
+    mocker: MockerFixture,
+    database_with_dml: Database,
+    transactional_target: Any,
+) -> None:
+    """Read-only scripts leave the target transaction alone."""
+    path, _count_rows, contextmanager = transactional_target
+    _patch_real_connection(mocker, database_with_dml, path, contextmanager)
+    commit = mocker.patch(
+        "superset.sql.execution.utils.commit_target_transaction",
+    )
+
+    result = database_with_dml.execute("SELECT COUNT(*) FROM t")
+
+    assert result.status == QueryStatus.SUCCESS
+    commit.assert_not_called()
