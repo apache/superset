@@ -318,7 +318,36 @@ def _database_unavailable_response(
     )
 
 
-def column_values_response(
+def _query_failed_response(
+    api: BaseSupersetApi,
+    datasource: BaseDatasource,
+    column_name: str,
+    ex: SupersetGenericDBErrorException,
+) -> FlaskResponse:
+    """Map a wrapped engine error to a 500 (connection lost) or a sanitized 400."""
+    database = getattr(datasource, "database", None)
+    if database is not None and (cause := _connection_failure_cause(ex)):
+        return _database_unavailable_response(
+            api, datasource, database, column_name, cause
+        )
+    logger.warning(
+        "column-values: query failed: uid=%s col=%s",
+        datasource.uid,
+        column_name,
+        exc_info=True,
+    )
+    # The engine error can quote the compiled query (virtual dataset
+    # SQL, fetch-values predicate, RLS clauses), so serialize the
+    # guest-sanitized error.
+    errors = sanitize_superset_errors([ex.error])
+    return api.response(
+        400,
+        message=errors[0].message,
+        errors=[error.to_dict() for error in errors],
+    )
+
+
+def column_values_response(  # noqa: C901
     api: BaseSupersetApi,
     datasource: BaseDatasource,
     datasource_type: str,
@@ -431,26 +460,7 @@ def column_values_response(
             api, datasource, database, column_name, ex
         )
     except SupersetGenericDBErrorException as ex:
-        database = getattr(datasource, "database", None)
-        if database is not None and (cause := _connection_failure_cause(ex)):
-            return _database_unavailable_response(
-                api, datasource, database, column_name, cause
-            )
-        logger.warning(
-            "column-values: query failed: uid=%s col=%s",
-            datasource.uid,
-            column_name,
-            exc_info=True,
-        )
-        # The engine error can quote the compiled query (virtual dataset
-        # SQL, fetch-values predicate, RLS clauses), so serialize the
-        # guest-sanitized error.
-        errors = sanitize_superset_errors([ex.error])
-        return api.response(
-            400,
-            message=errors[0].message,
-            errors=[error.to_dict() for error in errors],
-        )
+        return _query_failed_response(api, datasource, column_name, ex)
 
     response: Response = api.response(200, result=payload, limit=row_limit)
     response.headers["X-Cache-Status"] = "HIT" if cache_hit else "MISS"
