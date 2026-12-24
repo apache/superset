@@ -120,6 +120,7 @@
                           "ADHOC_SUBQUERY_NOT_ALLOWED_ERROR",
                           "INVALID_SQL_ERROR",
                           "RESULT_TOO_LARGE_ERROR",
+                          "TIME_RANGE_LIMIT_ERROR",
                           "GENERIC_COMMAND_ERROR",
                           "GENERIC_BACKEND_ERROR",
                           "INVALID_PAYLOAD_FORMAT_ERROR",
@@ -188,6 +189,38 @@
           }
         },
         "description": "Fatal error"
+      },
+      "503": {
+        "content": {
+          "application/json": {
+            "schema": {
+              "properties": {
+                "errors": {
+                  "items": {
+                    "properties": {
+                      "error_type": {
+                        "type": "string"
+                      },
+                      "extra": {
+                        "type": "object"
+                      },
+                      "level": {
+                        "type": "string"
+                      },
+                      "message": {
+                        "type": "string"
+                      }
+                    },
+                    "type": "object"
+                  },
+                  "type": "array"
+                }
+              },
+              "type": "object"
+            }
+          }
+        },
+        "description": "The time range limits could not be loaded"
       }
     },
     "schemas": {
@@ -919,6 +952,26 @@
         },
         "type": "object"
       },
+      "CanvasFromDashboardSchema": {
+        "properties": {
+          "slug": {
+            "description": "Readable key for the canvas URL, e.g. /canvas/sales-overview/. Unique, not all digits, and not 'list'.",
+            "maxLength": 255,
+            "minLength": 1,
+            "nullable": true,
+            "pattern": "^(?!\\d+$)(?!list$)[\\w-]+$",
+            "type": "string"
+          },
+          "title": {
+            "description": "Title of the new canvas; the dashboard's by default.",
+            "maxLength": 500,
+            "minLength": 1,
+            "nullable": true,
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
       "CanvasRestApi.get": {
         "properties": {
           "certification_details": {
@@ -1149,6 +1202,12 @@
             "format": "uuid",
             "nullable": true,
             "type": "string"
+          },
+          "viewers": {
+            "items": {
+              "$ref": "#/components/schemas/CanvasRestApi.get_list.Subject1"
+            },
+            "type": "array"
           }
         },
         "required": [
@@ -1157,6 +1216,25 @@
         "type": "object"
       },
       "CanvasRestApi.get_list.Subject": {
+        "properties": {
+          "id": {
+            "type": "integer"
+          },
+          "label": {
+            "maxLength": 255,
+            "type": "string"
+          },
+          "type": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "label",
+          "type"
+        ],
+        "type": "object"
+      },
+      "CanvasRestApi.get_list.Subject1": {
         "properties": {
           "id": {
             "type": "integer"
@@ -1432,6 +1510,13 @@
           "chart_id": {
             "description": "The ID of the chart the status belongs to",
             "type": "integer"
+          },
+          "errors": {
+            "description": "SIP-40 errors, when the chart breaks the time range limits",
+            "items": {
+              "type": "object"
+            },
+            "type": "array"
           },
           "viz_error": {
             "description": "Error that occurred when warming cache for chart",
@@ -2313,7 +2398,7 @@
             "type": "string"
           },
           "time_shift": {
-            "description": "A human-readable date/time string. Please refer to [parsdatetime](https://github.com/bear/parsedatetime) documentation for details on valid values.",
+            "description": "A human-readable date/time shift, applied per row as calendar arithmetic (e.g. `1 month ago`). An empty value applies no shift. Please refer to [parsedatetime](https://github.com/bear/parsedatetime) documentation for details on valid values.",
             "nullable": true,
             "type": "string"
           },
@@ -2409,6 +2494,13 @@
             "description": "Cache timestamp",
             "nullable": true,
             "type": "string"
+          },
+          "collabels": {
+            "description": "A list of column labels, for display purposes",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
           },
           "colnames": {
             "description": "A list of column names",
@@ -3149,6 +3241,12 @@
             "nullable": true,
             "type": "string"
           },
+          "query_context_basis_changed_on": {
+            "description": "The chart's `changed_on` that the supplied query context was built from, as returned by `/api/v1/explore/` (no UTC offset). When given, the update is refused if the chart has changed since, so a query context prepared from older settings is not stored.",
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
+          },
           "query_context_generation": {
             "description": "The query context generation represents whether the query_contextis user generated or not so that it does not update user modifiedstate.",
             "nullable": true,
@@ -3536,6 +3634,8 @@
           },
           "datasource_uuid": {
             "format": "uuid",
+            "nullable": true,
+            "readOnly": true,
             "type": "string"
           },
           "description": {
@@ -3591,6 +3691,274 @@
             "type": "array"
           },
           "viz_type": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "ChartRange": {
+        "properties": {
+          "since": {
+            "description": "Naive ISO.",
+            "nullable": true,
+            "type": "string"
+          },
+          "source": {
+            "description": "Where the range comes from; null when unknown.",
+            "items": {
+              "$ref": "#/components/schemas/ChartRangeSource"
+            },
+            "nullable": true,
+            "type": "array"
+          },
+          "time_offset": {
+            "description": "The time comparison, if any.",
+            "nullable": true,
+            "type": "string"
+          },
+          "until": {
+            "description": "Naive ISO.",
+            "nullable": true,
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "ChartRangeFailure": {
+        "properties": {
+          "bound": {
+            "description": "The earliest start the span or look-back allows, or the exclusive latest end the look-forward allows; naive ISO.",
+            "nullable": true,
+            "type": "string"
+          },
+          "field": {
+            "description": "range, start or end.",
+            "type": "string"
+          },
+          "length_text": {
+            "description": "A span failure's range length in words.",
+            "nullable": true,
+            "type": "string"
+          },
+          "limit": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/TimeRangeCheckLimit"
+              }
+            ],
+            "nullable": true
+          },
+          "message": {
+            "type": "string"
+          },
+          "range": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ChartRange"
+              }
+            ],
+            "description": "The range that fails."
+          },
+          "reason": {
+            "description": "NO_VALID_RANGE, UNBOUNDED_RANGE, MAX_SPAN_EXCEEDED, MAX_LOOK_BACK_EXCEEDED or MAX_LOOK_FORWARD_EXCEEDED.",
+            "type": "string"
+          },
+          "rule": {
+            "nullable": true,
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "ChartRangeSource": {
+        "properties": {
+          "index": {
+            "description": "The filter's index in the query's filters, or the time comparison's index; null otherwise.",
+            "nullable": true,
+            "type": "integer"
+          },
+          "kind": {
+            "description": "time_range, adhoc_filter, granularity, time_comparison or time_shift.",
+            "type": "string"
+          },
+          "query_index": {
+            "description": "The query it is in.",
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
+      "ChartRangesChart": {
+        "properties": {
+          "dashboard_id": {
+            "description": "The dashboard whose limits apply, if any.",
+            "nullable": true,
+            "type": "integer"
+          },
+          "dataset_id": {
+            "nullable": true,
+            "type": "integer"
+          },
+          "error": {
+            "$ref": "#/components/schemas/ChartRangesError"
+          },
+          "judgement": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ChartRangesJudgement"
+              }
+            ],
+            "description": "With `levels` in the request, on ok only."
+          },
+          "key": {
+            "type": "string"
+          },
+          "limits": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ChartRangesLimits"
+              }
+            ],
+            "description": "With `levels` in the request, on ok only: the limits the chart is judged with."
+          },
+          "non_temporal": {
+            "description": "True only for a verified non-temporal request.",
+            "type": "boolean"
+          },
+          "ranges": {
+            "items": {
+              "$ref": "#/components/schemas/ChartRange"
+            },
+            "type": "array"
+          },
+          "status": {
+            "description": "ok or error.",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "ChartRangesDatasetLevel": {
+        "properties": {
+          "error": {
+            "default": null,
+            "description": "Set when the dataset's policy can't be loaded.",
+            "nullable": true
+          },
+          "id": {
+            "type": "integer"
+          },
+          "policy": {
+            "default": null,
+            "nullable": true
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "type": "object"
+      },
+      "ChartRangesError": {
+        "properties": {
+          "body": {
+            "description": "The chart route's JSON body.",
+            "type": "object"
+          },
+          "status": {
+            "description": "The chart route's status.",
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
+      "ChartRangesJudgement": {
+        "properties": {
+          "failures": {
+            "description": "Every failure of every range, in order.",
+            "items": {
+              "$ref": "#/components/schemas/ChartRangeFailure"
+            },
+            "type": "array"
+          },
+          "status": {
+            "description": "valid, invalid, unbounded (a range open at both ends fails first) or unavailable.",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "ChartRangesLevels": {
+        "properties": {
+          "dashboard": {
+            "default": null,
+            "nullable": true
+          },
+          "datasets": {
+            "items": {
+              "$ref": "#/components/schemas/ChartRangesDatasetLevel"
+            },
+            "type": "array"
+          },
+          "global": {
+            "default": null,
+            "nullable": true
+          }
+        },
+        "type": "object"
+      },
+      "ChartRangesLimits": {
+        "properties": {
+          "earliest_start": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/TimeRangeCheckBound"
+              }
+            ],
+            "nullable": true
+          }
+        },
+        "type": "object"
+      },
+      "ChartRangesRequestSchema": {
+        "properties": {
+          "charts": {
+            "description": "One entry per chart, at most 50: a key with its `query_context`. `open_time_filter: true` adds an open range, for a chart in the scope of a Time Range filter with no value. `wording: \"explore\"` words an open range as Explore does.",
+            "items": {},
+            "maxItems": 50,
+            "type": "array"
+          },
+          "levels": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ChartRangesLevels"
+              }
+            ],
+            "description": "The policies the caller holds: global, dashboard and each dataset's. With them, each chart gets a judgement: the global policy, its dataset's, and the dashboard's when `dashboard_id` is set.",
+            "nullable": true
+          }
+        },
+        "required": [
+          "charts"
+        ],
+        "type": "object"
+      },
+      "ChartRangesResponseSchema": {
+        "properties": {
+          "charts": {
+            "items": {
+              "$ref": "#/components/schemas/ChartRangesChart"
+            },
+            "type": "array"
+          },
+          "now": {
+            "description": "The server clock, naive ISO.",
+            "type": "string"
+          },
+          "timezone": {
+            "type": "string"
+          },
+          "today": {
+            "description": "Midnight of now, naive ISO.",
             "type": "string"
           }
         },
@@ -4196,6 +4564,12 @@
             "nullable": true,
             "type": "string"
           },
+          "query_context_basis_changed_on": {
+            "description": "The chart's `changed_on` that the supplied query context was built from, as returned by `/api/v1/explore/` (no UTC offset). When given, the update is refused if the chart has changed since, so a query context prepared from older settings is not stored.",
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
+          },
           "query_context_generation": {
             "description": "The query context generation represents whether the query_contextis user generated or not so that it does not update user modifiedstate.",
             "nullable": true,
@@ -4268,6 +4642,25 @@
             "type": "string"
           }
         },
+        "type": "object"
+      },
+      "ColumnUsageRequestSchema": {
+        "properties": {
+          "columns": {
+            "description": "Names of the dataset columns to look up",
+            "items": {
+              "maxLength": 255,
+              "minLength": 1,
+              "type": "string"
+            },
+            "maxItems": 500,
+            "minItems": 1,
+            "type": "array"
+          }
+        },
+        "required": [
+          "columns"
+        ],
         "type": "object"
       },
       "CssTemplateRestApi.get": {
@@ -4558,6 +4951,11 @@
       },
       "DashboardCopySchema": {
         "properties": {
+          "adjust_time_ranges": {
+            "default": false,
+            "description": "Apply the changes the copy's time ranges need to fit the time range limits. Without it, a copy that needs them answers 422 with the changes in time_range_adjustments, and nothing is copied.",
+            "type": "boolean"
+          },
           "css": {
             "description": "Override CSS for the dashboard.",
             "type": "string"
@@ -4581,6 +4979,12 @@
             "default": false,
             "description": "Use json_metadata as the complete copy settings instead of merging with the source dashboard's settings. Defaults to false. Chart-specific settings are pruned and remapped in both modes.",
             "type": "boolean"
+          },
+          "time_range_adjustments_fingerprint": {
+            "default": null,
+            "description": "The time_range_adjustments_fingerprint of the 422 the caller agreed to. With it, adjust_time_ranges applies only those changes and answers a new 422 if they changed since; without it, adjust_time_ranges applies whatever changes are needed.",
+            "nullable": true,
+            "type": "string"
           }
         },
         "required": [
@@ -4917,6 +5321,11 @@
           "json_metadata": {
             "description": "This JSON object is generated dynamically when clicking the save or overwrite button in the dashboard view. It is exposed here for reference and for power users who may want to alter  specific parameters.",
             "type": "string"
+          },
+          "localized_native_filter_names": {
+            "description": "Native filter names resolved for the viewer's locale, as a mapping of filter id to translated name (read-only). Only filters whose name actually translates are included; the canonical name in json_metadata is unchanged and remains what the filters-config modal edits. Null when asset-metadata translation is disabled or nothing translates.",
+            "nullable": true,
+            "readOnly": true
           },
           "localized_title": {
             "description": "The dashboard title resolved for the viewer's locale (read-only). Falls back to dashboard_title when no translation applies.",
@@ -5525,6 +5934,11 @@
             "description": "A string representing the anchor.",
             "type": "string"
           },
+          "chartStates": {
+            "description": "An object mapping chart ids to their client-side state, such as table sort order, so the rendered screenshot matches the dashboard.",
+            "nullable": true,
+            "type": "object"
+          },
           "dataMask": {
             "additionalProperties": {},
             "description": "An object representing the data mask.",
@@ -5536,6 +5950,23 @@
             "type": "array"
           }
         },
+        "type": "object"
+      },
+      "DashboardTimeRangeLimitsPutSchema": {
+        "properties": {
+          "global_revision": {
+            "description": "Accepted and ignored: the global has no revisions.",
+            "nullable": true,
+            "type": "integer"
+          },
+          "policy": {
+            "description": "The dashboard's time range limits, or null to remove them.",
+            "nullable": true
+          }
+        },
+        "required": [
+          "policy"
+        ],
         "type": "object"
       },
       "Database": {
@@ -6766,6 +7197,78 @@
         },
         "type": "object"
       },
+      "DatasetBulkCreateResultSchema": {
+        "properties": {
+          "message": {
+            "type": "string"
+          },
+          "schema": {
+            "nullable": true,
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "created",
+              "skipped",
+              "failed"
+            ],
+            "type": "string"
+          },
+          "table_name": {
+            "type": "string"
+          },
+          "uuid": {
+            "format": "uuid",
+            "nullable": true,
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "DatasetBulkCreateSchema": {
+        "properties": {
+          "catalog": {
+            "maxLength": 250,
+            "nullable": true,
+            "type": "string"
+          },
+          "database": {
+            "minimum": 1,
+            "type": "integer"
+          },
+          "tables": {
+            "items": {
+              "$ref": "#/components/schemas/DatasetBulkCreateTable"
+            },
+            "maxItems": 100,
+            "minItems": 1,
+            "type": "array"
+          }
+        },
+        "required": [
+          "database",
+          "tables"
+        ],
+        "type": "object"
+      },
+      "DatasetBulkCreateTable": {
+        "properties": {
+          "schema": {
+            "maxLength": 250,
+            "nullable": true,
+            "type": "string"
+          },
+          "table_name": {
+            "maxLength": 250,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "table_name"
+        ],
+        "type": "object"
+      },
       "DatasetCacheWarmUpRequestSchema": {
         "properties": {
           "dashboard_id": {
@@ -6808,6 +7311,13 @@
           "chart_id": {
             "description": "The ID of the chart the status belongs to",
             "type": "integer"
+          },
+          "errors": {
+            "description": "SIP-40 errors, when the chart breaks the time range limits",
+            "items": {
+              "type": "object"
+            },
+            "type": "array"
           },
           "viz_error": {
             "description": "Error that occurred when warming cache for chart",
@@ -8589,6 +9099,11 @@
           },
           "slice": {
             "$ref": "#/components/schemas/Slice"
+          },
+          "time_range_limits": {
+            "description": "The global and dataset time range limits and the server's time zone, or an error object when the limits can't be loaded. Only when time range limits are on.",
+            "nullable": true,
+            "type": "object"
           }
         },
         "type": "object"
@@ -14820,6 +15335,9 @@
           "name": {
             "type": "string"
           },
+          "published": {
+            "type": "boolean"
+          },
           "tags": {
             "items": {
               "$ref": "#/components/schemas/TagGetResponseSchema"
@@ -15139,6 +15657,963 @@
           "json_data",
           "theme_name"
         ],
+        "type": "object"
+      },
+      "TimeRangeAdjustment": {
+        "properties": {
+          "dashboard": {
+            "description": "Dashboard title",
+            "type": "string"
+          },
+          "dashboard_key": {
+            "description": "The source dashboard's UUID on a copy, the imported dashboard's UUID on an import",
+            "type": "string"
+          },
+          "field": {
+            "description": "max_span, max_look_back or max_look_forward for a rule; default or applied_range for a filter",
+            "type": "string"
+          },
+          "file": {
+            "description": "Import file of the dashboard",
+            "nullable": true,
+            "type": "string"
+          },
+          "filter_id": {
+            "description": "Native filter id",
+            "nullable": true,
+            "type": "string"
+          },
+          "kind": {
+            "description": "time_range_limit or filter_default",
+            "type": "string"
+          },
+          "name": {
+            "description": "Dashboard title for a rule, filter name otherwise",
+            "type": "string"
+          },
+          "new": {
+            "description": "Value saved",
+            "nullable": true
+          },
+          "new_label": {
+            "description": "Value saved in words",
+            "type": "string"
+          },
+          "old": {
+            "description": "Stored value",
+            "nullable": true
+          },
+          "old_label": {
+            "description": "Stored value in words",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "TimeRangeAdjustmentsFile": {
+        "properties": {
+          "time_range_adjustments": {
+            "items": {
+              "$ref": "#/components/schemas/TimeRangeAdjustment"
+            },
+            "type": "array"
+          }
+        },
+        "type": "object"
+      },
+      "TimeRangeAdjustmentsImportErrorItem": {
+        "properties": {
+          "error_type": {
+            "type": "string"
+          },
+          "extra": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/TimeRangeAdjustmentsFile"
+            },
+            "description": "When time ranges need changes: each dashboard file mapped to its changes, and the fingerprint",
+            "properties": {
+              "time_range_adjustments_fingerprint": {
+                "description": "Send back with adjust_time_ranges to agree to exactly these changes",
+                "type": "string"
+              }
+            },
+            "type": "object"
+          },
+          "level": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "TimeRangeAdjustmentsImportErrorSchema": {
+        "properties": {
+          "errors": {
+            "items": {
+              "$ref": "#/components/schemas/TimeRangeAdjustmentsImportErrorItem"
+            },
+            "type": "array"
+          }
+        },
+        "type": "object"
+      },
+      "TimeRangeAdjustmentsResponseSchema": {
+        "properties": {
+          "message": {
+            "description": "The changes, in words, and how to agree to them; for invalid parameters, a map of fields to their errors instead",
+            "oneOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "object"
+              }
+            ]
+          },
+          "time_range_adjustments": {
+            "items": {
+              "$ref": "#/components/schemas/TimeRangeAdjustment"
+            },
+            "type": "array"
+          },
+          "time_range_adjustments_fingerprint": {
+            "description": "Send back with adjust_time_ranges to agree to exactly these changes",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "TimeRangeCheckBound": {
+        "properties": {
+          "day_reason": {
+            "description": "Why a calendar day past the bound can't be picked.",
+            "type": "string"
+          },
+          "sub_day": {
+            "type": "boolean"
+          },
+          "text": {
+            "description": "The bound in words.",
+            "type": "string"
+          },
+          "value": {
+            "description": "Naive ISO. The latest end is exclusive: a day-or-longer rule ends at the midnight after the last allowed day.",
+            "type": "string"
+          },
+          "zero": {
+            "description": "The rule's quantity is 0.",
+            "type": "boolean"
+          }
+        },
+        "type": "object"
+      },
+      "TimeRangeCheckFailure": {
+        "properties": {
+          "bound": {
+            "description": "The earliest start the span or look-back allows, or the exclusive latest end the look-forward allows; naive ISO.",
+            "nullable": true,
+            "type": "string"
+          },
+          "field": {
+            "description": "range, start or end.",
+            "type": "string"
+          },
+          "length_text": {
+            "description": "A span failure's range length in words.",
+            "nullable": true,
+            "type": "string"
+          },
+          "limit": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/TimeRangeCheckLimit"
+              }
+            ],
+            "nullable": true
+          },
+          "message": {
+            "type": "string"
+          },
+          "reason": {
+            "description": "NO_VALID_RANGE, UNBOUNDED_RANGE, MAX_SPAN_EXCEEDED, MAX_LOOK_BACK_EXCEEDED or MAX_LOOK_FORWARD_EXCEEDED.",
+            "type": "string"
+          },
+          "rule": {
+            "nullable": true,
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "TimeRangeCheckLevel": {
+        "properties": {
+          "policy": {
+            "default": null,
+            "description": "The level's rules, as the limits payloads give them; null when it sets none. A policy that can't be used makes the limits unavailable.",
+            "nullable": true
+          },
+          "source": {
+            "description": "global, dataset or dashboard.",
+            "enum": [
+              "global",
+              "dataset",
+              "dashboard"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "source"
+        ],
+        "type": "object"
+      },
+      "TimeRangeCheckLimit": {
+        "properties": {
+          "quantity": {
+            "description": "How many time grains.",
+            "type": "integer"
+          },
+          "source": {
+            "description": "global, dataset or dashboard",
+            "type": "string"
+          },
+          "sub_day": {
+            "description": "The unit is under a day.",
+            "type": "boolean"
+          },
+          "text": {
+            "description": "The length in words.",
+            "type": "string"
+          },
+          "time_grain": {
+            "description": "The ISO 8601 time grain, e.g. P1W.",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "TimeRangeCheckLimits": {
+        "properties": {
+          "earliest_start": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/TimeRangeCheckBound"
+              }
+            ],
+            "nullable": true
+          },
+          "latest_end": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/TimeRangeCheckBound"
+              }
+            ],
+            "nullable": true
+          },
+          "line": {
+            "description": "The limits in one line, with the span that binds a range ending today; empty when none is set.",
+            "type": "string"
+          },
+          "line_parts": {
+            "description": "The limits in words; empty when none is set.",
+            "type": "string"
+          },
+          "status": {
+            "description": "ok; none when no level sets a rule; unavailable when a level can't be used.",
+            "type": "string"
+          },
+          "today_span": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/TimeRangeCheckLimit"
+              }
+            ],
+            "description": "The span limit that binds a range ending today.",
+            "nullable": true
+          },
+          "use_last": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/TimeRangeCheckUseLast"
+              }
+            ],
+            "nullable": true
+          }
+        },
+        "type": "object"
+      },
+      "TimeRangeCheckRange": {
+        "properties": {
+          "key": {
+            "description": "The caller's name for the range.",
+            "type": "string"
+          },
+          "time_range": {
+            "description": "A time range, as /api/v1/time_range/ takes it.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "key",
+          "time_range"
+        ],
+        "type": "object"
+      },
+      "TimeRangeCheckRangeResult": {
+        "properties": {
+          "failures": {
+            "description": "Every rule the range breaks, in check order.",
+            "items": {
+              "$ref": "#/components/schemas/TimeRangeCheckFailure"
+            },
+            "type": "array"
+          },
+          "key": {
+            "type": "string"
+          },
+          "line": {
+            "description": "The limits in one line, with the span that binds this range; empty when none is set.",
+            "type": "string"
+          },
+          "message": {
+            "description": "On error: why.",
+            "type": "string"
+          },
+          "reason": {
+            "description": "On error: UNEXPECTED_TIME_RANGE, or START_AFTER_END when the range can't be checked.",
+            "type": "string"
+          },
+          "since": {
+            "description": "Naive ISO.",
+            "nullable": true,
+            "type": "string"
+          },
+          "status": {
+            "description": "ok or error.",
+            "type": "string"
+          },
+          "until": {
+            "description": "Naive ISO.",
+            "nullable": true,
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "TimeRangeCheckRequestSchema": {
+        "properties": {
+          "levels": {
+            "description": "The policy levels to check against, in level order (global, dataset, dashboard).",
+            "items": {
+              "$ref": "#/components/schemas/TimeRangeCheckLevel"
+            },
+            "type": "array"
+          },
+          "on_dashboard": {
+            "default": false,
+            "description": "Word the limit line for a dashboard.",
+            "type": "boolean"
+          },
+          "ranges": {
+            "description": "The time ranges to check, 1 to 100.",
+            "items": {
+              "$ref": "#/components/schemas/TimeRangeCheckRange"
+            },
+            "maxItems": 100,
+            "minItems": 1,
+            "type": "array"
+          }
+        },
+        "required": [
+          "levels",
+          "ranges"
+        ],
+        "type": "object"
+      },
+      "TimeRangeCheckResponseSchema": {
+        "properties": {
+          "limits": {
+            "$ref": "#/components/schemas/TimeRangeCheckLimits"
+          },
+          "now": {
+            "description": "The server clock, naive ISO.",
+            "type": "string"
+          },
+          "ranges": {
+            "items": {
+              "$ref": "#/components/schemas/TimeRangeCheckRangeResult"
+            },
+            "type": "array"
+          },
+          "timezone": {
+            "type": "string"
+          },
+          "today": {
+            "description": "Midnight of now, naive ISO.",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "TimeRangeCheckUseLast": {
+        "properties": {
+          "label": {
+            "description": "Its length in words.",
+            "type": "string"
+          },
+          "value": {
+            "description": "A time range of the binding span ending today.",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "TimeRangeLimitsAllowedTimeGrains": {
+        "properties": {
+          "max_look_back": {
+            "items": {
+              "$ref": "#/components/schemas/TimeRangeLimitsTimeGrain"
+            },
+            "type": "array"
+          },
+          "max_look_forward": {
+            "items": {
+              "$ref": "#/components/schemas/TimeRangeLimitsTimeGrain"
+            },
+            "type": "array"
+          },
+          "max_span": {
+            "items": {
+              "$ref": "#/components/schemas/TimeRangeLimitsTimeGrain"
+            },
+            "type": "array"
+          }
+        },
+        "type": "object"
+      },
+      "TimeRangeLimitsChartLink": {
+        "properties": {
+          "id": {
+            "type": "integer"
+          },
+          "slice_name": {
+            "type": "string"
+          },
+          "url": {
+            "description": "The chart's Explore URL.",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "TimeRangeLimitsChartsSchema": {
+        "properties": {
+          "charts": {
+            "description": "The saved charts the policy would refuse.",
+            "items": {
+              "$ref": "#/components/schemas/TimeRangeLimitsRefusedChart"
+            },
+            "type": "array"
+          },
+          "effective": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/TimeRangeLimitsEditorEffectiveRule"
+            },
+            "description": "By rule: what the policy enforces with the global one.",
+            "type": "object"
+          },
+          "field_errors": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "The policy's field errors in the editors' words, by <rule>.<field>; no chart is checked when there are any.",
+            "type": "object"
+          },
+          "filters": {
+            "description": "The time range filter defaults it would refuse.",
+            "items": {
+              "$ref": "#/components/schemas/TimeRangeLimitsRefusedFilter"
+            },
+            "type": "array"
+          },
+          "stricter_datasets": {
+            "description": "Dashboard check only: the dashboard's datasets with rules stricter than, or applying with, the policy, in words.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "truncated": {
+            "description": "The dashboard or dataset has more readable charts than the first 50 checked.",
+            "type": "boolean"
+          },
+          "unchecked": {
+            "description": "Charts whose query can't be built.",
+            "items": {
+              "$ref": "#/components/schemas/TimeRangeLimitsChartLink"
+            },
+            "type": "array"
+          },
+          "unlimited": {
+            "description": "Charts on a dataset with no temporal column.",
+            "items": {
+              "$ref": "#/components/schemas/TimeRangeLimitsChartLink"
+            },
+            "type": "array"
+          }
+        },
+        "type": "object"
+      },
+      "TimeRangeLimitsConstraint": {
+        "properties": {
+          "quantity": {
+            "description": "How many time grains.",
+            "type": "integer"
+          },
+          "source": {
+            "description": "global, dataset or dashboard",
+            "type": "string"
+          },
+          "time_grain": {
+            "description": "The ISO 8601 time grain, e.g. P1W.",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "TimeRangeLimitsDashboardSchema": {
+        "properties": {
+          "allowed_time_grains": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/TimeRangeLimitsAllowedTimeGrains"
+              }
+            ],
+            "description": "The time grains each rule may use in an editor: only units under a day when the global rule is in one."
+          },
+          "dashboard": {
+            "$ref": "#/components/schemas/TimeRangeLimitsPolicy"
+          },
+          "datasets": {
+            "description": "The dashboard's chart datasets with a policy that the caller can read, including authorized embedded member datasets. Datasets the caller cannot read are omitted; their charts are not held client-side because of that omission and retain server access and limit checks.",
+            "items": {
+              "$ref": "#/components/schemas/TimeRangeLimitsDataset"
+            },
+            "type": "array"
+          },
+          "editor_notice": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/TimeRangeLimitsEditorNotice"
+              }
+            ],
+            "description": "The notice the current user gets as a dashboard editor when the global time range limits turned on or got stricter since they acknowledged them; null for everyone else.",
+            "nullable": true
+          },
+          "effective": {
+            "$ref": "#/components/schemas/TimeRangeLimitsEffective"
+          },
+          "eligible_time_grains": {
+            "description": "The time grains a rule may use.",
+            "items": {
+              "$ref": "#/components/schemas/TimeRangeLimitsTimeGrain"
+            },
+            "type": "array"
+          },
+          "global": {
+            "$ref": "#/components/schemas/TimeRangeLimitsPolicy"
+          },
+          "global_revision": {
+            "description": "Always 0.",
+            "type": "integer"
+          },
+          "global_value_labels": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/TimeRangeLimitsDisplayLabels"
+              }
+            ],
+            "description": "Each global rule in the editors' words, e.g. 2 years ago; null when unset."
+          },
+          "needs_review": {
+            "items": {
+              "$ref": "#/components/schemas/TimeRangeLimitsNeedsReview"
+            },
+            "type": "array"
+          },
+          "schema_version": {
+            "type": "integer"
+          },
+          "time_grain_labels": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "The label of every time grain the registry knows, eligible or not, by value.",
+            "type": "object"
+          },
+          "timezone": {
+            "description": "The server's time zone, to show: an IANA name when TZ is set, else an abbreviation such as CEST.",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "TimeRangeLimitsDataset": {
+        "properties": {
+          "error": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/TimeRangeLimitsDatasetError"
+              }
+            ],
+            "description": "Present when this dataset's policy cannot be loaded; policy is null. Only this dataset's charts must remain held."
+          },
+          "id": {
+            "type": "integer"
+          },
+          "name": {
+            "type": "string"
+          },
+          "policy": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/TimeRangeLimitsPolicy"
+              }
+            ],
+            "nullable": true
+          }
+        },
+        "type": "object"
+      },
+      "TimeRangeLimitsDatasetError": {
+        "properties": {
+          "error_type": {
+            "type": "string"
+          },
+          "extra": {
+            "description": "POLICY_UNAVAILABLE details; stored value is included only for dataset editors on GET and is omitted on PUT.",
+            "type": "object"
+          },
+          "message": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "TimeRangeLimitsDatasetLimitsSchema": {
+        "properties": {
+          "allowed_time_grains": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/TimeRangeLimitsAllowedTimeGrains"
+              }
+            ],
+            "description": "The time grains each rule may use in an editor: only units under a day when the global rule is in one."
+          },
+          "dataset": {
+            "$ref": "#/components/schemas/TimeRangeLimitsPolicy"
+          },
+          "eligible_time_grains": {
+            "description": "The time grains a rule may use.",
+            "items": {
+              "$ref": "#/components/schemas/TimeRangeLimitsTimeGrain"
+            },
+            "type": "array"
+          },
+          "global": {
+            "$ref": "#/components/schemas/TimeRangeLimitsPolicy"
+          },
+          "global_revision": {
+            "description": "Always 0.",
+            "type": "integer"
+          },
+          "global_value_labels": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/TimeRangeLimitsDisplayLabels"
+              }
+            ],
+            "description": "Each global rule in the editors' words, e.g. 2 years ago; null when unset."
+          },
+          "needs_review": {
+            "items": {
+              "$ref": "#/components/schemas/TimeRangeLimitsNeedsReview"
+            },
+            "type": "array"
+          },
+          "schema_version": {
+            "type": "integer"
+          },
+          "time_grain_labels": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "The label of every time grain the registry knows, eligible or not, by value.",
+            "type": "object"
+          }
+        },
+        "type": "object"
+      },
+      "TimeRangeLimitsDisplayLabels": {
+        "properties": {
+          "max_look_back": {
+            "description": "e.g. 12 weeks; null when unset.",
+            "nullable": true,
+            "type": "string"
+          },
+          "max_look_forward": {
+            "description": "e.g. 12 weeks; null when unset.",
+            "nullable": true,
+            "type": "string"
+          },
+          "max_span": {
+            "description": "e.g. 12 weeks; null when unset.",
+            "nullable": true,
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "TimeRangeLimitsEditorEffectiveRule": {
+        "properties": {
+          "constraints": {
+            "items": {
+              "$ref": "#/components/schemas/TimeRangeLimitsConstraint"
+            },
+            "type": "array"
+          },
+          "label": {
+            "description": "In the editors' words.",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "TimeRangeLimitsEditorNotice": {
+        "properties": {
+          "kind": {
+            "description": "turned_on or tightened",
+            "enum": [
+              "turned_on",
+              "tightened"
+            ],
+            "type": "string"
+          },
+          "limits_text": {
+            "description": "The global limits in words, e.g. up to 90 days.",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "TimeRangeLimitsEffective": {
+        "properties": {
+          "active": {
+            "type": "boolean"
+          },
+          "max_look_back": {
+            "$ref": "#/components/schemas/TimeRangeLimitsEffectiveRule"
+          },
+          "max_look_forward": {
+            "$ref": "#/components/schemas/TimeRangeLimitsEffectiveRule"
+          },
+          "max_span": {
+            "$ref": "#/components/schemas/TimeRangeLimitsEffectiveRule"
+          }
+        },
+        "type": "object"
+      },
+      "TimeRangeLimitsEffectiveRule": {
+        "properties": {
+          "constraints": {
+            "items": {
+              "$ref": "#/components/schemas/TimeRangeLimitsConstraint"
+            },
+            "type": "array"
+          },
+          "display_label": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "TimeRangeLimitsNeedsReview": {
+        "properties": {
+          "note": {
+            "description": "Which limit applies, in words.",
+            "type": "string"
+          },
+          "reason": {
+            "description": "LOOSER_THAN_GLOBAL or UNIT_MISMATCH",
+            "type": "string"
+          },
+          "rule": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "TimeRangeLimitsPolicy": {
+        "properties": {
+          "max_look_back": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/TimeRangeLimitsRule"
+              }
+            ],
+            "nullable": true
+          },
+          "max_look_forward": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/TimeRangeLimitsRule"
+              }
+            ],
+            "nullable": true
+          },
+          "max_span": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/TimeRangeLimitsRule"
+              }
+            ],
+            "nullable": true
+          }
+        },
+        "type": "object"
+      },
+      "TimeRangeLimitsRefusedChart": {
+        "properties": {
+          "id": {
+            "type": "integer"
+          },
+          "message": {
+            "type": "string"
+          },
+          "range": {
+            "description": "The chart's saved time range; null: No filter.",
+            "nullable": true,
+            "type": "string"
+          },
+          "reason_code": {
+            "type": "string"
+          },
+          "rule": {
+            "nullable": true,
+            "type": "string"
+          },
+          "slice_name": {
+            "type": "string"
+          },
+          "source": {
+            "nullable": true,
+            "type": "string"
+          },
+          "time_offset": {
+            "description": "The time comparison that fails, else null.",
+            "nullable": true,
+            "type": "string"
+          },
+          "url": {
+            "description": "The chart's Explore URL.",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "TimeRangeLimitsRefusedFilter": {
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "message": {
+            "nullable": true,
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "no_default": {
+            "description": "The filter has no default, or No filter.",
+            "type": "boolean"
+          },
+          "range": {
+            "description": "The filter's default value.",
+            "nullable": true,
+            "type": "string"
+          },
+          "reason_code": {
+            "nullable": true,
+            "type": "string"
+          },
+          "rule": {
+            "nullable": true,
+            "type": "string"
+          },
+          "source": {
+            "nullable": true,
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "TimeRangeLimitsResponseSchema": {
+        "properties": {
+          "display_labels": {
+            "$ref": "#/components/schemas/TimeRangeLimitsDisplayLabels"
+          },
+          "eligible_time_grains": {
+            "description": "The time grains a rule may use.",
+            "items": {
+              "$ref": "#/components/schemas/TimeRangeLimitsTimeGrain"
+            },
+            "type": "array"
+          },
+          "policy": {
+            "$ref": "#/components/schemas/TimeRangeLimitsPolicy"
+          },
+          "revision": {
+            "description": "Always 0: the global policy comes from config.",
+            "type": "integer"
+          },
+          "schema_version": {
+            "type": "integer"
+          },
+          "value_labels": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/TimeRangeLimitsDisplayLabels"
+              }
+            ],
+            "description": "Each rule in the editors' words, e.g. 2 years ago; null when unset."
+          }
+        },
+        "type": "object"
+      },
+      "TimeRangeLimitsRule": {
+        "properties": {
+          "quantity": {
+            "description": "How many time grains.",
+            "type": "integer"
+          },
+          "time_grain": {
+            "description": "The ISO 8601 time grain, e.g. P1W.",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "TimeRangeLimitsTimeGrain": {
+        "properties": {
+          "label": {
+            "type": "string"
+          },
+          "value": {
+            "type": "string"
+          }
+        },
         "type": "object"
       },
       "UploadFileMetadata": {
@@ -16476,6 +17951,20 @@
         },
         "type": "object"
       },
+      "get_rendered_charts_schema": {
+        "properties": {
+          "dashboard_id": {
+            "type": "integer"
+          },
+          "dashboard_state": {
+            "type": "object"
+          }
+        },
+        "required": [
+          "dashboard_id"
+        ],
+        "type": "object"
+      },
       "get_slack_channels_schema": {
         "properties": {
           "exact_match": {
@@ -16505,6 +17994,12 @@
             },
             "type": "array"
           }
+        },
+        "type": "object"
+      },
+      "get_time_range_limits_charts_schema": {
+        "properties": {
+          "policy": {}
         },
         "type": "object"
       },
@@ -17777,6 +19272,10 @@
             "multipart/form-data": {
               "schema": {
                 "properties": {
+                  "adjust_time_ranges": {
+                    "description": "apply the changes a dashboard's time ranges need to fit the time range limits? Without it, an import that needs them answers 422 listing the changes, and nothing is imported.",
+                    "type": "boolean"
+                  },
                   "bundle": {
                     "description": "upload file (ZIP or JSON)",
                     "format": "binary",
@@ -17812,6 +19311,10 @@
                   },
                   "ssh_tunnel_private_keys": {
                     "description": "JSON map of private_keys for each ssh_tunnel associated to a featured database in the ZIP file. If the ZIP includes a ssh_tunnel config in the path `databases/MyDatabase.yaml`, the private_key should be provided in the following format: `{\"databases/MyDatabase.yaml\": \"my_private_key\"}`.",
+                    "type": "string"
+                  },
+                  "time_range_adjustments_fingerprint": {
+                    "description": "the time_range_adjustments_fingerprint of the 422 the caller agreed to. With it, adjust_time_ranges applies only those changes and answers a new 422 if they changed since; without it, whatever changes are needed.",
                     "type": "string"
                   }
                 },
@@ -17851,7 +19354,14 @@
             "$ref": "#/components/responses/401"
           },
           "422": {
-            "$ref": "#/components/responses/422"
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TimeRangeAdjustmentsImportErrorSchema"
+                }
+              }
+            },
+            "description": "The bundle is invalid, or the time ranges of its dashboards need changes the request has not agreed to. Nothing is imported. For time range changes, errors[0].extra maps each dashboard file to {\"time_range_adjustments\": [...]} and holds time_range_adjustments_fingerprint."
           },
           "500": {
             "$ref": "#/components/responses/500"
@@ -18353,6 +19863,80 @@
         ]
       }
     },
+    "/api/v1/canvas/draft/notes": {
+      "get": {
+        "description": "For each widget the draft named by the `X-Canvas-Draft` header would save, the plain-text notes its widget type gives the editor before saving, such as what it asks of viewers. Read-only; they never block a commit.",
+        "responses": {
+          "200": {
+            "description": "The widgets that give notes, with their notes"
+          },
+          "404": {
+            "$ref": "#/components/responses/404"
+          }
+        },
+        "security": [
+          {
+            "jwt": []
+          },
+          {
+            "api_key": []
+          }
+        ],
+        "summary": "Get a canvas draft's save notes",
+        "tags": [
+          "Canvases"
+        ]
+      }
+    },
+    "/api/v1/canvas/draft/rebase": {
+      "post": {
+        "description": "Replays the draft's operations on the canvas as it is published now, so a draft whose canvas changed since it started can be committed. Operations that no longer apply are left out and listed in `dropped`; the rest are kept. Does nothing if the canvas has not changed. `revision` must be the draft's current revision.",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "properties": {
+                  "revision": {
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "revision"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The draft after the rebase, as the definition response"
+          },
+          "400": {
+            "$ref": "#/components/responses/400"
+          },
+          "404": {
+            "$ref": "#/components/responses/404"
+          },
+          "409": {
+            "description": "The draft changed since `revision`"
+          }
+        },
+        "security": [
+          {
+            "jwt": []
+          },
+          {
+            "api_key": []
+          }
+        ],
+        "summary": "Rebase a canvas draft onto the latest canvas",
+        "tags": [
+          "Canvases"
+        ]
+      }
+    },
     "/api/v1/canvas/draft/redo": {
       "post": {
         "description": "Reapplies the request undo last removed. Any new change to the draft discards what was undone, so this does nothing once the draft has moved on in another direction.",
@@ -18446,6 +20030,96 @@
           }
         ],
         "summary": "Undo the last change to a canvas draft",
+        "tags": [
+          "Canvases"
+        ]
+      }
+    },
+    "/api/v1/canvas/from_dashboard/{id_or_slug}": {
+      "post": {
+        "description": "Copies the dashboard's layout, charts, native filters and settings into a new canvas and leaves the dashboard as it is. The charts stay the same saved charts. Anything the canvas does not model, such as cross-filtering, is listed in `report` rather than blocking the conversion.",
+        "parameters": [
+          {
+            "description": "The dashboard id or slug",
+            "in": "path",
+            "name": "id_or_slug",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CanvasFromDashboardSchema"
+              }
+            }
+          },
+          "required": false
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "id": {
+                      "type": "integer"
+                    },
+                    "report": {
+                      "items": {
+                        "properties": {
+                          "code": {
+                            "type": "string"
+                          },
+                          "message": {
+                            "type": "string"
+                          },
+                          "source": {
+                            "type": "string"
+                          }
+                        },
+                        "type": "object"
+                      },
+                      "type": "array"
+                    },
+                    "uuid": {
+                      "type": "string"
+                    }
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The new canvas and the conversion report"
+          },
+          "400": {
+            "$ref": "#/components/responses/400"
+          },
+          "401": {
+            "$ref": "#/components/responses/401"
+          },
+          "403": {
+            "$ref": "#/components/responses/403"
+          },
+          "404": {
+            "$ref": "#/components/responses/404"
+          },
+          "422": {
+            "$ref": "#/components/responses/422"
+          }
+        },
+        "security": [
+          {
+            "jwt": []
+          },
+          {
+            "api_key": []
+          }
+        ],
+        "summary": "Create a canvas showing what a dashboard shows",
         "tags": [
           "Canvases"
         ]
@@ -18604,6 +20278,10 @@
                           "description": "The stored layout of every node on a grid, which placement is resolved from, for a client that previews a drag before writing it",
                           "type": "object"
                         },
+                        "openDraft": {
+                          "description": "Whether the current user has a draft of this canvas open, which Edit resumes",
+                          "type": "boolean"
+                        },
                         "placements": {
                           "description": "Resolved grid position of every node on a grid, auto-placed nodes included",
                           "type": "object"
@@ -18713,7 +20391,7 @@
     },
     "/api/v1/canvas/{id_or_uuid}/draft": {
       "post": {
-        "description": "Copies the canvas's current definition into a draft only the caller can see. Send the returned token in the `X-Canvas-Draft` header to read, change, commit or delete the draft; it never goes in a URL.",
+        "description": "Copies the canvas's current definition into a draft only the caller can see. Send the returned token in the `X-Canvas-Draft` header to read, change, commit or delete the draft; it never goes in a URL. If the caller already has a draft of this canvas open, that draft is returned instead with `resumed` set, rebased onto the canvas if it changed since; `dropped` lists operations that no longer apply.",
         "parameters": [
           {
             "in": "path",
@@ -18725,6 +20403,9 @@
           }
         ],
         "responses": {
+          "200": {
+            "description": "The caller's open draft, resumed"
+          },
           "201": {
             "description": "The draft's token and revisions"
           },
@@ -18751,7 +20432,7 @@
     },
     "/api/v1/canvas/{id_or_uuid}/placement/{placement_id}/data": {
       "post": {
-        "description": "Runs the query the placement's stored `dataBinding` describes, as the caller, narrowed by `runtime_filters` on the binding's dataset. With the `X-Canvas-Draft` header, reads the placement from the caller's draft of this canvas; with `X-Canvas-Version`, from that version of it, which only its editors can read. Each dataset includes the query that ran when the caller can view queries.",
+        "description": "Runs the query the placement's stored `dataBinding` describes, as the caller, narrowed by `runtime_filters` on the binding's source. With the `X-Canvas-Draft` header, reads the placement from the caller's draft of this canvas; with `X-Canvas-Version`, from that version of it, which only its editors can read. Each dataset includes the query that ran when the caller can view queries.",
         "parameters": [
           {
             "in": "path",
@@ -18778,15 +20459,33 @@
                 "properties": {
                   "runtime_filters": {
                     "items": {
-                      "oneOf": [
+                      "allOf": [
                         {
-                          "required": [
-                            "values"
+                          "oneOf": [
+                            {
+                              "required": [
+                                "datasetId"
+                              ]
+                            },
+                            {
+                              "required": [
+                                "semanticViewId"
+                              ]
+                            }
                           ]
                         },
                         {
-                          "required": [
-                            "timeRange"
+                          "oneOf": [
+                            {
+                              "required": [
+                                "values"
+                              ]
+                            },
+                            {
+                              "required": [
+                                "timeRange"
+                              ]
+                            }
                           ]
                         }
                       ],
@@ -18795,6 +20494,9 @@
                           "type": "string"
                         },
                         "datasetId": {
+                          "type": "integer"
+                        },
+                        "semanticViewId": {
                           "type": "integer"
                         },
                         "timeRange": {
@@ -18806,7 +20508,6 @@
                         }
                       },
                       "required": [
-                        "datasetId",
                         "column"
                       ],
                       "type": "object"
@@ -18830,6 +20531,52 @@
                         "datasets": {
                           "items": {
                             "properties": {
+                              "coltypes": {
+                                "additionalProperties": {
+                                  "type": "integer"
+                                },
+                                "type": "object"
+                              },
+                              "fields": {
+                                "additionalProperties": {
+                                  "properties": {
+                                    "currency": {
+                                      "properties": {
+                                        "symbol": {
+                                          "description": "ISO code, AUTO, or custom text; never inferred.",
+                                          "type": "string"
+                                        },
+                                        "symbolPosition": {
+                                          "type": "string"
+                                        }
+                                      },
+                                      "required": [
+                                        "symbol"
+                                      ],
+                                      "type": "object"
+                                    },
+                                    "d3format": {
+                                      "type": "string"
+                                    },
+                                    "role": {
+                                      "enum": [
+                                        "metric",
+                                        "dimension"
+                                      ],
+                                      "type": "string"
+                                    },
+                                    "verbose_name": {
+                                      "type": "string"
+                                    }
+                                  },
+                                  "required": [
+                                    "role"
+                                  ],
+                                  "type": "object"
+                                },
+                                "description": "Display metadata for selected, unambiguous datasource fields.",
+                                "type": "object"
+                              },
                               "inline_data": {
                                 "items": {
                                   "type": "object"
@@ -19676,6 +21423,9 @@
           },
           "500": {
             "$ref": "#/components/responses/500"
+          },
+          "503": {
+            "description": "Metadata database temporarily unavailable"
           }
         },
         "security": [
@@ -20452,6 +22202,9 @@
           },
           "500": {
             "$ref": "#/components/responses/500"
+          },
+          "503": {
+            "description": "Metadata database temporarily unavailable"
           }
         },
         "security": [
@@ -21036,6 +22789,15 @@
               "format": "uuid",
               "type": "string"
             }
+          },
+          {
+            "description": "Optional optimistic-concurrency guard. Pass the ``ETag`` returned by a prior read of this chart (or of its version list); the restore is refused with 412 if the chart has changed since. Without the header the restore runs unconditionally.",
+            "in": "header",
+            "name": "If-Match",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -21065,6 +22827,21 @@
           },
           "404": {
             "$ref": "#/components/responses/404"
+          },
+          "412": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The chart changed since the version identified by the request's ``If-Match`` header; nothing was restored. The response's ``ETag`` carries the live version: refetch the chart before retrying, since the same request will fail again."
           },
           "422": {
             "$ref": "#/components/responses/422"
@@ -22109,6 +23886,9 @@
           },
           "500": {
             "$ref": "#/components/responses/500"
+          },
+          "503": {
+            "$ref": "#/components/responses/503"
           }
         },
         "security": [
@@ -22407,6 +24187,10 @@
             "multipart/form-data": {
               "schema": {
                 "properties": {
+                  "adjust_time_ranges": {
+                    "description": "apply the changes a dashboard's time ranges need to fit the time range limits? Without it, an import that needs them answers 422 listing the changes, and nothing is imported.",
+                    "type": "boolean"
+                  },
                   "encrypted_extra_secrets": {
                     "description": "JSON map of sensitive values for masked_encrypted_extra fields of featured databases. Keys are file paths (e.g., \"databases/db.yaml\") and values are JSON objects mapping JSONPath expressions to secrets.",
                     "type": "string"
@@ -22442,6 +24226,10 @@
                   },
                   "ssh_tunnel_private_keys": {
                     "description": "JSON map of private_keys for each ssh_tunnel associated to a featured database in the ZIP file. If the ZIP includes a ssh_tunnel config in the path `databases/MyDatabase.yaml`, the private_key should be provided in the following format: `{\"databases/MyDatabase.yaml\": \"my_private_key\"}`.",
+                    "type": "string"
+                  },
+                  "time_range_adjustments_fingerprint": {
+                    "description": "the time_range_adjustments_fingerprint of the 422 the caller agreed to. With it, adjust_time_ranges applies only those changes and answers a new 422 if they changed since; without it, whatever changes are needed.",
                     "type": "string"
                   }
                 },
@@ -22481,7 +24269,14 @@
             "$ref": "#/components/responses/401"
           },
           "422": {
-            "$ref": "#/components/responses/422"
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TimeRangeAdjustmentsImportErrorSchema"
+                }
+              }
+            },
+            "description": "The file is invalid or needs confirmation from the caller (an overwrite, a password, or time range changes). Nothing is imported. For time range changes, errors[0].extra maps each dashboard file to {\"time_range_adjustments\": [...]} and holds time_range_adjustments_fingerprint."
           },
           "500": {
             "$ref": "#/components/responses/500"
@@ -22806,10 +24601,20 @@
             "$ref": "#/components/responses/404"
           },
           "422": {
-            "$ref": "#/components/responses/422"
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TimeRangeAdjustmentsResponseSchema"
+                }
+              }
+            },
+            "description": "Invalid parameters, with message mapping fields to errors, or time ranges that need changes to fit the time range limits and that the request has not agreed to: message describes them, time_range_adjustments lists them, and nothing is copied."
           },
           "500": {
             "$ref": "#/components/responses/500"
+          },
+          "503": {
+            "$ref": "#/components/responses/503"
           }
         },
         "security": [
@@ -22870,6 +24675,9 @@
           },
           "404": {
             "$ref": "#/components/responses/404"
+          },
+          "422": {
+            "$ref": "#/components/responses/422"
           }
         },
         "security": [
@@ -22984,6 +24792,7 @@
         ]
       },
       "post": {
+        "description": "Sets a dashboard's embedded configuration. Requires the can_set_embedded permission and editorship of the dashboard; dashboard view access alone is not sufficient.",
         "parameters": [
           {
             "description": "The dashboard id or slug",
@@ -23024,6 +24833,9 @@
           },
           "401": {
             "$ref": "#/components/responses/401"
+          },
+          "403": {
+            "$ref": "#/components/responses/403"
           },
           "500": {
             "$ref": "#/components/responses/500"
@@ -23043,7 +24855,7 @@
         ]
       },
       "put": {
-        "description": "Sets a dashboard's embedded configuration.",
+        "description": "Sets a dashboard's embedded configuration. Requires the can_set_embedded permission and editorship of the dashboard; dashboard view access alone is not sufficient.",
         "parameters": [
           {
             "description": "The dashboard id or slug",
@@ -23084,6 +24896,9 @@
           },
           "401": {
             "$ref": "#/components/responses/401"
+          },
+          "403": {
+            "$ref": "#/components/responses/403"
           },
           "500": {
             "$ref": "#/components/responses/500"
@@ -23157,6 +24972,204 @@
           }
         ],
         "summary": "Get dashboard's tabs",
+        "tags": [
+          "Dashboards"
+        ]
+      }
+    },
+    "/api/v1/dashboard/{id_or_slug}/time_range_limits/": {
+      "get": {
+        "parameters": [
+          {
+            "description": "Either the id of the dashboard, or its slug",
+            "in": "path",
+            "name": "id_or_slug",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "result": {
+                      "$ref": "#/components/schemas/TimeRangeLimitsDashboardSchema"
+                    }
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The global, dashboard and effective time range limits"
+          },
+          "401": {
+            "$ref": "#/components/responses/401"
+          },
+          "403": {
+            "$ref": "#/components/responses/403"
+          },
+          "404": {
+            "$ref": "#/components/responses/404"
+          },
+          "503": {
+            "$ref": "#/components/responses/503"
+          }
+        },
+        "security": [
+          {
+            "jwt": []
+          },
+          {
+            "api_key": []
+          }
+        ],
+        "summary": "Get the time range limits of a dashboard",
+        "tags": [
+          "Dashboards"
+        ]
+      },
+      "put": {
+        "parameters": [
+          {
+            "description": "Either the id of the dashboard, or its slug",
+            "in": "path",
+            "name": "id_or_slug",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DashboardTimeRangeLimitsPutSchema"
+              }
+            }
+          },
+          "description": "The dashboard's time range limits",
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "result": {
+                      "$ref": "#/components/schemas/TimeRangeLimitsDashboardSchema"
+                    }
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The global, dashboard and effective time range limits"
+          },
+          "400": {
+            "$ref": "#/components/responses/400"
+          },
+          "401": {
+            "$ref": "#/components/responses/401"
+          },
+          "403": {
+            "$ref": "#/components/responses/403"
+          },
+          "404": {
+            "$ref": "#/components/responses/404"
+          },
+          "422": {
+            "$ref": "#/components/responses/422"
+          },
+          "503": {
+            "$ref": "#/components/responses/503"
+          }
+        },
+        "security": [
+          {
+            "jwt": []
+          },
+          {
+            "api_key": []
+          }
+        ],
+        "summary": "Replace or remove the time range limits of a dashboard",
+        "tags": [
+          "Dashboards"
+        ]
+      }
+    },
+    "/api/v1/dashboard/{id_or_slug}/time_range_limits/charts/": {
+      "get": {
+        "description": "Checks the dashboard's saved charts and time range filter defaults against a proposed dashboard policy, as chart data queries are checked. Also answers what the editor shows for the policy: field errors, what it enforces with the global policy, and the dataset rules that are stricter. A policy with field errors (one the limits PUT refuses with 422) checks no chart. Writes nothing and runs no data query.",
+        "parameters": [
+          {
+            "description": "Either the id of the dashboard, or its slug",
+            "in": "path",
+            "name": "id_or_slug",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/get_time_range_limits_charts_schema"
+                }
+              }
+            },
+            "in": "query",
+            "name": "q"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "result": {
+                      "$ref": "#/components/schemas/TimeRangeLimitsChartsSchema"
+                    }
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The charts and filter defaults the policy would refuse"
+          },
+          "400": {
+            "$ref": "#/components/responses/400"
+          },
+          "401": {
+            "$ref": "#/components/responses/401"
+          },
+          "403": {
+            "$ref": "#/components/responses/403"
+          },
+          "404": {
+            "$ref": "#/components/responses/404"
+          },
+          "503": {
+            "$ref": "#/components/responses/503"
+          }
+        },
+        "security": [
+          {
+            "jwt": []
+          },
+          {
+            "api_key": []
+          }
+        ],
+        "summary": "List the charts and filter defaults a dashboard policy would refuse",
         "tags": [
           "Dashboards"
         ]
@@ -23312,6 +25325,9 @@
           },
           "500": {
             "$ref": "#/components/responses/500"
+          },
+          "503": {
+            "$ref": "#/components/responses/503"
           }
         },
         "security": [
@@ -24266,6 +26282,9 @@
           },
           "500": {
             "$ref": "#/components/responses/500"
+          },
+          "503": {
+            "$ref": "#/components/responses/503"
           }
         },
         "security": [
@@ -24894,6 +26913,15 @@
               "format": "uuid",
               "type": "string"
             }
+          },
+          {
+            "description": "Optional optimistic-concurrency guard. Pass the ``ETag`` returned by a prior read of this dashboard (or of its version list); the restore is refused with 412 if the dashboard has changed since. Without the header the restore runs unconditionally.",
+            "in": "header",
+            "name": "If-Match",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -24939,8 +26967,26 @@
             },
             "description": "A chart the restore was linking or unlinking was permanently deleted while the restore ran. Nothing was changed; retry the same request."
           },
+          "412": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The dashboard changed since the version identified by the request's ``If-Match`` header; nothing was restored. The response's ``ETag`` carries the live version: refetch the dashboard before retrying, since the same request will fail again."
+          },
           "422": {
             "$ref": "#/components/responses/422"
+          },
+          "503": {
+            "$ref": "#/components/responses/503"
           }
         },
         "security": [
@@ -27666,6 +29712,64 @@
         ]
       }
     },
+    "/api/v1/dataset/bulk": {
+      "post": {
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DatasetBulkCreateSchema"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "results": {
+                      "items": {
+                        "$ref": "#/components/schemas/DatasetBulkCreateResultSchema"
+                      },
+                      "type": "array"
+                    }
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Batch processed; inspect each result for its outcome"
+          },
+          "400": {
+            "$ref": "#/components/responses/400"
+          },
+          "401": {
+            "$ref": "#/components/responses/401"
+          },
+          "403": {
+            "$ref": "#/components/responses/403"
+          },
+          "500": {
+            "$ref": "#/components/responses/500"
+          }
+        },
+        "security": [
+          {
+            "jwt": []
+          },
+          {
+            "api_key": []
+          }
+        ],
+        "summary": "Register multiple tables or views as datasets",
+        "tags": [
+          "Datasets"
+        ]
+      }
+    },
     "/api/v1/dataset/distinct/{column_name}": {
       "get": {
         "parameters": [
@@ -28496,6 +30600,9 @@
           },
           "500": {
             "$ref": "#/components/responses/500"
+          },
+          "503": {
+            "$ref": "#/components/responses/503"
           }
         },
         "security": [
@@ -28575,6 +30682,76 @@
           }
         ],
         "summary": "Delete a dataset column",
+        "tags": [
+          "Datasets"
+        ]
+      }
+    },
+    "/api/v1/dataset/{pk}/column_usage": {
+      "post": {
+        "description": "Read-only. Scans the metrics and calculated columns of the dataset, and the charts and dashboard native filters built on it that the caller can access. A reference found inside SQL is reported with certainty `possible`.",
+        "parameters": [
+          {
+            "description": "The dataset ID",
+            "in": "path",
+            "name": "pk",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ColumnUsageRequestSchema"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "result": {
+                      "type": "object"
+                    }
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": "`metrics`, `calculated_columns`, `charts` and `dashboards` lists; every entry maps each matched column to `exact` or `possible`."
+          },
+          "400": {
+            "$ref": "#/components/responses/400"
+          },
+          "401": {
+            "$ref": "#/components/responses/401"
+          },
+          "403": {
+            "$ref": "#/components/responses/403"
+          },
+          "404": {
+            "$ref": "#/components/responses/404"
+          },
+          "500": {
+            "$ref": "#/components/responses/500"
+          }
+        },
+        "security": [
+          {
+            "jwt": []
+          },
+          {
+            "api_key": []
+          }
+        ],
+        "summary": "List the objects that reference the given dataset columns",
         "tags": [
           "Datasets"
         ]
@@ -28940,6 +31117,133 @@
         ]
       }
     },
+    "/api/v1/dataset/{pk}/time_range_limits/": {
+      "get": {
+        "parameters": [
+          {
+            "description": "The dataset ID",
+            "in": "path",
+            "name": "pk",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "result": {
+                      "$ref": "#/components/schemas/TimeRangeLimitsDatasetLimitsSchema"
+                    }
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The global and dataset time range limits"
+          },
+          "401": {
+            "$ref": "#/components/responses/401"
+          },
+          "403": {
+            "$ref": "#/components/responses/403"
+          },
+          "404": {
+            "$ref": "#/components/responses/404"
+          },
+          "503": {
+            "$ref": "#/components/responses/503"
+          }
+        },
+        "security": [
+          {
+            "jwt": []
+          },
+          {
+            "api_key": []
+          }
+        ],
+        "summary": "Get the time range limits of a dataset",
+        "tags": [
+          "Datasets"
+        ]
+      }
+    },
+    "/api/v1/dataset/{pk}/time_range_limits/charts/": {
+      "get": {
+        "description": "Checks the saved charts on the dataset that the user can see against a proposed dataset policy, as chart data queries outside a dashboard are checked. Also answers what the editor shows for the policy: field errors and what it enforces with the global policy. A policy with field errors (one the dataset update refuses with 422) checks no chart. Writes nothing and runs no data query.",
+        "parameters": [
+          {
+            "description": "The dataset ID",
+            "in": "path",
+            "name": "pk",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/get_time_range_limits_charts_schema"
+                }
+              }
+            },
+            "in": "query",
+            "name": "q"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "result": {
+                      "$ref": "#/components/schemas/TimeRangeLimitsChartsSchema"
+                    }
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The charts the policy would refuse"
+          },
+          "400": {
+            "$ref": "#/components/responses/400"
+          },
+          "401": {
+            "$ref": "#/components/responses/401"
+          },
+          "403": {
+            "$ref": "#/components/responses/403"
+          },
+          "404": {
+            "$ref": "#/components/responses/404"
+          },
+          "503": {
+            "$ref": "#/components/responses/503"
+          }
+        },
+        "security": [
+          {
+            "jwt": []
+          },
+          {
+            "api_key": []
+          }
+        ],
+        "summary": "List the charts on a dataset that a dataset policy would refuse",
+        "tags": [
+          "Datasets"
+        ]
+      }
+    },
     "/api/v1/dataset/{uuid_str}/activity/": {
       "get": {
         "description": "A dataset's own edits only. Datasets have no transitive layer in V2 \u2014 chart and dashboard edits that touch this dataset do NOT appear here. ``?include=self`` and ``?include=all`` return the dataset's own edits; ``?include=related`` returns an empty stream (a dataset has no related entities to fan out to).",
@@ -29208,6 +31512,15 @@
               "format": "uuid",
               "type": "string"
             }
+          },
+          {
+            "description": "Optional optimistic-concurrency guard. Pass the ``ETag`` returned by a prior read of this dataset (or of its version list); the restore is refused with 412 if the dataset has changed since. Without the header the restore runs unconditionally.",
+            "in": "header",
+            "name": "If-Match",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -29238,8 +31551,26 @@
           "404": {
             "$ref": "#/components/responses/404"
           },
+          "412": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The dataset changed since the version identified by the request's ``If-Match`` header; nothing was restored. The response's ``ETag`` carries the live version: refetch the dataset before retrying, since the same request will fail again."
+          },
           "422": {
             "$ref": "#/components/responses/422"
+          },
+          "503": {
+            "$ref": "#/components/responses/503"
           }
         },
         "security": [
@@ -29543,6 +31874,27 @@
                 "schema": {
                   "properties": {
                     "result": {
+                      "properties": {
+                        "capabilities": {
+                          "properties": {
+                            "operations": {
+                              "description": "Optional declared host operations, not access grants. Absent preserves legacy behavior; an empty array declares no operations. Clients must ignore unrecognized values.",
+                              "items": {
+                                "enum": [
+                                  "RAW_ROWS",
+                                  "ADHOC_METRICS",
+                                  "ROW_SAMPLE",
+                                  "FILTERED_ROWS",
+                                  "SQL_HANDOFF"
+                                ],
+                                "type": "string"
+                              },
+                              "type": "array"
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
                       "type": "object"
                     }
                   },
@@ -29776,6 +32128,30 @@
                   "properties": {
                     "result": {
                       "properties": {
+                        "compatibility_evidence": {
+                          "description": "Optional finite authority for member suggestions. Absent for legacy providers. Unknown or expired evidence must not disable member choices.",
+                          "properties": {
+                            "format_version": {
+                              "type": "integer"
+                            },
+                            "metadata_generation": {
+                              "type": "string"
+                            },
+                            "quality": {
+                              "enum": [
+                                "known",
+                                "partial",
+                                "unknown"
+                              ],
+                              "type": "string"
+                            },
+                            "valid_for_ms": {
+                              "minimum": 0,
+                              "type": "integer"
+                            }
+                          },
+                          "type": "object"
+                        },
                         "compatible_dimensions": {
                           "items": {
                             "type": "string"
@@ -30269,6 +32645,9 @@
           },
           "500": {
             "$ref": "#/components/responses/500"
+          },
+          "503": {
+            "description": "Metadata database temporarily unavailable"
           }
         },
         "security": [
@@ -31852,6 +34231,9 @@
           },
           "500": {
             "$ref": "#/components/responses/500"
+          },
+          "503": {
+            "$ref": "#/components/responses/503"
           }
         },
         "security": [
@@ -32141,6 +34523,82 @@
           }
         ],
         "summary": "Get related fields data",
+        "tags": [
+          "Report Schedules"
+        ]
+      }
+    },
+    "/api/v1/report/rendered_charts/": {
+      "get": {
+        "description": "Splits the dashboard's charts into those a report with the given dashboard state (anchor, hash, activeTabs) renders and those it doesn't, as a report save checks the report's time range filters.",
+        "parameters": [
+          {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/get_rendered_charts_schema"
+                }
+              }
+            },
+            "in": "query",
+            "name": "q"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "result": {
+                      "properties": {
+                        "hidden": {
+                          "items": {
+                            "type": "integer"
+                          },
+                          "type": "array"
+                        },
+                        "rendered": {
+                          "items": {
+                            "type": "integer"
+                          },
+                          "type": "array"
+                        },
+                        "unplaced_rendered": {
+                          "type": "boolean"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The chart ids the report renders and hides"
+          },
+          "400": {
+            "$ref": "#/components/responses/400"
+          },
+          "401": {
+            "$ref": "#/components/responses/401"
+          },
+          "403": {
+            "$ref": "#/components/responses/403"
+          },
+          "404": {
+            "$ref": "#/components/responses/404"
+          }
+        },
+        "security": [
+          {
+            "jwt": []
+          },
+          {
+            "api_key": []
+          }
+        ],
+        "summary": "List the charts of a dashboard a report renders",
         "tags": [
           "Report Schedules"
         ]
@@ -32550,6 +35008,9 @@
           },
           "500": {
             "$ref": "#/components/responses/500"
+          },
+          "503": {
+            "$ref": "#/components/responses/503"
           }
         },
         "security": [
@@ -42068,6 +44529,204 @@
         "summary": "Set a theme as the system default theme",
         "tags": [
           "Themes"
+        ]
+      }
+    },
+    "/api/v1/time_range_limits/": {
+      "get": {
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "result": {
+                      "$ref": "#/components/schemas/TimeRangeLimitsResponseSchema"
+                    }
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The global time range limits"
+          },
+          "401": {
+            "$ref": "#/components/responses/401"
+          },
+          "403": {
+            "$ref": "#/components/responses/403"
+          },
+          "404": {
+            "$ref": "#/components/responses/404"
+          },
+          "503": {
+            "$ref": "#/components/responses/503"
+          }
+        },
+        "security": [
+          {
+            "jwt": []
+          },
+          {
+            "api_key": []
+          }
+        ],
+        "summary": "Get the global time range limits",
+        "tags": [
+          "Time Range Limits"
+        ]
+      }
+    },
+    "/api/v1/time_range_limits/chart_ranges/": {
+      "post": {
+        "description": "Each entry is the body a chart sends to its data route. Each chart gets its ranges, as the time range limits check of that route reads them, or the status and body that route answers with. With the caller's policies in `levels`, each chart also gets its judgement and the earliest start it allows. No query runs.",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChartRangesRequestSchema"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "result": {
+                      "$ref": "#/components/schemas/ChartRangesResponseSchema"
+                    }
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Each chart's ranges or error, and the server clock"
+          },
+          "400": {
+            "$ref": "#/components/responses/400"
+          },
+          "401": {
+            "$ref": "#/components/responses/401"
+          },
+          "403": {
+            "$ref": "#/components/responses/403"
+          },
+          "404": {
+            "$ref": "#/components/responses/404"
+          }
+        },
+        "security": [
+          {
+            "jwt": []
+          },
+          {
+            "api_key": []
+          }
+        ],
+        "summary": "Get the time ranges of chart data requests, without running them",
+        "tags": [
+          "Time Range Limits"
+        ]
+      }
+    },
+    "/api/v1/time_range_limits/check/": {
+      "post": {
+        "description": "Resolves each time range as /api/v1/time_range/ does and checks it against the policy levels in the request. Returns the resolved limits with their words, and every rule each range breaks, with its message. Reads no stored policy; the chart data check stays the one that refuses a query.",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TimeRangeCheckRequestSchema"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "result": {
+                      "$ref": "#/components/schemas/TimeRangeCheckResponseSchema"
+                    }
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The limits, each range's answer and the server clock"
+          },
+          "400": {
+            "$ref": "#/components/responses/400"
+          },
+          "401": {
+            "$ref": "#/components/responses/401"
+          },
+          "403": {
+            "$ref": "#/components/responses/403"
+          },
+          "404": {
+            "$ref": "#/components/responses/404"
+          }
+        },
+        "security": [
+          {
+            "jwt": []
+          },
+          {
+            "api_key": []
+          }
+        ],
+        "summary": "Check time ranges against time range limits",
+        "tags": [
+          "Time Range Limits"
+        ]
+      }
+    },
+    "/api/v1/time_range_limits/notice/": {
+      "put": {
+        "description": "Stores the current global time range limits as the ones the current user acknowledged, so their editor notice hides until the limits get stricter. The request body is ignored.",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The limits are acknowledged"
+          },
+          "401": {
+            "$ref": "#/components/responses/401"
+          },
+          "403": {
+            "$ref": "#/components/responses/403"
+          },
+          "404": {
+            "$ref": "#/components/responses/404"
+          },
+          "503": {
+            "$ref": "#/components/responses/503"
+          }
+        },
+        "security": [
+          {
+            "jwt": []
+          },
+          {
+            "api_key": []
+          }
+        ],
+        "summary": "Acknowledge the time range limits notice",
+        "tags": [
+          "Time Range Limits"
         ]
       }
     },

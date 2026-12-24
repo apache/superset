@@ -16,14 +16,23 @@
  * specific language governing permissions and limitations
  * under the License.
  */
+import { useEffect, useLayoutEffect } from 'react';
 import type { CanvasRendererProps } from 'src/core/canvas/types';
 import {
+  act,
   fireEvent,
   render as baseRender,
   screen,
+  waitFor,
   within,
 } from 'spec/helpers/testing-library';
-import { registerWidgetRenderer } from 'src/core';
+import {
+  canvas,
+  commands,
+  menus,
+  registerWidgetRenderer,
+  WIDGET_MENU_LOCATION,
+} from 'src/core';
 import { BUILTIN_RENDERERS } from './builtinRenderers';
 import CanvasGrid, {
   emptyScopeValues,
@@ -32,6 +41,7 @@ import CanvasGrid, {
 } from './CanvasGrid';
 import { CanvasDefinitionResult, CanvasSettings, DraftChange } from './types';
 import type { CanvasLayout } from './useCanvasLayout';
+import { supersetTheme } from '@apache-superset/core/theme';
 
 // The layout hook reports gestures through redux.
 const render: typeof baseRender = (ui, options) =>
@@ -150,7 +160,7 @@ const registrations = [
   registerWidgetRenderer('test.group', Group),
   registerWidgetRenderer('test.odd', CrossSource),
   // The real containers, for the marks that sit in their own chrome.
-  ...['group', 'tabs', 'tab'].map(widgetType =>
+  ...['group', 'tabs', 'tab', 'filter.select'].map(widgetType =>
     registerWidgetRenderer(widgetType, BUILTIN_RENDERERS[widgetType]),
   ),
 ];
@@ -178,6 +188,7 @@ const layoutOf = (
   // write updates the layout at once, while the definition waits for a poll.
   changes: gridResult.changes,
   remove: jest.fn(),
+  tidy: jest.fn(),
   removed: new Set<string>(),
   dismissError: jest.fn(),
   adopt: jest.fn(),
@@ -244,6 +255,214 @@ test('filter values reach the nodes in the filter scope', () => {
   screen.getByRole('button', { name: 'set filter' }).click();
 
   expect(onValueChange).toHaveBeenCalledWith('filter', 'f', 'EMEA');
+});
+
+test('the placed widgets are lent to the canvas namespace', () => {
+  renderGrid({
+    ...emptyScopeValues(),
+    filter: { f: 'EMEA' },
+  });
+
+  // Containers are left out, and so is a widget with no type.
+  expect(canvas.getWidgets().map(({ nodeId }) => nodeId)).toEqual([
+    'f',
+    'c1',
+    'odd',
+    'unknown',
+  ]);
+  expect(canvas.getWidget('c1')).toEqual({
+    canvasId: 7,
+    nodeId: 'c1',
+    widgetId: undefined,
+    widgetType: 'test.chart',
+    props: { title: 'Revenue' },
+    filters: [{ filterNodeId: 'f', value: 'EMEA' }],
+    crossFilters: [],
+  });
+});
+
+test('an item with a context key shows on the widgets whose renderer set it, and on no other', () => {
+  // Two placements of one extension type; only the first has a value to copy.
+  const Keyed = ({ props, setMenuContext }: CanvasRendererProps) => {
+    useEffect(() => {
+      setMenuContext?.(props?.copyable ? ['acme.kpi.hasValue'] : []);
+    }, [props?.copyable, setMenuContext]);
+    return <span>{`kpi ${props?.label}`}</span>;
+  };
+  const keyed: CanvasDefinitionResult = {
+    ...result,
+    definition: {
+      ...result.definition,
+      root: { ...result.definition.root, children: ['k1', 'k2'] },
+      nodes: {
+        k1: {
+          widgetType: 'test.kpi',
+          schemaVersion: 1,
+          props: { label: 'one', copyable: true },
+          layout: { colSpan: 12 },
+        },
+        k2: {
+          widgetType: 'test.kpi',
+          schemaVersion: 1,
+          props: { label: 'two' },
+          layout: { colSpan: 12 },
+        },
+      },
+    },
+    filterScopes: {},
+    crossFilterScopes: {},
+    eventScopes: {},
+    placements: {
+      k1: { col: 1, row: 1, colSpan: 12, rowSpan: 1 },
+      k2: { col: 13, row: 1, colSpan: 12, rowSpan: 1 },
+    },
+    layouts: { k1: { colSpan: 12 }, k2: { colSpan: 12 } },
+    childOrder: { root: ['k1', 'k2'] },
+    widgetTypes: { k1: 'test.kpi', k2: 'test.kpi' },
+    gridColumns: {},
+    layoutConstraints: {},
+  };
+  const disposables = [
+    registerWidgetRenderer('test.kpi', Keyed),
+    commands.registerCommand(
+      { id: 'acme.kpi.copy', title: 'Copy value' },
+      jest.fn(),
+    ),
+    menus.registerMenuItem(
+      { view: 'test.kpi', command: 'acme.kpi.copy', when: 'acme.kpi.hasValue' },
+      WIDGET_MENU_LOCATION,
+      'primary',
+    ),
+  ];
+  try {
+    renderGrid(emptyScopeValues(), jest.fn(), keyed);
+
+    const menuOf = (label: string) =>
+      within(
+        screen.getByText(`kpi ${label}`).closest('[data-test="canvas-node"]')!,
+      ).queryByRole('button', { name: 'More Options' });
+    expect(menuOf('one')).toBeInTheDocument();
+    expect(menuOf('two')).toBeNull();
+  } finally {
+    disposables.forEach(disposable => disposable.dispose());
+  }
+});
+
+test('a widget inside a container that is not a grid is lent to the namespace too', () => {
+  // `g` lays its child out itself, so the server places only `g`.
+  renderGrid(emptyScopeValues(), jest.fn(), {
+    ...result,
+    placements: Object.fromEntries(
+      Object.entries(result.placements).filter(([id]) => id !== 'c1'),
+    ),
+    gridColumns: {},
+  });
+
+  expect(screen.getByRole('region', { name: 'group' })).toHaveTextContent(
+    'chart Revenue',
+  );
+  expect(canvas.getWidget('c1')?.props).toEqual({ title: 'Revenue' });
+});
+
+/** A canvas of one `test.kpi` widget, a type no other test renders. */
+const kpiCanvas: CanvasDefinitionResult = {
+  ...result,
+  definition: {
+    ...result.definition,
+    root: { ...result.definition.root, children: ['k1'] },
+    nodes: {
+      k1: {
+        widgetType: 'test.kpi',
+        schemaVersion: 1,
+        props: {},
+        layout: { colSpan: 12 },
+      },
+    },
+  },
+  filterScopes: {},
+  crossFilterScopes: {},
+  eventScopes: {},
+  placements: { k1: { col: 1, row: 1, colSpan: 12, rowSpan: 1 } },
+  layouts: { k1: { colSpan: 12 } },
+  childOrder: { root: ['k1'] },
+  widgetTypes: { k1: 'test.kpi' },
+  gridColumns: {},
+  layoutConstraints: {},
+};
+
+test("a renderer replaced by another of the same type takes the old one's context keys with it", async () => {
+  const Keyed = ({ setMenuContext }: CanvasRendererProps) => {
+    useEffect(() => setMenuContext?.(['acme.kpi.hasValue']), [setMenuContext]);
+    return <span>kpi keyed</span>;
+  };
+  const Plain = () => <span>kpi plain</span>;
+  const disposables = [
+    registerWidgetRenderer('test.kpi', Keyed),
+    commands.registerCommand(
+      { id: 'acme.kpi.copy', title: 'Copy value' },
+      jest.fn(),
+    ),
+    menus.registerMenuItem(
+      { view: 'test.kpi', command: 'acme.kpi.copy', when: 'acme.kpi.hasValue' },
+      WIDGET_MENU_LOCATION,
+      'primary',
+    ),
+  ];
+  try {
+    renderGrid(emptyScopeValues(), jest.fn(), kpiCanvas);
+    expect(
+      screen.getByRole('button', { name: 'More Options' }),
+    ).toBeInTheDocument();
+
+    act(() => {
+      disposables.push(registerWidgetRenderer('test.kpi', Plain));
+    });
+
+    expect(await screen.findByText('kpi plain')).toBeInTheDocument();
+    await waitFor(() =>
+      expect(screen.queryByRole('button', { name: 'More Options' })).toBeNull(),
+    );
+  } finally {
+    disposables.forEach(disposable => disposable.dispose());
+  }
+});
+
+test('a renderer that takes over keeps the context keys it sets in a layout effect', async () => {
+  const Plain = () => <span>kpi plain</span>;
+  const Keyed = ({ setMenuContext }: CanvasRendererProps) => {
+    useLayoutEffect(
+      () => setMenuContext?.(['acme.kpi.hasValue']),
+      [setMenuContext],
+    );
+    return <span>kpi keyed</span>;
+  };
+  const disposables = [
+    registerWidgetRenderer('test.kpi', Plain),
+    commands.registerCommand(
+      { id: 'acme.kpi.copy', title: 'Copy value' },
+      jest.fn(),
+    ),
+    menus.registerMenuItem(
+      { view: 'test.kpi', command: 'acme.kpi.copy', when: 'acme.kpi.hasValue' },
+      WIDGET_MENU_LOCATION,
+      'primary',
+    ),
+  ];
+  try {
+    renderGrid(emptyScopeValues(), jest.fn(), kpiCanvas);
+    expect(screen.queryByRole('button', { name: 'More Options' })).toBeNull();
+
+    act(() => {
+      disposables.push(registerWidgetRenderer('test.kpi', Keyed));
+    });
+
+    expect(await screen.findByText('kpi keyed')).toBeInTheDocument();
+    expect(
+      await screen.findByRole('button', { name: 'More Options' }),
+    ).toBeInTheDocument();
+  } finally {
+    disposables.forEach(disposable => disposable.dispose());
+  }
 });
 
 test('cross-filter values reach the nodes in the source scope', () => {
@@ -386,10 +605,41 @@ test('a press inside a group drags the widget, not the group', () => {
   // would start a gesture, the outer one would win the pointer, and the
   // group would move instead of the chart.
   const place = jest.fn();
-  renderGrid(emptyScopeValues(), jest.fn(), result, place, true);
+  const { container } = renderGrid(
+    emptyScopeValues(),
+    jest.fn(),
+    result,
+    place,
+    true,
+  );
 
   const group = screen.getByRole('region', { name: 'group' });
   const inner = group.querySelector('.canvas-interactive') as HTMLElement;
+
+  // jsdom lays nothing out, so say where the grids are. The drag stays inside
+  // the group's band, and a box of no height is a band the pointer is never
+  // in -- the drop would read as leaving the group for the canvas below it.
+  const box = (el: HTMLElement, bottom: number) =>
+    Object.defineProperty(el, 'getBoundingClientRect', {
+      configurable: true,
+      value: () => ({
+        left: 0,
+        top: 0,
+        right: 1000,
+        bottom,
+        width: 1000,
+        height: bottom,
+        x: 0,
+        y: 0,
+        toJSON: () => ({}),
+      }),
+    });
+  const [root, nested] = Array.from(
+    container.querySelectorAll('[data-test="canvas-grid-surface"]'),
+  ) as HTMLElement[];
+  box(root, 800);
+  box(nested, 400);
+  box(container.querySelector('[data-node-id="g"]') as HTMLElement, 400);
 
   // Downwards: the group is full width, so a sideways drag cannot move it and
   // would never commit, hiding the very thing this guards.
@@ -573,6 +823,85 @@ test('a widget dragged out of a group moves into the grid it was dropped on', ()
     // Twelve columns, not six: half of the group's twelve carried across as
     // half of the root's twenty-four. Keeping the number would halve it on
     // screen; keeping the proportion is what the drop promised.
+    { col: 1, row: 12, colSpan: 12, rowSpan: 1 },
+    'drag',
+  );
+});
+
+test('a widget dropped below the last row lands on the canvas, not in its group', () => {
+  // The canvas is only as tall as the rows its widgets fill, so the page
+  // below its last row sat outside every grid's box -- and a widget let go
+  // there was found to be over no grid at all. The drag then went on reading
+  // the gesture as a move inside the group the widget came from, so it stayed
+  // in the group and the group stretched down to hold it, instead of the
+  // widget becoming the canvas's new last row.
+  const place = jest.fn();
+  const move = jest.fn();
+  const { container } = render(
+    <CanvasGrid
+      canvasId={7}
+      result={result}
+      values={emptyScopeValues()}
+      onValueChange={jest.fn()}
+      layout={layoutWith(result, { place, move })}
+      editable
+    />,
+  );
+
+  const [root, inner] = Array.from(
+    container.querySelectorAll('[data-test="canvas-grid-surface"]'),
+  ) as HTMLElement[];
+  const box = (el: HTMLElement, top: number, bottom: number) =>
+    Object.defineProperty(el, 'getBoundingClientRect', {
+      configurable: true,
+      value: () => ({
+        left: 0,
+        top,
+        right: 1000,
+        bottom,
+        width: 1000,
+        height: bottom - top,
+        x: 0,
+        y: top,
+        toJSON: () => ({}),
+      }),
+    });
+  // The group is the canvas's last row, so the two end at the same edge and
+  // there is nothing at all below them.
+  box(root, 0, 400);
+  box(inner, 200, 400);
+  box(container.querySelector('[data-node-id="g"]') as HTMLElement, 200, 400);
+
+  const group = screen.getByRole('region', { name: 'group' });
+  const handle = group.querySelector(
+    '[data-test="canvas-drag-handle"]',
+  ) as HTMLElement;
+  fireEvent(
+    handle,
+    new TestPointerEvent('pointerdown', {
+      button: 0,
+      clientX: 100,
+      clientY: 300,
+    }),
+  );
+  // Past the bottom of the canvas itself.
+  fireEvent(
+    handle,
+    new TestPointerEvent('pointermove', { clientX: 100, clientY: 700 }),
+  );
+  fireEvent(
+    handle,
+    new TestPointerEvent('pointerup', { clientX: 100, clientY: 700 }),
+  );
+
+  expect(place).not.toHaveBeenCalled();
+  expect(move).toHaveBeenCalledTimes(1);
+  expect(move).toHaveBeenCalledWith(
+    'c1',
+    'root',
+    // Last in the root's reading order: it was let go below everything.
+    5,
+    // Below the last row the canvas had, which is what makes it the new one.
     { col: 1, row: 12, colSpan: 12, rowSpan: 1 },
     'drag',
   );
@@ -1027,12 +1356,28 @@ test('a widget carries the mark of what just happened to it', () => {
 
   const mark = markOf(container, 'c1') as HTMLElement;
   expect(mark).toHaveTextContent('Moved');
-  // Over the widget, beside its handles, not in its title row: the widget
-  // reserves no room for it.
-  expect(contentOf(container, 'c1')).not.toContainElement(mark);
+  // In the title row, after the name, so a long name is cut before the tag.
+  const title = screen.getByTestId('canvas-widget-title');
+  expect(title.parentElement).toContainElement(mark);
   expect(
-    screen.getByTestId('canvas-widget-title').parentElement,
-  ).not.toContainElement(mark);
+    title.compareDocumentPosition(mark) & Node.DOCUMENT_POSITION_FOLLOWING,
+  ).toBeTruthy();
+});
+
+test('a long title is cut short with the whole of it in a tooltip', async () => {
+  renderGrid(emptyScopeValues(), jest.fn(), {
+    ...result,
+    titles: { c1: 'A title far too long for the card it sits on' },
+  });
+  const title = screen.getByTestId('canvas-widget-title');
+  Object.defineProperty(title, 'scrollWidth', { value: 400 });
+  Object.defineProperty(title, 'clientWidth', { value: 100 });
+
+  fireEvent.mouseEnter(title);
+
+  expect(await screen.findByRole('tooltip')).toHaveTextContent(
+    'A title far too long for the card it sits on',
+  );
 });
 
 test('a changed widget with no name still says what happened', () => {
@@ -1064,16 +1409,119 @@ test('a widget that was both edited and moved says it was edited', () => {
   expect(screen.getByTestId('canvas-widget-mark')).toHaveTextContent('Edited');
 });
 
-test('a change marks the widget and never frames it', () => {
-  // A frame on every new widget turned a draft the assistant had just filled
-  // into a wall of green; the tag alone carries the change.
+const cardOf = (container: HTMLElement, nodeId: string) =>
+  contentOf(container, nodeId).querySelector(
+    '[data-test="canvas-widget-card"]',
+  ) as HTMLElement;
+
+test.each([
+  ['new', supersetTheme.colorSuccess],
+  ['edited', supersetTheme.colorInfo],
+] as const)('a %s widget is outlined on its card', (kind, colour) => {
   const { container } = renderGrid(
     emptyScopeValues(),
     jest.fn(),
-    marked({ kind: 'new', nodeId: 'c1', by: 'ai' }),
+    marked({ kind, nodeId: 'c1', by: 'ai' }),
   );
 
-  expect(container.querySelector('[data-canvas-mark]')).toBeNull();
+  expect(cardOf(container, 'c1')).toHaveStyle({ borderColor: colour });
+});
+
+test.each(['moved', 'resized'] as const)(
+  'a %s widget is tagged but keeps its plain border',
+  kind => {
+    const { container } = renderGrid(
+      emptyScopeValues(),
+      jest.fn(),
+      marked({ kind, nodeId: 'c1', by: 'user' }),
+    );
+
+    expect(markOf(container, 'c1')).toBeInTheDocument();
+    expect(cardOf(container, 'c1')).toHaveStyle({
+      borderColor: supersetTheme.colorBorder,
+    });
+  },
+);
+
+test('a canvas whose every widget is new marks none of them', () => {
+  // Never saved: everything on it is new, so marking it says nothing.
+  const { container } = renderGrid(
+    emptyScopeValues(),
+    jest.fn(),
+    marked(
+      ...result.definition.root.children.map(
+        nodeId => ({ kind: 'new', nodeId, by: 'ai' }) as DraftChange,
+      ),
+    ),
+  );
+
+  expect(screen.queryByTestId('canvas-widget-mark')).not.toBeInTheDocument();
+  expect(container.querySelector('[data-change]')).toBeNull();
+});
+
+test('a saved canvas whose widgets were all replaced marks the new ones', () => {
+  renderGrid(
+    emptyScopeValues(),
+    jest.fn(),
+    marked(
+      ...result.definition.root.children.map(
+        nodeId => ({ kind: 'new', nodeId, by: 'ai' }) as DraftChange,
+      ),
+      { kind: 'removed', nodeId: 'old', by: 'ai' },
+    ),
+  );
+
+  expect(screen.getAllByTestId('canvas-widget-mark').length).toBeGreaterThan(0);
+});
+
+test('leaf widgets sit on a card, containers do not', () => {
+  const { container } = renderGrid();
+
+  expect(cardOf(container, 'c1')).toBeInTheDocument();
+  expect(cardOf(container, 'f')).toBeInTheDocument();
+  expect(
+    container.querySelector(
+      '[data-node-id="g"] > .canvas-interactive > .canvas-content > [data-test="canvas-widget-card"]',
+    ),
+  ).toBeNull();
+});
+
+test('a card fills its cell and scrolls its own body', () => {
+  const { container } = renderGrid(emptyScopeValues(), jest.fn(), {
+    ...result,
+    titles: { c1: 'Revenue' },
+  });
+
+  const card = cardOf(container, 'c1');
+  expect(card).toHaveStyle({ height: '100%', display: 'flex' });
+  const body = card.lastElementChild as HTMLElement;
+  expect(body).toHaveStyle({ overflow: 'auto', minHeight: '0' });
+});
+
+test('a filter labels itself rather than taking a title row', () => {
+  renderGrid(emptyScopeValues(), jest.fn(), {
+    ...result,
+    widgetTypes: { ...result.widgetTypes, f: 'filter.select' },
+    titles: { f: 'Region' },
+  });
+
+  expect(screen.queryByTestId('canvas-widget-title')).not.toBeInTheDocument();
+  expect(screen.getByTestId('canvas-filter-label')).toHaveTextContent('Region');
+});
+
+test('a filter carries its change tag beside its label', () => {
+  renderGrid(emptyScopeValues(), jest.fn(), {
+    ...marked({ kind: 'resized', nodeId: 'f', by: 'user' }),
+    widgetTypes: { ...result.widgetTypes, f: 'filter.select' },
+    titles: { f: 'Region' },
+  });
+
+  const mark = screen.getByTestId('canvas-widget-mark');
+  expect(mark).toHaveTextContent('Resized');
+  // In the label's row, not floating over the control.
+  expect(mark.parentElement).toContainElement(
+    screen.getByTestId('canvas-filter-label'),
+  );
 });
 
 test('a mark is shown on a canvas at rest and takes no presses', () => {
@@ -1133,10 +1581,10 @@ test('the tag on a widget carries the same colour as the list', () => {
   const { container } = renderGrid(
     emptyScopeValues(),
     jest.fn(),
-    marked({ kind: 'resized', nodeId: 'c1', by: 'user' }),
+    marked({ kind: 'edited', nodeId: 'c1', by: 'user' }),
   );
 
-  expect(container.querySelector('.ant-tag-purple')).not.toBeNull();
+  expect(container.querySelector('.ant-tag-processing')).not.toBeNull();
 });
 
 test('a group grows to hold a widget dropped past its last row', () => {

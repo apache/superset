@@ -21,10 +21,13 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 from superset.commands.sql_lab.execute import ExecuteSqlCommand
-from superset.errors import SupersetErrorType
-from superset.exceptions import SupersetErrorException
+from superset.errors import ErrorLevel, SupersetError, SupersetErrorType
+from superset.exceptions import SupersetErrorException, SupersetSecurityException
 from superset.sqllab.command_status import SqlJsonExecutionStatus
-from superset.sqllab.exceptions import QueryIsForbiddenToAccessException
+from superset.sqllab.exceptions import (
+    QueryIsForbiddenToAccessException,
+    SqlLabException,
+)
 
 
 def _make_command(**overrides: MagicMock) -> ExecuteSqlCommand:
@@ -145,8 +148,8 @@ def _run_from_scratch_recording_checks(
     with (
         patch("superset.commands.sql_lab.execute.db"),
         patch(
-            "superset.commands.sql_lab.execute.has_partition_macros",
-            return_value=has_partition_macros,
+            "superset.commands.sql_lab.execute.scan_partition_macros",
+            return_value=(set(), has_partition_macros),
         ),
     ):
         command._run_sql_json_exec_from_scratch()
@@ -209,8 +212,8 @@ def test_partition_macro_denial_stops_before_rendering(mock_db: MagicMock) -> No
     )
     with (
         patch(
-            "superset.commands.sql_lab.execute.has_partition_macros",
-            return_value=True,
+            "superset.commands.sql_lab.execute.scan_partition_macros",
+            return_value=(set(), True),
         ),
         pytest.raises(QueryIsForbiddenToAccessException),
     ):
@@ -218,6 +221,45 @@ def test_partition_macro_denial_stops_before_rendering(mock_db: MagicMock) -> No
 
     sql_query_render.render.assert_not_called()
     sql_json_executor.execute.assert_not_called()
+
+
+def test_validate_partition_macro_access_scans_template_once(
+    app_context: None,
+) -> None:
+    """
+    ``_validate_partition_macro_access`` scans the template once for both
+    ``allowed_partition_tables`` and the pre-render access check decision,
+    using ``partition_macros_only=True``.
+    """
+    from superset.db_engine_specs.presto import PrestoEngineSpec
+    from superset.sql.parse import process_jinja_sql as real_process_jinja_sql, Table
+
+    database = MagicMock()
+    database.backend = "presto"
+    database.db_engine_spec = PrestoEngineSpec
+
+    execution_context = MagicMock()
+    execution_context.database = database
+    execution_context.template_params = {}
+    query = MagicMock()
+    query.sql = "SELECT * FROM t WHERE ds = '{{ presto.latest_partition('secret.t') }}'"
+    access_validator = MagicMock()
+
+    command = _make_command(
+        execution_context=execution_context,
+        access_validator=access_validator,
+    )
+
+    with patch(
+        "superset.sqllab.utils.process_jinja_sql",
+        wraps=real_process_jinja_sql,
+    ) as spy_process:
+        command._validate_partition_macro_access(query)
+
+    assert spy_process.call_count == 1
+    assert spy_process.call_args.kwargs == {"partition_macros_only": True}
+    assert execution_context.allowed_partition_tables == {Table("t", "secret")}
+    access_validator.validate.assert_called_once_with(query, {}, rendered_sql="")
 
 
 # ---------------------------------------------------------------------------
@@ -242,11 +284,14 @@ class _FakeQuery:
         self.executed_sql: str | None = None
 
 
-@patch("superset.commands.sql_lab.execute.has_partition_macros", return_value=False)
+@patch(
+    "superset.commands.sql_lab.execute.scan_partition_macros",
+    return_value=(set(), False),
+)
 @patch("superset.commands.sql_lab.execute.db")
 def test_run_sql_json_exec_from_scratch_commits_recomputed_limit_before_dispatch(
     mock_db: MagicMock,
-    mock_has_partition_macros: MagicMock,
+    mock_scan_partition_macros: MagicMock,
 ) -> None:
     """
     Regression for apache/superset#40070 (same mechanism, confirmed by a
@@ -410,4 +455,52 @@ def test_run_sql_json_exec_from_scratch_access_denied_precedes_statement_check(
     with pytest.raises(QueryIsForbiddenToAccessException):
         command._run_sql_json_exec_from_scratch()
 
+    sql_json_executor.execute.assert_not_called()
+
+
+@patch("superset.commands.sql_lab.execute.db")
+def test_run_keeps_the_access_denial_as_forbidden(mock_db: MagicMock) -> None:
+    """
+    ``run`` lets an access denial through as
+    ``QueryIsForbiddenToAccessException``, so the API answers 403, and the
+    error keeps the access check's own type and message.
+    """
+    command, sql_json_executor, _ = _make_command_with_rendered_sql(
+        "SELECT * FROM secret_payroll"
+    )
+    command._query_dao.find_one_or_none.return_value = None  # type: ignore[attr-defined]
+    denial = SupersetSecurityException(
+        SupersetError(
+            error_type=SupersetErrorType.TABLE_SECURITY_ACCESS_ERROR,
+            message="You need access to the following tables: secret_payroll",
+            level=ErrorLevel.WARNING,
+        )
+    )
+    command._access_validator.validate.side_effect = denial  # type: ignore[attr-defined]
+
+    with pytest.raises(QueryIsForbiddenToAccessException) as excinfo:
+        command.run()
+
+    error = excinfo.value.to_dict()
+    assert error["error_type"] == SupersetErrorType.TABLE_SECURITY_ACCESS_ERROR
+    assert error["message"] == denial.message
+    sql_json_executor.execute.assert_not_called()
+
+
+@patch("superset.commands.sql_lab.execute.db")
+def test_run_wraps_other_access_check_failures(mock_db: MagicMock) -> None:
+    """
+    A failure of the access check that is not a security denial is still
+    wrapped in a plain ``SqlLabException``, so it is not reported as a 403.
+    """
+    command, sql_json_executor, _ = _make_command_with_rendered_sql(
+        "SELECT * FROM sales"
+    )
+    command._query_dao.find_one_or_none.return_value = None  # type: ignore[attr-defined]
+    command._access_validator.validate.side_effect = RuntimeError("unexpected")  # type: ignore[attr-defined]  # noqa: E501
+
+    with pytest.raises(SqlLabException) as excinfo:
+        command.run()
+
+    assert not isinstance(excinfo.value, QueryIsForbiddenToAccessException)
     sql_json_executor.execute.assert_not_called()

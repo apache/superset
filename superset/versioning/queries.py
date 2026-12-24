@@ -664,13 +664,13 @@ def _fetch_version_row_and_children(
     model_cls: type[Model], stmt: sa.sql.Select, entity_id: int
 ) -> tuple[Any, list[dict[str, Any]], list[dict[str, Any]]]:
     """Fetch the parent version row — for datasets, WITH its children in
-    ONE snapshot (sc-120012, race portion, closed).
+    ONE snapshot.
 
     A dedicated connection (not the request session) so the isolation
     level can be pinned per-transaction: under READ COMMITTED each
     statement reads its own snapshot, letting a concurrent retention
     prune erase closed child shadow rows between the parent fetch and the
-    child fetches (sc-120012, race portion). REPEATABLE READ pins all
+    child fetches. REPEATABLE READ pins all
     three reads to the first statement's snapshot; SQLite needs nothing
     (single-transaction reads are serializable there).
 
@@ -694,7 +694,7 @@ def _fetch_version_row_and_children(
     # that were valid at target_tx mid-request. (The POLICY portion — a
     # prune that already erased needed closed child history while the
     # parent survives — is handled fail-closed on the restore write path
-    # and deferred for retention itself; see restore.py and sc-120012.)
+    # and deferred for retention itself; see restore.py.)
     with _snapshot_read_connection() as conn:
         row: sa.engine.RowMapping | None = conn.execute(stmt).mappings().first()
         if row is None:

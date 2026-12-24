@@ -63,10 +63,18 @@ it means the server treats props as written for its current version; it cannot
 infer their version from their shape.
 
 For `filter.select` and `filter.time_range`, MCP schemas retain the types and
-validation constraints for `datasetId` and `column` but omit dropdown
-enumerations. Discover an accessible dataset with `list_datasets`, then its
-filterable or temporal columns with `get_dataset_info`;
-the schema does not load the entire dataset catalog or column list. This does
+validation constraints for `datasetId`, `semanticViewId` and `column` but omit
+dropdown enumerations. Discover an accessible dataset with `list_datasets`, then
+its filterable or temporal columns with `get_dataset_info`; or a semantic view
+with `list_semantic_views`, then its dimensions with `list_metrics`. The schema
+does not load the entire catalog or column list.
+
+A canvas `dataBinding` or `filter.select` queries one source: a dataset
+(`datasetId`) or a semantic view (`semanticViewId`), never both. For a semantic
+view, also store the `semanticSelectionVersion` that `list_metrics` returned
+with the members used; versioned views refuse a query without it. Semantic views
+take named metrics and dimensions, not SQL filters, and Superset's row level
+security does not apply to them: the semantic layer enforces its own. This does
 not grant source access. Human Canvas forms retain their enriched dropdowns,
 and other widgets retain their dynamic schema branches.
 
@@ -75,7 +83,11 @@ paths (for example, `dataBinding/datasetId`) to discovery guidance. The MCP tool
 calls `get_control_schema(..., for_mcp=True)`: declared fields skip their
 enrichers and omit enum constraints while preserving types and validation.
 Other dynamic fields still enrich, and empty dynamic dropdown enums are removed
-before progressive disclosure. A widget overriding `get_control_schema` must
+before progressive disclosure. A top-level control whose field's
+`json_schema_extra` dict sets both `x-hidden` and `x-preserve-on-omit` is left
+out, because a replacement write that omits such a control keeps its saved
+value. Such a control needs a default, which a widget an agent adds then takes.
+A widget overriding `get_control_schema` must
 accept the `for_mcp` keyword and honor this contract. The default REST path does
 not set `for_mcp`, so human forms retain all enrichers.
 
@@ -343,6 +355,57 @@ unchanged bindings. Canvas and version changes reset parent filter state.
 Delayed responses cannot restore the previous source's state. Unavailable
 canvases and drafts do not return identifying URLs. Canvas tools remain subject
 to the `CANVAS` feature flag and their existing permission checks.
+
+### Canvas placement display metadata
+
+With `CANVAS` enabled, the placement-data REST response includes an additive
+`fields` map alongside `inline_data` and `coltypes` in each dataset. The same map
+is returned by `preview_widget` and sent as top-level `fields` to the configured
+`CANVAS_WIDGET_RENDERER_URL` renderer; `coltypes` is sent alongside it.
+
+```json
+{
+  "fields": {
+    "region": {"role": "dimension", "verbose_name": "Region"},
+    "total_amount": {
+      "role": "metric",
+      "verbose_name": "Total amount",
+      "d3format": ",.2f",
+      "currency": {"symbol": "EUR", "symbolPosition": "suffix"}
+    }
+  }
+}
+```
+
+Keys are actual result-column names, restricted to plain-string saved metric and
+dimension bindings on the table dataset already authorized by the query pipeline.
+Semantic-view hints are unsupported: reading their members can call a provider.
+Metadata is best-effort; an unavailable hint never fails a successful query.
+Ad-hoc metrics do not inherit metadata merely because their labels match saved
+metric names. Names selected as both a metric and a dimension, and duplicate
+result names, have no entry. Only selected fields are returned, including for empty
+results when the query supplies column names. Expressions and the rest of the dataset catalog
+are not included. `coltypes` remains the source of type information.
+
+Each entry requires `role` (`metric` or `dimension`); `verbose_name`, `d3format`
+and `currency` are optional. Format and currency hints apply only to metrics.
+Absent or empty currency metadata is omitted. A currency symbol is passed through
+as saved (ISO code, `AUTO`, or custom text), never inferred; `symbolPosition` is
+optional. There is no default currency and no lookup of currency values for `AUTO`.
+Canvas does not resolve `AUTO`: without detected row currency, the classic currency
+formatter falls back to a plain number, with no symbol.
+The client retains metadata with its corresponding rows and clears or replaces
+both together on binding/context changes, errors and refresh responses.
+
+This transport does not itself change formatting, names, row values, query order
+or stored widget props, and needs no widget schema migration of its own. Older
+servers may omit `fields`; consumers must treat absence as no display hints.
+External preview renderers must explicitly adopt this additive contract before
+using these hints; adding the payload does not by itself implement formatting in
+those renderers. A renderer receives props already upgraded to the widget's
+current schema version: widgets saved before saved metric formats were inherited
+carry `inheritMetricFormats: false`, and like the canvas page, a renderer must not
+apply these hints to them.
 
 ### Response Format
 

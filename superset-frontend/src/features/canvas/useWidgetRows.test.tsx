@@ -72,6 +72,13 @@ const data: PlacementData = {
   rows: [{ restricted: 'old row' }],
   query: 'SELECT restricted FROM old_source',
   language: 'sql',
+  fields: {
+    restricted: {
+      role: 'metric',
+      verbose_name: 'Restricted',
+      currency: { symbol: 'EUR' },
+    },
+  },
 };
 
 function deferred<T>() {
@@ -95,6 +102,28 @@ test.each([
     { ...widget, props: { dataBinding: { datasetId: 14, metrics: [] } } },
     0,
   ],
+  [
+    'metrics',
+    {
+      ...widget,
+      props: { dataBinding: { datasetId: 13, metrics: ['other'] } },
+    },
+    0,
+  ],
+  [
+    'dimensions',
+    {
+      ...widget,
+      props: {
+        dataBinding: {
+          datasetId: 13,
+          metrics: ['count'],
+          dimensions: ['region'],
+        },
+      },
+    },
+    0,
+  ],
   ['canvas', { ...widget, canvasId: 2 }, 0],
   ['placement', { ...widget, nodeId: 'other' }, 0],
 ])(
@@ -116,7 +145,9 @@ test.each([
     snapshots.length = 0;
     rerender({ source: nextWidget, refreshKey: refresh });
     expect(
-      snapshots.every(value => value.rows.length === 0 && !value.query),
+      snapshots.every(
+        value => value.rows.length === 0 && !value.query && !value.fields,
+      ),
     ).toBe(true);
     expect(result.current.loading).toBe(true);
   },
@@ -129,11 +160,13 @@ test('clears data for an unbound widget', async () => {
     { initialProps: { props: widget.props as Record<string, unknown> } },
   );
   await waitFor(() => expect(result.current.query).toBe(data.query));
+  expect(result.current.fields).toEqual(data.fields);
   rerender({ props: {} });
   expect(result.current).toEqual({
     rows: [],
     loading: false,
     datasource: undefined,
+    retry: expect.any(Function),
   });
 });
 
@@ -155,10 +188,12 @@ test.each(['draft', 'version'])(
       },
     );
     await waitFor(() => expect(result.current.query).toBe(data.query));
+    expect(result.current.fields).toEqual(data.fields);
     value = 'another-context';
     rerender();
     expect(result.current.rows).toEqual([]);
     expect(result.current.query).toBeUndefined();
+    expect(result.current.fields).toBeUndefined();
     expect(fetchData).toHaveBeenLastCalledWith(
       expect.objectContaining(
         context === 'draft' ? { draftToken: value } : { versionUuid: value },
@@ -181,6 +216,7 @@ test('ignores a previous source response after a newer response', async () => {
   await act(async () => old.resolve(data));
   expect(result.current.rows).toEqual([{ current: 1 }]);
   expect(result.current.query).toBeUndefined();
+  expect(result.current.fields).toBeUndefined();
 });
 
 test('ignores error parsing that finishes after the context changed', async () => {
@@ -254,6 +290,7 @@ test('clears the old result when runtime filters change', async () => {
     { initialProps: { currentFilters: filters } },
   );
   await waitFor(() => expect(result.current.query).toBe(data.query));
+  expect(result.current.fields).toEqual(data.fields);
   rerender({
     currentFilters: [
       { ...filters[0], value: { ...filters[0].value, values: ['south'] } },
@@ -261,6 +298,7 @@ test('clears the old result when runtime filters change', async () => {
   });
   expect(result.current.rows).toEqual([]);
   expect(result.current.query).toBeUndefined();
+  expect(result.current.fields).toBeUndefined();
   expect(fetchData).toHaveBeenLastCalledWith(
     expect.objectContaining({
       filters: [{ datasetId: 13, column: 'region', values: ['south'] }],
@@ -332,6 +370,7 @@ test.each(['success', 'denied'])(
       { initialProps: { refreshKey: 0 } },
     );
     await waitFor(() => expect(result.current.query).toBe(data.query));
+    expect(result.current.fields).toEqual(data.fields);
     rerender({ refreshKey: 1 });
     expect(result.current).toMatchObject({ ...data, loading: true });
     if (outcome === 'success') {
@@ -343,6 +382,7 @@ test.each(['success', 'denied'])(
         query: 'new query',
         loading: false,
       });
+      expect(result.current.fields).toBeUndefined();
     } else {
       await act(async () =>
         refreshed.reject(
@@ -354,6 +394,7 @@ test.each(['success', 'denied'])(
       await waitFor(() => expect(result.current.loading).toBe(false));
       expect(result.current.rows).toEqual([]);
       expect(result.current.query).toBeUndefined();
+      expect(result.current.fields).toBeUndefined();
       expect(result.current.error).toBeTruthy();
     }
   },
@@ -370,6 +411,7 @@ test('ignores an old refresh response after switching source', async () => {
     { initialProps: { source: widget, refreshKey: 0 } },
   );
   await waitFor(() => expect(result.current.query).toBe(data.query));
+  expect(result.current.fields).toEqual(data.fields);
   rerender({ source: widget, refreshKey: 1 });
   rerender({ source: { ...widget, canvasId: 2 }, refreshKey: 1 });
   expect(result.current.rows).toEqual([]);
@@ -377,6 +419,7 @@ test('ignores an old refresh response after switching source', async () => {
   await act(async () => refreshed.resolve(data));
   expect(result.current.rows).toEqual([{ current: 1 }]);
   expect(result.current.query).toBeUndefined();
+  expect(result.current.fields).toBeUndefined();
 });
 
 test.each([

@@ -236,6 +236,10 @@ class HistogramChartPlugin(BaseChartPlugin):
             row_limit=row_limit,
             order_desc=order_desc,
         )
+        if not metrics:
+            # Like the frontend, leave metrics unset: an empty list would make
+            # ``get_sqla_query`` GROUP BY the columns and bin distinct values.
+            query.pop("metrics", None)
         if (
             form_data.get("column")
             and columns

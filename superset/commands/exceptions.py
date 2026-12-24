@@ -80,6 +80,12 @@ class CommandInvalidError(CommandException):
         return errors
 
 
+class TimeRangeLimitsRestoreError(CommandInvalidError):
+    """A version restore would bring back time range limits a write refuses."""
+
+    message = _("The restored time range limits are invalid.")
+
+
 class UpdateFailedError(CommandException):
     status = 500
     message = "Command update failed"
@@ -98,6 +104,9 @@ class DeleteFailedError(CommandException):
 class ForbiddenError(CommandException):
     status = 403
     message = "Action is forbidden"
+    # Set on a refusal whose message already ends with its own recovery step,
+    # so that import error reporting does not append a second one.
+    includes_recovery = False
 
 
 class ImportFailedError(CommandException):

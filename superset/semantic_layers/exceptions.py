@@ -38,7 +38,10 @@ from superset_core.semantic_layers.transport import (
     ProviderRequestFailure,
 )
 from superset_core.semantic_layers.types import Dimension, Metric
-from superset_core.semantic_layers.view import SemanticView as ProviderView
+from superset_core.semantic_layers.view import (
+    CompatibilityEvidence,
+    SemanticView as ProviderView,
+)
 
 from superset.errors import ErrorLevel, SupersetError, SupersetErrorType
 from superset.exceptions import (
@@ -106,6 +109,13 @@ def rejection_message(code: SemanticQueryErrorCode) -> str:
             "the time range. A filter with <= or > on a date or time must use "
             ">= and < on period starts instead, for example < 2024-02-01 "
             "rather than <= 2024-01-31."
+        )
+    # Compared by value: a host may run with an SDK that predates this code.
+    if code.value == "RESULT_LIMIT_EXCEEDED":
+        return _(
+            "This query asks for more rows than this semantic provider can "
+            "return. Request fewer rows, add filters, or go back to an earlier "
+            "page."
         )
     if code == SemanticQueryErrorCode.INVALID_FILTER:
         return _(
@@ -293,6 +303,25 @@ class DiscoveryTarget:
             view_id=getattr(datasource, "id", None),
             layer_uuid=getattr(datasource, "semantic_layer_uuid", None),
         )
+
+
+def read_compatibility_evidence(
+    view: ProviderView, target: DiscoveryTarget
+) -> CompatibilityEvidence | None:
+    """Degrade failed advisory evidence without swallowing host control signals."""
+    try:
+        with provider_code():
+            return view.get_compatibility_evidence()
+    except _HOST_SIGNALS:
+        raise
+    except Exception as ex:  # pylint: disable=broad-except
+        log_provider_failure(
+            "Semantic provider compatibility evidence unavailable",
+            ex,
+            view_id=target.view_id,
+            layer_uuid=target.layer_uuid,
+        )
+        return CompatibilityEvidence("unknown", 0)
 
 
 def discover_metrics(

@@ -164,10 +164,11 @@ const config: ControlPanelConfig = {
               ...sharedControls.row_limit,
               label: t('Cell limit'),
               description: t(
-                'Limits the number of cells that get retrieved. Not applied when ' +
-                  'non-additive metrics (e.g. ratios, COUNT_DISTINCT, AVG, percentiles) ' +
-                  'are present, since totals and subtotals are then computed via a ' +
-                  'database rollup query that must see every row to stay correct.',
+                'Limits the number of cells that get retrieved. With non-additive ' +
+                  'metrics (e.g. ratios, COUNT_DISTINCT, AVG, percentiles), totals ' +
+                  'and subtotals are computed via a database rollup query over the ' +
+                  'groups kept by this limit, so they reflect those groups rather ' +
+                  'than the whole dataset.',
               ),
             },
           },
@@ -630,6 +631,22 @@ const config: ControlPanelConfig = {
               default: true,
               description: t(
                 'Renders table cells as HTML when applicable. For example, HTML <a> tags will be rendered as hyperlinks.',
+              ),
+            },
+          },
+        ],
+        [
+          {
+            name: 'row_label_max_width',
+            config: {
+              type: 'TextControl',
+              label: t('Row label max width (px)'),
+              renderTrigger: true,
+              isInt: true,
+              clearable: true,
+              placeholder: t('No limit'),
+              description: t(
+                'Optional maximum width in pixels for row header labels. Long labels will be truncated with an ellipsis and shown in a tooltip on hover.',
               ),
             },
           },

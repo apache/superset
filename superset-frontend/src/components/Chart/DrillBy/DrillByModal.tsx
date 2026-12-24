@@ -76,6 +76,12 @@ import { useDisplayModeToggle } from './useDisplayModeToggle';
 import { useResultsTableView } from './useResultsTableView';
 
 const DEFAULT_ADHOC_FILTER_FIELD_NAME = 'adhoc_filters';
+
+// An embedded request may only carry SQL filters its source chart was saved
+// with, so a click on a custom SQL dimension is sent as a filter on that
+// dimension instead of a SQL comparison built here.
+const drillFilterToAdhoc = (filter: BinaryQueryObjectFilterClause) =>
+  simpleFilterToAdhoc(filter, undefined, { keepAdhocColumn: isEmbedded() });
 interface ModalFooterProps {
   closeModal?: () => void;
   formData: BaseFormData;
@@ -290,9 +296,7 @@ export default function DrillByModal({
             config?.adhocFilterFieldName || DEFAULT_ADHOC_FILTER_FIELD_NAME;
           acc.formData[adhocFilterFieldName] = [
             ...ensureIsArray(acc[adhocFilterFieldName]),
-            ...ensureIsArray(config.filters).map(filter =>
-              simpleFilterToAdhoc(filter),
-            ),
+            ...ensureIsArray(config.filters).map(drillFilterToAdhoc),
           ];
           acc.overriddenAdhocFilterFields.add(adhocFilterFieldName);
 
@@ -314,7 +318,7 @@ export default function DrillByModal({
           config.adhocFilterFieldName || DEFAULT_ADHOC_FILTER_FIELD_NAME;
         acc[adhocFilterFieldName] = [
           ...(acc[adhocFilterFieldName] || []),
-          ...config.filters.map(filter => simpleFilterToAdhoc(filter)),
+          ...config.filters.map(drillFilterToAdhoc),
         ];
         return acc;
       }, {}),
@@ -489,6 +493,7 @@ export default function DrillByModal({
     handleDownloadCSV,
     handleDownloadXLSX,
     handleReload,
+    dataset.verbose_map,
   );
 
   useEffect(() => {
