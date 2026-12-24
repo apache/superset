@@ -24,12 +24,88 @@ assists people when migrating to a new version.
 
 ## Next
 
+- With the `CANVAS` flag enabled (off by default), new or changed format-bearing widget props reject
+  malformed literal d3 number formats and `formatDate` arguments without a
+  percent directive or a supported named format (an empty format still means
+  the default, `smart_date`). Use `%b %Y`, not `MMM YYYY`,
+  in `formatDate`; put constant labels outside the helper. Native ECharts time
+  templates are unchanged. This applies to ECharts `$template`, structured
+  tooltips, and Markdown pipe-number formats as appropriate. Existing saved
+  rendering, renames, draft publication, moves/resizes and unrelated prop edits
+  preserve unchanged legacy formats. A changed format-bearing property must be
+  valid; other schema checks still run. Unbound Markdown is literal text, and
+  unknown string/date pipe helpers are not treated as malformed number formats.
+  No schema migration or currency default is added.
+  `preview_widget` returns non-blocking warnings for duplicate dollar affixes
+  without rewriting templates.
+  A changed template that calls a helper other than `formatNumber`,
+  `formatDate`, `default` and the Handlebars built-ins is rejected as well: it
+  drew `Missing helper: "…"` in place of the value. So is a call passing an
+  argument the helper ignores, such as `scale=`: `formatNumber` takes a value
+  and a format, and drew `{{formatNumber value '$,.0f' scale=0.001}}K` as
+  `$1,000,000K`. Two literal dollar signs right before a value are rejected in
+  changed `chrome.xAxisFormat`/`chrome.yAxisFormat`, native ECharts `formatter`
+  strings and templates: `$${value}` drew `$$10M`; write `${value}`. A changed
+  template holding an HTML line break (`<br/>`) or an ECharts placeholder
+  (`{b}`, `{c}`, `{value}`) is rejected too: templates are plain text and fill
+  in only their `{{…}}` expressions, so a tooltip read
+  `Avg Order Value<br/>{b}: $19,696.56`.
+- Canvas ECharts, KPI tiles and tables use widget schema version 4 for explicit
+  number, currency and date controls and readable monthly chart labels. A single
+  chained v3-to-v4 props migrator removes previously ignored
+  `numberFormat`/`currencyFormat`/`dateFormat` column keys (including snake-case
+  aliases) and pins unformatted monthly ECharts category axes to their canonical
+  `YYYY-MM` labels. Existing saved canvases keep their display and remain editable;
+  unrelated column properties, explicit axis formats and earlier compatibility
+  pins survive. New controls authored at v4 are active.
+  New monthly category axes default to UTC `%b %Y` (`Jan 2003`), with matching
+  axis-trigger tooltip headers and slider zoom handle labels. Item-trigger
+  tooltips retain raw values. Table
+  dates change only with an opt-in `columnDefs[].dateFormat` on a temporal result
+  column; omitted formats preserve table display. Column currency null opts out
+  of table/saved currency objects. Any KPI affix conflicts with an explicit
+  currency object; literal dollar affixes also conflict with dollar directives,
+  including registered aliases. Raw values and query ordering are unchanged.
+  This is a widget-props migration, not a database migration.
+
+- Canvas ECharts, KPI tiles and tables inherit saved metric formats starting
+  at schema version 3. The chained
+  props migrator pins `inheritMetricFormats: false` on existing version 1/2
+  instances so upgrades and unrelated edits preserve their number displays.
+  Replacement writes retain an omitted compatibility flag; MCP control schemas
+  omit this internal field, and new widgets leave it unset.
+  Newly created instances inherit saved metric formats when no explicit widget
+  format applies. Positive KPI decimals and explicit ECharts templates retain
+  precedence; nonempty KPI affixes suppress the entire inherited format. No deployment
+  currency default or database migration is introduced (CANVAS remains opt-in).
+- The MCP `get_table` tool, given a time range but no `time_column` on a
+  semantic view, applies the range to the one temporal dimension in
+  `dimensions`, else the view's default time dimension, else the only temporal
+  dimension the selected metrics can reach, and names the column in
+  `warnings`. It used to take the first temporal dimension in the view's
+  catalog, which could be one the metrics aren't measured by. A view with
+  several such dimensions and no default now gets a `ValidationError` with
+  `error_code="INVALID_QUERY"` that lists them; set `time_column`. When the
+  metrics can reach no temporal dimension, the refusal reports
+  `error_code="UNRELATED_FIELDS"`. `time_range="No filter"` filters nothing and
+  is not applied to any dimension.
+- [47805](https://github.com/apache/superset/pull/47805): **Breaking:** an
+  overwrite import that changes a database's OAuth2 endpoints (authorization
+  request, token request or redirect URI) while leaving the client secret
+  masked is now refused, the same way an edit through the database API is. In
+  the import dialog the client secret is asked for instead. CLI and API imports
+  need a bundle that supplies the client secret again.
 - [47805](https://github.com/apache/superset/pull/47805): An overwrite import
-  that changes a database's OAuth2 endpoints (authorization request, token
-  request or redirect URI) while leaving the client secret masked is now
-  refused, the same way an edit through the database API is. In the import
-  dialog the client secret is asked for instead. CLI and API imports need a
-  bundle that supplies the client secret again.
+  that changes a database's connection (the SQLAlchemy URI or engine
+  parameters) without Secure Extra in the file is now refused when the stored
+  connection has Secure Extra secrets, the same way an edit through the
+  database API is. Include the Secure Extra for the new connection in the
+  bundle, or update the connection first.
+- [48287](https://github.com/apache/superset/pull/48287): An overwrite import
+  that changes only a database's engine parameters (`engine_params` in `extra`,
+  for example `pool_size` or a timeout) with no database password supplied is
+  now refused, as one that changes the SQLAlchemy URI already was. Supply the
+  password with the import, or update the connection first.
 - [48425](https://github.com/apache/superset/pull/48425): **Breaking:** when
   Superset builds a chart's query on the server from saved form data (the MCP
   chart tools, the dashboard Excel export, and the query context generated for
@@ -74,6 +150,18 @@ assists people when migrating to a new version.
   authorized metadata. This metadata does not grant access or change query
   validation.
 - [47929](https://github.com/apache/superset/pull/47929): Database exports, and the database files bundled with dataset, chart, dashboard and saved-query exports, now include the database ID in their file names (`databases/<name>_<id>.yaml`, `datasets/<name>_<id>/...`). If you pass `passwords` or other secrets to the import API keyed by file name, use the new names. If managing assets as code, rename existing database YAMLs and dataset folders to match (and avoid duplicated files).
+- Extensions can now create at most 1000 shared ephemeral (Tier 2) keys each
+  through the storage REST API, which the frontend `ctx.storage.ephemeral.shared`
+  accessor uses. A request creating a new shared key past that is rejected
+  with a 413; updates to existing keys, user-scoped keys and backend writes are
+  not limited. A key counts until its TTL runs out. Change the limit with
+  `MAX_REST_SHARED_KEYS` in `EXTENSIONS_EPHEMERAL_STORAGE`, or set it to `None`
+  to turn it off. A deployment that replaces `EXTENSIONS_EPHEMERAL_STORAGE`
+  without that entry gets the default of 1000. A backend remove of a key, or an
+  overwrite while it is still stored, frees its slot. To reset an extension's
+  count, delete the cache entry `superset-ext:<extension id>:rest-shared-index`
+  from the ephemeral cache, or set the limit to `None` (the next REST write to a
+  new or REST-created shared key drops it). Hitting the limit logs a warning naming the extension.
 - [47982](https://github.com/apache/superset/pull/47982): On BigQuery, `%%` in
   SQL Superset executes is no longer collapsed to `%` by the driver. Saved
   queries, datasets or charts that wrote `%%` to get a single `%` (for example
@@ -156,6 +244,22 @@ assists people when migrating to a new version.
   database, catalog and schema, so a physical dataset cannot be registered
   while the same-named virtual one exists), register a physical dataset for the
   table, and grant the role `datasource_access` on it.
+- Embedded guest chart-data requests that do not resolve to a saved chart
+  (native filter values, Drill By, Drill to Detail and the layer charts of a
+  deck.gl Multiple Layers chart) now have `extras.where` / `extras.having`
+  compared with saved configuration, as requests for a saved chart already
+  are. Such a request may repeat the SQL pre-filters of the native filter it
+  names, the SQL filters its Drill By source chart was saved with, those of the
+  layer chart and its container, or (Drill to Detail) those of the dashboard's
+  charts on the same datasource, read from the dashboard named in `dashboardId`
+  when the guest token grants it. A request carrying other SQL there gets a 403
+  (`Guest user cannot modify chart payload`), and the server log names the kind
+  of request and the datasource. Requests built by the Superset frontend from
+  saved charts and filters are unaffected. In embedded mode, Drill By on a
+  custom SQL dimension now sends the clicked value as a filter on that
+  dimension rather than as a SQL comparison in `extras`. Integrations that add
+  their own SQL to `extras` for guest users need to save it on the chart or
+  filter instead.
 - `BaseTemplateProcessor.process_template` and `NoOpTemplateProcessor.process_template`
   now take the template text as a positional-only argument
   (`process_template(self, sql, /, **kwargs)`), so template parameters named

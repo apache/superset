@@ -932,7 +932,8 @@ DEFAULT_FEATURE_FLAGS: dict[str, bool] = {
     # @docs: https://superset.apache.org/user-docs/databases/supported/superset-meta-database
     "ENABLE_SUPERSET_META_DB": False,
     # Enable query cost estimation.
-    # Supported in Presto, Postgres, BigQuery, Oracle, Snowflake, and Redshift.
+    # Supported in Presto, Postgres, BigQuery, Oracle, Snowflake, Redshift,
+    # and ClickHouse.
     # Requires `cost_estimate_enabled: true` in database `extra` attribute.
     # @lifecycle: testing
     "ESTIMATE_QUERY_COST": False,
@@ -1710,6 +1711,15 @@ EXTENSIONS_EPHEMERAL_STORAGE: CacheConfig = {
     # Maximum size (in bytes) of a single stored value. Requests exceeding
     # this value are rejected. Defaults to 100 KB.
     "MAX_VALUE_SIZE": 100 * 1024,
+    # Maximum number of shared keys each extension may have that were created
+    # through the storage REST API (the frontend `.shared` accessor). A REST
+    # request creating a new shared key past this is rejected with a 413;
+    # updates to existing keys and writes from the extension's backend are
+    # not limited. Keys count until their TTL runs out. Defaults to 1000;
+    # set to None to turn the limit off. Each extension's count is one cache
+    # entry of ~90 bytes per key, so on memcached (1 MB items by default)
+    # keep this well under ~11,000.
+    "MAX_REST_SHARED_KEYS": 1000,
     # The following parameter only applies to `MetastoreCache`:
     # How should entries be serialized/deserialized?
     "CODEC": JsonKeyValueCodec(),
