@@ -1625,10 +1625,46 @@ def test_babel_extract_runs_on_translation_changes() -> None:
         assert "steps.check.outputs.translations == 'true'" in terms, name
 
 
+# Libraries the tests read .po/.pot catalogs with: polib, and Babel's
+# pofile reader (check_pot_drift_test.py uses ``babel.messages.pofile``).
+_CATALOG_READERS = ("polib", "babel.messages.pofile")
+
+
+def _reads_catalogs(modules: set[str]) -> bool:
+    """Whether a module that imports ``modules`` reads catalogs with one of
+    the ``_CATALOG_READERS``, in any import form (``import polib``,
+    ``from babel.messages import pofile``, ``from babel.messages.pofile import
+    read_po``)."""
+    return any(
+        name == reader or name.startswith(f"{reader}.")
+        for name in modules
+        for reader in _CATALOG_READERS
+    )
+
+
+@pytest.mark.parametrize(
+    ("source", "expected"),
+    [
+        ("import polib", True),
+        ("from polib import pofile", True),
+        ("import babel.messages.pofile", True),
+        ("from babel.messages import pofile", True),
+        ("from babel.messages.pofile import read_po", True),
+        ("from babel.messages.catalog import Catalog", False),
+        ("from babel.messages.mofile import write_mo", False),
+        ("import polibx", False),
+        ("", False),
+    ],
+)
+def test_reads_catalogs(source: str, expected: bool) -> None:
+    assert _reads_catalogs(_imports(source)) is expected
+
+
 def test_catalog_unit_tests_cover_every_test_that_reads_a_catalog() -> None:
     """Python-Unit skips a catalog-only change, so babel-extract runs the
     tests that read the committed catalogs. Its target list is written out by
-    hand; every test module that imports polib has to sit under one of them."""
+    hand; every test module that imports polib or Babel's pofile reader has to
+    sit under one of them."""
     root = Path(change_detector.__file__).resolve().parents[1]
     steps = _workflow("superset-translations.yml")["jobs"]["babel-extract"]["steps"]
     (command,) = [
@@ -1642,12 +1678,9 @@ def test_catalog_unit_tests_cover_every_test_that_reads_a_catalog() -> None:
     readers = [
         path.relative_to(root).as_posix()
         for path in (root / "tests").rglob("*.py")
-        if any(
-            name.split(".")[0] == "polib"
-            for name in _imports(path.read_text(encoding="utf-8"))
-        )
+        if _reads_catalogs(_imports(path.read_text(encoding="utf-8")))
     ]
-    assert readers, "expected some tests to read the catalogs with polib"
+    assert readers, "expected some tests to read the catalogs"
     missing = [
         path
         for path in readers
