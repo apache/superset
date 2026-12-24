@@ -148,7 +148,14 @@ function checkNoLiteralColors(ast, filepath) {
  *
  * Flags `[data-test` in template literals (css`...`, styled.x`...`) and in the
  * selector passed to querySelector, querySelectorAll, closest or matches.
+ * Test-support code (Playwright page objects, `spec/` helpers and
+ * `*.testHelpers.*` files) is skipped, since it never ships in a bundle.
  */
+const FRONTEND_ROOT = path.resolve(__dirname, '..');
+const TEST_SUPPORT_PATTERNS = [
+  /^(playwright|spec)\//,
+  /\.testHelpers\.(ts|tsx)$/,
+];
 const DATA_TEST_SELECTOR_PATTERN = /\[\s*data-test/;
 const DOM_QUERY_METHODS = new Set([
   'querySelector',
@@ -169,8 +176,11 @@ function reportDataTestSelector(node, filepath) {
 }
 
 function checkNoDataTestSelectors(ast, filepath) {
-  const normalized = filepath.split(path.sep).join('/');
-  if (/\.testHelpers\.(ts|tsx)$/.test(normalized)) {
+  const relativePath = path
+    .relative(FRONTEND_ROOT, path.resolve(filepath))
+    .split(path.sep)
+    .join('/');
+  if (TEST_SUPPORT_PATTERNS.some(pattern => pattern.test(relativePath))) {
     return;
   }
   traverse(ast, {

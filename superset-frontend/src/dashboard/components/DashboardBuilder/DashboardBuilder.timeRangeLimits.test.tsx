@@ -2387,7 +2387,8 @@ test('after "Got it" with no time range limits alert, focus goes to the first fo
 test('after "Got it" with nothing focusable in the content, focus goes to the edit button, never the page body', async () => {
   prepareNotice();
   const edit = document.createElement('button');
-  edit.setAttribute('data-test', 'edit-dashboard-button');
+  // No `data-test` here: production builds strip it, so the focus lookup has to
+  // work from the class alone.
   edit.className = 'edit-dashboard-button';
   document.body.appendChild(edit);
   try {
