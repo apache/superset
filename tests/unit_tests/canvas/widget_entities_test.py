@@ -212,6 +212,7 @@ def test_a_draft_commit_fails_if_a_widget_it_changed_was_saved_since(
 
     apply_ops(1, {"op": "add", "id": "sales", "widgetType": "chart"})
     widget_id = json.loads(canvas.definition)["nodes"]["sales"]["widgetId"]
+    saved_widget(session, widget_id).props = {"metric": "orders"}
     saved_widget(session, widget_id).revision = 2
     session.commit()
 
@@ -225,7 +226,40 @@ def test_a_draft_commit_fails_if_a_widget_it_changed_was_saved_since(
         ).run()
 
     assert excinfo.value.widgets == [widget_id]
-    assert saved_widget(session, widget_id).props == {}
+    assert saved_widget(session, widget_id).props == {"metric": "orders"}
+
+
+def test_a_widget_saved_since_with_the_drafts_content_is_no_conflict(
+    client: Any, full_api_access: None, canvas: Any, session: Session
+) -> None:
+    """
+    A draft stages a widget's props, and somebody saves the same props to the
+    widget elsewhere, for example from an extension's own page. Writing the
+    draft's copy would change nothing, so the commit goes ahead and leaves
+    their save, and its revision, as it is.
+    """
+    from superset.commands.canvas.apply_ops import (
+        ApplyCanvasOperationsCommand,
+        saved_widget_rows,
+    )
+
+    apply_ops(1, {"op": "add", "id": "sales", "widgetType": "chart"})
+    widget_id = json.loads(canvas.definition)["nodes"]["sales"]["widgetId"]
+    # Saved twice since the draft's copy, the last time with its content.
+    saved_widget(session, widget_id).props = {"metric": "revenue"}
+    saved_widget(session, widget_id).revision = 3
+    session.commit()
+    copy = StoredWidget("chart", 1, "Chart", {"metric": "revenue"}, revision=1)
+
+    assert saved_widget_rows({widget_id: copy})[1] == []
+    ApplyCanvasOperationsCommand(
+        100, 2, [], strict=True, widgets={widget_id: copy}
+    ).run()
+
+    # Not written back at the copy's revision + 1, which would set the
+    # revision back to 2 and hide the last save from a copy taken at 2.
+    widget = saved_widget(session, widget_id)
+    assert (widget.props, widget.revision) == ({"metric": "revenue"}, 3)
 
 
 def test_a_widget_saved_during_a_commit_is_a_widget_conflict(
@@ -314,6 +348,7 @@ def test_a_stale_widget_is_a_conflict_before_its_type_checks_it(
 
     apply_ops(1, {"op": "add", "id": "sales", "widgetType": "chart"})
     widget_id = json.loads(canvas.definition)["nodes"]["sales"]["widgetId"]
+    saved_widget(session, widget_id).props = {"metric": "orders"}
     saved_widget(session, widget_id).revision = 2
     session.commit()
 
@@ -610,11 +645,18 @@ def test_committing_a_canceled_new_widget_conflicts_where_an_empty_draft_closes(
     is rejected as a canvas conflict and publishes nothing, while an empty
     draft forked at the same revision closes successfully.
     """
-    from superset.commands.canvas.draft import CreateCanvasDraftCommand, load_draft
+    from superset.commands.canvas.draft import (
+        _open_key,
+        CreateCanvasDraftCommand,
+        load_draft,
+    )
     from superset.commands.canvas.exceptions import CanvasDraftNotFoundError
     from superset.widgets.models import Widget
 
     canceled = draft_canceling_a_new_widget(canvas, calls)
+    # Forgotten as the open draft, so the next one starts fresh beside it.
+    assert canceled.owner_id is not None
+    draft_cache.delete(_open_key(canceled.owner_id, canvas.id))
     empty = CreateCanvasDraftCommand(canvas.id).run()
     publish_elsewhere(canvas)
     assert (canceled.base_revision, empty.base_revision, canvas.revision) == (1, 1, 2)
@@ -1021,3 +1063,428 @@ def test_concurrent_draft_writes_lose_nothing(
     assert written.revision == 1
     # Released after the write, so the next one goes through.
     assert draft_cache.get(f"{_cache_key(draft.token)}:lock") is None
+
+
+def test_a_second_tab_resumes_the_draft_and_a_stale_one_is_rebased_not_lost(
+    client: Any,
+    full_api_access: None,
+    canvas: Any,
+    session: Session,
+    draft_cache: SimpleCache,
+) -> None:
+    """Edit opened twice is one draft; a commit refused for a moved canvas
+    is rebased and published with the draft's changes, its widget included."""
+    from superset.widgets.models import Widget
+
+    first = client.post("/api/v1/canvas/100/draft")
+    assert first.status_code == 201
+    token = first.json["result"]["token"]
+    headers = {"X-Canvas-Draft": token}
+    written = client.patch(
+        "/api/v1/canvas/draft",
+        json={
+            "revision": 0,
+            "ops": [{"op": "add", "id": "sales", "widgetType": "chart"}],
+        },
+        headers=headers,
+    )
+    assert written.status_code == 200
+
+    second = client.post("/api/v1/canvas/100/draft")
+    assert second.status_code == 200
+    assert second.json["result"]["token"] == token
+    assert second.json["result"]["resumed"] is True
+    assert second.json["result"]["empty"] is False
+
+    publish_elsewhere(canvas)
+    refused = client.post(
+        "/api/v1/canvas/draft/commit", json={"revision": 1}, headers=headers
+    )
+    assert refused.status_code == 409
+    assert refused.json["canvasChanged"] is True
+
+    rebased = client.post(
+        "/api/v1/canvas/draft/rebase", json={"revision": 1}, headers=headers
+    )
+    assert rebased.status_code == 200
+    result = rebased.json["result"]
+    assert (result["baseRevision"], result["revision"]) == (2, 2)
+    assert result["dropped"] == []
+    assert "sales" in result["definition"]["nodes"]
+
+    published = client.post(
+        "/api/v1/canvas/draft/commit", json={"revision": 2}, headers=headers
+    )
+    assert published.status_code == 200
+    assert published.json["result"]["revision"] == 3
+    assert "sales" in json.loads(canvas.definition)["nodes"]
+    assert session.query(Widget).count() == 1
+
+
+@pytest.mark.parametrize("recover", ["rebase", "resume"])
+def test_a_widget_only_conflict_is_rebased_and_then_commits(
+    client: Any,
+    full_api_access: None,
+    canvas: Any,
+    session: Session,
+    draft_cache: SimpleCache,
+    recover: str,
+) -> None:
+    """A widget saved elsewhere leaves the canvas revision alone; rebasing,
+    or resuming the draft as MCP does, still reads their widget so the next
+    commit publishes the rest of the draft instead of refusing again."""
+    from superset.commands.canvas.draft import CreateCanvasDraftCommand
+
+    apply_ops(
+        1,
+        {"op": "add", "id": "sales", "widgetType": "chart"},
+        {"op": "add", "id": "notes", "widgetType": "markdown"},
+    )
+    widget_id = json.loads(canvas.definition)["nodes"]["sales"]["widgetId"]
+    token = client.post("/api/v1/canvas/100/draft").json["result"]["token"]
+    headers = {"X-Canvas-Draft": token}
+    for revision, op in enumerate(
+        [
+            {"op": "set_props", "id": "sales", "props": {"metric": "avg"}},
+            {
+                "op": "place",
+                "id": "notes",
+                "layout": {"col": 13, "row": 1, "colSpan": 12, "rowSpan": 2},
+            },
+        ]
+    ):
+        written = client.patch(
+            "/api/v1/canvas/draft",
+            json={"revision": revision, "ops": [op]},
+            headers=headers,
+        )
+        assert written.status_code == 200
+
+    theirs = saved_widget(session, widget_id)
+    theirs.revision += 1
+    theirs.props = {"metric": "theirs"}
+    session.commit()
+    canvas_revision = canvas.revision
+
+    refused = client.post(
+        "/api/v1/canvas/draft/commit", json={"revision": 2}, headers=headers
+    )
+    assert refused.status_code == 409
+    assert refused.json["canvasChanged"] is False
+
+    if recover == "rebase":
+        rebased = client.post(
+            "/api/v1/canvas/draft/rebase", json={"revision": 2}, headers=headers
+        )
+        assert rebased.status_code == 200
+        result = rebased.json["result"]
+        revision, dropped, unchecked = (
+            result["revision"],
+            result["dropped"],
+            result["unchecked"],
+        )
+    else:
+        draft = CreateCanvasDraftCommand(100).run()
+        assert draft.token == token
+        revision, dropped, unchecked = draft.revision, draft.dropped, draft.unchecked
+    assert revision == 3
+    assert [entry["op"] for entry in dropped] == ["edit"]
+    assert unchecked is False
+
+    published = client.post(
+        "/api/v1/canvas/draft/commit", json={"revision": revision}, headers=headers
+    )
+    assert published.status_code == 200
+    assert canvas.revision == canvas_revision + 1
+    assert saved_widget(session, widget_id).props == {"metric": "theirs"}
+    assert json.loads(canvas.definition)["nodes"]["notes"]["layout"]["col"] == 13
+
+
+def stage_metric(client: Any, token: str, revision: int, metric: str) -> Any:
+    """Stage ``metric`` on the ``sales`` widget in the draft ``token``."""
+    return client.patch(
+        "/api/v1/canvas/draft",
+        json={
+            "revision": revision,
+            "ops": [{"op": "set_props", "id": "sales", "props": {"metric": metric}}],
+        },
+        headers={"X-Canvas-Draft": token},
+    )
+
+
+def save_elsewhere(session: Session, widget_id: str, metric: str) -> None:
+    """Save ``metric`` to the widget without the draft, as another writer would."""
+    theirs = saved_widget(session, widget_id)
+    theirs.revision += 1
+    theirs.props = {"metric": metric}
+    session.commit()
+
+
+@pytest.mark.parametrize("resume", [False, True])
+def test_an_edit_on_top_of_a_save_of_the_drafts_content_commits(
+    client: Any,
+    full_api_access: None,
+    canvas: Any,
+    session: Session,
+    draft_cache: SimpleCache,
+    resume: bool,
+) -> None:
+    """
+    Somebody saves the props a draft staged, and the editor then changes that
+    widget again, with or without resuming the draft first. Their save holds
+    what the draft had, so the new edit is based on it and commits, rather
+    than being dropped as changed elsewhere.
+    """
+    from superset.commands.canvas.draft import CreateCanvasDraftCommand
+
+    apply_ops(1, {"op": "add", "id": "sales", "widgetType": "chart"})
+    widget_id = json.loads(canvas.definition)["nodes"]["sales"]["widgetId"]
+    token = client.post("/api/v1/canvas/100/draft").json["result"]["token"]
+    assert stage_metric(client, token, 0, "avg").status_code == 200
+    save_elsewhere(session, widget_id, "avg")
+    revision = CreateCanvasDraftCommand(100).run().revision if resume else 1
+
+    assert stage_metric(client, token, revision, "max").status_code == 200
+    published = client.post(
+        "/api/v1/canvas/draft/commit",
+        json={"revision": revision + 1},
+        headers={"X-Canvas-Draft": token},
+    )
+
+    assert published.status_code == 200
+    assert saved_widget(session, widget_id).props == {"metric": "max"}
+
+
+def test_a_draft_whose_edits_were_all_saved_elsewhere_publishes_nothing(
+    client: Any,
+    full_api_access: None,
+    canvas: Any,
+    session: Session,
+    draft_cache: SimpleCache,
+) -> None:
+    apply_ops(1, {"op": "add", "id": "sales", "widgetType": "chart"})
+    widget_id = json.loads(canvas.definition)["nodes"]["sales"]["widgetId"]
+    token = client.post("/api/v1/canvas/100/draft").json["result"]["token"]
+    assert stage_metric(client, token, 0, "avg").status_code == 200
+    save_elsewhere(session, widget_id, "avg")
+    canvas_revision = canvas.revision
+
+    published = client.post(
+        "/api/v1/canvas/draft/commit",
+        json={"revision": 1},
+        headers={"X-Canvas-Draft": token},
+    )
+
+    assert published.status_code == 200
+    assert canvas.revision == canvas_revision
+    assert saved_widget(session, widget_id).revision == 2
+
+
+@pytest.mark.parametrize("widget_type", ["echarts", "markdown"])
+def test_legacy_formats_survive_rename_unrelated_edits_and_draft_publish(
+    client: Any,
+    full_api_access: None,
+    canvas: Any,
+    session: Session,
+    draft_cache: SimpleCache,
+    mocker: MockerFixture,
+    widget_type: str,
+) -> None:
+    """REST and Canvas rename/publish preserve unchanged legacy format properties."""
+    from copy import deepcopy
+
+    from superset.commands.canvas.draft import (
+        ApplyCanvasDraftOperationsCommand,
+        CommitCanvasDraftCommand,
+        CreateCanvasDraftCommand,
+    )
+    from superset.commands.canvas.exceptions import DefinitionInvalidError
+    from superset.widgets.builtin import Echarts, Markdown
+    from superset.widgets.models import Widget
+    from superset.widgets.registry import registry
+
+    with patch.dict(registry, {"echarts": Echarts, "markdown": Markdown}):
+        mocker.patch(
+            "superset.canvas.definition.ops.unreadable_datasets", return_value=set()
+        )
+        props: dict[str, Any] = (
+            {
+                "dataBinding": {"datasetId": 1, "metrics": []},
+                "echartsOptions": {
+                    "series": [
+                        {
+                            "label": {
+                                "formatter": {"$template": "{{formatDate value 'DD'}}"}
+                            }
+                        }
+                    ]
+                },
+                "chrome": {"tooltipTemplate": '{{formatDate value "MMM YYYY"}}'},
+            }
+            if widget_type == "echarts"
+            else {
+                "dataBinding": {"datasetId": 1, "metrics": []},
+                "content": "{{amount|,$,.2s}}",
+            }
+        )
+        widget = Widget(
+            widget_type=widget_type,
+            name="Legacy",
+            props=deepcopy(props),
+            schema_version=registry[widget_type].schema_version,
+            editors=list(canvas.editors),
+        )
+        session.add(widget)
+        session.commit()
+        widget_id = str(widget.uuid)
+        definition = json.loads(canvas.definition)
+        definition["root"]["children"] = ["legacy"]
+        definition["nodes"]["legacy"] = {"widgetId": widget_id, "layout": {}}
+        canvas.definition = json.dumps(definition)
+        session.commit()
+
+        response = client.put(
+            f"/api/v1/widget/{widget_id}", json={"name": "REST rename"}
+        )
+        assert response.status_code == 200
+        apply_ops(
+            canvas.revision, {"op": "rename", "id": "legacy", "name": "Canvas rename"}
+        )
+        assert widget.name == "Canvas rename"
+        apply_ops(
+            canvas.revision, {"op": "place", "id": "legacy", "layout": {"colSpan": 6}}
+        )
+        unrelated = deepcopy(props)
+        if widget_type == "echarts":
+            unrelated["chrome"]["titleText"] = "Changed title"
+        else:
+            unrelated["dataBinding"]["rowLimit"] = 5
+        apply_ops(
+            canvas.revision, {"op": "set_props", "id": "legacy", "props": unrelated}
+        )
+        assert widget.props == unrelated
+
+        draft = CreateCanvasDraftCommand(canvas.id).run()
+        draft, _ = ApplyCanvasDraftOperationsCommand(
+            draft.token,
+            draft.revision,
+            ops({"op": "rename", "id": "legacy", "name": "Published rename"}),
+        ).run()
+        # A persisted draft can contain formats accepted by an older validator.
+        from dataclasses import replace
+
+        from superset.commands.canvas.draft import _save
+
+        draft_props = deepcopy(unrelated)
+        if widget_type == "echarts":
+            draft_props["chrome"]["tooltipTemplate"] = '{{formatDate value "%F"}}'
+        else:
+            draft_props["content"] += " saved draft"
+        draft.widgets[widget_id] = replace(draft.widgets[widget_id], props=draft_props)
+        _save(draft)
+        CommitCanvasDraftCommand(draft.token, draft.revision).run()
+        assert widget.name == "Published rename"
+        assert widget.props == draft_props
+
+        changed = deepcopy(unrelated)
+        if widget_type == "echarts":
+            changed["chrome"]["tooltipTemplate"] = '{{formatDate value "%D"}}'
+        else:
+            changed["content"] += " changed"
+        with pytest.raises(DefinitionInvalidError):
+            apply_ops(
+                canvas.revision, {"op": "set_props", "id": "legacy", "props": changed}
+            )
+        fixed = deepcopy(changed)
+        if widget_type == "echarts":
+            fixed["chrome"]["tooltipTemplate"] = '{{formatDate value "%b %Y"}}'
+        else:
+            fixed["content"] = "{{amount|,.2f}}"
+        apply_ops(canvas.revision, {"op": "set_props", "id": "legacy", "props": fixed})
+        assert widget.props == fixed
+
+
+@pytest.mark.parametrize("version", [1, 2, 3])
+def test_draft_commit_preserves_saved_metric_compatibility(
+    version: int,
+    canvas: Any,
+    session: Session,
+    draft_cache: SimpleCache,
+    client: Any,
+    full_api_access: None,
+    mocker: MockerFixture,
+) -> None:
+    """Actual draft replacement and commit persist the old display pin."""
+    from superset.commands.canvas.draft import (
+        ApplyCanvasDraftOperationsCommand,
+        CreateCanvasDraftCommand,
+    )
+    from superset.widgets.builtin import MetricTile
+    from superset.widgets.registry import registry as widget_registry
+
+    mocker.patch(
+        "superset.canvas.definition.ops.unreadable_datasets", return_value=set()
+    )
+    props = {"dataBinding": {"datasetId": 1, "metrics": ["count"]}}
+    with patch.dict(widget_registry, {"metric-tile": MetricTile}):
+        apply_ops(
+            1, {"op": "add", "id": "sales", "widgetType": "metric-tile", "props": props}
+        )
+        widget_id = json.loads(canvas.definition)["nodes"]["sales"]["widgetId"]
+        widget = saved_widget(session, widget_id)
+        assert "inheritMetricFormats" not in widget.props
+        widget.schema_version = version
+        widget.props = {
+            **props,
+            **({"inheritMetricFormats": False} if version == 3 else {}),
+        }
+        session.commit()
+        draft = CreateCanvasDraftCommand(canvas.id).run()
+        draft, _ = ApplyCanvasDraftOperationsCommand(
+            draft.token,
+            draft.revision,
+            ops({"op": "set_props", "id": "sales", "props": {**props, "decimals": 2}}),
+        ).run()
+        response = commit_draft(client, draft)
+        assert response.status_code == 200
+        session.refresh(widget)
+        assert widget.schema_version == MetricTile.schema_version
+        assert widget.props["inheritMetricFormats"] is False
+        assert widget.props["decimals"] == 2
+
+
+@pytest.mark.parametrize("version", [1, 2])
+def test_commit_upgrades_pending_legacy_metric_props(
+    version: int,
+    canvas: Any,
+    session: Session,
+    mocker: MockerFixture,
+) -> None:
+    """A draft authored before the upgrade is migrated by checked_widgets."""
+    from superset.commands.canvas.apply_ops import ApplyCanvasOperationsCommand
+    from superset.widgets.builtin import MetricTile
+    from superset.widgets.registry import registry as widget_registry
+
+    mocker.patch(
+        "superset.canvas.definition.ops.unreadable_datasets", return_value=set()
+    )
+    props = {"dataBinding": {"datasetId": 1, "metrics": ["count"]}}
+    with patch.dict(widget_registry, {"metric-tile": MetricTile}):
+        apply_ops(
+            1, {"op": "add", "id": "sales", "widgetType": "metric-tile", "props": props}
+        )
+        widget_id = json.loads(canvas.definition)["nodes"]["sales"]["widgetId"]
+        ApplyCanvasOperationsCommand(
+            100,
+            2,
+            [],
+            strict=True,
+            widgets={
+                widget_id: StoredWidget(
+                    "metric-tile", version, "Sales", props, revision=1
+                )
+            },
+        ).run()
+    widget = saved_widget(session, widget_id)
+    assert widget.schema_version == MetricTile.schema_version
+    assert widget.props["inheritMetricFormats"] is False

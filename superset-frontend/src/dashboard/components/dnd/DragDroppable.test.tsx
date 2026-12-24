@@ -188,6 +188,20 @@ test('should handle orientation prop correctly', () => {
   expect(container2.firstChild).toHaveClass('dragdroppable-row');
 });
 
+test('should give an opted-in row its own drag-preview layer', () => {
+  const { container } = setup({
+    orientation: 'row',
+    className: 'dragdroppable--contain-preview',
+  });
+  const rowSource = container.firstChild as HTMLElement;
+  expect(getComputedStyle(rowSource).transform).toBe('translate3d(0, 0, 0)');
+
+  const { container: plainRow } = setup({ orientation: 'row' });
+  expect(
+    getComputedStyle(plainRow.firstChild as HTMLElement).transform,
+  ).not.toBe('translate3d(0, 0, 0)');
+});
+
 test('should handle disabled drag and drop', () => {
   const renderChild = jest.fn((provided: Record<string, unknown>) => (
     <div data-test="child-content" {...provided}>
