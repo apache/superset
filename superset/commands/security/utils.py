@@ -30,7 +30,6 @@ from superset.commands.exceptions import DatasourceNotFoundValidationError
 from superset.commands.security.exceptions import RLSDatasourceForbiddenError
 from superset.commands.utils import populate_subject_list
 from superset.connectors.sqla.models import SqlaTable
-from superset.daos.security import RLSDAO
 from superset.extensions import db, security_manager
 from superset.utils.core import RowLevelSecurityFilterType
 
@@ -60,9 +59,10 @@ def handle_rls_name_integrity_error() -> Iterator[None]:
     try:
         yield
     except IntegrityError as ex:
-        # The preflight uniqueness check in ``validate`` isn't atomic with
-        # this write, so fall back to the database's unique constraint
-        # and translate it into the same descriptive validation error.
+        # Name uniqueness is enforced by the database's unique constraint.
+        # The violation surfaces at flush, after ``validate`` has run the
+        # datasource access checks, so an unauthorized caller can't use
+        # this error to learn whether a rule name is taken.
         raise ValidationError(
             {"name": [_("A rule with this name already exists.")]}
         ) from ex
@@ -86,20 +86,6 @@ class BaseRLSRuleCommand(BaseCommand, ABC):
             raise DatasourceNotFoundValidationError()
         raise_for_datasource_access(tables)
         self._properties["tables"] = tables
-
-    def _validate_name_uniqueness(self, rule_id: Optional[int] = None) -> None:
-        name = self._properties.get("name")
-        if not name:
-            return
-        is_unique = (
-            RLSDAO.validate_uniqueness(name)
-            if rule_id is None
-            else RLSDAO.validate_uniqueness(name, rule_id)
-        )
-        if not is_unique:
-            raise ValidationError(
-                {"name": [_("A rule with this name already exists.")]}
-            )
 
     def _resolve_subjects(self) -> list[Any]:
         if "subjects" in self._properties:
@@ -128,16 +114,11 @@ class BaseRLSRuleCommand(BaseCommand, ABC):
                 {"subjects": ["Regular RLS filters require at least one subject."]}
             )
 
-    def _validate_rls_rule(
-        self,
-        *,
-        rule_id: Optional[int] = None,
-    ) -> None:
-        # Datasource existence/access is validated before revealing whether
-        # the requested name is already in use, so an unauthorized caller
-        # can't use the duplicate-name response to enumerate rule names.
+    def _validate_rls_rule(self) -> None:
+        # Datasource existence/access is validated before resolving subjects
+        # and flushing, so an unauthorized caller is rejected before any
+        # duplicate-name IntegrityError can surface.
         if self._model is None or "tables" in self._properties:
             self._resolve_and_authorize_tables()
-        self._validate_name_uniqueness(rule_id=rule_id)
         subjects = self._resolve_subjects()
         self._validate_regular_subjects(subjects)

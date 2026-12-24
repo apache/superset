@@ -61,4 +61,4 @@ class UpdateRLSRuleCommand(BaseRLSRuleCommand):
         # included, and the new ones when ``tables`` is present.
         current_tables = RLSDAO.get_tables(self._model)
         raise_for_datasource_access(current_tables)
-        self._validate_rls_rule(rule_id=self._model.id)
+        self._validate_rls_rule()
