@@ -14,6 +14,7 @@
 # KIND, either express or implied.  See the License for the
 # specific language governing permissions and limitations
 # under the License.
+import ast
 import io
 import re
 import subprocess
@@ -1426,9 +1427,6 @@ def _imports(source: str, package: tuple[str, ...] = ()) -> set[str]:
     names added with ``pytest_plugins += [...]``, and files read by path rather
     than imported, such as JSON or YAML fixtures.
     """
-    # pylint: disable=import-outside-toplevel
-    import ast
-
     modules: set[str] = set()
     for node in ast.walk(ast.parse(source)):
         if isinstance(node, ast.ImportFrom):
@@ -1630,16 +1628,86 @@ def test_babel_extract_runs_on_translation_changes() -> None:
 _CATALOG_READERS = ("polib", "babel.messages.pofile")
 
 
-def _reads_catalogs(modules: set[str]) -> bool:
-    """Whether a module that imports ``modules`` reads catalogs with one of
-    the ``_CATALOG_READERS``, in any import form (``import polib``,
-    ``from babel.messages import pofile``, ``from babel.messages.pofile import
-    read_po``)."""
+# Calls that build a path from the object they are called on or their arguments.
+_PATH_CALLS = {"glob", "rglob", "join", "joinpath"}
+
+
+def _assigned_values(tree: ast.AST) -> dict[str, list[ast.expr]]:
+    """Every value assigned to each name in ``tree``, whatever the scope."""
+    assigned: dict[str, list[ast.expr]] = {}
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.Assign, ast.AnnAssign)) and node.value:
+            targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+            for target in targets:
+                if isinstance(target, ast.Name):
+                    assigned.setdefault(target.id, []).append(node.value)
+    return assigned
+
+
+def _starts_from_file(
+    expression: ast.expr, assigned: dict[str, list[ast.expr]]
+) -> bool:
+    """Whether ``expression`` uses a ``__file__``, directly or through the
+    names in ``assigned``."""
+    pending = [expression]
+    seen: set[str] = set()
+    while pending:
+        for node in ast.walk(pending.pop()):
+            if isinstance(node, ast.Attribute) and node.attr == "__file__":
+                return True
+            if isinstance(node, ast.Name) and node.id not in seen:
+                if node.id == "__file__":
+                    return True
+                seen.add(node.id)
+                pending.extend(assigned.get(node.id, []))
+    return False
+
+
+def _path_parts(node: ast.AST) -> list[ast.expr]:
+    """What ``node`` adds to a path: the right side of a ``/``, or the
+    arguments of one of the ``_PATH_CALLS``."""
+    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Div):
+        return [node.right]
+    if (
+        isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Attribute)
+        and node.func.attr in _PATH_CALLS
+    ):
+        return node.args
+    return []
+
+
+def _refers_to_committed_catalog(source: str) -> bool:
+    """Whether ``source`` builds a path to a ``.po``/``.pot`` file starting
+    from a ``__file__``, e.g. ``_DIR / "messages.pot"`` or
+    ``_DIR.glob("*/LC_MESSAGES/messages.po")``, where ``_DIR`` may be assigned
+    in steps. A path under ``tmp_path`` or a bare path string doesn't count.
+    Names are matched across the whole module, whatever their scope."""
+    if ".po" not in source:
+        return False  # skips parsing nearly every test module
+    tree = ast.parse(source)
+    assigned = _assigned_values(tree)
+    return any(
+        isinstance(part, ast.Constant)
+        and isinstance(part.value, str)
+        and part.value.endswith((".po", ".pot"))
+        and _starts_from_file(node, assigned)
+        for node in ast.walk(tree)
+        if isinstance(node, ast.expr)
+        for part in _path_parts(node)
+    )
+
+
+def _reads_catalogs(source: str) -> bool:
+    """Whether a test module reads catalogs: it imports one of the
+    ``_CATALOG_READERS``, in any form (``import polib``, ``from babel.messages
+    import pofile``, ``from babel.messages.pofile import read_po``), or refers
+    to a committed catalog by path, as a test handing it to a script does."""
     return any(
         name == reader or name.startswith(f"{reader}.")
-        for name in modules
+        for name in _imports(source)
         for reader in _CATALOG_READERS
-    )
+    ) or _refers_to_committed_catalog(source)
 
 
 @pytest.mark.parametrize(
@@ -1653,18 +1721,32 @@ def _reads_catalogs(modules: set[str]) -> bool:
         ("from babel.messages.catalog import Catalog", False),
         ("from babel.messages.mofile import write_mo", False),
         ("import polibx", False),
+        # Paths built from __file__, directly or through assigned names.
+        ('Path(__file__).parents[3] / "superset" / "messages.pot"', True),
+        ('Path(change_detector.__file__).parent / "messages.po"', True),
+        ('A = Path(__file__)\nB = A / "translations"\nB / "messages.pot"', True),
+        ('A: Path = Path(__file__)\nA.glob("*/LC_MESSAGES/messages.po")', True),
+        ('A = Path(__file__)\nsorted(A.rglob("*.po"))', True),
+        ('Path(__file__).joinpath("translations", "messages.pot")', True),
+        ('os.path.join(os.path.dirname(__file__), "messages.po")', True),
+        # Throwaway catalogs, bare path strings and other files don't count.
+        ('A = Path(__file__)\ntmp_path / "messages.po"', False),
+        ('A = tmp_path / "es"\nA / "messages.po"', False),
+        ('A = A / "es"\nA / "messages.po"', False),
+        ('detect(["superset/translations/messages.pot"], __file__)', False),
+        ('Path(__file__).parent / "messages.json"', False),
         ("", False),
     ],
 )
 def test_reads_catalogs(source: str, expected: bool) -> None:
-    assert _reads_catalogs(_imports(source)) is expected
+    assert _reads_catalogs(source) is expected
 
 
 def test_catalog_unit_tests_cover_every_test_that_reads_a_catalog() -> None:
     """Python-Unit skips a catalog-only change, so babel-extract runs the
     tests that read the committed catalogs. Its target list is written out by
-    hand; every test module that imports polib or Babel's pofile reader has to
-    sit under one of them."""
+    hand; every test module that reads a catalog, or refers to a committed one
+    by path, has to sit under one of them."""
     root = Path(change_detector.__file__).resolve().parents[1]
     steps = _workflow("superset-translations.yml")["jobs"]["babel-extract"]["steps"]
     (command,) = [
@@ -1678,7 +1760,7 @@ def test_catalog_unit_tests_cover_every_test_that_reads_a_catalog() -> None:
     readers = [
         path.relative_to(root).as_posix()
         for path in (root / "tests").rglob("*.py")
-        if _reads_catalogs(_imports(path.read_text(encoding="utf-8")))
+        if _reads_catalogs(path.read_text(encoding="utf-8"))
     ]
     assert readers, "expected some tests to read the catalogs"
     missing = [
