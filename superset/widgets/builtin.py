@@ -146,9 +146,113 @@ def _upgrade_binding_filters(props: dict[str, Any]) -> dict[str, Any]:
     return {**props, "dataBinding": {**binding, "filters": upgraded}}
 
 
-# ``dataBinding.filters`` took any dict at version 1.
-BINDING_SCHEMA_VERSION = 2
-BINDING_MIGRATORS = {1: _upgrade_binding_filters}
+def _preserve_legacy_metric_formats(props: dict[str, Any]) -> dict[str, Any]:
+    """Pin version 2's number displays, without inheriting datasource formats."""
+    return {**props, "inheritMetricFormats": False}
+
+
+def _drop_legacy_column_formats(props: dict[str, Any]) -> dict[str, Any]:
+    """Remove column format keys that were accepted but never rendered before v4."""
+    columns = props.get("columnDefs")
+    if not isinstance(columns, list):
+        return props
+    return {
+        **props,
+        "columnDefs": [
+            {
+                key: value
+                for key, value in column.items()
+                if key
+                not in {
+                    "numberFormat",
+                    "number_format",
+                    "currencyFormat",
+                    "currency_format",
+                    "dateFormat",
+                    "date_format",
+                }
+            }
+            if isinstance(column, dict)
+            else column
+            for column in columns
+        ],
+    }
+
+
+def _pin_legacy_month_axis(axis: dict[str, Any], column: str, implicit: bool) -> bool:
+    """Pin a copied monthly category axis; report whether its label changed."""
+    if axis.get("type", "category") != "category":
+        return False
+    label = axis.get("axisLabel")
+    label = label if isinstance(label, dict) else {}
+    if "formatter" in label:
+        return False
+    data = axis.get("data")
+    bind = data.get("$bind") if isinstance(data, dict) else None
+    monthly = (
+        isinstance(bind, dict)
+        and bind.get("source") == "dimension"
+        and bind.get("alias") == column
+        and not bind.get("single")
+    )
+    if not monthly and not (implicit and "data" not in axis):
+        return False
+    axis["axisLabel"] = {**label, "formatter": "{value}"}
+    return True
+
+
+def _preserve_legacy_month_labels(props: dict[str, Any]) -> dict[str, Any]:
+    """Pin v3 monthly category labels while preserving authored axis formats.
+
+    Mirrors the category lineage in ``applyStructuredSeries`` and
+    ``withMonthlyFormats``. Per-axis pins also cover horizontal/multiple axes
+    without overriding a different axis through the first-axis chrome controls.
+    """
+    binding = props.get("dataBinding")
+    if not isinstance(binding, dict) or binding.get("timeGrain") != "P1M":
+        return props
+    dimensions = binding.get("dimensions")
+    if not isinstance(dimensions, list):
+        return props
+    column = next((d for d in dimensions if isinstance(d, str) and d), None)
+    if not column:
+        return props
+    authored = props.get("echartsOptions", {})
+    if not isinstance(authored, dict):
+        return props
+    option = deepcopy(authored)
+    chrome = props.get("chrome")
+    chrome = chrome if isinstance(chrome, dict) else {}
+    generated = bool(props.get("chartType")) and dimensions[0] == column
+    if generated and "xAxis" not in option:
+        option["xAxis"] = {}
+    changed = False
+    for key in ("xAxis", "yAxis"):
+        raw_axes = option.get(key)
+        axes = raw_axes if isinstance(raw_axes, list) else [raw_axes]
+        for index, axis in enumerate(axes):
+            if not isinstance(axis, dict) or (
+                index == 0 and chrome.get(f"{key}Format")
+            ):
+                continue
+            # Structured series fill missing data on object axes, not arrays.
+            implicit = key == "xAxis" and generated and isinstance(raw_axes, dict)
+            changed = _pin_legacy_month_axis(axis, column, implicit) or changed
+    return {**props, "echartsOptions": option} if changed else props
+
+
+def _upgrade_display_formats(props: dict[str, Any]) -> dict[str, Any]:
+    """Preserve v3 displays before enabling column controls and monthly labels."""
+    return _preserve_legacy_month_labels(_drop_legacy_column_formats(props))
+
+
+# One display migration removes inert column keys and pins legacy defaults.
+DISPLAY_SCHEMA_VERSION = 4
+DISPLAY_MIGRATORS = {
+    1: _upgrade_binding_filters,
+    2: _preserve_legacy_metric_formats,
+    3: _upgrade_display_formats,
+}
 
 
 @widget(
@@ -177,8 +281,10 @@ class Echarts(Widget):
 
     controls_class = EchartsControls
     behavior = QUERYING
-    schema_version = BINDING_SCHEMA_VERSION
-    migrators = BINDING_MIGRATORS
+    # Changing a display default preserves saved instances (SIP-231, section 12):
+    # https://github.com/apache/superset/issues/44875
+    schema_version = DISPLAY_SCHEMA_VERSION
+    migrators = DISPLAY_MIGRATORS
     ui = WidgetUi(default_size=(12, 8))
 
     # Upper bound on distinct series inlined into the schema.
@@ -235,8 +341,8 @@ class Echarts(Widget):
 class MetricTile(Widget):
     controls_class = MetricTileControls
     behavior = QUERYING
-    schema_version = BINDING_SCHEMA_VERSION
-    migrators = BINDING_MIGRATORS
+    schema_version = DISPLAY_SCHEMA_VERSION
+    migrators = DISPLAY_MIGRATORS
     ui = WidgetUi(default_size=(6, 3))
 
 
@@ -248,8 +354,8 @@ class MetricTile(Widget):
 class AgGridTable(Widget):
     controls_class = AgGridTableControls
     behavior = QUERYING
-    schema_version = BINDING_SCHEMA_VERSION
-    migrators = BINDING_MIGRATORS
+    schema_version = DISPLAY_SCHEMA_VERSION
+    migrators = DISPLAY_MIGRATORS
     ui = WidgetUi(default_size=(12, 8))
 
 

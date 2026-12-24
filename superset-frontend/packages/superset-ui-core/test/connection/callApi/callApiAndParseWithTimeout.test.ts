@@ -33,99 +33,91 @@ const mockGetPayload = { get: 'payload' };
 beforeAll(() => fetchMock.mockGlobal());
 afterAll(() => fetchMock.hardReset());
 
-describe('callApiAndParseWithTimeout()', () => {
-  beforeAll(() => fetchMock.get(LOGIN_GLOB, { result: '1234' }));
+beforeAll(() => fetchMock.get(LOGIN_GLOB, { result: '1234' }));
 
-  beforeEach(() => fetchMock.get(mockGetUrl, mockGetPayload));
+beforeEach(() => fetchMock.get(mockGetUrl, mockGetPayload));
 
-  afterEach(() => {
-    fetchMock.removeRoutes().clearHistory();
-    jest.useRealTimers();
+afterEach(() => {
+  fetchMock.removeRoutes().clearHistory();
+  jest.useRealTimers();
+});
+
+test('callApiAndParseWithTimeout() callApi calls callApi()', () => {
+  const callApiSpy = jest.spyOn(callApi, 'default');
+  callApiAndParseWithTimeout({ url: mockGetUrl, method: 'GET' });
+
+  expect(callApiSpy).toHaveBeenCalledTimes(1);
+  callApiSpy.mockClear();
+});
+
+test('callApiAndParseWithTimeout() parseResponse calls parseResponse()', async () => {
+  const parseSpy = jest.spyOn(parseResponse, 'default');
+
+  await callApiAndParseWithTimeout({
+    url: mockGetUrl,
+    method: 'GET',
   });
 
-  describe('callApi', () => {
-    test('calls callApi()', () => {
-      const callApiSpy = jest.spyOn(callApi, 'default');
-      callApiAndParseWithTimeout({ url: mockGetUrl, method: 'GET' });
+  expect(parseSpy).toHaveBeenCalledTimes(1);
+  parseSpy.mockClear();
+});
 
-      expect(callApiSpy).toHaveBeenCalledTimes(1);
-      callApiSpy.mockClear();
-    });
+test('callApiAndParseWithTimeout() timeout does not create a rejection timer if no timeout passed', () => {
+  const rejectionSpy = jest.spyOn(rejectAfterTimeout, 'default');
+  callApiAndParseWithTimeout({ url: mockGetUrl, method: 'GET' });
+
+  expect(rejectionSpy).toHaveBeenCalledTimes(0);
+  rejectionSpy.mockClear();
+});
+
+test('callApiAndParseWithTimeout() timeout creates a rejection timer if a timeout passed', () => {
+  jest.useFakeTimers(); // prevents the timeout from rejecting + failing test
+  const rejectionSpy = jest.spyOn(rejectAfterTimeout, 'default');
+  callApiAndParseWithTimeout({
+    url: mockGetUrl,
+    method: 'GET',
+    timeout: 10,
   });
 
-  describe('parseResponse', () => {
-    test('calls parseResponse()', async () => {
-      const parseSpy = jest.spyOn(parseResponse, 'default');
+  expect(rejectionSpy).toHaveBeenCalledTimes(1);
+  rejectionSpy.mockClear();
+});
 
-      await callApiAndParseWithTimeout({
-        url: mockGetUrl,
-        method: 'GET',
-      });
+test('callApiAndParseWithTimeout() timeout rejects if the request exceeds the timeout', async () => {
+  expect.assertions(2);
+  jest.useFakeTimers();
 
-      expect(parseSpy).toHaveBeenCalledTimes(1);
-      parseSpy.mockClear();
+  const mockTimeoutUrl = '/mock/timeout/url';
+  const unresolvingPromise = new Promise(() => {});
+  let error;
+  fetchMock.get(mockTimeoutUrl, () => unresolvingPromise);
+
+  try {
+    const promise = callApiAndParseWithTimeout({
+      url: mockTimeoutUrl,
+      method: 'GET',
+      timeout: 1,
     });
+    jest.advanceTimersByTime(2);
+    await promise;
+  } catch (err) {
+    error = err;
+  } finally {
+    expect(fetchMock.callHistory.calls(mockTimeoutUrl)).toHaveLength(1);
+    expect(error).toEqual({
+      error: 'Request timed out',
+      statusText: 'timeout',
+      timeout: 1,
+    });
+  }
+});
+
+test('callApiAndParseWithTimeout() timeout resolves if the request does not exceed the timeout', async () => {
+  expect.assertions(1);
+  const { json } = await callApiAndParseWithTimeout({
+    url: mockGetUrl,
+    method: 'GET',
+    timeout: 100,
   });
-
-  describe('timeout', () => {
-    test('does not create a rejection timer if no timeout passed', () => {
-      const rejectionSpy = jest.spyOn(rejectAfterTimeout, 'default');
-      callApiAndParseWithTimeout({ url: mockGetUrl, method: 'GET' });
-
-      expect(rejectionSpy).toHaveBeenCalledTimes(0);
-      rejectionSpy.mockClear();
-    });
-
-    test('creates a rejection timer if a timeout passed', () => {
-      jest.useFakeTimers(); // prevents the timeout from rejecting + failing test
-      const rejectionSpy = jest.spyOn(rejectAfterTimeout, 'default');
-      callApiAndParseWithTimeout({
-        url: mockGetUrl,
-        method: 'GET',
-        timeout: 10,
-      });
-
-      expect(rejectionSpy).toHaveBeenCalledTimes(1);
-      rejectionSpy.mockClear();
-    });
-
-    test('rejects if the request exceeds the timeout', async () => {
-      expect.assertions(2);
-      jest.useFakeTimers();
-
-      const mockTimeoutUrl = '/mock/timeout/url';
-      const unresolvingPromise = new Promise(() => {});
-      let error;
-      fetchMock.get(mockTimeoutUrl, () => unresolvingPromise);
-
-      try {
-        const promise = callApiAndParseWithTimeout({
-          url: mockTimeoutUrl,
-          method: 'GET',
-          timeout: 1,
-        });
-        jest.advanceTimersByTime(2);
-        await promise;
-      } catch (err) {
-        error = err;
-      } finally {
-        expect(fetchMock.callHistory.calls(mockTimeoutUrl)).toHaveLength(1);
-        expect(error).toEqual({
-          error: 'Request timed out',
-          statusText: 'timeout',
-          timeout: 1,
-        });
-      }
-    });
-
-    test('resolves if the request does not exceed the timeout', async () => {
-      expect.assertions(1);
-      const { json } = await callApiAndParseWithTimeout({
-        url: mockGetUrl,
-        method: 'GET',
-        timeout: 100,
-      });
-      expect(json).toEqual(mockGetPayload);
-    });
-  });
+  expect(json).toEqual(mockGetPayload);
 });
