@@ -280,3 +280,26 @@ test('clearing a placement keeps the keys of the type that took it over', () => 
     'acme.chart.hasValue',
   ]);
 });
+
+test("a renderer's context keys are read back only for that renderer, and its clearing leaves the next one's", () => {
+  const OldRenderer = () => null;
+  const NewRenderer = () => null;
+  const { result } = renderHook(() =>
+    useMenuContexts({ kpi: widgetType } as Record<string, string>),
+  );
+  const clearOld = result.current.setterOf('kpi', widgetType, OldRenderer);
+  act(() => clearOld(['acme.kpi.hasValue']));
+  expect(result.current.setterOf('kpi', widgetType, OldRenderer)).toBe(
+    clearOld,
+  );
+  expect(result.current.keysOf('kpi', widgetType, NewRenderer)).toEqual([]);
+
+  act(() =>
+    result.current.setterOf('kpi', widgetType, NewRenderer)(['acme.kpi.new']),
+  );
+  act(() => clearOld([]));
+  expect(result.current.keysOf('kpi', widgetType, NewRenderer)).toEqual([
+    'acme.kpi.new',
+  ]);
+  expect(result.current.keysOf('kpi', widgetType, OldRenderer)).toEqual([]);
+});

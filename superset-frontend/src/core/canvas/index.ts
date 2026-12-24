@@ -115,10 +115,21 @@ const NO_WIDGETS: readonly canvasApi.Widget[] = Object.freeze([]);
 const widgets =
   createValueEventEmitter<readonly canvasApi.Widget[]>(NO_WIDGETS);
 
+/**
+ * Freezes `value` and everything it reaches. Typed arrays and other
+ * `ArrayBuffer` views are left as they are, since `Object.freeze` throws on
+ * one with elements. Each object is frozen before its values are visited, and
+ * frozen ones are skipped, so a value that refers back to itself terminates.
+ */
 const deepFreeze = <T>(value: T): T => {
-  if (typeof value === 'object' && value !== null) {
-    Object.values(value).forEach(deepFreeze);
+  if (
+    typeof value === 'object' &&
+    value !== null &&
+    !ArrayBuffer.isView(value) &&
+    !Object.isFrozen(value)
+  ) {
     Object.freeze(value);
+    Object.values(value).forEach(deepFreeze);
   }
   return value;
 };
