@@ -123,6 +123,11 @@ ACCOUNT_SUSPENDED_REGEX = re.compile(
     r"account is suspended due to lack of payment method", re.IGNORECASE
 )
 
+TRIAL_EXPIRED_REGEX = re.compile(
+    r"Your free trial has ended and all of your virtual warehouses "
+    r"have been suspended"
+)
+
 logger = logging.getLogger(__name__)
 
 
@@ -375,6 +380,15 @@ class SnowflakeEngineSpec(PostgresBaseEngineSpec):
             _(
                 "This Snowflake account is suspended due to a lack of payment "
                 "method. Please contact your Snowflake account administrator."
+            ),
+            SupersetErrorType.CONNECTION_DATABASE_PERMISSIONS_ERROR,
+            {},
+        ),
+        TRIAL_EXPIRED_REGEX: (
+            _(
+                "Your Snowflake trial has expired and your warehouses are "
+                "suspended. The Snowflake account owner needs to add billing "
+                "information in the Snowflake web UI to re-enable access."
             ),
             SupersetErrorType.CONNECTION_DATABASE_PERMISSIONS_ERROR,
             {},

@@ -31,6 +31,7 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from 'spec/helpers/testing-library';
 import { canvas, registerWidgetRenderer } from 'src/core';
 import { subscribeRealtime } from 'src/middleware/realtime';
@@ -369,6 +370,11 @@ test.each(['Save', 'Discard'])(
       expect(screen.getByRole('button', { name: action })).toBeEnabled(),
     );
     fireEvent.click(screen.getByRole('button', { name: action }));
+    if (action === 'Discard') {
+      // A draft with changes asks first.
+      const dialog = await screen.findByRole('dialog');
+      fireEvent.click(within(dialog).getByRole('button', { name: action }));
+    }
     await waitFor(() =>
       expect(
         screen.queryByTestId('canvas-editing-tag'),
@@ -746,4 +752,92 @@ test('previewing versions names the one on screen, and none once back', async ()
     published(3),
   ]);
   stop();
+});
+
+/** A definition whose widgets all have a type, so the grid reports them. */
+const kpis = (children: string[], revision: number) => {
+  const { result } = definition(children, revision);
+  return {
+    ...result,
+    widgetTypes: Object.fromEntries(children.map(id => [id, 'test.kpi'])),
+  };
+};
+
+test('switching version previews never tells extensions the canvas has no widgets', async () => {
+  window.featureFlags = {
+    ...originalFlags,
+    [FeatureFlag.VersionHistory]: true,
+  };
+  fetchMock.removeRoutes();
+  fetchMock.get(metadataEndpoint, {
+    result: { id: 7, uuid: 'c-uuid', title: TITLE },
+  });
+  fetchMock.get(versionsEndpoint, {
+    result: [versionMeta('v-1', 1), versionMeta('v-2', 2)],
+  });
+  fetchMock.get(definitionEndpoint, { result: kpis(['a'], 3) });
+  fetchMock.get('glob:*/api/v1/canvas/c-uuid/versions/v-1/', {
+    result: {
+      title: TITLE,
+      rendered: kpis(['a', 'b'], 1),
+      _version: versionMeta('v-1', 1),
+    },
+  });
+
+  renderPage();
+  fireEvent.click(await screen.findByTestId('canvas-actions-trigger'));
+  fireEvent.click(await screen.findByTestId('canvas-version-history-button'));
+  const entries = await screen.findAllByTestId('canvas-version');
+  await waitFor(() => expect(canvas.getWidgets()).toHaveLength(1));
+
+  const seen: number[] = [];
+  const subscription = canvas.onDidChangeWidgets(widgets =>
+    seen.push(widgets.length),
+  );
+  fireEvent.click(entries[1]);
+  await waitFor(() => expect(canvas.getWidgets()).toHaveLength(2));
+  subscription.dispose();
+
+  expect(seen).toEqual([2]);
+});
+
+test('extensions are told the canvas has no widgets once it shows none, and once it is left', async () => {
+  let notify: (payload: unknown) => void = () => {};
+  jest.mocked(subscribeRealtime).mockImplementation((_topic, handler) => {
+    notify = handler;
+    return jest.fn();
+  });
+  let shown = kpis(['a'], 1);
+  fetchMock.get(definitionEndpoint, () => ({ result: shown }));
+
+  const { unmount } = renderPage();
+  await waitFor(() => expect(canvas.getWidgets()).toHaveLength(1));
+
+  // The empty state takes the grid's place and reports nothing itself.
+  shown = kpis([], 2);
+  notify({ entity_type: 'canvas', id: 7 });
+  expect(await screen.findByText('Your canvas is empty')).toBeInTheDocument();
+  expect(canvas.getWidgets()).toEqual([]);
+
+  shown = kpis(['a', 'b'], 3);
+  notify({ entity_type: 'canvas', id: 7 });
+  await waitFor(() => expect(canvas.getWidgets()).toHaveLength(2));
+
+  unmount();
+  expect(canvas.getWidgets()).toEqual([]);
+});
+
+test('a draft that fails to open leaves no widgets of the canvas behind it', async () => {
+  fetchMock.get(definitionEndpoint, { result: kpis(['a'], 1) });
+  serveDrafts({});
+
+  renderPage();
+  await waitFor(() => expect(canvas.getWidgets()).toHaveLength(1));
+
+  window.location.hash = '#draft=tok-a';
+
+  expect(
+    await screen.findByText('These changes are no longer available'),
+  ).toBeInTheDocument();
+  expect(canvas.getWidgets()).toEqual([]);
 });

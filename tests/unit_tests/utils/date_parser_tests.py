@@ -28,6 +28,7 @@ from superset.commands.chart.exceptions import (
     TimeRangeParseFailError,
 )
 from superset.utils.date_parser import (
+    DateArithmeticOutOfRangeError,
     DateRangeMigration,
     datetime_eval,
     get_past_or_future,
@@ -320,6 +321,18 @@ def test_get_since_until() -> None:
 
     with pytest.raises(ValueError):  # noqa: PT011
         get_since_until(time_range="tomorrow : yesterday")
+
+
+def test_get_since_until_malformed_time_range_raises_clean_error() -> None:
+    # A malformed custom/relative date expression (e.g. a hyphen where the
+    # grammar expects a comma) must surface as a clean validation error
+    # instead of letting the raw pyparsing ValueError escape to the caller.
+    with pytest.raises(TimeRangeParseFailError) as exc_info:
+        get_since_until(
+            time_range="DATEADD(DATETIME('today') - 5, DAYS) : now",
+        )
+    # Callers that catch the parser's ValueError must keep working.
+    assert isinstance(exc_info.value, ValueError)
 
 
 @with_feature_flags(CHART_PLUGINS_EXPERIMENTAL=True)
@@ -1492,8 +1505,10 @@ def test_get_past_or_future_in_range_boundaries_still_work() -> None:
 
 def test_get_since_until_overflow_range_raises() -> None:
     """ "Last 3000 years" must error instead of returning an empty range."""
-    with pytest.raises(ValueError, match="out of range"):
+    with pytest.raises(DateArithmeticOutOfRangeError, match="out of range") as error:
         get_since_until("Last 3000 years : today")
+    # Callers tell this apart from an unreadable range.
+    assert not isinstance(error.value, TimeRangeParseFailError)
 
 
 def test_get_since_until_open_start_time_shift_shifts_end() -> None:
@@ -1516,3 +1531,11 @@ def test_datetime_eval_overflow_raises_value_error() -> None:
         datetime_eval("DATEADD(DATETIME('2024-01-01'), -10000000000, year)")
     with pytest.raises(ValueError, match="out of range"):
         datetime_eval("LASTDAY(DATETIME('9999-12-31'), week)")
+
+
+def test_datetime_eval_overflow_names_the_expression() -> None:
+    """The error says which expression could not be evaluated."""
+    expression: str = "LASTDAY(DATETIME('9999-12-31'), week)"
+    with pytest.raises(DateArithmeticOutOfRangeError) as error:
+        datetime_eval(expression)
+    assert str(error.value) == f"Date arithmetic out of range: {expression}"

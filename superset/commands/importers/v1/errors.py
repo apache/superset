@@ -41,6 +41,7 @@ from superset.commands.exceptions import (
     ForbiddenError,
     ImportFailedError,
 )
+from superset.databases.error_provenance import is_database_engine_error
 from superset.databases.utils import make_url_safe
 from superset.db_engine_specs.exceptions import SupersetDBAPIError
 from superset.errors import SupersetErrorType
@@ -152,6 +153,28 @@ def _database_error_type(
         return None
 
 
+def _is_metadata_storage_error(ex: Exception) -> bool:
+    """
+    Recognize a database error raised by Superset's own metadata storage.
+
+    Only the engine of a Database connection marks its errors. Any other
+    SQLAlchemy database error, such as a failed flush of the imported asset, is
+    an unexpected failure and not a problem with the connection being imported.
+    """
+    return isinstance(ex, DBAPIError) and not is_database_engine_error(ex)
+
+
+def _forbidden_message(ex: ForbiddenError) -> str:
+    """Return the refusal's reason, followed by exactly one recovery step."""
+    if ex.includes_recovery:
+        return ex.message
+    return _(
+        "%(reason)s Ask the asset owner or an administrator for the required "
+        "access, then retry.",
+        reason=ex.message,
+    )
+
+
 def _recovery_message(ex: Exception, config: dict[str, Any]) -> str | None:
     """Return a fixed recovery message for a recognized failure."""
     if isinstance(ex, NoSuchModuleError) or (
@@ -162,11 +185,7 @@ def _recovery_message(ex: Exception, config: dict[str, Any]) -> str | None:
             " install the required driver, then retry the import."
         )
     if isinstance(ex, ForbiddenError):
-        return _(
-            "%(reason)s Ask the asset owner or an administrator for the required "
-            "access, then retry.",
-            reason=ex.message,
-        )
+        return _forbidden_message(ex)
     if isinstance(ex, SupersetSecurityException):
         return _(
             "You do not have permission to import this asset. Ask its owner "
@@ -349,7 +368,7 @@ def _asset_error(
 ) -> ImportAssetError:
     """Log the original failure and return only approved text to the client."""
     reference = uuid4().hex
-    recovery = _recovery_message(ex, config)
+    recovery = None if _is_metadata_storage_error(ex) else _recovery_message(ex, config)
     # A driver error classified from a stand-in URI came from the stored
     # connection, which the caller can't inspect or repair. Keep the client
     # text, but mark it server-side so the log level doesn't depend on who
@@ -364,7 +383,7 @@ def _asset_error(
     # 4xx cases are expected user/permission/config errors already surfaced
     # with actionable text below; only genuinely unexpected failures (5xx)
     # need ERROR-level logging, since that's what external log-based alerting
-    # (e.g. Sentry's logging integration) treats as a reportable event. The
+    # (e.g. an error monitor's log handler) treats as a reportable event. The
     # exception is a 4xx whose cause is server-side (pool exhaustion, or an
     # unclassified database error): the client text is kept, but it is logged
     # at ERROR so it stays visible to that alerting.

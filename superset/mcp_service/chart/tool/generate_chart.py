@@ -891,13 +891,8 @@ async def generate_chart(  # noqa: C901
             from superset.mcp_service.chart.schemas import serialize_chart_object
             from superset.models.slice import Slice
 
-            # Re-fetch with eager-loaded relationships to avoid detached
-            # instance errors when serialize_chart_object accesses .tags
-            # and .editors.  The preceding commit may invalidate the session
-            # in multi-tenant environments; on failure, build a minimal
-            # chart_data dict from scalar attributes that are already loaded
-            # — relationship fields (editors, tags) would trigger
-            # lazy-loading on the same dead session.
+            # Return scalar fields if the re-fetch fails with a database error.
+            # See docs/decisions/mcp-post-commit-responses.md.
             try:
                 chart = (
                     ChartDAO.find_by_id(
