@@ -43,11 +43,13 @@ import {
   DataRecordValue,
   DTTM_ALIAS,
   ensureIsArray,
+  FeatureFlag,
   getSelectedText,
   getTimeFormatterForGranularity,
   BinaryQueryObjectFilterClause,
   extractTextFromHTML,
   TimeGranularity,
+  isFeatureEnabled,
   forceHexAlpha,
   DateWithFormatter,
 } from '@superset-ui/core';
@@ -817,7 +819,15 @@ export default function TableChart<D extends DataRecord = DataRecord>(
 
               const [rangeStartTime, rangeEndTime] =
                 getTimeRangeFromGranularity(startTime, timeGrain);
-              const timeRangeValue = `${rangeStartTime.toISOString()} : ${rangeEndTime.toISOString()}`;
+              // A label is wall time in the time zone of the dataset. With a "Z"
+              // the server would read it as an instant and convert it to that zone.
+              const labelsAreLocal = isFeatureEnabled(
+                FeatureFlag.DatasetTimezoneSqlBucketing,
+              );
+              const timeRangeValue = [rangeStartTime, rangeEndTime]
+                .map(bound => bound.toISOString())
+                .map(bound => (labelsAreLocal ? bound.slice(0, -1) : bound))
+                .join(' : ');
 
               drillToDetailFilters.push({
                 col: col.key,

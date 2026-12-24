@@ -61,7 +61,7 @@ FEATURE_FLAG = "DATASET_TIMEZONE_SQL_BUCKETING"
 
 #: Part of the cache key. Raise it with any change to the results of a dataset that
 #: has a zone, so that servers on two versions do not share cached results.
-SEMANTICS_VERSION = 2
+SEMANTICS_VERSION = 3
 
 
 class ZoneSource(str, Enum):

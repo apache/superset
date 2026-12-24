@@ -3604,10 +3604,6 @@ msgid "Cannot export %(column)s for a time range that starts or ends in the hour
 msgstr ""
 
 #, python-format
-msgid "Cannot filter by a time bucket in the time zone %(zone)s. Remove the time grain of the filter."
-msgstr ""
-
-#, python-format
 msgid "Cannot find the table (%s) metadata."
 msgstr ""
 

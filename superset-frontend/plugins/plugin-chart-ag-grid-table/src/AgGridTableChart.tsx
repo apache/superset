@@ -25,8 +25,10 @@ import {
   DTTM_ALIAS,
   ensureIsArray,
   extractTextFromHTML,
+  FeatureFlag,
   getTimeFormatterForGranularity,
   isEmptyDateInput,
+  isFeatureEnabled,
   isPhysicalColumn,
 } from '@superset-ui/core';
 import { GenericDataType } from '@apache-superset/core/common';
@@ -629,7 +631,15 @@ export default function TableChart<D extends DataRecord = DataRecord>(
               startTime,
               timeGrain,
             );
-            const timeRangeValue = `${rangeStartTime.toISOString()} : ${rangeEndTime.toISOString()}`;
+            // A label is wall time in the time zone of the dataset. With a "Z"
+            // the server would read it as an instant and convert it to that zone.
+            const labelsAreLocal = isFeatureEnabled(
+              FeatureFlag.DatasetTimezoneSqlBucketing,
+            );
+            const timeRangeValue = [rangeStartTime, rangeEndTime]
+              .map(bound => bound.toISOString())
+              .map(bound => (labelsAreLocal ? bound.slice(0, -1) : bound))
+              .join(' : ');
 
             drillToDetailFilters.push({
               col: col.key,

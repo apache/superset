@@ -2001,8 +2001,6 @@ With the feature flag on:
   on which clocks go back in the time zone, because the repeated hour would be counted
   as one. Only a time range on the column of the time grain counts. Clock changes
   before 2000 or after 2037 are not checked.
-- A filter with a time grain on a time column, such as a drill or a cross-filter on a
-  time axis, is refused for a dataset grouped in its own time zone.
 
 ### Table and AG Grid server pagination for semantic views
 

@@ -239,6 +239,7 @@ from superset.utils.temporal_semantics import (
     repeats_an_hour,
     resolve_temporal_semantics,
     TemporalSemantics,
+    utc_to_local,
 )
 from superset.utils.timing_metrics import timed
 
@@ -1205,6 +1206,99 @@ _DISPLAYED_BUCKET_OPERATORS = {
     utils.FilterOperator.GREATER_THAN_OR_EQUALS,
     utils.FilterOperator.LESS_THAN_OR_EQUALS,
 }
+
+#: Grains whose label is the last day of the bucket.
+_WEEK_ENDING_GRAINS = {TimeGrain.WEEK_ENDING_SATURDAY, TimeGrain.WEEK_ENDING_SUNDAY}
+
+
+def bucket_label_wall_time(
+    value: Any, zone: Optional[ZoneInfo] = None
+) -> Optional[datetime]:
+    """
+    The naive wall-clock time a displayed bucket label names, or ``None``.
+
+    A label arrives as epoch milliseconds of its wall time (drill-to-detail and
+    cross-filters), a naive datetime or a naive ISO string. A value with a UTC
+    offset names an instant, which is read in ``zone``. Without one it is no label.
+    """
+    if value is None or isinstance(value, bool):
+        return None
+    parsed: Optional[datetime]
+    if isinstance(value, datetime):
+        parsed = value
+    elif isinstance(value, (int, float)) or (
+        isinstance(value, str) and re.fullmatch(r"[+-]?\d+", value)
+    ):
+        try:
+            parsed = datetime.fromtimestamp(float(value) / 1000, tz=timezone.utc)
+        except (OverflowError, OSError, ValueError):
+            return None
+        parsed = parsed.replace(tzinfo=None)
+    elif isinstance(value, str):
+        try:
+            parsed = datetime.fromisoformat(value)
+        except ValueError:
+            return None
+    else:
+        return None
+    if parsed.tzinfo is not None:
+        if zone is None:
+            return None
+        parsed = parsed.astimezone(zone).replace(tzinfo=None)
+    return parsed.replace(fold=0)
+
+
+def grain_bucket_utc_ranges(
+    label_wall: datetime, width: relativedelta, zone: ZoneInfo
+) -> list[tuple[datetime, datetime]]:
+    """
+    The ``[start, end)`` ranges, naive UTC, holding the bucket ``label_wall``.
+
+    A local day can be 23, 24 or 25 hours long, so the end is the next local
+    boundary converted on its own, never ``start + 24h``. A wall time that
+    happens twice is read at both occurrences, because a chart counts both
+    passes under one label.
+    """
+    calendar = bool(width.years or width.months or width.days)
+    if calendar:
+        label_wall = label_wall.replace(hour=0, minute=0, second=0, microsecond=0)
+
+    def to_utc(wall: datetime, fold: int) -> datetime:
+        return (
+            wall.replace(tzinfo=zone, fold=fold)
+            .astimezone(timezone.utc)
+            .replace(tzinfo=None)
+        )
+
+    span = timedelta(hours=width.hours, minutes=width.minutes, seconds=width.seconds)
+    # Only a label that happens twice has a second pass to read, and that pass
+    # ends at its own end. An unambiguous label ends at the first occurrence of
+    # the end wall time.
+    repeated = to_utc(label_wall, 1) > to_utc(label_wall, 0)
+    folds = (0, 1) if repeated else (0,)
+    if not calendar and span <= timedelta(hours=1):
+        # One offset covers the whole bucket, so its end is its start plus its
+        # width. Converting the end wall time instead would run past the
+        # repeated hour into the second pass. The exceptions are Lord Howe Island,
+        # whose clocks move by 30 minutes, and the Chatham Islands, whose clocks
+        # move at a quarter to the hour. On two days a year their filter on an
+        # hour or half-hour bucket near the change is off by part of the bucket.
+        spans = sorted(
+            {(to_utc(label_wall, f), to_utc(label_wall, f) + span) for f in folds}
+        )
+    else:
+        spans = sorted(
+            {(to_utc(label_wall, f), to_utc(label_wall + width, f)) for f in folds}
+        )
+    merged: list[tuple[datetime, datetime]] = []
+    for start, end in spans:
+        if end <= start:
+            continue
+        if merged and start <= merged[-1][1]:
+            merged[-1] = (merged[-1][0], max(merged[-1][1], end))
+        else:
+            merged.append((start, end))
+    return merged
 
 
 def parse_array_literal(value: Any) -> list[Any]:
@@ -2601,6 +2695,131 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
         if semantics.zone is not None:
             return semantics.zone_name
         return self.get_dataset_timezone()
+
+    def _displayed_bucket_inversion(
+        self,
+        *,
+        shifted: bool,
+        engine_shifts_in_sql: bool,
+        date_column: bool,
+    ) -> tuple[float, Optional[str]]:
+        """
+        ``(hours, zone)`` that turn a displayed bucket label back into the value
+        the grouped expression holds.
+
+        With a resolved zone only the zone has to be undone. Otherwise engines
+        without SQL shifts add the Hours offset in pandas, and a valid dataset zone
+        replaces that offset.
+        """
+        if shifted is False:
+            return 0, None
+        semantics = self.temporal_semantics
+        if semantics.zone is not None:
+            # A DATE column has no time of day for a zone to move.
+            return 0, None if date_column else semantics.zone_name
+        if self._has_valid_dataset_timezone():
+            return 0, None if date_column else self.get_dataset_timezone()
+        return 0 if engine_shifts_in_sql else (self.offset or 0), None
+
+    def _grain_bucket_range_clause(  # noqa: C901  # pylint: disable=too-many-arguments
+        self,
+        *,
+        time_col: "TableColumn",
+        op: utils.FilterOperator,
+        val: Any,
+        width: relativedelta,
+        template_processor: Optional[BaseTemplateProcessor] = None,
+    ) -> Optional[ColumnElement]:
+        """
+        A filter on displayed bucket labels, as ranges on the bare column.
+
+        Comparing the bucketed expression to one instant would wrap the column and
+        miss rows on 23 and 25 hour days. Returns ``None`` when a label cannot be
+        read, so the caller keeps the comparison it had.
+        """
+        zone = self.temporal_semantics.zone
+        if zone is None:
+            return None
+        multi = op in {utils.FilterOperator.IN, utils.FilterOperator.NOT_IN}
+        if multi is not isinstance(val, (list, tuple)):
+            return None
+        values = list(val) if multi else [val]
+        with_null = multi and any(v is None or v == NULL_STRING for v in values)
+        if with_null:
+            values = [v for v in values if v is not None and v != NULL_STRING]
+        try:
+            spans = [
+                grain_bucket_utc_ranges(label, width, zone) if label else []
+                for label in (bucket_label_wall_time(value, zone) for value in values)
+            ]
+        except (OverflowError, ValueError):
+            # A date at the edge of the calendar, such as 9999-12-31.
+            return None
+        if not spans or not all(spans):
+            return None
+        col, literal = self._time_filter_operand(
+            time_col,
+            self.convert_tbl_column_to_sqla_col(
+                time_col, template_processor=template_processor
+            ),
+        )
+        between = partial(self._utc_range_clause, col, time_col, literal)
+
+        if op in {
+            utils.FilterOperator.GREATER_THAN_OR_EQUALS,
+            utils.FilterOperator.GREATER_THAN,
+            utils.FilterOperator.LESS_THAN,
+            utils.FilterOperator.LESS_THAN_OR_EQUALS,
+        }:
+            # A bucket is ordered by where it starts and where it ends.
+            first_start, last_end = spans[0][0][0], spans[0][-1][1]
+            if op == utils.FilterOperator.GREATER_THAN_OR_EQUALS:
+                return between(first_start, None)
+            if op == utils.FilterOperator.GREATER_THAN:
+                return between(last_end, None)
+            if op == utils.FilterOperator.LESS_THAN:
+                return between(None, first_start)
+            return between(None, last_end)
+
+        clauses = [
+            clause
+            for label_spans in spans
+            for start, end in label_spans
+            if (clause := between(start, end)) is not None
+        ]
+        selected = clauses[0] if len(clauses) == 1 else or_(*clauses)
+        if with_null:
+            is_null = col.is_(None)
+            if op == utils.FilterOperator.NOT_IN:
+                return and_(~is_null, ~selected)
+            return or_(is_null, selected)
+        if op in {utils.FilterOperator.NOT_EQUALS, utils.FilterOperator.NOT_IN}:
+            # Only the listed buckets are excluded; NULL rows stay.
+            return keep_null_rows(col, ~selected, self.db_engine_spec)
+        return selected
+
+    def _utc_range_clause(
+        self,
+        col: ColumnElement,
+        time_col: "TableColumn",
+        literal: Callable[[datetime, "TableColumn"], str],
+        start_dttm: Optional[datetime],
+        end_dttm: Optional[datetime],
+    ) -> Optional[ColumnElement]:
+        """``col >= start AND col < end`` for bounds already in the frame of ``col``."""
+        clauses = []
+        if start_dttm:
+            clauses.append(
+                col
+                >= self.db_engine_spec.get_text_clause(literal(start_dttm, time_col))
+            )
+        if end_dttm:
+            clauses.append(
+                col < self.db_engine_spec.get_text_clause(literal(end_dttm, time_col))
+            )
+        if not clauses:
+            return None
+        return and_(True, *clauses)
 
     def get_fetch_values_predicate(
         self,
@@ -6059,21 +6278,25 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
             )
             return literal_column(temporal_sql) if temporal_sql is not None else value
 
-        def timezone_to_utc(wall_time: datetime) -> datetime:
+        def timezone_to_utc(wall_time: datetime, fold: int) -> datetime:
             """Convert a naive label in the dataset timezone back to naive UTC."""
             assert temporal_timezone
             return (
-                wall_time.replace(tzinfo=ZoneInfo(temporal_timezone))
+                wall_time.replace(tzinfo=ZoneInfo(temporal_timezone), fold=fold)
                 .astimezone(timezone.utc)
                 .replace(tzinfo=None)
             )
 
-        def shift_temporal_value(value: Optional[FilterValue]) -> Optional[FilterValue]:
+        def shift_temporal_value(  # noqa: C901
+            value: Optional[FilterValue], fold: int = 0
+        ) -> Optional[FilterValue]:
             """
             Undo the display-only shift before comparing an unshifted bucket.
 
             A bucket label is either moved into the dataset timezone or, without
             one, moved by the Hours offset (see ``normalize_dttm_col``).
+
+            :param fold: 1 for the second pass of an hour that happens twice
             """
             if (
                 not (temporal_offset_hours or temporal_timezone)
@@ -6086,7 +6309,7 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
 
             def undo(wall_time: datetime) -> datetime:
                 return (
-                    timezone_to_utc(wall_time)
+                    timezone_to_utc(wall_time, fold)
                     if temporal_timezone
                     else wall_time - delta
                 )
@@ -6116,15 +6339,20 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
             if temporal_timezone and parsed.tzinfo is not None:
                 # An aware value already names an instant.
                 return value
-            shifted = undo(parsed)
+            try:
+                shifted = undo(parsed)
+            except OverflowError:
+                return value
             return (
                 shifted if isinstance(value, datetime) else shifted.isoformat(sep=" ")
             )
 
-        def handle_single_value(value: Optional[FilterValue]) -> Optional[FilterValue]:
+        def handle_single_value(
+            value: Optional[FilterValue], fold: int = 0
+        ) -> Optional[FilterValue]:
             if operator == utils.FilterOperator.TEMPORAL_RANGE:
                 return value
-            value = shift_temporal_value(value)
+            value = shift_temporal_value(value, fold)
             if isinstance(value, str):
                 value = value.strip("\t\n")
 
@@ -6156,7 +6384,16 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
             return value
 
         if isinstance(values, (list, tuple)):
-            values = [handle_single_value(v) for v in values]
+            handled = [handle_single_value(v) for v in values]
+            if temporal_timezone:
+                # A local time that happens twice stands for two instants.
+                known = {str(v) for v in handled}
+                handled += [
+                    second
+                    for second in (handle_single_value(v, fold=1) for v in values)
+                    if str(second) not in known
+                ]
+            values = handled
         else:
             values = handle_single_value(values)
         if is_list_target and not isinstance(values, (tuple, list)):
@@ -7371,25 +7608,6 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
             else None,
         )
 
-    def _refuse_local_bucket_filter(self, time_col: "TableColumn") -> None:
-        """
-        Raise when a filter would compare the local buckets of ``time_col`` with
-        bounds in UTC, which returns the wrong rows.
-        """
-        semantics = self.temporal_semantics
-        if (
-            semantics.sql_bucketing
-            and not semantics.needs_no_conversion
-            and not self._holds_dates(time_col.type, time_col.python_date_format)
-        ):
-            raise QueryObjectValidationError(
-                _(
-                    "Cannot filter by a time bucket in the time zone %(zone)s. Remove "
-                    "the time grain of the filter.",
-                    zone=semantics.zone_name,
-                )
-            )
-
     def _refuse_merged_hours(
         self,
         buckets: Iterable[tuple[Any, Any]],
@@ -7454,31 +7672,79 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
             )
         )
 
-        if time_grain:
-            self._refuse_local_bucket_filter(time_col)
-        start_dttm, end_dttm = self.adjust_time_bounds(start_dttm, end_dttm, time_col)
+        if time_grain and self._sql_buckets_are_local(time_col):
+            # The expression holds local buckets, so the bounds stay local too.
+            zone = self.temporal_semantics.zone
+            start_dttm, end_dttm = (
+                bound.astimezone(zone).replace(tzinfo=None)
+                if bound is not None and bound.utcoffset() is not None
+                else bound
+                for bound in (start_dttm, end_dttm)
+            )
+            return self._utc_range_clause(
+                col, time_col, self._timestamp_sql_literal, start_dttm, end_dttm
+            )
 
-        literal = self.dttm_sql_literal
+        if time_grain and self._sql_buckets_have_hours_offset(start_dttm, end_dttm):
+            # The labels include the Hours offset, so the bucket must include it too:
+            # moving the bounds instead would cut the edges of a day or a month.
+            col = time_col.get_timestamp_expression(
+                time_grain=time_grain,
+                label=label,
+                template_processor=template_processor,
+                apply_dataset_offset=True,
+            )
+        else:
+            start_dttm, end_dttm = self.adjust_time_bounds(
+                start_dttm, end_dttm, time_col
+            )
+        col, literal = self._time_filter_operand(time_col, col, bool(time_grain))
+        return self._utc_range_clause(col, time_col, literal, start_dttm, end_dttm)
+
+    def _sql_buckets_have_hours_offset(self, *bounds: datetime | None) -> bool:
+        """
+        Whether ``bounds`` are labels of buckets that the engine shifted by the
+        Hours offset. A bound with a UTC offset is an instant, not a label.
+        """
+        return bool(
+            feature_flag_manager.is_feature_enabled(FEATURE_FLAG)
+            and self.db_engine_spec.supports_temporal_column_shift
+            and (getattr(self, "offset", 0) or 0) != 0
+            and self.temporal_semantics.zone is None
+            and not self._has_valid_dataset_timezone()
+            and all(bound is None or bound.utcoffset() is None for bound in bounds)
+        )
+
+    def _sql_buckets_are_local(self, time_col: Optional["TableColumn"]) -> bool:
+        """Whether a grained expression of ``time_col`` holds local wall time."""
+        semantics = self.temporal_semantics
+        return (
+            semantics.zone is not None
+            and semantics.sql_bucketing
+            and not self._has_no_time_of_day(time_col)
+        )
+
+    def _has_no_time_of_day(self, time_col: Optional["TableColumn"]) -> bool:
+        return time_col is not None and self._holds_dates(
+            time_col.type, time_col.python_date_format
+        )
+
+    def _time_filter_operand(
+        self,
+        time_col: "TableColumn",
+        col: ColumnElement,
+        already_parsed: bool = False,
+    ) -> tuple[ColumnElement, Callable[[datetime, "TableColumn"], str]]:
+        """
+        What a time filter on ``time_col`` compares, and how it writes its bounds.
+
+        :param already_parsed: ``col`` is a time bucket, which parsed the column
+        """
         if string_to_timestamp := self.string_time_filter_template(time_col):
-            # The grain path has already parsed the column; without a grain,
-            # parse it here. Either way the bounds are timestamps too.
-            if not time_grain:
+            if not already_parsed:
                 col = TimestampExpression(string_to_timestamp, col, type_=sa.DateTime())
-            literal = self._timestamp_sql_literal
-
-        l = []  # noqa: E741
-        if start_dttm:
-            l.append(
-                col
-                >= self.db_engine_spec.get_text_clause(literal(start_dttm, time_col))
-            )
-        if end_dttm:
-            l.append(
-                col < self.db_engine_spec.get_text_clause(literal(end_dttm, time_col))
-            )
-        if not l:
-            return None
-        return and_(True, *l)
+            return col, self._timestamp_sql_literal
+        return col, self.dttm_sql_literal
 
     def string_time_filter_template(self, time_col: "TableColumn") -> str | None:
         """
@@ -7632,7 +7898,7 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
                         df = run_query(sql)
                     # replace NaN with None to ensure it can be serialized to JSON
                     df = df.replace({np.nan: None})
-                    return df["column_values"].to_list()
+                    return self._as_displayed(target_col, df["column_values"].to_list())
             except Exception as ex:
                 # Both the connection checkout (e.g. a broken semantic-layer
                 # backend failing its on-connect metadata query) and the
@@ -7649,6 +7915,24 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
                 raise SupersetGenericDBErrorException(
                     message, level=ErrorLevel.WARNING
                 ) from ex
+
+    def _as_displayed(self, column: "TableColumn", values: list[Any]) -> list[Any]:
+        """
+        Distinct values of ``column`` as a chart shows them.
+
+        A filter reads a picked timestamp in the dataset zone. Text and epoch values
+        are compared as they are stored, so they are returned as they are stored.
+        """
+        zone = self.temporal_semantics.zone
+        if zone is None or not column.is_dttm or self._has_no_time_of_day(column):
+            return values
+        # An hour that happens twice shows the same local time for two instants.
+        return list(
+            dict.fromkeys(
+                utc_to_local(value, zone) if isinstance(value, datetime) else value
+                for value in values
+            )
+        )
 
     def validate_expression(
         self,
@@ -8674,8 +8958,57 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
                     and offset_column.is_dttm
                     and op in _DISPLAYED_BUCKET_OPERATORS
                 )
-                if displayed_bucket_shifted and offset_column is not None:
-                    self._refuse_local_bucket_filter(offset_column)
+                offset_hours, offset_zone = self._displayed_bucket_inversion(
+                    shifted=displayed_bucket_shifted,
+                    engine_shifts_in_sql=db_engine_spec.supports_temporal_column_shift,
+                    date_column=self._has_no_time_of_day(offset_column),
+                )
+                if (
+                    not filter_grain
+                    and op in _DISPLAYED_BUCKET_OPERATORS
+                    and self.temporal_semantics.zone is not None
+                    and col_obj is not None
+                    and col_obj.is_dttm
+                    and not self._has_no_time_of_day(col_obj)
+                ):
+                    # Row-level results show this column in the dataset zone, so a
+                    # naive value picked there is local.
+                    offset_zone = self.temporal_semantics.zone_name
+                # A zone-bucketed label is a RANGE of the bare column, not an
+                # equality with one instant: see `_grain_bucket_range_clause`.
+                bucket_time_col = col_obj
+                if bucket_time_col is None and adhoc_filter_column is not None:
+                    bucket_time_col = columns_by_name.get(
+                        adhoc_filter_column.get("sqlExpression") or ""
+                    )
+                bucket_width = grain_bucket_width(filter_grain, db_engine_spec.engine)
+                if (
+                    displayed_bucket_shifted
+                    and offset_zone is not None
+                    and self.temporal_semantics.sql_bucketing
+                    and bucket_time_col is not None
+                    and bucket_time_col.is_dttm
+                    and bucket_width is not None
+                    # Labels its buckets with their last day, not their first.
+                    and filter_grain not in _WEEK_ENDING_GRAINS
+                    and literal_filter is False
+                    and (
+                        bucket_range := self._grain_bucket_range_clause(
+                            time_col=bucket_time_col,
+                            op=op,
+                            val=val,
+                            width=bucket_width,
+                            template_processor=template_processor,
+                        )
+                    )
+                    is not None
+                ):
+                    target_clause_list.append(bucket_range)
+                    continue
+                buckets_are_local = (
+                    displayed_bucket_shifted
+                    and self._sql_buckets_are_local(offset_column)
+                )
                 eq = (
                     val
                     if literal_filter
@@ -8683,38 +9016,16 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
                         values=val,
                         operator=op,
                         target_generic_type=target_generic_type,
-                        target_native_type=col_type,
+                        # A bucket made in the zone is a naive local timestamp, so
+                        # the label is compared as it is.
+                        target_native_type=(
+                            "TIMESTAMP" if buckets_are_local else col_type
+                        ),
                         is_list_target=is_list_target,
                         db_engine_spec=db_engine_spec,
                         db_extra=self.db_extra,
-                        # Engines without SQL shifts group raw timestamps, then add
-                        # Hours offset in pandas. Invert that display-only shift on
-                        # each selected bucket, not on the underlying column.
-                        temporal_offset_hours=(
-                            (self.offset or 0)
-                            if displayed_bucket_shifted
-                            # A resolved zone replaces the Hours offset.
-                            and self.temporal_semantics.zone is None
-                            # A SQL-shifted grouping already matches the label.
-                            and not db_engine_spec.supports_temporal_column_shift
-                            # pandas skips the offset only for a valid timezone.
-                            and not self._has_valid_dataset_timezone()
-                            else 0
-                        ),
-                        # A valid timezone moves grouped UTC labels to local wall
-                        # time in pandas, whatever the engine's SQL-shift support.
-                        # A DATE column has no time of day for the zone to move.
-                        temporal_timezone=(
-                            self.get_dataset_timezone()
-                            if displayed_bucket_shifted
-                            and self._has_valid_dataset_timezone()
-                            and not is_date_column_type(
-                                db_engine_spec,
-                                offset_column.type if offset_column else None,
-                                db_extra=self.db_extra,
-                            )
-                            else None
-                        ),
+                        temporal_offset_hours=offset_hours,
+                        temporal_timezone=None if buckets_are_local else offset_zone,
                     )
                 )
                 if op in {
@@ -9189,8 +9500,21 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
                             # both bounds by one bucket is never narrower than
                             # the real predicate. A grain whose SQL an operator
                             # supplied has no width we know, and still skips.
-                            widen_by = grain_bucket_width(
-                                flt_grain, db_engine_spec.engine
+                            #
+                            # A local day can be 25 hours long, so no fixed width
+                            # is safe while a zone converts: such a filter is not
+                            # mirrored either.
+                            zone_converts = (
+                                self.temporal_semantics.sql_bucketing
+                                and self.temporal_semantics.zone is not None
+                                and not self.temporal_semantics.needs_no_conversion
+                            )
+                            widen_by = (
+                                None
+                                if zone_converts
+                                else grain_bucket_width(
+                                    flt_grain, db_engine_spec.engine
+                                )
                             )
                             if not flt_grain or widen_by is not None:
                                 # Both sinks, with the *same* bounds. These come

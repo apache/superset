@@ -32,6 +32,7 @@ from superset import event_logger, is_feature_enabled, security_manager
 from superset.commands.datasource.list import GetCombinedDatasourceListCommand
 from superset.commands.exceptions import CommandException
 from superset.common.chart_data import ChartDataResultFormat
+from superset.common.query_context_processor import temporal_cache_parts
 from superset.common.tabular_query import (
     build_query_dict,
     execute_tabular_query,
@@ -232,6 +233,11 @@ def get_cached_column_values(
             "denorm": denormalize_column,
             "elements": array_elements,
             "q": search,
+            **(
+                {"time_zone": zone}
+                if (zone := temporal_cache_parts(datasource))
+                else {}
+            ),
             **(
                 {
                     "time_window": [
