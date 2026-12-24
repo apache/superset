@@ -16,15 +16,18 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import { GenericDataType } from "@apache-superset/core/common";
-import tablePdfFromData from "./tablePdfFromData";
-import buildTablePdf, { PDF_MAX_PAGES, buildTablePdfWithin } from "./tableToPdf";
+import { GenericDataType } from '@apache-superset/core/common';
+import tablePdfFromData from './tablePdfFromData';
+import buildTablePdf, {
+  PDF_MAX_PAGES,
+  buildTablePdfWithin,
+} from './tableToPdf';
 
-test("formats, hides, strips links and replaces undrawable characters", () => {
+test('formats, hides, strips links and replaces undrawable characters', () => {
   const table = tablePdfFromData(
-    "T",
+    'T',
     {
-      colnames: ["id", "paid", "amount", "hidden", "name"],
+      colnames: ['id', 'paid', 'amount', 'hidden', 'name'],
       coltypes: [
         GenericDataType.String,
         GenericDataType.Temporal,
@@ -37,31 +40,31 @@ test("formats, hides, strips links and replaces undrawable characters", () => {
           id: '<a title="7" href="https://x/7">7</a>',
           paid: Date.UTC(2026, 11, 18),
           amount: 5,
-          hidden: "no",
-          name: "Zoë 王",
+          hidden: 'no',
+          name: 'Zoë 王',
         },
-        { id: "a<b", paid: null, amount: null, hidden: "no", name: "x" },
+        { id: 'a<b', paid: null, amount: null, hidden: 'no', name: 'x' },
       ],
     },
     {
       column_config: {
         hidden: { visible: false },
-        paid: { d3TimeFormat: "%m/%d/%Y" },
-        amount: { d3NumberFormat: ",.2f" },
+        paid: { d3TimeFormat: '%m/%d/%Y' },
+        amount: { d3NumberFormat: ',.2f' },
       },
     },
-    { verbose_map: { id: "Charge Id" } },
+    { verbose_map: { id: 'Charge Id' } },
   );
-  expect(table.headers).toEqual(["Charge Id", "paid", "amount", "name"]);
+  expect(table.headers).toEqual(['Charge Id', 'paid', 'amount', 'name']);
   expect(table.rows).toEqual([
-    ["7", "12/18/2026", "5.00", "Zoë ?"],
-    ["a<b", "N/A", "N/A", "x"],
+    ['7', '12/18/2026', '5.00', 'Zoë ?'],
+    ['a<b', 'N/A', 'N/A', 'x'],
   ]);
 });
 
-test("draws every row when the page limit is lifted", () => {
+test('draws every row when the page limit is lifted', () => {
   const rows = Array.from({ length: 1000 }, (_, i) => [`${i}`]);
-  const table = { title: "T", headers: ["n"], rows };
+  const table = { title: 'T', headers: ['n'], rows };
   expect(buildTablePdf(table).doc.getNumberOfPages()).toBe(PDF_MAX_PAGES);
   expect(buildTablePdf(table, Infinity).shownRows).toBe(1000);
 });
@@ -71,7 +74,9 @@ test('says on the page when the limit cut the rows', () => {
   const table = { title: 'T', headers: ['n'], rows };
   const { doc, shownRows } = buildTablePdf(table, 1, 100);
   expect(shownRows).toBeLessThan(100);
-  expect(doc.output()).toContain(`Limit reached: first ${shownRows} of 100 rows`);
+  expect(doc.output()).toContain(
+    `Limit reached: first ${shownRows} of 100 rows`,
+  );
 });
 
 test('cuts at the most generous of the three limits', () => {
@@ -79,8 +84,7 @@ test('cuts at the most generous of the three limits', () => {
   const table = { title: 'T', headers: ['n'], rows };
   const onePage = buildTablePdf(table, 1, 2000);
   const shown = (maxRows: number, maxPages: number, maxBytes: number) =>
-    buildTablePdfWithin(table, { maxRows, maxPages, maxBytes }, 2000)
-      .shownRows;
+    buildTablePdfWithin(table, { maxRows, maxPages, maxBytes }, 2000).shownRows;
   expect(shown(1, 1, 1)).toBe(onePage.shownRows);
   expect(shown(1500, 1, 1)).toBe(1500);
   expect(shown(1, 3, 1)).toBeGreaterThan(onePage.shownRows * 2);

@@ -266,10 +266,7 @@ export default function buildTablePdf(
   }
 
   if (footerLayouts.length > 0) {
-    if (
-      y + footerHeight > bodyBottom &&
-      doc.getNumberOfPages() < maxPages
-    ) {
+    if (y + footerHeight > bodyBottom && doc.getNumberOfPages() < maxPages) {
       startPage(false);
       y = topOfTable;
       drawRow(headerLayout, y, { header: true });

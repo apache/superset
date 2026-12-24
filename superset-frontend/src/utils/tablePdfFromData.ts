@@ -27,9 +27,9 @@ import {
   SMART_DATE_ID,
   TimeFormats,
   TimeGranularity,
-} from "@superset-ui/core";
-import { GenericDataType } from "@apache-superset/core/common";
-import type { PdfTable } from "./tableToPdf";
+} from '@superset-ui/core';
+import { GenericDataType } from '@apache-superset/core/common';
+import type { PdfTable } from './tableToPdf';
 
 export interface TableQueryResult {
   data: Record<string, unknown>[];
@@ -59,9 +59,9 @@ const stripTags = (text: string): string => {
   return stripped === text ? text : stripTags(stripped);
 };
 // outside what the built-in PDF fonts can draw (see tableToPdf)
-const UNDRAWABLE = /[^ -~\u00a0-ÿ–—‘’“”•…€]/g;
+const UNDRAWABLE = /[^ -~\u00A0-ÿ–—‘’“”•…€]/g;
 
-const drawable = (text: string) => text.replace(UNDRAWABLE, "?");
+const drawable = (text: string) => text.replace(UNDRAWABLE, '?');
 
 /**
  * Turns the rows of a table chart's query into the text the PDF draws, with
@@ -108,8 +108,7 @@ export default function tablePdfFromData(
     const plain = (value: unknown) => stripTags(String(value));
     if (type === GenericDataType.Temporal || config.d3TimeFormat) {
       const custom = config.d3TimeFormat || columnFormats[name];
-      const format =
-        custom || formData.table_timestamp_format || SMART_DATE_ID;
+      const format = custom || formData.table_timestamp_format || SMART_DATE_ID;
       let formatTime: (date: Date) => string;
       if (format !== SMART_DATE_ID) {
         formatTime = getTimeFormatter(format);
@@ -157,11 +156,11 @@ export default function tablePdfFromData(
     headers: columns.map(({ name }) =>
       drawable(settings[name]?.customColumnName || verboseMap[name] || name),
     ),
-    rows: data.map((row) =>
+    rows: data.map(row =>
       columns.map(({ name }, index) => {
         const value = row[name];
         return value === null || value === undefined
-          ? "N/A"
+          ? 'N/A'
           : drawable(formatters[index](value));
       }),
     ),

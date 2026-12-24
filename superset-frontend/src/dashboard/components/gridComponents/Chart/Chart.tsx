@@ -653,8 +653,7 @@ const Chart = (props: ChartProps) => {
     [boundActionCreators.addInfoToast, boundActionCreators.removeToast],
   );
 
-  const pdfRowLimit =
-    Number((formData as JsonObject).row_limit) || pdfMaxRows;
+  const pdfRowLimit = Number((formData as JsonObject).row_limit) || pdfMaxRows;
 
   const saveTablePDF = useCallback(
     async (blob: Blob, filename?: string) => {
@@ -662,25 +661,19 @@ const Chart = (props: ChartProps) => {
       const [result] = (JSON.parse(await blob.text()) as JsonObject)
         .result as TableQueryResult[];
       showPDFProgress(
-        t(
-          'Creating the PDF of %s rows…',
-          result.data.length.toLocaleString(),
-        ),
+        t('Creating the PDF of %s rows…', result.data.length.toLocaleString()),
       );
       // let the message paint before the PDF work takes over the page
       await new Promise(resolve => setTimeout(resolve, 50));
       // the totals row is already formatted on screen
-      const onScreen = document.querySelector(`.dashboard-chart-id-${props.id}`);
+      const onScreen = document.querySelector(
+        `.dashboard-chart-id-${props.id}`,
+      );
       const footerRows = onScreen
         ? extractPdfTable(onScreen as HTMLElement, title)?.table.footerRows
         : undefined;
       const table = {
-        ...tablePdfFromData(
-          title,
-          result,
-          formData as JsonObject,
-          datasource,
-        ),
+        ...tablePdfFromData(title, result, formData as JsonObject, datasource),
         footerRows,
       };
       // a paginated table's second query is the count of all its rows
@@ -921,27 +914,27 @@ const Chart = (props: ChartProps) => {
     [exportTable],
   );
 
-  const exportTablePDF = useCallback(async (
-    _sliceId?: number,
-    filename?: string,
-  ) => {
-    if (pdfProgressId.current) return; // already exporting
-    // a paginated table's second query is the count of all its rows
-    const total = (queriesResponse?.[1] as JsonObject)?.data?.[0]?.rowcount;
-    showPDFProgress(
-      total
-        ? t(
-            'Fetching %s rows for the PDF…',
-            Math.min(total, pdfRowLimit).toLocaleString(),
-          )
-        : t('Fetching rows for the PDF…'),
-    );
-    try {
-      await exportTable('pdf', false, false, filename);
-    } finally {
-      showPDFProgress();
-    }
-  }, [exportTable, showPDFProgress, queriesResponse, pdfRowLimit]);
+  const exportTablePDF = useCallback(
+    async (_sliceId?: number, filename?: string) => {
+      if (pdfProgressId.current) return; // already exporting
+      // a paginated table's second query is the count of all its rows
+      const total = (queriesResponse?.[1] as JsonObject)?.data?.[0]?.rowcount;
+      showPDFProgress(
+        total
+          ? t(
+              'Fetching %s rows for the PDF…',
+              Math.min(total, pdfRowLimit).toLocaleString(),
+            )
+          : t('Fetching rows for the PDF…'),
+      );
+      try {
+        await exportTable('pdf', false, false, filename);
+      } finally {
+        showPDFProgress();
+      }
+    },
+    [exportTable, showPDFProgress, queriesResponse, pdfRowLimit],
+  );
 
   const exportXLSX = useCallback(
     (_sliceId?: number, filename?: string) => {
