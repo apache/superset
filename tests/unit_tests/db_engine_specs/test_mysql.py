@@ -169,10 +169,13 @@ def test_convert_dttm(
     [
         ("mysql://user:password@host/db1?local_infile=1", True),
         ("mysql+mysqlconnector://user:password@host/db1?allow_local_infile=1", True),
+        ("mysql+pymysql://user:password@host/db1?local_infile=1", True),
         ("mysql://user:password@host/db1?local_infile=0", True),
         ("mysql+mysqlconnector://user:password@host/db1?allow_local_infile=0", True),
+        ("mysql+pymysql://user:password@host/db1?local_infile=0", True),
         ("mysql://user:password@host/db1", False),
         ("mysql+mysqlconnector://user:password@host/db1", False),
+        ("mysql+pymysql://user:password@host/db1", False),
     ],
 )
 def test_validate_database_uri(sqlalchemy_uri: str, error: bool) -> None:
@@ -194,6 +197,16 @@ def test_validate_database_uri(sqlalchemy_uri: str, error: bool) -> None:
             "mysql+mysqlconnector://user:password@host/db1",
             {"allow_local_infile": 1},
             {"allow_local_infile": 0},
+        ),
+        (
+            "mysql+pymysql://user:password@host/db1",
+            {"local_infile": 1},
+            {"local_infile": 0},
+        ),
+        (
+            "mysql+pymysql://user:password@host/db1",
+            {"param1": "some_value"},
+            {"local_infile": 0, "param1": "some_value"},
         ),
         ("mysql://user:password@host/db1", {"local_infile": -1}, {"local_infile": 0}),
         (
