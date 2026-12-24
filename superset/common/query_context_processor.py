@@ -27,7 +27,7 @@ from typing import Any, Callable, cast, ClassVar, Sequence, TYPE_CHECKING
 
 import pandas as pd
 import pyarrow as pa
-from flask import current_app
+from flask import current_app, g
 from flask_babel import gettext as _
 from jinja2.exceptions import TemplateError
 from pandas.api.types import infer_dtype
@@ -97,7 +97,7 @@ from superset.time_range_limits.policy import (
     TimeRangeLimitsUnavailableError,
 )
 from superset.time_range_limits.telemetry import limit_scope
-from superset.utils import csv, excel
+from superset.utils import csv, excel, json
 from superset.utils.cache import (
     default_data_cache_timeout,
     generate_cache_key,
@@ -1229,7 +1229,20 @@ class QueryContextProcessor:
         """
         if not query_obj or not query_obj.annotation_layers:
             return None
-        if (annotation_context := self._annotation_cache_context(query_obj)) is None:
+        # A chart-backed layer's access check publishes that chart's checked
+        # form data. The host query renders after this key is computed, so
+        # what the host published is put back, also when deriving a scope
+        # raises.
+        missing = object()
+        host_checked_form_data = getattr(g, "form_data_checked", missing)
+        try:
+            annotation_context = self._annotation_cache_context(query_obj)
+        finally:
+            if host_checked_form_data is missing:
+                g.pop("form_data_checked", None)
+            else:
+                g.form_data_checked = host_checked_form_data
+        if annotation_context is None:
             return None
         return self.query_cache_key(query_obj, annotation_context=annotation_context)
 

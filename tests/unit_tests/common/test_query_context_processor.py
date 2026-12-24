@@ -1084,6 +1084,108 @@ def test_annotation_cache_key_none_when_any_layer_scope_unresolved(
     query_obj.cache_key.assert_not_called()
 
 
+def _region_filter(region: str) -> QueryObjectFilterClause:
+    return {"col": "region", "op": "IN", "val": [region]}
+
+
+@pytest.mark.parametrize(
+    "source_error",
+    [None, SupersetSecurityException(MagicMock()), ValueError("boom")],
+    ids=["allowed", "denied", "scope unresolved"],
+)
+def test_annotation_cache_key_restores_host_checked_form_data(
+    app: Flask,
+    processor: QueryContextProcessor,
+    mock_annotation_chart: MagicMock,
+    source_error: Exception | None,
+) -> None:
+    """The source chart's access check publishes that chart's checked form
+    data. ``filter_values()`` in the host query, which renders after the
+    annotation key is computed, must still read the host chart's filters,
+    also when the source check raises after publishing."""
+    from flask import g
+
+    from superset.charts.data.form_data import set_checked_form_data
+    from superset.jinja_context import ExtraCache
+
+    host_query = QueryObject(filters=[_region_filter("EU")])
+    source_query = QueryObject(filters=[_region_filter("US")])
+    source_context = mock_annotation_chart.get_query_context.return_value
+    source_context.form_data = {}
+    source_context.queries = [source_query]
+    source_context.query_cache_key.return_value = "source-key"
+    processor._query_context.form_data = {}
+
+    def source_access_check() -> None:
+        # What ``QueryContextProcessor.raise_for_access`` ends with.
+        set_checked_form_data(source_context)
+        if source_error is not None:
+            raise source_error
+
+    source_context.raise_for_access.side_effect = source_access_check
+    query_obj = MagicMock()
+    query_obj.annotation_layers = [{"sourceType": "line", "name": "a", "value": 1}]
+
+    with (
+        app.test_request_context(json={"queries": [{"filters": host_query.filter}]}),
+        patch(
+            "superset.time_range_limits.enforcement.first_checked_query",
+            side_effect=lambda query_context: (
+                source_query if query_context is source_context else host_query
+            ),
+        ),
+        patch(
+            "superset.common.query_context_processor.security_manager",
+            new_callable=MagicMock,
+        ),
+        patch("superset.common.query_context_processor._prepare_annotation_source"),
+        patch("superset.common.query_context_processor.apply_request_dashboard"),
+        patch("superset.common.query_context_processor.request_dashboard"),
+        patch("superset.common.query_context_processor.prepare_query_object"),
+    ):
+        set_checked_form_data(processor._query_context)
+        assert ExtraCache().filter_values("region") == ["EU"]
+
+        processor.annotation_cache_key(query_obj)
+
+        source_context.raise_for_access.assert_called_once()
+        assert g.form_data_checked["filters"] == [_region_filter("EU")]
+        assert ExtraCache().filter_values("region") == ["EU"]
+
+
+def test_annotation_cache_key_leaves_checked_form_data_unset(
+    app: Flask, processor: QueryContextProcessor, mock_annotation_chart: MagicMock
+) -> None:
+    """With no checked form data published for the host, none is left behind
+    by the source chart's access check."""
+    from flask import g
+
+    source_context = mock_annotation_chart.get_query_context.return_value
+    source_context.queries = []
+
+    def source_access_check() -> None:
+        g.form_data_checked = {"filters": [_region_filter("US")]}
+
+    source_context.raise_for_access.side_effect = source_access_check
+    query_obj = MagicMock()
+    query_obj.annotation_layers = [{"sourceType": "line", "name": "a", "value": 1}]
+
+    with (
+        app.test_request_context(),
+        patch(
+            "superset.common.query_context_processor.security_manager",
+            new_callable=MagicMock,
+        ),
+        patch("superset.common.query_context_processor._prepare_annotation_source"),
+        patch("superset.common.query_context_processor.apply_request_dashboard"),
+        patch("superset.common.query_context_processor.request_dashboard"),
+    ):
+        processor.annotation_cache_key(query_obj)
+
+        source_context.raise_for_access.assert_called_once()
+        assert "form_data_checked" not in g
+
+
 def test_annotation_source_scope_uses_resolved_datasource_for_semantic_views(
     processor: QueryContextProcessor, mock_annotation_chart: MagicMock
 ) -> None:
