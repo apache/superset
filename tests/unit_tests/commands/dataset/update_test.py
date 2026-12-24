@@ -449,6 +449,7 @@ def _mock_virtual_dataset_update(
         database = mocker.MagicMock()
         database.id = database_id
         database.get_default_catalog.return_value = "catalog"
+        database.normalize_catalog.side_effect = lambda catalog: catalog
         database.allow_multi_catalog = allow_multi_catalog
         databases.append(database)
     current_database, other_database = databases
@@ -533,6 +534,23 @@ def test_update_dataset_metadata_edit_keeps_legacy_template_params(
 
     raise_for_access.assert_not_called()
     mock_dataset_dao.update.assert_called_once()
+
+
+def test_update_dataset_folds_default_catalog_spelling(
+    mocker: MockerFixture,
+) -> None:
+    """
+    A catalog that the connection knows as its default under another spelling
+    is normalized to the stored name instead of being refused as non-default.
+    """
+    mock_dataset_dao, database, _, _ = _mock_virtual_dataset_update(mocker)
+    database.normalize_catalog.side_effect = lambda catalog: catalog.lower()
+    mocker.patch("superset.commands.dataset.update.security_manager.raise_for_access")
+
+    UpdateDatasetCommand(1, {"catalog": "CATALOG"}).run()
+
+    attributes = mock_dataset_dao.update.call_args.kwargs["attributes"]
+    assert attributes["catalog"] == "catalog"
 
 
 def test_update_dataset_auth_check_drops_reserved_params(

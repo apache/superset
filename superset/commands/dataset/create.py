@@ -158,6 +158,8 @@ class CreateDatasetCommand(CreateMixin, BaseCommand):
         if database:
             if not catalog:
                 catalog = properties["catalog"] = database.get_default_catalog()
+            elif not database.allow_multi_catalog:
+                catalog = properties["catalog"] = database.normalize_catalog(catalog)
 
             if sql and (
                 location := derive_catalog_schema_from_sql(
