@@ -226,20 +226,20 @@
     "yargs": "^18.2.0"
   },
   "devDependencies": {
-    "@babel/cli": "^7.29.17",
+    "@babel/cli": "^7.29.20",
     "@babel/compat-data": "^7.29.17",
-    "@babel/core": "^7.29.17",
+    "@babel/core": "^7.29.20",
     "@babel/node": "^7.29.17",
     "@babel/plugin-syntax-dynamic-import": "^7.8.3",
     "@babel/plugin-transform-export-namespace-from": "^7.29.17",
     "@babel/plugin-transform-modules-commonjs": "^7.29.17",
-    "@babel/plugin-transform-runtime": "^7.29.17",
-    "@babel/preset-env": "^7.29.17",
+    "@babel/plugin-transform-runtime": "^7.29.20",
+    "@babel/preset-env": "^7.29.20",
     "@babel/preset-react": "^7.29.17",
     "@babel/preset-typescript": "^7.29.17",
     "@babel/register": "^7.29.17",
-    "@babel/runtime": "^7.29.17",
-    "@babel/runtime-corejs3": "^7.29.17",
+    "@babel/runtime": "^7.29.20",
+    "@babel/runtime-corejs3": "^7.29.20",
     "@babel/types": "^7.29.17",
     "@emotion/babel-plugin": "^11.13.5",
     "@emotion/jest": "^11.14.2",
@@ -278,7 +278,6 @@
     "babel-plugin-dynamic-import-node": "^2.3.3",
     "babel-plugin-jsx-remove-data-test-id": "^3.0.0",
     "baseline-browser-mapping": "^2.11.42",
-    "cheerio": "1.2.0",
     "cross-env": "^10.1.0",
     "css-loader": "^7.1.5",
     "fetch-mock": "^12.6.0",
@@ -351,9 +350,6 @@
     "@luma.gl/webgl": "~9.4.0",
     "@storybook/react-webpack5": {
       "webpack-dev-middleware": "^7.4.6"
-    },
-    "cheerio": {
-      "undici": "^7.30.2"
     },
     "core-js": "^3.38.1",
     "css-what": "^8.1.0",

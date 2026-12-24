@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import copy
 import dataclasses
+import logging
 from collections.abc import Callable, Container, Iterable
 from dataclasses import dataclass, field
 from enum import Enum
@@ -78,6 +79,8 @@ from superset.canvas.definition.validation import (
     pointer,
 )
 from superset.widgets.format_validation import control_value_errors
+
+logger = logging.getLogger(__name__)
 
 
 class FieldGroup(str, Enum):
@@ -240,6 +243,134 @@ def unreadable_semantic_views(view_ids: Iterable[int]) -> set[int]:
     return wanted - readable
 
 
+def unsupported_semantic_views(view_ids: Iterable[int]) -> dict[int, str]:
+    """
+    Those of ``view_ids`` whose semantic layer provider is not installed
+    here, with the provider's type. Such a view is listed and bound like any
+    other, then every query on it fails, so binding one is refused up front.
+    """
+    # pylint: disable=import-outside-toplevel
+    from superset import db
+    from superset.semantic_layers.models import SemanticView
+    from superset.semantic_layers.registry import registry
+
+    wanted = set(view_ids)
+    if not wanted:
+        return {}
+    return {
+        view.id: view.semantic_layer.type
+        for view in db.session.query(SemanticView).filter(SemanticView.id.in_(wanted))
+        if view.semantic_layer.type not in registry
+    }
+
+
+def installed_semantic_providers() -> list[str]:
+    """The semantic layer provider types installed here, by name."""
+    # pylint: disable=import-outside-toplevel
+    from superset.semantic_layers.registry import registry
+
+    return sorted(registry)
+
+
+def unsupported_bindings(props: dict[str, Any]) -> dict[tuple[str, ...], str]:
+    """
+    For each semantic view ``props`` binds whose provider is not installed,
+    the path that names it and a message saying which providers are.
+    """
+    bound = bound_sources(props)
+    view_ids = {source.id for source in bound if source.type == SEMANTIC_VIEW}
+    unsupported = unsupported_semantic_views(view_ids)
+    if not unsupported:
+        return {}
+    installed = ", ".join(installed_semantic_providers()) or "none"
+    return {
+        bound[Source(SEMANTIC_VIEW, view_id)]: (
+            f"semantic view {view_id} uses the {provider!r} provider, which is "
+            f"not installed here; installed providers: {installed}"
+        )
+        for view_id, provider in unsupported.items()
+    }
+
+
+def current_selection_version(view_id: int) -> str | None:
+    """
+    The selection version a versioned semantic view takes now, when the
+    current user can read it; ``None`` for an unversioned, unreadable or
+    missing view, and for every view while semantic layers are disabled.
+    """
+    # pylint: disable=import-outside-toplevel
+    from superset import db
+    from superset.semantic_layers.access import is_semantic_layers_enabled
+    from superset.semantic_layers.models import SemanticView
+
+    if not is_semantic_layers_enabled():
+        return None
+    view = db.session.get(SemanticView, view_id)
+    if view is None:
+        return None
+    try:
+        view.raise_for_access()
+        version = view.implementation.selection_identity_version
+    except Exception:  # pylint: disable=broad-except
+        # Unreadable, or its provider is gone or failing: the query will say.
+        logger.info("Not reading the selection version of semantic view %s", view_id)
+        return None
+    return version if isinstance(version, str) else None
+
+
+def _selected_members(source: dict[str, Any]) -> dict[str, Any]:
+    """What a binding or a filter picks from its view, which its selection
+    version vouches for: a binding's metrics, dimensions, filters and sorting,
+    or a filter's column."""
+    return {
+        key: source.get(key)
+        for key in ("metrics", "dimensions", "filters", "orderBy", "column")
+    }
+
+
+def with_selection_versions(
+    props: dict[str, Any], previous: dict[str, Any] | None = None
+) -> dict[str, Any]:
+    """
+    ``props`` with each versioned semantic view it binds without a selection
+    version stamped with a version. A versioned view refuses a query without
+    the version its members were selected under, so a new binding written
+    without one, by hand or by an agent, runs as one written with the version
+    ``list_metrics`` returned. A version that is set is kept: it says which
+    members the binding meant, which the host can't know better. So is the one
+    ``previous`` held for the same view: a write that omits it must not mark
+    a binding made under an older version as current. For the same reason a
+    binding ``previous`` held for the same view without a version takes the
+    current one only when the write picks its members again, never on a
+    retitle.
+    """
+    stamped = dict(props)
+    for key in (None, "dataBinding"):
+        source = stamped if key is None else stamped.get(key)
+        if not isinstance(source, dict):
+            continue
+        view_id = source.get("semanticViewId")
+        if not isinstance(view_id, int) or isinstance(view_id, bool):
+            continue
+        if source.get("semanticSelectionVersion") is not None:
+            continue
+        before = previous if key is None else (previous or {}).get(key)
+        if isinstance(before, dict) and before.get("semanticViewId") == view_id:
+            version = before.get("semanticSelectionVersion")
+            picked = _selected_members(source) != _selected_members(before)
+        else:
+            version, picked = None, True
+        if version is None and picked:
+            version = current_selection_version(view_id)
+        if version is None:
+            continue
+        if key is None:
+            stamped["semanticSelectionVersion"] = version
+        else:
+            stamped[key] = {**source, "semanticSelectionVersion": version}
+    return stamped
+
+
 def newly_unreadable(
     props: dict[str, Any], previous: dict[str, Any] | None
 ) -> dict[Source, tuple[str, ...]]:
@@ -253,9 +384,7 @@ def newly_unreadable(
     bound doesn't need access to its dataset.
     """
     bound = bound_sources(props)
-    if not bound or (
-        previous is not None and _without_title(props) == _without_title(previous)
-    ):
+    if not bound or retitled_only(props, previous):
         return {}
     ids = {
         source_type: {source.id for source in bound if source.type == source_type}
@@ -273,6 +402,11 @@ def newly_unreadable(
 
 def _without_title(props: dict[str, Any]) -> dict[str, Any]:
     return {key: value for key, value in props.items() if key != "title"}
+
+
+def retitled_only(props: dict[str, Any], previous: dict[str, Any] | None) -> bool:
+    """Whether ``props`` differs from ``previous`` in its title alone."""
+    return previous is not None and _without_title(props) == _without_title(previous)
 
 
 class WidgetContentError(ValueError):
@@ -347,7 +481,17 @@ def entity_props(
                 for source, path in denied.items()
             },
         )
-    return upgraded, widget.schema_version
+    if not retitled_only(upgraded, previous) and (
+        unsupported := unsupported_bindings(upgraded)
+    ):
+        raise WidgetContentError(
+            "props",
+            {
+                pointer("props", *path): [message]
+                for path, message in unsupported.items()
+            },
+        )
+    return with_selection_versions(upgraded, previous), widget.schema_version
 
 
 def overlapping(earlier: Iterable[Touch], later: Iterable[Touch]) -> set[str]:
@@ -625,7 +769,7 @@ class _Applier:
         )
         props = current_props(widget, op.props, op.schema_version, previous)
         self.check_bindings(props, previous)
-        node["props"] = props
+        node["props"] = with_selection_versions(props, previous)
         node["schemaVersion"] = widget.schema_version
         return AppliedOperation(logged, [Touch(op.id, FieldGroup.PROPS)])
 
@@ -645,7 +789,9 @@ class _Applier:
         props = current_props(widget, op.props, op.schema_version, previous)
         self.check_bindings(props, previous)
         self.pending[widget_id] = dataclasses.replace(
-            stored, props=props, schema_version=widget.schema_version
+            stored,
+            props=with_selection_versions(props, previous),
+            schema_version=widget.schema_version,
         )
         return AppliedOperation(
             {**logged, "widgetId": widget_id},
@@ -790,6 +936,7 @@ class _Applier:
                 raise ValueError(f"unknown widget {op.widget_type!r}")
             props = current_props(widget, op.props or {}, op.schema_version)
             self.check_bindings(props, None)
+            props = with_selection_versions(props)
             title = props.get("title")
             name = title if isinstance(title, str) and title.strip() else widget.name
             node: dict[str, Any]
@@ -842,6 +989,10 @@ class _Applier:
             raise ValueError(
                 f"unknown {min(denied).label}, or no access to it",
             )
+        if retitled_only(props, previous):
+            return
+        if unsupported := unsupported_bindings(props):
+            raise ValueError(min(unsupported.values()))
 
     def widget_of(self, node_id: str) -> tuple[str, StoredWidget]:
         widget_id = self.node(node_id)["widgetId"]
