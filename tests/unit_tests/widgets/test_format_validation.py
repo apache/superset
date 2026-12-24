@@ -517,6 +517,33 @@ def test_extension_overrides_with_the_older_signature_keep_working() -> None:
     assert calls == [{"values": props}, {"previous_values": previous}]
 
 
+@pytest.mark.parametrize("widget_type", ["chart", "filter.time_range"])
+def test_builtin_overrides_forward_previous_values(
+    mocker: MockerFixture, widget_type: str
+) -> None:
+    """Built-in overrides keep the base signature, so saved props reach it."""
+    from superset_core.widgets.base import Widget
+
+    from superset.widgets.format_validation import control_value_errors
+
+    calls: list[dict[str, Any]] = []
+    error = {"loc": [], "message": "from the base"}
+
+    def base(
+        cls: type[Widget], control_values: dict[str, Any] | None, **kwargs: Any
+    ) -> list[dict[str, Any]]:
+        calls.append(kwargs)
+        return [error]
+
+    mocker.patch.object(Widget, "validate_control_values", classmethod(base))
+    previous = {"title": "Saved"}
+
+    errors = control_value_errors(registry[widget_type], {"title": "New"}, previous)
+
+    assert errors == [error]
+    assert calls == [{"previous_values": previous}]
+
+
 def test_an_unchanged_template_that_moved_is_still_grandfathered() -> None:
     """Inserting a series shifts saved templates without changing them."""
     legacy = '{{formatDate value "MMM YYYY"}}'

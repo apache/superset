@@ -330,7 +330,10 @@ class Chart(Widget):
 
     @classmethod
     def validate_control_values(
-        cls, control_values: dict[str, Any] | None
+        cls,
+        control_values: dict[str, Any] | None,
+        *,
+        previous_values: dict[str, Any] | None = None,
     ) -> list[dict[str, Any]]:
         """
         The schema's errors, plus one for a chart that does not exist or the
@@ -338,7 +341,9 @@ class Chart(Widget):
         dataset is, so a canvas never places a chart its author may not see;
         a missing chart and a forbidden one read the same.
         """
-        errors = super().validate_control_values(control_values)
+        errors = super().validate_control_values(
+            control_values, previous_values=previous_values
+        )
         if errors or not control_values:
             return errors
         if readable_chart(control_values.get("chartId")) is None:
@@ -575,7 +580,10 @@ class FilterTimeRange(Widget):
 
     @classmethod
     def validate_control_values(
-        cls, control_values: dict[str, Any] | None
+        cls,
+        control_values: dict[str, Any] | None,
+        *,
+        previous_values: dict[str, Any] | None = None,
     ) -> list[dict[str, Any]]:
         """
         The schema's errors, plus one for a dataset without its column or a
@@ -586,7 +594,9 @@ class FilterTimeRange(Widget):
         field's Python name (``dataset_id``) is refused rather than accepted
         and stored where the renderer would not see it.
         """
-        errors = super().validate_control_values(control_values)
+        errors = super().validate_control_values(
+            control_values, previous_values=previous_values
+        )
         if errors or not control_values:
             return errors
         fields = cls.controls_class.model_fields
