@@ -22,7 +22,7 @@ from collections.abc import Iterator
 from contextlib import nullcontext
 from types import SimpleNamespace
 from typing import Any
-from unittest.mock import MagicMock, Mock, patch
+from unittest.mock import AsyncMock, MagicMock, Mock, patch
 
 import pytest
 from fastmcp import Client
@@ -274,14 +274,18 @@ async def test_permalink_datasource_falls_back_to_stored_ids(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("identifier", [None, 0, ""])
 async def test_permalink_of_saved_chart_queries_permalink_state(
-    app: Any, mcp_server: Any, mock_auth: Any, spies: _Spies
+    app: Any,
+    mcp_server: Any,
+    mock_auth: Any,
+    spies: _Spies,
+    identifier: int | str | None,
 ) -> None:
-    """Without identifier, the saved chart is found from the permalink and the
-    permalink's state, not the saved params, is queried."""
+    """A missing or empty identifier must not skip the permalink's saved chart."""
     permalink = _permalink(chart_id=12, all_columns=["from_permalink"])
     with patch(_COMMAND, _command_returning(permalink)):
-        data = await _call(mcp_server, permalink_key="abc123")
+        data = await _call(mcp_server, permalink_key="abc123", identifier=identifier)
 
     assert "error" not in data
     assert spies.chart_lookups == [12]
@@ -290,6 +294,58 @@ async def test_permalink_of_saved_chart_queries_permalink_state(
     assert not any("cached form_data" in insight for insight in data["insights"])
     assert spies.built_form_data[0]["all_columns"] == ["from_permalink"]
     assert "saved" not in spies.built_form_data[0]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("identifier", [None, 12])
+async def test_cache_miss_points_to_permalink_key(
+    app: Any, spies: _Spies, identifier: int | None
+) -> None:
+    """A cache miss explains Explore links even when the saved chart is used."""
+    ctx = AsyncMock()
+    request = GetChartDataRequest(identifier=identifier, form_data_key="abc123")
+    result = await get_chart_data_module.execute_chart_data(request, ctx)
+
+    assert spies.cache_reads == ["abc123"]
+    if identifier is None:
+        assert result.error_type == "NotFound"
+        assert "permalink_key" in result.error
+    else:
+        assert any(
+            "permalink_key" in call.args[0] for call in ctx.warning.await_args_list
+        )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("source", ["permalink_key", "form_data_key"])
+@pytest.mark.parametrize("output_format", ["json", "csv", "excel"])
+async def test_saved_chart_reports_explore_visualization_type(
+    app: Any,
+    mcp_server: Any,
+    mock_auth: Any,
+    spies: _Spies,
+    source: str,
+    output_format: str,
+) -> None:
+    """Switching a saved table to a pie in Explore also changes export metadata."""
+    permalink = _permalink(chart_id=12, viz_type="pie")
+    with (
+        patch(_COMMAND, _command_returning(permalink)),
+        patch.object(
+            get_chart_data_module,
+            "get_cached_form_data",
+            return_value=json.dumps(permalink["state"]["formData"]),
+        ),
+    ):
+        data = await _call(
+            mcp_server, identifier=12, format=output_format, **{source: "abc123"}
+        )
+
+    assert data["chart_type"] == "pie"
+    if output_format == "json":
+        assert "Chart 'Saved' (pie)" in data["summary"]
+    else:
+        assert data["format"] == output_format
 
 
 @pytest.mark.asyncio

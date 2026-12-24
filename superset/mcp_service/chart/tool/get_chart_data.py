@@ -1102,6 +1102,9 @@ async def _get_chart_data(  # noqa: C901
             if using_unsaved_state:
                 # Cached state may query another dataset than the saved chart.
                 display_labels = {}
+                # JSON uses the local type; CSV and Excel read the chart snapshot.
+                chart_viz_type = form_data.get("viz_type") or chart_viz_type
+                chart_facts = chart_facts._replace(viz_type=chart_viz_type)
             else:
                 form_data["viz_type"] = chart_viz_type or form_data.get("viz_type")
             query_datasource_id = chart_datasource_id

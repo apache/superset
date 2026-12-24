@@ -108,6 +108,7 @@ def permalink_chart_id(permalink: ExplorePermalinkValue) -> int | None:
 
 
 def permalink_form_data(permalink: ExplorePermalinkValue) -> dict[str, Any]:
+    """Copy the captured form data so query overrides leave the permalink intact."""
     state = permalink.get("state")
     form_data = state.get("formData") if isinstance(state, dict) else None
     return dict(form_data) if isinstance(form_data, dict) else {}
