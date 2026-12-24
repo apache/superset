@@ -226,6 +226,7 @@ def _formatting_only(value: Any) -> bool:
         "colorPositiveNegative",
         "d3SmallNumberFormat",
         "displayTypeIcon",
+        "urlTemplate",
     }
     return all(
         isinstance(settings, dict) and set(settings) <= allowed
