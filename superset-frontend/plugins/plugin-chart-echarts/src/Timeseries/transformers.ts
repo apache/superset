@@ -1041,8 +1041,7 @@ export function transformAverageLine(
       label: {
         show: label.show,
         // inside a vertical line the text would be rotated and cover the bars
-        position:
-          isHorizontal || label.isBesidePlot ? 'end' : 'insideEndTop',
+        position: isHorizontal || label.isBesidePlot ? 'end' : 'insideEndTop',
         color: theme.colorText,
         fontSize: theme.fontSizeSM,
         backgroundColor: theme.colorBgContainer,

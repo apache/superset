@@ -1829,22 +1829,26 @@ export default function transformProps(
   const average = getBarsAverage(averagedBars, isHorizontal);
   // a logarithmic axis has no position for zero or negative values
   const hasAverageLine = average !== undefined && !(logAxis && average <= 0);
+  // small charts draw the line without its label, so it needs no room there
+  const isAverageLabelVisible =
+    hasAverageLine && height > TIMESERIES_CONSTANTS.compactChartHeight;
   // beside the plot the label does not cover the value of the last bar
   const isAverageLabelBesidePlot =
-    hasAverageLine &&
-    Boolean(showValue) &&
-    !isHorizontal &&
-    height > TIMESERIES_CONSTANTS.compactChartHeight;
+    isAverageLabelVisible && Boolean(showValue) && !isHorizontal;
   let averageLabelLines: string[] = [];
   if (hasAverageLine) {
     const averageFormatter = forcePercentFormatter
       ? percentFormatter
-      : (getCustomFormatter(customFormatters, metrics) ?? defaultFormatter);
+      : (rawSeries
+          .map(({ name }) => getComparisonFormatter(String(name)))
+          .find(Boolean) ??
+        getCustomFormatter(customFormatters, metrics) ??
+        defaultFormatter);
     averageLabelLines = [`${t('Average')}:`, averageFormatter(average)];
     series.push(
       transformAverageLine(average, isHorizontal, theme, {
         text: averageLabelLines.join(isAverageLabelBesidePlot ? '\n' : ' '),
-        show: height > TIMESERIES_CONSTANTS.compactChartHeight,
+        show: isAverageLabelVisible,
         isBesidePlot: isAverageLabelBesidePlot,
       }),
     );
@@ -2537,7 +2541,7 @@ export default function transformProps(
     // Increase right padding for horizontal bar charts to ensure value and average labels are visible
     if (
       seriesType === EchartsTimeseriesSeriesType.Bar &&
-      (showValue || hasAverageLine)
+      (showValue || isAverageLabelVisible)
     ) {
       padding.right = Math.max(
         padding.right || 0,

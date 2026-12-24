@@ -1624,3 +1624,39 @@ test('average label uses the currency format of the metric', () => {
 
   expect(label.formatter).toBe('Average: $ 300.00');
 });
+
+test.each([
+  ['percentage', 'Average: 15.00%'],
+  ['ratio', 'Average: 0.15'],
+])('average label of a %s comparison has no currency', (type, expected) => {
+  const { label } = getAverageLine(
+    [{ month: 'Jan', '1 year ago, East': 0.1, '1 year ago, West': 0.2 }],
+    {
+      groupby: ['region'],
+      time_compare: ['1 year ago'],
+      comparison_type: type,
+      yAxisFormat: '$,.2f',
+    },
+    {
+      labelMap: {
+        '1 year ago, East': ['1 year ago', 'East'],
+        '1 year ago, West': ['1 year ago', 'West'],
+      },
+    },
+  );
+
+  expect(label.formatter).toBe(expected);
+});
+
+test('a hidden average label takes no room from horizontal bars', () => {
+  const getRight = (showAverageLine: boolean) => {
+    const { grid } = getAverageOptions(
+      salesByMonth,
+      { orientation: OrientationType.Horizontal, showAverageLine },
+      { height: 100 },
+    );
+    return Number((grid as GridComponentOption).right);
+  };
+
+  expect(getRight(true)).toBe(getRight(false));
+});
