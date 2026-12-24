@@ -43,6 +43,7 @@ from superset.commands.exceptions import (
 )
 from superset.commands.importers.exceptions import IncorrectVersionError
 from superset.commands.importers.v1.data_loads import deferred_data_loads
+from superset.commands.importers.v1.import_warnings import collect_import_warnings
 from superset.commands.importers.v1.utils import (
     get_resource_mappings_batched,
     import_tag,
@@ -366,7 +367,7 @@ class ImportAssetsCommand(BaseCommand):
     @transaction(on_error=_on_import_error)
     def run(self) -> None:
         self.validate()
-        with deferred_data_loads():
+        with collect_import_warnings(self.warnings), deferred_data_loads():
             self._import(
                 self._configs,
                 self.sparse,

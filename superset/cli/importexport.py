@@ -137,10 +137,14 @@ ignore_unknown_fields_option = click.option(
 
 
 def _echo_import_warnings(warnings: list[str]) -> None:
-    """Print the fields an import skipped because they were not recognised."""
+    """Print the fields an import skipped, and other warnings it returned."""
     if not warnings:
         return
-    click.secho("Skipped fields not recognised by this Superset version:", fg="yellow")
+    click.secho(
+        "Imported with warnings. Fields listed by file name were not recognised by "
+        "this Superset version and were skipped:",
+        fg="yellow",
+    )
     for warning in warnings:
         click.echo(f"  {warning}")
 

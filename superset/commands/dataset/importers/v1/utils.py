@@ -64,6 +64,7 @@ from superset.commands.exceptions import (
 )
 from superset.commands.importers.exceptions import IncorrectFormatError
 from superset.commands.importers.v1.data_loads import defer_data_load
+from superset.commands.importers.v1.import_warnings import add_import_warning
 from superset.commands.importers.v1.utils import (
     find_existing_by_import_identity,
     find_existing_for_import,
@@ -79,7 +80,9 @@ from superset.connectors.sqla.partition_mapping import (
 from superset.constants import SKIP_VISIBILITY_FILTER_CLASSES
 from superset.daos.dataset import DatasetDAO, find_invalid_date_format_column
 from superset.daos.security import RLSDAO
+from superset.datasets.schemas import submitted_timezone
 from superset.exceptions import SupersetParseError, SupersetSecurityException
+from superset.extensions import feature_flag_manager
 from superset.models.core import Database
 from superset.models.helpers import (
     ChildMultipleResultsFound,
@@ -91,6 +94,7 @@ from superset.sql.parse import Table
 from superset.utils import json
 from superset.utils.core import get_user, RowLevelSecurityFilterType
 from superset.utils.network import is_safe_host, is_safe_ip
+from superset.utils.temporal_semantics import FEATURE_FLAG, zone_needs_no_conversion
 
 logger = logging.getLogger(__name__)
 
@@ -164,6 +168,32 @@ CHUNKSIZE = 512
 VARCHAR = re.compile(r"VARCHAR\((\d+)\)", re.IGNORECASE)
 
 JSON_KEYS = {"params", "template_params", "extra"}
+
+
+def _clear_timezone_on_unsupported_engine(config: dict[str, Any]) -> None:
+    """
+    Clear the time zone, with a warning, when the target engine cannot use it.
+
+    A bundle is imported whole and may come from another database, so this does not
+    fail the import. With the feature flag off a zone still applies to labels and
+    time ranges on every engine, so it is kept.
+    """
+    if not (zone := submitted_timezone(config)) or zone_needs_no_conversion(zone):
+        return
+    if not feature_flag_manager.is_feature_enabled(FEATURE_FLAG):
+        return
+    database = db.session.query(Database).filter_by(id=config["database_id"]).first()
+    if database is None or database.db_engine_spec.supports_timezone_bucketing:
+        return
+    config["timezone"] = None
+    extra = config.get("extra")
+    if isinstance(extra, dict):
+        config["extra"] = {key: val for key, val in extra.items() if key != "timezone"}
+    add_import_warning(
+        f"Dataset {config.get('table_name')!r}: the time zone {zone!r} was "
+        f"cleared on import because the {database.db_engine_spec.engine_name} "
+        "engine does not support time zone bucketing."
+    )
 
 
 type_map = {
@@ -1160,6 +1190,7 @@ def _import_dataset(  # noqa: C901
 
     # TODO (betodealmeida): move this logic to import_from_dict
     config = config.copy()
+    _clear_timezone_on_unsupported_engine(config)
     for key in JSON_KEYS:
         if config.get(key) is not None:
             try:

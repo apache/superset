@@ -1971,8 +1971,14 @@ Oracle `DATE`. `DATETIME` and `TIMESTAMP` columns are not affected.
 
 ### Dataset time zones in SQL (opt-in)
 
-This change applies with the `DATASET_TIMEZONE_SQL_BUCKETING` feature flag off too:
+These changes apply with the `DATASET_TIMEZONE_SQL_BUCKETING` feature flag off too:
 
+- Datasets have a `timezone` field, in the API and in exports. The `"timezone"`
+  key in a dataset's extra settings still works while the field is empty. Either one
+  applies to time ranges and labels, also with the flag off, as the key already did.
+- A dataset with a time zone exports a `timezone` key. Earlier versions of Superset
+  reject that file with `Unknown field`. Remove the key from the YAML file to import
+  it there. Exports of datasets without a time zone do not change.
 - An unusable timezone name, such as `America`, no longer breaks the charts of a
   dataset. It is ignored, like any other unknown name.
 - Timezone names must match the IANA name exactly. `europe/berlin` and names under

@@ -15,7 +15,7 @@
 # specific language governing permissions and limitations
 # under the License.
 import re
-from typing import Any
+from typing import Any, TYPE_CHECKING
 from uuid import UUID
 
 from flask_babel import lazy_gettext as _
@@ -31,7 +31,7 @@ from marshmallow import (
 )
 from marshmallow.validate import Length, OneOf, Range, Regexp
 
-from superset import db, security_manager
+from superset import db, is_feature_enabled, security_manager
 from superset.connectors.sqla.partition_mapping import (
     MAX_TRANSFORM_LENGTH,
     PREVIEWABLE_OPERATORS,
@@ -54,6 +54,15 @@ from superset.utils.date_parser import get_since_until
 from superset.utils.dates import is_valid_python_date_format
 from superset.utils.number_format import is_valid_d3_format
 from superset.utils.schema import DiscardIsManagedExternallyMixin
+from superset.utils.temporal_semantics import (
+    FEATURE_FLAG,
+    parse_zone,
+    zone_needs_no_conversion,
+)
+
+if TYPE_CHECKING:
+    from superset.connectors.sqla.models import SqlaTable
+    from superset.models.core import Database
 
 get_delete_ids_schema = {
     "type": "array",
@@ -136,6 +145,128 @@ def get_default_time_filter(extra: Any) -> str | None:
             return None
     time_range = extra.get("default_time_filter") if isinstance(extra, dict) else None
     return time_range if isinstance(time_range, str) and time_range else None
+
+
+def get_extra_timezone(extra: Any) -> str | None:
+    """
+    The usable ``extra.timezone`` of a dataset's ``extra`` (JSON string or dict).
+
+    An unusable value is ignored, as it is when the dataset is queried.
+    """
+    if isinstance(extra, str):
+        try:
+            extra = json.loads(extra)
+        except ValueError:
+            return None
+    if not isinstance(extra, dict):
+        return None
+    zone = extra.get("timezone")
+    return zone if parse_zone(zone) is not None else None
+
+
+_MAX_ECHOED_ZONE = 80
+
+
+def _echo_zone(zone: Any) -> str:
+    """A rejected zone, bounded and without control characters."""
+    text = str(zone).encode("unicode_escape").decode("ascii", "backslashreplace")
+    return text if len(text) <= _MAX_ECHOED_ZONE else text[:_MAX_ECHOED_ZONE] + "..."
+
+
+def validate_timezone_value(zone: Any) -> None:
+    """Reject a time zone that is not a usable IANA zone."""
+    if zone is None or zone == "":
+        return
+    if parse_zone(zone) is None:
+        # `str`, because marshmallow reads a lazy string as a list of messages.
+        raise ValidationError(
+            str(_("Invalid time zone: %(zone)s", zone=_echo_zone(zone))),
+            field_name="timezone",
+        )
+
+
+def submitted_timezone(data: dict[str, Any]) -> str | None:
+    """
+    The zone a payload asks for. An empty ``timezone`` is a choice of no zone, while
+    a ``null`` or missing one leaves ``extra["timezone"]`` or the default in effect.
+    """
+    zone = data.get("timezone")
+    if isinstance(zone, str):
+        return zone.strip()
+    return get_extra_timezone(data.get("extra"))
+
+
+def resolve_updated_timezone(
+    dataset: "SqlaTable", properties: dict[str, Any]
+) -> str | None:
+    """
+    The dataset's own time zone after an update with ``properties``.
+
+    Clients send every field back, so an unchanged value is not an edit: an
+    empty column must not discard a zone kept in ``extra``, and a zone newly
+    added to ``extra`` must win over the unchanged column.
+    """
+    extra_zone = get_extra_timezone(properties.get("extra", dataset.extra))
+    column = properties.get("timezone", dataset.timezone)
+    extra_changed = extra_zone != get_extra_timezone(dataset.extra)
+    if column == dataset.timezone and extra_changed:
+        return extra_zone or column
+    if dataset.timezone and not column and not extra_changed:
+        # Clearing the zone must not bring back an older one left in ``extra``.
+        return column
+    return submitted_timezone({"timezone": column, "extra": {"timezone": extra_zone}})
+
+
+def store_updated_timezone(dataset: "SqlaTable", properties: dict[str, Any]) -> None:
+    """Keep the zone in one place in ``properties`` once it is set or cleared."""
+    if "timezone" not in properties and "extra" not in properties:
+        return
+    zone = resolve_updated_timezone(dataset, properties)
+    if properties.get("timezone") is None and dataset.timezone is None:
+        # The zone, if any, lives in ``extra`` and nobody moved it.
+        properties.pop("timezone", None)
+        return
+    properties["timezone"] = zone
+    extra = properties.get("extra", dataset.extra) or {}
+    if not isinstance(extra, dict):
+        try:
+            extra = json.loads(extra)
+        except ValueError:
+            return
+    if isinstance(extra, dict) and "timezone" in extra:
+        rest = {key: value for key, value in extra.items() if key != "timezone"}
+        properties["extra"] = json.dumps(rest)
+
+
+def validate_timezone_engine(zone: str | None, database: "Database | None") -> None:
+    """
+    Reject a time zone on a database that cannot bucket in it.
+
+    With the feature flag off a zone applies to labels and time ranges on every
+    engine, so nothing is rejected.
+    """
+    if (
+        not zone
+        or database is None
+        or database.db_engine_spec.supports_timezone_bucketing
+        or not is_feature_enabled(FEATURE_FLAG)
+        # UTC needs no conversion. It opts a dataset out of a deployment default.
+        or zone_needs_no_conversion(zone)
+    ):
+        return
+    spec = database.db_engine_spec
+    raise ValidationError(
+        # `str`, because marshmallow reads a lazy string as a list of messages.
+        str(
+            _(
+                "The %(engine)s engine does not support dataset time zones, so "
+                "the time zone cannot be saved for this dataset. Remove the "
+                "time zone or use a supported database.",
+                engine=spec.engine_name or spec.engine,
+            )
+        ),
+        field_name="timezone",
+    )
 
 
 def validate_default_time_filter(time_range: str) -> None:
@@ -346,6 +477,19 @@ class DatasetPostSchema(Schema):
     partition_mapped_column = fields.String(allow_none=True, validate=Length(0, 250))
     template_params = fields.String(allow_none=True)
     uuid = fields.UUID(allow_none=True)
+    timezone = fields.String(
+        allow_none=True,
+        validate=Length(0, 255),
+        metadata={
+            "description": "IANA time zone the dataset is bucketed and filtered in. "
+            "An empty string clears it."
+        },
+    )
+
+    @validates_schema
+    def validate_dataset_timezone(self, data: dict[str, Any], **kwargs: Any) -> None:
+        """Reject a time zone that is not usable."""
+        validate_timezone_value(data.get("timezone"))
 
 
 class DatasetPutSchema(DiscardIsManagedExternallyMixin, Schema):
@@ -375,6 +519,19 @@ class DatasetPutSchema(DiscardIsManagedExternallyMixin, Schema):
     extra = fields.String(allow_none=True)
     external_url = fields.String(allow_none=True)
     uuid = fields.UUID(allow_none=True)
+    timezone = fields.String(
+        allow_none=True,
+        validate=Length(0, 255),
+        metadata={
+            "description": "IANA time zone the dataset is bucketed and filtered in. "
+            "An empty string clears it."
+        },
+    )
+
+    @validates_schema
+    def validate_dataset_timezone(self, data: dict[str, Any], **kwargs: Any) -> None:
+        """Reject a time zone that is not usable."""
+        validate_timezone_value(data.get("timezone"))
 
     def handle_error(
         self,
@@ -590,6 +747,12 @@ class ImportV1DatasetSchema(Schema):
         if "template_params" in data and data["template_params"] == "":
             data["template_params"] = None
 
+        # Older bundles carry the time zone in ``extra``.
+        extra = data.get("extra")
+        if data.get("timezone") is None and (zone := get_extra_timezone(extra)):
+            data["timezone"] = zone
+            extra.pop("timezone")
+
         return data
 
     @validates_schema
@@ -601,6 +764,11 @@ class ImportV1DatasetSchema(Schema):
         """
         if time_range := get_default_time_filter(data.get("extra")):
             validate_default_time_filter(time_range)
+
+    @validates_schema
+    def validate_dataset_timezone(self, data: dict[str, Any], **kwargs: Any) -> None:
+        """Reject a time zone that is not usable."""
+        validate_timezone_value(data.get("timezone"))
 
     @validates_schema
     def validate_unique_child_uuids(self, data: dict[str, Any], **kwargs: Any) -> None:
@@ -718,6 +886,7 @@ class ImportV1DatasetSchema(Schema):
     always_filter_main_dttm = fields.Boolean(load_default=False)
     partition_column = fields.String(allow_none=True)
     partition_mapped_column = fields.String(allow_none=True)
+    timezone = fields.String(allow_none=True, load_default=None)
     folders = fields.List(fields.Nested(FolderSchema), required=False, allow_none=True)
     # Names of the row level security rules to link the dataset to
     rls_filters = fields.List(fields.String(), required=False, allow_none=True)

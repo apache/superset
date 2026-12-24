@@ -45,6 +45,12 @@ from superset.daos.dashboard import DashboardDAO
 from superset.daos.dataset import DatasetDAO
 from superset.daos.datasource import Datasource as DatasourceModel, DatasourceDAO
 from superset.daos.exceptions import DatasourceNotFound, DatasourceTypeNotSupportedError
+from superset.datasets.schemas import (
+    resolve_updated_timezone,
+    store_updated_timezone,
+    validate_timezone_engine,
+    validate_timezone_value,
+)
 from superset.exceptions import SupersetException, SupersetSecurityException
 from superset.models.core import Database
 from superset.models.helpers import (
@@ -474,6 +480,37 @@ def _time_range_limits_error(
     return None
 
 
+def _timezone_error(
+    orm_datasource: Any, datasource_dict: dict[str, Any], database_changed: bool
+) -> str | None:
+    """
+    Why the time zone this save writes cannot be stored, if it cannot.
+
+    ``update_from_object`` clears an omitted field, and clients that predate the
+    field omit it, so the stored zone is added to such a request. The zone is kept
+    in one place, as in ``UpdateDatasetCommand``. Only a zone or database this
+    request changes is checked.
+    """
+    if not isinstance(orm_datasource, SqlaTable):
+        return None
+    try:
+        if datasource_dict.get("timezone") != orm_datasource.timezone:
+            validate_timezone_value(datasource_dict.get("timezone"))
+        zone = resolve_updated_timezone(orm_datasource, datasource_dict)
+        if zone != orm_datasource.get_dataset_timezone() or database_changed:
+            validate_timezone_engine(
+                zone,
+                DatasetDAO.get_database_by_id(datasource_dict["database"]["id"])
+                if database_changed
+                else orm_datasource.database,
+            )
+    except ValidationError as ex:
+        return str(ex.messages[0])
+    store_updated_timezone(orm_datasource, datasource_dict)
+    datasource_dict.setdefault("timezone", orm_datasource.timezone)
+    return None
+
+
 class Datasource(BaseSupersetView):
     """Datasource-related views"""
 
@@ -623,6 +660,9 @@ class Datasource(BaseSupersetView):
         if limits_error := _time_range_limits_error(orm_datasource, datasource_dict):
             status, messages = limits_error
             return self.json_response({"message": messages}, status=status)
+
+        if error := _timezone_error(orm_datasource, datasource_dict, database_changed):
+            return json_error_response(error, status=422)
 
         orm_datasource.update_from_object(datasource_dict)
         data = orm_datasource.data

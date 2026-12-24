@@ -208,6 +208,10 @@ def export_dataset_yaml(
         "version": "1.0.0",
         "database_uuid": EXAMPLES_DATABASE_UUID,
     }
+    # Left out when null, as in other exports: older versions reject the key.
+    # An empty string is a choice of no zone, so it is kept.
+    if dataset.timezone is not None:
+        dataset_config["timezone"] = dataset.timezone
 
     for metric in dataset.metrics:
         dataset_config["metrics"].append(

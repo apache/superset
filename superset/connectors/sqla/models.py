@@ -2165,6 +2165,9 @@ class SqlaTable(
     is_sqllab_view = Column(Boolean, default=False)
     template_params = Column(Text)
     extra = Column(Text)
+    # IANA zone the dataset is bucketed and filtered in. ``extra["timezone"]`` is
+    # used while this is empty; see ``ExploreMixin.get_dataset_timezone``.
+    timezone = Column(String(255), nullable=True, default=None)
     normalize_columns = Column(Boolean, default=False)
     always_filter_main_dttm = Column(Boolean, default=False)
     folders = Column(JSON, nullable=True)
@@ -2195,6 +2198,7 @@ class SqlaTable(
         "filter_select_enabled",
         "fetch_values_predicate",
         "extra",
+        "timezone",
         "normalize_columns",
         "always_filter_main_dttm",
         "folders",
@@ -2441,6 +2445,7 @@ class SqlaTable(
             data_["is_sqllab_view"] = self.is_sqllab_view
             data_["health_check_message"] = self.health_check_message
             data_["extra"] = self.extra
+            data_["timezone"] = self.timezone
             data_["always_filter_main_dttm"] = self.always_filter_main_dttm
             data_["normalize_columns"] = self.normalize_columns
             data_["partition_column"] = self.partition_column

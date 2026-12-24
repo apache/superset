@@ -29,6 +29,7 @@ from superset.commands.base import BaseCommand
 from superset.commands.exceptions import CommandException, CommandInvalidError
 from superset.commands.importers.v1.data_loads import deferred_data_loads
 from superset.commands.importers.v1.errors import import_error_context
+from superset.commands.importers.v1.import_warnings import collect_import_warnings
 from superset.commands.importers.v1.utils import (
     load_configs,
     load_metadata,
@@ -137,7 +138,11 @@ class ImportModelsCommand(BaseCommand):
         # import step itself is a ``CommandException`` by the time it reaches
         # that context, which re-raises it (a bare ``ForbiddenError`` is
         # reported as a refusal).
-        with import_error_context(self._bundle_label()), deferred_data_loads():
+        with (
+            import_error_context(self._bundle_label()),
+            collect_import_warnings(self.warnings),
+            deferred_data_loads(),
+        ):
             try:
                 self._import(self._configs, self.overwrite, self.contents)
             except CommandException:

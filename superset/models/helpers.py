@@ -2533,9 +2533,16 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
         """
         The IANA zone configured on this dataset, or ``None``.
 
-        ``extra`` is arbitrary user-supplied JSON, so anything but a string in
-        ``extra["timezone"]`` is ignored.
+        The ``timezone`` column wins. ``extra["timezone"]`` is the older way to
+        set a zone and applies while the column is ``NULL``. An empty string is a
+        dataset that has opted out of a zone, also of the deployment default.
+        ``extra`` is arbitrary user-supplied JSON, so anything but a string there is
+        ignored.
         """
+        column_value = getattr(self, "timezone", None)
+        if isinstance(column_value, str):
+            return column_value.strip()
+
         extra = getattr(self, "extra_dict", None)
         if not isinstance(extra, dict):
             return None

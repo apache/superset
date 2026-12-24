@@ -88,7 +88,8 @@ def test_make_bytes_generator():
     assert result == data
 
 
-def test_export_dataset_yaml():
+@pytest.mark.parametrize("zone", [None, "", "Asia/Tokyo"])
+def test_export_dataset_yaml(zone):
     """Test dataset YAML export."""
     # Create mock dataset
     mock_dataset = MagicMock()
@@ -97,6 +98,7 @@ def test_export_dataset_yaml():
     mock_dataset.description = "Test description"
     mock_dataset.default_endpoint = None
     mock_dataset.offset = 0
+    mock_dataset.timezone = None
     mock_dataset.cache_timeout = None
     mock_dataset.catalog = None
     mock_dataset.sql = None
@@ -109,9 +111,12 @@ def test_export_dataset_yaml():
     mock_dataset.uuid = uuid4()
     mock_dataset.metrics = []
     mock_dataset.columns = []
+    mock_dataset.timezone = zone
 
     result = export_dataset_yaml(mock_dataset)
 
+    assert result.get("timezone") == zone
+    assert ("timezone" in result) is (zone is not None)
     assert result["table_name"] == "test_table"
     assert result["main_dttm_col"] == "created_at"
     assert result["description"] == "Test description"
@@ -140,6 +145,7 @@ def test_export_dataset_yaml_with_metrics():
     mock_dataset.description = None
     mock_dataset.default_endpoint = None
     mock_dataset.offset = 0
+    mock_dataset.timezone = None
     mock_dataset.cache_timeout = None
     mock_dataset.catalog = None
     mock_dataset.sql = None
@@ -220,6 +226,7 @@ def test_export_example_command_single_dataset():
     mock_dataset.description = None
     mock_dataset.default_endpoint = None
     mock_dataset.offset = 0
+    mock_dataset.timezone = None
     mock_dataset.cache_timeout = None
     mock_dataset.catalog = None
     mock_dataset.schema = None
@@ -296,6 +303,7 @@ def test_export_example_command_no_data():
     mock_dataset.description = None
     mock_dataset.default_endpoint = None
     mock_dataset.offset = 0
+    mock_dataset.timezone = None
     mock_dataset.cache_timeout = None
     mock_dataset.catalog = None
     mock_dataset.schema = None
@@ -472,6 +480,7 @@ def _make_definition_dataset(dataset_id: int, table_name: str) -> MagicMock:
     dataset.description = None
     dataset.default_endpoint = None
     dataset.offset = 0
+    dataset.timezone = None
     dataset.cache_timeout = None
     dataset.catalog = None
     dataset.schema = None

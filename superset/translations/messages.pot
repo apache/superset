@@ -9213,7 +9213,7 @@ msgstr[0] ""
 msgstr[1] ""
 
 #, python-format
-msgid "Imported, but skipped fields not recognized by this version of Superset: %s"
+msgid "Imported with warnings (a field listed by its file name is not recognized by this version of Superset and was skipped): %s"
 msgstr ""
 
 msgid "In"
@@ -9574,6 +9574,10 @@ msgstr ""
 
 #, python-format
 msgid "Invalid time range for %(column)s: %(message)s"
+msgstr ""
+
+#, python-format
+msgid "Invalid time zone: %(zone)s"
 msgstr ""
 
 msgid "Inverse"
@@ -16498,6 +16502,10 @@ msgstr ""
 
 #, python-format
 msgid "The %(aggregate)s aggregate is not supported on this database"
+msgstr ""
+
+#, python-format
+msgid "The %(engine)s engine does not support dataset time zones, so the time zone cannot be saved for this dataset. Remove the time zone or use a supported database."
 msgstr ""
 
 #, python-format

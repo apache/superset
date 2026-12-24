@@ -359,6 +359,72 @@ def test_save_non_editor_with_editors_field_is_rejected(
     mock_security_manager.raise_for_editorship.assert_called_once_with(mock_orm)
 
 
+@pytest.mark.parametrize(
+    ("submitted", "stored", "error"),
+    [
+        # A client that predates the field does not send it.
+        ({}, "Asia/Tokyo", None),
+        ({"timezone": "Asia/Tokyo"}, "Asia/Tokyo", None),
+        ({"timezone": None}, None, None),
+        ({"timezone": ""}, "", None),
+        ({"timezone": "UTC"}, "UTC", None),
+        ({"timezone": "Mars/Olympus"}, "Asia/Tokyo", "Invalid time zone"),
+        ({"timezone": 5}, "Asia/Tokyo", "Invalid time zone"),
+        ({"timezone": "Asia/Kolkata"}, "Asia/Tokyo", "does not support"),
+        # An edit of the older setting counts too, and leaves one zone behind.
+        ({"extra": '{"timezone": "UTC", "a": 1}'}, "UTC", None),
+        ({"extra": '{"timezone": "Asia/Kolkata"}'}, "Asia/Tokyo", "does not support"),
+    ],
+)
+def test_save_keeps_or_validates_the_time_zone(
+    app: Flask,
+    mocker: MockerFixture,
+    submitted: dict[str, Any],
+    stored: str | None,
+    error: str | None,
+) -> None:
+    """SQLite cannot bucket in a zone, so only a changed zone is refused."""
+    from superset.models.core import Database
+
+    dataset = SqlaTable(
+        table_name="my_table",
+        database_id=1,
+        database=Database(id=1, database_name="db", sqlalchemy_uri="sqlite://"),
+        timezone="Asia/Tokyo",
+    )
+    mocker.patch("superset.views.datasource.views.security_manager")
+    mocker.patch("superset.views.datasource.views.db")
+    mocker.patch("superset.views.datasource.views.sanitize_datasource_data")
+    mocker.patch(
+        "superset.views.datasource.views.DatasourceDAO.get_datasource",
+        return_value=dataset,
+    )
+    mocker.patch("superset.datasets.schemas.is_feature_enabled", return_value=True)
+    refuse = mocker.patch("superset.views.datasource.views.json_error_response")
+    payload = {
+        "id": 1,
+        "type": "table",
+        "columns": [],
+        "database": {"id": 1},
+        "table_name": "my_table",
+        **submitted,
+    }
+    with app.test_request_context(
+        "/datasource/save/",
+        method="POST",
+        data={"data": superset_json.dumps(payload)},
+    ):
+        _get_view_func("save")(_view_self())
+
+    assert dataset.timezone == stored
+    assert "timezone" not in dataset.extra_dict
+    if error:
+        assert error in refuse.call_args.args[0]
+        assert refuse.call_args.kwargs == {"status": 422}
+    else:
+        refuse.assert_not_called()
+
+
 @patch("superset.views.datasource.views.db")
 @patch("superset.views.datasource.views.DatasetDAO.get_database_by_id")
 @patch("superset.views.datasource.views.security_manager", new_callable=MagicMock)

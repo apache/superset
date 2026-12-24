@@ -67,7 +67,10 @@ from superset.daos.dataset import DatasetDAO, find_invalid_date_format_column
 from superset.datasets.schemas import (
     FolderSchema,
     get_default_time_filter,
+    resolve_updated_timezone,
+    store_updated_timezone,
     validate_default_time_filter,
+    validate_timezone_engine,
 )
 from superset.exceptions import (
     QueryClauseValidationException,
@@ -167,12 +170,17 @@ class UpdateDatasetCommand(UpdateMixin, BaseCommand):
     def run(self) -> Model:
         self.validate()
         assert self._model
+        store_updated_timezone(cast(SqlaTable, self._model), self._properties)
         return DatasetDAO.update(
             self._model,
             attributes=self._properties,
             preserve_existing_metrics=self._preserve_existing_metrics,
             delete_metric_ids=self._delete_metric_ids,
         )
+
+    def _resolve_timezone(self) -> str | None:
+        """The dataset's own time zone after this update."""
+        return resolve_updated_timezone(cast(SqlaTable, self._model), self._properties)
 
     def validate(self) -> None:
         exceptions: list[ValidationError] = []
@@ -682,6 +690,23 @@ class UpdateDatasetCommand(UpdateMixin, BaseCommand):
             )
         return valid_uuids
 
+    def _validate_timezone_engine(self, exceptions: list[ValidationError]) -> None:
+        """
+        Reject a time zone the dataset's database cannot bucket in.
+
+        Only when this update changes the zone or the database, so that other edits
+        to an existing dataset still save.
+        """
+        model = cast(SqlaTable, self._model)
+        zone = self._resolve_timezone()
+        database = self._properties.get("database") or model.database
+        if zone == model.get_dataset_timezone() and database == model.database:
+            return
+        try:
+            validate_timezone_engine(zone, database)
+        except ValidationError as ex:
+            exceptions.append(ex)
+
     def _validate_semantics(self, exceptions: list[ValidationError]) -> None:
         # we know we have a valid model
         self._model = cast(SqlaTable, self._model)
@@ -697,6 +722,7 @@ class UpdateDatasetCommand(UpdateMixin, BaseCommand):
             self._validate_fetch_values_predicate(predicate, exceptions)
 
         self._validate_partition_mapping(exceptions)
+        self._validate_timezone_engine(exceptions)
 
         if folders := self._properties.get("folders"):
             valid_uuids = self._resolve_surviving_uuids(

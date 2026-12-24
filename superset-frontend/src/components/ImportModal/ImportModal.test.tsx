@@ -858,11 +858,11 @@ test.each([
       'databases/examples.yaml: python_date_format_by_column_name',
     ],
     toasts: [
-      'Imported, but skipped fields not recognized by this version of Superset: databases/examples.yaml: cluster, databases/examples.yaml: python_date_format_by_column_name',
+      'Imported with warnings (a field listed by its file name is not recognized by this version of Superset and was skipped): databases/examples.yaml: cluster, databases/examples.yaml: python_date_format_by_column_name',
     ],
   },
 ])(
-  'shows a warning toast only for skipped fields: $warnings',
+  'shows a warning toast only when the import has warnings: $warnings',
   async ({ warnings, toasts }) => {
     const onModelImport = jest.fn();
     fetchMock.postOnce(DASHBOARD_IMPORT_URL, { message: 'OK', warnings });

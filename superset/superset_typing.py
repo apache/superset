@@ -375,6 +375,7 @@ class ExplorableData(TypedDict, total=False):
     is_sqllab_view: bool
     health_check_message: str | None
     extra: str | None
+    timezone: str | None
     always_filter_main_dttm: bool
     normalize_columns: bool
     partition_column: str | None

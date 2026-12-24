@@ -7936,6 +7936,11 @@
           "time_grain_sqla": {
             "readOnly": true
           },
+          "timezone": {
+            "maxLength": 255,
+            "nullable": true,
+            "type": "string"
+          },
           "uid": {
             "readOnly": true
           },
@@ -8279,6 +8284,11 @@
             "maxLength": 250,
             "type": "string"
           },
+          "timezone": {
+            "maxLength": 255,
+            "nullable": true,
+            "type": "string"
+          },
           "uuid": {
             "format": "uuid",
             "nullable": true,
@@ -8448,6 +8458,13 @@
             "nullable": true,
             "type": "string"
           },
+          "timezone": {
+            "description": "IANA time zone the dataset is bucketed and filtered in. An empty string clears it.",
+            "maxLength": 255,
+            "minLength": 0,
+            "nullable": true,
+            "type": "string"
+          },
           "uuid": {
             "format": "uuid",
             "nullable": true,
@@ -8612,6 +8629,13 @@
             "type": "string"
           },
           "template_params": {
+            "nullable": true,
+            "type": "string"
+          },
+          "timezone": {
+            "description": "IANA time zone the dataset is bucketed and filtered in. An empty string clears it.",
+            "maxLength": 255,
+            "minLength": 0,
             "nullable": true,
             "type": "string"
           },

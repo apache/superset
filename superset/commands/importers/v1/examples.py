@@ -38,6 +38,7 @@ from superset.commands.dataset.importers.v1.utils import import_dataset
 from superset.commands.exceptions import CommandException
 from superset.commands.importers.v1 import ImportModelsCommand
 from superset.commands.importers.v1.data_loads import deferred_data_loads
+from superset.commands.importers.v1.import_warnings import collect_import_warnings
 from superset.commands.importers.v1.utils import (
     safe_insert_dashboard_chart_relationships,
 )
@@ -131,7 +132,7 @@ class ImportExamplesCommand(ImportModelsCommand):
         self.validate()
 
         try:
-            with deferred_data_loads():
+            with collect_import_warnings(self.warnings), deferred_data_loads():
                 self._import(
                     self._configs,
                     self.overwrite,

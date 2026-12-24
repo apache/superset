@@ -70,7 +70,8 @@ export const ImportUnknownFields = ({
 );
 
 /**
- * Shows a warning toast listing the fields a successful import skipped.
+ * Shows a warning toast for a successful import that skipped fields or changed
+ * something.
  */
 export const useImportWarningsToast = (importWarnings: string[]) => {
   // Dispatch directly rather than via useToasts(): many list-page tests mock
@@ -82,7 +83,7 @@ export const useImportWarningsToast = (importWarnings: string[]) => {
       dispatch(
         addWarningToast(
           t(
-            'Imported, but skipped fields not recognized by this version of Superset: %s',
+            'Imported with warnings (a field listed by its file name is not recognized by this version of Superset and was skipped): %s',
             importWarnings.join(', '),
           ),
         ),
