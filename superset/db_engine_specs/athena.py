@@ -136,7 +136,8 @@ class AthenaEngineSpec(BaseEngineSpec):
     # Athena assigns when the statement is submitted. PyAthena sets it on the
     # cursor (``cursor.query_id``) right after ``StartQueryExecution`` and then
     # blocks in ``execute`` until the query finishes, so another thread can read
-    # it while the statement runs.
+    # it while the statement runs. SQL Lab (``execute_with_cursor``) and Explore's
+    # Stop (``get_chart_cursor``) publish it from PyAthena's query-start callback.
     has_query_id_before_execute = False
     has_query_id_during_execute = True
 
@@ -341,6 +342,49 @@ class AthenaEngineSpec(BaseEngineSpec):
         cls.execute(cursor, sql, query.database, on_start_query_execution=on_start)
         logger.debug("Query %s: Handling cursor", query_id)
         cls.handle_cursor(cursor, query)
+
+    @classmethod
+    def get_chart_cursor(cls, connection: Any, database: "Database") -> Any:
+        """
+        Publish a chart's query execution ID while ``execute`` is still blocked.
+
+        PyAthena sets ``cursor.query_id`` after ``StartQueryExecution`` and then
+        calls the cursor's ``on_start_query_execution`` callback before it polls
+        for the result, so Explore's Stop can cancel the running query. Only the
+        synchronous Stop scope opts in; SQL Lab, async tasks and other cursor
+        callers keep a plain cursor, as do drivers whose connection has no such
+        callback (PyAthenaJDBC).
+        """
+        from superset.tasks.query_cancel import (
+            CursorPhase,
+            get_chart_query_stop_sink,
+            notify_cursor,
+        )
+
+        sink = get_chart_query_stop_sink()
+        if sink is None or not cls._connection_accepts_start_callback(connection):
+            return connection.cursor()
+
+        def on_start(query_execution_id: str) -> None:  # pylint: disable=unused-argument
+            # A retained cursor must never publish into a later chart's scope.
+            if get_chart_query_stop_sink() is not sink:
+                return
+            # The sink reads ``cursor.query_id``, which PyAthena sets before
+            # calling back, and skips an ID it has already published.
+            notify_cursor(cursor, database, CursorPhase.SUBMITTED)
+
+        cursor = connection.cursor(on_start_query_execution=on_start)
+        return cursor
+
+    @staticmethod
+    def _connection_accepts_start_callback(connection: Any) -> bool:
+        """
+        Whether the DB-API connection passes ``on_start_query_execution`` to its
+        cursors. PyAthena's ``Connection`` has the attribute; a SQLAlchemy pooled
+        connection is checked through the driver connection it wraps.
+        """
+        driver_connection = getattr(connection, "driver_connection", None)
+        return hasattr(driver_connection or connection, "on_start_query_execution")
 
     @classmethod
     def get_cancel_query_id(cls, cursor: Any, query: "Query") -> Optional[str]:

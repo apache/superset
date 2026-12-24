@@ -530,6 +530,16 @@ still waiting inside `execute()`. A Stop requested before Trino assigns its
 query ID is checked when the ID becomes available. This support does not extend
 to `trino+pyhive://` connections or add async task cancellation.
 
+For Amazon Athena connections through PyAthena (`awsathena+rest://` and the
+other PyAthena drivers, version 4.2.1 or later), **Stop** calls Athena's
+`StopQueryExecution` for the running query, so the role Superset connects with
+needs the `athena:StopQueryExecution` permission. PyAthena reports the query
+execution ID as soon as Athena accepts the statement, so Stop can interrupt the
+query while the original request is still waiting inside `execute()`, and a
+Stop requested before Athena assigns the ID is carried out once it does. This
+does not extend to `awsathena+jdbc://` connections or to PyAthena's
+asynchronous cursor classes, and it does not add async task cancellation.
+
 When Stop is observed at the post-execute checkpoint, Superset attempts native
 `cursor.cancel()` cleanup instead of fetching the results, including when
 the administrative kill failed or permission was denied. This cleanup uses
