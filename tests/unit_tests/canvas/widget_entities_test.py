@@ -1488,3 +1488,124 @@ def test_commit_upgrades_pending_legacy_metric_props(
     widget = saved_widget(session, widget_id)
     assert widget.schema_version == MetricTile.schema_version
     assert widget.props["inheritMetricFormats"] is False
+
+
+@pytest.mark.parametrize("version", [1, 2, 3])
+@pytest.mark.parametrize("stale_pending", [False, True])
+def test_table_legacy_column_formats_survive_unrelated_draft_saves(
+    version: int,
+    stale_pending: bool,
+    canvas: Any,
+    session: Session,
+    draft_cache: SimpleCache,
+    client: Any,
+    full_api_access: None,
+    mocker: MockerFixture,
+) -> None:
+    """Read/edit/commit and old cached drafts discard formerly ignored formats."""
+    from superset.canvas.definition.render import render_context
+    from superset.commands.canvas.apply_ops import ApplyCanvasOperationsCommand
+    from superset.commands.canvas.draft import (
+        ApplyCanvasDraftOperationsCommand,
+        CreateCanvasDraftCommand,
+    )
+    from superset.widgets.builtin import AgGridTable
+    from superset.widgets.registry import registry as widget_registry
+
+    mocker.patch(
+        "superset.canvas.definition.ops.unreadable_datasets", return_value=set()
+    )
+    props = {"dataBinding": {"datasetId": 1, "metrics": ["count"]}}
+    legacy: dict[str, Any] = {
+        **props,
+        "inheritMetricFormats": False,
+        "columnDefs": [
+            {
+                "field": "count",
+                "numberFormat": "MMM YYYY",
+                "number_format": "invalid",
+                "dateFormat": "MMM YYYY",
+                "currencyFormat": {},
+                "currency_format": {},
+                "width": 100,
+            },
+            {
+                "field": "other",
+                "date_format": "%b %Y",
+                "numberFormat": "$.2s",
+                "currencyFormat": {"symbol": "USD"},
+            },
+        ],
+    }
+    if version == 1:
+        legacy["dataBinding"] = {
+            **props["dataBinding"],
+            "filters": [
+                {
+                    "expressionType": "SIMPLE",
+                    "subject": "region",
+                    "operator": "==",
+                    "comparator": "FR",
+                }
+            ],
+        }
+    expected_columns = [
+        {
+            key: value
+            for key, value in column.items()
+            if key
+            not in {
+                "dateFormat",
+                "date_format",
+                "numberFormat",
+                "number_format",
+                "currencyFormat",
+                "currency_format",
+            }
+        }
+        for column in legacy["columnDefs"]
+    ]
+    with patch.dict(widget_registry, {"ag-grid-table": AgGridTable}):
+        apply_ops(
+            1,
+            {"op": "add", "id": "sales", "widgetType": "ag-grid-table", "props": props},
+        )
+        widget_id = json.loads(canvas.definition)["nodes"]["sales"]["widgetId"]
+        widget = saved_widget(session, widget_id)
+        widget.schema_version = version
+        widget.props = legacy
+        session.commit()
+        if stale_pending:
+            ApplyCanvasOperationsCommand(
+                100,
+                2,
+                [],
+                strict=True,
+                widgets={
+                    widget_id: StoredWidget(
+                        "ag-grid-table", version, "Sales", legacy, revision=1
+                    )
+                },
+            ).run()
+        else:
+            rendered = render_context(json.loads(canvas.definition))
+            read_props = rendered["widgets"][widget_id]["props"]
+            assert read_props["columnDefs"] == expected_columns
+            read_props["columnDefs"][0]["width"] = 120
+            draft = CreateCanvasDraftCommand(canvas.id).run()
+            draft, _ = ApplyCanvasDraftOperationsCommand(
+                draft.token,
+                draft.revision,
+                ops({"op": "set_props", "id": "sales", "props": read_props}),
+            ).run()
+            assert commit_draft(client, draft).status_code == 200
+        session.refresh(widget)
+        assert widget.schema_version == 4
+        expected_columns[0]["width"] = 100 if stale_pending else 120
+        assert widget.props["columnDefs"] == expected_columns
+        assert widget.props["inheritMetricFormats"] is False
+
+        if version == 1:
+            assert widget.props["dataBinding"]["filters"] == [
+                {"column": "region", "op": "=", "value": "FR"}
+            ]

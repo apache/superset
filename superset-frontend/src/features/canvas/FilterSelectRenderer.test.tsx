@@ -200,6 +200,7 @@ test('lists and publishes the values of a semantic view dimension', async () => 
   });
   expect(widget.setFilterValue).toHaveBeenCalledWith({
     semanticViewId: 4,
+    semanticSelectionVersion: 'v 2',
     column: 'region',
     values: ['north'],
   });
@@ -224,7 +225,7 @@ test('applies no selection and says why when the semantic view selection is outd
 
   expect(
     await screen.findByText(
-      'Options unavailable: the semantic view has changed',
+      "This filter's semantic view changed; an editor has to update the filter.",
     ),
   ).toBeInTheDocument();
   expect(screen.getByRole('listbox')).toBeDisabled();
