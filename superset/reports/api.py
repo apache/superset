@@ -1060,8 +1060,8 @@ class ReportScheduleRestApi(BaseSupersetModelRestApi):
             return self.response(200, count=count, result=channels)
         except SlackChannelListingClientError as ex:
             # Permanent token/client-setup failures are expected, already-handled
-            # noise (e.g. a revoked bot token), so log at WARNING to keep Sentry
-            # clear of an actionable-looking signal.
+            # noise (e.g. a revoked bot token), so log at WARNING to keep error
+            # monitoring clear of an actionable-looking signal.
             logger.warning("Error fetching slack channels %s", str(ex))
             return self.response_422(message=str(ex))
         except SupersetException as ex:

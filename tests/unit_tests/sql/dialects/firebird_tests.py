@@ -20,7 +20,7 @@ from sqlglot import exp, parse_one
 from sqlglot.errors import ParseError
 
 from superset.sql.dialects.firebird import Firebird
-from superset.sql.parse import SQLScript, SQLStatement
+from superset.sql.parse import RLSMethod, SQLScript, SQLStatement, Table
 
 
 @pytest.mark.parametrize(
@@ -236,3 +236,178 @@ def test_invalid_row_limits(sql: str, error: str) -> None:
     """
     with pytest.raises(ParseError, match=error):
         parse_one(sql, dialect=Firebird)
+
+
+@pytest.mark.parametrize(
+    "sql, expected",
+    [
+        ("SELECT SUBSTRING(a FROM 1 FOR 2) FROM t", None),
+        ("SELECT SUBSTRING(a FROM 2) FROM t", None),
+        ("SELECT SUBSTRING(a FROM b + 1 FOR c) FROM t", None),
+        # the comma form isn't Firebird, and comes back as one that is
+        ("SELECT SUBSTRING(a, 1, 2) FROM t", "SELECT SUBSTRING(a FROM 1 FOR 2) FROM t"),
+        # a substring with no start position starts at 1
+        ("SELECT SUBSTRING(a FOR 2) FROM t", "SELECT SUBSTRING(a FROM 1 FOR 2) FROM t"),
+        ("SELECT CHAR_LENGTH(a) FROM t", None),
+        ("SELECT CHARACTER_LENGTH(a) FROM t", "SELECT CHAR_LENGTH(a) FROM t"),
+        # names Firebird doesn't define are written back as typed; a database
+        # can declare its own function under any of them
+        ("SELECT LENGTH(a) FROM t", None),
+        ("SELECT LEN(a) FROM t", None),
+        ("SELECT SUBSTR(a, 2, 3) FROM t", None),
+        ("SELECT MOD(x, 3) FROM t", None),
+        ("SELECT MOD(x - 1, 3) FROM t", None),
+        ("SELECT MOD(MOD(x, 7) + 1, 3) FROM t", None),
+        # Firebird has no `%` operator
+        ("SELECT (x + 1) % 3 FROM t", "SELECT MOD(x + 1, 3) FROM t"),
+        ("SELECT ((x + 1)) % (3) FROM t", "SELECT MOD(x + 1, 3) FROM t"),
+        # a sub-query operand keeps its parentheses
+        ("SELECT MOD((SELECT MAX(a) FROM u), 3) FROM t", None),
+        ("SELECT MOD(x, (SELECT MAX(a) FROM u)) FROM t", None),
+        # the quarter time grain of the Firebird engine spec
+        (
+            "SELECT EXTRACT(MONTH FROM d) - MOD(EXTRACT(MONTH FROM d) - 1, 3) FROM t",
+            None,
+        ),
+    ],
+)
+def test_function_spellings(sql: str, expected: str | None) -> None:
+    """
+    `SUBSTRING(... FROM ... FOR ...)`, `CHAR_LENGTH` and `MOD` are written back
+    in the form Firebird accepts.
+    """
+    assert parse_one(sql, dialect=Firebird).sql(dialect=Firebird) == (expected or sql)
+
+
+@pytest.mark.parametrize(
+    "sql, expected",
+    [
+        ("SELECT a FROM t WHERE a CONTAINING 'x'", None),
+        ("SELECT a FROM t WHERE a STARTING WITH 'x'", None),
+        # `WITH` is optional
+        (
+            "SELECT a FROM t WHERE a STARTING 'x'",
+            "SELECT a FROM t WHERE a STARTING WITH 'x'",
+        ),
+        # `STARTS [WITH]` is another spelling of `STARTING [WITH]`
+        (
+            "SELECT a FROM t WHERE a STARTS WITH 'x'",
+            "SELECT a FROM t WHERE a STARTING WITH 'x'",
+        ),
+        (
+            "SELECT a FROM t WHERE a NOT STARTS 'x'",
+            "SELECT a FROM t WHERE a NOT STARTING WITH 'x'",
+        ),
+        ("SELECT a FROM t WHERE a NOT CONTAINING 'x'", None),
+        ("SELECT a FROM t WHERE a NOT STARTING WITH 'x'", None),
+        ("SELECT a FROM t WHERE NOT a CONTAINING 'x'", None),
+        ("SELECT a FROM t WHERE a CONTAINING b || 'x' AND c = 1", None),
+        ("SELECT a FROM t WHERE c = 1 OR a STARTING WITH UPPER(b)", None),
+        ("SELECT CASE WHEN a CONTAINING 'x' THEN 1 ELSE 0 END AS c FROM t", None),
+        ("SELECT a FROM t JOIN u ON t.a STARTING WITH u.b", None),
+        # a `NOT` that doesn't belong to either predicate is left alone
+        (
+            "SELECT a FROM t WHERE a NOT IN (1, 2)",
+            "SELECT a FROM t WHERE NOT a IN (1, 2)",
+        ),
+        # a quoted identifier isn't a keyword
+        ('SELECT a "containing" FROM t', 'SELECT a AS "containing" FROM t'),
+        ('SELECT a "STARTING" FROM t', 'SELECT a AS "STARTING" FROM t'),
+        # with no value after it, an unquoted one is a column alias
+        (
+            "SELECT 1 containing FROM rdb$database",
+            "SELECT 1 AS containing FROM rdb$database",
+        ),
+        ("SELECT a, b starting, c FROM t", "SELECT a, b AS starting, c FROM t"),
+        ("SELECT a, b starts, c FROM t", "SELECT a, b AS starts, c FROM t"),
+        (
+            "SELECT a containing FROM t WHERE a CONTAINING 'x'",
+            "SELECT a AS containing FROM t WHERE a CONTAINING 'x'",
+        ),
+    ],
+)
+def test_containing_starting_with(sql: str, expected: str | None) -> None:
+    """
+    `CONTAINING` and `STARTING WITH` parse as predicates and are written back
+    the same way.
+    """
+    assert parse_one(sql, dialect=Firebird).sql(dialect=Firebird) == (expected or sql)
+
+
+@pytest.mark.parametrize(
+    "sql, operand",
+    [
+        ("SELECT a FROM t WHERE a CONTAINING b || 'x'", "b || 'x'"),
+        ("SELECT a FROM t WHERE a STARTING WITH b || 'x'", "b || 'x'"),
+    ],
+)
+def test_containing_starting_with_operands(sql: str, operand: str) -> None:
+    """
+    Each predicate is a binary node holding the tested value and the full
+    expression it is tested against.
+    """
+    predicate = parse_one(sql, dialect=Firebird).args["where"].this
+
+    assert isinstance(predicate, exp.Binary)
+    assert isinstance(predicate, exp.Predicate)
+    assert predicate.this.sql(dialect=Firebird) == "a"
+    assert predicate.expression.sql(dialect=Firebird) == operand
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "SELECT a FROM t WHERE a CONTAINING",
+        "SELECT a FROM t WHERE a STARTING WITH",
+        "SELECT a FROM t WHERE a not starting",
+        "SELECT a starting WITH FROM t",
+    ],
+)
+def test_containing_starting_with_need_a_value(sql: str) -> None:
+    """
+    With no value after it the keyword is read as an alias, never as a
+    predicate with a missing operand. Where an alias can't go, the statement
+    doesn't parse.
+    """
+    with pytest.raises(ParseError):
+        parse_one(sql, dialect=Firebird)
+
+
+@pytest.mark.parametrize(
+    "sql, expected",
+    [
+        (
+            "SELECT a FROM t WHERE a CONTAINING 'x'",
+            "SELECT a FROM t WHERE t.r = 1 AND ( a CONTAINING 'x' )",
+        ),
+        (
+            "SELECT a FROM t WHERE a STARTING WITH 'x' OR b = 2",
+            "SELECT a FROM t WHERE t.r = 1 AND ( a STARTING WITH 'x' OR b = 2 )",
+        ),
+        (
+            "SELECT a FROM u WHERE u.a NOT CONTAINING (SELECT FIRST 1 b FROM t)",
+            "SELECT a FROM u WHERE u.a NOT CONTAINING "
+            "( SELECT b FROM t WHERE t.r = 1 ROWS 1 )",
+        ),
+    ],
+)
+def test_predicates_keep_tables_and_row_level_filters(
+    sql: str,
+    expected: str,
+) -> None:
+    """
+    Statements using `CONTAINING` or `STARTING WITH` still report their tables
+    and still get a table's row level filter.
+    """
+    statement = SQLStatement(sql, "firebird")
+    tables = statement.tables
+
+    statement.apply_rls(
+        None,
+        None,
+        {Table("t"): [statement.parse_predicate("r = 1")]},
+        RLSMethod.AS_PREDICATE,
+    )
+
+    assert Table("t") in tables
+    assert " ".join(statement.format().split()) == expected
