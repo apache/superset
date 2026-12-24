@@ -1683,12 +1683,12 @@
   },
   "totals": {
     "catalog_bytes": {
-      "structured": 711587,
-      "text_only": 294988
+      "structured": 711280,
+      "text_only": 294681
     },
     "compact_catalog_bytes": {
-      "structured": 636474,
-      "text_only": 219875
+      "structured": 636167,
+      "text_only": 219568
     },
     "largest_entry": {
       "structured": {
