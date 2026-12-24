@@ -35,6 +35,12 @@ assists people when migrating to a new version.
   metrics can reach no temporal dimension, the refusal reports
   `error_code="UNRELATED_FIELDS"`. `time_range="No filter"` filters nothing and
   is not applied to any dimension.
+- [48535](https://github.com/apache/superset/pull/48535): In a terminal,
+  `superset import-dashboards --overwrite-all` now asks to confirm before it
+  imports, since it also deletes dataset columns, metrics and annotations
+  missing from the file and overwrites every annotation layer in the file.
+  Pass `--yes` (`-y`) to skip the question. When stdin isn't a terminal, as in
+  scripts and CI jobs, nothing changes: the command doesn't ask.
 - [47805](https://github.com/apache/superset/pull/47805): **Breaking:** an
   overwrite import that changes a database's OAuth2 endpoints (authorization
   request, token request or redirect URI) while leaving the client secret
