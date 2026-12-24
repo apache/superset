@@ -8246,7 +8246,7 @@ def test_full_page_with_more_engine_rows_is_truncated() -> None:
     """A full page cannot erase evidence that rows were dropped."""
     from superset.mcp_service.chart.tool.get_chart_data import _query_coverage
 
-    assert _query_coverage({"data": [{}], "rowcount": 2}, 1, []) == (2, True)
+    assert _query_coverage({"data": [{}], "rowcount": 2}, 1, []) == (None, True)
 
 
 @pytest.mark.parametrize(

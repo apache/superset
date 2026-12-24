@@ -848,9 +848,9 @@ def _query_coverage(
         if truncated is False and dropped:
             return rowcount, True
         return (output_rows if truncated is False else None), truncated
-    if dropped:
-        return rowcount, True
     if not limit:
+        if dropped:
+            return rowcount, True
         return (rowcount if rowcount is not None else output_rows), False
     raw = query_result.get("sql_rowcount")
     if type(raw) is not int:
@@ -858,7 +858,9 @@ def _query_coverage(
             return None, None
         raw = max(output_rows, rowcount or 0)
     if raw >= limit:
-        return None, None
+        return None, True if dropped else None
+    if dropped:
+        return rowcount, True
     return (rowcount if rowcount is not None else output_rows), False
 
 
