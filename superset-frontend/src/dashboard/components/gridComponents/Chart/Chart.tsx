@@ -38,7 +38,7 @@ import { DatasourceType, VizType } from '@superset-ui/core';
 import { styled } from '@apache-superset/core/theme';
 import { t } from '@apache-superset/core/translation';
 import { Loading } from '@superset-ui/core/components';
-import { debounce } from 'lodash-es';
+import { debounce, kebabCase } from 'lodash-es';
 import { bindActionCreators } from 'redux';
 import { shallowEqual, useDispatch, useSelector } from 'react-redux';
 import { selectChartDatasources } from 'src/dashboard/util/charts/getIgnoredDashboardFilterIds';
@@ -60,6 +60,12 @@ import {
 import { DEFAULT_CSV_STREAMING_ROW_THRESHOLD } from 'src/constants';
 import { enforceSharedLabelsColorsArray } from 'src/utils/colorScheme';
 import exportPivotExcel from 'src/utils/downloadAsPivotExcel';
+import extractPdfTable from 'src/utils/extractPdfTable';
+import { truncationWarning } from 'src/utils/preparePdfCapture';
+import { buildTablePdfWithin } from 'src/utils/tableToPdf';
+import tablePdfFromData, {
+  type TableQueryResult,
+} from 'src/utils/tablePdfFromData';
 import type { RootState, Datasource, Slice } from 'src/dashboard/types';
 import { withChartDisplayLabels } from 'src/dashboard/util/withChartDisplayLabels';
 import { selectHasCrossFilterTargets } from 'src/dashboard/util/crossFilters';
@@ -74,8 +80,10 @@ import MissingChart from '../../MissingChart';
 
 import {
   addDangerToast,
+  addInfoToast,
   addSuccessToast,
   addWarningToast,
+  removeToast,
 } from '../../../../components/MessageToasts/actions';
 import {
   setFocusedFilterField,
@@ -195,6 +203,8 @@ const Chart = (props: ChartProps) => {
           addSuccessToast,
           addDangerToast,
           addWarningToast,
+          addInfoToast,
+          removeToast,
           toggleExpandSlice,
           changeFilter,
           setFocusedFilterField,
@@ -262,6 +272,20 @@ const Chart = (props: ChartProps) => {
     (state: RootState) =>
       (state.dashboardInfo.common.conf.CSV_STREAMING_ROW_THRESHOLD as number) ||
       DEFAULT_CSV_STREAMING_ROW_THRESHOLD,
+  );
+  const pdfMaxRows: number = useSelector(
+    (state: RootState) =>
+      (state.dashboardInfo.common.conf.TABLE_PDF_EXPORT_MAX_ROWS as number) ||
+      10000,
+  );
+  const pdfMaxPages: number = useSelector(
+    (state: RootState) =>
+      (state.dashboardInfo.common.conf.TABLE_PDF_EXPORT_MAX_PAGES as number) ||
+      500,
+  );
+  const pdfMaxMb: number = useSelector(
+    (state: RootState) =>
+      (state.dashboardInfo.common.conf.TABLE_PDF_EXPORT_MAX_MB as number) || 25,
   );
   const datasource: Datasource = useSelector(
     (state: RootState) =>
@@ -615,6 +639,103 @@ const Chart = (props: ChartProps) => {
     ownState,
   });
 
+  const pdfProgressId = useRef<string>();
+  // one message at a time, kept up until replaced or cleared
+  const showPDFProgress = useCallback(
+    (message?: string) => {
+      if (pdfProgressId.current) {
+        boundActionCreators.removeToast(pdfProgressId.current);
+      }
+      pdfProgressId.current = message
+        ? boundActionCreators.addInfoToast(message, { duration: 0 }).payload.id
+        : undefined;
+    },
+    [boundActionCreators.addInfoToast, boundActionCreators.removeToast],
+  );
+
+  const pdfRowLimit = Math.min(
+    Number((formData as JsonObject).row_limit) || pdfMaxRows,
+    pdfMaxRows,
+  );
+
+  const saveTablePDF = useCallback(
+    async (blob: Blob, filename?: string) => {
+      const title = sliceSliceName || 'table';
+      const [result] = (JSON.parse(await blob.text()) as JsonObject)
+        .result as TableQueryResult[];
+      showPDFProgress(
+        t(
+          'Step 2 of 2: creating the PDF of %s rows…',
+          result.data.length.toLocaleString(),
+        ),
+      );
+      // let the message paint before the PDF work takes over the page
+      await new Promise(resolve => setTimeout(resolve, 50));
+      // the totals row is already formatted on screen
+      const onScreen = document.querySelector(`.dashboard-chart-id-${props.id}`);
+      const footerRows = onScreen
+        ? extractPdfTable(onScreen as HTMLElement, title)?.table.footerRows
+        : undefined;
+      const table = {
+        ...tablePdfFromData(
+          title,
+          result,
+          formData as JsonObject,
+          datasource?.verbose_map,
+        ),
+        footerRows,
+      };
+      // a paginated table's second query is the count of all its rows
+      const totalRows: number =
+        (queriesResponse?.[1] as JsonObject)?.data?.[0]?.rowcount ??
+        result.data.length;
+      const { doc, shownRows, shownColumns } = buildTablePdfWithin(
+        table,
+        pdfMaxPages,
+        totalRows,
+        pdfMaxMb * 1024 * 1024,
+      );
+      doc.save(
+        filename || `${kebabCase(title)}-${new Date().toISOString()}.pdf`,
+      );
+      const columnWarning = truncationWarning(
+        null,
+        shownColumns < table.headers.length
+          ? [shownColumns, table.headers.length]
+          : null,
+      );
+      if (columnWarning) {
+        boundActionCreators.addDangerToast(columnWarning);
+      }
+      if (totalRows > shownRows) {
+        boundActionCreators.addWarningToast(
+          t(
+            'PDF limit reached: it has the first %s of %s rows (limit: %s rows, %s pages or %s MB). Narrow the filters, or use CSV export for more.',
+            shownRows.toLocaleString(),
+            totalRows.toLocaleString(),
+            pdfRowLimit.toLocaleString(),
+            pdfMaxPages.toLocaleString(),
+            pdfMaxMb.toLocaleString(),
+          ),
+          { duration: 15000 },
+        );
+      }
+    },
+    [
+      sliceSliceName,
+      props.id,
+      formData,
+      datasource,
+      boundActionCreators.addDangerToast,
+      showPDFProgress,
+      pdfRowLimit,
+      pdfMaxPages,
+      pdfMaxMb,
+      queriesResponse,
+      boundActionCreators.addWarningToast,
+    ],
+  );
+
   const exportTable = useCallback(
     async (
       format: string,
@@ -631,9 +752,12 @@ const Chart = (props: ChartProps) => {
         is_cached: isCached,
       });
 
-      const exportFormData = isFullCSV
+      let exportFormData = isFullCSV
         ? { ...formData, row_limit: maxRows }
         : formData;
+      if (format === 'pdf') {
+        exportFormData = { ...formData, row_limit: pdfRowLimit };
+      }
       const resultType = isPivot ? 'post_processed' : 'full';
 
       let actualRowCount: number | undefined;
@@ -707,13 +831,18 @@ const Chart = (props: ChartProps) => {
         : baseOwnState;
 
       try {
+        const isTablePDF = format === 'pdf';
         await exportChart({
           formData:
             exportFormData as unknown as import('@superset-ui/core').QueryFormData,
-          resultType,
-          resultFormat: format,
+          // 'results' + json makes the table query all rows, not one page
+          resultType: isTablePDF ? 'results' : resultType,
+          resultFormat: isTablePDF ? 'json' : format,
           ownState: exportOwnState,
           filename,
+          onResponseBlob: isTablePDF
+            ? (blob: Blob) => saveTablePDF(blob, filename)
+            : undefined,
           onStartStreamingExport: shouldUseStreaming
             ? (exportParams: JsonObject) => {
                 setIsStreamingModalVisible(true);
@@ -765,6 +894,8 @@ const Chart = (props: ChartProps) => {
       startExport,
       resetExport,
       streamingThreshold,
+      saveTablePDF,
+      pdfRowLimit,
     ],
   );
 
@@ -788,6 +919,28 @@ const Chart = (props: ChartProps) => {
     },
     [exportTable],
   );
+
+  const exportTablePDF = useCallback(async (
+    _sliceId?: number,
+    filename?: string,
+  ) => {
+    if (pdfProgressId.current) return; // already exporting
+    // a paginated table's second query is the count of all its rows
+    const total = (queriesResponse?.[1] as JsonObject)?.data?.[0]?.rowcount;
+    showPDFProgress(
+      total
+        ? t(
+            'Step 1 of 2: fetching %s rows for the PDF…',
+            Math.min(total, pdfRowLimit).toLocaleString(),
+          )
+        : t('Step 1 of 2: fetching rows for the PDF…'),
+    );
+    try {
+      await exportTable('pdf', false, false, filename);
+    } finally {
+      showPDFProgress();
+    }
+  }, [exportTable, showPDFProgress, queriesResponse, pdfRowLimit]);
 
   const exportXLSX = useCallback(
     (_sliceId?: number, filename?: string) => {
@@ -883,6 +1036,7 @@ const Chart = (props: ChartProps) => {
         exportCSV={exportCSV}
         exportPivotCSV={exportPivotCSV}
         exportXLSX={exportXLSX}
+        exportTablePDF={exportTablePDF}
         exportFullCSV={exportFullCSV}
         exportFullXLSX={exportFullXLSX}
         updateSliceName={(name: string) =>

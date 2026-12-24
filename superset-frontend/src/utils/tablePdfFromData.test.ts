@@ -1,0 +1,86 @@
+/**
+ * Licensed to the Apache Software Foundation (ASF) under one
+ * or more contributor license agreements.  See the NOTICE file
+ * distributed with this work for additional information
+ * regarding copyright ownership.  The ASF licenses this file
+ * to you under the Apache License, Version 2.0 (the
+ * "License"); you may not use this file except in compliance
+ * with the License.  You may obtain a copy of the License at
+ *
+ *   http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing,
+ * software distributed under the License is distributed on an
+ * "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+ * KIND, either express or implied.  See the License for the
+ * specific language governing permissions and limitations
+ * under the License.
+ */
+import { GenericDataType } from "@apache-superset/core/common";
+import tablePdfFromData from "./tablePdfFromData";
+import buildTablePdf, { PDF_MAX_PAGES, buildTablePdfWithin } from "./tableToPdf";
+
+test("formats, hides, strips links and replaces undrawable characters", () => {
+  const table = tablePdfFromData(
+    "T",
+    {
+      colnames: ["id", "paid", "amount", "hidden", "name"],
+      coltypes: [
+        GenericDataType.String,
+        GenericDataType.Temporal,
+        GenericDataType.Numeric,
+        GenericDataType.String,
+        GenericDataType.String,
+      ],
+      data: [
+        {
+          id: '<a title="7" href="https://x/7">7</a>',
+          paid: Date.UTC(2026, 11, 18),
+          amount: 5,
+          hidden: "no",
+          name: "Zoë 王",
+        },
+        { id: "a<b", paid: null, amount: null, hidden: "no", name: "x" },
+      ],
+    },
+    {
+      column_config: {
+        hidden: { visible: false },
+        paid: { d3TimeFormat: "%m/%d/%Y" },
+        amount: { d3NumberFormat: ",.2f" },
+      },
+    },
+    { id: "Charge Id" },
+  );
+  expect(table.headers).toEqual(["Charge Id", "paid", "amount", "name"]);
+  expect(table.rows).toEqual([
+    ["7", "12/18/2026", "5.00", "Zoë ?"],
+    ["a<b", "N/A", "N/A", "x"],
+  ]);
+});
+
+test("draws every row when the page limit is lifted", () => {
+  const rows = Array.from({ length: 1000 }, (_, i) => [`${i}`]);
+  const table = { title: "T", headers: ["n"], rows };
+  expect(buildTablePdf(table).doc.getNumberOfPages()).toBe(PDF_MAX_PAGES);
+  expect(buildTablePdf(table, Infinity).shownRows).toBe(1000);
+});
+
+test('says on the page when the limit cut the rows', () => {
+  const rows = Array.from({ length: 100 }, (_, i) => [`${i}`]);
+  const table = { title: 'T', headers: ['n'], rows };
+  const { doc, shownRows } = buildTablePdf(table, 1, 100);
+  expect(shownRows).toBeLessThan(100);
+  expect(doc.output()).toContain(`Limit reached: first ${shownRows} of 100 rows`);
+});
+
+test('cuts pages to stay within the size limit', () => {
+  const rows = Array.from({ length: 2000 }, (_, i) => [`${i}`]);
+  const table = { title: 'T', headers: ['n'], rows };
+  const size = (doc: ReturnType<typeof buildTablePdf>['doc']) =>
+    doc.output('arraybuffer').byteLength;
+  const full = buildTablePdf(table, 500, 2000);
+  const cut = buildTablePdfWithin(table, 500, 2000, size(full.doc) / 2);
+  expect(cut.shownRows).toBeLessThan(full.shownRows);
+  expect(size(cut.doc)).toBeLessThan(size(full.doc) * 0.6);
+});
