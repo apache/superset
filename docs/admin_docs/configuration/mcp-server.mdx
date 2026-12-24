@@ -811,7 +811,11 @@ the API. Requiring `superset:read` would exclude all keys created in the dialog 
 prevent resource scopes from narrowing read access on accepted tokens.
 
 The server returns HTTP 403 for any API key missing a required scope, including an
-unscoped key. [Embedded guest tokens](#embedded-guest-authentication)
+unscoped key. API keys can only store `superset:` scopes. If you require an identity
+provider scope such as `openid`, the server rejects every API key, even if you also
+list that scope in `MCP_IGNORED_SCOPES`.
+
+[Embedded guest tokens](#embedded-guest-authentication)
 carry no scopes, so while `MCP_REQUIRED_SCOPES` is set every guest token is refused with HTTP 403.
 With `MCP_AUTH_ENABLED = False`, `MCP_REQUIRED_SCOPES` is not enforced on API keys or guest tokens.
 
