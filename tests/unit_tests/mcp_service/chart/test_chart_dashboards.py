@@ -1,0 +1,296 @@
+# Licensed to the Apache Software Foundation (ASF) under one
+# or more contributor license agreements.  See the NOTICE file
+# distributed with this work for additional information
+# regarding copyright ownership.  The ASF licenses this file
+# to you under the Apache License, Version 2.0 (the
+# "License"); you may not use this file except in compliance
+# with the License.  You may obtain a copy of the License at
+#
+#   http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing,
+# software distributed under the License is distributed on an
+# "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+# KIND, either express or implied.  See the License for the
+# specific language governing permissions and limitations
+# under the License.
+"""Tests for the dashboards that MCP chart tools report for a chart."""
+
+from collections.abc import Iterator
+from dataclasses import dataclass
+from datetime import datetime
+from importlib import import_module
+from types import SimpleNamespace
+from typing import Any
+from unittest.mock import patch
+
+import pytest
+from fastmcp import Client
+from sqlalchemy import create_engine, event, select
+from sqlalchemy.engine import Engine
+from sqlalchemy.orm import Session
+from sqlalchemy.pool import StaticPool
+
+from superset.connectors.sqla.models import SqlaTable
+from superset.daos.chart import ChartDAO
+from superset.mcp_service.app import mcp
+from superset.mcp_service.chart.schemas import ChartInfo
+from superset.models.core import Database
+from superset.models.dashboard import Dashboard
+from superset.models.slice import Slice
+from superset.subjects.models import Subject
+from superset.utils import json
+from tests.unit_tests.mcp_service.conftest import regular_user
+
+get_chart_info_module = import_module("superset.mcp_service.chart.tool.get_chart_info")
+list_charts_module = import_module("superset.mcp_service.chart.tool.list_charts")
+
+
+@dataclass(frozen=True)
+class Persisted:
+    shared_chart: int
+    lonely_chart: int
+    sales: int
+    ops: int
+    draft: int
+
+
+@pytest.fixture
+def session_engine() -> Engine:
+    """Let the tool worker thread use the ``session`` built by this test."""
+    return create_engine(
+        "sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool
+    )
+
+
+@pytest.fixture(autouse=True)
+def mock_auth() -> Iterator[None]:
+    user = regular_user()
+    user.id = 1
+    with (
+        patch("superset.mcp_service.auth.get_user_from_request", return_value=user),
+        patch("superset.mcp_service.auth.check_tool_permission", return_value=True),
+    ):
+        yield
+
+
+@pytest.fixture(autouse=True)
+def published_only_access() -> Iterator[None]:
+    """Run the real access filter for a user who only sees published dashboards."""
+    with (
+        patch("superset.security_manager.is_admin", return_value=False),
+        patch("superset.security_manager.can_view_all_dashboards", return_value=False),
+        patch(
+            "superset.security_manager.can_view_all_published_dashboards",
+            return_value=True,
+        ),
+        patch(
+            "superset.dashboards.filters._get_user_subject_id",
+            return_value=select(Subject.id),
+        ),
+    ):
+        yield
+
+
+@pytest.fixture
+def persisted(session: Session) -> Persisted:
+    engine = session.get_bind()
+    assert isinstance(engine, Engine)
+    Slice.metadata.create_all(engine)
+
+    database = Database(database_name="analytics", sqlalchemy_uri="sqlite://")
+    table = SqlaTable(table_name="orders", database=database)
+    session.add_all([database, table])
+    session.flush()
+
+    def chart(name: str) -> Slice:
+        return Slice(
+            slice_name=name,
+            viz_type="table",
+            datasource_type="table",
+            datasource_id=table.id,
+        )
+
+    shared, lonely = chart("Orders by day"), chart("Not on a dashboard")
+    sales = Dashboard(
+        dashboard_title="Sales", slug="sales", published=True, slices=[shared]
+    )
+    ops = Dashboard(dashboard_title="Ops", published=True, slices=[shared])
+    draft = Dashboard(dashboard_title="Draft", published=False, slices=[shared])
+    trashed = Dashboard(
+        dashboard_title="Trashed",
+        published=True,
+        slices=[shared],
+        deleted_at=datetime(2026, 1, 1),
+    )
+    session.add_all([lonely, sales])
+    session.flush()
+    session.add_all([ops, draft, trashed])
+    session.flush()
+    result = Persisted(
+        shared_chart=shared.id,
+        lonely_chart=lonely.id,
+        sales=sales.id,
+        ops=ops.id,
+        draft=draft.id,
+    )
+    session.expunge_all()
+    return result
+
+
+def _expected(persisted: Persisted) -> list[dict[str, Any]]:
+    found = [
+        {"id": persisted.sales, "dashboard_title": "Sales", "path": "sales"},
+        {"id": persisted.ops, "dashboard_title": "Ops", "path": str(persisted.ops)},
+    ]
+    return sorted(found, key=lambda dashboard: dashboard["id"])
+
+
+def _with_paths(dashboards: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Replace each URL by its last segment, which is the slug or the id."""
+    return [
+        {
+            "id": dashboard["id"],
+            "dashboard_title": dashboard["dashboard_title"],
+            "path": dashboard["url"].rstrip("/").split("/dashboard/")[1],
+        }
+        for dashboard in dashboards
+    ]
+
+
+def test_dao_skips_dashboards_the_user_cannot_access(
+    session: Session, persisted: Persisted
+) -> None:
+    found = ChartDAO.get_accessible_dashboards(
+        [persisted.shared_chart, persisted.lonely_chart]
+    )
+
+    # The unpublished and the trashed dashboard also contain the chart.
+    assert list(found) == [persisted.shared_chart]
+    assert [row.id for row in found[persisted.shared_chart]] == sorted(
+        [persisted.sales, persisted.ops]
+    )
+
+
+def test_dao_lists_unpublished_dashboards_for_admins(
+    session: Session, persisted: Persisted
+) -> None:
+    with patch("superset.security_manager.is_admin", return_value=True):
+        found = ChartDAO.get_accessible_dashboards([persisted.shared_chart])
+
+    assert {row.id for row in found[persisted.shared_chart]} == {
+        persisted.sales,
+        persisted.ops,
+        persisted.draft,
+    }
+
+
+def test_dao_without_charts_runs_no_query() -> None:
+    with patch("superset.daos.chart.db.session.query") as query:
+        assert ChartDAO.get_accessible_dashboards([]) == {}
+
+    query.assert_not_called()
+
+
+def test_chart_info_omits_dashboards_that_were_not_looked_up() -> None:
+    assert "dashboards" not in ChartInfo(id=1).model_dump()
+    assert ChartInfo(id=1, dashboards=[]).model_dump()["dashboards"] == []
+
+
+async def _get_chart_info(session: Session, request: dict[str, Any]) -> dict[str, Any]:
+    def find(identifier: int, **_: Any) -> Slice | None:
+        return session.query(Slice).filter(Slice.id == identifier).one_or_none()
+
+    with (
+        patch.object(
+            get_chart_info_module,
+            "validate_chart_dataset",
+            return_value=SimpleNamespace(is_valid=True, warnings=[]),
+        ),
+        patch("superset.daos.chart.ChartDAO.find_by_id", side_effect=find),
+    ):
+        async with Client(mcp) as client:
+            response = await client.call_tool("get_chart_info", {"request": request})
+    return json.loads(response.content[0].text)
+
+
+@pytest.mark.asyncio
+async def test_get_chart_info_returns_dashboards_by_default(
+    session: Session, persisted: Persisted
+) -> None:
+    shared = await _get_chart_info(session, {"identifier": persisted.shared_chart})
+    lonely = await _get_chart_info(session, {"identifier": persisted.lonely_chart})
+
+    assert _with_paths(shared["dashboards"]) == _expected(persisted)
+    assert lonely["dashboards"] == []
+
+
+@pytest.mark.asyncio
+async def test_get_chart_info_skips_lookup_when_not_selected(
+    session: Session, persisted: Persisted
+) -> None:
+    with patch.object(ChartDAO, "get_accessible_dashboards") as lookup:
+        result = await _get_chart_info(
+            session,
+            {"identifier": persisted.shared_chart, "select_columns": ["id"]},
+        )
+
+    assert result == {"id": persisted.shared_chart}
+    lookup.assert_not_called()
+
+
+async def _list_charts(request: dict[str, Any]) -> dict[str, Any]:
+    with (
+        patch.object(ChartDAO, "base_filter", None),
+        patch.object(
+            list_charts_module, "user_can_view_data_model_metadata", return_value=True
+        ),
+    ):
+        async with Client(mcp) as client:
+            response = await client.call_tool("list_charts", {"request": request})
+    return json.loads(response.content[0].text)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("select_columns", [["dashboards"], ["id", "dashboards"]])
+async def test_list_charts_returns_dashboards_with_one_query(
+    session: Session, persisted: Persisted, select_columns: list[str]
+) -> None:
+    statements: list[str] = []
+    engine = session.get_bind()
+
+    def record(_conn: Any, _cursor: Any, statement: str, *_: Any) -> None:
+        if "dashboard_slices" in statement:
+            statements.append(statement)
+
+    event.listen(engine, "before_cursor_execute", record)
+    try:
+        data = await _list_charts(
+            {
+                "select_columns": select_columns,
+                "order_column": "id",
+                "order_direction": "asc",
+            }
+        )
+    finally:
+        event.remove(engine, "before_cursor_execute", record)
+
+    by_count = sorted(data["charts"], key=lambda chart: len(chart["dashboards"]))
+    assert by_count[0]["dashboards"] == []
+    assert _with_paths(by_count[1]["dashboards"]) == _expected(persisted)
+    assert all(set(chart) == set(select_columns) for chart in data["charts"])
+    assert data["columns_loaded"] == select_columns
+    # Neither one query per chart nor an eager load of the whole relationship.
+    assert len(statements) == 1
+
+
+@pytest.mark.asyncio
+async def test_list_charts_does_not_look_up_dashboards_by_default(
+    session: Session, persisted: Persisted
+) -> None:
+    with patch.object(ChartDAO, "get_accessible_dashboards") as lookup:
+        data = await _list_charts({})
+
+    lookup.assert_not_called()
+    assert all("dashboards" not in chart for chart in data["charts"])
+    assert "dashboards" in data["columns_available"]
