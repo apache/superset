@@ -50,7 +50,8 @@ def editor_widget_ids(widget_ids: Iterable[str]) -> set[str]:
 
     Editorship alone. Each caller adds the permission of the routes that make
     the change: ``WidgetDAO.editable_widget_ids`` the widget API's, a canvas
-    its own ``Canvas`` permission.
+    its own ``Canvas`` permission, as
+    ``superset_core.canvas.placements.editable_widgets`` does for extensions.
     """
     return {str(widget.uuid) for widget in _edited_widgets(widget_ids)}
 

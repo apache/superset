@@ -62,6 +62,6 @@ class WidgetDAO(BaseDAO[WidgetModel]):
 
         A canvas decides this for the widgets it places from editorship and
         its own ``Canvas`` permission instead, through
-        ``superset_core.canvas.WidgetResolver.editable``.
+        ``superset_core.canvas.placements.editable_widgets``.
         """
         ...
