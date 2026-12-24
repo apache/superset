@@ -31,22 +31,20 @@ const treeData = [
   },
 ];
 
-describe('Tree Component', () => {
-  test('expands and collapses parent node', async () => {
-    render(<Tree treeData={treeData} defaultExpandAll={false} />);
+test('Tree Component expands and collapses parent node', async () => {
+  render(<Tree treeData={treeData} defaultExpandAll={false} />);
 
-    expect(screen.queryByText('Child 1')).not.toBeInTheDocument();
-    expect(screen.queryByText('Child 2')).not.toBeInTheDocument();
+  expect(screen.queryByText('Child 1')).not.toBeInTheDocument();
+  expect(screen.queryByText('Child 2')).not.toBeInTheDocument();
 
-    const toogleNode = screen.getByRole('img', { name: 'caret-down' });
-    fireEvent.click(toogleNode);
+  const toogleNode = screen.getByRole('img', { name: 'caret-down' });
+  fireEvent.click(toogleNode);
 
-    expect(await screen.findByText('Child 1')).toBeInTheDocument();
-    expect(await screen.findByText('Child 2')).toBeInTheDocument();
+  expect(await screen.findByText('Child 1')).toBeInTheDocument();
+  expect(await screen.findByText('Child 2')).toBeInTheDocument();
 
-    fireEvent.click(toogleNode);
+  fireEvent.click(toogleNode);
 
-    expect(screen.queryByText('Child 1')).not.toBeInTheDocument();
-    expect(screen.queryByText('Child 2')).not.toBeInTheDocument();
-  });
+  expect(screen.queryByText('Child 1')).not.toBeInTheDocument();
+  expect(screen.queryByText('Child 2')).not.toBeInTheDocument();
 });

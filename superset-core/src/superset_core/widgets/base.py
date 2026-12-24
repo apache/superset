@@ -60,6 +60,10 @@ logger = logging.getLogger(__name__)
 # ``Widget.get_control_schema``.
 PARTIAL_VALUES = "partial_values"
 
+# Set in the Pydantic validation context by ``Widget.validate_control_values``
+# to the trusted saved props it was given (``None`` for a new widget).
+PREVIOUS_VALUES = "previous_values"
+
 # Upgrades stored props by one schema version.
 PropsMigrator = Callable[[dict[str, Any]], dict[str, Any]]
 
@@ -240,7 +244,11 @@ class Widget:
         With ``for_mcp=True``, paths declared in ``mcp_static_fields`` omit
         their enrichers and enumeration constraints. Other dynamic fields
         still enrich; unpopulated dynamic dropdowns omit empty enums so an
-        independently discovered value can satisfy the schema.
+        independently discovered value can satisfy the schema. A top-level
+        control whose field's ``json_schema_extra`` dict sets both
+        ``x-hidden`` and ``x-preserve-on-omit`` is left out: the host keeps its
+        saved value when a replacement write omits it. It needs a default,
+        which a widget an agent adds then takes.
         """
         parsed: BaseModel | None = None
         if control_values:
@@ -274,6 +282,22 @@ class Widget:
                     field["description"] = (
                         f"{field.get('description', '')} {guidance}"
                     ).strip()
+            # Hidden controls are safe to leave out of agent writes only when
+            # replacement writes keep their saved value. The host reads that
+            # from the field's ``json_schema_extra`` dict, so this does too.
+            properties = schema.get("properties", {})
+            for name, control in cls.controls_class.model_fields.items():
+                extra = control.json_schema_extra
+                key = control.alias or name
+                if (
+                    isinstance(extra, dict)
+                    and extra.get("x-hidden")
+                    and extra.get("x-preserve-on-omit")
+                    and key in properties
+                ):
+                    del properties[key]
+                    if key in schema.get("required", []):
+                        schema["required"].remove(key)
         return schema
 
     @classmethod
@@ -308,6 +332,8 @@ class Widget:
     def validate_control_values(
         cls,
         control_values: dict[str, Any] | None,
+        *,
+        previous_values: dict[str, Any] | None = None,
     ) -> list[dict[str, Any]]:
         """
         Strictly validate ``control_values`` against ``controls_class``,
@@ -320,12 +346,25 @@ class Widget:
         on ``controls_class`` — so a caller (or an AI) gets an actionable
         message instead of a silently-broken widget. It is widget-agnostic:
         every rule lives declaratively on the model; this method just surfaces
-        whatever the model enforces.
+        whatever the model enforces. ``previous_values`` is trusted saved state
+        supplied by the host, allowing opt-in rules to grandfather unchanged
+        values: the props as saved, which can be at an older schema version
+        than ``control_values``, so a rule comparing them allows for this
+        widget's migrators.
+        It does not disable any other model or unknown-key checks.
+        The validation context always carries the ``PREVIOUS_VALUES`` key here,
+        so rules that need saved state can run only at this write boundary;
+        ``normalize_control_values`` (no context) and ``get_control_schema``
+        (``PARTIAL_VALUES`` only) carry no such key. Hosts pass
+        ``previous_values`` only to overrides that accept it, so an override
+        keeping the older signature still works.
         """
         if control_values is None:
             return []
         try:
-            parsed = cls.controls_class.model_validate(control_values)
+            parsed = cls.controls_class.model_validate(
+                control_values, context={PREVIOUS_VALUES: previous_values}
+            )
         except ValidationError as ex:
             return [
                 {

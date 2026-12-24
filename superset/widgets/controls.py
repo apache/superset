@@ -49,6 +49,15 @@ from pydantic import (
 from superset_core.widgets import MetricControl
 from superset_core.widgets.base import PARTIAL_VALUES
 
+from superset.widgets.format_validation import (
+    format_rules_apply,
+    markdown_bound,
+    previous_value,
+    validate_markdown_formats,
+    validate_native_formats,
+    validate_template_formats,
+)
+
 FilterScalar = str | int | float | bool
 
 # The option keys ECharts calls as functions and otherwise draws as text: any
@@ -423,7 +432,24 @@ class DataBinding(SourceControls, MetricControl):
             ) from None
 
 
-class MetricTileControls(BaseModel):
+class MetricFormatInheritanceControls(BaseModel):
+    """Compatibility state for widgets created before saved-format inheritance."""
+
+    model_config = ConfigDict(populate_by_name=True)
+
+    inherit_metric_formats: bool = Field(
+        default=True,
+        alias="inheritMetricFormats",
+        title="Saved metric format inheritance",
+        description=(
+            "Compatibility state: schema-version upgrades set false to preserve "
+            "legacy number displays. New widgets inherit saved metric formats."
+        ),
+        json_schema_extra={"x-hidden": True, "x-preserve-on-omit": True},
+    )
+
+
+class MetricTileControls(MetricFormatInheritanceControls):
     """Controls for the ``metric-tile`` widget (a single "big number")."""
 
     model_config = ConfigDict(populate_by_name=True)
@@ -441,17 +467,26 @@ class MetricTileControls(BaseModel):
         ge=0,
         le=10,
         title="Decimal places",
-        description="How many decimal places to show.",
+        description=(
+            "How many decimal places to show. A positive value replaces the "
+            "metric's saved number format, but not its currency."
+        ),
     )
     prefix: str = Field(
         default="",
         title="Prefix",
-        description='Text shown before the value (e.g. "$").',
+        description=(
+            'Text shown before the value (e.g. "$"). Any prefix or suffix '
+            "replaces the metric's saved number format and currency."
+        ),
     )
     suffix: str = Field(
         default="",
         title="Suffix",
-        description='Text shown after the value (e.g. "%").',
+        description=(
+            'Text shown after the value (e.g. "%"). Any prefix or suffix '
+            "replaces the metric's saved number format and currency."
+        ),
     )
     label: str = Field(
         default="",
@@ -460,7 +495,7 @@ class MetricTileControls(BaseModel):
     )
 
 
-class AgGridTableControls(BaseModel):
+class AgGridTableControls(MetricFormatInheritanceControls):
     """Controls for the ``ag-grid-table`` widget (query results as a table)."""
 
     model_config = ConfigDict(populate_by_name=True)
@@ -509,6 +544,24 @@ class MarkdownControls(BaseModel):
     """Controls for the ``markdown`` widget (rich text)."""
 
     model_config = ConfigDict(populate_by_name=True)
+
+    @model_validator(mode="after")
+    def _valid_number_formats(self, info: ValidationInfo) -> MarkdownControls:
+        """Validate only active, changed numeric placeholders."""
+        if not format_rules_apply(info):
+            return self
+        old = previous_value(info)
+        if (
+            self.data_binding
+            and (self.data_binding.dataset_id or self.data_binding.semantic_view_id)
+            and not (
+                isinstance(old, dict)
+                and markdown_bound(old)
+                and old.get("content") == self.content
+            )
+        ):
+            validate_markdown_formats(self.content)
+        return self
 
     content: str = Field(
         title="Text",
@@ -596,6 +649,25 @@ class EchartsChrome(BaseModel):
 
     model_config = ConfigDict(populate_by_name=True)
 
+    @field_validator("tooltip_template")
+    @classmethod
+    def _valid_template_formats(cls, value: str, info: ValidationInfo) -> str:
+        """Apply the raw-template format rules to structured tooltips."""
+        if format_rules_apply(info):
+            validate_template_formats(
+                value, previous_value(info, "chrome", "tooltipTemplate")
+            )
+        return value
+
+    @field_validator("x_axis_format", "y_axis_format")
+    @classmethod
+    def _valid_axis_formats(cls, value: str, info: ValidationInfo) -> str:
+        """Apply the native-template rules to the structured axis formats."""
+        if format_rules_apply(info) and info.field_name:
+            alias = cls.model_fields[info.field_name].alias or info.field_name
+            validate_native_formats(value, previous_value(info, "chrome", alias))
+        return value
+
     title_text: str = Field(
         default="",
         alias="titleText",
@@ -646,7 +718,8 @@ class EchartsChrome(BaseModel):
             '`{{marker}} {{seriesName}}: {{formatNumber value ",.2f"}}` or '
             "`{{name}}\\n{{#each items}}{{marker}} {{seriesName}}: {{value}}\\n"
             "{{/each}}`. Helpers: `formatNumber value d3-format`, "
-            "`formatDate value d3-time-format`, `default value fallback`. Plain "
+            "`formatDate value d3-time-format` (e.g. `%b %Y`, not `MMM YYYY`), "
+            "`default value fallback`. Plain "
             "text, not HTML. Empty leaves the tooltip's own `formatter` (or "
             "none) untouched."
         ),
@@ -664,7 +737,11 @@ class EchartsChrome(BaseModel):
         le=90,
         alias="xAxisRotate",
         title="X axis label rotation (°)",
-        description="0 leaves the axis's own `axisLabel.rotate` (or none) untouched.",
+        description=(
+            "0 keeps the axis's own `axisLabel.rotate`; without one, Canvas may "
+            "wrap, rotate or truncate category labels to fit. A non-zero value "
+            "sets the rotation and turns that automatic layout off."
+        ),
     )
     x_axis_format: str = Field(
         default="",
@@ -687,7 +764,11 @@ class EchartsChrome(BaseModel):
         le=90,
         alias="yAxisRotate",
         title="Y axis label rotation (°)",
-        description="0 leaves the axis's own `axisLabel.rotate` (or none) untouched.",
+        description=(
+            "0 keeps the axis's own `axisLabel.rotate`; without one, Canvas may "
+            "wrap, rotate or truncate category labels to fit. A non-zero value "
+            "sets the rotation and turns that automatic layout off."
+        ),
     )
     y_axis_format: str = Field(
         default="",
@@ -700,7 +781,7 @@ class EchartsChrome(BaseModel):
     )
 
 
-class EchartsControls(BaseModel):
+class EchartsControls(MetricFormatInheritanceControls):
     """Controls for the ``echarts`` widget (a chart from a raw ECharts option).
 
     Not modeled field-by-field: ``echartsOptions`` is a near-raw ECharts
@@ -724,12 +805,18 @@ class EchartsControls(BaseModel):
 
     @field_validator("echarts_options")
     @classmethod
-    def _no_javascript(cls, options: dict[str, Any]) -> dict[str, Any]:
+    def _no_javascript(
+        cls, options: dict[str, Any], info: ValidationInfo
+    ) -> dict[str, Any]:
         if found := javascript_functions(options):
             raise ValueError(
                 f"{found[0]} is a JavaScript function, which a JSON option "
                 f"cannot carry; {FUNCTION_ALTERNATIVES}"
             )
+        if format_rules_apply(info):
+            previous = previous_value(info, "echartsOptions")
+            validate_template_formats(options, previous)
+            validate_native_formats(options, previous)
         return options
 
     data_binding: DataBinding = Field(
@@ -761,10 +848,12 @@ class EchartsControls(BaseModel):
             '(`formatter`, `valueFormatter`) use {"$template": "<Handlebars>"} '
             "(see `chrome.tooltipTemplate` for the syntax) or an ECharts "
             "template string. Numbers in series labels, tooltips and value "
-            "axis labels, including `{c}` in a template string and `{value}` "
-            "in an axis label template, show in Superset's default number "
-            "format (e.g. `3.92M`); for another format use a `$template` "
-            "with `formatNumber`. Features new in ECharts 6 are available: a "
+            "axis labels show in the saved format of the metric a series is "
+            "bound to, when it has one, and otherwise in Superset's default "
+            "number format (e.g. `3.92M`); `{c}` in a template string and "
+            "`{value}` in an axis label template always use the default. For "
+            "another format use a `$template` with `formatNumber`. Features "
+            "new in ECharts 6 are available: a "
             "beeswarm is a scatter on a category axis with `jitter` and "
             "`jitterOverlap: false`, and an axis takes `breaks` to skip a "
             "value range."
