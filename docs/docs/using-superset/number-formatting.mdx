@@ -151,3 +151,154 @@ not change the display. Explicit decimals, affixes and author templates retain
 their precedence. Row values and query order never change. This is a widget-props
 migration, not a database migration. External preview renderers must respect both
 field metadata and the compatibility field.
+
+### Explicit KPI and table formats
+
+Use `numberFormat` (classic d3-format) and `currencyFormat` (the classic currency
+object) on KPI tiles or tables. Table defaults apply to metric columns only;
+`columnDefs` can override either setting for an individual numeric column.
+
+For a KPI without saved currency metadata, use a literal dollar and compact precision:
+
+```json
+{
+  "dataBinding": {"datasetId": 1, "metrics": ["revenue"]},
+  "numberFormat": "$.2s"
+}
+```
+
+With no saved currency override, `10032628.85` displays as `$10M`. To select an
+explicit ISO currency, use `"currencyFormat": {"symbol": "USD"}` (optionally
+`"symbolPosition": "prefix"` or `"suffix"`). Classic currency formatting adds its
+normal symbol spacing, for example `$ 10M`; it is not a new formatting dialect.
+A currency object requires a nonempty `symbol`, never a dataset lookup. `AUTO`
+falls back to a plain number; custom symbols follow the classic formatter's
+fallback behavior.
+
+```json
+{
+  "dataBinding": {"datasetId": 1, "metrics": ["revenue", "orders"]},
+  "numberFormat": ",.0f",
+  "columnDefs": [
+    {"field": "revenue", "numberFormat": ",.2f", "currencyFormat": {"symbol": "EUR", "symbolPosition": "suffix"}},
+    {"field": "orders"}
+  ]
+}
+```
+
+Precedence is resolved independently for number format and currency:
+
+1. A table column override beats its table's metric defaults. A column
+   `currencyFormat: null` opts out of table and saved currency objects. Number
+   formats remain independent, including an explicit dollar directive. A numeric dimension
+   uses only its own explicit column override, not the table's metric defaults.
+2. An explicit `numberFormat` beats positive KPI `decimals`, which beats the saved
+   metric format, which beats the existing context-specific number default.
+3. Explicit `currencyFormat` beats saved currency. CurrencyFormatter takes
+   precedence over a dollar directive embedded in the selected number format.
+4. Nonempty KPI `prefix`/`suffix` suppress the **whole inherited format**.
+   Any affix combined with an explicit `currencyFormat` is rejected, including
+   EUR/€ and GBP/£ as well as dollar text. A literal dollar affix also conflicts
+   with a dollar directive in `numberFormat`, including registered aliases.
+   Dollar padding/fill is not a currency directive. Errors identify the property.
+   Explicit numeric formats and positive legacy decimals still take precedence.
+
+Omitting a format, an empty `numberFormat`, or widget-level null requests the
+normal fallback/inheritance behavior. Explicit column currency null opts out
+instead of inheriting; omission still inherits. Null cells and missing tiles retain their
+existing empty/dash presentation. Typed formats are validated at the shared
+widget boundary, including Canvas add/set_props, UI validation and MCP writes.
+Widget schema version 4 chains a migrator that removes existing
+`numberFormat`/`currencyFormat`/`dateFormat` keys (and their snake-case aliases)
+from `columnDefs`, where those keys were
+stored but ignored. This preserves old displays and keeps invalid old format
+keys from blocking unrelated saves. Other properties and the version-3
+inheritance pin survive. New formats authored at v4 are active. No database
+migration is needed. Per-series ECharts typed formats are not part of these controls.
+
+### Canvas date displays
+
+New monthly (`P1M`) category axes default to UTC `%b %Y`, for example `Jan 2003`.
+Axis-trigger tooltip headers and the handle labels of a slider zoom on the axis
+match the tick labels; a zoom's own `labelFormatter` takes precedence. An explicit chrome axis
+format or `axisLabel.formatter` takes precedence; `{value}` keeps the canonical
+`YYYY-MM` label. Custom axis-trigger tooltip templates can use
+`{{axisValueLabel}}` for the displayed label or `{{axisValue}}` for the raw value.
+Item-trigger tooltips retain raw values. Other time grains are unchanged.
+
+Tables have **no automatic date-format change**. To opt in for a temporal result
+column, set a d3-time-format string on its column definition:
+
+```json
+{
+  "columnDefs": [
+    {"field": "order_date", "dateFormat": "%b %Y"},
+    {"field": "revenue", "numberFormat": "$.2s"}
+  ]
+}
+```
+
+Date formats apply only to columns identified as temporal by the query response;
+numeric counts and date-looking text columns are not converted to dates. Canonical
+dates and epoch milliseconds are formatted in UTC. On temporal columns an explicit
+`dateFormat` takes precedence over numeric formats; omission, null, or an empty
+format keeps the previous display. Null cells stay empty, and unparseable values
+remain unchanged. Use `%b %Y` or `%Y-%m-%d`, not Moment tokens such as `MMM YYYY`.
+Unsupported strftime shortcuts `%D`, `%F`, and `%h` are rejected at the shared
+widget validation boundary. Registered `smart_date` formats are also supported.
+
+Schema version 4 preserves existing saved canvases: the chained v3-to-v4 migrator
+pins monthly axes to `{value}` unless the author already set a format, and removes
+previously ignored column `dateFormat` keys (including the `date_format` alias).
+Other column options, explicit axis formats, and earlier compatibility pins
+survive. Number, currency and date controls authored at v4 are active. Formatting changes labels
+only, never row values, filters, sort keys, or query order.
+
+## Canvas template formats
+
+Canvas is available only when the `CANVAS` feature flag is enabled. New or
+changed format-bearing properties validate literal number-format arguments in ECharts `$template` formatters,
+`chrome.tooltipTemplate`, and Markdown `{{amount|,.2f}}` placeholders. Invalid
+formats are rejected with the property's path.
+
+The `formatDate` helper takes d3-time-format, not Moment-style tokens: use
+`{{formatDate value "%b %Y"}}` for `Jan 2003`, not `MMM YYYY`. Its literal format
+argument must contain a `%` directive or a registered name (`smart_date`,
+`smart_date_verbose`, or `smart_date_detailed`). An empty format (`""`) uses
+the default, `smart_date`, as omitting the format does. Put constant text outside
+the helper. Native ECharts time templates such as `{MMM} {yyyy}` are unchanged.
+
+Templates can call `formatNumber`, `formatDate` and `default`, and the
+Handlebars built-ins (`if`, `unless`, `each`, `with`, `lookup`). A new or
+changed template that calls any other helper is rejected, because it would draw
+the helper's error (`Missing helper: "divide"`) in place of the value. A call
+that passes more than its helper reads is rejected too: `formatNumber` and
+`formatDate` take a value and a format, and `default` a value and a fallback,
+so `{{formatNumber value "$,.0f" scale=0.001}}K` would draw `$1,000,000K`. To
+show thousands or millions, use a d3 format that scales, such as
+`{{formatNumber value "$,.3s"}}` for `$1.23M`.
+
+Templates are drawn as plain text and fill in only their `{{...}}`
+expressions. A new or changed template holding an HTML line break (`<br/>`) or
+an ECharts placeholder (`{a}`, `{b}`, `{c}`, `{d}` or `{value}`) is rejected,
+since either would show as written. Use a new line (`\n`) and `{{seriesName}}`,
+`{{name}}`, `{{value}}` or `{{percent}}` instead. Native ECharts template
+strings keep their own placeholders.
+
+Two literal dollar signs right before a value are rejected in new or changed
+axis formats (`chrome.xAxisFormat`, `chrome.yAxisFormat`), native ECharts
+`formatter` strings and templates, since `$${value}` would draw `$$10M`. Write
+`${value}` in an ECharts template, or `{{formatNumber value "$,.3s"}}` in a
+`$template`.
+
+`preview_widget` warns when a literal dollar immediately precedes a helper that
+already adds currency, for example `${{formatNumber value "$,.2s"}}`. Use
+`{{formatNumber value "$,.2s"}}` instead. These warnings do not rewrite templates
+or prevent saving. Existing saved templates continue to render unchanged;
+invalid literal formats must be corrected when their format-bearing properties
+are changed.
+
+Unchanged legacy formats remain valid for renames, draft publication, moves,
+resizes and unrelated property edits. New or changed format-bearing properties
+are checked; all other widget schema checks still apply. Unbound Markdown and
+string/date-looking pipe helpers are not validated as numeric formats.

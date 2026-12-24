@@ -407,6 +407,12 @@ current schema version: widgets saved before saved metric formats were inherited
 carry `inheritMetricFormats: false`, and like the canvas page, a renderer must not
 apply these hints to them.
 
+New monthly Canvas category axes display `Jan 2003` (`%b %Y`); row values remain
+`YYYY-MM` for templates and `orderBy`, and binding filters compare the raw date
+column. Slider zoom handles on such an axis show the same labels. Use `{value}` to retain canonical
+axis labels, or `{{axisValueLabel}}` in axis-trigger tooltip templates to match the
+tick. Item tooltips stay raw; table `columnDefs[].dateFormat` is opt-in (temporal columns only).
+
 ### Response Format
 
 Use consistent response structures:
@@ -1046,6 +1052,19 @@ Warehouse admission failures (busy errors) fail the whole call, so callers must
 retry rather than treat them as an invalid choice or a partial result.
 `query_not_executed` distinguishes failures before execution from `query_failed`.
 OAuth errors return the existing database authentication guidance for the call.
+
+## Saved metric display formats
+
+Dataset metadata (including paged metric discovery), `list_metrics`, and
+`get_compatible_metrics` expose saved `d3format` and, when configured, `currency`
+with `symbol` and `symbolPosition`. Symbols can be ISO currency codes such as
+`USD` or `EUR`, `AUTO`, or custom text; they are formatting metadata, not currency
+conversion instructions. The `currency` field is omitted when no symbol is
+configured, including empty legacy currency objects. Clients should accept this
+additive optional field. No default currency is inferred from a metric's name
+or numeric datatype. Semantic-view metrics expose `d3format` when their provider
+supplies it; the provider SDK's `Metric` carries no currency, so `currency` is
+omitted for them.
 
 ## Next Steps
 

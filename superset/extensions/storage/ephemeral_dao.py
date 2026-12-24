@@ -463,7 +463,7 @@ class ExtensionEphemeralDAO:
                 # Answered as for a missing key, leaving the entry as it is.
                 _record_rest_write(extension_id, key, ttl, limit, record=False)
                 return
-            envelope = {
+            envelope: dict[str, Any] = {
                 "codec": codec,
                 "value": base64.b64encode(encoded).decode("ascii"),
                 "frontend_access": access,

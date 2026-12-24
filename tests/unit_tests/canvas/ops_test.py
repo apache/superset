@@ -33,6 +33,7 @@ from superset.canvas.definition.ops import (
 )
 from superset.canvas.definition.schemas import empty_definition, ROOT_ID
 from superset.canvas.definition.validation import DefinitionValidationError
+from superset.exceptions import SupersetSecurityException
 from tests.unit_tests.canvas.fixtures import (
     canvas_widget_types,
     FakeResolver,
@@ -1219,6 +1220,333 @@ def test_binding_a_semantic_view_the_user_cannot_read_is_refused(
             empty_definition(), {"op": "add", "widgetType": "bound", "props": binding}
         )
     datasets.assert_called_once_with(set())
+
+
+def test_a_versioned_semantic_view_binding_takes_the_views_current_version(
+    mocker: Any,
+) -> None:
+    mocker.patch(
+        "superset.canvas.definition.ops.unreadable_semantic_views", return_value=set()
+    )
+    mocker.patch(
+        "superset.canvas.definition.ops.unsupported_semantic_views", return_value={}
+    )
+    version = mocker.patch(
+        "superset.canvas.definition.ops.current_selection_version",
+        return_value="v2",
+    )
+
+    definition, _ = _apply_bound(
+        empty_definition(),
+        {
+            "op": "add",
+            "id": "tile",
+            "widgetType": "note",
+            "props": {"dataBinding": {"semanticViewId": 9, "metrics": ["revenue"]}},
+        },
+    )
+
+    assert definition["nodes"]["tile"]["props"]["dataBinding"] == {
+        "semanticViewId": 9,
+        "metrics": ["revenue"],
+        "semanticSelectionVersion": "v2",
+    }
+    version.assert_called_once_with(9)
+
+
+def test_a_selection_version_that_is_set_is_kept(mocker: Any) -> None:
+    mocker.patch(
+        "superset.canvas.definition.ops.unreadable_semantic_views", return_value=set()
+    )
+    mocker.patch(
+        "superset.canvas.definition.ops.unsupported_semantic_views", return_value={}
+    )
+    version = mocker.patch(
+        "superset.canvas.definition.ops.current_selection_version",
+        return_value="v3",
+    )
+    binding = {"semanticViewId": 9, "semanticSelectionVersion": "v2"}
+
+    definition, _ = _apply_bound(
+        empty_definition(),
+        {
+            "op": "add",
+            "id": "tile",
+            "widgetType": "note",
+            "props": {"dataBinding": binding},
+        },
+    )
+
+    assert definition["nodes"]["tile"]["props"]["dataBinding"] == binding
+    version.assert_not_called()
+
+
+def test_a_props_write_without_a_version_keeps_the_previous_one(
+    mocker: Any,
+) -> None:
+    mocker.patch(
+        "superset.canvas.definition.ops.unreadable_semantic_views", return_value=set()
+    )
+    mocker.patch(
+        "superset.canvas.definition.ops.unsupported_semantic_views", return_value={}
+    )
+    mocker.patch(
+        "superset.canvas.definition.ops.current_selection_version",
+        return_value="v3",
+    )
+    canvas = empty_definition()
+    canvas["root"]["children"] = ["n"]
+    canvas["nodes"]["n"] = {
+        "widgetType": "note",
+        "schemaVersion": 1,
+        "props": {
+            "dataBinding": {"semanticViewId": 9, "semanticSelectionVersion": "v2"}
+        },
+        "layout": {},
+    }
+
+    result, _ = _apply_bound(
+        canvas,
+        {"op": "set_props", "id": "n", "props": {"dataBinding": {"semanticViewId": 9}}},
+    )
+    assert result["nodes"]["n"]["props"]["dataBinding"] == {
+        "semanticViewId": 9,
+        "semanticSelectionVersion": "v2",
+    }
+
+    # Another view has no version to carry over, so it takes the current one.
+    result, _ = _apply_bound(
+        canvas,
+        {"op": "set_props", "id": "n", "props": {"dataBinding": {"semanticViewId": 8}}},
+    )
+    assert result["nodes"]["n"]["props"]["dataBinding"] == {
+        "semanticViewId": 8,
+        "semanticSelectionVersion": "v3",
+    }
+
+
+def test_a_binding_stored_without_a_version_takes_one_only_once_repicked(
+    mocker: Any,
+) -> None:
+    """Stored for the same view without a version, the binding was made under
+    an older one, or before the view had one, and the query refuses it. A
+    retitle must not mark it current; picking its members again does."""
+    mocker.patch(
+        "superset.canvas.definition.ops.unreadable_semantic_views", return_value=set()
+    )
+    mocker.patch(
+        "superset.canvas.definition.ops.unsupported_semantic_views", return_value={}
+    )
+    mocker.patch(
+        "superset.canvas.definition.ops.current_selection_version",
+        return_value="v3",
+    )
+    binding = {"semanticViewId": 9, "metrics": ["revenue"]}
+    canvas = empty_definition()
+    canvas["root"]["children"] = ["n"]
+    canvas["nodes"]["n"] = {
+        "widgetType": "note",
+        "schemaVersion": 1,
+        "props": {"title": "a", "dataBinding": binding},
+        "layout": {},
+    }
+
+    result, _ = _apply_bound(
+        canvas,
+        {
+            "op": "set_props",
+            "id": "n",
+            "props": {"title": "b", "dataBinding": binding},
+        },
+    )
+    assert result["nodes"]["n"]["props"]["dataBinding"] == binding
+
+    repicked = {"semanticViewId": 9, "metrics": ["profit"]}
+    result, _ = _apply_bound(
+        canvas,
+        {
+            "op": "set_props",
+            "id": "n",
+            "props": {"title": "a", "dataBinding": repicked},
+        },
+    )
+    assert result["nodes"]["n"]["props"]["dataBinding"] == {
+        **repicked,
+        "semanticSelectionVersion": "v3",
+    }
+
+
+def test_a_filter_stored_without_a_version_takes_one_only_for_a_new_column(
+    mocker: Any,
+) -> None:
+    from superset.canvas.definition.ops import with_selection_versions
+
+    mocker.patch(
+        "superset.canvas.definition.ops.current_selection_version", return_value="v3"
+    )
+    stored = {"title": "Region", "semanticViewId": 9, "column": "region"}
+
+    assert with_selection_versions({**stored, "title": "Area"}, stored) == {
+        **stored,
+        "title": "Area",
+    }
+    assert with_selection_versions({**stored, "column": "country"}, stored) == {
+        **stored,
+        "column": "country",
+        "semanticSelectionVersion": "v3",
+    }
+
+
+def test_retitling_a_widget_bound_to_an_uninstalled_provider_is_allowed(
+    mocker: Any,
+) -> None:
+    mocker.patch(
+        "superset.canvas.definition.ops.unreadable_semantic_views", return_value=set()
+    )
+    unsupported = mocker.patch(
+        "superset.canvas.definition.ops.unsupported_semantic_views",
+        return_value={9: "gone"},
+    )
+    mocker.patch(
+        "superset.canvas.definition.ops.current_selection_version", return_value=None
+    )
+    bound = {"title": "a", "dataBinding": {"semanticViewId": 9}}
+    canvas = empty_definition()
+    canvas["root"]["children"] = ["n"]
+    canvas["nodes"]["n"] = {
+        "widgetType": "note",
+        "schemaVersion": 1,
+        "props": bound,
+        "layout": {},
+    }
+
+    result, _ = _apply_bound(
+        canvas, {"op": "set_props", "id": "n", "props": {**bound, "title": "b"}}
+    )
+    assert result["nodes"]["n"]["props"]["title"] == "b"
+    unsupported.assert_not_called()
+
+    with pytest.raises(OperationError, match="'gone'"):
+        _apply_bound(
+            canvas,
+            {
+                "op": "set_props",
+                "id": "n",
+                "props": {**bound, "dataBinding": {"semanticViewId": 9, "x": 1}},
+            },
+        )
+
+
+def test_retitling_a_widget_entity_skips_the_provider_check(mocker: Any) -> None:
+    from superset.canvas.definition.ops import entity_props
+
+    mocker.patch(
+        "superset.canvas.definition.ops.unreadable_semantic_views", return_value=set()
+    )
+    unsupported = mocker.patch(
+        "superset.canvas.definition.ops.unsupported_semantic_views",
+        return_value={9: "gone"},
+    )
+    mocker.patch(
+        "superset.canvas.definition.ops.current_selection_version", return_value=None
+    )
+    bound = {"title": "a", "dataBinding": {"semanticViewId": 9}}
+
+    props, _ = entity_props(
+        "bound",
+        {**bound, "title": "b"},
+        1,
+        widget_types=_bound_widget_types(),
+        previous=bound,
+    )
+    assert props["title"] == "b"
+    unsupported.assert_not_called()
+
+
+def test_an_unversioned_view_and_a_dataset_get_no_selection_version(
+    mocker: Any,
+) -> None:
+    from superset.canvas.definition.ops import with_selection_versions
+
+    mocker.patch(
+        "superset.canvas.definition.ops.current_selection_version", return_value=None
+    )
+
+    assert with_selection_versions({"semanticViewId": 9, "column": "c"}) == {
+        "semanticViewId": 9,
+        "column": "c",
+    }
+    assert with_selection_versions({"dataBinding": {"datasetId": 9}}) == {
+        "dataBinding": {"datasetId": 9}
+    }
+
+
+def test_the_current_selection_version_is_read_from_a_readable_view(
+    mocker: Any,
+) -> None:
+    from superset.canvas.definition.ops import current_selection_version
+
+    enabled = mocker.patch(
+        "superset.semantic_layers.access.is_semantic_layers_enabled",
+        return_value=True,
+    )
+    view = mocker.MagicMock()
+    view.implementation.selection_identity_version = "v2"
+    get = mocker.patch("superset.db.session.get", return_value=view)
+
+    assert current_selection_version(9) == "v2"
+    view.raise_for_access.assert_called_once()
+
+    view.raise_for_access.side_effect = SupersetSecurityException(mocker.MagicMock())
+    assert current_selection_version(9) is None
+
+    get.return_value = None
+    assert current_selection_version(9) is None
+
+    enabled.return_value = False
+    assert current_selection_version(9) is None
+
+
+def test_binding_a_view_whose_provider_is_not_installed_is_refused(
+    mocker: Any,
+) -> None:
+    mocker.patch(
+        "superset.canvas.definition.ops.unreadable_semantic_views", return_value=set()
+    )
+    mocker.patch(
+        "superset.canvas.definition.ops.unsupported_semantic_views",
+        return_value={9: "gone"},
+    )
+    mocker.patch(
+        "superset.canvas.definition.ops.installed_semantic_providers",
+        return_value=["pg"],
+    )
+    binding = {"dataBinding": {"semanticViewId": 9}}
+
+    with pytest.raises(OperationError, match="'gone'.*not installed.*pg"):
+        _apply_bound(
+            empty_definition(), {"op": "add", "widgetType": "bound", "props": binding}
+        )
+
+
+def test_the_installed_providers_decide_which_views_are_supported(
+    mocker: Any,
+) -> None:
+    from superset.canvas.definition.ops import (
+        installed_semantic_providers,
+        unsupported_semantic_views,
+    )
+
+    mocker.patch.dict("superset.semantic_layers.registry.registry", {"pg": object()})
+    views = [
+        mocker.MagicMock(id=3, semantic_layer=mocker.MagicMock(type="pg")),
+        mocker.MagicMock(id=4, semantic_layer=mocker.MagicMock(type="gone")),
+    ]
+    mocker.patch("superset.db.session.query").return_value.filter.return_value = views
+
+    assert unsupported_semantic_views([3, 4]) == {4: "gone"}
+    assert unsupported_semantic_views([]) == {}
+    assert installed_semantic_providers() == ["pg"]
 
 
 def test_every_semantic_view_is_unreadable_while_semantic_layers_are_off(

@@ -12060,9 +12060,6 @@ msgstr ""
 msgid "Options outside the time range limit are disabled."
 msgstr ""
 
-msgid "Options unavailable: the semantic view has changed"
-msgstr ""
-
 msgid "Or choose from all databases"
 msgstr ""
 
@@ -18271,6 +18268,9 @@ msgid "This filter needs a value before the changes can be applied: %s"
 msgid_plural "These filters need a value before the changes can be applied: %s"
 msgstr[0] ""
 msgstr[1] ""
+
+msgid "This filter's semantic view changed; an editor has to update the filter."
+msgstr ""
 
 msgid "This folder is currently empty"
 msgstr ""

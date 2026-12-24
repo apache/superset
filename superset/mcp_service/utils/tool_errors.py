@@ -17,6 +17,7 @@
 
 """Public error classification shared by MCP query tools."""
 
+from marshmallow import ValidationError as MarshmallowValidationError
 from sqlalchemy.exc import SQLAlchemyError
 from superset_core.semantic_layers.errors import (
     SemanticBackendError,
@@ -416,6 +417,21 @@ def bounded_message(text: str) -> str:
     if len(encoded) <= MAX_MESSAGE_BYTES:
         return text
     return encoded[:MAX_MESSAGE_BYTES].decode("utf-8", errors="ignore") + "..."
+
+
+def invalid_input_detail(exc: Exception) -> str:
+    """Describe a rejected query input, such as an unreadable time range.
+
+    A marshmallow error gives its normalized messages, anything else its
+    text. Embedded guests get the generic message, and the result is cut to
+    ``MAX_MESSAGE_BYTES``.
+    """
+    text: str = (
+        str(exc.normalized_messages())
+        if isinstance(exc, MarshmallowValidationError)
+        else str(exc)
+    )
+    return bounded_message(sanitize_error_message(text))
 
 
 def _mcp_call_id() -> str | None:
