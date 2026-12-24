@@ -425,7 +425,10 @@ const describeFocus = () => {
   const role = element.getAttribute('role') ?? element.tagName.toLowerCase();
   const name =
     element.getAttribute('aria-label') ??
-    (element.matches('.ag-full-width-row') ? 'area' : element.textContent);
+    (element.matches('.ag-full-width-row')
+      ? 'area'
+      : // ag-grid pads header text with layout whitespace, so compare it collapsed.
+        element.textContent?.replace(/\s+/g, ' ').trim());
   const grid = element.closest('.ag-full-width-row') ? 'child' : 'parent';
   return `${grid} ${role} ${name}`;
 };
@@ -497,7 +500,7 @@ const PARENT_ROW_S2 = [
 ];
 
 const STEPS_AREA = [
-  'child columnheader     item_desc            ',
+  'child columnheader item_desc',
   'child gridcell Step 0',
   'child gridcell Step 1',
   'child button Load more',
@@ -513,9 +516,9 @@ test('keyboard: Tab goes through the top bar, the parents, into an open area (he
   const forward = await walk(22);
   expect(forward).toEqual([
     'parent button Expand all',
-    'parent columnheader                 ',
-    'parent columnheader     Session Id   1         ',
-    'parent columnheader     Channel            ',
+    'parent columnheader ',
+    'parent columnheader Session Id 1',
+    'parent columnheader Channel',
     ...PARENT_ROW_S1,
     ...STEPS_AREA,
     ...PARENT_ROW_S2,

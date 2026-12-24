@@ -34,6 +34,7 @@ from superset.tasks.utils import (
     get_active_dedup_key,
     get_finished_dedup_key,
     naive_utcnow,
+    STATUS_CURSOR_LAG,
 )
 
 # Test constants
@@ -99,6 +100,27 @@ def session_with_task(session: Session) -> Iterator[Session]:
 
     yield session
     session.rollback()
+
+
+@pytest.fixture
+def non_utc_host(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    """Run the test on a host west of UTC, where local time and UTC differ.
+
+    CI runners are on UTC, where a host-local ``changed_on`` or cursor looks the
+    same as a UTC one.
+    """
+    if not hasattr(time, "tzset"):
+        pytest.skip("Changing the process timezone requires tzset")
+    try:
+        with monkeypatch.context() as env:
+            env.setenv("TZ", "America/New_York")
+            time.tzset()
+            # ``tzset`` falls back to UTC silently when the zone is unknown.
+            assert time.localtime().tm_gmtoff != 0
+            yield
+    finally:
+        # The context has put ``TZ`` back by here; make the process re-read it.
+        time.tzset()
 
 
 def test_find_by_task_key_active(session_with_task: Session) -> None:
@@ -781,6 +803,7 @@ def test_add_dependencies_empty_is_noop(session_with_task: Session) -> None:
     assert task.depends_on == []
 
 
+@pytest.mark.usefixtures("non_utc_host")
 def test_get_statuses_changed_since_baseline_returns_no_statuses(
     session_with_task: Session, mocker: MockerFixture
 ) -> None:
@@ -797,9 +820,11 @@ def test_get_statuses_changed_since_baseline_returns_no_statuses(
 
     assert statuses == {}
     # The cursor is floored to whole seconds (metastore datetime precision, e.g.
-    # MySQL DATETIME), so compare against a floored baseline.
+    # MySQL DATETIME) and lags by one second, so compare against a baseline
+    # adjusted the same way.
     assert cursor.microsecond == 0
-    assert cursor >= before.replace(microsecond=0)
+    assert cursor >= before.replace(microsecond=0) - STATUS_CURSOR_LAG
+    assert cursor <= naive_utcnow()
 
 
 def test_get_statuses_changed_since_redelivers_task_on_the_cursor_boundary(
@@ -1263,6 +1288,7 @@ class _WebTierClockAhead(datetime):
         return cls.combine(ahead.date(), ahead.timetz())
 
 
+@pytest.mark.usefixtures("non_utc_host")
 def test_poll_sees_completion_when_web_tier_clock_runs_ahead(
     session_with_task: Session, mocker: MockerFixture
 ) -> None:
@@ -1303,8 +1329,10 @@ def test_poll_sees_completion_when_web_tier_clock_runs_ahead(
 DB_CLOCK_UTC = datetime(2026, 8, 26, 12, 0, 0)
 
 
+@pytest.mark.usefixtures("non_utc_host")
 def test_status_cursor_comes_from_database_clock(mocker: MockerFixture) -> None:
-    """The poll cursor is the database clock in naive UTC, floored."""
+    """The poll cursor is the database clock in naive UTC, floored to the second
+    and lagged by one."""
     from superset.tasks.utils import floored_status_cursor
 
     mocker.patch(
@@ -1312,9 +1340,57 @@ def test_status_cursor_comes_from_database_clock(mocker: MockerFixture) -> None:
         return_value=DB_CLOCK_UTC.replace(microsecond=750_000),
     )
 
-    assert floored_status_cursor() == DB_CLOCK_UTC
+    assert floored_status_cursor() == DB_CLOCK_UTC - STATUS_CURSOR_LAG
 
 
+@pytest.mark.usefixtures("non_utc_host")
+def test_poll_sees_change_committed_after_a_later_cursor_was_read(
+    session_with_task: Session, mocker: MockerFixture
+) -> None:
+    """A change stamped just before a poll reads its cursor, but committed after
+    that poll's query, is delivered by the next poll. The stamp and the cursor
+    read sit on either side of a whole second, so flooring alone misses it."""
+    from superset.daos.tasks import TaskDAO
+
+    mocker.patch("superset.security_manager.is_admin", return_value=True)
+    mocker.patch("superset.tasks.filters.get_user_id", return_value=TEST_USER_ID)
+    clock = mocker.patch(
+        "superset.tasks.utils.db_utcnow",
+        return_value=DB_CLOCK_UTC - timedelta(minutes=1),
+    )
+    create_task(
+        session_with_task,
+        task_uuid=TASK_UUID,
+        task_key="late-commit-task",
+        status=TaskStatus.IN_PROGRESS,
+    )
+
+    # The poll reads its next cursor on the second, and can't see the worker's
+    # transition, which isn't committed yet.
+    clock.return_value = DB_CLOCK_UTC
+    statuses, cursor = TaskDAO.get_statuses_changed_since(
+        DB_CLOCK_UTC - timedelta(seconds=30)
+    )
+    assert statuses == {}
+
+    # The transition becomes visible, stamped half a second before that cursor
+    # was read.
+    clock.return_value = DB_CLOCK_UTC - timedelta(milliseconds=500)
+    assert TaskDAO.conditional_status_update(
+        task_uuid=TASK_UUID,
+        new_status=TaskStatus.SUCCESS,
+        expected_status=TaskStatus.IN_PROGRESS,
+        set_ended_at=True,
+    )
+
+    clock.return_value = DB_CLOCK_UTC + timedelta(seconds=5)
+    statuses, _ = TaskDAO.get_statuses_changed_since(cursor)
+    assert statuses == {
+        str(TASK_UUID): {"status": TaskStatus.SUCCESS.value, "progress": None}
+    }
+
+
+@pytest.mark.usefixtures("non_utc_host")
 def test_conditional_status_update_stamps_changed_on_from_database_clock(
     session_with_task: Session, mocker: MockerFixture
 ) -> None:
@@ -1341,6 +1417,7 @@ def test_conditional_status_update_stamps_changed_on_from_database_clock(
     assert task.changed_on == DB_CLOCK_UTC
 
 
+@pytest.mark.usefixtures("non_utc_host")
 def test_abort_pending_task_stamps_changed_on_from_database_clock(
     session_with_task: Session, mocker: MockerFixture
 ) -> None:
@@ -1367,6 +1444,7 @@ def test_abort_pending_task_stamps_changed_on_from_database_clock(
     assert task.changed_on == DB_CLOCK_UTC
 
 
+@pytest.mark.usefixtures("non_utc_host")
 def test_set_properties_and_payload_stamps_changed_on_from_database_clock(
     session_with_task: Session, mocker: MockerFixture
 ) -> None:
@@ -1390,6 +1468,7 @@ def test_set_properties_and_payload_stamps_changed_on_from_database_clock(
     assert task.changed_on == DB_CLOCK_UTC
 
 
+@pytest.mark.usefixtures("non_utc_host")
 def test_set_status_writes_changed_on_equal_to_the_loaded_value(
     session_with_task: Session, mocker: MockerFixture
 ) -> None:
@@ -1454,6 +1533,7 @@ def _db_clock_ahead_of_host(*_: object) -> datetime:
     return naive_utcnow() + timedelta(minutes=5)
 
 
+@pytest.mark.usefixtures("non_utc_host")
 def test_subscription_merge_keeps_completion_above_the_cursor(
     session_with_task: Session, mocker: MockerFixture
 ) -> None:
@@ -1491,6 +1571,7 @@ def test_subscription_merge_keeps_completion_above_the_cursor(
     }
 
 
+@pytest.mark.usefixtures("non_utc_host")
 @pytest.mark.parametrize(
     "write",
     [
@@ -1628,6 +1709,7 @@ def test_task_row_lock_does_not_wait_on_key_share_holders() -> None:
     assert str(statement.compile(dialect=mysql.dialect())).endswith("FOR UPDATE")
 
 
+@pytest.mark.usefixtures("non_utc_host")
 def test_second_orm_write_under_the_same_clock_value_keeps_the_database_stamp(
     session_with_task: Session, mocker: MockerFixture
 ) -> None:
@@ -1678,6 +1760,7 @@ def test_collection_only_change_does_not_move_changed_on(
     assert task.changed_on == before
 
 
+@pytest.mark.usefixtures("non_utc_host")
 def test_new_task_stamps_changed_on_from_the_database_clock(
     session_with_task: Session, mocker: MockerFixture
 ) -> None:
@@ -1692,6 +1775,7 @@ def test_new_task_stamps_changed_on_from_the_database_clock(
     assert task.changed_on == DB_CLOCK_UTC
 
 
+@pytest.mark.usefixtures("non_utc_host")
 def test_orm_task_write_stores_a_current_timestamp(
     session_with_task: Session,
 ) -> None:

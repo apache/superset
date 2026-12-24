@@ -196,10 +196,17 @@ test('AgGridTableChart reorders header groups without a chart refresh', async ()
       ),
     });
 
+  // ag-grid 37 keeps header group elements in place and moves them with
+  // `left`, so DOM order no longer reflects what the user sees. Read the
+  // labels in column (aria-colindex) order instead.
   const groupLabels = (): string[] =>
-    Array.from(document.querySelectorAll('.ag-header-group-cell')).map(
-      cell => cell.textContent ?? '',
-    );
+    Array.from(document.querySelectorAll('.ag-header-group-cell'))
+      .sort(
+        (a, b) =>
+          Number(a.getAttribute('aria-colindex')) -
+          Number(b.getAttribute('aria-colindex')),
+      )
+      .map(cell => cell.textContent ?? '');
 
   const { rerender } = render(renderChart([namesGroup, metricsGroup]));
 
@@ -289,7 +296,10 @@ test('AgGridTableChart renders with server pagination', async () => {
   });
 
   expect(screen.getByText('Page Size:')).toBeInTheDocument();
-  expect(screen.getByText('Page')).toBeInTheDocument();
+  // ag-grid 37 renders "Page [input] of N" as one phrase, not a separate "Page" node.
+  expect(
+    document.querySelector('.ag-paging-description')?.textContent,
+  ).toContain('Page');
 
   const paginationEl = screen.getByText('Page Size:').closest('div')!;
   const paginationText = paginationEl.textContent;
