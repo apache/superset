@@ -854,7 +854,13 @@ def test_a_bracketed_path_with_a_space_is_one_argument() -> None:
 
 @pytest.mark.parametrize(
     "opening",
-    ["{{~{name}~}}", "{{{name}~}}", "{{data.[Men's Sales]}}", "{{data.[a}b]}}"],
+    [
+        "{{~{name}~}}",
+        "{{{name}~}}",
+        "{{data.[Men's Sales]}}",
+        "{{data.[a}b]}}",
+        "{{data.[a[b]}}",
+    ],
 )
 def test_valid_handlebars_before_a_format_does_not_end_the_checks(
     opening: str,
