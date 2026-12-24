@@ -304,6 +304,7 @@ Canvases (requires CANVAS feature flag):
 - get_canvas: Get a canvas' published definition by ID or UUID
 - create_canvas: Create an empty canvas; initial ops go into a draft of it
 - update_canvas: Change a canvas' title, slug or description
+- convert_dashboard_to_canvas: Copy a dashboard into a new canvas, with a report of what was left out
 - create_canvas_draft: Start a private draft of a canvas and get its token and link
 - get_canvas_draft: Read a draft
 - apply_canvas_draft_ops: Change a draft through operations
@@ -965,6 +966,7 @@ from superset.mcp_service.annotation_layer.tool import (  # noqa: F401, E402
 from superset.mcp_service.canvas.tool import (  # noqa: F401, E402
     apply_canvas_draft_ops,
     commit_canvas_draft,
+    convert_dashboard_to_canvas,
     create_canvas,
     create_canvas_draft,
     delete_canvas_draft,
@@ -1212,6 +1214,7 @@ CANVAS_TOOLS = (
     "get_canvas",
     "create_canvas",
     "update_canvas",
+    "convert_dashboard_to_canvas",
     "create_canvas_draft",
     "get_canvas_draft",
     "apply_canvas_draft_ops",
@@ -1243,8 +1246,9 @@ def _apply_config_guards(flask_app: Any) -> set[str]:
     - Canvas tools: removed while the CANVAS feature flag is off.
     - Widget tools: removed unless WIDGETS or CANVAS is enabled, matching
       the Widget APIs.
-    - ``commit_canvas_draft``: removed while ``MCP_CANVAS_AGENT_PUBLISH`` is
-      off, so agents leave publishing to people in the UI.
+    - ``commit_canvas_draft`` and ``convert_dashboard_to_canvas``: removed
+      while ``MCP_CANVAS_AGENT_PUBLISH`` is off, so agents leave publishing to
+      people in the UI; a conversion publishes the canvas it creates.
     """
     removed: set[str] = set()
 
@@ -1261,8 +1265,9 @@ def _apply_config_guards(flask_app: Any) -> set[str]:
             _remove_tool_quietly(tool_name, "CANVAS not enabled")
             removed.add(tool_name)
     elif not flask_app.config.get("MCP_CANVAS_AGENT_PUBLISH", True):
-        _remove_tool_quietly("commit_canvas_draft", "MCP_CANVAS_AGENT_PUBLISH off")
-        removed.add("commit_canvas_draft")
+        for tool_name in ("commit_canvas_draft", "convert_dashboard_to_canvas"):
+            _remove_tool_quietly(tool_name, "MCP_CANVAS_AGENT_PUBLISH off")
+            removed.add(tool_name)
 
     if not widgets_enabled():
         for tool_name in WIDGET_TOOLS:

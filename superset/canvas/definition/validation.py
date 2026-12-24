@@ -72,6 +72,7 @@ from superset.canvas.definition.schemas import (
     ROOT_ID,
     SCOPE_FIELDS,
 )
+from superset.widgets.format_validation import control_value_errors
 from superset.widgets.validation import pointer
 
 # The behavior a placement needs to own each kind of scope override.
@@ -130,8 +131,10 @@ class _Validator:
         props_nodes: Iterable[str] | None,
         tidy: Iterable[str] = (),
         shrink: Iterable[str] = (),
+        previous_props: dict[str, dict[str, Any]] | None = None,
     ) -> None:
         self.raw = raw
+        self.previous_props = previous_props or {}
         self.tidy = set(tidy)
         self.shrink = set(shrink)
         self.widget_types = widget_types
@@ -255,7 +258,9 @@ class _Validator:
     def _check_props(
         self, node_id: str, widget: type[Widget], props: dict[str, Any]
     ) -> None:
-        for error in widget.validate_control_values(props):
+        for error in control_value_errors(
+            widget, props, self.previous_props.get(node_id)
+        ):
             self.fail(
                 pointer("nodes", node_id, "props", *error["loc"]), error["message"]
             )
@@ -544,6 +549,7 @@ def normalize_definition(
     props_nodes: Iterable[str] | None = None,
     tidy: Iterable[str] = (),
     shrink: Iterable[str] = (),
+    previous_props: dict[str, dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """
     Validate ``raw`` and return the normalized canvas to store.
@@ -564,4 +570,5 @@ def normalize_definition(
         props_nodes,
         tidy,
         shrink,
+        previous_props,
     ).run()

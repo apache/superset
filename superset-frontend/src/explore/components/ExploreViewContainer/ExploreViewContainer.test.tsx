@@ -2364,6 +2364,111 @@ test('restoring Explore from the back/forward cache hands the re-run to the time
   }
 });
 
+test('restoring Explore from the back/forward cache keeps a user run already held for the time range check', async () => {
+  fetchMock.post(STOP_URL, { result: { stopped: true } }, { name: STOP_URL });
+  const triggerQuerySpy = jest.spyOn(chartActions, 'triggerQuery');
+  // keep the held run from going out, so only the restore handler is observed
+  const runOnValidSpy = jest
+    .spyOn(timeRangeLimitsActions, 'setTimeRangeRunOnValid')
+    .mockImplementation(() => ({ type: 'TEST_NOOP' }) as never);
+  const loading = loadingChartState(new AbortController());
+  renderWithRouter({
+    initialState: {
+      ...loading,
+      explore: {
+        ...loading.explore,
+        // a user run (Run button, or an AG Grid sort or column change) waiting
+        // for the time range check when the page was left
+        timeRangeRunOnValid: 'query',
+        timeRangeLimits: {
+          status: 'loaded',
+          levels: [
+            {
+              source: 'global',
+              policy: {
+                max_span: { quantity: 30, time_grain: 'P1D' },
+                max_look_back: null,
+                max_look_forward: null,
+              },
+            },
+          ],
+          timezone: 'UTC',
+          datasetId: 1,
+        },
+      },
+    },
+  });
+  try {
+    expect(
+      await screen.findByTestId('explore-chart-panel'),
+    ).toBeInTheDocument();
+    triggerQuerySpy.mockClear();
+    runOnValidSpy.mockClear();
+
+    await stopThenRestore();
+
+    // replacing it with 'mount' would drop the history entry and the other
+    // steps the user's run takes when it goes out
+    expect(runOnValidSpy).not.toHaveBeenCalled();
+    expect(triggerQuerySpy).not.toHaveBeenCalled();
+  } finally {
+    runOnValidSpy.mockRestore();
+    triggerQuerySpy.mockRestore();
+    fetchMock.removeRoute(STOP_URL);
+  }
+});
+
+test('restoring Explore from the back/forward cache leaves the re-run chart no longer stale', async () => {
+  getChartControlPanelRegistry().registerValue('table', {
+    controlPanelSections: [
+      { label: 'Options', expanded: true, controlSetRows: [['row_limit']] },
+    ],
+  });
+  fetchMock.post(STOP_URL, { result: { stopped: true } }, { name: STOP_URL });
+  const loading = loadingChartState(new AbortController());
+  const initialState = {
+    ...loading,
+    explore: {
+      ...loading.explore,
+      form_data: {
+        datasource: '1__table',
+        viz_type: VizType.Table,
+        metrics: [],
+      },
+      controls: { ...loading.explore.controls, row_limit: { value: 100 } },
+    },
+  };
+  const store = createStore(initialState, reducerIndex);
+  try {
+    renderWithRouter({ initialState, store: store as Store });
+    expect(
+      await screen.findByTestId('explore-chart-panel'),
+    ).toBeInTheDocument();
+
+    // a control changed while the chart was still loading
+    act(() => {
+      store.dispatch(exploreActions.setControlValue('row_limit', 200));
+    });
+    expect(screen.getByTestId('control-panels-container')).toHaveAttribute(
+      'data-stale',
+      'true',
+    );
+
+    await stopThenRestore();
+
+    // the re-run posts the current controls, so they count as queried
+    await waitFor(() =>
+      expect(screen.getByTestId('control-panels-container')).toHaveAttribute(
+        'data-stale',
+        'false',
+      ),
+    );
+  } finally {
+    getChartControlPanelRegistry().remove('table');
+    fetchMock.removeRoute(STOP_URL);
+  }
+});
+
 test('leaving Explore after the chart has loaded sends no stop request', async () => {
   fetchMock.post(STOP_URL, { result: { stopped: true } }, { name: STOP_URL });
   const { unmount } = renderWithRouter({

@@ -24,6 +24,7 @@ from typing import Any
 from superset_core.widgets import PropsVersionError, Widget
 
 from superset.widgets.data import SEMANTIC_VIEW, Source, SOURCE_KEYS, TABLE
+from superset.widgets.format_validation import control_value_errors
 from superset.widgets.registry import get_widget_types, WidgetTypes
 
 
@@ -35,14 +36,46 @@ def pointer(*parts: object) -> str:
 
 
 def current_props(
-    widget: type[Widget], props: dict[str, Any], version: int | None
+    widget: type[Widget],
+    props: dict[str, Any],
+    version: int | None,
+    previous: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """``props`` written at ``version`` (default current), at the current one."""
+    """Upgrade props, preserving opt-in compatibility fields omitted by a writer."""
     try:
         upgraded = widget.upgrade_props(props, version or widget.schema_version)
     except PropsVersionError as ex:
         raise ValueError(str(ex)) from ex
+    if previous is not None:
+        upgraded = dict(upgraded)
+        for name, field in widget.controls_class.model_fields.items():
+            extra = field.json_schema_extra
+            key = field.alias or name
+            if (
+                isinstance(extra, dict)
+                and extra.get("x-preserve-on-omit")
+                and key not in upgraded
+                and name not in upgraded
+                and key in previous
+            ):
+                upgraded[key] = previous[key]
     return widget.normalize_control_values(upgraded)
+
+
+def saved_props(
+    widget: type[Widget], props: dict[str, Any], version: int | None
+) -> dict[str, Any]:
+    """
+    Stored props to compare a write against, at ``widget``'s current version.
+
+    Props that can't be upgraded (a newer version, or a failing migrator) are
+    kept as stored, as ``upgrade_props`` asks of callers, so a full
+    replacement can still repair them.
+    """
+    try:
+        return current_props(widget, props, version)
+    except ValueError:
+        return props
 
 
 def bound_sources(props: dict[str, Any]) -> dict[Source, tuple[str, ...]]:
@@ -160,7 +193,10 @@ class WidgetContentError(ValueError):
 
 
 def checked_props(
-    widget: type[Widget], props: dict[str, Any], version: int | None
+    widget: type[Widget],
+    props: dict[str, Any],
+    version: int | None,
+    previous: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """
     ``props`` written at ``version``, upgraded to ``widget``'s current schema
@@ -168,11 +204,11 @@ def checked_props(
     ``WidgetContentError`` naming what it refuses.
     """
     try:
-        upgraded = current_props(widget, props, version)
+        upgraded = current_props(widget, props, version, previous)
     except ValueError as ex:
         raise WidgetContentError("props", {"/props": [str(ex)]}) from ex
     messages: dict[str, list[str]] = {}
-    for error in widget.validate_control_values(upgraded):
+    for error in control_value_errors(widget, upgraded, previous):
         messages.setdefault(pointer("props", *error["loc"]), []).append(
             error["message"]
         )
@@ -218,6 +254,7 @@ def entity_props(
     version: int | None,
     widget_types: WidgetTypes | None = None,
     previous: dict[str, Any] | None = None,
+    previous_version: int | None = None,
 ) -> tuple[dict[str, Any], int]:
     """
     ``props`` for a widget entity of ``widget_type``, upgraded to the type's
@@ -233,7 +270,9 @@ def entity_props(
             "widget_type", {"/widgetType": [f"unknown widget {widget_type!r}"]}
         )
     check_entity_type(widget_type, widget_types)
-    upgraded = checked_props(widget, props, version)
+    if previous is not None:
+        previous = saved_props(widget, previous, previous_version)
+    upgraded = checked_props(widget, props, version, previous)
     try:
         denied = newly_unreadable(upgraded, previous)
     except ValueError as ex:

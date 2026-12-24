@@ -37,6 +37,7 @@ CANVAS_TOOL_NAMES: frozenset[str] = frozenset(
     {
         "apply_canvas_draft_ops",
         "commit_canvas_draft",
+        "convert_dashboard_to_canvas",
         "create_canvas",
         "create_canvas_draft",
         "delete_canvas_draft",
@@ -50,19 +51,21 @@ CANVAS_TOOL_NAMES: frozenset[str] = frozenset(
 )
 
 
-def _as_int(value: Any) -> int | None:
+def as_int(value: Any) -> int | None:
     """An id only when it already is one.
 
-    A canvas is addressable by id, uuid or slug, and the tools type it
-    ``int | str``. Resolving a uuid or slug would mean a database round trip on
-    the event loop for every call, so a non-integer reference is left to the
-    response, which always carries the integer id.
+    A canvas or a dashboard is addressable by id, uuid or slug, and the tools
+    type it ``int | str``, while the audit log's id columns are integers.
+    Resolving a uuid or slug would mean a database round trip on the event loop
+    for every call, so a non-integer reference is left out; a canvas tool's
+    response always carries the integer id. ``isdecimal``, not ``isdigit``:
+    ``int()`` refuses digits such as "²".
     """
     if isinstance(value, bool):
         return None
     if isinstance(value, int):
         return value
-    if isinstance(value, str) and value.isdigit():
+    if isinstance(value, str) and value.isdecimal():
         return int(value)
     return None
 
@@ -76,7 +79,7 @@ def canvas_id_from_params(params: Any) -> int | None:
     """The canvas a tool was asked to act on, when it was named as an id."""
     if not isinstance(params, dict):
         return None
-    return _as_int(params.get("canvas_id"))
+    return as_int(params.get("canvas_id"))
 
 
 def canvas_id_from_result(data: Any) -> int | None:
@@ -95,4 +98,4 @@ def canvas_id_from_result(data: Any) -> int | None:
     """
     if not isinstance(data, dict):
         return None
-    return _as_int(data.get("canvas_id")) or _as_int(data.get("id"))
+    return as_int(data.get("canvas_id")) or as_int(data.get("id"))

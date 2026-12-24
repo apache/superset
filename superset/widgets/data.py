@@ -36,6 +36,7 @@ from pydantic import (
     ValidationError,
 )
 
+from superset.canvas.field_metadata import bound_field_metadata, FieldMetadata
 from superset.exceptions import QueryObjectValidationError
 from superset.widgets.controls import (
     ColumnFilter,
@@ -133,6 +134,7 @@ class PlacementData:
     # Each column's ``GenericDataType``, by name: rows carry temporal values as
     # epoch milliseconds, which only the type tells apart from a number.
     coltypes: dict[str, int] = field(default_factory=dict)
+    fields: dict[str, FieldMetadata] = field(default_factory=dict)
 
 
 def _query_filter(runtime: RuntimeFilter) -> dict[str, Any]:
@@ -341,6 +343,9 @@ def run_binding(
             + ", which the chart filters on"
         )
     return PlacementData(
+        fields=bound_field_metadata(
+            query_context.datasource, binding, result.get("colnames") or []
+        ),
         rows=result.get("data") or [],
         query=result.get("query") or None,
         language=getattr(query_context.datasource, "query_language", None),
