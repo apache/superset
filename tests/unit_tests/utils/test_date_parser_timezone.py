@@ -23,6 +23,7 @@ difference below is a real zone difference.
 
 from __future__ import annotations
 
+import time
 from datetime import datetime, timedelta, timezone
 from typing import Any
 from unittest import mock
@@ -272,6 +273,15 @@ def test_a_shift_by_days_keeps_the_time_of_day() -> None:
     noon = "2026-03-08T12:00:00 : 2026-03-08T13:00:00"
     shifted = _bounds_at("2026-03-09T00:00", time_range=noon, time_shift="1 day ago")
     assert shifted == ["03-07 17:00", "03-07 18:00"]
+
+
+def test_hours_are_elapsed_when_a_name_is_the_zone_of_the_server(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("TZ", "America/New_York")
+    time.tzset()
+    until = " : DATEADD(DATETIME('2026-11-01 00:30 EDT'), 2, HOUR)"
+    assert _bounds_at("2026-11-02T00:00", time_range=until) == ["11-01 01:30"]
 
 
 def test_a_bound_with_an_offset_is_ordered_with_a_local_one() -> None:
