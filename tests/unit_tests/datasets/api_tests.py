@@ -2119,3 +2119,217 @@ def test_user_sql_error_types_exclude_connection_errors() -> None:
     from superset.mcp_service.constants import CONNECTION_ERROR_TYPES
 
     assert _USER_SQL_ERROR_TYPES.isdisjoint(CONNECTION_ERROR_TYPES)
+
+
+SAVED_NOT_REFRESHED = "The dataset was saved, but its columns could not be refreshed"
+
+
+def _committed_virtual_dataset(
+    mocker: MockerFixture, sql: str, sqlalchemy_uri: str = "sqlite://"
+) -> Any:
+    """A saved virtual dataset the current user may edit and refresh."""
+    from superset.connectors.sqla.models import SqlaTable
+    from superset.models.core import Database
+
+    mocker.patch(
+        "superset.commands.dataset.update.security_manager.raise_for_editorship"
+    )
+    mocker.patch(
+        "superset.commands.dataset.refresh.security_manager.raise_for_editorship"
+    )
+    mocker.patch("superset.commands.utils.security_manager.is_admin", return_value=True)
+    SqlaTable.metadata.create_all(db.session.get_bind())
+    dataset = SqlaTable(
+        table_name="override_columns_target",
+        database=Database(database_name="my_db", sqlalchemy_uri=sqlalchemy_uri),
+        sql=sql,
+    )
+    db.session.add(dataset)
+    # Committed, as a saved dataset is: the refresh rolls back on failure.
+    db.session.commit()
+    return dataset
+
+
+def test_put_override_columns_with_unrunnable_sql_returns_422_saying_saved(
+    session: Session,
+    client: Any,
+    full_api_access: None,
+    mocker: MockerFixture,
+) -> None:
+    """
+    The update commits before the column refresh runs, so a refresh that fails
+    on the dataset's own SQL must not read as a failed save: same 422 as
+    ``/refresh``, a message saying the edit landed, and ``saved: true``.
+    """
+    dataset = _committed_virtual_dataset(mocker, "SELECT no_such_col")
+
+    response = client.put(
+        f"/api/v1/dataset/{dataset.id}?override_columns=true",
+        json={"description": "edited"},
+    )
+
+    assert response.status_code == 422
+    assert response.json["saved"] is True
+    assert response.json["message"].startswith(SAVED_NOT_REFRESHED)
+    assert "no_such_col" in response.json["message"]
+    db.session.expire(dataset)
+    assert dataset.description == "edited"
+
+
+def test_put_override_columns_refresh_failure_returns_saved_etag(
+    session: Session,
+    client: Any,
+    full_api_access: None,
+    mocker: MockerFixture,
+) -> None:
+    """
+    The 422 carries the ETag of the version the update wrote (the refresh
+    rolled back and wrote none), so the editor can fix the SQL and save again
+    without being refused as a stale tab.
+    """
+    dataset = _committed_virtual_dataset(mocker, "SELECT no_such_col")
+
+    def info(version_uuid: str) -> EntityVersionInfo:
+        return EntityVersionInfo(
+            version=0,
+            transaction_id=1,
+            version_uuid=version_uuid,
+            entity_uuid=dataset.uuid,
+        )
+
+    with patch(
+        "superset.datasets.api.current_entity_version_info",
+        side_effect=[info("opened"), info("saved")],
+    ):
+        response = client.put(
+            f"/api/v1/dataset/{dataset.id}?override_columns=true",
+            json={"description": "edited"},
+            headers={"If-Match": '"opened"'},
+        )
+
+    assert response.status_code == 422
+    assert response.headers["ETag"] == '"saved"'
+
+    with patch(
+        "superset.datasets.api.current_entity_version_info",
+        side_effect=[info("saved"), info("saved again")],
+    ):
+        retry = client.put(
+            f"/api/v1/dataset/{dataset.id}",
+            json={"description": "edited again"},
+            headers={"If-Match": response.headers["ETag"]},
+        )
+
+    assert retry.status_code == 200
+    db.session.expire(dataset)
+    assert dataset.description == "edited again"
+
+
+def test_put_override_columns_connection_failure_is_not_422(
+    session: Session,
+    client: Any,
+    full_api_access: None,
+    mocker: MockerFixture,
+    tmp_path: Path,
+) -> None:
+    """
+    An outage during the refresh is not reported as the caller's SQL: it keeps
+    the status it had before (the app's error handler, not a 422).
+    """
+    missing = tmp_path / "missing_dir" / "db.sqlite"
+    dataset = _committed_virtual_dataset(
+        mocker, "SELECT 1 AS a", sqlalchemy_uri=f"sqlite:///{missing}"
+    )
+
+    response = client.put(
+        f"/api/v1/dataset/{dataset.id}?override_columns=true",
+        json={"description": "edited"},
+    )
+
+    assert response.status_code != 422
+    assert response.status_code >= 400
+    assert "saved" not in (response.json or {})
+
+
+def test_put_override_columns_refresh_failed_error_says_saved(
+    session: Session,
+    client: Any,
+    full_api_access: None,
+    mocker: MockerFixture,
+) -> None:
+    """
+    ``DatasetRefreshFailedError`` was already a 422 here, but its message
+    ("Dataset could not be updated.") read as a failed save after the update
+    had committed.
+    """
+    from superset.commands.dataset.exceptions import DatasetRefreshFailedError
+
+    dataset = _committed_virtual_dataset(mocker, "SELECT 1 AS a")
+    mocker.patch(
+        "superset.datasets.api.RefreshDatasetCommand.run",
+        side_effect=DatasetRefreshFailedError(),
+    )
+
+    response = client.put(
+        f"/api/v1/dataset/{dataset.id}?override_columns=true",
+        json={"description": "edited"},
+    )
+
+    assert response.status_code == 422
+    assert response.json["saved"] is True
+    assert response.json["message"].startswith(SAVED_NOT_REFRESHED)
+
+
+def test_is_user_sql_error_survives_unreadable_database_name(
+    mocker: MockerFixture,
+) -> None:
+    """
+    Reading the database's name can fail too (an expired row after the
+    refresh's rollback); the classifier falls back to no name rather than
+    turning the original error into a different one.
+    """
+    from superset.datasets.api import _is_user_sql_error
+
+    database = MagicMock()
+    type(database).database_name = mocker.PropertyMock(
+        side_effect=OperationalError("SELECT", None, Exception("gone"))
+    )
+    database.db_engine_spec.extract_errors.return_value = []
+
+    assert (
+        _is_user_sql_error(
+            _wrapped(OperationalError("SELECT 1", None, Exception("boom"))), database
+        )
+        is False
+    )
+    database.db_engine_spec.extract_errors.assert_called_once()
+    assert (
+        database.db_engine_spec.extract_errors.call_args.kwargs["database_name"] is None
+    )
+
+
+def test_refresh_engine_spec_falls_back_to_none() -> None:
+    """An engine spec that can't be resolved means no message-based mapping."""
+    from superset.datasets.api import _refresh_engine_spec
+
+    database = MagicMock()
+    type(database).db_engine_spec = property(
+        lambda self: (_ for _ in ()).throw(RuntimeError("no spec"))
+    )
+
+    assert _refresh_engine_spec(database) is None
+    assert _refresh_engine_spec(None) is None
+
+
+def test_refreshed_database_falls_back_to_none() -> None:
+    """A dataset whose database can't be read back gives no database."""
+    from superset.datasets.api import _refreshed_database
+
+    command = MagicMock()
+    type(command.model).database = property(
+        lambda self: (_ for _ in ()).throw(RuntimeError("expired"))
+    )
+    assert _refreshed_database(command) is None
+
+    command.model = None
+    assert _refreshed_database(command) is None

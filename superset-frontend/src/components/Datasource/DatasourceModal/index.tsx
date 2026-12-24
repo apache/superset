@@ -384,6 +384,20 @@ const DatasourceModal: FunctionComponent<DatasourceModalProps> = ({
         return;
       }
       const error = await getClientErrorObject(response);
+      if ((error as { saved?: unknown }).saved === true) {
+        // The edit was saved and only the column refresh failed (its SQL
+        // doesn't run). Adopt the saved version's ETag so saving again after
+        // fixing the SQL isn't refused as a stale tab, and keep the editor
+        // open for that fix.
+        setVersionEtag(
+          (response as Response).headers?.get('ETag') ?? undefined,
+        );
+        modal.warning({
+          title: t('Dataset saved, columns not refreshed'),
+          content: error.error,
+        });
+        return;
+      }
       let errorResponse: SupersetError | undefined;
       let errorText: string | undefined;
       // sip-40 error response

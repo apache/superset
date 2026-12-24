@@ -396,6 +396,51 @@ test('shows a conflict dialog instead of a generic error on 412', async () => {
   }
 });
 
+test('a save whose column refresh failed says it saved and can be saved again', async () => {
+  // The update commits before the column refresh runs. The 422 says so, and
+  // carries the ETag of the version the update wrote.
+  const putSpy = jest.spyOn(SupersetClient, 'put').mockRejectedValueOnce(
+    new Response(
+      JSON.stringify({
+        message:
+          'The dataset was saved, but its columns could not be refreshed ' +
+          'from its SQL: no such column: no_such_col',
+        saved: true,
+      }),
+      { status: 422, headers: { ETag: '"v2"' } },
+    ),
+  );
+  const onHide = jest.fn();
+  cleanup();
+  renderAndWait({ ...mockedProps, onHide, etag: '"v1"' } as typeof mockedProps);
+
+  try {
+    fireEvent.click(screen.getByTestId('datasource-modal-save'));
+    fireEvent.click(await screen.findByRole('button', { name: 'Confirm' }));
+
+    expect(
+      (await screen.findAllByText('Dataset saved, columns not refreshed'))
+        .length,
+    ).toBeGreaterThan(0);
+    expect(
+      screen.getAllByText(/no such column: no_such_col/).length,
+    ).toBeGreaterThan(0);
+    expect(screen.queryByText('Error saving dataset')).not.toBeInTheDocument();
+    // The editor stays open so the SQL can be fixed.
+    expect(onHide).not.toHaveBeenCalled();
+
+    // Saving again sends the saved version's ETag, not the one the modal
+    // opened with, so it isn't refused as a stale tab.
+    putSpy.mockClear();
+    fireEvent.click(screen.getByTestId('datasource-modal-save'));
+    fireEvent.click(await screen.findByRole('button', { name: 'Confirm' }));
+    await waitFor(() => expect(putSpy).toHaveBeenCalledTimes(1));
+    expect(putSpy.mock.calls[0][0].headers).toEqual({ 'If-Match': '"v2"' });
+  } finally {
+    putSpy.mockRestore();
+  }
+});
+
 test('does not offer a column sync for a physical dataset', async () => {
   // The API reports a physical dataset's SQL as `null`; the editor emits `''`
   // on its first change, which must not read as a SQL change.
