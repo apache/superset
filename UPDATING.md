@@ -120,7 +120,7 @@ assists people when migrating to a new version.
   `superset charts backfill-query-context`) are not rewritten: paths that read
   the stored context keep the ascending order until the chart is re-saved in
   Explore.
-- [PRNUM](https://github.com/apache/superset/pull/PRNUM): **Breaking:** two
+- [48608](https://github.com/apache/superset/pull/48608): **Breaking:** two
   sort-direction defaults change:
   - The Table and Table V2 `buildQuery` (`@superset-ui/plugin-chart-table`,
     `@superset-ui/plugin-chart-ag-grid-table`) now sort a Sort-by metric
