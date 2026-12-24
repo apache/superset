@@ -58,6 +58,8 @@ const TIDY = 'tidy';
 export interface CanvasToolbarProps {
   /** Whether this user may edit at all. */
   canEdit: boolean;
+  /** Whether this user already has a draft of the canvas, which Edit resumes. */
+  openDraft?: boolean;
   /** Set while a draft is open. */
   draftToken?: string;
   /** Start a draft and show it. */
@@ -87,6 +89,7 @@ export interface CanvasToolbarProps {
  */
 export default function CanvasToolbar({
   canEdit,
+  openDraft = false,
   draftToken,
   onEnter,
   saving,
@@ -114,7 +117,6 @@ export default function CanvasToolbar({
   const canRedo = steppable && history.canRedo;
   // Only when the server has said so: an older server leaves it undefined.
   const nothingToSave = empty === true;
-  const hasChanges = changes.length > 0 || empty === false;
 
   // The toolbar outlives the draft, and the notes are that draft's alone.
   useEffect(() => setReview(undefined), [draftToken]);
@@ -191,9 +193,14 @@ export default function CanvasToolbar({
             loading={starting}
             disabled={busy}
             onClick={onEnter}
+            tooltip={
+              openDraft
+                ? t('You have unsaved changes to this canvas.')
+                : undefined
+            }
             data-test="canvas-edit"
           >
-            {t('Edit')}
+            {openDraft ? t('Resume editing') : t('Edit')}
           </Button>
         )}
         {registeredChat && (!chatOpen || canEdit) && (
@@ -251,7 +258,9 @@ export default function CanvasToolbar({
       <Button
         buttonStyle="tertiary"
         disabled={saving || busy}
-        onClick={hasChanges ? () => setConfirming(true) : actions.discard}
+        // Asked first unless the server has said the draft holds nothing: a
+        // draft reopened from another tab holds changes this tab never saw.
+        onClick={nothingToSave ? actions.discard : () => setConfirming(true)}
         tooltip={saving ? t('Saving your changes…') : undefined}
         data-test="canvas-draft-discard"
       >

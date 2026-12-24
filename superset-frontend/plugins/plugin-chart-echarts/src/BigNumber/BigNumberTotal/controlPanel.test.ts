@@ -43,65 +43,63 @@ jest.mock('@superset-ui/chart-controls', () => {
   };
 });
 
-describe('BigNumber Total Control Panel Config', () => {
-  test('should have the required control panel sections', () => {
-    expect(controlPanel).toHaveProperty('controlPanelSections');
-    const sections = controlPanel.controlPanelSections;
-    expect(Array.isArray(sections)).toBe(true);
-    expect(sections.length).toBe(2);
+test('BigNumber Total Control Panel Config should have the required control panel sections', () => {
+  expect(controlPanel).toHaveProperty('controlPanelSections');
+  const sections = controlPanel.controlPanelSections;
+  expect(Array.isArray(sections)).toBe(true);
+  expect(sections.length).toBe(2);
 
-    // First section should have label 'Query' and contain rows with metric and adhoc_filters
-    expect(sections[0]!.label).toBe('Query');
-    expect(Array.isArray(sections[0]!.controlSetRows)).toBe(true);
-    expect(sections[0]!.controlSetRows[0]).toEqual(['metric']);
-    expect(sections[0]!.controlSetRows[1]).toEqual(['adhoc_filters']);
+  // First section should have label 'Query' and contain rows with metric and adhoc_filters
+  expect(sections[0]!.label).toBe('Query');
+  expect(Array.isArray(sections[0]!.controlSetRows)).toBe(true);
+  expect(sections[0]!.controlSetRows[0]).toEqual(['metric']);
+  expect(sections[0]!.controlSetRows[1]).toEqual(['adhoc_filters']);
 
-    // Second section should contain a control named subtitle
-    const [, secondSectionRow] = sections[1]!.controlSetRows;
-    expect(secondSectionRow[0]).toHaveProperty('name', 'subtitle');
+  // Second section should contain a control named subtitle
+  const [, secondSectionRow] = sections[1]!.controlSetRows;
+  expect(secondSectionRow[0]).toHaveProperty('name', 'subtitle');
 
-    // Second section should include controls for time_format and conditional_formatting
-    const thirdSection = sections[1]!.controlSetRows;
-    // Check time_format control exists in one of the rows
-    const timeFormatRow = thirdSection.find(row =>
-      row.some((control: any) => control.name === 'time_format'),
-    );
-    expect(timeFormatRow).toBeTruthy();
-    // Check conditional_formatting control exists in one of the rows
-    const conditionalFormattingRow = thirdSection.find(row =>
-      row.some((control: any) => control.name === 'conditional_formatting'),
-    );
-    expect(conditionalFormattingRow).toBeTruthy();
+  // Second section should include controls for time_format and conditional_formatting
+  const thirdSection = sections[1]!.controlSetRows;
+  // Check time_format control exists in one of the rows
+  const timeFormatRow = thirdSection.find(row =>
+    row.some((control: any) => control.name === 'time_format'),
+  );
+  expect(timeFormatRow).toBeTruthy();
+  // Check conditional_formatting control exists in one of the rows
+  const conditionalFormattingRow = thirdSection.find(row =>
+    row.some((control: any) => control.name === 'conditional_formatting'),
+  );
+  expect(conditionalFormattingRow).toBeTruthy();
 
-    // Check header_alignment control exists in one of the rows
-    const headerAlignmentRow = thirdSection.find(row =>
-      row.some((control: any) => control.name === 'header_alignment'),
-    );
-    expect(headerAlignmentRow).toBeTruthy();
-    expect(headerAlignmentRow![0]).toMatchObject({
-      name: 'header_alignment',
-      config: expect.objectContaining({ default: 'left' }),
-    });
+  // Check header_alignment control exists in one of the rows
+  const headerAlignmentRow = thirdSection.find(row =>
+    row.some((control: any) => control.name === 'header_alignment'),
+  );
+  expect(headerAlignmentRow).toBeTruthy();
+  expect(headerAlignmentRow![0]).toMatchObject({
+    name: 'header_alignment',
+    config: expect.objectContaining({ default: 'left' }),
   });
+});
 
-  test('should have y_axis_format override with correct label', () => {
-    expect(controlPanel).toHaveProperty('controlOverrides');
-    expect(controlPanel.controlOverrides).toHaveProperty('y_axis_format');
-    expect(controlPanel.controlOverrides!.y_axis_format!.label).toBe(
-      'Number format',
-    );
-  });
+test('BigNumber Total Control Panel Config should have y_axis_format override with correct label', () => {
+  expect(controlPanel).toHaveProperty('controlOverrides');
+  expect(controlPanel.controlOverrides).toHaveProperty('y_axis_format');
+  expect(controlPanel.controlOverrides!.y_axis_format!.label).toBe(
+    'Number format',
+  );
+});
 
-  test('should override formData metric using getStandardizedControls', () => {
-    const dummyFormData = { someProp: 'test' } as unknown as SqlaFormData;
-    const newFormData = controlPanel.formDataOverrides!(dummyFormData);
+test('BigNumber Total Control Panel Config should override formData metric using getStandardizedControls', () => {
+  const dummyFormData = { someProp: 'test' } as unknown as SqlaFormData;
+  const newFormData = controlPanel.formDataOverrides!(dummyFormData);
 
-    // The original properties are spread correctly.
-    expect(newFormData.someProp).toBe('test');
-    // The metric property should be replaced by the output of shiftMetric.
-    expect(newFormData.metric).toBe('shiftedMetric');
+  // The original properties are spread correctly.
+  expect(newFormData.someProp).toBe('test');
+  // The metric property should be replaced by the output of shiftMetric.
+  expect(newFormData.metric).toBe('shiftedMetric');
 
-    // Ensure that the mockShiftMetric function was called.
-    expect(__mockShiftMetric).toHaveBeenCalled();
-  });
+  // Ensure that the mockShiftMetric function was called.
+  expect(__mockShiftMetric).toHaveBeenCalled();
 });

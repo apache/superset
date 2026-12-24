@@ -438,6 +438,36 @@ def test_extract_errors() -> None:
         )
     ]
 
+    msg = (
+        "390913 (08001): None: Failed to connect to DB: "
+        "example-account.snowflakecomputing.com:443. "
+        "Your free trial has ended and all of your virtual warehouses "
+        "have been suspended. Add billing information in the Snowflake "
+        "web UI to continue using the full set of Snowflake features."
+    )
+    result = SnowflakeEngineSpec.extract_errors(Exception(msg))
+    assert result == [
+        SupersetError(
+            message=(
+                "Your Snowflake trial has expired and your warehouses are "
+                "suspended. The Snowflake account owner needs to add billing "
+                "information in the Snowflake web UI to re-enable access."
+            ),
+            error_type=SupersetErrorType.CONNECTION_DATABASE_PERMISSIONS_ERROR,
+            level=ErrorLevel.ERROR,
+            extra={
+                "engine_name": "Snowflake",
+                "issue_codes": [
+                    {
+                        "code": 1017,
+                        "message": "Issue 1017 - User doesn't have the proper "
+                        "permissions.",
+                    }
+                ],
+            },
+        )
+    ]
+
 
 @mock.patch("sqlalchemy.engine.Engine.connect")
 def test_get_cancel_query_id(engine_mock: mock.Mock) -> None:

@@ -1233,7 +1233,9 @@ def test_command_does_not_classify_definition_validation_failures(
         "query-shaped": QueryObjectValidationError("Invalid definition field"),
         "unexpected": RuntimeError("Definition resolution failed"),
     }[family]
-    mocker.patch.object(GetPlacementDataCommand, "validate", side_effect=error)
+    mocker.patch.object(
+        GetPlacementDataCommand, "_validated_binding", side_effect=error
+    )
     query = mocker.patch("superset.commands.canvas.placement_data.run_binding")
 
     with pytest.raises(type(error)) as exc_info:
@@ -1254,9 +1256,10 @@ def test_command_query_failure_retains_classification_and_original_traceback(
     mocker.patch("superset.security_manager.is_guest_user", return_value=False)
     validated = False
 
-    def validate() -> None:
+    def validated_binding() -> dict[str, Any]:
         nonlocal validated
         validated = True
+        return {"datasetId": 1}
 
     error = SupersetParseError("SELECT broken", message="Repair the saved expression")
 
@@ -1264,7 +1267,9 @@ def test_command_query_failure_retains_classification_and_original_traceback(
         assert validated
         raise error
 
-    mocker.patch.object(GetPlacementDataCommand, "validate", side_effect=validate)
+    mocker.patch.object(
+        GetPlacementDataCommand, "_validated_binding", side_effect=validated_binding
+    )
     mocker.patch(
         "superset.commands.canvas.placement_data.run_binding", side_effect=query
     )
