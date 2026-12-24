@@ -55,7 +55,7 @@ def test_preview_distinguishes_query_validation_from_dataset_access(
 ) -> None:
     """Keep real command/access/SQL validation; vary only grants and input."""
     app.config["WEBDRIVER_BASEURL_USER_FRIENDLY"] = BASE_URL
-    app.config["CANVAS_WIDGET_RENDERER_URL"] = "http://renderer"
+    mocker.patch.dict(app.config, {"CANVAS_WIDGET_RENDERER_URL": "http://renderer"})
     g.user = User(id=701, username="canvas-reader", roles=[])
     # Inject the caller's grants, not the access check or its exception.
     mocker.patch.object(security_manager, "can_access", return_value=case != "denied")
@@ -179,7 +179,9 @@ def test_renderer_transport_and_malformed_results_keep_fixed_diagnostics(
         }
     log = mocker.patch(f"{MODULE}.logger.warning")
     result: dict[str, Any] = {}
-    image = _with_render(result, "http://renderer", {}, [], {}, (640, 320), False)
+    image = _with_render(
+        result, "http://renderer", {}, [], {}, (640, 320), False, widget_type="echarts"
+    )
     assert image is None
     assert result["rendered"] is False
     assert result["warnings"] == [RENDERER_FAILURE_MESSAGE]
@@ -207,7 +209,9 @@ def test_renderer_error_keeps_bounded_repair_hint_and_resolved_option(
         },
     )
     result: dict[str, Any] = {}
-    image = _with_render(result, "http://renderer", {}, [], {}, (640, 320), False)
+    image = _with_render(
+        result, "http://renderer", {}, [], {}, (640, 320), False, widget_type="echarts"
+    )
     assert image is None
     assert result["rendered"] is False
     assert result["error"] == diagnostic[:500]
@@ -259,7 +263,9 @@ def test_falsey_renderer_error_keeps_successful_image_and_repair_hints(
         },
     )
     result: dict[str, Any] = {}
-    image = _with_render(result, "http://renderer", {}, [], {}, (640, 320), False)
+    image = _with_render(
+        result, "http://renderer", {}, [], {}, (640, 320), False, widget_type="echarts"
+    )
     assert image == "aGk="
     assert result == {
         "rendered": True,
@@ -281,7 +287,17 @@ def test_malformed_renderer_error_is_not_reported_as_visual_success(
     mocker.patch(f"{MODULE}._render", return_value={"error": error, "png": "image"})
     result: dict[str, Any] = {}
     assert (
-        _with_render(result, "http://renderer", {}, [], {}, (640, 320), False) is None
+        _with_render(
+            result,
+            "http://renderer",
+            {},
+            [],
+            {},
+            (640, 320),
+            False,
+            widget_type="echarts",
+        )
+        is None
     )
     assert result == {"rendered": False, "warnings": [RENDERER_FAILURE_MESSAGE]}
 
@@ -480,7 +496,9 @@ def test_successful_renderer_warnings_are_bounded_and_keep_image(
         return_value={"warnings": warnings, "png": "aGk=", "option": {"series": []}},
     )
     result: dict[str, Any] = {}
-    image = _with_render(result, "http://renderer", {}, [], {}, (640, 320), False)
+    image = _with_render(
+        result, "http://renderer", {}, [], {}, (640, 320), False, widget_type="echarts"
+    )
     assert image == "aGk="
     assert result["rendered"] is True
     assert result["option"] == {"series": []}

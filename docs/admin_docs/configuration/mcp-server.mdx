@@ -593,6 +593,17 @@ that the binding answers a natural-language request. Query text requires
 `can_view_query` on `Dashboard`. Visual rendering is optional and separate from
 query execution.
 
+`CANVAS_WIDGET_RENDERER_URL` points `preview_widget` at a widget renderer
+service, which draws the widget the query fed. Superset POSTs every widget type
+to `<url>/render/<widget type>` with the layers the caller asked for: a PNG
+(`include_image`, on by default), the widget as text (`include_outline`) and
+`checks`, the problems the drawn widget shows. A renderer answers 404 or 501
+for a type it doesn't draw; the preview then keeps its rows and carries a
+warning instead of an image, and Superset logs the answer at `WARNING` with the
+renderer's base URL. When every type gets a 404, check the URL. Superset ships
+no renderer. The contract is in
+[Canvas widget renderer](/developer-docs/extensions/extension-points/canvas-widget-renderer).
+
 ## Quick Start
 
 Get the MCP server running locally and connect an AI client in three steps.

@@ -28,6 +28,7 @@ from superset.app import SupersetApp
 from superset.canvas.data import PlacementData
 from superset.mcp_service.canvas.tool.get_canvas import _get_canvas_impl
 from superset.models.canvas import Canvas
+from superset.utils import json
 
 DAO = "superset.mcp_service.canvas.tool.get_canvas.CanvasDAO"
 BASE_URL = "https://workspace.example/prefix"
@@ -1101,9 +1102,10 @@ def test_preview_sends_field_metadata_to_the_renderer_and_agent(
             "CANVAS_WIDGET_RENDERER_URL": "http://renderer",
             "THEME_DEFAULT": {},
         }
+        post.return_value.status_code = 200
         post.return_value.json.return_value = {"option": {}}
         result, _ = _preview_widget_impl(1, "chart", False)
-    payload = post.call_args.kwargs["json"]
+    payload = json.loads(post.call_args.kwargs["data"])
     response = PreviewWidgetResponse.model_validate(result).model_dump(
         exclude_none=True
     )

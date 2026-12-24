@@ -24,6 +24,14 @@ assists people when migrating to a new version.
 
 ## Next
 
+- `preview_widget` sends every widget type to the `CANVAS_WIDGET_RENDERER_URL`
+  renderer, not only `echarts`, at `<url>/render/<widget type>`, and the
+  request body gains `widgetType` and `layers`. Its rows carry dates as epoch
+  milliseconds, as the canvas page gets them. ECharts requests
+  keep their other fields and their answers are read as before. A renderer
+  that answers 404 or 501 for a type it doesn't draw needs no change: those
+  previews carry a warning instead of an image, and each such answer is logged
+  at `WARNING`.
 - With the `CANVAS` flag enabled (off by default), new or changed format-bearing widget props reject
   malformed literal d3 number formats and `formatDate` arguments without a
   percent directive or a supported named format (an empty format still means

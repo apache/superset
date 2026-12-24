@@ -1448,13 +1448,13 @@
         "readOnlyHint": true
       },
       "compact_description_chars": 151,
-      "description_chars": 1175,
+      "description_chars": 1319,
       "entry_bytes": {
-        "structured": 5530,
-        "text_only": 2497
+        "structured": 6442,
+        "text_only": 2746
       },
-      "input_schema_bytes": 1053,
-      "output_schema_bytes": 3017
+      "input_schema_bytes": 1156,
+      "output_schema_bytes": 3680
     },
     "query_dataset": {
       "annotations": {
@@ -1699,12 +1699,12 @@
   },
   "totals": {
     "catalog_bytes": {
-      "structured": 718490,
-      "text_only": 296358
+      "structured": 719402,
+      "text_only": 296607
     },
     "compact_catalog_bytes": {
-      "structured": 642523,
-      "text_only": 220391
+      "structured": 643289,
+      "text_only": 220494
     },
     "largest_entry": {
       "structured": {
