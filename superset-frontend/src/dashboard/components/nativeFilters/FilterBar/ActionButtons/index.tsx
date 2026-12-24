@@ -27,13 +27,7 @@ import {
   ChartCustomizationDivider,
 } from '@superset-ui/core';
 import { css, SupersetTheme, styled } from '@apache-superset/core/theme';
-import {
-  Button,
-  Tooltip,
-  Icons,
-  Flex,
-  Loading,
-} from '@superset-ui/core/components';
+import { Button, Tooltip, Icons, Flex } from '@superset-ui/core/components';
 import { colord } from 'colord';
 import { FilterBarOrientation, RootState } from 'src/dashboard/types';
 import { getFilterBarTestId } from '../utils';
@@ -81,9 +75,7 @@ const ButtonsContainer = styled.div<{ isVertical: boolean }>`
 
 const LoadingNotice = styled.output`
   ${({ theme }) => css`
-    display: flex;
-    align-items: center;
-    gap: ${theme.sizeUnit * 2}px;
+    display: block;
     margin: 0 ${theme.sizeUnit * 2}px ${theme.sizeUnit * 2}px;
     color: ${theme.colorTextSecondary};
     white-space: nowrap;
@@ -221,12 +213,7 @@ const ActionButtons = ({
       isVertical={isVertical}
       data-test="filterbar-action-buttons"
     >
-      {isLoadingCharts && (
-        <LoadingNotice>
-          <Loading position="inline" size="s" />
-          {t('Loading charts…')}
-        </LoadingNotice>
-      )}
+      {isLoadingCharts && <LoadingNotice>{t('Loading charts…')}</LoadingNotice>}
       {applyButton}
       <Flex>
         <Button
