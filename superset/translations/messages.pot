@@ -2965,6 +2965,9 @@ msgstr ""
 msgid "Area charts are similar to line charts in that they represent variables with the same scale, but area charts stack the metrics on top of each other."
 msgstr ""
 
+msgid "Arrange sidebar menu"
+msgstr ""
+
 msgid "Arrow"
 msgstr ""
 
@@ -7824,6 +7827,9 @@ msgid "Explore chart"
 msgstr ""
 
 msgid "Explore the result set in the data exploration view"
+msgstr ""
+
+msgid "Explorer"
 msgstr ""
 
 msgid "Export"
@@ -13350,6 +13356,9 @@ msgstr ""
 msgid "Renders table cells as HTML when applicable. For example, HTML <a> tags will be rendered as hyperlinks."
 msgstr ""
 
+msgid "Reorder the panels below by dragging them, and use the checkboxes to show or hide them in the sidebar."
+msgstr ""
+
 msgid "Replace"
 msgstr ""
 
@@ -15450,6 +15459,12 @@ msgid "Shows a list of all series available at that point in time"
 msgstr ""
 
 msgid "Shows or hides markers for the time series"
+msgstr ""
+
+msgid "Sidebar panels"
+msgstr ""
+
+msgid "Sidebar settings"
 msgstr ""
 
 msgid "Sign in"
