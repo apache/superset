@@ -36,14 +36,19 @@ export interface BigNumberDatum {
 
 export type HeaderAlignment = 'left' | 'center' | 'right';
 
-export type BigNumberTotalFormData = QueryFormData & {
+export type BigNumberBaseFormData = QueryFormData & {
   metric?: QueryFormMetric;
   yAxisFormat?: string;
   forceTimestampFormatting?: boolean;
   headerAlignment?: HeaderAlignment;
 };
 
-export type BigNumberWithTrendlineFormData = BigNumberTotalFormData & {
+export type BigNumberTotalFormData = BigNumberBaseFormData & {
+  secondaryMetric?: QueryFormMetric | null;
+  secondaryMetricSeparator?: string;
+};
+
+export type BigNumberWithTrendlineFormData = BigNumberBaseFormData & {
   colorPicker: {
     r: number;
     g: number;
@@ -74,12 +79,20 @@ export type BigNumberWithTrendlineChartProps =
 
 export type TimeSeriesDatum = [number, number | null];
 
+export interface SecondaryMetricDisplay {
+  value: DataRecordValue | null;
+  formatter: ValueFormatter | TimeFormatter;
+  label?: string;
+  separator?: string;
+}
+
 export type BigNumberVizProps = {
   className?: string;
   width: number;
   height: number;
   bigNumber?: DataRecordValue;
   bigNumberFallback?: TimeSeriesDatum;
+  secondaryMetric?: SecondaryMetricDisplay;
   headerFormatter: ValueFormatter | TimeFormatter;
   formatTime?: TimeFormatter;
   metricName?: string;
@@ -110,5 +123,6 @@ export type BigNumberVizProps = {
   formData?: BigNumberWithTrendlineFormData;
   refs: Refs;
   colorThresholdFormatters?: ColorFormatters;
+  colorThresholdValues?: Record<string, number | null>;
   headerAlignment?: HeaderAlignment;
 };

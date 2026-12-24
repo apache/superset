@@ -19,9 +19,12 @@
 /* eslint camelcase: 0 */
 import {
   ensureIsArray,
+  getMetricLabel,
   QueryFormData,
   JsonValue,
   JsonObject,
+  QueryFormMetric,
+  VizType,
 } from '@superset-ui/core';
 import {
   ControlState,
@@ -574,6 +577,46 @@ export default function exploreReducer(
       );
       Object.assign(new_form_data, clearedSortValues);
 
+      // Clearing a Big Number's Secondary Metric leaves its conditional
+      // formatting rules behind, and with one metric every rule colors the
+      // main number. Drop them here: the formatting control lives on the
+      // Customize tab, which may never have been mounted.
+      const prunedFormattingControls: Record<string, ExtendedControlState> = {};
+      const clearedSecondary = state.form_data.secondary_metric as
+        | QueryFormMetric
+        | undefined;
+      if (
+        controlName === 'secondary_metric' &&
+        vizType === VizType.BigNumberTotal &&
+        !value &&
+        clearedSecondary &&
+        controlsTyped.conditional_formatting
+      ) {
+        const clearedLabel = getMetricLabel(clearedSecondary);
+        const primaryMetric = new_form_data.metric as
+          | QueryFormMetric
+          | undefined;
+        const primaryLabel = primaryMetric
+          ? getMetricLabel(primaryMetric)
+          : undefined;
+        const rules = ensureIsArray(
+          new_form_data.conditional_formatting as
+            | { column?: string }[]
+            | undefined,
+        );
+        const keptRules = rules.filter(
+          rule =>
+            clearedLabel === primaryLabel || rule?.column !== clearedLabel,
+        );
+        if (keptRules.length !== rules.length) {
+          new_form_data.conditional_formatting = keptRules;
+          prunedFormattingControls.conditional_formatting = {
+            ...controlsTyped.conditional_formatting,
+            value: keptRules,
+          } as ExtendedControlState;
+        }
+      }
+
       const dependantControls = Object.entries(controlsTyped)
         .filter(
           ([key, item]) =>
@@ -657,6 +700,7 @@ export default function exploreReducer(
           }),
           ...rerenderedControls,
           ...updatedControlStates,
+          ...prunedFormattingControls,
         } as ControlStateMapping,
       };
     },
