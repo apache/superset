@@ -40,6 +40,8 @@ With the feature flag off, "no zone" describes SQL buckets only: the older
 from __future__ import annotations
 
 import logging
+import re
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import datetime, MAXYEAR, MINYEAR, timedelta, timezone
 from enum import Enum
@@ -51,6 +53,7 @@ from zoneinfo import available_timezones, ZoneInfo, ZoneInfoNotFoundError
 import isodate
 import pandas as pd
 
+from superset.exceptions import QueryObjectValidationError
 from superset.utils.timezone_names import current_zone_name
 
 logger = logging.getLogger(__name__)
@@ -125,6 +128,30 @@ def _load_zone(name: str) -> ZoneInfo | None:
         return None
 
 
+#: A second check beside ``parse_zone`` that keeps quotes, backslashes and ``..`` out
+#: of SQL whatever the local tz database resolves.
+_ZONE_NAME_REGEX = re.compile(r"[A-Za-z0-9_+\-]+(?:/[A-Za-z0-9_+\-]+)*")
+
+
+def zone_sql_literal(
+    zone: ZoneInfo | str, engine_names: Mapping[str, str] | None = None
+) -> str:
+    """
+    ``zone`` as a quoted SQL literal, after checking that it is an IANA name.
+
+    :param engine_names: the name the database needs, where it differs
+    :raises ValueError: ``zone`` is not a valid IANA name
+    """
+    name = zone if isinstance(zone, str) else getattr(zone, "key", None)
+    if (
+        not isinstance(name, str)
+        or not _ZONE_NAME_REGEX.fullmatch(name)
+        or parse_zone(name) is None
+    ):
+        raise ValueError(f"Not a valid IANA time zone: {name!r}")
+    return f"'{(engine_names or {}).get(name, name)}'"
+
+
 #: Every name of UTC in the tz database. A zone at +00:00 today may have had another
 #: offset before, such as Africa/Sao_Tome in 2018, so it is not one of them.
 _UTC_NAMES = frozenset(
@@ -186,6 +213,52 @@ def is_hour_or_less(time_grain: Any) -> bool:
     return isinstance(width, timedelta) and width <= timedelta(hours=1)
 
 
+class BucketLabels(set[str]):
+    """
+    The labels of a query whose values the SQL returns on the clock of the dataset.
+
+    With :attr:`split_hours`, a bucket of an hour or less is returned as the instant
+    it starts at instead, so that the two passes of a repeated hour stay apart. Its
+    label is then in :attr:`instants`, and not in the set.
+    """
+
+    def __init__(self, split_hours: bool = False) -> None:
+        super().__init__()
+        self.split_hours = split_hours
+        self.instants: set[str] = set()
+
+
+#: Key in ``extras`` with which a caller accepts :attr:`BucketLabels.instants`.
+SPLIT_HOURS_KEY = "separate_repeated_hours"
+
+
+class RepeatedHourError(QueryObjectValidationError):
+    """A bucket would count two different hours as one, but could keep them apart."""
+
+
+def can_split_hours(zone: ZoneInfo, time_grain: str) -> bool:
+    """
+    Whether every repeated hour of ``zone`` starts and ends between two buckets.
+
+    Not so on Lord Howe Island, whose clocks go back by half an hour. A bucket of an
+    hour would then start at a time that belongs to another one.
+    """
+    width = isodate.parse_duration(time_grain)
+    second = timedelta(seconds=1)
+
+    def is_between_buckets(value: datetime) -> bool:
+        since_midnight = timedelta(
+            hours=value.hour, minutes=value.minute, seconds=value.second
+        )
+        return not since_midnight % width
+
+    return all(
+        is_between_buckets((change - second).astimezone(zone) + second)
+        and is_between_buckets(change.astimezone(zone))
+        for change in _clocks_go_back(zone)
+    )
+
+
 def repeats_an_hour(
     zone: ZoneInfo, since: datetime | None = None, until: datetime | None = None
 ) -> bool:
@@ -200,14 +273,20 @@ def repeats_an_hour(
     )
 
 
-def series_to_local(series: pd.Series, zone: ZoneInfo) -> pd.Series:
+def series_to_local(
+    series: pd.Series, zone: ZoneInfo, keep_offset: bool = False
+) -> pd.Series:
     """
     Datetimes as naive wall clock in ``zone``. Naive values are UTC.
+
+    With ``keep_offset`` they stay instants, in ``zone``.
 
     pandas can move ``9999-12-31``, which often stands for "no end", to the year
     10000, which Python cannot read. Such a value is kept as it is stored.
     """
     aware = series.dt.tz_localize("UTC") if series.dt.tz is None else series
+    if keep_offset:
+        return aware.dt.tz_convert(zone)
     local = aware.dt.tz_convert(zone).dt.tz_localize(None)
     readable = local.isna() | local.dt.year.between(MINYEAR, MAXYEAR)
     return local.where(readable, aware.dt.tz_localize(None))

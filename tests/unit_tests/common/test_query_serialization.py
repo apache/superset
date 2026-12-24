@@ -142,6 +142,7 @@ def test_load_serialized_query_rebuilds_via_factory(mocker: MockerFixture) -> No
         force_nonce="nonce-abc",
         custom_cache_timeout=42,
         preserve_null_row_limit=False,
+        separate_repeated_hours=False,
     )
 
 

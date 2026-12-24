@@ -30,6 +30,7 @@ import { styled } from '@apache-superset/core/theme';
 import { Alert } from '@apache-superset/core/components';
 import { EmptyState, Loading } from '@superset-ui/core/components';
 import { getChartDataRequest } from 'src/components/Chart/chartAction';
+import { withInstantsAsText } from 'src/explore/components/useExploreAdditionalActionsMenu/utcOffsets';
 import { PreformattedErrorDescription } from 'src/components/ErrorMessage/PreformattedErrorDescription';
 import { ResultsPaneProps, QueryResultInterface } from '../types';
 import { SingleQueryResultPane } from './SingleQueryResultPane';
@@ -122,7 +123,7 @@ export const useResultsPane = ({
     if (queriesResponse?.length && queriesResponse.every(isV1QueryResult)) {
       const mapped = queriesResponse.map(q => {
         const result = q as ChartDataResponseResult;
-        const limitedData = ensureIsArray(result.data).slice(
+        const limitedData = ensureIsArray(withInstantsAsText(result)).slice(
           0,
           effectiveRowLimit,
         );

@@ -17,7 +17,11 @@
  * under the License.
  */
 import { DateWithFormatter } from '@superset-ui/core';
-import { localTimeWithOffset, withUtcOffsets } from './utcOffsets';
+import {
+  localTimeWithOffset,
+  withInstantsAsText,
+  withUtcOffsets,
+} from './utcOffsets';
 
 const NEW_YORK = 'America/New_York';
 
@@ -55,4 +59,19 @@ test('adds offsets to the times of the dataset only', () => {
     { ts: null, day, n: 3 },
   ]);
   expect(withUtcOffsets(rows)).toBe(rows);
+});
+
+test('tells the two hours apart in the table of a chart', () => {
+  const data = ['2026-11-01T05:00Z', '2026-11-01T06:00Z'].map(time => ({
+    ts: Date.parse(time),
+    n: 1,
+  }));
+  const zones = { column_timezones: { ts: NEW_YORK } };
+  expect(
+    withInstantsAsText({ ...zones, instant_columns: ['ts'], data }),
+  ).toEqual([
+    { ts: '2026-11-01 01:00:00-04:00', n: 1 },
+    { ts: '2026-11-01 01:00:00-05:00', n: 1 },
+  ]);
+  expect(withInstantsAsText({ ...zones, data })).toBe(data);
 });

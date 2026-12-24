@@ -20,6 +20,7 @@ import { isDefined, QueryData } from '@superset-ui/core';
 import { css, styled } from '@apache-superset/core/theme';
 import { t } from '@apache-superset/core/translation';
 import { SingleQueryResultPane } from 'src/explore/components/DataTablesPane/components/SingleQueryResultPane';
+import { withInstantsAsText } from 'src/explore/components/useExploreAdditionalActionsMenu/utcOffsets';
 import Tabs from '@superset-ui/core/components/Tabs';
 
 const ResultContainer = styled.div`
@@ -56,7 +57,7 @@ export const useResultsTableView = (
           collabels={chartDataResult[0].collabels}
           coltypes={chartDataResult[0].coltypes}
           rowcount={chartDataResult[0].rowcount}
-          data={chartDataResult[0].data}
+          data={withInstantsAsText(chartDataResult[0])}
           datasourceId={datasourceId}
           isVisible
           canDownload={canDownload}
@@ -81,7 +82,7 @@ export const useResultsTableView = (
               colnames={res.colnames}
               collabels={res.collabels}
               coltypes={res.coltypes}
-              data={res.data}
+              data={withInstantsAsText(res)}
               rowcount={res.rowcount}
               datasourceId={datasourceId}
               isVisible

@@ -61,6 +61,27 @@ test('reuses queriesResponse from Redux and skips the results API call (v1 chart
   expect(mockedGetChartDataRequest).not.toHaveBeenCalled();
 });
 
+test('tells the two hours apart when clocks go back', async () => {
+  const props = createResultsPaneOnDashboardProps({
+    sliceId: 208,
+    queriesResponse: [
+      {
+        colnames: ['ts'],
+        coltypes: [2],
+        data: [5, 6].map(hour => ({ ts: Date.UTC(2026, 10, 1, hour) })),
+        rowcount: 2,
+        column_timezones: { ts: 'America/New_York' },
+        instant_columns: ['ts'],
+      },
+    ],
+  });
+
+  render(<ResultsPaneOnDashboard {...props} />, { useRedux: true });
+
+  expect(await screen.findByText('2026-11-01 01:00:00-04:00')).toBeVisible();
+  expect(screen.getByText('2026-11-01 01:00:00-05:00')).toBeVisible();
+});
+
 test('falls back to the results API for legacy charts without a typed queriesResponse', async () => {
   mockedGetChartDataRequest.mockReset();
   mockedGetChartDataRequest.mockResolvedValue({

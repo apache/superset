@@ -164,6 +164,7 @@ import {
   getYAxisFormatter,
   withTimezone,
 } from '../utils/formatters';
+import { getRepeatedHourAxis } from '../utils/repeatedHours';
 import { safeParseEChartOptions } from '../utils/safeEChartOptionsParser';
 import { mergeCustomEChartOptions } from '../utils/mergeCustomEChartOptions';
 
@@ -456,12 +457,15 @@ export default function transformProps(
     currencyCodeColumn,
   } = datasource;
   const [queryData] = queriesData;
+  const xAxisColumn = getXAxisLabel(chartProps.rawFormData) as string;
+  const repeatedHourAxis = getRepeatedHourAxis([queryData], xAxisColumn);
   const {
-    data = [],
+    data: queryRows = [],
     label_map = {},
     detected_currency: backendDetectedCurrency,
   } = queryData as TimeseriesChartDataResponseResult;
 
+  const data = (repeatedHourAxis?.data[0] ?? queryRows) as typeof queryRows;
   const dataTypes = getColtypesMapping(queryData);
   const annotationData = getAnnotationData(chartProps);
 
@@ -661,7 +665,6 @@ export default function transformProps(
   };
   const colorScale = CategoricalColorNamespace.getScale(colorScheme as string);
   const forecastRebasedData = rebaseForecastDatum(data, verboseMap);
-  const xAxisColumn = getXAxisLabel(chartProps.rawFormData) as string;
   const timezone = queryData.column_timezones?.[xAxisColumn];
   const { title: xAxisTitle, margin: xAxisTitleMargin } = getTimeAxisTitle(
     customXAxisTitle,
@@ -2088,17 +2091,22 @@ export default function transformProps(
     });
   }
 
-  const tooltipFormatter =
+  const withOffset =
+    repeatedHourAxis?.withOffset ?? (<F>(formatter: F) => formatter);
+  const xValueFormatter =
     xAxisDataType === GenericDataType.Temporal
       ? getTooltipTimeFormatter(tooltipTimeFormat, resolvedTimeGrain)
       : String;
+  const tooltipFormatter = withOffset(xValueFormatter);
   let xAxisFormatter:
     | ((...args: any[]) => string)
     | StringConstructor
     | undefined;
 
   if (xAxisDataType === GenericDataType.Temporal) {
-    xAxisFormatter = getXAxisFormatter(xAxisTimeFormat, resolvedTimeGrain);
+    xAxisFormatter = withOffset(
+      getXAxisFormatter(xAxisTimeFormat, resolvedTimeGrain),
+    );
   } else if (xAxisDataType === GenericDataType.Numeric) {
     xAxisFormatter = getNumberFormatter(
       xAxisNumberFormat ?? NumberFormats.SMART_NUMBER,
@@ -2292,9 +2300,8 @@ export default function transformProps(
     xAxisType === AxisType.Time
       ? getXAxisDomain([rebasedData as Record<string, unknown>[]], xAxisLabel)
       : [undefined, undefined];
-  const boundaryFormatter = getBoundaryTimeFormatter(
-    xAxisTimeFormat,
-    resolvedTimeGrain,
+  const boundaryFormatter = withOffset(
+    getBoundaryTimeFormatter(xAxisTimeFormat, resolvedTimeGrain),
   );
   const plotWidth = Math.max(width - padding.left - padding.right, 0);
   const paddedExtentFormatter =
@@ -2874,11 +2881,12 @@ export default function transformProps(
     onContextMenu,
     onLegendStateChanged,
     onFocusedSeries,
-    xValueFormatter: tooltipFormatter,
+    xValueFormatter,
     xAxis: {
       label: xAxisLabel,
       column: xAxisColumn,
       type: xAxisType,
+      toWallTime: repeatedHourAxis?.toWallTime,
     },
     resolvedTimeGrain,
     refs,

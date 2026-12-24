@@ -188,6 +188,8 @@ export type TimeseriesChartTransformedProps =
         label: string;
         column?: string;
         type: AxisType;
+        // Set if an hour repeats on the axis. See `RepeatedHourAxis`.
+        toWallTime?: <T>(value: T) => T;
       };
       resolvedTimeGrain?: TimeGranularity;
       onFocusedSeries: (series: string | null) => void;

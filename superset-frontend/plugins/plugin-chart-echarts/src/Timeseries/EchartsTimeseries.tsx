@@ -209,6 +209,8 @@ const BASELINE_HANDLE_HALF_WIDTH = BASELINE_HANDLE_WIDTH / 2;
 const BASELINE_HANDLE_STRIPE_X = 3;
 const BASELINE_HANDLE_STRIPE_WIDTH = 2;
 
+const keepValue = <T,>(value: T): T => value;
+
 export default function EchartsTimeseries({
   formData,
   height,
@@ -233,6 +235,9 @@ export default function EchartsTimeseries({
   onLegendScroll,
 }: TimeseriesChartTransformedProps) {
   const xAxisColumn = xAxis.column ?? xAxis.label;
+  // Filters compare with the clock of the dataset, so a click on one of two hours
+  // with the same name selects both.
+  const { toWallTime = keepValue } = xAxis;
   const { stack } = formData;
   const theme = useTheme();
   const echartRef = useRef<EchartsHandler | null>(null);
@@ -497,17 +502,17 @@ export default function EchartsTimeseries({
   const getXAxisCrossFilterDataMask = useCallback(
     (xAxisValue: string | number) =>
       getXAxisCrossFilter(
-        xAxisValue,
+        toWallTime(xAxisValue),
         xAxisColumn,
         Object.values(selectedValues),
       ),
-    [selectedValues, xAxisColumn],
+    [selectedValues, toWallTime, xAxisColumn],
   );
 
   const getTimeAxisCrossFilterDataMask = useCallback(
     (clickedTimestamp: number) =>
       getTimeAxisCrossFilter(
-        clickedTimestamp,
+        toWallTime(clickedTimestamp),
         xAxisColumn === DTTM_ALIAS
           ? (formData.extraFormData?.granularity_sqla ??
               formData.granularitySqla)
@@ -520,6 +525,7 @@ export default function EchartsTimeseries({
       formData.granularitySqla,
       resolvedTimeGrain,
       selectedValues,
+      toWallTime,
       xAxisColumn,
     ],
   );
@@ -657,7 +663,7 @@ export default function EchartsTimeseries({
         // part whenever more than one metric is pivoted, so only its trailing
         // dimension values map onto the groupby columns
         const values = [
-          ...(eventParams.name ? [eventParams.name] : []),
+          ...(eventParams.name ? [toWallTime(eventParams.name)] : []),
           ...(groupBy.length
             ? seriesParts.slice(
                 Math.max(0, seriesParts.length - groupBy.length),
@@ -675,8 +681,8 @@ export default function EchartsTimeseries({
                   : xAxisColumn,
               grain: resolvedTimeGrain,
               op: '==',
-              val: timeAxisValue,
-              formattedVal: xValueFormatter(timeAxisValue),
+              val: toWallTime(timeAxisValue),
+              formattedVal: xValueFormatter(toWallTime(timeAxisValue)),
             });
           }
         }
@@ -757,14 +763,14 @@ export default function EchartsTimeseries({
             // Persist a real column for legacy charts: Explore populates
             // x_axis on edit, so '__timestamp' would stop resolving there.
             xAxisCol,
-            xValue,
+            toWallTime(xValue),
             resolvedTimeGrain,
             isTemporalCategory
               ? getTimeFormatter(
                   undefined,
                   resolvedTimeGrain,
-                )(parseTemporalValue(xValue))
-              : String(xValueFormatter(xValue as number)),
+                )(parseTemporalValue(toWallTime(xValue)))
+              : String(xValueFormatter(toWallTime(xValue) as number)),
           );
           if (
             xAxisFilter &&

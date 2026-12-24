@@ -4603,6 +4603,10 @@ msgid "Column \"%(column)s\" is not numeric or does not exists in the query resu
 msgstr ""
 
 #, python-format
+msgid "Column %(column)s cannot be grouped in the time zone of the dataset, because its type is not a known timestamp type. Set the data type of the column in the dataset."
+msgstr ""
+
+#, python-format
 msgid "Column %(column)s: invalid python_date_format for this database. Use an ISO 8601 format such as %%Y-%%m-%%d or an epoch format"
 msgstr ""
 
@@ -18796,6 +18800,10 @@ msgid "Time from chart update start until rendering completes; this is not query
 msgstr ""
 
 msgid "Time grain"
+msgstr ""
+
+#, python-format
+msgid "Time grain %(grain)s cannot be used with the time zone of the dataset on this database."
 msgstr ""
 
 #, python-format

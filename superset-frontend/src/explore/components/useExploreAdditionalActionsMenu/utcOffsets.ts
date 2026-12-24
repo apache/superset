@@ -17,38 +17,31 @@
  * under the License.
  */
 
-import { DateWithFormatter } from '@superset-ui/core';
+import {
+  type ChartDataResponseResult,
+  DateWithFormatter,
+  formatUtcOffset,
+  getTimeZoneOffset,
+  getWallTimeOffsets,
+  type QueryData,
+} from '@superset-ui/core';
 
-const DAY = 24 * 60 * 60 * 1000;
-
-/** The UTC offset of `timezone` at an instant, in milliseconds. */
-const offsetAt = (instant: number, timezone: string): number => {
-  const parts: Record<string, number> = {};
-  new Intl.DateTimeFormat('en-US', {
-    timeZone: timezone,
-    hourCycle: 'h23',
-    year: 'numeric',
-    month: 'numeric',
-    day: 'numeric',
-    hour: 'numeric',
-    minute: 'numeric',
-    second: 'numeric',
-  })
-    .formatToParts(instant)
-    .forEach(({ type, value }) => {
-      parts[type] = Number(value);
-    });
-  const { year, month, day, hour, minute, second } = parts;
-  return (
-    Date.UTC(year, month - 1, day, hour, minute, second) -
-    Math.floor(instant / 1000) * 1000
-  );
+const asText = (wall: number): string => {
+  const [text, fraction] = new Date(wall)
+    .toISOString()
+    .replace('T', ' ')
+    .replace('Z', '')
+    .split('.');
+  return fraction === '000' ? text : `${text}.${fraction}000`;
 };
 
-const formatOffset = (offset: number): string => {
-  const minutes = Math.round(Math.abs(offset) / 60000);
-  const pad = (value: number) => String(value).padStart(2, '0');
-  return `${offset < 0 ? '-' : '+'}${pad(Math.floor(minutes / 60))}:${pad(minutes % 60)}`;
+/** An instant as text on the clock of `timezone`: `2026-12-04 14:31:00-05:00`. */
+export const instantWithOffset = (
+  instant: number,
+  timezone: string,
+): string => {
+  const offset = getTimeZoneOffset(instant, timezone);
+  return `${asText(instant + offset)}${formatUtcOffset(offset)}`;
 };
 
 /**
@@ -58,21 +51,10 @@ const formatOffset = (offset: number): string => {
  * A time in the hour that clocks repeat gets no offset, because it could be either.
  */
 export const localTimeWithOffset = (wall: number, timezone: string): string => {
-  const [text, fraction] = new Date(wall)
-    .toISOString()
-    .replace('T', ' ')
-    .replace('Z', '')
-    .split('.');
-  const time = fraction === '000' ? text : `${text}.${fraction}000`;
+  const time = asText(wall);
   try {
-    const [before, after] = [wall - DAY, wall + DAY].map(value =>
-      offsetAt(value, timezone),
-    );
-    const [first, second] = [before, after].map(
-      offset => offsetAt(wall - offset, timezone) === offset,
-    );
-    if (first && second && before !== after) return time;
-    return `${time}${formatOffset(second && !first ? after : before)}`;
+    const offsets = getWallTimeOffsets(wall, timezone);
+    return offsets.length > 1 ? time : `${time}${formatUtcOffset(offsets[0])}`;
   } catch {
     // The browser does not know the time zone, or the date is out of its range.
     return time;
@@ -98,4 +80,23 @@ export const withUtcOffsets = <T extends Record<string, unknown>>(
     });
     return { ...row, ...Object.fromEntries(times) };
   });
+};
+
+/** The rows of a chart, with the times of a repeated hour told apart as text. */
+export const withInstantsAsText = (result: QueryData): QueryData['data'] => {
+  const { column_timezones: timezones, instant_columns: columns } =
+    result as Partial<ChartDataResponseResult>;
+  if (!columns?.length || !Array.isArray(result.data)) return result.data;
+  return result.data.map((row: Record<string, unknown>) => ({
+    ...row,
+    ...Object.fromEntries(
+      columns.flatMap(column => {
+        const value = row[column];
+        const timezone = timezones?.[column];
+        return timezone && typeof value === 'number'
+          ? [[column, instantWithOffset(value, timezone)]]
+          : [];
+      }),
+    ),
+  }));
 };

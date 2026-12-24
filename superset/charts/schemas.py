@@ -1850,6 +1850,16 @@ class ChartDataQueryContextSchema(Schema):
         allow_none=True,
     )
 
+    separate_repeated_hours = fields.Boolean(
+        metadata={
+            "description": "Accept buckets of an hour or less as instants when "
+            "clocks go back in the time range, so that the repeated hour has two "
+            "buckets. Without it such a query is refused. The columns are then in "
+            "`instant_columns` of the response. Default: `false`."
+        },
+        allow_none=True,
+    )
+
     tab_id = fields.String(
         metadata={
             "description": "Opaque per-browser-tab id (see the frontend `getTabId`). "
@@ -2027,6 +2037,13 @@ class ChartDataResponseResult(Schema):
             "description": "The time zone of each column whose times are on the clock "
             "of the dataset. Those times are wall clock times, also when they are sent "
             "as epoch milliseconds. Absent when the dataset has no time zone."
+        },
+    )
+    instant_columns = fields.List(
+        fields.String(),
+        metadata={
+            "description": "Columns of `column_timezones` whose times are instants "
+            "instead of wall clock times. See `separate_repeated_hours`."
         },
     )
     detected_currency = fields.String(

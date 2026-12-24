@@ -87,6 +87,11 @@ export interface ChartDataResponseResult {
    * Those times are wall clock times, sent as if they were UTC.
    */
   column_timezones?: Record<string, string>;
+  /**
+   * Columns of `column_timezones` that hold instants instead, because an hour
+   * repeats in them.
+   */
+  instant_columns?: string[];
   error: string | null;
   is_cached: boolean;
   semantic_cache_status?: SemanticCacheStatus | null;

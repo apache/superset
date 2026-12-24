@@ -1,0 +1,115 @@
+/**
+ * Licensed to the Apache Software Foundation (ASF) under one
+ * or more contributor license agreements.  See the NOTICE file
+ * distributed with this work for additional information
+ * regarding copyright ownership.  The ASF licenses this file
+ * to you under the Apache License, Version 2.0 (the
+ * "License"); you may not use this file except in compliance
+ * with the License.  You may obtain a copy of the License at
+ *
+ *   http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing,
+ * software distributed under the License is distributed on an
+ * "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+ * KIND, either express or implied.  See the License for the
+ * specific language governing permissions and limitations
+ * under the License.
+ */
+
+import {
+  type ChartDataResponseResult,
+  type DataRecord,
+  formatUtcOffset,
+  getTimeZoneOffset,
+  getWallTimeOffsets,
+} from '@superset-ui/core';
+
+type TimeAxisQuery = Pick<
+  ChartDataResponseResult,
+  'column_timezones' | 'instant_columns'
+> & { data?: DataRecord[] };
+
+type Formatter = (value: number | string) => string;
+
+/**
+ * A time axis on which an hour repeats, because clocks go back.
+ *
+ * Two hours with the same name need two places. So the axis runs on the UTC offset
+ * of its first time, and each value on it converts to the clock of the dataset.
+ */
+export interface RepeatedHourAxis {
+  /** The rows of each query, with their x values as places on the axis. */
+  data: DataRecord[][];
+  /** The wall clock time at a place on the axis, as if it were UTC. */
+  toWallTime: <T>(value: T) => T;
+  /** Formats the wall clock time, with the UTC offset in a repeated hour. */
+  withOffset: <F>(formatter: F) => F;
+}
+
+/** The axis of `column`, or `undefined` if no hour repeats on it. */
+export function getRepeatedHourAxis(
+  queries: TimeAxisQuery[],
+  column: string,
+): RepeatedHourAxis | undefined {
+  const holdsInstants = (query: TimeAxisQuery) =>
+    !!query.instant_columns?.includes(column);
+  const timezone = queries.find(holdsInstants)?.column_timezones?.[column];
+  if (!timezone) return undefined;
+
+  const instants = queries.map(query =>
+    (query.data ?? []).map(row => {
+      const value = row[column];
+      if (typeof value !== 'number' || holdsInstants(query)) return value;
+      return value - getWallTimeOffsets(value, timezone)[0];
+    }),
+  );
+  const first = instants
+    .flat()
+    .reduce<number>(
+      (min, value) => (typeof value === 'number' ? Math.min(min, value) : min),
+      Infinity,
+    );
+  const base = Number.isFinite(first) ? getTimeZoneOffset(first, timezone) : 0;
+
+  const offsetAt = (place: number) => getTimeZoneOffset(place - base, timezone);
+  // A category axis has its values as text.
+  const toPlace = (value: unknown) =>
+    typeof value === 'string' && value.trim() ? Number(value) : value;
+  const isPlace = (value: unknown): value is number =>
+    typeof value === 'number' && Number.isFinite(value);
+
+  return {
+    data: queries.map((query, index) =>
+      (query.data ?? []).map((row, rowIndex) => {
+        const instant = instants[index][rowIndex];
+        return typeof instant === 'number'
+          ? { ...row, [column]: instant + base }
+          : row;
+      }),
+    ),
+    toWallTime: <T>(value: T): T => {
+      const place = toPlace(value);
+      if (!isPlace(place)) return value;
+      const wall = place - base + offsetAt(place);
+      return (typeof value === 'string' ? String(wall) : wall) as T;
+    },
+    withOffset: <F>(formatter: F): F => {
+      const format = formatter as Formatter;
+      const wrapper: Formatter = value => {
+        const place = toPlace(value);
+        if (!isPlace(place)) return format(value);
+        const offset = offsetAt(place);
+        const wall = place - base + offset;
+        const text = format(wall);
+        return getWallTimeOffsets(wall, timezone).length > 1
+          ? `${text} ${formatUtcOffset(offset)}`
+          : text;
+      };
+      // ECharts caches the labels that it renders by the ID of their formatter.
+      return Object.assign(wrapper, {
+        id: `${(format as { id?: string }).id}|${timezone}|${base}`,
+      }) as F;
+    },
+  };
+}

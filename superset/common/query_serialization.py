@@ -62,6 +62,7 @@ class SerializedQuery(TypedDict):
     force_nonce: NotRequired[str | None]
     custom_cache_timeout: int | None
     preserve_null_row_limit: NotRequired[bool]
+    separate_repeated_hours: NotRequired[bool]
     query_index: NotRequired[int]
     dashboard_id: NotRequired[int]
     # The trusted chart and dashboard IDs the time range limits check reads
@@ -115,6 +116,8 @@ def serialize_query(
     )
     if _preserve_null_row_limit(query_context, query_index):
         payload["preserve_null_row_limit"] = True
+    if cache_values.get("separate_repeated_hours"):
+        payload["separate_repeated_hours"] = True
     if feature_flag_manager.is_feature_enabled(LIMITS_FEATURE_FLAG):
         if query_context.limit_slice_id is not None:
             payload["limit_slice_id"] = query_context.limit_slice_id
@@ -149,6 +152,7 @@ def load_serialized_query(payload: SerializedQuery) -> "QueryContext":
         force_nonce=payload.get("force_nonce"),
         custom_cache_timeout=payload["custom_cache_timeout"],
         preserve_null_row_limit=bool(payload.get("preserve_null_row_limit")),
+        separate_repeated_hours=bool(payload.get("separate_repeated_hours")),
     )
     query_context.limit_slice_id = payload.get("limit_slice_id")
     query_context.limit_dashboard_id = payload.get("limit_dashboard_id")

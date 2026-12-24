@@ -33,6 +33,7 @@ import {
   DatasourceType,
   LatestQueryFormData,
   stringifyWithBigInt,
+  VizType,
 } from '@superset-ui/core';
 import { t } from '@apache-superset/core/translation';
 import type { ControlStateMapping } from '@superset-ui/chart-controls';
@@ -463,6 +464,18 @@ export const dynamicPluginControlsReady =
     });
   };
 
+/** Charts that can show an hour twice, on the days that clocks go back. */
+const SEPARATES_REPEATED_HOURS = new Set<string>([
+  VizType.Area,
+  VizType.Bar,
+  VizType.Line,
+  VizType.MixedTimeseries,
+  VizType.Scatter,
+  VizType.SmoothLine,
+  VizType.Step,
+  VizType.Timeseries,
+]);
+
 const v1ChartDataRequest = async (
   formData: QueryFormData | LatestQueryFormData,
   resultFormat: string,
@@ -515,9 +528,15 @@ const v1ChartDataRequest = async (
   // consumer of the (shared) chart-data task — a later cancel/navigate-away from
   // this tab then detaches only this tab rather than aborting a task another tab
   // of the same user is still awaiting.
-  const body = stringifyWithBigInt(
-    asyncMode ? { ...payload, async_mode: true, tab_id: getTabId() } : payload,
-  );
+  const body = stringifyWithBigInt({
+    ...payload,
+    ...(asyncMode && { async_mode: true, tab_id: getTabId() }),
+    ...(isFeatureEnabled(FeatureFlag.DatasetTimezoneSqlBucketing) &&
+      resultFormat === 'json' &&
+      SEPARATES_REPEATED_HOURS.has(formData.viz_type ?? '') && {
+        separate_repeated_hours: true,
+      }),
+  });
 
   const querySettings: QuerySettings = {
     ...requestParams,

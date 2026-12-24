@@ -48,3 +48,117 @@ new Date(1640995200000)
 new Date("2022-01-01 00:00:00.000")
 > Sat Jan 01 2022 00:00:00 GMT+1300 (New Zealand Daylight Time)
 ```
+
+## Dataset time zones
+
+By default a chart with a time grain groups timestamps as they are stored, so a "day" is a UTC day when the
+column holds UTC. With the
+`DATASET_TIMEZONE_SQL_BUCKETING` feature flag, Superset groups by periods of the dataset's own time zone
+instead:
+
+```python
+FEATURE_FLAGS = {"DATASET_TIMEZONE_SQL_BUCKETING": True}
+DATASET_TIMEZONE_DEFAULT = "Europe/London"  # optional, for datasets without their own time zone
+```
+
+`DATASET_TIMEZONE_DEFAULT` must be an [IANA time zone name](https://en.wikipedia.org/wiki/List_of_tz_database_time_zones).
+Superset does not start with an invalid one.
+
+A dataset's own time zone is the `timezone` field of the dataset API. A `"timezone"` key in the dataset's
+**Extra** field, the earlier way to set it, still works.
+
+When a time zone is in effect:
+
+- Time grains, time ranges, relative dates such as "today", and the timestamps shown in charts, samples and
+  exports all use it. Daylight saving time is handled, so a day can be 23 or 25 hours long.
+- It replaces the dataset's **Hours offset**.
+- A chart made directly from a SQL Lab query has no time zone. Save the query as a dataset to give it one.
+- `DATE` columns are not affected, since a date has no time of day. The same goes for text columns whose date
+  format has no time, such as `%Y-%m-%d`.
+- `get_time_filter` in Jinja templates and in the SQL of an alert on a chart uses it too.
+
+### Supported databases
+
+Superset groups by a dataset time zone on these databases:
+
+- PostgreSQL
+
+On any other database, including databases compatible with PostgreSQL such as Redshift or CockroachDB, a chart
+with a time grain fails with an error if the dataset has its own time zone, instead of silently grouping by UTC
+days. Superset refuses to save a time zone on a dataset there. UTC is the exception: it needs no conversion and
+works everywhere.
+
+`DATASET_TIMEZONE_DEFAULT` has no effect there, unless it is UTC. A dataset without its own time zone works as it does
+with the feature flag off, including its Hours offset. To exclude a dataset on a supported database from the default,
+set its time zone to `UTC`, or to an empty string (`""`) to also bring back its Hours offset.
+
+What counts is the database type of the connection. A TimescaleDB database connected with a `postgresql://` URI
+is supported, and one connected with a `timescaledb://` URI is not.
+
+A timestamp column without a time zone, such as `timestamp` in PostgreSQL, must hold UTC. Superset cannot check
+this, and buckets are wrong if the column holds local time.
+
+A calculated column on PostgreSQL should return a `timestamp` in UTC too, for example with
+`my_timestamptz AT TIME ZONE 'UTC'`. Superset does not know the real type of an expression. If it returns a
+`timestamptz`, buckets are right, but time range filters depend on the time zone of the database session.
+If it returns a `date`, set the type of the column to `DATE`, or the date is moved like a timestamp.
+
+Prefer names of the form `Area/City`. PostgreSQL on Debian and Ubuntu does not know older names such as
+`US/Eastern` or `Asia/Calcutta` unless the `tzdata-legacy` package is installed, and a chart then fails with
+`time zone "US/Eastern" not recognized`.
+
+The database converts timestamps to buckets and Superset converts the time range, each with its own copy of the
+time zone rules. Governments change these rules, sometimes at short notice, so keep the time zone data of both
+up to date. If they differ, rows can appear in the wrong bucket.
+
+### The repeated hour
+
+When clocks go back, one hour repeats. In `America/New_York` 1 November 2026 has the hour from 01:00 to 02:00 twice.
+With a time grain of an hour or less:
+
+- Line, area, bar, scatter, step and mixed charts show both hours, as `01:00 -04:00` and `01:00 -05:00`. Other hours
+  have no offset. A click on one of the two filters by both, because a time range has no offset.
+- CSV and Excel exports have one row for each of the two. Every time in an export has its UTC offset.
+- Other charts, such as tables and pivot tables, fail with an error instead of counting two hours as one. So do time
+  comparisons, forecasts, and time zones whose repeated time does not fill whole buckets, such as
+  `Australia/Lord_Howe`, where clocks go back by half an hour. Choose a longer time grain, or a time range without
+  that day.
+
+A chart without a time range counts as one that includes such a day, if the time zone has put its clocks back since
+2000.
+
+### Before you enable it
+
+- Results change. Charts group rows differently, and a dataset that had no time zone before also selects
+  different rows for the same time range. This includes alerts, reports and saved charts.
+- `DATASET_TIMEZONE_DEFAULT` only applies to datasets on supported databases. On a dashboard that also has datasets on
+  other databases, "today" can mean two different days.
+- Some charts with a grain of an hour or less fail if their time range includes a day on which clocks go back, such as
+  1 November 2026 in `America/New_York`. See [the repeated hour](#the-repeated-hour).
+- An index on an expression such as `date_trunc('day', ts)` does not match the new grouping. Time range filters
+  still compare the plain column and can use an index on it.
+
+### Known limitations
+
+- The time range limits checked while you choose a time range use the server's clock. The chart itself uses the
+  dataset's time zone, also for its limits.
+- A comparison shorter than a day, such as "1 hour ago", has no value for the hour after clocks go forward.
+- When clocks go back, one hour repeats. Selecting a single timestamp in that hour, for example from a table,
+  selects the first pass, and choosing it in a filter selects both.
+- Only the time columns of the dataset are converted. A metric such as `MAX(ts)`, and a column shown under a custom
+  label, keep the stored value in charts and exports.
+- Filter values offered for a time column are in the dataset's time zone, but searching them compares the text of
+  the stored value. For a time column stored as text or numbers, the offered values and the filter use the stored value.
+- In a Table V2 chart, a "not equal" or combined condition on the header of a time column compares the stored value.
+- A date format set for a whole database (`python_date_format_by_column_name`) does not mark a text column as a
+  column of dates. Set the format on the column of the dataset.
+- On PostgreSQL, placeholder dates at the limits of the calendar, such as `0001-01-01` or `9999-12-31 23:59:59`, can
+  leave the range that Python can read once they are converted. A chart that groups such a row fails with `year 10000
+  is out of range`. Exclude the row with a time range, or store `NULL` instead.
+- On a chart that shows a repeated hour, the annotations after that hour can appear an hour early.
+
+### Turning it off
+
+Set the feature flag to `False` and restart the web servers and the workers. `DATASET_TIMEZONE_DEFAULT` then has
+no effect. A time zone stored on a dataset still applies to its time ranges and labels, as it did before the
+flag existed, while grouping goes back to UTC. Clear the dataset's time zone to remove it entirely.

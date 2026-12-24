@@ -223,6 +223,7 @@ def _write_chart_sheets(
     # Export full JSON results, regardless of saved values.
     json_body["result_format"] = ChartDataResultFormat.JSON
     json_body["result_type"] = ChartDataResultType.FULL
+    json_body["separate_repeated_hours"] = True
     json_body.pop("force", None)
 
     # Guest authorization links a chart to its dashboard through

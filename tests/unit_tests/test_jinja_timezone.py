@@ -24,6 +24,7 @@ import pytest
 from flask import current_app
 from freezegun import freeze_time
 
+from superset.common.query_object import QueryObject
 from superset.connectors.sqla.models import SqlaTable, TableColumn
 from superset.jinja_context import ExtraCache
 from superset.models.core import Database
@@ -93,3 +94,28 @@ def test_without_a_resolved_zone_the_bounds_stay_naive(
     dataset_timezone_flag(False)
     for table in (None, _table(None, offset=3), _table("Pacific/Auckland")):
         assert _bounds(table) == ("2024-09-03 00:00", "2024-09-04 00:00")
+
+
+@pytest.mark.parametrize("zone", ["Asia/Tokyo", "UTC"])
+def test_a_zone_aware_bound_names_utc_like_the_filter_of_the_chart(zone: str) -> None:
+    """PostgreSQL would read a plain literal in the time zone of the session."""
+    table = _table(zone)
+    table.database = Database(database_name="pg", sqlalchemy_uri="postgresql://h/db")
+    table.columns[0].type = "TIMESTAMPTZ"
+    with current_app.test_request_context(json={"queries": []}):
+        time_filter = ExtraCache(database=table.database, table=table).get_time_filter(
+            default="2024-06-15 : 2024-06-16", target_type="TIMESTAMPTZ"
+        )
+    hour = "2024-06-14 15" if zone == "Asia/Tokyo" else "2024-06-15 00"
+    assert time_filter.from_expr == f"TIMESTAMPTZ '{hour}:00:00.000000+00'"
+
+    query = QueryObject(
+        datasource=table,
+        columns=["ts"],
+        metrics=[],
+        filters=[{"col": "ts", "op": "==", "val": 1718409600000}],
+        is_timeseries=False,
+    )
+    assert f"ts = TIMESTAMPTZ '{hour}:00:00.000000+00'" in table.get_query_str(
+        query.to_dict()
+    )

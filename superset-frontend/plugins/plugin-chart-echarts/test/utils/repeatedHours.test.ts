@@ -1,0 +1,71 @@
+/**
+ * Licensed to the Apache Software Foundation (ASF) under one
+ * or more contributor license agreements.  See the NOTICE file
+ * distributed with this work for additional information
+ * regarding copyright ownership.  The ASF licenses this file
+ * to you under the Apache License, Version 2.0 (the
+ * "License"); you may not use this file except in compliance
+ * with the License.  You may obtain a copy of the License at
+ *
+ *   http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing,
+ * software distributed under the License is distributed on an
+ * "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+ * KIND, either express or implied.  See the License for the
+ * specific language governing permissions and limitations
+ * under the License.
+ */
+
+import { getRepeatedHourAxis } from '../../src/utils/repeatedHours';
+
+const at = (time: string) => Date.parse(`2026-${time}Z`);
+const zones = { column_timezones: { ts: 'America/New_York' } };
+const instants = {
+  ...zones,
+  instant_columns: ['ts'],
+  // 00:00, both 01:00, and 02:00.
+  data: ['11-01T04:00', '11-01T05:00', '11-01T06:00', '11-01T07:00'].map(
+    time => ({ ts: at(time), n: 1 }),
+  ),
+};
+const format = (value: number | string) =>
+  new Date(value).toISOString().slice(11, 16);
+
+test('gives both hours a place, and names their offset', () => {
+  const axis = getRepeatedHourAxis([instants], 'ts')!;
+  const places = axis.data[0].map(row => row.ts as number);
+  expect(places).toEqual(
+    ['11-01T00:00', '11-01T01:00', '11-01T02:00', '11-01T03:00'].map(at),
+  );
+  expect(places.map(axis.withOffset(format))).toEqual([
+    '00:00',
+    '01:00 -04:00',
+    '01:00 -05:00',
+    '02:00',
+  ]);
+  expect(places.map(axis.toWallTime)).toEqual(
+    ['11-01T00:00', '11-01T01:00', '11-01T01:00', '11-01T02:00'].map(at),
+  );
+});
+
+test('reads the values of a category axis', () => {
+  const axis = getRepeatedHourAxis([instants], 'ts')!;
+  const place = String(at('11-01T02:00'));
+  expect(axis.withOffset(format)(place)).toBe('01:00 -05:00');
+  expect(axis.toWallTime(place)).toBe(String(at('11-01T01:00')));
+  expect(axis.toWallTime('San Francisco')).toBe('San Francisco');
+  expect(axis.toWallTime(undefined)).toBeUndefined();
+});
+
+test('puts a query without a repeated hour on the same axis', () => {
+  const local = { ...zones, data: [{ ts: at('11-01T02:00') }, { ts: null }] };
+  const axis = getRepeatedHourAxis([local, instants], 'ts')!;
+  expect(axis.data[0]).toEqual([{ ts: at('11-01T03:00') }, { ts: null }]);
+  expect(axis.toWallTime(at('11-01T03:00'))).toBe(at('11-01T02:00'));
+});
+
+test('leaves other charts alone', () => {
+  expect(getRepeatedHourAxis([{ ...zones, data: [] }], 'ts')).toBeUndefined();
+  expect(getRepeatedHourAxis([instants], 'other')).toBeUndefined();
+});

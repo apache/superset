@@ -6916,3 +6916,43 @@ test.each([
     }),
   ).toContain('(America/New_York)');
 });
+
+test('draws both hours when clocks go back', () => {
+  const at = (time: string) => Date.parse(`2026-11-01T${time}Z`);
+  const query = createTestQueryData(
+    ['04:00', '05:00', '06:00', '07:00'].map((time, index) => ({
+      __timestamp: at(time),
+      n: index,
+    })),
+    {
+      colnames: ['__timestamp', 'n'],
+      coltypes: [GenericDataType.Temporal, GenericDataType.Numeric],
+      column_timezones: { __timestamp: 'America/New_York' },
+      instant_columns: ['__timestamp'],
+    },
+  );
+  const { echartOptions } = transformProps(
+    createTestChartProps({
+      formData: {
+        granularity_sqla: 'ds',
+        timeGrainSqla: TimeGranularity.HOUR,
+        richTooltip: false,
+      },
+      queriesData: [query],
+    }),
+  );
+  const [series] = echartOptions.series as { data: [number, number][] }[];
+  expect(series.data).toEqual(
+    ['00:00', '01:00', '02:00', '03:00'].map((time, n) => [at(time), n]),
+  );
+  const { tooltip } = echartOptions as unknown as TooltipFormatterOptions;
+  const titles = series.data.map(value =>
+    tooltip.formatter({ seriesId: 'n', seriesName: 'n', value }),
+  );
+  [
+    '00:00 (America/New_York)',
+    '01:00 -04:00 (America/New_York)',
+    '01:00 -05:00 (America/New_York)',
+    '02:00 (America/New_York)',
+  ].forEach((title, index) => expect(titles[index]).toContain(title));
+});

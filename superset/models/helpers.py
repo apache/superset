@@ -134,6 +134,7 @@ from superset.constants import (
     NULL_STRING,
     SKIP_VISIBILITY_FILTER_CLASSES,
     TimeGrain,
+    UTC_LITERAL_KEY,
 )
 from superset.db_engine_specs.base import TimestampExpression
 from superset.db_engine_specs.exceptions import SupersetDBAPIError
@@ -233,12 +234,16 @@ from superset.utils.rls import (
     SearchPath,
 )
 from superset.utils.temporal_semantics import (
+    BucketLabels,
+    can_split_hours,
     CONFIG_DEFAULT_KEY,
     FEATURE_FLAG,
     is_hour_or_less,
     parse_dataset_zone,
+    RepeatedHourError,
     repeats_an_hour,
     resolve_temporal_semantics,
+    SPLIT_HOURS_KEY,
     TemporalSemantics,
     utc_to_local,
 )
@@ -2384,7 +2389,11 @@ class QueryResult:  # pylint: disable=too-few-public-methods
         self.errors = errors or []
         self.from_dttm = from_dttm
         self.to_dttm = to_dttm
-        self.sql_shifted_temporal_labels = sql_shifted_temporal_labels or set()
+        self.sql_shifted_temporal_labels = (
+            set()
+            if sql_shifted_temporal_labels is None
+            else sql_shifted_temporal_labels
+        )
         # A ``SemanticCacheStatus`` value, or None for non-semantic sources.
         self.semantic_cache_status: Optional[str] = semantic_cache_status
         self.sql_rowcount = len(self.df.index) if not self.df.empty else 0
@@ -2559,6 +2568,9 @@ class SqlaQuery(NamedTuple):
     sqla_query: Select
     sql_shifted_temporal_labels: set[str]
 
+
+#: Key in ``extras`` that builds buckets of an hour or less as instants. Internal.
+_INSTANT_BUCKETS_KEY = "_instant_buckets"
 
 WEEK_GRAINS = (
     TimeGrain.WEEK_STARTING_SUNDAY,
@@ -3200,10 +3212,17 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
         filtered_query_obj = {
             k: v for k, v in query_obj.items() if k in SQLA_QUERY_KEYS
         }
-        sqlaq = self.get_sqla_query(
-            **cast(Any, filtered_query_obj),
-            mirror_partition_filters=mirror_partition_filters,
-        )
+        try:
+            sqlaq = self.get_sqla_query(
+                **cast(Any, filtered_query_obj),
+                mirror_partition_filters=mirror_partition_filters,
+            )
+        except RepeatedHourError:
+            extras = {**(query_obj.get("extras") or {}), _INSTANT_BUCKETS_KEY: True}
+            sqlaq = self.get_sqla_query(
+                **cast(Any, {**filtered_query_obj, "extras": extras}),
+                mirror_partition_filters=mirror_partition_filters,
+            )
         sql = self.database.compile_sqla_query(
             sqlaq.sqla_query,
             catalog=self.catalog,
@@ -3791,6 +3810,7 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
             for name in query_object.column_names
             if preserve_literal and name in df
         }
+        instants: set[str] = getattr(sql_shifted_temporal_labels, "instants", set())
         sql_shifted_temporal_labels = sql_shifted_temporal_labels or set()
         labels = self._collect_dttm_labels(query_object)
 
@@ -3855,6 +3875,13 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
                 sql_shifted_temporal_labels,
             )
         )
+
+        # A bucket that is an instant keeps its offset, also under a custom label. It is
+        # a timestamp, whatever the format of the column.
+        dttm_cols = [col for col in dttm_cols if col.col_label not in instants] + [
+            DateColumn(col_label=label, timezone=dataset_timezone, keep_offset=True)
+            for label in sorted(instants)
+        ]
 
         # Build format map from detected datetime formats stored in dataset columns
         format_map: dict[str, str] = {}
@@ -6338,7 +6365,7 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
 
         def shift_temporal_value(  # noqa: C901
             value: Optional[FilterValue], fold: int = 0
-        ) -> Optional[FilterValue]:
+        ) -> Optional[FilterValue | ColumnElement]:
             """
             Undo the display-only shift before comparing an unshifted bucket.
 
@@ -6392,6 +6419,18 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
                 shifted = undo(parsed)
             except OverflowError:
                 return value
+            if (
+                db_extra
+                and db_extra.get(UTC_LITERAL_KEY)
+                and target_native_type
+                and db_engine_spec
+                and (
+                    literal := db_engine_spec.convert_dttm(
+                        target_native_type, shifted, db_extra=db_extra
+                    )
+                )
+            ):
+                return literal_column(literal)
             return (
                 shifted if isinstance(value, datetime) else shifted.isoformat(sep=" ")
             )
@@ -6662,6 +6701,17 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
 
         return modified_select_exprs, modified_groupby_all_columns
 
+    def literal_db_extra(self) -> Optional[dict[str, Any]]:
+        """
+        ``db_extra`` for a bound literal, flagged when a zone is in effect.
+
+        PostgreSQL reads a plain literal in the session time zone, so a zoned query
+        asks for one that names UTC. Without a zone the SQL does not change.
+        """
+        if self.temporal_semantics.zone is None:
+            return self.db_extra
+        return {**(self.db_extra or {}), UTC_LITERAL_KEY: True}
+
     def _remap_series_others_orderby_exprs(
         self,
         orderby_exprs: list[ColumnElement],
@@ -6741,7 +6791,9 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
         """Convert datetime object to a SQL expression string"""
 
         sql = (
-            self.db_engine_spec.convert_dttm(col.type, dttm, db_extra=self.db_extra)
+            self.db_engine_spec.convert_dttm(
+                col.type, dttm, db_extra=self.literal_db_extra()
+            )
             if col.type
             else None
         )
@@ -7668,6 +7720,7 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
         buckets: Iterable[tuple[Any, Any]],
         ranges: Iterable[tuple[Any, Any]],
         columns_by_name: dict[str, "TableColumn"],
+        can_split: bool,
     ) -> None:
         """
         Raise when a bucket would count two different hours as one: it is an hour
@@ -7675,6 +7728,7 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
 
         :param buckets: the column and the time grain of each bucket
         :param ranges: the column and the ``(since, until)`` of each time range
+        :param can_split: whether the caller accepts such buckets as instants
         """
         semantics = self.temporal_semantics
         zone = semantics.zone
@@ -7694,7 +7748,13 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
                 zone, max(sinces, default=None), min(untils, default=None)
             ):
                 # A local bucket has no UTC offset that could tell the hours apart.
-                raise QueryObjectValidationError(
+                split = (
+                    can_split
+                    and self.db_engine_spec.supports_timezone_instants
+                    and can_split_hours(zone, cast(str, grain))
+                )
+                error = RepeatedHourError if split else QueryObjectValidationError
+                raise error(
                     _(
                         "Cannot group %(column)s by an hour or less in the time zone "
                         "%(zone)s when its time range includes a day on which clocks "
@@ -8302,7 +8362,8 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
         template_kwargs["applied_filters"] = applied_template_filters
         template_processor = self.get_template_processor(**template_kwargs)
         prequeries: list[str] = []
-        sql_shifted_temporal_labels: set[str] = set()
+        split_hours = bool((extras or {}).get(_INSTANT_BUCKETS_KEY))
+        sql_shifted_temporal_labels: set[str] = BucketLabels(split_hours)
         orderby = orderby or []
         need_groupby = bool(metrics is not None or groupby)
         metrics = metrics or []
@@ -8587,7 +8648,7 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
         # templates before we decide whether to add time filters
         tbl, cte = self.get_from_clause(template_processor)
 
-        if self.temporal_semantics.sql_bucketing:
+        if self.temporal_semantics.sql_bucketing and not split_hours:
             buckets = [
                 (col.get("sqlExpression"), col.get("timeGrain"))
                 for col in columns
@@ -8618,6 +8679,7 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
                     ),
                 ],
                 columns_by_name,
+                can_split=bool((extras or {}).get(SPLIT_HOURS_KEY)),
             )
 
         if granularity:
@@ -9078,7 +9140,7 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
                         ),
                         is_list_target=is_list_target,
                         db_engine_spec=db_engine_spec,
-                        db_extra=self.db_extra,
+                        db_extra=self.literal_db_extra(),
                         temporal_offset_hours=offset_hours,
                         temporal_timezone=None if buckets_are_local else offset_zone,
                     )

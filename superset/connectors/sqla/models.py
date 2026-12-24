@@ -171,6 +171,8 @@ from superset.utils.sqlalchemy_events import (
     register_delete_listener,
 )
 from superset.utils.temporal_semantics import (
+    BucketLabels,
+    is_hour_or_less,
     TemporalSemantics,
 )
 
@@ -401,10 +403,14 @@ def _timezone_bucketed_timestamp_expr(
     col: ColumnClause,
     pdf: str | None,
     time_grain: str | None,
-) -> tuple[TimestampExpression, bool]:
+    label: str,
+    labels: set[str] | None,
+) -> TimestampExpression:
     """
-    The time-grain expression for a dataset whose time zone resolved, and whether
-    its values are final: local wall clock, or dates, that pandas must not convert.
+    The time-grain expression for a dataset whose time zone resolved.
+
+    Adds ``label`` to ``labels`` when its values are final: local wall clock, or dates,
+    that pandas must not convert.
 
     A dataset with its own zone is refused on an engine without a verified SQL path.
     The query refuses buckets that would count a repeated hour as one.
@@ -412,7 +418,9 @@ def _timezone_bucketed_timestamp_expr(
     col_type = getattr(col, "type", None)
     if db_engine_spec.has_no_time_of_day(col, pdf):
         # A zone does not move a date.
-        return db_engine_spec.get_timestamp_expr(col, pdf, time_grain), True
+        if labels is not None:
+            labels.add(label)
+        return db_engine_spec.get_timestamp_expr(col, pdf, time_grain)
     if (
         not time_grain
         or semantics.zone is None
@@ -421,7 +429,7 @@ def _timezone_bucketed_timestamp_expr(
         # otherwise follows the session time zone.
         or (semantics.needs_no_conversion and not semantics.sql_bucketing)
     ):
-        return db_engine_spec.get_timestamp_expr(col, pdf, time_grain), False
+        return db_engine_spec.get_timestamp_expr(col, pdf, time_grain)
     if pdf not in EPOCH_FORMATS and (
         col_type is None or isinstance(col_type, sa.types.NullType)
     ):
@@ -440,7 +448,17 @@ def _timezone_bucketed_timestamp_expr(
             )
         )
 
+    split_hours = (
+        isinstance(labels, BucketLabels)
+        and labels.split_hours
+        and is_hour_or_less(time_grain)
+    )
     try:
+        if split_hours:
+            cast(BucketLabels, labels).instants.add(label)
+            return db_engine_spec.get_timezone_instant_expr(
+                col, pdf, time_grain, semantics.zone
+            )
         expression = db_engine_spec.get_timezone_timestamp_expr(
             col, pdf, time_grain, semantics.zone
         )
@@ -455,7 +473,9 @@ def _timezone_bucketed_timestamp_expr(
                 message=str(ex),
             )
         ) from ex
-    return expression, True
+    if labels is not None:
+        labels.add(label)
+    return expression
 
 
 class DatasourceKind(StrEnum):
@@ -1859,11 +1879,15 @@ class TableColumn(AuditMixinNullable, ImportExportMixin, CertificationMixin, Mod
         semantics = self.table.temporal_semantics if self.table else None
         if semantics is not None and not semantics.is_unchanged:
             # A resolved zone replaces the Hours offset, so there is no shift here.
-            time_expr, is_final = _timezone_bucketed_timestamp_expr(
-                self.db_engine_spec, semantics, col, pdf, time_grain
+            time_expr = _timezone_bucketed_timestamp_expr(
+                self.db_engine_spec,
+                semantics,
+                col,
+                pdf,
+                time_grain,
+                label,
+                sql_shifted_temporal_labels,
             )
-            if is_final and sql_shifted_temporal_labels is not None:
-                sql_shifted_temporal_labels.add(label)
             return self.database.make_sqla_column_compatible(time_expr, label)
         if (
             apply_dataset_offset
@@ -3038,15 +3062,15 @@ class SqlaTable(
                 )
                 if spec_ and spec_.sqla_type:
                     sqla_column = sa.type_coerce(sqla_column, spec_.sqla_type)
-            sqla_column, is_final = _timezone_bucketed_timestamp_expr(
+            sqla_column = _timezone_bucketed_timestamp_expr(
                 self.db_engine_spec,
                 self.temporal_semantics,
                 sqla_column,
                 pdf,
                 time_grain,
+                label,
+                sql_shifted_temporal_labels,
             )
-            if is_final and sql_shifted_temporal_labels is not None:
-                sql_shifted_temporal_labels.add(label)
         elif is_dttm and has_timegrain:
             if (
                 apply_dataset_offset

@@ -1999,7 +1999,16 @@ are formats with a time of day.
 
 ### Dataset time zones in SQL (opt-in)
 
-These changes apply with the `DATASET_TIMEZONE_SQL_BUCKETING` feature flag off too:
+With the `DATASET_TIMEZONE_SQL_BUCKETING` feature flag (off by default), charts
+on PostgreSQL group by periods of the dataset's time zone instead of UTC.
+`DATASET_TIMEZONE_DEFAULT` sets a time zone for datasets without their own.
+Enabling the flag changes the results of charts, alerts and reports on datasets
+with a time zone, and charts with a time grain fail on databases that do not
+support it. See the
+[Timezones page](https://superset.apache.org/admin-docs/configuration/timezones)
+before enabling it.
+
+These changes apply with the flag off too:
 
 - Datasets have a `timezone` field, in the API and in exports. The `"timezone"`
   key in a dataset's extra settings still works while the field is empty. Either one
@@ -2016,6 +2025,10 @@ These changes apply with the `DATASET_TIMEZONE_SQL_BUCKETING` feature flag off t
 - The `extra` field of a dataset is ignored when it is valid JSON but not an object.
 - Where clocks skip midnight, such as in `America/Santiago`, a time range on a `DATE`
   column includes the day on which they do.
+- PostgreSQL `timestamptz` columns are read as a type with a time zone, also in
+  virtual datasets. This covers the databases whose support extends PostgreSQL:
+  Aurora PostgreSQL, CockroachDB, Greenplum, Materialize and RisingWave. The SQL
+  that Superset generates for them does not change.
 
 With the feature flag on:
 
@@ -2036,13 +2049,15 @@ With the feature flag on:
 - Time filters, in Explore and on dashboards, name the time zone of the dataset and show
   the range on its clock. A dashboard filter that covers datasets in different time
   zones names none.
-- No database can group in a time zone yet. Charts with a time grain fail for a dataset
-  that has its own time zone, unless it is UTC. `DATASET_TIMEZONE_DEFAULT` has no
-  effect, unless it is UTC.
-- Charts cannot use a time grain of an hour or less when the time range includes a day
-  on which clocks go back in the time zone, because the repeated hour would be counted
-  as one. Only a time range on the column of the time grain counts. Clock changes
-  before 2000 or after 2037 are not checked.
+- Only PostgreSQL can group in a time zone. On other databases charts with a time grain
+  fail for a dataset that has its own time zone, unless it is UTC, and
+  `DATASET_TIMEZONE_DEFAULT` has no effect, unless it is UTC.
+- With a time grain of an hour or less, and a time range that includes a day on which
+  clocks go back, time series and mixed charts show the repeated hour as two, each with
+  its UTC offset, and so do exports. Other charts fail then, as do time comparisons and
+  forecasts, because they would count the two as one. Only a time range on the column of
+  the time grain counts. Clock changes before 2000 or after 2037 are not checked. The
+  chart data API accepts such a query with `separate_repeated_hours`.
 
 ### Table and AG Grid server pagination for semantic views
 

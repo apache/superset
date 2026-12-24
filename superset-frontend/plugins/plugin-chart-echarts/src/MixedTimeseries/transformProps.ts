@@ -67,6 +67,7 @@ import {
 } from '../types';
 import { BarValueLabelPosition } from '../Timeseries/types';
 import { parseAxisBound } from '../utils/controls';
+import { getRepeatedHourAxis } from '../utils/repeatedHours';
 import { safeParseEChartOptions } from '../utils/safeEChartOptionsParser';
 import {
   boundaryLabelsFitUnderBars,
@@ -181,8 +182,12 @@ export default function transformProps(
     label_map: rawLabelMapB,
     detected_currency: backendDetectedCurrencyB,
   } = queriesData[1] as TimeseriesChartDataResponseResult;
-  const data1 = (queriesData[0].data || []) as TimeseriesDataRecord[];
-  const data2 = (queriesData[1].data || []) as TimeseriesDataRecord[];
+  const xAxisColumn = getXAxisLabel(
+    chartProps.rawFormData as QueryFormData,
+  ) as string;
+  const repeatedHourAxis = getRepeatedHourAxis(queriesData, xAxisColumn);
+  const [data1, data2] = (repeatedHourAxis?.data ??
+    queriesData.map(({ data }) => data || [])) as TimeseriesDataRecord[][];
   const annotationData = getAnnotationData(chartProps);
   const coltypeMapping = {
     ...getColtypesMapping(queriesData[0]),
@@ -272,9 +277,6 @@ export default function transformProps(
   const refs: Refs = {};
   const colorScale = CategoricalColorNamespace.getScale(colorScheme as string);
 
-  const xAxisColumn = getXAxisLabel(
-    chartProps.rawFormData as QueryFormData,
-  ) as string;
   const timezone = queriesData[0].column_timezones?.[xAxisColumn];
   const { title: xAxisTitle, margin: xAxisTitleMargin } = getTimeAxisTitle(
     customXAxisTitle,
@@ -794,13 +796,16 @@ export default function transformProps(
     if (maxSecondary === undefined) maxSecondary = 1;
   }
 
-  const tooltipFormatter =
+  const withOffset =
+    repeatedHourAxis?.withOffset ?? (<F>(formatter: F) => formatter);
+  const xValueFormatter =
     xAxisDataType === GenericDataType.Temporal
       ? getTooltipTimeFormatter(tooltipTimeFormat, resolvedTimeGrain)
       : String;
+  const tooltipFormatter = withOffset(xValueFormatter);
   const xAxisFormatter =
     xAxisDataType === GenericDataType.Temporal
-      ? getXAxisFormatter(xAxisTimeFormat, resolvedTimeGrain)
+      ? withOffset(getXAxisFormatter(xAxisTimeFormat, resolvedTimeGrain))
       : String;
 
   // hideOverlap must stay off so the forced boundary label from showMaxLabel
@@ -825,9 +830,8 @@ export default function transformProps(
           xAxisLabel,
         )
       : [undefined, undefined];
-  const boundaryFormatter = getBoundaryTimeFormatter(
-    xAxisTimeFormat,
-    resolvedTimeGrain,
+  const boundaryFormatter = withOffset(
+    getBoundaryTimeFormatter(xAxisTimeFormat, resolvedTimeGrain),
   );
   const plotWidth = Math.max(
     width - 2 * TIMESERIES_CONSTANTS.gridOffsetLeft,
@@ -1202,11 +1206,12 @@ export default function transformProps(
     onFocusedSeries,
     onLegendStateChanged,
     onLegendScroll,
-    xValueFormatter: tooltipFormatter,
+    xValueFormatter,
     xAxis: {
       label: xAxisLabel,
       column: xAxisColumn,
       type: xAxisType,
+      toWallTime: repeatedHourAxis?.toWallTime,
     },
     refs,
     coltypeMapping,

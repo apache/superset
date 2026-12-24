@@ -832,6 +832,34 @@ test('emits TEMPORAL_RANGE cross-filter from time axis label click on day bucket
   });
 });
 
+test('filters by the clock of the dataset from an hour that repeats', () => {
+  const setDataMask = jest.fn();
+  const HOUR = 60 * 60 * 1000;
+
+  renderTimeseries({
+    emitCrossFilters: true,
+    setDataMask,
+    groupby: [],
+    resolvedTimeGrain: TimeGranularity.HOUR,
+    xAxis: {
+      label: 'ds',
+      type: AxisType.Time,
+      toWallTime: <T,>(value: T) => (Number(value) - HOUR) as T,
+    },
+  });
+
+  getLatestEchartProps()
+    .queryEventHandlers?.find(({ query }) => query === 'xAxis')
+    ?.handler({
+      targetType: 'axisLabel',
+      value: Date.parse('2026-11-01T02:00Z'),
+    } as unknown as ECElementEvent);
+
+  expect(setDataMask.mock.calls[0][0].extraFormData.time_range).toBe(
+    '2026-11-01T01:00:00 : 2026-11-01T02:00:00',
+  );
+});
+
 test('emits upper-exclusive TEMPORAL_RANGE from time point click on month bucket', () => {
   jest.useFakeTimers();
   const setDataMask = jest.fn();
