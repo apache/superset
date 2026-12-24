@@ -139,16 +139,79 @@ def test_distributed_lock_kv_happy_path() -> None:
             assert _get_lock(MAIN_KEY, session) is None
 
 
+def _add_expired_lock_row(key: UUID) -> None:
+    from datetime import datetime, timedelta
+
+    from superset.key_value.models import KeyValueEntry
+
+    db.session.add(
+        KeyValueEntry(
+            resource="lock",
+            uuid=key,
+            value=JsonKeyValueCodec().encode({"token": "crashed-worker"}),
+            expires_on=datetime.now() - timedelta(minutes=5),
+        )
+    )
+    db.session.commit()
+
+
+def _lock_row_exists(key: UUID) -> bool:
+    from superset.key_value.models import KeyValueEntry
+
+    return db.session.query(KeyValueEntry).filter_by(uuid=key).count() == 1
+
+
+def _delete_lock_row(key: UUID) -> None:
+    from superset.key_value.models import KeyValueEntry
+
+    db.session.query(KeyValueEntry).filter_by(uuid=key).delete()
+    db.session.commit()
+
+
+def test_distributed_lock_kv_leaves_other_expired_locks_alone() -> None:
+    """Acquiring a KV lock deletes only its own expired row, not every expired
+    lock row. On MySQL the bulk delete can deadlock against another session
+    holding one of those rows; other expired rows are left for their own lock or
+    the prune_key_value task."""
+    from superset.commands.distributed_lock.acquire import AcquireDistributedLock
+    from superset.commands.distributed_lock.release import ReleaseDistributedLock
+
+    with patch(BACKEND_DEFINED, return_value=False):
+        _add_expired_lock_row(OTHER_KEY)
+        acquire = AcquireDistributedLock("ns", {"a": 1, "b": 2})
+        acquire.run()
+        try:
+            assert _lock_row_exists(OTHER_KEY)
+        finally:
+            ReleaseDistributedLock("ns", {"a": 1, "b": 2}, token=acquire.token).run()
+            _delete_lock_row(OTHER_KEY)
+
+
+def test_distributed_lock_kv_replaces_its_own_expired_row() -> None:
+    """A stale row for the same lock (a worker that died holding it) still gets
+    replaced, so an expired lock never blocks a new acquisition."""
+    session = _get_other_session()
+
+    with patch(BACKEND_DEFINED, return_value=False):
+        _add_expired_lock_row(MAIN_KEY)
+        with DistributedLock("ns", a=1, b=2):
+            value = _get_lock(MAIN_KEY, session)
+            assert _held(value)
+            assert value["token"] != "crashed-worker"  # noqa: S105
+
+        assert not _lock_row_exists(MAIN_KEY)
+
+
 def test_distributed_lock_kv_expiry_is_naive_local() -> None:
     """The KV lock's expires_on must be naive local time, matching the naive
-    datetime.now() that is_expired()/delete_expired_entries compare against; a
+    datetime.now() that is_expired()/delete_expired_entry compare against; a
     tz-aware UTC value mis-expires the lock on any non-UTC server."""
     from unittest.mock import patch as _patch
 
     with (
         _patch(BACKEND_DEFINED, return_value=False),
         _patch(
-            "superset.commands.distributed_lock.acquire.KeyValueDAO.delete_expired_entries"
+            "superset.commands.distributed_lock.acquire.KeyValueDAO.delete_expired_entry"
         ),
         _patch(
             "superset.commands.distributed_lock.acquire.KeyValueDAO.create_entry"

@@ -437,3 +437,66 @@ def test_delete_entry_missing(
     from superset.daos.key_value import KeyValueDAO
 
     assert KeyValueDAO.delete_entry(resource=RESOURCE, key=12345678) is False
+
+
+@pytest.mark.parametrize("key", [ID_KEY, UUID_KEY])
+def test_delete_expired_entry_only_touches_its_own_key(
+    app_context: AppContext,
+    after_each: None,  # noqa: F811
+    key: int | UUID,
+) -> None:
+    from superset.daos.key_value import KeyValueDAO
+    from superset.key_value.models import KeyValueEntry
+
+    expired = datetime.now() - timedelta(days=1)
+    other_key: int | UUID = (
+        ID_KEY + 1
+        if isinstance(key, int)
+        else UUID("00000000-0000-0000-0000-000000000001")
+    )
+    for k in (key, other_key):
+        KeyValueDAO.create_entry(
+            resource=RESOURCE,
+            value=JSON_VALUE,
+            codec=JSON_CODEC,
+            key=k,
+            expires_on=expired,
+        )
+    db.session.flush()
+
+    KeyValueDAO.delete_expired_entry(RESOURCE, key)
+
+    assert KeyValueDAO.get_entry(RESOURCE, key) is None
+    # Another key's expired row is left for its own owner (or the prune task).
+    assert KeyValueDAO.get_entry(RESOURCE, other_key) is not None
+    assert db.session.query(KeyValueEntry).count() == 1
+
+
+def test_delete_expired_entry_keeps_an_unexpired_entry(
+    app_context: AppContext,
+    after_each: None,  # noqa: F811
+) -> None:
+    from superset.daos.key_value import KeyValueDAO
+
+    KeyValueDAO.create_entry(
+        resource=RESOURCE,
+        value=JSON_VALUE,
+        codec=JSON_CODEC,
+        key=UUID_KEY,
+        expires_on=datetime.now() + timedelta(days=1),
+    )
+    KeyValueDAO.create_entry(
+        resource=KeyValueResource.LOCK,
+        value=JSON_VALUE,
+        codec=JSON_CODEC,
+        key=ID_KEY,
+        expires_on=datetime.now() - timedelta(days=1),
+    )
+    db.session.flush()
+
+    KeyValueDAO.delete_expired_entry(RESOURCE, UUID_KEY)
+    # Same id, different resource: not this entry.
+    KeyValueDAO.delete_expired_entry(RESOURCE, ID_KEY)
+
+    assert KeyValueDAO.get_entry(RESOURCE, UUID_KEY) is not None
+    assert KeyValueDAO.get_entry(KeyValueResource.LOCK, ID_KEY) is not None

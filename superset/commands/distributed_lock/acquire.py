@@ -133,9 +133,12 @@ class AcquireDistributedLock(BaseDistributedLockCommand):
             # larger transaction the caller's earlier writes survive, and the
             # lock error is raised here rather than at some later autoflush.
             with db.session.begin_nested():
-                # Delete expired entries first to prevent stale locks from
-                # blocking
-                KeyValueDAO.delete_expired_entries(self.resource)
+                # Delete this lock's own row if it has expired, so a stale lock
+                # doesn't block. Only this key: deleting every expired lock row
+                # can deadlock on MySQL against another session holding lock
+                # rows. Other expired rows are removed when their own lock is
+                # taken again, or by the prune_key_value task.
+                KeyValueDAO.delete_expired_entry(self.resource, self.key)
 
                 # Create entry - unique constraint will raise if lock already
                 # exists. The value carries this acquisition's ownership token
@@ -146,7 +149,7 @@ class AcquireDistributedLock(BaseDistributedLockCommand):
                     codec=self.codec,
                     key=self.key,
                     # Naive local time: KeyValueEntry.is_expired() and
-                    # delete_expired_entries compare against a naive
+                    # delete_expired_entry compare against a naive
                     # datetime.now(), so a tz-aware UTC value would mis-expire
                     # the lock on any non-UTC server (throttle fails open, or a
                     # killed worker holds it for hours past the TTL).
