@@ -39,6 +39,7 @@ from superset.commands.report.exceptions import (
     AlertValidatorConfigError,
     ReportScheduleExecutorNotFoundError,
 )
+from superset.common.utils.time_range_utils import get_zone_from_datasource
 from superset.exceptions import SupersetSecurityException
 from superset.reports.models import ReportSchedule, ReportScheduleValidatorType
 from superset.reports.utils import get_dynamic_executor
@@ -203,6 +204,18 @@ class AlertCommand(BaseCommand):
         if script.has_mutation() and not database.allow_dml:
             raise AlertQueryError(message=_("Alert query must be read-only"))
 
+    def _alert_datasource(self) -> Any:
+        """
+        The dataset whose time zone an alert's ``get_time_filter`` resolves in, so
+        the alert covers the same rows as its chart. ``None`` when no zone is in
+        effect, which leaves the template as it is without a dataset.
+
+        ``current_user_rls_rules`` then returns the rules of this dataset too.
+        """
+        chart = getattr(self._report_schedule, "chart", None)
+        datasource = getattr(chart, "datasource", None)
+        return datasource if get_zone_from_datasource(datasource) else None
+
     @logs_context(context_func=_get_alert_metadata_from_object)
     def _execute_query(self) -> pd.DataFrame:
         """
@@ -231,8 +244,12 @@ class AlertCommand(BaseCommand):
 
             with override_user(user):
                 sql_template = jinja_context.get_template_processor(
-                    self._report_schedule.database
+                    self._report_schedule.database,
+                    self._alert_datasource(),
                 )
+                # Unqualified names in the alert's SQL are read from the database's
+                # own default schema, never from the one of the chart's dataset.
+                sql_template.set_default_location(None, None)
                 rendered_sql = sql_template.process_template(self._report_schedule.sql)
                 self._validate_rendered_sql(rendered_sql)
                 limited_rendered_sql = (

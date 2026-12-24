@@ -16,17 +16,23 @@
 # under the License.
 import logging
 import urllib.request
+from collections.abc import Iterable
 from contextlib import closing
 from csv import QUOTE_NONE
+from dataclasses import dataclass
+from datetime import datetime, timezone
 from decimal import Decimal
 from numbers import Real
 from typing import Any, Optional, Union
 from urllib.error import URLError
+from zoneinfo import ZoneInfo
 
 import pandas as pd
 
+from superset.constants import EPOCH_FORMATS
 from superset.utils import json
-from superset.utils.core import GenericDataType
+from superset.utils.core import DTTM_ALIAS, GenericDataType
+from superset.utils.temporal_semantics import TemporalSemantics, utc_to_local
 
 logger = logging.getLogger(__name__)
 
@@ -323,3 +329,89 @@ def chart_data_to_dataframe(content: bytes | None) -> pd.DataFrame | None:
         )
 
     return df
+
+
+def _localize_value(value: Any, zone: ZoneInfo, string_format: str | None) -> Any:
+    """
+    One exported cell as naive local wall clock.
+
+    A naive datetime is UTC. Anything that is not a datetime, or a value that does
+    not match ``string_format``, is returned as it is.
+    """
+    if string_format in EPOCH_FORMATS:
+        if isinstance(value, bool) or not isinstance(value, (Real, Decimal)):
+            return value
+        try:
+            value = pd.Timestamp(
+                float(value),
+                unit="s" if string_format == "epoch_s" else string_format[6:],
+                tz=timezone.utc,
+            ).to_pydatetime(warn=False)
+        except (OverflowError, ValueError):
+            return value
+    elif isinstance(value, str) and string_format:
+        try:
+            value = datetime.strptime(value, string_format)  # noqa: DTZ007
+        except ValueError:
+            return value
+    return utc_to_local(value, zone) if isinstance(value, datetime) else value
+
+
+@dataclass(frozen=True)
+class ExportTimezonePlan:
+    """
+    Which columns of a streamed export to convert to the dataset zone.
+
+    Only the columns of the dataset, as in a chart: a metric such as ``MAX(ts)`` and
+    a column under a custom label keep the stored value.
+
+    Streaming writes the rows of the database driver, so it does not get the
+    conversion ``normalize_dttm_col`` applies to buffered exports.
+    """
+
+    zone: ZoneInfo
+    #: Column label to its string or epoch format, or ``None`` for a native type.
+    columns: dict[str, str | None]
+
+    def localize_row(self, columns: list[Any], row: tuple[Any, ...]) -> tuple[Any, ...]:
+        """One row, converted once. ``columns`` is the header it belongs to."""
+        return tuple(
+            _localize_value(value, self.zone, self.columns[name])
+            if name in self.columns
+            else value
+            for name, value in zip(columns, row, strict=False)
+        )
+
+
+def build_export_timezone_plan(
+    datasource: Any,
+    granularity: str | None = None,
+    local_labels: Iterable[str] = (),
+) -> ExportTimezonePlan | None:
+    """
+    The plan for a streamed export, or ``None`` when no zone is in effect.
+
+    Holds plain values only, because rows are written after the request's database
+    session has closed.
+
+    :param granularity: the column behind the ``__timestamp`` label
+    :param local_labels: labels the SQL already returns in the dataset zone
+    """
+    semantics = getattr(datasource, "temporal_semantics", None)
+    if not isinstance(semantics, TemporalSemantics) or semantics.zone is None:
+        return None
+
+    formats: dict[str, str | None] = {}
+    for column in datasource.columns:
+        name = column.column_name
+        # A zone does not move a date.
+        if not column.is_dttm or datasource._is_date_only_column(name):
+            continue
+        # A detected ``datetime_format`` is not used: the other exports and the
+        # chart show such text as it is stored.
+        formats[name] = column.python_date_format
+    if granularity in formats:
+        formats[DTTM_ALIAS] = formats[granularity]
+    for label in local_labels:
+        formats.pop(label, None)
+    return ExportTimezonePlan(semantics.zone, formats) if formats else None

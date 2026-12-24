@@ -43,7 +43,10 @@ from superset.commands.dataset.exceptions import (
     DatasetInvalidError,
     DatasetNotFoundError,
 )
-from superset.common.utils.time_range_utils import get_since_until_from_time_range
+from superset.common.utils.time_range_utils import (
+    get_since_until_from_time_range,
+    get_zone_from_datasource,
+)
 from superset.constants import LRU_CACHE_MAX_SIZE, NO_TIME_RANGE
 from superset.errors import ErrorLevel, SupersetError, SupersetErrorType
 from superset.exceptions import (
@@ -815,6 +818,8 @@ class ExtraCache:
         target_type: str | None,
     ) -> tuple[datetime | None, datetime | None]:
         """Normalize explicit offsets while retaining the macro's naive bounds."""
+        if all(bound is None or bound.utcoffset() is None for bound in (start, end)):
+            return start, end
         if self.table:
             time_col = next(
                 (
@@ -866,7 +871,9 @@ class ExtraCache:
             the format of the `from_expr` and `to_expr` properties of the returned
             `TimeFilter` object.
         :param strftime: format using the `strftime` method of `datetime`. When defined
-            `target_type` will be ignored.
+            it sets the format instead of `target_type`. When the dataset has a time
+            zone in effect, the bounds are UTC timestamps, so a format without a time
+            gives UTC dates, unless `target_type` is `DATE`.
         :param remove_filter: When set to true, mark the filter as processed,
             removing it from the outer query. Useful when a filter should
             only apply to the inner query.
@@ -906,7 +913,9 @@ class ExtraCache:
         time_range = time_range or NO_TIME_RANGE
         if time_range == NO_TIME_RANGE and default:
             time_range = default
-        from_expr, to_expr = self._resolve_since_until(time_range)
+        from_expr, to_expr = self._resolve_since_until(
+            time_range, self.table, column, target_type
+        )
         from_expr, to_expr = self._normalize_time_filter_bounds(
             from_expr, to_expr, column, target_type
         )
@@ -929,14 +938,42 @@ class ExtraCache:
     @staticmethod
     def _resolve_since_until(
         time_range: str,
+        datasource: object | None = None,
+        column_name: str | None = None,
+        target_type: str | None = None,
     ) -> tuple[datetime | None, datetime | None]:
+        # ``datasource`` makes "today" mean the dataset's day. The bounds are then
+        # converted from that zone to the frame the column is stored in, as for the
+        # chart's own filter.
+        #
         # A ValueError from the date parser (e.g. a deeply nested expression)
         # must surface as a handled template error instead of escaping the
         # render as a 500.
+        zone = get_zone_from_datasource(datasource)
         try:
-            return get_since_until_from_time_range(time_range)
+            start, end = get_since_until_from_time_range(time_range, zone=zone)
         except ValueError as ex:
             raise SupersetTemplateException(str(ex)) from ex
+
+        # Without a resolved zone the macro keeps the server's clock and its naive
+        # bounds, whatever legacy timezone or Hours offset the dataset carries.
+        adjust = getattr(datasource, "adjust_time_bounds", None)
+        if zone is None or not callable(adjust):
+            return start, end
+
+        # Prefer the column the caller named; fall back to the dataset's own
+        # temporal column for a dashboard-level range, which names none.
+        col = None
+        if target := column_name or getattr(datasource, "main_dttm_col", None):
+            col = next(
+                (
+                    c
+                    for c in (getattr(datasource, "columns", None) or [])
+                    if getattr(c, "column_name", None) == target
+                ),
+                None,
+            )
+        return adjust(start, end, col, target_type=target_type)
 
 
 def safe_proxy(func: Callable[..., Any], *args: Any, **kwargs: Any) -> Any:

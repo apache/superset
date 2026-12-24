@@ -18,9 +18,12 @@
 
 from __future__ import annotations
 
+import io
 from typing import Any, TYPE_CHECKING
 
 from superset.commands.streaming_export.base import BaseStreamingCSVExportCommand
+from superset.models.helpers import ExploreMixin
+from superset.utils.csv import build_export_timezone_plan, ExportTimezonePlan
 
 if TYPE_CHECKING:
     from superset.common.query_context import QueryContext
@@ -50,6 +53,8 @@ class StreamingCSVExportCommand(BaseStreamingCSVExportCommand):
         """
         super().__init__(chunk_size)
         self._query_context = query_context
+        self._timezone_plan: ExportTimezonePlan | None = None
+        self._columns: list[str] = []
 
     def validate(self) -> None:
         """Validate permissions and query context."""
@@ -66,12 +71,36 @@ class StreamingCSVExportCommand(BaseStreamingCSVExportCommand):
         # Note: datasource should already be attached to a session from query_context
         datasource = self._query_context.datasource
         query_obj = self._query_context.queries[0]
-        sql_query = datasource.get_query_str(query_obj.to_dict())
+        if isinstance(datasource, ExploreMixin):
+            query = datasource.get_query_str_extended(query_obj.to_dict())
+            sql_query = query.full_sql
+            self._timezone_plan = build_export_timezone_plan(
+                datasource,
+                query_obj.granularity,
+                local_labels=query.sql_shifted_temporal_labels,
+            )
+        else:
+            sql_query = datasource.get_query_str(query_obj.to_dict())
         database = getattr(datasource, "database", None)
         catalog = getattr(datasource, "catalog", None)
         schema = getattr(datasource, "schema", None)
 
         return sql_query, database, catalog, schema
+
+    def _write_csv_header(
+        self, columns: list[str], csv_writer: Any, buffer: io.StringIO
+    ) -> tuple[str, int]:
+        """Write the header, keeping the labels to convert each row by."""
+        self._columns = columns
+        return super()._write_csv_header(columns, csv_writer, buffer)
+
+    def _format_row_values(
+        self, row: tuple[Any, ...], decimal_separator: str | None
+    ) -> list[Any]:
+        """Format a row, with its temporal values in the dataset zone."""
+        if self._timezone_plan:
+            row = self._timezone_plan.localize_row(self._columns, row)
+        return super()._format_row_values(row, decimal_separator)
 
     def _get_row_limit(self) -> int | None:
         """
