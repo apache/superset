@@ -134,7 +134,6 @@ class QueryObject:  # pylint: disable=too-many-instance-attributes
     datasource: BaseDatasource | None
     extras: dict[str, Any]
     filter: list[QueryObjectFilterClause]
-    folded_time_range_filters: list[QueryObjectFilterClause]
     force_query: bool
     from_dttm: datetime | None
     granularity: str | None
@@ -223,8 +222,9 @@ class QueryObject:  # pylint: disable=too-many-instance-attributes
         self.time_range = time_range
         # TEMPORAL_RANGE filters whose range the query context factory moved
         # into ``time_range`` (see ``QueryContextFactory._apply_granularity``).
-        # Not part of the query or its cache key; kept so request-dependent
-        # Jinja macros see the request as it was sent. Code that reassigns
+        # Not part of the query; kept so request-dependent Jinja macros see the
+        # request as it was sent. ``cache_key`` keys whether the list is empty,
+        # only when a template could read the request. Code that reassigns
         # ``time_range`` must clear the list, since it describes the old range.
         self.folded_time_range_filters: list[QueryObjectFilterClause] = []
         self.time_shift = time_shift
@@ -771,7 +771,7 @@ class QueryObject:  # pylint: disable=too-many-instance-attributes
                     normalized_filter.append({**flt, "val": sorted(val, key=sort_key)})
                     continue
             normalized_filter.append(flt)
-        if reordered and not self._filter_value_order_may_matter():
+        if reordered and not self._template_may_read_request():
             cache_dict["filter"] = normalized_filter
 
         # Force refresh and timeout control cache reads and retention, not the
@@ -790,6 +790,14 @@ class QueryObject:  # pylint: disable=too-many-instance-attributes
             cache_dict["result_type"] = self.result_type
         if self.time_range:
             cache_dict["time_range"] = self.time_range
+        # A range the factory folded out of a TEMPORAL_RANGE filter is keyed
+        # as ``time_range`` above, like an explicit one, but the request did not
+        # send it as ``time_range``: ``get_time_filter()`` renders "No filter"
+        # for this query and the range for an explicit one. Key the two apart
+        # when a template could tell, and only then, so other keys stay as
+        # they were.
+        if self.folded_time_range_filters and self._template_may_read_request():
+            cache_dict["time_range_from_filter"] = True
         if self.post_processing:
             # Exclude contribution_totals from post_processing as it's computed at
             # runtime and varies per request, which would cause cache key mismatches
@@ -856,15 +864,19 @@ class QueryObject:  # pylint: disable=too-many-instance-attributes
             )
         return cache_key
 
-    def _filter_value_order_may_matter(self) -> bool:
+    def _template_may_read_request(self) -> bool:
         """
-        Whether a template could read the order of the filter values. True
-        unless the datasource can rule it out, and always True with a
-        chart-backed annotation layer: its source chart runs inside this
-        request, where ``filter_values()`` reads this request's form data, and
-        its records are cached on this entry. Also True with time offsets: the
-        comparison queries can render expressions this query does not, and
-        their rows are cached on this entry too.
+        Whether a template rendered for this cache entry could read the
+        request's form data (``filter_values()``, ``get_time_filter()``, ...),
+        and so see what this query object's own fields do not, such as the
+        order of filter values. True unless the datasource can rule it out
+        (``filter_value_order_may_matter``: templating off, or no Jinja in its
+        templatable statements), and always True with a chart-backed annotation
+        layer: its source chart runs inside this request, where those macros
+        read this request's form data, and its records are cached on this
+        entry. Also True with time offsets: the comparison queries can render
+        expressions this query does not, and their rows are cached on this
+        entry too.
         """
         if self.time_offsets or any(
             layer.get("sourceType") in ANNOTATION_SOURCE_TYPES_WITH_CHART_REFERENCE
@@ -878,8 +890,8 @@ class QueryObject:  # pylint: disable=too-many-instance-attributes
             return bool(may_matter(self.to_dict()))
         except Exception:  # pylint: disable=broad-except
             logger.debug(
-                "Could not check whether filter value order matters; "
-                "keeping it in the cache key",
+                "Could not check whether a template reads the request; "
+                "keying on the request as sent",
                 exc_info=True,
             )
             return True
