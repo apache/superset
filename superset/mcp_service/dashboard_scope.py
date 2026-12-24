@@ -1361,6 +1361,7 @@ SCOPE_NEUTRAL_TOOLS = frozenset(
         # query as the viewer when rendered; these tools return no rows.
         "apply_canvas_draft_ops",
         "commit_canvas_draft",
+        "convert_dashboard_to_canvas",
         "create_canvas",
         "create_canvas_draft",
         "delete_canvas_draft",

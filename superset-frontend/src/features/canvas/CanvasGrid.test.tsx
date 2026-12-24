@@ -16,14 +16,23 @@
  * specific language governing permissions and limitations
  * under the License.
  */
+import { useEffect, useLayoutEffect } from 'react';
 import type { CanvasRendererProps } from 'src/core/canvas/types';
 import {
+  act,
   fireEvent,
   render as baseRender,
   screen,
+  waitFor,
   within,
 } from 'spec/helpers/testing-library';
-import { registerWidgetRenderer } from 'src/core';
+import {
+  canvas,
+  commands,
+  menus,
+  registerWidgetRenderer,
+  WIDGET_MENU_LOCATION,
+} from 'src/core';
 import { BUILTIN_RENDERERS } from './builtinRenderers';
 import CanvasGrid, {
   emptyScopeValues,
@@ -246,6 +255,214 @@ test('filter values reach the nodes in the filter scope', () => {
   screen.getByRole('button', { name: 'set filter' }).click();
 
   expect(onValueChange).toHaveBeenCalledWith('filter', 'f', 'EMEA');
+});
+
+test('the placed widgets are lent to the canvas namespace', () => {
+  renderGrid({
+    ...emptyScopeValues(),
+    filter: { f: 'EMEA' },
+  });
+
+  // Containers are left out, and so is a widget with no type.
+  expect(canvas.getWidgets().map(({ nodeId }) => nodeId)).toEqual([
+    'f',
+    'c1',
+    'odd',
+    'unknown',
+  ]);
+  expect(canvas.getWidget('c1')).toEqual({
+    canvasId: 7,
+    nodeId: 'c1',
+    widgetId: undefined,
+    widgetType: 'test.chart',
+    props: { title: 'Revenue' },
+    filters: [{ filterNodeId: 'f', value: 'EMEA' }],
+    crossFilters: [],
+  });
+});
+
+test('an item with a context key shows on the widgets whose renderer set it, and on no other', () => {
+  // Two placements of one extension type; only the first has a value to copy.
+  const Keyed = ({ props, setMenuContext }: CanvasRendererProps) => {
+    useEffect(() => {
+      setMenuContext?.(props?.copyable ? ['acme.kpi.hasValue'] : []);
+    }, [props?.copyable, setMenuContext]);
+    return <span>{`kpi ${props?.label}`}</span>;
+  };
+  const keyed: CanvasDefinitionResult = {
+    ...result,
+    definition: {
+      ...result.definition,
+      root: { ...result.definition.root, children: ['k1', 'k2'] },
+      nodes: {
+        k1: {
+          widgetType: 'test.kpi',
+          schemaVersion: 1,
+          props: { label: 'one', copyable: true },
+          layout: { colSpan: 12 },
+        },
+        k2: {
+          widgetType: 'test.kpi',
+          schemaVersion: 1,
+          props: { label: 'two' },
+          layout: { colSpan: 12 },
+        },
+      },
+    },
+    filterScopes: {},
+    crossFilterScopes: {},
+    eventScopes: {},
+    placements: {
+      k1: { col: 1, row: 1, colSpan: 12, rowSpan: 1 },
+      k2: { col: 13, row: 1, colSpan: 12, rowSpan: 1 },
+    },
+    layouts: { k1: { colSpan: 12 }, k2: { colSpan: 12 } },
+    childOrder: { root: ['k1', 'k2'] },
+    widgetTypes: { k1: 'test.kpi', k2: 'test.kpi' },
+    gridColumns: {},
+    layoutConstraints: {},
+  };
+  const disposables = [
+    registerWidgetRenderer('test.kpi', Keyed),
+    commands.registerCommand(
+      { id: 'acme.kpi.copy', title: 'Copy value' },
+      jest.fn(),
+    ),
+    menus.registerMenuItem(
+      { view: 'test.kpi', command: 'acme.kpi.copy', when: 'acme.kpi.hasValue' },
+      WIDGET_MENU_LOCATION,
+      'primary',
+    ),
+  ];
+  try {
+    renderGrid(emptyScopeValues(), jest.fn(), keyed);
+
+    const menuOf = (label: string) =>
+      within(
+        screen.getByText(`kpi ${label}`).closest('[data-test="canvas-node"]')!,
+      ).queryByRole('button', { name: 'More Options' });
+    expect(menuOf('one')).toBeInTheDocument();
+    expect(menuOf('two')).toBeNull();
+  } finally {
+    disposables.forEach(disposable => disposable.dispose());
+  }
+});
+
+test('a widget inside a container that is not a grid is lent to the namespace too', () => {
+  // `g` lays its child out itself, so the server places only `g`.
+  renderGrid(emptyScopeValues(), jest.fn(), {
+    ...result,
+    placements: Object.fromEntries(
+      Object.entries(result.placements).filter(([id]) => id !== 'c1'),
+    ),
+    gridColumns: {},
+  });
+
+  expect(screen.getByRole('region', { name: 'group' })).toHaveTextContent(
+    'chart Revenue',
+  );
+  expect(canvas.getWidget('c1')?.props).toEqual({ title: 'Revenue' });
+});
+
+/** A canvas of one `test.kpi` widget, a type no other test renders. */
+const kpiCanvas: CanvasDefinitionResult = {
+  ...result,
+  definition: {
+    ...result.definition,
+    root: { ...result.definition.root, children: ['k1'] },
+    nodes: {
+      k1: {
+        widgetType: 'test.kpi',
+        schemaVersion: 1,
+        props: {},
+        layout: { colSpan: 12 },
+      },
+    },
+  },
+  filterScopes: {},
+  crossFilterScopes: {},
+  eventScopes: {},
+  placements: { k1: { col: 1, row: 1, colSpan: 12, rowSpan: 1 } },
+  layouts: { k1: { colSpan: 12 } },
+  childOrder: { root: ['k1'] },
+  widgetTypes: { k1: 'test.kpi' },
+  gridColumns: {},
+  layoutConstraints: {},
+};
+
+test("a renderer replaced by another of the same type takes the old one's context keys with it", async () => {
+  const Keyed = ({ setMenuContext }: CanvasRendererProps) => {
+    useEffect(() => setMenuContext?.(['acme.kpi.hasValue']), [setMenuContext]);
+    return <span>kpi keyed</span>;
+  };
+  const Plain = () => <span>kpi plain</span>;
+  const disposables = [
+    registerWidgetRenderer('test.kpi', Keyed),
+    commands.registerCommand(
+      { id: 'acme.kpi.copy', title: 'Copy value' },
+      jest.fn(),
+    ),
+    menus.registerMenuItem(
+      { view: 'test.kpi', command: 'acme.kpi.copy', when: 'acme.kpi.hasValue' },
+      WIDGET_MENU_LOCATION,
+      'primary',
+    ),
+  ];
+  try {
+    renderGrid(emptyScopeValues(), jest.fn(), kpiCanvas);
+    expect(
+      screen.getByRole('button', { name: 'More Options' }),
+    ).toBeInTheDocument();
+
+    act(() => {
+      disposables.push(registerWidgetRenderer('test.kpi', Plain));
+    });
+
+    expect(await screen.findByText('kpi plain')).toBeInTheDocument();
+    await waitFor(() =>
+      expect(screen.queryByRole('button', { name: 'More Options' })).toBeNull(),
+    );
+  } finally {
+    disposables.forEach(disposable => disposable.dispose());
+  }
+});
+
+test('a renderer that takes over keeps the context keys it sets in a layout effect', async () => {
+  const Plain = () => <span>kpi plain</span>;
+  const Keyed = ({ setMenuContext }: CanvasRendererProps) => {
+    useLayoutEffect(
+      () => setMenuContext?.(['acme.kpi.hasValue']),
+      [setMenuContext],
+    );
+    return <span>kpi keyed</span>;
+  };
+  const disposables = [
+    registerWidgetRenderer('test.kpi', Plain),
+    commands.registerCommand(
+      { id: 'acme.kpi.copy', title: 'Copy value' },
+      jest.fn(),
+    ),
+    menus.registerMenuItem(
+      { view: 'test.kpi', command: 'acme.kpi.copy', when: 'acme.kpi.hasValue' },
+      WIDGET_MENU_LOCATION,
+      'primary',
+    ),
+  ];
+  try {
+    renderGrid(emptyScopeValues(), jest.fn(), kpiCanvas);
+    expect(screen.queryByRole('button', { name: 'More Options' })).toBeNull();
+
+    act(() => {
+      disposables.push(registerWidgetRenderer('test.kpi', Keyed));
+    });
+
+    expect(await screen.findByText('kpi keyed')).toBeInTheDocument();
+    expect(
+      await screen.findByRole('button', { name: 'More Options' }),
+    ).toBeInTheDocument();
+  } finally {
+    disposables.forEach(disposable => disposable.dispose());
+  }
 });
 
 test('cross-filter values reach the nodes in the source scope', () => {
