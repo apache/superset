@@ -346,7 +346,7 @@ export default function useChildren({
   const owners = useRef(new Map<string, Owner>());
   const epochs = useRef(new Map<string, number>());
   const failed = useRef(new Set<string>());
-  const refreshRun = useRef<RefreshRun>();
+  const refreshRun = useRef<RefreshRun>(undefined);
   const rounds = useRef(new Map<number, Set<Owner>>());
   const epochOf = useCallback(
     (key: string) => epochs.current.get(key) ?? 0,
@@ -891,7 +891,7 @@ export default function useChildren({
   }, [abortAll]);
 
   const firstData = useRef(true);
-  const shownFilters = useRef<ReturnType<typeof parentFilters>>();
+  const shownFilters = useRef<ReturnType<typeof parentFilters>>(undefined);
   useEffect(() => {
     const filters = parentFilters(latest.current.formData);
     const sameQuery = isEqual(filters, shownFilters.current);

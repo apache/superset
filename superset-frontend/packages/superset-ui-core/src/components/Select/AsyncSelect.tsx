@@ -59,6 +59,7 @@ import {
   sortComparatorForNoSearchHelper,
   getSuffixIcon,
   dropDownRenderHelper,
+  type FlattenOptionsProps,
   countPopupRows,
   getPopupPlacement,
   handleFilterOptionHelper,
@@ -825,7 +826,9 @@ const AsyncSelect = forwardRef(
     }, [isDisabled]);
 
     const popupRender = (
-      originNode: ReactElement & { ref?: RefObject<HTMLElement> },
+      originNode: ReactElement<FlattenOptionsProps> & {
+        ref?: RefObject<HTMLElement | null>;
+      },
     ) =>
       dropDownRenderHelper(
         originNode,

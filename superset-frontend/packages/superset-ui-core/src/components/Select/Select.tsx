@@ -49,6 +49,7 @@ import {
 import { debounce, isEqual, uniq } from 'lodash-es';
 import {
   dropDownRenderHelper,
+  type FlattenOptionsProps,
   countPopupRows,
   getPopupPlacement,
   getOption,
@@ -799,7 +800,9 @@ const Select = forwardRef(
     }, [isDisabled]);
 
     const popupRender = (
-      originNode: ReactElement & { ref?: RefObject<HTMLElement> },
+      originNode: ReactElement<FlattenOptionsProps> & {
+        ref?: RefObject<HTMLElement | null>;
+      },
     ) =>
       dropDownRenderHelper(
         originNode,

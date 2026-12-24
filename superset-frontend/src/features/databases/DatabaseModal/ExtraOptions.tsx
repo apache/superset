@@ -230,7 +230,7 @@ const ExtraOptions = ({
   // Ace measures itself when it mounts. Mounted inside a panel or tab that is
   // still opening, it can keep a stale size and paint an empty editor, so it
   // re-measures on the frame after Security opens and after a focus scroll.
-  const secureExtraEditorRef = useRef<Ace.Editor>();
+  const secureExtraEditorRef = useRef<Ace.Editor>(undefined);
   const [secureExtraEditorLoaded, setSecureExtraEditorLoaded] = useState(false);
 
   const theme = useTheme();

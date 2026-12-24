@@ -51,11 +51,15 @@ beforeAll(() => {
   setupAGGridModules();
 });
 
-test('renders a grid with 3 Table rows', () => {
-  const { queryByText } = render(<GridTable {...mockedProps} />);
-  mockedProps.data.forEach(({ b: columnBContent }) => {
-    expect(queryByText(columnBContent)).toBeInTheDocument();
-  });
+test('renders a grid with 3 Table rows', async () => {
+  // AG Grid commits its rows after the initial render, which React 19 defers,
+  // so the assertions have to wait for that commit.
+  const { findByText } = render(<GridTable {...mockedProps} />);
+  await Promise.all(
+    mockedProps.data.map(async ({ b: columnBContent }) => {
+      expect(await findByText(columnBContent)).toBeInTheDocument();
+    }),
+  );
 });
 
 test('sets an opaque grid background so rows do not show through the sticky header', async () => {
@@ -75,7 +79,7 @@ test('sets an opaque grid background so rows do not show through the sticky head
   );
 });
 
-test('sorts strings correctly', () => {
+test('sorts strings correctly', async () => {
   const stringProps = {
     ...mockedProps,
     columns: ['columnA'].map(key => ({
@@ -90,7 +94,9 @@ test('sorts strings correctly', () => {
   const { container } = render(<GridTable {...stringProps} />);
 
   // Original order
-  expect(container).toHaveTextContent(['Bravo', 'Alpha', 'Charlie'].join(''));
+  await waitFor(() =>
+    expect(container).toHaveTextContent(['Bravo', 'Alpha', 'Charlie'].join('')),
+  );
 });
 
 test('clips multi-line cell values at the cell so they do not overlap the rows below', () => {

@@ -92,7 +92,9 @@ export function ColumnResizeHandle({
   onResize,
   onReset,
 }: ColumnResizeHandleProps) {
-  const drag = useRef<{ startX: number; startWidth: number; rtl: boolean }>();
+  const drag = useRef<{ startX: number; startWidth: number; rtl: boolean }>(
+    undefined,
+  );
 
   const stop = (event: MouseEvent | PointerEvent) => {
     // Keep the header's sort-on-click from firing.

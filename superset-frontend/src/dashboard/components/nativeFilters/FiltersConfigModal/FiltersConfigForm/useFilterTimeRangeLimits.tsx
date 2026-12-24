@@ -310,7 +310,7 @@ export function useDefaultTimeRangeCheck({
   const defaultCheckRequest = useRef<{
     timeRange: string;
     check: Promise<LimitCheck>;
-  }>();
+  }>(undefined);
   const defaultValuePath = useMemo<['filters', string, 'defaultDataMask']>(
     () => ['filters', filterId, 'defaultDataMask'],
     [filterId],
@@ -456,7 +456,7 @@ export function usePreFilterTimeRangeCheck({
   const datasetRequest = useRef<{
     id: number;
     policy: Promise<Policy | null>;
-  }>();
+  }>(undefined);
   const payload = useSelector(
     (state: RootState) => state.timeRangeLimits.payload,
   );

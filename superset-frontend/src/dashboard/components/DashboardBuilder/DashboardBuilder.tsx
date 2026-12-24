@@ -822,8 +822,8 @@ const DashboardBuilder = () => {
               data-test="dashboard-filter-bar-gate"
               aria-disabled={isVersionPreviewActive}
               gated={isVersionPreviewActive}
-              // inert blocks keyboard focus too; React 18 needs the spread form
-              {...(isVersionPreviewActive ? { inert: '' } : {})}
+              // inert blocks keyboard focus too
+              inert={isVersionPreviewActive}
             >
               <FilterBar
                 orientation={FilterBarOrientation.Horizontal}
@@ -935,8 +935,8 @@ const DashboardBuilder = () => {
                       : ''
                   }
                 `}
-                // inert blocks keyboard focus too; React 18 needs the spread form
-                {...(isVersionPreviewActive ? { inert: '' } : {})}
+                // inert blocks keyboard focus too
+                inert={isVersionPreviewActive}
               >
                 <FilterBar
                   orientation={FilterBarOrientation.Vertical}

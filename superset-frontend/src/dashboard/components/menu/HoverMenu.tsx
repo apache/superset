@@ -31,7 +31,8 @@ import { HOVER_MENU_Z_INDEX } from 'src/dashboard/constants';
 
 interface HoverMenuProps {
   position?: 'left' | 'top';
-  innerRef?: RefObject<HTMLDivElement> | null;
+  // React 19's useRef<T>(null) yields RefObject<T | null>.
+  innerRef?: RefObject<HTMLDivElement | null> | null;
   children?: ReactNode;
   onHover?: (data: { isHovered: boolean }) => void;
   onMouseDown?: MouseEventHandler<HTMLDivElement>;

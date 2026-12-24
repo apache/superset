@@ -22,7 +22,7 @@ import type { AgGridReact } from '@superset-ui/core/components/ThemedAgGridReact
 import { FILTER_INPUT_POSITIONS } from '../../src/consts';
 
 test('filterStateManager getCompleteFilterState should return empty state when gridRef.current is null', async () => {
-  const gridRef = { current: null } as RefObject<AgGridReact>;
+  const gridRef = { current: null } as RefObject<AgGridReact | null>;
 
   const result = await getCompleteFilterState(gridRef, []);
 
@@ -39,7 +39,7 @@ test('filterStateManager getCompleteFilterState should return empty state when g
 test('filterStateManager getCompleteFilterState should return empty state when gridRef.current.api is undefined', async () => {
   const gridRef = {
     current: { api: undefined } as any,
-  } as RefObject<AgGridReact>;
+  } as RefObject<AgGridReact | null>;
 
   const result = await getCompleteFilterState(gridRef, []);
 
@@ -66,7 +66,7 @@ test('filterStateManager getCompleteFilterState should convert simple filters co
 
   const gridRef = {
     current: { api: mockApi } as any,
-  } as RefObject<AgGridReact>;
+  } as RefObject<AgGridReact | null>;
 
   const result = await getCompleteFilterState(gridRef, []);
 
@@ -101,7 +101,7 @@ test('filterStateManager getCompleteFilterState should separate dimension and me
 
   const gridRef = {
     current: { api: mockApi } as any,
-  } as RefObject<AgGridReact>;
+  } as RefObject<AgGridReact | null>;
 
   const result = await getCompleteFilterState(gridRef, ['SUM(revenue)']);
 
@@ -134,7 +134,7 @@ test('filterStateManager getCompleteFilterState should detect first input positi
 
   const gridRef = {
     current: { api: mockApi } as any,
-  } as RefObject<AgGridReact>;
+  } as RefObject<AgGridReact | null>;
 
   // Mock activeElement
   Object.defineProperty(document, 'activeElement', {
@@ -176,7 +176,7 @@ test('filterStateManager getCompleteFilterState should detect second input posit
 
   const gridRef = {
     current: { api: mockApi } as any,
-  } as RefObject<AgGridReact>;
+  } as RefObject<AgGridReact | null>;
 
   // Mock activeElement
   Object.defineProperty(document, 'activeElement', {
@@ -209,7 +209,7 @@ test('filterStateManager getCompleteFilterState should return unknown position w
 
   const gridRef = {
     current: { api: mockApi } as any,
-  } as RefObject<AgGridReact>;
+  } as RefObject<AgGridReact | null>;
 
   // Mock activeElement as something outside the filter
   const outsideElement = document.createElement('div');
@@ -263,7 +263,7 @@ test('filterStateManager getCompleteFilterState should handle multiple filtered 
 
   const gridRef = {
     current: { api: mockApi } as any,
-  } as RefObject<AgGridReact>;
+  } as RefObject<AgGridReact | null>;
 
   // Mock activeElement in age filter
   Object.defineProperty(document, 'activeElement', {
@@ -295,7 +295,7 @@ test('filterStateManager getCompleteFilterState should handle filter instance wi
 
   const gridRef = {
     current: { api: mockApi } as any,
-  } as RefObject<AgGridReact>;
+  } as RefObject<AgGridReact | null>;
 
   const result = await getCompleteFilterState(gridRef, []);
 
@@ -313,7 +313,7 @@ test('filterStateManager getCompleteFilterState should handle empty filter model
 
   const gridRef = {
     current: { api: mockApi } as any,
-  } as RefObject<AgGridReact>;
+  } as RefObject<AgGridReact | null>;
 
   const result = await getCompleteFilterState(gridRef, []);
 
@@ -345,7 +345,7 @@ test('filterStateManager getCompleteFilterState should handle compound filters c
 
   const gridRef = {
     current: { api: mockApi } as any,
-  } as RefObject<AgGridReact>;
+  } as RefObject<AgGridReact | null>;
 
   const result = await getCompleteFilterState(gridRef, []);
 
@@ -367,7 +367,7 @@ test('filterStateManager getCompleteFilterState should handle set filters correc
 
   const gridRef = {
     current: { api: mockApi } as any,
-  } as RefObject<AgGridReact>;
+  } as RefObject<AgGridReact | null>;
 
   const result = await getCompleteFilterState(gridRef, []);
 
@@ -411,7 +411,7 @@ test('filterStateManager getCompleteFilterState should break detection loop afte
 
   const gridRef = {
     current: { api: mockApi } as any,
-  } as RefObject<AgGridReact>;
+  } as RefObject<AgGridReact | null>;
 
   Object.defineProperty(document, 'activeElement', {
     writable: true,
@@ -438,7 +438,7 @@ test('filterStateManager getCompleteFilterState should handle null filter instan
 
   const gridRef = {
     current: { api: mockApi } as any,
-  } as RefObject<AgGridReact>;
+  } as RefObject<AgGridReact | null>;
 
   const result = await getCompleteFilterState(gridRef, []);
 
@@ -458,7 +458,7 @@ test('filterStateManager getCompleteFilterState should maintain filter model ref
 
   const gridRef = {
     current: { api: mockApi } as any,
-  } as RefObject<AgGridReact>;
+  } as RefObject<AgGridReact | null>;
 
   const result = await getCompleteFilterState(gridRef, []);
 
@@ -496,7 +496,7 @@ test('filterStateManager getCompleteFilterState should detect active element in 
 
   const gridRef = {
     current: { api: mockApi } as any,
-  } as RefObject<AgGridReact>;
+  } as RefObject<AgGridReact | null>;
 
   // Mock activeElement in join AND operator
   Object.defineProperty(document, 'activeElement', {
@@ -541,7 +541,7 @@ test('filterStateManager getCompleteFilterState should detect active element in 
 
   const gridRef = {
     current: { api: mockApi } as any,
-  } as RefObject<AgGridReact>;
+  } as RefObject<AgGridReact | null>;
 
   // Mock activeElement in join OR operator
   Object.defineProperty(document, 'activeElement', {
@@ -581,7 +581,7 @@ test('filterStateManager getCompleteFilterState should check condition bodies be
 
   const gridRef = {
     current: { api: mockApi } as any,
-  } as RefObject<AgGridReact>;
+  } as RefObject<AgGridReact | null>;
 
   Object.defineProperty(document, 'activeElement', {
     writable: true,
@@ -622,7 +622,7 @@ test('filterStateManager getCompleteFilterState should handle multiple eJoinAnds
 
   const gridRef = {
     current: { api: mockApi } as any,
-  } as RefObject<AgGridReact>;
+  } as RefObject<AgGridReact | null>;
 
   Object.defineProperty(document, 'activeElement', {
     writable: true,

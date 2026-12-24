@@ -69,7 +69,7 @@ import TreeTablePager from './TreeTablePager';
 const GRID_MODULES = [ClientSideRowModelApiModule];
 
 /** The rendered height of an element that can wrap, kept up to date. */
-function useMeasuredHeight(ref: RefObject<HTMLElement>, shown: boolean) {
+function useMeasuredHeight(ref: RefObject<HTMLElement | null>, shown: boolean) {
   const [measured, setMeasured] = useState(0);
   useLayoutEffect(() => {
     const element = ref.current;
@@ -119,7 +119,7 @@ function ConfiguredTreeTableChart({
       onChartStateChange?.({});
     }
   }, [ownState.chartState, onChartStateChange]);
-  const api = useRef<GridApi<Record<string, unknown>>>();
+  const api = useRef<GridApi<Record<string, unknown>>>(undefined);
   const chartRef = useRef<HTMLDivElement>(null);
   const router = useFocusRouting(chartRef);
   const viewportRef = useRef<HTMLDivElement>(null);
@@ -390,7 +390,7 @@ function ConfiguredTreeTableChart({
     path: string[];
     element: HTMLElement;
     deferRestore?: () => boolean;
-  }>();
+  }>(undefined);
   const holdFocus = useCallback<ChildrenContextValue['holdFocus']>(
     (path, button, deferRestore) => {
       focused.current = { path, element: button, deferRestore };
@@ -412,7 +412,7 @@ function ConfiguredTreeTableChart({
       path.every((key, index) => memory.path[index] === key)
     );
   }, []);
-  const reconcileFocus = useRef<() => void>();
+  const reconcileFocus = useRef<() => void>(undefined);
   useEffect(() => {
     const root = chartRef.current;
     if (!root) return undefined;

@@ -179,7 +179,7 @@ const VerticalFilterBar: FC<VerticalBarProps> = ({
 }) => {
   const theme = useTheme();
   const [isScrolling, setIsScrolling] = useState(false);
-  const timeout = useRef<any>();
+  const timeout = useRef<any>(null);
 
   const openFiltersBar = useCallback(
     () => toggleFiltersBar(true),

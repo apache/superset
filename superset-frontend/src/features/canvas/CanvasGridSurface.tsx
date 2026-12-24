@@ -1393,7 +1393,7 @@ export default function CanvasGridSurface({
   );
   // The handlers read the gesture directly, so committing never runs as a
   // side effect inside a state updater.
-  const live = useRef<Gesture>();
+  const live = useRef<Gesture>(undefined);
 
   const update = useCallback((next: Gesture | undefined) => {
     live.current = next;
@@ -1452,7 +1452,7 @@ export default function CanvasGridSurface({
    * answer. Cleared whenever no gesture is armed, so a new drag starts with
    * no history -- the previous one's reading has nothing to say about it.
    */
-  const heldDrop = useRef<string>();
+  const heldDrop = useRef<string>(undefined);
 
   /** The grid as the drop rules need to see it. */
   const gridState: GridState = useMemo(

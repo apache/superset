@@ -16,7 +16,14 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import { Children, ReactElement, Fragment, forwardRef, Ref } from 'react';
+import {
+  Children,
+  ReactElement,
+  ReactNode,
+  Fragment,
+  forwardRef,
+  Ref,
+} from 'react';
 import { Button as AntdButton } from 'antd';
 import { useTheme } from '../../theme';
 import { Tooltip } from '../Tooltip';
@@ -163,7 +170,9 @@ function ButtonInner(props: ButtonProps, ref: Ref<HTMLElement>) {
     color,
   } = resolvedStyleMap[buttonStyle ?? 'primary'] ?? BUTTON_STYLE_MAP.primary;
 
-  const element = children as ReactElement;
+  // React 19 types `ReactElement['props']` as `unknown`, so spell out the
+  // shape read below.
+  const element = children as ReactElement<{ children?: ReactNode }>;
 
   let renderedChildren = [];
 

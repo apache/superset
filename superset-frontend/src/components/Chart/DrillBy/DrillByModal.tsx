@@ -451,7 +451,7 @@ export default function DrillByModal({
     [handleDownload],
   );
 
-  const chartDataController = useRef<AbortController>();
+  const chartDataController = useRef<AbortController>(undefined);
   const handleReload = useCallback(() => {
     chartDataController.current?.abort();
     setChartDataResult(undefined);

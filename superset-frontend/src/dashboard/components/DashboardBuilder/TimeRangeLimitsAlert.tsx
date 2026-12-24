@@ -455,7 +455,7 @@ export default function TimeRangeLimitsAlert({
     }
   }, [mode, retrying]);
   const [rechecking, setRechecking] = useState(false);
-  const focusTimer = useRef<ReturnType<typeof setInterval>>();
+  const focusTimer = useRef<ReturnType<typeof setInterval>>(undefined);
 
   const filterReachable = (filterId: string) =>
     filterBarOpen &&

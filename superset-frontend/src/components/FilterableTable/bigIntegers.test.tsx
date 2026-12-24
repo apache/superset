@@ -20,6 +20,7 @@ import {
   render,
   screen,
   userEvent,
+  waitFor,
   within,
 } from 'spec/helpers/testing-library';
 import { setupAGGridModules } from '@superset-ui/core/components/ThemedAgGridReact';
@@ -69,18 +70,20 @@ test('displays and sorts native BigInt values without rounding', async () => {
     />,
   );
   // Every value is shown with all of its digits, in the order it arrived.
-  expect(cellValues()).toEqual(unsorted.map(String));
-  const header = within(screen.getByRole('grid'))
-    .getByText('id')
-    .closest('[role=button]');
+  await waitFor(() => expect(cellValues()).toEqual(unsorted.map(String)));
+  const header = (
+    await within(screen.getByRole('grid')).findByText('id')
+  ).closest('[role=button]');
   expect(header).not.toBeNull();
   await userEvent.click(header!);
-  expect(cellValues()).toEqual(ascending.map(String));
+  await waitFor(() => expect(cellValues()).toEqual(ascending.map(String)));
   await userEvent.click(header!);
-  expect(cellValues()).toEqual([...ascending].reverse().map(String));
+  await waitFor(() =>
+    expect(cellValues()).toEqual([...ascending].reverse().map(String)),
+  );
 });
 
-test('filters rows by the digits of a BigInt value', () => {
+test('filters rows by the digits of a BigInt value', async () => {
   setupAGGridModules();
   render(
     <FilterableTable
@@ -90,7 +93,7 @@ test('filters rows by the digits of a BigInt value', () => {
       filterText="3219833409849377051345"
     />,
   );
-  expect(cellValues()).toEqual([String(BEYOND_64_BITS)]);
+  await waitFor(() => expect(cellValues()).toEqual([String(BEYOND_64_BITS)]));
 });
 
 test.each([

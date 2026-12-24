@@ -271,7 +271,9 @@ export function CanvasDragProvider({ children }: { children: ReactNode }) {
 
   // Pinned relative to the root grid rather than to the viewport, so the
   // positions survive the page scrolling under a drag.
-  const pinned = useRef<{ base: string; boxes: Map<string, PinnedGrid> }>();
+  const pinned = useRef<{ base: string; boxes: Map<string, PinnedGrid> }>(
+    undefined,
+  );
   const [dragging, setDragging] = useState(false);
 
   const rootGrid = useCallback(

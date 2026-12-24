@@ -165,7 +165,7 @@ export default function ChildTable({
       rowData.filter(isMarker).map(marker => markerRowId(marker.parentIndex)),
     );
   }, [rowData, resetHeights]);
-  const unregister = useRef<() => void>();
+  const unregister = useRef<() => void>(undefined);
   useEffect(() => () => unregister.current?.(), []);
   const gridContext = useMemo<ChildGridContext>(
     () => ({ parentPath, reportHeight }),

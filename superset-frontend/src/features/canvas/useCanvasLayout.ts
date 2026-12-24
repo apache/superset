@@ -476,12 +476,12 @@ export function useCanvasLayout(
 
   // Last revision the server acknowledged. Never an optimistic guess, so a
   // write is never based on a revision the server hasn't reached.
-  const confirmed = useRef<number>();
+  const confirmed = useRef<number>(undefined);
   // A revision an undo or redo moved the draft to, for a write made before
   // the refetch shows it. Kept apart from `confirmed`: the revision this hook
   // reports stays the one on screen, which is how the page knows the step
   // hasn't landed yet.
-  const adopted = useRef<number>();
+  const adopted = useRef<number>(undefined);
   // The definition's own revision, for the write that hasn't had a response
   // yet (first drag after a load or a refetch).
   const fetched = useRef(revision);
@@ -494,7 +494,7 @@ export function useCanvasLayout(
     entries: [string, LayoutWrite][];
     after: number;
     settled: boolean;
-  }>();
+  }>(undefined);
   const retrying = useRef(false);
   // Bumped when a refetch ends, for the retry below to run again.
   const [refetched, setRefetched] = useState(0);
@@ -530,7 +530,7 @@ export function useCanvasLayout(
   // The last layout the server acknowledged, without any optimistic overlay.
   // A failed write falls back to this rather than to the fetched definition,
   // which may be several acknowledged drags behind.
-  const acknowledged = useRef<AppliedLayout>();
+  const acknowledged = useRef<AppliedLayout>(undefined);
 
   useEffect(() => {
     fetched.current = revision;

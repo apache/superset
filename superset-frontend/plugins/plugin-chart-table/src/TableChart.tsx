@@ -26,6 +26,7 @@ import {
   KeyboardEvent as ReactKeyboardEvent,
   useEffect,
   useRef,
+  type JSX,
 } from 'react';
 
 import {

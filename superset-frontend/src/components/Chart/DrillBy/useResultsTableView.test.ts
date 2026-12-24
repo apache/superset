@@ -76,15 +76,17 @@ const MOCK_CHART_DATA_RESULT: QueryData[] = [
   },
 ];
 
-test('Displays results table for 1 query', () => {
+test('Displays results table for 1 query', async () => {
   const { result } = renderHook(() =>
     useResultsTableView(MOCK_CHART_DATA_RESULT.slice(0, 1), '1__table', true),
   );
   render(result.current, { useRedux: true });
   expect(screen.queryByRole('tablist')).not.toBeInTheDocument();
-  expect(screen.getByText('Name')).toBeInTheDocument();
+  // AG Grid commits its header and rows after the initial render, which React
+  // 19 defers.
+  expect(await screen.findByText('Name')).toBeInTheDocument();
   expect(screen.getByText('Sum')).toBeInTheDocument();
-  expect(screen.getByText('Michael')).toBeInTheDocument();
+  expect(await screen.findByText('Michael')).toBeInTheDocument();
 });
 
 test('Displays results for 2 queries', async () => {
@@ -98,14 +100,14 @@ test('Displays results for 2 queries', async () => {
   expect(within(tablistElement).getByText('Results 1')).toBeInTheDocument();
   expect(within(tablistElement).getByText('Results 2')).toBeInTheDocument();
 
-  expect(screen.getByText('Michael')).toBeInTheDocument();
+  expect(await screen.findByText('Michael')).toBeInTheDocument();
 
   await userEvent.click(screen.getByText('Results 2'));
 
   await waitFor(() => {
     expect(screen.getByText('Gender')).toBeInTheDocument();
   });
-  expect(screen.getByText('boy')).toBeInTheDocument();
+  expect(await screen.findByText('boy')).toBeInTheDocument();
 });
 
 const MOCK_CHART_DATA_RESULT_WITH_ROWCOUNTS = [
@@ -172,7 +174,7 @@ test('Shows dataset labels instead of raw column and metric names', async () => 
   );
   render(result.current, { useRedux: true });
 
-  expect(screen.getByText('First Name')).toBeInTheDocument();
+  expect(await screen.findByText('First Name')).toBeInTheDocument();
   expect(screen.getByText('Total Births')).toBeInTheDocument();
   expect(screen.queryByText('sum__num')).not.toBeInTheDocument();
 

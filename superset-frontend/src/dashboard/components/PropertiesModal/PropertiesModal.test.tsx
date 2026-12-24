@@ -215,9 +215,8 @@ test('should render - FeatureFlag disabled', async () => {
     expect(screen.getByText('ColorSchemeSelect')).toBeInTheDocument();
   });
 
-  expect(spyColorSchemeSelect).toHaveBeenCalledWith(
+  expect(spyColorSchemeSelect.mock.calls.map(call => call[0])).toContainEqual(
     expect.objectContaining({ value: 'supersetColors' }),
-    {},
   );
 });
 
@@ -268,9 +267,8 @@ test('should render - FeatureFlag enabled', async () => {
   await userEvent.click(stylingHeader!);
 
   await waitFor(() => {
-    expect(spyColorSchemeSelect).toHaveBeenCalledWith(
+    expect(spyColorSchemeSelect.mock.calls.map(call => call[0])).toContainEqual(
       expect.objectContaining({ value: 'supersetColors' }),
-      {},
     );
   });
 });

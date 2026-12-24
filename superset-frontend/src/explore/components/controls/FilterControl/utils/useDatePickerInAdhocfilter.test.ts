@@ -71,7 +71,8 @@ const LIMITS: TimeRangeLimits = {
 };
 
 const pickerProps = (element: ReactElement | undefined) =>
-  (element!.props.children as ReactElement[])[1].props;
+  (element!.props as { children: ReactElement<Record<string, unknown>>[] })
+    .children[1].props;
 
 const renderPicker = (
   wrapper?: (props: { children?: ReactNode }) => ReactElement,

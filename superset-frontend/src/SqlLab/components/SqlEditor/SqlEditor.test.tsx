@@ -54,7 +54,7 @@ jest.mock('react-virtualized-auto-sizer', () => ({
   AutoSizer: ({
     renderProp,
   }: {
-    renderProp: (params: { height: number }) => React.ReactChild;
+    renderProp: (params: { height: number }) => React.ReactNode;
   }) => renderProp({ height: 500 }),
 }));
 jest.mock('@superset-ui/core/components/AsyncAceEditor', () => ({

@@ -114,7 +114,7 @@ export function useFlip(
   transition: string,
 ) {
   const boxes = useRef(new Map<string, Box>());
-  const lastShift = useRef<{ id: string; x: number; y: number }>();
+  const lastShift = useRef<{ id: string; x: number; y: number }>(undefined);
 
   useLayoutEffect(() => {
     const root = grid.current;

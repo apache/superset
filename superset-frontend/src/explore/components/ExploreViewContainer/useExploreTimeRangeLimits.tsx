@@ -369,7 +369,7 @@ export function useExploreTimeRangeStatus({
     limitsOn &&
     (props.timeRangeCheck?.key !== checkKey ||
       props.timeRangeCheck.status === 'pending');
-  const lastReason = useRef<string>();
+  const lastReason = useRef<string>(undefined);
   const reason =
     limitsOn && exploreRunRefused(props.timeRangeCheck, checkKey)
       ? (Object.values(props.timeRangeCheck?.controlErrors ?? {}).flat()[0] ??

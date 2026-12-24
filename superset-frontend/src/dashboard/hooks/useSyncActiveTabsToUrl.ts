@@ -62,7 +62,7 @@ export default function useSyncActiveTabsToUrl(enabled: boolean): void {
     (state: RootState) => state.dashboardState.editMode,
   );
 
-  const reconciledHash = useRef<string>();
+  const reconciledHash = useRef<string>(undefined);
 
   useEffect(() => {
     // The pathname check avoids racing with navigation to Explore

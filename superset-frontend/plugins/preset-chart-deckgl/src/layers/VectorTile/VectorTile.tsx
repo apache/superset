@@ -160,7 +160,7 @@ function VectorTile({
   height,
   width,
 }: VectorTileProps) {
-  const containerRef = useRef<DeckGLContainerHandle>();
+  const containerRef = useRef<DeckGLContainerHandle>(undefined);
   const setTooltip = useCallback((tooltip: TooltipProps['tooltip']) => {
     containerRef.current?.setTooltip(tooltip);
   }, []);

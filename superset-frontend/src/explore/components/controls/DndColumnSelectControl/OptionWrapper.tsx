@@ -73,7 +73,7 @@ function LabelContent({
 
 interface ColumnOptionProps {
   column?: ColumnMeta | AdhocColumn;
-  labelRef: RefObject<HTMLDivElement>;
+  labelRef: RefObject<HTMLDivElement | null>;
 }
 
 function ColumnOption({ column, labelRef }: ColumnOptionProps) {
@@ -93,7 +93,7 @@ function ColumnOption({ column, labelRef }: ColumnOptionProps) {
 interface LabelProps {
   label?: string;
   column?: ColumnMeta | AdhocColumn;
-  labelRef: RefObject<HTMLDivElement>;
+  labelRef: RefObject<HTMLDivElement | null>;
   tooltipTitle?: string;
   tooltipOverlay?: ReactNode;
   showTooltip: ReactNode;

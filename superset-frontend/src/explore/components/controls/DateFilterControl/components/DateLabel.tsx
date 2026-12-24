@@ -32,7 +32,7 @@ export type DateLabelProps = {
   onClick?: (event: MouseEvent) => void;
   // Time range limits on: a focus outline and a hidden decorative icon.
   accessible?: boolean;
-  triggerRef?: RefObject<HTMLButtonElement>;
+  triggerRef?: RefObject<HTMLButtonElement | null>;
 };
 
 const LabelContainer = styled.button<{

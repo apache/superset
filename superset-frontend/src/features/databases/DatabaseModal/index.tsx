@@ -27,7 +27,6 @@ import {
   useRef,
   useState,
   useReducer,
-  Reducer,
   useCallback,
   ChangeEvent,
 } from 'react';
@@ -825,7 +824,8 @@ const DatabaseModal: FunctionComponent<DatabaseModalProps> = props => {
   }, [show]);
   const engineShortcut = !!dbEngine && !leftEngineShortcut;
   const [db, setDB] = useReducer<
-    Reducer<Partial<DatabaseObject> | null, DBReducerActionType>
+    Partial<DatabaseObject> | null,
+    [DBReducerActionType]
   >(dbReducer, null);
   // Database fetch logic
   const {

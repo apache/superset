@@ -16,7 +16,7 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import type { ReactChild } from 'react';
+import type { ReactNode } from 'react';
 import fetchMock from 'fetch-mock';
 import {
   act,
@@ -42,7 +42,7 @@ jest.mock('react-virtualized-auto-sizer', () => ({
   AutoSizer: ({
     renderProp,
   }: {
-    renderProp: (params: { height: number }) => ReactChild;
+    renderProp: (params: { height: number }) => ReactNode;
   }) => renderProp({ height: 500 }),
 }));
 

@@ -27,6 +27,7 @@ import {
   MouseEvent,
   ReactNode,
   memo,
+  type ReactElement,
 } from 'react';
 import {
   SuperChart,
@@ -275,7 +276,7 @@ function ChartRendererComponent({
   initialValues = BLANK,
   setControlValue = () => {},
   ...restProps
-}: ChartRendererProps): JSX.Element | null {
+}: ChartRendererProps): ReactElement | null {
   const {
     annotationData,
     actions,
@@ -457,7 +458,7 @@ function ChartRendererComponent({
   // The response the last render success was reported for. A refreshed
   // response can be reported both by the effect below and by a plugin that
   // mounts for it, and only the first report counts.
-  const reportedResponseRef = useRef<QueryData[] | null | undefined>();
+  const reportedResponseRef = useRef<QueryData[] | null | undefined>(undefined);
 
   const handleRenderSuccess = useCallback((): void => {
     if (reportedResponseRef.current === queriesResponse) {

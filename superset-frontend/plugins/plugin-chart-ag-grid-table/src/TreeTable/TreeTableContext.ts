@@ -213,10 +213,10 @@ export interface AreaViewport {
  * virtualize, so an area far from it keeps only its height.
  */
 export function useAreaViewport(
-  viewport: RefObject<HTMLElement>,
+  viewport: RefObject<HTMLElement | null>,
 ): AreaViewport {
   const areas = useRef(new Set<WatchedArea>());
-  const frame = useRef<number>();
+  const frame = useRef<number>(undefined);
   const isNear = useCallback(
     (root: HTMLElement) => {
       const box = viewport.current?.getBoundingClientRect();
@@ -270,9 +270,9 @@ export function useAreaViewport(
  * at most once per animation frame.
  */
 export function useRowHeights() {
-  const api = useRef<GridApi>();
+  const api = useRef<GridApi>(undefined);
   const heights = useRef(new Map<string, number>());
-  const frame = useRef<number>();
+  const frame = useRef<number>(undefined);
   const resetInFrame = useCallback(() => {
     if (frame.current !== undefined) return;
     frame.current = requestAnimationFrame(() => {
@@ -314,7 +314,7 @@ export function useRowHeights() {
 
 /** Report the element's height whenever it changes size. */
 export function useReportHeight(
-  ref: RefObject<HTMLElement>,
+  ref: RefObject<HTMLElement | null>,
   rowId: string,
   reportHeight: (rowId: string, height: number) => void,
 ) {

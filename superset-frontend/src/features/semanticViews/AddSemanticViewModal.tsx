@@ -415,7 +415,7 @@ export default function AddSemanticViewModal({
     [applyRuntimeSchema, fetchViews, addDangerToast],
   );
 
-  const initialLayerAppliedRef = useRef<string>();
+  const initialLayerAppliedRef = useRef<string>(undefined);
   useEffect(() => {
     if (
       layerStatus !== 'success' ||

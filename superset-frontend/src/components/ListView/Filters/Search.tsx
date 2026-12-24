@@ -63,7 +63,7 @@ function SearchFilter(
     autoFocus,
     numeric,
   }: SearchHeaderProps,
-  ref: RefObject<FilterHandler>,
+  ref: RefObject<FilterHandler | null>,
 ) {
   const theme = useTheme();
   const inputRef = useRef<InputRef>(null);

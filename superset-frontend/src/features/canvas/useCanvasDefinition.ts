@@ -85,8 +85,8 @@ export function useCanvasDefinition(canvasId: number, draftToken?: string) {
   const [state, setState] = useState<CanvasDefinitionState>({
     status: 'loading',
   });
-  const revision = useRef<number>();
-  const loadedCanvas = useRef<number>();
+  const revision = useRef<number>(undefined);
+  const loadedCanvas = useRef<number>(undefined);
   // Requests in the order they were sent, and the newest one answered: an
   // answer to an older request than that, success or failure, is stale.
   const sent = useRef(0);
@@ -94,9 +94,9 @@ export function useCanvasDefinition(canvasId: number, draftToken?: string) {
   // The source a complete result was last loaded for, so a failed refresh can
   // tell itself apart from a failed first open without reading state, and so
   // a repeated poll of the same source is not reported twice.
-  const loaded = useRef<string>();
+  const loaded = useRef<string>(undefined);
   // The source whose failure has already been reported, cleared on recovery.
-  const reported = useRef<string>();
+  const reported = useRef<string>(undefined);
   // A draft that has been published, discarded or has expired, or that the
   // user can no longer reach. Polling it again can only fail again, so the
   // poll and the focus refetch stop rather than asking every few seconds
@@ -107,7 +107,7 @@ export function useCanvasDefinition(canvasId: number, draftToken?: string) {
   // Drops a response for a source the page has since moved off, or one sent
   // before the page last moved onto it: leaving a draft and reopening it
   // must not bring back what was asked for the first time round.
-  const source = useRef<string>();
+  const source = useRef<string>(undefined);
   const sourceFrom = useRef(0);
   // On commit, before any effect can send a request for the new source.
   useLayoutEffect(() => {

@@ -106,7 +106,8 @@ export default function CRUDCollection({
   >({});
   // Seed ids for the first render; the props-sync effect re-keys on each
   // collection prop change.
-  const initialKeyed = useRef<ReturnType<typeof createKeyedCollection>>();
+  const initialKeyed =
+    useRef<ReturnType<typeof createKeyedCollection>>(undefined);
   if (!initialKeyed.current) {
     initialKeyed.current = createKeyedCollection(propsCollection);
   }

@@ -16,7 +16,7 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import type { ReactElement, ReactChild } from 'react';
+import type { ReactElement, ReactNode } from 'react';
 import {
   render,
   screen,
@@ -38,7 +38,7 @@ jest.mock('react-virtualized-auto-sizer', () => ({
   AutoSizer: ({
     renderProp,
   }: {
-    renderProp: (params: { height: number; width: number }) => ReactChild;
+    renderProp: (params: { height: number; width: number }) => ReactNode;
   }) => renderProp({ height: 500, width: 400 }),
 }));
 

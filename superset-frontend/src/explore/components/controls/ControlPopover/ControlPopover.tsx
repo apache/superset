@@ -93,7 +93,7 @@ const ControlPopover: FC<PopoverProps> = ({
   ...props
 }) => {
   const isControlled = visibleProp !== undefined;
-  const triggerElementRef = useRef<HTMLElement>();
+  const triggerElementRef = useRef<HTMLElement>(undefined);
   const [uncontrolledVisible, setUncontrolledVisible] = useState(!!defaultOpen);
   const visible = isControlled ? !!visibleProp : uncontrolledVisible;
   const [placement, setPlacement] =

@@ -140,7 +140,7 @@ function ExpandedArea({
     speaking?.has(key) ? 'live' : 'off',
   );
   const [ready, setReady] = useState(live === 'off');
-  const landedText = useRef<string>();
+  const landedText = useRef<string>(undefined);
   const awaitsRequest = useRef(false);
   useEffect(() => setReady(true), []);
   const level = context?.levels[index];
@@ -169,7 +169,7 @@ function ExpandedArea({
       entry?.more === 'loading' ||
       area?.state === 'loading'),
   );
-  const moreFocus = useRef<{ button: HTMLElement; offset: number }>();
+  const moreFocus = useRef<{ button: HTMLElement; offset: number }>(undefined);
   useLayoutEffect(
     () => () => {
       moreFocus.current = undefined;

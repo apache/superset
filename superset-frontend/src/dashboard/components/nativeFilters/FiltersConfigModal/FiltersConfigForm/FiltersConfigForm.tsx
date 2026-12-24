@@ -364,7 +364,7 @@ const FiltersConfigForm = (
     isActive,
     timeRangeLimits,
   }: FiltersConfigFormProps,
-  ref: RefObject<FiltersConfigFormHandle>,
+  ref: RefObject<FiltersConfigFormHandle | null>,
 ) => {
   const theme = useTheme();
   const isChartCustomization = itemType === 'chartCustomization';
@@ -1298,7 +1298,7 @@ const FiltersConfigForm = (
   // mirrored onto the partition column (see `partitionedTimeRangeColumn` for
   // when). Applied once per dataset, so an owner who clears it is not
   // overruled.
-  const partitionDefaultAppliedFor = useRef<number | undefined>();
+  const partitionDefaultAppliedFor = useRef<number | undefined>(undefined);
   const [partitionTimeRangeDefaulted, setPartitionTimeRangeDefaulted] =
     useState(false);
   useEffect(() => {

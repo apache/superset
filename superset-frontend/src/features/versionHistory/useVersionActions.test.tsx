@@ -16,7 +16,12 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import { Children, isValidElement, type ComponentProps } from 'react';
+import {
+  Children,
+  isValidElement,
+  type ComponentProps,
+  type ReactNode,
+} from 'react';
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { render, screen } from 'spec/helpers/testing-library';
 import {
@@ -95,9 +100,10 @@ const target = {
 const confirmOf = (
   actions: UseVersionActionsResult | undefined,
 ): ComponentProps<typeof RestoreConfirmModal> | undefined => {
-  const element = Children.toArray(actions?.restoreModal?.props.children).find(
-    child => isValidElement(child) && child.type === RestoreConfirmModal,
-  );
+  const element = Children.toArray(
+    (actions?.restoreModal?.props as { children?: ReactNode } | undefined)
+      ?.children,
+  ).find(child => isValidElement(child) && child.type === RestoreConfirmModal);
   return isValidElement<ComponentProps<typeof RestoreConfirmModal>>(element)
     ? element.props
     : undefined;

@@ -16,7 +16,7 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import { useCallback, useId, type ReactNode } from 'react';
+import { useCallback, useId, type ReactNode, type JSX } from 'react';
 import { styled, css } from '@apache-superset/core/theme';
 import {
   Button,

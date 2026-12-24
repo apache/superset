@@ -220,10 +220,10 @@ function focusAfter(grid: HTMLElement) {
  * Grid's own keys.
  */
 export function useFocusRouting(
-  container: RefObject<HTMLElement>,
+  container: RefObject<HTMLElement | null>,
 ): FocusRouter {
   const areas = useRef(new Set<RoutedArea>());
-  const tab = useRef<{ backwards: boolean }>();
+  const tab = useRef<{ backwards: boolean }>(undefined);
   const register = useCallback((area: RoutedArea) => {
     areas.current.add(area);
     return () => {
@@ -381,7 +381,7 @@ export function useFocusRouting(
 /** Register an area renderer with the chart's router while it is mounted. */
 export function useRoutedArea(
   router: FocusRouter | null,
-  root: RefObject<HTMLElement>,
+  root: RefObject<HTMLElement | null>,
   api: GridApi | undefined,
   rowIndex: () => number | null,
   contents: Pick<RoutedArea, 'materialize' | 'expectsStops'> = {},

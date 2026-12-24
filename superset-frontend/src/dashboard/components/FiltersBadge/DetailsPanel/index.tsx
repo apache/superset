@@ -16,7 +16,7 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import { KeyboardEvent, RefObject, useEffect } from 'react';
+import { KeyboardEvent, RefObject, useEffect, type JSX } from 'react';
 import { useSelector } from 'react-redux';
 import { t } from '@apache-superset/core/translation';
 import { Menu, MenuProps } from '@superset-ui/core/components/Menu';
@@ -32,7 +32,7 @@ export interface DetailsPanelProps {
   onHighlightFilterSource: (path: string[]) => void;
   children: JSX.Element;
   popoverVisible: boolean;
-  popoverTriggerRef: RefObject<HTMLButtonElement>;
+  popoverTriggerRef: RefObject<HTMLButtonElement | null>;
   setPopoverVisible: (visible: boolean) => void;
 }
 

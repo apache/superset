@@ -16,6 +16,7 @@
  * specific language governing permissions and limitations
  * under the License.
  */
+import type { JSX } from 'react';
 import { render, screen } from 'spec/helpers/testing-library';
 import type { TimeRangeLimits } from '@superset-ui/core';
 import controlMap from 'src/explore/components/controls';

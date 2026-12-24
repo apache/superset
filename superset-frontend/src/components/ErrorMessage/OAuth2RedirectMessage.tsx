@@ -208,7 +208,7 @@ export function OAuth2RedirectMessage({
             : 'metadata'),
   ]);
   const dispatch = useAppDispatch();
-  const lastHandledTabIdRef = useRef<string>();
+  const lastHandledTabIdRef = useRef<string>(undefined);
   // Set when the user follows the authorization link, so the cross-origin
   // fallback only reacts to a return from that flow.
   const awaitingReturnRef = useRef(false);

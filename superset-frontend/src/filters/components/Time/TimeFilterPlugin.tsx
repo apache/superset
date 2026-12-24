@@ -113,7 +113,7 @@ export default function TimeFilterPlugin(props: PluginFilterTimeProps) {
   const levelsKey = JSON.stringify(limitsOn ? limits.levels : null);
   const limitsRef = useRef({ limitsOn, levelsKey, limits });
   limitsRef.current = { limitsOn, levelsKey, limits };
-  const lastCheck = useRef<{ levelsKey: string; check: LimitCheck }>();
+  const lastCheck = useRef<{ levelsKey: string; check: LimitCheck }>(undefined);
   const checkRequest = useRef(0);
 
   // With limits on, the value is checked first and set together with its
