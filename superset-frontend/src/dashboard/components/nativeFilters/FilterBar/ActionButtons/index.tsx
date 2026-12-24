@@ -17,6 +17,7 @@
  * under the License.
  */
 import { useMemo } from 'react';
+import { useSelector } from 'react-redux';
 import { t, tn } from '@apache-superset/core/translation';
 import {
   DataMaskState,
@@ -26,9 +27,15 @@ import {
   ChartCustomizationDivider,
 } from '@superset-ui/core';
 import { css, SupersetTheme, styled } from '@apache-superset/core/theme';
-import { Button, Tooltip, Icons, Flex } from '@superset-ui/core/components';
+import {
+  Button,
+  Tooltip,
+  Icons,
+  Flex,
+  Loading,
+} from '@superset-ui/core/components';
 import { colord } from 'colord';
-import { FilterBarOrientation } from 'src/dashboard/types';
+import { FilterBarOrientation, RootState } from 'src/dashboard/types';
 import { getFilterBarTestId } from '../utils';
 import { isChartCustomization } from '../../FiltersConfigModal/utils';
 
@@ -69,6 +76,17 @@ const ButtonsContainer = styled.div<{ isVertical: boolean }>`
             margin-left: auto;
           `
     }
+  `}
+`;
+
+const LoadingNotice = styled.output`
+  ${({ theme }) => css`
+    display: flex;
+    align-items: center;
+    gap: ${theme.sizeUnit * 2}px;
+    margin: 0 ${theme.sizeUnit * 2}px ${theme.sizeUnit * 2}px;
+    color: ${theme.colorTextSecondary};
+    white-space: nowrap;
   `}
 `;
 
@@ -124,6 +142,14 @@ const ActionButtons = ({
   missingRequiredFilterNames = [],
 }: ActionButtonsProps) => {
   const isVertical = filterBarOrientation === FilterBarOrientation.Vertical;
+
+  // Charts on tabs that were never opened also report 'loading', so only count
+  // the ones with a request in flight.
+  const isLoadingCharts = useSelector((state: RootState) =>
+    Object.values(state.charts ?? {}).some(
+      chart => chart.chartStatus === 'loading' && !!chart.queryController,
+    ),
+  );
 
   const isClearAllEnabled = useMemo(() => {
     const isVisibleMask = (id: string) =>
@@ -195,6 +221,12 @@ const ActionButtons = ({
       isVertical={isVertical}
       data-test="filterbar-action-buttons"
     >
+      {isLoadingCharts && (
+        <LoadingNotice>
+          <Loading position="inline" size="s" />
+          {t('Loading charts…')}
+        </LoadingNotice>
+      )}
       {applyButton}
       <Flex>
         <Button

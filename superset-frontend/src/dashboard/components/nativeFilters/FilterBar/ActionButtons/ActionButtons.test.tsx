@@ -154,3 +154,30 @@ test('an enabled "Apply" button carries no tooltip even when a required filter i
   );
   expect(applyButtonParent()?.tagName).toBe('DIV');
 });
+
+test('shows a notice while a chart request is in flight', () => {
+  render(<ActionButtons {...createProps()} />, {
+    useRedux: true,
+    initialState: {
+      charts: {
+        1: { chartStatus: 'loading', queryController: new AbortController() },
+      },
+    },
+  });
+  expect(screen.getByRole('status', { name: '' })).toHaveTextContent(
+    'Loading charts…',
+  );
+});
+
+test('shows no notice for finished charts or charts not yet requested', () => {
+  render(<ActionButtons {...createProps()} />, {
+    useRedux: true,
+    initialState: {
+      charts: {
+        1: { chartStatus: 'rendered', queryController: new AbortController() },
+        2: { chartStatus: 'loading', queryController: null },
+      },
+    },
+  });
+  expect(screen.queryByText('Loading charts…')).not.toBeInTheDocument();
+});
