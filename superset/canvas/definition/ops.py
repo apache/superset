@@ -788,6 +788,12 @@ class _Applier:
             widget = self.widget_types.get(op.widget_type)
             if widget is None:
                 raise ValueError(f"unknown widget {op.widget_type!r}")
+            if widget.behavior.created_elsewhere:
+                raise ValueError(
+                    f"a new {widget.name} can't be added here: its own tools "
+                    "create it. Add an existing one by its widgetId, then set "
+                    "its props"
+                )
             props = current_props(widget, op.props or {}, op.schema_version)
             self.check_bindings(props, None)
             title = props.get("title")

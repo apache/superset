@@ -68,6 +68,12 @@ class WidgetBehavior:
     filterable: bool = False
     drill: bool = False
 
+    # Its entities are made by their own tools, such as an extension's, through
+    # the widget API or ``CreateWidgetCommand``, which this leaves open. A
+    # canvas places an existing one by its widgetId: its ``add`` operation
+    # refuses to make a new one, which would hold nothing those tools made.
+    created_elsewhere: bool = False
+
     def errors(self) -> list[str]:
         """Inconsistencies in this declaration, checked at registration."""
         errors = []
@@ -80,6 +86,8 @@ class WidgetBehavior:
             errors.append("declare grid_columns or child_layout_model, not both")
         if self.grid_columns is not None and self.grid_columns < 1:
             errors.append("grid_columns must be at least 1")
+        if self.structural and self.created_elsewhere:
+            errors.append("a structural widget is created on its canvas")
         return errors
 
 

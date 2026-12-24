@@ -514,6 +514,7 @@ def test_schema_is_published(
     assert by_id["tabs"]["acceptedChildren"] == ["tab"]
     assert by_id["filterbar"]["boundsFilterScope"] is False
     assert by_id["chart"]["filterable"] is True
+    assert by_id["chart"]["createdElsewhere"] is False
     assert by_id["chart"]["schemaVersion"] == 1
 
 

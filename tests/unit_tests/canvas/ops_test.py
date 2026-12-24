@@ -147,6 +147,27 @@ def test_add_derives_readable_ids_from_titles_and_widget_names() -> None:
     assert result["root"]["children"] == [a.op["id"] for a in applied]
 
 
+def test_a_widget_its_own_tools_create_is_only_placed_by_its_id() -> None:
+    rules = changed_rules("chart", created_elsewhere=True)
+    # Refused before its props are checked: the fix is to place one by id.
+    with pytest.raises(OperationError, match="its own tools create it"):
+        apply_operations(
+            empty_definition(),
+            ops({"op": "add", "widgetType": "chart", "props": {"bogus": 1}}),
+            widget_types=rules,
+            resolver=FakeResolver(),
+            new_widget_id=sequential_widget_ids(),
+        )
+    placed, _ = apply_operations(
+        empty_definition(),
+        ops(add("chart-1")),
+        widget_types=rules,
+        resolver=FakeResolver(),
+    )
+    [node] = placed["root"]["children"]
+    assert placed["nodes"][node] == {"widgetId": "chart-1", "layout": {}}
+
+
 def test_add_creates_a_widget_that_the_placement_holds() -> None:
     pending: dict[str, StoredWidget] = {}
     result, applied = apply(
