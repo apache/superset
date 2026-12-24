@@ -18,23 +18,47 @@ on:
         required: false
         default: ""
 
+# A newer push to a PR cancels that PR's run. Pushes to master and release
+# branches share one group per branch without cancelling: the running suite
+# always finishes, and GitHub keeps only the newest pending run, so commits
+# that merged while the queue was backed up collapse into one run instead of
+# each taking a full set of runners. The surviving run's change detector diffs
+# from the last run that wasn't cancelled, so replaced pushes stay covered.
+# Manual runs keep a group of their own.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
-  cancel-in-progress: true
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || (github.event_name == 'push' && github.ref) || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
 
 jobs:
   changes:
+    # Draft PRs skip this workflow's jobs; marking the PR ready for review
+    # (`ready_for_review`) starts a full run. A job skipped by its `if:` takes
+    # no runner, and the jobs that `needs` it are skipped with it.
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ubuntu-slim
     timeout-minutes: 10
     permissions:
       contents: read
+      actions: read
       pull-requests: read
     outputs:
-      python: ${{ steps.check.outputs.python }}
+      # Every event but a pull request runs the GAQ suite; a pull request
+      # runs it only when its change touches the "e2e-async-queries" paths
+      # in scripts/change_detector.py.
+      async-queries: >-
+        ${{ github.event_name != 'pull_request' || steps.check.outputs.e2e-async-queries == 'true' }}
+      # "python" minus unit tests: Python-Unit covers those on its own.
+      python-app: ${{ steps.check.outputs.python-app }}
       frontend: ${{ steps.check.outputs.frontend }}
+      # Every event but a pull request runs the `/app/prefix` leg of
+      # playwright-tests; a pull request runs it only when its change touches
+      # the "e2e-app-root" paths in scripts/change_detector.py.
+      app-roots: >-
+        ${{ (github.event_name != 'pull_request' || steps.check.outputs.e2e-app-root == 'true')
+        && '["", "/app/prefix"]' || '[""]' }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -45,12 +69,107 @@ jobs:
         uses: $/.github/actions/change-detector/
         with:
           token: ${{ secrets.GITHUB_TOKEN }}
+          # Covers pushes whose queued runs were replaced (see concurrency).
+          since-last-run: true
+
+  # Loads the examples once and caches the pg_dump the Playwright jobs restore.
+  # Without it, a cache miss (most master pushes, since the key covers every
+  # backend Python file) had all four Playwright jobs load the examples in
+  # parallel, about 6.5 minutes each. Pull requests skip it: they mostly hit
+  # the cache already, and waiting on another job would add a queue hop. On a
+  # miss there, or if this job fails, `playwright_testdata` still loads the
+  # examples itself.
+  testdata:
+    needs: changes
+    if: >-
+      github.event_name != 'pull_request' &&
+      (needs.changes.outputs.python-app == 'true' || needs.changes.outputs.frontend == 'true')
+    runs-on: ubuntu-26.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    env:
+      SUPERSET_ENV: development
+      SUPERSET_CONFIG: tests.integration_tests.superset_test_config
+      SUPERSET__SQLALCHEMY_DATABASE_URI: postgresql+psycopg2://superset:superset@127.0.0.1:15432/superset
+      PYTHONPATH: ${{ github.workspace }}
+      REDIS_PORT: 16379
+    services:
+      postgres:
+        image: ghcr.io/apache/superset/ci/postgres:17-alpine
+        env:
+          POSTGRES_USER: superset
+          POSTGRES_PASSWORD: superset
+        ports:
+          - 15432:5432
+      redis:
+        image: ghcr.io/apache/superset/ci/redis:7-alpine
+        ports:
+          - 16379:6379
+    steps:
+      - name: Checkout for push event
+        if: github.event_name == 'push'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          submodules: recursive
+      - name: Checkout using ref (workflow_dispatch)
+        if: github.event_name == 'workflow_dispatch' && github.event.inputs.ref != ''
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.inputs.ref }}
+          submodules: recursive
+      - name: Checkout using PR ID (workflow_dispatch)
+        if: github.event_name == 'workflow_dispatch' && github.event.inputs.pr_id != ''
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: refs/pull/${{ github.event.inputs.pr_id }}/merge
+          submodules: recursive
+      # Must produce the same key as the "Restore cached examples dump" steps
+      # in the Playwright jobs below.
+      - name: Fingerprint example file paths
+        id: examples-paths
+        run: echo "hash=$(find superset/examples -type f | LC_ALL=C sort | sha256sum | cut -c1-16)" >> "$GITHUB_OUTPUT"
+      - name: Look up cached examples dump
+        id: dump
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: /tmp/superset-playwright-testdata
+          lookup-only: true
+          key: >-
+            playwright-testdata-${{ steps.examples-paths.outputs.hash }}-${{ hashFiles('superset/**/*.py', '!superset/**/__pycache__/**',
+            'superset/examples/**', 'superset/migrations/**', 'requirements/*.txt',
+            'pyproject.toml', 'tests/integration_tests/superset_test_config.py',
+            '.github/workflows/superset-e2e.yml', '.github/workflows/bashlib.sh') }}
+      - name: Setup Python
+        if: steps.dump.outputs.cache-hit != 'true'
+        uses: $/.github/actions/setup-backend/
+      - name: Setup postgres
+        if: steps.dump.outputs.cache-hit != 'true'
+        uses: ./.github/actions/cached-dependencies # zizmor: ignore[self-repository] - $/ cannot resolve an action that lives in a submodule; ./ is required here
+        with:
+          run: setup-postgres
+      - name: Load the examples and save the dump
+        if: steps.dump.outputs.cache-hit != 'true'
+        uses: ./.github/actions/cached-dependencies # zizmor: ignore[self-repository] - $/ cannot resolve an action that lives in a submodule; ./ is required here
+        env:
+          POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
+        with:
+          run: playwright_testdata
 
   playwright-tests:
-    needs: changes
-    if: needs.changes.outputs.python == 'true' || needs.changes.outputs.frontend == 'true'
+    # Runs whatever happened to `testdata` (skipped on PRs, or failed): it
+    # only warms the cache, and a skipped matrix here must never stand in for
+    # a pass.
+    needs: [changes, testdata]
+    if: >-
+      !cancelled() && needs.changes.result == 'success' &&
+      (needs.changes.outputs.python-app == 'true' || needs.changes.outputs.frontend == 'true')
     runs-on: ubuntu-26.04
-    # Soft-delete, Canvas, Embedded and Mobile each add their own gunicorn
+    # Soft-delete, Canvas, Partition Filter Mapping, Embedded and Mobile each
+    # add their own gunicorn
     # boot + spec run on top of the Required step.
     timeout-minutes: 40
     permissions:
@@ -60,9 +179,14 @@ jobs:
       fail-fast: false
       matrix:
         browser: ["chromium"]
-        # Subdirectory deployment (APPLICATION_ROOT) is a required-to-pass
-        # dimension, so it runs on every event.
-        app_root: ["", "/app/prefix"]
+        # Subdirectory deployment (APPLICATION_ROOT). Required to pass
+        # wherever it runs: on every push, and on pull requests that touch
+        # routing, URL building, app setup or the Playwright suite itself
+        # (see `changes`). The root leg keeps the `playwright-tests
+        # (chromium)` name either way. When a PR skips the prefix leg, or it
+        # fails on a break the PR didn't make, check the latest master run of
+        # this job.
+        app_root: ${{ fromJSON(needs.changes.outputs.app-roots) }}
     env:
       SUPERSET_ENV: development
       SUPERSET_CONFIG: tests.integration_tests.superset_test_config
@@ -152,7 +276,7 @@ jobs:
         with:
           run: playwright_testdata
       - name: Setup Node.js
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: "./superset-frontend/.nvmrc"
           cache: "npm"
@@ -281,6 +405,22 @@ jobs:
           PLAYWRIGHT_REQUIRE_SEMANTIC_STUB: "true"
         with:
           run: playwright-run-semantic "${{ matrix.app_root }}"
+      - name: Run Playwright (Partition Filter Mapping Tests)
+        # Same ./ form as the steps above: cached-dependencies is a submodule.
+        uses: ./.github/actions/cached-dependencies # zizmor: ignore[self-repository] - $/ cannot resolve an action that lives in a submodule; ./ is required here
+        env:
+          NODE_OPTIONS: "--max-old-space-size=4096"
+          # Scoped to this step's gunicorn, like Soft-delete above. The flag
+          # alone is not enough: the feature applies only on engines that opt
+          # in, and PostgreSQL does not, so this config opts the examples
+          # database's engine in for this server only. Every other step keeps
+          # the plain test config, where these specs skip themselves.
+          SUPERSET_CONFIG: tests.integration_tests.superset_test_config_partition_mapping
+          SUPERSET_FEATURE_PARTITION_FILTER_MAPPING: "true"
+          # Fail rather than skip when the backend came up without either.
+          PLAYWRIGHT_REQUIRE_PARTITION_FILTER_MAPPING: "true"
+        with:
+          run: playwright-run "${{ matrix.app_root }}" dataset/partition-filter-mapping.spec.ts dashboard/native-filters-partition.spec.ts
       - name: Run Playwright (Embedded Tests)
         # cached-dependencies is a submodule (not a plain directory), and
         # the $/ self-repository syntax resolves action files directly from
@@ -339,7 +479,7 @@ jobs:
           APP_ROOT: ${{ matrix.app_root }}
         run: |
           SAFE_APP_ROOT=${APP_ROOT//\//_}
-          echo "safe_app_root=$SAFE_APP_ROOT" >> $GITHUB_OUTPUT
+          echo "safe_app_root=$SAFE_APP_ROOT" >> "$GITHUB_OUTPUT"
       - name: Upload Playwright Artifacts
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: failure()
@@ -358,8 +498,11 @@ jobs:
   # for itself, or it doesn't start (e.g. the environment itself never came up),
   # which is the only case where "no GAQ result" is actually the right outcome.
   playwright-tests-gaq:
-    needs: changes
-    if: needs.changes.outputs.python == 'true' || needs.changes.outputs.frontend == 'true'
+    needs: [changes, testdata]
+    if: >-
+      !cancelled() && needs.changes.result == 'success' &&
+      needs.changes.outputs.async-queries == 'true' &&
+      (needs.changes.outputs.python-app == 'true' || needs.changes.outputs.frontend == 'true')
     runs-on: ubuntu-26.04
     timeout-minutes: 30
     continue-on-error: true
@@ -460,7 +603,7 @@ jobs:
         with:
           run: playwright_testdata
       - name: Setup Node.js
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: "./superset-frontend/.nvmrc"
           cache: "npm"
@@ -553,7 +696,7 @@ jobs:
           APP_ROOT: ${{ matrix.app_root }}
         run: |
           SAFE_APP_ROOT=${APP_ROOT//\//_}
-          echo "safe_app_root=$SAFE_APP_ROOT" >> $GITHUB_OUTPUT
+          echo "safe_app_root=$SAFE_APP_ROOT" >> "$GITHUB_OUTPUT"
       - name: Upload Playwright Artifacts
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: failure()
@@ -581,7 +724,12 @@ jobs:
   # `changes` to have succeeded before honouring a skip.
   playwright-tests-required:
     needs: [changes, playwright-tests]
-    if: always()
+    # Required status checks only gate pull requests, so a push run has no
+    # use for this anchor; skipping it on push saves a runner slot and a
+    # queue wait. A job skipped by its `if:` takes no runner.
+    # Skipped on draft PRs along with the jobs it checks; the run started
+    # by `ready_for_review` reports it.
+    if: always() && github.event_name != 'push' && !github.event.pull_request.draft
     runs-on: ubuntu-slim
     timeout-minutes: 5
     permissions:

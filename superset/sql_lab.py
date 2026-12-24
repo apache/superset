@@ -22,7 +22,7 @@ import traceback
 import uuid
 from collections.abc import Callable
 from contextlib import closing, nullcontext
-from datetime import datetime
+from datetime import datetime, timezone
 from functools import cache, partial
 from sys import getsizeof
 from typing import Any, cast, Optional, TYPE_CHECKING, TypeVar, Union
@@ -32,6 +32,7 @@ import msgpack
 from celery.exceptions import SoftTimeLimitExceeded
 from flask import current_app as app, has_app_context, has_request_context
 from flask_babel import gettext as __
+from sqlalchemy.exc import InvalidRequestError, PendingRollbackError
 
 from superset import (
     db,
@@ -110,6 +111,33 @@ class SqlLabQueryStoppedException(SqlLabException):
     pass
 
 
+def refresh_query_recovering_session(
+    query: Query, attribute_names: Optional[list[str]] = None
+) -> None:
+    """
+    Reload ``query`` from the database, recovering a session left unusable by an
+    earlier connection failure.
+
+    A dropped connection (e.g. an SSL error) mid-transaction leaves the ORM
+    session waiting for a rollback, and the next ``refresh()`` raises
+    ``PendingRollbackError``. That would hide the error being handled, so on
+    ``PendingRollbackError`` only, roll back and retry once. A healthy session is
+    never rolled back, which would discard a ``Query`` that is not yet committed.
+    If the rollback itself fails, the original error is raised.
+    """
+    try:
+        db.session.refresh(query, attribute_names=attribute_names)
+    except PendingRollbackError:
+        try:
+            db.session.rollback()
+        except Exception:  # pylint: disable=broad-except
+            logger.warning(
+                "Failed to roll back session while refreshing query", exc_info=True
+            )
+            raise
+        db.session.refresh(query, attribute_names=attribute_names)
+
+
 def handle_query_error(
     ex: Exception,
     query: Query,
@@ -129,7 +157,7 @@ def handle_query_error(
     with db.session.no_autoflush:
         # The initial read avoids processing an error for an observed stop. The
         # conditional terminal write below also covers stops committed after it.
-        db.session.refresh(query, attribute_names=["status"])
+        refresh_query_recovering_session(query, attribute_names=["status"])
         if query.status == QueryStatus.STOPPED:
             db.session.refresh(query)
             _discard_unreferenced_results(
@@ -292,7 +320,10 @@ def apply_ctas(query: Query, parsed_statement: S) -> S:
     Apply CTAS/CVAS.
     """
     if not query.tmp_table_name:
-        start_dttm = datetime.fromtimestamp(query.start_time)
+        # ``start_time`` holds epoch milliseconds, read back as a ``Decimal``.
+        start_dttm = datetime.fromtimestamp(
+            float(query.start_time) / 1000, tz=timezone.utc
+        )
         prefix = f"tmp_{query.user_id}_table"
         query.tmp_table_name = start_dttm.strftime(f"{prefix}_%Y_%m_%d_%H_%M_%S")
 
@@ -324,11 +355,31 @@ def apply_limit(query: Query, parsed_statement: BaseSQLStatement[Any]) -> None:
         query.limit = sql_max_row
 
     if query.limit:
-        parsed_statement.set_limit_value(
-            # fetch an extra row to inform user if there are more rows
-            query.limit + 1,
-            query.database.db_engine_spec.get_limit_method(query.database),
-        )
+        # fetch an extra row to inform user if there are more rows
+        cap = query.limit + 1
+        method = query.database.db_engine_spec.get_limit_method(query.database)
+        current_limit = parsed_statement.get_limit_value()
+        if current_limit == query.limit:
+            # The statement's own fixed limit is the binding one
+            # (``query.limit`` is the smaller of it and the dropdown), so
+            # raise it by the probe row instead of capping it away.
+            parsed_statement.set_limit_value(cap, method)
+        elif query.database.db_engine_spec.engine == "mssql" and current_limit is None:
+            # SQL Server cannot wrap a ``TOP ... PERCENT`` / ``WITH TIES``
+            # query in a derived table (unnamed or duplicate output
+            # columns), and its fetch path loads every row before
+            # trimming, so preserving the clause would send the query out
+            # uncapped. Keep the old replacement with the fixed cap here,
+            # as ``Database.apply_limit_to_sql`` does.
+            parsed_statement.set_limit_value(cap, method)
+        else:
+            # Cap, never enlarge: a smaller fixed limit stays as written,
+            # and a non-fixed limit (``WITH TIES``, an expression,
+            # ``LIMIT ALL``) is preserved under the cap rather than
+            # replaced by it, which would silently change the result set
+            # the query asks for. This matches the unified SQL executor
+            # and ``Database.apply_limit_to_sql``.
+            parsed_statement.cap_limit_value(cap, method)
 
 
 def execute_query(  # pylint: disable=too-many-statements, too-many-locals  # noqa: C901
@@ -350,6 +401,8 @@ def _execute_query(
     """Run a statement inside the engine's interruption-safe cursor scope."""
     database = query.database
     db_engine_spec = database.db_engine_spec
+    # Read now: once the row is deleted, even `query.id` can't be loaded.
+    query_id = query.id
     try:
         log_query = app.config["QUERY_LOGGER"]
         if log_query:
@@ -425,7 +478,17 @@ def _execute_query(
     except Exception as ex:
         # query is stopped in another thread/worker
         # stopping raises expected exceptions which we should skip
-        db.session.refresh(query)
+        try:
+            refresh_query_recovering_session(query)
+        except InvalidRequestError:
+            # Removing a running query from SQL Lab stops it, then deletes the
+            # row, so a row that's gone was stopped too.
+            if (
+                db.session.query(Query.id).filter_by(id=query_id).one_or_none()
+                is not None
+            ):
+                raise
+            raise SqlLabQueryStoppedException() from ex
         if query.status == QueryStatus.STOPPED:
             raise SqlLabQueryStoppedException() from ex
 
@@ -537,10 +600,7 @@ def execute_sql_statements(  # noqa: C901
 
     parsed_script = SQLScript(rendered_query, engine=db_engine_spec.engine)
 
-    disallowed_functions = app.config["DISALLOWED_SQL_FUNCTIONS"].get(
-        db_engine_spec.engine,
-        set(),
-    )
+    disallowed_functions = db_engine_spec.get_disallowed_sql_functions()
     if disallowed_functions and parsed_script.check_functions_present(
         disallowed_functions
     ):
@@ -554,14 +614,23 @@ def execute_sql_statements(  # noqa: C901
 
     # Resolve the effective per-query schema once and share it between the
     # denylist check and RLS injection, but only when a control below needs it.
-    # Going through the query-aware ``get_default_schema_for_query`` (rather than
-    # the static ``get_default_schema``) resolves an unqualified reference to the
-    # schema the engine actually uses at runtime -- engines without dynamic-schema
-    # support ignore the request's selected schema -- so both controls match the
-    # execution path instead of a schema that may never apply.
-    effective_schema = ""
+    # Going through the query-aware ``resolve_query_default_schema`` (rather
+    # than the static ``get_default_schema``) resolves an unqualified reference
+    # to the schema the engine actually uses at runtime -- engines without
+    # dynamic-schema support ignore the request's selected schema -- so both
+    # controls match the execution path instead of a schema that may never
+    # apply.
+    #
+    # The resolution reads ``rendered_query`` (the text that runs) as-is rather
+    # than the query's Jinja source, so the template is not rendered again here.
+    effective_schema: str | None = ""
     if disallowed_tables or rls_enabled:
-        effective_schema = database.get_default_schema_for_query(query)
+        effective_schema = database.resolve_query_default_schema(
+            rendered_query,
+            query.schema,
+            query.catalog,
+            rendered=True,
+        )
 
     # A query without a schema still reads unqualified tables through the
     # connection's search path, so RLS and schema-qualified denylist entries
@@ -653,7 +722,7 @@ def execute_sql_statements(  # noqa: C901
         block_count = len(blocks)
         for i, block in enumerate(blocks):
             # Check if stopped
-            db.session.refresh(query)
+            refresh_query_recovering_session(query)
             if query.status == QueryStatus.STOPPED:
                 payload.update({"status": query.status})
                 return payload

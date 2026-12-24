@@ -49,8 +49,16 @@ const ASYNC_PAGE_SIZE = 200;
 interface CompactSelectPanelProps {
   selects?: Filter['selects'];
   fetchSelects?: Filter['fetchSelects'];
-  value?: SelectOption;
-  onSelect: (option: SelectOption | undefined, isClear?: boolean) => void;
+  /**
+   * Allow picking several options; the panel stays open between picks and the
+   * selection is applied through the ref's `commit` when it closes.
+   */
+  multiple?: boolean;
+  value?: SelectOption | SelectOption[];
+  onSelect: (
+    option: SelectOption | SelectOption[] | undefined,
+    isClear?: boolean,
+  ) => void;
   onClose?: () => void;
   isOpen?: boolean;
   /** Forwarded from the filter config's popupStyle for per-filter width overrides */
@@ -135,6 +143,7 @@ function CompactSelectPanel(
   {
     selects = [],
     fetchSelects,
+    multiple = false,
     value,
     onSelect,
     onClose,
@@ -150,6 +159,14 @@ function CompactSelectPanel(
   const [debouncedSearch, setDebouncedSearch] = useState('');
   const [remoteOptions, setRemoteOptions] = useState<SelectOption[]>([]);
   const [internalLoading, setInternalLoading] = useState(false);
+  // Multiple mode: picks not applied yet. Undefined while nothing changed.
+  const [draft, setDraft] = useState<SelectOption[]>();
+  const applied = Array.isArray(value) ? value : value ? [value] : [];
+  const current = draft ?? applied;
+  // A value that changes underneath the panel (e.g. browser Back) wins over
+  // pending picks.
+  const appliedKey = applied.map(v => v.value).join(',');
+  useEffect(() => setDraft(undefined), [appliedKey]);
 
   const isLoading = externalLoading || internalLoading;
 
@@ -169,6 +186,8 @@ function CompactSelectPanel(
   useEffect(() => {
     let timeoutId: ReturnType<typeof setTimeout>;
     if (isOpen) {
+      // A panel reopened before it was destroyed starts from the applied value.
+      setDraft(undefined);
       timeoutId = setTimeout(() => {
         inputRef.current?.input?.focus({ preventScroll: true });
       }, 100);
@@ -205,7 +224,16 @@ function CompactSelectPanel(
     clearFilter: () => {
       setSearch('');
       setDebouncedSearch('');
+      setDraft(undefined);
       onSelect(undefined, true);
+    },
+    commit: () => {
+      // The draft stays, so the checkmarks don't revert while the panel fades.
+      if (!draft) return;
+      const unchanged =
+        draft.length === applied.length &&
+        draft.every(d => applied.some(a => a.value === d.value));
+      if (!unchanged) onSelect(draft.length ? draft : undefined, !draft.length);
     },
   }));
 
@@ -220,8 +248,11 @@ function CompactSelectPanel(
 
   const showSearch = !!fetchSelects || selects.length > SEARCH_THRESHOLD;
 
+  const isSelected = (opt: SelectOption) =>
+    current.some(v => v.value === opt.value);
+
   const handleSelect = (opt: SelectOption, displayText?: string) => {
-    const isDeselect = value?.value === opt.value;
+    const isDeselect = isSelected(opt);
     // Normalize to a plain string label for URL serialization:
     // 1. String labels pass through unchanged.
     // 2. ReactNode labels with a `title` field use that (set by callers for
@@ -231,6 +262,16 @@ function CompactSelectPanel(
       typeof opt.label === 'string'
         ? opt.label
         : (opt.title ?? displayText ?? String(opt.value ?? ''));
+    if (multiple) {
+      // Toggle the option and keep the panel open so several can be picked.
+      // Applying on close refetches the list once for the whole selection.
+      setDraft(
+        isDeselect
+          ? current.filter(v => v.value !== opt.value)
+          : [...current, { label, value: opt.value }],
+      );
+      return;
+    }
     const next = isDeselect ? undefined : { label, value: opt.value };
     onSelect(next, isDeselect);
     onClose?.();
@@ -263,15 +304,19 @@ function CompactSelectPanel(
           rich per-option content (active state, icons); native <select>/
           <option> can't render that, so the ARIA listbox pattern is used
           instead of the tag the linter suggests. */}
-      {/* eslint-disable-next-line jsx-a11y/prefer-tag-over-role */}
-      <OptionList role="listbox" aria-label={t('Filter options')}>
+      <OptionList
+        // eslint-disable-next-line jsx-a11y/prefer-tag-over-role
+        role="listbox"
+        aria-label={t('Filter options')}
+        aria-multiselectable={multiple || undefined}
+      >
         {isLoading ? (
           <StatusText>{t('Loading...')}</StatusText>
         ) : displayOptions.length === 0 ? (
           <StatusText>{t('No results')}</StatusText>
         ) : (
           displayOptions.map((opt, i) => {
-            const isActive = value?.value === opt.value;
+            const isActive = isSelected(opt);
             const getDisplayText = (el: HTMLElement) =>
               el.textContent?.trim() || undefined;
             const isFirst = i === 0;

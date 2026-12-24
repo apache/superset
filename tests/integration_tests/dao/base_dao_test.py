@@ -802,7 +802,6 @@ def test_base_dao_list_search(user_with_data: Session) -> None:
     ]
     assert len(searchable_test_users) >= 3  # Our created test users should be found
 
-    # Verify the search actually filtered results (total should be reasonable)
     assert total > 0  # Search returned some results
 
     for user in users:
@@ -1659,7 +1658,8 @@ def test_convert_value_for_column_non_uuid(app_context: Session) -> None:
 
     # Test with string that can be converted to int
     converted = UserDAO._convert_value_for_column(id_column, "456")
-    assert converted == "456"  # Should return as-is if not UUID column
+    assert converted == 456  # Numeric strings are coerced for integer columns
+    assert UserDAO._convert_value_for_column(id_column, "1_0") is None
 
     # Get a string column
     username_column = User.username

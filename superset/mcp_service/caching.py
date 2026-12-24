@@ -31,7 +31,7 @@ logger = logging.getLogger(__name__)
 # namespace whenever a cached response from an older release is not valid under
 # the active contract. This keeps rolling upgrades from serving incompatible
 # entries through newly upgraded processes without trying to rewrite cached data.
-MCP_RESPONSE_CACHE_NAMESPACE = "response-contract-v3:"
+MCP_RESPONSE_CACHE_NAMESPACE = "response-contract-v5:"
 
 # Tools whose responses must never be served from the response cache,
 # regardless of MCP_CACHE_CONFIG["excluded_tools"]. The catalog is a live,
@@ -97,6 +97,98 @@ def _is_filter_value_discovery_call(
     )
 
 
+# Error schemas that mean "the query ran and matched no rows".
+NO_ROWS_ERROR_TYPES = frozenset({"NoData", "NoDataError"})
+
+
+def is_failed_tool_result(result: Any) -> bool:
+    """Return True for a tool result that reports a failure.
+
+    Tools report expected failures by returning an error schema
+    (``DatasetError``, ``ChartError``...) whose JSON carries a truthy
+    ``error_type`` or ``error``, not by raising. An explicit ``success=False``
+    also reports failure, including schemas with a null ``error_type``.
+    Results flagged ``is_error`` count too.
+    """
+    from superset.utils import json
+
+    if getattr(result, "is_error", False):
+        return True
+
+    def failed_payload(payload: Any) -> bool:
+        """Recognize failure contracts without treating warnings as errors."""
+        if not isinstance(payload, dict):
+            return False
+        charts = payload.get("charts")
+        # A chart whose query ran and matched no rows (NoData) is an empty
+        # result, not a failure: a dashboard of such charts is cacheable. Any
+        # other chart error with no chart data to show is a failure to retry.
+        all_charts_failed = (
+            isinstance(charts, list)
+            and bool(charts)
+            and all(isinstance(chart, dict) and chart.get("error") for chart in charts)
+            and any(
+                chart.get("error_type") not in NO_ROWS_ERROR_TYPES for chart in charts
+            )
+        )
+        return (
+            bool(payload.get("error_type"))
+            or bool(payload.get("error"))
+            or payload.get("success") is False
+            or all_charts_failed
+        )
+
+    structured = getattr(result, "structured_content", None)
+    if isinstance(structured, dict):
+        # FastMCP wraps non-object return types (e.g. a ``Response | Error``
+        # union) as ``{"result": ...}``; the text content is the same payload.
+        if set(structured) == {"result"}:
+            structured = structured["result"]
+        return failed_payload(structured)
+    content = getattr(result, "content", None) or []
+    if len(content) != 1 or not isinstance(getattr(content[0], "text", None), str):
+        return False
+    try:
+        payload = json.loads(content[0].text)
+    except (TypeError, ValueError):
+        return False
+    return failed_payload(payload)
+
+
+class _UncacheableResult(Exception):  # noqa: N818
+    """Carries a failed result past the cache write without storing it."""
+
+    def __init__(self, result: Any) -> None:
+        super().__init__("tool result reports a failure")
+        self.result = result
+
+
+def _never_cache_failures(middleware: Any) -> Any:
+    """Make ``middleware`` return failed tool results without caching them.
+
+    FastMCP caches every returned ``ToolResult``. A returned error schema would
+    otherwise be replayed for the whole TTL as if it were the answer, after the
+    failure (for example a warehouse timeout) has cleared. Raising past the
+    cache write skips it; the original result is then returned unchanged.
+    """
+    cached_call_tool = middleware.on_call_tool
+
+    async def on_call_tool(context: Any, call_next: Any) -> Any:
+        async def call_next_failing_on_errors(inner_context: Any) -> Any:
+            result = await call_next(inner_context)
+            if is_failed_tool_result(result):
+                raise _UncacheableResult(result)
+            return result
+
+        try:
+            return await cached_call_tool(context, call_next_failing_on_errors)
+        except _UncacheableResult as uncacheable:
+            return uncacheable.result
+
+    middleware.on_call_tool = on_call_tool
+    return middleware
+
+
 def _bypass_dashboard_scoped_calls(
     middleware: Any, proxy_name: str = "call_tool"
 ) -> Any:
@@ -147,50 +239,59 @@ def _build_caching_settings(cache_config: Dict[str, Any]) -> Dict[str, Any]:
     """
     Build FastMCP caching settings from MCP_CACHE_CONFIG.
 
-    Maps our config format to FastMCP's settings objects:
-    - list_tools_ttl -> list_tools_settings
-    - list_resources_ttl -> list_resources_settings
-    - list_prompts_ttl -> list_prompts_settings
-    - read_resource_ttl -> read_resource_settings
-    - get_prompt_ttl -> get_prompt_settings
-    - call_tool_ttl + excluded_tools -> call_tool_settings
+    Maps our config format to FastMCP's middleware kwargs:
+    - <operation>_ttl and <operation>_enabled -> <operation>_settings, for
+      list_tools, list_resources, list_prompts, read_resource, get_prompt
+      and call_tool
+    - included_tools + excluded_tools -> call_tool_settings
+    - max_item_size -> max_item_size
 
-    TTL values are already integers (Python evaluates '60 * 5' at config load time).
+    Keys that are missing or None are left to FastMCP's defaults. An empty
+    included_tools turns tool-call caching off: FastMCP reads an empty
+    allowlist as "no allowlist", which would cache every tool instead.
+    Exclusions always win over included_tools.
 
     Args:
         cache_config: MCP_CACHE_CONFIG dict
 
     Returns:
-        Dict of settings kwargs for ResponseCachingMiddleware
+        Dict of kwargs for ResponseCachingMiddleware
     """
     settings: Dict[str, Any] = {}
+    if cache_config.get("max_item_size") is not None:
+        settings["max_item_size"] = cache_config["max_item_size"]
 
-    # List operations (default 5 min)
-    if "list_tools_ttl" in cache_config:
-        settings["list_tools_settings"] = {"ttl": cache_config["list_tools_ttl"]}
-    if "list_resources_ttl" in cache_config:
-        settings["list_resources_settings"] = {
-            "ttl": cache_config["list_resources_ttl"]
-        }
-    if "list_prompts_ttl" in cache_config:
-        settings["list_prompts_settings"] = {"ttl": cache_config["list_prompts_ttl"]}
+    for operation in (
+        "list_tools",
+        "list_resources",
+        "list_prompts",
+        "read_resource",
+        "get_prompt",
+        "call_tool",
+    ):
+        operation_settings: Dict[str, Any] = {}
+        ttl_key = f"{operation}_ttl"
+        enabled_key = f"{operation}_enabled"
+        if cache_config.get(ttl_key) is not None:
+            operation_settings["ttl"] = cache_config[ttl_key]
+        if cache_config.get(enabled_key) is not None:
+            operation_settings["enabled"] = bool(cache_config[enabled_key])
+        if operation_settings:
+            settings[f"{operation}_settings"] = operation_settings
 
-    # Individual item operations (default 1 hour)
-    if "read_resource_ttl" in cache_config:
-        settings["read_resource_settings"] = {"ttl": cache_config["read_resource_ttl"]}
-    if "get_prompt_ttl" in cache_config:
-        settings["get_prompt_settings"] = {"ttl": cache_config["get_prompt_ttl"]}
-
-    # Tool calls with exclusions
-    call_tool_settings: Dict[str, Any] = {}
-    if "call_tool_ttl" in cache_config:
-        call_tool_settings["ttl"] = cache_config["call_tool_ttl"]
+    call_tool_settings = settings.setdefault("call_tool_settings", {})
+    if (included_tools := cache_config.get("included_tools")) is not None:
+        if isinstance(included_tools, str):
+            included_tools = [included_tools]
+        if included_names := list(included_tools):
+            call_tool_settings["included_tools"] = included_names
+        else:
+            call_tool_settings["enabled"] = False
     excluded_tools = list(cache_config.get("excluded_tools") or [])
     excluded_tools.extend(
         name for name in sorted(ALWAYS_EXCLUDED_TOOLS) if name not in excluded_tools
     )
     call_tool_settings["excluded_tools"] = excluded_tools
-    settings["call_tool_settings"] = call_tool_settings
 
     return settings
 
@@ -286,7 +387,9 @@ def create_response_caching_middleware() -> Any | None:
             **settings,
         )
         logger.info("MCP caching middleware enabled")
-        return _bypass_dashboard_scoped_calls(middleware, proxy_name)
+        return _bypass_dashboard_scoped_calls(
+            _never_cache_failures(middleware), proxy_name
+        )
 
     # Use existing app context if available, otherwise push one
     if has_app_context():

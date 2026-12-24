@@ -18,6 +18,7 @@
  */
 import type { ReactNode } from 'react';
 import { Suspense } from 'react';
+import fetchMock from 'fetch-mock';
 import {
   act,
   createStore,
@@ -47,7 +48,11 @@ import {
   UPDATE_COMPONENTS,
 } from 'src/dashboard/actions/dashboardLayout';
 import { DASHBOARD_HEADER_ID } from 'src/dashboard/util/constants';
-import { getUrlParam } from 'src/utils/urlUtils';
+import {
+  parseRisonFilters,
+  RISON_UNMATCHED_DATAMASK_ID,
+} from 'src/dashboard/util/risonFilters';
+import { getUrlParam, type UrlParam } from 'src/utils/urlUtils';
 import {
   fetchFilterValue,
   fetchPermalinkValue,
@@ -62,6 +67,8 @@ import {
   releaseFilterKeyPublish,
   resetFilterKeyHold,
 } from 'src/dashboard/util/sharedFilterStateHold';
+import { setActiveTabs } from 'src/dashboard/actions/dashboardState';
+import { URL_PARAMS } from 'src/constants';
 import {
   getDashboardFiltersStorageKey,
   saveDashboardFilters,
@@ -212,6 +219,142 @@ beforeEach(() => {
     result: [],
     error: null,
     status: 'complete',
+  });
+});
+
+const STOP_URL = 'glob:*/api/v1/chart/data/stop';
+const stopCalls = () => fetchMock.callHistory.calls(STOP_URL);
+
+afterEach(() => {
+  fetchMock.removeRoute(STOP_URL);
+});
+
+async function renderDashboardWithChartQueries() {
+  fetchMock.clearHistory();
+  fetchMock.post(STOP_URL, { result: { stopped: true } }, { name: STOP_URL });
+  const charts = {
+    1: {
+      id: 1,
+      triggerQuery: false,
+      chartStatus: 'loading',
+      chartUpdateEndTime: null,
+      latestQueryId: 'running-1',
+      queryController: new AbortController(),
+    },
+    2: {
+      id: 2,
+      triggerQuery: false,
+      chartStatus: 'loading',
+      chartUpdateEndTime: null,
+      latestQueryId: 'running-2',
+      queryController: new AbortController(),
+    },
+    3: {
+      id: 3,
+      triggerQuery: false,
+      chartStatus: 'success',
+      chartUpdateEndTime: 1700000000000,
+      latestQueryId: 'finished-3',
+      queryController: new AbortController(),
+    },
+  };
+  const store = createStore(
+    {
+      charts,
+      dashboardInfo: { id: 1, metadata: {} },
+      dashboardState: { sliceIds: [1, 2, 3] },
+      nativeFilters: { filters: {} },
+      dataMask: {},
+    },
+    reducerIndex,
+  );
+  const { rerender, unmount } = render(
+    <Suspense fallback="loading">
+      <DashboardPage idOrSlug="1" />
+    </Suspense>,
+    { store, useRouter: true },
+  );
+  await screen.findByText('DashboardBuilder');
+  expect(stopCalls()).toHaveLength(0);
+  return { charts, rerender, store, unmount };
+}
+
+async function expectOnlyRunningQueriesStopped(
+  charts: Record<number, { queryController: AbortController }>,
+) {
+  expect(charts[1].queryController.signal.aborted).toBe(true);
+  expect(charts[2].queryController.signal.aborted).toBe(true);
+  expect(charts[3].queryController.signal.aborted).toBe(false);
+  await waitFor(() => expect(stopCalls()).toHaveLength(2));
+  expect(
+    stopCalls().map(call => JSON.parse(call.options.body as string)),
+  ).toEqual(
+    expect.arrayContaining([
+      { client_id: 'running-1' },
+      { client_id: 'running-2' },
+    ]),
+  );
+  for (const call of stopCalls()) {
+    expect((call.options as RequestInit).keepalive).toBe(true);
+  }
+}
+
+test('unmounting the dashboard aborts and stops only its in-flight chart queries', async () => {
+  const { charts, unmount } = await renderDashboardWithChartQueries();
+  unmount();
+  await expectOnlyRunningQueriesStopped(charts);
+});
+
+test('pagehide stops in-flight dashboard queries once across a subsequent unmount', async () => {
+  const { charts, unmount } = await renderDashboardWithChartQueries();
+  act(() => {
+    window.dispatchEvent(new Event('pagehide'));
+  });
+  await expectOnlyRunningQueriesStopped(charts);
+
+  unmount();
+  await new Promise(resolve => setTimeout(resolve, 0));
+  expect(stopCalls()).toHaveLength(2);
+});
+
+test('changing idOrSlug stops in-flight chart queries from the previous dashboard', async () => {
+  const { charts, rerender } = await renderDashboardWithChartQueries();
+  rerender(
+    <Suspense fallback="loading">
+      <DashboardPage idOrSlug="2" />
+    </Suspense>,
+  );
+  await expectOnlyRunningQueriesStopped(charts);
+});
+
+test('only a persisted pageshow retriggers the dashboard queries stopped by pagehide', async () => {
+  const { charts, store } = await renderDashboardWithChartQueries();
+  act(() => {
+    window.dispatchEvent(new Event('pagehide'));
+  });
+  await expectOnlyRunningQueriesStopped(charts);
+
+  act(() => {
+    window.dispatchEvent(
+      new PageTransitionEvent('pageshow', { persisted: false }),
+    );
+  });
+  const chartState = () => (store.getState() as unknown as RootState).charts;
+  expect(chartState()).toMatchObject({
+    1: { triggerQuery: false },
+    2: { triggerQuery: false },
+    3: { triggerQuery: false },
+  });
+
+  act(() => {
+    window.dispatchEvent(
+      new PageTransitionEvent('pageshow', { persisted: true }),
+    );
+  });
+  expect(chartState()).toMatchObject({
+    1: { triggerQuery: true },
+    2: { triggerQuery: true },
+    3: { triggerQuery: false },
   });
 });
 
@@ -730,7 +873,7 @@ test('does not overwrite filterState when modern native_filters URL format is us
   );
 
   // currentState must not have been injected
-  const callArg = (hydrateDashboard as jest.Mock).mock.calls[0][0];
+  const [[callArg]] = (hydrateDashboard as jest.Mock).mock.calls;
   expect(
     callArg.dataMask['NATIVE_FILTER-OvPTDNKc9'].currentState,
   ).toBeUndefined();
@@ -756,9 +899,10 @@ test.each([
       status: 'error',
     });
 
+    const onLoadError = jest.fn();
     render(
       <Suspense fallback="loading">
-        <DashboardPage idOrSlug="404" />
+        <DashboardPage idOrSlug="404" onLoadError={onLoadError} />
       </Suspense>,
       {
         useRedux: true,
@@ -773,6 +917,10 @@ test.each([
     );
 
     expect(await screen.findByText(title)).toBeInTheDocument();
+    // The embedded page reports this to the host as a failed load.
+    expect(onLoadError).toHaveBeenCalledWith(
+      expect.objectContaining({ status }),
+    );
     expect(
       screen.queryByText(
         status === 403 ? 'This dashboard does not exist' : 'Forbidden',
@@ -815,10 +963,10 @@ test('clears undo history after hydrating the dashboard', async () => {
 
   expect(hydrateDashboard).toHaveBeenCalled();
   expect(clearDashboardHistory).toHaveBeenCalled();
-  const hydrateOrder = (hydrateDashboard as jest.Mock).mock
-    .invocationCallOrder[0];
-  const clearOrder = (clearDashboardHistory as jest.Mock).mock
-    .invocationCallOrder[0];
+  const [hydrateOrder] = (hydrateDashboard as jest.Mock).mock
+    .invocationCallOrder;
+  const [clearOrder] = (clearDashboardHistory as jest.Mock).mock
+    .invocationCallOrder;
   expect(clearOrder).toBeGreaterThan(hydrateOrder);
 });
 
@@ -1063,7 +1211,7 @@ test('does not hydrate when unmounted while the saved filter state is loading', 
   await waitFor(() => expect(mockFetchFilterValue).toHaveBeenCalled());
 
   unmount();
-  const signal = mockFetchFilterValue.mock.calls[0][2];
+  const [[, , signal]] = mockFetchFilterValue.mock.calls;
   expect(signal.aborted).toBe(true);
   await act(async () => {
     resolveValue({ 'NATIVE_FILTER-1': { id: 'NATIVE_FILTER-1' } });
@@ -1113,7 +1261,7 @@ test('does not hydrate a previous dashboard when the dashboard changes mid-fetch
       <DashboardPage idOrSlug="2" />
     </Suspense>,
   );
-  const firstSignal = mockFetchFilterValue.mock.calls[0][2];
+  const [[, , firstSignal]] = mockFetchFilterValue.mock.calls;
   await waitFor(() => expect(firstSignal.aborted).toBe(true));
 
   await act(async () => {
@@ -1160,6 +1308,56 @@ test('Try again on a permalink restores tabs, chart states and anchor like the f
     expect(screen.queryByText(FAILED_BANNER)).not.toBeInTheDocument();
   });
 });
+
+// The address bar is rewritten by the active-tabs sync once the page hydrates,
+// so what a retry sees there is not what the link carried.
+test.each([
+  ['the link names tabs', 'TAB-link', 'TAB-fallback', ['TAB-link']],
+  ['the link names no tabs', null, 'TAB-fallback', ['TAB-saved']],
+])(
+  'Try again uses the tabs from when the link was opened when %s',
+  async (_label, linkTabs, tabsInAddressBarOnRetry, expectedTabs) => {
+    let tabsInAddressBar = linkTabs;
+    mockGetUrlParam.mockImplementation((param: { name: string }) => {
+      if (param.name === 'permalink_key') return 'perma';
+      if (param.name === 'active_tabs') return tabsInAddressBar;
+      return null;
+    });
+    mockFetchPermalinkValue
+      .mockRejectedValueOnce(new Error('network'))
+      .mockRejectedValueOnce(new Error('network'))
+      .mockResolvedValue({
+        state: { dataMask: {}, activeTabs: ['TAB-saved'] },
+      });
+    render(
+      <Suspense fallback="loading">
+        <DashboardPage idOrSlug="1" />
+      </Suspense>,
+      {
+        useRedux: true,
+        useRouter: true,
+        initialState: {
+          dashboardInfo: { id: 1, metadata: {} },
+          dashboardState: { sliceIds: [] },
+          nativeFilters: { filters: {} },
+          dataMask: {},
+        },
+      },
+    );
+
+    await screen.findByText(FAILED_BANNER);
+    // The failed load hydrated with defaults and the sync wrote a fallback tab.
+    tabsInAddressBar = tabsInAddressBarOnRetry;
+    (hydrateDashboard as jest.Mock).mockClear();
+    await userEvent.click(screen.getByRole('button', { name: 'Try again' }));
+
+    await waitFor(() => {
+      expect(hydrateDashboard).toHaveBeenCalledWith(
+        expect.objectContaining({ activeTabs: expectedTabs }),
+      );
+    });
+  },
+);
 
 test('the banner goes away once the viewer changes a filter', async () => {
   mockFetchFilterValue.mockRejectedValue(new Error('network'));
@@ -1228,7 +1426,7 @@ test.each(['filter key', 'permalink'])(
     (hydrateDashboard as jest.Mock).mockClear();
     await userEvent.click(screen.getByRole('button', { name: 'Try again' }));
     await waitFor(() => expect(fetchValue).toHaveBeenCalledTimes(3));
-    const retryCall = fetchValue.mock.calls[2];
+    const [, , retryCall] = fetchValue.mock.calls;
     const signal = retryCall[kind === 'filter key' ? 2 : 1] as AbortSignal;
 
     act(() => releaseFilterKeyPublish());
@@ -1247,6 +1445,388 @@ test.each(['filter key', 'permalink'])(
     expect(screen.queryByText(FAILED_BANNER)).not.toBeInTheDocument();
   },
 );
+
+test.each([null, '', '   ', 'TAB-explicit'])(
+  'preserves permalink tabs during SPA navigation with explicit tabs %s',
+  async explicitTab => {
+    const search = new URLSearchParams({ permalink_key: 'saved-dashboard' });
+    if (explicitTab !== null) search.set('active_tabs', explicitTab);
+    window.history.replaceState({}, '', `/dashboard/1/?${search}`);
+    jest
+      .mocked(getUrlParam)
+      .mockImplementation((param: UrlParam) =>
+        new URLSearchParams(window.location.search).get(param.name),
+      );
+    type PermalinkValue = Awaited<ReturnType<typeof fetchPermalinkValue>>;
+    let resolvePermalink!: (value: PermalinkValue) => void;
+    const permalinkValue: PermalinkValue = {
+      dashboardId: '1',
+      state: { activeTabs: ['TAB-saved'], dataMask: {}, anchor: '' },
+    };
+    mockFetchPermalinkValue.mockReturnValueOnce(
+      new Promise<PermalinkValue>(resolve => {
+        resolvePermalink = resolve;
+      }),
+    );
+
+    const { unmount } = render(
+      <Suspense fallback="loading">
+        <DashboardPage idOrSlug="1" />
+      </Suspense>,
+      {
+        useRedux: true,
+        useRouter: true,
+        initialState: {
+          dashboardInfo: { id: 1, metadata: {} },
+          dashboardState: { sliceIds: [], activeTabs: ['TAB-previous'] },
+          nativeFilters: { filters: {} },
+          dataMask: {},
+        },
+      },
+    );
+
+    try {
+      await waitFor(() => expect(mockFetchPermalinkValue).toHaveBeenCalled());
+      expect(
+        new URLSearchParams(window.location.search).get('active_tabs'),
+      ).toBe(explicitTab);
+      resolvePermalink(permalinkValue);
+      await waitFor(() =>
+        expect(hydrateDashboard).toHaveBeenCalledWith(
+          expect.objectContaining({
+            activeTabs: [explicitTab?.trim() || 'TAB-saved'],
+          }),
+        ),
+      );
+    } finally {
+      resolvePermalink(permalinkValue);
+      unmount();
+      window.history.replaceState({}, '', '/');
+    }
+  },
+);
+
+test('syncs active tabs to the URL once the permalink hydration lands', async () => {
+  window.history.replaceState({}, '', '/dashboard/1/?permalink_key=saved');
+  mockGetUrlParam.mockImplementation((param: UrlParam) =>
+    new URLSearchParams(window.location.search).get(param.name),
+  );
+  mockFetchPermalinkValue.mockResolvedValueOnce({
+    dashboardId: '1',
+    state: { activeTabs: ['TAB-saved'], dataMask: {}, anchor: '' },
+  });
+  jest.mocked(hydrateDashboard).mockImplementationOnce(
+    (({ activeTabs }: { activeTabs: string[] }) =>
+      (dispatch: (action: unknown) => void) =>
+        dispatch(
+          setActiveTabs(activeTabs),
+        )) as unknown as typeof hydrateDashboard,
+  );
+  const store = createStore(
+    {
+      dashboardInfo: { id: 1, metadata: {} },
+      dashboardState: { sliceIds: [], activeTabs: ['TAB-previous'] },
+      dashboardLayout: {
+        past: [],
+        future: [],
+        present: {
+          ROOT_ID: { type: 'ROOT', children: ['TABS-root'] },
+          'TABS-root': { type: 'TABS', children: ['TAB-saved', 'TAB-other'] },
+          'TAB-saved': { type: 'TAB', children: [], meta: { text: 'Saved' } },
+          'TAB-other': { type: 'TAB', children: [], meta: { text: 'Other' } },
+        },
+      },
+      nativeFilters: { filters: {} },
+      dataMask: {},
+    },
+    reducerIndex,
+  );
+  const activeTabsParam = () =>
+    new URLSearchParams(window.location.search).get('active_tabs');
+
+  const { unmount } = render(
+    <Suspense fallback="loading">
+      <DashboardPage idOrSlug="1" />
+    </Suspense>,
+    { store, useRouter: true },
+  );
+
+  try {
+    await waitFor(() => expect(activeTabsParam()).toBe('saved'));
+
+    store.dispatch(setActiveTabs(['TAB-other']));
+    await waitFor(() => expect(activeTabsParam()).toBe('other'));
+  } finally {
+    unmount();
+    window.history.replaceState({}, '', '/');
+  }
+});
+
+test.each([
+  ['no deep link', '', '', []],
+  ['a hash', '#TAB-A', '', ['ROOT_ID', 'TABS-root', 'TAB-A']],
+  [
+    'a focused chart',
+    '',
+    `&${URL_PARAMS.dashboardFocusedChart.name}=1`,
+    ['ROOT_ID', 'TABS-root', 'TAB-A'],
+  ],
+])(
+  'with explicit active_tabs and %s, the retained click path ends up %j',
+  async (_name, hash, extraSearch, expectedPath) => {
+    window.history.replaceState(
+      {},
+      '',
+      `/dashboard/1/?active_tabs=TAB-B${extraSearch}${hash}`,
+    );
+    mockGetUrlParam.mockImplementation((param: UrlParam) =>
+      new URLSearchParams(window.location.search).get(param.name),
+    );
+    const store = createStore(
+      {
+        dashboardInfo: { id: 1, metadata: {} },
+        dashboardState: {
+          sliceIds: [],
+          directPathToChild: ['ROOT_ID', 'TABS-root', 'TAB-A'],
+        },
+        dashboardLayout: { past: [], future: [], present: {} },
+        nativeFilters: { filters: {} },
+        dataMask: {},
+      },
+      reducerIndex,
+    );
+
+    const { unmount } = render(
+      <Suspense fallback="loading">
+        <DashboardPage idOrSlug="1" />
+      </Suspense>,
+      { store, useRouter: true },
+    );
+
+    try {
+      await waitFor(() => expect(hydrateDashboard).toHaveBeenCalled());
+      expect(
+        (store.getState() as unknown as RootState).dashboardState
+          .directPathToChild,
+      ).toEqual(expectedPath);
+    } finally {
+      unmount();
+      window.history.replaceState({}, '', '/');
+    }
+  },
+);
+
+test('withholds the builder until this load hydrates despite retained Redux state', async () => {
+  window.history.replaceState({}, '', '/dashboard/1/?permalink_key=saved');
+  mockGetUrlParam.mockImplementation((param: UrlParam) =>
+    new URLSearchParams(window.location.search).get(param.name),
+  );
+  type PermalinkValue = Awaited<ReturnType<typeof fetchPermalinkValue>>;
+  let resolvePermalink!: (value: PermalinkValue) => void;
+  const permalinkValue: PermalinkValue = {
+    dashboardId: '1',
+    state: { activeTabs: ['TAB-saved'], dataMask: {}, anchor: '' },
+  };
+  mockFetchPermalinkValue.mockReturnValueOnce(
+    new Promise<PermalinkValue>(resolve => {
+      resolvePermalink = resolve;
+    }),
+  );
+
+  const { unmount } = render(
+    <Suspense fallback="loading">
+      <DashboardPage idOrSlug="1" />
+    </Suspense>,
+    {
+      useRedux: true,
+      useRouter: true,
+      initialState: {
+        dashboardInfo: { id: 1, metadata: {} },
+        dashboardState: { sliceIds: [], activeTabs: ['TAB-previous'] },
+        nativeFilters: { filters: {} },
+        dataMask: {},
+      },
+    },
+  );
+
+  try {
+    await waitFor(() => expect(mockFetchPermalinkValue).toHaveBeenCalled());
+    expect(screen.queryByText('DashboardBuilder')).not.toBeInTheDocument();
+
+    resolvePermalink(permalinkValue);
+    expect(await screen.findByText('DashboardBuilder')).toBeInTheDocument();
+  } finally {
+    resolvePermalink(permalinkValue);
+    unmount();
+    window.history.replaceState({}, '', '/');
+  }
+});
+
+test('a superseded permalink lookup neither hydrates nor mounts the builder', async () => {
+  window.history.replaceState({}, '', '/dashboard/1/?permalink_key=saved');
+  mockGetUrlParam.mockImplementation((param: UrlParam) =>
+    new URLSearchParams(window.location.search).get(param.name),
+  );
+  type PermalinkValue = Awaited<ReturnType<typeof fetchPermalinkValue>>;
+  const permalinkValue: PermalinkValue = {
+    dashboardId: '1',
+    state: { activeTabs: ['TAB-saved'], dataMask: {}, anchor: '' },
+  };
+  const resolvers: Array<(value: PermalinkValue) => void> = [];
+  mockFetchPermalinkValue.mockImplementation(
+    () =>
+      new Promise<PermalinkValue>(resolve => {
+        resolvers.push(resolve);
+      }),
+  );
+  const page = (
+    <Suspense fallback="loading">
+      <DashboardPage idOrSlug="1" />
+    </Suspense>
+  );
+
+  const { rerender, unmount } = render(page, {
+    useRedux: true,
+    useRouter: true,
+    initialState: {
+      dashboardInfo: { id: 1, metadata: {} },
+      dashboardState: { sliceIds: [], activeTabs: ['TAB-previous'] },
+      nativeFilters: { filters: {} },
+      dataMask: {},
+    },
+  });
+
+  try {
+    await waitFor(() => expect(resolvers).toHaveLength(1));
+    mockUseDashboard.mockReturnValue({ result: undefined, error: null });
+    rerender(page);
+    mockUseDashboard.mockReturnValue({ result: mockDashboard, error: null });
+    rerender(page);
+    await waitFor(() => expect(resolvers).toHaveLength(2));
+
+    await act(async () => {
+      resolvers[0](permalinkValue);
+    });
+    expect(hydrateDashboard).not.toHaveBeenCalled();
+    expect(screen.queryByText('DashboardBuilder')).not.toBeInTheDocument();
+
+    resolvers[1](permalinkValue);
+    expect(await screen.findByText('DashboardBuilder')).toBeInTheDocument();
+    expect(hydrateDashboard).toHaveBeenCalledTimes(1);
+  } finally {
+    resolvers.forEach(resolve => resolve(permalinkValue));
+    unmount();
+    window.history.replaceState({}, '', '/');
+  }
+});
+
+test('a new idOrSlug for the same dashboard id withholds the builder until its lookup resolves', async () => {
+  window.history.replaceState({}, '', '/dashboard/1/');
+  mockGetUrlParam.mockImplementation((param: UrlParam) =>
+    new URLSearchParams(window.location.search).get(param.name),
+  );
+  type PermalinkValue = Awaited<ReturnType<typeof fetchPermalinkValue>>;
+  let resolvePermalink!: (value: PermalinkValue) => void;
+  const permalinkValue: PermalinkValue = {
+    dashboardId: '1',
+    state: { activeTabs: ['TAB-saved'], dataMask: {}, anchor: '' },
+  };
+  mockFetchPermalinkValue.mockReturnValueOnce(
+    new Promise<PermalinkValue>(resolve => {
+      resolvePermalink = resolve;
+    }),
+  );
+  const renderPage = (idOrSlug: string) => (
+    <Suspense fallback="loading">
+      <DashboardPage idOrSlug={idOrSlug} />
+    </Suspense>
+  );
+
+  const { rerender, unmount } = render(renderPage('1'), {
+    useRedux: true,
+    useRouter: true,
+    initialState: {
+      dashboardInfo: { id: 1, metadata: {} },
+      dashboardState: { sliceIds: [], activeTabs: ['TAB-previous'] },
+      nativeFilters: { filters: {} },
+      dataMask: {},
+    },
+  });
+
+  try {
+    expect(await screen.findByText('DashboardBuilder')).toBeInTheDocument();
+
+    window.history.replaceState({}, '', '/dashboard/my-slug/?permalink_key=K');
+    mockUseDashboard.mockReturnValue({ result: undefined, error: null });
+    rerender(renderPage('my-slug'));
+    mockUseDashboard.mockReturnValue({ result: mockDashboard, error: null });
+    rerender(renderPage('my-slug'));
+
+    await waitFor(() => expect(mockFetchPermalinkValue).toHaveBeenCalled());
+    expect(screen.queryByText('DashboardBuilder')).not.toBeInTheDocument();
+    expect(
+      new URLSearchParams(window.location.search).get('active_tabs'),
+    ).toBeNull();
+
+    resolvePermalink(permalinkValue);
+    expect(await screen.findByText('DashboardBuilder')).toBeInTheDocument();
+  } finally {
+    resolvePermalink?.(permalinkValue);
+    unmount();
+    window.history.replaceState({}, '', '/');
+  }
+});
+
+const renderPage = (idOrSlug: string) =>
+  render(
+    <Suspense fallback="loading">
+      <DashboardPage idOrSlug={idOrSlug} />
+    </Suspense>,
+    {
+      useRedux: true,
+      useRouter: true,
+      initialState: {
+        dashboardInfo: { id: 1, metadata: {} },
+        dashboardState: { sliceIds: [] },
+        nativeFilters: { filters: {} },
+        dataMask: {},
+      },
+    },
+  );
+
+const limitsGets = (spy: jest.SpyInstance) =>
+  spy.mock.calls.filter(([{ endpoint }]) =>
+    endpoint?.includes('/time_range_limits/'),
+  );
+
+test('time range limits on: one policy GET with the dashboard id, also when opened by slug', async () => {
+  window.featureFlags = { TIME_RANGE_LIMITS: true };
+  const clientGetSpy = jest
+    .spyOn(SupersetClient, 'get')
+    .mockResolvedValue({ json: { result: {} } } as never);
+
+  renderPage('my-slug');
+
+  await waitFor(() => expect(limitsGets(clientGetSpy)).toHaveLength(1));
+  expect(limitsGets(clientGetSpy)[0][0]).toEqual({
+    endpoint: '/api/v1/dashboard/1/time_range_limits/',
+    timeout: 10000,
+    fetchRetryOptions: { retries: 0 },
+  });
+  window.featureFlags = {};
+});
+
+test('time range limits flag off: no policy GET', async () => {
+  window.featureFlags = {};
+  const clientGetSpy = jest.spyOn(SupersetClient, 'get');
+
+  renderPage('1');
+
+  await waitFor(() => {
+    expect(screen.queryByText('loading')).not.toBeInTheDocument();
+  });
+  expect(limitsGets(clientGetSpy)).toHaveLength(0);
+});
 
 const SAVED_USER_ID = 5;
 const countryFilterConfig = {
@@ -1282,11 +1862,14 @@ const savedFilterValue = () => {
   return raw ? JSON.parse(raw).dataMask : null;
 };
 
-const renderPersistingDashboard = ({ guest = false } = {}) => {
+const renderPersistingDashboard = ({
+  guest = false,
+  filters = [countryFilterConfig] as object[],
+} = {}) => {
   mockUseDashboard.mockReturnValue({
     result: {
       ...mockDashboard,
-      metadata: { native_filter_configuration: [countryFilterConfig] },
+      metadata: { native_filter_configuration: filters },
     },
     error: null,
   });
@@ -1365,6 +1948,72 @@ test('URL filters (?f=) skip saved selections instead of merging with them', asy
 
   await waitForHydration();
   expect(hydratedDataMask()[savedCountryMask.id]).toBeUndefined();
+});
+
+// Removing a URL Filters chip rebuilds the remaining filters from the URL, so
+// the URL has to carry the column name the routed clause was applied with.
+test('URL filters routed past a native filter are rewritten with its column name', async () => {
+  window.history.replaceState({}, '', '/?f=(NOT:(Country:USA))');
+  renderPersistingDashboard();
+
+  await waitForHydration();
+  expect(
+    hydratedDataMask()[RISON_UNMATCHED_DATAMASK_ID].extraFormData.filters,
+  ).toEqual([{ col: 'country', op: '!=', val: 'USA' }]);
+  expect(new URLSearchParams(window.location.search).get('f')).toBe(
+    '(NOT:(country:USA))',
+  );
+});
+
+const routedCountryClauses = [
+  { subject: 'country', operator: '!=', comparator: 'USA' },
+  { subject: 'country', operator: '!=', comparator: 'Canada' },
+];
+
+const urlClauses = () =>
+  parseRisonFilters(new URLSearchParams(window.location.search).get('f') ?? '');
+
+// Two routed clauses on one column both apply under the native column name, so
+// both are written back to the URL with that spelling.
+test('URL filters keep every routed clause on one column when rewritten', async () => {
+  window.history.replaceState({}, '', '/?f=(NOT:(Country:USA,country:Canada))');
+  renderPersistingDashboard();
+
+  await waitForHydration();
+  expect(
+    hydratedDataMask()[RISON_UNMATCHED_DATAMASK_ID].extraFormData.filters,
+  ).toHaveLength(2);
+  expect(urlClauses()).toHaveLength(2);
+  expect(urlClauses()).toEqual(expect.arrayContaining(routedCountryClauses));
+});
+
+// Both spellings become the native column name, which makes the clauses equal.
+test('URL filters that become the same clause are written to the URL once', async () => {
+  window.history.replaceState({}, '', '/?f=(NOT:(Country:USA,country:USA))');
+  renderPersistingDashboard();
+
+  await waitForHydration();
+  expect(urlClauses()).toEqual([
+    { subject: 'country', operator: '!=', comparator: 'USA' },
+  ]);
+});
+
+// With a clause injected into a native filter, the injected clause leaves the
+// URL and the routed clauses on the same column stay.
+test('URL filters keep routed clauses when a clause was injected', async () => {
+  window.history.replaceState(
+    {},
+    '',
+    '/?f=(Country:FR,NOT:(Country:USA,country:Canada))',
+  );
+  renderPersistingDashboard();
+
+  await waitForHydration();
+  expect(hydratedDataMask()[countryFilterConfig.id].filterState.value).toEqual([
+    'FR',
+  ]);
+  expect(urlClauses()).toHaveLength(2);
+  expect(urlClauses()).toEqual(expect.arrayContaining(routedCountryClauses));
 });
 
 test('does not save the loaded selections until the viewer changes a filter', async () => {
@@ -1460,4 +2109,166 @@ test('a version preview never saves its filters, even after it closes', async ()
       value: ['US'],
     });
   });
+});
+
+const timeFilterConfig = {
+  id: 'NATIVE_FILTER-time',
+  type: 'NATIVE_FILTER',
+  name: 'Time range',
+  filterType: 'filter_time',
+  targets: [{}],
+  defaultDataMask: {
+    filterState: { value: 'Last year' },
+    extraFormData: { time_range: 'Last year' },
+  },
+};
+const timeMask = (value: string) => ({
+  id: timeFilterConfig.id,
+  filterState: { value },
+  extraFormData: { time_range: value },
+});
+const hydratedLinkTimeFilters = () =>
+  (hydrateDashboard as jest.Mock).mock.calls.at(-1)[0].linkTimeFilters;
+const withTimeFilter = { filters: [timeFilterConfig, countryFilterConfig] };
+const withUrlParam = (name: string, value: unknown) =>
+  mockGetUrlParam.mockImplementation((param: { name: string }) =>
+    param.name === name ? value : null,
+  );
+
+test("the app's own filter key holding the Time Range filter's default names no link", async () => {
+  mockFetchFilterValue.mockResolvedValue({
+    [timeFilterConfig.id]: timeMask('Last year'),
+    [liveCountryMask.id]: liveCountryMask,
+  });
+  withUrlParam('native_filters_key', 'abc123');
+  renderPersistingDashboard(withTimeFilter);
+
+  await waitForHydration();
+  expect(hydratedLinkTimeFilters()).toEqual({});
+});
+
+test.each([
+  ['native_filters_key', 'abc123'],
+  ['permalink_key', 'perma'],
+])(
+  'a %s that sets the Time Range filter away from its default names it',
+  async (name, key) => {
+    const linkMask = { [timeFilterConfig.id]: timeMask('Last week') };
+    mockFetchFilterValue.mockResolvedValue(linkMask);
+    mockFetchPermalinkValue.mockResolvedValue({
+      state: { dataMask: linkMask },
+    });
+    withUrlParam(name, key);
+    renderPersistingDashboard(withTimeFilter);
+
+    await waitForHydration();
+    expect(hydratedLinkTimeFilters()).toEqual({
+      [timeFilterConfig.id]: 'Last week',
+    });
+  },
+);
+
+test('URL native_filters that set the Time Range filter name it', async () => {
+  withUrlParam('native_filters', {
+    [timeFilterConfig.id]: timeMask('Last week'),
+  });
+  renderPersistingDashboard(withTimeFilter);
+
+  await waitForHydration();
+  expect(hydratedLinkTimeFilters()).toEqual({
+    [timeFilterConfig.id]: 'Last week',
+  });
+});
+
+test('a Rison link that sets only another filter names no Time Range filter', async () => {
+  window.history.replaceState({}, '', '/?f=(country:US)');
+  renderPersistingDashboard(withTimeFilter);
+
+  await waitForHydration();
+  expect(hydratedDataMask()[liveCountryMask.id]).toBeDefined();
+  expect(hydratedLinkTimeFilters()).toEqual({});
+});
+
+test('a failed link names no Time Range filter; Try again names the one it sets', async () => {
+  mockFetchPermalinkValue
+    .mockRejectedValueOnce(new Error('network'))
+    .mockRejectedValueOnce(new Error('network'))
+    .mockResolvedValue({
+      state: { dataMask: { [timeFilterConfig.id]: timeMask('Last week') } },
+    });
+  withUrlParam('permalink_key', 'perma');
+  renderPersistingDashboard(withTimeFilter);
+
+  await screen.findByText(FAILED_BANNER);
+  expect(hydratedLinkTimeFilters()).toEqual({});
+  await userEvent.click(screen.getByRole('button', { name: 'Try again' }));
+
+  await waitFor(() =>
+    expect(hydratedLinkTimeFilters()).toEqual({
+      [timeFilterConfig.id]: 'Last week',
+    }),
+  );
+});
+
+const urlParamsOnlyPermalink = {
+  state: {
+    urlParams: [['native_filters', `(${timeFilterConfig.id}:'Last week')`]],
+  },
+};
+
+test.each([
+  ['on', { TIME_RANGE_LIMITS: true }],
+  ['off', {}],
+])(
+  'a permalink holding only URL params hydrates without filter state, limits flag %s',
+  async (_, flags) => {
+    window.featureFlags = flags;
+    jest
+      .spyOn(SupersetClient, 'get')
+      .mockResolvedValue({ json: { result: {} } } as never);
+    try {
+      mockFetchPermalinkValue.mockResolvedValue(urlParamsOnlyPermalink);
+      withUrlParam('permalink_key', 'perma');
+      renderPersistingDashboard(withTimeFilter);
+
+      await waitForHydration();
+      expect(hydratedDataMask()).toBeUndefined();
+      expect(hydratedLinkTimeFilters()).toEqual({});
+    } finally {
+      window.featureFlags = {};
+    }
+  },
+);
+
+test('Try again on a permalink holding only URL params hydrates it', async () => {
+  mockFetchPermalinkValue
+    .mockRejectedValueOnce(new Error('network'))
+    .mockRejectedValueOnce(new Error('network'))
+    .mockResolvedValue(urlParamsOnlyPermalink);
+  withUrlParam('permalink_key', 'perma');
+  renderPersistingDashboard(withTimeFilter);
+
+  await screen.findByText(FAILED_BANNER);
+  const hydrations = (hydrateDashboard as jest.Mock).mock.calls.length;
+  await userEvent.click(screen.getByRole('button', { name: 'Try again' }));
+
+  await waitFor(() =>
+    expect((hydrateDashboard as jest.Mock).mock.calls.length).toBe(
+      hydrations + 1,
+    ),
+  );
+  expect(hydratedDataMask()).toBeUndefined();
+  expect(hydratedLinkTimeFilters()).toEqual({});
+  expect(screen.queryByText(FAILED_BANNER)).not.toBeInTheDocument();
+});
+
+test('Rison filters apply over a permalink holding only URL params', async () => {
+  mockFetchPermalinkValue.mockResolvedValue(urlParamsOnlyPermalink);
+  withUrlParam('permalink_key', 'perma');
+  window.history.replaceState({}, '', '/?permalink_key=perma&f=(country:US)');
+  renderPersistingDashboard(withTimeFilter);
+
+  await waitForHydration();
+  expect(hydratedDataMask()[liveCountryMask.id]).toBeDefined();
+  expect(hydratedLinkTimeFilters()).toEqual({});
 });

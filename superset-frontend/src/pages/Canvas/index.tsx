@@ -29,13 +29,13 @@ import { css, styled } from '@apache-superset/core/theme';
 import type { ScopeKind } from 'src/core/canvas/types';
 import { FeatureFlag, isFeatureEnabled } from '@superset-ui/core';
 import {
-  Button,
   CertifiedBadge,
   EmptyState,
-  Icons,
   Loading,
+  Tag,
 } from '@superset-ui/core/components';
-import { chat, setActiveCanvas, useChat } from 'src/core';
+import type { MenuItem } from '@superset-ui/core/components/Menu';
+import { chat, setActiveCanvas, setWidgets, useChat } from 'src/core';
 import CrudThemeProvider from 'src/components/CrudThemeProvider';
 import injectCustomCss from 'src/dashboard/util/injectCustomCss';
 import { useApiV1Resource } from 'src/hooks/apiResources';
@@ -46,6 +46,8 @@ import {
   ScopeValues,
 } from 'src/features/canvas/CanvasGrid';
 import { CanvasMetadata } from 'src/features/canvas/types';
+import CanvasShareModal from 'src/features/canvas/CanvasShareModal';
+import { useToasts } from 'src/components/MessageToasts/withToasts';
 import { useCanvasDefinition } from 'src/features/canvas/useCanvasDefinition';
 import { useDraftToken } from 'src/features/canvas/useDraftToken';
 import { registerBuiltinRenderers } from 'src/features/canvas/builtinRenderers';
@@ -66,7 +68,7 @@ registerBuiltinRenderers();
 
 const Page = styled.div`
   ${({ theme }) => css`
-    padding: ${theme.sizeUnit * 4}px;
+    padding: ${theme.sizeUnit * 6}px;
     display: flex;
     flex-direction: column;
     gap: ${theme.sizeUnit * 4}px;
@@ -76,7 +78,7 @@ const Page = styled.div`
 const Header = styled.header`
   ${({ theme }) => css`
     display: flex;
-    align-items: flex-start;
+    align-items: center;
     justify-content: space-between;
     gap: ${theme.sizeUnit * 2}px;
   `}
@@ -95,8 +97,11 @@ const TitleRow = styled.div`
   ${({ theme }) => css`
     display: flex;
     align-items: center;
-    justify-content: space-between;
     gap: ${theme.sizeUnit * 2}px;
+
+    .ant-tag {
+      margin: 0;
+    }
   `}
 `;
 
@@ -104,9 +109,9 @@ const Title = styled.h1`
   ${({ theme }) => css`
     margin: 0;
     color: ${theme.colorTextHeading};
-    font-size: ${theme.fontSizeHeading3}px;
+    font-size: ${theme.fontSizeHeading4}px;
     font-weight: ${theme.fontWeightStrong};
-    line-height: ${theme.lineHeightHeading3};
+    line-height: ${theme.lineHeightHeading4};
   `}
 `;
 
@@ -179,6 +184,8 @@ function CanvasContent({ id }: { id: number }) {
     id,
   );
   const [historyOpen, setHistoryOpen] = useState(false);
+  const [shareOpen, setShareOpen] = useState(false);
+  const { addDangerToast, addSuccessToast } = useToasts();
   // The header's right-hand side, handed to the body so its toolbar lands on
   // the title row. State rather than a ref: the body renders into the node, so
   // it has to re-render once the node exists.
@@ -234,10 +241,27 @@ function CanvasContent({ id }: { id: number }) {
         }
       : undefined;
   const hasActive = active !== undefined;
+  // The canvas on screen is the live one or a version previewed in its place.
+  const isEmpty =
+    state.status === 'complete' &&
+    (history.preview?.rendered ?? state.result).definition.root.children
+      .length === 0;
   useEffect(() => {
     if (!hasActive) setActiveCanvas(undefined);
   }, [hasActive]);
-  useEffect(() => () => setActiveCanvas(undefined), [id]);
+  // The grid reports the widgets it draws but leaves them when it unmounts,
+  // as a version preview remounts it while the canvas stays open. So they go
+  // here: with the canvas, and while it draws no grid.
+  useEffect(() => {
+    if (!hasActive || isEmpty) setWidgets([]);
+  }, [hasActive, isEmpty]);
+  useEffect(
+    () => () => {
+      setActiveCanvas(undefined);
+      setWidgets([]);
+    },
+    [id],
+  );
 
   // Raised once the canvas is actually on screen -- both the metadata and the
   // definition have arrived -- rather than when the component first renders,
@@ -266,11 +290,11 @@ function CanvasContent({ id }: { id: number }) {
     return (
       <EmptyState
         size="large"
-        title={t('This draft is no longer available')}
+        title={t('These changes are no longer available')}
         description={t(
-          'It was published, discarded or expired, or it belongs to someone else.',
+          'They were saved, discarded or expired, or they belong to someone else.',
         )}
-        buttonText={t('Show the published canvas')}
+        buttonText={t('Show the saved canvas')}
         buttonAction={draft.clear}
       />
     );
@@ -287,13 +311,42 @@ function CanvasContent({ id }: { id: number }) {
 
   const { preview } = history;
   const shown = preview?.rendered ?? state.result;
-  const isEmpty = shown.definition.root.children.length === 0;
   const restore = async (versionUuid: string) => {
     const result = await history.restore(versionUuid);
     await reload();
     return result;
   };
   const certifiedBy = metadata.result?.certified_by;
+  const editing =
+    Boolean(draft.token) &&
+    !(state.draftToken === draft.token && state.refreshFailed === 'gone');
+  const menuItems: MenuItem[] = [
+    ...(history.versions
+      ? [
+          {
+            key: 'version-history',
+            label: (
+              <span data-test="canvas-version-history-button">
+                {t('Version history')}
+              </span>
+            ),
+            onClick: () => setHistoryOpen(open => !open),
+          },
+        ]
+      : []),
+    // Sharing is editing who the canvas belongs to, so it is offered on the
+    // same terms as editing it. The toolbar only shows these while viewing,
+    // so it is out of the way of a draft.
+    ...(shown.canEdit
+      ? [
+          {
+            key: 'share',
+            label: <span data-test="canvas-share-button">{t('Share')}</span>,
+            onClick: () => setShareOpen(true),
+          },
+        ]
+      : []),
+  ];
   return (
     <CrudThemeProvider theme={metadata.result?.theme}>
       <Page data-test="canvas-page">
@@ -313,16 +366,10 @@ function CanvasContent({ id }: { id: number }) {
                 )}
                 {title}
               </Title>
-              {history.versions && (
-                <Button
-                  buttonStyle="tertiary"
-                  buttonSize="small"
-                  icon={<Icons.HistoryOutlined />}
-                  onClick={() => setHistoryOpen(open => !open)}
-                  data-test="canvas-version-history-button"
-                >
-                  {t('Version history')}
-                </Button>
+              {editing && (
+                <Tag color="processing" data-test="canvas-editing-tag">
+                  {t('Editing')}
+                </Tag>
               )}
             </TitleRow>
             {metadata.result?.description && (
@@ -331,6 +378,18 @@ function CanvasContent({ id }: { id: number }) {
           </Heading>
           <div ref={setToolbarSlot} />
         </Header>
+        {shareOpen && (
+          <CanvasShareModal
+            addDangerToast={addDangerToast}
+            addSuccessToast={addSuccessToast}
+            canvasId={id}
+            canvasTitle={title ?? ''}
+            editors={metadata.result?.editors}
+            viewers={metadata.result?.viewers}
+            onHide={() => setShareOpen(false)}
+            show
+          />
+        )}
         {preview && (
           <VersionPreviewBanner
             version={preview._version}
@@ -356,6 +415,7 @@ function CanvasContent({ id }: { id: number }) {
           onDraftClosed={draft.clear}
           isEmpty={isEmpty}
           toolbarSlot={toolbarSlot}
+          menuItems={menuItems}
           versionUuid={preview?._version.version_uuid}
           active={active}
         />

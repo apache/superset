@@ -20,10 +20,10 @@ import logging
 from datetime import datetime
 from typing import Any, Dict, List
 
-import dateutil.parser
 from sqlalchemy import or_, select
-from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.exc import NoSuchTableError, SQLAlchemyError
 from sqlalchemy.orm import joinedload, Query
+from sqlalchemy.sql.elements import ColumnElement
 
 from superset.connectors.sqla.models import (
     RLSFilterTables,
@@ -37,7 +37,6 @@ from superset.connectors.sqla.partition_mapping import (
     FEATURE_FLAG as PARTITION_FILTER_MAPPING_FLAG,
     follow_partition_column_renames,
 )
-from superset.constants import EPOCH_FORMATS
 from superset.daos.base import BaseDAO, ColumnOperator, ColumnOperatorEnum
 from superset.dashboards.dataset_references import (
     dashboard_dataset_ids,
@@ -48,7 +47,9 @@ from superset.models.core import Database
 from superset.models.dashboard import Dashboard
 from superset.models.slice import Slice
 from superset.sql.parse import SQLScript, Table
+from superset.utils.class_utils import _Unset
 from superset.utils.core import DatasourceType
+from superset.utils.dates import is_valid_python_date_format
 from superset.views.base import DatasourceFilter
 
 logger = logging.getLogger(__name__)
@@ -71,7 +72,23 @@ PARTITION_MAPPING_ATTRIBUTES = frozenset(
 DATASET_CUSTOM_FIELDS: dict[str, list[str]] = {
     "database_name": ["eq", "like", "ilike"],
     "editor": ["eq", "in"],
+    "certified": ["eq"],
 }
+
+
+def _certified_clause(c: ColumnOperator) -> ColumnElement[bool]:
+    """Predicate for the boolean certification flag.
+
+    Shares ``dataset_certified_clause`` with the REST dataset list so the two
+    surfaces cannot disagree on what "certified" means.
+    """
+    from superset.datasets.filters import dataset_certified_clause
+
+    if c.opr != "eq":
+        raise ValueError(f"certified only supports 'eq'; got '{c.opr}'")
+    if not isinstance(c.value, bool):
+        raise ValueError("certified requires a boolean value")
+    return dataset_certified_clause(c.value)
 
 
 class DatasetDAO(BaseDAO[SqlaTable]):
@@ -150,6 +167,8 @@ class DatasetDAO(BaseDAO[SqlaTable]):
                         SqlaTable.id.in_(editor_subq),  # type: ignore[attr-defined,unused-ignore]
                     )
                 )
+            elif c.col == "certified":
+                query = query.filter(_certified_clause(c))
             else:
                 remaining_operators.append(c)
 
@@ -264,6 +283,8 @@ class DatasetDAO(BaseDAO[SqlaTable]):
         try:
             database.get_table(table)
             return True
+        except NoSuchTableError:
+            return database.db_engine_spec.has_unreflected_view(database, table)
         except SQLAlchemyError as ex:  # pragma: no cover
             logger.warning("Got an error %s validating table: %s", str(ex), table)
             return False
@@ -489,15 +510,19 @@ class DatasetDAO(BaseDAO[SqlaTable]):
         return len(dataset_query) == 0
 
     @staticmethod
-    def validate_python_date_format(dt_format: str) -> bool:
-        if dt_format in EPOCH_FORMATS:
-            return True
-        try:
-            dt_str = datetime.now().strftime(dt_format)
-            dateutil.parser.isoparse(dt_str)
-            return True
-        except ValueError:
-            return False
+    def validate_python_date_format(
+        dt_format: str,
+        database: Database | None = None,
+        column_type: str | None = None,
+    ) -> bool:
+        """
+        Whether ``dt_format`` is a valid ``python_date_format``; with a
+        ``database``, also one its engine can filter on for a column of
+        ``column_type`` (see `is_valid_python_date_format`).
+        """
+        return is_valid_python_date_format(
+            dt_format, database.db_engine_spec if database else None, column_type
+        )
 
     @classmethod
     def update(
@@ -655,6 +680,9 @@ class DatasetDAO(BaseDAO[SqlaTable]):
                 item,
                 attributes.pop("columns"),
                 override_columns=bool(attributes.get("override_columns")),
+                # The children land before the scalars, so a repoint in this
+                # same update is not on `item` yet.
+                database=attributes.get("database"),
             )
             force_update = True
 
@@ -673,7 +701,11 @@ class DatasetDAO(BaseDAO[SqlaTable]):
 
     @classmethod
     def _validate_column_date_formats(
-        cls, property_columns: list[dict[str, Any]]
+        cls,
+        model: SqlaTable,
+        property_columns: list[dict[str, Any]],
+        database: Database,
+        override_columns: bool,
     ) -> None:
         for column in property_columns:
             if column.get("python_date_format") is None:
@@ -682,6 +714,13 @@ class DatasetDAO(BaseDAO[SqlaTable]):
                 raise ValueError(
                     "python_date_format is an invalid date/timestamp format."
                 )
+        if find_invalid_date_format_column(
+            model, property_columns, database, match_by_id=not override_columns
+        ):
+            raise ValueError(
+                "python_date_format is an invalid date/timestamp format for this "
+                "database."
+            )
 
     @staticmethod
     def clear_unmapped_partition_transforms(model: SqlaTable) -> None:
@@ -895,6 +934,7 @@ class DatasetDAO(BaseDAO[SqlaTable]):
         model: SqlaTable,
         property_columns: list[dict[str, Any]],
         override_columns: bool = False,
+        database: Database | None = None,
     ) -> set[str]:
         """
         Creates/updates and/or deletes a list of columns, based on a
@@ -912,8 +952,13 @@ class DatasetDAO(BaseDAO[SqlaTable]):
         can repair a dangling mapping *after* the dataset-level attributes land.
         Doing it here would read the persisted `partition_column`, which a
         request renaming that column has already replaced.
+
+        ``database`` is the one the dataset will be on, when the same update
+        moves it; date formats are checked against it. Defaults to the model's.
         """
-        cls._validate_column_date_formats(property_columns)
+        cls._validate_column_date_formats(
+            model, property_columns, database or model.database, override_columns
+        )
         if override_columns:
             return cls._override_columns(model, property_columns)
         return cls._upsert_columns(model, property_columns)
@@ -999,23 +1044,38 @@ class DatasetDAO(BaseDAO[SqlaTable]):
     @staticmethod
     def get_table_by_catalog_schema_and_name(
         database_id: int,
-        schema: str | None,
         table_name: str,
-        catalog: str | None = None,
+        schema: str | type[_Unset] | None = _Unset,
+        catalog: str | type[_Unset] | None = _Unset,
+        skip_base_filter: bool = False,
     ) -> SqlaTable | None:
-        # Filter by the full ``(database_id, catalog, schema, table_name)``
-        # uniqueness key so callers can disambiguate datasets that share a
-        # ``table_name`` across schemas or catalogs (#30377).
-        return (
-            db.session.query(SqlaTable)
-            .filter_by(
-                database_id=database_id,
-                catalog=catalog,
-                schema=schema,
-                table_name=table_name,
-            )
-            .one_or_none()
+        # Filter by ``database_id`` and ``table_name`` as well as any additional
+        # identification attributes provided (``catalog`` or ``schema``).
+        # The full identification tuple, using ``database_id`` with ``catalog``
+        # and ``schema``, can be used to disambiguate datasets sharing the same
+        # ``table_name`` (#30377), while partial criteria may match multiple
+        # datasets (#35662).
+        query = db.session.query(SqlaTable).filter(
+            SqlaTable.database_id == database_id,
+            SqlaTable.table_name == table_name,
         )
+        query = DatasetDAO._apply_base_filter(query, skip_base_filter)
+
+        if catalog is not _Unset:
+            query = query.filter(
+                SqlaTable.catalog.is_(None)
+                if catalog is None
+                else SqlaTable.catalog == catalog
+            )
+
+        if schema is not _Unset:
+            query = query.filter(
+                SqlaTable.schema.is_(None)
+                if schema is None
+                else SqlaTable.schema == schema
+            )
+
+        return query.one_or_none()
 
     @classmethod
     def get_filterable_columns_and_operators(cls) -> Dict[str, List[str]]:
@@ -1386,3 +1446,71 @@ class DatasetColumnDAO(BaseDAO[TableColumn]):
 
 class DatasetMetricDAO(BaseDAO[SqlMetric]):
     pass
+
+
+def find_invalid_date_format_column(
+    model: Any,
+    property_columns: list[dict[str, Any]],
+    database: Database,
+    include_stored: bool = False,
+    match_by_id: bool = True,
+) -> str | None:
+    """
+    The name of a column whose ``python_date_format`` ``database`` can't
+    filter on after this write, or ``None``.
+
+    A column in ``property_columns`` keeps the stored format or type it
+    omits, from the stored column it updates: matched by ``id``, ``uuid`` and
+    then name, or without ``id`` when ``match_by_id=False`` (how an override
+    write and an import match them). A column that sets neither is only
+    checked when the write moves the dataset to another database, so a stored
+    format saved before these checks doesn't block an update of another field.
+    With ``include_stored``, the stored columns the write leaves alone are
+    checked too, for an update that moves the dataset to another database.
+    """
+    columns = list(model.columns) if model is not None else []
+    stored_database = getattr(model, "database", None)
+    same_database = stored_database is not None and (
+        database is stored_database
+        or (database.id is not None and database.id == stored_database.id)
+    )
+    stored_by_id = {column.id: column for column in columns} if match_by_id else {}
+    stored_by_uuid = {str(column.uuid): column for column in columns if column.uuid}
+    stored_by_name = {column.column_name: column for column in columns}
+    touched: set[str] = set()
+    effective: list[tuple[str, str | None, str | None]] = []
+    for column in property_columns:
+        stored = (
+            stored_by_id.get(column.get("id"))
+            or stored_by_uuid.get(str(column.get("uuid")))
+            or stored_by_name.get(column.get("column_name"))
+        )
+        if stored is not None:
+            touched.add(stored.column_name)
+        if (
+            same_database
+            and "python_date_format" not in column
+            and "type" not in column
+        ):
+            continue
+        effective.append(
+            (
+                str(column.get("column_name") or getattr(stored, "column_name", "")),
+                column["python_date_format"]
+                if "python_date_format" in column
+                else getattr(stored, "python_date_format", None),
+                column["type"] if "type" in column else getattr(stored, "type", None),
+            )
+        )
+    if include_stored:
+        effective.extend(
+            (column.column_name, column.python_date_format, column.type)
+            for column in columns
+            if column.column_name not in touched
+        )
+    for name, dt_format, column_type in effective:
+        if dt_format and not DatasetDAO.validate_python_date_format(
+            dt_format, database, column_type
+        ):
+            return name
+    return None

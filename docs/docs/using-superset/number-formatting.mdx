@@ -32,6 +32,14 @@ When an axis format control's chart has **Comparison display** set to **Percenta
 
 You can also type a custom [D3 format string](https://github.com/d3/d3-format) directly into the control if none of the presets fit your needs.
 
+For **Big Number**, **Big Number with Trendline**, and **Big Number Period over Period**, a chart **Number format** other than the default `SMART_NUMBER` (Adaptive formatting) takes precedence over the D3 format saved on the dataset metric. When the chart format is left at `SMART_NUMBER`, unset, or cleared, the saved metric format is used if the metric has one. Currency selection and date formatting remain separate controls.
+
+In a **Pivot Table**, each metric uses the D3 format saved on its dataset metric (**Edit dataset**
+→ **Metrics** → **D3 format**), and the chart's **Value format** applies to metrics without one.
+Ad hoc metrics can't carry a format of their own, so to format two metrics differently in one
+pivot table, save them as dataset metrics with formats such as `,d` and `,.2f`. This is also the
+fix when large counts show in scientific notation.
+
 ## Built-in presets
 
 ### General
@@ -106,3 +114,40 @@ queries share the result-set loader: Decimal columns that fall back to strings
 (for example, Decimals mixed with floats) also use fixed-point notation, with
 non-finite Decimals converted to null. Other chart result serialization and
 chart number formatting are unchanged.
+
+## Canvas saved metric formats
+
+With the `CANVAS` feature flag enabled, newly created KPI tiles and numeric metric table cells
+inherit a saved metric's `d3format` and currency from the query's field metadata.
+They use the classic chart formatters, including currency-symbol spacing and
+locale positioning. Missing metadata, ad-hoc metrics and dimensions retain their
+existing neutral number formatting. `AUTO` does not look up currency codes in
+Canvas and falls back to a plain number.
+
+A KPI's positive `decimals` setting still overrides saved numeric precision.
+Any nonempty `prefix` or `suffix` suppresses the **whole** inherited format
+(number and currency), returning to the legacy compact/full-value defaults.
+This includes currency text such as USD/EUR/GBP and prevents duplicate dollar
+or percent units. Positive explicit `decimals` still applies. Null tiles retain their bare dash.
+A saved percent or scaled format uses the same units in the tile and its tooltip.
+
+ECharts inherits formats only for scalar metric `$bind` series (including the
+structured chart types), or record bindings with a scalar saved metric mapped to
+`value`. Default labels and tooltips use each metric's format;
+a value axis inherits only when all attached scalar series agree on the format
+and currency. Axis selection supports IDs and indices (an explicit index takes
+precedence), including category/time opposite axes. Mixed or unknown lineage stays neutral. Tuple, dataset and hierarchical record
+bindings do not infer metric lineage. Author formatter functions, `$template`
+helpers and native ECharts templates remain authoritative: no saved symbol is
+injected inside `${value}`, `{c} USD`, or other author templates.
+
+Widget schema version 3 enables inheritance for new instances. The chained props
+migrator preserves existing version 1/2 instances by writing the hidden
+compatibility field `inheritMetricFormats: false`. This state survives read
+upgrades and subsequent saves. Replacement writes preserve the flag when omitted;
+the agent-facing control schema hides it, and new widgets leave it unset.
+Upgrading or editing an unrelated property does
+not change the display. Explicit decimals, affixes and author templates retain
+their precedence. Row values and query order never change. This is a widget-props
+migration, not a database migration. External preview renderers must respect both
+field metadata and the compatibility field.

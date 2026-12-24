@@ -22,6 +22,7 @@ import {
 } from '@superset-ui/chart-controls';
 import {
   ComparisonType,
+  DatasourceType,
   QueryMode,
   TimeGranularity,
   VizType,
@@ -81,7 +82,7 @@ test.each(['country', 'metric_time', 'unknown'])(
       temporal_columns_lookup: initializeTemporalLookup(),
     };
     const original = structuredClone(form);
-    const query = buildQueryUncached(form).queries[0];
+    const [query] = buildQueryUncached(form).queries;
     if (column === 'country') {
       expect(query.extras).not.toHaveProperty('time_grain_sqla');
     } else {
@@ -511,3 +512,153 @@ test('percent_metrics recomputes its warning at render, from the current control
     ),
   ).toBe(true);
 });
+
+function findOrderByColsControl(): CustomControlItem {
+  const item = (config.controlPanelSections || [])
+    .flatMap(section => section?.controlSetRows || [])
+    .flat()
+    .find(
+      c =>
+        typeof c === 'object' &&
+        c !== null &&
+        'name' in c &&
+        (c as { name: string }).name === 'order_by_cols',
+    ) as CustomControlItem | undefined;
+  if (!item) {
+    throw new Error('order_by_cols control not found');
+  }
+  return item;
+}
+
+const semanticViewOrderingState = (controls: Record<string, unknown>) =>
+  ({
+    datasource: { type: DatasourceType.SemanticView, columns: [] },
+    controls,
+  }) as unknown as ControlPanelState;
+
+test("order_by_cols on a semantic view offers only the AG Grid Table's own Columns", () => {
+  const { mapStateToProps } = findOrderByColsControl().config;
+  const agGridControls = {
+    viz_type: { value: VizType.TableAgGrid },
+    all_columns: { value: ['state'] },
+  };
+
+  expect(
+    mapStateToProps?.(
+      semanticViewOrderingState(agGridControls),
+      {} as ControlState,
+    ).choices,
+  ).toEqual([
+    [JSON.stringify(['state', true]), expect.any(String)],
+    [JSON.stringify(['state', false]), expect.any(String)],
+  ]);
+  // A viz switch first passes the previous chart's controls.
+  expect(
+    mapStateToProps?.(
+      semanticViewOrderingState({ viz_type: { value: VizType.Bar } }),
+      {} as ControlState,
+    ).choices,
+  ).toBeUndefined();
+  expect(
+    mapStateToProps?.(
+      semanticViewOrderingState({
+        viz_type: { value: VizType.Table },
+        all_columns: { value: ['name'] },
+      }),
+      {} as ControlState,
+    ).choices,
+  ).toBeUndefined();
+});
+
+test('order_by_cols recomputes its choices at render, from the current controls', () => {
+  const { shouldMapStateToProps } = findOrderByColsControl().config;
+  expect(
+    shouldMapStateToProps?.(
+      {} as ControlPanelState,
+      {} as ControlPanelState,
+      {} as ControlState,
+    ),
+  ).toBe(true);
+});
+
+function aggControlErrors(
+  controlName: 'groupby' | 'metrics',
+  controls: Record<string, unknown>,
+): string[] | undefined {
+  const item = (config.controlPanelSections || [])
+    .flatMap(section => section?.controlSetRows || [])
+    .flat()
+    .find(
+      c =>
+        typeof c === 'object' &&
+        c !== null &&
+        'name' in c &&
+        c.name === controlName,
+    ) as
+    | {
+        override?: {
+          mapStateToProps?: (
+            state: ControlPanelState,
+            controlState: ControlState,
+          ) => { externalValidationErrors?: string[] };
+        };
+      }
+    | undefined;
+  const mapStateToProps = item?.override?.mapStateToProps;
+  if (!mapStateToProps) {
+    throw new Error(`Control "${controlName}" has no mapStateToProps`);
+  }
+  return mapStateToProps(
+    {
+      controls,
+      datasource: { columns: [], metrics: [] },
+      form_data: {},
+    } as unknown as ControlPanelState,
+    {
+      value: (controls[controlName] as ControlState)?.value,
+    } as ControlState,
+  ).externalValidationErrors;
+}
+
+const PERCENT_ONLY = {
+  query_mode: { value: QueryMode.Aggregate },
+  groupby: { value: [] },
+  metrics: { value: [] },
+  percent_metrics: { value: ['revenue'] },
+};
+
+test.each(['groupby', 'metrics'] as const)(
+  '%s accepts a chart whose only metrics are percentage metrics',
+  controlName => {
+    expect(aggControlErrors(controlName, PERCENT_ONLY)).toEqual([]);
+  },
+);
+
+test.each(['groupby', 'metrics'] as const)(
+  '%s still flags a chart with no group by, metrics or percentage metrics',
+  controlName => {
+    expect(
+      aggControlErrors(controlName, {
+        ...PERCENT_ONLY,
+        percent_metrics: { value: [] },
+      }),
+    ).toEqual(['Group By, Metrics or Percentage Metrics must have a value']);
+  },
+);
+
+test.each(['groupby', 'metrics'] as const)(
+  '%s re-validates when percentage metrics change',
+  controlName => {
+    const item = (config.controlPanelSections || [])
+      .flatMap(section => section?.controlSetRows || [])
+      .flat()
+      .find(
+        c =>
+          typeof c === 'object' &&
+          c !== null &&
+          'name' in c &&
+          c.name === controlName,
+      ) as { override?: { rerender?: string[] } } | undefined;
+    expect(item?.override?.rerender).toContain('percent_metrics');
+  },
+);

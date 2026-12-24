@@ -19,10 +19,17 @@
 import fetchMock from 'fetch-mock';
 import { GenericDataType } from '@apache-superset/core/common';
 import {
+  datasourceOf,
   fetchPlacementData,
   runtimeFilters,
+  formatTemporal,
   withTemporalValues,
 } from './chartData';
+
+afterEach(() => {
+  fetchMock.removeRoutes();
+  fetchMock.clearHistory();
+});
 
 test('sends the select filter values that have a selection', () => {
   expect(
@@ -57,6 +64,30 @@ test('drops filter values not yet bound to a dataset column', () => {
       { value: { datasetId: NaN, column: '', values: ['USA'] } },
     ]),
   ).toEqual([]);
+});
+
+test('sends semantic view filter values, and drops values without one source', () => {
+  expect(
+    runtimeFilters([
+      { value: { semanticViewId: 4, column: 'country', values: ['USA'] } },
+      {
+        value: {
+          datasetId: 13,
+          semanticViewId: 4,
+          column: 'country',
+          values: ['USA'],
+        },
+      },
+      { value: { column: 'country', values: ['USA'] } },
+    ]),
+  ).toEqual([{ semanticViewId: 4, column: 'country', values: ['USA'] }]);
+});
+
+test('names the source of a binding as Superset names datasources', () => {
+  expect(datasourceOf({ datasetId: 13 })).toBe('13__table');
+  expect(datasourceOf({ semanticViewId: 4 })).toBe('4__semantic_view');
+  expect(datasourceOf({})).toBeUndefined();
+  expect(datasourceOf(undefined)).toBeUndefined();
 });
 
 test('reads the placement data route, with the draft token in a header', async () => {
@@ -115,4 +146,96 @@ test('temporal columns read as dates, and nothing else changes', () => {
     { ds: '2024-01-31', at: '2024-01-31 09:30:00', n: 5 },
     { ds: null, at: '2024-02-01', n: 6 },
   ]);
+});
+
+test.each([
+  ['P1Y', Date.UTC(2024, 0, 1), '2024'],
+  ['P3M', Date.UTC(2024, 0, 1), '2024 Q1'],
+  ['P3M', Date.UTC(2024, 9, 1), '2024 Q4'],
+  ['P1M', Date.UTC(2024, 1, 1), '2024-02'],
+  ['P1W', Date.UTC(2024, 1, 5), '2024-02-05'],
+  ['P1D', Date.UTC(2024, 1, 5), '2024-02-05'],
+  ['PT1H', Date.UTC(2024, 1, 5, 13), '2024-02-05 13:00'],
+] as const)('a %s period reads as its grain: %s', (grain, value, label) => {
+  expect(formatTemporal(value, grain)).toBe(label);
+});
+
+test.each([
+  ['P1Y', Date.UTC(2023, 11, 31, 19), '2023-12-31 19:00:00'],
+  ['P3M', Date.UTC(2024, 2, 31, 19), '2024-03-31 19:00:00'],
+  ['P1M', Date.UTC(2024, 1, 29, 19), '2024-02-29 19:00:00'],
+  ['P1D', Date.UTC(2024, 1, 4, 19), '2024-02-04 19:00:00'],
+  ['PT1H', Date.UTC(2024, 1, 5, 13, 30), '2024-02-05 13:30:00'],
+] as const)(
+  'a %s value off its period start keeps its full timestamp',
+  (grain, value, label) => {
+    expect(formatTemporal(value, grain)).toBe(label);
+  },
+);
+
+test('only the grained column reads as its grain', () => {
+  expect(
+    withTemporalValues(
+      [{ month: Date.UTC(2024, 2, 1), at: Date.UTC(2024, 2, 1) }],
+      { month: GenericDataType.Temporal, at: GenericDataType.Temporal },
+      { column: 'month', grain: 'P1M' },
+    ),
+  ).toEqual([{ month: '2024-03', at: '2024-03-01' }]);
+});
+
+test.each([
+  undefined,
+  {},
+  {
+    amount: {
+      role: 'metric',
+      verbose_name: 'Amount',
+      d3format: ',.2f',
+      currency: { symbol: 'EUR', symbolPosition: 'suffix' },
+    },
+  },
+])(
+  'passes optional display metadata through without formatting values (%p)',
+  async fields => {
+    const endpoint = 'glob:*/api/v1/canvas/7/placement/metadata/data';
+    const rows = [
+      { amount: 10032628.85 },
+      { amount: 1200000 },
+      { amount: -1 },
+      { amount: 0 },
+      { amount: null },
+    ];
+    fetchMock.post(endpoint, {
+      result: {
+        datasets: [
+          {
+            inline_data: rows,
+            fields,
+            coltypes: { amount: GenericDataType.Numeric },
+          },
+        ],
+      },
+    });
+    const data = await fetchPlacementData({
+      canvasId: 7,
+      placementId: 'metadata',
+      filters: [],
+    });
+    expect(data.rows).toEqual(rows);
+    expect(data.fields).toEqual(fields);
+  },
+);
+
+test('keeps field metadata when the query returns no rows', async () => {
+  const fields = { region: { role: 'dimension', verbose_name: 'Region' } };
+  fetchMock.post('glob:*/api/v1/canvas/7/placement/empty/data', {
+    result: { datasets: [{ inline_data: [], fields }] },
+  });
+  const data = await fetchPlacementData({
+    canvasId: 7,
+    placementId: 'empty',
+    filters: [],
+  });
+  expect(data.fields).toEqual(fields);
+  expect(data.rows).toEqual([]);
 });

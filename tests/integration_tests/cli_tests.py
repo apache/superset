@@ -17,13 +17,14 @@
 
 import importlib
 import logging
-from pathlib import Path
+from collections.abc import Iterator
+from pathlib import Path, PurePosixPath
 from typing import Any
 from unittest import mock
 from zipfile import is_zipfile, ZipFile
 
 import pytest
-import yaml  # noqa: F401
+import yaml
 from flask import current_app, g
 from flask.ctx import AppContext
 from freezegun import freeze_time
@@ -35,6 +36,7 @@ import superset.cli.update
 import superset.utils.encrypt
 from superset import db
 from superset.models.dashboard import Dashboard
+from superset.utils import json
 from tests.integration_tests.fixtures.birth_names_dashboard import (
     load_birth_names_dashboard_with_slices,  # noqa: F401
     load_birth_names_data,  # noqa: F401
@@ -74,6 +76,173 @@ def test_export_dashboards_versioned_export(app_context, fs):
     assert Path("dashboard_export_20210101T000000.zip").exists()
 
     assert is_zipfile("dashboard_export_20210101T000000.zip")
+
+
+@pytest.fixture
+def restricted_export_assets(app_context: AppContext) -> Iterator[None]:
+    """
+    Dashboards and datasets of which "gamma" can only access some.
+
+    "gamma" has no ``all_datasource_access``, so the assets it edits are the only
+    ones it can see. It also edits three dashboards it can't fully export:
+
+    - "cli export mixed": it can't read the chart, which is on the hidden dataset.
+    - "cli export mixed dataset": it edits the chart, but can't read its dataset.
+    - "cli export mixed annotation": it can read the chart and its dataset, but the
+      chart's annotation source is the chart above.
+    """
+    from superset.connectors.sqla.models import SqlaTable
+    from superset.extensions import security_manager
+    from superset.models.slice import Slice
+    from superset.utils.database import get_example_database
+    from tests.integration_tests.base_tests import subjects_from_users
+
+    gamma = subjects_from_users([security_manager.find_user("gamma")])
+    database = get_example_database()
+    hidden_dataset = SqlaTable(table_name="cli_export_hidden", database=database)
+    visible_dataset = SqlaTable(
+        table_name="cli_export_visible", database=database, editors=gamma
+    )
+    datasets = [visible_dataset, hidden_dataset]
+    db.session.add_all(datasets)
+    db.session.commit()
+
+    hidden_chart = Slice(
+        slice_name="cli export hidden chart",
+        viz_type="table",
+        datasource_type="table",
+        datasource_id=hidden_dataset.id,
+        params="{}",
+    )
+    shared_chart = Slice(
+        slice_name="cli export shared chart",
+        viz_type="table",
+        datasource_type="table",
+        datasource_id=hidden_dataset.id,
+        params="{}",
+        editors=gamma,
+    )
+    db.session.add(shared_chart)
+    db.session.commit()
+    annotated_chart = Slice(
+        slice_name="cli export annotated chart",
+        viz_type="line",
+        datasource_type="table",
+        datasource_id=visible_dataset.id,
+        params=json.dumps(
+            {"annotation_layers": [{"sourceType": "line", "value": shared_chart.id}]}
+        ),
+        editors=gamma,
+    )
+    assets = [
+        Dashboard(dashboard_title="cli export visible", editors=gamma),
+        Dashboard(dashboard_title="cli export hidden"),
+        Dashboard(
+            dashboard_title="cli export mixed", editors=gamma, slices=[hidden_chart]
+        ),
+        Dashboard(
+            dashboard_title="cli export mixed dataset",
+            editors=gamma,
+            slices=[shared_chart],
+        ),
+        Dashboard(
+            dashboard_title="cli export mixed annotation",
+            editors=gamma,
+            slices=[annotated_chart],
+        ),
+        hidden_chart,
+        annotated_chart,
+        shared_chart,
+    ]
+    db.session.add_all(assets)
+    db.session.commit()
+
+    yield
+
+    for asset in [*assets, *datasets]:
+        db.session.delete(db.session.merge(asset))
+    db.session.commit()
+
+
+def _exported_values(zip_path: Path, folder: str, key: str) -> list[str]:
+    """Read ``key`` from every YAML file under ``folder`` in an export bundle."""
+    with ZipFile(zip_path) as bundle:
+        return [
+            yaml.safe_load(bundle.read(name))[key]
+            for name in bundle.namelist()
+            if PurePosixPath(name).parts[1:2] == (folder,)
+        ]
+
+
+def _counted(items: list[str], noun: str) -> str:
+    """Format a count the way the export commands print it."""
+    return f"1 {noun}" if len(items) == 1 else f"{len(items)} {noun}s"
+
+
+@pytest.mark.parametrize(
+    "command_name,folder,key,visible,hidden,noun",
+    [
+        (
+            "export_dashboards",
+            "dashboards",
+            "dashboard_title",
+            {"cli export visible"},
+            {
+                "cli export hidden",
+                "cli export mixed",
+                "cli export mixed dataset",
+                "cli export mixed annotation",
+            },
+            "dashboard",
+        ),
+        (
+            "export_datasources",
+            "datasets",
+            "table_name",
+            {"cli_export_visible"},
+            {"cli_export_hidden"},
+            "dataset",
+        ),
+    ],
+)
+@pytest.mark.usefixtures("restricted_export_assets")
+def test_export_only_includes_what_the_user_can_access(
+    tmp_path: Path,
+    command_name: str,
+    folder: str,
+    key: str,
+    visible: set[str],
+    hidden: set[str],
+    noun: str,
+) -> None:
+    """
+    The export contains the assets the ``--username`` user can access, no more.
+
+    A user who cannot access every dashboard or dataset still gets a successful
+    export of the ones they can, while the default "admin" user keeps getting all
+    of them. A dashboard the user can see but with a chart or dataset they can't
+    read is left out rather than failing the export. The command says how many assets it
+    exported and as which user.
+    """
+    command = getattr(superset.cli.importexport, command_name)
+    runner = current_app.test_cli_runner()
+
+    restricted_zip = tmp_path / "restricted.zip"
+    response = runner.invoke(command, ("-u", "gamma", "-f", str(restricted_zip)))
+
+    assert response.exit_code == 0, response.output
+    exported = _exported_values(restricted_zip, folder, key)
+    assert visible <= set(exported)
+    assert not hidden & set(exported)
+    assert f"Exported {_counted(exported, noun)} as gamma" in response.output
+
+    admin_zip = tmp_path / "admin.zip"
+    response = runner.invoke(command, ("-f", str(admin_zip)))
+
+    assert response.exit_code == 0, response.output
+    exported = _exported_values(admin_zip, folder, key)
+    assert visible | hidden <= set(exported)
+    assert f"Exported {_counted(exported, noun)} as admin" in response.output
 
 
 @mock.patch(
@@ -172,7 +341,27 @@ def test_import_dashboards_versioned_export(import_dashboards_command, app_conte
 
     assert response.exit_code == 0
     expected_contents = {"dashboards.json": '{"hello": "world"}'}
-    import_dashboards_command.assert_called_with(expected_contents, overwrite=True)
+    import_dashboards_command.assert_called_with(
+        expected_contents,
+        overwrite=True,
+        overwrite_all=False,
+        adjust_time_ranges=False,
+        ignore_unknown_fields=False,
+    )
+
+    response = runner.invoke(
+        superset.cli.importexport.import_dashboards,
+        ("-p", "dashboards.json", "-u", "admin", "--adjust-time-ranges"),
+    )
+
+    assert response.exit_code == 0
+    import_dashboards_command.assert_called_with(
+        expected_contents,
+        overwrite=True,
+        overwrite_all=False,
+        adjust_time_ranges=True,
+        ignore_unknown_fields=False,
+    )
 
     # write ZIP file
     with ZipFile("dashboards.zip", "w") as bundle:
@@ -187,7 +376,81 @@ def test_import_dashboards_versioned_export(import_dashboards_command, app_conte
 
     assert response.exit_code == 0
     expected_contents = {"dashboard.yaml": "hello: world"}
-    import_dashboards_command.assert_called_with(expected_contents, overwrite=True)
+    import_dashboards_command.assert_called_with(
+        expected_contents,
+        overwrite=True,
+        overwrite_all=False,
+        adjust_time_ranges=False,
+        ignore_unknown_fields=False,
+    )
+
+
+@mock.patch("superset.commands.dashboard.importers.dispatcher.ImportDashboardsCommand")
+def test_import_dashboards_ignore_unknown_fields(
+    import_dashboards_command, app_context, fs
+):
+    """
+    Test that --ignore-unknown-fields is passed through and skipped fields
+    are printed.
+    """
+    # pylint: disable=reimported, redefined-outer-name
+    import superset.cli.importexport  # noqa: F811
+
+    importlib.reload(superset.cli.importexport)
+    import_dashboards_command.return_value.warnings = ["databases/db.yaml: cluster"]
+
+    with open("dashboards.json", "w") as fp:
+        fp.write('{"hello": "world"}')
+
+    runner = current_app.test_cli_runner()
+    response = runner.invoke(
+        superset.cli.importexport.import_dashboards,
+        ("-p", "dashboards.json", "-u", "admin", "--ignore-unknown-fields"),
+    )
+
+    assert response.exit_code == 0
+    import_dashboards_command.assert_called_with(
+        {"dashboards.json": '{"hello": "world"}'},
+        overwrite=True,
+        overwrite_all=False,
+        adjust_time_ranges=False,
+        ignore_unknown_fields=True,
+    )
+    assert "databases/db.yaml: cluster" in response.output
+
+
+@mock.patch("superset.examples.utils.load_configs_from_directory")
+def test_import_directory_ignore_unknown_fields(
+    load_configs_mock: mock.MagicMock,
+    app_context: Any,
+    fs: Any,
+) -> None:
+    """
+    Test that import-directory passes --ignore-unknown-fields through and
+    prints the skipped fields.
+    """
+    # pylint: disable=reimported, redefined-outer-name
+    import superset.cli.importexport  # noqa: F811
+
+    importlib.reload(superset.cli.importexport)
+    load_configs_mock.return_value = ["databases/db.yaml: cluster"]
+
+    fs.create_dir("/assets")
+    fs.create_file("/assets/metadata.yaml", contents="version: 1.0.0\n")
+
+    runner = current_app.test_cli_runner()
+    with mock.patch.object(
+        superset.cli.importexport, "security_manager", new_callable=mock.MagicMock
+    ) as security_manager_mock:
+        security_manager_mock.find_user.return_value = mock.MagicMock()
+        response = runner.invoke(
+            superset.cli.importexport.import_directory,
+            ("/assets", "-u", "admin", "--ignore-unknown-fields"),
+        )
+
+    assert response.exit_code == 0
+    assert load_configs_mock.call_args.kwargs["ignore_unknown_fields"] is True
+    assert "databases/db.yaml: cluster" in response.output
 
 
 @mock.patch(
@@ -256,7 +519,9 @@ def test_import_datasets_versioned_export(import_datasets_command, app_context, 
 
     assert response.exit_code == 0
     expected_contents = {"datasets.yaml": "hello: world"}
-    import_datasets_command.assert_called_with(expected_contents, overwrite=True)
+    import_datasets_command.assert_called_with(
+        expected_contents, overwrite=True, ignore_unknown_fields=False
+    )
 
     # write ZIP file
     with ZipFile("datasets.zip", "w") as bundle:
@@ -270,7 +535,9 @@ def test_import_datasets_versioned_export(import_datasets_command, app_context, 
 
     assert response.exit_code == 0
     expected_contents = {"dataset.yaml": "hello: world"}
-    import_datasets_command.assert_called_with(expected_contents, overwrite=True)
+    import_datasets_command.assert_called_with(
+        expected_contents, overwrite=True, ignore_unknown_fields=False
+    )
 
 
 @mock.patch(
@@ -489,9 +756,10 @@ def test_import_directory(
 
     captured_user: list[Any] = []
 
-    def capture_g_user(**kwargs: Any) -> None:
+    def capture_g_user(**kwargs: Any) -> list[str]:
         """Capture g.user at call time to verify override_user is active."""
         captured_user.append(g.user)
+        return []
 
     load_configs_mock.side_effect = capture_g_user
 
@@ -515,6 +783,7 @@ def test_import_directory(
     assert str(call_kwargs.kwargs["root"]) == "/assets"
     assert call_kwargs.kwargs["overwrite"] is False
     assert call_kwargs.kwargs["force_data"] is False
+    assert call_kwargs.kwargs["ignore_unknown_fields"] is False
     assert captured_user[0] is fake_user
 
 

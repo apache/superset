@@ -15,8 +15,6 @@
 # specific language governing permissions and limitations
 # under the License.
 
-from typing import Optional
-
 from sqlalchemy import delete, select
 
 from superset.connectors.sqla.models import (
@@ -26,27 +24,9 @@ from superset.connectors.sqla.models import (
 )
 from superset.daos.base import BaseDAO
 from superset.extensions import db
-from superset.models.helpers import skip_visibility_filter
 
 
 class RLSDAO(BaseDAO[RowLevelSecurityFilter]):
-    @classmethod
-    def validate_uniqueness(cls, name: str, rule_id: Optional[int] = None) -> bool:
-        """
-        Validate that the RLS rule name is unique.
-
-        :param name: RLS rule name
-        :param rule_id: id of the rule being updated, excluded from the check so
-            that saving a rule without renaming it is not treated as a collision
-        :return: True if the name is unique, False otherwise
-        """
-        query = db.session.query(RowLevelSecurityFilter).filter(
-            RowLevelSecurityFilter.name == name
-        )
-        if rule_id is not None:
-            query = query.filter(RowLevelSecurityFilter.id != rule_id)
-        return not db.session.query(query.exists()).scalar()
-
     @staticmethod
     def find_tables(rule_ids: list[int]) -> list[SqlaTable]:
         """
@@ -58,13 +38,22 @@ class RLSDAO(BaseDAO[RowLevelSecurityFilter]):
         :param rule_ids: RLS rule ids
         :return: the referenced datasets
         """
+        from superset.models.helpers import (  # pylint: disable=import-outside-toplevel
+            skip_visibility_filter,
+        )
+
         referenced = select(RLSFilterTables.c.table_id).where(
             RLSFilterTables.c.rls_filter_id.in_(rule_ids)
         )
         with skip_visibility_filter(db.session, SqlaTable):
             return (
-                db.session.query(SqlaTable).filter(SqlaTable.id.in_(referenced)).all()
+                db.session.query(SqlaTable).filter(SqlaTable.id.in_(referenced)).all()  # type: ignore[attr-defined,unused-ignore]
             )
+
+    @staticmethod
+    def get_tables(rule: RowLevelSecurityFilter) -> list[SqlaTable]:
+        """Return every dataset bound to the rule, including archived ones."""
+        return RLSDAO.find_tables([rule.id])
 
     @classmethod
     def hard_delete(cls, items: list[RowLevelSecurityFilter]) -> None:

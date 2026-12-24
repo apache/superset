@@ -25,6 +25,12 @@ import pytest
 from pytest_mock import MockerFixture
 
 from superset.commands.sql_lab.export import SqlResultExportCommand
+from superset.db_engine_specs.exceptions import (
+    SupersetDBAPIOperationalError,
+    SupersetDBAPIProgrammingError,
+)
+from superset.errors import ErrorLevel, SupersetError, SupersetErrorType
+from superset.exceptions import SupersetErrorException
 from superset.sqllab.limiting_factor import LimitingFactor
 from superset.utils import csv
 from superset.utils.fetch_memory_cap import is_fetch_memory_cap_disabled
@@ -246,8 +252,7 @@ def test_csv_export_rejects_mutating_scripts_without_stored_results(
     query.limiting_factor = limiting_factor
     query.database.db_engine_spec.engine = "bigquery"
     command = SqlResultExportCommand("client_id")
-    mocker.patch.object(command, "validate")
-    command._query = query
+    mocker.patch.object(command, "_load_query", return_value=query)
 
     with pytest.raises(SupersetErrorException, match="modify data or schema") as exc:
         command.run()
@@ -322,8 +327,7 @@ def test_csv_export_never_reruns_bigquery_script_blocks(
     query.limiting_factor = limiting_factor
     query.database.db_engine_spec.engine = "bigquery"
     command = SqlResultExportCommand("client_id")
-    mocker.patch.object(command, "validate")
-    command._query = query
+    mocker.patch.object(command, "_load_query", return_value=query)
 
     if stored_results:
         assert command.run()["data"] == b"n\n1\n"
@@ -374,8 +378,7 @@ def test_csv_export_reruns_non_bigquery_metadata_and_kql_reads(
     query.database.db_engine_spec.engine = engine
     query.database.get_df.return_value = pd.DataFrame({"n": [1, 2]})
     command = SqlResultExportCommand("client_id")
-    mocker.patch.object(command, "validate")
-    command._query = query
+    mocker.patch.object(command, "_load_query", return_value=query)
 
     result = command.run()
 
@@ -414,8 +417,7 @@ def test_csv_export_bigquery_unparseable_script_uses_stored_rows(
     query.limiting_factor = LimitingFactor.MEMORY
     query.database.db_engine_spec.engine = "bigquery"
     command = SqlResultExportCommand("client_id")
-    mocker.patch.object(command, "validate")
-    command._query = query
+    mocker.patch.object(command, "_load_query", return_value=query)
 
     assert command.run()["data"] == b"n\n1\n"
     backend.get.assert_called_once_with("key")
@@ -425,7 +427,7 @@ def test_csv_export_bigquery_unparseable_script_uses_stored_rows(
 @pytest.mark.parametrize(
     "engine, sql",
     [
-        ("mssql", "BEGIN INSERT INTO log VALUES (1) END; SELECT n FROM t"),
+        ("mssql", "BEGIN SELECT n FROM log END; SELECT n FROM t"),
         ("mysql", "IF TRUE THEN INSERT INTO log VALUES (1); END IF; SELECT n FROM t"),
     ],
 )
@@ -448,7 +450,9 @@ def test_csv_export_never_reruns_opaque_blocks(
 
     script = SQLScript(sql, engine)
     assert script.has_unparseable_statement
-    assert not script.has_mutation()
+    # MySQL's trailing ``END IF`` parses as a keyword-only statement, which
+    # classifies as mutating; the T-SQL block has no detected mutation.
+    assert script.has_mutation() is (engine == "mysql")
     backend = mocker.patch(
         "superset.commands.sql_lab.export.results_backend", new_callable=MagicMock
     )
@@ -470,8 +474,7 @@ def test_csv_export_never_reruns_opaque_blocks(
     query.limiting_factor = limiting_factor
     query.database.db_engine_spec.engine = engine
     command = SqlResultExportCommand("client_id")
-    mocker.patch.object(command, "validate")
-    command._query = query
+    mocker.patch.object(command, "_load_query", return_value=query)
 
     if missing_results:
         with pytest.raises(
@@ -550,7 +553,8 @@ def test_csv_export_read_only_opaque_blocks_require_stored_results(
         if streaming
         else SqlResultExportCommand("client_id")
     )
-    command._query = query
+    if isinstance(command, StreamingSqlResultExportCommand):
+        command._query = query
 
     if missing_results:
         with pytest.raises(
@@ -611,3 +615,48 @@ def test_csv_export_preserves_rows_with_zero_query_limit(
 
     assert result["count"] == 4
     assert result["data"] == b"n\n1\n2\n3\n4\n"
+
+
+def test_csv_export_dbapi_programming_error_becomes_typed_4xx(
+    mocker: MockerFixture,
+) -> None:
+    """A rejected query on re-execution is a 400, not an unhandled 500."""
+    mocker.patch("superset.commands.sql_lab.export.results_backend", None)
+    query: MagicMock = MagicMock()
+    query.select_sql = "SELECT sequence(1, 1000000) FROM numbers"
+    query.database.get_df.side_effect = SupersetDBAPIProgrammingError(
+        "result of sequence function must not have more than 10000 entries"
+    )
+    query.database.db_engine_spec.extract_errors.return_value = [
+        SupersetError(
+            message="The query used a function (e.g. sequence()) that generated "
+            "more entries than the engine allows. Reduce the range or step size.",
+            error_type=SupersetErrorType.GENERIC_DB_ENGINE_ERROR,
+            level=ErrorLevel.ERROR,
+        )
+    ]
+    mock_db: MagicMock = mocker.patch("superset.commands.sql_lab.export.db")
+    query_result: MagicMock = mock_db.session.query.return_value.filter_by.return_value
+    query_result.one_or_none.return_value = query
+
+    with pytest.raises(SupersetErrorException) as excinfo:
+        SqlResultExportCommand("client_id").run()
+
+    assert excinfo.value.status == 400
+    assert excinfo.value.error.error_type == SupersetErrorType.GENERIC_DB_ENGINE_ERROR
+
+
+def test_csv_export_dbapi_operational_error_is_not_converted(
+    mocker: MockerFixture,
+) -> None:
+    """Operational failures are not client errors and keep propagating."""
+    mocker.patch("superset.commands.sql_lab.export.results_backend", None)
+    query: MagicMock = MagicMock()
+    query.select_sql = "SELECT 1"
+    query.database.get_df.side_effect = SupersetDBAPIOperationalError("down")
+    mock_db: MagicMock = mocker.patch("superset.commands.sql_lab.export.db")
+    query_result: MagicMock = mock_db.session.query.return_value.filter_by.return_value
+    query_result.one_or_none.return_value = query
+
+    with pytest.raises(SupersetDBAPIOperationalError):
+        SqlResultExportCommand("client_id").run()

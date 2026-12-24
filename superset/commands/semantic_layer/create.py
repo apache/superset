@@ -93,15 +93,23 @@ class CreateSemanticViewCommand(BaseCommand):
         )
     )
     def run(self) -> Model:
-        self.validate()
-        if isinstance(self._properties.get("configuration"), dict):
-            self._properties["configuration"] = json.dumps(
-                self._properties["configuration"]
-            )
-        return SemanticViewDAO.create(attributes=self._properties)
+        properties = self._validated_properties()
+        if isinstance(properties.get("configuration"), dict):
+            properties["configuration"] = json.dumps(properties["configuration"])
+        return SemanticViewDAO.create(attributes=properties)
 
     def validate(self) -> None:
-        layer_uuid: str = self._properties.get("semantic_layer_uuid", "")
+        self._validated_properties()
+
+    def _validated_properties(self) -> dict[str, Any]:
+        """
+        Return the semantic view attributes to persist.
+
+        The provider-prepared configuration is applied to a copy.
+        ``self._properties`` stays the submitted payload.
+        """
+        properties = dict(self._properties)
+        layer_uuid: str = properties.get("semantic_layer_uuid", "")
         layer = SemanticLayerDAO.find_by_uuid(layer_uuid)
         if not layer:
             raise SemanticLayerNotFoundError()
@@ -113,10 +121,8 @@ class CreateSemanticViewCommand(BaseCommand):
         if not current_user_can_modify_object(layer):
             raise SemanticViewForbiddenError()
 
-        name: str = self._properties.get("name", "")
-        raw_configuration: dict[str, Any] | str = (
-            self._properties.get("configuration") or {}
-        )
+        name: str = properties.get("name", "")
+        raw_configuration: dict[str, Any] | str = properties.get("configuration") or {}
         try:
             configuration: Any = (
                 json.loads(raw_configuration)
@@ -134,6 +140,9 @@ class CreateSemanticViewCommand(BaseCommand):
         # No lock yet: it would be held across the provider call.
         self._validate_uniqueness(name, layer_uuid, configuration, lock=False)
         try:
+            configuration = layer.implementation.prepare_view_configuration(
+                name, configuration
+            )
             view: SemanticViewABC | None = layer.implementation.get_semantic_view(
                 name, configuration
             )
@@ -158,10 +167,13 @@ class CreateSemanticViewCommand(BaseCommand):
                 )
             ) from None
 
+        properties["configuration"] = configuration
+
         # Check again after the lookup, this time locking the layer row until the
         # insert commits, so a concurrent create, rename or restore of the same
         # definition, or a layer delete, waits for this one.
         self._validate_uniqueness(name, layer_uuid, configuration)
+        return properties
 
     @staticmethod
     def _validate_uniqueness(

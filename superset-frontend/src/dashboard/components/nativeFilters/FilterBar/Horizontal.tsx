@@ -116,8 +116,9 @@ const HorizontalFilterBar: FC<HorizontalBarProps> = ({
   onPendingCustomizationDataMaskChange,
   clearAllTriggers,
   onClearAllComplete,
-  cascadeClearTriggers,
-  onCascadeClearComplete,
+  onRestoreDefaults,
+  cascadeReinitTriggers,
+  onCascadeReinitComplete,
 }) => {
   const dataMask = useSelector<RootState, DataMaskStateWithId>(
     state => state.dataMask,
@@ -214,7 +215,7 @@ const HorizontalFilterBar: FC<HorizontalBarProps> = ({
           <Loading position="inline-centered" size="s" muted />
         ) : (
           <>
-            <FilterBarSettings />
+            <FilterBarSettings onRestoreDefaults={onRestoreDefaults} />
             {!hasFilters && (
               <FilterBarEmptyStateContainer data-test="horizontal-filterbar-empty">
                 {t('No filters are currently added to this dashboard.')}
@@ -232,8 +233,8 @@ const HorizontalFilterBar: FC<HorizontalBarProps> = ({
                   chartCustomizationValues={chartCustomizationValues}
                   clearAllTriggers={clearAllTriggers}
                   onClearAllComplete={onClearAllComplete}
-                  cascadeClearTriggers={cascadeClearTriggers}
-                  onCascadeClearComplete={onCascadeClearComplete}
+                  cascadeReinitTriggers={cascadeReinitTriggers}
+                  onCascadeReinitComplete={onCascadeReinitComplete}
                 />
               </>
             )}

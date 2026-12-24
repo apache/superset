@@ -17,7 +17,7 @@
 from __future__ import annotations
 
 import sqlite3
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from copy import deepcopy
 from pathlib import Path
 from types import SimpleNamespace
@@ -30,9 +30,10 @@ from sqlalchemy import text
 from sqlalchemy.orm.session import Session
 
 from superset.canvas.data import PlacementData, query_context_payload, RuntimeFilter
+from superset.canvas.field_metadata import FieldMetadata
 from superset.connectors.sqla.models import SqlaTable, SqlMetric, TableColumn
 from superset.errors import ErrorLevel, SupersetError, SupersetErrorType
-from superset.exceptions import SupersetSecurityException
+from superset.exceptions import QueryObjectValidationError, SupersetSecurityException
 from superset.models.canvas import Canvas
 from superset.models.core import Database
 from superset.utils import json
@@ -115,6 +116,7 @@ def test_returns_rows_and_the_query_that_ran(
             "row_count": 1,
             "inline_data": [{"country": "FR", "count": 3}],
             "coltypes": {},
+            "fields": {},
             "query": "SELECT country ...",
             "language": "sql",
         }
@@ -123,6 +125,22 @@ def test_returns_rows_and_the_query_that_ran(
     assert binding == BINDING
     assert filters == [RuntimeFilter(datasetId=13, column="country", values=["FR"])]
     can_view_query.assert_any_call("can_view_query", "Dashboard")
+
+
+def test_runs_a_placement_bound_to_a_semantic_view(
+    client: Any,
+    full_api_access: None,
+    canvas: Any,
+    run_binding: MagicMock,
+    widget_types: FakeResolver,
+) -> None:
+    binding = {"semanticViewId": 4, "metrics": ["revenue"]}
+    widget_types.props["chart-1"] = {"dataBinding": binding}
+
+    response = client.post(URL.format("chart"), json={})
+
+    assert response.status_code == 200
+    assert run_binding.call_args.args[0] == binding
 
 
 def test_the_query_needs_view_query(
@@ -202,12 +220,26 @@ def test_without_dataset_access(
     assert client.post(URL.format("chart"), json={}).status_code == 403
 
 
+@pytest.mark.parametrize(
+    "runtime_filter",
+    [
+        pytest.param({"datasetId": 13, "column": "", "values": "FR"}, id="shape"),
+        pytest.param({"column": "country", "values": ["FR"]}, id="no-source"),
+        pytest.param(
+            {"datasetId": 13, "semanticViewId": 4, "column": "c", "values": ["FR"]},
+            id="two-sources",
+        ),
+    ],
+)
 def test_rejects_malformed_filters(
-    client: Any, full_api_access: None, canvas: Any, run_binding: MagicMock
+    client: Any,
+    full_api_access: None,
+    canvas: Any,
+    run_binding: MagicMock,
+    runtime_filter: dict[str, Any],
 ) -> None:
     response = client.post(
-        URL.format("chart"),
-        json={"runtime_filters": [{"datasetId": 13, "column": "", "values": "FR"}]},
+        URL.format("chart"), json={"runtime_filters": [runtime_filter]}
     )
 
     assert response.status_code == 400
@@ -390,6 +422,99 @@ def test_a_time_range_on_a_column_that_is_not_temporal_is_an_error(
     assert "temporal" in response.json["message"]
 
 
+@pytest.fixture
+def semantic_view_run(mocker: MockerFixture) -> tuple[MagicMock, MagicMock]:
+    """``run_binding`` against a semantic view, the pipeline mocked out: the
+    view has typed dimensions and no ``dttm_cols``."""
+    from superset.charts.schemas import ChartDataQueryContextSchema
+
+    datasource = SimpleNamespace(
+        type="semantic_view",
+        query_language=None,
+        columns=[
+            SimpleNamespace(column_name="country", is_dttm=False),
+            SimpleNamespace(column_name="order_date", is_dttm=True),
+        ],
+    )
+    load = mocker.patch.object(
+        ChartDataQueryContextSchema,
+        "load",
+        autospec=True,
+        return_value=SimpleNamespace(datasource=datasource),
+    )
+    command = mocker.patch(
+        "superset.commands.chart.data.get_data_command.ChartDataCommand"
+    )
+    command.return_value.run.return_value = {
+        "queries": [{"data": [], "query": "-- sql\nSELECT 1"}]
+    }
+    return load, command
+
+
+def test_a_query_without_a_time_range_reads_no_semantic_view_dimensions(
+    semantic_view_run: tuple[MagicMock, MagicMock], mocker: MockerFixture
+) -> None:
+    """Checking a range's column means asking the provider for the view's
+    dimensions; a query with no range skips that call."""
+    from superset.canvas.data import run_binding
+
+    load, _ = semantic_view_run
+    datasource = load.return_value.datasource
+    load.return_value = SimpleNamespace(
+        datasource=mocker.MagicMock(
+            spec=["type", "query_language", "columns"],
+            type=datasource.type,
+            query_language=None,
+        )
+    )
+    type(load.return_value.datasource).columns = mocker.PropertyMock(
+        side_effect=AssertionError("dimensions were discovered")
+    )
+
+    run_binding({"semanticViewId": 4, "metrics": ["revenue"]})
+
+
+def test_a_time_range_on_a_non_temporal_semantic_view_dimension_is_an_error(
+    semantic_view_run: tuple[MagicMock, MagicMock],
+) -> None:
+    from superset.canvas.data import run_binding
+
+    _, command = semantic_view_run
+    binding = {"semanticViewId": 4, "metrics": ["revenue"]}
+
+    with pytest.raises(QueryObjectValidationError) as refused:
+        run_binding(
+            binding,
+            [RuntimeFilter(semanticViewId=4, column="country", timeRange="Last month")],
+        )
+
+    assert "country" in str(refused.value)
+    assert "temporal" in str(refused.value)
+    assert "semantic view" in str(refused.value)
+    command.return_value.run.assert_not_called()
+
+    run_binding(
+        binding,
+        [RuntimeFilter(semanticViewId=4, column="order_date", timeRange="Last month")],
+    )
+
+    command.return_value.run.assert_called_once()
+
+
+def test_a_semantic_view_is_authorized_before_its_provider_is_asked(
+    semantic_view_run: tuple[MagicMock, MagicMock],
+) -> None:
+    from superset.canvas.data import run_binding
+
+    load, _ = semantic_view_run
+
+    run_binding({"semanticViewId": 4, "metrics": ["revenue"]})
+
+    schema = load.call_args.args[0]
+    assert schema.query_context_factory is not None
+    assert schema.query_context_factory._authorize_semantic_before_metadata is True
+
+
 def test_runtime_filters_narrow_only_the_bindings_dataset() -> None:
     payload = query_context_payload(
         BINDING,
@@ -484,6 +609,36 @@ def test_rejects_malformed_time_range_filters(
     run_binding.assert_not_called()
 
 
+def test_a_semantic_view_binding_queries_the_view() -> None:
+    payload = query_context_payload(
+        {
+            "semanticViewId": 4,
+            "semanticSelectionVersion": "v2",
+            "metrics": ["revenue"],
+            "dimensions": ["country"],
+        },
+        [
+            RuntimeFilter(semanticViewId=4, column="country", values=["FR"]),
+            # Same id, other kind of source: not this binding's.
+            RuntimeFilter(datasetId=4, column="country", values=["DE"]),
+        ],
+    )
+
+    assert payload["datasource"] == {"id": 4, "type": "semantic_view"}
+    query = payload["queries"][0]
+    assert query["filters"] == [{"col": "country", "op": "IN", "val": ["FR"]}]
+    assert query["extras"] == {"semantic_selection_version": "v2"}
+
+
+def test_a_dataset_binding_ignores_semantic_view_filters() -> None:
+    payload = query_context_payload(
+        BINDING, [RuntimeFilter(semanticViewId=13, column="country", values=["FR"])]
+    )
+
+    assert payload["datasource"] == {"id": 13, "type": "table"}
+    assert payload["queries"][0]["filters"] == []
+
+
 ADHOC_SUM = {
     "expressionType": "SIMPLE",
     "aggregate": "SUM",
@@ -538,11 +693,24 @@ def aggregate_table(session: Session, tmp_path: Path) -> SqlaTable:
             database_name="canvas_aggregates", sqlalchemy_uri=f"sqlite:///{path}"
         ),
         columns=[
-            TableColumn(column_name="category", type="TEXT", groupby=True),
+            TableColumn(
+                column_name="category",
+                type="TEXT",
+                groupby=True,
+                verbose_name="Category",
+            ),
             TableColumn(column_name="alternate_category", type="TEXT", groupby=True),
             TableColumn(column_name="amount", type="INTEGER"),
         ],
-        metrics=[SqlMetric(metric_name="total_amount", expression="SUM(amount)")],
+        metrics=[
+            SqlMetric(
+                metric_name="total_amount",
+                expression="SUM(amount)",
+                verbose_name="Total amount",
+                d3format=",.2f",
+                currency={"symbol": "EUR", "symbolPosition": "suffix"},
+            )
+        ],
         cache_timeout=-1,
     )
     session.add(table)
@@ -674,6 +842,18 @@ def test_preview_and_page_execute_the_same_aggregate_query(
     assert "error" not in preview
     assert image is None
     assert run.call_count == 2
+    expected_fields: dict[str, FieldMetadata] = {
+        "category": {"role": "dimension", "verbose_name": "Category"}
+    }
+    if isinstance(metric, str):
+        expected_fields["total_amount"] = {
+            "role": "metric",
+            "verbose_name": "Total amount",
+            "d3format": ",.2f",
+            "currency": {"symbol": "EUR", "symbolPosition": "suffix"},
+        }
+    assert preview["fields"] == page["fields"] == expected_fields
+    assert preview["coltypes"] == page["coltypes"]
     assert preview["sample_rows"] == page["inline_data"]
     assert preview["row_count"] == page["row_count"] <= 5
     assert preview["columns"] == ["category", "total_amount"]
@@ -758,6 +938,9 @@ def test_replaced_draft_dimension_queries_effective_widget_props(
         {"alternate_category": f"group_{category}", "total_amount": amount}
         for category, amount in [("B", 100), ("F", 90), ("D", 70), ("G", 60), ("A", 40)]
     ]
+    assert page["fields"] == preview["fields"]
+    assert "category" not in page["fields"]
+    assert page["fields"]["alternate_category"] == {"role": "dimension"}
     assert page["inline_data"] == preview["sample_rows"] == expected
     assert page["query"] == preview["query"]
     assert published_state(session) == before
@@ -844,7 +1027,9 @@ def test_command_does_not_classify_definition_validation_failures(
         "query-shaped": QueryObjectValidationError("Invalid definition field"),
         "unexpected": RuntimeError("Definition resolution failed"),
     }[family]
-    mocker.patch.object(GetPlacementDataCommand, "validate", side_effect=error)
+    mocker.patch.object(
+        GetPlacementDataCommand, "_validated_binding", side_effect=error
+    )
     query = mocker.patch("superset.commands.canvas.placement_data.run_binding")
 
     with pytest.raises(type(error)) as exc_info:
@@ -865,9 +1050,10 @@ def test_command_query_failure_retains_classification_and_original_traceback(
     mocker.patch("superset.security_manager.is_guest_user", return_value=False)
     validated = False
 
-    def validate() -> None:
+    def validated_binding() -> dict[str, Any]:
         nonlocal validated
         validated = True
+        return {"datasetId": 1}
 
     error = SupersetParseError("SELECT broken", message="Repair the saved expression")
 
@@ -875,7 +1061,9 @@ def test_command_query_failure_retains_classification_and_original_traceback(
         assert validated
         raise error
 
-    mocker.patch.object(GetPlacementDataCommand, "validate", side_effect=validate)
+    mocker.patch.object(
+        GetPlacementDataCommand, "_validated_binding", side_effect=validated_binding
+    )
     mocker.patch(
         "superset.commands.canvas.placement_data.run_binding", side_effect=query
     )
@@ -888,3 +1076,256 @@ def test_command_query_failure_retains_classification_and_original_traceback(
     assert (
         exc_info.value.error.errors[0].error_type == SupersetErrorType.INVALID_SQL_ERROR
     )
+
+
+def test_a_semantic_view_while_semantic_layers_are_off_is_a_missing_source() -> None:
+    from superset.canvas.query_errors import canvas_query_error
+    from superset.semantic_layers.access import SemanticLayersDisabledError
+
+    error = canvas_query_error(SemanticLayersDisabledError())
+
+    assert (error.status, error.reason) == (404, "missing_datasource")
+
+
+def test_a_time_grain_groups_the_first_dimension_as_explores_x_axis() -> None:
+    payload = query_context_payload(
+        {
+            **BINDING,
+            "dimensions": ["order_date", "country"],
+            "timeGrain": "P1M",
+            "orderBy": [{"field": "order_date"}],
+        }
+    )
+
+    query = payload["queries"][0]
+    assert query["columns"] == [
+        {
+            "columnType": "BASE_AXIS",
+            "expressionType": "SQL",
+            "sqlExpression": "order_date",
+            "label": "order_date",
+            "isColumnReference": True,
+            "timeGrain": "P1M",
+        },
+        "country",
+    ]
+    # A sort by the label sorts by the truncated column.
+    assert query["orderby"] == [["order_date", True]]
+    assert query_context_payload(BINDING)["queries"][0]["columns"] == ["country"]
+
+
+def test_a_time_grain_without_a_sort_sorts_by_period() -> None:
+    payload = query_context_payload(
+        {**BINDING, "dimensions": ["order_date", "country"], "timeGrain": "P1M"}
+    )
+
+    assert payload["queries"][0]["orderby"] == [["order_date", True]]
+
+
+@pytest.fixture
+def sales_table(session: Session, tmp_path: Path) -> SqlaTable:
+    path = tmp_path / "canvas_sales.db"
+    with sqlite3.connect(path) as connection:
+        connection.execute(
+            "CREATE TABLE sales (sold_on DATETIME, region TEXT, amount INT)"
+        )
+        connection.executemany(
+            "INSERT INTO sales VALUES (?, ?, ?)",
+            [
+                ("2024-01-03 00:00:00", "east", 1),
+                ("2024-01-28 00:00:00", "east", 2),
+                ("2024-02-10 00:00:00", "west", 4),
+            ],
+        )
+    SqlaTable.metadata.create_all(session.get_bind())  # pylint: disable=no-member
+    table = SqlaTable(
+        table_name="sales",
+        database=Database(
+            database_name="canvas_sales", sqlalchemy_uri=f"sqlite:///{path}"
+        ),
+        columns=[
+            TableColumn(
+                column_name="sold_on",
+                type="DATETIME",
+                is_dttm=True,
+                verbose_name="Sold on",
+            ),
+            TableColumn(column_name="region", type="TEXT", groupby=True),
+            TableColumn(column_name="amount", type="INTEGER"),
+        ],
+        metrics=[SqlMetric(metric_name="total", expression="SUM(amount)")],
+        cache_timeout=-1,
+    )
+    session.add(table)
+    session.commit()
+    return table
+
+
+def test_a_monthly_grain_returns_one_row_per_month(
+    full_api_access: None, sales_table: SqlaTable
+) -> None:
+    from superset.canvas.data import run_binding
+
+    data = run_binding(
+        {
+            "datasetId": sales_table.id,
+            "metrics": ["total"],
+            "dimensions": ["sold_on"],
+            "timeGrain": "P1M",
+        }
+    )
+
+    assert [row["total"] for row in data.rows] == [3, 4]
+    assert len({row["sold_on"] for row in data.rows}) == 2
+    assert data.fields["sold_on"] == {"role": "dimension", "verbose_name": "Sold on"}
+    assert data.coltypes == {"sold_on": 2, "total": 0}
+
+
+def test_a_time_grain_on_a_column_that_is_not_temporal_is_an_error(
+    full_api_access: None, sales_table: SqlaTable
+) -> None:
+    from superset.canvas.data import run_binding
+    from superset.exceptions import QueryObjectValidationError
+
+    with pytest.raises(QueryObjectValidationError, match="region.*temporal"):
+        run_binding(
+            {
+                "datasetId": sales_table.id,
+                "metrics": ["total"],
+                "dimensions": ["region"],
+                "timeGrain": "P1M",
+            }
+        )
+
+
+def test_a_time_grain_the_database_lacks_is_an_error(
+    full_api_access: None, sales_table: SqlaTable, app: Any, mocker: MockerFixture
+) -> None:
+    from superset.canvas.data import run_binding
+    from superset.exceptions import QueryObjectValidationError
+
+    mocker.patch.dict(app.config, {"TIME_GRAIN_DENYLIST": ["P3M"]})
+    with pytest.raises(QueryObjectValidationError, match="no P3M time grain"):
+        run_binding(
+            {
+                "datasetId": sales_table.id,
+                "metrics": ["total"],
+                "dimensions": ["sold_on"],
+                "timeGrain": "P3M",
+            }
+        )
+
+
+@pytest.mark.parametrize("empty", [False, True])
+def test_real_query_metadata_tracks_dataset_edits_without_changing_values(
+    client: Any,
+    full_api_access: None,
+    aggregate_canvas: Canvas,
+    aggregate_table: SqlaTable,
+    session: Session,
+    can_view_query: MagicMock,
+    empty: bool,
+) -> None:
+    """Use real SQL, including no rows, without persisting display hints in props."""
+    widget = session.query(Widget).one()
+    if empty:
+        props = deepcopy(widget.props)
+        props["dataBinding"]["filters"] = [
+            {"column": "category", "op": "=", "value": "absent"}
+        ]
+        widget.props = props
+        session.commit()
+    stored_props = deepcopy(widget.props)
+    endpoint = f"/api/v1/canvas/{aggregate_canvas.id}/placement/amounts/data"
+    before = client.post(endpoint, json={}).json["result"]["datasets"][0]
+    metric = aggregate_table.metrics[0]
+    metric.verbose_name = "Updated amount"
+    metric.d3format = ".1f"
+    metric.currency = None
+    session.commit()
+    after = client.post(endpoint, json={}).json["result"]["datasets"][0]
+
+    assert before["fields"]["total_amount"]["currency"]["symbol"] == "EUR"
+    assert after["fields"]["total_amount"] == {
+        "role": "metric",
+        "verbose_name": "Updated amount",
+        "d3format": ".1f",
+    }
+    assert before["inline_data"] == after["inline_data"]
+    assert before["query"] == after["query"]
+    assert bool(after["inline_data"]) is not empty
+    assert widget.props == stored_props
+
+
+def test_cached_placement_keeps_metadata_without_extraction_sql(
+    client: Any,
+    full_api_access: None,
+    aggregate_canvas: Canvas,
+    aggregate_table: SqlaTable,
+    session: Session,
+    get_session: Callable[[], Session],
+    mocker: MockerFixture,
+) -> None:
+    """A fresh-session cache hit keeps display hints without SQL during extraction."""
+    from flask import current_app
+    from flask_caching import Cache
+    from sqlalchemy import event
+    from sqlalchemy.engine import Engine
+
+    from superset.canvas.field_metadata import bound_field_metadata
+    from superset.commands.chart.data.get_data_command import ChartDataCommand
+    from superset.common.utils.query_cache_manager import _cache, CacheRegion
+
+    cache = Cache(config={"CACHE_TYPE": "SimpleCache"})
+    cache.init_app(current_app)
+    mocker.patch.dict(_cache, {CacheRegion.DATA: cache})
+    aggregate_table.cache_timeout = 300
+    session.commit()
+    endpoint = f"/api/v1/canvas/{aggregate_canvas.id}/placement/amounts/data"
+    queries = mocker.spy(ChartDataCommand, "run")
+    warehouse_queries = mocker.spy(SqlaTable, "query")
+    extraction_statements: list[list[str]] = []
+
+    def counted_metadata(
+        datasource: object, binding: dict[str, Any], colnames: list[str]
+    ) -> dict[str, FieldMetadata]:
+        """Observe warehouse and metastore SQL only within metadata extraction."""
+        statements: list[str] = []
+
+        def record_sql(
+            _connection: Any,
+            _cursor: Any,
+            statement: str,
+            _parameters: Any,
+            _context: Any,
+            _executemany: bool,
+        ) -> None:
+            statements.append(statement)
+
+        event.listen(Engine, "before_cursor_execute", record_sql)
+        try:
+            return bound_field_metadata(datasource, binding, colnames)
+        finally:
+            event.remove(Engine, "before_cursor_execute", record_sql)
+            extraction_statements.append(statements)
+
+    mocker.patch(
+        "superset.canvas.data.bound_field_metadata", side_effect=counted_metadata
+    )
+    first = client.post(endpoint, json={})
+    assert first.status_code == 200
+    assert not queries.spy_return["queries"][0]["is_cached"]
+    session.close()
+    fresh = get_session()
+    assert fresh is not session
+    second = client.post(endpoint, json={})
+    assert second.status_code == 200
+    assert queries.spy_return["queries"][0]["is_cached"] is True
+    before = first.json["result"]["datasets"][0]
+    after = second.json["result"]["datasets"][0]
+    assert before["inline_data"] == after["inline_data"]
+    assert before["coltypes"] == after["coltypes"]
+    assert after["fields"] == before["fields"]
+    assert after["fields"]["total_amount"]["currency"]["symbol"] == "EUR"
+    assert warehouse_queries.call_count == 1
+    assert extraction_statements == [[], []]

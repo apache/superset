@@ -26,6 +26,7 @@ from jinja2.exceptions import TemplateError
 
 from superset import db, results_backend, results_backend_use_msgpack
 from superset.commands.base import BaseCommand
+from superset.db_engine_specs.exceptions import SupersetDBAPIProgrammingError
 from superset.errors import ErrorLevel, SupersetError, SupersetErrorType
 from superset.exceptions import SupersetErrorException, SupersetSecurityException
 from superset.models.sql_lab import Query
@@ -47,7 +48,6 @@ class SqlExportResult(TypedDict):
 
 class SqlResultExportCommand(BaseCommand):
     _client_id: str
-    _query: Query
 
     def __init__(
         self,
@@ -56,10 +56,14 @@ class SqlResultExportCommand(BaseCommand):
         self._client_id = client_id
 
     def validate(self) -> None:
-        self._query = (
+        self._load_query()
+
+    def _load_query(self) -> Query:
+        """Load the query and check that the caller can read its results."""
+        query = (
             db.session.query(Query).filter_by(client_id=self._client_id).one_or_none()
         )
-        if self._query is None:
+        if query is None:
             raise SupersetErrorException(
                 SupersetError(
                     message=__(
@@ -73,7 +77,7 @@ class SqlResultExportCommand(BaseCommand):
             )
 
         try:
-            self._query.raise_for_access()
+            query.raise_for_results_access()
         except SupersetSecurityException as ex:
             raise SupersetErrorException(
                 SupersetError(
@@ -92,8 +96,9 @@ class SqlResultExportCommand(BaseCommand):
                 ),
                 status=400,
             ) from ex
+        return query
 
-    def _should_rerun_memory_truncated_result(self) -> bool:
+    def _should_rerun_memory_truncated_result(self, query: Query) -> bool:
         """
         Whether to rerun the query instead of exporting its stored rows.
 
@@ -102,32 +107,30 @@ class SqlResultExportCommand(BaseCommand):
         opaque control-flow bodies on any engine, and BigQuery statements that
         cannot be fully parsed export only stored rows.
         """
-        if self._query.limiting_factor != LimitingFactor.MEMORY:
+        if query.limiting_factor != LimitingFactor.MEMORY:
             return False
-        sql = self._query.select_sql or self._query.executed_sql
-        return is_export_sql_read_only(sql, self._query.database.db_engine_spec.engine)
+        sql = query.select_sql or query.executed_sql
+        return is_export_sql_read_only(sql, query.database.db_engine_spec.engine)
 
     def run(
         self,
     ) -> SqlExportResult:
-        self.validate()
+        query = self._load_query()
         blob = None
         if (
             results_backend
-            and self._query.results_key
-            and not self._should_rerun_memory_truncated_result()
+            and query.results_key
+            and not self._should_rerun_memory_truncated_result(query)
         ):
-            logger.info(
-                "Fetching CSV from results backend [%s]", self._query.results_key
-            )
-            blob = results_backend.get(self._query.results_key)
+            logger.info("Fetching CSV from results backend [%s]", query.results_key)
+            blob = results_backend.get(query.results_key)
         if blob:
             logger.info("Decompressing")
             payload = utils.zlib_decompress(
                 blob, decode=not results_backend_use_msgpack
             )
             obj = _deserialize_results_payload(
-                payload, self._query, cast(bool, results_backend_use_msgpack)
+                payload, query, cast(bool, results_backend_use_msgpack)
             )
 
             df = pd.DataFrame(
@@ -138,34 +141,41 @@ class SqlResultExportCommand(BaseCommand):
 
             logger.info("Using pandas to convert to CSV")
         else:
-            sql = self._query.select_sql or self._query.executed_sql
-            validate_export_sql(sql, self._query.database.db_engine_spec.engine)
+            sql = query.select_sql or query.executed_sql
+            validate_export_sql(sql, query.database.db_engine_spec.engine)
             logger.info("Running a query to turn into CSV")
-            if self._query.select_sql:
-                sql = self._query.select_sql
+            if query.select_sql:
+                sql = query.select_sql
                 limit = None
             else:
-                sql = self._query.executed_sql
-                script = SQLScript(sql, self._query.database.db_engine_spec.engine)
+                sql = query.executed_sql
+                script = SQLScript(sql, query.database.db_engine_spec.engine)
                 # when a query has multiple statements only the last one returns data
                 limit = script.statements[-1].get_limit_value()
-            limit = get_export_row_limit(
-                limit, self._query.limit, self._query.limiting_factor
-            )
+            limit = get_export_row_limit(limit, query.limit, query.limiting_factor)
             # A download is not rendered, so skip engine memory caps.
-            with fetch_memory_cap_disabled():
-                df = self._query.database.get_df(
-                    sql,
-                    self._query.catalog,
-                    self._query.schema,
-                )[:limit]
+            try:
+                with fetch_memory_cap_disabled():
+                    df = query.database.get_df(
+                        sql,
+                        query.catalog,
+                        query.schema,
+                    )[:limit]
+            except SupersetDBAPIProgrammingError as ex:
+                # A rejected query is a user error; connection and operational
+                # failures keep their server-side status.
+                db_engine_spec = query.database.db_engine_spec
+                errors = db_engine_spec.extract_errors(
+                    ex, database_name=query.database.database_name
+                )
+                raise SupersetErrorException(errors[0], status=400) from ex
 
         # Manual encoding using the specified encoding (default to utf-8 if not set)
         csv_string = csv.df_to_escaped_csv(df, index=False, **app.config["CSV_EXPORT"])
         csv_data = csv_string.encode(app.config["CSV_EXPORT"].get("encoding", "utf-8"))
 
         return {
-            "query": self._query,
+            "query": query,
             "count": len(df.index),
             "data": csv_data,
         }

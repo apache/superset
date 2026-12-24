@@ -50,6 +50,8 @@ export interface EchartsProps {
   height: number;
   width: number;
   echartOptions: EChartsCoreOption;
+  /** Restore overlays after setOption. Cleanup runs before the next update or unmount. */
+  onOptionsApplied?: () => void | (() => void);
   eventHandlers?: EventHandlers;
   queryEventHandlers?: QueryEventHandlers;
   zrEventHandlers?: EventHandlers;
@@ -102,6 +104,12 @@ export type LegendFormData = {
   showLegend: boolean;
   legendSort: 'asc' | 'desc' | null;
   showSelectorLegend: boolean;
+};
+
+export type HighlightFormData = {
+  showHighlightLegend?: boolean;
+  highlightOpacity?: number;
+  highlightDeselectedSeries?: string[];
 };
 
 export type EventHandlers = Record<string, { (props: any): void }>;

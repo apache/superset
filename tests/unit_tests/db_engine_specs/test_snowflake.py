@@ -20,6 +20,7 @@
 import logging
 from contextvars import Context
 from datetime import datetime
+from types import SimpleNamespace
 from typing import Any, Optional, TYPE_CHECKING
 from unittest import mock
 
@@ -62,7 +63,9 @@ def catalog_connection_cache(
         engine = mocker.MagicMock()
         engine.url = uri
         engine.connect.return_value.__enter__.return_value.execute.side_effect = (
-            lambda statement: [(name,) for name in visible_catalogs[uri.username]]
+            lambda statement: [
+                SimpleNamespace(name=name) for name in visible_catalogs[uri.username]
+            ]
         )
         return engine
 
@@ -403,6 +406,62 @@ def test_extract_errors() -> None:
                     {
                         "code": 1030,
                         "message": "Issue 1030 - The query has a syntax error.",
+                    }
+                ],
+            },
+        )
+    ]
+
+    msg = (
+        "000666 (57014): 01c8e209-0002-8567-0002-2fc603f6a006: "
+        "Your account is suspended due to lack of payment method."
+    )
+    result = SnowflakeEngineSpec.extract_errors(Exception(msg))
+    assert result == [
+        SupersetError(
+            message=(
+                "This Snowflake account is suspended due to a lack of payment "
+                "method. Please contact your Snowflake account administrator."
+            ),
+            error_type=SupersetErrorType.CONNECTION_DATABASE_PERMISSIONS_ERROR,
+            level=ErrorLevel.ERROR,
+            extra={
+                "engine_name": "Snowflake",
+                "issue_codes": [
+                    {
+                        "code": 1017,
+                        "message": "Issue 1017 - User doesn't have the proper "
+                        "permissions.",
+                    }
+                ],
+            },
+        )
+    ]
+
+    msg = (
+        "390913 (08001): None: Failed to connect to DB: "
+        "example-account.snowflakecomputing.com:443. "
+        "Your free trial has ended and all of your virtual warehouses "
+        "have been suspended. Add billing information in the Snowflake "
+        "web UI to continue using the full set of Snowflake features."
+    )
+    result = SnowflakeEngineSpec.extract_errors(Exception(msg))
+    assert result == [
+        SupersetError(
+            message=(
+                "Your Snowflake trial has expired and your warehouses are "
+                "suspended. The Snowflake account owner needs to add billing "
+                "information in the Snowflake web UI to re-enable access."
+            ),
+            error_type=SupersetErrorType.CONNECTION_DATABASE_PERMISSIONS_ERROR,
+            level=ErrorLevel.ERROR,
+            extra={
+                "engine_name": "Snowflake",
+                "issue_codes": [
+                    {
+                        "code": 1017,
+                        "message": "Issue 1017 - User doesn't have the proper "
+                        "permissions.",
                     }
                 ],
             },
@@ -2093,3 +2152,129 @@ def test_unambiguous_catalog_does_not_need_listing(
         == catalog
     )
     listing.assert_not_called()
+
+
+# Plan shaped like the USING JSON example in
+# https://docs.snowflake.com/en/sql-reference/sql/explain
+SNOWFLAKE_EXPLAIN_JSON = """{
+  "GlobalStats": {
+    "partitionsTotal": 20,
+    "partitionsAssigned": 2,
+    "bytesAssigned": 1048576
+  },
+  "Operations": [[
+    {"id": 0, "operation": "Result", "expressions": ["Z1.ID"]},
+    {
+      "id": 1,
+      "parentOperators": [0],
+      "operation": "TableScan",
+      "objects": ["TESTDB.TEMPORARY_DOC_TEST.Z1"],
+      "expressions": ["ID"],
+      "partitionsAssigned": 2,
+      "partitionsTotal": 20,
+      "bytesAssigned": 1048576
+    }
+  ]]
+}"""
+
+
+def test_estimate_statement_cost() -> None:
+    from superset.db_engine_specs.snowflake import SnowflakeEngineSpec
+
+    cursor = mock.MagicMock()
+    cursor.fetchone.return_value = (SNOWFLAKE_EXPLAIN_JSON,)
+
+    result = SnowflakeEngineSpec.estimate_statement_cost(
+        mock.MagicMock(), "SELECT id FROM z1", cursor
+    )
+
+    cursor.execute.assert_called_once_with("EXPLAIN USING JSON SELECT id FROM z1")
+    assert result == {
+        "bytes_scanned": 1048576,
+        "partitions_scanned": 2,
+        "partitions_total": 20,
+    }
+
+
+@pytest.mark.parametrize(
+    "row", [('{"Operations": []}',), ('{"GlobalStats": null}',), ("[]",), None]
+)
+def test_estimate_statement_cost_without_global_stats(
+    row: tuple[str] | None,
+) -> None:
+    from superset.db_engine_specs.snowflake import SnowflakeEngineSpec
+
+    cursor = mock.MagicMock()
+    cursor.fetchone.return_value = row
+
+    assert SnowflakeEngineSpec.estimate_statement_cost(
+        mock.MagicMock(), "SELECT 1", cursor
+    ) == {
+        "bytes_scanned": None,
+        "partitions_scanned": None,
+        "partitions_total": None,
+    }
+
+
+def test_estimate_statement_cost_rejects_non_json() -> None:
+    from superset.db_engine_specs.snowflake import SnowflakeEngineSpec
+
+    cursor = mock.MagicMock()
+    cursor.fetchone.return_value = ("not json",)
+
+    with pytest.raises(json.JSONDecodeError):
+        SnowflakeEngineSpec.estimate_statement_cost(
+            mock.MagicMock(), "SELECT 1", cursor
+        )
+
+
+def test_query_cost_formatter() -> None:
+    from superset.db_engine_specs.snowflake import SnowflakeEngineSpec
+
+    assert SnowflakeEngineSpec.query_cost_formatter(
+        [
+            {
+                "bytes_scanned": 1048576,
+                "partitions_scanned": 2,
+                "partitions_total": 20,
+            },
+            {
+                "bytes_scanned": None,
+                "partitions_scanned": None,
+                "partitions_total": None,
+            },
+        ]
+    ) == [
+        {
+            "Bytes scanned": "1.0 MB",
+            "Partitions scanned": "2 of 20",
+        },
+        {
+            "Bytes scanned": "",
+            "Partitions scanned": "",
+        },
+    ]
+
+
+def test_get_allow_cost_estimate() -> None:
+    from superset.db_engine_specs.snowflake import SnowflakeEngineSpec
+
+    assert SnowflakeEngineSpec.get_allow_cost_estimate({}) is True
+
+
+def test_get_catalog_names_uses_show_databases() -> None:
+    """``SHOW DATABASES`` works without a current database on the session,
+    unlike ``information_schema.databases``."""
+    from superset.db_engine_specs.snowflake import SnowflakeEngineSpec
+
+    inspector = mock.MagicMock()
+    conn = inspector.engine.connect.return_value.__enter__.return_value
+    conn.execute.return_value = [
+        SimpleNamespace(name="ANALYTICS"),
+        SimpleNamespace(name="SALES"),
+    ]
+
+    result = SnowflakeEngineSpec.get_catalog_names(mock.MagicMock(), inspector)
+
+    assert result == {"ANALYTICS", "SALES"}
+    assert str(conn.execute.call_args[0][0]) == "SHOW DATABASES"

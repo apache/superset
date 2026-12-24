@@ -161,398 +161,388 @@ const renderWithProviders = (component: React.ReactElement) =>
     </Provider>,
   );
 
-describe('DeckMulti Autozoom Functionality', () => {
-  beforeEach(() => {
-    jest.clearAllMocks();
-    featuresByVizType = {};
-    mockFetchesFor(SUBSLICES);
+const resetMocksAndFetches = () => {
+  jest.clearAllMocks();
+  featuresByVizType = {};
+  mockFetchesFor(SUBSLICES);
+};
+
+test('DeckMulti Autozoom Functionality should NOT apply autozoom when autozoom is false', async () => {
+  resetMocksAndFetches();
+  const fitViewportSpy = jest.spyOn(fitViewportModule, 'default');
+  featuresByVizType = { deck_scatter: [{ position: [1, 1] }] };
+
+  const props = {
+    ...baseMockProps,
+    formData: { ...baseMockProps.formData, autozoom: false },
+  };
+
+  renderWithProviders(<DeckMulti {...props} />);
+
+  await waitFor(() => expect(SupersetClient.post).toHaveBeenCalled());
+  expect(fitViewportSpy).not.toHaveBeenCalled();
+
+  fitViewportSpy.mockRestore();
+});
+
+test('DeckMulti Autozoom Functionality should apply autozoom to points fetched from each layer when autozoom is true', async () => {
+  resetMocksAndFetches();
+  const fitViewportSpy = jest.spyOn(fitViewportModule, 'default');
+  fitViewportSpy.mockReturnValue({
+    longitude: -122.4,
+    latitude: 37.8,
+    zoom: 10,
   });
+  featuresByVizType = {
+    deck_scatter: [{ position: [1, 1] }, { position: [2, 2] }],
+    deck_polygon: [
+      {
+        polygon: [
+          [3, 3],
+          [4, 4],
+        ],
+      },
+    ],
+  };
 
-  test('should NOT apply autozoom when autozoom is false', async () => {
-    const fitViewportSpy = jest.spyOn(fitViewportModule, 'default');
-    featuresByVizType = { deck_scatter: [{ position: [1, 1] }] };
+  const props = {
+    ...baseMockProps,
+    formData: { ...baseMockProps.formData, autozoom: true },
+  };
 
-    const props = {
-      ...baseMockProps,
-      formData: { ...baseMockProps.formData, autozoom: false },
-    };
+  renderWithProviders(<DeckMulti {...props} />);
 
-    renderWithProviders(<DeckMulti {...props} />);
-
-    await waitFor(() => expect(SupersetClient.post).toHaveBeenCalled());
-    expect(fitViewportSpy).not.toHaveBeenCalled();
-
-    fitViewportSpy.mockRestore();
+  await waitFor(() => {
+    expect(fitViewportSpy).toHaveBeenCalledWith(
+      expect.objectContaining({ longitude: 0, latitude: 0, zoom: 1 }),
+      expect.objectContaining({
+        width: 800,
+        height: 600,
+        points: expect.any(Array),
+      }),
+    );
   });
+  // Points from both layers should have been collected by the time the
+  // second (or later) refit happens -- this exercises the async, per-layer
+  // accumulation added to fix the "autozoom dead in the v1 path" bug.
+  const callWithBothLayers = fitViewportSpy.mock.calls.find(
+    call => call[1].points.length >= 4,
+  );
+  expect(callWithBothLayers).toBeDefined();
 
-  test('should apply autozoom to points fetched from each layer when autozoom is true', async () => {
-    const fitViewportSpy = jest.spyOn(fitViewportModule, 'default');
-    fitViewportSpy.mockReturnValue({
-      longitude: -122.4,
-      latitude: 37.8,
-      zoom: 10,
-    });
-    featuresByVizType = {
-      deck_scatter: [{ position: [1, 1] }, { position: [2, 2] }],
-      deck_polygon: [
-        {
-          polygon: [
-            [3, 3],
-            [4, 4],
+  fitViewportSpy.mockRestore();
+});
+
+test('DeckMulti Autozoom Functionality should refit as each layer arrives, even when they resolve out of order', async () => {
+  resetMocksAndFetches();
+  const fitViewportSpy = jest.spyOn(fitViewportModule, 'default');
+  fitViewportSpy.mockReturnValue({ longitude: 0, latitude: 0, zoom: 8 });
+
+  // The polygon layer (slice 2) resolves before the scatter layer (slice 1),
+  // the opposite of deck_slices order -- accumulation must not assume
+  // layers arrive in request order.
+  let resolveScatter: (value: unknown) => void = () => {};
+  (SupersetClient.post as jest.Mock).mockImplementation(
+    ({ jsonPayload }: { jsonPayload: { form_data: { viz_type: string } } }) => {
+      if (jsonPayload.form_data.viz_type === 'deck_scatter') {
+        return new Promise(resolve => {
+          resolveScatter = resolve;
+        });
+      }
+      return Promise.resolve({
+        json: {
+          result: [
+            {
+              data: [
+                {
+                  polygon: [
+                    [3, 3],
+                    [4, 4],
+                  ],
+                },
+              ],
+            },
           ],
         },
-      ],
-    };
-
-    const props = {
-      ...baseMockProps,
-      formData: { ...baseMockProps.formData, autozoom: true },
-    };
-
-    renderWithProviders(<DeckMulti {...props} />);
-
-    await waitFor(() => {
-      expect(fitViewportSpy).toHaveBeenCalledWith(
-        expect.objectContaining({ longitude: 0, latitude: 0, zoom: 1 }),
-        expect.objectContaining({
-          width: 800,
-          height: 600,
-          points: expect.any(Array),
-        }),
-      );
-    });
-    // Points from both layers should have been collected by the time the
-    // second (or later) refit happens -- this exercises the async, per-layer
-    // accumulation added to fix the "autozoom dead in the v1 path" bug.
-    const callWithBothLayers = fitViewportSpy.mock.calls.find(
-      call => call[1].points.length >= 4,
-    );
-    expect(callWithBothLayers).toBeDefined();
-
-    fitViewportSpy.mockRestore();
-  });
-
-  test('should refit as each layer arrives, even when they resolve out of order', async () => {
-    const fitViewportSpy = jest.spyOn(fitViewportModule, 'default');
-    fitViewportSpy.mockReturnValue({ longitude: 0, latitude: 0, zoom: 8 });
-
-    // The polygon layer (slice 2) resolves before the scatter layer (slice 1),
-    // the opposite of deck_slices order -- accumulation must not assume
-    // layers arrive in request order.
-    let resolveScatter: (value: unknown) => void = () => {};
-    (SupersetClient.post as jest.Mock).mockImplementation(
-      ({
-        jsonPayload,
-      }: {
-        jsonPayload: { form_data: { viz_type: string } };
-      }) => {
-        if (jsonPayload.form_data.viz_type === 'deck_scatter') {
-          return new Promise(resolve => {
-            resolveScatter = resolve;
-          });
-        }
-        return Promise.resolve({
-          json: {
-            result: [
-              {
-                data: [
-                  {
-                    polygon: [
-                      [3, 3],
-                      [4, 4],
-                    ],
-                  },
-                ],
-              },
-            ],
-          },
-        });
-      },
-    );
-
-    renderWithProviders(
-      <DeckMulti
-        {...baseMockProps}
-        formData={{ ...baseMockProps.formData, autozoom: true }}
-      />,
-    );
-
-    // Only the polygon layer's points have arrived so far.
-    await waitFor(() => {
-      const call = fitViewportSpy.mock.calls.at(-1);
-      expect(call?.[1].points.length).toBe(2);
-    });
-
-    resolveScatter({
-      json: {
-        result: [{ data: [{ position: [1, 1] }, { position: [2, 2] }] }],
-      },
-    });
-
-    // Once the scatter layer resolves, its points are added to the same
-    // accumulator rather than replacing the polygon layer's.
-    await waitFor(() => {
-      const call = fitViewportSpy.mock.calls.at(-1);
-      expect(call?.[1].points.length).toBe(4);
-    });
-
-    fitViewportSpy.mockRestore();
-  });
-
-  test('should set zoom to 0 when the fitted zoom is negative', async () => {
-    const fitViewportSpy = jest.spyOn(fitViewportModule, 'default');
-    fitViewportSpy.mockReturnValue({ longitude: 0, latitude: 0, zoom: -5 });
-    featuresByVizType = { deck_scatter: [{ position: [1, 1] }] };
-
-    renderWithProviders(
-      <DeckMulti
-        {...baseMockProps}
-        formData={{ ...baseMockProps.formData, autozoom: true }}
-      />,
-    );
-
-    await waitFor(() => {
-      const container = screen.getByTestId('deckgl-container');
-      const viewportData = JSON.parse(
-        container.getAttribute('data-viewport') || '{}',
-      );
-      expect(viewportData.zoom).toBe(0);
-    });
-
-    fitViewportSpy.mockRestore();
-  });
-
-  test('should not refit when a layer resolves with no features', async () => {
-    const fitViewportSpy = jest.spyOn(fitViewportModule, 'default');
-
-    renderWithProviders(
-      <DeckMulti
-        {...baseMockProps}
-        formData={{ ...baseMockProps.formData, autozoom: true }}
-      />,
-    );
-
-    await waitFor(() => expect(SupersetClient.post).toHaveBeenCalledTimes(2));
-    expect(fitViewportSpy).not.toHaveBeenCalled();
-
-    fitViewportSpy.mockRestore();
-  });
-
-  test('should use the original viewport when autozoom is disabled', async () => {
-    const fitViewportSpy = jest.spyOn(fitViewportModule, 'default');
-    const originalViewport = { longitude: -100, latitude: 40, zoom: 5 };
-
-    renderWithProviders(
-      <DeckMulti
-        {...baseMockProps}
-        viewport={originalViewport}
-        formData={{ ...baseMockProps.formData, autozoom: false }}
-      />,
-    );
-
-    await waitFor(() => {
-      const container = screen.getByTestId('deckgl-container');
-      const viewportData = JSON.parse(
-        container.getAttribute('data-viewport') || '{}',
-      );
-      expect(viewportData).toMatchObject(originalViewport);
-    });
-    expect(fitViewportSpy).not.toHaveBeenCalled();
-
-    fitViewportSpy.mockRestore();
-  });
-
-  test('should apply autozoom when autozoom is undefined (backward compatibility)', async () => {
-    const fitViewportSpy = jest.spyOn(fitViewportModule, 'default');
-    fitViewportSpy.mockReturnValue({
-      longitude: -122.4,
-      latitude: 37.8,
-      zoom: 10,
-    });
-    featuresByVizType = { deck_scatter: [{ position: [1, 1] }] };
-
-    renderWithProviders(
-      <DeckMulti
-        {...baseMockProps}
-        formData={{ ...baseMockProps.formData, autozoom: undefined }}
-      />,
-    );
-
-    await waitFor(() => expect(fitViewportSpy).toHaveBeenCalled());
-
-    fitViewportSpy.mockRestore();
-  });
-});
-
-describe('DeckMulti stale-response guard', () => {
-  beforeEach(() => {
-    jest.clearAllMocks();
-    featuresByVizType = {};
-    mockFetchesFor(SUBSLICES);
-  });
-
-  test('ignores a layer response that resolves after deck_slices has already changed again', async () => {
-    let resolveSlice1Load: (value: unknown) => void = () => {};
-    let resolveSlice2Load: (value: unknown) => void = () => {};
-    (SupersetClient.post as jest.Mock)
-      .mockImplementationOnce(
-        () =>
-          new Promise(resolve => {
-            resolveSlice1Load = resolve;
-          }),
-      )
-      .mockImplementationOnce(
-        () =>
-          new Promise(resolve => {
-            resolveSlice2Load = resolve;
-          }),
-      )
-      .mockImplementation(() =>
-        Promise.resolve({ json: { result: [{ data: [] }] } }),
-      );
-
-    const { rerender } = renderWithProviders(<DeckMulti {...baseMockProps} />);
-
-    await waitFor(() => expect(SupersetClient.post).toHaveBeenCalledTimes(2));
-
-    // deck_slices changes to a single, different layer before the first
-    // load's requests resolve -- this starts a new generation.
-    rerender(
-      <Provider store={mockStore}>
-        <ThemeProvider theme={supersetTheme}>
-          <DeckMulti
-            {...baseMockProps}
-            formData={{ ...baseMockProps.formData, deck_slices: [2] }}
-          />
-        </ThemeProvider>
-      </Provider>,
-    );
-
-    await waitFor(() => expect(SupersetClient.post).toHaveBeenCalledTimes(3));
-
-    // The abandoned first-generation slice-1 and slice-2 responses now
-    // resolve. If they were not ignored, the container would show 2 layers
-    // (the stale slice 1 and 2) instead of just the current generation's 1.
-    resolveSlice1Load({ json: { result: [{ data: [] }] } });
-    resolveSlice2Load({ json: { result: [{ data: [] }] } });
-
-    await waitFor(() => {
-      expect(
-        screen
-          .getByTestId('deckgl-container')
-          .getAttribute('data-layers-count'),
-      ).toBe('1');
-    });
-  });
-});
-
-describe('DeckMulti Component Rendering', () => {
-  beforeEach(() => {
-    jest.clearAllMocks();
-    featuresByVizType = {};
-    mockFetchesFor(SUBSLICES);
-  });
-
-  test('should render DeckGLContainer', async () => {
-    renderWithProviders(<DeckMulti {...baseMockProps} />);
-
-    await waitFor(() => {
-      expect(screen.getByTestId('deckgl-container')).toBeInTheDocument();
-    });
-  });
-
-  test('should pass the base viewport through to DeckGLContainer', async () => {
-    renderWithProviders(<DeckMulti {...baseMockProps} />);
-
-    await waitFor(() => {
-      const container = screen.getByTestId('deckgl-container');
-      const viewportData = JSON.parse(
-        container.getAttribute('data-viewport') || '{}',
-      );
-
-      expect(viewportData).toMatchObject({
-        longitude: baseMockProps.viewport.longitude,
-        latitude: baseMockProps.viewport.latitude,
-        zoom: baseMockProps.viewport.zoom,
       });
-    });
+    },
+  );
+
+  renderWithProviders(
+    <DeckMulti
+      {...baseMockProps}
+      formData={{ ...baseMockProps.formData, autozoom: true }}
+    />,
+  );
+
+  // Only the polygon layer's points have arrived so far.
+  await waitFor(() => {
+    const call = fitViewportSpy.mock.calls.at(-1);
+    expect(call?.[1].points.length).toBe(2);
   });
 
-  test('should include dashboardId in child slice requests when present', async () => {
-    const props = {
-      ...baseMockProps,
-      formData: {
-        ...baseMockProps.formData,
-        dashboardId: 123, // Simulate embedded dashboard context
-      },
-    };
-
-    renderWithProviders(<DeckMulti {...props} />);
-
-    await waitFor(() => expect(SupersetClient.post).toHaveBeenCalled());
-
-    const { calls } = (SupersetClient.post as jest.Mock).mock;
-    calls.forEach(call => {
-      const formData = call[0].jsonPayload?.form_data || {};
-      expect(formData.dashboardId).toBe(123);
-    });
+  resolveScatter({
+    json: {
+      result: [{ data: [{ position: [1, 1] }, { position: [2, 2] }] }],
+    },
   });
 
-  test('should not include dashboardId when not present', async () => {
-    renderWithProviders(<DeckMulti {...baseMockProps} />);
-
-    await waitFor(() => expect(SupersetClient.post).toHaveBeenCalled());
-
-    const { calls } = (SupersetClient.post as jest.Mock).mock;
-    calls.forEach(call => {
-      const formData = call[0].jsonPayload?.form_data || {};
-      expect(formData.dashboardId).toBeUndefined();
-    });
+  // Once the scatter layer resolves, its points are added to the same
+  // accumulator rather than replacing the polygon layer's.
+  await waitFor(() => {
+    const call = fitViewportSpy.mock.calls.at(-1);
+    expect(call?.[1].points.length).toBe(4);
   });
 
-  test('should preserve dashboardId through filter updates', async () => {
-    const props = {
-      ...baseMockProps,
-      formData: {
-        ...baseMockProps.formData,
-        dashboardId: 456,
-        extra_filters: [{ col: 'test', op: 'IN' as const, val: ['value'] }],
-      },
-    };
+  fitViewportSpy.mockRestore();
+});
 
-    renderWithProviders(<DeckMulti {...props} />);
+test('DeckMulti Autozoom Functionality should set zoom to 0 when the fitted zoom is negative', async () => {
+  resetMocksAndFetches();
+  const fitViewportSpy = jest.spyOn(fitViewportModule, 'default');
+  fitViewportSpy.mockReturnValue({ longitude: 0, latitude: 0, zoom: -5 });
+  featuresByVizType = { deck_scatter: [{ position: [1, 1] }] };
 
-    await waitFor(() => expect(SupersetClient.post).toHaveBeenCalled());
+  renderWithProviders(
+    <DeckMulti
+      {...baseMockProps}
+      formData={{ ...baseMockProps.formData, autozoom: true }}
+    />,
+  );
 
-    const { calls } = (SupersetClient.post as jest.Mock).mock;
-    calls.forEach(call => {
-      const formData = call[0].jsonPayload?.form_data || {};
-      expect(formData.dashboardId).toBe(456);
-      expect(formData.extra_filters).toBeDefined();
-    });
+  await waitFor(() => {
+    const container = screen.getByTestId('deckgl-container');
+    const viewportData = JSON.parse(
+      container.getAttribute('data-viewport') || '{}',
+    );
+    expect(viewportData.zoom).toBe(0);
   });
 
-  test('should reload layers when deck_slices changes', async () => {
-    const { rerender } = renderWithProviders(<DeckMulti {...baseMockProps} />);
+  fitViewportSpy.mockRestore();
+});
 
-    await waitFor(() => {
-      expect(screen.getByTestId('deckgl-container')).toBeInTheDocument();
-    });
-    expect(SupersetClient.get).toHaveBeenCalledTimes(2);
+test('DeckMulti Autozoom Functionality should not refit when a layer resolves with no features', async () => {
+  resetMocksAndFetches();
+  const fitViewportSpy = jest.spyOn(fitViewportModule, 'default');
 
-    rerender(
-      <Provider store={mockStore}>
-        <ThemeProvider theme={supersetTheme}>
-          <DeckMulti
-            {...baseMockProps}
-            formData={{ ...baseMockProps.formData, deck_slices: [1, 2, 3] }}
-          />
-        </ThemeProvider>
-      </Provider>,
+  renderWithProviders(
+    <DeckMulti
+      {...baseMockProps}
+      formData={{ ...baseMockProps.formData, autozoom: true }}
+    />,
+  );
+
+  await waitFor(() => expect(SupersetClient.post).toHaveBeenCalledTimes(2));
+  expect(fitViewportSpy).not.toHaveBeenCalled();
+
+  fitViewportSpy.mockRestore();
+});
+
+test('DeckMulti Autozoom Functionality should use the original viewport when autozoom is disabled', async () => {
+  resetMocksAndFetches();
+  const fitViewportSpy = jest.spyOn(fitViewportModule, 'default');
+  const originalViewport = { longitude: -100, latitude: 40, zoom: 5 };
+
+  renderWithProviders(
+    <DeckMulti
+      {...baseMockProps}
+      viewport={originalViewport}
+      formData={{ ...baseMockProps.formData, autozoom: false }}
+    />,
+  );
+
+  await waitFor(() => {
+    const container = screen.getByTestId('deckgl-container');
+    const viewportData = JSON.parse(
+      container.getAttribute('data-viewport') || '{}',
+    );
+    expect(viewportData).toMatchObject(originalViewport);
+  });
+  expect(fitViewportSpy).not.toHaveBeenCalled();
+
+  fitViewportSpy.mockRestore();
+});
+
+test('DeckMulti Autozoom Functionality should apply autozoom when autozoom is undefined (backward compatibility)', async () => {
+  resetMocksAndFetches();
+  const fitViewportSpy = jest.spyOn(fitViewportModule, 'default');
+  fitViewportSpy.mockReturnValue({
+    longitude: -122.4,
+    latitude: 37.8,
+    zoom: 10,
+  });
+  featuresByVizType = { deck_scatter: [{ position: [1, 1] }] };
+
+  renderWithProviders(
+    <DeckMulti
+      {...baseMockProps}
+      formData={{ ...baseMockProps.formData, autozoom: undefined }}
+    />,
+  );
+
+  await waitFor(() => expect(fitViewportSpy).toHaveBeenCalled());
+
+  fitViewportSpy.mockRestore();
+});
+
+test('DeckMulti stale-response guard ignores a layer response that resolves after deck_slices has already changed again', async () => {
+  resetMocksAndFetches();
+  let resolveSlice1Load: (value: unknown) => void = () => {};
+  let resolveSlice2Load: (value: unknown) => void = () => {};
+  (SupersetClient.post as jest.Mock)
+    .mockImplementationOnce(
+      () =>
+        new Promise(resolve => {
+          resolveSlice1Load = resolve;
+        }),
+    )
+    .mockImplementationOnce(
+      () =>
+        new Promise(resolve => {
+          resolveSlice2Load = resolve;
+        }),
+    )
+    .mockImplementation(() =>
+      Promise.resolve({ json: { result: [{ data: [] }] } }),
     );
 
-    await waitFor(() => expect(SupersetClient.get).toHaveBeenCalledTimes(5));
+  const { rerender } = renderWithProviders(<DeckMulti {...baseMockProps} />);
+
+  await waitFor(() => expect(SupersetClient.post).toHaveBeenCalledTimes(2));
+
+  // deck_slices changes to a single, different layer before the first
+  // load's requests resolve -- this starts a new generation.
+  rerender(
+    <Provider store={mockStore}>
+      <ThemeProvider theme={supersetTheme}>
+        <DeckMulti
+          {...baseMockProps}
+          formData={{ ...baseMockProps.formData, deck_slices: [2] }}
+        />
+      </ThemeProvider>
+    </Provider>,
+  );
+
+  await waitFor(() => expect(SupersetClient.post).toHaveBeenCalledTimes(3));
+
+  // The abandoned first-generation slice-1 and slice-2 responses now
+  // resolve. If they were not ignored, the container would show 2 layers
+  // (the stale slice 1 and 2) instead of just the current generation's 1.
+  resolveSlice1Load({ json: { result: [{ data: [] }] } });
+  resolveSlice2Load({ json: { result: [{ data: [] }] } });
+
+  await waitFor(() => {
+    expect(
+      screen.getByTestId('deckgl-container').getAttribute('data-layers-count'),
+    ).toBe('1');
   });
+});
+
+test('DeckMulti Component Rendering should render DeckGLContainer', async () => {
+  resetMocksAndFetches();
+  renderWithProviders(<DeckMulti {...baseMockProps} />);
+
+  await waitFor(() => {
+    expect(screen.getByTestId('deckgl-container')).toBeInTheDocument();
+  });
+});
+
+test('DeckMulti Component Rendering should pass the base viewport through to DeckGLContainer', async () => {
+  resetMocksAndFetches();
+  renderWithProviders(<DeckMulti {...baseMockProps} />);
+
+  await waitFor(() => {
+    const container = screen.getByTestId('deckgl-container');
+    const viewportData = JSON.parse(
+      container.getAttribute('data-viewport') || '{}',
+    );
+
+    expect(viewportData).toMatchObject({
+      longitude: baseMockProps.viewport.longitude,
+      latitude: baseMockProps.viewport.latitude,
+      zoom: baseMockProps.viewport.zoom,
+    });
+  });
+});
+
+test('DeckMulti Component Rendering should include dashboardId in child slice requests when present', async () => {
+  resetMocksAndFetches();
+  const props = {
+    ...baseMockProps,
+    formData: {
+      ...baseMockProps.formData,
+      dashboardId: 123, // Simulate embedded dashboard context
+    },
+  };
+
+  renderWithProviders(<DeckMulti {...props} />);
+
+  await waitFor(() => expect(SupersetClient.post).toHaveBeenCalled());
+
+  const { calls } = (SupersetClient.post as jest.Mock).mock;
+  calls.forEach(call => {
+    const formData = call[0].jsonPayload?.form_data || {};
+    expect(formData.dashboardId).toBe(123);
+  });
+});
+
+test('DeckMulti Component Rendering should not include dashboardId when not present', async () => {
+  resetMocksAndFetches();
+  renderWithProviders(<DeckMulti {...baseMockProps} />);
+
+  await waitFor(() => expect(SupersetClient.post).toHaveBeenCalled());
+
+  const { calls } = (SupersetClient.post as jest.Mock).mock;
+  calls.forEach(call => {
+    const formData = call[0].jsonPayload?.form_data || {};
+    expect(formData.dashboardId).toBeUndefined();
+  });
+});
+
+test('DeckMulti Component Rendering should preserve dashboardId through filter updates', async () => {
+  resetMocksAndFetches();
+  const props = {
+    ...baseMockProps,
+    formData: {
+      ...baseMockProps.formData,
+      dashboardId: 456,
+      extra_filters: [{ col: 'test', op: 'IN' as const, val: ['value'] }],
+    },
+  };
+
+  renderWithProviders(<DeckMulti {...props} />);
+
+  await waitFor(() => expect(SupersetClient.post).toHaveBeenCalled());
+
+  const { calls } = (SupersetClient.post as jest.Mock).mock;
+  calls.forEach(call => {
+    const formData = call[0].jsonPayload?.form_data || {};
+    expect(formData.dashboardId).toBe(456);
+    expect(formData.extra_filters).toBeDefined();
+  });
+});
+
+test('DeckMulti Component Rendering should reload layers when deck_slices changes', async () => {
+  resetMocksAndFetches();
+  const { rerender } = renderWithProviders(<DeckMulti {...baseMockProps} />);
+
+  await waitFor(() => {
+    expect(screen.getByTestId('deckgl-container')).toBeInTheDocument();
+  });
+  expect(SupersetClient.get).toHaveBeenCalledTimes(2);
+
+  rerender(
+    <Provider store={mockStore}>
+      <ThemeProvider theme={supersetTheme}>
+        <DeckMulti
+          {...baseMockProps}
+          formData={{ ...baseMockProps.formData, deck_slices: [1, 2, 3] }}
+        />
+      </ThemeProvider>
+    </Provider>,
+  );
+
+  await waitFor(() => expect(SupersetClient.get).toHaveBeenCalledTimes(5));
 });
 
 test('includes parent_slice_id in child slice requests when parent has slice_id', async () => {

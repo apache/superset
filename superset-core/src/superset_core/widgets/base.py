@@ -56,6 +56,10 @@ from superset_core.widgets.enrichment import (
 
 logger = logging.getLogger(__name__)
 
+# Set in the Pydantic validation context while a form is being edited: see
+# ``Widget.get_control_schema``.
+PARTIAL_VALUES = "partial_values"
+
 # Upgrades stored props by one schema version.
 PropsMigrator = Callable[[dict[str, Any]], dict[str, Any]]
 
@@ -124,6 +128,19 @@ class Widget:
     migrators: ClassVar[Mapping[int, PropsMigrator]] = {}
     behavior: ClassVar[WidgetBehavior] = WidgetBehavior()
     ui: ClassVar[WidgetUi] = WidgetUi()
+
+    @classmethod
+    def content_rows(cls, props: dict[str, Any] | None, rows: int) -> int:
+        """
+        The rows of its parent's grid this container needs for ``rows`` rows
+        of its own content, chrome included: the canvas grows a container to
+        this and shrinks it back to this when content leaves. By default the
+        content's rows plus ``ui.chrome_rows``, and nothing for no content; a
+        container that lays its children out on rows of another height
+        overrides it, from its ``props``.
+        """
+        del props
+        return rows + cls.ui.chrome_rows if rows else 0
 
     @classmethod
     def validate_contract(cls) -> None:
@@ -198,7 +215,9 @@ class Widget:
         ``control_values`` alone, which hold the dimension *name*, not its
         values). Partial or invalid values during editing are tolerated and
         fall back to the base schema; enrichment errors propagate so the caller
-        can degrade gracefully.
+        can degrade gracefully. The values are validated with ``PARTIAL_VALUES``
+        set in the validation context, so a rule that would reject a form
+        mid-edit can stand down there and hold at ``validate_control_values``.
 
         Every ``x-dynamic`` field found in the built schema is enriched (if
         this widget has a registered enricher for its path, see ``enrichers``)
@@ -211,12 +230,18 @@ class Widget:
         With ``for_mcp=True``, paths declared in ``mcp_static_fields`` omit
         their enrichers and enumeration constraints. Other dynamic fields
         still enrich; unpopulated dynamic dropdowns omit empty enums so an
-        independently discovered value can satisfy the schema.
+        independently discovered value can satisfy the schema. A top-level
+        control whose field's ``json_schema_extra`` dict sets both
+        ``x-hidden`` and ``x-preserve-on-omit`` is left out: the host keeps its
+        saved value when a replacement write omits it. It needs a default,
+        which a widget an agent adds then takes.
         """
         parsed: BaseModel | None = None
         if control_values:
             try:
-                parsed = cls.controls_class.model_validate(control_values)
+                parsed = cls.controls_class.model_validate(
+                    control_values, context={PARTIAL_VALUES: True}
+                )
             except Exception:  # pylint: disable=broad-except
                 # Partial control values during editing are expected; fall back
                 # to the base schema.
@@ -243,6 +268,22 @@ class Widget:
                     field["description"] = (
                         f"{field.get('description', '')} {guidance}"
                     ).strip()
+            # Hidden controls are safe to leave out of agent writes only when
+            # replacement writes keep their saved value. The host reads that
+            # from the field's ``json_schema_extra`` dict, so this does too.
+            properties = schema.get("properties", {})
+            for name, control in cls.controls_class.model_fields.items():
+                extra = control.json_schema_extra
+                key = control.alias or name
+                if (
+                    isinstance(extra, dict)
+                    and extra.get("x-hidden")
+                    and extra.get("x-preserve-on-omit")
+                    and key in properties
+                ):
+                    del properties[key]
+                    if key in schema.get("required", []):
+                        schema["required"].remove(key)
         return schema
 
     @classmethod
@@ -260,6 +301,18 @@ class Widget:
         if _unknown_keys(parsed, control_values):
             return control_values
         return parsed.model_dump(mode="json", by_alias=True, exclude_unset=True)
+
+    @classmethod
+    def save_notes(cls, props: dict[str, Any], *, widget_id: str) -> list[str]:
+        """
+        Plain-text notes an editor reads before saving a canvas that changed
+        a widget of this type, given the widget's UUID and its props at
+        ``schema_version``: what
+        the widget asks of the people who view it, such as loading code or
+        data from another site. The host shows them read-only and caps their
+        number and length; they never block a save. No notes by default.
+        """
+        return []
 
     @classmethod
     def validate_control_values(
