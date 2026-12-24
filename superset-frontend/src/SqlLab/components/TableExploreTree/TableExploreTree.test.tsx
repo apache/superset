@@ -1,4 +1,3 @@
-
 /**
  * Licensed to the Apache Software Foundation (ASF) under one
  * or more contributor license agreements.  See the NOTICE file
@@ -561,102 +560,81 @@ test('pin keys include catalog so same-named tables do not share pin state', asy
   );
 });
 
-// -----------------------------------------------------------------------------
-// Regression tests for encoded SQL Lab tree node IDs.
-// -----------------------------------------------------------------------------
+test('round-trips schema names containing colons', () => {
+  const id = getSchemaNodeId(1, 'archive:2026');
 
-describe('TableExploreTree node ID helpers', () => {
-  test('round-trips schema names containing colons', () => {
-    const id = getSchemaNodeId(1, 'archive:2026');
+  expect(id).toBe('schema:1:archive%3A2026');
 
-    expect(id).toBe('schema:1:archive%3A2026');
+  expect(parseTreeNodeId(id)).toEqual({
+    type: 'schema',
+    dbId: 1,
+    schema: 'archive:2026',
+  });
+});
 
-    expect(parseTreeNodeId(id)).toEqual({
-      type: 'schema',
-      dbId: 1,
-      schema: 'archive:2026',
-    });
+test('round-trips table names containing multiple colons', () => {
+  const id = getTableNodeId(1, 'public', 'events:2026:Q4');
+
+  expect(parseTreeNodeId(id)).toEqual({
+    type: 'table',
+    dbId: 1,
+    schema: 'public',
+    tableName: 'events:2026:Q4',
+  });
+});
+
+test('round-trips column names containing colons', () => {
+  const id = getColumnNodeId(1, 'public', 'events:2026', 'revenue:net');
+
+  expect(parseTreeNodeId(id)).toEqual({
+    type: 'column',
+    dbId: 1,
+    schema: 'public',
+    tableName: 'events:2026',
+    columnName: 'revenue:net',
+  });
+});
+
+test('preserves ordinary schema and table names', () => {
+  expect(parseTreeNodeId(getSchemaNodeId(1, 'public'))).toEqual({
+    type: 'schema',
+    dbId: 1,
+    schema: 'public',
   });
 
-  test('round-trips table names containing multiple colons', () => {
-    const id = getTableNodeId(1, 'public', 'events:2026:Q4');
-
-    expect(parseTreeNodeId(id)).toEqual({
-      type: 'table',
-      dbId: 1,
-      schema: 'public',
-      tableName: 'events:2026:Q4',
-    });
+  expect(parseTreeNodeId(getTableNodeId(1, 'public', 'events'))).toEqual({
+    type: 'table',
+    dbId: 1,
+    schema: 'public',
+    tableName: 'events',
   });
+});
 
-  test('round-trips column names containing colons', () => {
-    const id = getColumnNodeId(
-      1,
-      'public',
-      'events:2026',
-      'revenue:net',
-    );
+test('rejects malformed tree node IDs', () => {
+  expect(parseTreeNodeId('table::public:events')).toBeNull();
+  expect(parseTreeNodeId('unknown:1:public:events')).toBeNull();
+  expect(parseTreeNodeId('table:abc:public:events')).toBeNull();
+  expect(parseTreeNodeId('table:1:public:events%ZZ')).toBeNull();
+  expect(parseTreeNodeId('table:1:public')).toBeNull();
+  expect(parseTreeNodeId('schema:1:public:extra')).toBeNull();
+});
 
-    expect(parseTreeNodeId(id)).toEqual({
-      type: 'column',
-      dbId: 1,
-      schema: 'public',
-      tableName: 'events:2026',
-      columnName: 'revenue:net',
-    });
-  });
+test('generates distinct schema cache keys for ambiguous components', () => {
+  expect(getSchemaKey(1, 'warehouse:archive', 'sales')).not.toBe(
+    getSchemaKey(1, 'warehouse', 'archive:sales'),
+  );
+});
 
-  test('preserves ordinary schema and table names', () => {
-    expect(
-      parseTreeNodeId(getSchemaNodeId(1, 'public')),
-    ).toEqual({
-      type: 'schema',
-      dbId: 1,
-      schema: 'public',
-    });
+test('generates distinct table cache keys for colon-containing names', () => {
+  expect(getTableKey(1, null, 'public', 'events:2026')).not.toBe(
+    getTableKey(1, null, 'public:events', '2026'),
+  );
+});
 
-    expect(
-      parseTreeNodeId(getTableNodeId(1, 'public', 'events')),
-    ).toEqual({
-      type: 'table',
-      dbId: 1,
-      schema: 'public',
-      tableName: 'events',
-    });
-  });
-
-  test('rejects malformed tree node IDs', () => {
-    expect(parseTreeNodeId('table::public:events')).toBeNull();
-    expect(parseTreeNodeId('unknown:1:public:events')).toBeNull();
-    expect(parseTreeNodeId('table:abc:public:events')).toBeNull();
-    expect(parseTreeNodeId('table:1:public:events%ZZ')).toBeNull();
-    expect(parseTreeNodeId('table:1:public')).toBeNull();
-    expect(parseTreeNodeId('schema:1:public:extra')).toBeNull();
-  });
-
-  test('generates distinct schema cache keys for ambiguous components', () => {
-    expect(
-      getSchemaKey(1, 'warehouse:archive', 'sales'),
-    ).not.toBe(
-      getSchemaKey(1, 'warehouse', 'archive:sales'),
-    );
-  });
-
-  test('generates distinct table cache keys for colon-containing names', () => {
-    expect(
-      getTableKey(1, null, 'public', 'events:2026'),
-    ).not.toBe(
-      getTableKey(1, null, 'public:events', '2026'),
-    );
-  });
-
-  test('generates distinct IDs for similarly named tables', () => {
-    expect(
-      getTableNodeId(1, 'public', 'events:2026'),
-    ).not.toBe(
-      getTableNodeId(1, 'public:events', '2026'),
-    );
-  });
+test('generates distinct IDs for similarly named tables', () => {
+  expect(getTableNodeId(1, 'public', 'events:2026')).not.toBe(
+    getTableNodeId(1, 'public:events', '2026'),
+  );
 });
 
 test('loads metadata independently for colon-containing schema and table names', async () => {
@@ -693,8 +671,8 @@ test('loads metadata independently for colon-containing schema and table names',
   // Match the regular metadata endpoint, excluding the /extra/ endpoint.
   fetchMock.get(
     /\/api\/v1\/database\/1\/table_metadata\/\?/,
-    (url: string) => {
-      const requestUrl = new URL(String(url), window.location.origin);
+    ({ url }: { url: string }) => {
+      const requestUrl = new URL(url);
       const schemaName = requestUrl.searchParams.get('schema') ?? '';
       const tableName = requestUrl.searchParams.get('name') ?? '';
 
@@ -707,21 +685,16 @@ test('loads metadata independently for colon-containing schema and table names',
         status: 200,
         body: {
           columns:
-            tableName === 'events:2026'
-              ? colonTableColumns
-              : mockColumns,
+            tableName === 'events:2026' ? colonTableColumns : mockColumns,
         },
       };
     },
   );
 
-  fetchMock.get(
-    'glob:*/api/v1/database/1/table_metadata/extra/*',
-    {
-      status: 200,
-      body: {},
-    },
-  );
+  fetchMock.get('glob:*/api/v1/database/1/table_metadata/extra/*', {
+    status: 200,
+    body: {},
+  });
 
   renderComponent();
 
