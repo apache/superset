@@ -24,7 +24,8 @@ assists people when migrating to a new version.
 
 ## Next
 
-- Guest (embedded) data requests that resolve no saved chart -- a native
+- [48337](https://github.com/apache/superset/pull/48337): **Breaking:** guest
+  (embedded) data requests that resolve no saved chart -- a native
   filter's value lookup, Drill to Detail, Drill By and a deck.gl Multiple
   Layers layer -- may send only `extras.where`/`extras.having` SQL that a chart
   or filter on the requesting dashboard was saved with, plus the `1 = 0`
