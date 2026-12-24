@@ -28,10 +28,12 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 from superset.mcp_service.chart.schemas import DataColumn, PerformanceMetadata
 from superset.mcp_service.common.cache_schemas import CacheStatus
 from superset.mcp_service.common.error_schemas import MCPBaseError
+from superset.mcp_service.common.metric_currency import DiscoveredMetricCurrency
 from superset.mcp_service.common.time_range_validation import (
     calendar_dates_to_time_range,
     END_DATE_DESCRIPTION,
     EXPLICIT_RANGE_EXAMPLE,
+    normalize_time_grain,
     START_DATE_DESCRIPTION,
     validate_time_range,
 )
@@ -129,6 +131,11 @@ class MetricInfo(BaseModel):
     description: str | None = None
     expression: str | None = None
     d3format: str | None = None
+    currency: DiscoveredMetricCurrency = Field(
+        default=None,
+        exclude_if=lambda value: value is None,
+        description="Saved currency formatting; omitted when no symbol is configured.",
+    )
     warning_text: str | None = None
     source: Literal["builtin", "external"] = "builtin"
     dataset_id: int | None = None
@@ -345,7 +352,9 @@ class GetTableRequest(BaseModel):
         default=None,
         description=(
             "Name of the temporal column/dimension to apply time_range to. "
-            "Inferred from the dataset's main_dttm_col when omitted."
+            "If omitted: a dataset's main_dttm_col; on a view, the one "
+            "temporal dimension selected, else the view's default, else the "
+            "only one the metrics reach. Otherwise refused."
         ),
     )
     time_grain: str | None = Field(
@@ -364,17 +373,7 @@ class GetTableRequest(BaseModel):
     @classmethod
     def normalize_time_grain(cls, value: str | None) -> str | None:
         """Normalize grain names while leaving durations for view validation."""
-        from superset_core.semantic_layers.types import Grain, Grains
-
-        if value is None or not value.strip():
-            return None
-        value = value.strip()
-        names: dict[str, str] = {
-            grain.name.casefold(): grain.representation
-            for grain in vars(Grains).values()
-            if isinstance(grain, Grain)
-        }
-        return names.get(value.casefold(), value)
+        return normalize_time_grain(value)
 
     row_limit: int = Field(
         default=1000,

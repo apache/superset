@@ -27,6 +27,7 @@ from flask_appbuilder.models.sqla.interface import SQLAInterface
 from marshmallow import ValidationError
 from sqlalchemy import inspect as sa_inspect, or_, select, Table
 from sqlalchemy.engine import CursorResult, Row
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import lazyload, Query, selectinload
 from sqlalchemy.orm.attributes import set_committed_value
 from sqlalchemy.orm.state import InstanceState
@@ -41,7 +42,10 @@ from superset.commands.dashboard.exceptions import (
 )
 from superset.connectors.sqla.models import SqlaTable
 from superset.daos.base import BaseDAO, ColumnOperator, ColumnOperatorEnum
-from superset.dashboards.filter_scope import derive_metadata_scopes
+from superset.dashboards.filter_scope import (
+    derive_metadata_scopes,
+    remap_selected_layers,
+)
 from superset.dashboards.filters import DashboardAccessFilter
 from superset.dashboards.layout import repair_position
 from superset.exceptions import SupersetSecurityException
@@ -56,6 +60,7 @@ from superset.models.dashboard import (
 from superset.models.embedded_dashboard import EmbeddedDashboard
 from superset.models.helpers import skip_visibility_filter
 from superset.models.slice import Slice
+from superset.time_range_limits.policy import TIME_RANGE_LIMITS_KEY
 from superset.utils import json
 from superset.utils.core import DatasourceType, get_user_id
 from superset.utils.dashboard_filter_scopes_converter import copy_filter_scopes
@@ -558,6 +563,17 @@ def _remap_copy_scope(config: Any, key_map: dict[str, int]) -> None:
         )
 
 
+def _copy_limits(params: dict[str, Any], metadata: dict[str, Any]) -> dict[str, Any]:
+    """Keep inherited limits unless the body explicitly replaces them."""
+    if TIME_RANGE_LIMITS_KEY not in metadata:
+        return params
+    if (limits := metadata.get(TIME_RANGE_LIMITS_KEY)) is not None:
+        params[TIME_RANGE_LIMITS_KEY] = limits
+    else:
+        params.pop(TIME_RANGE_LIMITS_KEY, None)
+    return params
+
+
 def _copy_chart_metadata(
     metadata: dict[str, Any], chart_id_map: dict[int, int]
 ) -> dict[str, Any]:
@@ -630,6 +646,35 @@ def _install_membership_baseline(dashboard: Dashboard) -> None:
         )
         return
     set_committed_value(dashboard, "slices", baseline)
+
+
+def _rebind_cloned_chart_identity(new_slice: Slice) -> None:
+    """Point a cloned chart's stored JSON at its own id.
+
+    ``params`` and the ``query_context``'s embedded ``form_data`` carry the
+    source chart's ``slice_id``; left as-is, the clone would resolve the
+    source chart at read time (its cache timeout and guest-token access)
+    instead of itself. Malformed stored JSON is left untouched rather than
+    failing the whole dashboard copy for one chart's bad payload.
+    """
+    if new_slice.params:
+        try:
+            params = json.loads(new_slice.params)
+        except (ValueError, TypeError):
+            params = None
+        if isinstance(params, dict) and "slice_id" in params:
+            params["slice_id"] = new_slice.id
+            new_slice.params = json.dumps(params)
+    if new_slice.query_context:
+        # Local import: the builder module pulls in the chart command
+        # graph, which this DAO must not import at module load.
+        from superset.commands.chart.query_context_builder import (
+            bind_slice_id_to_stored_context,
+        )
+
+        new_slice.query_context = bind_slice_id_to_stored_context(
+            new_slice.query_context, new_slice.id
+        )
 
 
 class DashboardDAO(BaseDAO[Dashboard]):
@@ -1294,38 +1339,6 @@ class DashboardDAO(BaseDAO[Dashboard]):
         return remapped
 
     @staticmethod
-    def _remap_layer_key(layer_key: Any, old_to_new_slice_ids: dict[int, int]) -> Any:
-        if not isinstance(layer_key, str):
-            return layer_key
-        if match := re.match(r"^chart-(\d+)(.*)$", layer_key):
-            old_id = int(match.group(1))
-            suffix = match.group(2)
-            new_id = old_to_new_slice_ids.get(old_id, old_id)
-            return f"chart-{new_id}{suffix}"
-        return layer_key
-
-    @classmethod
-    def _remap_selected_layers(
-        cls,
-        selected_layers: Any,
-        old_to_new_slice_ids: dict[int, int],
-    ) -> Any:
-        if isinstance(selected_layers, list):
-            return [
-                cls._remap_layer_key(k, old_to_new_slice_ids) for k in selected_layers
-            ]
-        if isinstance(selected_layers, dict):
-            return {
-                cls._remap_layer_key(k, old_to_new_slice_ids): v
-                for k, v in selected_layers.items()
-            }
-        if isinstance(selected_layers, set):
-            return {
-                cls._remap_layer_key(k, old_to_new_slice_ids) for k in selected_layers
-            }
-        return selected_layers
-
-    @staticmethod
     def _remap_filter_scope(
         container: dict[str, Any] | Any,
         old_to_new_slice_ids: dict[int, int],
@@ -1347,10 +1360,10 @@ class DashboardDAO(BaseDAO[Dashboard]):
                 scope["excluded"] = DashboardDAO._remap_slice_id_list(
                     scope["excluded"], old_to_new_slice_ids
                 )
-            if isinstance(scope.get("selectedLayers"), (list, dict, set)):
-                scope["selectedLayers"] = DashboardDAO._remap_selected_layers(
-                    scope["selectedLayers"], old_to_new_slice_ids
-                )
+            # ``_copy_chart_metadata`` prunes the keys of charts left out of the copy.
+            remap_selected_layers(
+                container, old_to_new_slice_ids, keep_unknown=True, any_suffix=True
+            )
 
         if isinstance(container.get("chartsInScope"), list):
             container["chartsInScope"] = DashboardDAO._remap_slice_id_list(
@@ -1497,6 +1510,7 @@ class DashboardDAO(BaseDAO[Dashboard]):
                 new_slice.viewers = list(creator_viewers)
                 db.session.add(new_slice)
                 db.session.flush()
+                _rebind_cloned_chart_identity(new_slice)
                 new_slice.dashboards.append(dash)
                 old_to_new_slice_ids[slc.id] = new_slice.id
 
@@ -1544,7 +1558,7 @@ class DashboardDAO(BaseDAO[Dashboard]):
             else {chart_id: chart_id for chart_id in copied_ids}
         )
         dash.json_metadata = json.dumps(
-            _copy_chart_metadata(dash.params_dict, chart_id_map)
+            _copy_limits(_copy_chart_metadata(dash.params_dict, chart_id_map), metadata)
         )
         db.session.add(dash)
         # Flush so the returned dashboard always has a real, persisted
@@ -1737,31 +1751,64 @@ class DashboardDAO(BaseDAO[Dashboard]):
         dashboard.json_metadata = json.dumps(metadata)
 
     @staticmethod
+    def update_time_range_limits(
+        dashboard: Dashboard, policy: dict[str, Any] | None
+    ) -> None:
+        try:
+            metadata = dashboard.params_dict
+        except (TypeError, ValueError):
+            metadata = {}
+        if not isinstance(metadata, dict):
+            metadata = {}
+        if policy is None:
+            metadata.pop(TIME_RANGE_LIMITS_KEY, None)
+        else:
+            metadata[TIME_RANGE_LIMITS_KEY] = policy
+        dashboard.json_metadata = json.dumps(metadata)
+
+    @staticmethod
     def add_favorite(dashboard: Dashboard) -> None:
-        ids = DashboardDAO.favorited_ids([dashboard])
-        if dashboard.id not in ids:
-            db.session.add(
-                FavStar(
-                    class_name=FavStarClassName.DASHBOARD,
-                    obj_id=dashboard.id,
-                    user_id=get_user_id(),
-                    dttm=datetime.now(),
+        """
+        Mark the dashboard as a favorite of the current user.
+
+        The unique constraint on ``(user_id, class_name, obj_id)`` decides
+        whether the dashboard is already a favorite, so concurrent requests cannot
+        add a duplicate. The insert runs in a SAVEPOINT, so a duplicate only
+        rolls back the savepoint and leaves the session usable.
+
+        Without a user id there is nothing to attach the favorite to, and the
+        constraint cannot catch duplicates (NULLs never collide), so nothing
+        is stored.
+        """
+        if (user_id := get_user_id()) is None:
+            return
+        # Flush unrelated pending changes outside the SAVEPOINT so the
+        # ``except IntegrityError`` below only sees this favorite's own insert.
+        db.session.flush()
+        try:
+            with db.session.begin_nested():
+                db.session.add(
+                    FavStar(
+                        class_name=FavStarClassName.DASHBOARD,
+                        obj_id=dashboard.id,
+                        user_id=user_id,
+                        dttm=datetime.now(),
+                    )
                 )
-            )
+        except IntegrityError:
+            # Already a favorite.
+            pass
 
     @staticmethod
     def remove_favorite(dashboard: Dashboard) -> None:
-        fav = (
-            db.session.query(FavStar)
-            .filter(
-                FavStar.class_name == FavStarClassName.DASHBOARD,
-                FavStar.obj_id == dashboard.id,
-                FavStar.user_id == get_user_id(),
-            )
-            .one_or_none()
-        )
-        if fav:
-            db.session.delete(fav)
+        # Delete every matching row instead of expecting exactly one, so
+        # duplicate rows left from before the unique constraint cannot make
+        # this raise.
+        db.session.query(FavStar).filter(
+            FavStar.class_name == FavStarClassName.DASHBOARD,
+            FavStar.obj_id == dashboard.id,
+            FavStar.user_id == get_user_id(),
+        ).delete(synchronize_session="fetch")
 
 
 class EmbeddedDashboardDAO(BaseDAO[EmbeddedDashboard]):

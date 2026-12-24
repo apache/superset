@@ -32,6 +32,7 @@ const history = {
   canRedo: false,
   undo: jest.fn(),
   redo: jest.fn(),
+  rebase: jest.fn().mockResolvedValue(undefined),
   busy: false,
 };
 
@@ -396,6 +397,22 @@ test('discarding an empty draft does not ask', () => {
 
   expect(actions.discard).toHaveBeenCalledTimes(1);
   expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+});
+
+test('discarding asks first until the server says the draft holds nothing', async () => {
+  // A draft reopened from another tab holds changes this tab never listed.
+  renderToolbar({ empty: undefined, changes: [] });
+
+  fireEvent.click(screen.getByTestId('canvas-draft-discard'));
+
+  expect(await screen.findByText('Discard changes?')).toBeInTheDocument();
+  expect(actions.discard).not.toHaveBeenCalled();
+});
+
+test('the way in says it resumes a draft that is already open', () => {
+  renderToolbar({ draftToken: undefined, openDraft: true });
+
+  expect(editButton()).toHaveTextContent('Resume editing');
 });
 
 test('editing swaps Edit for Discard and Save, with Save the only primary', () => {
