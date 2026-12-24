@@ -28,6 +28,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 from superset.mcp_service.chart.schemas import DataColumn, PerformanceMetadata
 from superset.mcp_service.common.cache_schemas import CacheStatus
 from superset.mcp_service.common.error_schemas import MCPBaseError
+from superset.mcp_service.common.metric_currency import DiscoveredMetricCurrency
 from superset.mcp_service.common.time_range_validation import (
     calendar_dates_to_time_range,
     END_DATE_DESCRIPTION,
@@ -130,6 +131,11 @@ class MetricInfo(BaseModel):
     description: str | None = None
     expression: str | None = None
     d3format: str | None = None
+    currency: DiscoveredMetricCurrency = Field(
+        default=None,
+        exclude_if=lambda value: value is None,
+        description="Saved currency formatting; omitted when no symbol is configured.",
+    )
     warning_text: str | None = None
     source: Literal["builtin", "external"] = "builtin"
     dataset_id: int | None = None
