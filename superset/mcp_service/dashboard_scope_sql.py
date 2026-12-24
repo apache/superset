@@ -120,9 +120,11 @@ def scope_execute_sql_request(
 
     database = find_database_for_sql(request.database_id)
     if database is None:
-        # execute_sql reports the missing (or out-of-scope) database itself
-        # and runs nothing, with the same answer for both.
-        return request
+        # A later lookup in execute_sql could succeed and run unfiltered SQL.
+        raise MCPDashboardScopeError(
+            "the database was not found.",
+            "Use list_databases to get valid database IDs.",
+        )
 
     # Authorize first, exactly as execute_sql does, so a refusal below never
     # describes tables or datasets the caller is not allowed to query.

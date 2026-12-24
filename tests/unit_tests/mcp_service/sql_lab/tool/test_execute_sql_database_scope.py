@@ -27,7 +27,7 @@ from unittest.mock import patch
 
 import pytest
 from fastmcp import Client
-from flask import g
+from flask import current_app, g
 from flask_appbuilder.security.sqla.models import User
 from sqlalchemy import create_engine
 from sqlalchemy.engine import Engine
@@ -35,7 +35,10 @@ from sqlalchemy.orm import Session
 from sqlalchemy.pool import StaticPool
 
 from superset.mcp_service.app import mcp
-from superset.mcp_service.dashboard_scope import DashboardConstraints
+from superset.mcp_service.dashboard_scope import (
+    DashboardConstraints,
+    MCPDashboardScopeError,
+)
 from superset.mcp_service.dashboard_scope_sql import scope_execute_sql_request
 from superset.mcp_service.sql_lab.schemas import ExecuteSqlRequest
 from superset.mcp_service.utils.database_utils import find_database_for_sql
@@ -153,15 +156,64 @@ def test_resolver_counts_schema_grants(as_caller: None, database: Database) -> N
         assert find_database_for_sql(database.id) == database
 
 
-def test_dashboard_scope_leaves_out_of_scope_database_to_the_tool(
+def test_resolver_counts_grants_on_a_dotted_database_name(
+    as_caller: None, session: Session
+) -> None:
+    """A dataset grant counts when the database name contains a dot."""
+    dotted = Database(database_name="sales.eu", sqlalchemy_uri="sqlite://")
+    # Splitting at the first dot and stripping both ends yields "sale".
+    unrelated = Database(database_name="sale", sqlalchemy_uri="sqlite://")
+    session.add_all([dotted, unrelated])
+    session.commit()
+
+    def view_menu_names(permission: str) -> set[str]:
+        """Grant only the orders dataset."""
+        if permission == "datasource_access":
+            return {"[sales.eu].[orders](id:1)"}
+        return set()
+
+    with patch(
+        "superset.security_manager.user_view_menu_names",
+        side_effect=view_menu_names,
+    ):
+        assert find_database_for_sql(dotted.id) == dotted
+        assert find_database_for_sql(unrelated.id) is None
+
+
+def test_resolver_applies_dynamic_filter_for_all_datasource_access(
     as_caller: None, database: Database
 ) -> None:
-    """The dashboard-scope rewrite must not answer "access denied" for an
-    out-of-scope database when a missing one is passed through untouched."""
+    """Broad grants cannot override a deployment's database filter."""
+    with (
+        patch(
+            "superset.security_manager.can_access_all_datasources", return_value=True
+        ),
+        patch.dict(
+            current_app.config,
+            EXTRA_DYNAMIC_QUERY_FILTERS={
+                "databases": lambda query: query.filter(Database.id != database.id)
+            },
+        ),
+    ):
+        assert find_database_for_sql(database.id) is None
+
+
+def test_dashboard_scope_refuses_out_of_scope_and_missing_databases(
+    as_caller: None, database: Database
+) -> None:
+    """Never forward unfiltered SQL to a second lookup that might succeed."""
     constraints = DashboardConstraints(
         ({"col": "client", "op": "IN", "val": ["A"]},), None, None
     )
-    request = ExecuteSqlRequest(database_id=database.id, sql="SELECT * FROM orders")
     with patch("superset.security_manager.raise_for_access") as raise_for_access:
-        assert scope_execute_sql_request(request, constraints) is request
+        errors = []
+        for database_id in (database.id, MISSING_ID):
+            request = ExecuteSqlRequest(
+                database_id=database_id, sql="SELECT * FROM orders"
+            )
+            with pytest.raises(MCPDashboardScopeError) as exc:
+                scope_execute_sql_request(request, constraints)
+            errors.append(str(exc.value))
+    assert errors[0] == errors[1]
+    assert HIDDEN_NAME not in errors[0]
     raise_for_access.assert_not_called()

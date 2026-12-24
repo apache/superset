@@ -37,14 +37,10 @@ def find_database_for_sql(database_id: int) -> Database | None:
     ``all_datasource_access`` (held by Alpha, for example) is not one of the
     grants ``DatabaseFilter`` counts, yet it lets SQL Lab run queries against
     dataset-backed tables in any database, so such a caller still resolves
-    every database. Table-level access is enforced afterwards by
-    ``render_and_authorize_sql``.
+    every database allowed by the deployment's dynamic filter.
+    ``render_and_authorize_sql`` still enforces table-level access.
     """
     # pylint: disable=import-outside-toplevel
-    from superset import security_manager
     from superset.daos.database import DatabaseDAO
 
-    return DatabaseDAO.find_by_id(
-        database_id,
-        skip_base_filter=security_manager.can_access_all_datasources(),
-    )
+    return DatabaseDAO.find_by_id(database_id, for_sql=True)

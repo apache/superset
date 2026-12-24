@@ -715,9 +715,40 @@ def test_access_is_checked_before_describing_tables(database: Any) -> None:
     rewrite.assert_not_called()
 
 
-def test_missing_database_is_left_to_the_tool() -> None:
-    request = ExecuteSqlRequest(database_id=999_999, sql="SELECT 1")
-    assert scope_execute_sql_request(request, ONLY_A) is request
+@pytest.mark.asyncio
+async def test_scoped_sql_stops_after_failed_database_lookup(database: Any) -> None:
+    """A database becoming visible after scoping must not enable unfiltered SQL."""
+    from superset.models.core import Database
+
+    payload = scope_payload({"11": {"filters": [CLIENT_A]}})
+    with (
+        scope_header(encode(payload)),
+        dashboard([11]),
+        patch(
+            "superset.mcp_service.auth.get_user_from_request", return_value=Mock(id=1)
+        ),
+        patch(
+            "superset.daos.database.DatabaseDAO.find_by_id",
+            side_effect=[None, database],
+        ) as lookup,
+        patch.object(
+            Database, "execute", side_effect=RuntimeError("unexpected SQL")
+        ) as execute,
+    ):
+        async with Client(mcp) as client:
+            with pytest.raises(ToolError) as raised:
+                await client.call_tool(
+                    "execute_sql",
+                    {
+                        "request": {
+                            "database_id": database.id,
+                            "sql": "SELECT * FROM orders",
+                        }
+                    },
+                )
+    lookup.assert_called_once()
+    execute.assert_not_called()
+    assert "database was not found" in str(raised.value)
 
 
 @pytest.mark.asyncio
