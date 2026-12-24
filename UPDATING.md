@@ -101,6 +101,23 @@ assists people when migrating to a new version.
   connection has Secure Extra secrets, the same way an edit through the
   database API is. Include the Secure Extra for the new connection in the
   bundle, or update the connection first.
+- [48318](https://github.com/apache/superset/pull/48318): **Breaking:** The keys of
+  `encrypted_extra_secrets` on the import endpoints must each name one field,
+  using only field names and single list positions (`$.a.b`, `$.a[0].b`). A
+  key with any other step is no longer accepted: a wildcard (`$.*`, `$.a[*]`),
+  a descendant step (`$..secret`), a slice (`$.a[0:2].b`), several names or
+  positions in one step (`$.a,b`, `$.a[0,1].b`), a union (`$.a|b`), a `where`
+  clause (`$.a where $.b`), the `` `this` `` and `` `parent` `` operators, or the root after
+  the start of the key (`$.a.$.b`). A field named exactly `*` can't be set
+  through a key either, however it is quoted (`$."*"`). That file fails with a
+  validation error on `encrypted_extra_secrets` instead of the value being
+  written to every match. Scripts that pass such a key should
+  send one key per field instead, for example
+  `$.credentials_info.private_key`, the form the `Must provide value for
+  masked_encrypted_extra field` error names. Keys longer than 256 characters
+  are refused the same way. The validation error for a refused key now says
+  what is wrong with it, in place of the fixed `Each key must be a JSONPath to
+  an object field.`
 - [48287](https://github.com/apache/superset/pull/48287): An overwrite import
   that changes only a database's engine parameters (`engine_params` in `extra`,
   for example `pool_size` or a timeout) with no database password supplied is

@@ -2268,8 +2268,8 @@ def test_import_schema_reveals_a_stored_null_secret(mocker: MockerFixture) -> No
 
 _KEYS_THAT_ARE_NOT_JSONPATH = pytest.mark.parametrize(
     "key",
-    ["a b", 'a"b', "a&b", "`parent`"],
-    ids=["space", "quote", "ampersand", "backticks"],
+    ["a b", 'a"b', "a&b", "`parent`", "a.b", "*"],
+    ids=["space", "quote", "ampersand", "backticks", "dot", "star"],
 )
 
 
@@ -2308,8 +2308,13 @@ def test_import_schema_handles_masked_key_that_is_not_a_jsonpath(
     if stored_value is None:
         with pytest.raises(ValidationError) as excinfo:
             ImportV1DatabaseSchema().load(config)
+        # A key named `*` is reported as `$.*`, the same text as the catch-all
+        # path the base engine spec declares, so it picks up that path's label.
+        label = " (Encrypted Extra)" if key == "*" else ""
         assert excinfo.value.messages == {
-            "_schema": [f"Must provide value for masked_encrypted_extra field: $.{key}"]
+            "_schema": [
+                f"Must provide value for masked_encrypted_extra field: $.{key}{label}"
+            ]
         }
     else:
         ImportV1DatabaseSchema().load(config)
