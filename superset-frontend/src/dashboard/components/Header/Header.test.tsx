@@ -1407,6 +1407,36 @@ const headerActionsMenuVisibilityCases = [
     hidden: ['Edit properties'],
   },
   {
+    name: 'view mode with the canvas flag on and canvas write permission',
+    stateOverrides: {
+      user: {
+        ...initialState.user,
+        roles: { Admin: [['can_write', 'Canvas']] },
+      },
+    },
+    featureFlags: { CANVAS: true },
+    visible: ['Create canvas from dashboard'],
+    hidden: ['Edit properties'],
+  },
+  {
+    name: 'view mode with the canvas flag on but no canvas write permission',
+    stateOverrides: {},
+    featureFlags: { CANVAS: true },
+    visible: ['Refresh dashboard'],
+    hidden: ['Create canvas from dashboard'],
+  },
+  {
+    name: 'view mode with canvas write permission but the flag off',
+    stateOverrides: {
+      user: {
+        ...initialState.user,
+        roles: { Admin: [['can_write', 'Canvas']] },
+      },
+    },
+    visible: ['Refresh dashboard'],
+    hidden: ['Create canvas from dashboard'],
+  },
+  {
     name: 'edit mode with edit and save permission',
     stateOverrides: {
       dashboardState: { ...initialState.dashboardState, editMode: true },
@@ -1415,13 +1445,24 @@ const headerActionsMenuVisibilityCases = [
         dash_edit_perm: true,
         dash_save_perm: true,
       },
+      user: {
+        ...initialState.user,
+        roles: { Admin: [['can_write', 'Canvas']] },
+      },
     },
-    featureFlags: { VERSION_HISTORY: true },
+    // The canvas flag and permission are on, so only edit mode hides the
+    // convert item.
+    featureFlags: { VERSION_HISTORY: true, CANVAS: true },
     // Edit properties and Save as are authoring actions available in edit
     // mode; Refresh dashboard, auto-refresh, and version history are
     // consumption-only actions hidden while editing.
     visible: ['Edit properties', 'Save as'],
-    hidden: ['Refresh dashboard', 'Set auto-refresh', 'View version history'],
+    hidden: [
+      'Refresh dashboard',
+      'Set auto-refresh',
+      'View version history',
+      'Create canvas from dashboard',
+    ],
   },
 ];
 
