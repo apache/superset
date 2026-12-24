@@ -114,6 +114,27 @@ def test_props_without_filters_are_untouched() -> None:
     }
 
 
+def test_a_saved_widget_takes_its_views_current_selection_version(
+    mocker: MockerFixture,
+) -> None:
+    from superset.canvas.definition.ops import entity_props
+
+    mocker.patch(
+        "superset.canvas.definition.ops.unreadable_semantic_views", return_value=set()
+    )
+    mocker.patch(
+        "superset.canvas.definition.ops.current_selection_version", return_value="v2"
+    )
+
+    props, _ = entity_props(
+        "metric-tile",
+        {"dataBinding": {"semanticViewId": 4, "metrics": ["revenue"]}},
+        None,
+    )
+
+    assert props["dataBinding"]["semanticSelectionVersion"] == "v2"
+
+
 def test_a_widget_saved_at_version_one_can_be_saved_again(
     mocker: MockerFixture,
 ) -> None:
