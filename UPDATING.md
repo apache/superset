@@ -101,6 +101,23 @@ assists people when migrating to a new version.
   connection has Secure Extra secrets, the same way an edit through the
   database API is. Include the Secure Extra for the new connection in the
   bundle, or update the connection first.
+- [48318](https://github.com/apache/superset/pull/48318): **Breaking:** The keys of
+  `encrypted_extra_secrets` on the import endpoints must each name one field,
+  using only field names and single list positions (`$.a.b`, `$.a[0].b`). A
+  key with any other step is no longer accepted: a wildcard (`$.*`, `$.a[*]`),
+  a descendant step (`$..secret`), a slice (`$.a[0:2].b`), several names or
+  positions in one step (`$.a,b`, `$.a[0,1].b`), a union (`$.a|b`), a `where`
+  clause (`$.a where $.b`), the `` `this` `` and `` `parent` `` operators, or the root after
+  the start of the key (`$.a.$.b`). A field named exactly `*` can't be set
+  through a key either, however it is quoted (`$."*"`). That file fails with a
+  validation error on `encrypted_extra_secrets` instead of the value being
+  written to every match. Scripts that pass such a key should
+  send one key per field instead, for example
+  `$.credentials_info.private_key`, the form the `Must provide value for
+  masked_encrypted_extra field` error names. Keys longer than 256 characters
+  are refused the same way. The validation error for a refused key now says
+  what is wrong with it, in place of the fixed `Each key must be a JSONPath to
+  an object field.`
 - [48287](https://github.com/apache/superset/pull/48287): An overwrite import
   that changes only a database's engine parameters (`engine_params` in `extra`,
   for example `pool_size` or a timeout) with no database password supplied is
@@ -214,13 +231,15 @@ assists people when migrating to a new version.
   automatically. If the metadata tables aren't on the default `search_path`,
   use the schema-qualified name the check prints in the `DROP`, and
   `ON <schema>.ab_user` in the `CREATE`.
-- Import failures on the chart, dataset, database and saved-query
+- **Breaking:** Import failures on the chart, dataset, database and saved-query
   `/api/v1/*/import/` endpoints, and for annotation layers imported as part of
   one of those bundles, are reported the way dashboard imports have been since
   #46394. A failure Superset recognizes (an invalid asset, a missing driver, a
   connection, credential or catalog problem) now returns 400 instead of 500,
   and a permission failure returns 403. The message names the failing file or
-  import step (charts are imported together and reported as `chart bundle`),
+  import step (charts are imported together and reported as `chart bundle`; a
+  data load that fails unexpectedly after a bundle's files are imported is
+  reported against the bundle, such as `dataset bundle` or `database bundle`),
   says how to recover, and carries a reference to the server log entry.
   Unexpected errors still return 500. The dataset endpoint still returns 422
   for a catalog its connection does not allow; the same failure inside a chart
@@ -244,6 +263,26 @@ assists people when migrating to a new version.
   database, catalog and schema, so a physical dataset cannot be registered
   while the same-named virtual one exists), register a physical dataset for the
   table, and grant the role `datasource_access` on it.
+- `DISALLOWED_SQL_FUNCTIONS` adds the PostgreSQL functions `pg_stat_file`,
+  `pg_ls_logdir`, `pg_ls_waldir`, `pg_ls_tmpdir`, `pg_ls_archive_statusdir`,
+  `pg_ls_logicalsnapdir`, `pg_ls_logicalmapdir`, `pg_ls_replslotdir` and
+  `pg_ls_summariesdir`; the MySQL UDFs `sys_exec`, `sys_eval`, `sys_get` and
+  `sys_set`; the SQL Server row-set providers `openrowset`, `opendatasource`
+  and `openquery`; and the ClickHouse table functions `azureBlobStorage`,
+  `azureBlobStorageCluster`, `redis`, `sqlite`, `cosn`, the `iceberg*` family
+  (`iceberg`, `icebergS3`, `icebergAzure`, `icebergHDFS`, `icebergLocal`,
+  their `*Cluster` forms and `icebergCluster`) and the `deltaLake*` family (`deltaLake`,
+  `deltaLakeS3`, `deltaLakeAzure`, `deltaLakeLocal`, and the `*Cluster`
+  forms of the others). New `hive`, `spark` and `databricks` entries name
+  the JVM reflection functions `reflect`, `java_method` and `try_reflect`. The
+  `mysql` and `clickhouse` additions also apply to the `mariadb` and
+  `clickhousedb` keys. Saved queries, charts and virtual datasets that call
+  these are refused in SQL Lab and Charts after upgrading. To keep them,
+  override `DISALLOWED_SQL_FUNCTIONS` in `superset_config.py` and drop the
+  entries you need from every key the engine spec inherits (for example both
+  `spark` and `hive`, or both `mariadb` and `mysql`); deployments that replace
+  the dict wholesale should add the new engine keys themselves if they want
+  these defaults.
 - Embedded guest chart-data requests that do not resolve to a saved chart
   (native filter values, Drill By, Drill to Detail and the layer charts of a
   deck.gl Multiple Layers chart) now have `extras.where` / `extras.having`
