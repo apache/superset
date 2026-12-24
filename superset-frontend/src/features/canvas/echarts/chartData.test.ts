@@ -26,6 +26,11 @@ import {
   withTemporalValues,
 } from './chartData';
 
+afterEach(() => {
+  fetchMock.removeRoutes();
+  fetchMock.clearHistory();
+});
+
 test('sends the select filter values that have a selection', () => {
   expect(
     runtimeFilters([
@@ -207,4 +212,61 @@ test('only the grained column reads as its grain', () => {
       { column: 'month', grain: 'P1M' },
     ),
   ).toEqual([{ month: '2024-03', at: '2024-03-01' }]);
+});
+
+test.each([
+  undefined,
+  {},
+  {
+    amount: {
+      role: 'metric',
+      verbose_name: 'Amount',
+      d3format: ',.2f',
+      currency: { symbol: 'EUR', symbolPosition: 'suffix' },
+    },
+  },
+])(
+  'passes optional display metadata through without formatting values (%p)',
+  async fields => {
+    const endpoint = 'glob:*/api/v1/canvas/7/placement/metadata/data';
+    const rows = [
+      { amount: 10032628.85 },
+      { amount: 1200000 },
+      { amount: -1 },
+      { amount: 0 },
+      { amount: null },
+    ];
+    fetchMock.post(endpoint, {
+      result: {
+        datasets: [
+          {
+            inline_data: rows,
+            fields,
+            coltypes: { amount: GenericDataType.Numeric },
+          },
+        ],
+      },
+    });
+    const data = await fetchPlacementData({
+      canvasId: 7,
+      placementId: 'metadata',
+      filters: [],
+    });
+    expect(data.rows).toEqual(rows);
+    expect(data.fields).toEqual(fields);
+  },
+);
+
+test('keeps field metadata when the query returns no rows', async () => {
+  const fields = { region: { role: 'dimension', verbose_name: 'Region' } };
+  fetchMock.post('glob:*/api/v1/canvas/7/placement/empty/data', {
+    result: { datasets: [{ inline_data: [], fields }] },
+  });
+  const data = await fetchPlacementData({
+    canvasId: 7,
+    placementId: 'empty',
+    filters: [],
+  });
+  expect(data.fields).toEqual(fields);
+  expect(data.rows).toEqual([]);
 });

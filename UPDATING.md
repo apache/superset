@@ -24,6 +24,41 @@ assists people when migrating to a new version.
 
 ## Next
 
+- With the `CANVAS` flag enabled (off by default), new or changed format-bearing widget props reject
+  malformed literal d3 number formats and `formatDate` arguments without a
+  percent directive or a supported named format (an empty format still means
+  the default, `smart_date`). Use `%b %Y`, not `MMM YYYY`,
+  in `formatDate`; put constant labels outside the helper. Native ECharts time
+  templates are unchanged. This applies to ECharts `$template`, structured
+  tooltips, and Markdown pipe-number formats as appropriate. Existing saved
+  rendering, renames, draft publication, moves/resizes and unrelated prop edits
+  preserve unchanged legacy formats. A changed format-bearing property must be
+  valid; other schema checks still run. Unbound Markdown is literal text, and
+  unknown string/date pipe helpers are not treated as malformed number formats.
+  No schema migration or currency default is added.
+  `preview_widget` returns non-blocking warnings for duplicate dollar affixes
+  without rewriting templates.
+  A changed template that calls a helper other than `formatNumber`,
+  `formatDate`, `default` and the Handlebars built-ins is rejected as well: it
+  drew `Missing helper: "…"` in place of the value. So is a call passing an
+  argument the helper ignores, such as `scale=`: `formatNumber` takes a value
+  and a format, and drew `{{formatNumber value '$,.0f' scale=0.001}}K` as
+  `$1,000,000K`. Two literal dollar signs right before a value are rejected in
+  changed `chrome.xAxisFormat`/`chrome.yAxisFormat`, native ECharts `formatter`
+  strings and templates: `$${value}` drew `$$10M`; write `${value}`. A changed
+  template holding an HTML line break (`<br/>`) or an ECharts placeholder
+  (`{b}`, `{c}`, `{value}`) is rejected too: templates are plain text and fill
+  in only their `{{…}}` expressions, so a tooltip read
+  `Avg Order Value<br/>{b}: $19,696.56`.
+- Canvas ECharts, KPI tiles and tables use widget schema version 3. The chained
+  props migrator pins `inheritMetricFormats: false` on existing version 1/2
+  instances so upgrades and unrelated edits preserve their number displays.
+  Replacement writes retain an omitted compatibility flag; MCP control schemas
+  omit this internal field, and new widgets leave it unset.
+  Newly created instances inherit saved metric formats when no explicit widget
+  format applies. Positive KPI decimals and explicit ECharts templates retain
+  precedence; nonempty KPI affixes suppress the entire inherited format. No deployment
+  currency default or database migration is introduced (CANVAS remains opt-in).
 - The MCP `get_table` tool, given a time range but no `time_column` on a
   semantic view, applies the range to the one temporal dimension in
   `dimensions`, else the view's default time dimension, else the only temporal

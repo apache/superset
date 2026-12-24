@@ -17,7 +17,7 @@
 from __future__ import annotations
 
 import sqlite3
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from copy import deepcopy
 from functools import partial
 from pathlib import Path
@@ -31,6 +31,7 @@ from sqlalchemy import text
 from sqlalchemy.orm.session import Session
 
 from superset.canvas.data import PlacementData, query_context_payload, RuntimeFilter
+from superset.canvas.field_metadata import FieldMetadata
 from superset.connectors.sqla.models import SqlaTable, SqlMetric, TableColumn
 from superset.errors import ErrorLevel, SupersetError, SupersetErrorType
 from superset.exceptions import QueryObjectValidationError, SupersetSecurityException
@@ -116,6 +117,7 @@ def test_returns_rows_and_the_query_that_ran(
             "row_count": 1,
             "inline_data": [{"country": "FR", "count": 3}],
             "coltypes": {},
+            "fields": {},
             "query": "SELECT country ...",
             "language": "sql",
         }
@@ -927,11 +929,24 @@ def aggregate_table(session: Session, tmp_path: Path) -> SqlaTable:
             database_name="canvas_aggregates", sqlalchemy_uri=f"sqlite:///{path}"
         ),
         columns=[
-            TableColumn(column_name="category", type="TEXT", groupby=True),
+            TableColumn(
+                column_name="category",
+                type="TEXT",
+                groupby=True,
+                verbose_name="Category",
+            ),
             TableColumn(column_name="alternate_category", type="TEXT", groupby=True),
             TableColumn(column_name="amount", type="INTEGER"),
         ],
-        metrics=[SqlMetric(metric_name="total_amount", expression="SUM(amount)")],
+        metrics=[
+            SqlMetric(
+                metric_name="total_amount",
+                expression="SUM(amount)",
+                verbose_name="Total amount",
+                d3format=",.2f",
+                currency={"symbol": "EUR", "symbolPosition": "suffix"},
+            )
+        ],
         cache_timeout=-1,
     )
     session.add(table)
@@ -1063,6 +1078,18 @@ def test_preview_and_page_execute_the_same_aggregate_query(
     assert "error" not in preview
     assert image is None
     assert run.call_count == 2
+    expected_fields: dict[str, FieldMetadata] = {
+        "category": {"role": "dimension", "verbose_name": "Category"}
+    }
+    if isinstance(metric, str):
+        expected_fields["total_amount"] = {
+            "role": "metric",
+            "verbose_name": "Total amount",
+            "d3format": ",.2f",
+            "currency": {"symbol": "EUR", "symbolPosition": "suffix"},
+        }
+    assert preview["fields"] == page["fields"] == expected_fields
+    assert preview["coltypes"] == page["coltypes"]
     assert preview["sample_rows"] == page["inline_data"]
     assert preview["row_count"] == page["row_count"] <= 5
     assert preview["columns"] == ["category", "total_amount"]
@@ -1147,6 +1174,9 @@ def test_replaced_draft_dimension_queries_effective_widget_props(
         {"alternate_category": f"group_{category}", "total_amount": amount}
         for category, amount in [("B", 100), ("F", 90), ("D", 70), ("G", 60), ("A", 40)]
     ]
+    assert page["fields"] == preview["fields"]
+    assert "category" not in page["fields"]
+    assert page["fields"]["alternate_category"] == {"role": "dimension"}
     assert page["inline_data"] == preview["sample_rows"] == expected
     assert page["query"] == preview["query"]
     assert published_state(session) == before
@@ -1350,7 +1380,12 @@ def sales_table(session: Session, tmp_path: Path) -> SqlaTable:
             database_name="canvas_sales", sqlalchemy_uri=f"sqlite:///{path}"
         ),
         columns=[
-            TableColumn(column_name="sold_on", type="DATETIME", is_dttm=True),
+            TableColumn(
+                column_name="sold_on",
+                type="DATETIME",
+                is_dttm=True,
+                verbose_name="Sold on",
+            ),
             TableColumn(column_name="region", type="TEXT", groupby=True),
             TableColumn(column_name="amount", type="INTEGER"),
         ],
@@ -1378,6 +1413,8 @@ def test_a_monthly_grain_returns_one_row_per_month(
 
     assert [row["total"] for row in data.rows] == [3, 4]
     assert len({row["sold_on"] for row in data.rows}) == 2
+    assert data.fields["sold_on"] == {"role": "dimension", "verbose_name": "Sold on"}
+    assert data.coltypes == {"sold_on": 2, "total": 0}
 
 
 def test_a_time_grain_on_a_column_that_is_not_temporal_is_an_error(
@@ -1413,3 +1450,118 @@ def test_a_time_grain_the_database_lacks_is_an_error(
                 "timeGrain": "P3M",
             }
         )
+
+
+@pytest.mark.parametrize("empty", [False, True])
+def test_real_query_metadata_tracks_dataset_edits_without_changing_values(
+    client: Any,
+    full_api_access: None,
+    aggregate_canvas: Canvas,
+    aggregate_table: SqlaTable,
+    session: Session,
+    can_view_query: MagicMock,
+    empty: bool,
+) -> None:
+    """Use real SQL, including no rows, without persisting display hints in props."""
+    widget = session.query(Widget).one()
+    if empty:
+        props = deepcopy(widget.props)
+        props["dataBinding"]["filters"] = [
+            {"column": "category", "op": "=", "value": "absent"}
+        ]
+        widget.props = props
+        session.commit()
+    stored_props = deepcopy(widget.props)
+    endpoint = f"/api/v1/canvas/{aggregate_canvas.id}/placement/amounts/data"
+    before = client.post(endpoint, json={}).json["result"]["datasets"][0]
+    metric = aggregate_table.metrics[0]
+    metric.verbose_name = "Updated amount"
+    metric.d3format = ".1f"
+    metric.currency = None
+    session.commit()
+    after = client.post(endpoint, json={}).json["result"]["datasets"][0]
+
+    assert before["fields"]["total_amount"]["currency"]["symbol"] == "EUR"
+    assert after["fields"]["total_amount"] == {
+        "role": "metric",
+        "verbose_name": "Updated amount",
+        "d3format": ".1f",
+    }
+    assert before["inline_data"] == after["inline_data"]
+    assert before["query"] == after["query"]
+    assert bool(after["inline_data"]) is not empty
+    assert widget.props == stored_props
+
+
+def test_cached_placement_keeps_metadata_without_extraction_sql(
+    client: Any,
+    full_api_access: None,
+    aggregate_canvas: Canvas,
+    aggregate_table: SqlaTable,
+    session: Session,
+    get_session: Callable[[], Session],
+    mocker: MockerFixture,
+) -> None:
+    """A fresh-session cache hit keeps display hints without SQL during extraction."""
+    from flask import current_app
+    from flask_caching import Cache
+    from sqlalchemy import event
+    from sqlalchemy.engine import Engine
+
+    from superset.canvas.field_metadata import bound_field_metadata
+    from superset.commands.chart.data.get_data_command import ChartDataCommand
+    from superset.common.utils.query_cache_manager import _cache, CacheRegion
+
+    cache = Cache(config={"CACHE_TYPE": "SimpleCache"})
+    cache.init_app(current_app)
+    mocker.patch.dict(_cache, {CacheRegion.DATA: cache})
+    aggregate_table.cache_timeout = 300
+    session.commit()
+    endpoint = f"/api/v1/canvas/{aggregate_canvas.id}/placement/amounts/data"
+    queries = mocker.spy(ChartDataCommand, "run")
+    warehouse_queries = mocker.spy(SqlaTable, "query")
+    extraction_statements: list[list[str]] = []
+
+    def counted_metadata(
+        datasource: object, binding: dict[str, Any], colnames: list[str]
+    ) -> dict[str, FieldMetadata]:
+        """Observe warehouse and metastore SQL only within metadata extraction."""
+        statements: list[str] = []
+
+        def record_sql(
+            _connection: Any,
+            _cursor: Any,
+            statement: str,
+            _parameters: Any,
+            _context: Any,
+            _executemany: bool,
+        ) -> None:
+            statements.append(statement)
+
+        event.listen(Engine, "before_cursor_execute", record_sql)
+        try:
+            return bound_field_metadata(datasource, binding, colnames)
+        finally:
+            event.remove(Engine, "before_cursor_execute", record_sql)
+            extraction_statements.append(statements)
+
+    mocker.patch(
+        "superset.canvas.data.bound_field_metadata", side_effect=counted_metadata
+    )
+    first = client.post(endpoint, json={})
+    assert first.status_code == 200
+    assert not queries.spy_return["queries"][0]["is_cached"]
+    session.close()
+    fresh = get_session()
+    assert fresh is not session
+    second = client.post(endpoint, json={})
+    assert second.status_code == 200
+    assert queries.spy_return["queries"][0]["is_cached"] is True
+    before = first.json["result"]["datasets"][0]
+    after = second.json["result"]["datasets"][0]
+    assert before["inline_data"] == after["inline_data"]
+    assert before["coltypes"] == after["coltypes"]
+    assert after["fields"] == before["fields"]
+    assert after["fields"]["total_amount"]["currency"]["symbol"] == "EUR"
+    assert warehouse_queries.call_count == 1
+    assert extraction_statements == [[], []]
