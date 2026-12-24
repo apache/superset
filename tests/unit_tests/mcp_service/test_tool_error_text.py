@@ -266,6 +266,18 @@ HOST_MESSAGE_HANDLERS: dict[tuple[str, str, str, int], str] = {
         1,
     ): "pydantic locations and messages for the caller's draft operations",
     (
+        "canvas/tool/convert_dashboard_to_canvas.py",
+        "_convert_dashboard_to_canvas_impl",
+        "ValidationError",
+        1,
+    ): "CanvasFromDashboardSchema validation messages about the caller's input",
+    (
+        "canvas/tool/convert_dashboard_to_canvas.py",
+        "_convert_dashboard_to_canvas_impl",
+        "CanvasInvalidError",
+        3,
+    ): "CreateCanvasCommand validation messages about the caller's canvas",
+    (
         "canvas/tool/create_canvas.py",
         "_create_canvas_impl",
         "ValidationError",

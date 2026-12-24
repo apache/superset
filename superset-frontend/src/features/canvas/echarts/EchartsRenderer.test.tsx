@@ -16,6 +16,7 @@
  * specific language governing permissions and limitations
  * under the License.
  */
+import type { PlacementData } from './chartData';
 import type { CanvasRendererProps } from 'src/core/canvas/types';
 import {
   act,
@@ -29,6 +30,7 @@ import EchartsRenderer from './EchartsRenderer';
 
 const mockRows = {
   rows: [{ x: 1 }] as Record<string, unknown>[],
+  fields: undefined as PlacementData['fields'],
   loading: false,
   error: undefined as string | undefined,
 };
@@ -95,6 +97,7 @@ beforeEach(() => {
   mockGetWidth.mockImplementation(() => 620);
   Object.assign(mockRows, {
     rows: [{ x: 1 }],
+    fields: undefined,
     loading: false,
     error: undefined,
   });
@@ -398,3 +401,31 @@ test('a null category is drawn as <NULL>, as in Superset charts', async () => {
   expect(drawn.xAxis.data).toEqual(['EMEA', '<NULL>', 'APAC', 'Japan']);
   expect(drawn.series[0].data).toEqual([4979272, 3852061, 746122, 455173]);
 });
+
+test.each([true, false])(
+  'structured metric lineage respects inheritance %s even when renamed',
+  async inheritMetricFormats => {
+    mockRows.rows = [{ month: 'Jan', revenue: 1200000 }];
+    mockRows.fields = {
+      revenue: { role: 'metric', currency: { symbol: 'USD' } },
+    };
+    render(
+      <EchartsRenderer
+        {...widget}
+        props={{
+          inheritMetricFormats,
+          chartType: 'bar',
+          dataBinding: { metrics: ['revenue'], dimensions: ['month'] },
+          customize: { series: { revenue: { displayName: 'Sales' } } },
+        }}
+      />,
+      { useRedux: true, useRouter: true },
+    );
+    await waitFor(() => expect(mockSetOption).toHaveBeenCalled());
+    const option = mockSetOption.mock.calls.at(-1)?.[0];
+    expect(option.series[0].name).toBe('Sales');
+    expect(
+      (option.series[0].tooltip ?? option.tooltip).valueFormatter(1200000),
+    ).toBe(inheritMetricFormats ? '$ 1.2M' : '1.2M');
+  },
+);

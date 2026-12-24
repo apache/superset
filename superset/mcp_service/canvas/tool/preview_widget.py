@@ -31,9 +31,11 @@ from superset_core.canvas import WidgetResolver
 from superset_core.mcp.decorators import tool, ToolAnnotations
 
 from superset.canvas.data import run_binding, RuntimeFilter, source_of
-from superset.canvas.definition.registry import get_widget_resolver
+from superset.canvas.definition.ops import current_props
+from superset.canvas.definition.registry import get_widget_resolver, get_widget_types
 from superset.canvas.definition.render import render_context
 from superset.canvas.definition.versions import DefinitionVersionError
+from superset.canvas.field_metadata import FieldMetadata
 from superset.commands.canvas.draft import CanvasDraft, load_draft
 from superset.commands.canvas.exceptions import (
     CanvasDraftNotFoundError,
@@ -90,6 +92,8 @@ def _render(
     definition: dict[str, Any],
     size: tuple[int, int],
     dark: bool,
+    fields: dict[str, FieldMetadata],
+    coltypes: dict[str, int],
 ) -> dict[str, Any]:
     theme = current_app.config["THEME_DARK"] if dark else None
     theme = theme or current_app.config["THEME_DEFAULT"]
@@ -99,6 +103,8 @@ def _render(
         json={
             "props": props,
             "rows": rows,
+            "fields": fields,
+            "coltypes": coltypes,
             "theme": theme,
             "scheme": colors.get("scheme"),
             "labelColors": colors.get("labelColors", {}),
@@ -124,6 +130,8 @@ def _with_rows(
         return []
     data = run_binding(binding, runtime_filters)
     rows = data.rows
+    result["fields"] = data.fields
+    result["coltypes"] = data.coltypes
     result["row_count"] = len(rows)
     result["columns"] = list(rows[0]) if rows else []
     result["sample_rows"] = rows[:SAMPLE_ROWS]
@@ -147,7 +155,16 @@ def _with_render(
     """Render the widget, record the option and warnings, return the PNG."""
     warnings = result.setdefault("warnings", [])
     try:
-        rendered = _render(url, props, rows, definition, size, dark)
+        rendered = _render(
+            url,
+            props,
+            rows,
+            definition,
+            size,
+            dark,
+            fields=result.get("fields", {}),
+            coltypes=result.get("coltypes", {}),
+        )
     except (requests.RequestException, ValueError) as ex:
         # Renderer URLs, response bodies and exception strings are not public.
         logger.warning("Canvas widget renderer failed (%s)", type(ex).__name__)
@@ -213,6 +230,25 @@ class _PreviewSource:
     draft: CanvasDraft | None = None
 
 
+def _viewed_props(
+    widget_type: str | None, props: dict[str, Any], version: int | None
+) -> dict[str, Any]:
+    """Props as the canvas page renders them, at the type's current version.
+
+    Stored props from an older version are upgraded, so compatibility pins a
+    migrator adds reach the renderer. Props that can't be upgraded (a newer
+    version or a failing migrator) are previewed as stored, as the page keeps
+    them.
+    """
+    widget = get_widget_types().get(widget_type or "")
+    if widget is None:
+        return props
+    try:
+        return current_props(widget, props, version)
+    except ValueError:
+        return props
+
+
 def _definition(
     canvas_id: int | str, draft_token: str | None
 ) -> _PreviewSource | dict[str, Any]:
@@ -267,6 +303,7 @@ def _preview_widget_impl(
         }, None
     widget_type = node.get("widgetType")
     props = node.get("props") or {}
+    version = node.get("schemaVersion")
     if widget_id := node.get("widgetId"):
         widget = source.resolver.widgets({widget_id}).get(widget_id)
         if widget is None:
@@ -276,6 +313,8 @@ def _preview_widget_impl(
                 "error_type": "WidgetNotFoundError",
             }, None
         widget_type, props = widget.widget_type, widget.props
+        version = widget.schema_version
+    props = _viewed_props(widget_type, props, version)
     result.update(placement_id=placement_id, widget_type=widget_type)
     if widget_type == "echarts" and (
         found := javascript_functions(props.get("echartsOptions"))

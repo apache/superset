@@ -3241,6 +3241,12 @@
             "nullable": true,
             "type": "string"
           },
+          "query_context_basis_changed_on": {
+            "description": "The chart's `changed_on` that the supplied query context was built from, as returned by `/api/v1/explore/` (no UTC offset). When given, the update is refused if the chart has changed since, so a query context prepared from older settings is not stored.",
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
+          },
           "query_context_generation": {
             "description": "The query context generation represents whether the query_contextis user generated or not so that it does not update user modifiedstate.",
             "nullable": true,
@@ -4555,6 +4561,12 @@
           },
           "query_context": {
             "description": "The query context represents the queries that need to run in order to generate the data the visualization, and in what format the data should be returned.",
+            "nullable": true,
+            "type": "string"
+          },
+          "query_context_basis_changed_on": {
+            "description": "The chart's `changed_on` that the supplied query context was built from, as returned by `/api/v1/explore/` (no UTC offset). When given, the update is refused if the chart has changed since, so a query context prepared from older settings is not stored.",
+            "format": "date-time",
             "nullable": true,
             "type": "string"
           },
@@ -20025,7 +20037,7 @@
     },
     "/api/v1/canvas/from_dashboard/{id_or_slug}": {
       "post": {
-        "description": "Copies the dashboard's layout, charts, native filters, cross-filter scopes and settings into a new canvas and leaves the dashboard as it is. The charts stay the same saved charts. Anything the canvas does not model is listed in `report` rather than blocking the conversion.",
+        "description": "Copies the dashboard's layout, charts, native filters and settings into a new canvas and leaves the dashboard as it is. The charts stay the same saved charts. Anything the canvas does not model, such as cross-filtering, is listed in `report` rather than blocking the conversion.",
         "parameters": [
           {
             "description": "The dashboard id or slug",
@@ -20519,6 +20531,52 @@
                         "datasets": {
                           "items": {
                             "properties": {
+                              "coltypes": {
+                                "additionalProperties": {
+                                  "type": "integer"
+                                },
+                                "type": "object"
+                              },
+                              "fields": {
+                                "additionalProperties": {
+                                  "properties": {
+                                    "currency": {
+                                      "properties": {
+                                        "symbol": {
+                                          "description": "ISO code, AUTO, or custom text; never inferred.",
+                                          "type": "string"
+                                        },
+                                        "symbolPosition": {
+                                          "type": "string"
+                                        }
+                                      },
+                                      "required": [
+                                        "symbol"
+                                      ],
+                                      "type": "object"
+                                    },
+                                    "d3format": {
+                                      "type": "string"
+                                    },
+                                    "role": {
+                                      "enum": [
+                                        "metric",
+                                        "dimension"
+                                      ],
+                                      "type": "string"
+                                    },
+                                    "verbose_name": {
+                                      "type": "string"
+                                    }
+                                  },
+                                  "required": [
+                                    "role"
+                                  ],
+                                  "type": "object"
+                                },
+                                "description": "Display metadata for selected, unambiguous datasource fields.",
+                                "type": "object"
+                              },
                               "inline_data": {
                                 "items": {
                                   "type": "object"
