@@ -193,8 +193,10 @@ export default function getControlItemsMap({
       const savedDefaultValue = ensureIsArray(
         filterToEdit?.defaultDataMask?.filterState?.value,
       );
+      // The checkbox is off for a falsy scalar default such as 0, which the API
+      // and imports accept, so the value itself is checked as well.
       const hasDefault =
-        hasDefaultValue ??
+        hasDefaultValue ||
         ensureIsArray(
           (formFilter && 'defaultDataMask' in formFilter
             ? formFilter.defaultDataMask
