@@ -45,9 +45,10 @@ from contextlib import nullcontext
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
+import humanize
 from celery.exceptions import SoftTimeLimitExceeded
 from flask import current_app, Flask, has_request_context
-from flask_babel import lazy_gettext as _
+from flask_babel import gettext as __, lazy_gettext as _
 from flask_babel.speaklater import LazyString
 
 from superset import security_manager
@@ -57,6 +58,7 @@ from superset.data_export.formats import content_type, resolve_format
 from superset.data_export.links import LINKS
 from superset.data_export.sources import FullExportSource, resolve_source
 from superset.data_export.storage import is_full_export_available, resolve_object_key
+from superset.errors import ErrorLevel, SupersetError, SupersetErrorType
 from superset.exceptions import SupersetErrorException, SupersetException
 from superset.extensions import celery_app, event_logger
 from superset.utils.core import override_user
@@ -131,6 +133,28 @@ def _mark_running(job_id: str) -> None:
         )
     except Exception:  # pylint: disable=broad-except
         logger.exception("Failed to record running status for %s", job_id)
+
+
+def _too_large(max_bytes: int) -> SupersetErrorException:
+    """The refusal for an export that outgrew ``FULL_DATA_EXPORT_MAX_BYTES``.
+
+    A 4xx, so ``_actionable_reason`` puts it in the failure email: the size
+    ceiling is something the requester can work with, by narrowing the query
+    or asking for a higher one.
+    """
+    return SupersetErrorException(
+        SupersetError(
+            message=__(
+                "This export grew past the %(limit)s this server allows for a "
+                "single full export, so it was stopped. Narrow the query, or "
+                "ask an administrator to raise the limit.",
+                limit=humanize.naturalsize(max_bytes),
+            ),
+            error_type=SupersetErrorType.GENERIC_COMMAND_ERROR,
+            level=ErrorLevel.ERROR,
+        ),
+        status=400,
+    )
 
 
 def _actionable_reason(error: BaseException) -> str | None:
@@ -333,13 +357,35 @@ def export_full_data(  # noqa: C901  # pylint: disable=too-many-locals,too-many-
     rows_written = 0
     bytes_written = 0
     cancelled = threading.Event()
+    # Set when the soft limit is reached, by whichever path notices. The
+    # timer's cancel usually makes the driver raise before Celery's signal
+    # arrives, and what surfaces then is the warehouse reporting a cancelled
+    # statement -- indistinguishable, by its type, from a query that failed on
+    # its own.
+    timed_out = threading.Event()
     cancel_timer: threading.Timer | None = None
+    # Captured here, not read inside the closures: the timer's thread has no
+    # app context to read it from.
+    flask_app = current_app._get_current_object()  # noqa: SLF001  # pylint: disable=protected-access
+    max_bytes: int | None = current_app.config["FULL_DATA_EXPORT_MAX_BYTES"]
 
     user_email: str | None = None
 
     def progress(rows: int, written: int) -> None:
         nonlocal rows_written, bytes_written
         rows_written, bytes_written = rows, written
+        # Checked as the file is written, not after: the ceiling exists to
+        # bound the worker's disk, and a file already on it has spent what the
+        # ceiling was there to save. Nothing is uploaded, so the requester
+        # never gets a partial export -- the ``finally`` below removes it.
+        if max_bytes is not None and written > max_bytes:
+            raise _too_large(max_bytes)
+
+    def on_soft_limit() -> None:
+        """Stop the query, on the timer's thread, and record why."""
+        timed_out.set()
+        if source is not None:
+            _cancel_export_query(source, user_id, flask_app, cancelled)
 
     def settle_failure(
         status: str, message: str, reason: str | None, error_type: str | None = None
@@ -369,6 +415,26 @@ def export_full_data(  # noqa: C901  # pylint: disable=too-many-locals,too-many-
             message=message,
             reason=reason,
         )
+
+    def settle_timeout() -> None:
+        """Record an export the clock stopped, and make sure its query is too.
+
+        The failure is recorded before the cancel: cancelling opens a fresh
+        warehouse connection, and a connect that stalls past the minute left
+        before the hard limit would leave the job reading "running" to its
+        poller with no email sent. The timer has usually cancelled already, in
+        which case this cancel returns without doing anything.
+        """
+        logger.warning(
+            "Full data export %s timed out after %s rows", job_id, rows_written
+        )
+        settle_failure(
+            "timeout",
+            str(_TIMEOUT_FAILURE_MESSAGE),
+            str(_TIMEOUT_FAILURE_MESSAGE),
+        )
+        if source is not None:
+            _cancel_export_query(source, user_id, flask_app, cancelled)
 
     try:
         _mark_running(job_id)
@@ -429,8 +495,7 @@ def export_full_data(  # noqa: C901  # pylint: disable=too-many-locals,too-many-
                     - (datetime.now() - started_at).total_seconds(),
                     0,
                 ),
-                _cancel_export_query,
-                args=(source, user_id, current_app._get_current_object(), cancelled),  # noqa: SLF001  # pylint: disable=protected-access
+                on_soft_limit,
             )
             cancel_timer.daemon = True
             cancel_timer.start()
@@ -498,27 +563,15 @@ def export_full_data(  # noqa: C901  # pylint: disable=too-many-locals,too-many-
                     # failure must not trigger a misleading failure email.
                     logger.exception("Failed to send full export success email")
     except SoftTimeLimitExceeded:
-        logger.warning(
-            "Full data export %s timed out after %s rows", job_id, rows_written
-        )
-        # Recorded before the cancel below: cancelling opens a fresh warehouse
-        # connection, and a connect that stalls past the minute left before the
-        # hard limit would leave the job reading "running" to its poller, with
-        # no email sent. The timer armed above has usually cancelled already.
-        settle_failure(
-            "timeout",
-            str(_TIMEOUT_FAILURE_MESSAGE),
-            str(_TIMEOUT_FAILURE_MESSAGE),
-        )
-        if source is not None:
-            _cancel_export_query(
-                source,
-                user_id,
-                current_app._get_current_object(),  # noqa: SLF001  # pylint: disable=protected-access
-                cancelled,
-            )
+        settle_timeout()
         raise
     except Exception as ex:
+        if timed_out.is_set():
+            # The timer's cancel landed first, so what reached here is the
+            # warehouse reporting the statement it stopped -- the export ran
+            # out of time, whatever the driver called the error.
+            settle_timeout()
+            raise
         logger.exception("Full data export %s failed", job_id)
         settle_failure(
             "error",

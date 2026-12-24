@@ -903,7 +903,12 @@ DEFAULT_FEATURE_FLAGS: dict[str, bool] = {
     # Enables webhook integration for Alerts and Reports
     # @lifecycle: testing
     "ALERT_REPORT_WEBHOOK": False,
-    # Allow users to export full CSV of table viz type.
+    # Allow a table chart's CSV download to return up to SQL_MAX_ROW rows
+    # rather than stopping at the chart's own row limit. The export is built
+    # inside the request and needs no extra infrastructure, so SQL_MAX_ROW
+    # stays the ceiling. To lift that ceiling too, see
+    # ALLOW_UNCAPPED_DATA_EXPORT, which runs the export on a worker and hands
+    # back a download link; the two are not substitutes.
     # Warning: Could cause server memory/compute issues with large datasets.
     # @lifecycle: testing
     "ALLOW_FULL_CSV_EXPORT": False,
@@ -1911,10 +1916,20 @@ FULL_DATA_EXPORT_LINK_TTL_SECONDS = 86400
 # Execution budget of one full export, in seconds. The soft limit raises
 # inside the task so it can tell the requester the export timed out; the hard
 # limit kills the worker process and is the backstop. Raise both together for
-# exports that legitimately run longer -- there is no row or byte ceiling, so
-# this budget is what bounds a single export's cost.
+# exports that legitimately run longer -- with no size ceiling set below, this
+# budget is the only thing bounding a single export's cost.
 FULL_DATA_EXPORT_SOFT_TIME_LIMIT = 3600
 FULL_DATA_EXPORT_HARD_TIME_LIMIT = 3660
+
+# Largest file a single full export may produce, in bytes, or None for no
+# ceiling. None is the default because removing the row cap is the point of
+# the feature; this is the valve an operator reaches for when they do not want
+# to sign up for arbitrarily large files. It is measured in bytes rather than
+# rows because a row count maps to neither the time limits above nor the
+# worker's local disk, which is where the file is written before it is
+# uploaded. An export that reaches the ceiling fails and tells the requester
+# why; it never hands over a partial file.
+FULL_DATA_EXPORT_MAX_BYTES: int | None = None
 
 # Rows fetched per round trip while streaming. Larger batches cost more
 # worker memory per export and fewer round trips.
