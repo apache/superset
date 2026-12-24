@@ -432,7 +432,24 @@ class DataBinding(SourceControls, MetricControl):
             ) from None
 
 
-class MetricTileControls(BaseModel):
+class MetricFormatInheritanceControls(BaseModel):
+    """Compatibility state for widgets created before saved-format inheritance."""
+
+    model_config = ConfigDict(populate_by_name=True)
+
+    inherit_metric_formats: bool = Field(
+        default=True,
+        alias="inheritMetricFormats",
+        title="Saved metric format inheritance",
+        description=(
+            "Compatibility state: schema-version upgrades set false to preserve "
+            "legacy number displays. New widgets inherit saved metric formats."
+        ),
+        json_schema_extra={"x-hidden": True, "x-preserve-on-omit": True},
+    )
+
+
+class MetricTileControls(MetricFormatInheritanceControls):
     """Controls for the ``metric-tile`` widget (a single "big number")."""
 
     model_config = ConfigDict(populate_by_name=True)
@@ -450,17 +467,26 @@ class MetricTileControls(BaseModel):
         ge=0,
         le=10,
         title="Decimal places",
-        description="How many decimal places to show.",
+        description=(
+            "How many decimal places to show. A positive value replaces the "
+            "metric's saved number format, but not its currency."
+        ),
     )
     prefix: str = Field(
         default="",
         title="Prefix",
-        description='Text shown before the value (e.g. "$").',
+        description=(
+            'Text shown before the value (e.g. "$"). Any prefix or suffix '
+            "replaces the metric's saved number format and currency."
+        ),
     )
     suffix: str = Field(
         default="",
         title="Suffix",
-        description='Text shown after the value (e.g. "%").',
+        description=(
+            'Text shown after the value (e.g. "%"). Any prefix or suffix '
+            "replaces the metric's saved number format and currency."
+        ),
     )
     label: str = Field(
         default="",
@@ -469,7 +495,7 @@ class MetricTileControls(BaseModel):
     )
 
 
-class AgGridTableControls(BaseModel):
+class AgGridTableControls(MetricFormatInheritanceControls):
     """Controls for the ``ag-grid-table`` widget (query results as a table)."""
 
     model_config = ConfigDict(populate_by_name=True)
@@ -755,7 +781,7 @@ class EchartsChrome(BaseModel):
     )
 
 
-class EchartsControls(BaseModel):
+class EchartsControls(MetricFormatInheritanceControls):
     """Controls for the ``echarts`` widget (a chart from a raw ECharts option).
 
     Not modeled field-by-field: ``echartsOptions`` is a near-raw ECharts
@@ -822,10 +848,12 @@ class EchartsControls(BaseModel):
             '(`formatter`, `valueFormatter`) use {"$template": "<Handlebars>"} '
             "(see `chrome.tooltipTemplate` for the syntax) or an ECharts "
             "template string. Numbers in series labels, tooltips and value "
-            "axis labels, including `{c}` in a template string and `{value}` "
-            "in an axis label template, show in Superset's default number "
-            "format (e.g. `3.92M`); for another format use a `$template` "
-            "with `formatNumber`. Features new in ECharts 6 are available: a "
+            "axis labels show in the saved format of the metric a series is "
+            "bound to, when it has one, and otherwise in Superset's default "
+            "number format (e.g. `3.92M`); `{c}` in a template string and "
+            "`{value}` in an axis label template always use the default. For "
+            "another format use a `$template` with `formatNumber`. Features "
+            "new in ECharts 6 are available: a "
             "beeswarm is a scatter on a category axis with `jitter` and "
             "`jitterOverlap: false`, and an axis takes `breaks` to skip a "
             "value range."

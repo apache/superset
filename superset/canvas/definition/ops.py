@@ -130,14 +130,46 @@ class OperationError(ValueError):
 
 
 def current_props(
-    widget: type[Widget], props: dict[str, Any], version: int | None
+    widget: type[Widget],
+    props: dict[str, Any],
+    version: int | None,
+    previous: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """``props`` written at ``version`` (default current), at the current one."""
+    """Upgrade props, preserving opt-in compatibility fields omitted by a writer."""
     try:
         upgraded = widget.upgrade_props(props, version or widget.schema_version)
     except PropsVersionError as ex:
         raise ValueError(str(ex)) from ex
+    if previous is not None:
+        upgraded = dict(upgraded)
+        for name, field in widget.controls_class.model_fields.items():
+            extra = field.json_schema_extra
+            key = field.alias or name
+            if (
+                isinstance(extra, dict)
+                and extra.get("x-preserve-on-omit")
+                and key not in upgraded
+                and name not in upgraded
+                and key in previous
+            ):
+                upgraded[key] = previous[key]
     return widget.normalize_control_values(upgraded)
+
+
+def saved_props(
+    widget: type[Widget], props: dict[str, Any], version: int | None
+) -> dict[str, Any]:
+    """
+    Stored props to compare a write against, at ``widget``'s current version.
+
+    Props that can't be upgraded (a newer version, or a failing migrator) are
+    kept as stored, as ``upgrade_props`` asks of callers, so a full
+    replacement can still repair them.
+    """
+    try:
+        return current_props(widget, props, version)
+    except ValueError:
+        return props
 
 
 def bound_sources(props: dict[str, Any]) -> dict[Source, tuple[str, ...]]:
@@ -266,7 +298,7 @@ def checked_props(
     ``WidgetContentError`` naming what it refuses.
     """
     try:
-        upgraded = current_props(widget, props, version)
+        upgraded = current_props(widget, props, version, previous)
     except ValueError as ex:
         raise WidgetContentError("props", {"/props": [str(ex)]}) from ex
     messages: dict[str, list[str]] = {}
@@ -285,6 +317,7 @@ def entity_props(
     version: int | None,
     widget_types: WidgetTypes | None = None,
     previous: dict[str, Any] | None = None,
+    previous_version: int | None = None,
 ) -> tuple[dict[str, Any], int]:
     """
     ``props`` for a widget entity of ``widget_type``, upgraded to the type's
@@ -299,6 +332,8 @@ def entity_props(
         raise WidgetContentError(
             "widget_type", {"/widgetType": [f"unknown widget {widget_type!r}"]}
         )
+    if previous is not None:
+        previous = saved_props(widget, previous, previous_version)
     upgraded = checked_props(widget, props, version, previous)
     try:
         denied = newly_unreadable(upgraded, previous)
@@ -585,8 +620,11 @@ class _Applier:
         widget = self.widget_types.get(node.get("widgetType") or "")
         if widget is None:
             raise ValueError(f"{op.id!r} does not hold a registered widget")
-        props = current_props(widget, op.props, op.schema_version)
-        self.check_bindings(props, node.get("props"))
+        previous = saved_props(
+            widget, node.get("props") or {}, node.get("schemaVersion")
+        )
+        props = current_props(widget, op.props, op.schema_version, previous)
+        self.check_bindings(props, previous)
         node["props"] = props
         node["schemaVersion"] = widget.schema_version
         return AppliedOperation(logged, [Touch(op.id, FieldGroup.PROPS)])
@@ -603,8 +641,9 @@ class _Applier:
             raise ValueError(
                 f"you may not change widget {widget_id!r}, which {op.id!r} holds"
             )
-        props = current_props(widget, op.props, op.schema_version)
-        self.check_bindings(props, stored.props)
+        previous = saved_props(widget, stored.props, stored.schema_version)
+        props = current_props(widget, op.props, op.schema_version, previous)
+        self.check_bindings(props, previous)
         self.pending[widget_id] = dataclasses.replace(
             stored, props=props, schema_version=widget.schema_version
         )

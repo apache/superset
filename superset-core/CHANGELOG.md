@@ -99,6 +99,11 @@ Changes since `apache-superset-core` 0.2.0, the version on the 7.0 release line.
 - `superset_core.widgets.base.PARTIAL_VALUES`, set in the validation context while
   `Widget.get_control_schema` parses a form being edited, so a controls model can
   hold a cross-field rule for `validate_control_values` alone.
+- `x-preserve-on-omit` in a control field's `json_schema_extra` dict: a
+  replacement write that leaves that top-level control out keeps its saved
+  value. With `x-hidden` as well, `Widget.get_control_schema(for_mcp=True)`
+  leaves the control out, so agents never send it; give such a control a
+  default, which a widget an agent adds then takes.
 
 ### Compatibility
 
