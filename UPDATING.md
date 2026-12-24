@@ -120,6 +120,26 @@ assists people when migrating to a new version.
   `superset charts backfill-query-context`) are not rewritten: paths that read
   the stored context keep the ascending order until the chart is re-saved in
   Explore.
+- [PRNUM](https://github.com/apache/superset/pull/PRNUM): **Breaking:** two
+  sort-direction defaults change:
+  - The Table and Table V2 `buildQuery` (`@superset-ui/plugin-chart-table`,
+    `@superset-ui/plugin-chart-ag-grid-table`) now sort a Sort-by metric
+    descending when the form data has no `order_desc`, the control's default.
+    They used to sort ascending. Explore and dashboards fill in the control's
+    default before building the query, so they are unaffected. Code that
+    calls `buildQuery` directly, or `ChartClient` / `ChartDataProvider` with
+    form data that leaves `order_desc` out, gets descending order now (and,
+    with a row limit, possibly different rows). Pass `order_desc: false` to
+    keep ascending.
+  - On the server paths listed under 48425 above, a Pivot Table, Handlebars,
+    Bubble or ECharts timeseries chart saved with `order_desc: null` now sorts
+    its sort metric ascending, and a timeseries series limit keeps the lowest
+    series, as on dashboards and from a direct `buildQuery`. It used to be
+    descending. Explore replaces a null with the control's default, so it
+    shows descending there, and saving the chart from Explore stores `true`.
+    A missing `order_desc` still sorts descending. On a Mixed Chart, query B
+    with no saved `order_desc_b` now takes that control's default,
+    descending, as on dashboards, rather than query A's direction.
 - [47012](https://github.com/apache/superset/pull/47012): Custom dashboard CSS
   can no longer reference absolute or protocol-relative URLs (`url(https://...)`,
   `url(//...)`, or a string URL inside `image-set(...)`), matching the existing
