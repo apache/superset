@@ -105,7 +105,7 @@ Changes since `apache-superset-core` 0.2.0, the version on the 7.0 release line.
 - `Widget.validate_control_values` now validates with a context, holding
   `PREVIOUS_VALUES`, where it passed none. A rule that took any context to mean a
   form being edited should test for `PARTIAL_VALUES` instead. The saved props it
-  carries are as stored, at their stored schema version.
+  carries can be at an older schema version than the values it checks.
 - The conformance kit's row-count, declared-grain and selection identity
   checks run on the fixtures providers already supply, so a provider that
   passed the kit before can fail them. See `UPDATING.md`.
