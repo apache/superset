@@ -23,9 +23,11 @@ from .delete_dataset import delete_dataset
 from .delete_dataset_column import delete_dataset_column
 from .delete_dataset_metric import delete_dataset_metric
 from .get_dataset_info import get_dataset_info
+from .list_dataset_versions import list_dataset_versions
 from .list_datasets import list_datasets
 from .query_dataset import query_dataset
 from .restore_dataset import restore_dataset
+from .restore_dataset_version import restore_dataset_version
 from .update_dataset import update_dataset
 from .update_dataset_column import update_dataset_column
 from .update_dataset_metric import update_dataset_metric
@@ -39,9 +41,11 @@ __all__ = [
     "delete_dataset_column",
     "delete_dataset_metric",
     "get_dataset_info",
+    "list_dataset_versions",
     "list_datasets",
     "query_dataset",
     "restore_dataset",
+    "restore_dataset_version",
     "update_dataset",
     "update_dataset_column",
     "update_dataset_metric",

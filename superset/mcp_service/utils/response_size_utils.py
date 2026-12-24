@@ -697,6 +697,9 @@ COMMITTED_WRITE_SPECS: Dict[str, CommittedWriteSpec] = {
         "dashboard", "restored_to", "new_version", reports_success=True
     ),
     "restore_dataset": _spec("dataset", reports_success=True),
+    "restore_dataset_version": _spec(
+        "dataset", "restored_to", "new_version", reports_success=True
+    ),
     "save_sql_query": _spec("saved query"),
     "update_canvas": _spec("canvas"),
     "update_chart": _spec("chart", "chart", reports_success=True),

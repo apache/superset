@@ -77,7 +77,7 @@ class VersionSummary(BaseModel):
 
 
 class VersionListResponse(BaseModel):
-    """Result of list_chart_versions or list_dashboard_versions."""
+    """Result of the list_*_versions tools."""
 
     success: bool = Field(description="Whether the history was read")
     object_id: int | None = Field(None, description="Chart or dashboard id")
@@ -104,7 +104,7 @@ class VersionListResponse(BaseModel):
 
 
 class RestoreVersionResponse(BaseModel):
-    """Result of restore_chart_version or restore_dashboard_version."""
+    """Result of the restore_*_version tools."""
 
     success: bool = Field(description="Whether the restore was saved")
     object_id: int | None = Field(None, description="Chart or dashboard id")
