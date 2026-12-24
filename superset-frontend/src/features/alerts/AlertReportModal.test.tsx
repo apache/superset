@@ -4076,13 +4076,14 @@ test('tabs metadata overwrites seeded filter options', async () => {
   ).not.toBeInTheDocument();
 });
 
-// A filter the report still stores after it was deleted from the dashboard:
-// the dashboard's filter list comes back without it.
+// A filter the report still stores after it was deleted from the dashboard.
+// It was the dashboard's only one, so the endpoint sends no filters at all --
+// not an empty ``all``.
 const deletedFilterTabs = {
   result: {
     all_tabs: { TAB_1: 'Tab 1' },
     tab_tree: [{ title: 'Tab 1', value: 'TAB_1' }],
-    native_filters: { all: [], TAB_1: [] },
+    native_filters: {},
   },
 };
 

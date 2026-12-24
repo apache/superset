@@ -451,9 +451,9 @@ class BaseReportScheduleCommand(BaseCommand):
         # able to repair a report that refers to something deleted.
         revalidating_stored = False
         if extra is None and model is not None and self._is_reactivating(model):
-            if self._properties.get("chart"):
-                # The same PUT moves the report to a chart, so the stored
-                # dashboard ids no longer apply to anything it will deliver.
+            if self._properties.get("chart", getattr(model, "chart_id", None)):
+                # The report delivers a chart, so the stored dashboard ids
+                # don't apply to anything it will send.
                 return
             extra = self._stored_extra_to_revalidate(model)
             revalidating_stored = True

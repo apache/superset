@@ -1295,7 +1295,7 @@ msgid "A dashboard filter or tab this report refers to no longer exists. Update 
 msgstr ""
 
 #, python-format
-msgid "A dashboard filter this report uses no longer exists: %(filters)s. Remove or replace it before saving, or the report will send unfiltered data."
+msgid "A dashboard filter this report uses no longer exists: %(filters)s. The report will not be sent until you remove or replace it."
 msgstr ""
 
 msgid "A database error occurred. Please try again shortly."

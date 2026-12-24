@@ -1132,12 +1132,15 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
       : options;
   };
 
-  // Naming the filter in its row is not enough on its own: the report keeps
-  // sending until it is removed or replaced, and the save is refused while it
-  // is there. One warning per filter -- the dashboard's filters are refetched
-  // whenever the form changes.
+  // Naming the filter in its row is not enough on its own: neither a send
+  // nor a save goes through until it is removed or replaced. One warning per
+  // filter -- the dashboard's filters are refetched whenever the form changes.
   useEffect(() => {
-    if (!filtersEnabled || contentType !== ContentType.Dashboard) {
+    if (
+      !filtersEnabled ||
+      !attachmentControlsVisible ||
+      contentType !== ContentType.Dashboard
+    ) {
       return;
     }
     const unwarned = nativeFilterData
@@ -1152,7 +1155,7 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
     unwarned.forEach(({ id }) => warnedDeletedFiltersRef.current.add(id));
     addDangerToast(
       t(
-        'A dashboard filter this report uses no longer exists: %(filters)s. Remove or replace it before saving, or the report will send unfiltered data.',
+        'A dashboard filter this report uses no longer exists: %(filters)s. The report will not be sent until you remove or replace it.',
         { filters: unwarned.map(({ name }) => name).join(', ') },
       ),
     );
@@ -1161,6 +1164,7 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
     liveFilterIds,
     nativeFilterData,
     filtersEnabled,
+    attachmentControlsVisible,
     contentType,
     addDangerToast,
   ]);
@@ -1520,8 +1524,11 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
           const {
             tab_tree: tabTree,
             all_tabs: allTabs,
-            native_filters: nativeFilters,
+            native_filters: loadedFilters,
           }: DashboardTabsResponse = response.json.result;
+          // The endpoint leaves `all` out when the dashboard has no filters.
+          const nativeFilters: DashboardTabsResponse['native_filters'] =
+            loadedFilters && { all: [], ...loadedFilters };
           const allTabsWithOrder = collectTabValues(tabTree);
           // select tree only works with string value
           const allTabsAnchor = JSON.stringify(allTabsWithOrder);

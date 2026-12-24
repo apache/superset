@@ -1150,3 +1150,17 @@ def test_reenable_while_switching_to_a_chart_ignores_the_old_dashboard(
     cmd._properties["chart"] = chart
 
     cmd.validate()
+
+
+@patch.dict(
+    "superset.extensions.feature_flag_manager._feature_flags",
+    {"ALERT_REPORT_TABS": True},
+)
+def test_reenable_ignores_the_old_dashboard_of_a_report_already_on_a_chart(
+    mocker: MockerFixture,
+) -> None:
+    """The list toggle sends only ``active``, so the chart comes from the model."""
+    model = _deleted_anchor_model(mocker)
+    model.chart_id = 7
+    _setup_mocks(mocker, model)
+    UpdateReportScheduleCommand(model_id=1, data={"active": True}).validate()
