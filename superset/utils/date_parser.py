@@ -19,10 +19,13 @@ from __future__ import annotations
 import calendar
 import logging
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 from datetime import datetime, timedelta, timezone
 from functools import lru_cache
 from time import struct_time
+from zoneinfo import ZoneInfo
 
 import parsedatetime
 from dateutil.parser import parse
@@ -78,6 +81,92 @@ _SHIFT_PROBE_TIMES: tuple[datetime, ...] = (
     datetime(2024, 6, 15, 21, 0, 0),
     datetime(2024, 6, 18, 3, 0, 0),
 )
+
+
+# The zone "now" is evaluated in. A context variable, because the parse actions
+# that need it are built once and cached by ``datetime_parser``. ``None`` means
+# the server clock.
+_ANCHOR_ZONE: ContextVar[ZoneInfo | None] = ContextVar("anchor_zone", default=None)
+
+# Units that are a fixed span of elapsed time. Every other unit is calendar
+# relative. Across a DST change a local day is 23 or 25 hours long while
+# "24 hours" stays 24, so the two must not share an arithmetic.
+_FIXED_DURATION_UNITS = frozenset({"hour", "minute", "second"})
+
+
+@contextmanager
+def _anchor_context(zone: ZoneInfo | None) -> Iterator[None]:
+    """Evaluate ``now`` in ``zone`` for the duration of the block."""
+    token = _ANCHOR_ZONE.set(zone)
+    try:
+        yield
+    finally:
+        _ANCHOR_ZONE.reset(token)
+
+
+def _now(zone: ZoneInfo | None = None) -> datetime:
+    """
+    Naive wall-clock ``now``: the server clock when no zone applies (unchanged
+    behaviour), otherwise the wall clock in ``zone``. ``fold`` is preserved so
+    the second pass through a repeated hour is not mistaken for the first.
+    """
+    if zone is None:
+        return datetime.now()
+    return datetime.now(zone).replace(tzinfo=None)
+
+
+def resolve_wall_time(dttm: datetime, zone: ZoneInfo) -> datetime:
+    """
+    The timezone-aware instant a naive wall time denotes in ``zone``.
+
+    A repeated time is its first occurrence, unless ``fold`` is already set. A
+    missing time moves forward past the gap.
+    """
+    aware = dttm.replace(tzinfo=zone)
+    # Round trip through UTC: a missing wall time comes back shifted.
+    return aware.astimezone(timezone.utc).astimezone(zone)
+
+
+def _add_elapsed(dttm: datetime, delta: int, unit: str, zone: ZoneInfo) -> datetime:
+    """
+    ``dttm`` plus ``delta`` hours/minutes/seconds of ELAPSED time, as a naive
+    wall time in ``zone``. Across a DST change the wall clock moves by more or
+    less than ``delta``; that is the point.
+    """
+    if dttm.utcoffset() is not None:
+        # An explicit offset already names an instant; keep it.
+        return dttm + timedelta(**{f"{unit}s": delta})
+    instant = resolve_wall_time(dttm, zone)
+    shifted = instant.astimezone(timezone.utc) + timedelta(**{f"{unit}s": delta})
+    return shifted.astimezone(zone).replace(tzinfo=None)
+
+
+def _shift_now(human_readable: str, zone: ZoneInfo) -> datetime | None:
+    """
+    ``now`` moved by a phrase such as "24 hours ago", "an hour ago", "in 2 hours" or
+    "-24 hours", or ``None`` when the phrase is anything but a shift by hours,
+    minutes or seconds.
+    """
+    words = human_readable.split()
+    future = len(words) > 1 and words[0].lower() == "in"
+    if future:
+        words = words[1:]
+    if words and words[0].lower() in {"a", "an"}:
+        words = ["1", *words[1:]]
+    human_readable = " ".join(words)
+    if not (shift := _parse_numeric_shift(human_readable)):
+        return None
+    sign, digits, unit, direction = shift
+    if unit not in _FIXED_DURATION_UNITS or not (sign or direction or future):
+        return None
+    now = _now(zone).replace(microsecond=0)
+    if _numeric_shift_out_of_range(shift, now):
+        return None
+    backwards = sign == "-" or direction == "ago"
+    if future and (sign or direction):
+        return None
+    return _add_elapsed(now, -int(digits) if backwards else int(digits), unit, zone)
+
 
 # Mapping of ordinal words to their numeric values for date expressions
 ORDINAL_MAP: dict[str, int] = {
@@ -294,17 +383,33 @@ def _numeric_shift_out_of_range(
     return False
 
 
-def parse_human_datetime(human_readable: str) -> datetime:
-    """Returns ``datetime.datetime`` from human readable strings"""
+def parse_human_datetime(human_readable: str, zone: ZoneInfo | None = None) -> datetime:
+    """
+    Returns ``datetime.datetime`` from human readable strings
+
+    ``zone`` is the already-resolved zone to evaluate "now"/"today" in; ``None``
+    uses the zone set by an enclosing :func:`get_since_until`, else the server
+    clock (unchanged behaviour). The result is always a naive wall time.
+    """
+    zone = zone or _ANCHOR_ZONE.get()
     x_periods = r"^\s*([0-9]+)\s+(second|minute|hour|day|week|month|quarter|year)s?\s*$"
     if re.search(x_periods, human_readable, re.IGNORECASE):
         raise TimeRangeAmbiguousError(human_readable)
     try:
-        default = datetime(year=datetime.now().year, month=1, day=1)
+        default = datetime(year=_now(zone).year, month=1, day=1)
         dttm = parse(human_readable, default=default)
     except (ValueError, OverflowError) as ex:
+        if zone is not None and human_readable.strip().lower() == "now":
+            # Keeps ``fold``, which the struct_time round trip below would drop.
+            return _now(zone).replace(microsecond=0)
+        if zone is not None and (shifted := _shift_now(human_readable, zone)):
+            return shifted
         cal = parsedatetime.Calendar()
-        parsed_dttm, parsed_flags = cal.parseDT(human_readable)
+        parsed_dttm, parsed_flags = (
+            cal.parseDT(human_readable)
+            if zone is None
+            else cal.parseDT(human_readable, sourceTime=_now(zone))
+        )
         # 0 == not parsed at all
         if parsed_flags == 0:
             logger.debug(ex)
@@ -349,10 +454,12 @@ def dttm_from_timetuple(date_: struct_time) -> datetime:
 def get_past_or_future(
     human_readable: str | None,
     source_time: datetime | None = None,
+    zone: ZoneInfo | None = None,
 ) -> datetime:
+    zone = zone or _ANCHOR_ZONE.get()
     cal = parsedatetime.Calendar()
     source_dttm = dttm_from_timetuple(
-        source_time.timetuple() if source_time else datetime.now().timetuple()
+        source_time.timetuple() if source_time else _now(zone).timetuple()
     )
     human_readable = _rewrite_quarters_as_months(human_readable)
     out_of_range = DateArithmeticOutOfRangeError(
@@ -421,6 +528,7 @@ def is_constant_human_timedelta(human_readable: str | None) -> bool:
 def parse_human_timedelta(
     human_readable: str | None,
     source_time: datetime | None = None,
+    zone: ZoneInfo | None = None,
 ) -> timedelta:
     """
     Returns ``datetime.timedelta`` from natural language time deltas
@@ -428,10 +536,11 @@ def parse_human_timedelta(
     >>> parse_human_timedelta('1 day') == timedelta(days=1)
     True
     """
+    zone = zone or _ANCHOR_ZONE.get()
     source_dttm = dttm_from_timetuple(
-        source_time.timetuple() if source_time else datetime.now().timetuple()
+        source_time.timetuple() if source_time else _now(zone).timetuple()
     )
-    return get_past_or_future(human_readable, source_time) - source_dttm.replace(
+    return get_past_or_future(human_readable, source_time, zone) - source_dttm.replace(
         tzinfo=source_time.tzinfo if source_time else None
     )
 
@@ -730,7 +839,80 @@ def get_comparable_bounds(
     return since, until
 
 
-def get_since_until(  # pylint: disable=too-many-arguments,too-many-locals,too-many-branches,too-many-statements  # noqa: C901
+def _is_reversed(since: datetime, until: datetime) -> bool:
+    """
+    Whether ``since`` is after ``until``.
+
+    With a zone in effect wall times are compared as instants, because inside a
+    repeated hour the later instant can have the earlier wall time.
+    """
+    since, until = get_comparable_bounds(since, until)
+    zone = _ANCHOR_ZONE.get()
+    if zone is not None and since.utcoffset() is None:
+        since, until = (
+            resolve_wall_time(bound, zone).astimezone(timezone.utc)
+            for bound in (since, until)
+        )
+    return since > until
+
+
+def get_since_until(  # pylint: disable=too-many-arguments
+    time_range: str | None = None,
+    since: str | None = None,
+    until: str | None = None,
+    time_shift: str | None = None,
+    relative_start: str | None = None,
+    relative_end: str | None = None,
+    instant_time_comparison_range: str | None = None,
+    zone: ZoneInfo | None = None,
+    time_range_normalizer: Callable[[datetime, datetime], tuple[datetime, datetime]]
+    | None = None,
+) -> tuple[datetime | None, datetime | None]:
+    """
+    Resolve a range, evaluating "now"/"today" in ``zone`` when one is given.
+
+    ``zone`` is an already-resolved zone (see ``temporal_semantics``); this
+    function never derives one. With ``zone=None`` nothing changes: the server
+    clock is used and the code path is the one that existed before zone support.
+
+    With a zone the bounds are still naive wall times, now in that zone. Calendar
+    units (day/week/month/quarter/year) move the wall clock; fixed-duration units
+    (hour/minute/second) move elapsed time, so "Last 24 hours" is 24 hours even
+    across a DST change while "Last 1 day" may be 23 or 25.
+    """
+    if zone is None:
+        return _get_since_until(
+            time_range,
+            since,
+            until,
+            time_shift,
+            relative_start,
+            relative_end,
+            instant_time_comparison_range,
+            time_range_normalizer,
+        )
+    with _anchor_context(zone):
+        bounds = _get_since_until(
+            time_range,
+            since,
+            until,
+            time_shift,
+            relative_start,
+            relative_end,
+            instant_time_comparison_range,
+            time_range_normalizer,
+        )
+    # Snap each bound onto a real instant (a missing local midnight, say). A bound
+    # with an explicit UTC offset already names one, so it is left as it is.
+    return tuple(  # type: ignore[return-value]
+        bound
+        if bound is None or bound.utcoffset() is not None
+        else resolve_wall_time(bound, zone).replace(tzinfo=None)
+        for bound in bounds
+    )
+
+
+def _get_since_until(  # pylint: disable=too-many-arguments,too-many-locals,too-many-branches,too-many-statements  # noqa: C901
     time_range: str | None = None,
     since: str | None = None,
     until: str | None = None,
@@ -1049,16 +1231,16 @@ def get_since_until(  # pylint: disable=too-many-arguments,too-many-locals,too-m
                 time_unit = "WEEK"
             elif instant_time_comparison_range == InstantTimeComparison.INHERITED:
                 if _since and _until:
+                    if _is_reversed(_since, _until):
+                        raise ValueError(_("From date cannot be larger than to date"))
                     since_comparison, until_comparison = get_comparable_bounds(
                         _since, _until
                     )
-                    duration = until_comparison - since_comparison
+                    duration = abs(until_comparison - since_comparison)
                 time_unit = "DAY"
 
             if time_unit:
                 if duration is not None and _since is not None:
-                    if duration < timedelta(0):
-                        raise ValueError(_("From date cannot be larger than to date"))
                     return _since - duration, _since
 
                 iso_since = _since.isoformat() if _since else relative_start
@@ -1072,8 +1254,7 @@ def get_since_until(  # pylint: disable=too-many-arguments,too-many-locals,too-m
                 _since, _until = map(datetime_eval, since_and_until)
 
     if _since and _until:
-        since_comparison, until_comparison = get_comparable_bounds(_since, _until)
-        if since_comparison > until_comparison:
+        if _is_reversed(_since, _until):
             raise ValueError(_("From date cannot be larger than to date"))
 
     return _since, _until
@@ -1123,6 +1304,9 @@ class EvalDateAddFunc:  # pylint: disable=too-few-public-methods
         if unit.lower() == "quarter":
             delta = delta * 3
             unit = "month"
+        zone = _ANCHOR_ZONE.get()
+        if zone is not None and unit.lower() in _FIXED_DURATION_UNITS:
+            return _add_elapsed(dttm, delta, unit.lower(), zone)
         return dttm + parse_human_timedelta(f"{delta} {unit}s", dttm)
 
 
@@ -1175,6 +1359,9 @@ class EvalDateTruncFunc:  # pylint: disable=too-few-public-methods
             dttm = dttm.replace(second=0, microsecond=0)
         else:
             dttm = dttm.replace(microsecond=0)
+        if unit not in _FIXED_DURATION_UNITS:
+            # Midnight is on the first pass of a repeated hour, wherever "now" was.
+            dttm = dttm.replace(fold=0)
         return dttm
 
 

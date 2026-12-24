@@ -40,6 +40,7 @@ from typing import (
 )
 from urllib.parse import urlencode, urljoin, urlparse
 from uuid import UUID, uuid4
+from zoneinfo import ZoneInfo
 
 import pandas as pd
 from apispec import APISpec
@@ -647,6 +648,11 @@ class BaseEngineSpec:  # pylint: disable=too-many-public-methods
     # False so engines that have not opted in keep treating arrays as strings.
     supports_multivalue_columns = False
     supports_temporal_column_shift: bool = False
+    # Whether this spec has a verified ``get_timezone_timestamp_expr``. Never
+    # inherited: ``__init_subclass__`` resets it on a subclass that does not
+    # declare its own value, so an unverified engine refuses instead of bucketing
+    # in UTC.
+    supports_timezone_bucketing: bool = False
     allows_joins = True
     allows_subqueries = True
     # Whether the series-limit ranking subquery may be joined a second time
@@ -1756,6 +1762,57 @@ class BaseEngineSpec:  # pylint: disable=too-many-public-methods
             time_expr = cls._apply_year_to_dttm(time_expr)
 
         return TimestampExpression(time_expr, col, type_=col.type)
+
+    def __init_subclass__(cls, **kwargs: Any) -> None:
+        """
+        Keep ``supports_timezone_bucketing`` paired with its implementation.
+
+        The flag is never inherited, and declaring it without overriding
+        ``get_timezone_timestamp_expr`` fails at import instead of at query time.
+        """
+        super().__init_subclass__(**kwargs)
+        if "supports_timezone_bucketing" not in cls.__dict__:
+            cls.supports_timezone_bucketing = False
+        elif cls.supports_timezone_bucketing and (
+            cls.get_timezone_timestamp_expr.__func__  # type: ignore[attr-defined]
+            is BaseEngineSpec.get_timezone_timestamp_expr.__func__  # type: ignore[attr-defined]
+        ):
+            raise TypeError(
+                f"{cls.__name__} sets supports_timezone_bucketing = True but does "
+                "not override get_timezone_timestamp_expr. The flag and the "
+                "method are one contract; see BaseEngineSpec."
+            )
+
+    @classmethod
+    def get_timezone_timestamp_expr(
+        cls,
+        col: ColumnClause,
+        pdf: str | None,
+        time_grain: str | None,
+        zone: ZoneInfo | str,
+    ) -> TimestampExpression:
+        """
+        Build a time-grain expression that buckets ``col`` in an IANA time zone.
+
+        A spec that sets ``supports_timezone_bucketing = True`` must override
+        this. Stored values are naive UTC, or instants for a zone-aware type. The
+        expression truncates the local wall clock and returns it as a naive
+        timestamp, so callers must not convert the result again. It belongs in
+        SELECT and GROUP BY only: filters convert their bounds instead, which
+        keeps the column bare and its indexes usable.
+
+        :param col: the temporal column
+        :param pdf: Python date format of the stored value, or ``None``
+        :param time_grain: ISO duration grain, or ``None`` for no bucketing
+        :param zone: resolved IANA zone, or its name
+        :raises ValueError: ``zone`` is not a valid IANA zone name
+        :raises QueryObjectValidationError: the column or grain cannot be bucketed
+        """
+        raise NotImplementedError(
+            f"{cls.engine} has no verified SQL time zone bucketing. Override "
+            "get_timezone_timestamp_expr and set supports_timezone_bucketing "
+            "to add it."
+        )
 
     @classmethod
     def get_string_to_timestamp_template(cls, pdf: str | None) -> str | None:

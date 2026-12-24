@@ -1783,6 +1783,13 @@ precedence over Hours offset. Columns that Superset reads as a date type are
 treated the same even if the database stores a time of day in them, such as
 Oracle `DATE`. `DATETIME` and `TIMESTAMP` columns are not affected.
 
+### Dataset time zones in SQL (opt-in)
+
+This change applies with the `DATASET_TIMEZONE_SQL_BUCKETING` feature flag off too:
+
+- An unusable timezone name, such as `America`, no longer breaks the charts of a
+  dataset. It is ignored, like any other unknown name.
+
 ### Table and AG Grid server pagination for semantic views
 
 Table and AG Grid Table charts backed by semantic views require the optional `ROW_OFFSET`

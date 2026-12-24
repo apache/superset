@@ -2546,10 +2546,12 @@ class SqlaTable(
 
     @property
     def extra_dict(self) -> dict[str, Any]:
+        """``extra`` parsed as a JSON object, or ``{}`` when it is not one."""
         try:
-            return json.loads(self.extra)
+            parsed = json.loads(self.extra)
         except (TypeError, json.JSONDecodeError):
             return {}
+        return parsed if isinstance(parsed, dict) else {}
 
     def get_fetch_values_predicate(
         self,

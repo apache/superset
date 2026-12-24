@@ -62,7 +62,6 @@ from typing import (
 )
 from urllib.parse import unquote_plus, urlparse
 from zipfile import ZipFile, ZipInfo
-from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import markdown as md
 import nh3
@@ -131,6 +130,7 @@ from superset.utils.date_parser import (
 )
 from superset.utils.hashing import hash_from_dict, hash_from_str
 from superset.utils.pandas import detect_datetime_format
+from superset.utils.temporal_semantics import parse_zone, series_to_local
 
 if TYPE_CHECKING:
     from superset.explorables.base import ColumnMetadata, Explorable
@@ -2420,28 +2420,20 @@ def normalize_dttm_col(
         _process_datetime_column(df, _col)
 
         if _col.timezone and isinstance(_col.timezone, str):
-            try:
-                tz = ZoneInfo(_col.timezone)
+            tz = parse_zone(_col.timezone)
+            if tz is None:
+                logger.warning(
+                    "Unknown timezone %r, falling back to offset", _col.timezone
+                )
+                if _col.offset:
+                    df[_col.col_label] += timedelta(hours=_col.offset)
+            else:
                 # Naive values are assumed to be UTC; values that already carry
                 # a timezone are converted from it directly
                 # A date has no time of day, so it is left as it is
                 series = df[_col.col_label]
                 if not _col.date_only and not series.empty and series.notna().any():
-                    df[_col.col_label] = (
-                        (
-                            series.dt.tz_localize("UTC")
-                            if series.dt.tz is None
-                            else series
-                        )
-                        .dt.tz_convert(tz)
-                        .dt.tz_localize(None)  # Remove timezone info for display
-                    )
-            except ZoneInfoNotFoundError:
-                logging.warning(
-                    "Unknown timezone '%s', falling back to offset", _col.timezone
-                )
-                if _col.offset:
-                    df[_col.col_label] += timedelta(hours=_col.offset)
+                    df[_col.col_label] = series_to_local(series, tz)
         elif _col.offset:
             df[_col.col_label] += timedelta(hours=_col.offset)
 

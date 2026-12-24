@@ -18,7 +18,7 @@
 from __future__ import annotations
 
 import logging
-from typing import TYPE_CHECKING
+from typing import Any, TYPE_CHECKING
 
 from flask import current_app as app, has_request_context, request
 
@@ -152,6 +152,25 @@ def _get_thumbnail_executor(
         return None
 
 
+def _temporal_suffix(datasources: Any) -> str:
+    """
+    Digest fragment for the time zones in effect, or an empty string.
+
+    The deployment default and the feature flag live in config, so changing them
+    does not otherwise change the digest of a cached screenshot.
+    """
+    # Imported lazily: query_context_processor pulls in the whole query stack.
+    from superset.common.query_context_processor import temporal_cache_parts
+
+    parts = []
+    for datasource in sorted(
+        (d for d in datasources if d), key=lambda d: getattr(d, "id", None) or -1
+    ):
+        if (zone_parts := temporal_cache_parts(datasource)) is not None:
+            parts.append(f"{getattr(datasource, 'id', None)}\t{zone_parts}")
+    return "\n".join(parts)
+
+
 def get_dashboard_digest(dashboard: Dashboard) -> str | None:
     if not (chosen := _get_thumbnail_executor(dashboard)):
         return None
@@ -169,6 +188,8 @@ def get_dashboard_digest(dashboard: Dashboard) -> str | None:
     unique_string = _adjust_string_with_rls(
         unique_string, dashboard.datasources, executor
     )
+    if temporal := _temporal_suffix(dashboard.datasources):
+        unique_string = f"{unique_string}\n{temporal}"
 
     return hash_from_str(unique_string)
 
@@ -184,5 +205,7 @@ def get_chart_digest(chart: Slice) -> str | None:
     unique_string = f"{chart.params or ''}.{executor}"
     unique_string = _adjust_string_for_executor(unique_string, executor_type, executor)
     unique_string = _adjust_string_with_rls(unique_string, [chart.table], executor)
+    if temporal := _temporal_suffix([chart.table]):
+        unique_string = f"{unique_string}\n{temporal}"
 
     return hash_from_str(unique_string)
