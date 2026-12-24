@@ -1005,3 +1005,17 @@ test.each(otherRawOrderingCharts)(
     ]);
   },
 );
+
+test('switching a chart with a secondary_metric to Big Number Total starts with one metric', () => {
+  const sunburstFormData = {
+    ...tableVizFormData,
+    secondary_metric: 'sum(sales)',
+  } as unknown as QueryFormData;
+  const sfd = new StandardizedFormData(sunburstFormData);
+  const { formData } = sfd.transform(VizType.BigNumberTotal, {
+    ...tableVizStore,
+    form_data: sunburstFormData,
+  });
+
+  expect(formData.secondary_metric).toBeFalsy();
+});

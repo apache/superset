@@ -230,5 +230,6 @@ export default {
   formDataOverrides: formData => ({
     ...formData,
     metric: getStandardizedControls().shiftMetric(),
+    secondary_metric: null,
   }),
 } as ControlPanelConfig;
