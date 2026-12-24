@@ -561,7 +561,7 @@ class TestAbortCheckSessionCleanup:
         mock_db.session.remove.side_effect = lambda: in_context.update(
             remove=has_app_context()
         )
-        app = current_app._get_current_object()  # type: ignore[attr-defined]
+        app = current_app._get_current_object()
         TaskManager.listen_for_abort("u", MagicMock(), 1.0, app=app)
         check = mock_listen.call_args.kwargs["check"]
 

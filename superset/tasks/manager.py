@@ -529,9 +529,7 @@ class TaskManager:
             cls.get_abort_channel(task_uuid),
             check=_in_app_context(
                 app,
-                _release_session_after_poll(
-                    lambda: cls._check_abort_status(task_uuid)
-                ),
+                _release_session_after_poll(lambda: cls._check_abort_status(task_uuid)),
             ),
             on_signal=_in_app_context(app, callback),
             poll_interval=poll_interval,
