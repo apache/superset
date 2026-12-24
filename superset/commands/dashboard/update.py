@@ -584,11 +584,6 @@ class UpdateDashboardNativeFiltersCommand(UpdateDashboardCommand):
         self._deactivate_reports_on_deleted_filters(sorted(ids_before - ids_after))
         return configuration
 
-    def validate(  # type: ignore[override]
-        self,
-    ) -> tuple[Dashboard, dict[str, Any]]:
-        return self._validated_model_and_properties()
-
     def _validated_model_and_properties(self) -> tuple[Dashboard, dict[str, Any]]:
         """Apply the update checks, then the native-filter time-range limits."""
         model, properties = super()._validated_model_and_properties()
