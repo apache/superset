@@ -181,8 +181,9 @@ def test_create_stamps_the_selection_version_of_inline_bindings(
 
     with patch.dict(widget_registry, _bound_widget_types()):
         command.validate()
+        properties = command._validated_properties()  # noqa: SLF001
 
-    stored = json.loads(command._properties["definition"])
+    stored = json.loads(properties["definition"])
     assert stored["nodes"]["n"]["props"]["dataBinding"] == {
         "semanticViewId": 9,
         "semanticSelectionVersion": "v2",
