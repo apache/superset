@@ -1564,3 +1564,21 @@ def test_pivot_aggregate_name_taken_by_input_column() -> None:
     assert result.loc["a", "avg_sales"] == 15.0
     assert df.columns.tolist() == ["cat", "sales", "total_sales"]
     assert df["total_sales"].tolist() == [1.0, 2.0, 3.0]
+
+
+def test_pivot_std_var_use_numpy_population_statistics() -> None:
+    """Pivot shares the aggregate operator handling, so 'std'/'var' there must
+    also give the np.std/np.var (ddof=0) result for [1, 3], not the pandas
+    sample statistic (ddof=1)."""
+    df = DataFrame({"g": ["a", "a"], "c": ["x", "x"], "v": [1.0, 3.0]})
+    result = pivot(
+        df=df,
+        index=["g"],
+        columns=["c"],
+        aggregates={
+            "v_std": {"column": "v", "operator": "std"},
+            "v_var": {"column": "v", "operator": "var"},
+        },
+    )
+    assert result.loc["a", ("v_std", "x")] == 1.0
+    assert result.loc["a", ("v_var", "x")] == 1.0
