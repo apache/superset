@@ -19,7 +19,8 @@
 
 from __future__ import annotations
 
-from unittest.mock import MagicMock
+from collections.abc import Iterator
+from unittest.mock import MagicMock, patch
 
 import pytest
 from flask import Flask, g
@@ -37,7 +38,19 @@ def app() -> Flask:
     # present in a real Superset app.
     flask_app.config["EXTENSIONS_EPHEMERAL_STORAGE"] = {}
     flask_app.config["EXTENSIONS_PERSISTENT_STORAGE"] = {}
+    # This app isn't registered with the metadata database, so writing an audit
+    # event would fail and leave the shared session unusable for the next test.
+    # `test_audit.py` covers the events.
+    flask_app.config["EXTENSIONS_AUDIT_LOG"] = {"enabled": False}
     return flask_app
+
+
+@pytest.fixture(autouse=True)
+def ephemeral_shared_lock() -> Iterator[MagicMock]:
+    """Shared Tier 2 writes take a `DistributedLock`, which needs a lock
+    backend; these tests replace it with a no-op they can inspect."""
+    with patch("superset.extensions.storage.ephemeral_dao.DistributedLock") as mock:
+        yield mock
 
 
 def create_manifest(publisher: str = "test-org", name: str = "test-ext") -> Manifest:

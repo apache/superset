@@ -50,7 +50,6 @@ from superset.mcp_service.mcp_config import MCP_RESPONSE_SIZE_CONFIG
 from superset.mcp_service.middleware import (
     _is_user_error,
     _sanitize_error_for_logging,
-    _sanitize_params,
     create_response_size_guard_middleware,
     GlobalErrorHandlerMiddleware,
     LoggingMiddleware,
@@ -69,7 +68,7 @@ from superset.mcp_service.utils.tool_errors import (
 )
 from superset.mcp_service.utils.validation import validation_message
 from superset.utils import json as utils_json
-from superset.utils.log import DBEventLogger
+from superset.utils.log import DBEventLogger, redact_request_payload, REDACTION_MASK
 
 
 @pytest.mark.asyncio
@@ -273,12 +272,10 @@ class TestResponseSizeGuardMiddleware:
         """Should allow responses under the byte limit."""
         middleware = ResponseSizeGuardMiddleware(max_bytes=25000)
 
-        # Create mock context
         context = MagicMock()
         context.message.name = "list_charts"
         context.message.arguments = {}
 
-        # Create mock call_next that returns small response
         small_response = {"charts": [{"id": 1, "name": "test"}]}
         call_next = AsyncMock(return_value=small_response)
 
@@ -296,12 +293,10 @@ class TestResponseSizeGuardMiddleware:
         """Should block responses over the byte limit."""
         middleware = ResponseSizeGuardMiddleware(max_bytes=100)  # Very low limit
 
-        # Create mock context
         context = MagicMock()
         context.message.name = "list_charts"
         context.message.arguments = {"page_size": 100}
 
-        # Create large response
         large_response = {
             "charts": [{"id": i, "name": f"chart_{i}"} for i in range(1000)]
         }
@@ -314,7 +309,6 @@ class TestResponseSizeGuardMiddleware:
         ):
             await middleware.on_call_tool(context, call_next)
 
-        # Verify error contains helpful information
         error_message = str(exc_info.value)
         assert "Response too large" in error_message
         assert "limit" in error_message.lower()
@@ -368,7 +362,6 @@ class TestResponseSizeGuardMiddleware:
 
         # Should return response (not blocked at 85% of limit)
         assert result == response
-        # Should log warning
         mock_logger.warning.assert_called()
 
     @pytest.mark.asyncio
@@ -391,7 +384,6 @@ class TestResponseSizeGuardMiddleware:
             await middleware.on_call_tool(context, call_next)
 
         error_message = str(exc_info.value)
-        # Should have numbered suggestions
         assert "1." in error_message
         # Should suggest reducing page_size
         assert "page_size" in error_message.lower() or "limit" in error_message.lower()
@@ -443,7 +435,6 @@ class TestResponseSizeGuardMiddleware:
         ):
             await middleware.on_call_tool(context, call_next)
 
-        # Should log to event logger
         mock_event_logger.log.assert_called()
         call_args = mock_event_logger.log.call_args
         assert call_args.kwargs["action"] == "mcp_response_size_exceeded"
@@ -1929,6 +1920,41 @@ class TestToolResultWrapping:
         )
 
     @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "name", ["get_dashboard_info", "get_chart_data", "query_dataset"]
+    )
+    async def test_truncation_keeps_structured_and_text_content_in_sync(
+        self, name: str
+    ) -> None:
+        from superset.utils import json
+
+        middleware = ResponseSizeGuardMiddleware()
+        context = MagicMock()
+        context.message.name = name
+        context.message.arguments = {}
+        payload = (
+            {"id": 1, "description": "x" * 60_000}
+            if name == "get_dashboard_info"
+            else {"data": [{"value": "x" * 300}] * 200, "row_count": 200}
+        )
+        original = self._make_tool_result(payload, meta={"request_id": "abc"})
+        original.structured_content = payload
+
+        with (
+            patch("superset.mcp_service.middleware.get_user_id", return_value=1),
+            patch("superset.mcp_service.middleware.event_logger"),
+        ):
+            result = await middleware.on_call_tool(
+                context, AsyncMock(return_value=original)
+            )
+
+        truncated = json.loads(result.content[0].text)
+        assert truncated["_response_truncated"] is True
+        assert get_response_size_bytes(truncated) < get_response_size_bytes(payload)
+        assert result.structured_content == truncated
+        assert result.meta == original.meta
+
+    @pytest.mark.asyncio
     async def test_info_tool_result_is_truncated_and_rewrapped(self) -> None:
         """Truncate a ToolResult-wrapped info response and return a ToolResult."""
         from fastmcp.tools import ToolResult
@@ -1952,6 +1978,7 @@ class TestToolResultWrapping:
 
         # Must return a ToolResult, not a raw dict
         assert isinstance(result, ToolResult)
+        assert result.structured_content is None
         reparsed = json.loads(result.content[0].text)
         assert reparsed["id"] == 1
         assert reparsed["_response_truncated"] is True
@@ -2439,38 +2466,38 @@ class TestGlobalErrorHandlerLogLevels:
         )
 
 
-class TestSanitizeParams:
-    """Tests for _sanitize_params's recursion into nested containers."""
+class TestRedactToolParams:
+    """Tests for the shared redaction applied to MCP tool params."""
 
     def test_redacts_top_level_sensitive_key(self) -> None:
-        result = _sanitize_params({"password": "hunter2", "name": "alice"})
-        assert result["password"] == "[REDACTED]"  # noqa: S105
+        result = redact_request_payload({"password": "hunter2", "name": "alice"})
+        assert result["password"] == REDACTION_MASK
         assert result["name"] == "alice"
 
     def test_redacts_sensitive_key_nested_under_arguments(self) -> None:
-        result = _sanitize_params({"arguments": {"password": "hunter2"}})
-        assert result["arguments"]["password"] == "[REDACTED]"  # noqa: S105
+        result = redact_request_payload({"arguments": {"password": "hunter2"}})
+        assert result["arguments"]["password"] == REDACTION_MASK
 
     def test_redacts_sensitive_key_nested_under_request(self) -> None:
         """Any nested dict wrapper is redacted, not just the literal
         'arguments' key -- Pydantic-request tools wrap params under 'request'."""
-        result = _sanitize_params({"request": {"password": "hunter2"}})
-        assert result["request"]["password"] == "[REDACTED]"  # noqa: S105
+        result = redact_request_payload({"request": {"password": "hunter2"}})
+        assert result["request"]["password"] == REDACTION_MASK
 
     def test_redacts_sensitive_key_inside_list_of_dicts(self) -> None:
-        result = _sanitize_params({"items": [{"token": "abc123"}, {"name": "x"}]})
-        assert result["items"][0]["token"] == "[REDACTED]"  # noqa: S105
+        result = redact_request_payload({"items": [{"token": "abc123"}, {"name": "x"}]})
+        assert result["items"][0]["token"] == REDACTION_MASK
         assert result["items"][1]["name"] == "x"
 
     def test_redacts_sensitive_key_inside_nested_list_of_lists(self) -> None:
         """A list nested inside another list must still be recursed into,
         not copied unchanged -- otherwise a sensitive key inside it would
         reach the audit log unredacted."""
-        result = _sanitize_params({"items": [[{"password": "hunter2"}]]})
-        assert result["items"][0][0]["password"] == "[REDACTED]"  # noqa: S105
+        result = redact_request_payload({"items": [[{"password": "hunter2"}]]})
+        assert result["items"][0][0]["password"] == REDACTION_MASK
 
     def test_non_dict_passthrough(self) -> None:
-        assert _sanitize_params("not-a-dict") == "not-a-dict"  # type: ignore[arg-type]
+        assert redact_request_payload("not-a-dict") == "not-a-dict"
 
     @pytest.mark.asyncio
     async def test_event_logger_includes_severity(self) -> None:

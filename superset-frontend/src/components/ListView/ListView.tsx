@@ -54,6 +54,7 @@ import {
   ViewModeType,
 } from './types';
 import { ListViewError, useListViewState } from './utils';
+import useListViewStatePersistence from './useListViewStatePersistence';
 
 const ListViewStyles = styled.div`
   ${({ theme }) => `
@@ -370,9 +371,15 @@ export interface ListViewProps<T extends object = any> {
   setMobileFiltersOpen?: (open: boolean) => void;
   /** Title for the mobile filters drawer */
   mobileFiltersDrawerTitle?: string;
+  /**
+   * Remember this list's filters, sort, page and view mode for the browser
+   * tab's session under this key, and restore them when the page is opened
+   * without list state in its URL. See useListViewStatePersistence.
+   */
+  stateStorageKey?: string;
 }
 
-export function ListView<T extends object = any>({
+function ListViewContent<T extends object = any>({
   columns,
   data,
   count,
@@ -760,4 +767,15 @@ export function ListView<T extends object = any>({
       )}
     </ListViewStyles>
   );
+}
+
+export function ListView<T extends object = any>(props: ListViewProps<T>) {
+  const restoring = useListViewStatePersistence(
+    props.stateStorageKey,
+    props.filters,
+  );
+  // Mount the list only once saved state is back in the URL, so its first
+  // fetch already uses it. The restore runs in a layout effect, so nothing
+  // blank is painted in between.
+  return restoring ? null : <ListViewContent {...props} />;
 }

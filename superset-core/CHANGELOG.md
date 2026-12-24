@@ -29,6 +29,8 @@ Changes since `apache-superset-core` 0.2.0, the version on the 7.0 release line.
 
 ### Added
 
+- `CompatibilityEvidence` and `SemanticView.get_compatibility_evidence()` for
+  optional, cache-only finite evidence that bounds Explore compatibility guidance.
 - Semantic-layer provider contracts for execution context
   (`superset_core.semantic_layers.context`), cache identity and result-cache
   versioning, provider HTTP transport (`superset_core.semantic_layers.transport`),
@@ -51,6 +53,15 @@ Changes since `apache-superset-core` 0.2.0, the version on the 7.0 release line.
   that a provider refuses a caller-widened grain or native operand, compares
   grained ranges raw and grained equality by bucket, and declares grain
   defaults inside its grains.
+- Conformance kit checks for row counts (`rowcount` equal to the result
+  window), every grain the `grain` case's member declares in its query
+  context, and a declared `selection_identity_version`, plus opt-in checks, each enabled by
+  its own fixture, that a value list or an unlimited table past the
+  provider's own ceiling is whole, raises `SemanticResultCompletenessError`,
+  or (for tables) refuses with `RESULT_LIMIT_EXCEEDED` before returning rows,
+  and that a query missing a member's time requirement is refused before it
+  runs. The kit's docstring and guide now state that a conformance pass is not
+  an accuracy pass.
 - `SemanticQueryErrorCode.UNALIGNED_TIME_RANGE` for a range filter whose bound
   falls inside a period the metrics can only answer whole (for example
   mid-month on a month-only metric). The host shows fixed guidance to choose
@@ -72,9 +83,42 @@ Changes since `apache-superset-core` 0.2.0, the version on the 7.0 release line.
   bundle. The matching host returns them as `short_name` and `logo_url` from
   `GET /api/v1/semantic_layer/types`. See
   [display name and logo](../docs/developer_docs/extensions/extension-points/semantic-layers.md#display-name-and-logo).
+- `Widget.save_notes(props, *, widget_id)`: plain-text notes a widget type gives the editor,
+  read-only, before they save a canvas that changed a widget of that type, such
+  as what it asks of viewers. No notes by default.
+- `Widget.validate_control_values(control_values, *, previous_values=None)`:
+  the host passes the widget's saved props, and the validation context carries
+  them under `superset_core.widgets.base.PREVIOUS_VALUES`, so a controls model
+  can grandfather unchanged values at the write boundary.
+  `normalize_control_values` and `get_control_schema` validate without that key.
+- `superset_core.canvas.placements`: `load_placed_widget`, the saved widget a canvas
+  placement shows, in the stored canvas, the caller's draft of it or a version it
+  previews, read with the canvas's access rules, and `editable_widgets`, which of
+  some saved widgets the current user may change. See the
+  [Canvas extension point](../docs/developer_docs/extensions/extension-points/canvas.md).
+- `superset_core.widgets.base.PARTIAL_VALUES`, set in the validation context while
+  `Widget.get_control_schema` parses a form being edited, so a controls model can
+  hold a cross-field rule for `validate_control_values` alone.
+- `x-preserve-on-omit` in a control field's `json_schema_extra` dict: a
+  replacement write that leaves that top-level control out keeps its saved
+  value. With `x-hidden` as well, `Widget.get_control_schema(for_mcp=True)`
+  leaves the control out, so agents never send it; give such a control a
+  default, which a widget an agent adds then takes.
 
 ### Compatibility
 
+- Overrides of `Widget.validate_control_values` keeping the older
+  `(control_values)` signature still work: the host passes `previous_values`
+  only to an override that accepts it (or `**kwargs`). Such an override gets no
+  grandfathering; accept `*, previous_values=None` and forward it to `super()`
+  to keep it.
+- `Widget.validate_control_values` now validates with a context, holding
+  `PREVIOUS_VALUES`, where it passed none. A rule that took any context to mean a
+  form being edited should test for `PARTIAL_VALUES` instead. The saved props it
+  carries can be at an older schema version than the values it checks.
+- The conformance kit's row-count, declared-grain and selection identity
+  checks run on the fixtures providers already supply, so a provider that
+  passed the kit before can fail them. See `UPDATING.md`.
 - Breaking semantic-layer contract: `Dimension.grain` is removed. Each catalog
   `Dimension` is one member per `name` that declares its supported `grains`,
   whether native operands are allowed (`allows_default_grain`) and the

@@ -47,9 +47,6 @@ export class AceEditor {
     }
   }
 
-  /**
-   * Gets the editor element locator
-   */
   get element(): Locator {
     return this.locator;
   }
@@ -131,9 +128,6 @@ export class AceEditor {
     }, elementHandle);
   }
 
-  /**
-   * Clears the text in the ace editor.
-   */
   async clear(): Promise<void> {
     await this.setText('');
   }
@@ -198,9 +192,6 @@ export class AceEditor {
     }, elementHandle);
   }
 
-  /**
-   * Checks if the editor is visible.
-   */
   async isVisible(): Promise<boolean> {
     return this.locator.isVisible();
   }

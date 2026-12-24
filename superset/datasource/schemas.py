@@ -63,7 +63,11 @@ class DatasetListSchema(Schema):
     default_endpoint = fields.String(allow_none=True)
     is_sqllab_view = fields.Boolean(allow_none=True)
     is_managed_externally = fields.Boolean(allow_none=True)
-    editors = fields.List(fields.Nested(SubjectResponseSchema))
+    # Same sub-fields as the dataset list API (``editors.id``, ``editors.label``,
+    # ``editors.type`` in ``DatasetRestApi.list_columns``).
+    editors = fields.List(
+        fields.Nested(SubjectResponseSchema(only=("id", "label", "type")))
+    )
     changed_by_name = fields.String()
     changed_by = fields.Method("get_changed_by")
     changed_on_delta_humanized = fields.Method("get_changed_on_delta_humanized")

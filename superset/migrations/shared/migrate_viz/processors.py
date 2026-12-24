@@ -813,6 +813,19 @@ class MigrateTableChart(MigrateViz):
         # striped appearance rather than silently losing it.
         self.data["zebra_striping"] = True
 
+        # v1 hides show_totals outside aggregate mode (resetOnHide: false)
+        # and only queries totals in aggregate mode, so a chart switched
+        # from aggregate to raw keeps a stale show_totals=True that does
+        # nothing. v2 draws a summary row in raw mode too, so carrying the
+        # flag over would add a row the chart never showed. Mode inference
+        # mirrors getQueryMode() in plugin-chart-table/src/buildQuery.ts.
+        query_mode = self.data.get("query_mode")
+        if query_mode not in ("aggregate", "raw"):
+            has_raw_columns = len(ensure_is_array(self.data.get("all_columns"))) > 0
+            query_mode = "raw" if has_raw_columns else "aggregate"
+        if query_mode == "raw":
+            self.data.pop("show_totals", None)
+
     def _build_aggregate_mode_query(
         self, base_query_object: dict[str, Any], time_offsets: list[Any]
     ) -> tuple[list[Any], list[Any], Any, list[Any]]:

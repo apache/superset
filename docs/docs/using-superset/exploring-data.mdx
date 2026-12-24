@@ -508,6 +508,8 @@ the median value within the seven daily data points. For more information on the
 various options in this section, refer to the
 [Pandas documentation](https://pandas.pydata.org/pandas-docs/stable/reference/api/pandas.DataFrame.resample.html).
 
+To show empty seven-day buckets, set **Advanced analytics → Resample → Rule** to `7D`. Choose **Zero imputation** under **Fill method** to display missing values as zero, or **Null imputation** to leave gaps.
+
 By default, resampling only fills the periods between the first and the last data point returned by
 the query. If your data starts after the beginning of the selected time range, or stops before its
 end, enable **Fill the entire time range** to pad the series so it spans the whole range. This is
@@ -518,6 +520,25 @@ Lastly, save your chart as Tutorial Resample and add it to the Tutorial Dashboar
 tutorial dashboard to see the four charts side by side and compare the different outputs.
 
 ### Stopping chart queries
+
+For authenticated Explore users using the native Trino Python driver
+(`trino://`), **Stop** attempts to cancel the running warehouse query through
+`system.runtime.kill_query`. This administrative path requires a reachable
+cancellation cache and warehouse connection with permission to execute the
+procedure. It can interrupt warehouse execution while the original request is
+still waiting inside `execute()`. A Stop requested before Trino assigns its
+query ID is checked when the ID becomes available. This support does not extend
+to `trino+pyhive://` connections or add async task cancellation.
+
+When Stop is observed at the post-execute checkpoint, Superset attempts native
+`cursor.cancel()` cleanup instead of fetching the results, including when
+the administrative kill failed or permission was denied. This cleanup uses
+Trino's statement protocol rather than the SQL kill procedure. It cannot
+immediately interrupt a long query still waiting inside `execute()`, and a Stop
+that arrives after this checkpoint can miss the cleanup. Cancellation remains
+best effort: a late Stop or cache, connection or cleanup failures can leave
+warehouse work running. Closing the browser tab is not a substitute for pressing
+**Stop**.
 
 In Explore, a mouse, touch, pen, or Enter/Space key press that starts on **Stop** will not
 update the chart if the query finishes while the button is held, including when
@@ -571,6 +592,41 @@ endpoints resolve to the same timestamp, the picker warns that the range is empt
 you can still apply it. To include a full day, use midnight on that day as the
 start and midnight on the following day as the end.
 
+### Dataset timezone
+
+If a dataset stores its timestamps in UTC but people think about the data in a
+local timezone, give the dataset a timezone. Edit the dataset, open the
+**Settings** tab, and add a `"timezone"` key with an
+[IANA timezone name](https://en.wikipedia.org/wiki/List_of_tz_database_time_zones)
+to the **Extra** JSON field:
+
+```json
+{"timezone": "America/New_York"}
+```
+
+With a dataset timezone set:
+
+- Time range boundaries without an explicit UTC offset, such as `Last week` or
+  `2024-03-01 : 2024-04-01`, are read as local times in that zone and converted
+  to UTC before they are compared with the stored values.
+- Timestamps in the results are shown in that zone. Values stored without a
+  timezone are treated as UTC.
+- Charts with a time grain still group in UTC, and only the bucket labels move
+  into the zone. With a Day grain and `America/New_York`, each bucket is a UTC
+  day, labeled 19:00 or 20:00 on the previous local day.
+- Daylight saving time is handled, so a range that crosses a DST change stays
+  aligned with local midnight.
+- It takes precedence over the **Hours offset** setting on the dataset's
+  **Advanced** settings, which is a fixed shift that ignores daylight saving time.
+- `DATE` columns are not converted, since a date has no time of day: a filter on
+  a `DATE` column keeps the selected days and values are shown as stored.
+
+An unknown timezone name is ignored, and filters and displayed timestamps fall
+back to the dataset's **Hours offset**, if one is set. Time grains still group
+in UTC in this case, even on databases where an Hours offset with no dataset
+timezone is applied in SQL before grouping. Double-check the name against the
+IANA list if buckets look off by a few hours.
+
 ### Drill By Categories in Mixed Charts
 
 On a Mixed Timeseries chart with a categorical x-axis, **Drill by** keeps the
@@ -609,6 +665,10 @@ cross-filters on the underlying x-axis column, even when that column has a displ
 label. Drill by and Drill to detail also retain the column identity. Display labels
 in axes and tooltips stay unchanged. This applies to both SQL datasets and semantic
 views; Mixed Time-series retains the column identity in Drill to detail as well.
+
+To put categories in a custom order on an ECharts bar chart, choose a numeric sort metric such as `MAX(day_number)` under **Query → Sort query by**. Select that metric in **X-Axis Sort By** and enable **X-Axis Sort Ascending**. The sort metric can order weekdays without adding another plotted series. Metrics already plotted are also available there, including when a dimension splits the series.
+
+On a time axis, the **Time format** control accepts custom d3-time-format strings. Type `%d/%m %H:%M` and select it from the dropdown to show day/month and 24-hour time.
 
 ### Highlight Chart Series
 
@@ -656,6 +716,14 @@ On engines without SQL temporal shifts, grained comparisons (Drill to detail, gr
 original, unshifted grouping boundaries, undoing the display-only Hours offset for each
 selected value. A temporal level without a time grain is compared with the stored
 timestamp, so with an Hours offset its Drill to detail does not match the displayed value.
+
+### Calendar Heatmap cross-filtering
+
+On a dashboard with cross-filtering enabled, click a Calendar Heatmap cell to
+filter linked charts to the period that cell represents. Click a calendar block's
+header to filter to the entire block. Selecting another cell or header replaces
+the current selection. Click the selected cell or header again, or remove the
+cross-filter from the dashboard's **Filters and controls** sidebar, to clear it.
 
 ### Downloading Drill to Detail and Drill By Results
 

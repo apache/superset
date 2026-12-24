@@ -39,7 +39,7 @@ jobs:
         uses: $/.github/actions/setup-backend/
 
       - name: Install gettext tools
-        uses: awalsh128/cache-apt-pkgs-action@54581a8d1a80cd2e5c3a14980b06d1d12531a9a0 # v2.0.1
+        uses: awalsh128/cache-apt-pkgs-action@9b0ebd2696a96af6cadc7d8863f1facc97353a82 # v2.0.4
         with:
           packages: gettext
           version: 1.0

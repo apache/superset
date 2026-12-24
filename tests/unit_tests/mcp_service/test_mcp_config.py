@@ -51,7 +51,6 @@ def test_get_default_instructions_with_enterprise_branding():
 
     assert enterprise_branding in instructions
     assert f"{enterprise_branding} MCP" in instructions
-    # Verify it contains expected tool documentation
     assert "list_dashboards" in instructions
     assert "list_charts" in instructions
     assert "execute_sql" in instructions
@@ -224,7 +223,6 @@ def test_init_fastmcp_server_with_default_app_name():
         with patch("superset.mcp_service.app.mcp") as mock_mcp:
             init_fastmcp_server()
 
-            # Verify the global mcp instance was configured with Superset branding
             assert "Superset MCP" in mock_mcp._mcp_server.instructions
             assert "Superset dashboards" in mock_mcp._mcp_server.instructions
 
@@ -242,7 +240,6 @@ def test_init_fastmcp_server_with_custom_app_name():
         with patch("superset.mcp_service.app.mcp") as mock_mcp:
             init_fastmcp_server()
 
-            # Verify instructions use custom branding
             assert custom_app_name in mock_mcp._mcp_server.instructions
             # Should not contain default Apache Superset branding
             assert "Apache Superset" not in mock_mcp._mcp_server.instructions
@@ -262,7 +259,6 @@ def test_init_fastmcp_server_derives_server_name_from_app_name():
         with patch("superset.mcp_service.app.mcp") as mock_mcp:
             init_fastmcp_server()
 
-            # Verify the global mcp instance got the derived name
             assert mock_mcp._mcp_server.name == expected_server_name
 
 

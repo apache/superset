@@ -863,6 +863,11 @@ DEFAULT_FEATURE_FLAGS: dict[str, bool] = {
     # Shows the Tree query mode in Table V2 (AG Grid table)
     # @lifecycle: development
     "TABLE_V2_TREE_MODE_ENABLED": False,
+    # Enforce the time range limits (see TIME_RANGE_LIMITS_GLOBAL) on
+    # chart data queries
+    # @lifecycle: development
+    # @docs: https://superset.apache.org/admin-docs/configuration/time-range-limits
+    "TIME_RANGE_LIMITS": False,
     # Enables chart and dashboard version history panels and their supporting
     # API endpoints.
     # History only accrues while ``ENABLE_VERSIONING_CAPTURE`` is also on;
@@ -927,7 +932,8 @@ DEFAULT_FEATURE_FLAGS: dict[str, bool] = {
     # @docs: https://superset.apache.org/user-docs/databases/supported/superset-meta-database
     "ENABLE_SUPERSET_META_DB": False,
     # Enable query cost estimation.
-    # Supported in Presto, Postgres, BigQuery, and Oracle.
+    # Supported in Presto, Postgres, BigQuery, Oracle, Snowflake, Redshift,
+    # and ClickHouse.
     # Requires `cost_estimate_enabled: true` in database `extra` attribute.
     # @lifecycle: testing
     "ESTIMATE_QUERY_COST": False,
@@ -1702,6 +1708,15 @@ EXTENSIONS_EPHEMERAL_STORAGE: CacheConfig = {
     # Maximum size (in bytes) of a single stored value. Requests exceeding
     # this value are rejected. Defaults to 100 KB.
     "MAX_VALUE_SIZE": 100 * 1024,
+    # Maximum number of shared keys each extension may have that were created
+    # through the storage REST API (the frontend `.shared` accessor). A REST
+    # request creating a new shared key past this is rejected with a 413;
+    # updates to existing keys and writes from the extension's backend are
+    # not limited. Keys count until their TTL runs out. Defaults to 1000;
+    # set to None to turn the limit off. Each extension's count is one cache
+    # entry of ~90 bytes per key, so on memcached (1 MB items by default)
+    # keep this well under ~11,000.
+    "MAX_REST_SHARED_KEYS": 1000,
     # The following parameter only applies to `MetastoreCache`:
     # How should entries be serialized/deserialized?
     "CODEC": JsonKeyValueCodec(),
@@ -3270,6 +3285,13 @@ SEMANTIC_LAYER_DOCUMENTATION_URL: str | None = None
 DEFAULT_RELATIVE_START_TIME = "today"
 DEFAULT_RELATIVE_END_TIME = "today"
 
+# Global time range limits, enforced with the TIME_RANGE_LIMITS feature flag.
+# Dataset extra and dashboard json_metadata can tighten them via time_range_limits.
+# Use schema_version=1 and max_span, max_look_back, max_look_forward rules; each is
+# None or {"quantity": int, "time_grain": str}. Invalid policies fail queries closed.
+# Configuration and rule formulas: docs/admin_docs/configuration/time-range-limits.mdx
+TIME_RANGE_LIMITS_GLOBAL: dict[str, Any] | None = None
+
 # Configure which SQL validator to use for each engine
 SQL_VALIDATORS_BY_ENGINE = {
     "presto": "PrestoDBSQLValidator",
@@ -3635,7 +3657,7 @@ GLOBAL_ASYNC_QUERIES_DEFAULT = True
 # (derived from the authorized principal channel), and sends a fresh one on the
 # open socket before the current one expires. No credential rides the handshake
 # or the URL. Set a strong
-# random WEBSOCKET_JWT_SECRET (>= 32 bytes) in production.
+# random WEBSOCKET_JWT_SECRET (>= 32 characters) in production.
 # The websocket server can be configured with a previous validation secret
 # during rotations; the Flask app always mints new tickets with the current key.
 # The websocket server validates the signed ticket in-band and closes sockets
