@@ -5307,25 +5307,38 @@ class _ParsingQueryContextFactory:
     "path",
     ["saved-query-context", "extra-form-data", "saved-form-data", "unsaved"],
 )
+@pytest.mark.parametrize(
+    ("bad_range", "guidance"),
+    [
+        # The parser names the failing half on its own, or the whole range
+        # when it reports both halves' failures together.
+        ("foo : bar", "Cannot parse time string [foo"),
+        ("3 days : now", "Time string is ambiguous"),
+        ("Last 3000 years : today", "Date arithmetic out of range"),
+    ],
+    ids=["unparsable", "ambiguous", "out-of-range"],
+)
 async def test_unparsable_time_range_is_validation_error(
     mcp_server: Any,
     mock_auth: Any,
     monkeypatch: pytest.MonkeyPatch,
     path: str,
     guest: bool,
+    bad_range: str,
+    guidance: str,
 ) -> None:
-    """A time range the date parser cannot read is a ValidationError with the
+    """A time range the date parser rejects is a ValidationError with the
     parser's text for a signed-in user, on every way the tool builds a query
     context.
 
-    The parser raises a marshmallow ``ValidationError``. On the saved query
-    context path the real query-context schema loads the context, so its
-    ``post_load`` re-raises the parser's error as marshmallow does in
-    production.
+    For an unreadable or ambiguous range the parser raises a marshmallow
+    ``ValidationError``; on the saved query context path the real
+    query-context schema loads the context, so its ``post_load`` re-raises
+    it as marshmallow does in production. A range past the dates Python can
+    represent raises ``DateArithmeticOutOfRangeError``, a ValueError.
     """
     from superset.utils.error_sanitization import GENERIC_ERROR_MESSAGE
 
-    bad_range: str = "foo : bar"
     routing: TestOAuthErrorRouting = TestOAuthErrorRouting()
     chart: Any = routing._make_chart()
     request: dict[str, Any] = {"identifier": 1}
@@ -5382,9 +5395,6 @@ async def test_unparsable_time_range_is_validation_error(
             data: dict[str, Any] = json.loads(result.content[0].text)
 
     assert data["error_type"] == "ValidationError"
-    # The parser names the failing half on its own, or the whole range when
-    # it reports both halves' failures together.
-    guidance: str = "Cannot parse time string [foo"
     if guest:
         assert str(GENERIC_ERROR_MESSAGE) in data["error"]
         assert guidance not in data["error"]
@@ -7957,6 +7967,56 @@ def test_time_range_error_raised_by_a_semantic_provider_hides_its_text(
     assert provider_text not in error.error
     assert str(GENERIC_ERROR_MESSAGE) in error.error
     assert error.error_type == "DataError"
+
+
+@pytest.mark.parametrize("guest", [False, True], ids=["signed-in", "guest"])
+def test_out_of_range_date_raised_by_a_semantic_provider_hides_its_text(
+    guest: bool,
+) -> None:
+    """An out-of-range date a semantic provider hit is not the caller's
+    ValidationError either."""
+    from superset.semantic_layers.exceptions import provider_code
+    from superset.utils.date_parser import DateArithmeticOutOfRangeError
+    from superset.utils.error_sanitization import GENERIC_ERROR_MESSAGE
+
+    provider_text: str = "provider says the warehouse quota is spent"
+    with pytest.raises(DateArithmeticOutOfRangeError) as raised, provider_code():
+        raise DateArithmeticOutOfRangeError(provider_text)
+
+    with patch(
+        "superset.utils.error_sanitization.is_sanitization_required",
+        return_value=guest,
+    ):
+        error: Any = _query_context_validation_error(raised.value)
+
+    assert provider_text not in error.error
+    assert str(GENERIC_ERROR_MESSAGE) in error.error
+    assert error.error_type == "DataError"
+
+
+@pytest.mark.parametrize("guest", [False, True], ids=["signed-in", "guest"])
+def test_query_context_validation_error_is_cut_to_the_message_budget(
+    guest: bool,
+) -> None:
+    """The parser echoes the caller's range, so a long one is cut like other
+    MCP error text."""
+    from superset.commands.chart.exceptions import TimeRangeParseFailError
+    from superset.mcp_service.utils.tool_errors import MAX_MESSAGE_BYTES
+
+    with patch(
+        "superset.utils.error_sanitization.is_sanitization_required",
+        return_value=guest,
+    ):
+        error: Any = _query_context_validation_error(
+            TimeRangeParseFailError("x" * 5000)
+        )
+
+    assert error.error_type == "ValidationError"
+    assert len(error.error.encode("utf-8")) <= MAX_MESSAGE_BYTES + len(
+        "Invalid chart query data: ..."
+    )
+    if guest:
+        assert "xxx" not in error.error
 
 
 @pytest.mark.asyncio

@@ -94,6 +94,7 @@ from superset.mcp_service.utils.cache_utils import get_cache_status_from_result
 from superset.mcp_service.utils.oauth2_utils import build_oauth2_redirect_message
 from superset.mcp_service.utils.response_utils import format_data_columns
 from superset.mcp_service.utils.tool_errors import (
+    bounded_message,
     log_tool_exception,
     raised_by_host_validation,
     tool_error_message,
@@ -798,7 +799,9 @@ def _time_range_error(
 
     Embedded guests get the generic message.
     """
-    detail: str = sanitize_error_message(str(exc.normalized_messages()))
+    detail: str = bounded_message(
+        sanitize_error_message(str(exc.normalized_messages()))
+    )
     return DatasetError.create(
         error=f"Invalid request: {detail}", error_type="ValidationError"
     )

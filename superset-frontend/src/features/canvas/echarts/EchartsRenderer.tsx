@@ -20,11 +20,18 @@
 import { useEffect, useRef, useState } from 'react';
 import type { CanvasRendererProps } from 'src/core/canvas/types';
 import { t } from '@apache-superset/core/translation';
+import { logging } from '@apache-superset/core/utils';
+import { GenericDataType } from '@apache-superset/core/common';
 import { styled, useTheme } from '@apache-superset/core/theme';
 import {
   getCategoricalSchemeRegistry,
   getClientErrorObject,
 } from '@superset-ui/core';
+import {
+  unmanagedCategoryAxes,
+  updateCategoryLabels,
+  withNullCategoryNames,
+} from './categoryLabelLayout';
 import { applyStructuredChrome, EchartsChromeValue } from './chrome';
 import { dataFilters, useWidgetRows } from '../useWidgetRows';
 import WithQuery from '../WithQuery';
@@ -76,12 +83,18 @@ export default function EchartsRenderer(widget: CanvasRendererProps) {
     let disposed = false;
     let chart: { dispose: () => void; resize: () => void } | undefined;
     let observer: ResizeObserver | undefined;
+    let frame: number | undefined;
+    let detachFonts: (() => void) | undefined;
     (async () => {
       try {
         const echarts = await import('echarts');
         if (disposed || !container.current) return;
+        const structured = applyStructuredSeries(
+          option,
+          props as StructuredProps | undefined,
+        );
         const resolved = resolveOption(
-          applyStructuredSeries(option, props as StructuredProps | undefined),
+          structured,
           {
             rows: data.rows,
             theme: theme as unknown as Record<string, unknown>,
@@ -99,17 +112,77 @@ export default function EchartsRenderer(widget: CanvasRendererProps) {
         const untitled = { ...chromed };
         delete untitled.title;
         const instance = echarts.init(container.current);
-        instance.setOption(
-          withNumberFormats(
-            themedOption(
-              withLabelColors(title ? untitled : chromed, colors.labelColors),
-              theme,
-              palette,
-            ),
+        const named = withNullCategoryNames(title ? untitled : chromed);
+        const formatted = withNumberFormats(
+          themedOption(
+            withLabelColors(named, colors.labelColors),
+            theme,
+            palette,
           ),
         );
+        instance.setOption(formatted);
         chart = instance;
-        observer = new ResizeObserver(() => instance.resize());
+        const context = document.createElement('canvas').getContext('2d');
+        const unmanagedAxes = unmanagedCategoryAxes(
+          structured,
+          new Set(
+            Object.entries(data.coltypes ?? {})
+              .filter(([, type]) => type === GenericDataType.Temporal)
+              .map(([name]) => name),
+          ),
+          props?.chrome as Record<string, unknown> | undefined,
+        );
+        // Layout consumes the final presentation option, after temporal/number
+        // formatting. It must not install a formatter that would suppress
+        // temporal labels or measure their canonical values as display text.
+        // Label layout is polish on a chart that has already drawn, so a
+        // failure is logged and leaves that chart in place.
+        let lastLayout = '';
+        const layout = () => {
+          if (!context) return;
+          try {
+            lastLayout = updateCategoryLabels(
+              instance,
+              formatted,
+              (text, font) => {
+                context.font = font;
+                return context.measureText(text).width;
+              },
+              unmanagedAxes,
+              lastLayout,
+            );
+          } catch (layoutError) {
+            logging.warn('Canvas chart label layout failed', layoutError);
+          }
+        };
+        layout();
+        let needsResize = false;
+        const schedule = (resize: boolean) => {
+          if (disposed || (!resize && !lastLayout)) return;
+          needsResize ||= resize;
+          if (frame !== undefined) return;
+          frame = requestAnimationFrame(() => {
+            frame = undefined;
+            if (disposed) return;
+            try {
+              if (needsResize) instance.resize();
+            } catch (resizeError) {
+              logging.warn('Canvas chart resize failed', resizeError);
+            }
+            needsResize = false;
+            layout();
+          });
+        };
+        const relayout = () => schedule(false);
+        observer = new ResizeObserver(() => schedule(true));
+        instance.on('datazoom', relayout);
+        const { fonts } = document;
+        if (fonts) {
+          fonts.ready.then(relayout);
+          fonts.addEventListener('loadingdone', relayout);
+          detachFonts = () =>
+            fonts.removeEventListener('loadingdone', relayout);
+        }
         observer.observe(container.current);
         setError(undefined);
       } catch (e) {
@@ -119,6 +192,8 @@ export default function EchartsRenderer(widget: CanvasRendererProps) {
     return () => {
       disposed = true;
       observer?.disconnect();
+      if (frame !== undefined) cancelAnimationFrame(frame);
+      detachFonts?.();
       chart?.dispose();
     };
     // Keys stand in for the objects, which are recreated on every render.

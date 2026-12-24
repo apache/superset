@@ -1048,6 +1048,7 @@ def _make_view(view_id: int = 5) -> MagicMock:
     view.raise_for_access = MagicMock(return_value=None)
     view.metrics = [_make_metric("bookings")]
     view.columns = [_make_column("country_name")]
+    view.main_dttm_col = None
     return view
 
 
@@ -4052,3 +4053,320 @@ def test_view_metric_expression_schema_allows_non_sql() -> None:
     ]
     assert "provider" in description
     assert "may not be SQL" in description
+
+
+def _add_temporal_dimension(view: MagicMock, name: str) -> None:
+    """Expose another temporal dimension, listed before the existing ones."""
+    view.columns.insert(0, _make_column(name, True))
+    view.implementation.get_dimensions.return_value.append(
+        Dimension(
+            id=name,
+            name=name,
+            type=pa.timestamp("us"),
+            grains=frozenset({Grains.DAY, Grains.MONTH}),
+        )
+    )
+
+
+def test_time_range_without_time_column_uses_the_declared_default(
+    temporal_view: MagicMock,
+) -> None:
+    """The view's declared default time dimension takes the range, not the
+    first temporal column in catalog order."""
+    _add_temporal_dimension(temporal_view, "first_order_date")
+    temporal_view.main_dttm_col = "metric_time"
+    request: GetTableRequest = GetTableRequest(
+        view_id=5,
+        metrics=["bookings"],
+        time_range="2025-04-01 : 2025-07-01",
+    )
+    resolved: Any = get_table_module._resolve_external_view(request)
+    assert not isinstance(resolved, SemanticLayerError)
+    assert resolved.time_col == "metric_time"
+    query: dict[str, Any] = get_table_module._build_query_dict(
+        request, resolved.time_col, resolved.grain_column
+    )
+    assert query["granularity"] == "metric_time"
+    assert query["filters"] == [
+        {"col": "metric_time", "op": "TEMPORAL_RANGE", "val": request.time_range}
+    ]
+
+
+def test_time_range_without_time_column_uses_the_only_reachable_dimension(
+    temporal_view: MagicMock,
+) -> None:
+    """With no declared default, a temporal dimension the metrics cannot reach
+    is never chosen, even when it is listed first."""
+    _add_temporal_dimension(temporal_view, "first_order_date")
+    temporal_view.get_compatible_dimension_metadata.side_effect = None
+    temporal_view.get_compatible_dimension_metadata.return_value = {
+        Dimension("metric_time", "metric_time", pa.timestamp("us")),
+        Dimension("country_name", "country_name", pa.string()),
+    }
+    resolved: Any = get_table_module._resolve_external_view(
+        GetTableRequest(view_id=5, metrics=["bookings"], time_range="Last year")
+    )
+    assert not isinstance(resolved, SemanticLayerError)
+    assert resolved.time_col == "metric_time"
+
+
+def test_time_range_without_time_column_refuses_an_ambiguous_choice(
+    temporal_view: MagicMock,
+) -> None:
+    """With no declared default and several reachable temporal dimensions,
+    the caller is asked to choose one."""
+    _add_temporal_dimension(temporal_view, "first_order_date")
+    resolved: Any = get_table_module._resolve_external_view(
+        GetTableRequest(view_id=5, metrics=["bookings"], time_range="Last year")
+    )
+    assert isinstance(resolved, SemanticLayerError)
+    assert resolved.error_type == "ValidationError"
+    assert resolved.error_code == "INVALID_QUERY"
+    assert "'first_order_date', 'metric_time'" in resolved.error
+    assert "time_column" in resolved.error
+
+
+@pytest.mark.parametrize("view_shape", ["ambiguous", "unreachable", "default"])
+def test_no_filter_time_range_without_time_column_is_not_inferred(
+    temporal_view: MagicMock, view_shape: str
+) -> None:
+    """``time_range="No filter"`` filters nothing, so no time dimension is
+    chosen for it: it is neither refused nor reported as applied."""
+    _add_temporal_dimension(temporal_view, "first_order_date")
+    if view_shape == "unreachable":
+        temporal_view.get_compatible_dimension_metadata.side_effect = None
+        temporal_view.get_compatible_dimension_metadata.return_value = {
+            Dimension("country_name", "country_name", pa.string()),
+        }
+    if view_shape == "default":
+        temporal_view.main_dttm_col = "metric_time"
+    request: GetTableRequest = GetTableRequest(
+        view_id=5, metrics=["bookings"], time_range="No filter"
+    )
+    resolved: Any = get_table_module._resolve_external_view(request)
+    assert not isinstance(resolved, SemanticLayerError)
+    assert resolved.time_col is None
+    assert resolved.warnings == []
+    query: dict[str, Any] = get_table_module._build_query_dict(
+        request, resolved.time_col, resolved.grain_column
+    )
+    assert "granularity" not in query
+    assert all(f["op"] != "TEMPORAL_RANGE" for f in query["filters"])
+
+
+def test_localized_no_filter_time_range_is_not_inferred(
+    temporal_view: MagicMock,
+) -> None:
+    """The request locale's spelling of "No filter" is treated the same way."""
+    _add_temporal_dimension(temporal_view, "first_order_date")
+
+    def translate(text: str) -> str:
+        return "Aucun filtre" if text == "No filter" else text
+
+    with patch("superset.utils.date_parser._", side_effect=translate):
+        request: GetTableRequest = GetTableRequest(
+            view_id=5, metrics=["bookings"], time_range="Aucun filtre"
+        )
+        resolved: Any = get_table_module._resolve_external_view(request)
+    assert not isinstance(resolved, SemanticLayerError)
+    assert resolved.time_col is None
+    assert resolved.warnings == []
+
+
+@pytest.mark.parametrize("time_grain", [None, "P1M"])
+def test_time_range_without_time_column_follows_the_selected_dimension(
+    temporal_view: MagicMock, time_grain: str | None
+) -> None:
+    """A single selected temporal dimension takes the range over the default,
+    with or without time_grain, so adding a grain never moves the filter."""
+    _add_temporal_dimension(temporal_view, "first_order_date")
+    temporal_view.main_dttm_col = "metric_time"
+    resolved: Any = get_table_module._resolve_external_view(
+        GetTableRequest(
+            view_id=5,
+            metrics=["bookings"],
+            dimensions=["first_order_date"],
+            time_grain=time_grain,
+            time_range="Last year",
+        )
+    )
+    assert not isinstance(resolved, SemanticLayerError)
+    assert resolved.time_col == "first_order_date"
+    assert resolved.warnings == [
+        "time_range was applied to 'first_order_date'. Set time_column to "
+        "filter on a different temporal dimension."
+    ]
+
+
+def test_time_range_without_time_column_refuses_an_unreachable_selection(
+    temporal_view: MagicMock,
+) -> None:
+    """A selected temporal dimension the metrics can't reach is refused rather
+    than swapped for the default."""
+    _add_temporal_dimension(temporal_view, "first_order_date")
+    temporal_view.main_dttm_col = "metric_time"
+    temporal_view.get_compatible_dimension_metadata.side_effect = None
+    temporal_view.get_compatible_dimension_metadata.return_value = {
+        Dimension("metric_time", "metric_time", pa.timestamp("us")),
+    }
+    resolved: Any = get_table_module._resolve_external_view(
+        GetTableRequest(
+            view_id=5,
+            metrics=["bookings"],
+            dimensions=["first_order_date"],
+            time_range="Last year",
+        )
+    )
+    assert isinstance(resolved, SemanticLayerError)
+    assert resolved.error_code == "UNRELATED_FIELDS"
+    assert "'first_order_date'" in resolved.error
+
+
+def test_inferred_time_column_is_reported(temporal_view: MagicMock) -> None:
+    """The response says which dimension an inferred range was applied to."""
+    resolved: Any = get_table_module._resolve_external_view(
+        GetTableRequest(view_id=5, metrics=["bookings"], time_range="Last year")
+    )
+    assert not isinstance(resolved, SemanticLayerError)
+    assert resolved.warnings == [
+        "time_range was applied to 'metric_time'. Set time_column to filter "
+        "on a different temporal dimension."
+    ]
+
+
+def test_time_range_without_time_column_refuses_an_unreachable_default(
+    temporal_view: MagicMock,
+) -> None:
+    """A declared default the metrics cannot reach is refused, not applied."""
+    temporal_view.main_dttm_col = "metric_time"
+    temporal_view.get_compatible_dimension_metadata.side_effect = None
+    temporal_view.get_compatible_dimension_metadata.return_value = {
+        Dimension("country_name", "country_name", pa.string()),
+    }
+    resolved: Any = get_table_module._resolve_external_view(
+        GetTableRequest(view_id=5, metrics=["bookings"], time_range="Last year")
+    )
+    assert isinstance(resolved, SemanticLayerError)
+    assert resolved.error_type == "ValidationError"
+    assert resolved.error_code == "UNRELATED_FIELDS"
+    assert "time range" in resolved.error
+    assert "get_compatible_dimensions" in resolved.error
+
+
+def test_time_range_without_time_column_skips_an_unreachable_default(
+    temporal_view: MagicMock,
+) -> None:
+    """When the declared default can't be reached but exactly one other
+    temporal dimension can, the range goes on that one."""
+    _add_temporal_dimension(temporal_view, "first_order_date")
+    temporal_view.main_dttm_col = "metric_time"
+    temporal_view.get_compatible_dimension_metadata.side_effect = None
+    temporal_view.get_compatible_dimension_metadata.return_value = {
+        Dimension("first_order_date", "first_order_date", pa.timestamp("us")),
+    }
+    resolved: Any = get_table_module._resolve_external_view(
+        GetTableRequest(view_id=5, metrics=["bookings"], time_range="Last year")
+    )
+    assert not isinstance(resolved, SemanticLayerError)
+    assert resolved.time_col == "first_order_date"
+
+
+def test_explicit_time_column_still_wins_over_the_default(
+    temporal_view: MagicMock,
+) -> None:
+    """An explicit time_column is used as given."""
+    _add_temporal_dimension(temporal_view, "first_order_date")
+    temporal_view.main_dttm_col = "metric_time"
+    resolved: Any = get_table_module._resolve_external_view(
+        GetTableRequest(
+            view_id=5,
+            metrics=["bookings"],
+            time_range="Last year",
+            time_column="first_order_date",
+        )
+    )
+    assert not isinstance(resolved, SemanticLayerError)
+    assert resolved.time_col == "first_order_date"
+    assert resolved.warnings == []
+
+
+@pytest.mark.usefixtures("semantic_layers_enabled")
+@pytest.mark.asyncio
+async def test_get_table_ambiguous_time_range_is_refused_before_execution(
+    temporal_view: MagicMock,
+    mcp_server: FastMCP,
+) -> None:
+    """A time range that can't be placed on one dimension is never run, so it
+    can't come back as an empty or null success."""
+    _add_temporal_dimension(temporal_view, "first_order_date")
+    execute: MagicMock
+    with patch.object(get_table_module, "execute_tabular_query") as execute:
+        async with Client(mcp_server) as client:
+            response: Any = await client.call_tool(
+                "get_table",
+                {
+                    "request": {
+                        "view_id": 5,
+                        "metrics": ["bookings"],
+                        "time_range": "2025-04-01 : 2025-07-01",
+                    }
+                },
+            )
+        result: dict[str, Any] = json.loads(response.content[0].text)
+    assert result["success"] is False
+    assert result["error_type"] == "ValidationError"
+    execute.assert_not_called()
+
+
+@pytest.mark.usefixtures("semantic_layers_enabled")
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "field,name,kind,suggestion",
+    [
+        ("metrics", "bokkings", "metric", "bookings"),
+        ("dimensions", "country_nam", "dimension", "country_name"),
+    ],
+)
+async def test_get_table_unknown_name_precedes_time_column_inference(
+    temporal_view: MagicMock,
+    mcp_server: FastMCP,
+    field: str,
+    name: str,
+    kind: str,
+    suggestion: str,
+) -> None:
+    """Unknown names retain their correction hint despite ambiguous dates."""
+    _add_temporal_dimension(temporal_view, "first_order_date")
+    request: dict[str, Any] = {
+        "view_id": 5,
+        "metrics": ["bookings"],
+        "time_range": "2025-04-01 : 2025-07-01",
+        field: [name],
+    }
+    execute: MagicMock
+    with patch.object(get_table_module, "execute_tabular_query") as execute:
+        async with Client(mcp_server) as client:
+            response: CallToolResult = await client.call_tool(
+                "get_table", {"request": request}
+            )
+        result: dict[str, Any] = json.loads(response.content[0].text)
+    assert result["success"] is False
+    assert result["error_type"] == "ValidationError"
+    assert f"Unknown {kind}" in result["error"]
+    assert name in result["error"]
+    assert "Did you mean" in result["error"]
+    assert suggestion in result["error"]
+    assert "time_column" not in result["error"]
+    execute.assert_not_called()
+
+
+def test_dataset_time_range_without_time_column_still_uses_main_dttm_col() -> None:
+    """The built-in dataset path keeps using the dataset's main_dttm_col."""
+    dataset: MagicMock = _make_dataset()
+    dataset.columns.insert(0, _make_column("updated_at", is_dttm=True))
+    with patch("superset.daos.dataset.DatasetDAO.find_by_id", return_value=dataset):
+        resolved: Any = get_table_module._resolve_builtin_dataset(
+            GetTableRequest(dataset_id=42, metrics=["revenue"], time_range="Last year")
+        )
+    assert not isinstance(resolved, SemanticLayerError)
+    assert resolved.time_col == "created_at"

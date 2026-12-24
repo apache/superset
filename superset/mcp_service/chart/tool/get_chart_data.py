@@ -111,6 +111,7 @@ from superset.mcp_service.utils.response_utils import (
     format_data_quality,
 )
 from superset.mcp_service.utils.tool_errors import (
+    bounded_message,
     contains_provider_fault,
     internal_error_response,
     report_tool_error,
@@ -127,6 +128,7 @@ from superset.time_range_limits.policy import (
 )
 from superset.time_range_limits.telemetry import limit_path
 from superset.utils.core import DatasourceType, GenericDataType
+from superset.utils.date_parser import DateArithmeticOutOfRangeError
 from superset.utils.error_sanitization import (
     GENERIC_ERROR_MESSAGE,
     sanitize_error_message,
@@ -201,16 +203,21 @@ def _validation_error(
     return ChartError(error=message, error_type="ValidationError")
 
 
-# The date parser's errors about a time range it cannot read. They are
-# marshmallow ValidationErrors, which no other handler here recognises.
-_TIME_RANGE_ERRORS: tuple[type[MarshmallowValidationError], ...] = (
+# The date parser's errors about a time range it cannot read or evaluate.
+# Most are marshmallow ValidationErrors, which no other handler here
+# recognises; a range past the representable dates is a ValueError, which the
+# generic handler would report as a DataError.
+_TIME_RANGE_ERRORS: tuple[type[Exception], ...] = (
     TimeRangeAmbiguousError,
     TimeRangeParseFailError,
+    DateArithmeticOutOfRangeError,
 )
 
 
 def _query_context_validation_error(
-    exc: MarshmallowValidationError, *, provenance_unknown: bool = False
+    exc: MarshmallowValidationError | DateArithmeticOutOfRangeError,
+    *,
+    provenance_unknown: bool = False,
 ) -> ChartError:
     """Report a query context that failed validation, such as an unparsable
     time range, in the category of the chart-data API's 400.
@@ -228,7 +235,12 @@ def _query_context_validation_error(
             else safe_error(exc, query=True, semantic=True).message,
             error_type="DataError",
         )
-    detail: str = sanitize_error_message(str(exc.normalized_messages()))
+    text: str = (
+        str(exc.normalized_messages())
+        if isinstance(exc, MarshmallowValidationError)
+        else str(exc)
+    )
+    detail: str = bounded_message(sanitize_error_message(text))
     return ChartError(
         error=f"Invalid chart query data: {detail}", error_type="ValidationError"
     )

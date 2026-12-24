@@ -59,6 +59,7 @@ TOOL_BUDGETS = {
     # Grew by the `swap` operation, which exchanges two siblings' places.
     "apply_canvas_draft_ops": 6_800,
     "commit_canvas_draft": 800,
+    "convert_dashboard_to_canvas": 1_600,
     "create_canvas_draft": 800,
     "delete_canvas_draft": 600,
     "get_canvas_draft": 700,
