@@ -663,6 +663,7 @@ COMMITTED_WRITE_SPECS: Dict[str, CommittedWriteSpec] = {
     "apply_dashboard_filters": _spec("dashboard"),
     "apply_canvas_draft_ops": _spec("canvas draft", "ops"),
     "commit_canvas_draft": _spec("canvas draft"),
+    "convert_dashboard_to_canvas": _spec("canvas", "report"),
     "create_canvas": _spec("canvas", "ops"),
     "create_canvas_draft": _spec("canvas draft"),
     "delete_canvas_draft": _spec("canvas draft"),

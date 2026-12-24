@@ -130,6 +130,19 @@ class Widget:
     ui: ClassVar[WidgetUi] = WidgetUi()
 
     @classmethod
+    def content_rows(cls, props: dict[str, Any] | None, rows: int) -> int:
+        """
+        The rows of its parent's grid this container needs for ``rows`` rows
+        of its own content, chrome included: the canvas grows a container to
+        this and shrinks it back to this when content leaves. By default the
+        content's rows plus ``ui.chrome_rows``, and nothing for no content; a
+        container that lays its children out on rows of another height
+        overrides it, from its ``props``.
+        """
+        del props
+        return rows + cls.ui.chrome_rows if rows else 0
+
+    @classmethod
     def validate_contract(cls) -> None:
         """Check the declaration beyond its schema; raises ``ValueError``."""
         errors = [*cls.behavior.errors()]
@@ -217,7 +230,11 @@ class Widget:
         With ``for_mcp=True``, paths declared in ``mcp_static_fields`` omit
         their enrichers and enumeration constraints. Other dynamic fields
         still enrich; unpopulated dynamic dropdowns omit empty enums so an
-        independently discovered value can satisfy the schema.
+        independently discovered value can satisfy the schema. A top-level
+        control whose field's ``json_schema_extra`` dict sets both
+        ``x-hidden`` and ``x-preserve-on-omit`` is left out: the host keeps its
+        saved value when a replacement write omits it. It needs a default,
+        which a widget an agent adds then takes.
         """
         parsed: BaseModel | None = None
         if control_values:
@@ -251,6 +268,22 @@ class Widget:
                     field["description"] = (
                         f"{field.get('description', '')} {guidance}"
                     ).strip()
+            # Hidden controls are safe to leave out of agent writes only when
+            # replacement writes keep their saved value. The host reads that
+            # from the field's ``json_schema_extra`` dict, so this does too.
+            properties = schema.get("properties", {})
+            for name, control in cls.controls_class.model_fields.items():
+                extra = control.json_schema_extra
+                key = control.alias or name
+                if (
+                    isinstance(extra, dict)
+                    and extra.get("x-hidden")
+                    and extra.get("x-preserve-on-omit")
+                    and key in properties
+                ):
+                    del properties[key]
+                    if key in schema.get("required", []):
+                        schema["required"].remove(key)
         return schema
 
     @classmethod

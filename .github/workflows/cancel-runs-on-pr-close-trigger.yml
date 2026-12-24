@@ -1,0 +1,57 @@
+# Licensed to the Apache Software Foundation (ASF) under one
+# or more contributor license agreements.  See the NOTICE file
+# distributed with this work for additional information
+# regarding copyright ownership.  The ASF licenses this file
+# to you under the Apache License, Version 2.0 (the
+# "License"); you may not use this file except in compliance
+# with the License.  You may obtain a copy of the License at
+#
+#   http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing,
+# software distributed under the License is distributed on an
+# "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+# KIND, either express or implied.  See the License for the
+# specific language governing permissions and limitations
+# under the License.
+
+# Starts cancel-runs-on-pr-close.yml, which cancels the queued and
+# in-progress workflow runs of a PR that was closed without merging.
+#
+# A fork PR's `pull_request` token is read-only and can't cancel runs, and
+# GitHub blocks `pull_request_target` on public repositories unless an
+# Actions policy allows it. So this workflow only records that the PR closed:
+# it has no permissions and does nothing but finish, and
+# cancel-runs-on-pr-close.yml runs on `workflow_run` when it completes, from
+# the base branch with a token that can cancel runs.
+#
+# This is the PR's own copy of the file, so nothing about the run is
+# trusted: cancel-runs-on-pr-close.yml reads only the head commit, branch
+# and repository GitHub records for the run. A PR whose branch doesn't have
+# this file yet gets no run, and its runs are not cancelled.
+name: Cancel Runs on PR Close Trigger
+
+on:
+  pull_request:
+    types: [closed]
+
+# For the Actions list only: cancel-runs-on-pr-close.yml does not read it.
+run-name: "Cancel Runs on PR Close Trigger: #${{ github.event.pull_request.number }}"
+
+# No concurrency group: a PR closes once per event, and the cancelling
+# workflow has a per-commit group of its own.
+
+permissions: {}
+
+jobs:
+  record-event:
+    name: record-event
+    # A merged PR's runs are left alone. A skipped job takes no runner, and
+    # cancel-runs-on-pr-close.yml skips the `skipped` run that follows.
+    if: github.event.pull_request.merged == false
+    runs-on: ubuntu-slim
+    steps:
+      - name: Hand the event to cancel-runs-on-pr-close.yml
+        env:
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: echo "cancel-runs-on-pr-close.yml picks up the close of PR ${PR_NUMBER}"

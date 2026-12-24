@@ -423,7 +423,24 @@ class DataBinding(SourceControls, MetricControl):
             ) from None
 
 
-class MetricTileControls(BaseModel):
+class MetricFormatInheritanceControls(BaseModel):
+    """Compatibility state for widgets created before saved-format inheritance."""
+
+    model_config = ConfigDict(populate_by_name=True)
+
+    inherit_metric_formats: bool = Field(
+        default=True,
+        alias="inheritMetricFormats",
+        title="Saved metric format inheritance",
+        description=(
+            "Compatibility state: schema-version upgrades set false to preserve "
+            "legacy number displays. New widgets inherit saved metric formats."
+        ),
+        json_schema_extra={"x-hidden": True, "x-preserve-on-omit": True},
+    )
+
+
+class MetricTileControls(MetricFormatInheritanceControls):
     """Controls for the ``metric-tile`` widget (a single "big number")."""
 
     model_config = ConfigDict(populate_by_name=True)
@@ -441,17 +458,26 @@ class MetricTileControls(BaseModel):
         ge=0,
         le=10,
         title="Decimal places",
-        description="How many decimal places to show.",
+        description=(
+            "How many decimal places to show. A positive value replaces the "
+            "metric's saved number format, but not its currency."
+        ),
     )
     prefix: str = Field(
         default="",
         title="Prefix",
-        description='Text shown before the value (e.g. "$").',
+        description=(
+            'Text shown before the value (e.g. "$"). Any prefix or suffix '
+            "replaces the metric's saved number format and currency."
+        ),
     )
     suffix: str = Field(
         default="",
         title="Suffix",
-        description='Text shown after the value (e.g. "%").',
+        description=(
+            'Text shown after the value (e.g. "%"). Any prefix or suffix '
+            "replaces the metric's saved number format and currency."
+        ),
     )
     label: str = Field(
         default="",
@@ -460,7 +486,7 @@ class MetricTileControls(BaseModel):
     )
 
 
-class AgGridTableControls(BaseModel):
+class AgGridTableControls(MetricFormatInheritanceControls):
     """Controls for the ``ag-grid-table`` widget (query results as a table)."""
 
     model_config = ConfigDict(populate_by_name=True)
@@ -479,6 +505,29 @@ class AgGridTableControls(BaseModel):
             "derived one-to-one from the query result columns."
         ),
         json_schema_extra={"x-control": "code", "x-language": "json"},
+    )
+
+
+class ChartControls(BaseModel):
+    """
+    Controls for the ``chart`` widget (a saved Explore chart).
+
+    Props are stored as written and the renderer reads a numeric ``chartId``,
+    so only that exact key and type are accepted: no ``chart_id`` alias and no
+    numeric strings.
+    """
+
+    chart_id: int = Field(
+        alias="chartId",
+        ge=1,
+        strict=True,
+        title="Chart",
+        description=(
+            "Numeric id of the saved chart to show. The chart's own query and "
+            "visualization settings are used; filters on the canvas that "
+            "target its dataset narrow it as dashboard filters would."
+        ),
+        json_schema_extra={"x-dynamic": True},
     )
 
 
@@ -641,7 +690,11 @@ class EchartsChrome(BaseModel):
         le=90,
         alias="xAxisRotate",
         title="X axis label rotation (°)",
-        description="0 leaves the axis's own `axisLabel.rotate` (or none) untouched.",
+        description=(
+            "0 keeps the axis's own `axisLabel.rotate`; without one, Canvas may "
+            "wrap, rotate or truncate category labels to fit. A non-zero value "
+            "sets the rotation and turns that automatic layout off."
+        ),
     )
     x_axis_format: str = Field(
         default="",
@@ -664,7 +717,11 @@ class EchartsChrome(BaseModel):
         le=90,
         alias="yAxisRotate",
         title="Y axis label rotation (°)",
-        description="0 leaves the axis's own `axisLabel.rotate` (or none) untouched.",
+        description=(
+            "0 keeps the axis's own `axisLabel.rotate`; without one, Canvas may "
+            "wrap, rotate or truncate category labels to fit. A non-zero value "
+            "sets the rotation and turns that automatic layout off."
+        ),
     )
     y_axis_format: str = Field(
         default="",
@@ -677,7 +734,7 @@ class EchartsChrome(BaseModel):
     )
 
 
-class EchartsControls(BaseModel):
+class EchartsControls(MetricFormatInheritanceControls):
     """Controls for the ``echarts`` widget (a chart from a raw ECharts option).
 
     Not modeled field-by-field: ``echartsOptions`` is a near-raw ECharts
@@ -738,10 +795,12 @@ class EchartsControls(BaseModel):
             '(`formatter`, `valueFormatter`) use {"$template": "<Handlebars>"} '
             "(see `chrome.tooltipTemplate` for the syntax) or an ECharts "
             "template string. Numbers in series labels, tooltips and value "
-            "axis labels, including `{c}` in a template string and `{value}` "
-            "in an axis label template, show in Superset's default number "
-            "format (e.g. `3.92M`); for another format use a `$template` "
-            "with `formatNumber`. Features new in ECharts 6 are available: a "
+            "axis labels show in the saved format of the metric a series is "
+            "bound to, when it has one, and otherwise in Superset's default "
+            "number format (e.g. `3.92M`); `{c}` in a template string and "
+            "`{value}` in an axis label template always use the default. For "
+            "another format use a `$template` with `formatNumber`. Features "
+            "new in ECharts 6 are available: a "
             "beeswarm is a scatter on a category axis with `jitter` and "
             "`jitterOverlap: false`, and an axis takes `breaks` to skip a "
             "value range."
@@ -897,21 +956,27 @@ def parse_time_range(value: str) -> str:
 
 class FilterTimeRangeControls(BaseModel):
     """Controls for the ``filter.time_range`` widget, a time range filter on
-    one temporal column. ``datasetId`` and ``column`` are enriched as for
-    ``filter.select``, with only the dataset's temporal columns offered."""
+    one temporal column, or on every saved chart's own time column when no
+    dataset and column are set, as a dashboard's time range filter works.
+    ``datasetId`` and ``column`` are enriched as for ``filter.select``, with
+    only the dataset's temporal columns offered."""
 
     model_config = ConfigDict(populate_by_name=True)
 
-    dataset_id: int = Field(
+    dataset_id: int | None = Field(
+        default=None,
         alias="datasetId",
         title="Dataset ID",
-        description="Numeric id of the dataset this filter targets.",
+        description=(
+            "Numeric id of the dataset this filter targets. Leave it and "
+            "`column` out for a range that reaches every saved chart's own "
+            "time column instead."
+        ),
         json_schema_extra={"x-dynamic": True},
     )
     # Defaulted for the same reason as `FilterSelectControls.column`.
     column: str = Field(
         default="",
-        min_length=1,
         title="Column",
         description="The temporal column this filter constrains.",
         json_schema_extra={"x-dynamic": True, "x-dependsOn": ["datasetId"]},
@@ -935,8 +1000,9 @@ class FilterTimeRangeControls(BaseModel):
 
 
 class FilterBarControls(BaseModel):
-    """Controls for the ``filter.bar`` widget — a plain arranging container
-    for ``filter.*`` children; it holds no data of its own."""
+    """Controls for the ``filter.bar`` widget — an arranging container for
+    ``filter.*`` children, with markdown for section titles; it holds no data
+    of its own."""
 
     model_config = ConfigDict(populate_by_name=True)
 
@@ -944,6 +1010,18 @@ class FilterBarControls(BaseModel):
         default="horizontal",
         title="Orientation",
         description="Whether filters lay out side by side or stacked.",
+    )
+    apply_mode: Literal["immediate", "manual"] = Field(
+        default="immediate",
+        alias="applyMode",
+        title="Apply",
+        description=(
+            "`immediate` applies each filter as it changes. `manual` shows "
+            "Apply and Clear all buttons and applies the bar's filters "
+            "together when Apply is pressed, as a dashboard's filter bar does; "
+            "default values still apply when the canvas opens. Leave a row of "
+            "the bar free for the buttons."
+        ),
     )
 
 

@@ -26,11 +26,11 @@
       "compact_description_chars": 292,
       "description_chars": 2324,
       "entry_bytes": {
-        "structured": 11754,
+        "structured": 12529,
         "text_only": 7950
       },
       "input_schema_bytes": 5300,
-      "output_schema_bytes": 3788
+      "output_schema_bytes": 4563
     },
     "apply_dashboard_filters": {
       "annotations": {
@@ -55,14 +55,30 @@
         "openWorldHint": false,
         "readOnlyHint": false
       },
-      "compact_description_chars": 292,
-      "description_chars": 768,
+      "compact_description_chars": 244,
+      "description_chars": 868,
       "entry_bytes": {
-        "structured": 5007,
-        "text_only": 1203
+        "structured": 5884,
+        "text_only": 1305
       },
       "input_schema_bytes": 149,
-      "output_schema_bytes": 3788
+      "output_schema_bytes": 4563
+    },
+    "convert_dashboard_to_canvas": {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": false
+      },
+      "compact_description_chars": 192,
+      "description_chars": 853,
+      "entry_bytes": {
+        "structured": 2762,
+        "text_only": 1458
+      },
+      "input_schema_bytes": 290,
+      "output_schema_bytes": 1288
     },
     "create_canvas": {
       "annotations": {
@@ -74,11 +90,11 @@
       "compact_description_chars": 170,
       "description_chars": 652,
       "entry_bytes": {
-        "structured": 7963,
+        "structured": 7988,
         "text_only": 6327
       },
       "input_schema_bytes": 5410,
-      "output_schema_bytes": 1620
+      "output_schema_bytes": 1645
     },
     "create_canvas_draft": {
       "annotations": {
@@ -88,13 +104,13 @@
         "readOnlyHint": false
       },
       "compact_description_chars": 290,
-      "description_chars": 311,
+      "description_chars": 640,
       "entry_bytes": {
-        "structured": 4537,
-        "text_only": 733
+        "structured": 5647,
+        "text_only": 1068
       },
       "input_schema_bytes": 147,
-      "output_schema_bytes": 3788
+      "output_schema_bytes": 4563
     },
     "create_dataset": {
       "annotations": {
@@ -186,11 +202,11 @@
       "compact_description_chars": 51,
       "description_chars": 51,
       "entry_bytes": {
-        "structured": 4236,
+        "structured": 5011,
         "text_only": 432
       },
       "input_schema_bytes": 108,
-      "output_schema_bytes": 3788
+      "output_schema_bytes": 4563
     },
     "delete_chart": {
       "annotations": {
@@ -426,11 +442,11 @@
       "compact_description_chars": 209,
       "description_chars": 620,
       "entry_bytes": {
-        "structured": 2965,
+        "structured": 2990,
         "text_only": 1056
       },
       "input_schema_bytes": 201,
-      "output_schema_bytes": 1893
+      "output_schema_bytes": 1918
     },
     "get_canvas_data": {
       "annotations": {
@@ -442,11 +458,11 @@
       "compact_description_chars": 100,
       "description_chars": 1197,
       "entry_bytes": {
-        "structured": 5203,
+        "structured": 5228,
         "text_only": 2612
       },
       "input_schema_bytes": 1154,
-      "output_schema_bytes": 2575
+      "output_schema_bytes": 2600
     },
     "get_canvas_draft": {
       "annotations": {
@@ -458,11 +474,11 @@
       "compact_description_chars": 283,
       "description_chars": 304,
       "entry_bytes": {
-        "structured": 4517,
+        "structured": 5292,
         "text_only": 713
       },
       "input_schema_bytes": 162,
-      "output_schema_bytes": 3788
+      "output_schema_bytes": 4563
     },
     "get_catalog": {
       "annotations": {
@@ -490,11 +506,11 @@
       "compact_description_chars": 111,
       "description_chars": 1247,
       "entry_bytes": {
-        "structured": 12637,
+        "structured": 12617,
         "text_only": 3944
       },
       "input_schema_bytes": 2444,
-      "output_schema_bytes": 8677
+      "output_schema_bytes": 8657
     },
     "get_chart_info": {
       "annotations": {
@@ -1080,13 +1096,13 @@
         "readOnlyHint": true
       },
       "compact_description_chars": 230,
-      "description_chars": 2331,
+      "description_chars": 2454,
       "entry_bytes": {
-        "structured": 15292,
-        "text_only": 6844
+        "structured": 15672,
+        "text_only": 7097
       },
-      "input_schema_bytes": 4192,
-      "output_schema_bytes": 8432
+      "input_schema_bytes": 4319,
+      "output_schema_bytes": 8559
     },
     "list_layer_annotations": {
       "annotations": {
@@ -1130,11 +1146,11 @@
       "compact_description_chars": 193,
       "description_chars": 432,
       "entry_bytes": {
-        "structured": 7470,
-        "text_only": 2702
+        "structured": 7648,
+        "text_only": 2791
       },
-      "input_schema_bytes": 2040,
-      "output_schema_bytes": 4752
+      "input_schema_bytes": 2129,
+      "output_schema_bytes": 4841
     },
     "list_reports": {
       "annotations": {
@@ -1434,11 +1450,11 @@
       "compact_description_chars": 151,
       "description_chars": 996,
       "entry_bytes": {
-        "structured": 4446,
+        "structured": 5293,
         "text_only": 2315
       },
       "input_schema_bytes": 1053,
-      "output_schema_bytes": 2115
+      "output_schema_bytes": 2962
     },
     "query_dataset": {
       "annotations": {
@@ -1578,11 +1594,11 @@
       "compact_description_chars": 128,
       "description_chars": 137,
       "entry_bytes": {
-        "structured": 2406,
+        "structured": 2431,
         "text_only": 770
       },
       "input_schema_bytes": 359,
-      "output_schema_bytes": 1620
+      "output_schema_bytes": 1645
     },
     "update_chart": {
       "annotations": {
@@ -1683,12 +1699,12 @@
   },
   "totals": {
     "catalog_bytes": {
-      "structured": 706555,
-      "text_only": 293902
+      "structured": 715115,
+      "text_only": 296140
     },
     "compact_catalog_bytes": {
-      "structured": 632054,
-      "text_only": 219401
+      "structured": 639330,
+      "text_only": 220355
     },
     "largest_entry": {
       "structured": {
@@ -1700,6 +1716,6 @@
         "name": "manage_native_filters"
       }
     },
-    "tool_count": 105
+    "tool_count": 106
   }
 }

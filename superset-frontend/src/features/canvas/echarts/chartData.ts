@@ -18,7 +18,7 @@
  */
 
 import { GenericDataType } from '@apache-superset/core/common';
-import { SupersetClient } from '@superset-ui/core';
+import { SupersetClient, type Currency } from '@superset-ui/core';
 import { DRAFT_TOKEN_HEADER, VERSION_HEADER } from '../useCanvasDefinition';
 import type { DataRow } from './resolveBindings';
 
@@ -105,16 +105,38 @@ export interface SelectFilterValue {
   values: string[];
 }
 
-/** The value a `filter.time_range` widget publishes to the widgets in its scope. */
+/**
+ * The value a `filter.time_range` widget publishes to the widgets in its
+ * scope. Without a dataset and column it is a global range: saved charts take
+ * it as their `time_range`, on each chart's own time column, and widgets
+ * querying a binding ignore it.
+ */
 export interface TimeRangeFilterValue {
-  datasetId: number;
-  column: string;
+  datasetId?: number;
+  column?: string;
   /** A time range as Explore spells it, e.g. `Last month`. */
   timeRange: string;
 }
 
-/** A filter value sent with a widget's data request. */
-export type RuntimeFilterValue = SelectFilterValue | TimeRangeFilterValue;
+/** The global time range reaching a widget, if any; the last one wins. */
+export function globalTimeRange(
+  filters: { value: unknown }[],
+): string | undefined {
+  let found: string | undefined;
+  filters.forEach(({ value }) => {
+    if (!value || typeof value !== 'object') return;
+    const { column, timeRange } = value as Partial<TimeRangeFilterValue>;
+    if (!column && typeof timeRange === 'string' && timeRange) {
+      found = timeRange;
+    }
+  });
+  return found;
+}
+
+/** A filter value sent with a widget's data request: always on a column. */
+export type RuntimeFilterValue =
+  | SelectFilterValue
+  | (TimeRangeFilterValue & { datasetId: number; column: string });
 
 type FilterSource = { datasetId: number } | { semanticViewId: number };
 
@@ -158,11 +180,22 @@ export function runtimeFilters(
     .filter((value): value is RuntimeFilterValue => value !== null);
 }
 
+/** Saved display hints for a selected datasource field; never inferred from rows. */
+export interface FieldMetadata {
+  role: 'metric' | 'dimension';
+  verbose_name?: string;
+  d3format?: string;
+  currency?: Omit<Currency, 'symbolPosition'> &
+    Partial<Pick<Currency, 'symbolPosition'>>;
+}
+
 export interface PlacementData {
   /** Temporal values arrive as epoch ms and are turned into date strings. */
   rows: DataRow[];
   /** Each column's type, by name. */
   coltypes?: Record<string, GenericDataType>;
+  /** Optional for older servers; absence means no saved display hints. */
+  fields?: Record<string, FieldMetadata>;
   /** The query that ran; only for users who can view queries. */
   query?: string;
   language?: string;
@@ -272,6 +305,7 @@ export async function fetchPlacementData({
   return {
     rows: withTemporalValues(dataset?.inline_data ?? [], coltypes, grained),
     coltypes,
+    fields: dataset?.fields,
     query: dataset?.query,
     language: dataset?.language,
   };
