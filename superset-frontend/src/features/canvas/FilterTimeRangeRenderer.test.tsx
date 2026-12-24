@@ -104,6 +104,27 @@ test('publishes the range the viewer picks, and clears on No filter', () => {
   expect(widget.setFilterValue).toHaveBeenLastCalledWith(null);
 });
 
+test('publishes a semantic view source, with the version its column was picked under', () => {
+  render(
+    <FilterTimeRangeRenderer
+      {...widget}
+      props={{
+        semanticViewId: 4,
+        semanticSelectionVersion: 'v1',
+        column: 'order_date',
+        defaultTimeRange: 'Last week',
+      }}
+    />,
+  );
+
+  expect(widget.setFilterValue).toHaveBeenLastCalledWith({
+    semanticViewId: 4,
+    semanticSelectionVersion: 'v1',
+    column: 'order_date',
+    timeRange: 'Last week',
+  });
+});
+
 test('renders the replacement control a deployment registers', () => {
   const registry = getExtensionsRegistry();
   registry.set('filter.dateFilterControl', () => <span>custom control</span>);
@@ -113,4 +134,19 @@ test('renders the replacement control a deployment registers', () => {
   } finally {
     registry.set('filter.dateFilterControl', undefined);
   }
+});
+
+test('publishes a global range without a dataset and column', () => {
+  render(
+    <FilterTimeRangeRenderer
+      {...widget}
+      title="When"
+      props={{ defaultTimeRange: 'Last year' }}
+    />,
+  );
+
+  expect(screen.getByText('When')).toBeInTheDocument();
+  expect(widget.setFilterValue).toHaveBeenLastCalledWith({
+    timeRange: 'Last year',
+  });
 });

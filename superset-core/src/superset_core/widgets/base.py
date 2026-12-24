@@ -56,6 +56,14 @@ from superset_core.widgets.enrichment import (
 
 logger = logging.getLogger(__name__)
 
+# Set in the Pydantic validation context while a form is being edited: see
+# ``Widget.get_control_schema``.
+PARTIAL_VALUES = "partial_values"
+
+# Set in the Pydantic validation context by ``Widget.validate_control_values``
+# to the trusted saved props it was given (``None`` for a new widget).
+PREVIOUS_VALUES = "previous_values"
+
 # Upgrades stored props by one schema version.
 PropsMigrator = Callable[[dict[str, Any]], dict[str, Any]]
 
@@ -124,6 +132,19 @@ class Widget:
     migrators: ClassVar[Mapping[int, PropsMigrator]] = {}
     behavior: ClassVar[WidgetBehavior] = WidgetBehavior()
     ui: ClassVar[WidgetUi] = WidgetUi()
+
+    @classmethod
+    def content_rows(cls, props: dict[str, Any] | None, rows: int) -> int:
+        """
+        The rows of its parent's grid this container needs for ``rows`` rows
+        of its own content, chrome included: the canvas grows a container to
+        this and shrinks it back to this when content leaves. By default the
+        content's rows plus ``ui.chrome_rows``, and nothing for no content; a
+        container that lays its children out on rows of another height
+        overrides it, from its ``props``.
+        """
+        del props
+        return rows + cls.ui.chrome_rows if rows else 0
 
     @classmethod
     def validate_contract(cls) -> None:
@@ -198,7 +219,9 @@ class Widget:
         ``control_values`` alone, which hold the dimension *name*, not its
         values). Partial or invalid values during editing are tolerated and
         fall back to the base schema; enrichment errors propagate so the caller
-        can degrade gracefully.
+        can degrade gracefully. The values are validated with ``PARTIAL_VALUES``
+        set in the validation context, so a rule that would reject a form
+        mid-edit can stand down there and hold at ``validate_control_values``.
 
         Every ``x-dynamic`` field found in the built schema is enriched (if
         this widget has a registered enricher for its path, see ``enrichers``)
@@ -211,12 +234,18 @@ class Widget:
         With ``for_mcp=True``, paths declared in ``mcp_static_fields`` omit
         their enrichers and enumeration constraints. Other dynamic fields
         still enrich; unpopulated dynamic dropdowns omit empty enums so an
-        independently discovered value can satisfy the schema.
+        independently discovered value can satisfy the schema. A top-level
+        control whose field's ``json_schema_extra`` dict sets both
+        ``x-hidden`` and ``x-preserve-on-omit`` is left out: the host keeps its
+        saved value when a replacement write omits it. It needs a default,
+        which a widget an agent adds then takes.
         """
         parsed: BaseModel | None = None
         if control_values:
             try:
-                parsed = cls.controls_class.model_validate(control_values)
+                parsed = cls.controls_class.model_validate(
+                    control_values, context={PARTIAL_VALUES: True}
+                )
             except Exception:  # pylint: disable=broad-except
                 # Partial control values during editing are expected; fall back
                 # to the base schema.
@@ -243,6 +272,22 @@ class Widget:
                     field["description"] = (
                         f"{field.get('description', '')} {guidance}"
                     ).strip()
+            # Hidden controls are safe to leave out of agent writes only when
+            # replacement writes keep their saved value. The host reads that
+            # from the field's ``json_schema_extra`` dict, so this does too.
+            properties = schema.get("properties", {})
+            for name, control in cls.controls_class.model_fields.items():
+                extra = control.json_schema_extra
+                key = control.alias or name
+                if (
+                    isinstance(extra, dict)
+                    and extra.get("x-hidden")
+                    and extra.get("x-preserve-on-omit")
+                    and key in properties
+                ):
+                    del properties[key]
+                    if key in schema.get("required", []):
+                        schema["required"].remove(key)
         return schema
 
     @classmethod
@@ -277,6 +322,8 @@ class Widget:
     def validate_control_values(
         cls,
         control_values: dict[str, Any] | None,
+        *,
+        previous_values: dict[str, Any] | None = None,
     ) -> list[dict[str, Any]]:
         """
         Strictly validate ``control_values`` against ``controls_class``,
@@ -289,12 +336,25 @@ class Widget:
         on ``controls_class`` — so a caller (or an AI) gets an actionable
         message instead of a silently-broken widget. It is widget-agnostic:
         every rule lives declaratively on the model; this method just surfaces
-        whatever the model enforces.
+        whatever the model enforces. ``previous_values`` is trusted saved state
+        supplied by the host, allowing opt-in rules to grandfather unchanged
+        values: the props as saved, which can be at an older schema version
+        than ``control_values``, so a rule comparing them allows for this
+        widget's migrators.
+        It does not disable any other model or unknown-key checks.
+        The validation context always carries the ``PREVIOUS_VALUES`` key here,
+        so rules that need saved state can run only at this write boundary;
+        ``normalize_control_values`` (no context) and ``get_control_schema``
+        (``PARTIAL_VALUES`` only) carry no such key. Hosts pass
+        ``previous_values`` only to overrides that accept it, so an override
+        keeping the older signature still works.
         """
         if control_values is None:
             return []
         try:
-            parsed = cls.controls_class.model_validate(control_values)
+            parsed = cls.controls_class.model_validate(
+                control_values, context={PREVIOUS_VALUES: previous_values}
+            )
         except ValidationError as ex:
             return [
                 {

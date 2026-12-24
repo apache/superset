@@ -15,6 +15,7 @@
 # specific language governing permissions and limitations
 # under the License.
 
+import logging
 from typing import Any, cast
 from unittest.mock import MagicMock
 
@@ -38,7 +39,8 @@ from superset.commands.dataset.update import (
     UpdateDatasetCommand,
     validate_folders,
 )
-from superset.datasets.schemas import FolderSchema
+from superset.connectors.sqla.models import MAIN_DTTM_COL_CLEARED_KEY, SqlaTable
+from superset.datasets.schemas import DatasetPutSchema, FolderSchema
 from superset.errors import ErrorLevel, SupersetError, SupersetErrorType
 from superset.exceptions import SupersetSecurityException
 from superset.models.core import Database
@@ -438,6 +440,7 @@ def _mock_virtual_dataset_update(
         database = mocker.MagicMock()
         database.id = database_id
         database.get_default_catalog.return_value = "catalog"
+        database.normalize_catalog.side_effect = lambda catalog: catalog
         database.allow_multi_catalog = allow_multi_catalog
         databases.append(database)
     current_database, other_database = databases
@@ -524,13 +527,32 @@ def test_update_dataset_metadata_edit_keeps_legacy_template_params(
     mock_dataset_dao.update.assert_called_once()
 
 
+def test_update_dataset_folds_default_catalog_spelling(
+    mocker: MockerFixture,
+) -> None:
+    """
+    A catalog that the connection knows as its default under another spelling
+    is normalized to the stored name instead of being refused as non-default.
+    """
+    mock_dataset_dao, database, _, _ = _mock_virtual_dataset_update(mocker)
+    database.normalize_catalog.side_effect = lambda catalog: catalog.lower()
+    mocker.patch("superset.commands.dataset.update.security_manager.raise_for_access")
+
+    UpdateDatasetCommand(1, {"catalog": "CATALOG"}).run()
+
+    attributes = mock_dataset_dao.update.call_args.kwargs["attributes"]
+    assert attributes["catalog"] == "catalog"
+
+
 def test_update_dataset_auth_check_drops_reserved_params(
     mocker: MockerFixture,
 ) -> None:
     """
     The SQL access check renders with the submitted params minus the names the
-    template processor consumes structurally, so the authorized render matches
-    execution (which never exposes them as Jinja variables).
+    template processor takes as its own keyword arguments, so the authorized
+    render matches execution (which never exposes them as Jinja variables). A
+    param named ``database`` is an ordinary template variable there, so it is
+    kept.
     """
     mock_dataset_dao, _, _, dataset = _mock_virtual_dataset_update(
         mocker, template_params='{"x": 1}'
@@ -544,7 +566,7 @@ def test_update_dataset_auth_check_drops_reserved_params(
     ).run()
 
     sql_call = next(c for c in raise_for_access.call_args_list if c.kwargs.get("sql"))
-    assert sql_call.kwargs["template_params"] == {"x": 2}
+    assert sql_call.kwargs["template_params"] == {"x": 2, "database": "z"}
 
 
 @pytest.mark.parametrize(
@@ -590,6 +612,366 @@ def test_update_virtual_dataset_location_change_rechecks_sql(
         "allow_editorship": False,
     }
     mock_dataset_dao.update.assert_not_called()
+
+
+def _mock_postgres_virtual_dataset_update(
+    mocker: MockerFixture, allow_multi_catalog: bool = False
+) -> tuple[MagicMock, MagicMock, MagicMock]:
+    """
+    ``_mock_virtual_dataset_update`` on a Postgres connection, so the SQL
+    parses for schema derivation, with data access allowed. Returns the DAO,
+    the dataset and the ``raise_for_access`` mock.
+    """
+    mock_dataset_dao, database, _, dataset = _mock_virtual_dataset_update(
+        mocker, allow_multi_catalog=allow_multi_catalog
+    )
+    database.backend = "postgresql"
+    database.db_engine_spec.engine = "postgresql"
+    raise_for_access = mocker.patch(
+        "superset.commands.dataset.update.security_manager.raise_for_access",
+    )
+    return mock_dataset_dao, dataset, raise_for_access
+
+
+def _updated_attributes(mock_dataset_dao: MagicMock) -> dict[str, Any]:
+    return mock_dataset_dao.update.call_args.kwargs["attributes"]
+
+
+def test_update_virtual_dataset_schema_derived_from_edited_sql(
+    mocker: MockerFixture,
+) -> None:
+    """
+    Editing the SQL to read a single explicit schema rebinds the dataset to
+    it, as create does, and the SQL is authorized against that schema.
+    """
+    mock_dataset_dao, _, raise_for_access = _mock_postgres_virtual_dataset_update(
+        mocker
+    )
+
+    UpdateDatasetCommand(1, {"sql": "SELECT * FROM sales.orders"}).run()
+
+    assert _updated_attributes(mock_dataset_dao)["schema"] == "sales"
+    assert raise_for_access.call_args.kwargs["schema"] == "sales"
+
+
+@pytest.mark.parametrize(
+    ("payload", "allow_multi_catalog"),
+    [({"database_id": 2}, False), ({"catalog": "warehouse"}, True)],
+)
+def test_update_virtual_dataset_repoint_rederives_stale_schema(
+    mocker: MockerFixture, payload: dict[str, Any], allow_multi_catalog: bool
+) -> None:
+    """
+    Repointing a legacy virtual dataset whose stored schema doesn't match its
+    SQL, to another connection or catalog, rebinds it to the SQL's schema and
+    authorizes the SQL there rather than against the stale one.
+    """
+    mock_dataset_dao, dataset, raise_for_access = _mock_postgres_virtual_dataset_update(
+        mocker, allow_multi_catalog=allow_multi_catalog
+    )
+    other_database = mock_dataset_dao.get_database_by_id.return_value
+    other_database.backend = "postgresql"
+    other_database.db_engine_spec.engine = "postgresql"
+    dataset.sql = "SELECT * FROM sales.orders"
+    dataset.schema = "public"
+
+    UpdateDatasetCommand(1, payload).run()
+
+    assert _updated_attributes(mock_dataset_dao)["schema"] == "sales"
+    sql_checks = [
+        call.kwargs
+        for call in raise_for_access.call_args_list
+        if call.kwargs.get("sql")
+    ]
+    assert sql_checks
+    assert all(check["schema"] == "sales" for check in sql_checks)
+
+
+def test_update_virtual_dataset_derived_schema_beats_conflicting_submitted_schema(
+    mocker: MockerFixture,
+) -> None:
+    """A submitted schema that contradicts the SQL gives way to the SQL's."""
+    mock_dataset_dao, _, raise_for_access = _mock_postgres_virtual_dataset_update(
+        mocker
+    )
+
+    UpdateDatasetCommand(
+        1, {"sql": "SELECT * FROM sales.orders", "schema": "analytics"}
+    ).run()
+
+    assert _updated_attributes(mock_dataset_dao)["schema"] == "sales"
+    assert raise_for_access.call_args.kwargs["schema"] == "sales"
+
+
+def test_update_virtual_dataset_schema_only_change_is_reconciled_with_sql(
+    mocker: MockerFixture,
+) -> None:
+    """
+    A schema-only edit on a dataset whose stored SQL names its schema is
+    reconciled against that SQL too, so it can't unbind the two.
+    """
+    mock_dataset_dao, dataset, _ = _mock_postgres_virtual_dataset_update(mocker)
+    dataset.sql = "SELECT * FROM sales.orders"
+    dataset.schema = "sales"
+
+    UpdateDatasetCommand(1, {"schema": "analytics"}).run()
+
+    assert _updated_attributes(mock_dataset_dao)["schema"] == "sales"
+
+
+@pytest.mark.parametrize(
+    ("payload", "schema"),
+    [
+        ({"sql": "SELECT * FROM orders", "schema": "analytics"}, "analytics"),
+        ({"sql": "SELECT * FROM orders"}, None),
+        ({"sql": "SELECT * FROM sales.orders JOIN hr.people ON true"}, None),
+    ],
+)
+def test_update_virtual_dataset_keeps_schema_when_sql_names_none(
+    mocker: MockerFixture, payload: dict[str, Any], schema: str | None
+) -> None:
+    """
+    SQL with no single explicit schema keeps the submitted schema, or the
+    stored one when none is submitted.
+    """
+    mock_dataset_dao, _, raise_for_access = _mock_postgres_virtual_dataset_update(
+        mocker
+    )
+
+    UpdateDatasetCommand(1, payload).run()
+
+    assert _updated_attributes(mock_dataset_dao).get("schema") == schema
+    assert raise_for_access.call_args.kwargs["schema"] == (schema or "public")
+
+
+def test_update_virtual_dataset_keeps_schema_when_derived_one_is_too_long(
+    mocker: MockerFixture,
+) -> None:
+    """
+    A derived schema longer than the column holds isn't written in: the
+    stored location stands and the SQL is still authorized.
+    """
+    mock_dataset_dao, _, raise_for_access = _mock_postgres_virtual_dataset_update(
+        mocker
+    )
+
+    long_schema = "a" * 256
+    sql = "SELECT * FROM " + long_schema + ".orders"  # noqa: S608
+
+    UpdateDatasetCommand(1, {"sql": sql}).run()
+
+    assert "schema" not in _updated_attributes(mock_dataset_dao)
+    assert raise_for_access.call_args.kwargs["schema"] == "public"
+
+
+def test_update_virtual_dataset_keeps_catalog_the_put_api_cannot_echo(
+    mocker: MockerFixture,
+) -> None:
+    """
+    A derived catalog that fits the column but not the PUT API's limit isn't
+    written in, so the editor's next save, which echoes the stored location
+    back, still passes ``DatasetPutSchema``.
+    """
+    mock_dataset_dao, dataset, _ = _mock_postgres_virtual_dataset_update(
+        mocker, allow_multi_catalog=True
+    )
+
+    long_catalog = "a" * 251
+    sql = "SELECT * FROM " + long_catalog + ".sales.orders"  # noqa: S608
+
+    UpdateDatasetCommand(1, {"sql": sql}).run()
+
+    attributes = _updated_attributes(mock_dataset_dao)
+    assert attributes.get("catalog", dataset.catalog) == "catalog"
+    echoed = {
+        "catalog": attributes.get("catalog", dataset.catalog),
+        "schema": attributes.get("schema", dataset.schema),
+        "description": "edited",
+    }
+    assert DatasetPutSchema().load(echoed)["catalog"] == "catalog"
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {"sql": "SELECT * FROM SALES.ORDERS"},
+        {"sql": "SELECT * FROM SALES.ORDERS", "schema": "sales"},
+    ],
+)
+def test_update_virtual_dataset_keeps_schema_differing_from_derived_only_by_case(
+    mocker: MockerFixture, payload: dict[str, Any]
+) -> None:
+    """
+    A derived schema that matches the stored or submitted one except for case
+    keeps that spelling, so an edit doesn't rebind the dataset (and its
+    ``schema_perm``) to an upper-case copy of the same schema.
+    """
+    mock_dataset_dao, dataset, raise_for_access = _mock_postgres_virtual_dataset_update(
+        mocker
+    )
+    dataset.sql = "SELECT * FROM sales.orders"
+    dataset.schema = "sales"
+
+    UpdateDatasetCommand(1, payload).run()
+
+    assert _updated_attributes(mock_dataset_dao)["schema"] == "sales"
+    assert raise_for_access.call_args.kwargs["schema"] == "sales"
+
+
+def test_update_virtual_dataset_keeps_catalog_differing_from_derived_only_by_case(
+    mocker: MockerFixture,
+) -> None:
+    """The catalog gets the same case-only guard as the schema."""
+    mock_dataset_dao, _, raise_for_access = _mock_postgres_virtual_dataset_update(
+        mocker, allow_multi_catalog=True
+    )
+
+    UpdateDatasetCommand(1, {"sql": "SELECT * FROM CATALOG.PUBLIC.ORDERS"}).run()
+
+    attributes = _updated_attributes(mock_dataset_dao)
+    assert attributes["catalog"] == "catalog"
+    assert attributes["schema"] == "public"
+    assert raise_for_access.call_args.kwargs["schema"] == "public"
+
+
+@pytest.mark.parametrize("submitted", ["other", None, ""])
+def test_update_virtual_dataset_case_guard_falls_back_to_stored_schema(
+    mocker: MockerFixture, submitted: str | None
+) -> None:
+    """
+    A submitted schema the SQL overrides doesn't stop the case guard from
+    keeping the stored spelling, so an API client sending another value (or
+    none) doesn't rebind the dataset to an upper-case copy of its schema.
+    """
+    mock_dataset_dao, dataset, raise_for_access = _mock_postgres_virtual_dataset_update(
+        mocker
+    )
+    dataset.sql = "SELECT * FROM sales.orders"
+    dataset.schema = "sales"
+
+    UpdateDatasetCommand(
+        1, {"sql": "SELECT * FROM SALES.ORDERS", "schema": submitted}
+    ).run()
+
+    assert _updated_attributes(mock_dataset_dao)["schema"] == "sales"
+    assert raise_for_access.call_args.kwargs["schema"] == "sales"
+
+
+def test_update_virtual_dataset_case_guard_prefers_default_catalog(
+    mocker: MockerFixture,
+) -> None:
+    """
+    On a single-catalog connection, a derived catalog that is the default one
+    in another case is matched to the default before the stored spelling, so
+    the SQL's schema is still derived rather than kept as a non-default
+    catalog's.
+    """
+    mock_dataset_dao, dataset, raise_for_access = _mock_postgres_virtual_dataset_update(
+        mocker
+    )
+    dataset.catalog = "CATALOG"
+
+    UpdateDatasetCommand(1, {"sql": "SELECT * FROM catalog.sales.orders"}).run()
+
+    assert _updated_attributes(mock_dataset_dao)["schema"] == "sales"
+    assert raise_for_access.call_args.kwargs["schema"] == "sales"
+
+
+def test_update_virtual_dataset_metadata_edit_does_not_derive_schema(
+    mocker: MockerFixture,
+) -> None:
+    """An edit that leaves the SQL and schema alone doesn't rebind the dataset."""
+    mock_dataset_dao, dataset, raise_for_access = _mock_postgres_virtual_dataset_update(
+        mocker
+    )
+    dataset.sql = "SELECT * FROM sales.orders"
+
+    UpdateDatasetCommand(1, {"description": "notes"}).run()
+
+    assert "schema" not in _updated_attributes(mock_dataset_dao)
+    raise_for_access.assert_not_called()
+
+
+def test_update_physical_dataset_schema_is_not_derived(
+    mocker: MockerFixture,
+) -> None:
+    """A physical dataset's schema is taken as submitted."""
+    mock_dataset_dao, dataset, _ = _mock_postgres_virtual_dataset_update(mocker)
+    dataset.sql = None
+
+    UpdateDatasetCommand(1, {"schema": "analytics"}).run()
+
+    assert _updated_attributes(mock_dataset_dao)["schema"] == "analytics"
+
+
+@pytest.mark.parametrize(
+    ("allow_multi_catalog", "catalog", "schema"),
+    [(True, "warehouse", "sales"), (False, "catalog", "public")],
+)
+def test_update_virtual_dataset_derived_catalog(
+    mocker: MockerFixture,
+    allow_multi_catalog: bool,
+    catalog: str,
+    schema: str,
+) -> None:
+    """
+    A three-part reference rebinds the catalog as well, unless the connection
+    is single-catalog: then the location is kept as it was.
+    """
+    mock_dataset_dao, _, raise_for_access = _mock_postgres_virtual_dataset_update(
+        mocker, allow_multi_catalog=allow_multi_catalog
+    )
+
+    UpdateDatasetCommand(1, {"sql": "SELECT * FROM warehouse.sales.orders"}).run()
+
+    assert raise_for_access.call_args.kwargs["catalog"] == catalog
+    assert raise_for_access.call_args.kwargs["schema"] == schema
+    mock_dataset_dao.update.assert_called_once()
+
+
+def test_update_virtual_dataset_params_only_change_rederives_schema(
+    mocker: MockerFixture,
+) -> None:
+    """
+    A params-only edit that repoints a templated table reference rebinds the
+    dataset to the schema the SQL renders to.
+    """
+    mock_dataset_dao, dataset, raise_for_access = _mock_postgres_virtual_dataset_update(
+        mocker
+    )
+    dataset.sql = "SELECT * FROM {{ src }}.orders"
+    dataset.schema = "sales"
+    dataset.template_params = '{"src": "sales"}'
+
+    UpdateDatasetCommand(1, {"template_params": '{"src": "hr"}'}).run()
+
+    assert _updated_attributes(mock_dataset_dao)["schema"] == "hr"
+    assert raise_for_access.call_args.kwargs["schema"] == "hr"
+
+
+@pytest.mark.parametrize("allow_multi_catalog", [True, False])
+@pytest.mark.parametrize(
+    "sql",
+    ["SELECT * FROM catalog.public.orders", "SELECT * FROM CATALOG.PUBLIC.ORDERS"],
+)
+def test_update_virtual_dataset_default_catalog_is_not_a_move_for_legacy_row(
+    mocker: MockerFixture, allow_multi_catalog: bool, sql: str
+) -> None:
+    """
+    SQL naming the default catalog on a row stored without one stays where it
+    was: the derived catalog isn't written in, so it doesn't read as a move.
+    """
+    mock_dataset_dao, dataset, _ = _mock_postgres_virtual_dataset_update(
+        mocker, allow_multi_catalog=allow_multi_catalog
+    )
+    dataset.catalog = None
+
+    command = UpdateDatasetCommand(1, {"sql": sql})
+    command.run()
+
+    assert command._location_changed is False
+    if allow_multi_catalog:
+        assert "catalog" not in _updated_attributes(mock_dataset_dao)
 
 
 def test_update_dataset_reserialized_template_params_is_not_a_change(
@@ -3186,3 +3568,222 @@ def test_update_dataset_validates_a_new_default_time_filter(
     command._validate_default_time_filter(exceptions)
 
     assert [exc.field_name for exc in exceptions] == field_names
+
+
+def _dttm_marker_command(
+    mocker: MockerFixture,
+    properties: dict[str, Any],
+    *,
+    stored_main_dttm_col: str | None = "event_time",
+    stored_extra: dict[str, Any] | None = None,
+) -> UpdateDatasetCommand:
+    mock_dataset = mocker.MagicMock(is_managed_externally=False)
+    mock_dataset.main_dttm_col = stored_main_dttm_col
+    mock_dataset.extra_dict = stored_extra or {}
+    command = UpdateDatasetCommand(1, properties)
+    command._model = mock_dataset
+    return command
+
+
+def test_clearing_the_default_datetime_column_marks_the_stored_extra(
+    mocker: MockerFixture,
+) -> None:
+    """A clear with no `extra` in the request merges into the stored one."""
+    stored_extra = {"warning_markdown": "careful"}
+    command = _dttm_marker_command(
+        mocker, {"main_dttm_col": None}, stored_extra=stored_extra
+    )
+
+    command._mark_cleared_main_dttm_col()
+
+    assert json.loads(command._properties["extra"]) == {
+        "warning_markdown": "careful",
+        MAIN_DTTM_COL_CLEARED_KEY: True,
+    }
+    assert stored_extra == {"warning_markdown": "careful"}
+
+
+def test_clearing_the_default_datetime_column_keeps_the_requested_extra(
+    mocker: MockerFixture,
+) -> None:
+    """The `extra` the request sends wins over the stored one, keys and all."""
+    command = _dttm_marker_command(
+        mocker,
+        {"main_dttm_col": None, "extra": json.dumps({"certified_by": "Ana"})},
+        stored_extra={"warning_markdown": "stale"},
+    )
+
+    command._mark_cleared_main_dttm_col()
+
+    assert json.loads(command._properties["extra"]) == {
+        "certified_by": "Ana",
+        MAIN_DTTM_COL_CLEARED_KEY: True,
+    }
+
+
+@pytest.mark.parametrize("echo_extra", [False, True])
+def test_setting_the_default_datetime_column_again_removes_the_marker(
+    mocker: MockerFixture,
+    echo_extra: bool,
+) -> None:
+    """Whether the request echoes the stored `extra` back or leaves it out."""
+    stored_extra = {"certified_by": "Ana", MAIN_DTTM_COL_CLEARED_KEY: True}
+    properties: dict[str, Any] = {"main_dttm_col": "event_time"}
+    if echo_extra:
+        properties["extra"] = json.dumps(stored_extra)
+    command = _dttm_marker_command(
+        mocker,
+        properties,
+        stored_main_dttm_col=None,
+        stored_extra=stored_extra,
+    )
+
+    command._mark_cleared_main_dttm_col()
+
+    assert json.loads(command._properties["extra"]) == {"certified_by": "Ana"}
+
+
+@pytest.mark.parametrize(
+    ("properties", "stored_main_dttm_col"),
+    [
+        # The editor echoes a default that was never set: nothing was cleared.
+        ({"main_dttm_col": None}, None),
+        # A column set while no marker exists: nothing to remove.
+        ({"main_dttm_col": "event_time"}, None),
+        # The request doesn't touch the default at all.
+        ({"description": "new"}, "event_time"),
+    ],
+)
+def test_the_marker_is_left_alone_without_an_explicit_clear(
+    mocker: MockerFixture,
+    properties: dict[str, Any],
+    stored_main_dttm_col: str | None,
+) -> None:
+    command = _dttm_marker_command(
+        mocker, properties, stored_main_dttm_col=stored_main_dttm_col
+    )
+
+    command._mark_cleared_main_dttm_col()
+
+    assert "extra" not in command._properties
+
+
+def test_an_unparseable_requested_extra_is_not_overwritten(
+    mocker: MockerFixture,
+) -> None:
+    command = _dttm_marker_command(mocker, {"main_dttm_col": None, "extra": "not json"})
+
+    command._mark_cleared_main_dttm_col()
+
+    assert command._properties["extra"] == "not json"
+
+
+def test_clearing_over_null_keeps_the_marker_when_the_request_replaces_extra(
+    mocker: MockerFixture,
+) -> None:
+    """
+    An API client that re-sends `main_dttm_col: null` on an already cleared
+    dataset, with its own `extra`, keeps the clear: otherwise the next sync
+    would pick a date column again.
+    """
+    command = _dttm_marker_command(
+        mocker,
+        {"main_dttm_col": None, "extra": json.dumps({"certified_by": "Ana"})},
+        stored_main_dttm_col=None,
+        stored_extra={MAIN_DTTM_COL_CLEARED_KEY: True},
+    )
+
+    command._mark_cleared_main_dttm_col()
+
+    assert json.loads(command._properties["extra"]) == {
+        "certified_by": "Ana",
+        MAIN_DTTM_COL_CLEARED_KEY: True,
+    }
+
+
+@pytest.mark.parametrize("stored_extra", ["null", "42", "[]"])
+def test_clearing_with_a_non_object_stored_extra_does_not_raise(
+    stored_extra: str,
+) -> None:
+    command = UpdateDatasetCommand(1, {"main_dttm_col": None})
+    command._model = SqlaTable(
+        table_name="web_events", main_dttm_col="event_time", extra=stored_extra
+    )
+
+    command._mark_cleared_main_dttm_col()
+
+    assert json.loads(command._properties["extra"]) == {MAIN_DTTM_COL_CLEARED_KEY: True}
+
+
+def test_an_extra_only_request_keeps_the_marker(mocker: MockerFixture) -> None:
+    command = _dttm_marker_command(
+        mocker,
+        {"extra": json.dumps({"certified_by": "Ana"})},
+        stored_main_dttm_col=None,
+        stored_extra={MAIN_DTTM_COL_CLEARED_KEY: True},
+    )
+
+    command._mark_cleared_main_dttm_col()
+
+    assert json.loads(command._properties["extra"]) == {
+        "certified_by": "Ana",
+        MAIN_DTTM_COL_CLEARED_KEY: True,
+    }
+
+
+def test_an_extra_only_request_does_not_mark_a_never_set_column(
+    mocker: MockerFixture,
+) -> None:
+    extra = json.dumps({"certified_by": "Ana"})
+    command = _dttm_marker_command(mocker, {"extra": extra}, stored_main_dttm_col=None)
+
+    command._mark_cleared_main_dttm_col()
+
+    assert command._properties["extra"] == extra
+
+
+def test_an_extra_only_request_leaves_a_set_column_unmarked(
+    mocker: MockerFixture,
+) -> None:
+    """The common case: the dataset has a datetime column and keeps it."""
+    extra = json.dumps({"certified_by": "Ana"})
+    command = _dttm_marker_command(mocker, {"extra": extra})
+
+    command._mark_cleared_main_dttm_col()
+
+    assert command._properties["extra"] == extra
+
+
+@pytest.mark.parametrize("extra", ["{oops", "null", "[]"])
+def test_losing_the_marker_to_an_unusable_extra_is_logged(
+    mocker: MockerFixture,
+    caplog: pytest.LogCaptureFixture,
+    extra: str,
+) -> None:
+    """An `extra` that isn't a JSON object can't hold the marker."""
+    command = _dttm_marker_command(
+        mocker,
+        {"extra": extra},
+        stored_main_dttm_col=None,
+        stored_extra={MAIN_DTTM_COL_CLEARED_KEY: True},
+    )
+
+    with caplog.at_level(logging.WARNING, logger="superset.commands.dataset.update"):
+        command._mark_cleared_main_dttm_col()
+
+    assert command._properties["extra"] == extra
+    assert "is not a JSON object" in caplog.text
+
+
+def test_an_unusable_extra_is_not_logged_when_the_column_is_set(
+    mocker: MockerFixture,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """There is no clear to lose, so nothing to warn about."""
+    command = _dttm_marker_command(mocker, {"extra": "{oops"})
+
+    with caplog.at_level(logging.WARNING, logger="superset.commands.dataset.update"):
+        command._mark_cleared_main_dttm_col()
+
+    assert command._properties["extra"] == "{oops"
+    assert not caplog.records

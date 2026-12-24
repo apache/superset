@@ -297,6 +297,16 @@ def _run_default_schema_cache_operation(
         try:
             with application.app_context():
                 flight.result = operation()
+        except Exception:  # pylint: disable=broad-except
+            # Backstop for unexpected worker failures (app context setup or
+            # teardown, bookkeeping bugs): cache I/O errors are caught and
+            # logged inside the operations themselves. A failure before the
+            # result is set leaves waiters with ``result is None``, so they
+            # fall back to the uncached path; logging here routes the
+            # traceback through the logger, not the thread excepthook.
+            logger.warning(
+                "Unexpected failure in the default schema cache worker", exc_info=True
+            )
         finally:
             finish()
 
@@ -540,24 +550,6 @@ class Theme(AuditMixinNullable, ImportExportMixin, Model):
     )
 
     export_fields = ["theme_name", "json_data"]
-
-
-# Event listeners to clear the memoized bootstrap data cache when a theme is modified
-@sqla.event.listens_for(Theme, "after_insert")
-@sqla.event.listens_for(Theme, "after_update")
-@sqla.event.listens_for(Theme, "after_delete")
-def clear_bootstrap_cache(
-    _mapper: sqla.orm.Mapper,
-    _connection: sqla.engine.Connection,
-    _target: Theme,
-) -> None:
-    from superset.extensions import cache_manager
-    from superset.views.base import cached_common_bootstrap_data
-
-    try:
-        cache_manager.cache.delete_memoized(cached_common_bootstrap_data)
-    except Exception as ex:  # pylint: disable=broad-except
-        logger.warning("Failed to clear theme bootstrap cache: %s", ex)
 
 
 class ConfigurationMethod(StrEnum):
@@ -1517,6 +1509,32 @@ class Database(CoreDatabase, AuditMixinNullable, ImportExportMixin):  # pylint: 
         """
         return self.db_engine_spec.get_default_catalog(self)
 
+    def folds_catalog_spellings(self) -> bool:
+        """
+        Whether this connection can know its default catalog under several
+        stored spellings: its engine folds them (see ``normalize_catalog``) and
+        it is limited to its default catalog. Checked before anything that would
+        resolve the default catalog, which can open a connection on some engines.
+        """
+        # pylint: disable=import-outside-toplevel
+        from superset.db_engine_specs.base import BaseEngineSpec
+
+        return not self.allow_multi_catalog and (
+            self.db_engine_spec.normalize_catalog.__func__  # type: ignore[attr-defined]
+            is not BaseEngineSpec.normalize_catalog.__func__  # type: ignore[attr-defined]
+        )
+
+    def normalize_catalog(self, catalog: str | None) -> str | None:
+        """
+        Return the stored name of a catalog; see ``BaseEngineSpec.normalize_catalog``.
+
+        Only a connection limited to its default catalog folds: with multi-catalog
+        enabled another spelling may name a distinct, case-sensitive catalog.
+        """
+        if not catalog or self.allow_multi_catalog:
+            return catalog
+        return self.db_engine_spec.normalize_catalog(self, catalog)
+
     def get_default_schema(self, catalog: str | None) -> str | None:
         """
         Return the default schema for the database.
@@ -1971,21 +1989,19 @@ class Database(CoreDatabase, AuditMixinNullable, ImportExportMixin):  # pylint: 
     ) -> str:
         """Cap SQL for callers that do not enforce a separate cursor row budget.
 
-        Preserve smaller fixed limits unless forced. For SQL Server, retain the
-        legacy replacement of non-fixed limits: safely wrapping arbitrary output
-        columns is impossible, and these callers cannot rely on SQLExecutor's
-        bounded cursor to enforce the cap.
+        Preserve smaller fixed limits unless forced. When a non-fixed limit
+        cannot be wrapped safely, replace it with the cap: these callers
+        cannot rely on SQLExecutor's bounded cursor to enforce it.
         """
         script = SQLScript(sql, self.db_engine_spec.engine)
         statement = script.statements[-1]
         limit_method = self.db_engine_spec.get_limit_method(self)
-        if force or (
-            self.db_engine_spec.engine == "mssql"
-            and statement.get_limit_value() is None
-        ):
+        if force:
             statement.set_limit_value(limit, limit_method)
         else:
             statement.cap_limit_value(limit, limit_method)
+            if statement.get_limit_value() is None:
+                statement.set_limit_value(limit, limit_method)
 
         return script.format()
 
@@ -2812,6 +2828,14 @@ class FavStarClassName(StrEnum):
 
 class FavStar(UUIDMixin, Model):
     __tablename__ = "favstar"
+    __table_args__ = (
+        UniqueConstraint(
+            "user_id",
+            "class_name",
+            "obj_id",
+            name="uq_favstar_user_id_class_name_obj_id",
+        ),
+    )
 
     id = Column(Integer, primary_key=True)
     user_id = Column(Integer, ForeignKey("ab_user.id"))

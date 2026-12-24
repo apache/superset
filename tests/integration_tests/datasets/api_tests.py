@@ -2695,13 +2695,15 @@ class TestDatasetApi(SupersetTestCase):
 
             assert any(
                 filename.endswith(
-                    f"datasets/test_db_connection_1/test_dataset_{first_dataset.id}.yaml"
+                    f"datasets/test_db_connection_1_{first_connection.id}"
+                    f"/test_dataset_{first_dataset.id}.yaml"
                 )
                 for filename in filenames
             )
             assert any(
                 filename.endswith(
-                    f"datasets/test_db_connection_2/test_dataset_{second_dataset.id}.yaml"
+                    f"datasets/test_db_connection_2_{second_connection.id}"
+                    f"/test_dataset_{second_dataset.id}.yaml"
                 )
                 for filename in filenames
             )
