@@ -40,7 +40,6 @@ class TestThemeAPIPermissions(SupersetTestCase):
         # Generate unique identifier for this test
         self.test_id = str(uuid.uuid4())[:8]
 
-        # Create test themes
         self.regular_theme = Theme(
             theme_name=f"Regular Theme {self.test_id}",
             json_data=json.dumps({"colors": {"primary": "#1890ff"}}),
@@ -82,7 +81,6 @@ class TestThemeAPIPermissions(SupersetTestCase):
         # Login as admin
         self.login(ADMIN_USERNAME)
 
-        # Set theme as system default
         response = self.client.put(
             f"/api/v1/theme/{self.regular_theme.id}/set_system_default"
         )
@@ -90,7 +88,6 @@ class TestThemeAPIPermissions(SupersetTestCase):
         # Should succeed
         assert response.status_code == 200
 
-        # Verify theme is now system default
         theme = db.session.query(Theme).filter_by(id=self.regular_theme.id).first()
         assert theme.is_system_default is True
 
@@ -112,7 +109,6 @@ class TestThemeAPIPermissions(SupersetTestCase):
         data = response.get_json()
         assert "Only administrators can set system themes" in data["message"]
 
-        # Verify theme is not system default
         theme = db.session.query(Theme).filter_by(id=self.regular_theme.id).first()
         assert theme.is_system_default is False
 
@@ -132,7 +128,6 @@ class TestThemeAPIPermissions(SupersetTestCase):
         # write access to themes at all
         assert response.status_code == 403
 
-        # Verify theme is not system default
         theme = db.session.query(Theme).filter_by(id=self.regular_theme.id).first()
         assert theme.is_system_default is False
 
@@ -158,7 +153,6 @@ class TestThemeAPIPermissions(SupersetTestCase):
         # Login as admin
         self.login(ADMIN_USERNAME)
 
-        # Set theme as system dark
         response = self.client.put(
             f"/api/v1/theme/{self.regular_theme.id}/set_system_dark"
         )
@@ -166,7 +160,6 @@ class TestThemeAPIPermissions(SupersetTestCase):
         # Should succeed
         assert response.status_code == 200
 
-        # Verify theme is now system dark
         theme = db.session.query(Theme).filter_by(id=self.regular_theme.id).first()
         assert theme.is_system_dark is True
 
@@ -186,7 +179,6 @@ class TestThemeAPIPermissions(SupersetTestCase):
         # Should succeed
         assert response.status_code == 200
 
-        # Verify no theme is system default
         theme = db.session.query(Theme).filter_by(id=self.regular_theme.id).first()
         assert theme.is_system_default is False
 
@@ -206,14 +198,12 @@ class TestThemeAPIPermissions(SupersetTestCase):
         # Should succeed
         assert response.status_code == 200
 
-        # Verify no theme is system dark
         theme = db.session.query(Theme).filter_by(id=self.regular_theme.id).first()
         assert theme.is_system_dark is False
 
     @with_config({"ENABLE_UI_THEME_ADMINISTRATION": True})
     def test_only_one_system_default_allowed(self):
         """Test that only one theme can be system default at a time"""
-        # Create another theme
         theme2 = Theme(
             theme_name=f"Another Theme {self.test_id}",
             json_data=json.dumps({"colors": {"primary": "#ff0000"}}),
@@ -227,13 +217,11 @@ class TestThemeAPIPermissions(SupersetTestCase):
             # Login as admin
             self.login(ADMIN_USERNAME)
 
-            # Set first theme as system default
             response = self.client.put(
                 f"/api/v1/theme/{self.regular_theme.id}/set_system_default"
             )
             assert response.status_code == 200
 
-            # Set second theme as system default
             response = self.client.put(f"/api/v1/theme/{theme2.id}/set_system_default")
             assert response.status_code == 200
 
@@ -251,7 +239,6 @@ class TestThemeAPIPermissions(SupersetTestCase):
 
     def test_system_theme_cannot_be_deleted(self):
         """Test that themes set as system themes cannot be deleted"""
-        # Set theme as system default
         self.regular_theme.is_system_default = True
         db.session.commit()
 

@@ -21,7 +21,8 @@ import { t } from '@apache-superset/core/translation';
 import { logging } from '@apache-superset/core/utils';
 import { styled } from '@apache-superset/core/theme';
 import { SupersetClient } from '@superset-ui/core';
-import { Select } from '@superset-ui/core/components';
+import { Button, List, Select } from '@superset-ui/core/components';
+import { Alert } from '@apache-superset/core/components';
 import { Spin } from '@superset-ui/core/components/Spin';
 import { Icons } from '@superset-ui/core/components/Icons';
 import { JsonForms } from '@jsonforms/react';
@@ -43,6 +44,14 @@ import {
   stableSerialize,
   SCHEMA_REFRESH_DEBOUNCE_MS,
 } from 'src/features/semanticLayers/jsonFormsHelpers';
+import {
+  batchRefusalMessage,
+  creationErrorMessage,
+  isRecord,
+  parseCreationResult,
+} from './creationResult';
+
+import SemanticLayerSetupHelp from '../semanticLayers/SemanticLayerSetupHelp';
 
 interface SemanticLayerOption {
   uuid: string;
@@ -52,7 +61,16 @@ interface SemanticLayerOption {
 interface AvailableView {
   name: string;
   already_added: boolean;
+  /** Set only for callers who may restore the archived twin. */
+  archived?: boolean;
 }
+
+/** Name why a view cannot be added: it exists, or its twin is archived. */
+const viewOptionLabel = (view: AvailableView): string => {
+  if (view.archived) return t('%s (archived)', view.name);
+  if (view.already_added) return t('%s (already added)', view.name);
+  return view.name;
+};
 
 /** Keep manual text when discovery has no choices; drop invalid enum selections. */
 export function reconcileDynamicFieldValues(
@@ -81,6 +99,11 @@ export function reconcileDynamicFieldValues(
 
 const ModalContent = styled.div`
   padding: ${({ theme }) => theme.sizeUnit * 4}px;
+`;
+
+const FailureDetails = styled.section`
+  max-height: ${({ theme }) => theme.sizeUnit * 60}px;
+  overflow-y: auto;
 `;
 
 const LoadingContainer = styled.div`
@@ -136,18 +159,33 @@ const VerticalFormFields = styled.div`
   }
 `;
 
+export interface ExistingSemanticView {
+  id: number;
+  name: string;
+  semantic_layer_uuid: string;
+}
+
 interface AddSemanticViewModalProps {
+  existingView?: ExistingSemanticView;
   show: boolean;
   onHide: () => void;
   onSuccess: () => void;
+  onCreateLayer?: () => void;
+  layerCreatedSignal?: number;
+  /** Selects this layer once the list loads, e.g. one just connected. */
+  initialLayerUuid?: string;
   addDangerToast: (msg: string) => void;
   addSuccessToast: (msg: string) => void;
 }
 
 export default function AddSemanticViewModal({
+  existingView,
   show,
   onHide,
   onSuccess,
+  onCreateLayer,
+  layerCreatedSignal,
+  initialLayerUuid,
   addDangerToast,
   addSuccessToast,
 }: AddSemanticViewModalProps) {
@@ -156,7 +194,11 @@ export default function AddSemanticViewModal({
   const [selectedLayerUuid, setSelectedLayerUuid] = useState<string | null>(
     null,
   );
-  const [loadingLayers, setLoadingLayers] = useState(false);
+  const [layerStatus, setLayerStatus] = useState<
+    'loading' | 'success' | 'error'
+  >('loading');
+  const layerRequestRef = useRef(0);
+  const loadingLayers = layerStatus === 'loading';
 
   // --- Runtime config ---
   const [runtimeSchema, setRuntimeSchema] = useState<JsonSchema | null>(null);
@@ -186,6 +228,9 @@ export default function AddSemanticViewModal({
 
   // --- Misc ---
   const [saving, setSaving] = useState(false);
+  const [creationErrors, setCreationErrors] = useState<
+    { name: string; message: string }[]
+  >([]);
   const fetchGenRef = useRef(0);
   // Bumped whenever dependent options go stale, so views queued or in
   // flight for a previous dependency state never land.
@@ -196,21 +241,31 @@ export default function AddSemanticViewModal({
   // =========================================================================
 
   const fetchLayers = async () => {
-    setLoadingLayers(true);
+    layerRequestRef.current += 1;
+    const request = layerRequestRef.current;
+    setLayerStatus('loading');
     try {
       const { json } = await SupersetClient.get({
         endpoint: '/api/v1/semantic_layer/',
       });
-      setLayers(
-        (json.result ?? []).map((l: { uuid: string; name: string }) => ({
-          uuid: l.uuid,
-          name: l.name,
-        })),
-      );
+      if (request !== layerRequestRef.current) return;
+      const result: unknown = json.result;
+      if (
+        !Array.isArray(result) ||
+        !result.every(
+          (layer): layer is SemanticLayerOption =>
+            isRecord(layer) &&
+            typeof layer.uuid === 'string' &&
+            typeof layer.name === 'string',
+        )
+      )
+        throw new Error('Invalid semantic layer list');
+      setLayers(result);
+      setLayerStatus('success');
     } catch {
+      if (request !== layerRequestRef.current) return;
+      setLayerStatus('error');
       addDangerToast(t('An error occurred while fetching semantic layers'));
-    } finally {
-      setLoadingLayers(false);
     }
   };
 
@@ -309,6 +364,7 @@ export default function AddSemanticViewModal({
       const gen = fetchGenRef.current;
 
       setSelectedLayerUuid(uuid);
+      setCreationErrors([]);
       if (schemaTimerRef.current) clearTimeout(schemaTimerRef.current);
       if (viewsTimerRef.current) clearTimeout(viewsTimerRef.current);
       setRuntimeSchema(null);
@@ -359,6 +415,19 @@ export default function AddSemanticViewModal({
     [applyRuntimeSchema, fetchViews, addDangerToast],
   );
 
+  const initialLayerAppliedRef = useRef<string>();
+  useEffect(() => {
+    if (
+      layerStatus !== 'success' ||
+      !initialLayerUuid ||
+      initialLayerAppliedRef.current === initialLayerUuid ||
+      !layers.some(layer => layer.uuid === initialLayerUuid)
+    )
+      return;
+    initialLayerAppliedRef.current = initialLayerUuid;
+    handleLayerChange(initialLayerUuid);
+  }, [layerStatus, layers, initialLayerUuid, handleLayerChange]);
+
   // =========================================================================
   // Runtime form change — refresh dynamic fields or auto-fetch views
   // =========================================================================
@@ -372,6 +441,9 @@ export default function AddSemanticViewModal({
       errors?: ErrorObject[];
     }) => {
       if (unmountedRef.current) return;
+      if (stableSerialize(data) !== stableSerialize(runtimeData)) {
+        setCreationErrors([]);
+      }
       setRuntimeData(data);
       errorsRef.current = errors ?? [];
 
@@ -505,6 +577,7 @@ export default function AddSemanticViewModal({
       invalidateViews,
       addDangerToast,
       staleSchemaOptions,
+      runtimeData,
     ],
   );
 
@@ -548,6 +621,7 @@ export default function AddSemanticViewModal({
     unmountedRef.current = false;
     return () => {
       unmountedRef.current = true;
+      layerRequestRef.current += 1;
       // Drop in-flight continuations, as closing the modal does.
       fetchGenRef.current += 1;
       if (schemaTimerRef.current) clearTimeout(schemaTimerRef.current);
@@ -562,13 +636,15 @@ export default function AddSemanticViewModal({
   useEffect(() => {
     if (show) {
       fetchLayers();
+      if (existingView) handleLayerChange(existingView.semantic_layer_uuid);
     } else {
       fetchGenRef.current += 1;
       if (schemaTimerRef.current) clearTimeout(schemaTimerRef.current);
       if (viewsTimerRef.current) clearTimeout(viewsTimerRef.current);
       setLayers([]);
       setSelectedLayerUuid(null);
-      setLoadingLayers(false);
+      layerRequestRef.current += 1;
+      setLayerStatus('loading');
       setRuntimeSchema(null);
       setRuntimeUiSchema(undefined);
       setRuntimeData({});
@@ -586,22 +662,39 @@ export default function AddSemanticViewModal({
       setSelectedViewNames([]);
       setLoadingViews(false);
       setSaving(false);
+      setCreationErrors([]);
       lastViewsKeyRef.current = '';
     }
-  }, [show]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [show, layerCreatedSignal, existingView?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // =========================================================================
   // Save
   // =========================================================================
 
-  const newViewCount = availableViews.filter(
-    v => selectedViewNames.includes(v.name) && !v.already_added,
-  ).length;
+  const newViewCount = existingView
+    ? availableViews.some(view => view.name === existingView.name)
+      ? 1
+      : 0
+    : availableViews.filter(
+        v => selectedViewNames.includes(v.name) && !v.already_added,
+      ).length;
 
   const handleSave = async () => {
     if (!selectedLayerUuid || newViewCount === 0) return;
+    const gen = fetchGenRef.current;
     setSaving(true);
+    setCreationErrors([]);
     try {
+      if (existingView) {
+        await SupersetClient.put({
+          endpoint: `/api/v1/semantic_view/${existingView.id}`,
+          jsonPayload: { configuration: runtimeData },
+        });
+        addSuccessToast(t('Semantic view fields updated'));
+        onSuccess();
+        if (gen === fetchGenRef.current) onHide();
+        return;
+      }
       const viewsToCreate = availableViews
         .filter(v => selectedViewNames.includes(v.name) && !v.already_added)
         .map(v => ({
@@ -610,47 +703,81 @@ export default function AddSemanticViewModal({
           configuration: runtimeData,
         }));
 
-      const { json } = await SupersetClient.post({
-        endpoint: '/api/v1/semantic_view/',
-        jsonPayload: { views: viewsToCreate },
-      });
-
-      const created = Array.isArray(json?.result?.created)
-        ? json.result.created
-        : [];
-      const errors = Array.isArray(json?.result?.errors)
-        ? json.result.errors
-        : [];
-
+      let body: unknown;
+      try {
+        const { json } = await SupersetClient.post({
+          endpoint: '/api/v1/semantic_view/',
+          jsonPayload: { views: viewsToCreate },
+        });
+        body = json;
+      } catch (error) {
+        // SupersetClient rejects non-2xx responses before parsing their body.
+        if (!isRecord(error) || typeof error.json !== 'function') {
+          throw error;
+        }
+        if (error.status === 400) {
+          // The whole batch was refused before any lookup (for example, more
+          // views than the configured limit): explain why and keep the
+          // selection so the user can trim it and retry.
+          const refusal = batchRefusalMessage(await error.json());
+          if (!refusal) throw error;
+          if (gen !== fetchGenRef.current) return;
+          setCreationErrors([{ name: '', message: refusal }]);
+          addDangerToast(refusal);
+          return;
+        }
+        if (error.status !== 422) throw error;
+        body = await error.json();
+      }
+      const { created, errors, failedCount } = parseCreationResult(body);
+      // Committed creations must refresh the parent even after this modal closes.
       if (created.length > 0) {
         addSuccessToast(t('%s semantic view(s) added', created.length));
+        onSuccess();
+      }
+      if (gen !== fetchGenRef.current) return;
+      setCreationErrors(errors);
+
+      if (created.length > 0) {
+        setAvailableViews(previous =>
+          previous.map(view =>
+            created.includes(view.name)
+              ? { ...view, already_added: true }
+              : view,
+          ),
+        );
+        setSelectedViewNames(previous =>
+          previous.filter(name => !created.includes(name)),
+        );
       }
 
       if (errors.length > 0) {
-        const failedNames = errors
-          .map((error: { name?: string }) => error?.name)
-          .filter((name: string | undefined): name is string => !!name);
+        const failedNames = errors.map(error => error.name).filter(Boolean);
         addDangerToast(
-          failedNames.length > 0
+          failedNames.length > 0 && failedCount <= 3
             ? t(
                 '%s semantic view(s) failed to add: %s',
-                errors.length,
+                failedCount,
                 failedNames.join(', '),
               )
-            : t('%s semantic view(s) failed to add', errors.length),
+            : failedCount > 0
+              ? t('%s semantic view(s) failed to add', failedCount)
+              : creationErrorMessage(),
         );
       }
 
       if (created.length > 0 && errors.length === 0) {
-        onSuccess();
         onHide();
-      } else if (errors.length === 0) {
-        addDangerToast(t('An error occurred while adding semantic views'));
       }
     } catch {
-      addDangerToast(t('An error occurred while adding semantic views'));
+      if (gen !== fetchGenRef.current) return;
+      const message = existingView
+        ? t('Semantic view fields could not be updated. Please try again.')
+        : creationErrorMessage();
+      setCreationErrors([{ name: '', message }]);
+      addDangerToast(message);
     } finally {
-      setSaving(false);
+      if (gen === fetchGenRef.current) setSaving(false);
     }
   };
 
@@ -677,7 +804,7 @@ export default function AddSemanticViewModal({
         .sort((a, b) => a.name.localeCompare(b.name))
         .map(v => ({
           value: v.name,
-          label: v.already_added ? `${v.name} (${t('already added')})` : v.name,
+          label: viewOptionLabel(v),
           disabled: v.already_added,
         })),
     [availableViews],
@@ -716,22 +843,114 @@ export default function AddSemanticViewModal({
       show={show}
       onHide={onHide}
       onSave={handleSave}
-      title={t('Add Semantic View')}
+      title={
+        existingView
+          ? t('Re-select fields for %s', existingView.name)
+          : t('Add Semantic View')
+      }
       icon={<Icons.PlusOutlined />}
       width={MODAL_STANDARD_WIDTH}
       saveDisabled={
-        newViewCount === 0 || saving || staleSchemaOptions || refreshingSchema
+        layerStatus !== 'success' ||
+        newViewCount === 0 ||
+        saving ||
+        staleSchemaOptions ||
+        refreshingSchema
       }
-      saveText={newViewCount > 0 ? t('Add %s view(s)', newViewCount) : t('Add')}
+      saveText={
+        existingView
+          ? t('Save fields')
+          : newViewCount > 0
+            ? t('Add %s view(s)', newViewCount)
+            : t('Add')
+      }
       saveLoading={saving}
     >
       <ModalContent>
+        <SemanticLayerSetupHelp />
+        {creationErrors.length > 0 && (
+          <Alert
+            type="error"
+            showIcon
+            message={
+              existingView
+                ? t('Semantic view fields could not be updated')
+                : t('Some semantic views could not be added')
+            }
+            description={
+              <FailureDetails
+                aria-label={
+                  existingView
+                    ? t('Semantic view fields could not be updated')
+                    : t('Some semantic views could not be added')
+                }
+                tabIndex={0}
+              >
+                <List
+                  dataSource={creationErrors}
+                  renderItem={error => (
+                    <List.Item>
+                      {error.name
+                        ? t('Failed to add %s: %s', error.name, error.message)
+                        : error.message}
+                    </List.Item>
+                  )}
+                />
+              </FailureDetails>
+            }
+          />
+        )}
+        {/* COPY-TBD: semantic setup guidance, pending product copy. */}
+        {loadingLayers && (
+          <p>
+            <output>{t('Loading semantic layers…')}</output>
+          </p>
+        )}
+        {layerStatus === 'error' && (
+          <>
+            <Alert
+              type="error"
+              showIcon
+              role="alert"
+              message={t(
+                'Unable to load semantic layers. Try again or ask your administrator for help.',
+              )}
+            />
+            <Button onClick={fetchLayers}>{t('Try again')}</Button>
+          </>
+        )}
+        {layerStatus === 'success' && layers.length === 0 && (
+          <>
+            <p>
+              <output>
+                {onCreateLayer
+                  ? t(
+                      'No semantic layers are available to you. A semantic layer connects your data to its business definitions. Connect a semantic layer before adding a semantic view.',
+                    )
+                  : t(
+                      'No semantic layers are available to you. Ask your administrator to set up a semantic layer or grant you access to one.',
+                    )}
+              </output>
+            </p>
+            {onCreateLayer && (
+              <Button onClick={onCreateLayer}>
+                {t('Connect a semantic layer')}
+              </Button>
+            )}
+          </>
+        )}
         {/* Semantic Layer */}
         <ModalFormField label={t('Semantic Layer')}>
           <Select
             ariaLabel={t('Semantic layer')}
             placeholder={t('Select a semantic layer')}
             loading={loadingLayers}
+            disabled={
+              Boolean(existingView) ||
+              saving ||
+              layerStatus !== 'success' ||
+              layers.length === 0
+            }
             value={selectedLayerUuid}
             onChange={value => handleLayerChange(value as string)}
             options={layers.map(l => ({
@@ -755,6 +974,7 @@ export default function AddSemanticViewModal({
             <SectionLabel>{t('Source location')}</SectionLabel>
             <VerticalFormFields>
               <JsonForms
+                readonly={saving}
                 schema={runtimeSchema!}
                 uischema={runtimeUiSchema}
                 data={runtimeData}
@@ -773,21 +993,24 @@ export default function AddSemanticViewModal({
             (e.g. MetricFlow cubes) whose runtime form fully describes a
             single view set that flag so the picker disappears and the
             view is auto-selected when ``get_semantic_views`` returns it. */}
-        {selectedLayerUuid && !loadingRuntime && !singleViewMode && (
-          <ModalFormField label={t('Semantic Views')}>
-            <Select
-              ariaLabel={t('Semantic views')}
-              placeholder={t('Select semantic views')}
-              mode="multiple"
-              loading={loadingViews}
-              disabled={viewsDisabled}
-              value={selectedViewNames}
-              onChange={values => setSelectedViewNames(values as string[])}
-              options={viewOptions}
-              getPopupContainer={() => document.body}
-            />
-          </ModalFormField>
-        )}
+        {selectedLayerUuid &&
+          !loadingRuntime &&
+          !singleViewMode &&
+          !existingView && (
+            <ModalFormField label={t('Semantic Views')}>
+              <Select
+                ariaLabel={t('Semantic views')}
+                placeholder={t('Select semantic views')}
+                mode="multiple"
+                loading={loadingViews}
+                disabled={viewsDisabled || saving}
+                value={selectedViewNames}
+                onChange={values => setSelectedViewNames(values as string[])}
+                options={viewOptions}
+                getPopupContainer={() => document.body}
+              />
+            </ModalFormField>
+          )}
       </ModalContent>
     </StandardModal>
   );

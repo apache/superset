@@ -25,13 +25,41 @@ for input parameters, making MCP tools more flexible for different clients.
 from __future__ import annotations
 
 import logging
+from collections.abc import Iterator
+from contextlib import contextmanager
 from typing import Any, Callable, List, Type, TypeVar
 
 from pydantic import BaseModel, GetJsonSchemaHandler, ValidationError
+from pydantic_core import PydanticCustomError
 
 logger = logging.getLogger(__name__)
 
 T = TypeVar("T")
+
+
+@contextmanager
+def field_validation_error(field_name: str) -> Iterator[None]:
+    """Attach a declared field location to checks in a model-level validator.
+
+    Keep the original message for Pydantic consumers; the MCP diagnostic
+    formatter exposes only the schema-backed location and a static reason.
+    """
+    try:
+        yield
+    except UnicodeDecodeError as ex:
+        raise ValidationError.from_exception_data(
+            "Field validation",
+            [{"type": "string_unicode", "loc": (field_name,), "input": ex.object}],
+        ) from ex
+    except ValueError as ex:
+        error = (
+            ex
+            if isinstance(ex, PydanticCustomError)
+            else PydanticCustomError("unsafe_text", "{error}", {"error": str(ex)})
+        )
+        raise ValidationError.from_exception_data(
+            "Field validation", [{"type": error, "loc": (field_name,)}]
+        ) from ex
 
 
 class OmittedMeansUnchanged(BaseModel):
@@ -122,14 +150,16 @@ def parse_json_or_passthrough(
         logger.debug("Successfully parsed %s from JSON string", param_name)
         return parsed
     except (ValueError, TypeError) as e:
-        error_msg = (
-            f"Failed to parse {param_name} from JSON string: {e}. Received: {value!r}"
-        )
-
         if strict:
             raise JSONParseError(value, e, param_name) from None
 
-        logger.warning("%s. Returning original value.", error_msg)
+        logger.warning(
+            "Failed to parse %s from JSON string: %s. Received: %r. "
+            "Returning original value.",
+            param_name,
+            e,
+            value,
+        )
         return value
 
 

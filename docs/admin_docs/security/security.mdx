@@ -37,6 +37,10 @@ users and altering other people’s slices and dashboards.
 Alpha users have access to all data sources, but they cannot grant or revoke access
 from other users. They are also limited to altering the objects that they own. Alpha users can add and alter data sources.
 
+Alpha also holds the `all_published_dashboards_view` and `all_charts_view` permissions. With them, an Alpha user
+can see every chart and every published dashboard, including those with viewers they are not part of.
+Unpublished dashboards are not shown unless the user is one of their editors. On every object they can see, these permissions give the same access as a listed viewer.
+
 ### Gamma
 
 Gamma users have limited access. They can only consume data coming from data sources
@@ -49,17 +53,12 @@ only see the objects that they have access to.
 
 ### sql_lab
 
-The **sql_lab** role grants access to SQL Lab. Note that while **Admin** users have access
-to all databases by default, both **Alpha** and **Gamma** users need to be given access on a per database basis.
+The **sql_lab** role grants access to SQL Lab. Note that while **Admin** and **Alpha** users have access
+to all databases by default, **Gamma** users need to be given access on a per database basis.
 
-Beyond the base `sql_lab` role, two additional SQL Lab permissions must be explicitly granted for users who need these capabilities:
-
-| Permission                            | Feature                                 |
-| ------------------------------------- | --------------------------------------- |
-| `can_estimate_query_cost` on `SQLLab` | Estimate query cost before running      |
-| `can_format_sql` on `SQLLab`          | Format SQL using the database's dialect |
-
-Grant these in **Security → List Roles** by adding the permissions to the relevant role.
+**Alpha** and **Gamma** don't include SQL Lab, so users with those roles also need the **sql_lab** role to use it.
+The **sql_lab** role covers estimating query cost and formatting SQL, so `can_estimate_query_cost` and
+`can_format_sql` on `SQLLab` don't need to be granted separately.
 
 ### Public
 
@@ -117,9 +116,11 @@ dashboard viewer assignments, you do not need to set `PUBLIC_ROLE_LIKE`.
   role permissions, you can either:
   - Edit the Public role directly and avoid setting `PUBLIC_ROLE_LIKE` (permissions won't be
     overwritten by `superset init`)
-  - Copy the Public role via "Copy Role" in the Superset web UI, save it under a different name
+  - Copy the Public role via **Duplicate role** in **List Roles**, save it under a different name
     (e.g., "Public_Custom"), customize the permissions, then update **both** configs:
     `PUBLIC_ROLE_LIKE = "Public_Custom"` and `AUTH_ROLE_PUBLIC = "Public_Custom"`
+
+For embedded guests, `GUEST_TOKEN_VALIDATOR_HOOK` can reject a token request before issuance, for example when the caller omits a required row-level security rule. See [validating guest-token requests](/user-docs/using-superset/embedding#validating-guest-token-requests).
 
 ### Managing Data Source Access for Gamma Roles
 
@@ -131,6 +132,67 @@ tables in the **Permissions** dropdown. To select the data sources you want to a
 
 You can then confirm with users assigned to the **Gamma** role that they see the
 objects (dashboards and slices) associated with the tables you just extended them.
+
+Saving a dataset or becoming its editor does not by itself make it appear in the **Datasets** list. Register a table as a dataset before granting its individual `datasource_access` permission. To cover datasets saved later, grant `schema_access` on the schema your SQL Lab users work in, or `database_access` if they should see datasets throughout that database.
+
+#### Schema permissions and new schemas
+
+The schema list in the role editor shows the `schema_access` permissions Superset has stored, not
+a live list from the database. Superset adds permissions for new schemas when a database
+connection is saved, or when you click **Sync Permissions** on the database in the **Databases**
+list. Syncing only adds. Renaming the database connection carries its catalog and schema
+permissions, with their grants, to the new name. Renaming a schema in the database does not: the
+new name gets a new permission that no role has yet, and the old one stays behind. Permissions
+for schemas that were dropped or renamed in the database stay in the list until you delete them.
+A connection rename only moves the permissions of schemas the database still has, so those
+leftovers also keep the old connection name.
+
+### A view-only dashboard role
+
+To let users view dashboards without editing charts, start from a copy of **Gamma** (**Duplicate
+role** in **List Roles**) and remove the write and Explore permissions from the copy:
+
+- `can write on Chart` and `can write on Dashboard`
+- `can explore on Superset` and `can read on Explore`. A role that keeps them still lets users
+  open a chart in Explore from **Edit chart** and change it there, even though they can't save it.
+
+Give users this role plus a role with the data source permissions they need. To limit which
+dashboards they see, rather than every published dashboard that uses those datasets, assign
+viewers on each dashboard (see [Dashboard Access Control](#dashboard-access-control)).
+
+### Actionable Access-Denied Messages
+
+When a viewer opens a chart or dashboard built on a dataset they don't have access to, Superset
+can show a plain-language error explaining that access is denied (naming the tables for SQL Lab
+errors) and, when known, the dataset owners to contact. This applies only where the structured
+access-denied payload reaches the UI; some paths, such as `/api/v1/chart/data`, return a bare 403
+instead, so neither the owner contacts nor the "Request access" link appear there. You can also point users at your own access-request process by setting
+`PERMISSION_INSTRUCTIONS_LINK` in `superset_config.py`:
+
+```python
+PERMISSION_INSTRUCTIONS_LINK = (
+    "https://access.example.com/request?dataset={datasource_id}&table={table_names}&user={username}"
+)
+```
+
+The URL may include any of the following placeholders, which are substituted with URL-encoded
+values so the link can deep-link into an internal ticketing or access-request tool with the
+denied resource pre-filled:
+
+- `{datasource_id}` — id of the denied dataset (chart/dashboard errors only)
+- `{table_names}` — comma-separated denied table names (SQL Lab/table errors only)
+- `{username}` — the requesting user's username
+
+There's deliberately no `{datasource_name}` placeholder: the link is handed to a user who was just
+denied that dataset, so templating its name would disclose a resource they aren't entitled to see.
+
+Only the placeholders that apply to the triggering error type are filled in; the rest are replaced
+with an empty string, so a single URL template can cover both chart/dashboard and SQL Lab denials.
+A URL with no placeholders is used as-is, and leaving `PERMISSION_INSTRUCTIONS_LINK` unset (the
+default) only omits the "Request access" link. The contact guidance shown alongside it doesn't
+depend on the link: chart/dashboard errors name the dataset owners when they're known, while SQL
+Lab/table errors carry no owner information and always tell the viewer to contact their Superset
+administrator.
 
 ### Subjects
 
@@ -272,6 +334,11 @@ not per-resource: it still applies on a resource where the resolver currently re
 subjects, so a resolver that can't guarantee an alternate editor for every resource can let the
 last editor remove themselves and leave it uneditable by non-admins.
 
+`EXTRA_EDITORS_RESOLVER` replaces the older `EXTRA_OWNERS_RESOLVER`, which no longer grants
+edit access. A leftover `EXTRA_OWNERS_RESOLVER` setting only adds an `extra_owners` field to
+chart `GET` responses; move its logic to `EXTRA_EDITORS_RESOLVER`, returning subjects instead of
+users.
+
 Resolved subject ids are also surfaced as `extra_editors` in the chart and dashboard `GET`
 responses, so API clients can distinguish resolver-granted editorship from the resource's own
 `editors` list. This field is attached after serialization and isn't part of the OpenAPI response
@@ -283,11 +350,79 @@ archive is scoped to editors via a SQL query). It does still run once per row on
 dashboard list responses to populate `extra_editors`, so a slow or unavailable external resolver
 affects ordinary list requests, not just direct per-object checks.
 
+#### Widening and Narrowing List Visibility
+
+Two config hooks let a deployment adjust which charts and dashboards a principal sees in list
+queries. They are a pair: one can only widen a result set, the other only narrow it.
+
+`EXTRA_ACCESS_QUERY_FILTERS` grants visibility to assets the role paths would not reach. Its
+conditions are OR'd into `ChartFilter` and `DashboardAccessFilter`, so it can add rows and never
+remove them:
+
+```python
+EXTRA_ACCESS_QUERY_FILTERS = {
+    "charts": lambda user_id: ...,      # ids to additionally make visible
+    "dashboards": lambda user_id: ...,
+}
+```
+
+`EXTRA_ACCESS_QUERY_EXCLUSIONS` is the opposite: the ids it names are withheld, as an
+`AND NOT`:
+
+```python
+EXTRA_ACCESS_QUERY_EXCLUSIONS = {
+    "charts": lambda user_id: ...,                 # ids to withhold
+    "report_target_dashboards": lambda user_id: ...,
+}
+```
+
+Each callable receives the current user id — or `None` on an anonymous request — and returns the
+asset ids as an ORM `Query`, a Core `select()`, or a `.subquery()`; all three are accepted.
+
+Three details govern the behavior:
+
+- Exclusions are applied **before** the `is_admin()` and `can_access_all_datasources()`
+  short-circuits, because those are the principals the role paths stop narrowing. An exclusion
+  therefore withholds an asset from an Admin as well.
+- Embedded guests are **exempt**. A guest token already scopes its holder to the dashboards it
+  names and fails closed, so narrowing further would make an embedded dashboard's contents
+  depend on state the token has no knowledge of.
+- Anonymous requests are **not** exempt. A deployment serving published dashboards through the
+  Public role has callers with no user id, and skipping a withholding rule for them would reveal
+  rather than hide — so the callable is invoked with `None` and decides for itself.
+- Both hooks feed `ChartFilter` and `DashboardAccessFilter`, which are also the DAO base
+  filters. One entry therefore covers list views, `find_by_ids` — and so exports — and
+  related-field lookups together, plus the REST detail endpoints: a withheld dashboard is
+  absent from `/api/v1/dashboard/<id>` and from `/api/v1/dashboard/<uuid>`, which reaches it
+  through a branch that skips the base filter.
+
+An exclusion shapes what a principal is *offered*; it is not an access check. Superset
+decides whether a principal may read a given asset in `raise_for_access`, so a deployment
+that needs an asset to be unreadable rather than merely unlisted enforces that there,
+through a custom security manager. The two are complementary: the check makes the asset
+unreadable, the exclusion keeps it out of the places it would otherwise be offered.
+
+The `report_target_charts` and `report_target_dashboards` keys are a narrower variant, consulted
+only where a scheduled report's target is chosen or validated. A report is rendered by whichever
+principal `ALERT_REPORTS_EXECUTORS` names rather than by its author, so "may this user read this
+asset" and "may this user schedule a report on it" are separate questions a deployment may answer
+differently.
+
+A list filter is not an authorization boundary: an id posted directly to an API never passes
+through one. Report creation and update therefore consult the same exclusion where the posted id
+is resolved, and refuse it with a 403. A deployment adding its own command paths should do the
+same rather than relying on the asset being absent from a picker.
+
 ### Dashboard Access Control
 
 Access to dashboards is managed via editors (subjects that have edit permissions to the dashboard).
 Non-editor user access can be managed in two ways. Note that dashboards must be published to be
 visible to other users.
+
+Users with the `all_published_dashboards_view` permission (Alpha by default) can see every published dashboard,
+including dashboards with viewers they are not part of. `all_charts_view` does the same for charts.
+Neither permission grants access to the underlying data: querying a chart still requires access to
+its dataset (Alpha has this through `all_datasource_access`).
 
 #### Dataset-Based Access (Default)
 
@@ -324,8 +459,15 @@ going forward; the implicit fallback may be deprecated and removed in a later ma
 **Important considerations:**
 
 - Viewer access uses normal dataset checks unless `VIEWER_PROMISCUOUS_MODE` is enabled
-- With `VIEWER_PROMISCUOUS_MODE`, dashboard viewer access can bypass dataset-level checks for
-  charts and datasets in that dashboard
+- With `VIEWER_PROMISCUOUS_MODE`, the listed viewers of a published dashboard can read its
+  charts and their datasets while viewing that dashboard, without dataset-level permissions,
+  as with the legacy `DASHBOARD_RBAC`. The grant stays on the dashboard: it doesn't give
+  access to the charts or datasets elsewhere (for example in Explore or SQL Lab), and it
+  doesn't extend to editors, who need regular access to the data. Likewise, the listed viewers
+  of a chart can load that chart's data, and only that chart's, without dataset-level
+  permissions; the chart's editors need regular access. Because editors control the viewer
+  list, they can share the data with anyone they add as a viewer. Enable it only if that is
+  acceptable for every dashboard and chart in the deployment.
 - Dashboards and charts without assigned viewers fall back to dataset-based access
 - The dashboard must still be published to be visible
 
@@ -380,15 +522,24 @@ feature flag off.
 The setting assigns groups as *viewers*, not editors, so group members get read-only access and
 cannot modify or delete the asset.
 
+### Drill permissions
+
+Both **Drill to detail** and **Drill by** require `can get drill info` on Dataset and either `can drill` on Dashboard or `can explore` on Superset.
+
+- **Drill to detail** also requires `can samples` on Datasource.
+- **Drill by** also requires `can write` on ExploreFormDataRestApi.
+
+For embedded dashboards, grant these permissions to the role named by `GUEST_ROLE_NAME` (default `Public`). Superset assigns this role to the guest independently of the account that requested the token. `Public` is also the default `AUTH_ROLE_PUBLIC`, the role of visitors who aren't logged in, so with both defaults they get these permissions too. To avoid that, point `GUEST_ROLE_NAME` at a role used only for guests.
+
 ### SQL Execution Security Considerations
 
-Apache Superset includes features designed to provide safeguards when interacting with connected databases, such as the `DISALLOWED_SQL_FUNCTIONS` configuration setting. This aims to prevent the execution of potentially harmful database functions or system variables directly from Superset interfaces like SQL Lab.
+Apache Superset includes features designed to provide safeguards when interacting with connected databases, such as the `DISALLOWED_SQL_FUNCTIONS` and `DISALLOWED_SQL_TABLES` configuration settings. These aim to prevent the execution of potentially harmful database functions or system variables, and queries against selected system catalog tables (including several PostgreSQL `information_schema` views by default), directly from Superset interfaces like SQL Lab. `SQL_MAX_PARSE_LENGTH` caps the size of SQL handed to the parser (1 MB by default). See [Configuring Superset](/admin-docs/configuration/configuring-superset#configuring-disallowed-sql-tables) for how to change them.
 
 However, it is crucial to understand the following:
 
 **Superset is Not a Database Firewall**: Superset's built-in checks, like `DISALLOWED_SQL_FUNCTIONS`, provide a layer of protection but cannot guarantee complete security against all database-level threats or advanced bypass techniques (like specific comment injection methods). They should be viewed as a supplement to, not a replacement for, robust database security.
 
-**Configuration is Key**: The effectiveness of Superset's safeguards heavily depends on proper configuration by the Superset administrator. This includes maintaining the `DISALLOWED_SQL_FUNCTIONS` list, carefully managing feature flags (like `ENABLE_TEMPLATE_PROCESSING`), and configuring other security settings appropriately.
+**Configuration is Key**: The effectiveness of Superset's safeguards heavily depends on proper configuration by the Superset administrator. This includes maintaining the `DISALLOWED_SQL_FUNCTIONS` and `DISALLOWED_SQL_TABLES` lists, carefully managing feature flags (like `ENABLE_TEMPLATE_PROCESSING`), and configuring other security settings appropriately.
 
 **Database Security is Paramount**: The ultimate responsibility for securing database access, controlling permissions, and preventing unauthorized function execution lies with the database administrators (DBAs) and security teams managing the underlying database instance.
 
@@ -405,15 +556,42 @@ By combining Superset's configurable safeguards with strong database-level secur
 
 ### REST API for user & role management
 
-Flask-AppBuilder supports a REST API for user CRUD,
-but this feature is in beta and is not enabled by default in Superset.
-To enable this feature, set the following in your Superset configuration:
+Superset 6.0 enables Flask-AppBuilder's security APIs by default. If the endpoints are missing from Swagger on an older installation, set `FAB_ADD_SECURITY_API = True` in `superset_config.py`.
 
-```python
-FAB_ADD_SECURITY_API = True
-```
+1. Create a role with `POST /api/v1/security/roles/` and a JSON body such as `{"name": "Sales analysts"}`. Use the returned role ID in the next request that modifies the role.
+2. List permission/resource pairs with `GET /api/v1/security/permissions-resources/`. For a single dataset, find its `datasource_access` pair and record the pair's ID.
+3. Send `POST /api/v1/security/roles/<role_id>/permissions` with a body such as `{"permission_view_menu_ids": [17, 42]}`, substituting IDs from your instance. This replaces the role's permissions, so include every pair the role should retain.
 
-Once configured, the documentation for additional "Security" endpoints will be visible in Swagger for you to explore.
+Superset also has a role search of its own, which doesn't depend on `FAB_ADD_SECURITY_API` and is limited to Admin by default. In Superset 6.0 and later, `GET /api/v1/security/roles/search/?q=(filters:!((col:name,opr:ct,value:Gamma)))` finds roles whose names contain `Gamma`, ignoring case. The rison schema requires `opr` even though this endpoint ignores its value. Each result includes its `user_ids` and `permission_ids`.
+
+### Logging in to the REST API with OAuth or SSO
+
+`POST /api/v1/security/login` takes a username and password for the `db` or `ldap` provider. By
+default, it only accepts the provider that matches `AUTH_TYPE`, so with `AUTH_TYPE = AUTH_OAUTH`
+(or another SSO type) every login is rejected with `Alternative authentication provider is not
+allowed`. Scripts and backends that need a token, such as the one that requests embedded guest
+tokens, have two options:
+
+- Use an [API key](#api-key-authentication).
+- Allow API logins for local database users, and create a service account in **List Users**:
+
+  ```python
+  AUTH_API_LOGIN_ALLOW_MULTIPLE_PROVIDERS = True
+  ```
+
+  ```bash
+  curl -X POST https://superset.example.com/api/v1/security/login \
+    -H "Content-Type: application/json" \
+    -d '{"username": "svc_embed", "password": "...", "provider": "db"}'
+  ```
+
+  This setting applies to the whole instance, not only to the service account: every active
+  user with a local password can then log in through `/api/v1/security/login` without going
+  through your identity provider, and so without its MFA or access policies. Check which
+  accounts have local passwords before turning it on, and use an API key instead if logins have
+  to stay SSO-only.
+
+  To request guest tokens, the account's role needs `can grant guest token on SecurityRestApi`, plus access to each dashboard it requests tokens for. Unless the account is an Admin, one of the dashboard's editors, or one of its viewers (for a published dashboard), it also needs access to every dataset the dashboard's charts use. When the token request includes a `datasets` list, only the datasets on that list are checked.
 
 ### API Key Authentication
 
@@ -539,6 +717,12 @@ multiple conditions: `client_id = 6` AND `advertiser="foo"`, etc.
 RLS clauses also support **Jinja templating** when `ENABLE_TEMPLATE_PROCESSING` is enabled, so you can write dynamic filters such as
 `user_id = '{{ current_username() }}'` to restrict rows based on the logged-in user.
 
+Updating or deleting a rule requires access to every dataset bound to it, including
+archived datasets. Deleting a rule removes all of its dataset bindings. When updating
+a rule through the API, providing `tables` replaces only the visible dataset bindings.
+Archived bindings hidden from the edit form are preserved, including when saving an
+unrelated field; omitting `tables` preserves all existing bindings.
+
 #### Filter Types
 
 There are two types of RLS filters:
@@ -599,6 +783,25 @@ has important implications when working with virtual (SQL-based) datasets:
   Additionally, RLS filters on the **underlying physical datasets** referenced by the
   virtual dataset's SQL are injected into the inner subquery for each referenced table.
 
+When `ALLOW_ADHOC_SUBQUERY` is enabled, subqueries in chart columns, metrics and filters
+also receive the referenced datasets' RLS filters, and those filters contribute to the
+chart's cache key. Each predicate is associated with its qualified table in the
+cache key, so different assignments of the same predicates to different tables do
+not share cached results. For unqualified table names on engines that cannot change schema
+per query, the connection's execution schema takes precedence when it can be
+discovered. The configured dataset schema remains the fallback for RLS lookup and
+cache keys when neither the connection parameters nor the inspector yields a schema.
+Expression RLS cache keys are collected without building the chart query or running
+series-limit prequeries; schema discovery is shared with the dataset SQL's RLS lookup.
+For predicate discovery, each expression template is rendered with the context query
+execution uses (including a series-limit prequery's), before the cache lookup and
+without calling warehouse or viewer-dependent macros. Template parameters and the macros
+that only read the request's filters and URL parameters (`filter_values`, `get_filters`,
+`url_param`) are evaluated. Other macros, such as `presto.latest_partition`, `dataset`,
+`metric`, `get_time_filter` and the `current_user_*` functions, are not called: an
+expression that uses one gets a cache key scoped to the current user instead of RLS
+predicates. Literal template syntax produced by a template is not evaluated again.
+
 For example, if you have:
 
 1. A physical dataset `orders` with RLS filter `region = 'US'`
@@ -622,6 +825,12 @@ SELECT * FROM (
 - In **SQL Lab**, RLS is enforced only when the `RLS_IN_SQLLAB` feature flag is enabled:
   queries run against tables that have associated datasets with RLS filters will then have
   the appropriate predicates injected automatically.
+- When distinguishing a CTE reference from a physical table, the SQL parser folds
+  ASCII letters in unquoted names on PostgreSQL, Oracle, and Snowflake, preserving
+  quoted names. It does not guess non-ASCII case mappings, which can depend on the
+  database character set. A CTE reference differing only in non-ASCII letter case
+  may therefore receive an extra table access check or RLS filter. Use the same
+  non-ASCII spelling in the CTE declaration and its references to avoid this.
 
 #### RLS Indicator in the Dataset List and Explore
 
@@ -684,6 +893,34 @@ the physical datasets referenced in the virtual dataset's SQL, since their RLS f
 are applied at query time too.
 :::
 
+### Serving several customers from one deployment
+
+A common setup for serving several customers or organizations from one Superset deployment:
+
+- **One role per customer.** Give each customer's users a role holding that customer's data
+  source permissions, on top of a base role such as Gamma.
+- **Rows:** a [Row Level Security](#row-level-security) filter per customer role on shared
+  datasets, for example `customer_id = 42`, all with the same group key (such as `customer`).
+- **Dashboards:** with `ENABLE_VIEWERS`, put the customer's users in a group and add that group
+  as a viewer on the dashboards it should see (see
+  [Dashboard and Chart-Level Access](#dashboard-and-chart-level-access)). The viewers picker
+  offers users and groups by default; to pick the customer's role there instead, set
+  `SUBJECTS_RELATED_TYPES_DASHBOARDS` to the full list you want, such as
+  `[SubjectType.USER, SubjectType.GROUP, SubjectType.ROLE]` (see [Subjects](#subjects)). The
+  setting replaces the default list, so `[SubjectType.ROLE]` alone would drop users and groups
+  from the picker.
+  Before 7.0 this was the `DASHBOARD_RBAC` feature flag with dashboard roles.
+
+Things to plan around:
+
+- Superset has no way to switch between organizations within one login. A user with two
+  customers' roles gets the permissions of both at once, and their RLS filters combine as
+  described in [Group Keys and Filter Combination](#group-keys-and-filter-combination): with a
+  shared group key the user sees both customers' rows, without one they see none. Use separate
+  accounts when people need to work as one customer at a time.
+- For dashboards embedded in your own application, guest tokens carry the dashboards and RLS
+  clauses per request instead (see [Embedding Superset](/user-docs/using-superset/embedding)).
+
 ### User Sessions
 
 Superset uses [Flask](https://pypi.org/project/Flask/)
@@ -725,16 +962,116 @@ To enable this extension you have to set:
 SESSION_SERVER_SIDE = True
 ```
 
-Flask-Session offers multiple backend session interfaces for Flask, here's an example for Redis:
+Flask-Session offers multiple backend session interfaces for Flask. See the
+[production hardening guide](/admin-docs/security/securing_superset#session-management-security-critical)
+for a complete Redis example.
 
-```python
-from redis import Redis
+#### Disabling an account ends its sessions
 
-SESSION_TYPE = "redis"
-SESSION_REDIS = Redis(host="redis", port=6379, db=0)
-# sign the session cookie sid
-SESSION_USE_SIGNER = True
+When an account is disabled, for example by clearing **Is active?** in the user list or setting
+`active` to `false` through the user REST API, every browser session that account signed in before
+that moment is signed out on its next request. This works with both cookie-based and server-side
+sessions. Turning the account back on doesn't restore those sessions; the user signs in again.
+If Superset can't read the account's state, for example while the metadata database is
+unreachable, the request isn't signed out.
+
+### Deleting users
+
+An Admin can delete a user from the user list or with the user REST API
+(`DELETE /api/v1/security/users/<pk>`), including a user who has created or changed charts,
+dashboards, datasets or other objects. If you only want to stop someone from signing in,
+disabling the account (above) keeps the user and everything that refers to it.
+
+When a user is deleted:
+
+- **Personal state is deleted with the user:** their favorites, SQL Lab tabs, user attributes
+  and favorite tags.
+- **Audit references are cleared and the rows are kept.** The objects the user created or
+  changed stay, but their created by, changed by and last saved by fields become empty.
+  The same goes for the user's entries in the action log and query history, and for the owner
+  of their saved queries.
+- **The user is removed as an editor** of the charts, dashboards, datasets, alerts, reports
+  and themes they were on, and **as a viewer** of the charts and dashboards they were on.
+  Only charts and dashboards have viewer lists.
+- **The user is removed from row level security rules** that named them as a subject. The
+  rules stay, with their other subjects.
+- **Saved queries with no owner can be edited and deleted by Admins**, so the deleted user's
+  saved queries remain manageable.
+- **Alerts and reports are checked.** An active alert or report that would have nobody left
+  to run as is deactivated. One that can still resolve an executor stays active and may run
+  as a different user from then on, such as its creator. Review the alerts and reports the
+  user was involved in after deleting the account.
+
+A delete is refused, with HTTP 422 from the API and a message that gives the reason, for:
+
+- Your own account.
+- The last active administrator. An inactive administrator can be deleted, since that
+  doesn't change how many active administrators there are.
+- An account named as a `FixedExecutor` in `ALERT_REPORTS_EXECUTORS`, `THUMBNAIL_EXECUTORS`
+  or `CACHE_WARMUP_EXECUTORS`, or as `SUPERSET_CACHE_WARMUP_USER`. Change the setting first.
+  Usernames are compared without regard to case unless `AUTH_USERNAME_CI` is `False`.
+
+Deleting several users at once from the user list deletes them one at a time. A user whose
+delete is refused is reported with its reason, and the others are still deleted.
+
+### Reset a user password from the command line
+
+For accounts that use Superset's database authentication (`AUTH_TYPE = AUTH_DB`),
+an operator with access to the Superset server can reset a forgotten password
+with Flask AppBuilder's CLI. Run the command in the same environment and with the
+same configuration as the running Superset application so it connects to the
+correct metadata database:
+
+```bash
+superset fab reset-password --username alice
 ```
+
+Replace `alice` with the account's **username**, not its display name or email
+address. The command prompts for the new password twice and hides what you type.
+Omitting `--password` keeps the new password out of the command and shell history.
+
+For the repository's Docker Compose setup, run it inside the application container:
+
+```bash
+docker compose exec superset superset fab reset-password --username alice
+```
+
+Use the same Compose files and project options that you used to start your
+deployment. The `superset` service name works regardless of the generated container
+name. If the command reports that the user was not found, check the username and
+metadata database configuration before trying again.
+
+For LDAP, OAuth or other externally authenticated accounts, reset the password
+with the identity provider instead. This command updates the password stored in
+Superset's metadata database; it does not change credentials in an external
+identity provider.
+
+### Password changes and sessions
+
+These rules apply to passwords stored in Superset's metadata database:
+
+- **Changing your own password** (the profile page, or `PUT /api/v1/me/`) requires
+  the current password in `current_password`. An account that has no password set
+  yet, for example one provisioned through an external auth backend, can set one
+  without it.
+- **Any password change or reset ends existing sessions.** This covers the
+  self-service change, an admin editing a user's password, and the
+  `superset fab reset-password` command above. Every session for that account
+  that signed in before the change is signed out on its next request. This
+  applies to browser (cookie) sessions only: API access tokens and API keys that
+  were already issued are not revoked.
+- **Ending a user's sessions without changing the password**: an admin can call
+  `DELETE /api/v1/security/users/<pk>/sessions`. It needs the same permission as
+  editing users through that API, leaves the account active, and records a
+  `UserSessionsTerminated` audit event.
+
+With `ENABLE_FORCE_PASSWORD_CHANGE = True` (default `False`) and `AUTH_TYPE = AUTH_DB`,
+a password an admin sets when creating a user, or when editing another user's
+password from the user list, is treated as temporary: that user must replace it at
+next sign-in. Replacing it needs `can_read` on `user` and `can_read` and `can_write`
+on `CurrentUserRestApi`; grant all three to any custom role whose members can be
+flagged. A user whose role lacks `can_read` on `user` is signed out with a message
+instead.
 
 ### Content Security Policy (CSP)
 
@@ -797,6 +1134,16 @@ this warning using the `CONTENT_SECURITY_POLICY_WARNING` key in `config.py`.
 
 - Cartodiagram charts request map data (image and json) from external resources that can be edited by users,
   and therefore either require a list of allowed domains to request from or a wildcard (`'*'`) for `img-src` and `connect-src`.
+
+- deck.gl Vector Tiles charts load vector tiles and TileJSON directly from the tile server URLs
+  entered in each chart, which users can edit. Add the allowed tile servers to `connect-src`
+  (or use a wildcard, with the same trade-off as for Cartodiagram charts):
+
+  ```
+  connect-src 'self' https://tiles.example.com
+  ```
+
+  See [Map tiles](/admin-docs/configuration/map-tiles#vector-tiles) for the full setup.
 
 - Other CSP directives default to `'self'` to limit content to the same origin as the Superset server.
 

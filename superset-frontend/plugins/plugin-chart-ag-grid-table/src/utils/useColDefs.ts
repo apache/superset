@@ -29,7 +29,9 @@ import {
   DataRecordValue,
   DateWithFormatter,
   isEmptyDateInput,
+  isPercentD3Format,
   JsonObject,
+  NumberFormatter,
 } from '@superset-ui/core';
 import { GenericDataType } from '@apache-superset/core/common';
 import { useTheme } from '@apache-superset/core/theme';
@@ -39,6 +41,8 @@ import {
   nestColDefsInHeaderGroups,
   type HeaderGroupConfig,
   ConditionalFormattingConfig,
+  ObjectFormattingEnum,
+  parseNumericValue,
 } from '@superset-ui/chart-controls';
 import { extent as d3Extent, max as d3Max } from 'd3-array';
 import {
@@ -100,10 +104,12 @@ function getValueRange(
   key: string,
   alignPositiveNegative: boolean,
   data: InputData[],
+  coerceNumeric = false,
 ) {
   const nums = data
     .map(row => {
       const raw = row[key];
+      if (coerceNumeric) return parseNumericValue(raw);
       return raw instanceof Number ? raw.valueOf() : raw;
     })
     .filter(
@@ -328,13 +334,46 @@ export const useColDefs = ({
         dataType === GenericDataType.Temporal;
       const isBooleanColumn = dataType === GenericDataType.Boolean;
 
+      // "Cell bars" rules draw over the general bars cell by cell, so only
+      // the other kinds of rule turn the general bars off.
+      const hasNonCellBarFormatters =
+        hasColumnColorFormatters &&
+        columnColorFormatters.some(
+          formatter =>
+            formatter.objectFormatting !== ObjectFormattingEnum.CELL_BAR,
+        );
+
       const valueRange =
         !hasBasicColorFormatters &&
-        !hasColumnColorFormatters &&
+        !hasNonCellBarFormatters &&
         showCellBars &&
         (config.showCellBars ?? true) &&
         (isMetric || isRawRecords || isPercentMetric) &&
         getValueRange(originalKey, alignPN || alignPositiveNegative, data);
+
+      // A "Cell bars" conditional-formatting rule draws its own bar on the
+      // cells it matches, whether or not the general "Show cell bars" toggle
+      // is on. Its range parses numeric strings ("1.00") the same way the
+      // renderer does, so the bar is measured against the values it draws.
+      const cellBarFormatters = Array.isArray(columnColorFormatters)
+        ? columnColorFormatters.filter(formatter => {
+            if (formatter.objectFormatting !== ObjectFormattingEnum.CELL_BAR) {
+              return false;
+            }
+            const target = formatter.columnFormatting || formatter.column;
+            if (target === ObjectFormattingEnum.ENTIRE_ROW) return false;
+            return stripMainComparisonPrefix(target) === colId;
+          })
+        : [];
+      const cellBarValueRange =
+        cellBarFormatters.length > 0
+          ? getValueRange(
+              originalKey,
+              alignPN || alignPositiveNegative,
+              data,
+              true,
+            )
+          : null;
 
       const filter = getFilterType(col);
 
@@ -381,7 +420,12 @@ export const useColDefs = ({
         minWidth: config?.columnWidth ?? 100,
         filter,
         ...(isPercentMetric && {
-          filterValueGetter,
+          filterValueGetter: (p: ValueGetterParams) =>
+            filterValueGetter(
+              p,
+              col.formatter instanceof NumberFormatter &&
+                isPercentD3Format(col.formatter.id),
+            ),
         }),
         ...(dataType === GenericDataType.String &&
           !serverPagination && {
@@ -443,6 +487,8 @@ export const useColDefs = ({
                 col,
                 basicColorFormatters,
                 valueRange,
+                cellBarFormatters,
+                cellBarValueRange,
                 alignPositiveNegative: alignPN || alignPositiveNegative,
                 colorPositiveNegative,
               },

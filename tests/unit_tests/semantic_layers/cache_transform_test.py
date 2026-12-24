@@ -15,6 +15,7 @@
 # specific language governing permissions and limitations
 # under the License.
 
+from dataclasses import replace
 from datetime import datetime, timezone
 from decimal import Decimal
 
@@ -23,6 +24,7 @@ import pytest
 from superset_core.semantic_layers.types import (
     AggregationType,
     Dimension,
+    DimensionSelection,
     Filter,
     Metric,
     Operator,
@@ -42,13 +44,16 @@ from superset.semantic_layers.cache_types import (
     ContainmentCapabilities,
     ReuseDecision,
 )
+from superset.semantic_layers.ordering import with_default_order
 
-COUNTRY: Dimension = Dimension("country", "Country", pa.string())
-CITY: Dimension = Dimension("city", "City", pa.string())
+COUNTRY: DimensionSelection = DimensionSelection(
+    Dimension("country", "Country", pa.string())
+)
+CITY: DimensionSelection = DimensionSelection(Dimension("city", "City", pa.string()))
 
 
 def _reuse(
-    query: SemanticQuery, source: pa.Table, dimensions: list[Dimension]
+    query: SemanticQuery, source: pa.Table, dimensions: list[DimensionSelection]
 ) -> pa.Table:
     """Transform only after the real policy proves the cached shape eligible."""
     capabilities: ContainmentCapabilities = ContainmentCapabilities(comparisons=True)
@@ -58,7 +63,11 @@ def _reuse(
         metrics=frozenset(query.metrics),
         limit=None,
         offset=0,
-        order_key=SemanticCacheIdentityFactory.order(query.order),
+        # Stored as the repository does: keyed on the cached query's order,
+        # including its default chronological order.
+        order_key=SemanticCacheIdentityFactory.order(
+            with_default_order(replace(query, dimensions=dimensions)).order
+        ),
         group_limit_key=SemanticCacheIdentityFactory.group_limit(query.group_limit),
         value_key="precision-regression",
     )
@@ -86,7 +95,9 @@ def test_filtered_containment_matches_provider_types_and_values(
     arrow_type: pa.DataType, value: object
 ) -> None:
     """Filtering another dimension cannot coerce a nullable provider value."""
-    identifier: Dimension = Dimension("identifier", "Identifier", arrow_type)
+    identifier: DimensionSelection = DimensionSelection(
+        Dimension("identifier", "Identifier", arrow_type)
+    )
     metric: Metric = Metric(
         "count", "Count", pa.int64(), "SUM(count)", aggregation=AggregationType.SUM
     )

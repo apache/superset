@@ -41,6 +41,7 @@ from superset.reports.models import (
     ReportScheduleValidatorType,
 )
 from superset.reports.utils import EMAIL_DOMAIN_REGEX
+from superset.subjects.schemas import SubjectReferenceField
 from superset.tasks.types import ExecutorType
 
 openapi_spec_methods_override = {
@@ -64,6 +65,14 @@ get_delete_ids_schema = {
     "type": "array",
     "items": {"type": "integer"},
     "example": [1, 2, 3],
+}
+get_rendered_charts_schema = {
+    "type": "object",
+    "properties": {
+        "dashboard_id": {"type": "integer"},
+        "dashboard_state": {"type": "object"},
+    },
+    "required": ["dashboard_id"],
 }
 get_slack_channels_schema = {
     "type": "object",
@@ -101,7 +110,7 @@ sql_description = (
     "not. The query is expected to return either NULL or a number value."
 )
 editors_description = (
-    "A list of subject IDs (users, roles, or groups) that can alter the report."
+    "Subject IDs or explicit principal references that can alter the report."
 )
 validator_type_description = (
     "Determines when to trigger alert based off value from alert query. "
@@ -160,9 +169,15 @@ class RunAsFieldStripMixin:
     @pre_load
     def strip_run_as_fields_if_disabled(
         self,
-        data: dict[str, Any],
+        data: Any,
         **kwargs: Any,
-    ) -> dict[str, Any]:
+    ) -> Any:
+        if not isinstance(data, dict):
+            # Not a mapping (eg. the client sent a JSON list/string/etc as
+            # the request body). Let marshmallow's own type validation
+            # raise the usual "Invalid input type" error instead of
+            # crashing here with a TypeError.
+            return data
         if not is_feature_enabled("ALERT_REPORT_DYNAMIC_EXECUTOR"):
             for key in _RUN_AS_FIELD_KEYS:
                 data.pop(key, None)
@@ -182,7 +197,10 @@ class ValidatorConfigJSONSchema(Schema):
     threshold = fields.Float()
 
 
-EMAIL_REGEX = re.compile(r"^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$")
+EMAIL_REGEX = re.compile(
+    r"^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9](?:[a-zA-Z0-9-]*[a-zA-Z0-9])?"
+    r"(?:\.[a-zA-Z0-9](?:[a-zA-Z0-9-]*[a-zA-Z0-9])?)*$"
+)
 # A Slack channel id: C public, G private, D direct message.
 SLACK_CHANNEL_ID_REGEX = re.compile(r"^[CGD][A-Z0-9]{6,}$")
 
@@ -290,9 +308,15 @@ class RetryFieldStripMixin:
     @pre_load
     def strip_retry_fields_if_disabled(
         self,
-        data: dict[str, Any],
+        data: Any,
         **kwargs: Any,
-    ) -> dict[str, Any]:
+    ) -> Any:
+        if not isinstance(data, dict):
+            # Not a mapping (eg. the client sent a JSON list/string/etc as
+            # the request body). Let marshmallow's own type validation
+            # raise the usual "Invalid input type" error instead of
+            # crashing here with a TypeError.
+            return data
         if not is_feature_enabled("ALERT_REPORTS_RETRY"):
             for key in _RETRY_FIELD_KEYS:
                 data.pop(key, None)
@@ -360,7 +384,9 @@ class ReportSchedulePostSchema(RetryFieldStripMixin, RunAsFieldStripMixin, Schem
     )
     dashboard = fields.Integer(required=False, allow_none=True)
     database = fields.Integer(required=False)
-    editors = fields.List(fields.Integer(metadata={"description": editors_description}))
+    editors = fields.List(
+        SubjectReferenceField(metadata={"description": editors_description})
+    )
     run_as_type = fields.String(
         required=False,
         allow_none=True,
@@ -392,7 +418,7 @@ class ReportSchedulePostSchema(RetryFieldStripMixin, RunAsFieldStripMixin, Schem
     validator_config_json = fields.Nested(ValidatorConfigJSONSchema)
     log_retention = fields.Integer(
         metadata={"description": log_retention_description, "example": 90},
-        validate=[Range(min=1, error=_("Value must be greater than 0"))],
+        validate=[Range(min=0, error=lazy_gettext("Value must be 0 or greater"))],
     )
     grace_period = fields.Integer(
         metadata={"description": grace_period_description, "example": 60 * 60 * 4},
@@ -615,7 +641,8 @@ class ReportSchedulePutSchema(RetryFieldStripMixin, RunAsFieldStripMixin, Schema
     dashboard = fields.Integer(required=False, allow_none=True)
     database = fields.Integer(required=False, allow_none=True)
     editors = fields.List(
-        fields.Integer(metadata={"description": editors_description}), required=False
+        SubjectReferenceField(metadata={"description": editors_description}),
+        required=False,
     )
     run_as_type = fields.String(
         required=False,

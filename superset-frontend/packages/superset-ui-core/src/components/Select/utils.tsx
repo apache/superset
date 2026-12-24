@@ -21,7 +21,13 @@ import { ensureIsArray } from '@superset-ui/core';
 import { ReactElement, RefObject } from 'react';
 import { Icons } from '@superset-ui/core/components/Icons';
 import { LabeledValue as AntdLabeledValue, SELECT_ALL_VALUE } from '.';
-import { StyledHelperText, StyledLoadingText, StyledSpin } from './styles';
+import {
+  StyledBulkActionsContainer,
+  StyledHelperText,
+  StyledLoadingText,
+  StyledSpin,
+} from './styles';
+import { Button } from '../Button';
 import { CustomLabeledValue, RawValue, SelectOptionsType, V } from './types';
 
 export function isObject(value: unknown): value is Record<string, unknown> {
@@ -34,6 +40,10 @@ export function isObject(value: unknown): value is Record<string, unknown> {
 
 export function isLabeledValue(value: unknown): value is AntdLabeledValue {
   return isObject(value) && 'value' in value && 'label' in value;
+}
+
+export function isNewOption(option: unknown): boolean {
+  return isObject(option) && Boolean(option.isNewOption);
 }
 
 export function getValue(
@@ -51,26 +61,84 @@ export function isEqual(
     isObject(a) && key in a ? a[key as keyof CustomLabeledValue] : a;
   const actualB =
     isObject(b) && key in b ? b[key as keyof CustomLabeledValue] : b;
+
+  if (
+    (typeof actualA === 'number' &&
+      typeof actualB === 'string' &&
+      actualB.trim() === '') ||
+    (typeof actualB === 'number' &&
+      typeof actualA === 'string' &&
+      actualA.trim() === '')
+  ) {
+    return false;
+  }
+
   // When comparing the values we use the equality
   // operator to automatically convert different types
   // eslint-disable-next-line eqeqeq
-  return actualA == actualB;
+  if (actualA == actualB) {
+    return true;
+  }
+  if (
+    key === 'label' &&
+    typeof actualA === 'string' &&
+    typeof actualB === 'string'
+  ) {
+    const trimmedA = actualA.trim();
+    const trimmedB = actualB.trim();
+    return trimmedA.length > 0 && trimmedA === trimmedB;
+  }
+  return false;
+}
+
+/**
+ * Checks whether assigning `nextValue` in single-select mode changes the
+ * current selection, distinguishing an empty selection (`null`/`undefined`)
+ * from selecting an option whose underlying value is `null`.
+ */
+export function hasSingleValueChanged(
+  nextValue: V | CustomLabeledValue,
+  currentValue: V | CustomLabeledValue,
+): boolean {
+  return (
+    currentValue === undefined ||
+    currentValue === null ||
+    !isEqual(nextValue, currentValue, 'value')
+  );
 }
 
 export function getOption(
-  value: V,
+  value: V | CustomLabeledValue,
   options?: V | CustomLabeledValue | (V | CustomLabeledValue)[],
   checkLabel = false,
 ): V | CustomLabeledValue {
   const optionsArray = ensureIsArray(options);
-  return optionsArray.find(
-    x =>
-      isEqual(x, value, 'value') || (checkLabel && isEqual(x, value, 'label')),
-  );
+  const targetValue = (isObject(value) ? value.value : value) as V;
+  const targetLabel = (isObject(value) ? value.label : value) as V;
+  for (const x of optionsArray) {
+    if (
+      isEqual(x, targetValue, 'value') ||
+      (checkLabel &&
+        (isEqual(x, targetLabel, 'label') || isEqual(x, targetValue, 'label')))
+    ) {
+      return x;
+    }
+    if (isObject(x) && Array.isArray((x as any).options)) {
+      const child = getOption(
+        value,
+        (x as any).options as (V | CustomLabeledValue)[],
+        checkLabel,
+      );
+      if (child !== undefined) {
+        return child;
+      }
+    }
+  }
+  return undefined;
 }
 
 export function hasOption(
-  value: V,
+  value: V | CustomLabeledValue,
   options?: V | CustomLabeledValue | (V | CustomLabeledValue)[],
   checkLabel = false,
 ): boolean {
@@ -83,8 +151,12 @@ export function hasOption(
  * */
 export const propertyComparator =
   (property: string) => (a: AntdLabeledValue, b: AntdLabeledValue) => {
-    const propertyA = a[property as keyof CustomLabeledValue];
-    const propertyB = b[property as keyof CustomLabeledValue];
+    const propertyA = (a as CustomLabeledValue)[
+      property as keyof CustomLabeledValue
+    ];
+    const propertyB = (b as CustomLabeledValue)[
+      property as keyof CustomLabeledValue
+    ];
     if (typeof propertyA === 'string' && typeof propertyB === 'string') {
       return propertyA.localeCompare(propertyB);
     }
@@ -173,6 +245,7 @@ export const dropDownRenderHelper = (
   helperText: string | undefined,
   errorComponent?: JSX.Element,
   bulkSelectComponents?: JSX.Element,
+  onDone?: () => void,
 ) => {
   if (!isDropdownVisible) {
     originNode.ref?.current?.scrollTo({ top: 0 });
@@ -208,9 +281,83 @@ export const dropDownRenderHelper = (
         <StyledHelperText role="note">{helperText}</StyledHelperText>
       )}
       {accessibilityNode}
-      {bulkSelectComponents}
+      {(bulkSelectComponents || onDone) && (
+        <StyledBulkActionsContainer justify="center" gap="small" wrap>
+          {bulkSelectComponents}
+          {onDone && (
+            <Button
+              type="link"
+              buttonStyle="link"
+              buttonSize="xsmall"
+              // Keep focus on the select input while clicking.
+              onMouseDown={e => e.preventDefault()}
+              onClick={e => {
+                e.stopPropagation();
+                onDone();
+              }}
+            >
+              {t('Done')}
+            </Button>
+          )}
+        </StyledBulkActionsContainer>
+      )}
     </>
   );
+};
+
+/**
+ * Rows the popup list renders: a grouped option takes one header row plus a
+ * row per nested option. A helper text line above the list counts as one
+ * more row.
+ */
+export const countPopupRows = (
+  options: SelectOptionsType,
+  helperText?: string,
+) =>
+  options.reduce(
+    (rows, option) =>
+      rows +
+      ('options' in option && Array.isArray(option.options)
+        ? 1 + option.options.length
+        : 1),
+    helperText ? 1 : 0,
+  );
+
+// Rough popup height used to decide placement before the popup renders:
+// option rows (capped at antd's default listHeight) plus list padding and
+// the footer row. Approximations of the default theme.
+const ESTIMATED_OPTION_HEIGHT = 32;
+const ESTIMATED_POPUP_CHROME = 48;
+const MAX_LIST_HEIGHT = 256;
+
+export const estimatePopupHeight = (rowCount: number) =>
+  Math.min(Math.max(rowCount, 1) * ESTIMATED_OPTION_HEIGHT, MAX_LIST_HEIGHT) +
+  ESTIMATED_POPUP_CHROME;
+
+/**
+ * Inside a modal the popup is portalled into `.ant-modal-container`, which
+ * also holds the footer, so a downward popup can cover the footer actions
+ * (e.g. Save) without ever leaving the viewport, and antd never flips it.
+ * Open upward when the space down to the footer is too small and the modal
+ * has more room above the trigger; otherwise return undefined to keep
+ * antd's default placement. Evaluated once per open so the popup never
+ * jumps while the user is picking options.
+ */
+export const getPopupPlacement = (
+  container: Element | null | undefined,
+  rowCount: number,
+  direction?: string,
+): 'topLeft' | 'topRight' | undefined => {
+  const trigger = container?.querySelector('.ant-select');
+  const modal = trigger?.closest('.ant-modal-container');
+  const footer = modal?.querySelector('.ant-modal-footer');
+  if (!trigger || !modal || !footer) return undefined;
+  const triggerRect = trigger.getBoundingClientRect();
+  const spaceBelow = footer.getBoundingClientRect().top - triggerRect.bottom;
+  const spaceAbove = triggerRect.top - modal.getBoundingClientRect().top;
+  if (spaceBelow >= estimatePopupHeight(rowCount)) return undefined;
+  if (spaceAbove <= spaceBelow) return undefined;
+  return direction === 'rtl' ? 'topRight' : 'topLeft';
 };
 
 // Strips surrounding double quotes from a string, e.g. `"foo"` → `foo`.
@@ -240,11 +387,10 @@ export const handleFilterOptionHelper = (
     const searchValue = stripSurroundingQuotes(search).toLowerCase();
     if (optionFilterProps?.length) {
       return optionFilterProps.some(prop => {
-        const optionProp = option?.[prop as keyof CustomLabeledValue]
-          ? String(option[prop as keyof CustomLabeledValue])
-              .trim()
-              .toLowerCase()
-          : '';
+        const propVal = (option as CustomLabeledValue)?.[
+          prop as keyof CustomLabeledValue
+        ];
+        const optionProp = propVal ? String(propVal).trim().toLowerCase() : '';
         return optionProp.includes(searchValue);
       });
     }

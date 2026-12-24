@@ -29,7 +29,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from superset_core.mcp.decorators import tool, ToolAnnotations
 
 from superset.commands.exceptions import CommandException
-from superset.extensions import event_logger
+from superset.extensions import event_logger, security_manager
 from superset.mcp_service.dashboard.constants import (
     generate_id,
     GRID_COLUMN_COUNT,
@@ -52,6 +52,7 @@ from superset.mcp_service.dashboard.tool.governance_utils import (
     managed_dashboard_refusal,
 )
 from superset.mcp_service.privacy import user_can_view_data_model_metadata
+from superset.mcp_service.utils.tool_errors import internal_error_response
 from superset.mcp_service.utils.url_utils import get_superset_base_url
 from superset.utils import json
 
@@ -175,7 +176,6 @@ def _find_and_authorize_dashboard(
     Handles both the not-found case and the editorship check so the main tool
     function doesn't need two separate branches for these pre-conditions.
     """
-    from superset import security_manager
     from superset.daos.dashboard import DashboardDAO
     from superset.exceptions import SupersetSecurityException
 
@@ -262,7 +262,18 @@ def add_chart_to_existing_dashboard(  # noqa: C901 — complexity is structural 
                     ),
                 )
 
-            # Validate dataset access for the chart.
+            if not security_manager.can_access_chart(new_chart):
+                return AddChartToDashboardResponse(
+                    dashboard=None,
+                    dashboard_url=None,
+                    position=None,
+                    permission_denied=True,
+                    error=(
+                        f"You don't have permission to access chart {request.chart_id}."
+                    ),
+                )
+
+            # Validate dataset access as well as chart visibility.
             # check_chart_data_access is the centralized data-level
             # permission check that complements the class-level RBAC
             # enforced by mcp_auth_hook.
@@ -349,13 +360,8 @@ def add_chart_to_existing_dashboard(  # noqa: C901 — complexity is structural 
             command = UpdateDashboardCommand(request.dashboard_id, update_data)
             updated_dashboard = command.run()
 
-        # Re-fetch the dashboard with eager-loaded relationships to avoid
-        # "Instance is not bound to a Session" errors when serializing
-        # chart .tags and .editors.  The preceding command.run() commit may
-        # invalidate the session in multi-tenant environments; on failure,
-        # return a minimal response using only scalar attributes that are
-        # already loaded — relationship fields (editors, tags, slices) would
-        # trigger lazy-loading on the same dead session.
+        # Return scalar fields if the re-fetch fails with a database error.
+        # See docs/decisions/mcp-post-commit-responses.md.
         from sqlalchemy.orm import subqueryload
 
         from superset.daos.dashboard import DashboardDAO
@@ -475,10 +481,11 @@ def add_chart_to_existing_dashboard(  # noqa: C901 — complexity is structural 
             logger.warning(
                 "Database rollback failed during error handling", exc_info=True
             )
-        logger.error("Error adding chart to dashboard: %s", e)
-        return AddChartToDashboardResponse(
+        return internal_error_response(
+            AddChartToDashboardResponse,
+            "Failed to add chart to dashboard",
+            e,
             dashboard=None,
             dashboard_url=None,
             position=None,
-            error=f"Failed to add chart to dashboard: {str(e)}",
         )

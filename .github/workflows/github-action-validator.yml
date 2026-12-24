@@ -5,21 +5,33 @@ on:
     branches:
       - "master"
       - "[0-9].[0-9]*"
+  # Pushes to master and release branches stay unfiltered so code scanning
+  # keeps a full baseline. On PRs, the job only has something to check when
+  # a file under .github/ changes: everything it reads (workflows, local
+  # actions, .github/workflows/scripts and their tests) lives there.
   pull_request:
     branches:
       - "**"
+    paths:
+      - ".github/**"
 
 permissions:
   contents: read
 
-# cancel previous workflow jobs for PRs
+# A newer push to a PR cancels that PR's run. Pushes to master and release
+# branches share one group per branch without cancelling: the running run
+# always finishes, and GitHub keeps only the newest pending run, so commits
+# that merged while the queue was backed up collapse into one run instead of
+# each taking a full set of runners.
+# The job checks the tree at the pushed commit, so the surviving run also
+# covers the replaced pushes.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
-  cancel-in-progress: true
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || (github.event_name == 'push' && github.ref) || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   validate-all-ghas:
-    runs-on: ubuntu-26.04 # Don't switch to ubuntu-slim as zizmore-action requires Docker
+    runs-on: ubuntu-slim
     permissions:
       contents: read
       # Required for the zizmor action to upload its SARIF results to
@@ -31,22 +43,42 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Set up Node.js
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version-file: "./superset-frontend/.nvmrc"
+      - name: Test branch freshness gate
+        run: bash .github/workflows/scripts/check-branch-freshness.test.sh
 
-      - name: Install Dependencies
-        # Versions are pinned to avoid ad-hoc, unpinned package installs.
-        # Bump deliberately when upgrading.
-        # zizmor: ignore[adhoc-packages] - @action-validator is a global CLI tool installed to validate the repo's workflows; a global CLI install has no application manifest/lockfile context, and the versions are pinned above
-        run: npm install -g @action-validator/core@0.6.0 @action-validator/cli@0.6.0
+      - name: Test code scanning availability check
+        run: bash .github/workflows/scripts/check-code-scanning-available.test.sh
 
-      - name: Run Script
-        run: bash .github/workflows/github-action-validator.sh
+      # A repository without code scanning (e.g. a private fork or mirror
+      # without GitHub Code Security) rejects the SARIF upload. The audit
+      # still runs there; its findings are reported in the job log instead.
+      - name: Check code scanning availability
+        id: code-scanning
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: .github/workflows/scripts/check-code-scanning-available.sh
 
-      - name: Test docs-deploy freshness gate
-        run: bash .github/workflows/scripts/check-docs-deploy-freshness.test.sh
+      # Prebuilt release binary, checked against its SHA-256 (from the
+      # release's actionlint_<version>_checksums.txt), instead of setting up
+      # Go and compiling it on every run. Bump both values together.
+      - name: Install kjanat/actionlint
+        env:
+          ACTIONLINT_VERSION: "1.17.1"
+          ACTIONLINT_SHA256: "6bfe0f49f0e108b9b23732baf7de63bfa4d89174fa40f9cb98feb9676df3318f"
+        run: |
+          set -euo pipefail
+          archive="actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz"
+          curl -fsSL --retry 3 -o "${RUNNER_TEMP}/${archive}" \
+            "https://github.com/kjanat/actionlint/releases/download/v${ACTIONLINT_VERSION}/${archive}"
+          echo "${ACTIONLINT_SHA256}  ${RUNNER_TEMP}/${archive}" | sha256sum -c -
+          mkdir -p "${RUNNER_TEMP}/actionlint"
+          tar -xzf "${RUNNER_TEMP}/${archive}" -C "${RUNNER_TEMP}/actionlint" actionlint
+          echo "${RUNNER_TEMP}/actionlint" >> "${GITHUB_PATH}"
+
+      - name: Static check for GHA workflows
+        run: actionlint -ignore='runtime "node12" is no longer bundled with current GitHub Actions runners. update runs.using in local action "(Pull Request Linter|Cached Dependencies)" to a current runtime'
 
       - name: Check for security issues on GHA workflows
-        uses: zizmorcore/zizmor-action@cc914d7f3750a2d13d75c7f184a1060aa0e9d482 # v0.6.4
+        uses: zizmorcore/zizmor-action@1b4550e929643b8b26a62303c6bd64814271a4f1 # v0.9.2
+        with:
+          advanced-security: ${{ steps.code-scanning.outputs.available != 'false' }}

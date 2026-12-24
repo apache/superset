@@ -21,6 +21,7 @@ import io
 import re
 import uuid
 from datetime import datetime
+from types import SimpleNamespace
 from typing import Any
 from unittest.mock import Mock, patch
 from urllib import request
@@ -41,22 +42,243 @@ from superset.commands.dataset.exceptions import (
     MultiCatalogDisabledValidationError,
 )
 from superset.commands.dataset.importers.v1.utils import (
+    drop_unusable_partition_transforms,
     import_dataset,
     validate_data_uri,
 )
-from superset.commands.exceptions import ImportFailedError
+from superset.commands.exceptions import ForbiddenError, ImportFailedError
 from superset.commands.importers.exceptions import IncorrectFormatError
 from superset.connectors.sqla.models import SqlaTable, TableColumn
-from superset.datasets.schemas import ImportV1DatasetSchema
+from superset.datasets.schemas import ImportV1ColumnSchema, ImportV1DatasetSchema
 from superset.errors import ErrorLevel, SupersetError, SupersetErrorType
 from superset.exceptions import SupersetParseError, SupersetSecurityException
 from superset.models.core import Database
 from superset.utils import json
 from superset.utils.core import override_user
+from tests.fixtures.time_range_policy import DEMO_GLOBAL, set_limits_flag, span_policy
 from tests.integration_tests.fixtures.importexport import (
     database_config,
     dataset_config as dataset_fixture,
 )
+from tests.unit_tests.conftest import with_feature_flags
+
+
+@pytest.mark.parametrize("managed", [False, True])
+@pytest.mark.parametrize(
+    "overwrite,deleted", [(True, False), (False, False), (False, True)]
+)
+def test_import_dataset_changed_database(
+    mocker: MockerFixture,
+    session: Session,
+    managed: bool,
+    overwrite: bool,
+    deleted: bool,
+) -> None:
+    """A database change preserves the dataset and its chart references."""
+    from flask_appbuilder.security.sqla.models import ViewMenu
+
+    from superset.models.slice import Slice
+
+    mocker.patch.object(security_manager, "can_access", return_value=True)
+    mocker.patch.object(security_manager, "raise_for_access")
+    SqlaTable.metadata.create_all(session.get_bind())
+    source = Database(database_name="source", sqlalchemy_uri="sqlite://")
+    target = Database(database_name="target", sqlalchemy_uri="sqlite://")
+    session.add_all([source, target])
+    session.flush()
+    config = {
+        "uuid": uuid.uuid4(),
+        "table_name": "moving_dataset",
+        "schema": "main",
+        "catalog": "primary",
+        "sql": "SELECT 1 AS id",
+        "database_id": source.id,
+        "is_managed_externally": managed,
+        "columns": [
+            {"column_name": "id", "type": "INTEGER", "uuid": str(uuid.uuid4())}
+        ],
+        "metrics": [
+            {
+                "metric_name": "count",
+                "expression": "COUNT(*)",
+                "uuid": str(uuid.uuid4()),
+            }
+        ],
+    }
+    original = import_dataset(copy.deepcopy(config))
+    chart = Slice(
+        slice_name="attached chart", datasource_id=original.id, datasource_type="table"
+    )
+    session.add(chart)
+    if deleted:
+        original.deleted_at = datetime(2026, 1, 1)
+    session.flush()
+    original_id = original.id
+    column_identity = (original.columns[0].id, original.columns[0].uuid)
+    metric_identity = (original.metrics[0].id, original.metrics[0].uuid)
+    original_perm = original.perm
+    assert original.database is source
+    config["database_id"] = target.id
+
+    imported = import_dataset(copy.deepcopy(config), overwrite=overwrite)
+    assert imported.database is (target if overwrite or deleted else source)
+    session.flush()
+    session.expire_all()
+
+    assert imported.id == original_id
+    assert imported.uuid == config["uuid"]
+    assert imported.database_id == (target.id if overwrite or deleted else source.id)
+    assert imported.database.id == imported.database_id
+    assert imported.is_managed_externally == managed
+    assert imported.deleted_at is None
+    assert chart.datasource_id == original_id
+    assert imported.perm == imported.get_perm()
+    assert chart.perm == imported.perm
+    assert (imported.columns[0].id, imported.columns[0].uuid) == column_identity
+    assert (imported.metrics[0].id, imported.metrics[0].uuid) == metric_identity
+    assert imported.schema_perm == imported.get_schema_perm()
+    assert imported.catalog_perm == security_manager.get_catalog_perm(
+        imported.database.database_name, imported.catalog
+    )
+    assert chart.schema_perm == imported.schema_perm
+    assert chart.catalog_perm == imported.catalog_perm
+    assert session.query(ViewMenu).filter_by(name=imported.perm).count() == 1
+    if overwrite or deleted:
+        assert session.query(ViewMenu).filter_by(name=original_perm).count() == 0
+    assert session.query(SqlaTable).filter_by(uuid=config["uuid"]).count() == 1
+
+
+@pytest.mark.parametrize("deleted", [False, True])
+@pytest.mark.parametrize("collision_deleted", [False, True])
+@pytest.mark.parametrize("collision_on_target", [False, True])
+def test_import_dataset_changed_database_collision(
+    mocker: MockerFixture,
+    session: Session,
+    deleted: bool,
+    collision_deleted: bool,
+    collision_on_target: bool,
+) -> None:
+    """Check the destination database before moving or restoring a dataset."""
+    mocker.patch.object(security_manager, "can_access", return_value=True)
+    mocker.patch.object(security_manager, "raise_for_access")
+    SqlaTable.metadata.create_all(session.get_bind())
+    source = Database(database_name="source", sqlalchemy_uri="sqlite://")
+    target = Database(database_name="target", sqlalchemy_uri="sqlite://")
+    session.add_all([source, target])
+    session.flush()
+    original = SqlaTable(table_name="moving_dataset", schema="main", database=source)
+    collision = SqlaTable(
+        table_name="target_name",
+        schema="main",
+        database=target if collision_on_target else source,
+    )
+    session.add_all([original, collision])
+    if deleted:
+        original.deleted_at = datetime(2026, 1, 1)
+    if collision_deleted:
+        collision.deleted_at = datetime(2026, 1, 1)
+    session.flush()
+    config = {
+        "uuid": original.uuid,
+        "table_name": "target_name",
+        "schema": original.schema,
+        "database_id": target.id,
+    }
+
+    if collision_on_target:
+        with pytest.raises(ImportFailedError, match="another.*dataset"):
+            import_dataset(config, overwrite=True)
+        assert original.database_id == source.id
+        assert (original.deleted_at is not None) == deleted
+    else:
+        imported = import_dataset(config, overwrite=True)
+        assert imported.id == original.id
+        assert imported.database_id == target.id
+        assert imported.table_name == "target_name"
+        assert imported.deleted_at is None
+
+
+@pytest.mark.parametrize("deleted", [False, True])
+@pytest.mark.parametrize("null_key", ["schema", "catalog"])
+def test_import_dataset_changed_database_ambiguous_null_identity(
+    mocker: MockerFixture, session: Session, deleted: bool, null_key: str
+) -> None:
+    """An ambiguous lookup must not report success without moving the dataset."""
+    mocker.patch.object(security_manager, "can_access", return_value=True)
+    mocker.patch.object(security_manager, "raise_for_access")
+    SqlaTable.metadata.create_all(session.get_bind())
+    source = Database(database_name="source", sqlalchemy_uri="sqlite://")
+    target = Database(database_name="target", sqlalchemy_uri="sqlite://")
+    original = SqlaTable(
+        table_name="moving_dataset", schema="main", catalog="primary", database=source
+    )
+    other = SqlaTable(
+        table_name="moving_dataset", schema="main", catalog="primary", database=target
+    )
+    setattr(other, null_key, "other")
+    if deleted:
+        original.deleted_at = datetime(2026, 1, 1)
+    session.add_all([source, target, original, other])
+    session.flush()
+    config = {
+        "uuid": str(original.uuid),
+        "table_name": original.table_name,
+        "schema": "main",
+        "catalog": "primary",
+        "database_id": target.id,
+        null_key: None,
+    }
+
+    with pytest.raises(ImportFailedError, match="cannot be moved.*ambiguous"):
+        import_dataset(config, overwrite=True)
+
+    assert original.database_id == source.id
+    assert (original.deleted_at is not None) == deleted
+    assert original.schema == "main"
+    assert original.catalog == "primary"
+
+
+def test_export_import_round_trip_keeps_a_cleared_default_datetime_column(
+    mocker: MockerFixture, session: Session
+) -> None:
+    """
+    The marker for a cleared default datetime column lives in ``extra``, so it
+    travels with the bundle like any other key, and the imported dataset keeps
+    no default.
+    """
+    from superset.commands.dataset.export import ExportDatasetsCommand
+    from superset.connectors.sqla.models import MAIN_DTTM_COL_CLEARED_KEY
+
+    mocker.patch.object(security_manager, "can_access", return_value=True)
+
+    engine = db.session.get_bind()
+    SqlaTable.metadata.create_all(engine)  # pylint: disable=no-member
+    database = Database(database_name="my_database", sqlalchemy_uri="sqlite://")
+    db.session.add(database)
+    db.session.flush()
+    extra = {MAIN_DTTM_COL_CLEARED_KEY: True, "warning_markdown": "careful"}
+    sqla_table = SqlaTable(
+        table_name="my_table",
+        database=database,
+        columns=[TableColumn(column_name="ds", type="TIMESTAMP", is_dttm=True)],
+        main_dttm_col=None,
+        extra=json.dumps(extra),
+    )
+    db.session.add(sqla_table)
+    db.session.flush()
+
+    config = yaml.safe_load(ExportDatasetsCommand._file_content(sqla_table))  # pylint: disable=protected-access
+    assert config["extra"] == extra
+
+    config = ImportV1DatasetSchema().load(config)
+    db.session.delete(sqla_table)
+    db.session.flush()
+    config["database_id"] = database.id
+
+    imported = import_dataset(config)
+
+    assert imported.main_dttm_col is None
+    assert imported.extra_dict == extra
 
 
 def test_import_dataset(mocker: MockerFixture, session: Session) -> None:
@@ -367,6 +589,201 @@ def test_export_import_round_trip_preserves_metric_folder_membership(
             ],
         },
     ]
+
+
+def _export_and_load_non_iso_dataset(
+    python_date_format: str = "%d/%m/%Y",
+) -> dict[str, Any]:
+    """Export a ``%d/%m/%Y`` dataset, load it with the import schema, delete it."""
+    from superset.commands.dataset.export import ExportDatasetsCommand
+
+    engine = db.session.get_bind()
+    SqlaTable.metadata.create_all(engine)  # pylint: disable=no-member
+
+    source_db = Database(
+        database_name="source_db", sqlalchemy_uri="postgresql://u:p@host/source"
+    )
+    db.session.add(source_db)
+    db.session.flush()
+
+    sqla_table = SqlaTable(
+        table_name="my_table",
+        database=source_db,
+        columns=[
+            TableColumn(
+                column_name="ds",
+                type="VARCHAR(10)",
+                is_dttm=True,
+                python_date_format=python_date_format,
+            ),
+        ],
+    )
+    db.session.add(sqla_table)
+    db.session.flush()
+
+    config = yaml.safe_load(ExportDatasetsCommand._file_content(sqla_table))  # pylint: disable=protected-access
+    assert config["columns"][0]["python_date_format"] == python_date_format
+
+    loaded = ImportV1DatasetSchema().load(config)
+    assert loaded["columns"][0]["python_date_format"] == python_date_format
+
+    db.session.delete(sqla_table)
+    db.session.flush()
+    loaded["uuid"] = uuid.uuid4()
+    return loaded
+
+
+def test_export_import_round_trip_keeps_non_iso_python_date_format(
+    mocker: MockerFixture, session: Session
+) -> None:
+    """
+    A PostgreSQL dataset whose temporal string column uses a non-ISO
+    ``python_date_format`` (``%d/%m/%Y``, which PostgreSQL parses with
+    ``TO_TIMESTAMP``) can be exported and imported again: the import schema
+    accepts the exported value and the imported column keeps it.
+    """
+    mocker.patch.object(security_manager, "can_access", return_value=True)
+    loaded = _export_and_load_non_iso_dataset()
+
+    target_db = Database(
+        database_name="target_db", sqlalchemy_uri="postgresql://u:p@host/target"
+    )
+    db.session.add(target_db)
+    db.session.flush()
+    loaded["database_id"] = target_db.id
+
+    imported = import_dataset(loaded)
+
+    imported_column = next(c for c in imported.columns if c.column_name == "ds")
+    assert imported_column.python_date_format == "%d/%m/%Y"
+    assert imported_column.is_dttm is True
+
+
+def test_export_import_round_trip_keeps_a_tz_name_date_format(
+    mocker: MockerFixture, session: Session
+) -> None:
+    """
+    ``%Y-%m-%dT%H:%M:%S%Z`` passed the earlier rule, where a naive date renders
+    ``%Z`` empty, so a dataset storing it still re-imports on any engine.
+    """
+    mocker.patch.object(security_manager, "can_access", return_value=True)
+    loaded = _export_and_load_non_iso_dataset("%Y-%m-%dT%H:%M:%S%Z")
+
+    target_db = Database(database_name="target_db", sqlalchemy_uri="sqlite://")
+    db.session.add(target_db)
+    db.session.flush()
+    loaded["database_id"] = target_db.id
+
+    imported = import_dataset(loaded)
+
+    imported_column = next(c for c in imported.columns if c.column_name == "ds")
+    assert imported_column.python_date_format == "%Y-%m-%dT%H:%M:%S%Z"
+
+
+def test_import_rejects_non_iso_python_date_format_on_other_engines(
+    mocker: MockerFixture, session: Session
+) -> None:
+    """
+    Importing that dataset into an engine that can't parse ``%d/%m/%Y`` fails,
+    as it did before non-ISO formats were accepted anywhere.
+    """
+    from superset.commands.importers.exceptions import IncorrectFormatError
+
+    mocker.patch.object(security_manager, "can_access", return_value=True)
+    loaded = _export_and_load_non_iso_dataset()
+
+    target_db = Database(database_name="target_db", sqlalchemy_uri="sqlite://")
+    db.session.add(target_db)
+    db.session.flush()
+    loaded["database_id"] = target_db.id
+
+    with pytest.raises(IncorrectFormatError, match="python_date_format"):
+        import_dataset(loaded)
+
+
+def test_import_reusing_an_existing_dataset_skips_the_date_format_check(
+    mocker: MockerFixture, session: Session
+) -> None:
+    """
+    A chart import reuses an existing dataset (``overwrite=False``) without
+    applying the bundle's columns, so their formats aren't checked against it.
+    """
+    mocker.patch.object(security_manager, "can_access", return_value=True)
+    loaded = _export_and_load_non_iso_dataset()
+
+    target_db = Database(database_name="target_db", sqlalchemy_uri="sqlite://")
+    db.session.add(target_db)
+    db.session.flush()
+    existing = SqlaTable(table_name="my_table", database=target_db, uuid=loaded["uuid"])
+    db.session.add(existing)
+    db.session.flush()
+    loaded["database_id"] = target_db.id
+
+    assert import_dataset(loaded, overwrite=False) is existing
+
+
+def test_import_overwrite_checks_the_stored_column_type(
+    mocker: MockerFixture, session: Session
+) -> None:
+    """
+    An overwrite keeps the stored column type the bundle omits, so a
+    ``%d/%m/%Y`` format landing on a stored INTEGER column is rejected.
+    """
+    from superset.commands.importers.exceptions import IncorrectFormatError
+
+    mocker.patch.object(security_manager, "can_access", return_value=True)
+    loaded = _export_and_load_non_iso_dataset()
+    del loaded["columns"][0]["type"]
+
+    target_db = Database(
+        database_name="target_db", sqlalchemy_uri="postgresql://u:p@host/target"
+    )
+    db.session.add(target_db)
+    db.session.flush()
+    existing = SqlaTable(
+        table_name="my_table",
+        database=target_db,
+        uuid=loaded["uuid"],
+        columns=[TableColumn(column_name="ds", type="INTEGER")],
+    )
+    db.session.add(existing)
+    db.session.flush()
+    loaded["database_id"] = target_db.id
+
+    with pytest.raises(IncorrectFormatError, match="python_date_format"):
+        import_dataset(loaded, overwrite=True)
+
+
+def test_import_overwrite_accepts_a_format_on_the_stored_string_column(
+    mocker: MockerFixture, session: Session
+) -> None:
+    """
+    The type an overwrite keeps comes from the stored column: ``%d/%m/%Y``
+    imports onto a stored ``VARCHAR(10)`` the bundle doesn't type.
+    """
+    mocker.patch.object(security_manager, "can_access", return_value=True)
+    loaded = _export_and_load_non_iso_dataset()
+    del loaded["columns"][0]["type"]
+
+    target_db = Database(
+        database_name="target_db", sqlalchemy_uri="postgresql://u:p@host/target"
+    )
+    db.session.add(target_db)
+    db.session.flush()
+    existing = SqlaTable(
+        table_name="my_table",
+        database=target_db,
+        uuid=loaded["uuid"],
+        columns=[TableColumn(column_name="ds", type="VARCHAR(10)")],
+    )
+    db.session.add(existing)
+    db.session.flush()
+    loaded["database_id"] = target_db.id
+
+    imported = import_dataset(loaded, overwrite=True)
+
+    imported_column = next(c for c in imported.columns if c.column_name == "ds")
+    assert imported_column.python_date_format == "%d/%m/%Y"
 
 
 def test_import_dataset_clone_with_duplicate_child_uuid_gets_fresh_uuid(
@@ -887,10 +1304,6 @@ def test_import_dataset_database_repoint_runs_binding_check(
 
     mocker.patch.object(security_manager, "can_access", return_value=True)
     mocker.patch.object(security_manager, "is_editor", return_value=True)
-    # The access check runs before import_from_dict; stub the mutation so the
-    # test isolates whether the binding check ran (a real DB-identity change
-    # drives import_from_dict down an insert path that is orthogonal here).
-    mocker.patch.object(SqlaTable, "import_from_dict", return_value=existing)
     binding_checks: list[dict[str, Any]] = []
 
     def record(**kwargs: Any) -> None:
@@ -912,13 +1325,15 @@ def test_import_dataset_database_repoint_runs_binding_check(
             "columns": [],
         }
     )
-    import_dataset(config, overwrite=True)
+    imported = import_dataset(config, overwrite=True)
 
     assert len(binding_checks) == 1
     # Authorized against the REQUESTED connection, not the stored one.
     assert binding_checks[0]["database"] is db_b
     assert binding_checks[0]["table"].table == "orders"
     assert binding_checks[0].get("allow_editorship") is False
+    assert imported.id == existing.id
+    assert imported.database_id == db_b.id
 
 
 def test_import_dataset_template_params_only_change_runs_binding_check(
@@ -1088,7 +1503,7 @@ def test_import_dataset_binding_check_drops_reserved_params(
 ) -> None:
     """
     The import binding check renders with the submitted params minus the names
-    the processor consumes structurally, matching execution.
+    the processor takes as its own keyword arguments, matching execution.
     """
     existing, _ = _existing_dataset(sql="SELECT * FROM {{ t }}")
     binding_checks = _record_binding_checks(mocker)
@@ -1200,9 +1615,9 @@ def test_import_dataset_params_checked_as_execution_reads_them(
 ) -> None:
     """
     The import stores a config's params as ``json.dumps(params)`` and
-    execution reads them back with ``json_to_dict``, which rewrites ``", }"``
-    even inside a string value. The check must see what execution will see,
-    or it authorizes a branch of the template that never runs.
+    execution reads them back with ``json_to_dict``. A string value holding
+    ``", }"`` must reach the check exactly as execution will read it, or it
+    authorizes a branch of the template that never runs.
     """
     existing, _ = _existing_dataset()
     binding_checks = _record_binding_checks(mocker)
@@ -1210,14 +1625,14 @@ def test_import_dataset_params_checked_as_execution_reads_them(
     import_dataset(
         _overwrite_config(
             existing,
-            sql="SELECT * FROM {{ 'secret_t' if p == 'x}' else 'ok_t' }}",
+            sql="SELECT * FROM {{ 'secret_t' if p == 'x, }' else 'ok_t' }}",
             template_params={"p": "x, }"},
         ),
         overwrite=True,
     )
 
     assert len(binding_checks) == 1
-    assert binding_checks[0]["template_params"] == {"p": "x}"}
+    assert binding_checks[0]["template_params"] == {"p": "x, }"}
 
 
 @pytest.mark.parametrize(
@@ -1364,6 +1779,71 @@ def test_import_dataset_schema_rejects_duplicate_column_uuids() -> None:
 
     assert "columns" in excinfo.value.messages
     assert duplicate in str(excinfo.value.messages["columns"])
+
+
+@pytest.mark.parametrize(
+    "extra", [{"default_time_filter": "Last dya"}, '{"default_time_filter": "foo"}']
+)
+def test_import_dataset_schema_rejects_an_invalid_default_time_filter(
+    extra: Any,
+) -> None:
+    """An import with a default time filter the parser rejects fails."""
+    config = {**_dataset_config_with_children(metrics=[], columns=[]), "extra": extra}
+
+    with pytest.raises(ValidationError) as excinfo:
+        ImportV1DatasetSchema().load(config)
+
+    assert "extra" in excinfo.value.messages
+
+
+def test_import_dataset_schema_accepts_a_valid_default_time_filter() -> None:
+    """A valid default time filter is imported unchanged."""
+    config = {
+        **_dataset_config_with_children(metrics=[], columns=[]),
+        "extra": {"default_time_filter": "Last week"},
+    }
+
+    assert ImportV1DatasetSchema().load(config)["extra"] == {
+        "default_time_filter": "Last week"
+    }
+
+
+@pytest.mark.parametrize("offset", ["3.5", 3.5])
+def test_import_dataset_schema_accepts_fractional_offset(offset: str | float) -> None:
+    """A fractional Hours offset is loaded as a float, not rejected or rounded."""
+    config = {
+        **_dataset_config_with_children(metrics=[], columns=[]),
+        "offset": offset,
+    }
+
+    assert ImportV1DatasetSchema().load(config)["offset"] == 3.5
+
+
+def test_import_dataset_keeps_fractional_offset(
+    mocker: MockerFixture, session: Session
+) -> None:
+    """Importing a dataset with a fractional Hours offset stores it unchanged."""
+    mocker.patch.object(security_manager, "can_access", return_value=True)
+
+    engine = db.session.get_bind()
+    SqlaTable.metadata.create_all(engine)  # pylint: disable=no-member
+
+    database = Database(database_name="my_database", sqlalchemy_uri="sqlite://")
+    db.session.add(database)
+    db.session.flush()
+
+    config = {
+        "table_name": "my_table",
+        "offset": 3.5,
+        "uuid": uuid.uuid4(),
+        "metrics": [],
+        "columns": [],
+        "database_id": database.id,
+    }
+
+    sqla_table = import_dataset(config)
+
+    assert sqla_table.offset == 3.5
 
 
 def test_import_dataset_schema_allows_distinct_and_missing_child_uuids() -> None:
@@ -1834,6 +2314,119 @@ def test_import_dataset_allows_default_catalog_when_multi_catalog_disabled(
 
     sqla_table = import_dataset(config)
     assert sqla_table.catalog == "primary"
+
+
+@pytest.mark.parametrize(
+    "uri_catalog,bundle_catalog",
+    [
+        ("my_db", "MY_DB"),
+        ("MY_DB", "my_db"),
+        ("My_Db", "MY_DB"),
+    ],
+)
+def test_import_dataset_folds_default_catalog_spelling(
+    mocker: MockerFixture, session: Session, uri_catalog: str, bundle_catalog: str
+) -> None:
+    """
+    A bundle exported from a deployment that spells a Snowflake catalog in one
+    case imports into one whose connection spells it in another: the catalog
+    is stored under the target's name instead of being refused as non-default.
+    """
+    mocker.patch.object(security_manager, "can_access", return_value=True)
+
+    engine = db.session.get_bind()
+    SqlaTable.metadata.create_all(engine)  # pylint: disable=no-member
+
+    database = Database(
+        database_name="my_database",
+        sqlalchemy_uri=f"snowflake://user:pass@account/{uri_catalog}/public",
+    )
+    db.session.add(database)
+    db.session.flush()
+    assert not database.allow_multi_catalog
+
+    config = {
+        "table_name": "my_table",
+        "schema": "PUBLIC",
+        "catalog": bundle_catalog,
+        "uuid": uuid.uuid4(),
+        "metrics": [],
+        "columns": [],
+        "database_uuid": database.uuid,
+        "database_id": database.id,
+    }
+
+    sqla_table = import_dataset(config)
+    assert sqla_table.catalog == "MY_DB"
+
+
+def test_import_dataset_keeps_catalog_spelling_when_multi_catalog_enabled(
+    mocker: MockerFixture, session: Session
+) -> None:
+    """
+    With multi-catalog enabled another spelling may be a distinct, quoted
+    catalog, so the bundle's value is stored as given.
+    """
+    mocker.patch.object(security_manager, "can_access", return_value=True)
+
+    engine = db.session.get_bind()
+    SqlaTable.metadata.create_all(engine)  # pylint: disable=no-member
+
+    database = Database(
+        database_name="my_database",
+        sqlalchemy_uri="snowflake://user:pass@account/MY_DB/public",
+        extra=json.dumps({"allow_multi_catalog": True}),
+    )
+    db.session.add(database)
+    db.session.flush()
+
+    config = {
+        "table_name": "my_table",
+        "schema": "PUBLIC",
+        "catalog": "my_db",
+        "uuid": uuid.uuid4(),
+        "metrics": [],
+        "columns": [],
+        "database_uuid": database.uuid,
+        "database_id": database.id,
+    }
+
+    sqla_table = import_dataset(config)
+    assert sqla_table.catalog == "my_db"
+
+
+def test_import_dataset_keeps_quoted_catalog_case(
+    mocker: MockerFixture, session: Session
+) -> None:
+    """
+    A quoted Snowflake catalog is case-sensitive, so another casing is a
+    different catalog and is still refused with multi-catalog disabled.
+    """
+    mocker.patch.object(security_manager, "can_access", return_value=True)
+
+    engine = db.session.get_bind()
+    SqlaTable.metadata.create_all(engine)  # pylint: disable=no-member
+
+    database = Database(
+        database_name="my_database",
+        sqlalchemy_uri="snowflake://user:pass@account/%22my_db%22/public",
+    )
+    db.session.add(database)
+    db.session.flush()
+
+    config = {
+        "table_name": "my_table",
+        "schema": "PUBLIC",
+        "catalog": "MY_DB",
+        "uuid": uuid.uuid4(),
+        "metrics": [],
+        "columns": [],
+        "database_uuid": database.uuid,
+        "database_id": database.id,
+    }
+
+    with pytest.raises(MultiCatalogDisabledValidationError):
+        import_dataset(config)
 
 
 def test_import_dataset_duplicate_column(
@@ -2312,7 +2905,7 @@ def test_import_dataset_without_editor_permission(
     )
 
     with override_user(user):
-        with pytest.raises(ImportFailedError) as excinfo:
+        with pytest.raises(ForbiddenError) as excinfo:
             import_dataset(config, overwrite=True)
 
         assert (
@@ -2510,7 +3103,7 @@ def test_import_soft_deleted_dataset_non_overwrite_raises_for_non_editor(
     )
 
     with override_user(non_editor):
-        with pytest.raises(ImportFailedError) as excinfo:
+        with pytest.raises(ForbiddenError) as excinfo:
             import_dataset(config, overwrite=False)
     assert "permissions to restore" in str(excinfo.value)
     mock_is_editor.assert_called_once_with(existing)
@@ -2562,7 +3155,7 @@ def test_import_soft_deleted_dataset_raises_when_caller_lacks_can_write(
     db.session.add(existing)
     db.session.flush()
 
-    with pytest.raises(ImportFailedError) as excinfo:
+    with pytest.raises(ForbiddenError) as excinfo:
         import_dataset(config, overwrite=False)
     assert "can_write" in str(excinfo.value)
     # Case B contract: deleted_at must remain set after the exception. A
@@ -2889,6 +3482,21 @@ def test_validate_data_uri_file_scheme_examples_allowed() -> None:
     validate_data_uri(uri_in_examples)
 
 
+def test_dataset_forbidden_data_uri_is_a_client_error_not_500() -> None:
+    """``DatasetForbiddenDataURI`` is raised when the forbidden-data-URI
+    security control correctly rejects a payload during dataset import.
+    That rejection must surface to the REST client as a 400 (bad/forbidden
+    input), not escape as an unhandled 500 — it inherits from
+    ``ImportRefusedError`` (not the base ``ImportFailedError``, whose
+    default ``status`` is 500) precisely so the REST layer's generic
+    ``CommandException``-to-response handling picks the right status."""
+    from superset.commands.exceptions import ImportRefusedError
+
+    exc = DatasetForbiddenDataURI()
+    assert isinstance(exc, ImportRefusedError)
+    assert exc.status == 400
+
+
 def test_validate_data_uri_file_scheme_outside_examples_blocked() -> None:
     """file:// URIs outside the examples folder are blocked."""
     current_app.config["DATASET_IMPORT_ALLOWED_DATA_URLS"] = []
@@ -2956,6 +3564,94 @@ def test_validate_data_uri_no_hostname_raises() -> None:
     # "not hostname or not is_safe_host(hostname)" guard.
     with pytest.raises(DatasetForbiddenDataURI):
         validate_data_uri("data:text/csv,col1,col2")
+
+
+@pytest.mark.parametrize(
+    "data_uri",
+    [
+        "ftp://files.example.com/data.csv",
+        "ftps://files.example.com/data.csv",
+        "gopher://files.example.com/data.csv",
+    ],
+)
+def test_validate_data_uri_rejects_non_http_schemes(data_uri: str) -> None:
+    """Remote fetches are constrained to http and https; other schemes are
+    rejected even when the host would pass the allowlist and host checks, so
+    the fetch always goes through the http/https openers."""
+    current_app.config["DATASET_IMPORT_ALLOWED_DATA_URLS"] = [r".*"]
+    current_app.config["DATASET_IMPORT_ALLOW_INTERNAL_DATA_URLS"] = False
+    with patch(
+        "superset.commands.dataset.importers.v1.utils.is_safe_host",
+        return_value=True,
+    ):
+        with pytest.raises(DatasetForbiddenDataURI):
+            validate_data_uri(data_uri)
+
+
+@pytest.mark.parametrize(
+    "data_uri",
+    [
+        "http://files.example.com/data.csv",
+        "https://files.example.com/data.csv",
+    ],
+)
+def test_validate_data_uri_allows_http_and_https_schemes(data_uri: str) -> None:
+    """http and https URLs that pass the allowlist and host checks remain
+    permitted after the scheme constraint is applied."""
+    current_app.config["DATASET_IMPORT_ALLOWED_DATA_URLS"] = [r".*"]
+    current_app.config["DATASET_IMPORT_ALLOW_INTERNAL_DATA_URLS"] = False
+    with patch(
+        "superset.commands.dataset.importers.v1.utils.is_safe_host",
+        return_value=True,
+    ):
+        # Should not raise.
+        validate_data_uri(data_uri)
+
+
+def test_redirect_handler_rejects_non_http_scheme_target() -> None:
+    """A redirect pointing at a non-http(s) scheme is rejected by re-running
+    validate_data_uri() on the new URL before it is followed."""
+    from superset.commands.dataset.importers.v1.utils import (
+        _ValidatingRedirectHandler,
+    )
+
+    current_app.config["DATASET_IMPORT_ALLOWED_DATA_URLS"] = [r".*"]
+    current_app.config["DATASET_IMPORT_ALLOW_INTERNAL_DATA_URLS"] = False
+
+    handler = _ValidatingRedirectHandler()
+    with patch(
+        "superset.commands.dataset.importers.v1.utils.is_safe_host",
+        return_value=True,
+    ):
+        req = request.Request("http://files.example.com/data.csv")
+        with pytest.raises(DatasetForbiddenDataURI):
+            handler.redirect_request(
+                req,
+                io.BytesIO(b""),
+                302,
+                "Found",
+                {},
+                "ftp://files.example.com/data.csv",
+            )
+
+
+def test_import_dataset_schema_rejects_non_http_data_url() -> None:
+    """The import schema's ``data`` URL field accepts http/https only; ftp and
+    ftps URLs (admitted by the marshmallow default) are rejected."""
+    schema = ImportV1DatasetSchema()
+    for scheme in ("ftp", "ftps"):
+        with pytest.raises(ValidationError):
+            schema.load(
+                {"data": f"{scheme}://files.example.com/data.csv"},
+                partial=True,
+            )
+    # http/https stay valid.
+    for scheme in ("http", "https"):
+        loaded = schema.load(
+            {"data": f"{scheme}://files.example.com/data.csv"},
+            partial=True,
+        )
+        assert loaded["data"] == f"{scheme}://files.example.com/data.csv"
 
 
 def test_redirect_handler_blocks_disallowed_redirect_target() -> None:
@@ -3144,7 +3840,7 @@ def test_import_dataset_identity_collision_requires_overwrite_permission(
     }
 
     with override_user(importer_user):
-        with pytest.raises(ImportFailedError) as excinfo:
+        with pytest.raises(ForbiddenError) as excinfo:
             import_dataset(copy.deepcopy(config), overwrite=True)
     assert "overwrite" in str(excinfo.value).lower()
 
@@ -3392,3 +4088,1259 @@ def test_load_data_bounds_gzip_download_before_decompression(
     mock_gzip_open.assert_called_once_with(bounded_raw)
     # ...and the decompressed output is bounded again before parsing.
     assert mock_read_bounded.call_args_list[1].args[0] is decompressed
+
+
+@with_feature_flags(PARTITION_FILTER_MAPPING=True)
+def test_import_drops_a_transform_the_mapping_does_not_mirror(
+    mocker: MockerFixture, session: Session
+) -> None:
+    """
+    An import is a writer like any other, and it bypasses the editor entirely.
+
+    A bundle carrying a transform on a column the mapping does not mirror would
+    otherwise land a value nothing renders and nothing can edit, waiting for the
+    mapped column to resolve back to it.
+    """
+    mocker.patch.object(security_manager, "can_access", return_value=True)
+
+    engine = db.session.get_bind()
+    SqlaTable.metadata.create_all(engine)  # pylint: disable=no-member
+    database = Database(database_name="pfm_import_db", sqlalchemy_uri="sqlite://")
+    db.session.add(database)
+    db.session.flush()
+
+    config: dict[str, Any] = {
+        "table_name": "pfm_import_table",
+        "main_dttm_col": "event_time",
+        "schema": "main",
+        "sql": None,
+        "uuid": uuid.uuid4(),
+        "metrics": [],
+        "partition_column": "dt_epoch",
+        "partition_mapped_column": "event_time2",
+        "columns": [
+            {
+                "column_name": "event_time",
+                "is_dttm": True,
+                "partition_value_transform": "unix_timestamp(:value)",
+                "partition_transform_is_monotonic": True,
+            },
+            {
+                "column_name": "event_time2",
+                "is_dttm": True,
+                "partition_value_transform": "to_unixtime(:value)",
+                "partition_transform_is_monotonic": True,
+            },
+            {"column_name": "dt_epoch"},
+        ],
+        "database_uuid": database.uuid,
+        "database_id": database.id,
+    }
+
+    dataset = import_dataset(config)
+    db.session.flush()
+
+    transforms = {c.column_name: c.partition_value_transform for c in dataset.columns}
+    assert transforms == {
+        "event_time": None,
+        "event_time2": "to_unixtime(:value)",
+        "dt_epoch": None,
+    }
+
+
+@with_feature_flags(PARTITION_FILTER_MAPPING=False)
+def test_import_with_the_flag_off_drops_a_transform_it_cannot_mirror(
+    mocker: MockerFixture, session: Session
+) -> None:
+    """
+    The flag-off half of its sibling above, and the window the leftover
+    actually arrives through.
+
+    `DatasetDAO.clear_unmapped_partition_transforms` runs on both sides of the
+    import, but it is gated on the feature flag -- rightly, since it discards
+    stored configuration and with the feature off that is pure loss. So a
+    bundle imported while the flag was off parked its transform in the metadata
+    database fully armed, waiting for an operator to turn the flag on, and then
+    a filter on the newly-resolved mapped column started mirroring an
+    expression nobody authored.
+
+    What is dropped here is a value this bundle is asking to write, which is a
+    different question from the flag's.
+    """
+    mocker.patch.object(security_manager, "can_access", return_value=True)
+
+    engine = db.session.get_bind()
+    SqlaTable.metadata.create_all(engine)  # pylint: disable=no-member
+    database = Database(database_name="pfm_import_off_db", sqlalchemy_uri="sqlite://")
+    db.session.add(database)
+    db.session.flush()
+
+    config: dict[str, Any] = {
+        "table_name": "pfm_import_off_table",
+        "main_dttm_col": "event_time",
+        "schema": "main",
+        "sql": None,
+        "uuid": uuid.uuid4(),
+        "metrics": [],
+        "partition_column": "dt_epoch",
+        "partition_mapped_column": None,
+        "columns": [
+            {
+                "column_name": "event_time",
+                "is_dttm": True,
+                "partition_value_transform": "unix_timestamp(:value)",
+                "partition_transform_is_monotonic": True,
+            },
+            {
+                "column_name": "event_time2",
+                "is_dttm": True,
+                "partition_value_transform": "to_unixtime(:value)",
+                "partition_transform_is_monotonic": True,
+            },
+            {"column_name": "dt_epoch"},
+        ],
+        "database_uuid": database.uuid,
+        "database_id": database.id,
+    }
+
+    dataset = import_dataset(config)
+    db.session.flush()
+
+    transforms = {c.column_name: c.partition_value_transform for c in dataset.columns}
+    # The mapped column is `main_dttm_col`, there being no override, so
+    # `event_time` keeps what the bundle wrote for it and `event_time2` -- one
+    # re-pointing of the default datetime column away from being live -- does
+    # not.
+    assert transforms == {
+        "event_time": "unix_timestamp(:value)",
+        "event_time2": None,
+        "dt_epoch": None,
+    }
+
+
+@with_feature_flags(PARTITION_FILTER_MAPPING=True)
+def test_overwrite_import_disarms_a_transform_parked_on_the_old_mapping(
+    mocker: MockerFixture,
+    session: Session,
+) -> None:
+    """
+    Omitted column fields keep their stored values, so a bundle that clears the
+    mapped-column override makes whatever `main_dttm_col` names the effective
+    column. A cleanup that only runs *after* the new references land resolves
+    the new mapping, finds that column effective and skips it -- so a transform
+    parked on it, invisible until now, goes live under a mapping nobody in the
+    bundle authored.
+
+    `DatasetDAO.update` is immune because it clears under the old resolution
+    too, before applying the request.
+    """
+    mocker.patch.object(security_manager, "can_access", return_value=True)
+
+    engine = db.session.get_bind()
+    SqlaTable.metadata.create_all(engine)  # pylint: disable=no-member
+    database = Database(database_name="pfm_parked_db", sqlalchemy_uri="sqlite://")
+    db.session.add(database)
+    db.session.flush()
+
+    dataset_uuid = uuid.uuid4()
+    base: dict[str, Any] = {
+        "table_name": "pfm_parked",
+        "main_dttm_col": "event_time",
+        "schema": "main",
+        "sql": None,
+        "uuid": dataset_uuid,
+        "metrics": [],
+        "partition_column": "dt_epoch",
+        "partition_mapped_column": "event_time2",
+        "columns": [
+            {"column_name": "event_time", "is_dttm": True},
+            {
+                "column_name": "event_time2",
+                "is_dttm": True,
+                "partition_value_transform": "to_unixtime(:value)",
+                "partition_transform_is_monotonic": True,
+            },
+            {"column_name": "dt_epoch"},
+        ],
+        "database_uuid": database.uuid,
+        "database_id": database.id,
+    }
+    dataset = import_dataset(copy.deepcopy(base))
+    db.session.flush()
+
+    # Park a transform on the default datetime column, which the override
+    # currently hides. This is the state the editor can produce and the state
+    # the post-import cleanup is meant to leave unreachable.
+    for column in dataset.columns:
+        if column.column_name == "event_time":
+            column.partition_value_transform = "unix_timestamp(:value)"
+            column.partition_transform_is_monotonic = True
+    db.session.flush()
+
+    # Now clear the override, so `main_dttm_col` -- and the parked transform --
+    # becomes the effective mapping. The bundle says nothing about either
+    # column's transform.
+    overwrite = copy.deepcopy(base)
+    overwrite["partition_mapped_column"] = None
+    for column in overwrite["columns"]:
+        column.pop("partition_value_transform", None)
+        column.pop("partition_transform_is_monotonic", None)
+
+    dataset = import_dataset(overwrite, overwrite=True)
+    db.session.flush()
+
+    transforms = {c.column_name: c.partition_value_transform for c in dataset.columns}
+    assert transforms["event_time"] is None
+
+
+@with_feature_flags(PARTITION_FILTER_MAPPING=True)
+def test_import_clears_a_mapping_whose_column_the_sync_removed(
+    mocker: MockerFixture,
+    session: Session,
+) -> None:
+    """
+    An overwrite import syncs columns, so it can delete the column
+    `partition_column` names. Left dangling, the reference fails
+    `UpdateDatasetCommand`'s validation on every later edit -- including a
+    description-only PUT, which carries no columns payload and so cannot reach
+    the branch that forgives a stored-only dangle.
+    """
+    mocker.patch.object(security_manager, "can_access", return_value=True)
+
+    engine = db.session.get_bind()
+    SqlaTable.metadata.create_all(engine)  # pylint: disable=no-member
+    database = Database(database_name="pfm_dangle_db", sqlalchemy_uri="sqlite://")
+    db.session.add(database)
+    db.session.flush()
+
+    base: dict[str, Any] = {
+        "table_name": "pfm_dangle",
+        "main_dttm_col": "event_time",
+        "schema": "main",
+        "sql": None,
+        "uuid": uuid.uuid4(),
+        "metrics": [],
+        "partition_column": "dt_epoch",
+        "partition_mapped_column": "event_time",
+        "columns": [
+            {
+                "column_name": "event_time",
+                "is_dttm": True,
+                "partition_value_transform": "unix_timestamp(:value)",
+                "partition_transform_is_monotonic": True,
+            },
+            {"column_name": "dt_epoch"},
+        ],
+        "database_uuid": database.uuid,
+        "database_id": database.id,
+    }
+    import_dataset(copy.deepcopy(base))
+    db.session.flush()
+
+    without_partition_column = copy.deepcopy(base)
+    without_partition_column["columns"] = [
+        column
+        for column in without_partition_column["columns"]
+        if column["column_name"] != "dt_epoch"
+    ]
+
+    dataset = import_dataset(without_partition_column, overwrite=True)
+    db.session.flush()
+
+    assert dataset.partition_column is None
+    assert dataset.partition_mapped_column is None
+
+
+def test_import_clears_a_mapping_that_names_the_partition_column_itself(
+    mocker: MockerFixture,
+    session: Session,
+) -> None:
+    """
+    A dangling reference is not the only mapping `UpdateDatasetCommand` refuses.
+    An *explicit* self-mapping -- `partition_mapped_column` equal to
+    `partition_column` -- is blocking there too, so a bundle setting both to
+    `event_time` imported happily and then failed every later edit, including a
+    description-only PUT, until someone repaired the mapping by hand.
+
+    Cleared rather than refused, which is the bargain the rest of the importer
+    strikes. Only the override goes, leaving the mapping following
+    `main_dttm_col` -- the state a bundle omitting the field would have given.
+    """
+    mocker.patch.object(security_manager, "can_access", return_value=True)
+
+    engine = db.session.get_bind()
+    SqlaTable.metadata.create_all(engine)  # pylint: disable=no-member
+    database = Database(database_name="pfm_self_db", sqlalchemy_uri="sqlite://")
+    db.session.add(database)
+    db.session.flush()
+
+    config: dict[str, Any] = {
+        "table_name": "pfm_self",
+        "main_dttm_col": "event_time",
+        "schema": "main",
+        "sql": None,
+        "uuid": uuid.uuid4(),
+        "metrics": [],
+        "partition_column": "event_time",
+        "partition_mapped_column": "event_time",
+        "columns": [
+            {"column_name": "event_time", "is_dttm": True},
+            {"column_name": "dt_epoch"},
+        ],
+        "database_uuid": database.uuid,
+        "database_id": database.id,
+    }
+
+    dataset = import_dataset(config)
+    db.session.flush()
+
+    # The dataset imported, and the reference no later save would accept is gone.
+    assert dataset.partition_mapped_column is None
+    assert dataset.partition_column == "event_time"
+
+
+def _partition_mapping_config(database_id: int, transform: str) -> dict[str, Any]:
+    return {
+        "table_name": "web_events",
+        "uuid": uuid.uuid4(),
+        "database_id": database_id,
+        "main_dttm_col": "event_time",
+        "partition_column": "dt_epoch",
+        "partition_mapped_column": "event_time",
+        "columns": [
+            {
+                "column_name": "event_time",
+                "is_dttm": True,
+                "partition_value_transform": transform,
+                "partition_transform_is_monotonic": True,
+            },
+            {"column_name": "dt_epoch"},
+        ],
+        "metrics": [],
+    }
+
+
+@with_feature_flags(PARTITION_FILTER_MAPPING=True)
+@pytest.mark.parametrize(
+    "transform",
+    ["unix_timestamp({{ current_username() }})", "rand() + 0 * :value"],
+    ids=["jinja", "non-deterministic"],
+)
+def test_import_drops_a_transform_the_save_path_would_reject(
+    session: Session, transform: str
+) -> None:
+    """
+    Import is the one door into this field that does not go through
+    `UpdateDatasetCommand`, so a bundle can carry a transform that will never
+    mirror a filter. Dropping it leaves a state an owner can see and fix rather
+    than a stored expression that looks configured and is not.
+    """
+    engine = db.session.get_bind()
+    SqlaTable.metadata.create_all(engine)  # pylint: disable=no-member
+    database = Database(database_name="hive_db", sqlalchemy_uri="hive://localhost/db")
+    db.session.add(database)
+    db.session.flush()
+
+    config = _partition_mapping_config(database.id, transform)
+    drop_unusable_partition_transforms(config)
+
+    assert config["columns"][0]["partition_value_transform"] is None
+    assert config["columns"][0]["partition_transform_is_monotonic"] is False
+
+
+@with_feature_flags(PARTITION_FILTER_MAPPING=True)
+def test_import_defaults_an_omitted_monotonic_declaration_to_false(
+    session: Session,
+) -> None:
+    """
+    `ImportV1ColumnSchema` gives the declaration a `load_default` of False, but
+    the importer applies the raw config and throws `schema.load()`'s output
+    away, so the default never reaches storage. On an overwrite that leaves a
+    stored True standing next to a *replacement* transform -- and a
+    non-monotonic transform declared monotonic enables range mirrors that
+    exclude rows the filter keeps.
+    """
+    engine = db.session.get_bind()
+    SqlaTable.metadata.create_all(engine)  # pylint: disable=no-member
+    database = Database(database_name="hive_db", sqlalchemy_uri="hive://localhost/db")
+    db.session.add(database)
+    db.session.flush()
+
+    config = _partition_mapping_config(database.id, "hour(:value)")
+    del config["columns"][0]["partition_transform_is_monotonic"]
+
+    drop_unusable_partition_transforms(config)
+
+    assert config["columns"][0]["partition_value_transform"] == "hour(:value)"
+    assert config["columns"][0]["partition_transform_is_monotonic"] is False
+
+
+@with_feature_flags(PARTITION_FILTER_MAPPING=True)
+def test_import_leaves_a_declared_monotonic_transform_declared(
+    session: Session,
+) -> None:
+    """
+    Only an *omitted* declaration is defaulted. A bundle that says True still
+    means it, or export-then-import would downgrade every range mirror to
+    equality-only.
+    """
+    engine = db.session.get_bind()
+    SqlaTable.metadata.create_all(engine)  # pylint: disable=no-member
+    database = Database(database_name="hive_db", sqlalchemy_uri="hive://localhost/db")
+    db.session.add(database)
+    db.session.flush()
+
+    config = _partition_mapping_config(database.id, "unix_timestamp(:value)")
+    drop_unusable_partition_transforms(config)
+
+    assert config["columns"][0]["partition_transform_is_monotonic"] is True
+
+
+@with_feature_flags(PARTITION_FILTER_MAPPING=True)
+def test_import_keeps_a_usable_transform(session: Session) -> None:
+    engine = db.session.get_bind()
+    SqlaTable.metadata.create_all(engine)  # pylint: disable=no-member
+    database = Database(database_name="hive_db", sqlalchemy_uri="hive://localhost/db")
+    db.session.add(database)
+    db.session.flush()
+
+    config = _partition_mapping_config(database.id, "unix_timestamp(:value)")
+    drop_unusable_partition_transforms(config)
+
+    assert config["columns"][0]["partition_value_transform"] == "unix_timestamp(:value)"
+    assert config["columns"][0]["partition_transform_is_monotonic"] is True
+
+
+@with_feature_flags(PARTITION_FILTER_MAPPING=False)
+def test_import_drops_an_unsavable_transform_while_the_feature_is_off(
+    session: Session,
+) -> None:
+    """
+    The blocking checks do not answer to the flag. Skipped while it was off, a
+    transform no save accepts was imported and stored, and the first flag-on
+    save of the dataset was refused over it.
+    """
+    engine = db.session.get_bind()
+    SqlaTable.metadata.create_all(engine)  # pylint: disable=no-member
+    database = Database(database_name="hive_db", sqlalchemy_uri="hive://localhost/db")
+    db.session.add(database)
+    db.session.flush()
+
+    config = _partition_mapping_config(
+        database.id, "unix_timestamp({{ current_username() }})"
+    )
+    drop_unusable_partition_transforms(config)
+
+    assert config["columns"][0]["partition_value_transform"] is None
+
+
+#: Expressions the save path refuses outright, rather than ones that merely
+#: never mirror. The probe splices a transform into SQL and runs it, so a
+#: bundle carrying one of these is a way to execute arbitrary SQL without the
+#: `sql_lab` role.
+UNSTORABLE_TRANSFORMS = pytest.mark.parametrize(
+    "transform",
+    [
+        "(SELECT password FROM ab_user LIMIT 1) || :value",
+        "unix_timestamp(:value) UNION ALL SELECT password FROM ab_user",
+        "unix_timestamp(:value); DROP TABLE ab_user",
+        "password || :value FROM ab_user",
+    ],
+    ids=["subquery", "set-operation", "multi-statement", "bare-from"],
+)
+
+
+def _assert_import_drops(transform: str) -> None:
+    engine = db.session.get_bind()
+    SqlaTable.metadata.create_all(engine)  # pylint: disable=no-member
+    database = Database(database_name="hive_db", sqlalchemy_uri="hive://localhost/db")
+    db.session.add(database)
+    db.session.flush()
+
+    config = _partition_mapping_config(database.id, transform)
+    drop_unusable_partition_transforms(config)
+
+    assert config["columns"][0]["partition_value_transform"] is None
+    assert config["columns"][0]["partition_transform_is_monotonic"] is False
+
+
+@with_feature_flags(PARTITION_FILTER_MAPPING=True)
+@UNSTORABLE_TRANSFORMS
+def test_import_drops_a_transform_that_is_not_a_storable_expression(
+    session: Session, transform: str
+) -> None:
+    _assert_import_drops(transform)
+
+
+@with_feature_flags(PARTITION_FILTER_MAPPING=False)
+@UNSTORABLE_TRANSFORMS
+def test_import_drops_an_unstorable_transform_even_with_the_feature_off(
+    session: Session, transform: str
+) -> None:
+    """
+    The one check the flag does not switch off.
+
+    Everything else here asks whether a transform will mirror, which is a
+    question about a live feature. This asks whether the expression is one the
+    product stores at all, and a bundle imported with the flag off would
+    otherwise sit in the metadata DB fully armed, waiting for an operator to
+    turn the flag on.
+    """
+    _assert_import_drops(transform)
+
+
+#: A transform a PUT accepts and parks inactive, rather than one it refuses.
+#: `validate_transform` classifies an unparseable transform as a Tier-2 issue:
+#: the mapping saves and stays inactive until the owner finishes typing it.
+UNFINISHED_TRANSFORMS = pytest.mark.parametrize(
+    "transform",
+    ["unix_timestamp(:value", "unix_timestamp(:value))", "unix_timestamp(:value) +"],
+    ids=["unclosed", "extra-paren", "trailing-operator"],
+)
+
+
+def _assert_import_keeps(transform: str) -> None:
+    engine = db.session.get_bind()
+    SqlaTable.metadata.create_all(engine)  # pylint: disable=no-member
+    database = Database(database_name="hive_db", sqlalchemy_uri="hive://localhost/db")
+    db.session.add(database)
+    db.session.flush()
+
+    config = _partition_mapping_config(database.id, transform)
+    drop_unusable_partition_transforms(config)
+
+    assert config["columns"][0]["partition_value_transform"] == transform
+
+
+@with_feature_flags(PARTITION_FILTER_MAPPING=True)
+@UNFINISHED_TRANSFORMS
+def test_import_keeps_an_unfinished_transform_a_put_would_park(
+    session: Session, transform: str
+) -> None:
+    """
+    `stored_expression_error` fails closed on a transform that does not parse,
+    which is right for the probe and wrong here: a PUT saves the same transform
+    and reports it inactive, so nulling it on import means an export cannot
+    round-trip the dataset it was taken from. `UpdateDatasetCommand` puts the
+    same parseability condition in front of the same gate.
+    """
+    _assert_import_keeps(transform)
+
+
+@with_feature_flags(PARTITION_FILTER_MAPPING=False)
+@UNFINISHED_TRANSFORMS
+def test_import_keeps_an_unfinished_transform_with_the_feature_off(
+    session: Session, transform: str
+) -> None:
+    """With the flag off there is only stored configuration to lose."""
+    _assert_import_keeps(transform)
+
+
+@with_feature_flags(PARTITION_FILTER_MAPPING=True)
+def test_an_unfinished_transform_survives_the_export_import_round_trip(
+    session: Session,
+) -> None:
+    """
+    The test that would have caught this. An owner mid-edit saves, exports, and
+    imports the bundle back: the transform has to come out the way it went in,
+    inactive but intact.
+    """
+    engine = db.session.get_bind()
+    SqlaTable.metadata.create_all(engine)  # pylint: disable=no-member
+    database = Database(database_name="hive_db", sqlalchemy_uri="hive://localhost/db")
+    db.session.add(database)
+    db.session.flush()
+
+    transform = "unix_timestamp(:value"
+    stored = TableColumn(column_name="event_time", is_dttm=True)
+    stored.partition_value_transform = transform
+
+    # What export writes, from a column a PUT accepted and parked inactive.
+    exported = {
+        "column_name": stored.column_name,
+        "partition_value_transform": stored.partition_value_transform,
+        "partition_transform_is_monotonic": None,
+    }
+    loaded = ImportV1ColumnSchema().load(exported)
+
+    config = _partition_mapping_config(database.id, transform)
+    config["columns"][0] = loaded
+    drop_unusable_partition_transforms(config)
+
+    assert config["columns"][0]["partition_value_transform"] == transform
+
+
+DATASET_FILE = "datasets/imported_dataset.yaml"
+
+
+def set_limits(mocker: MockerFixture, enabled: bool, global_policy: Any) -> None:
+    set_limits_flag(mocker, enabled)
+    mocker.patch.dict(current_app.config, {"TIME_RANGE_LIMITS_GLOBAL": global_policy})
+
+
+@pytest.fixture
+def time_range_limits_enabled(mocker: MockerFixture, session: Session) -> None:
+    set_limits(mocker, True, DEMO_GLOBAL)
+    mocker.patch.object(security_manager, "can_access", return_value=True)
+    mocker.patch("superset.commands.database.importers.v1.utils.add_permissions")
+    SqlaTable.metadata.create_all(session.get_bind())
+
+
+def dataset_bundle(limits: Any = None) -> dict[str, str]:
+    import yaml
+
+    from tests.integration_tests.fixtures.importexport import (
+        database_config,
+        metadata_files,
+    )
+
+    dataset = copy.deepcopy(dataset_fixture)
+    if limits is not None:
+        dataset["extra"] = {"time_range_limits": limits}
+    return {
+        "metadata.yaml": yaml.safe_dump(metadata_files["dataset"]),
+        "databases/imported_database.yaml": yaml.safe_dump(database_config),
+        DATASET_FILE: yaml.safe_dump(dataset),
+    }
+
+
+def count_rows() -> tuple[int, int]:
+    return db.session.query(Database).count(), db.session.query(SqlaTable).count()
+
+
+@pytest.mark.parametrize(
+    ("limits", "field", "message"),
+    [
+        (
+            span_policy(13),
+            "max_span.quantity",
+            "Dataset maximum span must be 12 weeks or less.",
+        ),
+        (
+            span_policy(3, "P1M"),
+            "max_span.quantity",
+            "Dataset maximum span must be 12 weeks or less.",
+        ),
+        (
+            span_policy(2017, "PT1H"),
+            "max_span.quantity",
+            "Dataset maximum span must be 12 weeks or less.",
+        ),
+    ],
+)
+def test_import_v1_dataset_rejects_a_looser_extra(
+    time_range_limits_enabled: None, limits: Any, field: str, message: str
+) -> None:
+    from superset.commands.dataset.importers.v1 import ImportDatasetsCommand
+    from superset.commands.exceptions import CommandInvalidError
+
+    with pytest.raises(CommandInvalidError) as excinfo:
+        ImportDatasetsCommand(dataset_bundle(limits)).run()
+
+    assert excinfo.value.normalized_messages()[DATASET_FILE] == {
+        "extra": {f"time_range_limits.{field}": [message]}
+    }
+    assert count_rows() == (0, 0)
+
+
+def test_import_v1_dataset_accepts_a_stricter_extra_in_another_unit(
+    time_range_limits_enabled: None,
+) -> None:
+    from superset.commands.dataset.importers.v1 import ImportDatasetsCommand
+
+    ImportDatasetsCommand(dataset_bundle(span_policy(2, "P1M"))).run()
+    dataset = db.session.query(SqlaTable).one()
+    assert json.loads(dataset.extra)["time_range_limits"] == span_policy(2, "P1M")
+
+
+def test_import_v1_dataset_rejects_a_bad_shape(time_range_limits_enabled: None) -> None:
+    from superset.commands.dataset.importers.v1 import ImportDatasetsCommand
+    from superset.commands.exceptions import CommandInvalidError
+
+    with pytest.raises(CommandInvalidError) as excinfo:
+        ImportDatasetsCommand(dataset_bundle(span_policy(0))).run()
+
+    messages = excinfo.value.normalized_messages()[DATASET_FILE]
+    assert list(messages["extra"]) == ["time_range_limits.max_span.quantity"]
+    assert count_rows() == (0, 0)
+
+
+def test_import_v1_dataset_without_extra_or_a_valid_one_is_imported(
+    time_range_limits_enabled: None,
+) -> None:
+    import yaml
+
+    from superset.commands.dataset.importers.v1 import ImportDatasetsCommand
+
+    contents = dataset_bundle()
+    config = yaml.safe_load(contents[DATASET_FILE])
+    del config["extra"]
+    contents[DATASET_FILE] = yaml.safe_dump(config)
+    ImportDatasetsCommand(contents).run()
+    assert db.session.query(SqlaTable).one().extra is None
+
+    ImportDatasetsCommand(dataset_bundle(span_policy(9)), overwrite=True).run()
+    dataset = db.session.query(SqlaTable).one()
+    assert json.loads(dataset.extra)["time_range_limits"] == span_policy(9)
+
+
+def test_import_v1_dataset_overwrite_keeps_an_unchanged_stale_extra(
+    time_range_limits_enabled: None,
+) -> None:
+    from superset.commands.dataset.importers.v1 import ImportDatasetsCommand
+    from superset.commands.exceptions import CommandInvalidError
+    from tests.integration_tests.fixtures.importexport import database_config
+
+    stale = span_policy(20)
+    database = Database(
+        database_name=database_config["database_name"],
+        uuid=uuid.UUID(database_config["uuid"]),
+        sqlalchemy_uri="sqlite://",
+    )
+    db.session.add(
+        SqlaTable(
+            table_name="stale",
+            uuid=uuid.UUID(dataset_fixture["uuid"]),
+            database=database,
+            extra=json.dumps({"time_range_limits": stale}),
+        )
+    )
+    db.session.flush()
+
+    ImportDatasetsCommand(dataset_bundle(stale), overwrite=True).run()
+
+    dataset = db.session.query(SqlaTable).one()
+    assert dataset.table_name == "imported_dataset"
+    assert json.loads(dataset.extra)["time_range_limits"] == stale
+
+    with pytest.raises(CommandInvalidError):
+        ImportDatasetsCommand(dataset_bundle(span_policy(21)), overwrite=True).run()
+    db.session.refresh(dataset)
+    assert json.loads(dataset.extra)["time_range_limits"] == stale
+
+
+def _stored_dataset(limits: Any, **fields: Any) -> SqlaTable:
+    from tests.integration_tests.fixtures.importexport import database_config
+
+    database = Database(
+        database_name=database_config["database_name"],
+        uuid=uuid.UUID(database_config["uuid"]),
+        sqlalchemy_uri="sqlite://",
+    )
+    dataset = SqlaTable(
+        database=database,
+        extra=json.dumps({"time_range_limits": limits}),
+        **fields,
+    )
+    db.session.add(dataset)
+    db.session.commit()
+    return dataset
+
+
+def test_import_v1_dataset_restoring_a_soft_deleted_row_keeps_its_stale_extra(
+    time_range_limits_enabled: None,
+) -> None:
+    from datetime import datetime
+
+    from superset.commands.dataset.importers.v1 import ImportDatasetsCommand
+    from superset.commands.exceptions import CommandInvalidError
+
+    stale = span_policy(20)
+    _stored_dataset(
+        stale,
+        table_name="stale",
+        uuid=uuid.UUID(dataset_fixture["uuid"]),
+        deleted_at=datetime(2026, 1, 1),
+    )
+
+    with pytest.raises(CommandInvalidError):
+        ImportDatasetsCommand(dataset_bundle(span_policy(21)), overwrite=True).run()
+
+    ImportDatasetsCommand(dataset_bundle(stale), overwrite=True).run()
+
+    dataset = db.session.query(SqlaTable).one()
+    assert dataset.deleted_at is None
+    assert json.loads(dataset.extra)["time_range_limits"] == stale
+
+
+def test_import_v1_dataset_matched_by_identity_keeps_its_stale_extra(
+    time_range_limits_enabled: None,
+) -> None:
+    from superset.commands.dataset.importers.v1 import ImportDatasetsCommand
+    from superset.commands.exceptions import CommandInvalidError
+
+    stale = span_policy(20)
+    existing = _stored_dataset(
+        stale,
+        table_name=dataset_fixture["table_name"],
+        schema=dataset_fixture["schema"],
+        catalog=dataset_fixture.get("catalog"),
+    )
+    assert str(existing.uuid) != dataset_fixture["uuid"]
+
+    with pytest.raises(CommandInvalidError):
+        ImportDatasetsCommand(dataset_bundle(span_policy(21)), overwrite=True).run()
+
+    ImportDatasetsCommand(dataset_bundle(stale), overwrite=True).run()
+
+    dataset = db.session.query(SqlaTable).one()
+    assert dataset.id == existing.id
+    assert json.loads(dataset.extra)["time_range_limits"] == stale
+
+
+def test_import_v1_dataset_flag_off_accepts_a_looser_extra(
+    time_range_limits_enabled: None, mocker: MockerFixture
+) -> None:
+    from superset.commands.dataset.importers.v1 import ImportDatasetsCommand
+
+    set_limits(mocker, False, {})
+
+    ImportDatasetsCommand(dataset_bundle(span_policy(13))).run()
+    assert count_rows() == (1, 1)
+
+    ImportDatasetsCommand(dataset_bundle(span_policy(0)), overwrite=True).run()
+    assert count_rows() == (1, 1)
+
+
+def test_import_v1_dataset_no_global_accepts_any_eligible_rule(
+    time_range_limits_enabled: None, mocker: MockerFixture
+) -> None:
+    from superset.commands.dataset.importers.v1 import ImportDatasetsCommand
+
+    set_limits(mocker, True, None)
+
+    ImportDatasetsCommand(dataset_bundle(span_policy(99, "P1Y"))).run()
+    assert count_rows() == (1, 1)
+
+
+@pytest.mark.parametrize(
+    "global_policy",
+    [
+        {},
+        {**DEMO_GLOBAL, "max_look_back": None, "max_look_forward": None, "x": 1},
+        {
+            **DEMO_GLOBAL,
+            "max_look_back": {"quantity": 0, "time_grain": "P1D"},
+            "max_look_forward": {"quantity": 0, "time_grain": "P1D"},
+        },
+    ],
+    ids=["empty", "unknown-key", "zero-zero"],
+)
+def test_import_v1_dataset_bad_global_is_unavailable(
+    time_range_limits_enabled: None, mocker: MockerFixture, global_policy: Any
+) -> None:
+    from superset.commands.dataset.importers.v1 import ImportDatasetsCommand
+    from superset.time_range_limits.policy import TimeRangeLimitsUnavailableError
+
+    set_limits(mocker, True, global_policy)
+
+    with pytest.raises(TimeRangeLimitsUnavailableError):
+        ImportDatasetsCommand(dataset_bundle(span_policy(9))).run()
+    assert count_rows() == (0, 0)
+
+    set_limits(mocker, False, global_policy)
+    ImportDatasetsCommand(dataset_bundle(span_policy(9))).run()
+    assert count_rows() == (1, 1)
+
+
+def test_import_writes_audit_row(
+    time_range_limits_enabled: None, mocker: MockerFixture
+) -> None:
+    from superset.commands.dataset.importers.v1 import ImportDatasetsCommand
+    from superset.models.core import Log
+    from superset.time_range_limits.audit import (
+        AUDIT_ACTION,
+        register_audit_listener,
+        remove_audit_listener,
+    )
+
+    mocker.patch.object(security_manager, "is_editor", return_value=True)
+    user = User(first_name="a", last_name="b", username="u", email="u@x", active=True)
+    db.session.add(user)
+    db.session.commit()
+    register_audit_listener(db.session)
+    try:
+        with (
+            current_app.test_request_context("/api/v1/dataset/import/"),
+            override_user(user),
+        ):
+            ImportDatasetsCommand(dataset_bundle(span_policy(9))).run()
+            ImportDatasetsCommand(dataset_bundle(span_policy(8)), overwrite=True).run()
+            ImportDatasetsCommand(dataset_bundle(span_policy(8)), overwrite=True).run()
+    finally:
+        remove_audit_listener(db.session)
+
+    dataset_id = db.session.query(SqlaTable).one().id
+    rows = db.session.query(Log).filter(Log.action == AUDIT_ACTION).order_by(Log.id)
+    assert [(row.user_id, row.dashboard_id, json.loads(row.json)) for row in rows] == [
+        (
+            user.id,
+            None,
+            {
+                "level": "dataset",
+                "dataset_id": dataset_id,
+                "old": old,
+                "new": new,
+                "path": "/api/v1/dataset/import/",
+            },
+        )
+        for old, new in [(None, span_policy(9)), (span_policy(9), span_policy(8))]
+    ]
+
+
+@with_feature_flags(PARTITION_FILTER_MAPPING=True)
+def test_an_overwrite_reads_omitted_mapping_fields_as_their_defaults(
+    mocker: MockerFixture, session: Session
+) -> None:
+    """
+    Export leaves the mapping fields out while they hold their defaults, so an
+    older Superset can import the bundle. Omitted therefore means "the default":
+    read as "keep what is stored", overwriting a mapped dataset with a bundle
+    from one that is not mapped kept a mapping the source does not have.
+    """
+    mocker.patch.object(security_manager, "can_access", return_value=True)
+    mocker.patch.object(security_manager, "is_editor", return_value=True)
+    engine = db.session.get_bind()
+    SqlaTable.metadata.create_all(engine)  # pylint: disable=no-member
+    database = Database(database_name="pm_db", sqlalchemy_uri="sqlite://")
+    db.session.add(database)
+    db.session.flush()
+
+    config = _partition_mapping_config(database.id, "lower(:value)")
+    mapped = import_dataset(copy.deepcopy(config), overwrite=True)
+    assert mapped.partition_column == "dt_epoch"
+
+    unmapped = copy.deepcopy(config)
+    for key in ("partition_column", "partition_mapped_column"):
+        del unmapped[key]
+    for column in unmapped["columns"]:
+        column.pop("partition_value_transform", None)
+        column.pop("partition_transform_is_monotonic", None)
+    dataset = import_dataset(unmapped, overwrite=True)
+
+    assert dataset.partition_column is None
+    assert dataset.partition_mapped_column is None
+    assert all(c.partition_value_transform is None for c in dataset.columns)
+    assert not any(c.partition_transform_is_monotonic for c in dataset.columns)
+
+
+@with_feature_flags(PARTITION_FILTER_MAPPING=True)
+def test_an_overwrite_resets_an_omitted_transform_but_keeps_the_mapping(
+    mocker: MockerFixture, session: Session
+) -> None:
+    """
+    A mapped column with no transform exports without the transform fields.
+    Overwriting a dataset whose mapped column stores one has to reset that
+    column, while the references the bundle does carry keep the mapping.
+    """
+    mocker.patch.object(security_manager, "can_access", return_value=True)
+    mocker.patch.object(security_manager, "is_editor", return_value=True)
+    engine = db.session.get_bind()
+    SqlaTable.metadata.create_all(engine)  # pylint: disable=no-member
+    database = Database(database_name="pm_db", sqlalchemy_uri="sqlite://")
+    db.session.add(database)
+    db.session.flush()
+
+    config = _partition_mapping_config(database.id, "lower(:value)")
+    stored = import_dataset(copy.deepcopy(config), overwrite=True)
+    event_time = next(c for c in stored.columns if c.column_name == "event_time")
+    assert event_time.partition_value_transform == "lower(:value)"
+    assert event_time.partition_transform_is_monotonic is True
+
+    no_transform = copy.deepcopy(config)
+    for column in no_transform["columns"]:
+        column.pop("partition_value_transform", None)
+        column.pop("partition_transform_is_monotonic", None)
+    dataset = import_dataset(no_transform, overwrite=True)
+
+    assert dataset.partition_column == "dt_epoch"
+    assert dataset.partition_mapped_column == "event_time"
+    event_time = next(c for c in dataset.columns if c.column_name == "event_time")
+    assert event_time.partition_value_transform is None
+    assert event_time.partition_transform_is_monotonic is False
+
+
+def test_import_command_names_failing_database(
+    mocker: MockerFixture, session: Session
+) -> None:
+    """
+    A recognized database failure is a 400 naming the database file, instead of
+    a generic 500 DatasetImportError.
+    """
+    from sqlalchemy.exc import OperationalError
+
+    from superset.commands.dataset.importers.v1 import ImportDatasetsCommand
+    from superset.commands.importers.v1.errors import ImportAssetError
+    from superset.databases.error_provenance import mark_database_engine_error
+
+    SqlaTable.metadata.create_all(db.session.get_bind())  # pylint: disable=no-member
+    db_config = copy.deepcopy(database_config)
+    db_config["sqlalchemy_uri"] = "postgresql://user@host/db"
+    configs = {
+        "databases/imported_database.yaml": db_config,
+        "datasets/imported_dataset.yaml": copy.deepcopy(dataset_fixture),
+    }
+    error = OperationalError(
+        None,
+        None,
+        Exception('password authentication failed for user "hidden-user"'),
+    )
+    # Raised by the imported connection's engine, which marks its errors.
+    mark_database_engine_error(SimpleNamespace(sqlalchemy_exception=error))
+    mocker.patch(
+        "superset.commands.dataset.importers.v1.import_database",
+        side_effect=error,
+    )
+
+    with pytest.raises(ImportAssetError) as excinfo:
+        ImportDatasetsCommand._import(configs, overwrite=False)
+
+    assert excinfo.value.status == 400
+    assert "databases/imported_database.yaml" in excinfo.value.message
+    assert "credentials" in excinfo.value.message
+    assert "hidden-user" not in excinfo.value.message
+
+
+def test_import_command_unexpected_dataset_failure_has_reference(
+    mocker: MockerFixture, session: Session
+) -> None:
+    """
+    An unexpected dataset failure stays a 500, but names the dataset file and
+    carries a log reference instead of the driver message.
+    """
+    from superset.commands.dataset.importers.v1 import ImportDatasetsCommand
+    from superset.commands.importers.v1.errors import ImportAssetError
+
+    mocker.patch.object(security_manager, "can_access", return_value=True)
+    SqlaTable.metadata.create_all(db.session.get_bind())  # pylint: disable=no-member
+    configs = {
+        "databases/imported_database.yaml": copy.deepcopy(database_config),
+        "datasets/imported_dataset.yaml": copy.deepcopy(dataset_fixture),
+    }
+    mocker.patch(
+        "superset.commands.dataset.importers.v1.import_dataset",
+        side_effect=RuntimeError("internal-secret"),
+    )
+
+    with pytest.raises(ImportAssetError) as excinfo:
+        ImportDatasetsCommand._import(configs, overwrite=False)
+
+    assert excinfo.value.status == 500
+    assert "datasets/imported_dataset.yaml" in excinfo.value.message
+    assert "Reference:" in excinfo.value.message
+    assert "internal-secret" not in excinfo.value.message
+
+
+def test_import_command_metadata_write_failure_stays_500(
+    mocker: MockerFixture, session: Session
+) -> None:
+    """
+    A failure writing the dataset to Superset's metadata storage stays a 500
+    with a reference, instead of a 400 pointing at the destination connection.
+    """
+    from sqlalchemy.exc import OperationalError
+
+    from superset.commands.dataset.importers import v1 as importer
+    from superset.commands.importers.v1.errors import ImportAssetError
+
+    mocker.patch.object(security_manager, "can_access", return_value=True)
+    SqlaTable.metadata.create_all(db.session.get_bind())  # pylint: disable=no-member
+    configs = {
+        "databases/imported_database.yaml": copy.deepcopy(database_config),
+        "datasets/imported_dataset.yaml": copy.deepcopy(dataset_fixture),
+    }
+    mocker.patch("superset.commands.database.importers.v1.utils.add_permissions")
+    import_database = importer.import_database
+    flush = db.session.flush
+
+    def fail_pending_writes(*args: Any, **kwargs: Any) -> None:
+        if db.session.new:
+            raise OperationalError(
+                "INSERT INTO tables",
+                {},
+                Exception("canceling statement due to statement timeout"),
+            )
+        flush(*args, **kwargs)
+
+    def import_database_then_fail_writes(*args: Any, **kwargs: Any) -> Database:
+        # The database is stored first, so the failing write is the dataset's.
+        database = import_database(*args, **kwargs)
+        mocker.patch.object(db.session, "flush", side_effect=fail_pending_writes)
+        return database
+
+    mocker.patch.object(
+        importer, "import_database", side_effect=import_database_then_fail_writes
+    )
+
+    with pytest.raises(ImportAssetError) as excinfo:
+        importer.ImportDatasetsCommand._import(configs, overwrite=False)
+
+    assert isinstance(excinfo.value.__cause__, OperationalError)
+    assert excinfo.value.status == 500
+    assert "datasets/imported_dataset.yaml" in excinfo.value.message
+    assert "An unexpected error occurred" in excinfo.value.message
+    assert "Reference: " in excinfo.value.message
+    assert "connection" not in excinfo.value.message
+
+
+def _snowflake_with_dataset(
+    catalog: str | None, allow_multi_catalog: bool = False
+) -> tuple[Database, SqlaTable]:
+    """A Snowflake connection whose default is ``MY_DB`` and a dataset on it."""
+    SqlaTable.metadata.create_all(db.session.get_bind())  # pylint: disable=no-member
+    database = Database(
+        database_name="my_database",
+        sqlalchemy_uri="snowflake://user:pass@account/my_db/public",
+        extra=json.dumps({"allow_multi_catalog": allow_multi_catalog}),
+    )
+    db.session.add(database)
+    db.session.flush()
+    dataset = SqlaTable(
+        table_name="my_table", schema="PUBLIC", catalog=catalog, database=database
+    )
+    db.session.add(dataset)
+    db.session.flush()
+    return database, dataset
+
+
+def _bundle_config(database: Database, catalog: str, **kwargs: Any) -> dict[str, Any]:
+    return {
+        "table_name": "my_table",
+        "schema": "PUBLIC",
+        "catalog": catalog,
+        "uuid": uuid.uuid4(),
+        "metrics": [],
+        "columns": [],
+        "database_uuid": database.uuid,
+        "database_id": database.id,
+        **kwargs,
+    }
+
+
+@pytest.mark.parametrize("stored_catalog", ["my_db", None])
+def test_import_dataset_reuses_row_under_legacy_catalog_spelling(
+    mocker: MockerFixture, session: Session, stored_catalog: str | None
+) -> None:
+    """
+    A dataset stored under an earlier spelling of the default catalog (or with
+    no catalog) is the one a bundle under a fresh UUID resolves to: the import
+    reuses it instead of creating a duplicate.
+    """
+    mocker.patch.object(security_manager, "can_access", return_value=True)
+    database, existing = _snowflake_with_dataset(stored_catalog)
+
+    sqla_table = import_dataset(_bundle_config(database, "my_db"), overwrite=False)
+
+    assert sqla_table.id == existing.id
+    assert db.session.query(SqlaTable).filter_by(table_name="my_table").count() == 1
+
+
+def test_import_dataset_overwrite_respells_legacy_catalog(
+    mocker: MockerFixture, session: Session
+) -> None:
+    """
+    Overwriting a dataset stored under an earlier spelling of the default
+    catalog updates it in place under the connection's spelling, as an update
+    of the dataset does.
+    """
+    mocker.patch.object(security_manager, "can_access", return_value=True)
+    mocker.patch(
+        "superset.commands.dataset.importers.v1.utils._raise_for_import_binding_access"
+    )
+    database, existing = _snowflake_with_dataset("my_db")
+
+    sqla_table = import_dataset(
+        _bundle_config(database, "my_db", description="updated"), overwrite=True
+    )
+
+    assert sqla_table.id == existing.id
+    assert sqla_table.catalog == "MY_DB"
+    assert sqla_table.description == "updated"
+    assert db.session.query(SqlaTable).filter_by(table_name="my_table").count() == 1
+
+
+def test_import_dataset_refuses_soft_deleted_twin_under_legacy_spelling(
+    mocker: MockerFixture, session: Session
+) -> None:
+    """A soft-deleted dataset under an earlier spelling still blocks a twin."""
+    mocker.patch.object(security_manager, "can_access", return_value=True)
+    database, existing = _snowflake_with_dataset("my_db")
+    existing.deleted_at = datetime.now()
+    db.session.flush()
+
+    with pytest.raises(ImportFailedError, match="soft-deleted"):
+        import_dataset(_bundle_config(database, "MY_DB"), overwrite=False)
+
+
+def test_import_dataset_keeps_legacy_spelling_distinct_with_multi_catalog(
+    mocker: MockerFixture, session: Session
+) -> None:
+    """With multi-catalog enabled another spelling may be a distinct catalog."""
+    mocker.patch.object(security_manager, "can_access", return_value=True)
+    database, existing = _snowflake_with_dataset("my_db", allow_multi_catalog=True)
+
+    sqla_table = import_dataset(_bundle_config(database, "MY_DB"), overwrite=False)
+
+    assert sqla_table.id != existing.id
+    assert sqla_table.catalog == "MY_DB"
+
+
+def test_import_dataset_overwrite_with_legacy_twin(
+    mocker: MockerFixture, session: Session
+) -> None:
+    """
+    Re-importing a ``MY_DB`` dataset over itself is not blocked by a legacy
+    ``my_db`` twin of the same table that predates spelling-aware matching.
+    """
+    mocker.patch.object(security_manager, "can_access", return_value=True)
+    mocker.patch(
+        "superset.commands.dataset.importers.v1.utils._raise_for_import_binding_access"
+    )
+    database, _ = _snowflake_with_dataset("my_db")
+    current = SqlaTable(
+        table_name="my_table", schema="PUBLIC", catalog="MY_DB", database=database
+    )
+    db.session.add(current)
+    db.session.flush()
+
+    sqla_table = import_dataset(
+        _bundle_config(database, "MY_DB", uuid=current.uuid, description="new"),
+        overwrite=True,
+    )
+
+    assert sqla_table.id == current.id
+    assert sqla_table.description == "new"
+
+
+def test_import_identity_lookup_skips_engines_that_do_not_fold(
+    mocker: MockerFixture, session: Session
+) -> None:
+    """
+    A new dataset on an engine without spelling folding does not resolve the
+    default catalog for the alias lookup (which opens a connection on some
+    engines).
+    """
+    from superset.commands.dataset.importers.v1.utils import (
+        find_existing_dataset_by_identity,
+    )
+
+    SqlaTable.metadata.create_all(db.session.get_bind())  # pylint: disable=no-member
+    database = Database(
+        database_name="pg", sqlalchemy_uri="postgresql://user:pass@host/db"
+    )
+    db.session.add(database)
+    db.session.flush()
+    get_default_catalog = mocker.patch.object(Database, "get_default_catalog")
+
+    assert (
+        find_existing_dataset_by_identity(
+            {
+                "database_id": database.id,
+                "catalog": "db",
+                "schema": "public",
+                "table_name": "new_table",
+            }
+        )
+        is None
+    )
+    get_default_catalog.assert_not_called()

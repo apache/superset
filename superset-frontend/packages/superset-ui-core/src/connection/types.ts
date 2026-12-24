@@ -96,6 +96,8 @@ export interface RequestBase {
   headers?: Headers;
   host?: Host;
   ignoreUnauthorized?: boolean;
+  // Lets the request outlive the page, e.g. a cleanup call sent on `pagehide`.
+  keepalive?: boolean;
   mode?: Mode;
   method?: Method;
   jsonPayload?: Payload;

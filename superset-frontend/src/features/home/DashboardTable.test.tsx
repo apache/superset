@@ -18,6 +18,7 @@
  */
 import { mockUserSubjectsBootstrapData } from 'spec/helpers/mockBootstrapData';
 import {
+  fireEvent,
   render,
   screen,
   userEvent,
@@ -33,7 +34,6 @@ import * as hooks from 'src/views/CRUD/hooks';
 import handleResourceExport from 'src/utils/export';
 import DashboardTable from './DashboardTable';
 
-// Mock the export module
 jest.mock('src/utils/export', () => ({
   __esModule: true,
   default: jest.fn(),
@@ -57,7 +57,6 @@ jest.mock('src/views/CRUD/utils', () => ({
     }),
 }));
 
-// Mock the CRUD hooks
 jest.mock('src/views/CRUD/hooks', () => ({
   ...jest.requireActual('src/views/CRUD/hooks'),
   useListViewResource: jest.fn().mockReturnValue({
@@ -321,9 +320,9 @@ test('handles bulk dashboard export with correct ID and shows spinner', async ()
     { store },
   );
 
-  const moreOptionsButton = screen.getAllByRole('img', {
+  const [moreOptionsButton] = screen.getAllByRole('img', {
     name: 'more',
-  })[0];
+  });
   await userEvent.click(moreOptionsButton);
 
   // Wait for dropdown menu to appear
@@ -356,9 +355,11 @@ test('handles bulk dashboard export with correct ID and shows spinner', async ()
 });
 
 test('handles dashboard deletion confirmation', async () => {
+  const onActivityRefresh = jest.fn();
   const props = {
     ...defaultProps,
     mine: mockDashboards,
+    onActivityRefresh,
   };
 
   const refreshDataMock = jest.fn();
@@ -377,6 +378,20 @@ test('handles dashboard deletion confirmation', async () => {
     toggleBulkSelect: jest.fn(),
   }));
 
+  // Defer the delete so the test can observe the state before it resolves.
+  let resolveDelete: () => void = () => {};
+  const mockHandleDashboardDelete =
+    require('src/views/CRUD/utils').handleDashboardDelete;
+  mockHandleDashboardDelete.mockImplementationOnce(
+    (_dashboard: unknown, refreshData: () => void) =>
+      new Promise<void>(resolve => {
+        resolveDelete = () => {
+          refreshData();
+          resolve();
+        };
+      }),
+  );
+
   render(
     <Router history={history}>
       <DashboardTable {...props} />
@@ -384,7 +399,7 @@ test('handles dashboard deletion confirmation', async () => {
     { store },
   );
 
-  const moreOptionsButton = screen.getAllByLabelText('more')[0];
+  const [moreOptionsButton] = screen.getAllByLabelText('more');
   await userEvent.click(moreOptionsButton);
 
   await waitFor(() => {
@@ -394,7 +409,6 @@ test('handles dashboard deletion confirmation', async () => {
   const deleteOption = screen.getByText('Delete');
   await userEvent.click(deleteOption);
 
-  // Verify Delete button is initially disabled
   const confirmDeleteButton = screen.getByTestId('modal-confirm-button');
   expect(confirmDeleteButton).toBeDisabled();
 
@@ -402,13 +416,21 @@ test('handles dashboard deletion confirmation', async () => {
   const deleteInput = screen.getByTestId('delete-modal-input');
   await userEvent.type(deleteInput, 'DELETE');
 
-  // Verify Delete button becomes enabled
   await waitFor(() => {
     expect(confirmDeleteButton).toBeEnabled();
   });
 
   // Click the now-enabled Delete button
   await userEvent.click(confirmDeleteButton);
+
+  await waitFor(() => {
+    expect(mockHandleDashboardDelete).toHaveBeenCalled();
+  });
+  // The delete has not succeeded yet, so nothing may refresh.
+  expect(refreshDataMock).not.toHaveBeenCalled();
+  expect(onActivityRefresh).not.toHaveBeenCalled();
+
+  resolveDelete();
 
   await waitFor(
     () => {
@@ -418,6 +440,7 @@ test('handles dashboard deletion confirmation', async () => {
   );
 
   expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  expect(onActivityRefresh).toHaveBeenCalledTimes(1);
 });
 
 test('passes correct parameters to handleDashboardDelete for Other tab', async () => {
@@ -443,10 +466,12 @@ test('passes correct parameters to handleDashboardDelete for Other tab', async (
     toggleBulkSelect: jest.fn(),
   }));
 
+  const onActivityRefresh = jest.fn();
   const props = {
     ...defaultProps,
     otherTabData: mockDashboards,
     otherTabTitle: 'All',
+    onActivityRefresh,
   };
 
   render(
@@ -512,9 +537,11 @@ test('passes correct parameters to handleDashboardDelete for Other tab', async (
     expect.any(Function),
   );
 
-  const lastCall = mockHandleDashboardDelete.mock.calls[0];
-  const getDataParam = lastCall[6];
+  const [lastCall] = mockHandleDashboardDelete.mock.calls;
+  const [, , , , , , getDataParam] = lastCall;
 
+  // The default mock also invokes refreshData; isolate the getData path.
+  onActivityRefresh.mockClear();
   getDataParam('Other');
   expect(fetchDataMock).toHaveBeenCalledWith({
     filters: [],
@@ -522,6 +549,7 @@ test('passes correct parameters to handleDashboardDelete for Other tab', async (
     pageSize: 5,
     sortBy: [{ desc: true, id: 'changed_on_delta_humanized' }],
   });
+  expect(onActivityRefresh).toHaveBeenCalledTimes(1);
 });
 
 test('with soft delete on, the card delete flow shows the archive dialog', async () => {
@@ -556,7 +584,9 @@ test('with soft delete on, the card delete flow shows the archive dialog', async
 
     const dialog = await screen.findByRole('dialog');
     expect(
-      within(dialog).getByText(`Archive ${mockDashboards[0].dashboard_title}?`),
+      within(dialog).getByText(mockDashboards[0].dashboard_title, {
+        selector: 'bdi',
+      }),
     ).toBeInTheDocument();
     // The body comes from the shared soft-delete copy module; pin its stable
     // prefix rather than the retention-dependent full sentence.
@@ -577,4 +607,60 @@ test('with soft delete on, the card delete flow shows the archive dialog', async
   } finally {
     window.featureFlags = originalFlags;
   }
+});
+
+test('notifies the Home activity feed through both delete refresh paths', async () => {
+  const mockHandleDashboardDelete =
+    require('src/views/CRUD/utils').handleDashboardDelete;
+  mockHandleDashboardDelete.mockClear();
+  const onActivityRefresh = jest.fn();
+
+  jest.spyOn(hooks, 'useListViewResource').mockImplementation(() => ({
+    state: {
+      loading: false,
+      resourceCollection: mockDashboards,
+      resourceCount: mockDashboards.length,
+      bulkSelectEnabled: false,
+      lastFetched: new Date().toISOString(),
+    },
+    setResourceCollection: jest.fn(),
+    hasPerm: jest.fn().mockReturnValue(true),
+    refreshData: jest.fn(),
+    fetchData: jest.fn(),
+    toggleBulkSelect: jest.fn(),
+  }));
+
+  render(
+    <Router history={history}>
+      <DashboardTable
+        {...defaultProps}
+        mine={mockDashboards}
+        onActivityRefresh={onActivityRefresh}
+      />
+    </Router>,
+    { store },
+  );
+
+  await userEvent.click(screen.getAllByLabelText('more')[0]);
+  await userEvent.click(await screen.findByText('Delete'));
+  expect(onActivityRefresh).not.toHaveBeenCalled();
+  // Set the confirmation text in one change event: typing it key by key can
+  // race the modal's autofocus and drop characters.
+  fireEvent.change(screen.getByTestId('delete-modal-input'), {
+    target: { value: 'DELETE' },
+  });
+  const confirmButton = screen.getByTestId('modal-confirm-button');
+  await waitFor(() => expect(confirmButton).toBeEnabled());
+  await userEvent.click(confirmButton);
+
+  // The mocked handleDashboardDelete invokes the refreshData callback, which
+  // stands in for a successful delete on the Mine/Favorite tabs.
+  await waitFor(() => {
+    expect(onActivityRefresh).toHaveBeenCalledTimes(1);
+  });
+
+  // The Other tab refreshes through the getData callback instead.
+  const [[, , , , , , getDataParam]] = mockHandleDashboardDelete.mock.calls;
+  getDataParam('Other');
+  expect(onActivityRefresh).toHaveBeenCalledTimes(2);
 });

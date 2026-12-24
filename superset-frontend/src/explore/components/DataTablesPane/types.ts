@@ -37,6 +37,7 @@ export interface DataTablesPaneProps {
   setForceQuery: SetForceQueryAction;
   canDownload: boolean;
   queriesResponse?: QueryData[] | null;
+  dashboardId?: number;
 }
 
 export interface ResultsPaneProps {
@@ -63,6 +64,7 @@ export interface SamplesPaneProps {
   setForceQuery?: SetForceQueryAction;
   isVisible: boolean;
   canDownload: boolean;
+  dashboardId?: number;
 }
 
 export interface DrillControlsProps {
@@ -78,9 +80,13 @@ export interface TableControlsProps extends DrillControlsProps {
   onInputChange: (input: string) => void;
   filterText?: string;
   columnNames: string[];
+  // Header labels for Copy, in the same order as `columnNames`
+  columnLabels?: string[];
   columnTypes: GenericDataType[];
   isLoading: boolean;
   rowcount: number;
+  // More rows exist past `rowcount`, which is then shown as "N+ rows".
+  rowcountIsLowerBound?: boolean;
   canDownload: boolean;
   rowLimit?: number;
   rowLimitOptions?: { value: number; label: string }[];
@@ -95,6 +101,7 @@ export interface TableControlsProps extends DrillControlsProps {
 
 export interface QueryResultInterface {
   colnames: string[];
+  collabels: string[];
   coltypes: GenericDataType[];
   rowcount: number;
   data: Record<string, any>[][];
@@ -108,6 +115,8 @@ export interface SingleQueryResultPaneProp
   canDownload: boolean;
   // Optional map of column/metric name -> verbose label
   columnDisplayNames?: Record<string, string>;
+  // The response's `label_map`, used to label pivoted multi-metric columns
+  labelMap?: Record<string, string[]>;
   rowLimit?: number;
   rowLimitOptions?: { value: number; label: string }[];
   effectiveRowLimit?: number;

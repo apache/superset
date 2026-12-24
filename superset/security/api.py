@@ -40,6 +40,7 @@ from marshmallow import (
 )
 from sqlalchemy import asc, desc
 from sqlalchemy.orm import selectinload
+from sqlalchemy.sql.elements import ColumnElement
 
 from superset.commands.dashboard.embedded.exceptions import (
     EmbeddedDashboardAccessDeniedError,
@@ -60,9 +61,11 @@ from superset.extensions import db, event_logger
 from superset.security import password_recovery
 from superset.security.guest_token import (
     build_guest_token_audit_payload,
+    GuestTokenIdentityError,
     GuestTokenResourceType,
 )
 from superset.utils.core import get_user_id
+from superset.utils.filters import BaseAllTextFilter
 from superset.views.base_api import (
     BaseSupersetApi,
     BaseSupersetModelRestApi,
@@ -106,6 +109,22 @@ class ResourceSchema(PermissiveSchema):
         return data
 
 
+def validate_rls_clause_not_blank(value: str) -> None:
+    """
+    Reject an empty or whitespace-only RLS clause.
+
+    Each guest RLS rule is wrapped as ``({clause})`` in the query's WHERE
+    clause (see ``get_sqla_row_level_filters``), so a blank clause produces
+    ``WHERE ()`` and the query fails on the database with a syntax error that
+    gives no hint about the guest token. To apply no filter, send ``"rls": []``.
+    """
+    if not value.strip():
+        raise ValidationError(
+            "RLS rule clause must not be empty. To apply no row-level filter, "
+            "omit the rule (send an empty rls list)."
+        )
+
+
 class RlsRuleSchema(Schema):
     """
     Schema for a single row-level security rule attached to a guest token.
@@ -133,7 +152,7 @@ class RlsRuleSchema(Schema):
         unknown = RAISE
 
     dataset = fields.Integer(strict=True, validate=validate.Range(min=1))
-    clause = fields.String(required=True)  # todo other options?
+    clause = fields.String(required=True, validate=validate_rls_clause_not_blank)
 
 
 class GuestTokenCreateSchema(PermissiveSchema):
@@ -209,6 +228,7 @@ class SecurityRestApi(BaseSupersetApi):
     @safe
     @statsd_metrics
     @permission_name("grant_guest_token")
+    @requires_json
     def guest_token(self) -> Response:
         """Get a guest token that can be used for auth in embedded Superset.
         ---
@@ -293,6 +313,8 @@ class SecurityRestApi(BaseSupersetApi):
             return self.response(403, message=error.message)
         except ValidationError as error:
             return self.response_400(message=error.messages)
+        except GuestTokenIdentityError as error:
+            return self.response_400(message=str(error))
 
 
 class RoleRestAPI(BaseSupersetApi):
@@ -450,6 +472,22 @@ class RoleRestAPI(BaseSupersetApi):
             return self.response_500(message="An unexpected error occurred")
 
 
+class UserRegistrationAllTextFilter(BaseAllTextFilter):  # pylint: disable=too-few-public-methods
+    """
+    Global search for pending registrations, on the same columns as the user
+    search. Never ``registration_hash``: see ``UserRegistrationsRestAPI``.
+    """
+
+    arg_name = "user_registration_all_text"
+
+    def get_columns(self) -> list[ColumnElement[Any]]:
+        return [
+            RegisterUser.username,
+            RegisterUser.first_name + " " + RegisterUser.last_name,
+            RegisterUser.email,
+        ]
+
+
 class UserRegistrationsRestAPI(BaseSupersetModelRestApi):
     """
     APIs for listing user registrations (Admin only)
@@ -492,6 +530,7 @@ class UserRegistrationsRestAPI(BaseSupersetModelRestApi):
         "last_name",
         "registration_date",
     ]
+    search_filters = {"username": [UserRegistrationAllTextFilter]}
 
 
 class PasswordRecoveryRequestSchema(Schema):

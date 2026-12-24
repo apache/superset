@@ -25,7 +25,7 @@ validity filter would re-include a chart removed before the queried tx.
 
 This lives in a neutral module — not the activity read-path module
 (``activity/queries.py``) — so the restore write path and the impact rollup
-depend on it here rather than reaching up into the read path (sc-119907).
+depend on it here rather than reaching up into the read path.
 """
 
 from __future__ import annotations
@@ -67,7 +67,7 @@ def chart_attachment_windows_for_dashboard(
     # whose read-path modules (scope.py) import chart_attachment_windows_for_dashboard
     # back from here — a module-top import created a circular import that only
     # surfaced at runtime, when a restore imported this module for the first
-    # time (sc-119907).
+    # time.
     from sqlalchemy_continuum import version_class
 
     from superset.models.dashboard import Dashboard
@@ -100,3 +100,28 @@ def chart_attachment_windows_for_dashboard(
         .all()
     )
     return attachment_windows([(row[0], row[1], row[2]) for row in rows])
+
+
+def dashboard_restore_removal_count(dashboard_id: int, transaction_id: int) -> int:
+    """Count current associations absent at the target, without reading names.
+
+    Use the same attachment windows as restore, not the layout: archived or
+    unplaced members still belong to the dashboard and can be detached.
+    This is advisory; membership may change before the user confirms.
+    """
+    # Defer the model graph until the app has initialized.
+    from superset.models.dashboard import dashboard_slices
+
+    target_ids: set[int] = {
+        chart_id
+        for chart_id, window in chart_attachment_windows_for_dashboard(dashboard_id)
+        if window.contains(transaction_id)
+    }
+    current_ids: set[int] = set(
+        db.session.execute(
+            sa.select(dashboard_slices.c.slice_id).where(
+                dashboard_slices.c.dashboard_id == dashboard_id
+            )
+        ).scalars()
+    )
+    return len(current_ids - target_ids)

@@ -30,8 +30,9 @@ from pydantic import Field, ValidationError
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from superset_core.mcp.decorators import tool, ToolAnnotations
 
+from superset.daos.dashboard import _layout_chart_id
 from superset.dashboards.layout import repair_position
-from superset.extensions import db, event_logger
+from superset.extensions import db, event_logger, security_manager
 from superset.mcp_service.dashboard.constants import (
     generate_id,
     GRID_COLUMN_COUNT,
@@ -45,10 +46,14 @@ from superset.mcp_service.dashboard.schemas import (
     serialize_chart_summary,
     serialize_tag_object,
 )
+from superset.mcp_service.dashboard.tool.governance_utils import (
+    time_range_limits_error,
+)
 from superset.mcp_service.privacy import user_can_view_data_model_metadata
 from superset.mcp_service.system.schemas import serialize_subject_object
 from superset.mcp_service.utils.response_utils import humanize_timestamp
 from superset.mcp_service.utils.url_utils import get_superset_base_url
+from superset.time_range_limits.telemetry import limit_path
 from superset.utils import json
 
 logger = logging.getLogger(__name__)
@@ -117,7 +122,6 @@ def _create_dashboard_layout(chart_objects: List[Any]) -> Dict[str, Any]:
                 "type": "COLUMN",
             }
 
-        # Create row containing the columns
         layout[row_id] = {
             "children": column_keys,
             "id": row_id,
@@ -126,7 +130,6 @@ def _create_dashboard_layout(chart_objects: List[Any]) -> Dict[str, Any]:
             "type": "ROW",
         }
 
-    # Add GRID container
     layout["GRID_ID"] = {
         "children": row_ids,
         "id": "GRID_ID",
@@ -134,14 +137,12 @@ def _create_dashboard_layout(chart_objects: List[Any]) -> Dict[str, Any]:
         "type": "GRID",
     }
 
-    # Add root layout container
     layout["ROOT_ID"] = {
         "children": ["GRID_ID"],
         "id": "ROOT_ID",
         "type": "ROOT",
     }
 
-    # Add dashboard version
     layout["DASHBOARD_VERSION_KEY"] = "v2"
 
     return layout
@@ -197,6 +198,7 @@ def _generate_title_from_charts(chart_objects: List[Any]) -> str:
         openWorldHint=False,
     ),
 )
+@limit_path("mcp")
 def generate_dashboard(  # noqa: C901
     request: Annotated[
         GenerateDashboardRequest,
@@ -219,6 +221,7 @@ def generate_dashboard(  # noqa: C901
     - To add a chart to an EXISTING dashboard, use add_chart_to_existing_dashboard.
       Never use this tool as a fallback when add_chart_to_existing_dashboard fails.
     - All charts must exist and be accessible to current user
+    - Omitted, empty, or whitespace-only titles are generated from chart names.
     - Layout: by default, charts are arranged in an auto-generated 2-column
       grid. When ``position_json`` is supplied, that explicit layout is used
       instead and the auto-generated grid is skipped — use this to compose
@@ -262,13 +265,19 @@ def generate_dashboard(  # noqa: C901
                     ),
                 )
 
-            # Validate dataset access for each chart.
+            # Validate dataset access as well as chart visibility.
             # check_chart_data_access is the centralized data-level
             # permission check that complements the class-level RBAC
             # enforced by mcp_auth_hook.
             from superset.mcp_service.auth import check_chart_data_access
 
             for chart in chart_objects:
+                if not security_manager.can_access_chart(chart):
+                    return GenerateDashboardResponse(
+                        dashboard=None,
+                        dashboard_url=None,
+                        error=f"You don't have permission to access chart {chart.id}.",
+                    )
                 validation = check_chart_data_access(chart)
                 if not validation.is_valid:
                     return GenerateDashboardResponse(
@@ -279,7 +288,6 @@ def generate_dashboard(  # noqa: C901
                         ),
                     )
 
-        # Create dashboard layout with chart objects.
         # If the caller provided an explicit position_json, use its
         # children/meta as given; otherwise auto-generate a packed-grid
         # layout from the chart ids (which already carries correct parents).
@@ -291,6 +299,20 @@ def generate_dashboard(  # noqa: C901
                 # sees the same tree the frontend would after hydration.
                 # See superset.dashboards.filter_scope.get_chart_ids_in_scope.
                 layout = rebuild_parent_chains(repair_position(request.position_json))
+                # Match the DAO's ID coercion and scan all nodes, including
+                # detached ones that a later dashboard save could link.
+                chart_id: int | None
+                layout_chart_ids: set[int] = {
+                    chart_id
+                    for node in layout.values()
+                    if (chart_id := _layout_chart_id(node)) is not None
+                }
+                if layout_chart_ids - set(request.chart_ids):
+                    return GenerateDashboardResponse(
+                        dashboard=None,
+                        dashboard_url=None,
+                        error="Every layout chart must be included in chart_ids.",
+                    )
             else:
                 layout = _create_dashboard_layout(chart_objects)
 
@@ -337,6 +359,14 @@ def generate_dashboard(  # noqa: C901
                 "chart_configuration": {},
             }
             if request.json_metadata_overrides:
+                if limits_error := time_range_limits_error(
+                    request.json_metadata_overrides, None
+                ):
+                    return GenerateDashboardResponse(
+                        dashboard=None,
+                        dashboard_url=None,
+                        error=limits_error[1],
+                    )
                 json_metadata_dict.update(request.json_metadata_overrides)
             json_metadata = json.dumps(json_metadata_dict)
 
@@ -363,8 +393,6 @@ def generate_dashboard(  # noqa: C901
                 # before the tool function runs), so the User object
                 # is bound to a dead/different scoped session.
                 # Querying fresh avoids all cross-session errors.
-                from superset.extensions import security_manager
-
                 current_user = (
                     db.session.query(security_manager.user_model)
                     .filter_by(id=g.user.id)
@@ -417,8 +445,7 @@ def generate_dashboard(  # noqa: C901
                 # scans both the Postgres constraint name
                 # (``dashboards_slug_key``) and the SQLite phrasing
                 # (``UNIQUE constraint failed: dashboards.slug``).
-                err_text = str(db_err).lower()
-                if request.slug and "slug" in err_text:
+                if request.slug and "slug" in str(db_err).lower():
                     return GenerateDashboardResponse(
                         dashboard=None,
                         dashboard_url=None,
@@ -463,13 +490,8 @@ def generate_dashboard(  # noqa: C901
             f"{get_superset_base_url()}/dashboard/{dashboard.slug or dashboard.id}/"
         )
 
-        # Re-fetch with eager-loaded relationships for serialization.
-        # The preceding commit may invalidate the session in multi-tenant
-        # environments, causing "Can't reconnect until invalid transaction
-        # is rolled back".  Wrap the DAO re-fetch in try/except; on failure,
-        # return a minimal response using only scalar attributes that are
-        # already loaded — relationship fields (editors, tags, slices) would
-        # trigger lazy-loading on the same dead session.
+        # Return scalar fields if the re-fetch fails with a database error.
+        # See docs/decisions/mcp-post-commit-responses.md.
         from superset.daos.dashboard import DashboardDAO
 
         try:

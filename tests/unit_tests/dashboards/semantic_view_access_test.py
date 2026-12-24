@@ -15,7 +15,7 @@
 # specific language governing permissions and limitations
 # under the License.
 
-"""SC-111233 regression tests: semantic-view charts in dashboard authorization.
+"""Regression tests: semantic-view charts in dashboard authorization.
 
 The dashboard object gate and the dashboard list filter both resolved chart
 datasources through table-pinned relationships, with two opposite failures for
@@ -36,10 +36,11 @@ from __future__ import annotations
 import uuid as uuid_lib
 from contextlib import contextmanager, ExitStack
 from types import SimpleNamespace
-from typing import cast, Iterator, TYPE_CHECKING
+from typing import Any, cast, Iterator, TYPE_CHECKING
 from unittest.mock import MagicMock, patch
 
 import pytest
+from pytest_mock import MockerFixture
 from sqlalchemy import event
 from sqlalchemy.engine import Connection, Engine, ExecutionContext
 from sqlalchemy.orm.session import Session
@@ -501,6 +502,18 @@ def _gate_patches(sm, *, granted_perms: set[str]) -> Iterator[None]:
             sm, "get_datasource_access_error_object", return_value=MagicMock()
         ),
         patch.object(sm, "get_chart_access_error_object", return_value=MagicMock()),
+        patch(
+            "superset.models.dashboard.security_manager.can_view_all_published_dashboards",
+            return_value=False,
+        ),
+        patch(
+            "superset.models.dashboard.security_manager.can_view_all_dashboards",
+            return_value=False,
+        ),
+        patch(
+            "superset.models.dashboard.security_manager.can_view_all_charts",
+            return_value=False,
+        ),
     )
     with ExitStack() as stack:
         for patcher in patches:
@@ -511,7 +524,7 @@ def _gate_patches(sm, *, granted_perms: set[str]) -> Iterator[None]:
 def test_gate_denies_semantic_dashboard_without_grant(
     access_fixtures: SimpleNamespace, app_context: None
 ) -> None:
-    """SC-111233 fail-open case: a scoped user with no DAR grant must be
+    """Fail-open case: a scoped user with no DAR grant must be
     denied a semantic-view-only dashboard instead of getting its shell."""
     # pylint: disable=import-outside-toplevel
     from superset.exceptions import SupersetSecurityException
@@ -536,7 +549,7 @@ def test_gate_allows_semantic_dashboard_for_entitled_user(
 def test_gate_allows_semantic_dashboard_for_layer_grant(
     access_fixtures: SimpleNamespace, app_context: None
 ) -> None:
-    """sc-119501: a datasource_access grant on the PARENT LAYER (not the
+    """A datasource_access grant on the PARENT LAYER (not the
     view) admits the user to the dashboard, matching the data path's
     layer-perm fallback in SemanticView.raise_for_access."""
     sm = _gate_sm()
@@ -547,7 +560,7 @@ def test_gate_allows_semantic_dashboard_for_layer_grant(
 def test_gate_allows_semantic_chart_for_layer_grant(
     access_fixtures: SimpleNamespace, app_context: None
 ) -> None:
-    """sc-119501: the standalone chart gate honors the layer grant too."""
+    """The standalone chart gate honors the layer grant too."""
     sm = _gate_sm()
     with _gate_patches(sm, granted_perms={access_fixtures.layer_perm}):
         sm.raise_for_access(chart=access_fixtures.semantic_slice)
@@ -623,7 +636,7 @@ def test_gate_still_allows_empty_dashboard(
 
     Chart-less dashboards can still carry markdown content, and published
     is the signal that content is meant to be shared; the fixture is
-    published, so this pins the fallback's allow half (sc-120032)."""
+    published, so this pins the fallback's allow half."""
     sm = _gate_sm()
     with _gate_patches(sm, granted_perms=set()):
         sm.raise_for_access(dashboard=access_fixtures.empty_dashboard)
@@ -632,7 +645,7 @@ def test_gate_still_allows_empty_dashboard(
 def test_gate_denies_unpublished_empty_dashboard(
     access_fixtures: SimpleNamespace, app_context: None
 ) -> None:
-    """sc-120032: an UNPUBLISHED chart-less dashboard is editor-only.
+    """An UNPUBLISHED chart-less dashboard is editor-only.
 
     Previously any authenticated user could read it by URL even though it
     appeared in no list (the list filter's fallback was already
@@ -670,7 +683,7 @@ def test_gate_allows_published_table_dashboard_for_entitled_user(
 def test_gate_denies_unpublished_dashboard_despite_datasource_grant(
     access_fixtures: SimpleNamespace, app_context: None
 ) -> None:
-    """sc-120031: an unpublished no-viewers dashboard denies datasource holders.
+    """An unpublished no-viewers dashboard denies datasource holders.
 
     With viewers empty, a datasource-entitled non-editor used to be
     admitted to an UNPUBLISHED dashboard through the fallback — so
@@ -738,7 +751,7 @@ def test_gate_denies_dashboard_with_datasource_less_chart(
 def test_gate_allows_semantic_chart_for_entitled_user(
     access_fixtures: SimpleNamespace, app_context: None
 ) -> None:
-    """SC-111233 fail-closed sibling: standalone chart access must work for a
+    """Fail-closed sibling: standalone chart access must work for a
     user holding the semantic view's grant (chart.datasource is None here)."""
     sm = _gate_sm()
     with _gate_patches(sm, granted_perms={VIEW_PERM}):
@@ -832,6 +845,8 @@ def _apply_list_filter(
     sm = MagicMock()
     sm.is_admin.return_value = False
     sm.can_access_all_datasources.return_value = False
+    sm.can_view_all_published_dashboards.return_value = False
+    sm.can_view_all_dashboards.return_value = False
     sm.get_accessible_databases.return_value = accessible_databases
     sm.user_view_menu_names.side_effect = lambda perm: view_menus[perm]
 
@@ -852,14 +867,14 @@ def _apply_list_filter(
 def test_list_filter_shows_semantic_dashboard_to_entitled_user(
     access_fixtures: SimpleNamespace, app_context: None
 ) -> None:
-    """SC-111233 fail-closed case: a user with the semantic view's grant must
+    """Fail-closed case: a user with the semantic view's grant must
     see the semantic-view-only dashboard in the list (the inner SqlaTable
     join used to drop it). Uses the NON-colliding view (id 2, no table with
     that id) so the assertion discriminates: under the old unconstrained
     join this dashboard had no SqlaTable row to survive through at all.
 
-    The chart-less "empty" dashboard is always included in the fallback
-    (sc-120032): it has no dataset to check access against, so it survives
+    The chart-less "empty" dashboard is always included in the fallback:
+    it has no dataset to check access against, so it survives
     regardless of which grants the user holds."""
     titles = _apply_list_filter(datasource_perms={VIEW2_PERM}, accessible_databases=[])
     assert titles == {"semantic nocollide", "empty"}
@@ -877,7 +892,7 @@ def test_list_filter_entitled_visibility_survives_id_collision(
 def test_list_filter_layer_grant_lists_all_layer_dashboards(
     access_fixtures: SimpleNamespace, app_context: None
 ) -> None:
-    """sc-119501: a layer-level grant surfaces every dashboard built on the
+    """A layer-level grant surfaces every dashboard built on the
     layer's views — both semantic dashboards here share one parent layer."""
     titles = _apply_list_filter(
         datasource_perms={access_fixtures.layer_perm}, accessible_databases=[]
@@ -889,7 +904,7 @@ def test_list_filter_hides_everything_without_grants(
     access_fixtures: SimpleNamespace, app_context: None
 ) -> None:
     """No grants: no dashboards from the dataset-access fallback, except the
-    chart-less "empty" dashboard (sc-120032), which has no dataset to check
+    chart-less "empty" dashboard, which has no dataset to check
     access against and so is unaffected by the grant set."""
     titles = _apply_list_filter(datasource_perms=set(), accessible_databases=[])
     assert titles == {"empty"}
@@ -899,7 +914,7 @@ def test_list_filter_table_grant_matches_only_regular_dashboard(
     access_fixtures: SimpleNamespace, app_context: None
 ) -> None:
     """A table grant lists the regular dashboard and not the semantic one,
-    plus the always-visible chart-less "empty" dashboard (sc-120032)."""
+    plus the always-visible chart-less "empty" dashboard."""
     titles = _apply_list_filter(datasource_perms={TABLE_PERM}, accessible_databases=[])
     assert titles == {"regular", "empty"}
 
@@ -911,7 +926,7 @@ def test_list_filter_database_grant_does_not_leak_colliding_semantic_dashboard(
     numeric id 1. Database-level access to that table's database must list
     only the regular dashboard — the type-less join used to bind the
     semantic-view chart to the colliding table and leak its dashboard. The
-    chart-less "empty" dashboard is always included (sc-120032)."""
+    chart-less "empty" dashboard is always included."""
     titles = _apply_list_filter(datasource_perms=set(), accessible_databases=[10])
     assert titles == {"regular", "empty"}
 
@@ -919,7 +934,7 @@ def test_list_filter_database_grant_does_not_leak_colliding_semantic_dashboard(
 def test_list_filter_hides_dashboard_with_only_soft_deleted_charts(
     access_fixtures: SimpleNamespace, app_context: None
 ) -> None:
-    """sc-120032 regression (soft-delete edge case flagged in review): a
+    """Regression (soft-delete edge case flagged in review): a
     dashboard whose only chart has been soft-deleted must be treated the
     same as a genuinely chart-less one -- listed via the fallback's
     ``Slice.id.is_(None)`` arm, matching the outer join's own exclusion of
@@ -957,7 +972,7 @@ def test_list_filter_hides_dashboard_with_only_soft_deleted_charts(
 
 
 # ---------------------------------------------------------------------------
-# Drill membership: Dashboard.has_member_datasource (SC-119500 / FR-005)
+# Drill membership: Dashboard.has_member_datasource
 # ---------------------------------------------------------------------------
 
 
@@ -1010,7 +1025,7 @@ def test_membership_rejects_colliding_non_member_view(
 def test_drill_via_dashboard_access_recognizes_semantic_member(
     access_fixtures: SimpleNamespace, app_context: None
 ) -> None:
-    """SC-119500 / FR-005: an embedded guest with dashboard access can pass
+    """An embedded guest with dashboard access can pass
     the drill membership check for a member semantic view. Capability gating
     (``supports_drill_to_detail``) is separate and still denies semantic
     views today; this pins the membership primitive for the day a provider
@@ -1070,7 +1085,7 @@ def test_has_drill_access_rejects_colliding_non_member(
 
 
 # ---------------------------------------------------------------------------
-# Embedded-guest datasets allowlist (SC-119500 / FR-006)
+# Embedded-guest datasets allowlist
 # ---------------------------------------------------------------------------
 
 
@@ -1137,3 +1152,141 @@ def test_guest_allowlist_allows_table_member_chart(
         ),
     ):
         sm.raise_for_access(chart=access_fixtures.table_slice)
+
+
+# -- Exclusion-hook placement --
+#
+# Placement is the behaviour: the exclusion must survive the ``is_admin()``
+# short-circuit and must not reach an embedded guest. Neither is visible to a
+# test that calls ``apply_extra_access_exclusions`` directly.
+
+
+def _dashboard_exclusion_hook(excluded_id: int) -> Any:
+    from sqlalchemy import select
+
+    from superset.models.dashboard import Dashboard
+
+    return lambda _uid: select(Dashboard.id).where(Dashboard.id == excluded_id)
+
+
+def test_dashboard_list_filter_exclusion_survives_admin(
+    app_context: None,
+    mocker: MockerFixture,
+) -> None:
+    """An admin is exactly the principal the role paths stop narrowing."""
+    from flask import current_app
+
+    from superset.dashboards.filters import DashboardAccessFilter
+    from superset.extensions import db, security_manager
+    from superset.models.dashboard import Dashboard
+
+    withheld = Dashboard(dashboard_title="withheld from admin", published=True)
+    kept = Dashboard(dashboard_title="kept for admin", published=True)
+    db.session.add_all([withheld, kept])
+    db.session.flush()
+
+    mocker.patch.object(security_manager, "is_admin", return_value=True)
+    mocker.patch(
+        "superset.dashboards.filters.guest_embedded_dashboard_filter",
+        return_value=None,
+    )
+    mocker.patch("superset.utils.core.get_user_id", return_value=1)
+    mocker.patch.dict(
+        current_app.config,
+        {
+            "EXTRA_ACCESS_QUERY_EXCLUSIONS": {
+                "dashboards": _dashboard_exclusion_hook(withheld.id)
+            }
+        },
+    )
+
+    flt = DashboardAccessFilter.__new__(DashboardAccessFilter)
+    titles = {
+        dash.dashboard_title for dash in flt.apply(db.session.query(Dashboard), None)
+    }
+
+    assert "withheld from admin" not in titles
+    assert "kept for admin" in titles
+
+
+def test_dashboard_list_filter_exclusion_skipped_for_embedded_guest(
+    app_context: None,
+    mocker: MockerFixture,
+) -> None:
+    """A guest token already scopes its holder to its own dashboards."""
+    from flask import current_app
+
+    from superset.dashboards.filters import DashboardAccessFilter
+    from superset.extensions import db, security_manager
+    from superset.models.dashboard import Dashboard
+
+    in_token = Dashboard(dashboard_title="in the guest token", published=True)
+    db.session.add(in_token)
+    db.session.flush()
+
+    mocker.patch.object(security_manager, "is_admin", return_value=False)
+    mocker.patch(
+        "superset.dashboards.filters.guest_embedded_dashboard_filter",
+        return_value=Dashboard.id.in_([in_token.id]),
+    )
+    mocker.patch("superset.utils.core.get_user_id", return_value=1)
+    # The hook would withhold the very dashboard the token grants.
+    mocker.patch.dict(
+        current_app.config,
+        {
+            "EXTRA_ACCESS_QUERY_EXCLUSIONS": {
+                "dashboards": _dashboard_exclusion_hook(in_token.id)
+            }
+        },
+    )
+
+    flt = DashboardAccessFilter.__new__(DashboardAccessFilter)
+    titles = {
+        dash.dashboard_title for dash in flt.apply(db.session.query(Dashboard), None)
+    }
+
+    assert "in the guest token" in titles
+
+
+def test_dashboard_lookup_by_uuid_honours_the_exclusion(
+    app_context: None,
+    mocker: MockerFixture,
+) -> None:
+    """Withheld means withheld whichever identifier names the dashboard.
+
+    The uuid branch of ``get_by_id_or_slug`` skips ``base_filter``, so without
+    an explicit check the same dashboard was absent by id and readable by uuid.
+    """
+    from flask import current_app
+
+    from superset.commands.dashboard.exceptions import DashboardNotFoundError
+    from superset.daos.dashboard import DashboardDAO
+    from superset.extensions import db, security_manager
+    from superset.models.dashboard import Dashboard
+
+    withheld = Dashboard(dashboard_title="withheld by uuid too", published=True)
+    db.session.add(withheld)
+    db.session.flush()
+
+    mocker.patch.object(security_manager, "is_admin", return_value=True)
+    mocker.patch(
+        "superset.dashboards.filters.guest_embedded_dashboard_filter",
+        return_value=None,
+    )
+    mocker.patch("superset.utils.core.get_user_id", return_value=1)
+    mocker.patch.dict(
+        current_app.config,
+        {
+            "EXTRA_ACCESS_QUERY_EXCLUSIONS": {
+                "dashboards": _dashboard_exclusion_hook(withheld.id)
+            }
+        },
+    )
+
+    # By id: withheld through the base filter.
+    with pytest.raises(DashboardNotFoundError):
+        DashboardDAO.get_by_id_or_slug(str(withheld.id))
+
+    # By uuid: the branch that skips the base filter must agree.
+    with pytest.raises(DashboardNotFoundError):
+        DashboardDAO.get_by_id_or_slug(str(withheld.uuid))

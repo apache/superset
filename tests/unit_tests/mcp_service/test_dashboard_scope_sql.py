@@ -163,6 +163,30 @@ def test_aggregate_is_computed_over_filtered_rows(
     assert run(warehouse, scoped(database, sql)) == [(30,)]
 
 
+def test_not_equals_keeps_null_rows_like_the_dataset_path(
+    database: Any, warehouse: sa.engine.Engine
+) -> None:
+    """``client != 'A'`` excludes only A: B (300) and the NULL client (1000) stay."""
+    not_a = DashboardConstraints(
+        ({"col": "client", "op": "!=", "val": "A"},), None, None
+    )
+    assert run(
+        warehouse, scoped(database, "SELECT SUM(amount) FROM orders", not_a)
+    ) == [(1300,)]
+
+
+def test_not_equals_null_operand_stays_is_not_null(
+    database: Any, warehouse: sa.engine.Engine
+) -> None:
+    """A NULL operand still means IS NOT NULL: the NULL client row is excluded."""
+    not_null = DashboardConstraints(
+        ({"col": "client", "op": "!=", "val": None},), None, None
+    )
+    assert run(
+        warehouse, scoped(database, "SELECT SUM(amount) FROM orders", not_null)
+    ) == [(330,)]
+
+
 @pytest.mark.parametrize(
     "sql",
     [
@@ -336,6 +360,57 @@ def test_null_aware_in_list_matches_the_dataset_path(
     assert run(
         warehouse, scoped(database, "SELECT SUM(amount) FROM orders", with_null)
     ) == [(1030,)]
+
+
+@pytest.mark.parametrize(
+    "op,values,expected_total",
+    [
+        # NOT IN without NULL excludes only the listed values and keeps NULL rows
+        ("NOT IN", ["A"], 1300),
+        ("NOT IN", ["A", "B"], 1000),
+        # NOT IN with NULL excludes the NULL rows too
+        ("NOT IN", ["A", None], 300),
+        ("NOT IN", [None], 330),
+        # IN is unchanged
+        ("IN", ["A"], 30),
+        ("IN", ["A", None], 1030),
+    ],
+)
+def test_in_list_null_handling(
+    database: Any,
+    warehouse: sa.engine.Engine,
+    op: str,
+    values: list[Any],
+    expected_total: int,
+) -> None:
+    constraints = DashboardConstraints(
+        ({"col": "client", "op": op, "val": values},), None, None
+    )
+    assert run(
+        warehouse, scoped(database, "SELECT SUM(amount) FROM orders", constraints)
+    ) == [(expected_total,)]
+
+
+def test_not_in_null_check_uses_the_engine_spec_hook() -> None:
+    """
+    The NULL check that keeps NULL rows for ``NOT IN`` goes through the engine
+    spec, so KQL gets ``isnull(col)`` rather than a SQL-style ``IS NULL``.
+    """
+    from superset.db_engine_specs.base import BaseEngineSpec
+    from superset.db_engine_specs.kusto import KustoKqlEngineSpec
+    from superset.mcp_service.dashboard_scope_sql import _in_list_clause
+    from superset.utils.core import FilterOperator
+
+    def render(spec: Any) -> str:
+        clause = _in_list_clause(
+            sa.column("client"), FilterOperator.NOT_IN, ["A"], "client", spec
+        )
+        return str(clause.compile(compile_kwargs={"literal_binds": True}))
+
+    assert "client IS NULL" in render(BaseEngineSpec)
+    kql = render(KustoKqlEngineSpec)
+    assert "isnull(client)" in kql
+    assert "IS NULL" not in kql
 
 
 def test_time_range_is_applied_to_the_resolved_datetime_column(
@@ -544,7 +619,7 @@ def test_qualified_calls_never_match_a_builtin_name() -> None:
 
 
 def test_predicate_form_engines_are_refused(database: Any) -> None:
-    """The predicate form misses parenthesised reads such as ``FROM (orders)``."""
+    """Dashboard filters are only applied with the sub-query form."""
     from superset.sql.parse import RLSMethod
 
     with (
@@ -672,3 +747,91 @@ async def test_execute_sql_runs_only_the_scoped_statement(
                 )
     (sql,) = executed
     assert run(warehouse, sql) == [(30,)]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "resolver", ["get_default_catalog", "resolve_query_default_schema"]
+)
+async def test_scoped_sql_default_resolution_failure_hides_driver_text(
+    database: Any, resolver: str
+) -> None:
+    """A scoped tool refusal must not wrap warehouse errors in trusted text."""
+    from superset.models.core import Database
+
+    error = sa.exc.OperationalError(
+        "SELECT private_column FROM private_table",
+        {"private_parameter": "private_value"},
+        Exception('could not connect to server at "warehouse.internal" port 5432'),
+    )
+    payload = scope_payload({"11": {"filters": [CLIENT_A]}})
+    with (
+        scope_header(encode(payload)),
+        dashboard([11]),
+        patch(
+            "superset.mcp_service.auth.get_user_from_request",
+            return_value=Mock(id=1, username="admin"),
+        ),
+        patch("superset.security_manager.raise_for_access"),
+        patch.object(Database, resolver, side_effect=error),
+        patch(
+            "superset.mcp_service.dashboard_scope_sql.log_tool_exception"
+        ) as log_error,
+        patch.object(Database, "execute") as execute,
+    ):
+        async with Client(mcp) as client:
+            with pytest.raises(ToolError) as raised:
+                await client.call_tool(
+                    "execute_sql",
+                    {
+                        "request": {
+                            "database_id": database.id,
+                            "sql": "SELECT * FROM orders",
+                        }
+                    },
+                )
+    text = str(raised.value)
+    assert "the query's default schema could not be resolved." in text
+    for private_text in (
+        "warehouse.internal",
+        "5432",
+        "private_column",
+        "private_parameter",
+        "private_value",
+    ):
+        assert private_text not in text
+    execute.assert_not_called()
+    log_error.assert_called_once_with("Failed to resolve query default schema", error)
+
+
+@pytest.mark.parametrize(
+    ("native_type", "expects_cast"),
+    [("TIME", True), ("TIME WITH TIME ZONE", True), ("UUID", True), ("TEXT", False)],
+)
+@pytest.mark.parametrize("op", ["LIKE", "ILIKE"])
+def test_like_filter_casts_like_the_dataset_path(
+    native_type: str, expects_cast: bool, op: str
+) -> None:
+    """
+    LIKE/ILIKE casts the column to a string whenever the dataset path does:
+    TIME and native UUID columns report a STRING generic type, but PostgreSQL
+    rejects LIKE/ILIKE against them without a cast.
+    """
+    from sqlalchemy.sql.elements import Cast
+    from sqlalchemy.sql.visitors import iterate
+
+    from superset.connectors.sqla.models import SqlaTable, TableColumn
+    from superset.mcp_service.dashboard_scope_sql import _filter_clause
+    from superset.models.core import Database
+
+    column = TableColumn(column_name="opens_at", type=native_type)
+    dataset = SqlaTable(
+        table_name="t",
+        database=Database(database_name="pg", sqlalchemy_uri="postgresql://"),
+        columns=[column],
+    )
+    clause = _filter_clause(
+        dataset, column, {"col": "opens_at", "op": op, "val": "09:%"}
+    )
+    has_cast = any(isinstance(node, Cast) for node in iterate(clause))
+    assert has_cast is expects_cast, str(clause)

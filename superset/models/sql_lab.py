@@ -22,7 +22,8 @@ import logging
 import re
 from collections.abc import Hashable
 from datetime import datetime
-from typing import Any, cast, Optional, TYPE_CHECKING
+from functools import cache
+from typing import Any, Callable, cast, Optional, TYPE_CHECKING
 
 import sqlalchemy as sqla
 from flask import current_app as app
@@ -53,12 +54,15 @@ from superset_core.queries.models import (
 )
 
 from superset import security_manager
+from superset.db_engine_specs.base import reuse_discovered_default_schema
+from superset.errors import ErrorLevel, SupersetError, SupersetErrorType
 from superset.exceptions import (
     SupersetException,
     SupersetParseError,
     SupersetSecurityException,
 )
 from superset.explorables.base import TimeGrainDict
+from superset.explorables.capabilities import ExplorableCapabilities, sql_capabilities
 from superset.jinja_context import BaseTemplateProcessor, get_template_processor
 from superset.models.helpers import (
     AuditMixinNullable,
@@ -78,15 +82,21 @@ from superset.utils import json
 from superset.utils.core import (
     GenericDataType,
     get_column_name,
+    get_user_id,
     LongText,
     MediumText,
     QueryStatus,
     user_label,
 )
+from superset.utils.dates import naive_utcnow
 
 if TYPE_CHECKING:
+    from sqlalchemy.engine.base import Connection
+    from sqlalchemy.orm.mapper import Mapper
+
     from superset.connectors.sqla.models import TableColumn
     from superset.db_engine_specs import BaseEngineSpec
+    from superset.utils.rls import RLSSchema
 
 
 logger = logging.getLogger(__name__)
@@ -177,8 +187,17 @@ class Query(
     tracking_url_raw = Column(Text, name="tracking_url")
 
     changed_on = Column(
-        DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=True
+        DateTime, default=naive_utcnow, onupdate=naive_utcnow, nullable=True
     )
+
+    @property
+    def explorable_capabilities(self) -> ExplorableCapabilities:
+        """Describe SQL operations, not saved metrics or compatibility discovery."""
+        return sql_capabilities(
+            samples=self.supports_samples,
+            # Query omits the attribute; subclasses that set it keep their value.
+            drill_to_detail=getattr(self, "supports_drill_to_detail", True),
+        )
 
     @hybrid_property
     def duration(self) -> Optional[float]:
@@ -210,8 +229,8 @@ class Query(
 
     __table_args__ = (sqla.Index("ti_user_id_changed_on", user_id, changed_on),)
 
-    def get_template_processor(self, **kwargs: Any) -> BaseTemplateProcessor:
-        return get_template_processor(query=self, database=self.database, **kwargs)
+    def get_template_processor(self, /, **kwargs: Any) -> BaseTemplateProcessor:
+        return get_template_processor(self.database, None, self, **kwargs)
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -327,10 +346,48 @@ class Query(
         set, keeping the table set aligned with execution even though the
         original ``template_params`` are not persisted on the query record.
 
+        This is the per-table authorization shared by every caller, including
+        the Explore ``datasource_type=query`` endpoints (column values,
+        expression validation, datasource metadata), so a query-backed chart
+        shared with another user keeps working. Result retrieval adds an
+        owner scope on top via :meth:`raise_for_results_access`.
+
         :raises SupersetSecurityException: If the user cannot access the resource
         """
 
         security_manager.raise_for_access(query=self, force_dataset_match=True)
+
+    def raise_for_results_access(self) -> None:
+        """
+        Raise an exception if the user cannot retrieve this query's results.
+
+        Beyond the per-table dataset and database checks in
+        :meth:`raise_for_access`, retrieving a query's stored results is scoped
+        to the user who ran the query, consistent with the visibility filter
+        that ``QueryFilter`` applies to the query list and detail endpoints
+        (``superset/queries/filters.py``): a user without the
+        ``all_query_access`` permission only reaches their own queries. The
+        result-retrieval commands look a ``Query`` up by a caller-supplied
+        ``client_id`` / ``results_key``, so this owner scope is applied there
+        rather than in :meth:`raise_for_access`, keeping the Explore
+        ``datasource_type=query`` endpoints (which authorize by table access)
+        usable for shared query-backed charts.
+
+        :raises SupersetSecurityException: If the user cannot access the resource
+        """
+
+        if self.user_id != get_user_id() and not (
+            security_manager.can_access_all_queries()
+        ):
+            raise SupersetSecurityException(
+                SupersetError(
+                    error_type=SupersetErrorType.QUERY_SECURITY_ACCESS_ERROR,
+                    message=__("Cannot access the query"),
+                    level=ErrorLevel.ERROR,
+                )
+            )
+
+        self.raise_for_access()
 
     @property
     def db_engine_spec(
@@ -390,6 +447,7 @@ class Query(
     def default_endpoint(self) -> str:
         return ""
 
+    @reuse_discovered_default_schema()
     def get_extra_cache_keys(self, query_obj: QueryObjectDict) -> list[Hashable]:
         """
         Include the RLS predicates that apply to this ad-hoc query's
@@ -406,18 +464,40 @@ class Query(
         """
         if not self.sql:
             return []
-        from superset.utils.rls import (  # pylint: disable=import-outside-toplevel
-            collect_rls_predicates_for_sql,
+        resolve_catalog = cache(self.database.get_default_catalog)
+        resolve_schema = cache(self._get_rls_schema)
+        predicates = self.get_inner_rls_cache_key(
+            resolve_catalog=resolve_catalog, resolve_schema=resolve_schema
         )
-
-        default_schema = self.database.get_default_schema(self.catalog)
-        return list(
-            collect_rls_predicates_for_sql(
-                self.sql,
-                self.database,
-                self.catalog,
-                self.schema or default_schema or "",
+        predicates.extend(
+            self._get_query_rls_cache_keys(
+                query_obj,
+                resolve_catalog=resolve_catalog,
+                resolve_schema=resolve_schema,
             )
+        )
+        return list(dict.fromkeys(predicates))
+
+    def get_inner_rls_cache_key(
+        self,
+        *,
+        resolve_catalog: Callable[[], str | None] | None = None,
+        resolve_schema: Callable[[], "RLSSchema"] | None = None,
+    ) -> list[str]:
+        """Key query-backed caches on the RLS execution injects into inner tables."""
+        from superset.utils.rls import collect_rls_predicates_for_sql
+
+        if not self.sql:
+            return []
+        return collect_rls_predicates_for_sql(
+            self.sql,
+            self.database,
+            self.catalog,
+            self.schema,
+            # Match ``get_from_clause``: a Query has no outer RLS application.
+            include_global_guest_rls=True,
+            resolve_catalog=resolve_catalog,
+            resolve_schema=resolve_schema or self._get_rls_schema,
         )
 
     def get_time_grains(self) -> list[TimeGrainDict]:
@@ -498,10 +578,22 @@ class Query(
         has_timegrain = col.get("columnType") == "BASE_AXIS" and time_grain
         is_dttm = False
         pdf = None
+        sqla_type: Optional[sqla.types.TypeEngine] = None
 
         if col_in_metadata := self.get_column(sql_expression):
             is_dttm = col_in_metadata.is_temporal
             pdf = col_in_metadata.python_date_format
+            # A TIME result column reports a STRING generic type, but engines
+            # such as PostgreSQL reject LIKE/ILIKE on it without a string cast.
+            # Carrying the TIME type on the expression lets the filter loop
+            # apply that cast; other types keep an untyped column.
+            spec = (
+                self.db_engine_spec.get_column_spec(col_in_metadata.type)
+                if col_in_metadata.type
+                else None
+            )
+            if spec and isinstance(spec.sqla_type, sqla.types.Time):
+                sqla_type = spec.sqla_type
 
         expression = self._process_sql_expression(
             sql_expression,
@@ -511,7 +603,7 @@ class Query(
                 template_processor,
             ),
         )
-        sqla_column = literal_column(expression)
+        sqla_column = literal_column(expression, type_=sqla_type)
 
         if is_dttm and has_timegrain:
             sqla_column = self.db_engine_spec.get_timestamp_expr(
@@ -603,6 +695,87 @@ class SavedQuery(
         }
 
     @property
+    def type(self) -> str:
+        """Datasource type discriminator, mirroring ``Query.type``."""
+        return "saved_query"
+
+    @property
+    def name(self) -> str:
+        """
+        Expose ``label`` as ``name`` so callers that treat a ``SavedQuery`` as
+        a generic datasource (e.g. chart create/update commands) can rely on
+        a uniform ``name`` attribute across all datasource types.
+
+        ``label`` is a nullable column, so fall back to an id-based name
+        rather than returning ``None`` from a property typed as ``str``.
+        """
+        return self.label or f"Saved query {self.id}"
+
+    @property
+    def schema_perm(self) -> Optional[str]:
+        """
+        Schema-level permission string, mirroring ``Query.schema_perm``.
+
+        Required so that ``SecurityManager.raise_for_access(datasource=...)``
+        and the ``Slice`` ``before_insert``/``before_update`` listener (which
+        copies ``perm``/``catalog_perm``/``schema_perm`` onto the chart) can
+        treat a ``SavedQuery`` like any other datasource instead of raising
+        ``AttributeError``.
+
+        ``catalog`` is nullable, same as on ``Query``: a saved query against a
+        database that has a default catalog can leave it unset, so fall back
+        to ``self.database.get_default_catalog()`` the same way
+        ``Query.schema_perm`` does -- otherwise this builds a ``[db].[schema]``
+        permission string that never matches the ``[db].[catalog].[schema]``
+        grant a schema-authorized user actually holds.
+        """
+        if not self.database:
+            return None
+        return security_manager.get_schema_perm(
+            self.database.database_name,
+            self.catalog or self.database.get_default_catalog(),
+            self.schema,
+        )
+
+    @property
+    def catalog_perm(self) -> Optional[str]:
+        """Catalog-level permission string; see ``schema_perm`` above."""
+        if not self.database:
+            return None
+        return security_manager.get_catalog_perm(
+            self.database.database_name,
+            self.catalog or self.database.get_default_catalog(),
+        )
+
+    @property
+    def perm(self) -> str:
+        """Object-level permission string; see ``schema_perm`` above."""
+        return f"[{self.database.database_name}].[{self.name}](id:{self.id})"
+
+    @property
+    def data(self) -> ExplorableData:
+        """
+        Minimal explorable payload.
+
+        ``SecurityManager`` builds access-denied error messages (and a few
+        dashboard-RBAC lookups) off ``datasource.data["id"]``/``["name"]``
+        for *every* datasource type it can be asked to authorize, not just
+        ones that are actually explorable; without this a denied saved-query
+        chart request fails with ``AttributeError`` instead of the intended
+        403.
+        """
+        result: ExplorableData = {
+            "id": self.id,
+            "name": self.name,
+            "type": "saved_query",
+            "schema": self.schema,
+            "catalog": self.catalog,
+        }
+        if self.database:
+            result["database"] = {"id": self.db_id, "backend": self.database.backend}
+        return result
+
+    @property
     def pop_tab_link(self) -> Markup:
         return Markup(
             f"""
@@ -634,6 +807,41 @@ class SavedQuery(
     @renders("changed_on")
     def last_run_delta_humanized(self) -> str:
         return self._last_run_delta_humanized
+
+    def load_database(self) -> None:
+        """Reload ``self.database`` from ``db_id`` if it's out of sync.
+
+        Mirrors ``SqlaTable.load_database``: needed in ``before_update``
+        because ``db_id`` may have just changed in-memory while the
+        ``database`` relationship still points at the previously loaded row.
+        """
+        # pylint: disable=import-outside-toplevel
+        from superset.models.core import Database
+
+        if self.db_id and (not self.database or self.database.id != self.db_id):
+            session = sqla.inspect(self).session  # pylint: disable=disallowed-name
+            self.database = session.query(Database).filter_by(id=self.db_id).one()
+
+    @staticmethod
+    def before_update(
+        mapper: "Mapper",
+        connection: "Connection",
+        target: "SavedQuery",
+    ) -> None:
+        target.load_database()
+        security_manager.saved_query_before_update(mapper, connection, target)
+
+    @staticmethod
+    def after_delete(
+        mapper: "Mapper",
+        connection: "Connection",
+        target: "SavedQuery",
+    ) -> None:
+        security_manager.saved_query_after_delete(mapper, connection, target)
+
+
+sqla.event.listen(SavedQuery, "before_update", SavedQuery.before_update)
+sqla.event.listen(SavedQuery, "after_delete", SavedQuery.after_delete)
 
 
 class TabState(AuditMixinNullable, ExtraJSONMixin, Model):

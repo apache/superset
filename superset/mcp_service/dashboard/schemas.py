@@ -73,6 +73,7 @@ from datetime import datetime, timezone
 from typing import Annotated, Any, cast, Dict, List, Literal, TYPE_CHECKING
 
 from pydantic import (
+    AfterValidator,
     AliasChoices,
     BaseModel,
     BeforeValidator,
@@ -81,9 +82,26 @@ from pydantic import (
     field_validator,
     model_serializer,
     model_validator,
+    PrivateAttr,
+    SerializerFunctionWrapHandler,
+    StrictBool,
+    StrictFloat,
+    StrictInt,
+    StrictStr,
 )
 from pydantic.json_schema import SkipJsonSchema
+from pydantic_core import PydanticCustomError
 
+from superset.dashboards.tab_url_names import (
+    build_active_tabs_param,
+    build_tab_url,
+    get_tab_tree,
+    get_tab_url_paths,
+    is_valid_tab_url_name,
+    resolve_active_tabs,
+    TAB_PATH_SEPARATOR,
+    TAB_TYPE,
+)
 from superset.semantic_layers.access import is_semantic_layers_enabled
 
 if TYPE_CHECKING:
@@ -99,6 +117,7 @@ from superset.mcp_service.chart.schemas import (
     BigNumberHeadline,
     resolve_chart_datasource_id,
     resolve_chart_datasource_name,
+    UnknownFieldCheckMixin,
 )
 from superset.mcp_service.common.cache_schemas import (
     CreatedByMeMixin,
@@ -109,13 +128,21 @@ from superset.mcp_service.common.pagination_schemas import (
     PaginatedListRequest,
     PaginatedResponse,
 )
-from superset.mcp_service.common.time_range_validation import validate_time_range
+from superset.mcp_service.common.time_range_validation import (
+    EXPLICIT_RANGE_EXAMPLE,
+    validate_time_range,
+)
+from superset.mcp_service.common.version_schemas import (
+    ListVersionsRequestFields,
+    RestoreVersionRequestFields,
+)
 from superset.mcp_service.dashboard.constants import (
     GRID_COLUMN_COUNT,
     GRID_DEFAULT_CHART_WIDTH,
     GRID_MAX_ROW_UNITS,
     GRID_MIN_ROW_UNITS,
 )
+from superset.mcp_service.dashboard.layout_placement import grid_units
 from superset.mcp_service.privacy import (
     filter_user_directory_fields,
     strip_user_directory_fields_from_schema,
@@ -135,7 +162,10 @@ from superset.mcp_service.utils.sanitization import (
     sanitize_user_input,
     sanitize_user_input_with_changes,
 )
-from superset.mcp_service.utils.schema_utils import OmittedMeansUnchanged
+from superset.mcp_service.utils.schema_utils import (
+    field_validation_error,
+    OmittedMeansUnchanged,
+)
 from superset.mcp_service.utils.serialization import JsonSafeRows, OptionalRowCount
 from superset.mcp_service.utils.url_utils import get_superset_base_url
 from superset.utils.core import DatasourceType
@@ -205,12 +235,26 @@ class DashboardFilter(ColumnOperator):
 
 
 class ListDashboardsRequest(
+    UnknownFieldCheckMixin,
     EditedByMeMixin,
     CreatedByMeMixin,
     MetadataCacheControl,
     PaginatedListRequest[DashboardFilter],
 ):
     """Request schema for list_dashboards with clear, unambiguous types."""
+
+    edited_by_me: bool = Field(
+        default=False,
+        description=(
+            "Only dashboards where the current user is a direct USER editor "
+            "(the dashboard ownership representation). Does not include access "
+            "inherited from roles or groups. Use this for dashboards I own. "
+            "Combining with created_by_me returns creator OR owner, not both."
+        ),
+    )
+
+    # Never silently discard a misspelled scope filter (e.g. owned_by_me).
+    model_config = ConfigDict(extra="forbid")
 
     order_column: Annotated[
         str | None,
@@ -241,13 +285,13 @@ class ListDashboardsRequest(
         Field(
             default=None,
             description=(
-                "Surface soft-deleted (trashed) dashboards: 'only' returns "
-                "just trashed dashboards, 'include' returns live and trashed "
-                "together. Omit for live dashboards only (default). Trashed "
-                "rows carry a non-null deleted_at and are limited to "
-                "dashboards the caller can edit (admins see all); some "
-                "restorable dashboards may be missing. Requires the "
-                "SOFT_DELETE feature flag to have produced trashed rows."
+                "Find soft-deleted dashboards in Recently archived (trash). "
+                "Use 'only' for archived dashboards or 'include' for live and "
+                "archived dashboards. Omit for live dashboards only (default). "
+                "Archived rows have a non-null deleted_at and are limited to "
+                "dashboards the caller can edit (admins see all). Some restorable "
+                "dashboards may be missing. Only dashboards deleted with SOFT_DELETE "
+                "enabled can appear in trash."
             ),
         ),
     ]
@@ -286,6 +330,164 @@ DEFAULT_GET_DASHBOARD_INFO_COLUMNS: List[str] = [
 ]
 
 
+def _validate_filter_value_text(value: str) -> str:
+    """Reject unpaired surrogates that cannot be represented in the UTF-8 response."""
+    try:
+        value.encode("utf-8")
+    except UnicodeEncodeError as ex:
+        raise ValueError("Filter discovery strings must be valid UTF-8") from ex
+    return value
+
+
+FilterValueText = Annotated[StrictStr, AfterValidator(_validate_filter_value_text)]
+
+
+def _validate_filter_value_scalar(value: object) -> object:
+    """Reject non-JSON scalars without coercing their type or content."""
+    if value is not None and type(value) not in (str, int, float, bool):
+        raise ValueError("Filter values must be JSON scalars")
+    if isinstance(value, float) and not math.isfinite(value):
+        raise ValueError("Filter values must be finite")
+    return value
+
+
+FilterValueScalar = Annotated[
+    FilterValueText | StrictBool | StrictInt | StrictFloat | None,
+    BeforeValidator(_validate_filter_value_scalar),
+]
+
+
+def _omit_mode_default(schema: dict[str, Any]) -> None:
+    """Advertise a presence-sensitive mode without a default to materialize."""
+    schema.pop("default", None)
+
+
+def _omit_mode_default_and_null(schema: dict[str, Any]) -> None:
+    """Advertise a non-null presence-sensitive string without a default."""
+    _omit_mode_default(schema)
+    branches = [b for b in schema.pop("anyOf", []) if b.get("type") != "null"]
+    if len(branches) == 1:
+        schema.update(branches[0])
+
+
+class FilterValueRequest(BaseModel):
+    """One bounded dropdown listing, literal search, or exact typed probe."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    filter_id: FilterValueText = Field(
+        min_length=1, description="Configured native filter ID"
+    )
+    limit: StrictInt = Field(default=25, ge=1, le=100)
+    # Mode is chosen by presence, so neither field advertises a default that a
+    # client could fill in and turn a listing into a search or a null probe.
+    search: FilterValueText | None = Field(
+        default=None, max_length=200, json_schema_extra=_omit_mode_default_and_null
+    )
+    exact_value: FilterValueScalar = Field(
+        default=None, json_schema_extra=_omit_mode_default
+    )
+
+    @model_validator(mode="after")
+    def _validate_mode(self) -> "FilterValueRequest":
+        """Distinguish an explicit null probe from an absent probe."""
+        if "search" in self.model_fields_set:
+            if self.search is None:
+                raise ValueError("search must be a string")
+            if "exact_value" in self.model_fields_set:
+                raise ValueError("search and exact_value are mutually exclusive")
+        return self
+
+    @model_serializer(mode="wrap")
+    def _preserve_mode_presence(self, serializer: Any) -> dict[str, Any]:
+        """Keep round trips from turning list requests into exact-null probes."""
+        data = serializer(self)
+        for field in ("search", "exact_value"):
+            if field not in self.model_fields_set:
+                data.pop(field, None)
+        return data
+
+
+class ProposedFilterValues(BaseModel):
+    """Read-only select-ancestor override, validated before use."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    filter_id: FilterValueText = Field(min_length=1)
+    values: list[FilterValueScalar] = Field(max_length=20)
+
+
+FilterValueReason = Literal[
+    "row_limit",
+    "query_budget",
+    "scheduling_budget",
+    "response_limit",
+    "permission_denied",
+    "state_missing",
+    "state_invalid",
+    "parent_unresolved",
+    "proposal_invalid",
+    "unsupported_filter",
+    "unsupported_target",
+    "unsupported_search",
+    "query_not_executed",
+    "query_failed",
+    "invalid_scalar",
+]
+
+
+class NativeFilterAvailableValues(BaseModel):
+    """Exact dropdown scalars and the limits of their completeness claim."""
+
+    status: Literal[
+        "complete", "truncated", "unavailable", "unsupported", "not_requested"
+    ]
+    values: list[FilterValueScalar] = Field(default_factory=list)
+    query_mode: Literal["list", "contains", "exact"] = "list"
+    search: str | None = None
+    exact_value: FilterValueScalar = None
+    reason: FilterValueReason | None = None
+    scope: Literal["filter_selection"] = "filter_selection"
+
+    @model_validator(mode="after")
+    def _validate_status(self) -> "NativeFilterAvailableValues":
+        """Prevent empty failures from masquerading as complete results."""
+        if self.status in ("complete", "not_requested"):
+            if self.reason is not None:
+                raise ValueError("Complete/not_requested results have no reason")
+        elif self.reason is None:
+            raise ValueError("Incomplete results require a reason")
+        if (
+            self.status in ("unavailable", "unsupported", "not_requested")
+            and self.values
+        ):
+            raise ValueError("Unavailable results cannot contain values")
+        if self.query_mode == "exact" and "exact_value" not in self.model_fields_set:
+            raise ValueError("Exact results must echo exact_value")
+        return self
+
+    @model_serializer(mode="wrap")
+    def _omit_nonexact_echo(self, serializer: Any) -> dict[str, Any]:
+        """Only exact probes include an exact_value echo, including null."""
+        data = serializer(self)
+        if self.query_mode != "exact":
+            data.pop("exact_value", None)
+        return data
+
+
+class FilterValueDiscovery(BaseModel):
+    """Pagination of definitions and successful read-only parent previews."""
+
+    scope: Literal["filter_selection"] = "filter_selection"
+    total_filter_count: int = Field(ge=0)
+    offset: int | None = None
+    next_offset: int | None = None
+    validated_proposed_filter_values: list[ProposedFilterValues] = Field(
+        default_factory=list
+    )
+    query_count: int = Field(default=0, ge=0, le=20)
+
+
 class GetDashboardInfoRequest(MetadataCacheControl):
     """Request schema for dashboard identifiers and shared permalink URLs.
 
@@ -293,6 +495,24 @@ class GetDashboardInfoRequest(MetadataCacheControl):
     """
 
     model_config = ConfigDict(populate_by_name=True)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _validate_discovery_identifiers(cls, value: Any) -> Any:
+        """Do not hide conflicting identifier aliases on a choice request."""
+        if isinstance(value, dict) and value.get("include_filter_values") is True:
+            identifiers = [
+                value[name]
+                for name in ("identifier", "id", "dashboard_id")
+                if name in value
+            ]
+            if any(isinstance(identifier, bool) for identifier in identifiers):
+                raise ValueError(
+                    "identifier must be a dashboard ID, UUID, slug, or permalink"
+                )
+            if len({str(identifier) for identifier in identifiers}) > 1:
+                raise ValueError("Conflicting dashboard identifier aliases")
+        return value
 
     identifier: Annotated[
         int | str | None,
@@ -313,6 +533,16 @@ class GetDashboardInfoRequest(MetadataCacheControl):
             "'/superset/dashboard/p/<key>/'. Resolves the dashboard and returns "
             "the shared active-tab and filter context; no identifier is required."
         ),
+        # Discovery treats an explicit null as invalid state, so a filled-in
+        # default must not be able to supply one.
+        json_schema_extra=_omit_mode_default,
+    )
+    tab: str | None = Field(
+        default=None,
+        description=(
+            "Tab ID, URL name path (e.g. regions/emea), or exact title; "
+            "returns tab_url."
+        ),
     )
     filter_state: dict[str, Any] | None = Field(
         default=None,
@@ -326,8 +556,37 @@ class GetDashboardInfoRequest(MetadataCacheControl):
             "Restricted users receive native_filter_values (names, types, values, "
             "labels, exclusion flags), not raw dataMask/column targets. "
             "native_filter_values_incomplete flags unsupported filters/chart state "
-            "that cannot be summarized safely."
+            "that cannot be summarized safely. Choice discovery requires dataMask."
         ),
+        json_schema_extra=_omit_mode_default,
+    )
+    include_filter_values: StrictBool = Field(
+        default=False,
+        description=(
+            "Discover dropdown choices for changing selections, not analytical results."
+        ),
+    )
+    # Discovery controls are presence-sensitive, so the schema advertises no
+    # defaults a client could fill in and have rejected without opt-in.
+    filter_value_requests: list[FilterValueRequest] | None = Field(
+        default=None,
+        min_length=1,
+        max_length=20,
+        description="Unique IDs; literal search or strict exact_value, including null.",
+        json_schema_extra=_omit_mode_default_and_null,
+    )
+    filter_values_offset: StrictInt = Field(
+        default=0,
+        ge=0,
+        description="Page 20 filter definitions; incompatible with explicit IDs.",
+        json_schema_extra=_omit_mode_default,
+    )
+    proposed_filter_values: list[ProposedFilterValues] | None = Field(
+        default=None,
+        min_length=1,
+        max_length=20,
+        description="Read-only select-ancestor preview; never changes live selections.",
+        json_schema_extra=_omit_mode_default_and_null,
     )
     select_columns: Annotated[
         List[str],
@@ -358,6 +617,51 @@ class GetDashboardInfoRequest(MetadataCacheControl):
         return parsed if parsed else list(DEFAULT_GET_DASHBOARD_INFO_COLUMNS)
 
     @model_validator(mode="after")
+    def _validate_discovery_controls(self) -> "GetDashboardInfoRequest":
+        """Require opt-in and reject ambiguous pagination or duplicate IDs."""
+        controls = {
+            "filter_value_requests",
+            "filter_values_offset",
+            "proposed_filter_values",
+        }
+        supplied = self.model_fields_set & controls
+        if supplied and not self.include_filter_values:
+            raise ValueError("Discovery controls require include_filter_values=true")
+        if (
+            self.filter_value_requests is not None
+            and "filter_values_offset" in supplied
+        ):
+            raise ValueError(
+                "filter_values_offset cannot accompany filter_value_requests"
+            )
+        for field in ("filter_value_requests", "proposed_filter_values"):
+            items = getattr(self, field)
+            if field in supplied and items is None:
+                raise ValueError(f"{field} must be a nonempty list")
+            if items is not None and len({item.filter_id for item in items}) != len(
+                items
+            ):
+                raise ValueError(f"{field} contains duplicate filter IDs")
+        return self
+
+    @model_serializer(mode="wrap")
+    def _preserve_discovery_presence(self, serializer: Any) -> dict[str, Any]:
+        """Preserve optional-control presence when clients serialize a request."""
+        data = serializer(self)
+        for field in (
+            "filter_value_requests",
+            "filter_values_offset",
+            "proposed_filter_values",
+        ):
+            if field not in self.model_fields_set:
+                data.pop(field, None)
+        if self.include_filter_values:
+            for field in ("filter_state", "permalink_key"):
+                if field not in self.model_fields_set:
+                    data.pop(field, None)
+        return data
+
+    @model_validator(mode="after")
     def _require_identifier_or_permalink(self) -> "GetDashboardInfoRequest":
         identifier_is_blank = self.identifier is None or (
             isinstance(self.identifier, str) and not self.identifier.strip()
@@ -378,29 +682,38 @@ class GetDashboardLayoutRequest(BaseModel):
         Field(
             default=None,
             description=(
-                "Dashboard ID, UUID, slug, or permalink key/URL (/dashboard/p/<key>/). "
-                "Omit with permalink_key."
+                "Dashboard ID/UUID/slug or permalink; optional with permalink_key."
             ),
         ),
     ]
     permalink_key: str | None = Field(
         default=None,
+        description=("Shared permalink key."),
+    )
+    include_components: bool = Field(
+        default=False,
         description=(
-            "Permalink key; resolves dashboard and preserves shared "
-            "active-tab/filter state."
+            "Include component coordinates and text previews; ignored with tabs_only."
         ),
+    )
+    components_limit: int = Field(
+        default=100,
+        ge=1,
+        le=100,
+        description="Component page size; only used with include_components=true.",
+    )
+    components_offset: int = Field(
+        default=0,
+        ge=0,
+        description="Component offset in scope; ignored with tabs_only.",
     )
     tabs_only: bool = Field(
         default=False,
-        description=(
-            "Tab tree only (ID, name, parent, depth, chart_count), in tab_tree."
-        ),
+        description=("Only tab_tree (no placements)."),
     )
     tab: str | None = Field(
         default=None,
-        description=(
-            "Tab subtree by ID or exact title (case-sensitive); IDs win over titles."
-        ),
+        description=("Tab subtree: ID, then URL name path (a/b), then exact title."),
     )
     untabbed_only: bool = Field(
         default=False,
@@ -470,6 +783,27 @@ class NativeFilterSummary(BaseModel):
         default_factory=list,
         description="Filter targets (column name and dataset ID)",
     )
+    cascade_parent_ids: List[str] = Field(
+        default_factory=list,
+        description=(
+            "IDs of the direct parent filters that narrow this filter's "
+            "choices (its dependencies). Empty when the filter is independent."
+        ),
+    )
+
+
+class NativeFilterValueSummary(NativeFilterSummary):
+    """Native filter metadata with optional authorized dropdown choices."""
+
+    available_values: NativeFilterAvailableValues | None = None
+
+    @model_serializer(mode="wrap")
+    def _omit_unrequested_choices(self, serializer: Any) -> dict[str, Any]:
+        """Keep metadata-only native filter summaries backward compatible."""
+        data = serializer(self)
+        if self.available_values is None:
+            data.pop("available_values", None)
+        return data
 
 
 class DashboardChartSummary(BaseModel):
@@ -537,6 +871,9 @@ class DashboardInfo(BaseModel):
         ),
     )
     url: str | None = None
+    tab_url: str | None = Field(
+        None, description="Dashboard URL opening on the requested or shared tab"
+    )
     created_on_humanized: str | None = None
     changed_on_humanized: str | None = None
     chart_count: int = 0
@@ -616,11 +953,40 @@ class DashboardInfo(BaseModel):
         ),
     )
 
+    # Raw position_json kept for tab lookups; never serialized.
+    _position_json: str | None = PrivateAttr(default=None)
+
     model_config = ConfigDict(
         from_attributes=True,
         ser_json_timedelta="iso8601",
         json_schema_extra=strip_user_directory_fields_from_schema,
     )
+
+    def find_tab_ids(self, selector: str) -> list[str]:
+        """Return the IDs of the tabs matching a tab selector."""
+        return find_tab_ids(_parse_position_json(self._position_json), selector)
+
+    def tab_url_for(self, tab_id: str) -> str | None:
+        """Return the dashboard URL opening on the given tab."""
+        position = _parse_position_json(self._position_json)
+        path = get_tab_url_paths(position).get(tab_id) if position else None
+        return build_tab_url(self.url, path) if self.url and path else None
+
+    def active_tabs_url(self, active_tabs: list[str]) -> str | None:
+        """Return the dashboard URL opening on the given active tab IDs.
+
+        The IDs are resolved the way the browser resolves a permalink's, so a
+        lone nested tab ID also opens the tabs enclosing it.
+        """
+        position = _parse_position_json(self._position_json)
+        param = (
+            build_active_tabs_param(
+                position, resolve_active_tabs(position, active_tabs).tab_ids
+            )
+            if position
+            else None
+        )
+        return build_tab_url(self.url, param) if self.url and param else None
 
     @model_serializer(mode="wrap")
     def _filter_fields_by_context(self, serializer: Any, info: Any) -> Dict[str, Any]:
@@ -639,6 +1005,25 @@ class DashboardInfo(BaseModel):
                 # Filter to only requested fields
                 return {k: v for k, v in data.items() if k in select_columns}
 
+        return data
+
+
+class DashboardInfoWithFilterValues(DashboardInfo):
+    """Dashboard information and optional native filter choices."""
+
+    # These response-only summaries narrow the base model's mutable-list element type.
+    native_filters: list[NativeFilterValueSummary] = Field(  # type: ignore[assignment, unused-ignore]
+        default_factory=list,
+        description=DashboardInfo.model_fields["native_filters"].description,
+    )
+    filter_value_discovery: FilterValueDiscovery | None = None
+
+    @model_serializer(mode="wrap")
+    def _filter_fields_by_context(self, serializer: Any, info: Any) -> dict[str, Any]:
+        """Keep metadata-only responses compatible while advertising opt-in fields."""
+        data = super()._filter_fields_by_context(serializer, info)
+        if self.filter_value_discovery is None:
+            data.pop("filter_value_discovery", None)
         return data
 
 
@@ -713,9 +1098,10 @@ class AddChartToDashboardResponse(DashboardMutationErrorFields):
         default=False,
         description=(
             "True when the operation failed because the current user does not "
-            "have edit rights on the target dashboard. When True, inform the "
-            "user and ask if they would like a new dashboard created instead. "
-            "Do NOT silently create a new dashboard — always confirm first."
+            "have edit rights on the target dashboard or access to the chart. "
+            "Do not retry or create another dashboard to bypass denied chart "
+            "access. For a dashboard-edit denial, ask the user before creating "
+            "a new dashboard; chart access must still be checked."
         ),
     )
 
@@ -772,7 +1158,8 @@ class GenerateDashboardRequest(BaseModel):
     dashboard_title: str | None = Field(
         None,
         description=(
-            "Dashboard title; if omitted, generated descriptively from chart names."
+            "Dashboard title; if omitted, empty, or whitespace-only, generated "
+            "descriptively from chart names."
         ),
         validation_alias=AliasChoices("dashboard_title", "title", "name"),
     )
@@ -859,18 +1246,27 @@ class GenerateDashboardRequest(BaseModel):
                 break
         else:
             raw = None
-        if not isinstance(raw, str) or not raw.strip():
-            return data
-        sanitized, was_modified = sanitize_user_input_with_changes(
-            raw, "Dashboard title", max_length=500, allow_empty=True
-        )
-        if was_modified and not sanitized:
-            raise ValueError(
-                "dashboard_title contained only disallowed content "
-                "(HTML/script/URL schemes) and was removed entirely by "
-                "sanitization. Provide a dashboard_title with plain text, "
-                "or omit it to auto-generate one from chart names."
+        with field_validation_error("dashboard_title"):
+            if isinstance(raw, (bytes, bytearray)):
+                raw = raw.decode()
+            if not isinstance(raw, str):
+                return data
+            if not raw.strip():
+                data[key] = None
+                return data
+            sanitized, was_modified = sanitize_user_input_with_changes(
+                raw, "Dashboard title", max_length=500, allow_empty=True
             )
+            if isinstance(sanitized, str):
+                sanitized = sanitized.strip()
+            if was_modified and not sanitized:
+                raise ValueError(
+                    "dashboard_title contained only disallowed content "
+                    "(HTML/script/URL schemes) and was removed entirely by "
+                    "sanitization. Provide a dashboard_title with plain text, "
+                    "or omit it to auto-generate one from chart names."
+                )
+        data[key] = sanitized
         if was_modified:
             data["sanitization_warnings"].append(
                 "dashboard_title was modified during sanitization to "
@@ -881,19 +1277,9 @@ class GenerateDashboardRequest(BaseModel):
 
     @field_validator("dashboard_title")
     @classmethod
-    def sanitize_dashboard_title(cls, v: str | None) -> str | None:
-        """Sanitize dashboard title to prevent XSS.
-
-        Preserves an explicit empty string (caller-provided ``""``) rather
-        than collapsing it to ``None``, since the tool treats ``None`` as
-        "auto-generate a title from charts" but an explicit empty string
-        as an intentional blank title.
-        """
-        if v is None or v == "":
-            return v
-        return sanitize_user_input(
-            v, "Dashboard title", max_length=500, allow_empty=True
-        )
+    def normalize_blank_dashboard_title(cls, v: str | None) -> str | None:
+        """Use the auto-title fallback for blanks; sanitize nonblank titles above."""
+        return v if v and v.strip() else None
 
 
 class UpdateDashboardRequest(OmittedMeansUnchanged):
@@ -905,7 +1291,7 @@ class UpdateDashboardRequest(OmittedMeansUnchanged):
     the REST API) without a full re-create.
     """
 
-    model_config = ConfigDict(populate_by_name=True)
+    model_config = ConfigDict(populate_by_name=True, loc_by_alias=False)
 
     identifier: int | str = Field(
         ...,
@@ -1023,17 +1409,27 @@ class UpdateDashboardRequest(OmittedMeansUnchanged):
                 break
         else:
             raw = None
-        if not isinstance(raw, str) or not raw.strip():
-            return data
-        sanitized, was_modified = sanitize_user_input_with_changes(
-            raw, "Dashboard title", max_length=500, allow_empty=True
-        )
-        if was_modified and not sanitized:
-            raise ValueError(
-                "dashboard_title contained only disallowed content "
-                "(HTML/script/URL schemes) and was removed entirely by "
-                "sanitization. Provide a dashboard_title with plain text."
+        with field_validation_error("dashboard_title"):
+            if isinstance(raw, (bytes, bytearray)):
+                raw = raw.decode()
+            if not isinstance(raw, str):
+                return data
+            if not raw.strip():
+                raise PydanticCustomError(
+                    "empty_text", "dashboard_title cannot be empty"
+                )
+            sanitized, was_modified = sanitize_user_input_with_changes(
+                raw, "Dashboard title", max_length=500, allow_empty=True
             )
+            if isinstance(sanitized, str):
+                sanitized = sanitized.strip()
+            if was_modified and not sanitized:
+                raise ValueError(
+                    "dashboard_title contained only disallowed content "
+                    "(HTML/script/URL schemes) and was removed entirely by "
+                    "sanitization. Provide a dashboard_title with plain text."
+                )
+        data[key] = sanitized
         if was_modified:
             data["sanitization_warnings"].append(
                 "dashboard_title was modified during sanitization to "
@@ -1044,17 +1440,17 @@ class UpdateDashboardRequest(OmittedMeansUnchanged):
 
     @field_validator("dashboard_title")
     @classmethod
-    def sanitize_dashboard_title(cls, v: str | None) -> str | None:
-        """Sanitize dashboard title to prevent XSS."""
-        if v is None or v == "":
+    def normalize_blank_dashboard_title(cls, v: str | None) -> str | None:
+        """Reject blank updates; nonblank titles are sanitized above."""
+        if v is None:
             return v
-        return sanitize_user_input(
-            v, "Dashboard title", max_length=500, allow_empty=True
-        )
+        if not v.strip():
+            raise PydanticCustomError("empty_text", "dashboard_title cannot be empty")
+        return v
 
-    @field_validator("slug")
+    @field_validator("slug", mode="before")
     @classmethod
-    def normalize_slug(cls, v: str | None) -> str | None:
+    def normalize_slug(cls, v: object) -> object:
         """Normalize the slug to match the REST DashboardPutSchema contract.
 
         Mirrors ``BaseDashboardSchema.post_load``: strip, replace spaces with
@@ -1065,7 +1461,9 @@ class UpdateDashboardRequest(OmittedMeansUnchanged):
         REST schema behavior. Raises ``ValueError`` when a non-whitespace input
         normalizes to empty (e.g. ``"!!!"``), preventing accidental slug clearing.
         """
-        if not v:
+        if isinstance(v, (bytes, bytearray)):
+            v = v.decode()
+        if not isinstance(v, str) or not v:
             return v
         stripped = v.strip()
         if not stripped:
@@ -1359,11 +1757,15 @@ class ManageDashboardCertificationRequest(BaseModel):
             raise ValueError("identifier must be an integer ID, UUID, or slug string")
         return value
 
-    @field_validator("certified_by")
+    @field_validator("certified_by", mode="before")
     @classmethod
-    def sanitize_certified_by(cls, v: str | None) -> str | None:
+    def sanitize_certified_by(cls, v: object) -> object:
         """Sanitize certified_by to prevent XSS; it renders as a UI badge."""
-        if v is None or v == "":
+        if isinstance(v, (bytes, bytearray)):
+            v = v.decode()
+        if not isinstance(v, str):
+            return v
+        if v == "":
             return v
         sanitized: str | None = sanitize_user_input(
             v, "certified_by", max_length=500, allow_empty=True
@@ -1372,28 +1774,34 @@ class ManageDashboardCertificationRequest(BaseModel):
             # Empty string means "clear the field", so an input that
             # sanitizes down to nothing (HTML-only or whitespace-only) must
             # not silently erase an existing certification.
-            raise ValueError(
+            raise PydanticCustomError(
+                "empty_certification_text",
                 "certified_by has no content left after sanitization; pass "
-                'an explicit empty string ("") to clear the field.'
+                'an explicit empty string ("") to clear the field.',
             )
         return sanitized
 
-    @field_validator("certification_details")
+    @field_validator("certification_details", mode="before")
     @classmethod
-    def sanitize_certification_details(cls, v: str | None) -> str | None:
+    def sanitize_certification_details(cls, v: object) -> object:
         """Sanitize certification_details to prevent XSS; it renders in the
         same CertifiedBadge tooltip as certified_by."""
-        if v is None or v == "":
+        if isinstance(v, (bytes, bytearray)):
+            v = v.decode()
+        if not isinstance(v, str):
+            return v
+        if v == "":
             return v
         sanitized: str | None = sanitize_user_input(
             v, "certification_details", max_length=5000, allow_empty=True
         )
         if not sanitized:
             # Same guard as certified_by: only an explicit "" may clear.
-            raise ValueError(
+            raise PydanticCustomError(
+                "empty_certification_text",
                 "certification_details has no content left after "
                 'sanitization; pass an explicit empty string ("") to clear '
-                "the field."
+                "the field.",
             )
         return sanitized
 
@@ -1438,7 +1846,7 @@ class GenerateDashboardResponse(BaseModel):
 class DuplicateDashboardRequest(BaseModel):
     """Request schema for duplicating an existing dashboard."""
 
-    model_config = ConfigDict(populate_by_name=True)
+    model_config = ConfigDict(populate_by_name=True, loc_by_alias=False)
 
     dashboard_id: Annotated[
         int | str,
@@ -1454,12 +1862,13 @@ class DuplicateDashboardRequest(BaseModel):
         validation_alias=AliasChoices("dashboard_title", "title", "name"),
     )
     duplicate_slices: bool = Field(
-        default=False,
+        default=True,
         description=(
-            "When true, every chart on the source dashboard is deep-copied "
+            "When true (default), every chart on the source dashboard is deep-copied "
             "into a new chart object owned by the caller. When false "
-            "(default), the new dashboard references the same charts as the "
-            "source."
+            "the new dashboard references the same charts as the "
+            "source; editing them also changes the source dashboard. "
+            "Use false only when shared charts are explicitly intended."
         ),
     )
     sanitization_warnings: SkipJsonSchema[List[str]] = Field(
@@ -1477,8 +1886,8 @@ class DuplicateDashboardRequest(BaseModel):
     def _detect_dashboard_title_sanitization(cls, data: Any) -> Any:
         """Reject empty-after-sanitization titles and warn on partial strip.
 
-        Runs before the ``dashboard_title`` field validator rewrites the
-        value. If the caller supplied a title that sanitization would strip
+        Sanitizes once before field constraints are applied.
+        If the caller supplied a title that sanitization would strip
         entirely (XSS-only content), we raise so the caller gets a clear
         error instead of a blank-titled dashboard. When the sanitizer only
         trims part of the title, we record a warning the tool can return
@@ -1497,17 +1906,27 @@ class DuplicateDashboardRequest(BaseModel):
                 break
         else:
             raw = None
-        if not isinstance(raw, str) or not raw.strip():
-            return data
-        sanitized, was_modified = sanitize_user_input_with_changes(
-            raw, "Dashboard title", max_length=500, allow_empty=True
-        )
-        if was_modified and not sanitized:
-            raise ValueError(
-                "dashboard_title contained only disallowed content "
-                "(HTML/script/URL schemes) and was removed entirely by "
-                "sanitization. Provide a dashboard_title with plain text."
+        with field_validation_error("dashboard_title"):
+            if isinstance(raw, (bytes, bytearray)):
+                raw = raw.decode()
+            if not isinstance(raw, str):
+                return data
+            if not raw.strip():
+                raise PydanticCustomError(
+                    "empty_text", "dashboard_title cannot be empty"
+                )
+            sanitized, was_modified = sanitize_user_input_with_changes(
+                raw, "Dashboard title", max_length=500, allow_empty=True
             )
+            if isinstance(sanitized, str):
+                sanitized = sanitized.strip()
+            if was_modified and not sanitized:
+                raise ValueError(
+                    "dashboard_title contained only disallowed content "
+                    "(HTML/script/URL schemes) and was removed entirely by "
+                    "sanitization. Provide a dashboard_title with plain text."
+                )
+        data[key] = sanitized
         if was_modified:
             data["sanitization_warnings"].append(
                 "dashboard_title was modified during sanitization to "
@@ -1518,14 +1937,11 @@ class DuplicateDashboardRequest(BaseModel):
 
     @field_validator("dashboard_title")
     @classmethod
-    def sanitize_dashboard_title(cls, v: str) -> str:
-        """Sanitize dashboard title to prevent XSS."""
-        sanitized = sanitize_user_input(
-            v, "Dashboard title", max_length=500, allow_empty=True
-        )
-        if not sanitized:
-            raise ValueError("dashboard_title cannot be empty")
-        return sanitized
+    def reject_blank_dashboard_title(cls, v: str) -> str:
+        """Reject blank duplicates; nonblank titles are sanitized above."""
+        if not v.strip():
+            raise PydanticCustomError("empty_text", "dashboard_title cannot be empty")
+        return v
 
 
 class DuplicateDashboardResponse(BaseModel):
@@ -1557,6 +1973,9 @@ class DuplicateDashboardResponse(BaseModel):
 class ChartPosition(BaseModel):
     """Position and identity of a chart within a dashboard layout."""
 
+    component_id: str | None = Field(
+        None, description="Layout component ID for move_dashboard_component"
+    )
     chart_id: int | None = Field(None, description="Chart (slice) ID")
     slice_name: str | None = Field(
         None,
@@ -1581,6 +2000,13 @@ class ChartPosition(BaseModel):
     width: int | None = Field(None, description="Grid column width")
     height: int | None = Field(None, description="Grid row height")
 
+    @model_serializer(mode="wrap")
+    def serialize_position(
+        self, handler: SerializerFunctionWrapHandler
+    ) -> Dict[str, Any]:
+        """Keep chart identity discovery compact by omitting absent optional fields."""
+        return {key: value for key, value in handler(self).items() if value is not None}
+
 
 class DashboardTab(BaseModel):
     """A tab in a dashboard layout."""
@@ -1595,6 +2021,10 @@ class DashboardTab(BaseModel):
         default_factory=list,
         description="IDs of charts contained directly or indirectly under this tab",
     )
+    url_name: str | None = Field(
+        None, description="Tab URL path for the active_tabs URL param"
+    )
+    url: str | None = Field(None, description="Dashboard URL opening on this tab")
 
 
 class DashboardTabSummary(BaseModel):
@@ -1609,6 +2039,10 @@ class DashboardTabSummary(BaseModel):
     chart_count: int = Field(
         ...,
         description="Distinct chart IDs directly or indirectly under this tab",
+    )
+    # No per-tab url here: it would grow large tab trees by about half.
+    url_name: str | None = Field(
+        None, description="Tab URL path for the active_tabs URL param"
     )
 
 
@@ -1628,6 +2062,54 @@ class DashboardLayoutScope(BaseModel):
     untabbed_only: bool = Field(
         False, description="True when only charts outside every tab are returned"
     )
+
+
+class DashboardLayoutComponent(BaseModel):
+    """A chart or text component with coordinates derived from tree edges."""
+
+    id: str = Field(description="Layout component ID, not the chart database ID")
+    type: Literal["CHART", "MARKDOWN", "HEADER", "DIVIDER"] = Field(
+        description="Layout component type"
+    )
+    tab_id: str | None = Field(None, description="Nearest enclosing tab ID")
+    tab_name: str | None = Field(None, description="Nearest enclosing tab label")
+    row_id: str | None = Field(None, description="Nearest enclosing ROW ID")
+    row_index: int | None = Field(
+        None,
+        description=(
+            "Zero-based index of the nearest ROW within its parent's children "
+            "(possibly a COLUMN), or of an unwrapped band in its parent. "
+            "Not necessarily a tab/grid index; use row_id for nested placement."
+        ),
+    )
+    column_id: str | None = Field(None, description="Nearest enclosing COLUMN ID")
+    parent_id: str | None = Field(None, description="Direct parent container ID")
+    column_index: int = Field(
+        0, description="Zero-based index in the parent's children"
+    )
+    width: int | None = Field(
+        None, description="Stored width in grid columns, if sized"
+    )
+    height: int | None = Field(
+        None, description="Stored height in grid units, if sized"
+    )
+    text: str | None = Field(
+        None, description="First 200 characters of markdown or header text"
+    )
+    text_truncated: bool = Field(
+        False, description="True when text exceeds 200 characters"
+    )
+
+    @model_serializer(mode="wrap")
+    def serialize_placement(
+        self, handler: SerializerFunctionWrapHandler
+    ) -> Dict[str, Any]:
+        """Omit absent coordinates and false flags to bound discovery size."""
+        return {
+            key: value
+            for key, value in handler(self).items()
+            if value is not None and not (key == "text_truncated" and value is False)
+        }
 
 
 class DashboardLayout(BaseModel):
@@ -1659,6 +2141,20 @@ class DashboardLayout(BaseModel):
             "see scope."
         ),
     )
+    components: List[DashboardLayoutComponent] = Field(
+        default_factory=list,
+        description=(
+            "Chart and text placements in scope; populated only with "
+            "include_components=true, paginated after scoping, and empty for tabs_only"
+        ),
+    )
+    components_total: int = Field(
+        0,
+        description="Total component placements in scope when include_components=true",
+    )
+    components_next_offset: int | None = Field(
+        None, description="Next components_offset in this scope; null on the last page"
+    )
     untabbed_chart_count: int = Field(
         0,
         description=(
@@ -1669,7 +2165,7 @@ class DashboardLayout(BaseModel):
     scope: DashboardLayoutScope | None = Field(
         None,
         description=(
-            "Scope applied to tabs, tab_tree, and charts; None for the full layout."
+            "Scope for tabs, tab_tree, charts and components; None for full layout."
         ),
     )
     has_layout: bool = Field(
@@ -1691,6 +2187,18 @@ class DashboardLayout(BaseModel):
         description="True when filter_state was resolved from a dashboard permalink",
     )
 
+    # Parsed position_json kept for tab lookups; never serialized.
+    _position: Dict[str, Any] | None = PrivateAttr(default=None)
+
+    def find_tab_ids(self, selector: str) -> list[str]:
+        """Return the IDs of the tabs matching a tab selector."""
+        return find_tab_ids(self._position, selector)
+
+    def with_position_of(self, other: DashboardLayout) -> DashboardLayout:
+        """Carry the parsed position_json of another layout over to this one."""
+        self._position = other._position
+        return self
+
 
 def _parse_json_metadata(json_metadata_str: str | None) -> Dict[str, Any] | None:
     """Parse json_metadata string into a dict, returning None on any failure.
@@ -1709,6 +2217,26 @@ def _parse_json_metadata(json_metadata_str: str | None) -> Dict[str, Any] | None
     return metadata
 
 
+def native_filter_cascade_parent_ids(
+    conf: Dict[str, Any], existing_ids: set[str] | None = None
+) -> List[str]:
+    """Return a filter's direct parent filter IDs, ignoring malformed entries.
+
+    Dividers never have dependencies, so they always report none.
+    When projecting a dashboard, omit parents absent from ``existing_ids``.
+    """
+    if _is_divider(conf):
+        return []
+    parents = conf.get("cascadeParentIds")
+    if not isinstance(parents, list):
+        return []
+    return [
+        parent
+        for parent in parents
+        if isinstance(parent, str) and (existing_ids is None or parent in existing_ids)
+    ]
+
+
 def _extract_native_filters(
     json_metadata_str: str | None,
     *,
@@ -1717,9 +2245,10 @@ def _extract_native_filters(
     """Extract native filter summaries from raw json_metadata string.
 
     Parses the json_metadata JSON blob and pulls out only the filter
-    name, type, and optionally targets — dropping verbose fields like controlValues,
-    defaultDataMask, scope, and cascadeParentIds. Restricted users keep filter
-    names and types, but target columns and dataset IDs are data-model metadata.
+    name, type, parent filter IDs, and optionally targets — dropping verbose
+    fields like controlValues, defaultDataMask, and scope. Restricted users keep
+    filter names, types, and dependencies, but target columns and dataset IDs
+    are data-model metadata.
 
     Dividers (visual separators with no dataset/column) are stored under
     ``title`` rather than ``name`` and have no ``filterType``; both are
@@ -1734,6 +2263,11 @@ def _extract_native_filters(
     if not isinstance(native_filters, list):
         return []
 
+    existing_ids = {
+        f["id"]
+        for f in native_filters
+        if isinstance(f, dict) and isinstance(f.get("id"), str)
+    }
     summaries: List[NativeFilterSummary] = []
     for f in native_filters:
         if not isinstance(f, dict):
@@ -1753,6 +2287,7 @@ def _extract_native_filters(
                 name=f.get("title") if is_divider else f.get("name"),
                 filter_type="divider" if is_divider else f.get("filterType"),
                 targets=targets,
+                cascade_parent_ids=native_filter_cascade_parent_ids(f, existing_ids),
             )
         )
     return summaries
@@ -1789,18 +2324,26 @@ def _record_tab(
     meta: Dict[str, Any],
     tab_ancestry: tuple[str, ...],
     tabs_by_id: Dict[str, DashboardTab],
+    url_paths: Dict[str, str] | None = None,
+    dashboard_url: str | None = None,
 ) -> None:
     """Register a TAB node into tabs_by_id keyed by component id."""
     raw_text = meta.get("text")
     tab_name = raw_text if isinstance(raw_text, str) else None
+    url_name = (url_paths or {}).get(node_id)
     tabs_by_id[node_id] = DashboardTab(
         id=node_id,
         name=tab_name,
         parent_tab_id=tab_ancestry[-1] if tab_ancestry else None,
+        url_name=url_name,
+        url=build_tab_url(dashboard_url, url_name)
+        if dashboard_url and url_name
+        else None,
     )
 
 
 def _record_chart(
+    node_id: str,
     meta: Dict[str, Any],
     tab_ancestry: tuple[str, ...],
     tabs_by_id: Dict[str, DashboardTab],
@@ -1810,16 +2353,15 @@ def _record_chart(
     raw_chart_id = meta.get("chartId")
     chart_id = raw_chart_id if isinstance(raw_chart_id, int) else None
     display_name = meta.get("sliceNameOverride") or meta.get("sliceName")
-    raw_width = meta.get("width")
-    raw_height = meta.get("height")
     charts.append(
         ChartPosition(
+            component_id=node_id,
             chart_id=chart_id,
             slice_name=display_name if isinstance(display_name, str) else None,
             tab_id=tab_ancestry[-1] if tab_ancestry else None,
             tab_path=[tabs_by_id[t].name or t for t in tab_ancestry if t in tabs_by_id],
-            width=raw_width if isinstance(raw_width, int) else None,
-            height=raw_height if isinstance(raw_height, int) else None,
+            width=grid_units(meta.get("width")),
+            height=grid_units(meta.get("height")),
         )
     )
     if chart_id is None:
@@ -1830,10 +2372,50 @@ def _record_chart(
             tab.chart_ids.append(chart_id)
 
 
+def find_tab_ids(position: Dict[str, Any] | None, selector: str) -> list[str]:
+    """Return the IDs of the tabs matching a tab selector.
+
+    Tab IDs take precedence. Otherwise match paths of tab URL names (current
+    or previous, e.g. ``regions/emea``) case-insensitively and exact titles
+    case-sensitively. A title and a URL name matching different tabs are
+    ambiguous, as are duplicate titles.
+    """
+    if not position or not selector.strip():
+        return []
+    node = position.get(selector)
+    if isinstance(node, dict) and node.get("type") == TAB_TYPE:
+        tree = get_tab_tree(position)
+        return [selector] if selector in tree.scope_of else []
+    title_matches = [
+        tab_id
+        for tab_id in get_tab_tree(position).order
+        if (meta := position[tab_id].get("meta"))
+        and isinstance(meta, dict)
+        and meta.get("text") == selector
+    ]
+    path = selector.strip()
+    path_matches: list[str] = []
+    if all(
+        is_valid_tab_url_name(segment.lower())
+        for segment in path.split(TAB_PATH_SEPARATOR)
+    ):
+        resolved = resolve_active_tabs(position, [path])
+        if resolved.tab_ids and not resolved.unresolved:
+            path_matches = [resolved.tab_ids[-1]]
+    if title_matches and path_matches and path_matches[0] not in title_matches:
+        # A title naming one tab and a URL name naming another is ambiguous.
+        return title_matches + path_matches
+    return title_matches or path_matches
+
+
 def _extract_layout_from_position(
     position_json_str: str | None,
+    dashboard_url: str | None = None,
 ) -> tuple[List[DashboardTab], List[ChartPosition]]:
     """Walk position_json and return (tabs, chart_positions).
+
+    ``dashboard_url`` is the absolute dashboard URL; when given, every tab gets
+    a ``url`` that opens the dashboard on that tab.
 
     Traverses the component tree iteratively starting from ROOT_ID. Tab
     ancestry is tracked so chart placement and nested tab references stay
@@ -1847,6 +2429,7 @@ def _extract_layout_from_position(
 
     tabs_by_id: Dict[str, DashboardTab] = {}
     charts: List[ChartPosition] = []
+    url_paths = get_tab_url_paths(position)
 
     stack: List[tuple[str, tuple[str, ...]]] = [("ROOT_ID", ())]
     visited: set[str] = set()
@@ -1867,10 +2450,12 @@ def _extract_layout_from_position(
         next_ancestry = tab_ancestry
 
         if node_type == "TAB":
-            _record_tab(node_id, meta, tab_ancestry, tabs_by_id)
+            _record_tab(
+                node_id, meta, tab_ancestry, tabs_by_id, url_paths, dashboard_url
+            )
             next_ancestry = tab_ancestry + (node_id,)
         elif node_type == "CHART":
-            _record_chart(meta, tab_ancestry, tabs_by_id, charts)
+            _record_chart(node_id, meta, tab_ancestry, tabs_by_id, charts)
 
         children = node.get("children")
         if isinstance(children, list):
@@ -1878,15 +2463,9 @@ def _extract_layout_from_position(
                 if isinstance(child_id, str):
                     stack.append((child_id, next_ancestry))
 
-    tab_order = [
-        node_id
-        for node_id in position
-        if isinstance(position.get(node_id), dict)
-        and position[node_id].get("type") == "TAB"
-        and node_id in tabs_by_id
-    ]
-    tabs = [tabs_by_id[node_id] for node_id in tab_order]
-    return tabs, charts
+    # Recorded depth first in ``children`` order, the order the dashboard shows
+    # its tabs in; position_json's key order is not.
+    return list(tabs_by_id.values()), charts
 
 
 def _build_omitted_fields(
@@ -2090,6 +2669,14 @@ def _safe_user_label(value: Any) -> str | None:
     return None
 
 
+def _dashboard_absolute_url(dashboard: Any) -> str | None:
+    """Build the absolute dashboard URL the same way dashboard_serializer does."""
+    relative_url = getattr(dashboard, "url", None)  # e.g. "/dashboard/{slug_or_id}/"
+    if not isinstance(relative_url, str) or not relative_url:
+        return None
+    return f"{get_superset_base_url()}{relative_url}"
+
+
 def dashboard_serializer(dashboard: "Dashboard") -> DashboardInfo:
     include_data_model_metadata = user_can_view_data_model_metadata()
     base_url = get_superset_base_url()
@@ -2098,7 +2685,7 @@ def dashboard_serializer(dashboard: "Dashboard") -> DashboardInfo:
     json_metadata_str = getattr(dashboard, "json_metadata", None)
     position_json_str = getattr(dashboard, "position_json", None)
 
-    return DashboardInfo(
+    info = DashboardInfo(
         id=dashboard.id,
         dashboard_title=dashboard.dashboard_title or "Untitled",
         slug=dashboard.slug or "",
@@ -2152,6 +2739,9 @@ def dashboard_serializer(dashboard: "Dashboard") -> DashboardInfo:
         if dashboard.slices
         else [],
     )
+    position_json = position_json_str if isinstance(position_json_str, str) else None
+    info._position_json = position_json
+    return info
 
 
 def serialize_dashboard_object(dashboard: Any) -> DashboardInfo:
@@ -2225,24 +2815,40 @@ def serialize_dashboard_object(dashboard: Any) -> DashboardInfo:
     )
 
 
-def dashboard_layout_serializer(dashboard: "Dashboard") -> DashboardLayout:
+def dashboard_layout_serializer(
+    dashboard: "Dashboard", *, include_components: bool = False
+) -> DashboardLayout:
     """Serialize a Dashboard model to a parsed DashboardLayout."""
     position_json_str = getattr(dashboard, "position_json", None)
-    tabs, charts = _extract_layout_from_position(position_json_str)
+    from superset.mcp_service.dashboard.layout_placement import (
+        describe_layout_components,
+    )
+
+    tabs, charts = _extract_layout_from_position(
+        position_json_str, _dashboard_absolute_url(dashboard)
+    )
+    components = []
+    if include_components:
+        position = _parse_position_json(position_json_str)
+        if position is not None:
+            components = describe_layout_components(position)
     untabbed_chart_ids = {
         chart.chart_id
         for chart in charts
         if chart.tab_id is None and chart.chart_id is not None
     }
-    return DashboardLayout(
+    layout = DashboardLayout(
         id=dashboard.id,
         dashboard_title=dashboard.dashboard_title or "Untitled",
         uuid=str(dashboard.uuid) if dashboard.uuid else None,
         tabs=tabs,
         charts=charts,
+        components=[DashboardLayoutComponent(**component) for component in components],
         untabbed_chart_count=len(untabbed_chart_ids),
         has_layout=bool(position_json_str),
     )
+    layout._position = _parse_position_json(position_json_str)
+    return layout
 
 
 class DeleteDashboardRequest(BaseModel):
@@ -2305,7 +2911,95 @@ def _reject_bool_dataset_id(value: object) -> object:
     return value
 
 
-class BaseNewFilterSpec(BaseModel):
+# Add/update fields valid only for specific filter types. Fields not listed in
+# any of these sets (name, description, scope_chart_ids) apply to every type.
+_TYPE_SPECIFIC_FILTER_FIELDS: dict[str, frozenset[str]] = {
+    "filter_select": frozenset(
+        {
+            "dataset_id",
+            "column",
+            "multi_select",
+            "default_to_first_item",
+            "auto_select_single_value",
+            "default_value",
+            "enable_empty_filter",
+            "sort_ascending",
+            "search_all_options",
+            "cascade_parent_ids",
+        }
+    ),
+    "filter_range": frozenset(
+        {"dataset_id", "column", "enable_empty_filter", "cascade_parent_ids"}
+    ),
+    "filter_time": frozenset({"default_time_range", "cascade_parent_ids"}),
+    "filter_timegrain": frozenset({"dataset_id", "enable_empty_filter"}),
+    "filter_timecolumn": frozenset({"dataset_id", "enable_empty_filter"}),
+}
+
+
+def native_filter_supports_cascade(filter_type: str | None) -> bool:
+    """Allow stored native plugins, excluding core types without dependencies.
+
+    Plugin registration and capability metadata live in the frontend registry,
+    not the backend. Preserve its NativeFilter default for stored plugin types.
+    """
+    return bool(filter_type) and filter_type not in {
+        "filter_timegrain",
+        "filter_timecolumn",
+        "divider",
+    }
+
+
+_ALL_TYPE_SPECIFIC_FILTER_FIELDS: frozenset[str] = frozenset().union(
+    *_TYPE_SPECIFIC_FILTER_FIELDS.values()
+)
+
+
+def validate_native_filter_type_fields(
+    data: dict[str, Any], filter_type: str | None, *, is_divider: bool = False
+) -> None:
+    """Reject non-null inapplicable fields consistently on add and update."""
+    if is_divider and data.get("scope_chart_ids") is not None:
+        raise ValueError(
+            "Divider does not support scope_chart_ids; dividers are always in scope."
+        )
+    allowed = _TYPE_SPECIFIC_FILTER_FIELDS.get(filter_type or "", frozenset())
+    if not is_divider and native_filter_supports_cascade(filter_type):
+        allowed = allowed | {"cascade_parent_ids"}
+    invalid_fields = sorted(
+        field
+        for field in _ALL_TYPE_SPECIFIC_FILTER_FIELDS
+        if data.get(field) is not None and field not in allowed
+    )
+    if invalid_fields:
+        valid_types = sorted(
+            type_name
+            for type_name, fields in _TYPE_SPECIFIC_FILTER_FIELDS.items()
+            if fields & set(invalid_fields)
+        )
+        type_label = "divider" if is_divider else filter_type
+        raise ValueError(
+            f"Filter has type '{type_label}'; fields "
+            f"{invalid_fields} only apply to {', '.join(valid_types)} filters."
+        )
+
+
+class _NativeFilterTypeFieldsSpec(BaseModel):
+    """Validate type-specific fields before Pydantic discards unknown fields."""
+
+    @model_validator(mode="before")
+    @classmethod
+    def _reject_inapplicable_fields(cls, data: Any) -> Any:
+        """Apply the same compatibility rule used for existing filters."""
+        if isinstance(data, dict):
+            filter_type = data.get("filter_type")
+            validate_native_filter_type_fields(
+                data, filter_type, is_divider=filter_type == "divider"
+            )
+        return data
+
+
+class BaseNewFilterSpec(_NativeFilterTypeFieldsSpec):
     """Common fields shared by all new native filter specs."""
 
     name: str = Field(..., min_length=1, description="Filter display name")
@@ -2316,6 +3010,10 @@ class BaseNewFilterSpec(BaseModel):
             "IDs of charts on the dashboard this filter applies to. Omit to "
             "apply it to all charts on the dashboard."
         ),
+    )
+    cascade_parent_ids: List[str] | None = Field(
+        None,
+        description="Direct parent filter IDs that narrow this filter's choices.",
     )
 
     @field_validator("dataset_id", mode="before", check_fields=False)
@@ -2331,15 +3029,10 @@ class FilterSelectSpec(BaseNewFilterSpec):
         ..., description="Discriminator - must be 'filter_select'"
     )
     dataset_id: int = Field(..., description="ID of the dataset to filter on")
-    column: str = Field(
-        ..., min_length=1, description="Name of the dataset column to filter on"
-    )
-    multi_select: bool = Field(
-        True, description="Allow selecting multiple values (default True)"
-    )
-    default_to_first_item: bool = Field(
-        False, description="Default the filter to the first item in the list"
-    )
+    column: str = Field(..., min_length=1, description="Dataset column name")
+    multi_select: bool = Field(True, description="Allow multiple values")
+    default_to_first_item: bool = Field(False, description="Default to first option")
+    auto_select_single_value: bool = Field(False, description="Select sole option")
     enable_empty_filter: bool = Field(
         False, description="Require a value before the filter is applied"
     )
@@ -2382,7 +3075,7 @@ class FilterTimeSpec(BaseNewFilterSpec):
         None,
         description=(
             "Default time range value, e.g. 'Last week', 'Last month', "
-            "'2024-01-01 : 2024-12-31'. When omitted the filter has no default."
+            f"{EXPLICIT_RANGE_EXAMPLE}. When omitted the filter has no default."
         ),
     )
 
@@ -2427,7 +3120,21 @@ class FilterTimeGrainSpec(BaseNewFilterSpec):
     )
 
 
-class DividerSpec(BaseModel):
+class FilterTimeColumnSpec(BaseNewFilterSpec):
+    """Spec for a new time column (filter_timecolumn) native filter."""
+
+    filter_type: Literal["filter_timecolumn"] = Field(
+        ..., description="Discriminator - must be 'filter_timecolumn'"
+    )
+    dataset_id: int = Field(
+        ..., description="ID of the dataset whose temporal columns it offers"
+    )
+    enable_empty_filter: bool = Field(
+        False, description="Require a value before the filter is applied"
+    )
+
+
+class DividerSpec(_NativeFilterTypeFieldsSpec):
     """Spec for a new filter-bar divider.
 
     A divider is a visual separator with a title and description used to
@@ -2447,6 +3154,7 @@ NewNativeFilterSpec = Annotated[
     | FilterTimeSpec
     | FilterRangeSpec
     | FilterTimeGrainSpec
+    | FilterTimeColumnSpec
     | DividerSpec,
     Field(discriminator="filter_type"),
 ]
@@ -2474,9 +3182,7 @@ class NativeFilterUpdateSpec(BaseModel):
     description: str | None = Field(None, description="New description")
     dataset_id: int | None = Field(
         None,
-        description=(
-            "New target dataset ID (filter_select, filter_range, filter_timegrain only)"
-        ),
+        description=("New target dataset ID (not filter_time)"),
     )
     column: str | None = Field(
         None,
@@ -2489,11 +3195,12 @@ class NativeFilterUpdateSpec(BaseModel):
     default_to_first_item: bool | None = Field(
         None, description="Default to first item (filter_select only)"
     )
+    auto_select_single_value: bool | None = Field(
+        None, description="Select sole option (filter_select only)"
+    )
     enable_empty_filter: bool | None = Field(
         None,
-        description=(
-            "Require a value (filter_select, filter_range, filter_timegrain only)"
-        ),
+        description=("Require a value (not filter_time)"),
     )
     sort_ascending: bool | None = Field(
         None, description="Sort values ascending/descending (filter_select only)"
@@ -2517,6 +3224,13 @@ class NativeFilterUpdateSpec(BaseModel):
         description=(
             "Chart IDs this filter should apply to. Replaces the current "
             "scope. All IDs must belong to charts on the dashboard."
+        ),
+    )
+    cascade_parent_ids: List[str] | None = Field(
+        None,
+        description=(
+            "Direct parent filter IDs narrowing this filter's choices; "
+            "replaces current parents, [] clears."
         ),
     )
 
@@ -2549,10 +3263,10 @@ class ManageNativeFiltersRequest(BaseModel):
         description=(
             "New filters to create. Supported types: filter_select "
             "(dropdown), filter_time (time range), filter_range (numerical "
-            "range), filter_timegrain (time grain), and divider (a "
-            "title/description-only visual separator for grouping filters "
-            "in the filter bar; no dataset or column). filter_timecolumn "
-            "(time column) is not yet supported by this tool."
+            "range), filter_timegrain (time grain), filter_timecolumn "
+            "(time column; these two take no column), and divider (a "
+            "title/description-only separator; no dataset or column). "
+            "Non-null inapplicable fields are rejected on add and update."
         ),
     )
     update: List[NativeFilterUpdateSpec] = Field(
@@ -2630,6 +3344,56 @@ class ManageNativeFiltersResponse(DashboardMutationErrorFields):
 # ---------------------------------------------------------------------------
 
 
+class DashboardComponentPlacement(BaseModel):
+    """Shared placement selector for charts and markdown/header/divider tiles."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    target_tab: str | None = Field(
+        None,
+        min_length=1,
+        description=(
+            "Tab ID/label, or GRID_ID for untabbed. If omitted, use the row/beside "
+            "destination, else the existing component's section; new components "
+            "default to the first tab or grid."
+        ),
+    )
+    row: str | Annotated[int, Field(strict=True, ge=0)] | None = Field(
+        None,
+        description=(
+            "ROW/COLUMN ID to join, or zero-based tab/grid child index. "
+            "An integer inserts a new ROW for charts/markdown or a band for "
+            "headers/dividers; omit to append."
+        ),
+    )
+    column: int | None = Field(
+        None,
+        strict=True,
+        ge=0,
+        description=(
+            "Child insertion index (default append). For headers/dividers without "
+            "row, the tab/grid band index; cannot accompany an integer row for bands."
+        ),
+    )
+    beside: str | None = Field(
+        None,
+        min_length=1,
+        description="Chart or tile ID to insert after, or before with before=true",
+    )
+    before: bool = Field(False, description="Insert before rather than after beside")
+
+    @model_validator(mode="after")
+    def validate_selectors(self) -> "DashboardComponentPlacement":
+        """Reject conflicting destination selectors."""
+        if self.beside is not None and (
+            self.row is not None or self.column is not None
+        ):
+            raise ValueError("beside cannot be combined with row or column")
+        if self.before and self.beside is None:
+            raise ValueError("before requires beside")
+        return self
+
+
 class BaseNewDashboardComponentSpec(BaseModel):
     """Common placement fields shared by all new markdown/header/divider specs."""
 
@@ -2644,9 +3408,26 @@ class BaseNewDashboardComponentSpec(BaseModel):
         ),
     )
 
+    placement: DashboardComponentPlacement | None = Field(
+        None,
+        description="Row/index or beside placement; default insertion if omitted",
+    )
+
+    @model_validator(mode="after")
+    def validate_placement_tab(self) -> "BaseNewDashboardComponentSpec":
+        """Require one unambiguous tab selector for an addition."""
+        if (
+            self.placement is not None
+            and self.target_tab is not None
+            and self.placement.target_tab is not None
+            and self.target_tab != self.placement.target_tab
+        ):
+            raise ValueError("target_tab conflicts with placement.target_tab")
+        return self
+
 
 class MarkdownComponentSpec(BaseNewDashboardComponentSpec):
-    """Spec for a new markdown/text tile, placed in its own new row."""
+    """Spec for a new markdown/text tile; defaults to its own new row."""
 
     component_type: Literal["markdown"] = Field(
         ..., description="Discriminator - must be 'markdown'"
@@ -2871,6 +3652,44 @@ class ManageDashboardMarkdownResponse(DashboardMutationErrorFields):
     )
 
 
+class MoveDashboardComponentRequest(BaseModel):
+    """Move one existing chart or text tile without rewriting position_json."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    dashboard_id: int = Field(..., strict=True, gt=0, description="Dashboard to modify")
+    component_id: str = Field(
+        ..., min_length=1, description="Layout component ID from get_dashboard_layout"
+    )
+    placement: DashboardComponentPlacement = Field(
+        description="Destination tab, row/index or beside selector"
+    )
+    width: int | None = Field(
+        None,
+        strict=True,
+        ge=1,
+        le=GRID_COLUMN_COUNT,
+        description="Optional width for a chart or markdown tile",
+    )
+    height: int | None = Field(
+        None,
+        strict=True,
+        ge=GRID_MIN_ROW_UNITS,
+        le=GRID_MAX_ROW_UNITS,
+        description="Optional height for a chart or markdown tile",
+    )
+
+
+class MoveDashboardComponentResponse(DashboardMutationErrorFields):
+    """Receipt for a component move, or a structured refusal without a write."""
+
+    dashboard_id: int | None = Field(None, description="Dashboard ID")
+    dashboard_url: str | None = Field(None, description="URL of the updated dashboard")
+    component: DashboardLayoutComponent | None = Field(
+        None, description="Placement after the move"
+    )
+
+
 # ---------------------------------------------------------------------------
 # apply_dashboard_filters schemas
 # ---------------------------------------------------------------------------
@@ -2887,10 +3706,11 @@ class ApplyFilterValueSpec(BaseModel):
     """A value to apply to one existing native filter.
 
     Exactly one of ``values`` (filter_select), ``time_range``
-    (filter_time), ``range`` (filter_range), or ``time_grain``
-    (filter_timegrain) must be supplied, and it must match the target
-    filter's type. An empty ``values`` list, a ``[null, null]`` range, or an
-    empty ``time_grain`` list clears that filter's current value.
+    (filter_time), ``range`` (filter_range), ``time_grain``
+    (filter_timegrain), or ``time_column`` (filter_timecolumn) must be
+    supplied, and it must match the target filter's type. An empty
+    ``values`` list, a ``[null, null]`` range, or an empty ``time_grain`` or
+    ``time_column`` list clears that filter's current value.
     """
 
     filter_name_or_id: str = Field(
@@ -2914,7 +3734,7 @@ class ApplyFilterValueSpec(BaseModel):
         None,
         description=(
             "Time range to apply, for a filter_time filter, e.g. "
-            "'Last week', 'Last month', '2024-01-01 : 2024-12-31'. Pass "
+            f"'Last week', 'Last month', {EXPLICIT_RANGE_EXAMPLE}. Pass "
             "'No filter' to clear the filter."
         ),
     )
@@ -2940,6 +3760,15 @@ class ApplyFilterValueSpec(BaseModel):
             "Custom engine and semantic-layer durations are accepted. "
             "Pass an empty list to "
             "clear the filter."
+        ),
+    )
+    time_column: List[Annotated[str, Field(min_length=1)]] | None = Field(
+        None,
+        max_length=1,
+        description=(
+            "Temporal column to apply, for a filter_timecolumn filter, as a "
+            "list with at most one column name, e.g. ['ship_date']. Pass an "
+            "empty list to clear the filter."
         ),
     )
 
@@ -2974,9 +3803,10 @@ class ApplyFilterValueSpec(BaseModel):
         """Require exactly one value field.
 
         Presence is tested with ``is None`` rather than truthiness so an
-        empty ``values``/``time_grain`` list, or a ``[null, null]`` range,
-        still count as a supplied value: that is how a caller clears a
-        filter_select, filter_timegrain, or filter_range selection.
+        empty ``values``/``time_grain``/``time_column`` list, or a
+        ``[null, null]`` range, still count as a supplied value: that is how
+        a caller clears a filter_select, filter_timegrain, filter_timecolumn,
+        or filter_range selection.
         """
         supplied = [
             name
@@ -2985,14 +3815,16 @@ class ApplyFilterValueSpec(BaseModel):
                 ("time_range", self.time_range),
                 ("range", self.range),
                 ("time_grain", self.time_grain),
+                ("time_column", self.time_column),
             )
             if value is not None
         ]
         if len(supplied) != 1:
             raise ValueError(
                 "Provide exactly one of values (filter_select), time_range "
-                "(filter_time), range (filter_range), or time_grain "
-                f"(filter_timegrain) for filter '{self.filter_name_or_id}'; "
+                "(filter_time), range (filter_range), time_grain "
+                "(filter_timegrain), or time_column (filter_timecolumn) for "
+                f"filter '{self.filter_name_or_id}'; "
                 f"got {supplied or 'neither'}."
             )
         return self
@@ -3033,7 +3865,7 @@ class AppliedFilterSummary(BaseModel):
         None,
         description=(
             "Filter type (filter_select, filter_time, filter_range, "
-            "or filter_timegrain)"
+            "filter_timegrain, or filter_timecolumn)"
         ),
     )
     values: List[FilterSelectValue] | None = Field(
@@ -3047,6 +3879,14 @@ class AppliedFilterSummary(BaseModel):
     )
     time_grain: List[Annotated[str, Field(min_length=1)]] | None = Field(
         None, description="Applied time grain, for a filter_timegrain filter"
+    )
+    time_column: List[Annotated[str, Field(min_length=1)]] | None = Field(
+        None,
+        description=(
+            "Applied time column, for a filter_timecolumn filter ([] when "
+            "cleared). A selected column is omitted for callers without "
+            "data-model metadata access, as on read."
+        ),
     )
 
 
@@ -3450,6 +4290,14 @@ class RestoreDashboardResponse(DashboardMutationErrorFields):
     )
 
 
+class ListDashboardVersionsRequest(ListVersionsRequestFields):
+    """Request schema for list_dashboard_versions."""
+
+
+class RestoreDashboardVersionRequest(RestoreVersionRequestFields):
+    """Request schema for restore_dashboard_version."""
+
+
 class GetDashboardDataRequest(BaseModel):
     """Request schema for get_dashboard_data."""
 
@@ -3485,9 +4333,10 @@ class GetDashboardDataRequest(BaseModel):
         ge=1,
         le=1000,
         description=(
-            "Rows to query per chart. Only sample_rows of these are returned "
-            "per chart; total_rows reports the full count when the fetch was not "
-            "capped, and the per-chart truncated flag marks a capped fetch."
+            "Requested input row limit per query, subject to server caps. Only "
+            "sample_rows output rows are returned per chart. total_rows is null "
+            "when retrieval is capped or post-processing leaves input coverage "
+            "unverified; truncated is true in either case."
         ),
     )
     sample_rows: int = Field(
@@ -3530,7 +4379,10 @@ class DashboardChartQueryData(BaseModel):
         None, description="Total rows available for this query when known"
     )
     truncated: bool = Field(
-        False, description="True when this query returned fewer than the total"
+        False,
+        description=(
+            "True when query retrieval is capped or input coverage is unverified"
+        ),
     )
 
 
@@ -3541,6 +4393,13 @@ class DashboardChartData(BaseModel):
     chart_name: str = Field(..., description="Chart name")
     chart_type: str = Field(..., description="Chart viz type")
     columns: list[str] = Field(default_factory=list, description="Result column names")
+    column_labels: dict[str, str] = Field(
+        default_factory=dict,
+        description=(
+            "Display label for each returned column that has one; "
+            "use these names when talking to the user"
+        ),
+    )
     sample_data: JsonSafeRows = Field(
         default_factory=list, description="A few example data rows"
     )
@@ -3548,13 +4407,30 @@ class DashboardChartData(BaseModel):
     total_rows: OptionalRowCount = Field(
         None,
         description=(
-            "Total rows available when known; null when the fetch was capped with "
-            "no authoritative total (see truncated)"
+            "Total rows available when known; null when retrieval is capped with "
+            "no authoritative total or post-processing leaves input coverage "
+            "unverified (see truncated)"
         ),
     )
     truncated: bool = Field(
         False,
-        description="True when fewer rows were returned than the total available",
+        description="True when retrieval is capped or input coverage is unverified",
+    )
+    fetch_row_limit: int | None = Field(
+        None,
+        description=(
+            "Row limit applied for this data retrieval, "
+            "not necessarily the saved chart limit"
+        ),
+    )
+    sample_rows_limit: int | None = Field(
+        None, description="Maximum example rows included in sample_data"
+    )
+    completeness_note: str | None = Field(
+        None,
+        description=(
+            "Limits on interpreting this retrieval as the full chart population"
+        ),
     )
     queries: list[DashboardChartQueryData] | None = Field(
         None,
@@ -3572,8 +4448,18 @@ class DashboardChartData(BaseModel):
     filtered: bool = Field(
         False, description="Whether active filters were applied to this chart"
     )
+    ignored_extra_form_data_keys: list[str] = Field(
+        default_factory=list,
+        description=(
+            "applied_filters keys that were accepted but not applied to the query"
+        ),
+    )
     error: str | None = Field(
         None, description="Set when this chart's data could not be retrieved"
+    )
+    error_type: str | None = Field(
+        None,
+        description="Chart error type; NoData means the query matched no rows",
     )
 
 
@@ -3585,6 +4471,17 @@ class DashboardData(BaseModel):
     agent can answer analytical questions about the whole dashboard from a
     single call, instead of fetching each chart separately.
     """
+
+    completeness_note: str = Field(
+        default=(
+            "Example rows are not the full population. Query post-processing may "
+            "collapse or replace input rows capped by fetch_row_limit. For affected "
+            "queries, total_rows is unknown and truncated=true means input coverage "
+            "is unverified, not observed truncation. Verify the saved configuration "
+            "and source aggregates before making full-population claims."
+        ),
+        description="Shared guidance for interpreting per-chart retrieval coverage",
+    )
 
     dashboard_id: int = Field(..., description="Dashboard id")
     dashboard_name: str = Field(..., description="Dashboard title")

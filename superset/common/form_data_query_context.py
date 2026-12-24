@@ -43,7 +43,13 @@ from collections.abc import Mapping
 from typing import Any
 
 from superset.utils import json
-from superset.utils.core import as_list, DTTM_ALIAS, get_column_name, get_metric_name
+from superset.utils.core import (
+    as_list,
+    DTTM_ALIAS,
+    get_column_name,
+    get_metric_name,
+    remove_duplicates,
+)
 
 # Keep this mapping identical to ``queryFieldAliases`` in
 # ``superset-ui-core/src/query/extractQueryFields.ts``.  It is the shared
@@ -255,6 +261,7 @@ def adhoc_filters_to_query_filters(
                 "col": flt.get("subject"),
                 "op": flt.get("operator"),
                 "val": flt.get("comparator"),
+                **({"grain": flt["timeGrain"]} if flt.get("timeGrain") else {}),
             }
         )
     return result
@@ -332,6 +339,11 @@ def is_raw_query_mode(form_data: dict[str, Any]) -> bool:
     return bool(form_data.get("all_columns"))
 
 
+# Viz types whose frontend ``buildQuery`` orders by the metric only when
+# ``sort_by_metric`` is set, and otherwise sends no ``orderby`` at all.
+_SORT_BY_METRIC_ONLY_VIZ_TYPES = frozenset({"sunburst_v2", "funnel"})
+
+
 def orderby_from_form_data(
     form_data: dict[str, Any], metrics: list[Any], viz_type: str | None = None
 ) -> list[list[Any]]:
@@ -343,7 +355,9 @@ def orderby_from_form_data(
     pairs). Aggregate charts order by the configured sort metric
     (``timeseries_limit_metric``, or the first metric when ``sort_by_metric`` is
     set), otherwise fall back to the first metric descending — matching the
-    table/pie ``buildQuery`` defaults.
+    table/pie ``buildQuery`` defaults. The sort metric's direction comes from
+    ``order_desc``, descending when the form data has no such key, for every
+    ``viz_type``.
 
     ``order_by_cols`` is a raw-mode-only control (``resetOnHide: false`` in the
     plugin control panels), so an aggregate chart can carry a stale value from a
@@ -371,10 +385,12 @@ def orderby_from_form_data(
     if not metrics:
         return []
 
-    # Sunburst's frontend adds ordering only when sort_by_metric is enabled.
-    # Do not apply the generic aggregate-chart fallback when it is explicitly
-    # false, or compile/preview selects different rows from Explore.
-    if viz_type == "sunburst_v2" and not form_data.get("sort_by_metric"):
+    # Sunburst's and Funnel's frontends add ordering only when sort_by_metric
+    # is enabled. Do not apply the generic aggregate-chart fallback when it is
+    # explicitly false, or compile/preview selects different rows from Explore.
+    if viz_type in _SORT_BY_METRIC_ONLY_VIZ_TYPES and not form_data.get(
+        "sort_by_metric"
+    ):
         return []
 
     # The drag-and-drop "sort by" control persists a list; the frontend unwraps it
@@ -387,11 +403,12 @@ def orderby_from_form_data(
         next(iter(as_list(raw_sort_metric)), None) if raw_sort_metric else None
     ) or (metrics[0] if form_data.get("sort_by_metric") else None)
     if sort_metric is not None:
-        # The Table plugin defaults ``order_desc`` to False (ascending); Pie and
-        # others sort by metric descending. Match that so a row limit keeps the
-        # chart's top/bottom-N rather than flipping it.
-        default_desc = viz_type != "table"
-        order_desc = form_data.get("order_desc", default_desc)
+        # Every control panel that has ``order_desc`` defaults it to True, and
+        # the frontend fills a missing value from that default before it builds
+        # the query (``applyDefaultFormData``), so a chart with no saved
+        # direction sorts descending. Only a missing key takes the default: a
+        # saved null, 0 or empty string is falsy there too, and sorts ascending.
+        order_desc = bool(form_data.get("order_desc", True))
         return [[sort_metric, not order_desc]]
     # No explicit sort metric: default to the first metric, descending.
     return [[metrics[0], False]]
@@ -506,10 +523,11 @@ def _base_query_object(  # noqa: C901
 ) -> dict[str, Any]:
     """Build the shared frontend-equivalent portion of a QueryObject."""
     columns, metrics, orderby = query_fields_from_form_data(form_data)
-    query: dict[str, Any] = {
-        "columns": columns,
-        "metrics": metrics,
-    }
+    query: dict[str, Any] = {"columns": columns}
+    if form_data.get("query_mode") != "raw":
+        # Like ``extractQueryFields``: raw mode leaves metrics undefined. An
+        # empty list would make ``get_sqla_query`` GROUP BY the columns.
+        query["metrics"] = metrics
     if orderby:
         query["orderby"] = orderby
 
@@ -579,7 +597,9 @@ def _base_query_object(  # noqa: C901
 def _temporalized_columns(form_data: dict[str, Any], columns: list[Any]) -> list[Any]:
     """Apply the pivot BASE_AXIS temporal-column contract."""
     time_grain = form_data.get("time_grain_sqla")
-    temporal_lookup = form_data.get("temporal_columns_lookup") or {}
+    temporal_lookup = form_data.get("temporal_columns_lookup")
+    if not isinstance(temporal_lookup, Mapping):
+        temporal_lookup = {}
     result: list[Any] = []
     for column in columns:
         if (
@@ -604,6 +624,56 @@ def _temporalized_columns(form_data: dict[str, Any], columns: list[Any]) -> list
     return result
 
 
+def _sunburst_temporal_grain(form_data: dict[str, Any], query: dict[str, Any]) -> None:
+    """Mirror Sunburst buildQuery: grain only its temporal hierarchy levels.
+
+    Each temporal level becomes the BASE_AXIS column reference
+    ``normalizeTimeColumn`` emits for a physical x-axis. A grain with neither a
+    temporal level nor a legacy ``granularity`` subject is dormant when the
+    lookup is present. Without a lookup, preserve the grain for legacy semantic
+    views that infer their single temporal dimension.
+    """
+    extras = dict(query.get("extras") or {})
+    time_grain = extras.get("time_grain_sqla")
+    temporal_lookup = form_data.get("temporal_columns_lookup")
+    if not isinstance(temporal_lookup, Mapping):
+        temporal_lookup = {}
+    subject = query.get("granularity")
+    grained = False
+    columns: list[Any] = []
+    for column in _as_list(query.get("columns")):
+        if (
+            time_grain
+            and isinstance(column, str)
+            and (subject == column or temporal_lookup.get(column))
+        ):
+            grained = True
+            columns.append(
+                {
+                    "timeGrain": time_grain,
+                    "columnType": "BASE_AXIS",
+                    "sqlExpression": column,
+                    "label": column,
+                    "expressionType": "SQL",
+                    "isColumnReference": True,
+                }
+            )
+        else:
+            columns.append(column)
+    query["columns"] = columns
+    if (
+        not grained
+        and not query.get("granularity")
+        and form_data.get("temporal_columns_lookup") is not None
+        and "time_grain_sqla" in extras
+    ):
+        del extras["time_grain_sqla"]
+        if extras:
+            query["extras"] = extras
+        else:
+            query.pop("extras", None)
+
+
 def _box_temporalized_columns(
     form_data: dict[str, Any], columns: list[Any]
 ) -> list[Any]:
@@ -612,6 +682,13 @@ def _box_temporalized_columns(
     temporal_lookup = form_data.get("temporal_columns_lookup")
     if not time_grain or not isinstance(temporal_lookup, Mapping):
         return columns
+    # A semantic view accepts only its own dimensions, so mark the grained
+    # column as a reference to one rather than custom SQL.
+    reference: dict[str, bool] = (
+        {"isColumnReference": True}
+        if str(form_data.get("datasource") or "").endswith("__semantic_view")
+        else {}
+    )
     return [
         {
             "timeGrain": time_grain,
@@ -619,6 +696,7 @@ def _box_temporalized_columns(
             "sqlExpression": column,
             "label": column,
             "expressionType": "SQL",
+            **reference,
         }
         if isinstance(column, str) and temporal_lookup.get(column) is True
         else column
@@ -629,25 +707,27 @@ def _box_temporalized_columns(
 def _table_temporalized_columns(
     form_data: dict[str, Any], columns: list[Any]
 ) -> list[Any]:
-    """Promote the first temporal table group-by to the frontend BASE_AXIS.
+    """Apply table grain to temporal group-bys and promote the first axis.
 
     Table's builder treats only physical columns named in
     ``temporal_columns_lookup`` as temporal and moves the first match to the
-    front.  Later temporal dimensions remain ordinary group-bys.
+    front.
     """
-    time_grain = form_data.get("time_grain_sqla")
+    extra_form_data = form_data.get("extra_form_data")
+    time_grain = (
+        extra_form_data.get("time_grain_sqla")
+        if isinstance(extra_form_data, Mapping)
+        and extra_form_data.get("time_grain_sqla")
+        else form_data.get("time_grain_sqla")
+    )
     temporal_lookup = form_data.get("temporal_columns_lookup") or {}
     if not time_grain or not isinstance(temporal_lookup, Mapping):
         return columns
 
-    temporal_column: dict[str, Any] | None = None
-    remaining: list[Any] = []
+    first_temporal_column: dict[str, Any] | None = None
+    result: list[Any] = []
     for column in columns:
-        if (
-            temporal_column is None
-            and isinstance(column, str)
-            and temporal_lookup.get(column)
-        ):
+        if isinstance(column, str) and temporal_lookup.get(column):
             temporal_column = {
                 "timeGrain": time_grain,
                 "columnType": "BASE_AXIS",
@@ -656,9 +736,15 @@ def _table_temporalized_columns(
                 "expressionType": "SQL",
                 "isColumnReference": True,
             }
+            first_temporal_column = first_temporal_column or temporal_column
+            result.append(temporal_column)
         else:
-            remaining.append(column)
-    return [temporal_column, *remaining] if temporal_column else columns
+            result.append(column)
+    if first_temporal_column:
+        result.remove(first_temporal_column)
+        result.insert(0, first_temporal_column)
+        return result
+    return columns
 
 
 def _histogram_query(form_data: dict[str, Any], query: dict[str, Any]) -> None:
@@ -689,7 +775,9 @@ def _histogram_query(form_data: dict[str, Any], query: dict[str, Any]) -> None:
             }
         ]
     else:
-        query["metrics"] = []
+        # Leave metrics unset, like the frontend: an empty list would make
+        # ``get_sqla_query`` GROUP BY the column and bin distinct values only.
+        query.pop("metrics", None)
 
 
 def _box_plot_query(form_data: dict[str, Any], query: dict[str, Any]) -> None:
@@ -718,13 +806,43 @@ def _box_plot_query(form_data: dict[str, Any], query: dict[str, Any]) -> None:
                 "whisker_type": whisker_type,
                 "percentiles": percentiles,
                 "groupby": [_label(value) for value in groupby],
-                "metrics": [_label(value, metric=True) for value in query["metrics"]],
+                "metrics": [
+                    _label(value, metric=True) for value in query.get("metrics") or []
+                ],
             },
         }
     ]
 
 
 _PIVOT_ADDITIVE_AGGREGATES = frozenset({"SUM", "COUNT", "MIN", "MAX"})
+
+
+# Mirrors RESULT_AGGREGATIONS in plugin-chart-pivot-table's resultAggregation.ts.
+# Any of these makes the chart reduce every scope from leaf rows client-side, so
+# no GROUPING SETS query is built. Absence, an unrecognized value, or "Metric"
+# keeps database-computed totals.
+_PIVOT_RESULT_AGGREGATIONS = frozenset(
+    {
+        "Count",
+        "Count Unique Values",
+        "List Unique Values",
+        "Sum",
+        "Average",
+        "Median",
+        "Sample Variance",
+        "Sample Standard Deviation",
+        "Minimum",
+        "Maximum",
+        "First",
+        "Last",
+        "Sum as Fraction of Total",
+        "Sum as Fraction of Rows",
+        "Sum as Fraction of Columns",
+        "Count as Fraction of Total",
+        "Count as Fraction of Rows",
+        "Count as Fraction of Columns",
+    }
+)
 
 
 def _all_metrics_additive(metrics: list[Any]) -> bool:
@@ -750,18 +868,41 @@ def _pivot_grouping_sets(
     needs_rows_collapsed = show_values_as in {"percent_col", "percent_total"}
     needs_columns_collapsed = show_values_as in {"percent_row", "percent_total"}
 
+    # The metric pseudo-dimension sits first on the axis chosen by
+    # `metricsLayout`, so the fully collapsed level on that axis is drawn as
+    # each metric group's Subtotal line and is also requested by that axis's
+    # own subtotal toggle. Combined metrics draw no such line.
+    metrics_on_rows = form_data.get("metricsLayout") == "ROWS"
+    combine_metric = bool(form_data.get("combineMetric"))
+    needs_metric_row_subtotal = (
+        not combine_metric and bool(form_data.get("rowSubTotals")) and metrics_on_rows
+    )
+    needs_metric_column_subtotal = (
+        not combine_metric
+        and bool(form_data.get("colSubTotals"))
+        and not metrics_on_rows
+    )
+
     def row_prefix_needed(prefix: list[Any]) -> bool:
         if len(prefix) == len(rows):
             return True
         if not prefix:
-            return bool(form_data.get("colTotals")) or needs_rows_collapsed
+            return (
+                bool(form_data.get("colTotals"))
+                or needs_rows_collapsed
+                or needs_metric_row_subtotal
+            )
         return bool(form_data.get("rowSubTotals"))
 
     def column_prefix_needed(prefix: list[Any]) -> bool:
         if len(prefix) == len(columns):
             return True
         if not prefix:
-            return bool(form_data.get("rowTotals")) or needs_columns_collapsed
+            return (
+                bool(form_data.get("rowTotals"))
+                or needs_columns_collapsed
+                or needs_metric_column_subtotal
+            )
         return bool(form_data.get("colSubTotals"))
 
     levels = [
@@ -771,8 +912,7 @@ def _pivot_grouping_sets(
         for column_prefix in column_prefixes
         if column_prefix_needed(column_prefix)
     ]
-    if form_data.get("combineMetric"):
-        metrics_layout = form_data.get("metricsLayout")
+    if combine_metric:
 
         def forced_denominator(level: tuple[list[Any], list[Any]]) -> bool:
             row_prefix, column_prefix = level
@@ -780,7 +920,7 @@ def _pivot_grouping_sets(
                 needs_columns_collapsed and not column_prefix
             )
 
-        if metrics_layout == "ROWS":
+        if metrics_on_rows:
             levels = [
                 level
                 for level in levels
@@ -815,15 +955,55 @@ def _pivot_query(form_data: dict[str, Any], query: dict[str, Any]) -> None:
         if metric is not None
         else []
     )
+    if form_data.get("aggregateFunction") in _PIVOT_RESULT_AGGREGATIONS:
+        return
     if not _all_metrics_additive(query.get("metrics") or []):
         query["grouping_sets"] = _pivot_grouping_sets(form_data, rows, columns)
+
+
+def waterfall_orderby(
+    form_data: Mapping[str, Any], columns: list[Any], metrics: list[Any]
+) -> list[list[Any]]:
+    """Mirror the Waterfall ``buildQuery`` ORDER BY clause.
+
+    The grouping columns are always tiebreakers (ascending) so each category's
+    rows stay contiguous. When ``x_axis_sort`` is set it leads: a key that is
+    already a grouping column or a selected metric is referenced by label,
+    while any other dataset column is wrapped in MIN() so an aggregated query
+    can order by it without widening the GROUP BY (#42372). A key that is
+    itself a grouping column is dropped from the tiebreakers, since repeating
+    a column in ORDER BY is rejected by some engines (e.g. SQL Server).
+    """
+    base = [[column, True] for column in columns]
+    sort_key = form_data.get("x_axis_sort")
+    if not sort_key:
+        return base
+    ascending = form_data.get("x_axis_sort_asc")
+    ascending = True if ascending is None else bool(ascending)
+    sort_by: Any
+    if any(_label(column) == sort_key for column in columns):
+        sort_by = sort_key
+        base = [entry for entry in base if _label(entry[0]) != sort_key]
+    elif any(_label(metric, metric=True) == sort_key for metric in metrics):
+        sort_by = sort_key
+    else:
+        sort_by = {
+            "expressionType": "SIMPLE",
+            "column": {"column_name": sort_key},
+            "aggregate": "MIN",
+            "label": sort_key,
+            "hasCustomLabel": True,
+        }
+    return [[sort_by, ascending], *base]
 
 
 def _waterfall_query(form_data: dict[str, Any], query: dict[str, Any]) -> None:
     x_axis = form_data.get("x_axis") or form_data.get("granularity_sqla")
     columns = [*_as_list(x_axis), *_as_list(form_data.get("groupby"))]
     query["columns"] = _deduplicate_fields(columns)
-    query["orderby"] = [[column, True] for column in query["columns"]]
+    query["orderby"] = waterfall_orderby(
+        form_data, query["columns"], query.get("metrics") or []
+    )
 
 
 def _gantt_query(form_data: dict[str, Any], query: dict[str, Any]) -> None:
@@ -1365,7 +1545,6 @@ def _table_queries(  # noqa: C901
         query["columns"] = list(
             form_data.get("all_columns") or form_data.get("columns") or []
         )
-        query["metrics"] = []
         if raw_orderby := orderby_from_form_data(form_data, [], "table"):
             query["orderby"] = raw_orderby
         else:
@@ -1406,7 +1585,7 @@ def _table_queries(  # noqa: C901
                 else [metric_label]
             )
         ]
-        labels = list(dict.fromkeys(labels))
+        labels = remove_duplicates(labels)
         contribution = {
             "operation": "contribution",
             "options": {
@@ -1455,7 +1634,49 @@ def _table_queries(  # noqa: C901
         )
         query["row_offset"] = 0
 
+    # The summary row is a display feature: a CSV or Excel export skips its query so a
+    # plain export is one file (several queries are bundled into a zip). The all-records
+    # query stays: the contribution step uses it as the denominator for the percent
+    # metrics, so skipping it would compute them over only the exported rows. Mirrors
+    # the Table plugin's buildQuery.
+    is_file_export = form_data.get("result_format") in {"csv", "xlsx"}
     queries = [query]
+    # 0 (no row limit) asks for the effective limit: the server resolves it for
+    # the window query and sets the page's declared window to match.
+    window_row_limit = int(form_data.get("row_limit") or 0)
+    if (
+        contribution
+        and form_data.get("server_pagination")
+        and not is_download
+        and (form_data.get("percent_metric_calculation") or "row_limit") == "row_limit"
+    ):
+        # "Row limit" percentages are shares of the first `row_limit` rows, and
+        # a paged request holds one page of them: declare that window on the
+        # page's rule and ask for the percent metrics' totals over it. The
+        # summary row keeps the undeclared rule. Mirrors the Table plugin's
+        # buildQuery.
+        page_contribution = {
+            **contribution,
+            "options": {
+                **contribution["options"],
+                "window_row_limit": window_row_limit,
+            },
+        }
+        query["post_processing"] = [
+            page_contribution if rule is contribution else rule
+            for rule in query["post_processing"]
+        ]
+        window_totals = dict(query)
+        window_totals.update(
+            {
+                "metrics": percent_metrics,
+                "row_limit": window_row_limit,
+                "row_offset": 0,
+                "post_processing": [],
+                "is_window_totals": True,
+            }
+        )
+        queries.append(window_totals)
     if form_data.get("percent_metric_calculation") == "all_records" and percent_metrics:
         all_records = dict(query)
         all_records.update(
@@ -1470,7 +1691,7 @@ def _table_queries(  # noqa: C901
             }
         )
         queries.append(all_records)
-    if form_data.get("show_totals") and metrics:
+    if not is_file_export and form_data.get("show_totals") and metrics:
         totals_aggregate = form_data.get("totals_aggregate")
         if totals_aggregate not in {"SUM", "AVG"}:
             totals_aggregate = None
@@ -1511,6 +1732,27 @@ def _table_queries(  # noqa: C901
         )
         queries.insert(1, rowcount)
     return queries
+
+
+def _sankey_query(form_data: dict[str, Any], query: dict[str, Any]) -> None:
+    """Mirror ``plugin-chart-echarts/src/Sankey/buildQuery.ts``.
+
+    The query groups by the source and target node columns (Explore-saved
+    charts carry them only as ``source``/``target``, not ``groupby``). The
+    metric comes first in the ordering (descending) only when
+    ``sort_by_metric`` is set; source and target always follow, ascending.
+    Ordering applies only when the effective row limit is set, otherwise the
+    query keeps its base ordering.
+    """
+    nodes = [col for key in ("source", "target") if (col := form_data.get(key))]
+    if nodes:
+        query["columns"] = nodes
+    orderby: list[list[Any]] = []
+    if form_data.get("sort_by_metric") and (metric := form_data.get("metric")):
+        orderby.append([metric, False])
+    orderby.extend([col, True] for col in nodes)
+    if query.get("row_limit") and orderby:
+        query["orderby"] = orderby
 
 
 def _treemap_query(form_data: dict[str, Any], query: dict[str, Any]) -> None:
@@ -1640,7 +1882,10 @@ def build_query_objects_from_form_data(  # noqa: C901
             query["orderby"] = [[form_data["metric"], False]]
     elif effective_viz == "treemap_v2":
         _treemap_query(form_data, query)
+    elif effective_viz == "sankey_v2":
+        _sankey_query(form_data, query)
     elif effective_viz == "sunburst_v2":
+        _sunburst_temporal_grain(form_data, query)
         if not form_data.get("sort_by_metric"):
             query["orderby"] = []
         elif form_data.get("metric") is not None:
@@ -1709,9 +1954,15 @@ def build_query_context_from_form_data(
     queries = build_query_objects_from_form_data(form_data, viz_type=viz_type)
     # The legacy export fallback has always sent an explicit no-filter range.
     # Keep that stable while MCP's direct QueryObject path may omit the field,
-    # matching JSON.stringify's handling of frontend ``undefined``.
+    # matching JSON.stringify's handling of frontend ``undefined``. A query whose
+    # range lives in a TEMPORAL_RANGE filter gets none, as from the frontend:
+    # the server copies any ``time_range`` over that filter's range.
     for query in queries:
-        query.setdefault("time_range", "No filter")
+        if not any(
+            filter_.get("op") == "TEMPORAL_RANGE"
+            for filter_ in query.get("filters") or []
+        ):
+            query.setdefault("time_range", "No filter")
         query.setdefault("orderby", [])
 
     return {

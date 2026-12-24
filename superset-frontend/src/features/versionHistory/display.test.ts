@@ -23,6 +23,7 @@ import {
   formatVersionDateTimeShort,
   formatVersionMonthDay,
   groupHeadline,
+  selectHighlightedTransactionId,
   relatedHeadline,
 } from './display';
 import type { ActivityRecord, SaveGroup } from './types';
@@ -295,7 +296,7 @@ test('groupHeadline uses the save date for charts', () => {
   expect(groupHeadline(group())).toBe('Dec 5, 2025, 12:18 PM');
 });
 
-// Dashboards share the chart headline model (sc-107283 guide, 2026-06-12):
+// Dashboards share the chart headline model:
 // the save's date/time heads the group and descriptive per-change rows render
 // beneath it — no entity-specific "Filters"/"Edit mode" category headline.
 test('groupHeadline heads dashboard saves with the save date', () => {
@@ -492,4 +493,105 @@ test('the creation label wins over every other headline rule', () => {
       }),
     ),
   ).toBe('Imported');
+});
+
+test.each([
+  // [previewed, current, currentShownInSection, expected]
+  [7, 20, false, 7],
+  [7, 20, true, 7],
+  [null, 20, false, 20],
+  [null, 20, true, null],
+  [20, 20, false, 20],
+  [20, 20, true, null],
+  [null, null, false, null],
+])(
+  'highlights previewed=%s current=%s (section shown: %s) -> %s',
+  (
+    previewedTransactionId,
+    currentTransactionId,
+    currentShownInSection,
+    expected,
+  ) => {
+    expect(
+      selectHighlightedTransactionId({
+        previewedTransactionId,
+        currentTransactionId,
+        currentShownInSection,
+      }),
+    ).toBe(expected);
+  },
+);
+
+test.each(['soft_deleted', null])(
+  'archive headline remains historical after recovery (%s)',
+  entity_deletion_state => {
+    expect(
+      relatedHeadline(
+        record({
+          source: 'related',
+          kind: '__archive__',
+          operation: 'announce',
+          entity_deletion_state,
+          path: null,
+          to_value: null,
+          summary: '',
+        }),
+      ),
+    ).toBe('Chart archived: My chart');
+  },
+);
+
+test('archive headline uses the untitled fallback without inspecting its payload', () => {
+  expect(
+    relatedHeadline(
+      record({
+        kind: '__archive__',
+        entity_name: '',
+        path: null,
+        to_value: null,
+      }),
+    ),
+  ).toBe('Chart archived: Untitled chart');
+});
+
+test('deleted archive preserves the redacted summary', () => {
+  expect(
+    relatedHeadline(
+      record({
+        kind: '__archive__',
+        entity_deleted: true,
+        entity_name: '',
+        entity_uuid: null,
+        path: null,
+        to_value: null,
+        summary: 'Chart deleted',
+      }),
+    ),
+  ).toBe('Chart deleted');
+});
+
+test('redacted paths can be described without reconstructing their values', () => {
+  expect(
+    describeRecord(
+      record({ kind: 'field', operation: 'edit', path: null, to_value: null }),
+    ),
+  ).toBe("Changed 'setting'");
+});
+
+test('deleted dataset headline retains its affected-chart count without restoring its name', () => {
+  expect(
+    relatedHeadline(
+      record({
+        source: 'related',
+        entity_kind: 'dataset',
+        entity_deleted: true,
+        entity_uuid: null,
+        entity_name: '',
+        summary: '(deleted) Dataset',
+        impact: { charts: 3 },
+        path: null,
+        to_value: null,
+      }),
+    ),
+  ).toBe('Dataset used by 3 charts updated: Untitled dataset');
 });

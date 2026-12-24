@@ -87,6 +87,8 @@ def test_raise_for_access_viewer_published_allows(app_context):
 
     with (
         patch.object(sm, "is_admin", return_value=False),
+        patch.object(sm, "can_view_all_published_dashboards", return_value=False),
+        patch.object(sm, "can_view_all_dashboards", return_value=False),
         patch.object(sm, "is_editor", return_value=False),
         patch.object(sm, "is_viewer", return_value=True),
         patch.object(sm, "is_guest_user", return_value=False),
@@ -105,6 +107,7 @@ def test_raise_for_access_viewer_unpublished_denies(app_context):
 
     with (
         patch.object(sm, "is_admin", return_value=False),
+        patch.object(sm, "can_view_all_dashboards", return_value=False),
         patch.object(sm, "is_editor", return_value=False),
         patch.object(sm, "is_viewer", return_value=True),
         patch.object(sm, "is_guest_user", return_value=False),
@@ -125,6 +128,8 @@ def test_raise_for_access_no_viewers_dataset_fallback(app_context):
 
     with (
         patch.object(sm, "is_admin", return_value=False),
+        patch.object(sm, "can_view_all_published_dashboards", return_value=False),
+        patch.object(sm, "can_view_all_dashboards", return_value=False),
         patch.object(sm, "is_editor", return_value=False),
         patch.object(sm, "is_guest_user", return_value=False),
         patch.object(sm, "can_access_datasource", return_value=True),
@@ -145,6 +150,8 @@ def test_raise_for_access_no_viewers_no_charts_allows(app_context):
 
     with (
         patch.object(sm, "is_admin", return_value=False),
+        patch.object(sm, "can_view_all_published_dashboards", return_value=False),
+        patch.object(sm, "can_view_all_dashboards", return_value=False),
         patch.object(sm, "is_editor", return_value=False),
         patch.object(sm, "is_guest_user", return_value=False),
         patch(
@@ -162,6 +169,8 @@ def test_raise_for_access_legacy_when_viewers_off(app_context):
 
     with (
         patch.object(sm, "is_admin", return_value=False),
+        patch.object(sm, "can_view_all_published_dashboards", return_value=False),
+        patch.object(sm, "can_view_all_dashboards", return_value=False),
         patch.object(sm, "is_editor", return_value=False),
         patch.object(sm, "is_guest_user", return_value=False),
         patch.object(sm, "can_access_datasource", return_value=True),
@@ -180,6 +189,8 @@ def test_raise_for_access_dashboard_viewers_override_implicit_access(app_context
 
     with (
         patch.object(sm, "is_admin", return_value=False),
+        patch.object(sm, "can_view_all_published_dashboards", return_value=False),
+        patch.object(sm, "can_view_all_dashboards", return_value=False),
         patch.object(sm, "is_editor", return_value=False),
         patch.object(sm, "is_viewer", return_value=False),
         patch.object(sm, "is_guest_user", return_value=False),
@@ -212,6 +223,7 @@ def test_raise_for_access_chart_viewer_allows(app_context):
 
     with (
         patch.object(sm, "is_admin", return_value=False),
+        patch.object(sm, "can_view_all_charts", return_value=False),
         patch.object(sm, "is_editor", return_value=False),
         patch.object(sm, "is_viewer", return_value=True),
         patch(
@@ -229,6 +241,7 @@ def test_raise_for_access_chart_viewer_denied_without_match(app_context):
 
     with (
         patch.object(sm, "is_admin", return_value=False),
+        patch.object(sm, "can_view_all_charts", return_value=False),
         patch.object(sm, "is_editor", return_value=False),
         patch.object(sm, "can_access_datasource", return_value=False),
         patch.object(sm, "get_chart_access_error_object", return_value=MagicMock()),
@@ -245,6 +258,7 @@ def test_raise_for_access_chart_viewers_override_datasource_access(app_context):
 
     with (
         patch.object(sm, "is_admin", return_value=False),
+        patch.object(sm, "can_view_all_charts", return_value=False),
         patch.object(sm, "is_editor", return_value=False),
         patch.object(sm, "is_viewer", return_value=False),
         patch.object(sm, "can_access_datasource", return_value=True),
@@ -408,6 +422,7 @@ def test_raise_for_access_datasource_chart_viewer_promiscuous(app_context, monke
         patch.object(sm, "can_access", return_value=False),
         patch.object(sm, "is_editor", return_value=False),
         patch.object(sm, "is_viewer", return_value=True),
+        patch.object(sm, "is_listed_viewer", return_value=True),
         patch(
             "superset.is_feature_enabled",
             side_effect=lambda flag: flag == "ENABLE_VIEWERS",
@@ -425,8 +440,11 @@ def test_raise_for_access_datasource_chart_viewer_promiscuous(app_context, monke
         )
 
 
-def test_raise_for_access_datasource_chart_editor_promiscuous(app_context, monkeypatch):
-    """Chart editor also bypasses datasource access via promiscuous mode."""
+def test_raise_for_access_datasource_chart_editor_gets_no_promiscuous_grant(
+    app_context, monkeypatch
+):
+    """A chart editor who isn't a listed viewer gets no promiscuous grant: like
+    dashboard editors, they need regular access to the chart's datasource."""
     sm = _make_sm()
     datasource: MagicMock = MagicMock(id=42, type="table")
     chart: MagicMock = MagicMock(datasource_id=42, datasource_type="table")
@@ -441,6 +459,7 @@ def test_raise_for_access_datasource_chart_editor_promiscuous(app_context, monke
         patch.object(sm, "can_access", return_value=False),
         patch.object(sm, "is_editor", side_effect=lambda resource: resource is chart),
         patch.object(sm, "is_viewer", return_value=False),
+        patch.object(sm, "is_listed_viewer", return_value=False),
         patch(
             "superset.is_feature_enabled",
             side_effect=lambda flag: flag == "ENABLE_VIEWERS",
@@ -448,6 +467,7 @@ def test_raise_for_access_datasource_chart_editor_promiscuous(app_context, monke
         patch.object(
             type(sm), "session", new_callable=PropertyMock, return_value=mock_session
         ),
+        pytest.raises(SupersetSecurityException),
     ):
         sm.raise_for_access(
             datasource=datasource,
@@ -590,8 +610,12 @@ def test_explore_command_uses_chart_access_when_slice_exists(app_context):
     mock_slc.dashboards = []
     mock_slc.created_by = None
     mock_slc.changed_by = None
+    mock_slc.datasource_id = 1
+    mock_slc.datasource_type = "table"
 
     mock_datasource = MagicMock()
+    mock_datasource.id = 1
+    mock_datasource.type = "table"
     mock_datasource.name = "test"
     mock_datasource.default_endpoint = None
 

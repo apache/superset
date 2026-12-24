@@ -17,6 +17,7 @@
  * under the License.
  */
 import {
+  AgGridChartState,
   TimeGranularity,
   QueryFormMetric,
   ChartProps,
@@ -25,6 +26,7 @@ import {
   QueryMode,
   ChartDataResponseResult,
   QueryFormData,
+  QueryObject,
   SetDataMaskHook,
   ContextMenuFilters,
 } from '@superset-ui/core';
@@ -86,13 +88,20 @@ export interface TableChartProps extends ChartProps {
 }
 
 export interface TableChartTransformedProps<D extends DataRecord = DataRecord> {
+  paginationQuery?: {
+    datasource: TableChartFormData['datasource'];
+    query: QueryObject;
+  };
   timeGrain?: TimeGranularity;
+  timeGrainColumns?: string[];
   height: number;
   width: number;
   rowCount?: number;
   serverPagination: boolean;
   serverPaginationData: ServerPaginationData;
   setDataMask: SetDataMaskHook;
+  chartState?: AgGridChartState;
+  onChartStateChange?: (chartState: AgGridChartState) => void;
   isRawRecords?: boolean;
   data: D[];
   totals?: D;

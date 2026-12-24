@@ -21,6 +21,8 @@ import {
   createChartFromSnapshot,
   createDashboardFromSnapshot,
   fetchActivity,
+  fetchDashboardRestoreRemovalCount,
+  restoreVersion,
 } from './api';
 import type {
   ChartVersionSnapshot,
@@ -105,6 +107,42 @@ test('fetchActivity omits q when it is whitespace only', async () => {
   expect(url.searchParams.has('q')).toBe(false);
 });
 
+test('fetchActivity returns the ETag of the live version it was read against', async () => {
+  fetchMock.get(ACTIVITY_ENDPOINT, {
+    body: { result: [], count: 0 },
+    headers: { ETag: '"live-version"' },
+  });
+
+  const response = await fetchActivity('chart', 'chart-uuid');
+
+  expect(response.etag).toBe('"live-version"');
+});
+
+const RESTORE_ENDPOINT =
+  'glob:*/api/v1/chart/chart-uuid/versions/version-uuid/restore';
+
+test('restoreVersion sends the ETag it is given as If-Match', async () => {
+  fetchMock.post(RESTORE_ENDPOINT, { message: 'OK' });
+
+  await restoreVersion('chart', 'chart-uuid', 'version-uuid', '"live-version"');
+
+  const headers = new Headers(
+    fetchMock.callHistory.calls(RESTORE_ENDPOINT)[0].options.headers,
+  );
+  expect(headers.get('If-Match')).toBe('"live-version"');
+});
+
+test('restoreVersion restores unconditionally when it has no ETag', async () => {
+  fetchMock.post(RESTORE_ENDPOINT, { message: 'OK' });
+
+  await restoreVersion('chart', 'chart-uuid', 'version-uuid');
+
+  const headers = new Headers(
+    fetchMock.callHistory.calls(RESTORE_ENDPOINT)[0].options.headers,
+  );
+  expect(headers.has('If-Match')).toBe(false);
+});
+
 test('createDashboardFromSnapshot copies via the source dashboard with snapshot layout', async () => {
   fetchMock.get(LIST_ENDPOINT, { result: [{ id: 42 }], count: 1 });
   fetchMock.get(CHART_LIST_ENDPOINT, { result: [{ id: 101 }], count: 1 });
@@ -126,6 +164,7 @@ test('createDashboardFromSnapshot copies via the source dashboard with snapshot 
   const payload = JSON.parse(calls[0].options.body as string);
   expect(payload.dashboard_title).toBe('Sales overview (copy from Dec 5)');
   expect(payload.css).toBe('.dashboard { color: red; }');
+  expect(payload.replace_metadata).toBe(true);
   // The copy endpoint derives the new dashboard's chart associations
   // from the `positions` key of json_metadata; the snapshot layout must
   // be embedded there so the fork references the snapshot's charts.
@@ -229,4 +268,54 @@ test('createChartFromSnapshot rejects a version with no viz type or dataset', as
     createChartFromSnapshot(chartSnapshot, 'Sales (copy)'),
   ).rejects.toThrow(/does not record a visualization type and dataset/);
   expect(fetchMock.callHistory.calls('glob:*/api/v1/chart/')).toHaveLength(0);
+});
+
+test.each([0, 2])(
+  'fetches the current restore removal count: %s',
+  async count => {
+    const endpoint =
+      'glob:*/api/v1/dashboard/dash/versions/saved/?include_restore_impact=true';
+    fetchMock.get(endpoint, {
+      result: { _restore_impact: { removed_chart_count: count } },
+    });
+    await expect(
+      fetchDashboardRestoreRemovalCount('dash', 'saved'),
+    ).resolves.toBe(count);
+  },
+);
+
+test.each([undefined, null, '2', -1, 1.5])(
+  'rejects an invalid restore count: %s',
+  async count => {
+    fetchMock.get(
+      'glob:*/api/v1/dashboard/dash/versions/saved/?include_restore_impact=true',
+      {
+        result: { _restore_impact: { removed_chart_count: count } },
+      },
+    );
+    await expect(
+      fetchDashboardRestoreRemovalCount('dash', 'saved'),
+    ).rejects.toThrow('Invalid restore impact response');
+  },
+);
+
+test('bounds a stalled restore-impact request so confirmation can recover', async () => {
+  jest.useFakeTimers();
+  try {
+    fetchMock.get(
+      'glob:*/api/v1/dashboard/dash/versions/saved/?include_restore_impact=true',
+      () => new Promise(() => {}),
+    );
+    let failure: unknown;
+    const request = fetchDashboardRestoreRemovalCount('dash', 'saved').catch(
+      error => {
+        failure = error;
+      },
+    );
+    await jest.advanceTimersByTimeAsync(10000);
+    expect(failure).toMatchObject({ statusText: 'timeout' });
+    await request;
+  } finally {
+    jest.useRealTimers();
+  }
 });

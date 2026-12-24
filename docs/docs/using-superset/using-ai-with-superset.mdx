@@ -99,12 +99,24 @@ MCP Vega-Lite previews of grouped time-series charts retain each series from
 post-processed chart data, including charts with multiple grouping dimensions.
 Saved line, bar, area, and scatter previews honor the requested width and height
 and include the chart name in their description.
+Pie, donut, and treemap captions and automatically generated saved-chart names
+put the metric before the dimension, for example `total_revenue by region`.
+Explicit chart names and existing saved-chart names are preserved.
+Chart filters on the selected temporal column apply independently of the chart's
+time range, including Big Number trendlines and generated or updated previews.
+Dashboard-scoped dataset queries refuse a time-column override that would discard
+a caller or dashboard predicate on a different temporal column. Use that filtered
+column as `time_column`, or query the dashboard's charts.
 When rebuilding queries for saved charts without a query context, MCP honors
 resampling across the requested time range, inherited table time comparisons,
 and temporal column references for semantic views. A matching inherited table
 comparison preserves other selected offsets, including custom comparisons.
 Forecasts use the x-axis time grain, resolved query grain, or panel grain, with a
 daily fallback.
+
+When chart compilation fails, MCP distinguishes database connection failures from
+query validation errors. For Mixed Timeseries charts, annotation failures on
+either query use the annotation charts' database engines for classification.
 
 ### Create Dashboards
 
@@ -300,6 +312,8 @@ Ask your admin for the MCP server URL and any authentication tokens you need.
 | `get_instance_info` | Get instance statistics (dataset, chart, dashboard counts)           |
 | `get_schema`        | Discover available charts, datasets, and dashboards with schema info |
 | `get_catalog`       | Compact, permission-filtered page of databases, datasets, charts, or dashboards (id, uuid, name, description, url) |
+| `find_users`        | Resolve a person's name to user IDs, for use as a filter value (for example, charts owned by someone) |
+| `generate_bug_report` | Build a copy-pasteable bug report about a failing tool, with emails, IP addresses, tokens and credentialed URLs stripped from the free-text fields; it points to the contact in `MCP_BUG_REPORT_CONTACT`, or to your administrator and the Apache Superset issue tracker when that is unset |
 
 Catalog pages are ordered oldest first (by id) and stay within 32 KiB. URLs longer than 2,048 characters are returned as
 `null` with `fields_shortened: true`, rather than shortened into unusable links.
@@ -315,10 +329,18 @@ the corresponding catalog asset type, subject to the caller's permissions.
 | ------------------------ | ---------------------------------------------------------------------------------------------------------------------------- |
 | `list_datasets`          | List datasets with filtering and search                                                                                      |
 | `get_dataset_info`       | Get dataset metadata (columns, metrics, schema details)                                                                      |
+| `create_dataset`         | Register a physical table as a dataset on an existing database connection (requires write access)                             |
 | `create_virtual_dataset` | Create a virtual dataset from a SQL query                                                                                    |
+| `update_dataset`         | Update a dataset's name, SQL (virtual datasets), description, default datetime column or cache timeout; columns are re-synced when the SQL changes (requires dataset ownership) |
+| `query_dataset`          | Query a dataset through its saved metrics, dimensions and filters, without a saved chart                                     |
+| `delete_dataset`         | Delete a dataset by ID or UUID. Destructive: charts built on it stop working. Soft-deletes to trash when `SOFT_DELETE` is enabled, permanent otherwise (requires editor rights: owner or Admin) |
+| `restore_dataset`        | Restore a soft-deleted dataset from trash by ID or UUID; only datasets trashed under `SOFT_DELETE` can be restored (requires editor rights: owner or Admin) |
 | `create_dataset_metric` | Add a saved metric with a unique name and SQL expression; accepts the same optional properties as `update_dataset_metric` (requires dataset editorship) |
 | `delete_dataset_metric` | Delete only the selected saved metric by ID, UUID, or name, preserving concurrently added metrics, and report accessible charts referencing it; chart definitions are not modified (requires dataset editorship) |
 | `update_dataset_metric`  | Update a saved metric's expression, name, verbose_name, or format (affects every chart using it; requires dataset ownership) |
+| `create_dataset_column` | Add a calculated column (a named, row-level SQL expression) with a unique name; other columns are preserved (requires dataset editorship) |
+| `update_dataset_column` | Update a column's label, description, type, temporal/groupby/filterable flags or date format, and a calculated column's expression or name (affects every chart using it; requires dataset ownership) |
+| `delete_dataset_column` | Delete a calculated column by ID, UUID, or name and report accessible charts referencing it; physical columns cannot be deleted and chart definitions are not modified (requires dataset editorship) |
 
 Saved-metric creation and deletion accept a dataset ID or UUID and require the
 same dataset write permission and editorship as metric updates. For example,
@@ -337,11 +359,25 @@ that those charts may need repair; deletion does not rewrite charts. References
 embedded in SQL expressions are not inferred. If a chart has malformed query-context
 JSON, impact reporting still checks its saved form data and other accessible charts.
 
+Calculated columns work the same way. Call `create_dataset_column` with
+`{"dataset_id": 123, "column_name": "order_size", "expression": "CASE WHEN amount > 100 THEN 'large' ELSE 'small' END"}`
+to add one; optional properties are `verbose_name`, `description`, `type`,
+`is_dttm`, `groupby`, `filterable`, and `python_date_format`. Expressions go through
+the same SQL validation as the dataset editor. `update_dataset_column` changes only
+the properties you pass. It also edits physical columns' display and behavior
+settings, but it refuses to rename a physical column or give it an expression,
+because physical columns mirror the source table. `delete_dataset_column` removes
+only calculated columns and reports `affected_charts`: accessible charts that
+reference the column by name as a dimension, in a simple filter, or in a simple
+adhoc metric. Pass `column_fields` including `expression` to `get_dataset_info`
+to see which columns are calculated.
+
 ### Semantic Layer
 
 | Tool                         | Description                                                                                                                       |
 | ---------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
-| `list_metrics`                | Discover metrics by name/description across built-in datasets and external semantic views; pass `include_compatible_dimensions` to embed each metric's compatible dimensions (off by default)    |
+| `list_semantic_views`         | Search compact summaries of the semantic sources you can access, without loading provider schemas (needs the `SEMANTIC_LAYERS` feature flag) |
+| `list_metrics`                | Discover metrics by technical name, display name, or description across built-in datasets and external semantic views; pass `include_compatible_dimensions` to embed each metric's compatible dimensions (off by default)    |
 | `get_table`                   | Query a dataset or semantic view by metric and dimension names, with optional filters, time range, and sorting                    |
 | `get_compatible_dimensions`   | Given metrics/dimensions already selected, return the full set of dimensions compatible with that selection (may include ones already selected) |
 | `get_compatible_metrics`      | Given metrics/dimensions already selected, return the compatible metrics; already-selected metrics are excluded for built-in datasets, while external semantic views return whatever their connector reports and may include ones already selected |
@@ -354,13 +390,17 @@ JSON, impact reporting still checks its saved form data and other accessible cha
 | `get_chart_info`        | Get chart metadata and configuration                                                                                                              |
 | `get_chart_data`        | Retrieve chart data (JSON, CSV, or Excel)                                                                                                         |
 | `get_chart_preview`     | Generate a chart preview (URL, ASCII, table, or Vega-Lite)                                                                                        |
+| `get_chart_sql`         | Get the rendered SQL query for a chart without executing it (requires SQL Lab access, like `execute_sql`)                                         |
 | `get_chart_type_schema` | Get the configuration schema for a chart type                                                                                                     |
+| `duplicate_chart`       | Copy a saved chart with its settings and optional overrides; returns a preview unless `save_chart=True` (requires write access)                  |
 | `generate_chart`        | Create a new chart from a specification (defaults to preview mode — review before saving)                                                        |
 | `update_chart`          | Modify an existing chart's configuration (pass `generate_preview=False` to persist immediately instead of returning a preview URL)               |
 | `update_chart_preview`  | Update a cached chart preview without saving                                                                                                      |
 | `generate_explore_link` | Generate an Explore URL for interactive visualization                                                                                             |
 | `delete_chart`          | Delete a chart by ID or UUID (soft-deletes to trash when `SOFT_DELETE` is enabled; fails if alerts/reports are still attached, checked before editorship; otherwise returns `permission_denied` if the caller isn't an editor of the chart — owners, Admins, and explicitly granted editors qualify)   |
 | `restore_chart`         | Restore a soft-deleted chart from trash by ID or UUID; not gated on `SOFT_DELETE`, so rows trashed while it was enabled stay recoverable, but only soft-deleted charts can be restored — permanently deleted charts are unrecoverable; returns `permission_denied` if the caller can see the chart but isn't an editor of it, or `NotFound` if the chart is outside the caller's RBAC visibility entirely |
+| `list_chart_versions`   | List a chart's saved versions, newest first, with who made each change and a short summary of what changed (paged; up to 10 changes per version). Editors only, and only when the `VERSION_HISTORY` feature flag is on; returns `Forbidden` with `permission_denied` for a viewer who cannot edit the chart, `NotFound` outside RBAC visibility, `GuestNotAllowed` for embedded guests and `VersionHistoryDisabled` when the flag is off |
+| `restore_chart_version` | Restore a chart to an earlier version, recorded as a new version so it can be undone; takes a `version_uuid` from `list_chart_versions`. Same gating as `list_chart_versions`, plus `CaptureDisabled` while change capture is off, `AlreadyCurrent` for the live version, `VersionNotFound` for an unknown version, and `RestoreRefused` when that version cannot be restored (for example its dataset was deleted) |
 
 ### Dashboards
 
@@ -368,11 +408,37 @@ JSON, impact reporting still checks its saved form data and other accessible cha
 | --------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `list_dashboards`                 | List dashboards with filtering and search                                                                                                                                            |
 | `get_dashboard_info`              | Get dashboard metadata and layout                                                                                                                                                    |
+| `get_dashboard_layout`            | Get a dashboard's parsed tabs, charts and text components with their positions, by identifier or shared permalink                                                                    |
+| `get_dashboard_datasets`          | List the datasets used by a dashboard's charts, with their columns and metrics                                                                                                       |
 | `get_dashboard_data`              | Get bounded, filter-aware data across a dashboard's charts in one call                                                                                                               |
 | `generate_dashboard`              | Create a new dashboard with specified charts                                                                                                                                         |
+| `update_dashboard`                | Update a dashboard's title, description, slug, published state, layout, theme or CSS (requires write access and editorship)                                                          |
+| `duplicate_dashboard`             | Copy a dashboard under a new title; its charts are copied too unless `duplicate_slices=false` (requires write access)                                                                |
 | `add_chart_to_existing_dashboard` | Add a chart to an existing dashboard                                                                                                                                                 |
+| `remove_chart_from_dashboard`     | Remove a chart from a dashboard's layout; the chart itself is not deleted (requires write access and editorship) |
+| `manage_native_filters`           | Add, update, remove or reorder a dashboard's native filters (requires write access and editorship) |
+| `apply_dashboard_filters`         | Apply values to a dashboard's existing native filters and return a shareable permalink; the saved dashboard is not changed |
+| `manage_dashboard_markdown`       | Add, update or remove markdown tiles, headers and dividers (see below; requires write access and editorship) |
+| `move_dashboard_component`        | Move or resize a chart or text tile by its layout component ID (see below; requires write access and editorship) |
+| `manage_dashboard_owners`         | Add or remove dashboard owners; refuses changes that would leave no owners (requires write access and editorship) |
+| `manage_dashboard_roles`          | Add or remove the roles that can access a dashboard; roles can be added only while `ENABLE_VIEWERS` is on (requires write access and editorship) |
+| `manage_dashboard_certification`  | Set or clear a dashboard's certification badge (requires write access and editorship) |
 | `delete_dashboard`                | Delete a dashboard by ID, UUID, or slug; leaves its charts intact (soft-deletes to trash when `SOFT_DELETE` is enabled; fails if alerts/reports are still attached, checked before editorship; otherwise returns `permission_denied` if the caller isn't an editor of the dashboard — owners, Admins, and explicitly granted editors qualify) |
 | `restore_dashboard`               | Restore a soft-deleted dashboard from trash by ID or UUID (slug lookup does not cover trashed dashboards); not gated on `SOFT_DELETE`, so rows trashed while it was enabled stay recoverable, but only soft-deleted dashboards can be restored — permanently deleted dashboards are unrecoverable; returns `permission_denied` if the caller can see the dashboard but isn't an editor of it, or `NotFound` if the dashboard is outside the caller's RBAC visibility entirely |
+| `list_dashboard_versions`         | List a dashboard's saved versions, newest first; same shape and gating as `list_chart_versions` |
+| `restore_dashboard_version`       | Restore a dashboard's settings and chart membership to an earlier version (chart content is not changed); reports the chart ids removed, re-attached, and skipped because they no longer exist. Same refusals as `restore_chart_version`, plus `RetryableConflict` (with `retryable`) if a chart was deleted during the restore |
+
+Chart and dashboard version lists fit within the configured MCP response-size limit.
+`returned_count` tells you how many versions arrived; `truncated` is true when the
+byte budget cut the page or a version's change details. Use the returned
+`next_offset` as `offset` in the next call, keeping the same `page_size`, until
+`next_offset` is null. This continues from the last returned version even when a
+page is shorter than requested. `offset` takes precedence over `page`; if
+`total_count` changes between calls, restart from page 1 without `offset`.
+An individually oversized version keeps its identity and restore handles, with
+omitted change details counted in `changes_omitted`. These are positional pages,
+not a snapshot: concurrent saves and retention pruning can shift positions.
+De-duplicate by `version_uuid` when combining pages.
 
 ### Dashboard text components
 
@@ -419,7 +485,88 @@ fields, invalid layouts, and conflicting update/removal operations return errors
 without saving partial changes. Markdown uses the dashboard's existing renderer
 and HTML sanitization configuration. Concurrent layout edits are last-write-wins;
 avoid simultaneous edits from the UI and MCP clients. This tool does not reorder
-or move existing components; use the dashboard editor for those operations.
+or move existing components; use `move_dashboard_component` for those operations.
+
+### Reading and moving dashboard components
+
+`get_dashboard_layout` with `include_components=true` populates a `components`
+page of rendered `CHART`,
+`MARKDOWN`, `HEADER`, and `DIVIDER`. Each entry contains its layout `id`, type,
+nearest tab and row, row index within that row's parent (which may be a column),
+enclosing column ID, direct parent and
+`column_index`, stored width/height, and the first 200 characters of markdown
+source or header text. `text_truncated=true` marks longer content; the stored
+source is unchanged. Absent optional placement fields (including unsized bands'
+width/height) and a false `text_truncated` are omitted. The reserved dashboard-title `HEADER_ID`
+is metadata, not a rendered tile. `tab`, `tabs_only`, and `untabbed_only` scope
+components as well as charts; `tabs_only` omits both lists. Components are empty
+by default, preserving the compact chart-position response. Opt-in component
+responses remain subject to the response byte limit. Use `components_limit`
+(1–100, default 100) and `components_offset` (default 0) to page within the selected
+scope. `components_total` counts its placements; pass `components_next_offset`
+until it is null to discover every component. Reduce `components_limit` or omit
+`include_components` if a page is too large. These controls do not paginate chart
+positions. Default chart positions
+always include `component_id` for moves, with absent optional fields omitted.
+
+Use `move_dashboard_component` for both charts and tiles:
+
+```json
+{
+  "request": {
+    "dashboard_id": 42,
+    "component_id": "MARKDOWN-note",
+    "placement": {"beside": "CHART-summary"},
+    "width": 4
+  }
+}
+```
+
+A `placement` selects `target_tab` by ID or label (`GRID_ID` for a reachable
+untabbed grid), `row` by existing ROW/COLUMN ID or zero-based tab/grid child
+index, and `column` by zero-based insertion index within that container.
+Indices refer to the destination **after removing the moved component**.
+When `target_tab` is omitted, a move stays in its existing tab or untabbed grid
+unless a row ID or `beside` anchor selects another section. New additions still
+default to the first tab, or the grid without tabs.
+An integer `row` always inserts a **new ROW** at that tab/grid child index for
+charts and markdown; use a ROW/COLUMN ID to join an existing container. Omit
+`row` to append a new row. For bands, an integer `row` inserts a band at that
+index; `column` alone selects the band index when `row` is omitted. Do not
+combine an integer `row` with `column` for bands. Discovery `row_index` is local
+to the nearest row's parent, not necessarily the tab/grid; use `row_id` to
+address a row nested in a column.
+Alternatively, `beside` selects an existing chart or tile layout ID; insertion
+is after it unless `before=true`. A supplied target tab must match the selected
+row or beside component. Nested containers can be selected by their ROW/COLUMN
+IDs. Charts and markdown tiles support optional width/height changes; a move
+that overflows its row or enclosing column is rejected without a write. Width
+checks follow the dashboard editor's row sums: a chart or markdown tile with no
+stored width adds 0 columns to its row. Stored widths may be integers,
+integer strings, or whole-number floats such as `4.0`; any other value, such as
+`4.5`, is reported as an invalid width.
+Headers/dividers cannot be resized or inserted into a ROW: beside a chart,
+they are inserted next to its containing row instead. Charts or markdown
+placed beside a band in a TAB/GRID get a new ROW next to that band.
+
+Each `manage_dashboard_markdown` add spec also accepts this same `placement`,
+for example:
+
+```json
+{
+  "component_type": "markdown",
+  "code": "Note",
+  "placement": {"target_tab": "Details", "row": "ROW-summary", "column": 0}
+}
+```
+
+Omitting placement preserves the default append behavior. Legacy `target_tab`
+remains supported but must not conflict with `placement.target_tab`.
+Moves require Dashboard write permission and editorship, and externally managed
+dashboards refuse changes. Chart definitions and dashboard chart associations
+are not changed; empty source ROW/COLUMN wrappers are pruned, retaining tabs.
+Concurrent layout edits are **last-write-wins** with no optimistic locking;
+avoid simultaneous edits from the UI and MCP clients.
 
 ### SQL
 
@@ -428,6 +575,10 @@ or move existing components; use the dashboard editor for those operations.
 | `execute_sql`               | Run a SQL query with RBAC enforcement          |
 | `save_sql_query`            | Persist a SQL query to SQL Lab's saved queries |
 | `open_sql_lab_with_context` | Open SQL Lab with a pre-populated query        |
+| `list_saved_queries`        | List saved queries with filtering and search: your own, or every user's for Admins |
+| `get_saved_query_info`      | Get a saved query's details by ID or UUID      |
+| `list_queries`              | List SQL query history with filtering and search: your own queries, or every user's for Admins |
+| `get_query_info`            | Get a query history entry's details by ID      |
 
 `execute_sql` returns the last data-bearing statement's `rows`, `columns`, and
 `row_count` at the top level. Each entry in `statements` retains execution
@@ -452,6 +603,48 @@ also have `data: null`. For each statement, `executed_sql` is `null` when it equ
 | `get_theme_info` | Get a theme's tokens (`json_data`) by ID or UUID                          |
 | `create_theme`   | Create a reusable theme from antd design tokens (requires write access)   |
 
+### Annotation layers
+
+| Tool                        | Description                                              |
+| --------------------------- | -------------------------------------------------------- |
+| `list_annotation_layers`    | List annotation layers with filtering and search         |
+| `get_annotation_layer_info` | Get an annotation layer's details by ID                  |
+| `list_layer_annotations`    | List the annotations in a layer (takes `layer_id`)       |
+| `get_layer_annotation_info` | Get one annotation's details by `layer_id` and annotation ID |
+
+### Alerts and reports
+
+| Tool              | Description                                                                  |
+| ----------------- | ---------------------------------------------------------------------------- |
+| `list_reports`    | List alert and report schedules with filtering and search (needs the `ALERT_REPORTS` feature flag) |
+| `get_report_info` | Get an alert or report schedule's details by ID (needs the `ALERT_REPORTS` feature flag) |
+
+### Tags and background tasks
+
+| Tool            | Description                                                                                                  |
+| --------------- | ------------------------------------------------------------------------------------------------------------ |
+| `list_tags`     | List tags with filtering and search                                                                          |
+| `get_tag_info`  | Get a tag's name, type and description by ID                                                                 |
+| `list_tasks`    | List background tasks with status filtering; non-Admins see only tasks they are subscribed to               |
+| `get_task_info` | Get a task's details by integer ID or UUID                                                                   |
+
+The task tools are registered only when the `GLOBAL_TASK_FRAMEWORK` feature flag is on.
+
+### Users, roles and row level security
+
+These tools are for administrators: the default roles give access to them only to Admin.
+
+| Tool                  | Description                                                                         |
+| --------------------- | ----------------------------------------------------------------------------------- |
+| `list_users`          | List users with filtering and search; emails are included only for callers with data model metadata access, and roles are never returned |
+| `get_user_info`       | Get a user's details by ID; email and roles are included only for callers with data model metadata access |
+| `list_roles`          | List roles with filtering and search                                                |
+| `get_role_info`       | Get a role's details by ID                                                          |
+| `list_rls_filters`    | List row level security filters with filtering and search                           |
+| `get_rls_filter_info` | Get an RLS filter's tables, subjects and clause by ID                               |
+
+Tools that need the `CANVAS` feature flag are not listed here.
+
 ---
 
 ## Troubleshooting
@@ -472,6 +665,22 @@ also have `data: null`. For each statement, `executed_sql` is `null` when it equ
 
 - Ask for smaller result sets: use filters, reduce `page_size`, or request specific columns
 - Example: "Show me the top 10 rows from the sales dataset" instead of "Show me all sales data"
+
+### Chart query and template errors
+
+MCP chart tools accept ISO-8601 time grains such as `P1M` for monthly
+buckets, including Big Number trendlines with saved metrics. Template-rendering
+and query-processing validation failures are reported as `compile_error`, with
+the underlying error in `details`, rather than as database connection failures.
+Check the chart configuration or dataset expressions before retrying.
+Connection failures in an annotation layer's chart query are still reported as
+`database_connection_error`, even when the annotation layer wraps the failure as
+a validation error. Typed database exceptions are recognized directly; other
+failures are matched against candidate annotation-chart database engines. If
+multiple engines are candidates or a chart cannot be located, only specific
+connection-error patterns count, not an engine's generic error fallback. If no
+annotation engine can be determined, the main dataset's engine supplies those
+patterns. The error message names the annotation layer as the source.
 
 ### AI doesn't see Superset tools
 
@@ -542,3 +751,47 @@ omitted, without adding a second generated binding. Explicit `temporal_column` o
 `[]`, retains its replacement semantics. Unsupported multiple temporal predicates
 remain validation errors. Empty strings in saved `x_axis_time_bounds` are treated
 as unset bounds, including a fully cleared range.
+
+
+### Temporal SIMPLE filter values
+
+For MCP chart configurations and `query_dataset`, point comparisons on native
+DATE/TIMESTAMP columns require an extended ISO date (`2000-01-01`) or datetime
+(`2000-01-01T12:30:00`, optionally with a `Z` or numeric timezone offset), or a
+finite epoch-millisecond number within the supported datetime range. Bare digit
+strings such as `"2000"` are rejected because the shared SQL path reads them as
+epoch milliseconds, not years. Non-date separators and malformed timezone offsets
+are rejected rather than forwarded unchanged to SQL. Chart configuration filters
+trim surrounding whitespace before validation; `query_dataset` preserves spaces
+and rejects date strings containing them.
+
+For temporal columns stored as text with a `python_date_format`, use the stored
+format instead: a VARCHAR column formatted as `%Y%m%d` accepts `"20000101"`
+without rewriting it to `"2000-01-01"`. Values must match the format's exact
+spelling: `%Y-%m-%d` accepts `"2000-01-01"`, not `"2000-1-1"`.
+Month and weekday names and AM/PM must also match the format's letter case:
+`%d-%b-%Y` accepts `"01-Jan-2000"`, not `"01-JAN-2000"` or `"01-jan-2000"`.
+Fractional seconds and timezone offsets retain the spellings accepted by the
+storage format: `%f` accepts millisecond precision, and `%z` accepts `Z` or
+`+00:00` without requiring reformatting. For `epoch_s` and `epoch_ms` storage,
+use numeric values in the column's declared units instead of ISO strings.
+A format attached to a native
+DATE/TIMESTAMP does not change its comparator rules. A VARCHAR column marked
+temporal but without a storage format keeps ordinary string-comparison semantics;
+the temporal flag alone does not require ISO filter values. Supported `IN` / `NOT IN`
+null members are preserved. Chart configuration filters, saved Explore filters, and `query_dataset` accept
+the shared query handler's `<NULL>` and `<empty string>` sentinels, including in
+`IN` / `NOT IN` lists; these retain their null and empty-string semantics rather
+than being parsed as dates. Chart updates validate newly supplied SIMPLE filter values, including both
+queries of Mixed Timeseries. Untouched saved values do not block unrelated
+configuration updates; saved filter column references are still checked.
+`TEMPORAL_RANGE` filters continue to use the separate time-range syntax.
+
+
+Read tools (`get_chart_data`, `get_chart_preview`, and `get_dashboard_data`)
+forward `extra_form_data` using the dashboard filter path, without the comparator
+validation described above. This preserves dashboard-generated epoch strings,
+but also means caller-written bare years such as `"2000"` are interpreted as
+epoch milliseconds on native temporal columns. When writing read-tool filters,
+use ISO dates for years (for example, `"2000-01-01"`) or numeric epoch milliseconds;
+do not pass bare year strings.

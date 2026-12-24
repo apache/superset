@@ -202,6 +202,7 @@ export default function transformProps(
     legendType,
     legendSort,
     showLegend,
+    showSelectorLegend,
     baseEdgeWidth,
     baseNodeSize,
     edgeSymbol,
@@ -211,7 +212,7 @@ export default function transformProps(
   const refs: Refs = {};
   const metricLabel = getMetricLabel(metric);
   const colorFn = CategoricalColorNamespace.getScale(colorScheme as string);
-  const firstColor = colorFn.range()[0];
+  const [firstColor] = colorFn.range();
   const nodes: { [name: string]: number } = {};
   const categories: Set<string> = new Set();
   const echartNodes: EChartGraphNode[] = [];
@@ -340,6 +341,7 @@ export default function transformProps(
     legendMargin,
     orientation: legendOrientation,
     show: showLegend,
+    showSelectors: showSelectorLegend !== false,
     theme,
     type: legendType,
   });
@@ -403,6 +405,7 @@ export default function transformProps(
         legendOrientation,
         showLegend,
         theme,
+        showSelectorLegend,
         false,
         legendState,
       ),

@@ -36,6 +36,10 @@ from superset.mcp_service.tag.schemas import (
     TagError,
     TagInfo,
 )
+from superset.mcp_service.utils.tool_errors import (
+    internal_error_response,
+    report_tool_error,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -55,8 +59,10 @@ async def get_tag_info(request: GetTagInfoRequest, ctx: Context) -> TagInfo | Ta
 
     Returns tag details including name, type, and description.
 
-    Tag types: custom (user-created), type (implicit by object type),
-    editor (implicit by editorship), favorited_by (implicit by favorites).
+    Tag types: custom (user-created), plus legacy implicit types no longer
+    generated for new objects -- type (by object type), editor (by
+    editorship), favorited_by (by favorites) -- kept for tags created before
+    Superset stopped auto-generating them.
 
     To find a tag ID, use the list_tags tool first.
 
@@ -98,15 +104,14 @@ async def get_tag_info(request: GetTagInfoRequest, ctx: Context) -> TagInfo | Ta
         return result
 
     except Exception as e:
-        logger.exception(
-            "Tag information retrieval failed: identifier=%s", request.identifier
+        await report_tool_error(
+            ctx, "Failed to get tag info", e, identifier=request.identifier
         )
-        await ctx.error(
-            "Tag information retrieval failed: identifier=%s, error=%s, error_type=%s"
-            % (request.identifier, str(e), type(e).__name__)
-        )
-        return TagError(
-            error=f"Failed to get tag info: {str(e)}",
+        return internal_error_response(
+            TagError,
+            "Failed to get tag info",
+            e,
+            log=False,
             error_type="InternalError",
             timestamp=datetime.now(timezone.utc),
         )

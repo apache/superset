@@ -18,7 +18,9 @@
 """Tests for celery_task.py - async SQL execution via Celery."""
 
 import base64
-from collections.abc import Callable
+import logging
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
@@ -33,7 +35,13 @@ from pytest_mock import MockerFixture
 
 from superset.common.db_query_status import QueryStatus as QueryStatusEnum
 from superset.errors import ErrorLevel, SupersetError, SupersetErrorType
-from superset.exceptions import SupersetErrorException, SupersetErrorsException
+from superset.exceptions import (
+    OAuth2RedirectError,
+    OAuth2TokenRefreshError,
+    QueryStoppedException,
+    SupersetErrorException,
+    SupersetErrorsException,
+)
 from superset.utils import json as superset_json
 
 # Note: mock_query, mock_database, mock_result_set, and mock_db_session
@@ -1032,7 +1040,9 @@ def test_make_execute_fn(
     execute_fn = _make_execute_fn(mock_query, mock_database.db_engine_spec)
     execute_fn(mock_cursor, "SELECT * FROM users")
 
-    assert mock_query.executed_sql == "SELECT * FROM users"
+    mock_database.db_engine_spec.execute_with_cursor.assert_called_once_with(
+        mock_cursor, "SELECT * FROM users", mock_query
+    )
 
 
 @pytest.mark.parametrize(
@@ -1151,6 +1161,58 @@ def test_execute_sql_task_with_start_time(
     assert result["status"] == QueryStatusEnum.SUCCESS
 
 
+def test_execute_sql_task_reports_total_execution_time_in_ms(
+    mocker: MockerFixture,
+    app_context: None,
+    mock_query: MagicMock,
+    mock_database: MagicMock,
+    mock_result_set: MagicMock,
+) -> None:
+    """
+    ``total_execution_time_ms`` is in milliseconds, like each statement's time.
+
+    ``now_as_float`` already returns epoch milliseconds.
+    """
+    from superset.sql.execution.celery_task import execute_sql_task
+
+    from .conftest import setup_mock_raw_connection
+
+    clock = [1773585045000.0]
+    mocker.patch(
+        "superset.sql.execution.celery_task.now_as_float",
+        side_effect=lambda: clock[0],
+    )
+
+    def run_statement(*args: Any, **kwargs: Any) -> list[tuple[Any, ...]]:
+        """Take 250 ms, as a statement on the database would."""
+        clock[0] += 250
+        return [("SELECT * FROM users", mock_result_set, 250.0, 2)]
+
+    mock_query.database = mock_database
+    mock_query.status = QueryStatusEnum.PENDING
+    mocker.patch(
+        "superset.sql.execution.celery_task._get_query", return_value=mock_query
+    )
+    mocker.patch(
+        "superset.sql.execution.celery_task.execute_sql_with_cursor",
+        side_effect=run_statement,
+    )
+    mocker.patch("superset.sql.execution.celery_task.results_backend", None)
+    mocker.patch("superset.results_backend_use_msgpack", False)
+    mocker.patch("superset.sql.execution.celery_task.db.session")
+    mocker.patch("superset.dataframe.df_to_records", return_value=[])
+    mocker.patch("superset.sql.execution.celery_task.security_manager")
+    mocker.patch.dict(current_app.config, {"STATS_LOGGER": MagicMock()})
+    setup_mock_raw_connection(mock_database)
+
+    result = execute_sql_task(123, "SELECT * FROM users", username="admin")
+
+    assert result is not None
+    assert result["status"] == QueryStatusEnum.SUCCESS
+    assert result["statements"][0]["execution_time_ms"] == 250.0
+    assert result["total_execution_time_ms"] == 250.0
+
+
 def test_execute_sql_task_with_cancel_query_id(
     mocker: MockerFixture,
     app_context: None,
@@ -1222,6 +1284,190 @@ def test_execute_sql_task_stopped(
     assert result["status"] == QueryStatusEnum.STOPPED
 
 
+def test_failed_statement_keeps_its_executed_sql(
+    mocker: MockerFixture, app: Any, session: Any
+) -> None:
+    """A statement that fails with no stop involved keeps the SQL it executed."""
+    from superset.models.core import Database
+    from superset.models.sql_lab import Query
+    from superset.sql.execution.celery_task import execute_sql_task
+
+    Query.metadata.create_all(session.get_bind())  # pylint: disable=no-member
+    database = Database(database_name="db", sqlalchemy_uri="sqlite://")
+    # As SQLExecutor._create_query_record leaves it: no executed_sql yet.
+    query = Query(
+        client_id="failing",
+        database=database,
+        sql="SELECT 1",
+        limit=100,
+        select_as_cta=False,
+        status=QueryStatusEnum.PENDING,
+    )
+    session.add_all([database, query])
+    session.commit()
+    query_id = query.id
+
+    cursor = MagicMock()
+    cursor.execute.side_effect = RuntimeError("syntax error at or near FROM")
+    connection = MagicMock()
+    connection.cursor.return_value = cursor
+
+    @contextmanager
+    def get_raw_connection(*args: Any, **kwargs: Any) -> Iterator[Any]:
+        yield connection
+
+    mocker.patch.object(Database, "get_raw_connection", get_raw_connection)
+
+    execute_sql_task(query_id, "SELECT 1")
+
+    session.rollback()
+    session.expire_all()
+    failed = session.query(Query).filter_by(id=query_id).one()
+    assert failed.status == QueryStatusEnum.FAILED
+    assert "syntax error" in failed.error_message
+    assert failed.executed_sql == "SELECT\n  1"
+
+
+@pytest.mark.parametrize(
+    ("stopped", "status", "logged", "executed_sql"),
+    [
+        # A stop discards results, but the dispatched statement stays recorded.
+        (True, QueryStatusEnum.STOPPED, False, "SELECT\n  1"),
+        (False, QueryStatusEnum.FAILED, True, "SELECT\n  1"),
+    ],
+)
+def test_impala_fetch_stop_retains_dispatched_sql(
+    mocker: MockerFixture,
+    app: Any,
+    session: Any,
+    stopped: bool,
+    status: QueryStatusEnum,
+    logged: bool,
+    executed_sql: str | None,
+) -> None:
+    """
+    Impala's stop signal, raised while the result rows are read, ends a stopped
+    query quietly. Both outcomes retain the statement published before dispatch;
+    a query nobody stopped is a failure with diagnostics.
+    """
+    import sqlalchemy as sa
+
+    from superset.db_engine_specs.impala import ImpalaFetchStoppedError
+    from superset.models.core import Database
+    from superset.models.sql_lab import Query
+    from superset.sql.execution.celery_task import execute_sql_task
+
+    Query.metadata.create_all(session.get_bind())  # pylint: disable=no-member
+    database = Database(database_name="db", sqlalchemy_uri="sqlite://")
+    query = Query(
+        client_id="fetch-stop",
+        database=database,
+        sql="SELECT 1",
+        limit=100,
+        select_as_cta=False,
+        status=QueryStatusEnum.PENDING,
+    )
+    session.add_all([database, query])
+    session.commit()
+    query_id = query.id
+
+    def fetch(size: int) -> list[tuple[int]]:
+        """Another request commits the stop while the rows are read."""
+        if stopped:
+            session.connection().execute(
+                sa.update(Query)
+                .where(Query.id == query_id)
+                .values(status=QueryStatusEnum.STOPPED)
+            )
+        raise ImpalaFetchStoppedError(
+            f"Query {query_id} was stopped while fetching results"
+        )
+
+    cursor = MagicMock()
+    cursor.fetchmany.side_effect = fetch
+    connection = MagicMock()
+    connection.cursor.return_value = cursor
+
+    @contextmanager
+    def get_raw_connection(*args: Any, **kwargs: Any) -> Iterator[Any]:
+        yield connection
+
+    mocker.patch.object(Database, "get_raw_connection", get_raw_connection)
+    logger = mocker.patch("superset.sql.execution.celery_task.logger")
+
+    result = execute_sql_task(query_id, "SELECT 1")
+
+    session.rollback()
+    session.expire_all()
+    recorded = session.query(Query).filter_by(id=query_id).one()
+    assert result["status"] == status
+    assert recorded.status == status
+    assert recorded.executed_sql == executed_sql
+    assert logger.exception.called is logged
+
+
+@pytest.mark.parametrize(
+    ("error", "stopped", "status", "logged"),
+    [
+        # An engine's explicit stop signal is reported as the stop, quietly.
+        (
+            QueryStoppedException("stopped while fetching"),
+            True,
+            QueryStatusEnum.STOPPED,
+            False,
+        ),
+        # A stop signal for a query that was not stopped is a failure.
+        (
+            QueryStoppedException("stopped while fetching"),
+            False,
+            QueryStatusEnum.FAILED,
+            True,
+        ),
+        # Any other failure keeps its diagnostics, even when a stop raced it.
+        (MemoryError("out of memory"), True, QueryStatusEnum.STOPPED, True),
+        (RuntimeError("syntax error"), False, QueryStatusEnum.FAILED, True),
+    ],
+)
+def test_only_an_engine_stop_signal_is_reported_quietly(
+    mocker: MockerFixture,
+    app_context: None,
+    mock_query: MagicMock,
+    mock_database: MagicMock,
+    error: Exception,
+    stopped: bool,
+    status: QueryStatusEnum,
+    logged: bool,
+) -> None:
+    """A fetch ended by a stop is not an unhandled error; other failures are."""
+    from superset.sql.execution.celery_task import execute_sql_task
+
+    mock_query.database = mock_database
+    mocker.patch(
+        "superset.sql.execution.celery_task._get_query", return_value=mock_query
+    )
+    mocker.patch(
+        "superset.sql.execution.celery_task.execute_sql_with_cursor",
+        side_effect=error,
+    )
+    mocker.patch(
+        "superset.sql.execution.celery_task._make_check_stopped_fn",
+        return_value=lambda: stopped,
+    )
+    mocker.patch("superset.sql.execution.celery_task.db.session")
+    mocker.patch("superset.sql.execution.celery_task.security_manager")
+    logger = mocker.patch("superset.sql.execution.celery_task.logger")
+    mocker.patch.dict(current_app.config, {"STATS_LOGGER": MagicMock()})
+
+    from .conftest import setup_mock_raw_connection
+
+    setup_mock_raw_connection(mock_database)
+
+    result = execute_sql_task(123, "SELECT * FROM users")
+
+    assert result["status"] == status
+    assert logger.exception.called is logged
+
+
 @pytest.mark.parametrize("stop_intent", ["executor", "early", "status"])
 def test_cancelled_impala_cursor_is_not_finalized_as_success(
     mocker: MockerFixture,
@@ -1274,7 +1520,9 @@ def test_cancelled_impala_cursor_is_not_finalized_as_success(
     finalize = mocker.spy(celery_task, "_finalize_successful_query")
     store = mocker.patch("superset.sql.execution.celery_task._store_results_in_backend")
     mocker.patch("superset.sql.execution.celery_task.results_backend", MagicMock())
-    post = mocker.patch("superset.db_engine_specs.impala.requests.post")
+    post = mocker.patch(
+        "superset.db_engine_specs.impala.get_ssrf_safe_requester"
+    ).return_value.post
 
     payload = celery_task._execute_sql_statements(123, "SELECT 1", None)
 
@@ -1390,6 +1638,87 @@ def test_execute_sql_task_with_mutation(
     mock_conn.commit.assert_called()
 
 
+def _setup_worker_recheck_mocks(
+    mocker: MockerFixture,
+    mock_query: MagicMock,
+    mock_database: MagicMock,
+    mock_result_set: MagicMock,
+) -> MagicMock:
+    """Wire a DML-off worker run and return the mocked execution, un-called."""
+    from .conftest import setup_mock_raw_connection
+
+    mock_database.allow_dml = False
+    mock_database.db_engine_spec.engine = "postgresql"
+    mock_database.db_engine_spec.run_multiple_statements_as_one = False
+    mock_database.db_engine_spec.allows_sql_comments = True
+    mock_query.database = mock_database
+
+    mocker.patch(
+        "superset.sql.execution.celery_task._get_query", return_value=mock_query
+    )
+    exec_cursor = mocker.patch(
+        "superset.sql.execution.celery_task.execute_sql_with_cursor",
+        return_value=[("SELECT 1", mock_result_set, 1.0, 1)],
+    )
+    mocker.patch("superset.sql.execution.celery_task.results_backend", None)
+    mocker.patch("superset.sql.execution.celery_task.db.session")
+    mocker.patch("superset.sql.execution.celery_task.security_manager")
+    mocker.patch.dict(current_app.config, {"STATS_LOGGER": MagicMock()})
+    setup_mock_raw_connection(mock_database)
+    return exec_cursor
+
+
+def test_execute_sql_task_rejects_surfaced_mutation_before_execution(
+    mocker: MockerFixture,
+    app_context: None,
+    mock_query: MagicMock,
+    mock_database: MagicMock,
+    mock_result_set: MagicMock,
+) -> None:
+    """The worker entry re-checks the regenerated text before it executes.
+
+    ``execute_sql_task`` carries the validated mutation count down to
+    ``_execute_sql_statements``. Given the gate's count (0, a lone ``SELECT``),
+    regenerated text that re-parses into a second, mutating statement must be
+    rejected before any execution. This drives the full task entry point, so it
+    goes red if the count stops being carried between ``execute_sql_task`` and
+    ``_execute_sql_statements`` (the companion test below is the counterpart).
+    """
+    from superset.sql.execution.celery_task import execute_sql_task
+
+    exec_cursor = _setup_worker_recheck_mocks(
+        mocker, mock_query, mock_database, mock_result_set
+    )
+
+    execute_sql_task(123, "SELECT 1; DROP TABLE users", validated_mutation_count=0)
+
+    exec_cursor.assert_not_called()
+
+
+def test_execute_sql_task_without_carried_count_executes(
+    mocker: MockerFixture,
+    app_context: None,
+    mock_query: MagicMock,
+    mock_database: MagicMock,
+    mock_result_set: MagicMock,
+) -> None:
+    """Counterpart: with no carried count the recomputed baseline hides the gap.
+
+    Kept alongside the test above so a regression that drops the carried count
+    is visible: without it, the baseline is taken from the already-regenerated
+    text and the surfaced mutation is treated as validated, so the worker runs.
+    """
+    from superset.sql.execution.celery_task import execute_sql_task
+
+    exec_cursor = _setup_worker_recheck_mocks(
+        mocker, mock_query, mock_database, mock_result_set
+    )
+
+    execute_sql_task(123, "SELECT 1; DROP TABLE users")  # no carried count
+
+    exec_cursor.assert_called()
+
+
 def test_execute_sql_task_with_results_backend(
     mocker: MockerFixture,
     app_context: None,
@@ -1494,6 +1823,53 @@ def test_execute_sql_task_unhandled_exception(
     result = execute_sql_task(123, "SELECT * FROM users")
 
     assert result["status"] == QueryStatusEnum.FAILED
+
+
+def test_execute_sql_task_preserves_stopped_status_despite_dispatch_exception(
+    mocker: MockerFixture,
+    app_context: None,
+    mock_query: MagicMock,
+) -> None:
+    """
+    Regression guard, not a characterization of a gap: an exception that
+    reaches `execute_sql_task`'s outer handler while `query.status` is
+    already STOPPED must not get overwritten to FAILED -- regardless of
+    engine, and regardless of why the exception was raised (a real
+    cancel-induced driver error for any engine whose cancellation mechanism
+    can make a subsequent/concurrent `cursor.execute()` fail, not something
+    specific to ClickHouse).
+
+    This used to be a real, disclosed gap in `_handle_query_error`, which
+    only special-cased TIMED_OUT and had no equivalent STOPPED check. It is
+    now fixed upstream on master (independently of this PR, picked up via
+    merge): `_handle_query_error` checks
+    `_make_check_stopped_fn(query, preserve_pending=True)()` first and
+    returns the recorded STOPPED outcome via `_stopped_query_payload()`
+    instead of overwriting it. Kept as a regression guard for this
+    property, since it's exactly the invariant this PR's own
+    `ClickHouseQueryStoppedBeforeDispatchError` (see
+    `db_engine_specs/clickhouse.py::execute_with_cursor`) relies on holding
+    on the Celery path too.
+    """
+    from superset.sql.execution.celery_task import execute_sql_task
+
+    mock_query.status = QueryStatusEnum.STOPPED
+
+    mocker.patch(
+        "superset.sql.execution.celery_task._get_query", return_value=mock_query
+    )
+    mocker.patch(
+        "superset.sql.execution.celery_task._execute_sql_statements",
+        side_effect=Exception("driver raised during dispatch"),
+    )
+    mocker.patch("superset.sql.execution.celery_task.db.session")
+    mocker.patch("superset.sql.execution.celery_task.security_manager")
+    mocker.patch.dict(current_app.config, {"STATS_LOGGER": MagicMock()})
+
+    result = execute_sql_task(123, "SELECT * FROM users")
+
+    assert result["status"] == QueryStatusEnum.STOPPED
+    assert mock_query.status == QueryStatusEnum.STOPPED
 
 
 def test_execute_sql_task_success_final_commit(
@@ -2386,6 +2762,102 @@ def test_commit_that_applies_and_raises_keeps_referenced_results(
             assert persisted is not None
             assert persisted.status == target
             assert persisted.results_key == key
+        backend.delete.assert_not_called()
+        assert key in stored
+    engine.dispose()
+
+
+def test_lost_acknowledgement_of_success_commit_keeps_success(
+    mocker: MockerFixture,
+    app_context: None,
+    mock_database: MagicMock,
+    tmp_path: Path,
+) -> None:
+    """
+    Test that a success commit which reaches the database and then raises is not
+    rewritten as failed by the error handler, and that its results are kept.
+    """
+    from sqlalchemy import create_engine, event
+    from sqlalchemy.orm import Session
+
+    from superset.models.sql_lab import Query
+    from superset.sql.execution import celery_task
+
+    engine = create_engine(f"sqlite:///{tmp_path / 'lost-acknowledgement.db'}")
+    Query.__table__.create(engine)
+    mocker.patch.object(Query, "database", PropertyMock(return_value=mock_database))
+    mocker.patch.object(Query, "to_dict", return_value={"id": 123})
+    mocker.patch.object(celery_task.security_manager, "find_user", return_value=None)
+    mock_database.is_oauth2_enabled.return_value = False
+
+    stored: dict[str, bytes] = {}
+
+    def store(key: str, value: bytes, timeout: int) -> bool:
+        """Write the blob successfully."""
+        stored[key] = value
+        return True
+
+    backend = MagicMock()
+    backend.set.side_effect = store
+    backend.delete.side_effect = lambda key: stored.pop(key, None) is not None
+    mocker.patch.object(celery_task, "results_backend", backend)
+    mocker.patch.object(celery_task, "_serialize_payload", return_value=b"data")
+    mocker.patch.object(
+        celery_task,
+        "execute_sql_with_cursor",
+        return_value=[("SELECT 1", None, 1.0, 0)],
+    )
+    mocker.patch.dict(current_app.config, {"STATS_LOGGER": MagicMock()})
+
+    flushed = False
+    lost = False
+
+    with Session(engine) as session:
+        query = Query(
+            id=123,
+            client_id="lost-acknowledgement",
+            database_id=1,
+            sql="SELECT 1",
+            status=QueryStatusEnum.RUNNING,
+        )
+        session.add(query)
+        session.commit()
+        mocker.patch.object(celery_task.db, "session", session)
+
+        @event.listens_for(session, "after_flush")
+        def flushed_success(flushing_session: Any, context: Any) -> None:
+            nonlocal flushed
+            flushed = (
+                query.status == QueryStatusEnum.SUCCESS
+                and query.results_key is not None
+            )
+
+        do_commit = engine.dialect.do_commit
+
+        def lose_acknowledgement(dbapi_connection: Any) -> None:
+            """Raise after the database committed the success row."""
+            nonlocal lost
+            do_commit(dbapi_connection)
+            if flushed and not lost:
+                lost = True
+                raise RuntimeError("Commit acknowledgement lost")
+
+        mocker.patch.object(
+            engine.dialect, "do_commit", side_effect=lose_acknowledgement
+        )
+
+        payload = celery_task.execute_sql_task(123, query.sql)
+
+        assert lost
+        key = backend.set.call_args.args[0]
+        with Session(engine) as observer:
+            persisted = observer.get(Query, 123)
+            assert persisted is not None
+            assert persisted.status == QueryStatusEnum.SUCCESS
+            assert persisted.error_message is None
+            assert persisted.results_key == key
+        assert payload is not None
+        assert payload["status"] == QueryStatusEnum.SUCCESS
         backend.delete.assert_not_called()
         assert key in stored
     engine.dispose()
@@ -3665,3 +4137,57 @@ def test_celery_records_dispatch_before_execution_without_cancel_handle(
 
     mocker.patch.object(celery_task, "execute_sql_with_cursor", side_effect=execute)
     celery_task._execute_sql_statements(123, "SELECT 1", None)
+
+
+@pytest.mark.parametrize("refresh_marker", [False, True])
+def test_execute_sql_task_oauth2_connection_prompt(
+    mocker: MockerFixture,
+    app: Any,
+    session: Any,
+    caplog: pytest.LogCaptureFixture,
+    refresh_marker: bool,
+) -> None:
+    """Connection-time OAuth prompts traverse the real worker and error serializer."""
+    from superset.models.core import Database
+    from superset.models.sql_lab import Query
+    from superset.sql.execution.celery_task import execute_sql_task
+
+    Query.metadata.create_all(session.get_bind())  # pylint: disable=no-member
+    database = Database(database_name="oauth-db", sqlalchemy_uri="sqlite://")
+    query = Query(
+        client_id="oauth-prompt",
+        database=database,
+        sql="SELECT 1",
+        limit=100,
+        select_as_cta=False,
+        status=QueryStatusEnum.PENDING,
+    )
+    session.add_all([database, query])
+    session.commit()
+    error = (
+        OAuth2TokenRefreshError()
+        if refresh_marker
+        else OAuth2RedirectError(
+            "https://example.com/authorize", "tab-id", "https://example.com/callback"
+        )
+    )
+    connection = mocker.patch.object(Database, "get_raw_connection", side_effect=error)
+
+    with caplog.at_level(logging.DEBUG, logger="superset.sql.execution.celery_task"):
+        result = execute_sql_task(query.id, "SELECT 1")
+
+    connection.assert_called_once()
+    assert result is not None
+    assert result["status"] == QueryStatusEnum.FAILED
+    assert result["errors"][0]["error_type"] == SupersetErrorType.OAUTH2_REDIRECT
+    assert result["errors"][0]["extra"] == error.error.extra
+    session.expire_all()
+    assert session.get(Query, query.id).status == QueryStatusEnum.FAILED
+    records = [
+        r for r in caplog.records if r.name == "superset.sql.execution.celery_task"
+    ]
+    assert any(
+        r.levelno == logging.DEBUG and "OAuth2 authorization required" in r.getMessage()
+        for r in records
+    )
+    assert not any(r.levelno >= logging.WARNING or r.exc_info for r in records)

@@ -28,6 +28,7 @@ import {
   DateWithFormatter,
 } from '@superset-ui/core';
 import { GenericDataType } from '@apache-superset/core/common';
+import { logging } from '@apache-superset/core/utils';
 import {
   ValueFormatterParams,
   ValueGetterParams,
@@ -57,11 +58,16 @@ function formatValue(
     return [false, 'N/A'];
   }
   if (formatter) {
-    // If formatter is a CurrencyFormatter, pass row context for AUTO mode
-    if (formatter instanceof CurrencyFormatter) {
-      return [false, formatter(value as number, rowData, currencyColumn)];
+    try {
+      // If formatter is a CurrencyFormatter, pass row context for AUTO mode
+      if (formatter instanceof CurrencyFormatter) {
+        return [false, formatter(value as number, rowData, currencyColumn)];
+      }
+      return [false, formatter(value as number)];
+    } catch (e) {
+      logging.warn('Formatter failed, falling back to raw value', e);
+      return [false, String(value)];
     }
-    return [false, formatter(value as number)];
   }
   if (typeof value === 'string') {
     return isProbablyHTML(value) ? [true, sanitizeHtml(value)] : [false, value];
@@ -101,18 +107,39 @@ export const valueFormatter = (
     value !== '' &&
     !(value instanceof DateWithFormatter && isEmptyDateInput(value.input))
   ) {
+    // Mirror formatColumnValue: small numbers (|value| < 1) in numeric
+    // columns use the column's small number format when one is set, so grid
+    // cells match the drill-to-detail display instead of the plain number
+    // format. A null/empty d3SmallNumberFormat falls back to the plain
+    // formatter (getSmallNumberFormatter returns it unchanged).
+    const isSmallNumber =
+      col.dataType === GenericDataType.Numeric &&
+      typeof value === 'number' &&
+      Math.abs(value) < 1;
+    const formatter = isSmallNumber
+      ? getSmallNumberFormatter(
+          col.formatter,
+          col.config?.d3SmallNumberFormat,
+          col.config?.currencyFormat,
+        )
+      : col.formatter;
     // Fall back to String(value) rather than the raw value: value can be a
     // DateWithFormatter/Date (or other object) when col.formatter is unset or
     // returns a falsy result, and returning that raw object here - though it
     // satisfies this function's `: string` signature at compile time since
     // `value`'s param type is loosely typed - crashes React with "Objects are
     // not valid as a React child" once a cell renderer renders it directly.
-    if (col.formatter instanceof CurrencyFormatter) {
-      return (
-        col.formatter(value, data, col.currencyCodeColumn) || String(value)
-      );
+    try {
+      if (formatter instanceof CurrencyFormatter) {
+        return formatter(value, data, col.currencyCodeColumn) || String(value);
+      }
+      return formatter?.(value) || String(value);
+    } catch (e) {
+      // A formatter that throws (e.g. a format string the formatter can't
+      // handle) shows the raw value instead of breaking the grid.
+      logging.warn('Formatter failed, falling back to raw value', e);
+      return String(value);
     }
-    return col.formatter?.(value) || String(value);
   }
   if (node?.level === -1) {
     return '';
@@ -124,7 +151,7 @@ export const valueGetter = (params: ValueGetterParams, col: InputColumn) => {
   // @ts-expect-error
   if (params?.colDef?.isMain) {
     const modifiedColId = `${t('Main')} ${params.column.getColId()}`;
-    return params.data[modifiedColId];
+    return params.data?.[modifiedColId];
   }
   if (isDefined(params.data?.[params.column.getColId()])) {
     return params.data[params.column.getColId()];

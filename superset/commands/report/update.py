@@ -14,6 +14,7 @@
 # KIND, either express or implied.  See the License for the
 # specific language governing permissions and limitations
 # under the License.
+import copy
 import logging
 from collections.abc import Callable
 from functools import partial
@@ -23,8 +24,9 @@ from flask import current_app
 from flask_appbuilder.models.sqla import Model
 from flask_babel import gettext as _
 from marshmallow import ValidationError
+from sqlalchemy.exc import IntegrityError
 
-from superset import is_feature_enabled, security_manager
+from superset import db, is_feature_enabled, security_manager
 from superset.commands.base import UpdateMixin
 from superset.commands.report.base import BaseReportScheduleCommand
 from superset.commands.report.exceptions import (
@@ -131,7 +133,7 @@ def _normalize_recipients(recipients: Any) -> list[tuple[str, str]]:
                 config = json.loads(config)
             except json.JSONDecodeError:
                 pass
-        if isinstance(config, dict):
+        if recipient_type != ReportRecipientType.TEAMS and isinstance(config, dict):
             config = {
                 key: value
                 for key, value in config.items()
@@ -149,8 +151,32 @@ class UpdateReportScheduleCommand(UpdateMixin, BaseReportScheduleCommand):
 
     @transaction(on_error=partial(on_error, reraise=ReportScheduleUpdateFailedError))
     def run(self) -> Model:
-        self.validate()
-        return ReportScheduleDAO.update(self._model, self._properties)
+        model, properties = self._validated_model_and_properties()
+        # Resolve before the flush: a failed flush expires the model, so reading
+        # its attributes afterwards raises PendingRollbackError.
+        report_type = properties.get("type", model.type)
+        name = properties.get("name", model.name)
+        try:
+            report_schedule = ReportScheduleDAO.update(model, properties)
+            db.session.flush()
+        except IntegrityError as ex:
+            # The flush failed, so the session must be rolled back before it can
+            # be queried again. Only report a name conflict when the name/type is
+            # actually taken; other constraint failures keep their generic error.
+            db.session.rollback()  # pylint: disable=consider-using-transaction
+            if ReportScheduleDAO.validate_update_uniqueness(
+                name, report_type, expect_id=self._model_id
+            ):
+                raise
+            raise ReportScheduleInvalidError(
+                exceptions=[
+                    ReportScheduleNameUniquenessValidationError(
+                        report_type=report_type,
+                        name=name,
+                    )
+                ]
+            ) from ex
+        return report_schedule
 
     def _compare_fields(
         self,
@@ -191,6 +217,22 @@ class UpdateReportScheduleCommand(UpdateMixin, BaseReportScheduleCommand):
             "recipients": _normalize_recipients,
         }
         return self._compare_fields(CONTENT_FIELDS, current, normalizers)
+
+    def _teams_delivery_changed(self) -> bool:
+        """Validate changed delivery settings, allowing pauses and metadata edits."""
+        assert self._model is not None
+        model = self._model
+        activating = self._properties.get("active", model.active) and not model.active
+        changed = self._compare_fields(
+            frozenset({"type", "report_format", "recipients"}),
+            {
+                "type": model.type,
+                "report_format": model.report_format,
+                "recipients": _normalize_recipients(model.recipients),
+            },
+            {"recipients": _normalize_recipients},
+        )
+        return bool(activating or changed)
 
     def _changed_condition_fields(self) -> set[str]:
         """Return alert-condition fields that differ from the stored values."""
@@ -353,10 +395,39 @@ class UpdateReportScheduleCommand(UpdateMixin, BaseReportScheduleCommand):
         if user is None or not user.is_active:
             exceptions.append(ReportScheduleRunAsNotFoundError("run_as"))
 
-    def validate(self) -> None:  # noqa: C901
+    def validate(self) -> None:
+        self._validated_model_and_properties()
+
+    def _validated_model_and_properties(
+        self,
+    ) -> tuple[ReportSchedule, dict[str, Any]]:
         """
-        Validates the properties of a report schedule configuration, including uniqueness
-        of name and type, relations based on the report type, frequency, etc. Populates
+        Normalize a copy of the payload, then restore the command.
+
+        Helpers still read and write ``self._model`` and ``self._properties``
+        (resolved database, recipients, executors). This method returns that
+        copy. The attributes set in ``__init__`` are put back before either a
+        result or an error leaves this method.
+        """
+        saved_model = self._model
+        saved_properties = self._properties
+        self._properties = copy.deepcopy(saved_properties)
+        self._model = None
+        try:
+            self._validate_working_copy()
+            model = self._model
+            properties = self._properties
+            if model is None:
+                raise ReportScheduleNotFoundError()
+            return model, properties
+        finally:
+            self._model = saved_model
+            self._properties = saved_properties
+
+    def _validate_working_copy(self) -> None:  # noqa: C901
+        """
+        Validates the properties of a report schedule configuration, including
+        relations based on the report type, frequency, etc. Populates
         a list of `ValidationErrors` to be returned in the API response if any.
 
         Fields were loaded according to the `ReportSchedulePutSchema` schema.
@@ -368,7 +439,6 @@ class UpdateReportScheduleCommand(UpdateMixin, BaseReportScheduleCommand):
 
         # Required fields for validation
         cron_schedule = self._properties.get("crontab", self._model.crontab)
-        name = self._properties.get("name", self._model.name)
         report_type = self._properties.get("type", self._model.type)
 
         # Optional fields
@@ -387,7 +457,8 @@ class UpdateReportScheduleCommand(UpdateMixin, BaseReportScheduleCommand):
             self._properties["last_state"] = ReportState.NOOP
 
         # For reports created from charts or dashboards the recipient must always
-        # be the requesting user's own email address.
+        # be the requesting user's own email address. Admins can manage these
+        # reports from the Alerts & Reports list, so keep the recipients they set.
         if (
             self._model.creation_method
             in (
@@ -395,6 +466,7 @@ class UpdateReportScheduleCommand(UpdateMixin, BaseReportScheduleCommand):
                 ReportCreationMethod.DASHBOARDS,
             )
             and "recipients" in self._properties
+            and not security_manager.is_admin()
         ):
             if user_email := get_user_email():
                 self._properties["recipients"] = [
@@ -418,17 +490,6 @@ class UpdateReportScheduleCommand(UpdateMixin, BaseReportScheduleCommand):
             if report_type == ReportScheduleType.ALERT
             else set()
         )
-
-        # Validate name/type uniqueness if either is changing
-        if name != self._model.name or report_type != self._model.type:
-            if not ReportScheduleDAO.validate_update_uniqueness(
-                name, report_type, expect_id=self._model_id
-            ):
-                exceptions.append(
-                    ReportScheduleNameUniquenessValidationError(
-                        report_type=report_type, name=name
-                    )
-                )
 
         # Determine effective database state (payload overrides model)
         if "database" in self._properties:
@@ -496,12 +557,15 @@ class UpdateReportScheduleCommand(UpdateMixin, BaseReportScheduleCommand):
             self._properties.get("report_format", self._model.report_format),
             exceptions,
         )
+        if self._teams_delivery_changed():
+            self.validate_teams_recipients(exceptions)
         if "recipients" in self._properties:
             self.validate_recipients_policy(exceptions)
         self._validate_executors(
             report_type, changed_content_fields, changed_condition_fields, exceptions
         )
         self._validate_attachment_executor(exceptions)
+        self.validate_executor_target_access(exceptions)
 
         # Validate retry config when the feature is enabled.
         if is_feature_enabled("ALERT_REPORTS_RETRY"):
