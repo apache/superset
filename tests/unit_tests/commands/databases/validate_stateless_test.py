@@ -239,3 +239,69 @@ def test_upload_validate_is_stateless(app_context: None, mocker: MockerFixture) 
     command.validate()
     assert command.__dict__ == before
     assert "_model" not in command.__dict__
+
+
+def test_tables_validate_resolves_default_catalog_without_mutation(
+    app_context: None, mocker: MockerFixture
+) -> None:
+    # The stateless test above passes catalog_name="catalog1", so resolution is
+    # a no-op and a write-back onto self._catalog_name would not change
+    # __dict__. Here catalog_name=None forces validate() to resolve the model's
+    # default catalog to a different value, so that regression would fail this.
+    from superset.commands.database.tables import TablesDatabaseCommand
+    from superset.extensions import security_manager
+
+    model = MagicMock()
+    model.get_default_catalog.return_value = "default_cat"
+    model.db_engine_spec.supports_schemas = True
+    model.get_all_schema_names.return_value = {"myschema"}
+    mocker.patch(
+        "superset.commands.database.tables.DatabaseDAO.find_by_id",
+        return_value=model,
+    )
+    accessible = mocker.patch.object(
+        security_manager, "get_schemas_accessible_by_user", return_value={"myschema"}
+    )
+
+    command = TablesDatabaseCommand(1, None, "myschema", False)
+    before = dict(command.__dict__)
+    command.validate()
+
+    assert command.__dict__ == before
+    assert "_model" not in command.__dict__
+    # the resolved default catalog reaches the collaborator, not the input None
+    accessible.assert_called_once_with(model, "default_cat", {"myschema"})
+
+
+def test_upload_validate_resolves_default_schema_without_mutation(
+    app_context: None, mocker: MockerFixture
+) -> None:
+    # The stateless test above passes schema="s", so the default-schema branch
+    # never runs and a write-back onto self._schema would not change __dict__.
+    # Here schema=None forces validate() to resolve the default schema, so that
+    # regression would fail this and _resolve_default_schema is exercised.
+    from superset.commands.database.uploaders.base import UploadCommand
+
+    model = MagicMock()
+    model.db_engine_spec.supports_file_upload = True
+    model.get_default_catalog.return_value = None
+    model.get_default_schema.return_value = "public"
+    mocker.patch(
+        "superset.commands.database.uploaders.base.DatabaseDAO.find_by_id",
+        return_value=model,
+    )
+    allows = mocker.patch(
+        "superset.commands.database.uploaders.base.schema_allows_file_upload",
+        return_value=True,
+    )
+
+    command = UploadCommand(
+        model_id=1, table_name="t", file=None, schema=None, reader=MagicMock()
+    )
+    before = dict(command.__dict__)
+    command.validate()
+
+    assert command.__dict__ == before
+    assert "_model" not in command.__dict__
+    # the resolved default schema flows to the collaborator with engine_resolved
+    allows.assert_called_once_with(model, "public", engine_resolved=True)
