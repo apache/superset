@@ -234,11 +234,11 @@ async def restore_dataset(
                 ),
                 error_type="Forbidden",
             )
-        except DatasetLogicalDuplicateError as ex:
+        except DatasetLogicalDuplicateError:
             _rollback()
-            # The command's message is a fixed, host-authored explanation
-            # naming the claimed table when it knows it.
-            duplicate_message = str(ex)
+            # The class message is a fixed, host-authored explanation; the
+            # command raises this error without arguments.
+            duplicate_message = DatasetLogicalDuplicateError.message
             return RestoreDatasetResponse(
                 success=False,
                 error=f"Dataset '{dataset_name}' (id={dataset_id}): "
