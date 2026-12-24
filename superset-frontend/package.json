@@ -152,8 +152,8 @@
     "@visx/scale": "^4.0.0",
     "@visx/tooltip": "^4.0.0",
     "@visx/xychart": "^4.0.0",
-    "ag-grid-community": "36.3.0",
-    "ag-grid-react": "36.3.0",
+    "ag-grid-community": "37.0.0",
+    "ag-grid-react": "37.0.0",
     "antd": "^6.7.4",
     "chrono-node": "^2.10.3",
     "classnames": "^2.5.1",
@@ -380,6 +380,17 @@
   "engines": {
     "node": "^26.14.0",
     "npm": "^11.21.3"
+  },
+  "allowScripts": {
+    "@scarf/scarf": true,
+    "@parcel/watcher": false,
+    "@swc/core": false,
+    "core-js": false,
+    "core-js-pure": false,
+    "esbuild": false,
+    "fsevents": false,
+    "nx": false,
+    "unrs-resolver": false
   },
   "readme": "ERROR: No README data found!",
   "scarfSettings": {
