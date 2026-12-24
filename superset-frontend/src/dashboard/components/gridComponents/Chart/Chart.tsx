@@ -665,7 +665,7 @@ const Chart = (props: ChartProps) => {
         .result as TableQueryResult[];
       showPDFProgress(
         t(
-          'Step 2 of 2: creating the PDF of %s rows…',
+          'Creating the PDF of %s rows…',
           result.data.length.toLocaleString(),
         ),
       );
@@ -930,10 +930,10 @@ const Chart = (props: ChartProps) => {
     showPDFProgress(
       total
         ? t(
-            'Step 1 of 2: fetching %s rows for the PDF…',
+            'Fetching %s rows for the PDF…',
             Math.min(total, pdfRowLimit).toLocaleString(),
           )
-        : t('Step 1 of 2: fetching rows for the PDF…'),
+        : t('Fetching rows for the PDF…'),
     );
     try {
       await exportTable('pdf', false, false, filename);
