@@ -27,12 +27,15 @@ jest.mock('./ColumnConfigItem', () => ({
   default: ({
     column,
     onChange,
+    configFormLayout,
   }: {
+    configFormLayout: object;
     column: ColumnConfigInfo;
     onChange: (config: ColumnConfig) => void;
   }) => (
     <button
       type="button"
+      data-layout={JSON.stringify(configFormLayout)}
       onClick={() => onChange({ ...column.config, columnWidth: 50 })}
     >
       Configure {column.name}
@@ -158,4 +161,21 @@ test('does not store a known Time column on __timestamp when another column is e
   expect(onChange).toHaveBeenCalledWith({
     region: { columnWidth: 50 },
   });
+});
+
+test('leaves excluded settings out of every column type', () => {
+  render(
+    <ColumnConfigControl
+      name="column_config"
+      excludedConfigKeys={['urlTemplate']}
+      columnsPropsObject={columnsPropsObject}
+    />,
+  );
+
+  const layout = screen
+    .getByRole('button', { name: 'Configure region' })
+    .getAttribute('data-layout');
+  expect(layout).toContain('columnWidth');
+  expect(layout).toContain('showCellBars');
+  expect(layout).not.toContain('urlTemplate');
 });
