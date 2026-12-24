@@ -1396,6 +1396,12 @@ class CanvasRestApi(BaseSupersetModelRestApi):
                             items: {}
                           timeRange:
                             type: string
+                          semanticSelectionVersion:
+                            type: string
+                            description: >-
+                              For a semantic view, the selection version the
+                              filter's column was picked under; a versioned
+                              view refuses a filter without its current one.
           responses:
             200:
               description: The placement's datasets
@@ -1420,6 +1426,37 @@ class CanvasRestApi(BaseSupersetModelRestApi):
                                   type: array
                                   items:
                                     type: object
+                                coltypes:
+                                  type: object
+                                  additionalProperties:
+                                    type: integer
+                                fields:
+                                  type: object
+                                  description: >-
+                                    Display metadata for selected, unambiguous
+                                    datasource fields.
+                                  additionalProperties:
+                                    type: object
+                                    required: [role]
+                                    properties:
+                                      role:
+                                        type: string
+                                        enum: [metric, dimension]
+                                      verbose_name:
+                                        type: string
+                                      d3format:
+                                        type: string
+                                      currency:
+                                        type: object
+                                        required: [symbol]
+                                        properties:
+                                          symbol:
+                                            type: string
+                                            description: >-
+                                              ISO code, AUTO, or custom text;
+                                              never inferred.
+                                          symbolPosition:
+                                            type: string
                                 query:
                                   type: string
                                 language:
@@ -1459,7 +1496,7 @@ class CanvasRestApi(BaseSupersetModelRestApi):
             error = ex.error
             if error.reason == "missing_datasource":
                 _report_canvas_error(self, ex, 404, scope="placement_data")
-                return self.response_404()
+                return self.response(404, message=error.message)
             if error.status >= 500:
                 logger.warning("Canvas placement query failed", exc_info=True)
             _report_canvas_error(self, ex, error.status, scope="placement_data")
@@ -1469,6 +1506,7 @@ class CanvasRestApi(BaseSupersetModelRestApi):
             "row_count": len(data.rows),
             "inline_data": data.rows,
             "coltypes": data.coltypes,
+            "fields": data.fields,
         }
         # Classic charts gate "View query" on the same permission.
         if data.query and security_manager.can_access("can_view_query", "Dashboard"):

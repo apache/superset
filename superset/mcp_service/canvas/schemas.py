@@ -32,6 +32,7 @@ from pydantic import (
 )
 
 from superset.canvas.definition.schemas import DraftOperationsRequest, Operation
+from superset.canvas.field_metadata import FieldMetadata
 
 
 def _keep_raw_ops(value: Any) -> Any:
@@ -196,6 +197,12 @@ class PreviewWidgetResponse(_Compact):
         "users who can view queries.",
     )
     query_language: str | None = None
+    coltypes: dict[str, int] | None = None
+    fields: dict[str, FieldMetadata] | None = Field(
+        default=None,
+        description="Display metadata for selected, unambiguous datasource fields; "
+        "also sent to the renderer. Does not change row values or infer formats.",
+    )
     option: dict[str, Any] | None = Field(
         default=None,
         description=(
@@ -205,7 +212,8 @@ class PreviewWidgetResponse(_Compact):
     )
     warnings: list[str] = Field(
         default_factory=list,
-        description="Problems found without looking: unbound fields, empty "
+        description="Problems found without looking: duplicate currency affixes in "
+        "number-format templates, unbound fields, empty "
         "data, tooltips or labels that would print raw objects.",
     )
     image: str | None = Field(

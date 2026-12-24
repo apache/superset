@@ -58,6 +58,10 @@ from superset.mcp_service.common.evidence_schemas import (
     STRICT_FILTERS_DESCRIPTION,
     TIMEZONE_DESCRIPTION,
 )
+from superset.mcp_service.common.metric_currency import (
+    DiscoveredMetricCurrency,
+    MetricCurrency,
+)
 from superset.mcp_service.common.pagination_schemas import (
     PaginatedListRequest,
     PaginatedResponse,
@@ -213,6 +217,11 @@ class SqlMetricInfo(BaseModel):
     expression: str | None = Field(None, description="SQL expression")
     description: str | None = Field(None, description="Metric description")
     d3format: str | None = Field(None, description="D3 format string")
+    currency: DiscoveredMetricCurrency = Field(
+        default=None,
+        exclude_if=lambda value: value is None,
+        description="Saved currency formatting; omitted when no symbol is configured.",
+    )
 
 
 # Count and truncation fields reported alongside each member list.
@@ -541,6 +550,11 @@ class DatasetDiscoveryMetric(BaseModel):
     verbose_name: str | None
     description: str | None
     d3format: str | None
+    currency: DiscoveredMetricCurrency = Field(
+        default=None,
+        exclude_if=lambda value: value is None,
+        description="Saved currency formatting; omitted when no symbol is configured.",
+    )
 
 
 class DatasetColumnPage(BaseModel):
@@ -882,19 +896,6 @@ UPDATABLE_METRIC_FIELDS: frozenset[str] = frozenset(
         "extra",
     }
 )
-
-
-class MetricCurrency(OmittedMeansUnchanged):
-    """Currency formatting configuration for a metric."""
-
-    symbol: str | None = Field(
-        None, description="ISO 4217 currency code (e.g. 'USD', 'EUR')."
-    )
-    symbolPosition: str | None = Field(  # noqa: N815
-        None,
-        description="Where to render the symbol relative to the value "
-        "(typically 'prefix' or 'suffix').",
-    )
 
 
 class DatasetMetricProperties(OmittedMeansUnchanged):
@@ -1933,6 +1934,7 @@ def serialize_dataset_object(dataset: Any) -> DatasetInfo | None:
             expression=getattr(metric, "expression", None),
             description=getattr(metric, "description", None),
             d3format=getattr(metric, "d3format", None),
+            currency=getattr(metric, "currency", None),
         )
         for metric in getattr(dataset, "metrics", [])
     ]

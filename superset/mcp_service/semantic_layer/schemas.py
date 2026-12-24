@@ -36,6 +36,7 @@ from superset.mcp_service.common.evidence_schemas import (
     STRICT_FILTERS_DESCRIPTION,
     TIMEZONE_DESCRIPTION,
 )
+from superset.mcp_service.common.metric_currency import DiscoveredMetricCurrency
 from superset.mcp_service.common.time_range_validation import (
     calendar_dates_to_time_range,
     END_DATE_DESCRIPTION,
@@ -138,6 +139,11 @@ class MetricInfo(BaseModel):
     description: str | None = None
     expression: str | None = None
     d3format: str | None = None
+    currency: DiscoveredMetricCurrency = Field(
+        default=None,
+        exclude_if=lambda value: value is None,
+        description="Saved currency formatting; omitted when no symbol is configured.",
+    )
     warning_text: str | None = None
     source: Literal["builtin", "external"] = "builtin"
     dataset_id: int | None = None
