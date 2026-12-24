@@ -873,7 +873,9 @@ def test_save_auth_check_drops_reserved_params(
 ) -> None:
     """
     The repoint check renders with the submitted params minus the names the
-    template processor consumes structurally, matching execution.
+    template processor takes as its own keyword arguments, matching execution.
+    A param named ``database`` is an ordinary template variable there, so it
+    is kept.
     """
     mock_orm = _save_orm_dataset(
         sql="SELECT * FROM {{ t }}", is_virtual=True, template_params='{"t": "a"}'
@@ -890,7 +892,7 @@ def test_save_auth_check_drops_reserved_params(
 
     assert mock_security_manager.raise_for_access.call_args.kwargs[
         "template_params"
-    ] == {"t": "b"}
+    ] == {"t": "b", "database": "z"}
 
 
 @patch("superset.views.datasource.views._", _identity_gettext)

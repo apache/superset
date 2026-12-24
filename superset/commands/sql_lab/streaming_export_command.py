@@ -62,12 +62,12 @@ class StreamingSqlResultExportCommand(BaseStreamingCSVExportCommand):
         self._client_id = client_id
         self._query: Query | None = None
 
-    def validate(self) -> None:
-        """Validate permissions and query existence."""
-        self._query = (
+    def _load_query(self) -> Query:
+        """Load the query and check that the caller can read its results."""
+        query = (
             db.session.query(Query).filter_by(client_id=self._client_id).one_or_none()
         )
-        if self._query is None:
+        if query is None:
             raise SupersetErrorException(
                 SupersetError(
                     message=__(
@@ -81,7 +81,7 @@ class StreamingSqlResultExportCommand(BaseStreamingCSVExportCommand):
             )
 
         try:
-            self._query.raise_for_results_access()
+            query.raise_for_results_access()
         except SupersetSecurityException as ex:
             raise SupersetErrorException(
                 SupersetError(
@@ -100,12 +100,28 @@ class StreamingSqlResultExportCommand(BaseStreamingCSVExportCommand):
                 ),
                 status=400,
             ) from ex
+        return query
+
+    def validate(self) -> None:
+        """Validate permissions and query existence."""
+        self._load_query()
+
+    def _query_for_export(self) -> Query:
+        """Return the query this export reads, loading it on first use.
+
+        ``run()`` loads the query once, so the base exporter's hooks, which
+        take no arguments, read the same object without loading or
+        authorizing it again.
+        """
+        if self._query is None:
+            self._query = self._load_query()
+        return self._query
 
     def run(self) -> Callable[[], Iterator[str]]:
         """Stream reads, but buffer stored rows for scripts unsafe to rerun."""
-        assert self._query is not None
-        sql = self._query.select_sql or self._query.executed_sql
-        if not is_export_sql_read_only(sql, self._query.database.db_engine_spec.engine):
+        query = self._query_for_export()
+        sql = query.select_sql or query.executed_sql
+        if not is_export_sql_read_only(sql, query.database.db_engine_spec.engine):
             result = SqlResultExportCommand(self._client_id).run()
             encoding = app.config["CSV_EXPORT"].get("encoding", "utf-8")
             data = cast(bytes, result["data"]).decode(encoding)
@@ -119,17 +135,17 @@ class StreamingSqlResultExportCommand(BaseStreamingCSVExportCommand):
         Returns:
             Tuple of (sql_query, database_object, catalog, schema)
         """
-        assert self._query is not None
+        query = self._query_for_export()
 
-        select_sql = self._query.select_sql
-        executed_sql = self._query.executed_sql
-        database = self._query.database
+        select_sql = query.select_sql
+        executed_sql = query.executed_sql
+        database = query.database
 
         # Get the SQL query
         sql = select_sql or executed_sql
         validate_export_sql(sql, database.db_engine_spec.engine)
 
-        return sql, database, self._query.catalog, self._query.schema
+        return sql, database, query.catalog, query.schema
 
     def _get_row_limit(self) -> int | None:
         """
@@ -140,12 +156,12 @@ class StreamingSqlResultExportCommand(BaseStreamingCSVExportCommand):
         Returns:
             Adjusted row limit or None for unlimited
         """
-        assert self._query is not None
+        query = self._query_for_export()
 
-        select_sql = self._query.select_sql
-        executed_sql = self._query.executed_sql
-        limiting_factor = self._query.limiting_factor
-        database = self._query.database
+        select_sql = query.select_sql
+        executed_sql = query.executed_sql
+        limiting_factor = query.limiting_factor
+        database = query.database
 
         # Get limit from SQL
         if select_sql:
@@ -156,4 +172,4 @@ class StreamingSqlResultExportCommand(BaseStreamingCSVExportCommand):
             # when a query has multiple statements only the last one returns data
             limit = script.statements[-1].get_limit_value()
 
-        return get_export_row_limit(limit, self._query.limit, limiting_factor)
+        return get_export_row_limit(limit, query.limit, limiting_factor)
