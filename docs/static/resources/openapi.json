@@ -20531,6 +20531,52 @@
                         "datasets": {
                           "items": {
                             "properties": {
+                              "coltypes": {
+                                "additionalProperties": {
+                                  "type": "integer"
+                                },
+                                "type": "object"
+                              },
+                              "fields": {
+                                "additionalProperties": {
+                                  "properties": {
+                                    "currency": {
+                                      "properties": {
+                                        "symbol": {
+                                          "description": "ISO code, AUTO, or custom text; never inferred.",
+                                          "type": "string"
+                                        },
+                                        "symbolPosition": {
+                                          "type": "string"
+                                        }
+                                      },
+                                      "required": [
+                                        "symbol"
+                                      ],
+                                      "type": "object"
+                                    },
+                                    "d3format": {
+                                      "type": "string"
+                                    },
+                                    "role": {
+                                      "enum": [
+                                        "metric",
+                                        "dimension"
+                                      ],
+                                      "type": "string"
+                                    },
+                                    "verbose_name": {
+                                      "type": "string"
+                                    }
+                                  },
+                                  "required": [
+                                    "role"
+                                  ],
+                                  "type": "object"
+                                },
+                                "description": "Display metadata for selected, unambiguous datasource fields.",
+                                "type": "object"
+                              },
                               "inline_data": {
                                 "items": {
                                   "type": "object"
