@@ -73,6 +73,26 @@ def test_avg_unwraps_labelled_calculated_column() -> None:
     assert "as rating" not in rendered
 
 
+@pytest.mark.parametrize(
+    "spec,element,expected",
+    [
+        # Only a Label may be unwrapped; other wrappers keep their meaning.
+        (MssqlEngineSpec, -sa.column("rating"), "avg(cast(-rating as numeric(38, 6)))"),
+        (PostgresEngineSpec, -sa.column("rating"), "avg(-rating)"),
+        (
+            MssqlEngineSpec,
+            sa.distinct(sa.column("rating")),
+            "avg(distinct cast(rating as numeric(38, 6)))",
+        ),
+        (PostgresEngineSpec, sa.distinct(sa.column("rating")), "avg(distinct rating)"),
+        (PostgresEngineSpec, sa.column("rating").label("rating"), "avg(rating)"),
+        (MssqlEngineSpec, sa.column("rating"), "avg(cast(rating as numeric(38, 6)))"),
+    ],
+)
+def test_avg_preserves_non_label_wrappers(spec, element, expected) -> None:
+    assert _render(spec.get_avg_expression(element, "INTEGER")) == expected
+
+
 def test_adhoc_avg_metric_casts_on_mssql_dataset() -> None:
     from superset.connectors.sqla.models import SqlaTable, TableColumn
     from superset.models.core import Database

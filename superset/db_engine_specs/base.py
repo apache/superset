@@ -58,14 +58,16 @@ from sqlalchemy.engine.interfaces import Compiled, Dialect
 from sqlalchemy.engine.reflection import Inspector
 from sqlalchemy.engine.url import URL
 from sqlalchemy.ext.compiler import compiles
-from sqlalchemy.sql import literal_column, quoted_name, text
+from sqlalchemy.sql import literal_column, operators, quoted_name, text
 from sqlalchemy.sql.expression import (
     BinaryExpression,
     ClauseElement,
     ColumnClause,
     ColumnElement,
+    Label,
     Select,
     TextClause,
+    UnaryExpression,
 )
 from sqlalchemy.types import TypeEngine
 
@@ -861,13 +863,31 @@ class BaseEngineSpec:  # pylint: disable=too-many-public-methods
         integer.
         """
         # A labelled column (calculated columns) must be unwrapped so the
-        # cast wraps the expression, not its alias.
-        element = getattr(column_element, "element", column_element)
+        # cast wraps the expression, not its alias. Only a Label is
+        # unwrapped: other wrappers (negation, DISTINCT) carry meaning
+        # that dropping would silently change the expression.
+        element = (
+            column_element.element
+            if isinstance(column_element, Label)
+            else column_element
+        )
         if (
             cls.avg_integer_cast is not None
             and native_type
             and cls._AVG_INTEGER_NATIVE_TYPES.match(native_type.strip())
         ):
+            if (
+                isinstance(element, UnaryExpression)
+                and element.operator is operators.distinct_op
+            ):
+                # DISTINCT cannot sit inside CAST, so the cast goes
+                # inside it: AVG(DISTINCT CAST(x AS ...)).
+                inner = (
+                    element.element.element
+                    if isinstance(element.element, Label)
+                    else element.element
+                )
+                return sa.func.AVG(sa.distinct(sa.cast(inner, cls.avg_integer_cast)))
             return sa.func.AVG(sa.cast(element, cls.avg_integer_cast))
         return sa.func.AVG(element)
 
