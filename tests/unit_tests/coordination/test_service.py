@@ -505,6 +505,49 @@ def test_listen_runs_inside_configured_background_context(
     assert events == ["enter", "exit"]
 
 
+def test_listen_background_context_spans_thread_lifetime(
+    app_context: None, mocker: MockerFixture
+) -> None:
+    """The context is entered once for the thread's life, not around each poll."""
+    from flask import current_app
+
+    mocker.patch.object(CoordinationService, "get_backend", return_value=None)
+    events: list[str] = []
+
+    class _Ctx:
+        def __enter__(self) -> None:
+            events.append("enter")
+
+        def __exit__(self, *exc: object) -> None:
+            events.append("exit")
+
+    current_app.config["BACKGROUND_THREAD_CONTEXT_FACTORY"] = lambda: _Ctx
+    try:
+        checked_inside: list[bool] = []
+        polled_repeatedly = threading.Event()
+
+        def check() -> bool:
+            checked_inside.append(events == ["enter"])
+            if len(checked_inside) >= 3:
+                polled_repeatedly.set()
+            return False
+
+        listener = CoordinationService.listen_for_signal(
+            "ch", check=check, on_signal=lambda: None, poll_interval=0.01
+        )
+        assert polled_repeatedly.wait(timeout=2.0) is True
+        # Several polls have run and the context has not been exited between them.
+        assert events == ["enter"]
+        listener.stop()
+        listener._thread.join(timeout=2.0)
+    finally:
+        current_app.config.pop("BACKGROUND_THREAD_CONTEXT_FACTORY", None)
+
+    assert not listener._thread.is_alive()
+    assert all(checked_inside)
+    assert events == ["enter", "exit"]
+
+
 def test_listen_without_app_context_does_not_require_one(
     mocker: MockerFixture,
 ) -> None:
