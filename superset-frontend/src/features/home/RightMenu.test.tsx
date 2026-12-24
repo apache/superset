@@ -1027,3 +1027,29 @@ test('a view registered after the first render still appears', async () => {
 
   expect(await screen.findByText('Contributed control')).toBeInTheDocument();
 });
+
+test('falls back to unknown values in the telemetry pixel when version details are blank', async () => {
+  resetUseSelectorMock();
+  const props = createProps();
+  render(
+    <RightMenu
+      {...props}
+      navbarRight={{
+        ...props.navbarRight,
+        user_is_anonymous: true,
+        version_string: '',
+        version_sha: '',
+        build_number: undefined,
+      }}
+    />,
+    { useRedux: true, useRouter: true, useQueryParams: true, useTheme: true },
+  );
+  await waitFor(() => {
+    const src = document
+      .querySelector('img[src^="https://static.scarf.sh/"]')
+      ?.getAttribute('src');
+    expect(src).toContain('version=unknownVersion');
+    expect(src).toContain('sha=unknownSHA');
+    expect(src).toContain('build=unknownBuild');
+  });
+});
