@@ -47,3 +47,7 @@ static/data/components.json
 
 # Transient output from the feature-flags-sync pre-commit hook
 static/feature-flags.json.tmp
+
+# Playwright output
+/test-results
+/playwright-report

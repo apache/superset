@@ -115,6 +115,12 @@ jobs:
       - name: yarn build
         run: |
           yarn build
+      - name: Install Playwright Chromium
+        run: |
+          yarn playwright install --with-deps chromium
+      - name: Browser tests against the built site
+        run: |
+          yarn test:e2e
 
   build-after-tests:
     # Build docs after integration tests complete (uses fresh diagnostics)
