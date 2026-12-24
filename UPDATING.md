@@ -24,6 +24,11 @@ assists people when migrating to a new version.
 
 ## Next
 
+- `DELETE /api/v1/dataset/<pk>/column/<column_id>` and
+  `DELETE /api/v1/dataset/<pk>/metric/<metric_id>` refuse externally managed
+  datasets (`is_managed_externally = True`) with HTTP 403, including for Admins,
+  matching `PUT /api/v1/dataset/<pk>`. Make the change in the dataset's external
+  source instead.
 - Canvas ECharts, KPI tiles and tables use widget schema version 3. The chained
   props migrator pins `inheritMetricFormats: false` on existing version 1/2
   instances so upgrades and unrelated edits preserve their number displays.
