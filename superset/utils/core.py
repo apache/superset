@@ -47,6 +47,7 @@ from email.mime.multipart import MIMEMultipart
 from email.mime.text import MIMEText
 from email.utils import formatdate
 from enum import Enum, IntEnum
+from functools import cache
 from io import BytesIO
 from timeit import default_timer
 from types import TracebackType
@@ -1999,6 +2000,8 @@ def extract_dataframe_dtypes(
             else:
                 columns_by_name[column.column_name] = column
 
+    # Some datasources rebuild this mapping on every access, so read it at most once
+    get_columns_types = cache(lambda: getattr(datasource, "columns_types", None))
     generic_types: list[GenericDataType] = []
     for i, column in enumerate(df.columns):
         column_object = columns_by_name.get(str(column))
@@ -2006,9 +2009,9 @@ def extract_dataframe_dtypes(
         inferred_type: str = ""
         if series.isna().all():
             sql_type: Optional[str] = ""
-            if datasource and hasattr(datasource, "columns_types"):
-                if column in datasource.columns_types:
-                    sql_type = datasource.columns_types.get(column)
+            if datasource and (columns_types := get_columns_types()) is not None:
+                if column in columns_types:
+                    sql_type = columns_types.get(column)
                     inferred_type = map_sql_type_to_inferred_type(sql_type)
                 else:
                     inferred_type = get_metric_type_from_column(column, datasource)

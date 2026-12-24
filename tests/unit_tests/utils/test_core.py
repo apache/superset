@@ -42,6 +42,7 @@ from superset.utils.core import (
     generic_find_constraint_name,
     generic_find_fk_constraint_name,
     generic_find_uq_constraint_name,
+    GenericDataType,
     get_datasource_full_name,
     get_query_log_comment,
     get_query_log_context,
@@ -2528,6 +2529,66 @@ def test_extract_dataframe_dtypes_with_duplicate_columns() -> None:
     df = pd.DataFrame([[1, 2, 3]], columns=["a", "b", "a"])
     result = extract_dataframe_dtypes(df)
     assert len(result) == 3
+
+
+@pytest.mark.parametrize(
+    "data, expected_types, expected_reads",
+    [
+        (
+            {"a": [None], "b": [None], "c": [None]},
+            [
+                GenericDataType.NUMERIC,
+                GenericDataType.STRING,
+                GenericDataType.NUMERIC,
+            ],
+            1,
+        ),
+        (
+            {"a": [], "b": [], "c": []},
+            [
+                GenericDataType.NUMERIC,
+                GenericDataType.STRING,
+                GenericDataType.NUMERIC,
+            ],
+            1,
+        ),
+        (
+            {"a": [1], "b": ["x"], "c": [2]},
+            [
+                GenericDataType.NUMERIC,
+                GenericDataType.STRING,
+                GenericDataType.NUMERIC,
+            ],
+            0,
+        ),
+    ],
+    ids=["all-null-columns", "no-rows", "no-null-columns"],
+)
+def test_extract_dataframe_dtypes_columns_types_reads(
+    data: dict[str, list[Any]],
+    expected_types: list[GenericDataType],
+    expected_reads: int,
+) -> None:
+    """``columns_types`` is read at most once, and only when a column needs it."""
+
+    class Datasource:
+        columns: list[Any] = []
+        metrics: list[Any] = []
+        reads = 0
+
+        @property
+        def columns_types(self) -> dict[str, str]:
+            self.reads += 1
+            return {"a": "INTEGER", "b": "VARCHAR", "c": "INTEGER"}
+
+    datasource = Datasource()
+    result = extract_dataframe_dtypes(
+        pd.DataFrame(data),
+        datasource,  # type: ignore[arg-type]
+    )
+
+    assert result == expected_types
+    assert datasource.reads == expected_reads
 
 
 def _display_labels_datasource(
