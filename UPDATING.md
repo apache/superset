@@ -50,7 +50,26 @@ assists people when migrating to a new version.
   (`{b}`, `{c}`, `{value}`) is rejected too: templates are plain text and fill
   in only their `{{…}}` expressions, so a tooltip read
   `Avg Order Value<br/>{b}: $19,696.56`.
-- Canvas ECharts, KPI tiles and tables use widget schema version 3. The chained
+- Canvas ECharts, KPI tiles and tables use widget schema version 4 for explicit
+  number, currency and date controls and readable monthly chart labels. A single
+  chained v3-to-v4 props migrator removes previously ignored
+  `numberFormat`/`currencyFormat`/`dateFormat` column keys (including snake-case
+  aliases) and pins unformatted monthly ECharts category axes to their canonical
+  `YYYY-MM` labels. Existing saved canvases keep their display and remain editable;
+  unrelated column properties, explicit axis formats and earlier compatibility
+  pins survive. New controls authored at v4 are active.
+  New monthly category axes default to UTC `%b %Y` (`Jan 2003`), with matching
+  axis-trigger tooltip headers and slider zoom handle labels. Item-trigger
+  tooltips retain raw values. Table
+  dates change only with an opt-in `columnDefs[].dateFormat` on a temporal result
+  column; omitted formats preserve table display. Column currency null opts out
+  of table/saved currency objects. Any KPI affix conflicts with an explicit
+  currency object; literal dollar affixes also conflict with dollar directives,
+  including registered aliases. Raw values and query ordering are unchanged.
+  This is a widget-props migration, not a database migration.
+
+- Canvas ECharts, KPI tiles and tables inherit saved metric formats starting
+  at schema version 3. The chained
   props migrator pins `inheritMetricFormats: false` on existing version 1/2
   instances so upgrades and unrelated edits preserve their number displays.
   Replacement writes retain an omitted compatibility flag; MCP control schemas

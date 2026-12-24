@@ -189,6 +189,9 @@ export interface FieldMetadata {
     Partial<Pick<Currency, 'symbolPosition'>>;
 }
 
+/** Client-side presentation hints, separate from canonical row values. */
+export type MonthlyFormats = Record<string, '%b %Y'>;
+
 export interface PlacementData {
   /** Temporal values arrive as epoch ms and are turned into date strings. */
   rows: DataRow[];
@@ -196,6 +199,8 @@ export interface PlacementData {
   coltypes?: Record<string, GenericDataType>;
   /** Optional for older servers; absence means no saved display hints. */
   fields?: Record<string, FieldMetadata>;
+  /** Derived from the binding and result types, not inferred from date-like strings. */
+  monthlyFormats?: MonthlyFormats;
   /** The query that ran; only for users who can view queries. */
   query?: string;
   language?: string;
@@ -306,6 +311,11 @@ export async function fetchPlacementData({
     rows: withTemporalValues(dataset?.inline_data ?? [], coltypes, grained),
     coltypes,
     fields: dataset?.fields,
+    monthlyFormats:
+      grained?.grain === 'P1M' &&
+      coltypes[grained.column] === GenericDataType.Temporal
+        ? { [grained.column]: '%b %Y' }
+        : undefined,
     query: dataset?.query,
     language: dataset?.language,
   };

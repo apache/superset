@@ -239,3 +239,62 @@ test('keeps field metadata when the query returns no rows', async () => {
   expect(data.fields).toEqual(fields);
   expect(data.rows).toEqual([]);
 });
+
+test.each([
+  ['P1M', GenericDataType.Temporal, { month: '%b %Y' }],
+  ['P1M', GenericDataType.String, undefined],
+  ['P1M', undefined, undefined],
+  ['P1Y', GenericDataType.Temporal, undefined],
+  ['P3M', GenericDataType.Temporal, undefined],
+  ['P1D', GenericDataType.Temporal, undefined],
+  ['P1W', GenericDataType.Temporal, undefined],
+  ['PT1H', GenericDataType.Temporal, undefined],
+  [undefined, GenericDataType.Temporal, undefined],
+] as const)(
+  'only typed monthly bindings get presentation metadata (%s, %s)',
+  async (grain, type, expected) => {
+    const fields = { month: { role: 'dimension', verbose_name: 'Month' } };
+    fetchMock.post('glob:*/api/v1/canvas/7/placement/months/data', {
+      result: {
+        datasets: [{ inline_data: [], coltypes: { month: type }, fields }],
+      },
+    });
+    const data = await fetchPlacementData({
+      canvasId: 7,
+      placementId: 'months',
+      filters: [],
+      grained: grain ? { column: 'month', grain } : undefined,
+    });
+    expect(data.monthlyFormats).toEqual(expected);
+    expect(data.fields).toEqual(fields);
+  },
+);
+
+test('monthly values retain descending query order, missing months and UTC offsets', async () => {
+  const rows = [
+    { month: Date.parse('2003-03-01T01:00:00+01:00'), value: 3 },
+    { month: Date.parse('2003-01-01T00:00:00Z'), value: 2 },
+    { month: Date.parse('2002-12-01T00:00:00Z'), value: 1 },
+    { month: Date.parse('2002-12-01T00:00:00+05:00'), value: 0 },
+  ];
+  fetchMock.post('glob:*/api/v1/canvas/7/placement/months/data', {
+    result: {
+      datasets: [
+        { inline_data: rows, coltypes: { month: GenericDataType.Temporal } },
+      ],
+    },
+  });
+  const data = await fetchPlacementData({
+    canvasId: 7,
+    placementId: 'months',
+    filters: [],
+    grained: { column: 'month', grain: 'P1M' },
+  });
+  expect(data.rows).toEqual([
+    { month: '2003-03', value: 3 },
+    { month: '2003-01', value: 2 },
+    { month: '2002-12', value: 1 },
+    { month: '2002-11-30 19:00:00', value: 0 },
+  ]);
+  expect(data.monthlyFormats).toEqual({ month: '%b %Y' });
+});

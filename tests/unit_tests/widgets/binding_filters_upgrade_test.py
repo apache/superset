@@ -39,12 +39,12 @@ def binding(*filters: Any) -> dict[str, Any]:
 
 
 @pytest.mark.parametrize("widget_type", QUERYING)
-def test_querying_widgets_are_at_version_three_with_chained_migrators(
+def test_querying_widgets_are_at_version_four_with_chained_migrators(
     widget_type: str,
 ) -> None:
     widget = registry[widget_type]
-    assert widget.schema_version == 3
-    assert set(widget.migrators) == {1, 2}
+    assert widget.schema_version == 4
+    assert set(widget.migrators) == {1, 2, 3}
 
 
 def test_adhoc_filters_become_the_filters_they_were_applied_as() -> None:
@@ -135,7 +135,7 @@ def test_a_widget_saved_at_version_one_can_be_saved_again(
 
     props, version = entity_props("echarts", edited, 1, previous=stored)
 
-    assert version == 3
+    assert version == 4
     assert props["inheritMetricFormats"] is False
     assert props["echartsOptions"] == {"series": [{"type": "line"}]}
     assert props["dataBinding"]["filters"] == [
@@ -166,17 +166,19 @@ def test_legacy_display_state_survives_read_and_resave(
         }
     }
     upgraded = upgrade_inline_props(definition, {widget_type: widget})["nodes"]["a"]
-    assert upgraded["schemaVersion"] == 3
+    assert upgraded["schemaVersion"] == 4
     assert upgraded["props"]["inheritMetricFormats"] is False
     entity = StoredWidget(widget_type, version, "Sales", stored)
     read_entity = upgrade_entities({"w": entity}, {widget_type: widget})["w"]
-    assert read_entity.schema_version == 3
+    assert read_entity.schema_version == 4
     assert read_entity.props == upgraded["props"]
     normalized = widget.normalize_control_values(upgraded["props"])
-    saved, saved_version = entity_props(widget_type, normalized, 3, previous=normalized)
-    assert saved_version == 3
+    saved, saved_version = entity_props(
+        widget_type, normalized, widget.schema_version, previous=normalized
+    )
+    assert saved_version == 4
     assert saved["inheritMetricFormats"] is False
-    assert widget.upgrade_props(saved, 3) == saved
+    assert widget.upgrade_props(saved, widget.schema_version) == saved
     assert "inheritMetricFormats" not in stored
 
 

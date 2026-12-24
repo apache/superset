@@ -25,6 +25,7 @@ can drift apart."""
 
 from __future__ import annotations
 
+from typing import Any
 from unittest.mock import Mock, patch
 
 import pytest
@@ -117,7 +118,9 @@ def test_control_schema_is_json_in_model_field_order(client, full_api_access) ->
     assert resp.status_code == 200
     assert resp.mimetype == "application/json"
     controls = registry["metric-tile"].controls_class
-    expected = [field.alias or name for name, field in controls.model_fields.items()]
+    # Served in the pinned order, not Pydantic's inherited-fields-first order.
+    expected = controls.field_order
+    assert expected[0] == "dataBinding"
     assert list(resp.get_json()["result"]["properties"]) == expected
 
 
@@ -176,3 +179,50 @@ def test_format_validation_matches_the_shared_boundary(
     assert [error["loc"] for error in errors] == [
         ["chrome", "tooltipTemplate"] if widget_type == "echarts" else ["content"]
     ]
+
+
+@pytest.mark.parametrize(
+    "widget_type, extra, location",
+    [
+        ("metric-tile", {"numberFormat": ",$,.2s"}, ["numberFormat"]),
+        (
+            "ag-grid-table",
+            {"columnDefs": [{"field": "month", "dateFormat": "%F"}]},
+            ["columnDefs", "0", "dateFormat"],
+        ),
+        ("metric-tile", {"prefix": "$", "numberFormat": "$,.f"}, ["numberFormat"]),
+        (
+            "metric-tile",
+            {"suffix": " USD", "currencyFormat": {"symbol": "USD"}},
+            ["currencyFormat"],
+        ),
+        (
+            "metric-tile",
+            {"prefix": "€", "currencyFormat": {"symbol": "EUR"}},
+            ["currencyFormat"],
+        ),
+        (
+            "ag-grid-table",
+            {"columnDefs": [{"field": "revenue", "currencyFormat": {}}]},
+            ["columnDefs", "0", "currencyFormat", "symbol"],
+        ),
+    ],
+)
+def test_typed_display_format_errors_match_the_shared_boundary(
+    client: Any,
+    full_api_access: None,
+    widget_type: str,
+    extra: dict[str, Any],
+    location: list[str | int],
+) -> None:
+    resp = client.post(
+        f"/api/v1/widgets/type/{widget_type}/validate",
+        json={
+            "control_values": {
+                "dataBinding": {"datasetId": 1, "metrics": ["revenue"]},
+                **extra,
+            }
+        },
+    )
+    assert resp.status_code == 200
+    assert resp.get_json()["result"]["errors"][0]["loc"] == location
