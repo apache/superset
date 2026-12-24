@@ -16,12 +16,14 @@
  * specific language governing permissions and limitations
  * under the License.
  */
+import type { PlacementData } from './echarts/chartData';
 import type { CanvasRendererProps } from 'src/core/canvas/types';
 import { render, screen } from 'spec/helpers/testing-library';
 import { formatMetric, MetricTileRenderer, NO_VALUE } from './dataRenderers';
 
 const mockRows = {
   rows: [] as Record<string, unknown>[],
+  fields: undefined as PlacementData['fields'],
   loading: false,
   error: undefined as string | undefined,
 };
@@ -44,7 +46,12 @@ const tile = (props: Record<string, unknown> = {}, title?: string) =>
   }) as unknown as CanvasRendererProps;
 
 beforeEach(() =>
-  Object.assign(mockRows, { rows: [], loading: false, error: undefined }),
+  Object.assign(mockRows, {
+    rows: [],
+    fields: undefined,
+    loading: false,
+    error: undefined,
+  }),
 );
 
 test('a metric is shortened, with the full figure kept for its tooltip', () => {
@@ -114,3 +121,109 @@ test('a prefix and suffix sit flush against the value', () => {
 
   expect(screen.getByText('$10M+')).toBeInTheDocument();
 });
+
+test.each([{ prefix: '$' }, { suffix: ' USD' }])(
+  'legacy affixes never double inherited currency: %p',
+  affix => {
+    mockRows.rows = [{ revenue: 1200000 }];
+    mockRows.fields = {
+      revenue: {
+        role: 'metric',
+        d3format: '$,.3s',
+        currency: { symbol: 'USD' },
+      },
+    };
+    render(<MetricTileRenderer {...tile(affix)} />, { useRedux: true });
+    expect(screen.getByTestId('canvas-metric-value')).toHaveTextContent(
+      `${affix.prefix ?? ''}1.2M${affix.suffix ?? ''}`,
+    );
+  },
+);
+
+test('a tile inherits saved formats and reacts to metadata replacement', () => {
+  mockRows.rows = [{ revenue: 10032628.85 }];
+  mockRows.fields = {
+    revenue: {
+      role: 'metric',
+      d3format: ',.2f',
+      currency: { symbol: 'USD', symbolPosition: 'prefix' },
+    },
+  };
+  const { rerender } = render(<MetricTileRenderer {...tile()} />, {
+    useRedux: true,
+  });
+  expect(screen.getByTestId('canvas-metric-value')).toHaveTextContent(
+    '$ 10,032,628.85',
+  );
+  mockRows.fields = undefined;
+  rerender(<MetricTileRenderer {...tile()} />);
+  expect(screen.getByTestId('canvas-metric-value')).toHaveTextContent('10M');
+});
+
+test('a migrated tile preserves legacy formatting despite saved formats', () => {
+  mockRows.rows = [{ revenue: 1200000 }];
+  mockRows.fields = {
+    revenue: { role: 'metric', d3format: ',.2f', currency: { symbol: 'USD' } },
+  };
+  render(
+    <MetricTileRenderer
+      {...tile({ inheritMetricFormats: false, prefix: '$' })}
+    />,
+    { useRedux: true },
+  );
+  expect(screen.getByTestId('canvas-metric-value')).toHaveTextContent('$1.2M');
+});
+
+test.each(['$,.f', '$f', 'USD', 'EUR', 'GBP', ' USD', '.1%'])(
+  'any legacy affix suppresses the entire inherited format %s',
+  d3format => {
+    mockRows.rows = [{ revenue: 1200000 }];
+    mockRows.fields = {
+      revenue: { role: 'metric', d3format, currency: { symbol: 'EUR' } },
+    };
+    render(<MetricTileRenderer {...tile({ suffix: ' USD' })} />, {
+      useRedux: true,
+    });
+    expect(screen.getByTestId('canvas-metric-value')).toHaveTextContent(
+      '1.2M USD',
+    );
+  },
+);
+
+test('a percent affix never doubles an inherited percentage', () => {
+  mockRows.rows = [{ revenue: 0.123 }];
+  mockRows.fields = { revenue: { role: 'metric', d3format: '.1%' } };
+  render(<MetricTileRenderer {...tile({ suffix: '%' })} />, { useRedux: true });
+  expect(screen.getByTestId('canvas-metric-value')).toHaveTextContent(
+    /^0.123%$/,
+  );
+});
+
+test('an unupgraded old-version payload never enables inheritance', () => {
+  mockRows.rows = [{ revenue: 1200000 }];
+  mockRows.fields = {
+    revenue: { role: 'metric', currency: { symbol: 'USD' } },
+  };
+  render(<MetricTileRenderer {...tile()} schemaVersion={1} />, {
+    useRedux: true,
+  });
+  expect(screen.getByTestId('canvas-metric-value')).toHaveTextContent(/^1.2M$/);
+});
+
+test.each(['USD', 'EUR', 'GBP', ' USD', '€', '£'])(
+  'currency text affix %s suppresses inherited number and currency formats',
+  prefix => {
+    mockRows.rows = [{ revenue: 1200000 }];
+    mockRows.fields = {
+      revenue: {
+        role: 'metric',
+        d3format: ',.2f',
+        currency: { symbol: 'USD' },
+      },
+    };
+    render(<MetricTileRenderer {...tile({ prefix })} />, { useRedux: true });
+    expect(screen.getByTestId('canvas-metric-value').textContent).toBe(
+      `${prefix}1.2M`,
+    );
+  },
+);

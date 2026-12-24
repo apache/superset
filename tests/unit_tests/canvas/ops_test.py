@@ -1613,3 +1613,79 @@ def test_tidy_is_accepted_by_both_write_requests() -> None:
     DraftOperationsRequest.model_validate(
         {"revision": 0, "ops": [{"op": "tidy", "parent": "g"}]}
     )
+
+
+def _failing_migrator(props: dict[str, Any]) -> dict[str, Any]:
+    raise RuntimeError("cannot migrate")
+
+
+class _StoredAt(FakeResolver):
+    """Widget entities whose props were saved at ``version``."""
+
+    def __init__(self, version: int) -> None:
+        super().__init__()
+        self.version = version
+
+    def widgets(self, widget_ids: Any) -> dict[str, StoredWidget]:
+        return {
+            widget_id: dataclasses.replace(stored, schema_version=self.version)
+            for widget_id, stored in super().widgets(widget_ids).items()
+        }
+
+
+@pytest.mark.parametrize("cause", ["newer-version", "failing-migrator"])
+def test_a_full_replacement_repairs_props_that_cannot_be_upgraded(
+    cause: str,
+) -> None:
+    """Stored props that can't migrate are compared as stored, not refused."""
+    widget_types = canvas_widget_types()
+    if cause == "failing-migrator":
+        widget_types["chart"] = type(
+            "BrokenChart",
+            (widget_types["chart"],),
+            {"schema_version": 2, "migrators": {1: _failing_migrator}},
+        )
+        stored_version = 1
+    else:
+        stored_version = widget_types["chart"].schema_version + 1
+    current = widget_types["chart"].schema_version
+    doc = build(add("chart-1"))
+    pending: dict[str, StoredWidget] = {}
+
+    apply_operations(
+        doc,
+        ops({"op": "set_props", "id": "n0", "props": {"metric": "avg"}}),
+        widget_types=widget_types,
+        resolver=_StoredAt(stored_version),
+        new_id=sequential_ids(),
+        pending=pending,
+        new_widget_id=sequential_widget_ids(),
+    )
+
+    assert pending["chart-1"].props == {"metric": "avg"}
+    assert pending["chart-1"].schema_version == current
+
+
+def test_a_full_replacement_repairs_inline_props_at_a_newer_version() -> None:
+    doc = build({"op": "add", "widgetType": "markdown", "props": {"title": "A"}})
+    doc["nodes"]["n0"]["schemaVersion"] = 99
+
+    result, _ = apply(doc, {"op": "set_props", "id": "n0", "props": {"title": "B"}})
+
+    assert result["nodes"]["n0"]["props"] == {"title": "B"}
+    assert result["nodes"]["n0"]["schemaVersion"] == 1
+
+
+def test_entity_props_repairs_previous_props_that_cannot_be_upgraded() -> None:
+    from superset.canvas.definition.ops import entity_props
+
+    props, version = entity_props(
+        "chart",
+        {"metric": "avg"},
+        None,
+        widget_types=canvas_widget_types(),
+        previous={"metric": "sum"},
+        previous_version=99,
+    )
+
+    assert (props, version) == ({"metric": "avg"}, 1)
