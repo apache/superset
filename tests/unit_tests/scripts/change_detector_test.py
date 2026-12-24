@@ -1030,6 +1030,176 @@ def test_last_evaluated_sha_skip_failed_passes_over_a_queued_rerun(
     assert base == "built"
 
 
+SUPERSEDED_STEP = "Superseded by a newer commit"
+
+
+def _jobs(*step_conclusions: tuple[str, str]) -> dict[str, Any]:
+    return {
+        "jobs": [
+            {
+                "name": "docker-build (lean)",
+                "steps": [
+                    {"name": name, "conclusion": conclusion}
+                    for name, conclusion in step_conclusions
+                ],
+            }
+        ]
+    }
+
+
+def test_last_evaluated_sha_superseded_step_passes_over_a_superseded_run(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A run that skipped its build because a newer commit reached the branch
+    succeeds without building anything, so the diff starts at the run before
+    it: a code push followed closely by a docs-only push still gets built."""
+    _run_env(monkeypatch)
+    runs = {
+        "workflow_runs": [
+            {
+                "id": 499,
+                "head_sha": "superseded-code-push",
+                "conclusion": "success",
+                "jobs_url": "https://api/runs/499/jobs",
+            },
+            {
+                "id": 498,
+                "head_sha": "built",
+                "conclusion": "success",
+                "jobs_url": "https://api/runs/498/jobs",
+            },
+        ]
+    }
+    responses = {
+        RUNS_URL: runs,
+        "https://api/runs/499/jobs?filter=latest&per_page=100": _jobs(
+            ("Checkout", "success"), (SUPERSEDED_STEP, "success")
+        ),
+        "https://api/runs/498/jobs?filter=latest&per_page=100": _jobs(
+            ("Checkout", "success"), (SUPERSEDED_STEP, "skipped")
+        ),
+    }
+    with mock.patch.object(
+        change_detector, "fetch_files_github_api", side_effect=responses.__getitem__
+    ):
+        base = change_detector.last_evaluated_sha(
+            "apache/superset",
+            "this",
+            "prev",
+            skip_failed=True,
+            superseded_step=SUPERSEDED_STEP,
+        )
+
+    assert base == "built"
+
+
+def test_last_evaluated_sha_superseded_step_skips_cancelled_runs_unread(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A superseded run that cancelled itself is passed over on its
+    conclusion alone, without reading its jobs."""
+    _run_env(monkeypatch)
+    runs = {
+        "workflow_runs": [
+            {
+                "id": 499,
+                "head_sha": "superseded-code-push",
+                "conclusion": "cancelled",
+                "jobs_url": "https://api/runs/499/jobs",
+            },
+            {
+                "id": 498,
+                "head_sha": "built",
+                "conclusion": "success",
+                "jobs_url": "https://api/runs/498/jobs",
+            },
+        ]
+    }
+    responses = {
+        RUNS_URL: runs,
+        "https://api/runs/498/jobs?filter=latest&per_page=100": _jobs(
+            ("Checkout", "success"), (SUPERSEDED_STEP, "skipped")
+        ),
+    }
+    with mock.patch.object(
+        change_detector, "fetch_files_github_api", side_effect=responses.__getitem__
+    ):
+        base = change_detector.last_evaluated_sha(
+            "apache/superset",
+            "this",
+            "prev",
+            skip_failed=True,
+            superseded_step=SUPERSEDED_STEP,
+        )
+
+    assert base == "built"
+
+
+def test_last_evaluated_sha_superseded_step_passes_over_unreadable_jobs(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """When a run's jobs can't be read, it's passed over: at worst the next
+    run rebuilds changes that were already built."""
+    _run_env(monkeypatch)
+    runs = {
+        "workflow_runs": [
+            {
+                "id": 499,
+                "head_sha": "unknown",
+                "conclusion": "success",
+                "jobs_url": "https://api/runs/499/jobs",
+            },
+            {
+                "id": 498,
+                "head_sha": "built",
+                "conclusion": "success",
+                "jobs_url": "https://api/runs/498/jobs",
+            },
+        ]
+    }
+
+    def fake_api(url: str) -> dict[str, Any]:
+        if url == RUNS_URL:
+            return runs
+        if url.startswith("https://api/runs/499/"):
+            raise URLError("boom")
+        return _jobs((SUPERSEDED_STEP, "skipped"))
+
+    with mock.patch.object(
+        change_detector, "fetch_files_github_api", side_effect=fake_api
+    ):
+        base = change_detector.last_evaluated_sha(
+            "apache/superset",
+            "this",
+            "prev",
+            skip_failed=True,
+            superseded_step=SUPERSEDED_STEP,
+        )
+
+    assert base == "built"
+
+
+def test_last_evaluated_sha_without_superseded_step_reads_no_jobs(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Workflows that don't pass superseded_step make no extra API calls."""
+    _run_env(monkeypatch)
+    runs = {
+        "workflow_runs": [
+            {"id": 499, "head_sha": "built", "conclusion": "success"},
+        ]
+    }
+    with mock.patch.object(
+        change_detector, "fetch_files_github_api", return_value=runs
+    ) as api_mock:
+        base = change_detector.last_evaluated_sha(
+            "apache/superset", "this", "prev", skip_failed=True
+        )
+
+    api_mock.assert_called_once_with(RUNS_URL)
+    assert base == "built"
+
+
 def test_main_push_skip_failed_runs_rebuilds_after_a_failed_code_push(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
