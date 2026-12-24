@@ -140,8 +140,8 @@ def to_instant(bound: datetime, zone: ZoneInfo) -> datetime:
 def move_elapsed(dttm: datetime, delta: timedelta, zone: ZoneInfo) -> datetime:
     """``dttm`` moved by elapsed time. A naive one is a wall time in ``zone``."""
     if dttm.utcoffset() is not None:
-        # An explicit offset already names an instant; keep it.
-        return dttm + delta
+        # Through UTC: ``EDT`` can parse as the server's zone, whose clocks change.
+        return (dttm.astimezone(timezone.utc) + delta).astimezone(dttm.tzinfo)
     moved = to_instant(dttm, zone) + delta
     return moved.astimezone(zone).replace(tzinfo=None)
 
