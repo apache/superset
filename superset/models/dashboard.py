@@ -1084,12 +1084,12 @@ class Dashboard(CoreDashboard, SoftDeleteMixin, AuditMixinNullable, ImportExport
                 slices = copied_dashboard.__dict__.setdefault("slices", [])
                 slices.append(copied_slc)
 
-            json_metadata = json.loads(dashboard.json_metadata)
-            native_filter_configuration: list[dict[str, Any]] = json_metadata.get(
-                "native_filter_configuration", []
+            json_metadata = json.loads(dashboard.json_metadata or "{}")
+            native_filter_configuration: list[dict[str, Any]] = (
+                json_metadata.get("native_filter_configuration") or []
             )
             for native_filter in native_filter_configuration:
-                for target in native_filter.get("targets", []):
+                for target in native_filter.get("targets") or []:
                     id_ = target.get("datasetId")
                     if id_ is None:
                         continue
@@ -1112,10 +1112,21 @@ class Dashboard(CoreDashboard, SoftDeleteMixin, AuditMixinNullable, ImportExport
                 remote_id=eager_datasource.id,
                 database_name=eager_datasource.database.name,
             )
+            for field_name in SqlaTable.export_children:
+                children = [
+                    child.copy() for child in getattr(eager_datasource, field_name)
+                ]
+                for child in children:
+                    # not a mapped field, so the importer can't pass it to the model
+                    child.__dict__.pop("_database", None)
+                # set children without creating ORM relations
+                copied_datasource.__dict__[field_name] = children
             eager_datasources.append(copied_datasource)
 
         return json.dumps(
             {"dashboards": copied_dashboards, "datasources": eager_datasources},
+            # A ``default`` function takes precedence over the encoder's own method
+            default=None,
             cls=json.DashboardEncoder,
             indent=4,
         )

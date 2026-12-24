@@ -6190,10 +6190,15 @@ def test_default_schema_cache_outage_does_not_flood_warning_log(
     messages = [
         record
         for record in caplog.records
-        if "the default schema cache" in record.message
+        if record.levelno == logging.DEBUG
+        and "the default schema cache" in record.message
     ]
     assert len(messages) == failed.call_count
-    assert all(record.levelname == "DEBUG" for record in messages)
+    assert not [
+        record
+        for record in caplog.records
+        if record.name == "superset.models.core" and record.levelno > logging.DEBUG
+    ]
 
 
 @pytest.mark.parametrize("key_count", [2, 3])
@@ -6360,7 +6365,7 @@ def test_default_schema_worker_failure_is_logged_and_falls_back(
     )
 
     def broken() -> str | None:
-        """Raise past the operation, as an unexpected worker failure would."""
+        """Raise from the operation itself, which the backstop also catches."""
         raise RuntimeError("worker exploded")
 
     with caplog.at_level(logging.WARNING, logger="superset.models.core"):

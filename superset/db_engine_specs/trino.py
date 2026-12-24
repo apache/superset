@@ -27,7 +27,7 @@ from decimal import Decimal
 from typing import Any, TYPE_CHECKING
 
 import requests
-from flask import copy_current_request_context, ctx, current_app as app, Flask, g
+from flask import copy_current_request_context, current_app as app, Flask, g
 from flask_babel import gettext as __, lazy_gettext as _
 from marshmallow import fields
 from sqlalchemy.engine.reflection import Inspector
@@ -68,6 +68,40 @@ if TYPE_CHECKING:
         from trino.dbapi import Cursor
 
 logger = logging.getLogger(__name__)
+
+
+def _copy_containers(value: Any, memo: dict[int, Any]) -> Any:
+    """
+    Copy plain ``dict``, ``list``, ``set`` and ``tuple`` values, recursively.
+
+    Anything else, including subclasses of those types, is returned as is, so
+    objects that must not be copied (such as SQLAlchemy models) stay shared.
+
+    ``memo`` maps the ``id()`` of each container already copied to its copy, so
+    cycles end and a container referenced twice stays one object.
+    """
+    if id(value) in memo:
+        return memo[id(value)]
+
+    value_type = type(value)
+    if value_type is dict:
+        copied_dict = memo[id(value)] = {}
+        for key, item in value.items():
+            copied_dict[key] = _copy_containers(item, memo)
+        return copied_dict
+    if value_type is list:
+        copied_list = memo[id(value)] = []
+        for item in value:
+            copied_list.append(_copy_containers(item, memo))
+        return copied_list
+    if value_type is tuple:
+        copied_tuple = tuple(_copy_containers(item, memo) for item in value)
+        # If the tuple is part of a cycle, copying its items already stored a copy.
+        return memo.setdefault(id(value), copied_tuple)
+    if value_type is set:
+        return memo.setdefault(id(value), set(value))
+    return value
+
 
 try:
     # since trino is an optional dependency, we need to handle the ImportError
@@ -645,12 +679,18 @@ class TrinoEngineSpec(BasicParametersMixin, PrestoBaseEngineSpec):
         execute_result: dict[str, Any] = {}
         execute_event = threading.Event()
 
+        # Snapshot ``g`` here, before the worker starts, so the request thread
+        # can't change it mid-copy. Plain containers are copied so the worker
+        # can't mutate the request's dicts, lists and sets in place; other
+        # values (``g.user`` and other session-bound models) stay shared.
+        g_values = _copy_containers(g.__dict__, {})
+
         @copy_current_request_context
         def _execute(
             results: dict[str, Any],
             event: threading.Event,
             app: Flask,
-            g_copy: ctx._AppCtxGlobals,
+            g_copy: dict[str, Any],
         ) -> None:
             logger.debug("Query %d: Running query: %s", query_id, sql)
 
@@ -661,7 +701,7 @@ class TrinoEngineSpec(BasicParametersMixin, PrestoBaseEngineSpec):
                 # meaning the g object and other context-bound variables are not
                 # accessible
                 with app.app_context():
-                    for key, value in g_copy.__dict__.items():
+                    for key, value in g_copy.items():
                         setattr(g, key, value)
                     cls.execute(cursor, sql, query_database)
             # BaseException too: a worker that dies with SystemExit or similar
@@ -677,7 +717,7 @@ class TrinoEngineSpec(BasicParametersMixin, PrestoBaseEngineSpec):
                 execute_result,
                 execute_event,
                 app._get_current_object(),  # pylint: disable=protected-access
-                g._get_current_object(),  # pylint: disable=protected-access
+                g_values,
             ),
         )
         execute_thread.start()

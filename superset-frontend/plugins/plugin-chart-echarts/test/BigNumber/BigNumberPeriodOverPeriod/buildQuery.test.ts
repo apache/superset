@@ -19,55 +19,53 @@
 import { QueryFormData } from '@superset-ui/core';
 import buildQuery from '../../../src/BigNumber/BigNumberPeriodOverPeriod/buildQuery';
 
-describe('BigNumberPeriodOverPeriod buildQuery', () => {
-  const baseFormData: QueryFormData = {
-    datasource: '1__table',
-    viz_type: 'pop_kpi',
-    metric: 'count',
-    cols: [],
-    adhoc_filters: [
-      {
-        clause: 'WHERE',
-        subject: 'order_date',
-        operator: 'TEMPORAL_RANGE',
-        comparator: '2003-07-01 : 2004-01-01',
-        expressionType: 'SIMPLE',
-      },
-    ],
-  };
+const baseFormData: QueryFormData = {
+  datasource: '1__table',
+  viz_type: 'pop_kpi',
+  metric: 'count',
+  cols: [],
+  adhoc_filters: [
+    {
+      clause: 'WHERE',
+      subject: 'order_date',
+      operator: 'TEMPORAL_RANGE',
+      comparator: '2003-07-01 : 2004-01-01',
+      expressionType: 'SIMPLE',
+    },
+  ],
+};
 
-  test('flows extra_form_data.time_compare override into time_offsets', () => {
-    const queryContext = buildQuery({
-      ...baseFormData,
-      extra_form_data: { time_compare: '1 year ago' },
-    });
-
-    expect(queryContext.queries[0].time_offsets).toEqual(['1 year ago']);
+test('BigNumberPeriodOverPeriod buildQuery flows extra_form_data.time_compare override into time_offsets', () => {
+  const queryContext = buildQuery({
+    ...baseFormData,
+    extra_form_data: { time_compare: '1 year ago' },
   });
 
-  test('requests offsets from the override even without the chart time_compare control', () => {
-    const queryContext = buildQuery({
-      ...baseFormData,
-      time_compare: undefined,
-      extra_form_data: { time_compare: '1 year ago' },
-    });
+  expect(queryContext.queries[0].time_offsets).toEqual(['1 year ago']);
+});
 
-    expect(queryContext.queries[0].time_offsets).toEqual(['1 year ago']);
+test('BigNumberPeriodOverPeriod buildQuery requests offsets from the override even without the chart time_compare control', () => {
+  const queryContext = buildQuery({
+    ...baseFormData,
+    time_compare: undefined,
+    extra_form_data: { time_compare: '1 year ago' },
   });
 
-  test('does not duplicate the offset when it already matches time_compare', () => {
-    const queryContext = buildQuery({
-      ...baseFormData,
-      time_compare: ['1 year ago'],
-      extra_form_data: { time_compare: '1 year ago' },
-    });
+  expect(queryContext.queries[0].time_offsets).toEqual(['1 year ago']);
+});
 
-    expect(queryContext.queries[0].time_offsets).toEqual(['1 year ago']);
+test('BigNumberPeriodOverPeriod buildQuery does not duplicate the offset when it already matches time_compare', () => {
+  const queryContext = buildQuery({
+    ...baseFormData,
+    time_compare: ['1 year ago'],
+    extra_form_data: { time_compare: '1 year ago' },
   });
 
-  test('omits time_offsets when neither the control nor the override is set', () => {
-    const queryContext = buildQuery(baseFormData);
+  expect(queryContext.queries[0].time_offsets).toEqual(['1 year ago']);
+});
 
-    expect(queryContext.queries[0].time_offsets).toEqual([]);
-  });
+test('BigNumberPeriodOverPeriod buildQuery omits time_offsets when neither the control nor the override is set', () => {
+  const queryContext = buildQuery(baseFormData);
+
+  expect(queryContext.queries[0].time_offsets).toEqual([]);
 });

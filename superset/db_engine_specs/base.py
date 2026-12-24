@@ -930,6 +930,11 @@ class BaseEngineSpec:  # pylint: disable=too-many-public-methods
     # driver exposes it. This does not enable SQL Lab's cross-process stop path.
     supports_cancel_on_live_cursor = False
 
+    # Does canceling a query depend on its SQL Lab ``Query`` row? Chart-data runs
+    # have no such row (``query.id`` is ``None``), so an engine that sets this can
+    # cancel queries in SQL Lab but never a chart's.
+    cancel_requires_query_row = False
+
     @classmethod
     def can_cancel_live_cursor(  # pylint: disable=unused-argument
         cls, driver: str, cursor: Any

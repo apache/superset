@@ -65,6 +65,7 @@ from superset.mcp_service.auth import (
     MCPPermissionDeniedError,
 )
 from superset.mcp_service.canvas.telemetry import (
+    as_int,
     canvas_id_from_params,
     canvas_id_from_result,
     is_canvas_tool,
@@ -637,8 +638,11 @@ class LoggingMiddleware(Middleware):
         except (RuntimeError, AttributeError):
             user_id = None
         if isinstance(params, dict):
-            dashboard_id = params.get("dashboard_id")
-            slice_id = params.get("chart_id") or params.get("slice_id")
+            # The logs table's dashboard_id and slice_id are integer columns: a
+            # slug or uuid there fails the insert, and the rollback loses the
+            # call's audit row. The slug stays in the logged params.
+            dashboard_id = as_int(params.get("dashboard_id"))
+            slice_id = as_int(params.get("chart_id") or params.get("slice_id"))
             dataset_id = params.get("dataset_id")
         return agent_id, user_id, dashboard_id, slice_id, dataset_id, params
 
