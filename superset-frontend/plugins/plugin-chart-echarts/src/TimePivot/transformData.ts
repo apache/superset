@@ -20,6 +20,18 @@ import { DTTM_ALIAS } from '@superset-ui/core';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const WEEKDAYS = ['MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT', 'SUN'];
+const FREQ_PATTERN = /^\d*(AS|YS|A|Y|QS|Q|MS|M|W(?:-([A-Z]{3}))?|D|H|T|MIN)$/i;
+// calendar frequencies, and whether their periods are anchored to month ends
+const CALENDAR_UNITS: Record<string, { alignEnd: boolean }> = {
+  AS: { alignEnd: false },
+  YS: { alignEnd: false },
+  QS: { alignEnd: false },
+  MS: { alignEnd: false },
+  A: { alignEnd: true },
+  Y: { alignEnd: true },
+  Q: { alignEnd: true },
+  M: { alignEnd: true },
+};
 
 /**
  * Rolls a timestamp back to the start of its period the way pandas
@@ -28,9 +40,7 @@ const WEEKDAYS = ['MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT', 'SUN'];
  * The multiplier prefix (e.g. 52W-MON) does not change the anchor.
  */
 export const rollback = (timestamp: number, freq: string): number => {
-  const match = /^\d*(AS|YS|A|Y|QS|Q|MS|M|W(?:-([A-Z]{3}))?|D|H|T|MIN)$/i.exec(
-    (freq || 'W-MON').trim(),
-  );
+  const match = FREQ_PATTERN.exec((freq || 'W-MON').trim());
   const date = new Date(timestamp);
   const midnight = Date.UTC(
     date.getUTCFullYear(),
@@ -92,8 +102,85 @@ export const rollback = (timestamp: number, freq: string): number => {
   return timestamp - (timestamp % (60 * 1000)); // T / MIN
 };
 
+const monthIndex = (timestamp: number): number => {
+  const date = new Date(timestamp);
+  return date.getUTCFullYear() * 12 + date.getUTCMonth();
+};
+
+/**
+ * Moves a timestamp forward by whole calendar months, keeping its day of
+ * the month and time of day, so March 3 lands on March 3 of a later year.
+ * Days the target month lacks (Feb 29, the 31st) are squeezed into its
+ * last day (or, with alignEnd, its second-to-last day so the source's last
+ * day lands on the target's last day), so distinct inputs never collide.
+ * With alignEnd a short month stretches the same way, keeping month ends
+ * on month ends for the end-anchored A, Q and M frequencies.
+ */
+export const shiftByMonths = (
+  timestamp: number,
+  months: number,
+  alignEnd = false,
+): number => {
+  const date = new Date(timestamp);
+  const year = date.getUTCFullYear();
+  const month = date.getUTCMonth();
+  const sourceStart = Date.UTC(year, month, 1);
+  const sourceDays = (Date.UTC(year, month + 1, 1) - sourceStart) / DAY_MS;
+  const targetStart = Date.UTC(year, month + months, 1);
+  const targetDays =
+    (Date.UTC(year, month + months + 1, 1) - targetStart) / DAY_MS;
+  const offset = timestamp - sourceStart;
+
+  // [fixedEnd, sourceEnd) of the source maps linearly onto
+  // [fixedEnd, targetEnd); everything before fixedEnd keeps its offset
+  let fixedEnd: number;
+  let sourceEnd: number;
+  let targetEnd: number;
+  if (alignEnd) {
+    if (offset >= (sourceDays - 1) * DAY_MS) {
+      // the last day maps onto the last day
+      return targetStart + (targetDays - sourceDays) * DAY_MS + offset;
+    }
+    fixedEnd = (Math.min(sourceDays, targetDays) - 2) * DAY_MS;
+    sourceEnd = (sourceDays - 1) * DAY_MS;
+    targetEnd = (targetDays - 1) * DAY_MS;
+  } else {
+    fixedEnd = Math.min(sourceDays, targetDays - 1) * DAY_MS;
+    sourceEnd = sourceDays * DAY_MS;
+    targetEnd = targetDays * DAY_MS;
+  }
+  if (offset < fixedEnd) {
+    return targetStart + offset;
+  }
+  const scale = (targetEnd - fixedEnd) / (sourceEnd - fixedEnd);
+  return targetStart + fixedEnd + Math.round((offset - fixedEnd) * scale);
+};
+
+/**
+ * Returns the function that moves a timestamp from its period onto the
+ * latest period's axis. Year, quarter and month frequencies shift by
+ * calendar months, since their periods differ in length (leap years,
+ * 28 to 31 day months); the rest shift by the periods' millisecond gap.
+ */
+const periodShifter = (freq: string, maxPeriod: number) => {
+  const match = FREQ_PATTERN.exec((freq || 'W-MON').trim());
+  const calendar = match ? CALENDAR_UNITS[match[1].toUpperCase()] : undefined;
+  if (calendar) {
+    const maxMonth = monthIndex(maxPeriod);
+    return (timestamp: number, period: number) =>
+      shiftByMonths(
+        timestamp,
+        maxMonth - monthIndex(period),
+        calendar.alignEnd,
+      );
+  }
+  return (timestamp: number, period: number) =>
+    timestamp + (maxPeriod - period);
+};
+
 export interface TimePivotSeries {
   key: string;
+  /** this period's own points, sorted by x; a null y is a gap in the data */
   values: { x: number; y: number | null }[];
   rank: number;
   perc: number;
@@ -104,6 +191,9 @@ export interface TimePivotSeries {
  * bucketed into periods by the freq offset, ranked most-recent-first
  * ("current", "-1", "-2", ...), shifted onto the latest period's time
  * axis, and pivoted into one series per period with rank/perc metadata.
+ * Each series keeps only its own points: periods of different lengths
+ * land on different x values, and padding every series out to the union
+ * of x values with nulls would break the lines apart.
  */
 export default function transformData(
   records: Record<string, unknown>[],
@@ -135,44 +225,33 @@ export default function transformData(
   const [maxPeriod] = periods;
   const rankOf = new Map(periods.map((period, index) => [period, index]));
   const maxRank = periods.length - 1;
+  const shift = periodShifter(freq, maxPeriod);
 
   const seriesOf = (rank: number) => (rank === 0 ? 'current' : `-${rank}`);
 
   // shift every point onto the latest period's time axis
   const values = new Map<string, Map<number, number | null>>();
-  const shiftedTimestamps = new Set<number>();
   rows.forEach(({ timestamp, period, value }) => {
     if (!rankOf.has(period)) {
       return; // period dropped by the limit
     }
     const series = seriesOf(rankOf.get(period)!);
-    const shifted = timestamp + (maxPeriod - period);
-    shiftedTimestamps.add(shifted);
     if (!values.has(series)) {
       values.set(series, new Map());
     }
-    values.get(series)!.set(shifted, value);
+    const y = typeof value === 'number' && Number.isNaN(value) ? null : value;
+    values.get(series)!.set(shift(timestamp, period), y ?? null);
   });
 
-  const timestamps = Array.from(shiftedTimestamps).sort((a, b) => a - b);
   // pandas pivot sorts the series labels lexicographically
   const seriesLabels = Array.from(values.keys()).sort();
 
   const chartData: TimePivotSeries[] = [];
   seriesLabels.forEach(series => {
-    const seriesValues = values.get(series)!;
-    let nonNullCount = 0;
-    const points = timestamps.map(timestamp => {
-      let y = seriesValues.has(timestamp) ? seriesValues.get(timestamp)! : null;
-      if (typeof y === 'number' && Number.isNaN(y)) {
-        y = null;
-      }
-      if (y != null) {
-        nonNullCount += 1;
-      }
-      return { x: timestamp, y };
-    });
-    if (nonNullCount === 0) {
+    const points = Array.from(values.get(series)!, ([x, y]) => ({ x, y })).sort(
+      (a, b) => a.x - b.x,
+    );
+    if (points.every(({ y }) => y == null)) {
       return;
     }
     const rank = series === 'current' ? 0 : Number(series.slice(1));

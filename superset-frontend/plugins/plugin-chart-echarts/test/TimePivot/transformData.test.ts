@@ -18,7 +18,10 @@
  */
 import { QueryFormData } from '@superset-ui/core';
 import buildQuery from '../../src/TimePivot/buildQuery';
-import transformData, { rollback } from '../../src/TimePivot/transformData';
+import transformData, {
+  rollback,
+  shiftByMonths,
+} from '../../src/TimePivot/transformData';
 
 test('buildQuery builds a timeseries query with the single metric', () => {
   const formData: QueryFormData = {
@@ -100,4 +103,190 @@ test('limits to the N most recent periods, clamped to what exists', () => {
   expect(limited.map(s => s.key).sort()).toEqual(['-1', 'current']);
   // clamped: asking for more than available keeps them all
   expect(transformData(records, 'm', 'W-MON', 99)).toHaveLength(4);
+});
+
+const DAY = 24 * 3600 * 1000;
+
+const monthStarts = (fromYear: number, count: number) =>
+  Array.from({ length: count }, (_, i) => Date.UTC(fromYear, i, 1));
+
+const isStrictlyIncreasing = (xs: number[]) =>
+  xs.every((x, i) => i === 0 || x > xs[i - 1]);
+
+test('monthly data by year keeps every point and lines up months across a leap year', () => {
+  // 2003-01 to 2005-05, so 2004 (a leap year) sits between two common years
+  const records = monthStarts(2003, 29).map((timestamp, i) => ({
+    __timestamp: timestamp,
+    m: i + 1,
+  }));
+  const data = transformData(records, 'm', 'AS');
+  const byKey = Object.fromEntries(data.map(s => [s.key, s]));
+  expect(Object.keys(byKey).sort()).toEqual(['-1', '-2', 'current']);
+
+  // each line has only its own months, so no null splits the line
+  expect(byKey['-2'].values).toHaveLength(12);
+  expect(byKey['-1'].values).toHaveLength(12);
+  expect(byKey.current.values).toHaveLength(5);
+  data.forEach(s => expect(s.values.every(({ y }) => y != null)).toBe(true));
+
+  // the same month lands on the same x in every year
+  const months2005 = monthStarts(2005, 12);
+  expect(byKey['-2'].values.map(({ x }) => x)).toEqual(months2005);
+  expect(byKey['-1'].values.map(({ x }) => x)).toEqual(months2005);
+  expect(byKey.current.values.map(({ x }) => x)).toEqual(
+    months2005.slice(0, 5),
+  );
+  expect(byKey['-1'].values[2]).toEqual({ x: Date.UTC(2005, 2, 1), y: 15 });
+});
+
+test('weekly data by year keeps every point in order', () => {
+  const WEEK = 7 * DAY;
+  const start = Date.UTC(2023, 0, 2); // a Monday
+  const records = Array.from({ length: 80 }, (_, i) => ({
+    __timestamp: start + i * WEEK,
+    m: i,
+  }));
+  const data = transformData(records, 'm', 'AS');
+  const counts = Object.fromEntries(data.map(s => [s.key, s.values.length]));
+  expect(counts).toEqual({ '-1': 52, current: 28 });
+  data.forEach(s => {
+    expect(s.values.every(({ y }) => y != null)).toBe(true);
+    expect(isStrictlyIncreasing(s.values.map(({ x }) => x))).toBe(true);
+  });
+});
+
+test('a null or NaN in the data still shows as a gap in its own line', () => {
+  const records = monthStarts(2023, 15).map((timestamp, i) => ({
+    __timestamp: timestamp,
+    m: i === 5 ? null : i === 7 ? Number.NaN : i,
+  }));
+  const data = transformData(records, 'm', 'AS');
+  const previous = data.find(s => s.key === '-1')!;
+  expect(previous.values).toHaveLength(12);
+  expect(previous.values[5]).toEqual({ x: Date.UTC(2024, 5, 1), y: null });
+  expect(previous.values[7]).toEqual({ x: Date.UTC(2024, 7, 1), y: null });
+});
+
+test('Feb 29 gets its own x between Feb 28 and Mar 1 of a common year', () => {
+  const records = [
+    { __timestamp: Date.UTC(2024, 1, 28), m: 1 },
+    { __timestamp: Date.UTC(2024, 1, 29), m: 2 },
+    { __timestamp: Date.UTC(2024, 2, 1), m: 3 },
+    { __timestamp: Date.UTC(2025, 1, 28), m: 4 },
+    { __timestamp: Date.UTC(2025, 2, 1), m: 5 },
+  ];
+  const data = transformData(records, 'm', 'AS');
+  const previous = data.find(s => s.key === '-1')!;
+  const xs = previous.values.map(({ x }) => x);
+  expect(xs).toHaveLength(3);
+  expect(xs[0]).toEqual(Date.UTC(2025, 1, 28));
+  expect(xs[2]).toEqual(Date.UTC(2025, 2, 1));
+  expect(xs[1]).toBeGreaterThan(xs[0]);
+  expect(xs[1]).toBeLessThan(xs[2]);
+});
+
+test('month-end days of a long month stay distinct when shifted onto a short one', () => {
+  // freq MS: Jan 29-31 shift onto February, which has only 28 days in 2023
+  const records = [28, 29, 30, 31].map(day => ({
+    __timestamp: Date.UTC(2023, 0, day),
+    m: day,
+  }));
+  records.push({ __timestamp: Date.UTC(2023, 1, 28), m: 0 });
+  const data = transformData(records, 'm', 'MS');
+  const previous = data.find(s => s.key === '-1')!;
+  const xs = previous.values.map(({ x }) => x);
+  expect(xs[0]).toEqual(Date.UTC(2023, 1, 28));
+  expect(isStrictlyIncreasing(xs)).toBe(true);
+  expect(xs[3]).toBeLessThan(Date.UTC(2023, 2, 1));
+});
+
+test.each([
+  [
+    'A',
+    [Date.UTC(2022, 11, 31), Date.UTC(2023, 5, 30), Date.UTC(2023, 11, 31)],
+  ],
+  ['Q', [Date.UTC(2023, 2, 31), Date.UTC(2023, 4, 15), Date.UTC(2023, 5, 30)]],
+  ['M', [Date.UTC(2023, 0, 31), Date.UTC(2023, 1, 15), Date.UTC(2023, 1, 28)]],
+])(
+  'end-anchored %s frequency lines up by calendar position',
+  (freq, [earlier, earlierMid, later]) => {
+    const records = [
+      { __timestamp: earlier, m: 1 },
+      { __timestamp: earlierMid, m: 2 },
+      { __timestamp: later, m: 3 },
+    ];
+    const data = transformData(records, 'm', freq as string);
+    const previous = data.find(s => s.key === '-1')!;
+    const current = data.find(s => s.key === 'current')!;
+    // the earlier period's anchor day lands on the later period's anchor day
+    expect(previous.values[0].x).toEqual(later);
+    expect(previous.values).toHaveLength(2);
+    expect(current.values).toEqual([{ x: later, y: 3 }]);
+  },
+);
+
+test('quarterly frequency shifts by three calendar months', () => {
+  const records = [
+    { __timestamp: Date.UTC(2023, 0, 15), m: 1 },
+    { __timestamp: Date.UTC(2023, 3, 15), m: 2 },
+  ];
+  const [previous] = transformData(records, 'm', 'QS');
+  expect(previous.values).toEqual([{ x: Date.UTC(2023, 3, 15), y: 1 }]);
+});
+
+test('daily data by week keeps the millisecond shift and only its own days', () => {
+  const records = [
+    { __timestamp: mon1, m: 1 },
+    { __timestamp: tue1, m: 2 },
+    { __timestamp: mon2, m: 3 },
+  ];
+  const [previous, current] = transformData(records, 'm', 'W-MON');
+  expect(previous.values).toEqual([
+    { x: mon2, y: 1 },
+    { x: tue2, y: 2 },
+  ]);
+  expect(current.values).toEqual([{ x: mon2, y: 3 }]);
+});
+
+test('shiftByMonths with alignEnd keeps month ends and times of day on month ends', () => {
+  // Jan 26-31 shift onto February 2023 (28 days)
+  const xs = [26, 27, 28, 29, 30, 31].map(day =>
+    shiftByMonths(Date.UTC(2023, 0, day, 12), 1, true),
+  );
+  expect(xs[0]).toEqual(Date.UTC(2023, 1, 26, 12));
+  expect(xs[1]).toEqual(Date.UTC(2023, 1, 27, 3)); // squeezed into Feb 27
+  expect(xs[5]).toEqual(Date.UTC(2023, 1, 28, 12));
+  expect(xs[4]).toBeLessThan(Date.UTC(2023, 1, 28));
+  expect(isStrictlyIncreasing(xs)).toBe(true);
+});
+
+test('end-anchored yearly frequency stretches a short February onto a leap one', () => {
+  // freq A, periods end Dec 31: Feb 2023 (28 days) shifts onto Feb 2024 (29)
+  const records = [
+    { __timestamp: Date.UTC(2023, 1, 1), m: 1 },
+    { __timestamp: Date.UTC(2023, 1, 27), m: 2 },
+    { __timestamp: Date.UTC(2023, 1, 28, 6), m: 3 },
+    { __timestamp: Date.UTC(2024, 1, 1), m: 4 },
+  ];
+  const data = transformData(records, 'm', 'A');
+  const xs = data.find(s => s.key === '-1')!.values.map(({ x }) => x);
+  expect(xs[0]).toEqual(Date.UTC(2024, 1, 1));
+  expect(xs[1]).toEqual(Date.UTC(2024, 1, 27));
+  expect(xs[2]).toEqual(Date.UTC(2024, 1, 29, 6));
+});
+
+test('sorts each line by x and drops a period with only nulls', () => {
+  const records = [
+    { __timestamp: Date.UTC(2024, 3, 1), m: 3 },
+    { __timestamp: Date.UTC(2024, 1, 1), m: 2 },
+    { __timestamp: Date.UTC(2023, 1, 1), m: null },
+    { __timestamp: Date.UTC(2022, 1, 1), m: 1 },
+  ];
+  const data = transformData(records, 'm', 'AS');
+  expect(data.map(s => s.key)).toEqual(['-2', 'current']);
+  const current = data.find(s => s.key === 'current')!;
+  expect(current.values.map(({ x }) => x)).toEqual([
+    Date.UTC(2024, 1, 1),
+    Date.UTC(2024, 3, 1),
+  ]);
 });
