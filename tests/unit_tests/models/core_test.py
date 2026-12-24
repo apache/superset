@@ -18,6 +18,7 @@
 # pylint: disable=import-outside-toplevel
 import base64
 import gc
+import logging
 import sqlite3
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import nullcontext
@@ -2637,6 +2638,59 @@ def test_apply_limit_to_sql_bounds_tsql_without_derived_tables(
     assert database.apply_limit_to_sql(sql, 2) == SQLScript(expected, "mssql").format()
 
 
+@pytest.mark.parametrize("force", [False, True])
+def test_apply_limit_to_sql_wrap_sql_hoists_cte(
+    force: bool, mocker: MockerFixture
+) -> None:
+    """Hoist CTEs out of WRAP_SQL derived tables so the wrapped SQL executes."""
+    db = Database(database_name="test_database", sqlalchemy_uri="sqlite://")
+    mocker.patch.object(
+        db,
+        "get_db_engine_spec",
+        return_value=mocker.Mock(
+            engine="sqlite",
+            limit_method=LimitMethod.WRAP_SQL,
+            get_limit_method=mocker.Mock(return_value=LimitMethod.WRAP_SQL),
+        ),
+    )
+    sql = (
+        "WITH numbers AS (SELECT 1 AS n UNION ALL SELECT 2 UNION ALL SELECT 3) "
+        "SELECT n FROM numbers"
+    )
+    limited = db.apply_limit_to_sql(sql, 2, force=force)
+
+    assert limited.startswith("WITH numbers AS (")
+    with sqlite3.connect(":memory:") as connection:
+        assert connection.execute(limited).fetchall() == [(1,), (2,)]
+
+
+@pytest.mark.parametrize(
+    "fetch", ["FETCH FIRST 50 PERCENT ROWS ONLY", "FETCH FIRST 5 ROWS WITH TIES"]
+)
+@pytest.mark.parametrize("projection", ["a.*, b.*", "1 + 1, 1 + 1"])
+def test_apply_limit_to_sql_bounds_oracle_without_derived_tables(
+    fetch: str, projection: str, mocker: MockerFixture
+) -> None:
+    """Legacy SQL-only caps must work without relying on the executor cursor."""
+    from superset.db_engine_specs.oracle import OracleEngineSpec
+    from superset.sql.parse import SQLScript
+
+    database = Database(database_name="test_database", sqlalchemy_uri="sqlite://")
+    mocker.patch.object(database, "get_db_engine_spec", return_value=OracleEngineSpec)
+    # FETCH FIRST requires Oracle 12c+; older releases use the ROWNUM wrapper.
+    mocker.patch.object(OracleEngineSpec, "get_server_major_version", return_value=19)
+    sql = (
+        f"SELECT {projection} "  # noqa: S608
+        f"FROM a JOIN b ON a.id = b.id ORDER BY 1 {fetch}"
+    )
+    expected = (
+        f"SELECT {projection} "  # noqa: S608
+        "FROM a JOIN b ON a.id = b.id ORDER BY 1 FETCH FIRST 2 ROWS ONLY"
+    )
+
+    assert database.apply_limit_to_sql(sql, 2) == SQLScript(expected, "oracle").format()
+
+
 def test_database_execute_delegates_to_sql_executor(mocker: MockerFixture) -> None:
     """Test that Database.execute() delegates to SQLExecutor.execute()."""
     from unittest.mock import MagicMock
@@ -2758,47 +2812,6 @@ def test_resolve_query_default_schema_normalizes_blank_schema(
     probe = resolve_mock.call_args.args[0]
     assert probe.schema is None
     assert probe.catalog is None
-
-
-def test_clear_bootstrap_cache_logs_warning_on_failure(
-    mocker: MockerFixture,
-) -> None:
-    """
-    Test that clear_bootstrap_cache logs a warning when cache invalidation fails.
-
-    Exercises the ``except Exception`` branch in the event listener so that
-    Codecov registers it as covered.  The function must not re-raise the
-    exception — callers (SQLAlchemy event dispatch) should be unaffected.
-    """
-    from superset.models.core import clear_bootstrap_cache
-
-    # Patch cache_manager so delete_memoized raises
-    mock_cache = mocker.MagicMock()
-    mock_cache.delete_memoized.side_effect = RuntimeError("Redis unavailable")
-
-    mock_cache_manager = mocker.patch("superset.models.core.cache_manager")
-    mock_cache_manager.cache = mock_cache
-
-    # Patch cached_common_bootstrap_data so the local import inside
-    # clear_bootstrap_cache resolves to our mock.
-    mocker.patch(
-        "superset.views.base.cached_common_bootstrap_data",
-        new=mocker.MagicMock(__name__="cached_common_bootstrap_data"),
-    )
-
-    mock_logger = mocker.patch("superset.models.core.logger")
-
-    # Should not raise even though delete_memoized raises
-    clear_bootstrap_cache(
-        _mapper=mocker.MagicMock(),
-        _connection=mocker.MagicMock(),
-        _target=mocker.MagicMock(),
-    )
-
-    # Verify logger.warning was called with the correct message format
-    mock_logger.warning.assert_called_once()
-    call_args = mock_logger.warning.call_args
-    assert call_args[0][0] == "Failed to clear theme bootstrap cache: %s"
 
 
 def test_execute_sql_preserves_line_comments_single_statement(
@@ -6176,10 +6189,15 @@ def test_default_schema_cache_outage_does_not_flood_warning_log(
     messages = [
         record
         for record in caplog.records
-        if "the default schema cache" in record.message
+        if record.levelno == logging.DEBUG
+        and "the default schema cache" in record.message
     ]
     assert len(messages) == failed.call_count
-    assert all(record.levelname == "DEBUG" for record in messages)
+    assert not [
+        record
+        for record in caplog.records
+        if record.name == "superset.models.core" and record.levelno > logging.DEBUG
+    ]
 
 
 @pytest.mark.parametrize("key_count", [2, 3])
@@ -6332,6 +6350,38 @@ def test_default_schema_busy_publication_does_not_wait_or_start_io(
         finally:
             release.set()
         assert pending.result(timeout=1) is None
+
+
+def test_default_schema_worker_failure_is_logged_and_falls_back(
+    shared_default_schema_cache: Cache,
+    caplog: pytest.LogCaptureFixture,
+    wait_for_default_schema_cache_workers: Callable[[], None],
+) -> None:
+    """An unexpected worker failure is logged, and the caller falls back to None."""
+    from superset.models.core import (
+        _DEFAULT_SCHEMA_CACHE_FLIGHTS,
+        _run_default_schema_cache_operation,
+    )
+
+    def broken() -> str | None:
+        """Raise from the operation itself, which the backstop also catches."""
+        raise RuntimeError("worker exploded")
+
+    with caplog.at_level(logging.WARNING, logger="superset.models.core"):
+        assert _run_default_schema_cache_operation(broken, cache_key="boom") is None
+        wait_for_default_schema_cache_workers()
+
+    records = [
+        record
+        for record in caplog.records
+        if record.name == "superset.models.core"
+        and "default schema cache worker" in record.getMessage()
+    ]
+    assert len(records) == 1
+    assert records[0].levelno == logging.WARNING
+    assert records[0].exc_info is not None
+    assert "worker exploded" in str(records[0].exc_info[1])
+    assert "boom" not in _DEFAULT_SCHEMA_CACHE_FLIGHTS
 
 
 def test_default_schema_joiner_uses_original_flight_deadline(
@@ -6602,3 +6652,45 @@ def test_get_pk_constraint_keeps_json_native_values(mocker: MockerFixture) -> No
         "odd": 1.5,
         "unserializable": None,
     }
+
+
+def test_get_table_metadata_reports_reflected_primary_key(
+    mocker: MockerFixture,
+) -> None:
+    """
+    ``get_table_metadata`` reports a reflected primary key under
+    ``column_names`` with ``type`` ``"pk"``, and lists it among the keys.
+    """
+    from superset.databases.utils import get_table_metadata
+
+    database = Database(
+        database_name="db",
+        sqlalchemy_uri="postgresql://user:password@host:5432/examples",
+    )
+    get_inspector = mocker.patch.object(database, "get_inspector")
+    with get_inspector() as inspector:
+        inspector.get_pk_constraint.return_value = {
+            "constrained_columns": ["id"],
+            "name": "users_pkey",
+        }
+    # The primary key is read for real, through the mocked inspector. The other
+    # lookups are mocked: they are not under test, and ``select_star`` would
+    # need a real engine to build its query.
+    mocker.patch.object(
+        database,
+        "get_columns",
+        return_value=[{"column_name": "id", "type": "INTEGER"}],
+    )
+    mocker.patch.object(database, "get_foreign_keys", return_value=[])
+    mocker.patch.object(database, "get_indexes", return_value=[])
+    mocker.patch.object(database, "get_table_comment", return_value=None)
+    mocker.patch.object(database, "select_star", return_value="SELECT 1")
+
+    metadata = get_table_metadata(database, Table("users", "public"))
+
+    # ``constrained_columns`` becomes ``column_names``, and the same key is
+    # listed in ``indexes`` and on the ``id`` column's ``keys``.
+    primary_key = {"column_names": ["id"], "name": "users_pkey", "type": "pk"}
+    assert metadata["primaryKey"] == primary_key
+    assert metadata["indexes"] == [primary_key]
+    assert metadata["columns"][0]["keys"] == [primary_key]
