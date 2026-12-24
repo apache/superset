@@ -33,6 +33,10 @@ from pandas.errors import OutOfBoundsDatetime
 from sqlalchemy.orm import Session
 
 from superset.utils import json
+from tests.unit_tests.fixtures.common import (
+    make_zip_with_bad_directory_offset,
+    make_zip_with_bad_utf8_name,
+)
 
 
 class TestConvertTemporalColumns:
@@ -1336,6 +1340,44 @@ def test_open_import_bundle_corrupt_member(
 
     with pytest.raises(IncorrectFormatError) as excinfo:
         with open_import_bundle(corrupt) as bundle:
+            get_contents_from_bundle(bundle)
+
+    assert excinfo.value.message == "Invalid or corrupted ZIP file"
+    assert isinstance(excinfo.value.__cause__, cause)
+
+
+@pytest.mark.parametrize(
+    "corrupt, cause",
+    [
+        (
+            make_zip_with_bad_directory_offset(
+                "bundle/metadata.yaml", b"version: 1.0.0\n"
+            ),
+            ValueError,
+        ),
+        (
+            make_zip_with_bad_utf8_name("bundle/metadata.yaml", b"version: 1.0.0\n"),
+            UnicodeDecodeError,
+        ),
+    ],
+    ids=["bad-directory-offset", "bad-utf8-name"],
+)
+def test_open_import_bundle_value_error(corrupt: bytes, cause: type[Exception]) -> None:
+    """
+    Some damaged ZIPs pass ``is_zipfile`` and make ``zipfile`` raise
+    ``ValueError`` (or its subclass ``UnicodeDecodeError``) when the archive is
+    opened or a member is read; that must become ``IncorrectFormatError`` too.
+    """
+    from superset.commands.importers.exceptions import IncorrectFormatError
+    from superset.commands.importers.v1.utils import (
+        get_contents_from_bundle,
+        open_import_bundle,
+    )
+
+    assert zipfile.is_zipfile(io.BytesIO(corrupt))
+
+    with pytest.raises(IncorrectFormatError) as excinfo:
+        with open_import_bundle(io.BytesIO(corrupt)) as bundle:
             get_contents_from_bundle(bundle)
 
     assert excinfo.value.message == "Invalid or corrupted ZIP file"

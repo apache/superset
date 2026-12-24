@@ -15,12 +15,10 @@
 
 import copy
 import logging
-import lzma
-import zlib
 from contextlib import contextmanager
 from pathlib import Path, PurePosixPath
 from typing import Any, Callable, Dict, IO, Iterator, Optional, Type, Union
-from zipfile import BadZipFile, ZipFile
+from zipfile import ZipFile
 
 import yaml
 from flask import current_app
@@ -48,7 +46,7 @@ from superset.models.dashboard import dashboard_slices
 from superset.models.helpers import SKIP_VISIBILITY_FILTER_CLASSES
 from superset.tags.models import Tag, TaggedObject
 from superset.utils import json
-from superset.utils.core import check_is_safe_zip
+from superset.utils.core import check_is_safe_zip, ZIP_READ_ERRORS
 from superset.utils.decorators import transaction
 
 METADATA_FILE_NAME = "metadata.yaml"
@@ -639,33 +637,17 @@ def open_import_bundle(upload: Union[IO[bytes], FileStorage]) -> Iterator[ZipFil
     Open an uploaded import bundle as a ZIP file.
 
     ``zipfile.is_zipfile`` only validates the end-of-central-directory record,
-    so a corrupt or truncated archive can pass it and still fail when opened
-    or when a member is read. Depending on the damage, ``zipfile`` raises:
-
-    - ``BadZipFile`` for a corrupt central directory, header, or CRC;
-    - ``zlib.error`` for a corrupt deflate stream;
-    - ``NotImplementedError`` for an unsupported compression method;
-    - ``RuntimeError`` for an encrypted member (password required);
-    - ``EOFError`` for a truncated member;
-    - ``OSError`` for a corrupt bzip2 stream;
-    - ``lzma.LZMAError`` for a corrupt LZMA stream.
-
-    Convert those errors into ``IncorrectFormatError`` so the API returns a 422
-    instead of a 500. Because some of these exception types are broad, the
-    body of the ``with`` block should be limited to reading the bundle.
+    so a damaged archive can pass it and still fail when opened or when a
+    member is read. Convert the errors ``zipfile`` raises then (listed in
+    ``ZIP_READ_ERRORS``, which includes ``ValueError``) into
+    ``IncorrectFormatError`` so the API returns a 422 instead of a 500. Because
+    some of these exception types are broad, the body of the ``with`` block
+    should be limited to reading the bundle.
     """
     try:
         with ZipFile(upload) as bundle:
             yield bundle
-    except (
-        BadZipFile,
-        zlib.error,
-        NotImplementedError,
-        RuntimeError,
-        EOFError,
-        OSError,
-        lzma.LZMAError,
-    ) as ex:
+    except ZIP_READ_ERRORS as ex:
         raise IncorrectFormatError("Invalid or corrupted ZIP file") from ex
 
 
