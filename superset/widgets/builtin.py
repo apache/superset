@@ -146,9 +146,17 @@ def _upgrade_binding_filters(props: dict[str, Any]) -> dict[str, Any]:
     return {**props, "dataBinding": {**binding, "filters": upgraded}}
 
 
-# ``dataBinding.filters`` took any dict at version 1.
-BINDING_SCHEMA_VERSION = 2
-BINDING_MIGRATORS = {1: _upgrade_binding_filters}
+def _preserve_legacy_metric_formats(props: dict[str, Any]) -> dict[str, Any]:
+    """Pin version 2's number displays, without inheriting datasource formats."""
+    return {**props, "inheritMetricFormats": False}
+
+
+# Keep every step: version 1 filters upgrade before version 2 display defaults.
+METRIC_FORMAT_SCHEMA_VERSION = 3
+METRIC_FORMAT_MIGRATORS = {
+    1: _upgrade_binding_filters,
+    2: _preserve_legacy_metric_formats,
+}
 
 
 @widget(
@@ -177,8 +185,8 @@ class Echarts(Widget):
 
     controls_class = EchartsControls
     behavior = QUERYING
-    schema_version = BINDING_SCHEMA_VERSION
-    migrators = BINDING_MIGRATORS
+    schema_version = METRIC_FORMAT_SCHEMA_VERSION
+    migrators = METRIC_FORMAT_MIGRATORS
     ui = WidgetUi(default_size=(12, 8))
 
     # Upper bound on distinct series inlined into the schema.
@@ -235,8 +243,8 @@ class Echarts(Widget):
 class MetricTile(Widget):
     controls_class = MetricTileControls
     behavior = QUERYING
-    schema_version = BINDING_SCHEMA_VERSION
-    migrators = BINDING_MIGRATORS
+    schema_version = METRIC_FORMAT_SCHEMA_VERSION
+    migrators = METRIC_FORMAT_MIGRATORS
     ui = WidgetUi(default_size=(6, 3))
 
 
@@ -248,8 +256,8 @@ class MetricTile(Widget):
 class AgGridTable(Widget):
     controls_class = AgGridTableControls
     behavior = QUERYING
-    schema_version = BINDING_SCHEMA_VERSION
-    migrators = BINDING_MIGRATORS
+    schema_version = METRIC_FORMAT_SCHEMA_VERSION
+    migrators = METRIC_FORMAT_MIGRATORS
     ui = WidgetUi(default_size=(12, 8))
 
 

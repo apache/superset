@@ -17,6 +17,7 @@
  * under the License.
  */
 
+import { inheritsMetricFormats } from '../valueFormat';
 import { useEffect, useRef, useState } from 'react';
 import type { CanvasRendererProps } from 'src/core/canvas/types';
 import { t } from '@apache-superset/core/translation';
@@ -36,6 +37,7 @@ import { applyStructuredChrome, EchartsChromeValue } from './chrome';
 import { dataFilters, useWidgetRows } from '../useWidgetRows';
 import WithQuery from '../WithQuery';
 import { WidgetError, WidgetNoData, WidgetSkeleton } from '../WidgetStates';
+import { seriesFieldFormats } from './fieldFormats';
 import { withNumberFormats } from './numberFormat';
 import { resolveOption } from './resolveBindings';
 import { applyStructuredSeries, StructuredProps } from './structuredSeries';
@@ -73,6 +75,7 @@ export default function EchartsRenderer(widget: CanvasRendererProps) {
     props?.chartType ?? null,
     props?.customize ?? null,
     props?.dataBinding ?? null,
+    inheritsMetricFormats(widget),
     Boolean(title),
   ]);
   const { scheme } = colors;
@@ -92,6 +95,10 @@ export default function EchartsRenderer(widget: CanvasRendererProps) {
         const structured = applyStructuredSeries(
           option,
           props as StructuredProps | undefined,
+        );
+        const seriesFields = seriesFieldFormats(
+          structured,
+          inheritsMetricFormats(widget) ? data.fields : undefined,
         );
         const resolved = resolveOption(
           structured,
@@ -119,6 +126,7 @@ export default function EchartsRenderer(widget: CanvasRendererProps) {
             theme,
             palette,
           ),
+          seriesFields,
         );
         instance.setOption(formatted);
         chart = instance;
