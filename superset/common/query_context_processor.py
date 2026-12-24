@@ -184,7 +184,10 @@ def _wire_window_totals(
     (processed) ``row_limit`` on both the ``QueryObject`` and its
     ``cache_values`` entry, so each page's cache key names the window its
     shares were computed over -- also when a caller overrode the limits or the
-    server capped them.
+    server capped them. The window's metrics are set the same way, as
+    ``window_metrics``: the page's shares divide by their sums, so pages over
+    windows with other metrics get other keys. They are stored by definition,
+    in a canonical order, since the window sums each metric on its own.
 
     With ``select_page_metrics``, the window also selects its pages' metrics,
     on the ``QueryObject`` and in its ``cache_values`` entry: where the groups
@@ -246,6 +249,21 @@ def _wire_window_totals(
             ]
             if isinstance(raw_window, dict):
                 raw_window["metrics"] = list(window.metrics)
+    # Stamped after the loop: with ``select_page_metrics`` the window's final
+    # metrics are known only once every page has widened it.
+    window_metrics = sorted(
+        window.metrics or [],
+        key=lambda metric: json.dumps(metric, sort_keys=True),
+    )
+    for index in pages:
+        raw = raw_queries[index] if index < len(raw_queries) else None
+        for rule in [
+            *_window_rules(queries[index].post_processing),
+            *_window_rules(
+                raw.get("post_processing") if isinstance(raw, dict) else None
+            ),
+        ]:
+            rule["options"]["window_metrics"] = window_metrics
     return pages
 
 
