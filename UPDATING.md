@@ -42,9 +42,14 @@ assists people when migrating to a new version.
   already did. This applies to database import (`/api/v1/database/import/`),
   assets import (`/api/v1/assets/import/`) and dashboard import with
   `overwrite_all` (`/api/v1/dashboard/import/`). An OAuth2 endpoint change
-  without the client secret still returns 422 from these routes. Code that
-  calls the import commands directly gets `ImportRefusedError`, a subclass of
-  `ImportFailedError`, for all four refusals. What gets refused is unchanged.
+  without the client secret still returns 422 from these routes. An import
+  whose database file has a masked value in a plain `encrypted_extra` ("Must
+  provide value for masked_encrypted_extra field") also returns 400 instead of
+  500, with or without overwrite, from those three routes and from chart,
+  dataset and saved query import (`/api/v1/chart/import/`,
+  `/api/v1/dataset/import/`, `/api/v1/saved_query/import/`). Code that calls
+  the import commands directly gets `ImportRefusedError`, a subclass of
+  `ImportFailedError`, for all five refusals. What gets refused is unchanged.
 - [47805](https://github.com/apache/superset/pull/47805): **Breaking:** an
   overwrite import that changes a database's OAuth2 endpoints (authorization
   request, token request or redirect URI) while leaving the client secret

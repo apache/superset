@@ -1487,6 +1487,116 @@ def test_import_api_status_for_a_refused_overwrite(
         assert logged == []
 
 
+# Every import route that reaches ``import_database``: the API module, the
+# metadata type and the form fields. A bundle with a new database is refused the
+# same way on each, since the refusal doesn't depend on an existing connection.
+_DATABASE_IMPORT_ROUTES: dict[str, tuple[str, str, dict[str, str]]] = {
+    "database": ("superset.databases.api", "Database", {}),
+    "assets": ("superset.importexport.api", "assets", {}),
+    "dashboard": ("superset.dashboards.api", "Dashboard", {}),
+    "dashboard_overwrite_all": (
+        "superset.dashboards.api",
+        "Dashboard",
+        {"overwrite": "true", "overwrite_all": "true"},
+    ),
+    "chart": ("superset.charts.api", "Slice", {}),
+    "dataset": ("superset.datasets.api", "SqlaTable", {}),
+    "saved_query": ("superset.queries.saved_queries.api", "SavedQuery", {}),
+}
+
+
+@pytest.mark.parametrize("route", list(_DATABASE_IMPORT_ROUTES))
+def test_import_api_status_for_a_mask_in_plain_encrypted_extra(
+    mocker: MockerFixture,
+    session: Session,
+    client: Any,
+    full_api_access: None,
+    caplog: pytest.LogCaptureFixture,
+    route: str,
+) -> None:
+    """
+    A file with a masked value in a plain `encrypted_extra` gets past the import
+    schema, which only asks for masked values in `masked_encrypted_extra`. The
+    command refuses it, and that is a client error from the import APIs, not a
+    500: the file needs changing. The database and dataset routes answer it
+    without logging, so their dispatchers log it as a warning.
+    """
+    import logging
+    from io import BytesIO
+
+    import yaml
+
+    from superset import security_manager
+    from superset.models.core import Database
+    from tests.integration_tests.fixtures.importexport import (
+        chart_config,
+        dashboard_config,
+        database_config,
+        database_config_with_masked_encrypted_extra,
+        dataset_config,
+        saved_queries_config,
+    )
+
+    mocker.patch.object(security_manager, "can_access", return_value=True)
+    mocker.patch("superset.commands.database.importers.v1.utils.add_permissions")
+    Database.metadata.create_all(db.session.get_bind())  # pylint: disable=no-member
+
+    module, metadata_type, form = _DATABASE_IMPORT_ROUTES[route]
+    config = copy.deepcopy(database_config_with_masked_encrypted_extra)
+    del config["masked_encrypted_extra"]
+    config["encrypted_extra"] = json.dumps(
+        {"credentials_info": {"private_key": PASSWORD_MASK}}
+    )
+    # the dataset and saved query fixtures point at this database
+    config["uuid"] = database_config["uuid"]
+    metadata = {"version": "1.0.0", "type": metadata_type, "timestamp": "2020-11-04"}
+    contents = {
+        "metadata.yaml": yaml.safe_dump(metadata),
+        "databases/imported.yaml": yaml.safe_dump(config),
+    }
+    if metadata_type in {"Dashboard", "Slice", "SqlaTable"}:
+        contents["datasets/imported.yaml"] = yaml.safe_dump(dataset_config)
+    if metadata_type in {"Dashboard", "Slice"}:
+        contents["charts/imported.yaml"] = yaml.safe_dump(chart_config)
+    if metadata_type == "Dashboard":
+        contents["dashboards/imported.yaml"] = yaml.safe_dump(dashboard_config)
+    if metadata_type == "SavedQuery":
+        contents["queries/imported.yaml"] = yaml.safe_dump(saved_queries_config)
+    mocker.patch(f"{module}.is_zipfile", return_value=True)
+    mocker.patch(f"{module}.open_import_bundle")
+    mocker.patch(f"{module}.get_contents_from_bundle", return_value=contents)
+
+    file_field = "bundle" if route == "assets" else "formData"
+    path = route.removesuffix("_overwrite_all")
+    dispatchers = {
+        "database": "superset.commands.database.importers.dispatcher",
+        "dataset": "superset.commands.dataset.importers.dispatcher",
+    }
+    with caplog.at_level(logging.WARNING):
+        response = client.post(
+            f"/api/v1/{path}/import/",
+            data={file_field: (BytesIO(b"test"), "test.zip"), **form},
+            content_type="multipart/form-data",
+        )
+
+    message = (
+        "Must provide value for masked_encrypted_extra field: "
+        "$.credentials_info.private_key"
+    )
+    assert response.status_code == 400, response.json
+    assert response.json["errors"][0]["message"] == message
+    assert db.session.query(Database).count() == 0
+    logged = [
+        (record.name, record.getMessage())
+        for record in caplog.records
+        if record.name in dispatchers.values() and record.levelno == logging.WARNING
+    ]
+    if route in dispatchers:
+        assert logged == [(dispatchers[route], f"Import command failed: {message}")]
+    else:
+        assert logged == []
+
+
 @pytest.mark.parametrize("partial", [True, False])
 def test_import_database_refuses_host_change_without_secure_extra(
     mocker: MockerFixture, session: Session, partial: bool
@@ -1700,7 +1810,7 @@ def test_import_database_never_stores_a_mask_over_an_existing_db(
     """
     from superset import security_manager
     from superset.commands.database.importers.v1.utils import import_database
-    from superset.commands.exceptions import ImportFailedError
+    from superset.commands.exceptions import ImportRefusedError
     from superset.constants import PASSWORD_MASK
     from superset.models.core import Database
     from tests.integration_tests.fixtures.importexport import (
@@ -1723,7 +1833,7 @@ def test_import_database_never_stores_a_mask_over_an_existing_db(
     masked["masked_encrypted_extra"] = json.dumps(
         {"credentials_info": {"type": "service_account", "private_key": PASSWORD_MASK}}
     )
-    with pytest.raises(ImportFailedError, match="credentials_info.private_key"):
+    with pytest.raises(ImportRefusedError, match="credentials_info.private_key"):
         import_database(masked, overwrite=True)
 
     assert existing.encrypted_extra is None
@@ -1875,7 +1985,7 @@ def test_import_database_refuses_a_mask_in_plain_encrypted_extra(
     """
     from superset import security_manager
     from superset.commands.database.importers.v1.utils import import_database
-    from superset.commands.exceptions import ImportFailedError
+    from superset.commands.exceptions import ImportRefusedError
     from superset.models.core import Database
     from tests.integration_tests.fixtures.importexport import (
         database_config_with_masked_encrypted_extra,
@@ -1891,7 +2001,7 @@ def test_import_database_refuses_a_mask_in_plain_encrypted_extra(
         {"credentials_info": {"private_key": PASSWORD_MASK}}
     )
 
-    with pytest.raises(ImportFailedError) as excinfo:
+    with pytest.raises(ImportRefusedError) as excinfo:
         import_database(config)
     assert "$.credentials_info.private_key" in str(excinfo.value)
 

@@ -416,7 +416,7 @@ def import_database(  # noqa: C901
             payload,
             engine_spec.encrypted_extra_sensitive_field_paths(),
         ):
-            raise ImportFailedError(
+            raise ImportRefusedError(
                 "Must provide value for masked_encrypted_extra field: "
                 + ", ".join(still_masked)
             )
