@@ -15,19 +15,27 @@
 # specific language governing permissions and limitations
 # under the License.
 
+import inspect
+from datetime import datetime
+
 import pandas as pd
 import pytest
 from flask import current_app
 from jsonschema import validate as validate_json_schema
 from jsonschema.exceptions import ValidationError as JSONSchemaValidationError
-from marshmallow import ValidationError
+from marshmallow import fields as marshmallow_fields, Schema, ValidationError
 from marshmallow.validate import OneOf
 from pytest_mock import MockerFixture
 
+from superset.charts import schemas as chart_schemas
 from superset.charts.schemas import (
     chart_get_list_schema,
     ChartDataAdhocMetricSchema,
+    ChartDataAggregateOptionsSchema,
+    ChartDataBoxplotOptionsSchema,
     ChartDataExtrasSchema,
+    ChartDataFilterSchema,
+    ChartDataPivotOptionsSchema,
     ChartDataPostProcessingOperationSchema,
     ChartDataProphetOptionsSchema,
     ChartDataQueryObjectSchema,
@@ -44,6 +52,54 @@ from superset.charts.schemas import (
     MAX_VIZ_TYPE_ORDER_LENGTH,
 )
 from superset.utils.pandas_postprocessing.utils import PROPHET_TIME_GRAIN_MAP
+
+
+@pytest.mark.parametrize("points", [20, 100, 500])
+@pytest.mark.parametrize("bandwidth", [0.1, 1.0, 5.0])
+def test_boxplot_schema_accepts_density_settings(points: int, bandwidth: float) -> None:
+    """The documented density ranges match runtime validation."""
+    options = {
+        "whisker_type": "tukey",
+        "density_points": points,
+        "density_bandwidth": bandwidth,
+    }
+    assert ChartDataBoxplotOptionsSchema().load(options) == options
+
+
+@pytest.mark.parametrize(
+    "options",
+    [{"whisker_type": "tukey"}, {"whisker_type": "tukey", "density_points": None}],
+)
+def test_boxplot_schema_does_not_enable_density_by_default(
+    options: dict[str, object],
+) -> None:
+    """Loading a legacy request never injects a density point default."""
+    assert ChartDataBoxplotOptionsSchema().load(options) == options
+
+
+@pytest.mark.parametrize(
+    "field,value",
+    [
+        ("density_points", 19),
+        ("density_points", 501),
+        ("density_points", 100.5),
+        ("density_points", True),
+        ("density_points", "100"),
+        ("density_bandwidth", 0.05),
+        ("density_bandwidth", 5.1),
+        ("density_bandwidth", True),
+        ("density_bandwidth", None),
+        ("density_bandwidth", float("nan")),
+        ("density_bandwidth", float("inf")),
+    ],
+)
+def test_boxplot_schema_rejects_invalid_density_settings(
+    field: str, value: object
+) -> None:
+    """Invalid limits and types cannot load through the boxplot schema."""
+    with pytest.raises(ValidationError) as exc_info:
+        ChartDataBoxplotOptionsSchema().load({"whisker_type": "tukey", field: value})
+    assert field in exc_info.value.messages
 
 
 def test_chart_get_list_schema_accepts_viz_type_display_order() -> None:
@@ -189,14 +245,22 @@ def test_chart_data_prophet_options_schema_time_grain_validation(
     assert "time_grain" in exc_info.value.messages
 
 
+VALID_QUERY_CONTEXT = (
+    '{"datasource": {"id": 1, "type": "table"}, "queries": [{"metrics": ["count"]}]}'
+)
+
+
 def test_chart_put_schema_query_context_json_validation(
     app_context: None,
 ) -> None:
     """ChartPutSchema.query_context must reject invalid JSON (parity with POST)."""
     schema = ChartPutSchema()
 
-    # Valid JSON passes
-    assert schema.load({"query_context": '{"a": 1}'})["query_context"] == '{"a": 1}'
+    # Valid, complete JSON passes
+    assert (
+        schema.load({"query_context": VALID_QUERY_CONTEXT})["query_context"]
+        == VALID_QUERY_CONTEXT
+    )
 
     # None is allowed (allow_none)
     assert schema.load({"query_context": None})["query_context"] is None
@@ -205,6 +269,76 @@ def test_chart_put_schema_query_context_json_validation(
     with pytest.raises(ValidationError) as exc_info:
         schema.load({"query_context": "{not valid json"})
     assert "query_context" in exc_info.value.messages
+
+
+def test_chart_put_schema_query_context_requires_datasource_and_queries(
+    app_context: None,
+) -> None:
+    """apache/superset#35774: a query_context missing 'datasource' or 'queries'
+    must be rejected at save time -- QueryContextFactory.create() requires both
+    as keyword-only arguments, so a chart saved without them fails every
+    subsequent read with a raw TypeError instead of a clear validation error."""
+    schema = ChartPutSchema()
+
+    with pytest.raises(ValidationError) as exc_info:
+        schema.load({"query_context": '{"queries": [{"metrics": ["count"]}]}'})
+    assert "query_context" in exc_info.value.messages
+
+    with pytest.raises(ValidationError) as exc_info:
+        schema.load({"query_context": '{"datasource": {"id": 1, "type": "table"}}'})
+    assert "query_context" in exc_info.value.messages
+
+
+def test_chart_post_schema_query_context_requires_datasource_and_queries(
+    app_context: None,
+) -> None:
+    """Same required-fields validation as PUT, on the POST schema."""
+    schema = ChartPostSchema()
+    base = {
+        "slice_name": "test",
+        "datasource_id": 1,
+        "datasource_type": "table",
+    }
+
+    with pytest.raises(ValidationError) as exc_info:
+        schema.load({**base, "query_context": '{"queries": [{}]}'})
+    assert "query_context" in exc_info.value.messages
+
+    assert (
+        schema.load({**base, "query_context": VALID_QUERY_CONTEXT})["query_context"]
+        == VALID_QUERY_CONTEXT
+    )
+
+
+def test_chart_schemas_reject_blank_names(app_context: None) -> None:
+    """POST and PUT reject whitespace-only and BOM-only names."""
+    for schema_class in (ChartPostSchema, ChartPutSchema):
+        for name in (" \ufeff\t", "   ", "\t\n", "\u00a0"):
+            data: dict[str, object] = {"slice_name": name}
+            if schema_class is ChartPostSchema:
+                data.update({"datasource_id": 1, "datasource_type": "table"})
+
+            with pytest.raises(ValidationError) as exc_info:
+                schema_class().load(data)
+
+            assert (
+                "Name cannot consist of whitespace only."
+                in exc_info.value.messages["slice_name"]
+            )
+
+
+def test_chart_schema_preserves_whitespace_in_valid_name(app_context: None) -> None:
+    """PUT retains empty names and valid chart names keep their whitespace."""
+    name = "  Sales chart  "
+    assert (
+        ChartPostSchema().load(
+            {"slice_name": name, "datasource_id": 1, "datasource_type": "table"}
+        )["slice_name"]
+        == name
+    )
+    assert ChartPutSchema().load({"slice_name": name})["slice_name"] == name
+    assert ChartPutSchema().load({"slice_name": None})["slice_name"] is None
+    assert ChartPutSchema().load({"slice_name": ""})["slice_name"] == ""
 
 
 def test_chart_data_prophet_options_schema_periods_range(
@@ -242,7 +376,10 @@ def test_chart_data_rolling_options_schema_window_range(
 ) -> None:
     """`window` must be a bounded positive integer."""
     schema = ChartDataRollingOptionsSchema()
-    base = {"rolling_type": "mean"}
+    # `columns` is required alongside `rolling_type`; both are parameters of
+    # `rolling()` that have no default. This test is about `window`, so the
+    # base payload just has to be otherwise valid.
+    base = {"rolling_type": "mean", "columns": {"y": "y"}}
 
     # Valid value passes
     assert schema.load({**base, "window": 7})["window"] == 7
@@ -683,3 +820,190 @@ def test_prophet_accepts_every_mapped_grain(app_context: None, grain: str) -> No
         {"time_grain": grain, "periods": 7, "confidence_interval": 0.8}
     )
     assert result["time_grain"] == grain
+
+
+def test_post_processing_option_schemas_match_their_functions(
+    app_context: None,
+) -> None:
+    """Every documented post-processing option must be a real parameter.
+
+    `QueryObject.exec_post_processing` dispatches with
+    `getattr(pandas_postprocessing, operation)(df, **options)`, and the
+    per-operation `options` dict is passed through unvalidated. So a field
+    that appears in one of these schemas but not in the corresponding
+    function signature is published in the OpenAPI spec as a valid option
+    while raising `TypeError: <op>() got an unexpected keyword argument` --
+    an HTTP 500 -- for any client that sends it.
+
+    `ChartDataSortOptionsSchema` documented a required `columns` dict and an
+    `aggregates` field, neither of which `sort()` accepts, and
+    `ChartDataProphetOptionsSchema` documented `monthly_seasonality` where
+    `prophet()` takes `daily_seasonality`.
+
+    Only this direction is asserted. A parameter the schema omits is a
+    documentation gap that still works when sent; a field the schema adds is
+    a 500.
+    """
+    import inspect
+
+    from marshmallow import Schema
+
+    from superset.charts import schemas as chart_schemas
+    from superset.utils import pandas_postprocessing
+
+    # Keyed without underscores so that, say, `ChartDataGeohashDecodeOptionsSchema`
+    # reaches `geohash_decode`. Resolving by a bare `getattr` on the lowercased
+    # class name would miss every underscored operation, and missing ones would
+    # be skipped silently rather than reported.
+    operations = {
+        name.replace("_", ""): name
+        for name, _ in inspect.getmembers(pandas_postprocessing, inspect.isfunction)
+    }
+
+    mismatches = {}
+    unresolved = []
+    for name, schema_cls in vars(chart_schemas).items():
+        if not (
+            inspect.isclass(schema_cls)
+            and issubclass(schema_cls, Schema)
+            and name.startswith("ChartData")
+            and name.endswith("OptionsSchema")
+            # the base class the per-operation schemas derive from
+            and schema_cls
+            is not chart_schemas.ChartDataPostProcessingOperationOptionsSchema  # noqa: E501
+        ):
+            continue
+        operation = operations.get(
+            name[len("ChartData") : -len("OptionsSchema")].lower()
+        )
+        if operation is None:
+            unresolved.append(name)
+            continue
+        function = getattr(pandas_postprocessing, operation)
+        # `validate_column_args` wraps the operation; the signature worth
+        # checking is the wrapped function's, not the decorator's `**options`.
+        wrapped = function
+        for cell in function.__closure__ or ():
+            if inspect.isfunction(cell.cell_contents):
+                wrapped = cell.cell_contents
+        accepted = set(inspect.signature(wrapped).parameters) - {"df"}
+        if undocumented := sorted(set(schema_cls().fields) - accepted):
+            mismatches[f"{name} -> {operation}()"] = undocumented
+
+    assert not unresolved, (
+        "option schemas that could not be matched to a post-processing "
+        f"operation, so they went unchecked: {unresolved}"
+    )
+    assert not mismatches, (
+        "schema fields that the post-processing function does not accept "
+        f"(each is a 500 for any client following the OpenAPI spec): {mismatches}"
+    )
+
+
+def test_schema_attributes_are_fields_not_tuples(app_context: None) -> None:
+    """A trailing comma must not silently disable a field declaration.
+
+    `groupby = (fields.List(...),)` is a one-element tuple, not a `Field`.
+    Marshmallow only collects `Field` instances, so such an attribute is
+    dropped from the schema entirely: it never reaches the OpenAPI spec and
+    its `required=True` is never applied. Three declarations in this module
+    had picked up that stray comma -- `ChartDataAggregateOptionsSchema.groupby`,
+    `ChartDataRollingOptionsSchema.columns` and
+    `ChartDataPivotOptionsSchema.index` -- each of them the parameter its
+    post-processing operation cannot run without.
+    """
+    disabled: dict[str, list[str]] = {}
+    for name, schema_cls in vars(chart_schemas).items():
+        if not (inspect.isclass(schema_cls) and issubclass(schema_cls, Schema)):
+            continue
+        for attribute, value in vars(schema_cls).items():
+            if isinstance(value, tuple) and any(
+                isinstance(item, marshmallow_fields.Field) for item in value
+            ):
+                disabled.setdefault(name, []).append(attribute)
+
+    assert not disabled, (
+        "schema attributes wrapped in a tuple, so marshmallow ignores them "
+        f"and they never reach the OpenAPI spec: {disabled}"
+    )
+
+
+def test_required_post_processing_options_are_documented(app_context: None) -> None:
+    """The parameters these operations cannot run without must be published.
+
+    `aggregate()`, `rolling()` and `pivot()` each take a parameter with no
+    default; a client cannot call them successfully without it, so it has to
+    appear in the spec.
+    """
+    assert "groupby" in ChartDataAggregateOptionsSchema().fields
+    assert ChartDataAggregateOptionsSchema().fields["groupby"].required
+
+    assert "index" in ChartDataPivotOptionsSchema().fields
+    assert ChartDataPivotOptionsSchema().fields["index"].required
+
+    assert "columns" in ChartDataRollingOptionsSchema().fields
+    assert ChartDataRollingOptionsSchema().fields["columns"].required
+
+
+def test_pivot_rejects_an_empty_index(app_context: None) -> None:
+    """An empty `index` must be rejected at the schema boundary.
+
+    `metadata={"minLength": 1}` is inert: metadata is not a validator, and
+    `minLength` is the OpenAPI keyword for strings, not arrays (`minItems`).
+    So the schema accepted `index=[]` while `pivot()` raises "Pivot operation
+    requires at least one index".
+    """
+    with pytest.raises(ValidationError) as exc_info:
+        ChartDataPivotOptionsSchema().load({"index": [], "aggregates": {}})
+    assert "index" in exc_info.value.messages
+
+    # a non-empty list still loads
+    assert ChartDataPivotOptionsSchema().load(
+        {"index": ["__timestamp"], "aggregates": {}}
+    )["index"] == ["__timestamp"]
+
+
+def test_aggregate_accepts_an_empty_groupby(app_context: None) -> None:
+    """`groupby: []` is the global-aggregation case, not a malformed request.
+
+    `aggregate()` branches on it explicitly -- an empty `groupby` groups the
+    frame as a whole via `df.groupby(lambda _: True)` -- and the frontend's
+    `aggregateOperator` emits `groupby: []` verbatim for every non-`LAST_VALUE`
+    aggregation. A lower bound on this field would publish `minItems: 1` and
+    so document Superset's own request as invalid.
+    """
+    assert (
+        ChartDataAggregateOptionsSchema().load({"groupby": [], "aggregates": {}})[
+            "groupby"
+        ]
+        == []
+    )
+
+
+def test_filter_grain_null_selects_the_native_value(app_context: None) -> None:
+    """`grain: null` asks for the native value; an omitted grain uses the default."""
+    explicit: dict[str, object] = ChartDataFilterSchema().load(
+        {"col": "event_time", "op": "==", "val": "2026-01-15", "grain": None}
+    )
+    assert "grain" in explicit
+    assert explicit["grain"] is None
+    assert "grain" not in ChartDataFilterSchema().load(
+        {"col": "event_time", "op": "==", "val": "2026-01-15"}
+    )
+
+
+def test_put_schema_takes_only_a_naive_basis_changed_on(app_context: None) -> None:
+    """The basis is compared with a naive column, so it can't carry an offset."""
+    changed_on: str = "2026-12-22T10:00:00.123456"
+    loaded: dict[str, object] = ChartPutSchema().load(
+        {"query_context_basis_changed_on": changed_on}
+    )
+    assert loaded["query_context_basis_changed_on"] == datetime.fromisoformat(
+        changed_on
+    )
+    for offset in ("Z", "+02:00"):
+        with pytest.raises(ValidationError) as error:
+            ChartPutSchema().load(
+                {"query_context_basis_changed_on": f"{changed_on}{offset}"}
+            )
+        assert "query_context_basis_changed_on" in error.value.messages

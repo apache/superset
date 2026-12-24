@@ -52,11 +52,20 @@ import findFirstParentContainerId from 'src/dashboard/util/findFirstParentContai
 import getDefaultActiveTabs from 'src/dashboard/util/getDefaultActiveTabs';
 import getEmptyLayout from 'src/dashboard/util/getEmptyLayout';
 import getLocationHash from 'src/dashboard/util/getLocationHash';
+import getDirectPathToComponent from 'src/dashboard/util/getDirectPathToComponent';
 import newComponentFactory, {
   DashboardEntity,
 } from 'src/dashboard/util/newComponentFactory';
+import removeUnreachableComponents from 'src/dashboard/util/removeUnreachableComponents';
 import { URL_PARAMS } from 'src/constants';
 import { getUrlParam } from 'src/utils/urlUtils';
+import { t } from '@apache-superset/core/translation';
+import { addWarningToast } from 'src/components/MessageToasts/actions';
+import {
+  fillTabUrlNames,
+  resolveActiveTabs,
+} from 'src/dashboard/util/tabUrlNames';
+import { parseActiveTabsParam } from 'src/dashboard/hooks/useSyncActiveTabsToUrl';
 import { ResourceStatus } from 'src/hooks/apiResources/apiResources';
 import type { DashboardChartStates } from 'src/dashboard/types/chartState';
 import extractUrlParams from '../util/extractUrlParams';
@@ -75,10 +84,14 @@ export const HYDRATE_DASHBOARD = 'HYDRATE_DASHBOARD';
 type AppDispatch = ThunkDispatch<RootState, undefined, AnyAction>;
 
 export interface HydrateChartData {
+  /** Chart id as served by the API; `slice_id` is derived from `form_data`. */
+  id?: number;
   slice_id: number;
   slice_url: string;
   slice_name: string;
-  form_data: JsonObject;
+  localized_name?: string | null;
+  /** Withheld by the API for charts whose datasource the viewer cannot access. */
+  form_data?: JsonObject;
   description: string;
   description_markeddown: string;
   editors: { id: number }[];
@@ -106,6 +119,11 @@ interface HydrateDashboardParams {
    * live Save toolbar over a historical snapshot.
    */
   editMode?: boolean;
+  /**
+   * The Time Range filters a link (a permalink, a filter key or filters in
+   * the URL) set away from their default, with the value it set.
+   */
+  linkTimeFilters?: Record<string, string>;
 }
 
 export const hydrateDashboard =
@@ -117,6 +135,7 @@ export const hydrateDashboard =
     activeTabs,
     chartStates,
     editMode: editModeOverride,
+    linkTimeFilters = {},
   }: HydrateDashboardParams) =>
   (dispatch: AppDispatch, getState: GetState): AnyAction => {
     const { user, common, dashboardState } = getState();
@@ -127,17 +146,20 @@ export const hydrateDashboard =
 
     charts.forEach((chartItem: HydrateChartData) => {
       // eslint-disable-next-line no-param-reassign
-      chartItem.slice_id = chartItem.form_data.slice_id as number;
+      chartItem.slice_id = (chartItem.form_data?.slice_id ??
+        chartItem.id) as number;
     });
 
     // new dash: position_json could be {} or null
     // getEmptyLayout() includes a version string entry plus BasicLayoutItem entries
     // which lack the `meta` field; layout is mutated below to add full LayoutItem entries
-    const layout = (
-      positionData && Object.keys(positionData).length > 0
+    // Repaired before anything indexes the layout: a detached cycle crashes the
+    // filter scope modal, and a chart trapped in one would never render.
+    const layout = removeUnreachableComponents(
+      (positionData && Object.keys(positionData).length > 0
         ? positionData
-        : getEmptyLayout()
-    ) as Record<string, LayoutItem | DashboardEntity>;
+        : getEmptyLayout()) as Record<string, LayoutItem | DashboardEntity>,
+    );
 
     // create a lookup to sync layout names with slice names
     const chartIdToLayoutId: Record<number, string> = {};
@@ -164,28 +186,37 @@ export const hydrateDashboard =
 
     charts.forEach((slice: HydrateChartData) => {
       const key = slice.slice_id;
+      // A chart without `form_data` is one the viewer may not read. Keep it on
+      // the dashboard with just its id, so its own data request is denied by
+      // the server and the chart reports that, instead of the whole dashboard
+      // failing to render.
+      const hasFormData = Boolean(slice.form_data);
+      const sliceFormData: JsonObject = slice.form_data ?? { slice_id: key };
       const formData = {
-        ...slice.form_data,
+        ...sliceFormData,
         url_params: {
-          ...(slice.form_data.url_params as JsonObject),
+          ...(sliceFormData.url_params as JsonObject),
           ...regularUrlParams,
         },
       };
       chartQueries[key] = {
         ...chart,
         id: key,
-        form_data: applyDefaultFormData(
-          formData as Parameters<typeof applyDefaultFormData>[0],
-        ),
+        form_data: hasFormData
+          ? applyDefaultFormData(
+              formData as Parameters<typeof applyDefaultFormData>[0],
+            )
+          : formData,
       };
 
       slices[key] = {
         slice_id: key,
         slice_url: slice.slice_url,
         slice_name: slice.slice_name,
-        form_data: slice.form_data,
-        viz_type: slice.form_data.viz_type,
-        datasource: slice.form_data.datasource,
+        localized_name: slice.localized_name,
+        form_data: sliceFormData,
+        viz_type: sliceFormData.viz_type,
+        datasource: sliceFormData.datasource,
         description: slice.description,
         description_markdown: slice.description_markeddown,
         editors: slice.editors,
@@ -241,17 +272,12 @@ export const hydrateDashboard =
       }
     });
 
-    // make sure that parents tree is built
-    if (
-      Object.values(layout).some(
-        element => element.id !== DASHBOARD_ROOT_ID && !element.parents,
-      )
-    ) {
-      updateComponentParentsList({
-        currentComponent: layout[DASHBOARD_ROOT_ID] as LayoutItem,
-        layout: layout as Record<string, LayoutItem>,
-      });
-    }
+    // buildActiveFilters reads `parents` for filter scopes before the layout
+    // reducer rebuilds them, and the repair above may have moved components
+    updateComponentParentsList({
+      currentComponent: layout[DASHBOARD_ROOT_ID] as LayoutItem,
+      layout: layout as Record<string, LayoutItem>,
+    });
 
     buildActiveFilters({
       dashboardFilters: dashboardFilters as Parameters<
@@ -294,13 +320,10 @@ export const hydrateDashboard =
 
     // find direct link component and path from root
     const directLinkComponentId = focusedChartLayoutId || getLocationHash();
-    let directPathToChild = dashboardState.directPathToChild || [];
-    if (directLinkComponentId && layout[directLinkComponentId]) {
-      directPathToChild = (
-        (layout[directLinkComponentId] as LayoutItem).parents || []
-      ).slice();
-      directPathToChild.push(directLinkComponentId);
-    }
+    const directPathToChild =
+      getDirectPathToComponent(layout, directLinkComponentId) ||
+      dashboardState.directPathToChild ||
+      [];
 
     const rawChartCustomizations = (
       (metadata?.chart_customization_config as JsonObject[]) || []
@@ -336,12 +359,42 @@ export const hydrateDashboard =
       metadata.cross_filters_enabled as boolean | undefined,
     );
 
+    // Tab URL names are stored so that renaming a tab keeps its links working
+    fillTabUrlNames(layout);
+    // activeTabs may hold tab IDs or paths of tab URL names
+    const resolvedActiveTabs = activeTabs
+      ? resolveActiveTabs(layout, activeTabs)
+      : undefined;
+    // Permalink state can keep stale IDs (deleted tabs, or tabs of a
+    // dashboard viewed earlier in the session) while still opening on the
+    // intended tab, so only a tab named in the address bar, or a link that
+    // resolves to no tab at all, is worth a warning.
+    const requestedTabs = new Set(
+      parseActiveTabsParam(getUrlParam(URL_PARAMS.activeTabs) as string | null),
+    );
+    if (
+      resolvedActiveTabs?.unresolved.length &&
+      (!resolvedActiveTabs.tabIds.length ||
+        resolvedActiveTabs.unresolved.some(entry => requestedTabs.has(entry)))
+    ) {
+      dispatch(
+        addWarningToast(
+          resolvedActiveTabs.tabIds.length
+            ? t(
+                'The tab in this link no longer exists, so the dashboard opened on the closest available tab.',
+              )
+            : t(
+                'The tab in this link no longer exists, so the dashboard opened on its first tab.',
+              ),
+        ),
+      );
+    }
     // precedence: permalink param > stored redux value > layout default.
     // The layout default only applies to a genuinely fresh load: no permalink
     // activeTabs, no stored activeTabs, and no deep-link (directPathToChild),
     // which the live Tabs component resolves on its own.
     const seededActiveTabs =
-      activeTabs ||
+      resolvedActiveTabs?.tabIds ||
       (dashboardState?.activeTabs?.length
         ? dashboardState.activeTabs
         : undefined) ||
@@ -403,6 +456,12 @@ export const hydrateDashboard =
           // only persistent refreshFrequency will be saved to backend
           shouldPersistRefreshFrequency: false,
           css: dashboard.css || '',
+          // Display-only localized title; the canonical title lives in the
+          // header layout meta (meta.text) and is what edits/saves operate on.
+          localizedTitle: dashboard.localized_title,
+          // The canonical title this translation was resolved for, so a rename
+          // can invalidate it rather than displaying the old title's translation.
+          localizedTitleFor: dashboard.dashboard_title,
           colorNamespace: metadata?.color_namespace || null,
           colorScheme: metadata?.color_scheme || null,
           editMode: editModeOverride ?? (canEdit && editMode),
@@ -419,6 +478,7 @@ export const hydrateDashboard =
           chartStates: chartStates || dashboardState?.chartStates || {},
         },
         dashboardLayout,
+        linkTimeFilters,
       },
     });
   };

@@ -32,6 +32,7 @@ import {
   BaseTransformedProps,
   ContextMenuTransformedProps,
   CrossFilterTransformedProps,
+  HighlightFormData,
   LabelPositionEnum,
   LegendFormData,
   LegendOrientation,
@@ -66,6 +67,7 @@ export type EchartsTimeseriesFormData = QueryFormData & {
   annotationLayers: AnnotationLayer[];
   area: boolean;
   colorScheme?: string;
+  connectNulls?: boolean;
   timeShiftColor?: boolean;
   contributionMode?: ContributionType;
   forecastEnabled: boolean;
@@ -80,10 +82,12 @@ export type EchartsTimeseriesFormData = QueryFormData & {
   maxMarkerSize?: number;
   minMarkerSize?: number;
   metrics: QueryFormMetric[];
+  tooltipMetrics?: QueryFormMetric[];
   minorSplitLine: boolean;
   minorTicks: boolean;
   gridlines: boolean;
   axisTicks: boolean;
+  valueAxisLabels: boolean;
   opacity: number;
   orderDesc: boolean;
   rowLimit: number;
@@ -100,10 +104,13 @@ export type EchartsTimeseriesFormData = QueryFormData & {
   truncateYAxis: boolean;
   yAxisFormat?: string;
   xAxisForceCategorical?: boolean;
+  xAxisContinuousNumeric?: boolean;
   xAxisTimeFormat?: string;
   xAxisNumberFormat?: string;
   timeGrainSqla?: TimeGranularity;
   forceMaxInterval?: boolean;
+  xAxisMinInterval?: number | string | null;
+  yAxisMinInterval?: number | string | null;
   xAxisBounds: [number | undefined | null, number | undefined | null];
   yAxisBounds: [number | undefined | null, number | undefined | null];
   zoomable: boolean;
@@ -128,14 +135,32 @@ export type EchartsTimeseriesFormData = QueryFormData & {
   colorByPrimaryAxis?: boolean;
   orientation?: OrientationType;
 } & LegendFormData &
+  HighlightFormData &
   TitleFormData;
 
 export interface EchartsTimeseriesChartProps extends BaseChartProps<EchartsTimeseriesFormData> {
   formData: EchartsTimeseriesFormData;
 }
 
+export type TimeseriesLegendLineType = 'solid' | 'dashed' | 'dotted' | number[];
+
+/** What the legend draws for an item: the icon the ECharts legend would use for the series. */
+export type TimeseriesLegendIcon = { opacity: number } & (
+  | { shape: 'box' }
+  | { shape: 'symbol'; symbol: string }
+  | {
+      shape: 'line';
+      lineType: TimeseriesLegendLineType;
+      lineWidth: number;
+      symbol: string;
+      /** The symbol's own opacity (ECharts uses itemStyle.opacity); 0 hides it. */
+      symbolOpacity: number;
+    }
+);
+
 export type TimeseriesLegendItem = {
   color: string;
+  icon: TimeseriesLegendIcon;
   interactive: boolean;
   name: string;
   selected: boolean;
@@ -147,7 +172,7 @@ export type TimeseriesCustomLegend = {
     top: number | string;
   };
   items: TimeseriesLegendItem[];
-  orientation: LegendOrientation.Top | LegendOrientation.Bottom;
+  orientation: LegendOrientation;
   showSelectors: boolean;
 };
 
@@ -161,6 +186,7 @@ export type TimeseriesChartTransformedProps =
       xValueFormatter: TimeFormatter | StringConstructor;
       xAxis: {
         label: string;
+        column?: string;
         type: AxisType;
       };
       resolvedTimeGrain?: TimeGranularity;

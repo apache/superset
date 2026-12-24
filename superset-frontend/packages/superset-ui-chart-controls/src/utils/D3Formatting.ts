@@ -43,6 +43,7 @@ const d3Formatted: [string, string][] = [
   '.2%',
   '.3%',
   '.4r',
+  ',.0f',
   ',.1f',
   ',.2f',
   ',.3f',
@@ -93,5 +94,5 @@ export const D3_TIME_FORMAT_OPTIONS: [string, string][] = [
   ['%H:%M:%S', '%H:%M:%S | 01:32:10'],
 ];
 
-export const DEFAULT_NUMBER_FORMAT = D3_FORMAT_OPTIONS[0][0];
-export const DEFAULT_TIME_FORMAT = D3_TIME_FORMAT_OPTIONS[0][0];
+export const [[DEFAULT_NUMBER_FORMAT]] = D3_FORMAT_OPTIONS;
+export const [[DEFAULT_TIME_FORMAT]] = D3_TIME_FORMAT_OPTIONS;

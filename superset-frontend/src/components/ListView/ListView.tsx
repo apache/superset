@@ -28,7 +28,10 @@ import {
   ReactNode,
 } from 'react';
 import cx from 'classnames';
-import TableCollection from '@superset-ui/core/components/TableCollection';
+import { Row } from 'react-table';
+import TableCollection, {
+  type ListViewColumn,
+} from '@superset-ui/core/components/TableCollection';
 import BulkTagModal from 'src/features/tags/BulkTagModal';
 import {
   Button,
@@ -51,6 +54,7 @@ import {
   ViewModeType,
 } from './types';
 import { ListViewError, useListViewState } from './utils';
+import useListViewStatePersistence from './useListViewStatePersistence';
 
 const ListViewStyles = styled.div`
   ${({ theme }) => `
@@ -289,6 +293,7 @@ const ViewModeToggle = ({
       <button
         type="button"
         aria-pressed={mode === 'card'}
+        aria-label={t('Grid view')}
         onClick={(e: React.MouseEvent<HTMLButtonElement>) => {
           e.currentTarget.blur();
           setMode('card');
@@ -302,6 +307,7 @@ const ViewModeToggle = ({
       <button
         type="button"
         aria-pressed={mode === 'table'}
+        aria-label={t('List view')}
         onClick={(e: React.MouseEvent<HTMLButtonElement>) => {
           e.currentTarget.blur();
           setMode('table');
@@ -313,12 +319,14 @@ const ViewModeToggle = ({
     </Tooltip>
   </ViewModeContainer>
 );
+export type { ListViewColumn };
+
 export interface ListViewProps<T extends object = any> {
-  columns: any[];
+  columns: ListViewColumn<T>[];
   data: T[];
   count: number;
   pageSize: number;
-  fetchData: (conf: FetchDataConfig) => any;
+  fetchData: (conf: FetchDataConfig) => void;
   refreshData: () => void;
   addSuccessToast: (msg: string) => void;
   addDangerToast: (msg: string) => void;
@@ -329,13 +337,13 @@ export interface ListViewProps<T extends object = any> {
   bulkActions?: Array<{
     key: string;
     name: ReactNode;
-    onSelect: (rows: any[]) => any;
+    onSelect: (rows: T[]) => void;
     type?: 'primary' | 'secondary' | 'danger';
-    hidden?: (rows: any[]) => boolean;
+    hidden?: (rows: T[]) => boolean;
   }>;
   bulkSelectEnabled?: boolean;
   disableBulkSelect?: () => void;
-  renderBulkSelectCopy?: (selects: any[]) => ReactNode;
+  renderBulkSelectCopy?: (selects: Row<T>[]) => ReactNode;
   renderCard?: (row: T & { loading: boolean }) => ReactNode;
   cardSortSelectOptions?: Array<CardSortSelectOption>;
   defaultViewMode?: ViewModeType;
@@ -363,9 +371,15 @@ export interface ListViewProps<T extends object = any> {
   setMobileFiltersOpen?: (open: boolean) => void;
   /** Title for the mobile filters drawer */
   mobileFiltersDrawerTitle?: string;
+  /**
+   * Remember this list's filters, sort, page and view mode for the browser
+   * tab's session under this key, and restore them when the page is opened
+   * without list state in its URL. See useListViewStatePersistence.
+   */
+  stateStorageKey?: string;
 }
 
-export function ListView<T extends object = any>({
+function ListViewContent<T extends object = any>({
   columns,
   data,
   count,
@@ -430,8 +444,8 @@ export function ListView<T extends object = any>({
   const allowBulkTagActions = bulkTagResourceName && enableBulkTag;
   const filterable = Boolean(filters.length);
   if (filterable) {
-    const columnAccessors = columns.reduce(
-      (acc, col) => ({ ...acc, [col.id || col.accessor]: true }),
+    const columnAccessors = columns.reduce<Record<string, boolean>>(
+      (acc, col) => ({ ...acc, [String(col.id || col.accessor)]: true }),
       {},
     );
     filters.forEach(f => {
@@ -522,6 +536,7 @@ export function ListView<T extends object = any>({
               cardSortSelectOptions &&
               !setMobileFiltersOpen && (
                 <CardSortSelect
+                  key={JSON.stringify(sortBy)}
                   initialSort={sortBy}
                   onChange={(value: SortColumn[]) => setSortBy(value)}
                   options={cardSortSelectOptions}
@@ -574,7 +589,7 @@ export function ListView<T extends object = any>({
                         .filter(
                           action =>
                             !action.hidden?.(
-                              selectedFlatRows.map((r: any) => r.original),
+                              selectedFlatRows.map(r => r.original),
                             ),
                         )
                         .map(action => (
@@ -586,7 +601,7 @@ export function ListView<T extends object = any>({
                             cta
                             onClick={() =>
                               action.onSelect(
-                                selectedFlatRows.map((r: any) => r.original),
+                                selectedFlatRows.map(r => r.original),
                               )
                             }
                           >
@@ -612,7 +627,7 @@ export function ListView<T extends object = any>({
           )}
           {viewMode === 'card' && (
             <>
-              <CardCollection
+              <CardCollection<T>
                 bulkSelectEnabled={bulkSelectEnabled}
                 prepareRow={prepareRow}
                 renderCard={renderCard}
@@ -651,12 +666,13 @@ export function ListView<T extends object = any>({
                   <Loading />
                 </FullPageLoadingWrapper>
               ) : (
-                <TableCollection
+                <TableCollection<T>
                   getTableProps={getTableProps}
                   getTableBodyProps={getTableBodyProps}
                   prepareRow={prepareRow}
                   headerGroups={headerGroups}
                   setSortBy={setSortBy}
+                  sortBy={sortBy}
                   rows={rows}
                   columns={columns}
                   loading={loading && rows.length > 0}
@@ -664,13 +680,14 @@ export function ListView<T extends object = any>({
                   isRowHighlighted={isRowHighlighted}
                   columnsForWrapText={columnsForWrapText}
                   expandable={expandable}
+                  managedColumnWidths
                   bulkSelectEnabled={bulkSelectEnabled}
                   selectedFlatRows={selectedFlatRows}
                   toggleRowSelected={(rowId, value) => {
-                    const row = rows.find((r: any) => r.id === rowId);
+                    const row = rows.find(r => r.id === rowId);
                     if (row) {
                       prepareRow(row);
-                      (row as any).toggleRowSelected(value);
+                      row.toggleRowSelected(value);
                     }
                   }}
                   toggleAllRowsSelected={toggleAllRowsSelected}
@@ -726,6 +743,7 @@ export function ListView<T extends object = any>({
             />
             {viewMode === 'card' && cardSortSelectOptions && (
               <CardSortSelect
+                key={JSON.stringify(sortBy)}
                 initialSort={sortBy}
                 onChange={(value: SortColumn[]) => setSortBy(value)}
                 options={cardSortSelectOptions}
@@ -749,4 +767,15 @@ export function ListView<T extends object = any>({
       )}
     </ListViewStyles>
   );
+}
+
+export function ListView<T extends object = any>(props: ListViewProps<T>) {
+  const restoring = useListViewStatePersistence(
+    props.stateStorageKey,
+    props.filters,
+  );
+  // Mount the list only once saved state is back in the URL, so its first
+  // fetch already uses it. The restore runs in a layout effect, so nothing
+  // blank is painted in between.
+  return restoring ? null : <ListViewContent {...props} />;
 }

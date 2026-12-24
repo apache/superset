@@ -767,9 +767,15 @@ def _get_table_chart_totals_metrics(
 class MigrateTableChart(MigrateViz):
     source_viz_type = "table"
     target_viz_type = "ag-grid-table"
-    # allow_rearrange_columns/allow_render_html are kept as-is: v2 reads them
-    # under the same names (see rename_keys below), so nothing to remove.
-    # (allow_rearrange_columns still gets a value materialized in
+    # Table V2 is still `IN DEVELOPMENT`, gated behind AG_GRID_TABLE_ENABLED.
+    # Without this, importing any `table` chart (e.g. `load_examples` on a
+    # fresh install with the flag at its default False) would silently turn
+    # it into an ag-grid-table chart the frontend can't render at all: "Item
+    # with key ag-grid-table is not registered."
+    requires_feature_flag = "AG_GRID_TABLE_ENABLED"
+    # allow_rearrange_columns/allow_render_html/header_groups are kept as-is:
+    # v2 reads them under the same names (see rename_keys below), so nothing
+    # to remove.(allow_rearrange_columns still gets a value materialized in
     # _pre_action below when the source chart omits the key.)
     remove_keys: set[str] = set()
     rename_keys: dict[str, str] = {}  # no renames needed; names match 1:1
@@ -806,6 +812,19 @@ class MigrateTableChart(MigrateViz):
         # chart needs this materialized explicitly to keep its original
         # striped appearance rather than silently losing it.
         self.data["zebra_striping"] = True
+
+        # v1 hides show_totals outside aggregate mode (resetOnHide: false)
+        # and only queries totals in aggregate mode, so a chart switched
+        # from aggregate to raw keeps a stale show_totals=True that does
+        # nothing. v2 draws a summary row in raw mode too, so carrying the
+        # flag over would add a row the chart never showed. Mode inference
+        # mirrors getQueryMode() in plugin-chart-table/src/buildQuery.ts.
+        query_mode = self.data.get("query_mode")
+        if query_mode not in ("aggregate", "raw"):
+            has_raw_columns = len(ensure_is_array(self.data.get("all_columns"))) > 0
+            query_mode = "raw" if has_raw_columns else "aggregate"
+        if query_mode == "raw":
+            self.data.pop("show_totals", None)
 
     def _build_aggregate_mode_query(
         self, base_query_object: dict[str, Any], time_offsets: list[Any]

@@ -23,17 +23,31 @@ from unittest.mock import MagicMock, patch
 import pytest
 from fastmcp import Client, FastMCP
 from pydantic import ValidationError
+from sqlalchemy import create_engine
+from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session
+from sqlalchemy.pool import StaticPool
 
 from superset.connectors.sqla.models import SqlaTable, SqlMetric
 from superset.mcp_service.app import mcp
 from superset.mcp_service.dataset.schemas import UpdateDatasetMetricRequest
 from superset.models.core import Database
 from superset.utils import json
+from superset.utils.error_sanitization import GENERIC_ERROR_MESSAGE
 
 
 def _wrapped(value: str) -> str:
     return value
+
+
+@pytest.fixture
+def session_engine() -> Engine:
+    """Let the tool worker thread use the ``session`` built by this test."""
+    # The injected Session is handed from setup to a single tool worker
+    # sequentially; concurrent ownership is covered with scoped sessions.
+    return create_engine(
+        "sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool
+    )
 
 
 @pytest.fixture
@@ -645,13 +659,64 @@ async def test_update_dataset_metric_invalid_error(mcp_server: FastMCP) -> None:
 
 
 @pytest.mark.asyncio
-async def test_update_dataset_metric_update_failed(mcp_server: FastMCP) -> None:
-    """A persistence failure surfaces as a "Failed to update" error response."""
+async def test_update_dataset_metric_soft_deleted_twin(mcp_server: FastMCP) -> None:
+    """A hidden source collision returns structured restore guidance."""
+    from superset.commands.dataset.exceptions import DatasetSoftDeletedTwinExistsError
+
+    dataset: MagicMock = make_dataset()
+    command: MagicMock = MagicMock()
+    twin_uuid: str = "a1b2c3d4-5678-90ab-cdef-1234567890ab"
+    command.run.side_effect = DatasetSoftDeletedTwinExistsError(twin_uuid)
+    with (
+        patch("superset.daos.dataset.DatasetDAO.find_by_id", return_value=dataset),
+        patch(
+            "superset.commands.dataset.update.UpdateDatasetCommand",
+            return_value=command,
+        ),
+    ):
+        async with Client(mcp_server) as client:
+            data: dict[str, Any] = json.loads(
+                (
+                    await client.call_tool(
+                        "update_dataset_metric",
+                        {
+                            "request": {
+                                "dataset_id": 1,
+                                "metric": "count",
+                                "description": "updated",
+                            }
+                        },
+                    )
+                )
+                .content[0]
+                .text
+            )
+    assert data["metric"] is None
+    assert data["error"] is not None
+    assert f"/api/v1/dataset/{twin_uuid}/restore" in data["error"]
+    command.run.assert_called_once()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("guest", [False, True], ids=["signed_in", "guest"])
+async def test_update_dataset_metric_update_failed(
+    mcp_server: FastMCP, guest: bool
+) -> None:
+    """A persistence failure surfaces as a "Failed to update" error response.
+
+    The command's message reaches a signed-in user; an embedded guest gets the
+    generic message in the response and the notification.
+    """
     from superset.commands.dataset.exceptions import DatasetUpdateFailedError
 
+    marker = "password=hunter2 host=db.internal"
     dataset = make_dataset()
     mock_command = MagicMock()
-    mock_command.run.side_effect = DatasetUpdateFailedError()
+    mock_command.run.side_effect = DatasetUpdateFailedError(marker)
+    notifications: list[str] = []
+
+    async def log_handler(message: Any) -> None:
+        notifications.append(str(message.data))
 
     with (
         patch(
@@ -662,8 +727,12 @@ async def test_update_dataset_metric_update_failed(mcp_server: FastMCP) -> None:
             "superset.commands.dataset.update.UpdateDatasetCommand",
             return_value=mock_command,
         ),
+        patch(
+            "superset.utils.error_sanitization.is_sanitization_required",
+            return_value=guest,
+        ),
     ):
-        async with Client(mcp_server) as client:
+        async with Client(mcp_server, log_handler=log_handler) as client:
             result = await client.call_tool(
                 "update_dataset_metric",
                 {
@@ -677,4 +746,11 @@ async def test_update_dataset_metric_update_failed(mcp_server: FastMCP) -> None:
             data = json.loads(result.content[0].text)
 
     assert data["metric"] is None
-    assert "Failed to update" in data["error"]
+    assert notifications
+    if guest:
+        assert data["error"] == f"Failed to update metric: {GENERIC_ERROR_MESSAGE}"
+        assert marker not in result.content[0].text
+        assert all(marker not in notification for notification in notifications)
+    else:
+        assert data["error"] == f"Failed to update metric: {marker}"
+        assert any(marker in notification for notification in notifications)

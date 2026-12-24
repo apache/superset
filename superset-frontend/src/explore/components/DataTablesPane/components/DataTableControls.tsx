@@ -62,8 +62,10 @@ export const TableControls = ({
   onInputChange,
   filterText,
   columnNames,
+  columnLabels,
   columnTypes,
   rowcount,
+  rowcountIsLowerBound,
   isLoading,
   canDownload,
   rowLimit,
@@ -92,6 +94,16 @@ export const TableControls = ({
   const formattedData = useMemo(
     () => applyFormattingToTabularData(data, formattedTimeColumns),
     [data, formattedTimeColumns],
+  );
+  // Copy keys the rows by column name and writes the displayed labels as
+  // headers, matching the grid and the CSV/Excel downloads.
+  const copyColumns = useMemo(
+    () =>
+      columnNames.map((name, index) => ({
+        name,
+        label: columnLabels?.[index],
+      })),
+    [columnNames, columnLabels],
   );
   const { canCopyClipboard: copyEnabled } = usePermissions();
   return (
@@ -125,6 +137,7 @@ export const TableControls = ({
           limit={effectiveRowLimit ?? rowLimit}
           limitReachedMessage={limitReachedMessage}
           loading={isLoading}
+          isLowerBound={rowcountIsLowerBound}
         />
         {canDownload && onDownloadCSV && onDownloadXLSX && (
           <DownloadDropdown
@@ -133,13 +146,13 @@ export const TableControls = ({
           />
         )}
         {copyEnabled ? (
-          <CopyToClipboardButton data={formattedData} columns={columnNames} />
+          <CopyToClipboardButton data={formattedData} columns={copyColumns} />
         ) : (
           <Tooltip title={t("You don't have permission to copy to clipboard")}>
             <span>
               <CopyToClipboardButton
                 data={formattedData}
-                columns={columnNames}
+                columns={copyColumns}
                 disabled
               />
             </span>

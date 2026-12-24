@@ -59,7 +59,7 @@ def test_empty_query_result_with_operator_validator_returns_false_with_message(
     triggered, message = command.run()
 
     assert triggered is False
-    assert command._result is None
+    assert report_schedule_mock.last_value is None
     assert message == "Query returned no rows (empty result set)"
 
 
@@ -199,7 +199,7 @@ def test_query_returning_null_value_returns_false_with_message(
     triggered, message = command.run()
 
     assert triggered is False
-    assert command._result is None, "Query returning NULL should set result to None"
+    assert report_schedule_mock.last_value is None
     assert message == "Query returned NULL value"
 
 
@@ -228,7 +228,7 @@ def test_query_returning_zero_value_sets_result_to_zero(
 
     triggered, message = command.run()
 
-    assert command._result == 0.0, "Query returning 0 should set result to 0.0"
+    assert report_schedule_mock.last_value == 0.0
     assert triggered is True, "0 < 0.75 should trigger alert"
     assert message is None
     assert report_schedule_mock.last_value == 0.0
@@ -260,7 +260,7 @@ def test_query_returning_nan_value_returns_false_with_message(
     triggered, message = command.run()
 
     assert triggered is False
-    assert command._result is None, "Query returning NaN should set result to None"
+    assert report_schedule_mock.last_value is None
     assert message == "Query returned NULL value"
 
 
@@ -304,8 +304,9 @@ def test_value_handling_with_valid_numbers(
     )
 
     triggered, message = command.run()
-    assert command._result == expected_result, (
-        f"Value {value} should result in {expected_result}, got {command._result}"
+    assert report_schedule_mock.last_value == expected_result, (
+        f"Value {value} should result in {expected_result}, "
+        f"got {report_schedule_mock.last_value}"
     )
     assert triggered is should_trigger, (
         f"Value {value} with {operator} {threshold} should "
@@ -354,7 +355,7 @@ def test_value_handling_with_null_and_nan(
 
     assert triggered is False
     assert message == expected_message
-    assert command._result is None
+    assert report_schedule_mock.last_value is None
 
 
 def test_not_null_validator_with_valid_value_triggers_alert(
@@ -382,7 +383,6 @@ def test_not_null_validator_with_valid_value_triggers_alert(
     triggered, message = command.run()
 
     assert triggered is True, "NOT_NULL with valid value should trigger alert"
-    assert command._result == 42
     assert message is None
     assert report_schedule_mock.last_value_row_json == "42"
 
@@ -412,7 +412,7 @@ def test_not_null_validator_with_null_value_does_not_trigger(
     triggered, message = command.run()
 
     assert triggered is False, "NOT_NULL with NULL value should not trigger"
-    assert command._result is None
+    assert report_schedule_mock.last_value_row_json == "None"
     assert message == "Query returned NULL value"
 
 
@@ -441,7 +441,7 @@ def test_not_null_validator_with_nan_value_does_not_trigger(
     triggered, message = command.run()
 
     assert triggered is False, "NOT_NULL with NaN value should not trigger"
-    assert command._result is None
+    assert report_schedule_mock.last_value_row_json == "None"
     assert message == "Query returned NULL value"
 
 
@@ -470,7 +470,7 @@ def test_not_null_validator_with_zero_value_does_not_trigger(
     triggered, message = command.run()
 
     assert triggered is False, "NOT_NULL with 0 value should not trigger"
-    assert command._result == 0
+    assert report_schedule_mock.last_value_row_json == "0"
 
 
 def test_not_null_validator_with_empty_result_does_not_trigger(
@@ -498,7 +498,7 @@ def test_not_null_validator_with_empty_result_does_not_trigger(
     triggered, message = command.run()
 
     assert triggered is False, "NOT_NULL with empty result should not trigger"
-    assert command._result is None
+    assert report_schedule_mock.last_value_row_json == "None"
 
 
 def test_execute_query_raises_when_executor_user_missing(
@@ -528,6 +528,8 @@ def test_execute_query_raises_when_executor_user_missing(
 
     report_schedule_mock = mocker.Mock()
     report_schedule_mock.id = 1
+    report_schedule_mock.run_as_type = None
+    report_schedule_mock.run_alert_query_as_type = None
     report_schedule_mock.sql = "SELECT value FROM metrics"
     report_schedule_mock.database.backend = "sqlite"
     report_schedule_mock.database.allow_dml = False
@@ -557,9 +559,21 @@ def test_execute_query_wraps_template_rendering_error(
         "superset.commands.report.alert.jinja_context.get_template_processor",
         return_value=template_processor_mock,
     )
+    mocker.patch(
+        "superset.commands.report.alert.get_executor",
+        return_value=("fixed_user", "template_user"),
+    )
+    executor_user = mocker.Mock(is_active=True)
+    mocker.patch(
+        "superset.commands.report.alert.security_manager.find_user",
+        return_value=executor_user,
+    )
 
     report_schedule_mock = mocker.Mock()
     report_schedule_mock.id = 1
+    report_schedule_mock.run_as_type = None
+    report_schedule_mock.run_alert_query_as_type = None
+    report_schedule_mock.editors = []
     report_schedule_mock.sql = "SELECT {{ foo }} FROM metrics"
 
     command = AlertCommand(
@@ -567,5 +581,47 @@ def test_execute_query_wraps_template_rendering_error(
         execution_id=uuid4(),
     )
 
-    with pytest.raises(AlertQueryError):
+    with pytest.raises(AlertQueryError) as exc:
         command._execute_query()
+
+    assert isinstance(exc.value.__cause__, TemplateError)
+    template_processor_mock.process_template.assert_called_once_with(
+        "SELECT {{ foo }} FROM metrics"
+    )
+
+
+@pytest.mark.parametrize("allow_dml", [False, True])
+@pytest.mark.parametrize(
+    "sql, rejected_head",
+    [
+        ("PUT file:///tmp/data.csv @my_stage", "PUT"),
+        ("SELECT value FROM metrics", None),
+    ],
+)
+def test_validate_rendered_sql_client_file_transfer_gate(
+    mocker: MockerFixture,
+    allow_dml: bool,
+    sql: str,
+    rejected_head: str | None,
+) -> None:
+    """
+    A client-side file-transfer command in an alert query is rejected whether
+    or not the database allows DML: it does file I/O on the host running the
+    query rather than reading or writing table data, so `allow_dml` does not
+    govern it. An ordinary read-only query is left alone either way.
+    """
+    report_schedule_mock = mocker.Mock()
+    report_schedule_mock.database.backend = "snowflake"
+    report_schedule_mock.database.allow_dml = allow_dml
+
+    command = AlertCommand(
+        report_schedule=report_schedule_mock,
+        execution_id=uuid4(),
+    )
+
+    if rejected_head is None:
+        command._validate_rendered_sql(sql)
+        return
+
+    with pytest.raises(AlertQueryError, match=rejected_head):
+        command._validate_rendered_sql(sql)

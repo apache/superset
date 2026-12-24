@@ -50,6 +50,7 @@ export type EchartsMixedTimeseriesFormData = QueryFormData & {
   minorTicks: boolean;
   gridlines: boolean;
   axisTicks: boolean;
+  valueAxisLabels: boolean;
   logAxis: boolean;
   logAxisSecondary: boolean;
   yAxisFormat?: string;
@@ -107,6 +108,13 @@ export type EchartsMixedTimeseriesFormData = QueryFormData & {
   yAxisIndexB?: number;
   groupby: QueryFormColumn[];
   groupbyB: QueryFormColumn[];
+  /**
+   * Whether query A drops the metric name from its series names. The backend
+   * only applies it to a single-metric query with dimensions.
+   */
+  truncateMetric?: boolean;
+  /** The same, for query B. */
+  truncateMetricB?: boolean;
 } & LegendFormData &
   TitleFormData;
 
@@ -117,6 +125,7 @@ export const DEFAULT_FORM_DATA: EchartsMixedTimeseriesFormData = {
   minorSplitLine: TIMESERIES_DEFAULTS.minorSplitLine,
   gridlines: TIMESERIES_DEFAULTS.gridlines,
   axisTicks: TIMESERIES_DEFAULTS.axisTicks,
+  valueAxisLabels: TIMESERIES_DEFAULTS.valueAxisLabels,
   truncateYAxis: TIMESERIES_DEFAULTS.truncateYAxis,
   truncateYAxisSecondary: TIMESERIES_DEFAULTS.truncateYAxis,
   logAxis: TIMESERIES_DEFAULTS.logAxis,
@@ -130,6 +139,7 @@ export const DEFAULT_FORM_DATA: EchartsMixedTimeseriesFormData = {
   tooltipTruncation: TIMESERIES_DEFAULTS.tooltipTruncation,
   xAxisBounds: TIMESERIES_DEFAULTS.xAxisBounds,
   xAxisForceCategorical: TIMESERIES_DEFAULTS.xAxisForceCategorical,
+  xAxisContinuousNumeric: TIMESERIES_DEFAULTS.xAxisContinuousNumeric,
   xAxisTimeFormat: TIMESERIES_DEFAULTS.xAxisTimeFormat,
   area: TIMESERIES_DEFAULTS.area,
   areaB: TIMESERIES_DEFAULTS.area,
@@ -174,9 +184,11 @@ export type EchartsMixedTimeseriesChartTransformedProps =
       groupbyB: QueryFormColumn[];
       labelMapB: Record<string, string[]>;
       seriesBreakdown: number;
+      resolvedTimeGrain?: TimeGranularity;
       xValueFormatter: TimeFormatter | StringConstructor;
       xAxis: {
         label: string;
+        column?: string;
         type: AxisType;
       };
       onFocusedSeries: (series: string | null) => void;

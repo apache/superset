@@ -21,6 +21,7 @@ import { t } from '@apache-superset/core/translation';
 import { JsonValue, TimeGranularity } from '@superset-ui/core';
 import { ReactNode } from 'react';
 import {
+  HighlightFormData,
   LegendFormData,
   LegendOrientation,
   LegendType,
@@ -30,6 +31,16 @@ import {
 // eslint-disable-next-line import/prefer-default-export
 export const NULL_STRING = '<NULL>';
 
+/**
+ * Display text for an empty string. Matches `optionLabel` in
+ * `src/utils/common.ts`; this plugin cannot import that module.
+ */
+export const EMPTY_STRING = '<empty string>';
+
+// Marks a cross-filter emitted from the x-axis value, so series-level
+// selection styling is not applied to it when the chart has dimensions.
+export const X_AXIS_CROSS_FILTER_SOURCE = 'xAxis';
+
 export const TIMESERIES_CONSTANTS = {
   gridOffsetRight: 20,
   gridOffsetLeft: 20,
@@ -37,7 +48,12 @@ export const TIMESERIES_CONSTANTS = {
   gridOffsetBottom: 20,
   gridOffsetBottomZoomable: 80,
   legendRightTopOffset: 30,
-  legendTopRightOffset: 55,
+  // Width reserved at the chart's right edge so a top-oriented legend (whose
+  // rightmost content is its own All/Inv selector buttons) clears the zoomable
+  // toolbox, which occupies the same corner. The toolbox's dataZoom icons
+  // render from ~67px to ~20px in from the right edge, so the previous 55px
+  // put the legend on top of them (#37286).
+  legendTopRightOffset: 90,
   zoomBottom: 30,
   toolboxTop: 0,
   toolboxRight: 5,
@@ -106,10 +122,17 @@ export const WEEKLY_TIME_GRAINS: ReadonlySet<string> = new Set([
 ]);
 
 export const TIMEGRAIN_TO_TIMESTAMP = {
+  [TimeGranularity.SECOND]: 1000,
+  [TimeGranularity.MINUTE]: 60 * 1000,
+  [TimeGranularity.FIVE_MINUTES]: 5 * 60 * 1000,
+  [TimeGranularity.TEN_MINUTES]: 10 * 60 * 1000,
+  [TimeGranularity.FIFTEEN_MINUTES]: 15 * 60 * 1000,
+  [TimeGranularity.THIRTY_MINUTES]: 30 * 60 * 1000,
   [TimeGranularity.HOUR]: 3600 * 1000,
   [TimeGranularity.DAY]: 3600 * 1000 * 24,
   [TimeGranularity.MONTH]: 3600 * 1000 * 24 * 31,
   [TimeGranularity.QUARTER]: 3600 * 1000 * 24 * 31 * 3,
+  [TimeGranularity.QUARTER_YEAR]: 3600 * 1000 * 24 * 31 * 3,
   [TimeGranularity.YEAR]: 3600 * 1000 * 24 * 31 * 12,
 };
 
@@ -119,6 +142,13 @@ export const DEFAULT_LEGEND_FORM_DATA: LegendFormData = {
   legendType: LegendType.Scroll,
   showLegend: true,
   legendSort: null,
+  showSelectorLegend: true,
+};
+
+export const DEFAULT_HIGHLIGHT_FORM_DATA: HighlightFormData = {
+  showHighlightLegend: false,
+  highlightOpacity: 0.3,
+  highlightDeselectedSeries: [],
 };
 
 export const DEFAULT_TITLE_FORM_DATA: TitleFormData = {

@@ -19,7 +19,7 @@ from __future__ import annotations
 
 import logging
 import traceback
-from datetime import datetime, timezone
+from datetime import datetime, timedelta
 from http.client import HTTPResponse
 from typing import Any, cast, Final, TYPE_CHECKING
 from urllib import request
@@ -37,10 +37,16 @@ from superset.tasks.types import (
     FixedExecutor,
 )
 from superset.utils import json
+
+# Re-exported for the task modules that import it from here; the canonical
+# definition lives in superset.utils.dates so every naive-UTC writer shares it.
+from superset.utils.dates import naive_utcnow as naive_utcnow
 from superset.utils.hashing import hash_from_str
 from superset.utils.urls import get_url_path
 
 if TYPE_CHECKING:
+    from sqlalchemy.engine import Connection
+
     from superset.models.dashboard import Dashboard
     from superset.models.slice import Slice
     from superset.reports.models import ReportSchedule
@@ -182,45 +188,108 @@ def fetch_csrf_token(
     return {}
 
 
-def naive_utcnow() -> datetime:
-    """Return the current UTC time with the tzinfo stripped.
+# Dialect SQL for the database's current time as a naive UTC timestamp. GTF
+# timestamps that are compared across hosts (heartbeat vs. the orphan scan, a
+# status change vs. the poll cursor) are taken from this one clock, the
+# metastore's, rather than from each host's clock, which can skew. Unrecognized
+# dialects fall back to the app clock (correct if hosts are NTP-synced).
+DB_UTCNOW_SQL: Final[dict[str, str]] = {
+    # clock_timestamp(), not now(): now() is frozen at transaction start, so a
+    # long transaction would stamp a status change earlier than it happened.
+    "postgresql": "timezone('UTC', clock_timestamp())",
+    "mysql": "UTC_TIMESTAMP()",
+    # A ``mariadb://`` URL reports its own dialect name rather than ``mysql``.
+    "mariadb": "UTC_TIMESTAMP()",
+    "sqlite": "CURRENT_TIMESTAMP",
+}
 
-    Task timestamp columns (``started_at``, ``ended_at``, ``subscribed_at``) are
-    naive ``DateTime`` columns holding UTC. Writing a tz-aware value to a naive
-    column lets some DB drivers convert it to the session-local timezone, which
-    would skew every duration computed from those columns by the local UTC
-    offset — so the offset is dropped here, once, before the value reaches the DB.
 
-    :returns: Current UTC time as a naive ``datetime``
+def db_utcnow_sql(connection: Connection | None = None) -> str | None:
+    """Return the metastore dialect's naive-UTC-now SQL, or None for an app clock.
+
+    :param connection: Connection to read the dialect from (a flush-time event
+        passes its own); defaults to the session's bind
     """
-    return datetime.now(timezone.utc).replace(tzinfo=None)
+    from superset.extensions import db
+
+    bind = connection if connection is not None else db.session.get_bind()
+    return DB_UTCNOW_SQL.get(bind.dialect.name)
+
+
+def db_utcnow(connection: Connection | None = None) -> datetime:
+    """Read the metastore's current time as a naive UTC datetime.
+
+    :param connection: Connection to read on (a flush-time event passes its own,
+        since the session can't run queries mid-flush); defaults to the session
+    """
+    import sqlalchemy as sa
+
+    from superset.extensions import db
+
+    if (expr := db_utcnow_sql(connection)) is None:
+        return naive_utcnow()
+    # type_coerce applies DateTime result processing so SQLite's text value is
+    # parsed into a datetime like the other drivers already return.
+    query = sa.select(sa.type_coerce(sa.text(expr), sa.DateTime()))
+    if connection is not None:
+        return connection.scalar(query)
+    return db.session.scalar(query)
+
+
+# How far the ``status_changes`` cursor sits behind the database clock (see
+# ``floored_status_cursor``).
+STATUS_CURSOR_LAG = timedelta(seconds=1)
+
+
+def changed_on_now(connection: Connection | None = None) -> datetime:
+    """Return the value that stamps a task's ``changed_on``: the database clock.
+
+    Naive UTC, not naive local like the AuditMixin's other columns. The
+    ``status_changes`` poll cursor is taken from here too (see
+    ``floored_status_cursor``), so the cursor and ``changed_on`` share one clock
+    and one convention whichever hosts stamp them and whatever their time zones.
+
+    :param connection: Connection to read on (a flush-time event passes its own);
+        defaults to the session
+    """
+    return db_utcnow() if connection is None else db_utcnow(connection)
 
 
 def floored_status_cursor() -> datetime:
-    """Return the current wall-clock time floored to whole seconds.
+    """Return the database's time, naive UTC, floored to seconds, less a lag.
 
-    Used as the ``status_changes`` poll cursor. ``changed_on`` (FAB AuditMixin,
-    naive local) is stored at the metastore column's precision, and MySQL
-    ``DATETIME`` truncates to whole seconds — so a sub-second cursor could sit
+    Used as the ``status_changes`` poll cursor. It is stamped from the database
+    clock (see ``changed_on_now``), the same clock a task's ``changed_on`` gets
+    on every write, so a web tier whose clock leads a worker's can't place the
+    cursor after a completion and make every poll skip it.
+
+    Both sides are naive UTC, not naive local like the AuditMixin's other
+    columns: the cursor is stamped on a web host and ``changed_on`` on whichever
+    host writes the task, and hosts in different time zones would otherwise
+    disagree on the same instant by their offset (a worker west of the web tier
+    would land a completion under the cursor, one east of it would re-deliver
+    it every poll until the offset passed).
+
+    ``changed_on`` is stored at the metastore column's precision, and MySQL
+    ``DATETIME`` truncates to whole seconds, so a sub-second cursor could sit
     *after* a same-second change and miss it under the ``changed_on >= cursor``
-    bound. Flooring keeps ``>=`` inclusive on every backend; re-delivering an
-    earlier same-second change is idempotent for the client. All producers of a
-    status cursor (the 202 handshake and each poll response) share this helper so
-    the precision contract lives in one place.
+    bound. Flooring keeps ``>=`` inclusive on every backend.
 
-    Known limitation: this cursor is stamped on the web tier's clock, while a
-    task's ``changed_on`` on a terminal transition is stamped by whichever worker
-    committed it. If a worker's clock trails the web tier by more than the floored
-    second, that completion can sit just under the ``>=`` bound and be skipped by
-    every poll, so a poll-mode client resolves the chart only at its stale timeout
-    (the websocket transport is unaffected — it delivers completion directly). Keep
-    the web and worker tiers clock-synced (e.g. NTP). The robust fix is a
-    DB-stamped status timestamp — as the orphan reaper already uses the DB clock
-    rather than the app clock — which is tracked as a follow-up.
+    A writer stamps ``changed_on`` shortly before it commits, so a poll can read
+    its cursor after the stamp and still not see the change. Lagging by
+    ``STATUS_CURSOR_LAG`` keeps a change that commits within that time of its
+    stamp at or above that cursor, so the next poll delivers it. A commit slower
+    than that can still be missed.
 
-    :returns: Current naive-local time with sub-second precision dropped
+    The cost is that a poll can re-deliver changes from the last second or two,
+    which is idempotent for the client. All producers of a status cursor (the 202
+    handshake and each poll response) share this helper so the clock, precision
+    and lag contract lives in one place.
+
+    :returns: Database time in naive UTC, sub-second precision dropped, minus
+        ``STATUS_CURSOR_LAG``
     """
-    return datetime.now().replace(microsecond=0)
+    return changed_on_now().replace(microsecond=0) - STATUS_CURSOR_LAG
 
 
 def generate_random_task_key() -> str:
@@ -451,9 +520,9 @@ def merge_properties(
     (see :func:`merge_private_subtree`), so writing one namespace never clobbers
     the others. This is the pure form of
     :meth:`superset.models.tasks.Task.update_properties` — use it to build a
-    complete properties dict for a zero-read write (e.g. a terminal FAILURE that
-    must preserve the executor's runtime state while adding error detail) without
-    loading the ORM entity.
+    complete properties dict for a write that doesn't read the row first (e.g. a
+    terminal FAILURE that must preserve the executor's runtime state while adding
+    error detail) without loading the ORM entity.
     """
     merged: dict[str, Any] = dict(current or {})
     incoming: dict[str, Any] = dict(updates)

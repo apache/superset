@@ -67,6 +67,7 @@ def _make_metric(name: str, expression: str = "COUNT(*)") -> MagicMock:
     m.expression = expression
     m.description = None
     m.d3format = None
+    m.currency = None
     m.warning_text = None
     return m
 
@@ -87,11 +88,14 @@ def _make_dataset(dataset_id: int = 42) -> MagicMock:
 
 
 def _make_view(view_id: int = 5) -> MagicMock:
-    view: MagicMock = MagicMock()
+    view: MagicMock = MagicMock(
+        implementation=MagicMock(selection_identity_version=None)
+    )
     view.id = view_id
     view.name = f"view_{view_id}"
     view.raise_for_access = MagicMock(return_value=None)
     view.metrics = [_make_metric("bookings")]
+    view.columns = [_make_column("country_name")]
     view.get_compatible_metrics = MagicMock(return_value=["bookings"])
     return view
 
@@ -176,10 +180,16 @@ async def test_get_compatible_metrics_builtin_unknown_selection(
     assert "Unknown dimension: 'bogus_dim'" in data["error"]
 
 
+@pytest.mark.usefixtures("semantic_layers_enabled")
 @pytest.mark.asyncio
-async def test_get_compatible_metrics_external_happy_path(mcp_server: FastMCP) -> None:
+@pytest.mark.parametrize("version", [None, "cube-member-id-v1"])
+async def test_get_compatible_metrics_external_happy_path(
+    mcp_server: FastMCP,
+    version: str | None,
+) -> None:
     """External views delegate to view.get_compatible_metrics()."""
-    mock_view = _make_view(5)
+    mock_view: MagicMock = _make_view(5)
+    mock_view.implementation.selection_identity_version = version
 
     with patch(
         "superset.daos.semantic_layer.SemanticViewDAO.find_by_id",
@@ -195,9 +205,11 @@ async def test_get_compatible_metrics_external_happy_path(mcp_server: FastMCP) -
     assert data["success"] is True
     assert data["source"] == "external"
     assert [m["name"] for m in data["compatible_metrics"]] == ["bookings"]
+    assert data["compatible_metrics"][0]["semantic_selection_version"] == version
     mock_view.get_compatible_metrics.assert_called_once_with([], ["country_name"])
 
 
+@pytest.mark.usefixtures("semantic_layers_enabled")
 @pytest.mark.asyncio
 async def test_get_compatible_metrics_mutual_exclusion_validation(
     mcp_server: FastMCP,
@@ -213,6 +225,8 @@ async def test_get_compatible_metrics_mutual_exclusion_validation(
     assert data["success"] is False
     assert data["error_type"] == "ValidationError"
 
+    assert data["message"] == "Provide only one of dataset_id or view_id, not both."
+
 
 @pytest.mark.asyncio
 async def test_get_compatible_metrics_requires_one_source(
@@ -225,6 +239,10 @@ async def test_get_compatible_metrics_requires_one_source(
 
     assert data["success"] is False
     assert data["error_type"] == "ValidationError"
+
+    assert (
+        data["message"] == "Provide either dataset_id (built-in) or view_id (external)."
+    )
 
 
 @pytest.mark.asyncio
@@ -245,6 +263,7 @@ async def test_get_compatible_metrics_privacy_check(mcp_server: FastMCP) -> None
     assert data["error_type"] == "DataModelMetadataRestricted"
 
 
+@pytest.mark.usefixtures("semantic_layers_enabled")
 @pytest.mark.asyncio
 async def test_get_compatible_metrics_external_access_denied(
     mcp_server: FastMCP,
@@ -312,6 +331,7 @@ async def test_get_compatible_metrics_builtin_empty_selection(
     assert names == {"count", "revenue"}
 
 
+@pytest.mark.usefixtures("semantic_layers_enabled")
 @pytest.mark.asyncio
 async def test_get_compatible_metrics_external_empty_selection(
     mcp_server: FastMCP,
@@ -367,3 +387,69 @@ async def test_get_compatible_metrics_unicode_unknown_selection_validation_error
     assert data["error_type"] == "ValidationError"
     assert "Unknown metric: '日本語_metric'" in data["error"]
     assert "Unknown dimension: 'special!chars?'" in data["error"]
+
+
+@pytest.mark.usefixtures("semantic_layers_enabled")
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "currency",
+    [
+        None,
+        {},
+        {"symbol": "EUR", "symbolPosition": "suffix"},
+        {"symbol": "AUTO"},
+        {"symbol": "credits"},
+    ],
+)
+@pytest.mark.parametrize("d3format", [",.2f", "", None])
+async def test_external_metric_format_metadata(
+    mcp_server: FastMCP, currency: dict[str, str] | None, d3format: str | None
+) -> None:
+    """External metric discovery includes provider formats, without null noise."""
+    from superset.semantic_layers.models import MetricMetadata
+
+    view = _make_view(5)
+    view.metrics = [
+        MetricMetadata(
+            metric_name="bookings",
+            expression="COUNT(*)",
+            d3format=d3format,
+            currency=currency,
+        )
+    ]
+    with patch("superset.daos.semantic_layer.SemanticViewDAO") as dao:
+        dao.find_by_id.return_value = view
+        async with Client(mcp_server) as client:
+            result = await client.call_tool(
+                "get_compatible_metrics", {"request": {"view_id": 5}}
+            )
+    data = json.loads(result.content[0].text)
+    assert data["success"] is True
+    metric = data["compatible_metrics"][0]
+    assert metric["d3format"] == (d3format or None)
+    if currency:
+        assert metric["currency"]["symbol"] == currency["symbol"]
+    else:
+        assert "currency" not in metric
+
+
+@pytest.mark.asyncio
+async def test_builtin_metric_format_metadata(mcp_server: FastMCP) -> None:
+    """Saved metric discovery exposes currency without changing other metrics."""
+    dataset = _make_dataset(42)
+    dataset.metrics[1].currency = {"symbol": "USD", "symbolPosition": "prefix"}
+    dataset.metrics[1].d3format = ",.2f"
+    with patch("superset.daos.dataset.DatasetDAO.find_by_id", return_value=dataset):
+        async with Client(mcp_server) as client:
+            result = await client.call_tool(
+                "get_compatible_metrics", {"request": {"dataset_id": 42}}
+            )
+    data = json.loads(result.content[0].text)
+    assert data["success"] is True
+    metrics = {metric["name"]: metric for metric in data["compatible_metrics"]}
+    assert metrics["revenue"]["currency"] == {
+        "symbol": "USD",
+        "symbolPosition": "prefix",
+    }
+    assert metrics["revenue"]["d3format"] == ",.2f"
+    assert "currency" not in metrics["count"]

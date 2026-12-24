@@ -22,6 +22,10 @@ import {
   NEW_COMPONENTS_SOURCE_ID,
   DASHBOARD_HEADER_ID,
 } from '../util/constants';
+import {
+  fillTabUrlNames,
+  preserveTabUrlNamesOnMove,
+} from '../util/tabUrlNames';
 import componentIsResizable from '../util/componentIsResizable';
 import findParentId from '../util/findParentId';
 import getComponentWidthFromDrop from '../util/getComponentWidthFromDrop';
@@ -46,6 +50,25 @@ import {
 import { HYDRATE_DASHBOARD } from '../actions/hydrate';
 import { DashboardLayout } from '../types';
 import { DropResult } from '../components/dnd/dragDroppableConfig';
+
+// Walks `children` rather than trusting `parents`, which can be stale.
+function isSelfOrDescendant(
+  layout: DashboardLayout,
+  ancestorId: string,
+  targetId: string,
+): boolean {
+  const seen = new Set<string>();
+  const stack = [ancestorId];
+  while (stack.length) {
+    const id = stack.pop() as string;
+    if (id === targetId) return true;
+    if (!seen.has(id)) {
+      seen.add(id);
+      stack.push(...(layout[id]?.children ?? []));
+    }
+  }
+  return false;
+}
 
 interface DashboardLayoutAction {
   type: string;
@@ -177,6 +200,13 @@ const actionHandlers: Record<
 
     if (!source || !destination || !dragging) return state;
 
+    // Defense in depth against the drop guard in getDropPosition: moving a
+    // component into itself or into one of its own descendants detaches the
+    // subtree and leaves a cycle that no root walk can reach or repair.
+    if (isSelfOrDescendant(state, dragging.id, destination.id)) {
+      return state;
+    }
+
     const nextEntities = reorderItem({
       entitiesMap: state,
       source,
@@ -238,13 +268,13 @@ const actionHandlers: Record<
 
     // move children of current root to be children of the dragging tab
     const rootComponent = state[DASHBOARD_ROOT_ID];
-    const topLevelId = rootComponent.children[0];
+    const [topLevelId] = rootComponent.children;
     const topLevelComponent = state[topLevelId];
 
     if (source.id !== NEW_COMPONENTS_SOURCE_ID) {
       // component already exists
       const draggingTabs = state[dragging.id];
-      const draggingTabId = draggingTabs.children[0];
+      const [draggingTabId] = draggingTabs.children;
       const draggingTab = state[draggingTabId];
 
       // move all children except the one that is dragging
@@ -301,7 +331,7 @@ const actionHandlers: Record<
 
   [DELETE_TOP_LEVEL_TABS](state: DashboardLayout): DashboardLayout {
     const rootComponent = state[DASHBOARD_ROOT_ID];
-    const topLevelId = rootComponent.children[0];
+    const [topLevelId] = rootComponent.children;
     const topLevelTabs = state[topLevelId];
 
     if (topLevelTabs.type !== TABS_TYPE) return state;
@@ -335,6 +365,7 @@ const actionHandlers: Record<
       ...state,
     };
 
+    fillTabUrlNames(nextState);
     updateComponentParentsList({
       currentComponent: nextState[DASHBOARD_ROOT_ID],
       layout: nextState,
@@ -369,6 +400,10 @@ export default function layoutReducer(
   if (action.type in actionHandlers) {
     const handler = actionHandlers[action.type];
     const nextState = handler(state, action);
+
+    if (nextState !== state && action.type !== HYDRATE_DASHBOARD) {
+      preserveTabUrlNamesOnMove(nextState, state);
+    }
 
     // Update parents list after any layout change
     if (nextState !== state && nextState[DASHBOARD_ROOT_ID]) {

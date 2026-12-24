@@ -15,38 +15,17 @@
 # specific language governing permissions and limitations
 # under the License.
 
-"""
-Shared ``time_range`` validation for MCP tools that forward a free-form,
-model-generated string into a ``TEMPORAL_RANGE`` filter or a native filter's
-``default_time_range``.
+"""Normalize MCP time ranges and expose shared parser validation as field errors.
 
-``superset.utils.date_parser.get_since_until()`` only rewrites a
-separator-less ``time_range`` into a bounded range when it recognizes one of
-a handful of prefixes (``Last``, ``Next``, ``previous calendar ...``,
-``Current ...``, ``first ... of ...``). Anything else -- ``banana``,
-``this month``, lowercase ``last week``, ``[decade]`` -- silently falls
-through to an unbounded ``(None, today)`` result: no error, no warning, and
-the query returns the entire table.
-
-That silent behavior is unfixable at the ``get_since_until()`` level without
-risking regressions across the whole chart/dashboard query path (see
-``jinja_context.py`` and ``semantic_layers/mapper.py``, which also call it).
-The MCP tools are the surface that accepts free-form, model-generated
-strings, so the guard lives here instead: reject anything
-``get_since_until()`` would silently discard, with a message that lists the
-accepted forms so the caller (an LLM) can self-correct.
-
-Acceptance is decided by *calling* ``get_since_until()`` and checking what
-comes back, not by re-implementing its grammar here. Mirroring the grammar
-would drift from the real parser and force a choice between rejecting valid
-freeform values (``Last Monday``, ``Last year to date``) and admitting
-malformed ones (``Last nonsense``, a bare ``Last``). Delegating gets both
-right by construction.
+The shared parser rejects malformed separator-less ranges. MCP additionally
+accepts bracket shorthands and empty defaults, and provides accepted-format
+guidance when parser validation fails.
 """
 
 from __future__ import annotations
 
 import re
+from datetime import date, timedelta
 
 from superset.commands.chart.exceptions import (
     TimeRangeAmbiguousError,
@@ -54,6 +33,15 @@ from superset.commands.chart.exceptions import (
 )
 from superset.constants import NO_TIME_RANGE
 from superset.utils.date_parser import get_since_until
+
+# An explicit "<start> : <end>" range excludes its end. These shared texts keep
+# tool descriptions consistent about that, and point callers asking for a
+# calendar period at the inclusive start_date/end_date fields where offered.
+EXPLICIT_RANGE_EXAMPLE = "'2024-01-01 : 2025-01-01' (end excluded)"
+START_DATE_DESCRIPTION = "First day to include (YYYY-MM-DD). Use with end_date."
+END_DATE_DESCRIPTION = (
+    "Last day to include (YYYY-MM-DD): August 2025 is 2025-08-01 to 2025-08-31."
+)
 
 # Bracket shorthands (e.g. "[year]", "[quarter]") are not a Superset
 # time-range grammar -- they appear when an LLM copies a grain token from a
@@ -76,10 +64,10 @@ _SEPARATOR = " : "
 _LAST_PREFIX = "Last "
 
 # The sub-day tail of a "Last ..." expression, e.g. the "5 minutes" in
-# "Last 5 minutes". Unit case is ignored because the downstream parser is
-# case-insensitive about it ("Last Hour" fails exactly like "Last hour").
-# "Next <second|minute|hour>" needs no equivalent treatment:
-# get_since_until() pairs it with a "today" (midnight) *since*, so
+# "Last 5 minutes". Unit case is ignored to match get_since_until()'s own
+# case-insensitive handling of it.
+# "Next <second|minute|hour>" needs no equivalent treatment: get_since_until()
+# anchors its since bound on "now" (the same as the "Last" side), so
 # since <= until always holds.
 _SUB_DAY_REMAINDER = re.compile(
     r"^(?:(\d{1,9})\s{1,5})?(second|minute|hour)s?$", re.IGNORECASE
@@ -89,16 +77,18 @@ _SUB_DAY_REMAINDER = re.compile(
 def _normalize_sub_day_last(value: str) -> str | None:
     """Rewrite a sub-day ``Last ...`` value into an explicit ``DATEADD`` range.
 
-    ``get_since_until()`` turns a separator-less ``"Last hour"`` into
-    ``"Last hour : today"``. The since side then resolves against ``now``
-    (sub-day units carry a time component) while ``today`` resolves to
-    midnight, so since lands after until and the call raises "From date
-    cannot be larger than to date". This affects every sub-day form --
-    ``Last second``, ``Last minute``, ``Last hour``, ``Last 5 minutes``,
-    ``Last 2 hours``. Anchoring both ends on ``now`` sidesteps the mismatch.
+    ``get_since_until()`` itself now resolves a sub-day ``Last ...`` value
+    directly -- it used to turn a separator-less ``"Last hour"`` into
+    ``"Last hour : today"``, where the since side resolved against ``now``
+    while ``today`` resolved to midnight, so since landed after until and the
+    call raised "From date cannot be larger than to date". This rewrite
+    predates that fix and is kept anyway: it guarantees callers always get
+    the same explicit, anchor-independent ``DATEADD`` form for a sub-day
+    ``Last``, rather than depending on however ``get_since_until()`` happens
+    to pick its default bound today.
 
     Returns ``None`` when ``value`` is not a sub-day ``Last`` expression, in
-    which case the caller falls back to ``_resolves_to_bounded_range()``.
+    which case the caller falls back to ``_is_valid_shorthand()``.
     """
     if not value.startswith(_LAST_PREFIX):
         return None
@@ -110,39 +100,19 @@ def _normalize_sub_day_last(value: str) -> str | None:
     return f"DATEADD(DATETIME('now'), -{quantity}, {unit}) : DATETIME('now')"
 
 
-def _resolves_to_bounded_range(value: str) -> bool:
-    """Whether get_since_until() turns this separator-less value into a
-    range bounded on both ends.
-
-    Asks the real parser instead of re-implementing its grammar, which is
-    what makes the accept/reject split exact:
-
-    * ``Last 7 days``, ``Current week``, ``previous calendar year``,
-      ``first week of this year`` -- and freeform tails the parser handles
-      on its own, like ``Last Monday``, ``Last January``,
-      ``Last year to date`` -- all resolve, so they're accepted.
-    * ``banana``, ``this month``, lowercase ``last week`` resolve to an
-      unbounded ``(None, today)``: the silent full-table match this module
-      exists to catch.
-    * ``Last nonsense``, ``Last decade`` and a bare ``Last`` raise inside
-      the parser. Rejecting them here turns what would surface as a
-      low-level parse error deep in the query path into a field-level
-      ``ValidationError`` carrying the accepted-format guidance.
-
-    Sub-day ``Last`` values must be rewritten by ``_normalize_sub_day_last()``
-    before reaching this check -- they raise here, but the fix is to
-    normalize them, not to reject them.
-    """
+def _is_valid_shorthand(value: str) -> bool:
+    """Delegate shorthand acceptance to the shared parser without copying grammar."""
     try:
-        since, until = get_since_until(time_range=value)
+        get_since_until(time_range=value)
     except (ValueError, TimeRangeParseFailError, TimeRangeAmbiguousError):
         return False
-    return since is not None and until is not None
+    return True
 
 
-def validate_time_range(value: str | None) -> str | None:
+def validate_time_range(value: str | None, *, allow_empty: bool = True) -> str | None:
     """Normalize and validate an MCP ``time_range`` / ``default_time_range``
-    string.
+    string. Filter comparators must set ``allow_empty=False`` because their
+    values are passed directly to the parser rather than used as defaults.
 
     Returns the canonicalized value. Raises ``ValueError`` -- which Pydantic
     converts into a field ``ValidationError`` -- when ``value`` is a bare
@@ -154,10 +124,13 @@ def validate_time_range(value: str | None) -> str | None:
         return None
 
     stripped = value.strip()
-    # An empty string is the "no default" / "no filter applied" sentinel
-    # for these tools (callers gate on truthiness before using it), not a
-    # value get_since_until() ever sees -- pass it through unchanged.
+    # Optional top-level ranges use an empty default; filter comparators do not.
     if not stripped:
+        if not allow_empty:
+            raise ValueError(
+                "TEMPORAL_RANGE requires a non-empty range. Use 'No filter', "
+                "a supported shorthand such as 'Last week', or '<start> : <end>'."
+            )
         return stripped
 
     if stripped == NO_TIME_RANGE:
@@ -177,7 +150,7 @@ def validate_time_range(value: str | None) -> str | None:
     if _SEPARATOR in stripped:
         return stripped
 
-    if _resolves_to_bounded_range(stripped):
+    if _is_valid_shorthand(stripped):
         return stripped
 
     raise ValueError(
@@ -190,5 +163,47 @@ def validate_time_range(value: str | None) -> str | None:
         "<week|month|quarter|year>', or a bracket shorthand like "
         f"{sorted(BRACKET_SHORTHAND_TO_TIME_RANGE)}. For anything else, "
         "use an explicit '<start> : <end>' range, e.g. "
-        "'2024-01-01 : 2024-12-31'."
+        f"{EXPLICIT_RANGE_EXAMPLE}."
     )
+
+
+def calendar_dates_to_time_range(
+    time_range: str | None, start_date: date | None, end_date: date | None
+) -> str | None:
+    """Turn an inclusive start_date/end_date pair into a half-open time_range.
+
+    An explicit time_range excludes its end, so a caller naming the last day of
+    a period would drop that day. The pair names the first and last days to
+    include instead. Returns ``time_range`` unchanged when neither date is given.
+    """
+    if start_date is None and end_date is None:
+        return time_range
+    if start_date is None or end_date is None:
+        raise ValueError(
+            "Provide both start_date and end_date (the first and last days to "
+            "include), or use time_range instead."
+        )
+    if end_date < start_date:
+        raise ValueError("end_date must not be before start_date.")
+    if end_date == date.max:
+        raise ValueError("end_date is beyond the latest supported date.")
+    derived = f"{start_date.isoformat()} : {(end_date + timedelta(days=1)).isoformat()}"
+    # A request rebuilt from its own dump carries the range derived here.
+    if time_range and time_range != derived:
+        raise ValueError("Use either time_range or start_date/end_date, not both.")
+    return derived
+
+
+def normalize_time_grain(value: str | None) -> str | None:
+    """Normalize grain names to ISO-8601 durations while leaving durations intact."""
+    from superset_core.semantic_layers.types import Grain, Grains
+
+    if value is None or not value.strip():
+        return None
+    value = value.strip()
+    names: dict[str, str] = {
+        grain.name.casefold(): grain.representation
+        for grain in vars(Grains).values()
+        if isinstance(grain, Grain)
+    }
+    return names.get(value.casefold(), value)

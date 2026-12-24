@@ -20,6 +20,8 @@
 /* eslint-disable no-param-reassign */
 // <- When we work with Immer, we need reassign, so disabling lint
 import { produce } from 'immer';
+import { EMPTY_FILTER_SQL_EXPRESSION } from 'src/utils/common';
+import { isEmptyFilterValue } from './utils';
 import {
   DataMask,
   DataMaskStateWithId,
@@ -76,6 +78,16 @@ export interface HydrateDataMaskAction {
   };
 }
 
+function getRestoredSelectionEvidence(
+  mask: DataMask | undefined,
+  version: string | undefined,
+): Partial<DataMask> {
+  // A restored value must not inherit the default's identity evidence.
+  return version && mask?.filterState && !mask.extraFormData
+    ? { extraFormData: {} }
+    : {};
+}
+
 function isChartCustomizationItem(item: unknown): item is ChartCustomization {
   return (
     typeof item === 'object' &&
@@ -120,14 +132,11 @@ function fillNativeFilters(
     // isn't undone.
     const isRequired = !!filter.controlValues?.enableEmptyFilter;
     const loadedValue = loaded?.filterState?.value;
-    const loadedHasValue =
-      loadedValue !== undefined &&
-      loadedValue !== null &&
-      !(
-        // Treat all-null arrays (range filters use [null, null] as their
-        // canonical cleared value) and empty arrays as "no value".
-        Array.isArray(loadedValue) && loadedValue.every(v => v === null)
-      );
+    // The same predicate the filter bar applies, so a value hydration treats
+    // as empty is exactly the one the filter bar would report as missing. It
+    // is type-aware: a range's [null, null] is cleared, a select's [null] is
+    // the <NULL> option and a real selection.
+    const loadedHasValue = !isEmptyFilterValue(loadedValue, filter.filterType);
     const loadedHasExtraFormData =
       !!loaded?.extraFormData && Object.keys(loaded.extraFormData).length > 0;
     const defaultHasExtraFormData =
@@ -138,8 +147,22 @@ function fillNativeFilters(
     //  (2) loaded has a value but no extraFormData and the default does — the
     //      "value present in UI but not applied to charts" gap-window case where
     //      a permalink was captured before FilterValue produced extraFormData.
+    // A select filter's explicit match-nothing predicate is a complete clear,
+    // not an incomplete permalink captured while the filter was initializing.
+    const adhocFilters = loaded?.extraFormData?.adhoc_filters;
+    const isExplicitSelectClear =
+      filter.filterType === 'filter_select' &&
+      !loadedHasValue &&
+      Array.isArray(adhocFilters) &&
+      adhocFilters.some(
+        predicate =>
+          predicate?.expressionType === 'SQL' &&
+          predicate.clause === 'WHERE' &&
+          predicate.sqlExpression === EMPTY_FILTER_SQL_EXPRESSION,
+      );
     const shouldRestoreDefault =
       isRequired &&
+      !isExplicitSelectClear &&
       !!filter.defaultDataMask &&
       (!loadedHasValue || (!loadedHasExtraFormData && defaultHasExtraFormData));
 
@@ -147,6 +170,10 @@ function fillNativeFilters(
       ...getInitialDataMask(filter.id), // take initial data
       ...filter.defaultDataMask, // if something new came from BE - take it
       ...loaded,
+      ...getRestoredSelectionEvidence(
+        loaded,
+        filter.targets?.[0]?.semantic_selection_version,
+      ),
       ...(shouldRestoreDefault
         ? {
             filterState: filter.defaultDataMask?.filterState,
@@ -203,18 +230,21 @@ function updateDataMaskForFilterChanges(
     const isRequired = !!filter.controlValues?.enableEmptyFilter;
     const isFirstItem = !!filter.controlValues?.defaultToFirstItem;
     const existingValue = existingFilter?.filterState?.value;
-    const hasExistingValue =
-      existingValue !== undefined &&
-      existingValue !== null &&
-      // Treat all-null arrays (range filters use [null, null] as their
-      // canonical cleared value) and empty arrays as "no value", consistent
-      // with `loadedHasValue` in fillNativeFilters above. `[].every()` is
-      // true, so this also covers the empty-array case.
-      !(Array.isArray(existingValue) && existingValue.every(v => v === null));
+    // Same predicate as `loadedHasValue` in fillNativeFilters above, so editing
+    // a filter's config reads "has a value" exactly as hydration does.
+    const hasExistingValue = !isEmptyFilterValue(
+      existingValue,
+      filter.filterType,
+    );
 
+    // A stored value only means something to the filter type that wrote it:
+    // a range's cleared [null, null] would read as two <NULL> picks to a select.
+    const isFilterTypeUnchanged =
+      !prevFilterDef || prevFilterDef.filterType === filter.filterType;
     const shouldPreserveState =
       existingFilter &&
       areTargetsEqual &&
+      isFilterTypeUnchanged &&
       (isRequired || isFirstItem) &&
       (isFirstItem || hasExistingValue);
 
@@ -310,6 +340,10 @@ const dataMaskReducer = produce(
             ...getInitialDataMask(customizationFilterId),
             ...item.defaultDataMask,
             ...dataMask[customizationFilterId],
+            ...getRestoredSelectionEvidence(
+              dataMask[customizationFilterId],
+              item.targets?.[0]?.semantic_selection_version,
+            ),
           };
 
           if (

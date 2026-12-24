@@ -17,13 +17,47 @@
 """Superset utilities for pandas.DataFrame."""
 
 import logging
+import math
+import warnings
+from decimal import Decimal
 from typing import Any
 
+import numpy as np
 import pandas as pd
 
 from superset.utils.core import JS_MAX_INTEGER
 
 logger = logging.getLogger(__name__)
+
+_NUMPY_FLOAT_TYPES = frozenset(
+    type(value)
+    for value in (np.float16(0), np.float32(0), np.float64(0), np.longdouble(0))
+)
+_PANDAS_MISSING_TYPES = frozenset({type(pd.NA), type(pd.NaT)})
+_NUMPY_NATIVE_TYPES = frozenset(
+    {
+        np.bool_,
+        np.int8,
+        np.int16,
+        np.int32,
+        np.int64,
+        np.intc,
+        np.intp,
+        np.longlong,
+        np.uint8,
+        np.uint16,
+        np.uint32,
+        np.uint64,
+        np.uintc,
+        np.uintp,
+        np.ulonglong,
+        np.float16,
+        np.float32,
+        np.float64,
+        np.str_,
+        np.bytes_,
+    }
+)
 
 
 def _convert_big_integers(val: Any) -> Any:
@@ -34,45 +68,155 @@ def _convert_big_integers(val: Any) -> Any:
     :returns: the same value but recast as a string if it was an integer over
         ``JS_MAX_INTEGER``
     """
-    return str(val) if isinstance(val, int) and abs(val) > JS_MAX_INTEGER else val
+    return str(val) if type(val) is int and abs(val) > JS_MAX_INTEGER else val
 
 
-def _is_na(val: Any) -> bool:
+def _is_trusted_missing_or_nonfinite(value: Any) -> bool:
+    """Recognize producer nulls without consulting object-column hooks."""
+    value_type = type(value)
+    if value_type in _PANDAS_MISSING_TYPES:
+        return True
+    if value_type is Decimal:
+        return not Decimal.is_finite(value)
+    if value_type is float:
+        return not math.isfinite(value)
+    if value_type in _NUMPY_FLOAT_TYPES:
+        return not bool(np.isfinite(value))
+    return False
+
+
+def _convert_decimals(value: Any) -> Any:
+    """Keep SQL Lab decimals exact across JSON, MessagePack and browser parsing."""
+    # Match exact types only, as below, so object-column values never get to run
+    # overridden ``items``/``__iter__`` hooks during conversion.
+    value_type = type(value)
+    if value_type is Decimal:
+        return format(value, "f") if Decimal.is_finite(value) else None
+    if value_type is dict:
+        return {key: _convert_decimals(item) for key, item in dict.items(value)}
+    if value_type is list:
+        return [_convert_decimals(item) for item in value]
+    if value_type is tuple:
+        return tuple(_convert_decimals(item) for item in value)
+    return value
+
+
+def _convert_value(
+    value: Any, convert_big_integers: bool, convert_decimals: bool
+) -> Any:
+    """Convert a single cell to its JSON-compatible form."""
+    # Restore pandas' native scalar boxing without calling hooks on
+    # arbitrary objects or scalar subclasses. Keep longdouble intact:
+    # converting it to float can overflow or lose precision.
+    if type(value) in _NUMPY_NATIVE_TYPES:
+        value = value.item()
+    elif type(value) is np.timedelta64:
+        value = pd.Timedelta(value)
+    elif type(value) is np.datetime64:
+        value = pd.Timestamp(value)
+    if _is_trusted_missing_or_nonfinite(value):
+        return None
+    if convert_big_integers:
+        value = _convert_big_integers(value)
+    if convert_decimals:
+        value = _convert_decimals(value)
+    return value
+
+
+def _integer_values(array: np.ndarray, convert_big_integers: bool) -> list[Any]:
+    """Convert an integer array, as strings if outside JavaScript's safe range."""
+    values = array.tolist()
+    if (
+        convert_big_integers
+        and len(array)
+        and (int(array.max()) > JS_MAX_INTEGER or int(array.min()) < -JS_MAX_INTEGER)
+    ):
+        return [_convert_big_integers(value) for value in values]
+    return values
+
+
+def _float_values(array: np.ndarray) -> list[Any]:
+    """Convert a float array, with NaN and infinities as None."""
+    values = array.tolist()
+    finite = np.isfinite(array)
+    if not finite.all():
+        for index in np.flatnonzero(~finite).tolist():
+            values[index] = None
+    return values
+
+
+def _column_to_values(
+    column: pd.Series, convert_big_integers: bool, convert_decimals: bool
+) -> list[Any]:
     """
-    Check if a value is NA/NaN for scalar values only.
+    Convert one column to a list of JSON-compatible values.
 
-    pd.isna() raises ValueError for arrays/lists, so we catch that case.
-
-    :param val: the value to check
-    :returns: True if the value is NA/NaN, False otherwise
+    Plain numeric, boolean, datetime and string columns are converted with
+    whole-array operations, which give the same values as converting each cell
+    but much faster. Every other column, including object columns, goes
+    through ``_convert_value`` one cell at a time.
     """
-    try:
-        return bool(pd.isna(val))
-    except ValueError:
-        # pd.isna raises ValueError for arrays (e.g., lists, dicts from JSON)
-        return False
+    dtype = column.dtype
+    if isinstance(dtype, np.dtype):
+        if dtype.kind == "b":
+            return column.to_numpy().tolist()
+        if dtype.kind in "iu":
+            return _integer_values(column.to_numpy(), convert_big_integers)
+        # Leave longdouble to the per-cell path, which keeps its precision
+        if dtype.kind == "f" and dtype.itemsize <= 8:
+            return _float_values(column.to_numpy())
+    elif isinstance(dtype, pd.StringDtype):
+        return column.to_numpy(dtype=object, na_value=None).tolist()
+    if dtype.kind == "M":
+        # Datetime columns hold only timestamps and NaT, so isna() runs no
+        # hooks on user objects
+        values = list(column)
+        for index in np.flatnonzero(column.isna().to_numpy()).tolist():
+            values[index] = None
+        return values
+    return [
+        _convert_value(value, convert_big_integers, convert_decimals)
+        for value in column
+    ]
 
 
-def df_to_records(dframe: pd.DataFrame) -> list[dict[str, Any]]:
+def df_to_records(
+    dframe: pd.DataFrame,
+    *,
+    convert_big_integers: bool = True,
+    convert_decimals: bool = False,
+) -> list[dict[str, Any]]:
     """
     Convert a DataFrame to a set of records.
 
-    NaN values are converted to None for JSON compatibility.
-    This handles division by zero and other operations that produce NaN.
+    Missing and non-finite values are converted to None for JSON compatibility.
+    This includes infinities produced by trusted pandas post-processing.
 
     :param dframe: the DataFrame to convert
+    :param convert_big_integers: whether integers outside JavaScript's safe range
+        should be represented as strings
+    :param convert_decimals: whether ``Decimal`` values should be represented as
+        exact strings rather than JSON numbers
     :returns: a list of dictionaries reflecting each single row of the DataFrame
     """
     if not dframe.columns.is_unique:
-        logger.warning(
-            "DataFrame columns are not unique, some columns will be omitted."
+        message = "DataFrame columns are not unique, some columns will be omitted."
+        logger.warning(message)
+        warnings.warn(message, UserWarning, stacklevel=2)
+    # Inspect only exact trusted scalar types. DataFrame replacement and generic
+    # missing-value checks compare object-column values; an injected value could
+    # run ``__eq__`` before the MCP envelope validator.
+    # Read the labels once: iterating the column Index again for every row
+    # converts each label again.
+    columns = list(dframe.columns)
+    if not columns:
+        return [{} for _ in range(len(dframe))]
+    # Convert column by column, so that columns with a plain dtype can be
+    # converted as whole arrays instead of one cell at a time
+    values = [
+        _column_to_values(
+            dframe.iloc[:, position], convert_big_integers, convert_decimals
         )
-    records = dframe.to_dict(orient="records")
-
-    for record in records:
-        for key in record:
-            record[key] = (
-                None if _is_na(record[key]) else _convert_big_integers(record[key])
-            )
-
-    return records
+        for position in range(len(columns))
+    ]
+    return [dict(zip(columns, row, strict=True)) for row in zip(*values, strict=True)]

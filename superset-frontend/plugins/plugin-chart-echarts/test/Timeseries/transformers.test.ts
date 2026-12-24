@@ -17,7 +17,15 @@
  * under the License.
  */
 import {
+  AnnotationData,
+  AnnotationSourceType,
+  AnnotationStyle,
+  AnnotationType,
   CategoricalColorScale,
+  EventAnnotationLayer,
+  FormulaAnnotationLayer,
+  IntervalAnnotationLayer,
+  TimeseriesAnnotationLayer,
   ChartProps,
   NumberFormatter,
   TimeGranularity,
@@ -42,6 +50,10 @@ import {
   transformNegativeLabelsPosition,
   getAutoBarLabelLayout,
   getPadding,
+  transformEventAnnotation,
+  transformFormulaAnnotation,
+  transformIntervalAnnotation,
+  transformTimeseriesAnnotation,
 } from '../../src/Timeseries/transformers';
 import transformProps from '../../src/Timeseries/transformProps';
 import * as seriesUtils from '../../src/utils/series';
@@ -51,186 +63,201 @@ const mockColorScale = jest.fn(
   (key: string, sliceId?: number) => `color-for-${key}-${sliceId}`,
 ) as unknown as CategoricalColorScale;
 
-describe('transformSeries', () => {
-  const series = { name: 'test-series' };
+const series = { name: 'test-series' };
 
-  test('should use the colorScaleKey if timeShiftColor is enabled', () => {
-    const opts = {
-      timeShiftColor: true,
-      colorScaleKey: 'test-key',
-      sliceId: 1,
-    };
+test('transformSeries should use the colorScaleKey if timeShiftColor is enabled', () => {
+  const opts = {
+    timeShiftColor: true,
+    colorScaleKey: 'test-key',
+    sliceId: 1,
+  };
 
-    const result = transformSeries(series, mockColorScale, 'test-key', opts);
+  const result = transformSeries(series, mockColorScale, 'test-key', opts);
 
-    expect((result as any)?.itemStyle.color).toBe('color-for-test-key-1');
+  expect((result as any)?.itemStyle.color).toBe('color-for-test-key-1');
+});
+
+test('transformSeries should use seriesKey if timeShiftColor is not enabled', () => {
+  const opts = {
+    timeShiftColor: false,
+    seriesKey: 'series-key',
+    sliceId: 2,
+  };
+
+  const result = transformSeries(series, mockColorScale, 'test-key', opts);
+
+  expect((result as any)?.itemStyle.color).toBe('color-for-series-key-2');
+});
+
+test('transformSeries should apply border styles for bar series with connectNulls', () => {
+  const opts = {
+    seriesType: EchartsTimeseriesSeriesType.Bar,
+    connectNulls: true,
+    timeShiftColor: false,
+  };
+
+  const result = transformSeries(series, mockColorScale, 'test-key', opts);
+
+  expect((result as any).itemStyle.borderWidth).toBe(1.5);
+  expect((result as any).itemStyle.borderType).toBe('dotted');
+  expect((result as any).itemStyle.borderColor).toBe(
+    (result as any).itemStyle.color,
+  );
+});
+
+test('transformSeries should not apply border styles for non-bar series', () => {
+  const opts = {
+    seriesType: EchartsTimeseriesSeriesType.Line,
+    connectNulls: true,
+    timeShiftColor: false,
+  };
+
+  const result = transformSeries(series, mockColorScale, 'test-key', opts);
+
+  expect((result as any).itemStyle.borderWidth).toBe(0);
+  expect((result as any).itemStyle.borderType).toBeUndefined();
+  expect((result as any).itemStyle.borderColor).toBeUndefined();
+});
+
+test('transformSeries should dim series when selectedValues does not include series name (dimension-based filtering)', () => {
+  const opts = {
+    filterState: { selectedValues: ['other-series'] },
+    hasDimensions: true,
+    seriesType: EchartsTimeseriesSeriesType.Bar,
+    timeShiftColor: false,
+  };
+
+  const result = transformSeries(series, mockColorScale, 'test-key', opts);
+
+  // OpacityEnum.SemiTransparent = 0.3
+  expect((result as any).itemStyle.opacity).toBe(0.3);
+});
+
+test('transformSeries should not dim series when hasDimensions is false (X-axis cross-filtering)', () => {
+  const opts = {
+    filterState: { selectedValues: ['Product A'] },
+    hasDimensions: false,
+    seriesType: EchartsTimeseriesSeriesType.Bar,
+    timeShiftColor: false,
+  };
+
+  const result = transformSeries(series, mockColorScale, 'test-key', opts);
+
+  // OpacityEnum.NonTransparent = 1 (not dimmed)
+  expect((result as any).itemStyle.opacity).toBe(1);
+});
+
+test('transformSeries should not dim series for an X-axis cross-filter when dimensions are set', () => {
+  const opts = {
+    filterState: {
+      selectedValues: ['Product A'],
+      crossFilterSource: 'xAxis',
+    },
+    hasDimensions: true,
+    seriesType: EchartsTimeseriesSeriesType.Bar,
+    timeShiftColor: false,
+  };
+
+  const result = transformSeries(series, mockColorScale, 'test-key', opts);
+
+  // OpacityEnum.NonTransparent = 1 (not dimmed)
+  expect((result as any).itemStyle.opacity).toBe(1);
+});
+
+test('transformSeries should use symbolSizeFn for symbolSize when provided', () => {
+  const symbolSizeFn = jest.fn(
+    (value: (number | string | null)[]) => Number(value[1]) * 2,
+  );
+  const opts = {
+    seriesType: EchartsTimeseriesSeriesType.Scatter,
+    markerSize: 7,
+    symbolSizeFn,
+    timeShiftColor: false,
+  };
+
+  const result = transformSeries(series, mockColorScale, 'test-key', opts);
+
+  const { symbolSize } = result as ScatterSeriesOption;
+  expect(symbolSize).toBe(symbolSizeFn);
+  expect(symbolSizeFn(['A', 4])).toBe(8);
+});
+
+test('transformSeries should fall back to markerSize for symbolSize when symbolSizeFn is not provided', () => {
+  const opts = {
+    seriesType: EchartsTimeseriesSeriesType.Scatter,
+    markerSize: 7,
+    timeShiftColor: false,
+  };
+
+  const result = transformSeries(series, mockColorScale, 'test-key', opts);
+
+  expect((result as ScatterSeriesOption).symbolSize).toBe(7);
+});
+
+test('transformSeries does not render a per-series stacked label for a zero-value segment (#42702)', () => {
+  const opts = {
+    seriesType: EchartsTimeseriesSeriesType.Bar,
+    stack: true,
+    onlyTotal: false,
+    isHorizontal: false,
+    timeShiftColor: false,
+    // percentage_threshold defaults to 0, so thresholdValues[dataIndex] is
+    // 0 too — a value of exactly 0 would satisfy `numericValue >= (thresholdValues[dataIndex] || Number.MIN_SAFE_INTEGER)`
+    // without the explicit `numericValue !== 0` guard.
+    thresholdValues: [0],
+    formatter: new NumberFormatter({
+      id: 'test-formatter',
+      formatFunc: (value: number) => `${value}`,
+    }),
+  };
+
+  const result = transformSeries(series, mockColorScale, 'test-key', opts);
+  const { formatter: labelFormatter } = (result as any).label;
+
+  const zeroValueLabel = labelFormatter({
+    value: [null, 0],
+    dataIndex: 0,
+    seriesIndex: 0,
+    seriesName: 'test-series',
   });
+  expect(zeroValueLabel).toBe('');
 
-  test('should use seriesKey if timeShiftColor is not enabled', () => {
-    const opts = {
-      timeShiftColor: false,
-      seriesKey: 'series-key',
-      sliceId: 2,
-    };
-
-    const result = transformSeries(series, mockColorScale, 'test-key', opts);
-
-    expect((result as any)?.itemStyle.color).toBe('color-for-series-key-2');
+  const nonZeroValueLabel = labelFormatter({
+    value: [null, 32],
+    dataIndex: 0,
+    seriesIndex: 0,
+    seriesName: 'test-series',
   });
+  expect(nonZeroValueLabel).toBe('32');
+});
 
-  test('should apply border styles for bar series with connectNulls', () => {
-    const opts = {
-      seriesType: EchartsTimeseriesSeriesType.Bar,
-      connectNulls: true,
-      timeShiftColor: false,
-    };
+test('transformSeries still renders a per-series stacked label for a genuine negative value that clears the threshold', () => {
+  const opts = {
+    seriesType: EchartsTimeseriesSeriesType.Bar,
+    stack: true,
+    onlyTotal: false,
+    isHorizontal: false,
+    timeShiftColor: false,
+    // A category whose stacked total is itself negative produces a
+    // negative threshold — a strictly-positive check would wrongly
+    // suppress a real, meaningful negative-value label here.
+    thresholdValues: [-10],
+    formatter: new NumberFormatter({
+      id: 'test-formatter',
+      formatFunc: (value: number) => `${value}`,
+    }),
+  };
 
-    const result = transformSeries(series, mockColorScale, 'test-key', opts);
+  const result = transformSeries(series, mockColorScale, 'test-key', opts);
+  const { formatter: labelFormatter } = (result as any).label;
 
-    expect((result as any).itemStyle.borderWidth).toBe(1.5);
-    expect((result as any).itemStyle.borderType).toBe('dotted');
-    expect((result as any).itemStyle.borderColor).toBe(
-      (result as any).itemStyle.color,
-    );
+  const negativeValueLabel = labelFormatter({
+    value: [null, -5],
+    dataIndex: 0,
+    seriesIndex: 0,
+    seriesName: 'test-series',
   });
-
-  test('should not apply border styles for non-bar series', () => {
-    const opts = {
-      seriesType: EchartsTimeseriesSeriesType.Line,
-      connectNulls: true,
-      timeShiftColor: false,
-    };
-
-    const result = transformSeries(series, mockColorScale, 'test-key', opts);
-
-    expect((result as any).itemStyle.borderWidth).toBe(0);
-    expect((result as any).itemStyle.borderType).toBeUndefined();
-    expect((result as any).itemStyle.borderColor).toBeUndefined();
-  });
-
-  test('should dim series when selectedValues does not include series name (dimension-based filtering)', () => {
-    const opts = {
-      filterState: { selectedValues: ['other-series'] },
-      hasDimensions: true,
-      seriesType: EchartsTimeseriesSeriesType.Bar,
-      timeShiftColor: false,
-    };
-
-    const result = transformSeries(series, mockColorScale, 'test-key', opts);
-
-    // OpacityEnum.SemiTransparent = 0.3
-    expect((result as any).itemStyle.opacity).toBe(0.3);
-  });
-
-  test('should not dim series when hasDimensions is false (X-axis cross-filtering)', () => {
-    const opts = {
-      filterState: { selectedValues: ['Product A'] },
-      hasDimensions: false,
-      seriesType: EchartsTimeseriesSeriesType.Bar,
-      timeShiftColor: false,
-    };
-
-    const result = transformSeries(series, mockColorScale, 'test-key', opts);
-
-    // OpacityEnum.NonTransparent = 1 (not dimmed)
-    expect((result as any).itemStyle.opacity).toBe(1);
-  });
-
-  test('should use symbolSizeFn for symbolSize when provided', () => {
-    const symbolSizeFn = jest.fn(
-      (value: (number | string | null)[]) => Number(value[1]) * 2,
-    );
-    const opts = {
-      seriesType: EchartsTimeseriesSeriesType.Scatter,
-      markerSize: 7,
-      symbolSizeFn,
-      timeShiftColor: false,
-    };
-
-    const result = transformSeries(series, mockColorScale, 'test-key', opts);
-
-    const { symbolSize } = result as ScatterSeriesOption;
-    expect(symbolSize).toBe(symbolSizeFn);
-    expect(symbolSizeFn(['A', 4])).toBe(8);
-  });
-
-  test('should fall back to markerSize for symbolSize when symbolSizeFn is not provided', () => {
-    const opts = {
-      seriesType: EchartsTimeseriesSeriesType.Scatter,
-      markerSize: 7,
-      timeShiftColor: false,
-    };
-
-    const result = transformSeries(series, mockColorScale, 'test-key', opts);
-
-    expect((result as ScatterSeriesOption).symbolSize).toBe(7);
-  });
-
-  test('does not render a per-series stacked label for a zero-value segment (#42702)', () => {
-    const opts = {
-      seriesType: EchartsTimeseriesSeriesType.Bar,
-      stack: true,
-      onlyTotal: false,
-      isHorizontal: false,
-      timeShiftColor: false,
-      // percentage_threshold defaults to 0, so thresholdValues[dataIndex] is
-      // 0 too — a value of exactly 0 would satisfy `numericValue >= (thresholdValues[dataIndex] || Number.MIN_SAFE_INTEGER)`
-      // without the explicit `numericValue !== 0` guard.
-      thresholdValues: [0],
-      formatter: new NumberFormatter({
-        id: 'test-formatter',
-        formatFunc: (value: number) => `${value}`,
-      }),
-    };
-
-    const result = transformSeries(series, mockColorScale, 'test-key', opts);
-    const { formatter: labelFormatter } = (result as any).label;
-
-    const zeroValueLabel = labelFormatter({
-      value: [null, 0],
-      dataIndex: 0,
-      seriesIndex: 0,
-      seriesName: 'test-series',
-    });
-    expect(zeroValueLabel).toBe('');
-
-    const nonZeroValueLabel = labelFormatter({
-      value: [null, 32],
-      dataIndex: 0,
-      seriesIndex: 0,
-      seriesName: 'test-series',
-    });
-    expect(nonZeroValueLabel).toBe('32');
-  });
-
-  test('still renders a per-series stacked label for a genuine negative value that clears the threshold', () => {
-    const opts = {
-      seriesType: EchartsTimeseriesSeriesType.Bar,
-      stack: true,
-      onlyTotal: false,
-      isHorizontal: false,
-      timeShiftColor: false,
-      // A category whose stacked total is itself negative produces a
-      // negative threshold — a strictly-positive check would wrongly
-      // suppress a real, meaningful negative-value label here.
-      thresholdValues: [-10],
-      formatter: new NumberFormatter({
-        id: 'test-formatter',
-        formatFunc: (value: number) => `${value}`,
-      }),
-    };
-
-    const result = transformSeries(series, mockColorScale, 'test-key', opts);
-    const { formatter: labelFormatter } = (result as any).label;
-
-    const negativeValueLabel = labelFormatter({
-      value: [null, -5],
-      dataIndex: 0,
-      seriesIndex: 0,
-      seriesName: 'test-series',
-    });
-    expect(negativeValueLabel).toBe('-5');
-  });
+  expect(negativeValueLabel).toBe('-5');
 });
 
 test('Auto bar labels move outside narrow stacked segments', () => {
@@ -621,7 +648,7 @@ test.each([
   [BarValueLabelPosition.InsideCenter, 'inside'],
   [BarValueLabelPosition.InsideBase, 'insideBottom'],
 ] as const)(
-  'manual %s label placement is unaffected by tiny segments (no labelLayout applied)',
+  'manual %s keeps its fixed position and only hides labels below the legibility floor',
   (position, expected) => {
     const result = transformSeries(
       { name: 'test-series', type: 'bar', data: [[2026, 0.14]] },
@@ -636,115 +663,358 @@ test.each([
       },
     ) as BarSeriesOption;
 
-    // Manual positions don't use the fit-aware labelLayout callback at all,
-    // so a tiny segment can't trigger the Auto-only suppression behavior.
-    expect(result.labelLayout).toBeUndefined();
+    // Manual placements don't get the fit-aware Auto callback: their layout
+    // callback only applies the legibility floor and never repositions.
     expect(result.label).toMatchObject({ position: expected });
+    const { labelLayout } = result;
+    expect(typeof labelLayout).toBe('function');
+    if (typeof labelLayout !== 'function') return;
+
+    // A segment below MIN_LABEL_SEGMENT_SIZE_PX loses its label instead of
+    // colliding with its neighbors' labels next to a large-magnitude outlier.
+    expect(
+      labelLayout({
+        dataIndex: 0,
+        seriesIndex: 0,
+        text: '0.14',
+        align: 'center',
+        verticalAlign: 'middle',
+        rect: { x: 10, y: 20, width: 40, height: 8 },
+        labelRect: { x: 12, y: 22, width: 20, height: 14 },
+      }),
+    ).toEqual({ fontSize: 0 });
+
+    // A legible segment keeps the configured position untouched.
+    expect(
+      labelLayout({
+        dataIndex: 0,
+        seriesIndex: 0,
+        text: '1,000',
+        align: 'center',
+        verticalAlign: 'middle',
+        rect: { x: 10, y: 20, width: 40, height: 60 },
+        labelRect: { x: 12, y: 22, width: 20, height: 14 },
+      }),
+    ).toEqual({});
   },
 );
 
-describe('transformNegativeLabelsPosition', () => {
-  test('label position bottom of negative value no Horizontal', () => {
-    const isHorizontal = false;
-    const series: SeriesOption = {
+test('stacked Outside End labels next to an outlier suppress only sub-floor segments', () => {
+  // Near-zero segments (e.g. -1 next to -4,000,000) render at sub-pixel
+  // height; their labels used to collide at near-identical coordinates.
+  const result = transformSeries(
+    {
+      name: 'test-series',
+      type: 'bar',
       data: [
-        [2020, 1],
-        [2021, 3],
-        [2022, -2],
-        [2023, -5],
-        [2024, 4],
+        [2026, -1],
+        [2026, -4000000],
       ],
-      type: EchartsTimeseriesSeriesType.Bar,
-      stack: undefined,
+    },
+    mockColorScale,
+    'test-key',
+    {
+      seriesType: EchartsTimeseriesSeriesType.Bar,
+      stack: StackControlsValue.Stack,
+      valueLabelPosition: BarValueLabelPosition.OutsideEnd,
+      showValue: true,
+    },
+  ) as BarSeriesOption;
+  const { labelLayout } = result;
+
+  expect(typeof labelLayout).toBe('function');
+  if (typeof labelLayout !== 'function') return;
+
+  // Sub-pixel segment next to the outlier: label suppressed.
+  expect(
+    labelLayout({
+      dataIndex: 0,
+      seriesIndex: 0,
+      text: '-1',
+      align: 'center',
+      verticalAlign: 'top',
+      rect: { x: 10, y: 20, width: 40, height: 0.5 },
+      labelRect: { x: 12, y: 22, width: 20, height: 14 },
+    }),
+  ).toEqual({ fontSize: 0 });
+
+  // The outlier's own large segment keeps its label.
+  expect(
+    labelLayout({
+      dataIndex: 1,
+      seriesIndex: 0,
+      text: '-4,000,000',
+      align: 'center',
+      verticalAlign: 'top',
+      rect: { x: 60, y: 20, width: 40, height: 300 },
+      labelRect: { x: 62, y: 22, width: 60, height: 14 },
+    }),
+  ).toEqual({});
+});
+
+test('bar series without shown values get no layout callback', () => {
+  const result = transformSeries(
+    { name: 'test-series', type: 'bar', data: [[2026, 1]] },
+    mockColorScale,
+    'test-key',
+    {
+      seriesType: EchartsTimeseriesSeriesType.Bar,
+      stack: StackControlsValue.Stack,
+      valueLabelPosition: BarValueLabelPosition.OutsideEnd,
+      showValue: false,
+    },
+  ) as BarSeriesOption;
+
+  expect(result.labelLayout).toBeUndefined();
+});
+
+test.each([
+  [
+    'vertical',
+    1,
+    false,
+    { x: 10, y: 20, width: 40, height: 0.5 },
+    { x: 30, y: 15, align: 'center', verticalAlign: 'bottom' },
+  ],
+  [
+    'vertical',
+    0,
+    false,
+    { x: 10, y: 20, width: 40, height: 0 },
+    { x: 30, y: 15, align: 'center', verticalAlign: 'bottom' },
+  ],
+  [
+    'horizontal',
+    1,
+    true,
+    { x: 10, y: 20, width: 0.5, height: 40 },
+    { x: 15.5, y: 40, align: 'left', verticalAlign: 'middle' },
+  ],
+  [
+    'horizontal',
+    0,
+    true,
+    { x: 10, y: 20, width: 0, height: 40 },
+    { x: 15, y: 40, align: 'left', verticalAlign: 'middle' },
+  ],
+] as const)(
+  'Auto moves the label of a tiny non-stacked %s bar of value %s outside instead of hiding it',
+  (_orientation, value, isHorizontal, rect, expected) => {
+    const result = transformSeries(
+      {
+        name: 'test-series',
+        type: 'bar',
+        data: [isHorizontal ? [value, 'L1-1'] : ['L1-1', value]],
+      },
+      mockColorScale,
+      'test-key',
+      {
+        seriesType: EchartsTimeseriesSeriesType.Bar,
+        showValue: true,
+        isHorizontal,
+      },
+    ) as BarSeriesOption;
+    const { labelLayout } = result;
+
+    expect(typeof labelLayout).toBe('function');
+    if (typeof labelLayout !== 'function') return;
+
+    expect(
+      labelLayout({
+        dataIndex: 0,
+        seriesIndex: 0,
+        text: String(value),
+        align: 'center',
+        verticalAlign: 'middle',
+        rect,
+        labelRect: { x: 12, y: 22, width: 8, height: 14 },
+      }),
+    ).toEqual(expected);
+  },
+);
+
+test.each([
+  [false, 'top'],
+  [true, 'right'],
+] as const)(
+  'manual Outside End keeps the label of a tiny non-stacked bar (horizontal: %s)',
+  (isHorizontal, expected) => {
+    const result = transformSeries(
+      {
+        name: 'test-series',
+        type: 'bar',
+        data: [isHorizontal ? [1, 'L1-1'] : ['L1-1', 1]],
+      },
+      mockColorScale,
+      'test-key',
+      {
+        seriesType: EchartsTimeseriesSeriesType.Bar,
+        valueLabelPosition: BarValueLabelPosition.OutsideEnd,
+        showValue: true,
+        isHorizontal,
+      },
+    ) as BarSeriesOption;
+
+    // Without a layout callback nothing can hide the label of a bar whose
+    // outside label has no neighboring segment to collide with.
+    expect(result.labelLayout).toBeUndefined();
+    expect(result.label).toMatchObject({ show: true, position: expected });
+  },
+);
+
+test.each([
+  [BarValueLabelPosition.Auto, false, 'top'],
+  [BarValueLabelPosition.Auto, true, 'right'],
+  [BarValueLabelPosition.OutsideEnd, false, 'top'],
+  [BarValueLabelPosition.OutsideEnd, true, 'right'],
+  [BarValueLabelPosition.InsideCenter, false, 'top'],
+] as const)(
+  '%s stack totals stay past the end of the stack when the top segment is thin (horizontal: %s)',
+  (position, isHorizontal, expected) => {
+    const result = transformSeries(
+      {
+        name: 'test-series',
+        type: 'bar',
+        data: [isHorizontal ? [20, 2026] : [2026, 20]],
+      },
+      mockColorScale,
+      'test-key',
+      {
+        seriesType: EchartsTimeseriesSeriesType.Bar,
+        stack: StackControlsValue.Stack,
+        onlyTotal: true,
+        showValue: true,
+        valueLabelPosition: position,
+        isHorizontal,
+        theme: supersetTheme,
+        totalStackedValues: [720],
+        showValueIndexes: { __default__: [0] },
+        formatter: getNumberFormatter('d'),
+      },
+    ) as BarSeriesOption;
+
+    // The total sums the whole stack, so the size of the top segment that
+    // carries it must not hide or reposition it.
+    expect(result.labelLayout).toBeUndefined();
+    expect(result.label).toMatchObject({
+      show: true,
+      position: expected,
+      color: supersetTheme.colorText,
+    });
+    const { formatter: labelFormatter } = result.label as {
+      formatter: (params: unknown) => string;
     };
-    const result =
-      Array.isArray(series.data) && series.type === 'bar' && !series.stack
-        ? transformNegativeLabelsPosition(series, isHorizontal)
-        : series.data;
-    expect((result as any)[0].label).toBe(undefined);
-    expect((result as any)[1].label).toBe(undefined);
-    expect((result as any)[2].label.position).toBe('outside');
-    expect((result as any)[3].label.position).toBe('outside');
-    expect((result as any)[4].label).toBe(undefined);
-  });
+    expect(
+      labelFormatter({
+        value: isHorizontal ? [20, 2026] : [2026, 20],
+        dataIndex: 0,
+        seriesIndex: 0,
+        seriesName: 'test-series',
+      }),
+    ).toBe('720');
+  },
+);
 
-  test('label position left of negative value is Horizontal', () => {
-    const isHorizontal = true;
-    const series: SeriesOption = {
-      data: [
-        [1, 2020],
-        [-3, 2021],
-        [2, 2022],
-        [-4, 2023],
-        [-6, 2024],
-      ],
-      type: EchartsTimeseriesSeriesType.Bar,
-      stack: undefined,
-    };
+test('transformNegativeLabelsPosition label position bottom of negative value no Horizontal', () => {
+  const isHorizontal = false;
+  const series: SeriesOption = {
+    data: [
+      [2020, 1],
+      [2021, 3],
+      [2022, -2],
+      [2023, -5],
+      [2024, 4],
+    ],
+    type: EchartsTimeseriesSeriesType.Bar,
+    stack: undefined,
+  };
+  const result =
+    Array.isArray(series.data) && series.type === 'bar' && !series.stack
+      ? transformNegativeLabelsPosition(series, isHorizontal)
+      : series.data;
+  expect((result as any)[0].label).toBe(undefined);
+  expect((result as any)[1].label).toBe(undefined);
+  expect((result as any)[2].label.position).toBe('outside');
+  expect((result as any)[3].label.position).toBe('outside');
+  expect((result as any)[4].label).toBe(undefined);
+});
 
-    const result =
-      Array.isArray(series.data) && series.type === 'bar' && !series.stack
-        ? transformNegativeLabelsPosition(series, isHorizontal)
-        : series.data;
-    expect((result as any)[0].label).toBe(undefined);
-    expect((result as any)[1].label.position).toBe('outside');
-    expect((result as any)[2].label).toBe(undefined);
-    expect((result as any)[3].label.position).toBe('outside');
-    expect((result as any)[4].label.position).toBe('outside');
-  });
+test('transformNegativeLabelsPosition label position left of negative value is Horizontal', () => {
+  const isHorizontal = true;
+  const series: SeriesOption = {
+    data: [
+      [1, 2020],
+      [-3, 2021],
+      [2, 2022],
+      [-4, 2023],
+      [-6, 2024],
+    ],
+    type: EchartsTimeseriesSeriesType.Bar,
+    stack: undefined,
+  };
 
-  test('label position to line type', () => {
-    const isHorizontal = false;
-    const series: SeriesOption = {
-      data: [
-        [2020, 1],
-        [2021, 3],
-        [2022, -2],
-        [2023, -5],
-        [2024, 4],
-      ],
-      type: EchartsTimeseriesSeriesType.Line,
-      stack: undefined,
-    };
+  const result =
+    Array.isArray(series.data) && series.type === 'bar' && !series.stack
+      ? transformNegativeLabelsPosition(series, isHorizontal)
+      : series.data;
+  expect((result as any)[0].label).toBe(undefined);
+  expect((result as any)[1].label.position).toBe('outside');
+  expect((result as any)[2].label).toBe(undefined);
+  expect((result as any)[3].label.position).toBe('outside');
+  expect((result as any)[4].label.position).toBe('outside');
+});
 
-    const result =
-      Array.isArray(series.data) &&
-      !series.stack &&
-      series.type !== 'line' &&
-      series.type === 'bar'
-        ? transformNegativeLabelsPosition(series, isHorizontal)
-        : series.data;
-    expect((result as any)[0].label).toBe(undefined);
-    expect((result as any)[1].label).toBe(undefined);
-    expect((result as any)[2].label).toBe(undefined);
-    expect((result as any)[3].label).toBe(undefined);
-    expect((result as any)[4].label).toBe(undefined);
-  });
+test('transformNegativeLabelsPosition label position to line type', () => {
+  const isHorizontal = false;
+  const series: SeriesOption = {
+    data: [
+      [2020, 1],
+      [2021, 3],
+      [2022, -2],
+      [2023, -5],
+      [2024, 4],
+    ],
+    type: EchartsTimeseriesSeriesType.Line,
+    stack: undefined,
+  };
 
-  test('label position to bar type and stack', () => {
-    const isHorizontal = false;
-    const series: SeriesOption = {
-      data: [
-        [2020, 1],
-        [2021, 3],
-        [2022, -2],
-        [2023, -5],
-        [2024, 4],
-      ],
-      type: EchartsTimeseriesSeriesType.Bar,
-      stack: 'obs',
-    };
+  const result =
+    Array.isArray(series.data) &&
+    !series.stack &&
+    series.type !== 'line' &&
+    series.type === 'bar'
+      ? transformNegativeLabelsPosition(series, isHorizontal)
+      : series.data;
+  expect((result as any)[0].label).toBe(undefined);
+  expect((result as any)[1].label).toBe(undefined);
+  expect((result as any)[2].label).toBe(undefined);
+  expect((result as any)[3].label).toBe(undefined);
+  expect((result as any)[4].label).toBe(undefined);
+});
 
-    const result =
-      Array.isArray(series.data) && series.type === 'bar' && !series.stack
-        ? transformNegativeLabelsPosition(series, isHorizontal)
-        : series.data;
-    expect((result as any)[0].label).toBe(undefined);
-    expect((result as any)[1].label).toBe(undefined);
-    expect((result as any)[2].label).toBe(undefined);
-    expect((result as any)[3].label).toBe(undefined);
-    expect((result as any)[4].label).toBe(undefined);
-  });
+test('transformNegativeLabelsPosition label position to bar type and stack', () => {
+  const isHorizontal = false;
+  const series: SeriesOption = {
+    data: [
+      [2020, 1],
+      [2021, 3],
+      [2022, -2],
+      [2023, -5],
+      [2024, 4],
+    ],
+    type: EchartsTimeseriesSeriesType.Bar,
+    stack: 'obs',
+  };
+
+  const result =
+    Array.isArray(series.data) && series.type === 'bar' && !series.stack
+      ? transformNegativeLabelsPosition(series, isHorizontal)
+      : series.data;
+  expect((result as any)[0].label).toBe(undefined);
+  expect((result as any)[1].label).toBe(undefined);
+  expect((result as any)[2].label).toBe(undefined);
+  expect((result as any)[3].label).toBe(undefined);
+  expect((result as any)[4].label).toBe(undefined);
 });
 
 function buildTimeseriesChartProps(
@@ -992,6 +1262,33 @@ test('getPadding should only affect left margin when Y axis title position is Le
   }
 });
 
+test('getPadding should not reserve left margin when there is no Y axis title', () => {
+  const getChartPaddingSpy = setupGetChartPaddingMock();
+  try {
+    const result = getPadding(
+      false, // showLegend
+      LegendOrientation.Top, // legendOrientation
+      false, // addYAxisTitleOffset
+      false, // zoomable
+      null, // margin
+      false, // addXAxisTitleOffset
+      'Left', // yAxisTitlePosition
+      50, // yAxisTitleMargin
+      0, // xAxisTitleMargin
+      false, // isHorizontal
+    );
+
+    // The default title margin must not eat into the plot area when no
+    // title is rendered
+    expect(result.left).toBe(TIMESERIES_CONSTANTS.gridOffsetLeft);
+    expect(result.top).toBe(TIMESERIES_CONSTANTS.gridOffsetTop);
+    expect(result.bottom).toBe(TIMESERIES_CONSTANTS.gridOffsetBottom);
+    expect(result.right).toBe(TIMESERIES_CONSTANTS.gridOffsetRight);
+  } finally {
+    getChartPaddingSpy.mockRestore();
+  }
+});
+
 test('getPadding should only affect top margin when Y axis title position is Top', () => {
   const getChartPaddingSpy = setupGetChartPaddingMock();
   try {
@@ -1015,6 +1312,33 @@ test('getPadding should only affect top margin when Y axis title position is Top
     // Bottom should be base value
     expect(result.bottom).toBe(TIMESERIES_CONSTANTS.gridOffsetBottom);
     // Right should be base value
+    expect(result.right).toBe(TIMESERIES_CONSTANTS.gridOffsetRight);
+  } finally {
+    getChartPaddingSpy.mockRestore();
+  }
+});
+
+test('getPadding should not reserve top margin when there is no Y axis title', () => {
+  const getChartPaddingSpy = setupGetChartPaddingMock();
+  try {
+    const result = getPadding(
+      false, // showLegend
+      LegendOrientation.Top, // legendOrientation
+      false, // addYAxisTitleOffset
+      false, // zoomable
+      null, // margin
+      false, // addXAxisTitleOffset
+      'Top', // yAxisTitlePosition
+      50, // yAxisTitleMargin
+      0, // xAxisTitleMargin
+      false, // isHorizontal
+    );
+
+    // The default title margin must not eat into the plot area when no
+    // title is rendered
+    expect(result.top).toBe(TIMESERIES_CONSTANTS.gridOffsetTop);
+    expect(result.left).toBe(TIMESERIES_CONSTANTS.gridOffsetLeft);
+    expect(result.bottom).toBe(TIMESERIES_CONSTANTS.gridOffsetBottom);
     expect(result.right).toBe(TIMESERIES_CONSTANTS.gridOffsetRight);
   } finally {
     getChartPaddingSpy.mockRestore();
@@ -1164,4 +1488,122 @@ test('only-total labels are unaffected by the zero-height guard', () => {
       totalStackedValues: [32],
     }),
   ).toBe('32');
+});
+
+test('formula annotation lines do not get a z above the chart series (#45479)', () => {
+  const layer = {
+    name: 'threshold',
+    annotationType: AnnotationType.Formula,
+    sourceType: AnnotationSourceType.Undefined,
+    value: '50',
+    style: AnnotationStyle.Dashed,
+    show: true,
+  } as unknown as FormulaAnnotationLayer;
+  const result = transformFormulaAnnotation(
+    layer,
+    [
+      { __timestamp: 1, sales: 10 },
+      { __timestamp: 2, sales: 20 },
+    ],
+    '__timestamp',
+    'time' as never,
+    mockColorScale,
+  );
+  // Line series default to z 2; a higher z draws the line over the
+  // markers and data labels of the chart series.
+  expect(result.z ?? 2).toBeLessThanOrEqual(2);
+});
+
+test('interval annotation bands do not get a z above the chart series (#45479)', () => {
+  const layer = {
+    name: 'release-window',
+    annotationType: AnnotationType.Interval,
+    sourceType: AnnotationSourceType.Native,
+    value: 1,
+    style: AnnotationStyle.Solid,
+    show: true,
+  } as unknown as IntervalAnnotationLayer;
+  const annotationData: AnnotationData = {
+    'release-window': {
+      records: [
+        {
+          start_dttm: '2025-01-01',
+          end_dttm: '2025-01-05',
+          short_descr: 'Release',
+        },
+      ],
+    },
+  };
+  const result = transformIntervalAnnotation(
+    layer,
+    [{ __timestamp: '2025-01-02', sales: 10 }],
+    annotationData,
+    mockColorScale,
+    supersetTheme,
+  ) as (SeriesOption & { markArea?: { z?: number; data?: unknown[] } })[];
+  expect(result).toHaveLength(1);
+  expect(result[0].markArea?.data).toHaveLength(1);
+  expect(result[0].markArea?.z ?? 1).toBeLessThanOrEqual(1);
+});
+
+test('event annotation lines sit behind line markers and in front of bars (#45479)', () => {
+  const layer = {
+    name: 'deploy',
+    annotationType: AnnotationType.Event,
+    sourceType: AnnotationSourceType.Native,
+    value: 1,
+    style: AnnotationStyle.Solid,
+    show: true,
+  } as unknown as EventAnnotationLayer;
+  const annotationData: AnnotationData = {
+    deploy: {
+      records: [
+        {
+          start_dttm: '2025-01-02',
+          short_descr: 'Deploy',
+        },
+      ],
+    },
+  };
+  const result = transformEventAnnotation(
+    layer,
+    [{ __timestamp: '2025-01-02', sales: 10 }],
+    annotationData,
+    mockColorScale,
+    supersetTheme,
+  ) as (SeriesOption & { markLine?: { z?: number; data?: unknown[] } })[];
+  expect(result).toHaveLength(1);
+  expect(result[0].markLine?.data).toHaveLength(1);
+  expect(result[0].markLine?.z).toBe(3);
+});
+
+test('timeseries annotation lines use z 2 for both line and bar charts (#45479)', () => {
+  const layer = {
+    name: 'baseline',
+    annotationType: AnnotationType.Timeseries,
+    sourceType: AnnotationSourceType.Line,
+    value: 1,
+    style: AnnotationStyle.Solid,
+    show: true,
+  } as unknown as TimeseriesAnnotationLayer;
+  const annotationData: AnnotationData = {
+    baseline: {
+      records: [
+        { __timestamp: 1, sales: 15 },
+        { __timestamp: 2, sales: 25 },
+      ],
+    },
+  };
+  const result = transformTimeseriesAnnotation(
+    layer,
+    6,
+    [
+      { __timestamp: 1, sales: 10 },
+      { __timestamp: 2, sales: 20 },
+    ],
+    annotationData,
+    mockColorScale,
+  );
+  expect(result).toHaveLength(1);
+  expect(result[0].z).toBe(2);
 });

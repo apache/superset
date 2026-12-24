@@ -18,13 +18,20 @@
 
 import pandas as pd
 import pytest
+import requests
+from celery.exceptions import SoftTimeLimitExceeded
 from freezegun import freeze_time
+from pytest_mock import MockerFixture
+from urllib3.connection import HTTPConnection
+from urllib3.connectionpool import HTTPConnectionPool
+from urllib3.exceptions import MaxRetryError, NewConnectionError, ProtocolError
 
 from superset.reports.notifications.exceptions import (
     NotificationParamException,
     NotificationUnprocessableException,
 )
 from superset.reports.notifications.webhook import WebhookNotification
+from superset.utils import json
 from superset.utils.core import HeaderDataType
 
 
@@ -121,11 +128,315 @@ def test_get_req_payload_basic(mock_header_data) -> None:
     assert payload["name"] == "Payload Name"
     assert payload["description"] == "Payload Description"
     assert payload["url"] == "http://example.com/report"
-    assert payload["text"] == "Report Text"
+    assert payload["text"] == "Contact the report owner for error details."
     assert isinstance(payload["header"], dict)
     # Optional fields from header_data
     assert payload["header"]["notification_format"] == "PNG"
     assert payload["header"]["notification_type"] == "Alert"
+
+
+@pytest.mark.parametrize("notification_type", ["Alert", "Report"])
+@pytest.mark.parametrize("notice", ["ordinary", "retry", "final"])
+@pytest.mark.parametrize("multipart", [False, True])
+def test_send_redacts_failure_diagnostics(
+    mocker: MockerFixture,
+    mock_header_data: HeaderDataType,
+    notification_type: str,
+    notice: str,
+    multipart: bool,
+) -> None:
+    """Both webhook encodings redact all failure notices for alerts and reports."""
+    from superset.reports.models import ReportRecipients, ReportRecipientType
+    from superset.reports.notifications.base import NotificationContent
+
+    header = mock_header_data.copy()
+    header["notification_type"] = notification_type
+    raw_error = "Database password=private-value; SMTP recipient=private@example.com"
+    content = NotificationContent(
+        name="test report",
+        header_data=header,
+        text=raw_error,
+        retry_attempt=1 if notice == "retry" else None,
+        retry_max_attempts=3 if notice != "ordinary" else None,
+        csv=b"value\n42" if multipart else None,
+    )
+    notification = WebhookNotification(
+        ReportRecipients(
+            type=ReportRecipientType.WEBHOOK,
+            recipient_config_json='{"target": "https://example.com/webhook"}',
+        ),
+        content,
+    )
+    mocker.patch.object(notification, "_validate_webhook_url")
+    mocker.patch(
+        "superset.reports.notifications.webhook.feature_flag_manager.is_feature_enabled",
+        return_value=True,
+    )
+    requester = mocker.patch(
+        "superset.reports.notifications.webhook.get_ssrf_safe_requester"
+    ).return_value
+    requester.post.return_value.status_code = 200
+
+    notification.send()
+
+    requester.post.assert_called_once()
+    kwargs = requester.post.call_args.kwargs
+    payload = kwargs["data" if multipart else "json"]
+    assert payload["text"] == "Contact the report owner for error details."
+    assert "private-value" not in str(kwargs)
+    assert "private@example.com" not in str(kwargs)
+    assert content.text == raw_error
+
+
+@pytest.mark.parametrize("text", [None, ""])
+def test_success_payload_does_not_gain_error_text(
+    mock_header_data: HeaderDataType, text: str | None
+) -> None:
+    """Successful content retains the existing empty-text payload contract."""
+    from superset.reports.models import ReportRecipients, ReportRecipientType
+    from superset.reports.notifications.base import NotificationContent
+
+    notification = WebhookNotification(
+        ReportRecipients(type=ReportRecipientType.WEBHOOK),
+        NotificationContent(name="report", header_data=mock_header_data, text=text),
+    )
+    assert notification._get_req_payload()["text"] == text
+
+
+def test_get_req_payload_includes_embedded_data(
+    mock_header_data: HeaderDataType,
+) -> None:
+    """TEXT-format reports carry the embedded table, as email and Slack do."""
+    from superset.reports.models import ReportRecipients, ReportRecipientType
+    from superset.reports.notifications.base import NotificationContent
+
+    df = pd.DataFrame(
+        {
+            "name": ["alice", "bob"],
+            "count": [3, None],
+            "ds": pd.to_datetime(["2026-01-01", "2026-01-02"]),
+        }
+    )
+    notification = WebhookNotification(
+        ReportRecipients(type=ReportRecipientType.WEBHOOK),
+        NotificationContent(
+            name="report", header_data=mock_header_data, embedded_data=df
+        ),
+    )
+
+    payload = notification._get_req_payload()
+
+    assert payload["embedded_data"] == {
+        "columns": ["name", "count", "ds"],
+        "index": [0, 1],
+        "data": [
+            ["alice", 3.0, "2026-01-01T00:00:00.000"],
+            ["bob", None, "2026-01-02T00:00:00.000"],
+        ],
+    }
+    # The new field is JSON-serializable as-is (the JSON request body).
+    json.dumps(payload)
+    # Existing fields are unchanged.
+    assert payload["text"] is None
+    assert payload["name"] == "report"
+
+
+def test_get_req_payload_flattens_multi_level_labels(
+    mock_header_data: HeaderDataType,
+) -> None:
+    """Pivot-style multi-level labels are space-joined, like the Slack table."""
+    from superset.reports.models import ReportRecipients, ReportRecipientType
+    from superset.reports.notifications.base import NotificationContent
+
+    df = pd.DataFrame(
+        [[1, 2], [3, 4]],
+        columns=pd.MultiIndex.from_tuples([("SUM(num)", "boy"), ("SUM(num)", "girl")]),
+        index=pd.MultiIndex.from_tuples([("CA",), ("NY",)]),
+    )
+    notification = WebhookNotification(
+        ReportRecipients(type=ReportRecipientType.WEBHOOK),
+        NotificationContent(
+            name="report", header_data=mock_header_data, embedded_data=df
+        ),
+    )
+
+    assert notification._get_req_payload()["embedded_data"] == {
+        "columns": ["SUM(num) boy", "SUM(num) girl"],
+        "index": ["CA", "NY"],
+        "data": [[1, 2], [3, 4]],
+    }
+    # The caller's dataframe is not modified.
+    assert isinstance(df.columns, pd.MultiIndex)
+
+
+def test_get_req_payload_embedded_data_none_without_table(
+    mock_header_data: HeaderDataType,
+) -> None:
+    """Reports without an embedded table send embedded_data as null."""
+    from superset.reports.models import ReportRecipients, ReportRecipientType
+    from superset.reports.notifications.base import NotificationContent
+
+    notification = WebhookNotification(
+        ReportRecipients(type=ReportRecipientType.WEBHOOK),
+        NotificationContent(name="report", header_data=mock_header_data),
+    )
+    assert notification._get_req_payload()["embedded_data"] is None
+
+
+def test_get_req_payload_embedded_data_keeps_float_precision(
+    mock_header_data: HeaderDataType,
+) -> None:
+    """Floats keep up to 15 decimal places instead of the default 10."""
+    from superset.reports.models import ReportRecipients, ReportRecipientType
+    from superset.reports.notifications.base import NotificationContent
+
+    notification = WebhookNotification(
+        ReportRecipients(type=ReportRecipientType.WEBHOOK),
+        NotificationContent(
+            name="report",
+            header_data=mock_header_data,
+            embedded_data=pd.DataFrame({"value": [1e-12, 0.123456789012345]}),
+        ),
+    )
+
+    assert notification._get_req_payload()["embedded_data"]["data"] == [
+        [1e-12],
+        [0.123456789012345],
+    ]
+
+
+def test_send_raises_param_exception_when_table_cannot_be_serialized(
+    mocker: MockerFixture, mock_header_data: HeaderDataType
+) -> None:
+    """
+    A table that can't be serialized fails this webhook with the error the report
+    command collects per recipient, and nothing is posted.
+    """
+    from superset.reports.models import ReportRecipients, ReportRecipientType
+    from superset.reports.notifications.base import NotificationContent
+
+    notification = WebhookNotification(
+        ReportRecipients(
+            type=ReportRecipientType.WEBHOOK,
+            recipient_config_json='{"target": "https://example.com/webhook"}',
+        ),
+        NotificationContent(
+            name="report",
+            header_data=mock_header_data,
+            # to_json can't decode a non-UTF-8 value, e.g. from a BLOB column.
+            embedded_data=pd.DataFrame({"value": [b"\xff\xfe"]}),
+        ),
+    )
+    mocker.patch(
+        "superset.reports.notifications.webhook.feature_flag_manager.is_feature_enabled",
+        return_value=True,
+    )
+    mocker.patch.object(notification, "_validate_webhook_url")
+    requester = mocker.patch(
+        "superset.reports.notifications.webhook.get_ssrf_safe_requester"
+    ).return_value
+    requester.post.return_value.status_code = 200
+
+    with pytest.raises(NotificationParamException, match="could not be serialized"):
+        notification.send()
+
+    requester.post.assert_not_called()
+
+
+def test_get_req_payload_embedded_data_propagates_soft_time_limit(
+    mocker: MockerFixture, mock_header_data: HeaderDataType
+) -> None:
+    """The task's soft time limit isn't reported as a serialization failure."""
+    from superset.reports.models import ReportRecipients, ReportRecipientType
+    from superset.reports.notifications.base import NotificationContent
+
+    mocker.patch.object(pd.DataFrame, "to_json", side_effect=SoftTimeLimitExceeded())
+    notification = WebhookNotification(
+        ReportRecipients(type=ReportRecipientType.WEBHOOK),
+        NotificationContent(
+            name="report",
+            header_data=mock_header_data,
+            embedded_data=pd.DataFrame({"value": [1]}),
+        ),
+    )
+
+    with pytest.raises(SoftTimeLimitExceeded):
+        notification._get_req_payload()
+
+
+def test_send_multipart_encodes_embedded_data_as_json(
+    mocker: MockerFixture, mock_header_data: HeaderDataType
+) -> None:
+    """With attachments, embedded_data goes in its own JSON-encoded form field."""
+    from superset.reports.models import ReportRecipients, ReportRecipientType
+    from superset.reports.notifications.base import NotificationContent
+
+    notification = WebhookNotification(
+        ReportRecipients(
+            type=ReportRecipientType.WEBHOOK,
+            recipient_config_json='{"target": "https://example.com/webhook"}',
+        ),
+        NotificationContent(
+            name="report",
+            header_data=mock_header_data,
+            embedded_data=pd.DataFrame({"value": [42]}),
+            csv=b"value\n42",
+        ),
+    )
+    mocker.patch.object(notification, "_validate_webhook_url")
+    mocker.patch(
+        "superset.reports.notifications.webhook.feature_flag_manager.is_feature_enabled",
+        return_value=True,
+    )
+    requester = mocker.patch(
+        "superset.reports.notifications.webhook.get_ssrf_safe_requester"
+    ).return_value
+    requester.post.return_value.status_code = 200
+
+    notification.send()
+
+    data = requester.post.call_args.kwargs["data"]
+    assert json.loads(data["embedded_data"]) == {
+        "columns": ["value"],
+        "index": [0],
+        "data": [[42]],
+    }
+
+
+def test_send_multipart_sends_null_embedded_data_without_table(
+    mocker: MockerFixture, mock_header_data: HeaderDataType
+) -> None:
+    """With attachments but no table, embedded_data is still sent, as "null"."""
+    from superset.reports.models import ReportRecipients, ReportRecipientType
+    from superset.reports.notifications.base import NotificationContent
+
+    notification = WebhookNotification(
+        ReportRecipients(
+            type=ReportRecipientType.WEBHOOK,
+            recipient_config_json='{"target": "https://example.com/webhook"}',
+        ),
+        NotificationContent(
+            name="report",
+            header_data=mock_header_data,
+            csv=b"value\n42",
+        ),
+    )
+    mocker.patch.object(notification, "_validate_webhook_url")
+    mocker.patch(
+        "superset.reports.notifications.webhook.feature_flag_manager.is_feature_enabled",
+        return_value=True,
+    )
+    requester = mocker.patch(
+        "superset.reports.notifications.webhook.get_ssrf_safe_requester"
+    ).return_value
+    requester.post.return_value.status_code = 200
+
+    notification.send()
+
+    data = requester.post.call_args.kwargs["data"]
+    # requests drops form fields whose value is None, so a bare None would
+    # leave embedded_data out of the multipart body entirely.
+    assert data["embedded_data"] == "null"
 
 
 def test_get_files_includes_all_content_types(mock_header_data) -> None:
@@ -511,94 +822,6 @@ def test_send_max_time_does_not_abandon_recovering_target(
     assert len(post_calls) == 3
 
 
-def test_peer_validating_connection_blocks_rebound_peer() -> None:
-    """
-    The webhook POST validates the connected peer address, so a hostname that
-    passes ``is_safe_host`` at validation time and then re-resolves to an
-    internal address by the time the connection is opened (DNS rebinding) is
-    rejected before any request bytes are sent -- mirrors the equivalent test
-    for the dataset-import data-URI fetch path.
-    """
-    from unittest.mock import MagicMock, patch
-
-    from urllib3.connection import HTTPConnection
-
-    from superset.reports.notifications.exceptions import NotificationParamException
-    from superset.reports.notifications.webhook import _PeerValidatingHTTPConnection
-
-    sock = MagicMock()
-    sock.getpeername.return_value = ("169.254.169.254", 80)
-
-    with patch.object(
-        HTTPConnection, "connect", lambda self: setattr(self, "sock", sock)
-    ):
-        conn = _PeerValidatingHTTPConnection("rebinder.example.com")
-        with pytest.raises(NotificationParamException):
-            conn.connect()
-
-
-def test_peer_validating_connection_allows_public_peer() -> None:
-    """A connection whose actual peer resolves to a public address is allowed
-    through unmodified."""
-    from unittest.mock import MagicMock, patch
-
-    from urllib3.connection import HTTPConnection
-
-    from superset.reports.notifications.webhook import _PeerValidatingHTTPConnection
-
-    sock = MagicMock()
-    sock.getpeername.return_value = ("93.184.216.34", 80)  # example.com, public
-
-    with patch.object(
-        HTTPConnection, "connect", lambda self: setattr(self, "sock", sock)
-    ):
-        conn = _PeerValidatingHTTPConnection("example.com")
-        conn.connect()  # should not raise
-
-
-def test_get_requester_returns_plain_requests_when_internal_hosts_allowed(
-    monkeypatch,
-) -> None:
-    """
-    When the operator opts into internal webhook targets via
-    ``ALERT_REPORTS_WEBHOOK_ALLOW_INTERNAL_HOSTS``, ``_get_requester`` must
-    return the plain ``requests`` module (no peer pinning), preserving the
-    documented escape hatch for internal automation targets.
-    """
-    import requests
-
-    from superset.reports.notifications.webhook import _get_requester
-
-    monkeypatch.setattr(
-        "superset.reports.notifications.webhook.current_app", _allow_internal_app()
-    )
-
-    assert _get_requester() is requests
-
-
-def test_get_requester_pins_peer_when_internal_hosts_disallowed(monkeypatch) -> None:
-    """
-    By default (``ALERT_REPORTS_WEBHOOK_ALLOW_INTERNAL_HOSTS`` unset/False),
-    ``_get_requester`` returns a session whose adapters validate the
-    connected peer address rather than the plain ``requests`` module.
-    """
-    from superset.reports.notifications.webhook import (
-        _get_requester,
-        _PeerValidatingHTTPAdapter,
-    )
-
-    class MockCurrentApp:
-        config = {"ALERT_REPORTS_WEBHOOK_ALLOW_INTERNAL_HOSTS": False}
-
-    monkeypatch.setattr(
-        "superset.reports.notifications.webhook.current_app", MockCurrentApp
-    )
-
-    requester = _get_requester()
-    assert isinstance(requester.get_adapter("http://x/"), _PeerValidatingHTTPAdapter)
-    assert isinstance(requester.get_adapter("https://x/"), _PeerValidatingHTTPAdapter)
-
-
 def test_send_rejects_rebound_peer_despite_passed_hostname_check(
     monkeypatch, mock_header_data
 ) -> None:
@@ -666,6 +889,7 @@ def test_send_rejects_rebound_peer_despite_passed_hostname_check(
             "superset.reports.notifications.webhook.is_safe_host",
             lambda host: True,
         )
+        monkeypatch.setattr("time.sleep", lambda *a, **k: None)
 
         with pytest.raises(
             (NotificationParamException, NotificationUnprocessableException)
@@ -708,3 +932,82 @@ def test_send_error_message_omits_response_body(monkeypatch, mock_header_data) -
 
     assert leaked_response_content not in str(excinfo.value)
     assert "502" in str(excinfo.value)
+
+
+def _count_posts_raising(monkeypatch, mock_header_data, error: Exception) -> int:
+    webhook_notification = _make_webhook(mock_header_data)
+    post_calls: list[int] = []
+
+    def fake_post(*args, **kwargs):
+        post_calls.append(1)
+        raise error
+
+    monkeypatch.setattr(
+        "superset.reports.notifications.webhook.current_app", _allow_internal_app()
+    )
+    monkeypatch.setattr(
+        "superset.reports.notifications.webhook.feature_flag_manager.is_feature_enabled",
+        lambda flag: True,
+    )
+    monkeypatch.setattr(
+        "superset.reports.notifications.webhook.requests.post", fake_post
+    )
+    monkeypatch.setattr("time.sleep", lambda *a, **k: None)
+
+    with freeze_time("2020-01-01"):
+        with pytest.raises(NotificationUnprocessableException):
+            webhook_notification.send()
+    return len(post_calls)
+
+
+def test_send_read_timeout_is_not_reposted(monkeypatch, mock_header_data) -> None:
+    """
+    A read timeout means the POST was sent and the reply was lost: the target may
+    already have the report, so it is not posted again.
+    """
+    calls = _count_posts_raising(
+        monkeypatch, mock_header_data, requests.exceptions.ReadTimeout("read timed out")
+    )
+    assert calls == 1
+
+
+def test_send_dropped_connection_is_not_reposted(monkeypatch, mock_header_data) -> None:
+    """A connection dropped mid-request may have delivered the POST: no re-post."""
+    calls = _count_posts_raising(
+        monkeypatch,
+        mock_header_data,
+        requests.exceptions.ConnectionError(
+            ProtocolError("Connection aborted.", ConnectionResetError())
+        ),
+    )
+    assert calls == 1
+
+
+def test_send_refused_connection_is_retried(monkeypatch, mock_header_data) -> None:
+    """A connection that was never opened delivered nothing, so it is retried."""
+    refused = requests.exceptions.ConnectionError(
+        MaxRetryError(
+            pool=HTTPConnectionPool("localhost"),
+            url="/webhook",
+            reason=NewConnectionError(
+                HTTPConnection("localhost"), "Connection refused"
+            ),
+        )
+    )
+    calls = _count_posts_raising(monkeypatch, mock_header_data, refused)
+    assert calls > 1
+
+
+def test_send_truncated_response_is_not_reposted(monkeypatch, mock_header_data) -> None:
+    """
+    A response body cut off while it was read means the target already accepted
+    the POST, so it is not posted again.
+    """
+    calls = _count_posts_raising(
+        monkeypatch,
+        mock_header_data,
+        requests.exceptions.ChunkedEncodingError(
+            ProtocolError("Response ended prematurely")
+        ),
+    )
+    assert calls == 1

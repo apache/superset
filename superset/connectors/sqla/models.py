@@ -19,12 +19,12 @@ from __future__ import annotations
 
 import builtins
 import logging
-import re
 from collections import defaultdict
 from collections.abc import Hashable
 from dataclasses import dataclass, field
-from datetime import timedelta
-from typing import Any, Callable, cast, Optional, Union
+from datetime import datetime, timedelta
+from functools import cache
+from typing import Any, Callable, cast, Optional, TYPE_CHECKING, Union
 from urllib.parse import parse_qsl, quote, urlencode, urlsplit, urlunsplit
 
 import pandas as pd
@@ -32,7 +32,7 @@ import sqlalchemy as sa
 from flask import current_app
 from flask_appbuilder import Model
 from flask_babel import gettext as __, lazy_gettext as _
-from jinja2.exceptions import TemplateError
+from jinja2.exceptions import TemplateError, UndefinedError
 from markupsafe import escape, Markup
 from sqlalchemy import (
     and_,
@@ -40,6 +40,7 @@ from sqlalchemy import (
     Column,
     DateTime,
     Enum,
+    Float,
     ForeignKey,
     inspect,
     Integer,
@@ -63,43 +64,78 @@ from sqlalchemy.orm import (
 from sqlalchemy.orm.mapper import Mapper
 from sqlalchemy.schema import UniqueConstraint
 from sqlalchemy.sql import column, ColumnElement, literal_column, quoted_name, table
-from sqlalchemy.sql.elements import ColumnClause, Grouping, TextClause
+from sqlalchemy.sql.elements import ColumnClause, TextClause
 from sqlalchemy.sql.expression import Label
 from sqlalchemy.sql.selectable import Alias, TableClause
 from sqlalchemy.types import JSON
 from superset_core.common.models import Dataset as CoreDataset
 
 from superset import db, is_feature_enabled, security_manager
+from superset.charts.query_mode import is_tree_query_mode
 from superset.common.db_query_status import QueryStatus
+from superset.connectors.sqla.partition_mapping import (
+    contains_jinja,
+    declares_array_type,
+    epoch_mapping_refusal,
+    equality_mirrors_safely,
+    has_active_advanced_data_type,
+    is_transform_active,
+    known_mirror_verdict,
+    mirrorable_operators,
+    MirrorVerdictScope,
+    partition_mapping_supported,
+    raw_instant_refusal,
+    resolve_partition_mapping,
+    value_round_trips,
+)
 from superset.connectors.sqla.utils import (
+    _has_jinja_markers,
     get_columns_description,
     get_physical_table_metadata,
     get_virtual_table_metadata,
 )
-from superset.db_engine_specs.base import BaseEngineSpec, TimestampExpression
+from superset.constants import EPOCH_FORMATS
+from superset.db_engine_specs.base import (
+    BaseEngineSpec,
+    reuse_discovered_default_schema,
+    TimestampExpression,
+)
 from superset.errors import ErrorLevel, SupersetError, SupersetErrorType
 from superset.exceptions import (
     ColumnNotFoundException,
     DatasetInvalidPermissionEvaluationException,
     QueryClauseValidationException,
     QueryObjectValidationError,
+    SupersetGenericDBErrorException,
     SupersetParseError,
     SupersetSecurityException,
     SupersetSyntaxErrorException,
+    SupersetTemplateException,
 )
 from superset.explorables.base import TimeGrainDict
+from superset.explorables.capabilities import (
+    declared_capabilities,
+    ExplorableCapabilities,
+    project_operation_flags,
+    sql_capabilities,
+)
 from superset.jinja_context import (
     BaseTemplateProcessor,
+    DEFAULT_PROCESSORS,
     ExtraCache,
     get_template_processor,
+    get_template_processors,
+    JinjaTemplateProcessor,
 )
 from superset.models.annotations import Annotation
 from superset.models.core import Database
 from superset.models.helpers import (
+    _is_temporal_column,
     AuditMixinNullable,
     CertificationMixin,
     ExploreMixin,
     get_effective_hours_offset,
+    grouped_literal_column,
     ImportExportMixin,
     QueryResult,
     SoftDeleteMixin,
@@ -122,14 +158,19 @@ from superset.superset_typing import (
     Metric,
     QueryObjectDict,
     ResultSetColumnType,
+    TimeWindow,
 )
 from superset.utils import core as utils, json
 from superset.utils.backports import StrEnum
+from superset.utils.jinja_blocks import strip_jinja_blocks
 from superset.utils.sqlalchemy_events import (
     DeleteListenerDeclaration,
     DeleteListenerEffect,
     register_delete_listener,
 )
+
+if TYPE_CHECKING:
+    from superset.utils.rls import RLSSchema
 
 config = current_app.config  # Backward compatibility for tests
 metadata = Model.metadata  # pylint: disable=no-member
@@ -150,6 +191,61 @@ class MetadataResult:
     added: list[str] = field(default_factory=list)
     removed: list[str] = field(default_factory=list)
     modified: list[str] = field(default_factory=list)
+
+
+def _default_unset_column_flags(column: TableColumn) -> None:
+    """Default *column*'s ``groupby`` and ``filterable`` flags when unset.
+
+    A column sync runs this on every column the source reports. A newly
+    discovered column, or a legacy row whose flags were never written,
+    gets both enabled; a flag the dataset owner turned off stays off.
+    """
+    if column.groupby is None:
+        column.groupby = True
+    if column.filterable is None:
+        column.filterable = True
+
+
+def _is_calculated_column(column: TableColumn) -> bool:
+    """Return whether *column* is a user-defined virtual column.
+
+    ``fetch_metadata`` keeps calculated columns that the source table does
+    not list. Engine specs such as Trino also store an ``expression`` on
+    expanded nested ``ROW`` fields, whose name is the dotted path (e.g.
+    ``metadata.uuid``) and whose expression is always that same path
+    quoted per-part (e.g. ``"metadata"."uuid"``). Those are still physical
+    columns: if the source no longer lists them they must be dropped so
+    chart cache keys invalidate. A user-authored calculated column can
+    also have a dotted name, so the dot alone cannot be the signal; only
+    drop columns whose expression matches Trino's quoted-path pattern for
+    its own name. See #43918.
+    """
+    if not column.expression:
+        return False
+    name = column.column_name or ""
+    quoted_path = ".".join(f'"{part}"' for part in name.split("."))
+    return column.expression != quoted_path
+
+
+def _without_shadowed_nested_fields(
+    new_columns: list[ResultSetColumnType],
+    old_columns_by_name: dict[str, TableColumn],
+) -> list[ResultSetColumnType]:
+    """Drop expanded nested fields named like an existing calculated column.
+
+    Such calculated columns (e.g. ``calendar.day`` on a BigQuery STRUCT) are
+    user-defined and must keep their expression; ``fetch_metadata`` adds them
+    back with the other calculated columns.
+    """
+    return [
+        col
+        for col in new_columns
+        if not (
+            col.get("nested_field")
+            and (old_column := old_columns_by_name.get(col["column_name"]))
+            and _is_calculated_column(old_column)
+        )
+    ]
 
 
 METRIC_FORM_DATA_PARAMS = [
@@ -174,6 +270,124 @@ COLUMN_FORM_DATA_PARAMS = [
     "order_by_cols",
     "series",
 ]
+
+# Display controls exclude filter and sort dependencies, which still belong in
+# the full-access dataset payload but must not contribute chart display labels.
+DISPLAY_METRIC_LIST_PARAMS = (
+    "metrics",
+    "metrics_b",
+    "percent_metrics",
+    "tooltip_metrics",
+)
+DISPLAY_METRIC_PARAMS = (
+    "metric",
+    "metric_2",
+    "secondary_metric",
+    "size",
+    "x",
+    "y",
+    "left_metric",
+    "right_metric",
+    "open",
+    "close",
+    "high",
+    "low",
+)
+DISPLAY_COLUMN_LIST_PARAMS = (
+    "all_columns",
+    "columns",
+    "groupby",
+    "groupby_b",
+    "groupbyRows",
+    "groupbyColumns",
+    "series_columns",
+    "tooltip_columns",
+)
+DISPLAY_COLUMN_PARAMS = (
+    "all_columns_x",
+    "all_columns_y",
+    "entity",
+    "series",
+    "x_axis",
+    "source",
+    "target",
+    "source_category",
+    "target_category",
+    "column",
+    "start_time",
+    "end_time",
+    "y_axis",
+    "dimension",
+)
+# These controls accept either one column or a legacy list of columns.
+DISPLAY_COLUMN_MIXED_PARAMS = ("all_columns_x", "series")
+
+DisplayReference = str | dict[str, Any]
+ChartDisplayReferences = tuple[list[DisplayReference], list[DisplayReference]]
+
+
+def _authored_display_label(reference: dict[str, Any]) -> str | None:
+    """Return an explicitly authored adhoc label without interpreting SQL."""
+    label = reference.get("label")
+    if (
+        reference.get("hasCustomLabel") is True
+        and isinstance(label, str)
+        and label.strip()
+    ):
+        return label
+    return None
+
+
+def _physical_display_column(reference: dict[str, Any]) -> str | None:
+    """Recognize only explicit, exact physical-column references."""
+    label = reference.get("label")
+    if (
+        (
+            reference.get("isColumnReference") is True
+            or reference.get("columnType") == "BASE_AXIS"
+        )
+        and isinstance(label, str)
+        and label.strip()
+        and reference.get("sqlExpression") == label
+    ):
+        return label
+    return None
+
+
+def _column_param_name(column_: Any) -> str | None:
+    """Return the column name a ``COLUMN_FORM_DATA_PARAMS`` entry refers to.
+
+    Entries are not uniformly shaped. Most params hold plain column names or
+    adhoc-column dicts, but ``order_by_cols`` holds ``[column, ascending]``
+    pairs -- canonically JSON *strings* (``'["col", false]'``), though older
+    writers persisted them as real lists. A raw list reaching ``set.update()``
+    raises ``TypeError: unhashable type: 'list'`` and 500s
+    ``GET /api/v1/dashboard/<id>/datasets``, which leaves the whole dashboard
+    without datasource metadata. Mirror the tolerance that
+    ``superset.common.form_data_query_context`` already applies: accept the
+    pair in either encoding and take the column half, which may itself be an
+    adhoc column. A string that is not valid JSON is a plain column name
+    (bracketed names such as ``[Revenue]`` are legal). Any other shape yields
+    ``None`` and is skipped rather than crashing the request.
+    """
+    if utils.is_adhoc_column(column_):
+        return utils.get_column_name(column_)
+    if isinstance(column_, str):
+        # A JSON-encoded ``[column, ascending]`` pair, or a plain column name.
+        if column_.startswith("["):
+            try:
+                parsed = json.loads(column_)
+            except (TypeError, ValueError):
+                return column_
+            return (
+                _column_param_name(parsed[0])
+                if parsed and isinstance(parsed, list)
+                else None
+            )
+        return column_
+    if isinstance(column_, (list, tuple)):
+        return _column_param_name(column_[0]) if column_ else None
+    return None
 
 
 class DatasourceKind(StrEnum):
@@ -223,7 +437,7 @@ class BaseDatasource(
     default_endpoint = Column(Text)
     is_featured = Column(Boolean, default=False)  # TODO deprecating
     filter_select_enabled = Column(Boolean, default=True)
-    offset = Column(Integer, default=0)
+    offset = Column(Float, default=0)
     _cache_timeout = Column("cache_timeout", Integer)
     params = Column(String(1000))
     perm = Column(String(1000))
@@ -471,14 +685,20 @@ class BaseDatasource(
     @property
     def data(self) -> ExplorableData:
         """Data representation of the datasource sent to the frontend"""
+        flags: dict[str, Any] = {
+            "supports_samples": self.supports_samples,
+            "supports_drill_to_detail": self.supports_drill_to_detail,
+        }
+        project_operation_flags(flags, declared_capabilities(self))
+        database_data = self.database.data  # pylint: disable=no-member
         return {
             # simple fields
             "id": self.id,
             "uid": self.uid,
             "column_formats": self.column_formats,
             "description": self.description,
-            "database": self.database.data,  # pylint: disable=no-member
-            "parent": {"name": self.database.data["name"]},  # pylint: disable=no-member
+            "database": database_data,
+            "parent": {"name": database_data["name"]},
             "default_endpoint": self.default_endpoint,
             "filter_select": self.filter_select_enabled,  # TODO deprecate
             "filter_select_enabled": self.filter_select_enabled,
@@ -503,8 +723,8 @@ class BaseDatasource(
             "order_by_choices": self.order_by_choices,
             "verbose_map": self.verbose_map,
             "select_star": self.select_star,
-            "supports_samples": self.supports_samples,
-            "supports_drill_to_detail": self.supports_drill_to_detail,
+            "supports_samples": flags["supports_samples"],
+            "supports_drill_to_detail": flags["supports_drill_to_detail"],
         }
 
     @staticmethod
@@ -608,6 +828,137 @@ class BaseDatasource(
 
         return column_names or None
 
+    @staticmethod
+    def _query_output_references(
+        query_context: str | None,
+    ) -> ChartDisplayReferences:
+        """Collect query outputs for full-access metadata, including sort fields.
+
+        These references must not authorize chart labels: viewers can regenerate
+        the query context, and plugins add dependencies that they do not display.
+        """
+        columns: list[DisplayReference] = []
+        metrics: list[DisplayReference] = []
+        try:
+            payload = json.loads(query_context or "{}")
+        except (TypeError, ValueError):
+            return columns, metrics
+        if not isinstance(payload, dict) or not isinstance(
+            queries := payload.get("queries"), list
+        ):
+            return columns, metrics
+        for query in queries:
+            if not isinstance(query, dict):
+                continue
+            for name, target in (
+                ("columns", columns),
+                ("groupby", columns),
+                ("metrics", metrics),
+            ):
+                if isinstance(references := query.get(name), list):
+                    target.extend(
+                        item for item in references if isinstance(item, (str, dict))
+                    )
+        return columns, metrics
+
+    @staticmethod
+    def _active_display_form_data(
+        form_data: dict[str, Any], viz_type: str | None
+    ) -> dict[str, Any]:
+        """Exclude table controls retained while their query mode is hidden."""
+        if is_tree_query_mode({**form_data, "viz_type": viz_type}):
+            return (
+                {"columns": form_data["tree_columns"]}
+                if "tree_columns" in form_data
+                else {}
+            )
+        if viz_type not in ("table", "ag-grid-table", "handlebars"):
+            return form_data
+        mode = form_data.get("query_mode")
+        if viz_type == "handlebars" and mode not in ("raw", "aggregate"):
+            # Handlebars' extractQueryFields retains both modes when unspecified.
+            params: tuple[str, ...] = ("all_columns", "columns", "groupby", "metrics")
+            return {name: form_data[name] for name in params if name in form_data}
+        if mode not in ("raw", "aggregate"):
+            # Match both table plugins' getQueryMode for legacy saved charts.
+            mode = "raw" if form_data.get("all_columns") else "aggregate"
+        params = (
+            ("all_columns", "columns")
+            if mode == "raw"
+            else ("groupby", "metrics", "percent_metrics")
+        )
+        return {
+            name: form_data[name]
+            for name in params
+            if name in form_data
+            and (viz_type != "handlebars" or name != "percent_metrics")
+        }
+
+    @classmethod
+    def _form_display_references(
+        cls, form_data: dict[str, Any], viz_type: str | None
+    ) -> ChartDisplayReferences:
+        """Collect recognized saved display controls without reading SQL.
+
+        List controls require lists. The single-column controls ``series`` and
+        ``all_columns_x`` also support their established legacy list shapes.
+        Control names are shared across visualizations, not validated against
+        each plugin's control panel or rendered fields.
+        """
+        columns: list[DisplayReference] = []
+        metrics: list[DisplayReference] = []
+        column_params: tuple[str, ...] = DISPLAY_COLUMN_PARAMS
+        if viz_type == "tree_chart":
+            column_params += ("id", "parent", "name")
+        for target, list_params, single_params in (
+            (columns, DISPLAY_COLUMN_LIST_PARAMS, column_params),
+            (metrics, DISPLAY_METRIC_LIST_PARAMS, DISPLAY_METRIC_PARAMS),
+        ):
+            for name in list_params:
+                if isinstance(references := form_data.get(name), list):
+                    target.extend(
+                        item for item in references if isinstance(item, (str, dict))
+                    )
+            for name in single_params:
+                if isinstance(value := form_data.get(name), (str, dict)):
+                    target.append(value)
+        for name in DISPLAY_COLUMN_MIXED_PARAMS:
+            if isinstance(references := form_data.get(name), list):
+                columns.extend(
+                    item for item in references if isinstance(item, (str, dict))
+                )
+
+        # Tooltip contents are explicit display references. Passing no currency
+        # column excludes the query-only currency-formatting dependency.
+        columns.extend(sorted(cls._extract_form_data_columns(form_data, None, False)))
+        return columns, metrics
+
+    @staticmethod
+    def _saved_display_form_data(slc: Slice) -> dict[str, Any]:
+        """Read saved display controls without model-derived form-data overrides."""
+        try:
+            form_data = json.loads(slc.params or "{}")
+        except (TypeError, ValueError):
+            return {}
+        return form_data if isinstance(form_data, dict) else {}
+
+    @classmethod
+    def _slice_display_references(cls, slc: Slice) -> ChartDisplayReferences:
+        """Collect label references from editor-controlled saved display controls.
+
+        Query context is viewer-writable and cannot expand the label allowlist.
+        Filter, sort, granularity and expression-internal dependencies are not
+        display controls, even when plugins include them in query outputs.
+        Query-mode pruning applies to table, AG Grid and Handlebars; other
+        plugins retain recognized controls even if a legacy or imported chart
+        saved fields that its visualization no longer uses.
+        """
+        form_data = cls._saved_display_form_data(slc)
+        viz_type = slc.viz_type or form_data.get("viz_type")
+        return cls._form_display_references(
+            cls._active_display_form_data(form_data, viz_type), viz_type
+        )
+
     def data_for_slices(  # pylint: disable=too-many-locals  # noqa: C901
         self, slices: list[Slice]
     ) -> dict[str, Any]:
@@ -621,6 +972,7 @@ class BaseDatasource(
         data = cast(dict[str, Any], self.data)
         metric_names = set()
         column_names = set()
+        authored_labels: dict[str, str] = {}
         for slc in slices:
             form_data = slc.form_data
             # pull out all required metrics from the form_data
@@ -654,15 +1006,58 @@ class BaseDatasource(
                 column_names.update(query_context_column_names)
             else:
                 _columns = [
-                    (
-                        utils.get_column_name(column_)
-                        if utils.is_adhoc_column(column_)
-                        else column_
-                    )
+                    name
                     for column_param in COLUMN_FORM_DATA_PARAMS
                     for column_ in utils.as_list(form_data.get(column_param) or [])
+                    if (name := _column_param_name(column_)) is not None
                 ]
                 column_names.update(_columns)
+
+            # Full-access metadata retains hidden controls and query-only
+            # dependencies. Only saved display controls supply authored labels.
+            viz_type = slc.viz_type or self._saved_display_form_data(slc).get(
+                "viz_type"
+            )
+            display_columns, display_metrics = self._form_display_references(
+                form_data, viz_type
+            )
+            if is_tree_query_mode({**form_data, "viz_type": viz_type}):
+                tree_columns, _ = self._slice_display_references(slc)
+                display_columns.extend(tree_columns)
+                # API-created charts can omit mirrors, but child queries still
+                # need the storage formats of their IDs and links.
+                levels = form_data.get("levels")
+                if isinstance(levels, list):
+                    column_names.update(
+                        level[field]
+                        for level in levels
+                        if isinstance(level, dict)
+                        for field in ("id_column", "parent_column")
+                        if isinstance(level.get(field), str)
+                    )
+            for references in (display_columns, display_metrics):
+                for reference in references:
+                    if isinstance(reference, dict) and (
+                        label := _authored_display_label(reference)
+                    ):
+                        authored_labels.setdefault(label, label)
+            query_columns, query_metrics = self._query_output_references(
+                slc.query_context
+            )
+            display_columns.extend(query_columns)
+            display_metrics.extend(query_metrics)
+            for references, names in (
+                (display_columns, column_names),
+                (display_metrics, metric_names),
+            ):
+                for reference in references:
+                    if isinstance(reference, str):
+                        names.add(reference)
+            for reference in display_columns:
+                if isinstance(reference, dict) and (
+                    column_name := _physical_display_column(reference)
+                ):
+                    column_names.add(column_name)
 
         filtered_metrics = [
             metric
@@ -698,7 +1093,9 @@ class BaseDatasource(
             }
         )
         verbose_map.update(all_columns)
-        data["verbose_map"] = verbose_map
+        # Dataset labels take precedence when an authored label collides with
+        # a saved field name, matching the dashboard frontend's merge order.
+        data["verbose_map"] = {**authored_labels, **verbose_map}
         data["column_names"] = set(all_columns.values()) | set(self.column_names)
 
         return data
@@ -784,7 +1181,9 @@ class BaseDatasource(
         match it. Since the fields are different for the different
         connectors, the implementation uses ``update_from_object_fields``
         which can be defined for each connector and
-        defines which fields should be synced"""
+        defines which fields should be synced. Note that this replaces rather
+        than merges: a key omitted from ``obj`` clears the field rather than
+        leaving it untouched."""
         for attr in self.update_from_object_fields:
             setattr(self, attr, obj.get(attr))
 
@@ -824,6 +1223,20 @@ class BaseDatasource(
         """
         return []
 
+    def filter_value_order_may_matter(
+        self,
+        query_obj: QueryObjectDict,  # pylint: disable=unused-argument
+    ) -> bool:
+        """Whether the order of IN filter values could reach the executed SQL.
+
+        True unless a datasource can rule it out, so a datasource that does
+        not override this keeps the value order in its cache keys.
+
+        :param query_obj: The dict representation of a query object
+        :return: True if the value order must stay in the cache key
+        """
+        return True
+
     def __hash__(self) -> int:
         return hash(self.uid)
 
@@ -851,7 +1264,7 @@ class BaseDatasource(
     ) -> BaseDatasource | None:
         raise NotImplementedError()
 
-    def get_template_processor(self, **kwargs: Any) -> BaseTemplateProcessor:
+    def get_template_processor(self, /, **kwargs: Any) -> BaseTemplateProcessor:
         raise NotImplementedError()
 
     def text(self, clause: str) -> TextClause:
@@ -966,14 +1379,9 @@ class AnnotationDatasource(BaseDatasource):
         denormalize_column: bool = False,
         array_elements: bool = False,
         search: str | None = None,
+        time_window: TimeWindow | None = None,
     ) -> list[Any]:
         raise NotImplementedError()
-
-
-_JINJA_BLOCK_RE = re.compile(
-    r"\{\{.*?\}\}|\{%.*?%\}|\{#.*?#\}",
-    re.DOTALL,
-)
 
 
 def validate_stored_expression(
@@ -1000,7 +1408,7 @@ def validate_stored_expression(
     """
     if not expression:
         return
-    skeleton = _JINJA_BLOCK_RE.sub(" NULL ", expression)
+    skeleton = strip_jinja_blocks(expression, " NULL ")
     contains_jinja = skeleton != expression
     engine = database.backend
     wrapped = f"SELECT {skeleton}"
@@ -1069,6 +1477,24 @@ class TableColumn(AuditMixinNullable, ImportExportMixin, CertificationMixin, Mod
     python_date_format = Column(String(255))
     datetime_format = Column(String(100))
     extra = Column(Text)
+    # Partition filter mapping (§ PARTITION_FILTER_MAPPING). The transform is a
+    # SQL expression containing a `:value` placeholder; filters on this column
+    # are mirrored onto the dataset's `partition_column` as
+    # `partition_column <op> <transform evaluated at :value>`.
+    partition_value_transform = Column(Text)
+    # Whether the transform preserves ordering. Range operators (and time
+    # ranges) are only mirrored when it does; see the operator matrix in
+    # `superset.connectors.sqla.partition_mapping`.
+    #
+    # Nullable, like every other boolean on this model. The legacy datasource
+    # editor saves through `update_from_object`, which writes `obj.get(attr)`
+    # for every field in `update_from_object_fields` -- so any field its payload
+    # omits is written as NULL. A NOT NULL column here fails that save outright.
+    # Readers coerce with `bool(...)`, so NULL means "not declared", which is
+    # the safe direction: ranges stop mirroring rather than mirroring unsoundly.
+    partition_transform_is_monotonic = Column(
+        Boolean, default=False, server_default=sa.false()
+    )
 
     table: Mapped["SqlaTable"] = relationship(
         "SqlaTable",
@@ -1091,6 +1517,8 @@ class TableColumn(AuditMixinNullable, ImportExportMixin, CertificationMixin, Mod
         "python_date_format",
         "datetime_format",
         "extra",
+        "partition_value_transform",
+        "partition_transform_is_monotonic",
     ]
 
     update_from_object_fields = [s for s in export_fields if s not in ("table_id",)]
@@ -1102,7 +1530,8 @@ class TableColumn(AuditMixinNullable, ImportExportMixin, CertificationMixin, Mod
 
         Historically a TableColumn object (from an ORM perspective) was tightly bound to
         a SqlaTable object, however with the introduction of the Query datasource this
-        is no longer true, i.e., the SqlaTable relationship is optional.
+        is no longer true, i.e., the SqlaTable relationship is optional. Tableless
+        Query columns retain exact result-set names, just like virtual dataset columns.
 
         Now the TableColumn is either directly associated with the Database object (
         which is unknown to the ORM) or indirectly via the SqlaTable object (courtesy of
@@ -1218,12 +1647,28 @@ class TableColumn(AuditMixinNullable, ImportExportMixin, CertificationMixin, Mod
             if template_processor:
                 try:
                     expression = template_processor.process_template(expression)
-                except SupersetSyntaxErrorException as ex:
-                    msg = str(ex)
+                except UndefinedError as ex:
                     raise QueryObjectValidationError(
                         _(
                             "Error in jinja expression in column expression: %(msg)s",
-                            msg=msg,
+                            msg=str(ex),
+                        )
+                    ) from ex
+                except (
+                    TemplateError,
+                    SupersetSyntaxErrorException,
+                    SupersetTemplateException,
+                ) as ex:
+                    if isinstance(ex, TemplateError):
+                        error_msg = ex.message
+                    elif isinstance(ex, SupersetSyntaxErrorException):
+                        error_msg = str(ex.errors[0].message if ex.errors else ex)
+                    else:  # SupersetTemplateException
+                        error_msg = str(ex)
+                    raise QueryObjectValidationError(
+                        _(
+                            "Error in jinja expression in column expression: %(msg)s",
+                            msg=error_msg,
                         )
                     ) from ex
                 if expression != self.expression:
@@ -1235,21 +1680,18 @@ class TableColumn(AuditMixinNullable, ImportExportMixin, CertificationMixin, Mod
                         self.table.schema if self.table else None,
                     )
             expression = self._validate_stored_expression(expression)
-            if "--" in expression or "#" in expression:
-                # A trailing single-line comment (``--``/``#``) would otherwise
-                # let Grouping's closing paren be swallowed by the comment
-                # (``(... -- x)`` -> unclosed paren); emit it on a new line.
-                expression = f"{expression}\n"
             # Parenthesize calculated-column expressions so a bare boolean
             # operator (e.g. OR) inside the expression cannot leak into the
             # surrounding operator precedence (e.g. COUNT(DISTINCT ...)).
-            col = Grouping(literal_column(expression, type_=type_))
+            col = grouped_literal_column(expression, type_=type_)
         else:
-            identifier = db_engine_spec.prepare_identifier(
-                cast(str, self.column_name),
-                normalize_columns=bool(getattr(self.table, "normalize_columns", False)),
+            col = column(
+                db_engine_spec.prepare_identifier(
+                    cast(str, self.column_name),
+                    exact_case=not self.table or self.table.is_virtual,
+                ),
+                type_=type_,
             )
-            col = column(identifier, type_=type_)
         col = self.database.make_sqla_column_compatible(col, label)
         return col
 
@@ -1257,7 +1699,7 @@ class TableColumn(AuditMixinNullable, ImportExportMixin, CertificationMixin, Mod
     def datasource(self) -> RelationshipProperty:
         return self.table
 
-    def get_timestamp_expression(
+    def get_timestamp_expression(  # noqa: C901
         self,
         time_grain: str | None,
         label: str | None = None,
@@ -1278,27 +1720,45 @@ class TableColumn(AuditMixinNullable, ImportExportMixin, CertificationMixin, Mod
         label = label or utils.DTTM_ALIAS
 
         pdf = self.python_date_format
-        is_epoch = pdf in ("epoch_s", "epoch_ms")
+        is_epoch = pdf in EPOCH_FORMATS
         db_engine_spec = self.db_engine_spec
         column_spec = db_engine_spec.get_column_spec(self.type, db_extra=self.db_extra)
         type_ = column_spec.sqla_type if column_spec else DateTime
         if not self.expression and not time_grain and not is_epoch:
-            identifier = db_engine_spec.prepare_identifier(
-                cast(str, self.column_name),
-                normalize_columns=bool(getattr(self.table, "normalize_columns", False)),
+            sqla_col = column(
+                db_engine_spec.prepare_identifier(
+                    cast(str, self.column_name),
+                    exact_case=not self.table or self.table.is_virtual,
+                ),
+                type_=type_,
             )
-            sqla_col = column(identifier, type_=type_)
             return self.database.make_sqla_column_compatible(sqla_col, label)
         if expression := self.expression:
             if template_processor:
                 try:
                     expression = template_processor.process_template(expression)
-                except SupersetSyntaxErrorException as ex:
-                    msg = str(ex)
+                except UndefinedError as ex:
                     raise QueryObjectValidationError(
                         _(
                             "Error in jinja expression in datetime column: %(msg)s",
-                            msg=msg,
+                            msg=str(ex),
+                        )
+                    ) from ex
+                except (
+                    TemplateError,
+                    SupersetSyntaxErrorException,
+                    SupersetTemplateException,
+                ) as ex:
+                    if isinstance(ex, TemplateError):
+                        error_msg = ex.message
+                    elif isinstance(ex, SupersetSyntaxErrorException):
+                        error_msg = str(ex.errors[0].message if ex.errors else ex)
+                    else:  # SupersetTemplateException
+                        error_msg = str(ex)
+                    raise QueryObjectValidationError(
+                        _(
+                            "Error in jinja expression in datetime column: %(msg)s",
+                            msg=error_msg,
                         )
                     ) from ex
                 if expression != self.expression:
@@ -1310,13 +1770,24 @@ class TableColumn(AuditMixinNullable, ImportExportMixin, CertificationMixin, Mod
                         self.table.schema if self.table else None,
                     )
             expression = self._validate_stored_expression(expression)
-            col = literal_column(expression, type_=type_)
-        else:
-            identifier = db_engine_spec.prepare_identifier(
-                cast(str, self.column_name),
-                normalize_columns=bool(getattr(self.table, "normalize_columns", False)),
+            # Parenthesized for the same reason as in ``get_sqla_col``: the
+            # time-range and time-grain filters, the time-grain and epoch
+            # templates and the dataset offset shift all embed the expression.
+            # A single operand (bare column, one function call) is left as is.
+            col = grouped_literal_column(
+                expression,
+                type_=type_,
+                unwrap_atomic=True,
+                engine=self.db_engine_spec.engine,
             )
-            col = column(identifier, type_=type_)
+        else:
+            col = column(
+                db_engine_spec.prepare_identifier(
+                    cast(str, self.column_name),
+                    exact_case=not self.table or self.table.is_virtual,
+                ),
+                type_=type_,
+            )
         if (
             apply_dataset_offset
             and time_grain
@@ -1361,6 +1832,8 @@ class TableColumn(AuditMixinNullable, ImportExportMixin, CertificationMixin, Mod
             "type_generic",
             "verbose_name",
             "warning_markdown",
+            "partition_value_transform",
+            "partition_transform_is_monotonic",
         )
 
         return {s: getattr(self, s) for s in attrs if hasattr(self, s)}
@@ -1431,12 +1904,28 @@ class SqlMetric(AuditMixinNullable, ImportExportMixin, CertificationMixin, Model
         if template_processor:
             try:
                 expression = template_processor.process_template(expression)
-            except SupersetSyntaxErrorException as ex:
-                msg = str(ex)
+            except UndefinedError as ex:
                 raise QueryObjectValidationError(
                     _(
                         "Error in jinja expression in metric expression: %(msg)s",
-                        msg=msg,
+                        msg=str(ex),
+                    )
+                ) from ex
+            except (
+                TemplateError,
+                SupersetSyntaxErrorException,
+                SupersetTemplateException,
+            ) as ex:
+                if isinstance(ex, TemplateError):
+                    error_msg = ex.message
+                elif isinstance(ex, SupersetSyntaxErrorException):
+                    error_msg = str(ex.errors[0].message if ex.errors else ex)
+                else:  # SupersetTemplateException
+                    error_msg = str(ex)
+                raise QueryObjectValidationError(
+                    _(
+                        "Error in jinja expression in metric expression: %(msg)s",
+                        msg=error_msg,
                     )
                 ) from ex
             if expression != self.expression:
@@ -1490,6 +1979,12 @@ class SqlMetric(AuditMixinNullable, ImportExportMixin, CertificationMixin, Model
         )
 
         return {s: getattr(self, s) for s in attrs}
+
+
+# Key in `SqlaTable.extra` set when an owner explicitly clears the default
+# datetime column, so metadata syncs don't pick a new one. Setting a column
+# again removes it.
+MAIN_DTTM_COL_CLEARED_KEY = "main_dttm_col_cleared"
 
 
 class SqlaTable(
@@ -1595,6 +2090,13 @@ class SqlaTable(
     normalize_columns = Column(Boolean, default=False)
     always_filter_main_dttm = Column(Boolean, default=False)
     folders = Column(JSON, nullable=True)
+    # Physical column the engine partitions on. Filters on the effective mapped
+    # column are mirrored onto it so the engine can prune partitions.
+    partition_column = Column(String(250))
+    # Explicit override for the column whose filters are mirrored. NULL means
+    # "follow `main_dttm_col`", so re-pointing the default datetime column moves
+    # the mapping with it.
+    partition_mapped_column = Column(String(250))
 
     baselink = "tablemodelview"
 
@@ -1618,6 +2120,8 @@ class SqlaTable(
         "normalize_columns",
         "always_filter_main_dttm",
         "folders",
+        "partition_column",
+        "partition_mapped_column",
     ]
     update_from_object_fields = [f for f in export_fields if f != "database_id"]
     export_parent = "database"
@@ -1631,6 +2135,14 @@ class SqlaTable(
         "MIN": sa.func.MIN,
         "MAX": sa.func.MAX,
     }
+
+    @property
+    def explorable_capabilities(self) -> ExplorableCapabilities:
+        """Describe operations without changing source-owned access checks."""
+        return sql_capabilities(
+            samples=self.supports_samples,
+            drill_to_detail=self.supports_drill_to_detail,
+        )
 
     def __repr__(self) -> str:  # pylint: disable=invalid-repr-returned
         return self.name
@@ -1833,6 +2345,14 @@ class SqlaTable(
     @property
     def data(self) -> ExplorableData:
         data_ = super().data
+        # Editors gate the "Edit dataset" action in Explore. They are serialized
+        # with the same compact subject shape the dataset REST API exposes
+        # (``editors.id`` / ``editors.label`` / ``editors.type``) so both
+        # payloads can be consumed by the same frontend code.
+        data_["editors"] = [
+            {"id": editor.id, "label": editor.label, "type": editor.type}
+            for editor in self.editors
+        ]
         if self.type == "table":
             data_["granularity_sqla"] = self.granularity_sqla
             data_["time_grain_sqla"] = self.time_grain_sqla
@@ -1845,7 +2365,184 @@ class SqlaTable(
             data_["extra"] = self.extra
             data_["always_filter_main_dttm"] = self.always_filter_main_dttm
             data_["normalize_columns"] = self.normalize_columns
+            data_["partition_column"] = self.partition_column
+            data_["partition_mapped_column"] = self.partition_mapped_column
+            data_["partition_filter_mapping"] = self.partition_filter_mapping_summary
         return data_
+
+    @property
+    def partition_value_transform_default(self) -> str | None:
+        """
+        Transform the dataset editor pre-fills for a temporal mapped column.
+
+        Engine syntax, so it comes from the engine spec rather than the editor:
+        `unix_timestamp(:value)` is Hive-family and does not parse on Postgres,
+        Trino or BigQuery. `None` means offer no pre-fill.
+        """
+        return self.db_engine_spec.partition_value_transform_default
+
+    @property
+    def partition_filter_mapping(self) -> dict[str, Any] | None:
+        """
+        `partition_filter_mapping_summary` under the name its payload uses.
+
+        FAB resolves a `show_columns` entry as an attribute name, and the key
+        Explore's indicator reads is `partition_filter_mapping` -- the dataset
+        editor spreads this endpoint's result straight onto the chart's
+        datasource, so the two names have to be the same one.
+        """
+        return self.partition_filter_mapping_summary
+
+    @property
+    def supports_partition_filter_mapping(self) -> bool:
+        """
+        Whether the editor should offer partition filter mapping for this dataset.
+
+        A structural property of the engine, not of the dataset: mirroring a
+        filter onto a partition column only prunes work on engines whose tables
+        are laid out as partition directories (Hive-family). The editor reads it
+        off the dataset payload so the dropdown never appears on an engine where
+        the concept does not exist.
+        """
+        return self.db_engine_spec.supports_partition_filter_mapping
+
+    @property
+    def partition_filter_mapping_summary(self) -> dict[str, Any] | None:
+        """
+        Self-contained summary of the mapping for the Explore indicator.
+
+        Deliberately not a lookup into `columns`: `data_for_slices` prunes
+        columns no chart references, and the partition column is typically
+        referenced by none of them, so anything reading it out of
+        `datasource.columns` would work in Explore and break on dashboards.
+
+        The indicator has to answer "would *this* filter be mirrored", which the
+        mapped column alone cannot decide -- the query path also gates on the
+        filter's operator, and range operators only mirror under a monotonic
+        transform. So the summary carries the applicability contract rather than
+        just the column names, and `mirrorable_operators` comes from the same
+        helper `PartitionMapping.mirrors` uses; the operator matrix is not
+        restated on the client.
+
+        `active` is the save path's own verdict rather than an approximation of
+        it. A transform that fails validation -- one missing `:value`, one that
+        does not parse -- is saved inactive on purpose, so a cheaper signal here
+        would advertise a mapping that never mirrors a filter. The parse this
+        costs is memoized on `(transform, engine)` in `is_transform_active`, and
+        datasets without a partition column never reach it. The advanced data
+        type bail-out is not part of that verdict, so it is checked here as
+        `resolve_partition_mapping` checks it.
+
+        Gated by `partition_mapping_supported`, the same check
+        `resolve_partition_mapping` makes: with the flag off, or on an engine
+        that does not support partition filter mapping, nothing is mirrored, so
+        reporting an active mapping would have the Explore indicator promise a
+        predicate the query never carries.
+        """
+        if not self.partition_column or not partition_mapping_supported(self):
+            return None
+
+        columns_by_name = {column.column_name: column for column in self.columns}
+        mapped_column_name = self.partition_mapped_column or self.main_dttm_col
+        mapped_column = columns_by_name.get(mapped_column_name or "")
+        transform = mapped_column.partition_value_transform if mapped_column else None
+        partition_column = columns_by_name.get(self.partition_column)
+        safety_refusal = epoch_mapping_refusal(
+            self, mapped_column_name, self.partition_column, transform
+        ) or raw_instant_refusal(
+            self, mapped_column_name, self.partition_column, transform, probe=False
+        )
+        active = bool(
+            not safety_refusal
+            and partition_column is not None
+            and not declares_array_type(partition_column.type)
+            and not contains_jinja(partition_column.expression)
+            and mapped_column is not None
+            and mapped_column_name != self.partition_column
+            and is_transform_active(transform, self.database.backend)
+            and not has_active_advanced_data_type(mapped_column)
+        )
+        is_monotonic = bool(
+            mapped_column is not None and mapped_column.partition_transform_is_monotonic
+        )
+        evaluable = (
+            known_mirror_verdict(
+                MirrorVerdictScope(self, mapped_column_name, self.partition_column),
+                transform,
+            )
+            if active and transform
+            else None
+        )
+        return {
+            "partition_column": self.partition_column,
+            "mapped_column": mapped_column_name,
+            "active": active,
+            "safety_refusal": safety_refusal,
+            # Whether the last chart or preview of this mapping produced a mirror.
+            # `active` is the save path's own verdict and deliberately stays
+            # that -- a parse, which a misspelled function clears happily -- so
+            # a second, weaker claim carries what only the engine can answer.
+            # `None` means nothing has probed yet, which is honest on a cold
+            # cache and is not `False`: reporting a working mapping as broken
+            # until a chart runs trades one wrong claim for another.
+            "evaluable": evaluable,
+            # The transform `evaluable` above is a verdict *about*. The dataset
+            # editor applies a stored refusal only while the expression in the
+            # box still is this one -- without it, reopening a dataset whose
+            # stored transform had failed and then fixing the transform left the
+            # banner reporting the old failure against the new text.
+            "evaluated_transform": transform if active else None,
+            "is_monotonic": is_monotonic,
+            # How much of a value this engine compares on the mapped column, so
+            # the Explore indicator can replay the gates it otherwise cannot
+            # see. On a column compared at day resolution an equality carrying a
+            # time of day is declined, and so is any value the server cannot
+            # read as an instant, whatever its operator; without this the glyph
+            # would promise pruning the query does not do. Through the same
+            # helper the query path uses, for the same reason
+            # `mirrorable_operators` is.
+            "literal_resolution": self._column_literal_resolution(mapped_column).value,
+            # Whether the engine compares the mapped column as a date or
+            # timestamp. There a string the server cannot read as ISO 8601 is
+            # declined at every resolution -- the instant is what is probed, and
+            # it has none -- which `literal_resolution` alone cannot tell the
+            # glyph: a TIMESTAMP and a VARCHAR both compare the full value.
+            "mapped_column_is_temporal": _is_temporal_column(mapped_column),
+            # Which characters this database's driver and engine would not
+            # spell the same way, for the same reason and read by the same
+            # glyph: a filter value carrying one is declined by the query path
+            # (see `partition_mapping.literal_round_trips`), and the glyph has
+            # no way to work that out for itself -- it is a property of the
+            # renderer and lexer pair, not of the value. Reported as the
+            # characters rather than as one flag so an engine that disagrees
+            # about only one of them, as Postgres does about the backslash,
+            # does not cost the other its glyph. Asked through the query path's
+            # own function, at the two characters that can end a literal early.
+            "unmirrorable_value_chars": [
+                character
+                for character in ("'", "\\")
+                if not value_round_trips(self.database, f"a{character}b")
+            ],
+            # What the glyph and the time range control promise, so empty until
+            # the engine has confirmed the mapping. `evaluable` keeps saying
+            # whether it was refused or just not asked yet, but this is the field
+            # every promise reads, and a probe on this path would put a warehouse
+            # round trip on every Explore and dashboard load.
+            "mirrorable_operators": sorted(
+                operator.value
+                for operator in mirrorable_operators(
+                    is_monotonic,
+                    # Through the same helper `resolve_partition_mapping` uses,
+                    # so the glyph cannot advertise an operator the query path
+                    # declines to mirror.
+                    equality_is_safe=equality_mirrors_safely(
+                        mapped_column, self.database.db_engine_spec
+                    ),
+                )
+            )
+            if evaluable is True
+            else [],
+        }
 
     @property
     def extra_dict(self) -> dict[str, Any]:
@@ -1859,11 +2556,11 @@ class SqlaTable(
         template_processor: BaseTemplateProcessor | None = None,
     ) -> TextClause:
         fetch_values_predicate = self.fetch_values_predicate
-        if template_processor:
-            fetch_values_predicate = template_processor.process_template(
-                fetch_values_predicate
-            )
         try:
+            if template_processor:
+                fetch_values_predicate = template_processor.process_template(
+                    fetch_values_predicate
+                )
             # Re-validate the rendered predicate with the same parser policy
             # as stored column and metric expressions before embedding it.
             validate_stored_expression(
@@ -1891,8 +2588,8 @@ class SqlaTable(
                 )
             ) from ex
 
-    def get_template_processor(self, **kwargs: Any) -> BaseTemplateProcessor:
-        return get_template_processor(table=self, database=self.database, **kwargs)
+    def get_template_processor(self, /, **kwargs: Any) -> BaseTemplateProcessor:
+        return get_template_processor(self.database, self, None, **kwargs)
 
     def get_sqla_table(self) -> TableClause:
         # For databases that support cross-catalog queries (like BigQuery),
@@ -1915,7 +2612,19 @@ class SqlaTable(
             return table(quoted_name(full_name, quote=False))
 
         if self.schema:
-            return table(self.table_name, schema=self.schema)
+            if self.database.db_engine_spec.quote_table_includes_schema:
+                return table(self.table_name, schema=self.schema)
+
+            # This engine's `quote_table` doesn't qualify the identifier with the
+            # schema (e.g. MongoDB/PyMongoSQL, which takes the whole FROM reference
+            # as a literal collection name). Build the FROM-clause identifier the
+            # same way `select_star` does for SQL Lab, and rely on
+            # `adjust_engine_params` to select the schema at the connection level.
+            full_table_name = self.database.db_engine_spec.quote_table(
+                Table(self.table_name, self.schema),
+                self.database.get_dialect(),
+            )
+            return table(quoted_name(full_table_name, quote=False))
 
         return table(self.table_name)
 
@@ -1928,7 +2637,7 @@ class SqlaTable(
 
         return super().get_from_clause(template_processor)
 
-    def adhoc_metric_to_sqla(
+    def adhoc_metric_to_sqla(  # noqa: C901
         self,
         metric: AdhocMetric,
         columns_by_name: dict[str, TableColumn],
@@ -1946,7 +2655,10 @@ class SqlaTable(
         :rtype: sqlalchemy.sql.column
         """
         expression_type = metric.get("expressionType")
-        label = utils.get_metric_name(metric, self.verbose_map)
+        try:
+            label = utils.get_metric_name(metric, self.verbose_map)
+        except ValueError as ex:
+            raise QueryObjectValidationError(str(ex)) from ex
 
         if expression_type == utils.AdhocMetricExpressionType.SIMPLE:
             aggregate: Any = metric.get("aggregate")
@@ -1960,8 +2672,7 @@ class SqlaTable(
             else:
                 sqla_column = column(
                     self.db_engine_spec.prepare_identifier(
-                        column_name,
-                        normalize_columns=bool(self.normalize_columns),
+                        column_name, exact_case=self.is_virtual
                     )
                 )
 
@@ -2023,7 +2734,7 @@ class SqlaTable(
             return sql_expression
         try:
             return template_processor.process_template(sql_expression)
-        except SupersetSyntaxErrorException as ex:
+        except (TemplateError, SupersetSyntaxErrorException) as ex:
             raise QueryObjectValidationError(
                 _(
                     "Error in jinja expression in adhoc column: %(msg)s",
@@ -2031,10 +2742,24 @@ class SqlaTable(
                 )
             ) from ex
 
+    def _get_adhoc_column_rls_expression(
+        self,
+        col: AdhocColumn,
+        rendered_sql: str,
+        render: Callable[[str], str | None],
+    ) -> str | None:
+        """Match adhoc execution's metadata lookup and quoted-reference fallback."""
+        if saved_column := self.get_column(rendered_sql.strip()):
+            return render(saved_column.expression) if saved_column.expression else None
+        if col.get("isColumnReference"):
+            # Render the quoted source, never the already-rendered lookup SQL.
+            return render(self.database.quote_identifier(col["sqlExpression"]))
+        return rendered_sql
+
     def _shift_temporal_column_if_needed(
         self,
         sqla_column: ColumnClause,
-        effective_offset_hours: int,
+        effective_offset_hours: float,
     ) -> ColumnClause:
         """Apply a nonzero effective dataset offset to a temporal expression."""
         if not effective_offset_hours:
@@ -2043,6 +2768,54 @@ class SqlaTable(
             sqla_column,
             effective_offset_hours,
         )
+
+    def _probe_adhoc_column(
+        self, sql: str, sql_expression: str
+    ) -> list[ResultSetColumnType]:
+        """
+        Run the zero-row type probe for an adhoc column.
+
+        A database error here is typically a user-authored expression the
+        database rejects (unknown column, or a function this engine doesn't
+        support). Point at the expression instead of surfacing a bare driver
+        error, and flag it as a warning rather than an unexpected error.
+        """
+        try:
+            return get_columns_description(
+                self.database,
+                self.catalog,
+                self.schema or None,
+                sql,
+            )
+        except SupersetGenericDBErrorException as ex:
+            raise SupersetGenericDBErrorException(
+                message=_(
+                    "The custom SQL expression %(expression)s could not be "
+                    "run against this dataset's database: %(error)s. Check "
+                    "that it only uses columns and functions this database "
+                    "supports.",
+                    expression=sql_expression,
+                    error=ex.error.message,
+                ),
+                level=ErrorLevel.WARNING,
+                extra=ex.error.extra,
+            ) from ex
+
+    def _type_probed_adhoc_expression(
+        self, expression: str | None, native_type: str | None
+    ) -> ColumnElement:
+        """
+        Build the column for an adhoc expression whose type came from the probe.
+
+        A probed TIME expression reports a STRING generic type, but engines such
+        as PostgreSQL reject LIKE/ILIKE on it without a string cast. The TIME
+        type is carried on the expression, which is what the filter loop checks
+        for that cast. Other types keep an untyped column.
+        """
+        spec = self.db_engine_spec.get_column_spec(native_type) if native_type else None
+        if spec and isinstance(spec.sqla_type, sa.types.Time):
+            return literal_column(expression, type_=spec.sqla_type)
+        return literal_column(expression)
 
     def adhoc_column_to_sqla(  # pylint: disable=too-many-locals
         self,
@@ -2140,12 +2913,7 @@ class SqlaTable(
                 # SupersetGenericDBErrorException from get_columns_description and
                 # is allowed to propagate unchanged; only a genuine empty result
                 # (the column truly isn't there) is a ColumnNotFoundException.
-                col_desc = get_columns_description(
-                    self.database,
-                    self.catalog,
-                    self.schema or None,
-                    sql,
-                )
+                col_desc = self._probe_adhoc_column(sql, sql_expression)
                 if not col_desc:
                     raise ColumnNotFoundException(message="Column not found")
                 is_dttm = col_desc[0]["is_dttm"]  # type: ignore
@@ -2157,6 +2925,9 @@ class SqlaTable(
                 generic_type = col_desc[0].get("type_generic")
                 probed_type = col_desc[0].get("type")
                 native_type = str(probed_type) if probed_type is not None else None
+                sqla_column = self._type_probed_adhoc_expression(
+                    expression, native_type
+                )
 
         if is_dttm and has_timegrain:
             if (
@@ -2210,28 +2981,6 @@ class SqlaTable(
                 _("Metric '%(metric)s' does not exist", metric=series_limit_metric)
             )
         return ob
-
-    def _get_top_groups(
-        self,
-        df: pd.DataFrame,
-        dimensions: list[str],
-        groupby_exprs: dict[str, Any],
-        columns_by_name: dict[str, TableColumn],
-    ) -> ColumnElement:
-        groups = []
-        for _unused, row in df.iterrows():
-            group = []
-            for dimension in dimensions:
-                value = self._normalize_prequery_result_type(
-                    row,
-                    dimension,
-                    columns_by_name,
-                )
-
-                group.append(groupby_exprs[dimension] == value)
-            groups.append(and_(*group))
-
-        return or_(*groups)
 
     def query(self, query_obj: QueryObjectDict) -> QueryResult:
         """
@@ -2302,6 +3051,7 @@ class SqlaTable(
         old_columns_by_name: dict[str, TableColumn] = {
             col.column_name: col for col in old_columns
         }
+        new_columns = _without_shadowed_nested_fields(new_columns, old_columns_by_name)
         results = MetadataResult(
             removed=[
                 col
@@ -2336,34 +3086,69 @@ class SqlaTable(
                     new_column.expression = expression
             else:
                 new_column = old_column
-                if new_column.type != col["type"]:
+                # Type and physical expression both feed generated SQL, so
+                # either change is schema drift that must invalidate chart
+                # cache keys (see changed_on bump below).
+                if new_column.type != col["type"] or (
+                    (new_column.expression or "") != expression
+                ):
                     results.modified.append(col["column_name"])
                 new_column.type = col["type"]
                 new_column.expression = expression
                 # Set description from comment field if available
                 if col.get("comment"):
                     new_column.description = col["comment"]
-            new_column.groupby = True
-            new_column.filterable = True
+            _default_unset_column_flags(new_column)
             columns.append(new_column)
-            if not any_date_col and new_column.is_temporal:
+            # Never the partition column. It is a technical column -- an epoch
+            # integer, a lowercased region key -- that no analyst filters on,
+            # which makes it a poor default datetime column on its own merits.
+            # It is also the column a mapping points *at*, so choosing it here
+            # resolves the mapping onto itself (`partition_mapped_column or
+            # main_dttm_col`), a state every later write rejects as a blocking
+            # self-mapping -- including a write that changes nothing but the
+            # description.
+            if (
+                not any_date_col
+                and new_column.is_temporal
+                and col["column_name"] != self.partition_column
+            ):
                 any_date_col = col["column_name"]
 
         # Add back calculated (virtual) columns, i.e. those that weren't matched
         # against `new_columns` above and are thus still present in
-        # `old_columns_by_name`. Columns that were matched are already appended to
-        # `columns` in the loop above, and re-adding them here (e.g. via `old_columns`)
-        # would duplicate any synced physical column that also carries a truthy
-        # `expression`, such as Trino's expanded nested `ROW` fields.
-        columns.extend([col for col in old_columns_by_name.values() if col.expression])
+        # `old_columns_by_name`. Nested physical ROW fields also carry an
+        # expression; they are not calculated columns and must not be kept
+        # when the source no longer lists them (delete-orphan then removes
+        # the TableColumn row).
+        leftover_columns = list(old_columns_by_name.values())
+        dropped_physical_columns = any(
+            not _is_calculated_column(col) for col in leftover_columns
+        )
+        columns.extend(col for col in leftover_columns if _is_calculated_column(col))
         self.columns = columns
 
-        if not self.main_dttm_col:
+        # A default the owner cleared stays cleared: NULL alone can't tell
+        # "cleared" from "never set", so the dataset update marks the clear
+        # in `extra`.
+        extra = self.extra_dict
+        if not self.main_dttm_col and not (
+            isinstance(extra, dict) and extra.get(MAIN_DTTM_COL_CLEARED_KEY)
+        ):
             self.main_dttm_col = any_date_col
         self.add_missing_metrics(metrics)
 
         # Apply config supplied mutations.
         current_app.config["SQLA_TABLE_MUTATOR"](self)
+
+        # Child TableColumn rows own the FK, so mutating them (and reassigning
+        # ``self.columns``) does not emit an UPDATE on this tables row.
+        # AuditMixinNullable.changed_on onupdate therefore never fires, and
+        # query_cache_key() keeps serving results computed against the previous
+        # column definitions. Force the same bump DatasetDAO.update() applies
+        # when columns are saved. See #43918.
+        if results.added or results.modified or dropped_physical_columns:
+            self.changed_on = datetime.now()
 
         db.session.merge(self)
         return results
@@ -2439,7 +3224,7 @@ class SqlaTable(
     def default_query(qry: Query) -> Query:
         return qry.filter_by(is_sqllab_view=False)
 
-    def has_extra_cache_key_calls(self, query_obj: QueryObjectDict) -> bool:  # noqa: C901
+    def has_extra_cache_key_calls(self, query_obj: QueryObjectDict) -> bool:
         """
         Detects the presence of calls to `ExtraCache` methods in items in query_obj that
         can be templated. If any are present, the query must be evaluated to extract
@@ -2449,6 +3234,49 @@ class SqlaTable(
 
         :param query_obj: query object to analyze (QueryObjectDict structure expected)
         :return: True if there are call(s) to an `ExtraCache` method, False otherwise
+        """
+        return any(
+            ExtraCache.regex.search(statement)
+            for statement in self.get_templatable_statements(query_obj)
+        )
+
+    def filter_value_order_may_matter(self, query_obj: QueryObjectDict) -> bool:
+        """
+        Whether the rendered SQL of query_obj could depend on the order of a
+        filter's values, e.g. ``{{ filter_values('country')[0] }}``. Only a
+        template can read that order, so this is False when templating is off
+        or when no templatable statement contains a Jinja tag. A custom
+        template processor may use its own syntax, so it is always True there.
+
+        :param query_obj: query object to analyze (QueryObjectDict structure expected)
+        :return: True unless the value order provably cannot reach the SQL
+        """
+        if not is_feature_enabled("ENABLE_TEMPLATE_PROCESSING"):
+            return False
+        processor = get_template_processors().get(
+            self.database.backend, JinjaTemplateProcessor
+        )
+        if processor not in (JinjaTemplateProcessor, *DEFAULT_PROCESSORS.values()):
+            return True
+        return any(
+            _has_jinja_markers(statement)
+            for statement in self.get_templatable_statements(query_obj)
+        )
+
+    def get_templatable_statements(  # noqa: C901
+        self, query_obj: QueryObjectDict
+    ) -> list[str]:
+        """
+        The SQL snippets of query_obj that the template processor renders.
+
+        Both cache-key checks rely on this list being complete:
+        ``has_extra_cache_key_calls`` (per-user macros) and
+        ``filter_value_order_may_matter`` (whether IN values may be keyed in
+        sorted order). Any new templated site must be added here, otherwise
+        two requests that render different SQL can share a cache entry.
+
+        :param query_obj: query object to analyze (QueryObjectDict structure expected)
+        :return: the templatable statements
         """
         templatable_statements: list[str] = []
         if self.sql:
@@ -2460,26 +3288,143 @@ class SqlaTable(
             templatable_statements.append(extras["where"])
         if "having" in extras:
             templatable_statements.append(extras["having"])
-        if columns := query_obj.get("columns"):
-            calculated_columns: dict[str, Any] = {
-                c.column_name: c.expression for c in self.columns if c.expression
-            }
-            for column_ in columns:
-                if utils.is_adhoc_column(column_):
-                    templatable_statements.append(column_["sqlExpression"])
-                elif isinstance(column_, str) and column_ in calculated_columns:
-                    templatable_statements.append(calculated_columns[column_])
-        if metrics := query_obj.get("metrics"):
-            metrics_by_name: dict[str, Any] = {
-                m.metric_name: m.expression for m in self.metrics
-            }
-            for metric in metrics:
-                if utils.is_adhoc_metric(metric) and (
-                    sql := metric.get("sqlExpression")
+        calculated_columns: dict[str, Any] = {
+            c.column_name: c.expression for c in self.columns if c.expression
+        }
+        calculated_columns_by_verbose_name: dict[str, Any] = {
+            c.verbose_name: c.expression
+            for c in self.columns
+            if c.expression and c.verbose_name
+        }
+        metrics_by_name: dict[str, Any] = {
+            m.metric_name: m.expression for m in self.metrics
+        }
+
+        templated_column_lookup: list[str] = []
+
+        def column_expression(column_: Any) -> Any:
+            """The templatable expression behind an adhoc or calculated column."""
+            if utils.is_adhoc_column(column_):
+                # ``adhoc_column_to_sqla`` looks the expression up against the
+                # dataset's columns before treating it as SQL of its own, so an
+                # adhoc column that only names a calculated column renders that
+                # column's expression instead of this string. The frontend
+                # builds that shape for an ``x_axis`` column reference.
+                expression = column_["sqlExpression"] or ""
+                if _has_jinja_markers(expression) or "{#" in expression:
+                    # The lookup runs on the rendered expression, so a template
+                    # can resolve to any calculated column and render its
+                    # expression in place of this string.
+                    templated_column_lookup.append(expression)
+                return calculated_columns.get(expression.strip(), expression)
+            if isinstance(column_, str):
+                return calculated_columns.get(column_)
+            return None
+
+        def metric_expression(metric: Any) -> Any:
+            """The templatable expression behind an adhoc or saved metric."""
+            if utils.is_adhoc_metric(metric):
+                if sql_expression := metric.get("sqlExpression"):
+                    return sql_expression
+                # A SIMPLE adhoc metric has no expression of its own, but
+                # ``adhoc_metric_to_sqla`` wraps its aggregate around the
+                # column's rendered expression, so a macro in a calculated
+                # column reaches the SQL through it.
+                metric_column = metric.get("column") or {}
+                column_name = metric_column.get("column_name")
+                return calculated_columns.get(column_name) if column_name else None
+            if isinstance(metric, str):
+                return metrics_by_name.get(metric)
+            return None
+
+        def filter_expression(flt: Any) -> Any:
+            """The templatable expression a filter's ``col`` resolves to."""
+            col = flt.get("col")
+            if expression := column_expression(col):
+                return expression
+            if isinstance(col, str):
+                # A filter column that is not a column name is resolved against
+                # the columns' verbose names (right-click "Drill to detail by"
+                # passes those) and then against the saved metrics, for a
+                # filter that becomes a HAVING clause.
+                return calculated_columns_by_verbose_name.get(
+                    col
+                ) or metrics_by_name.get(col)
+            return None
+
+        # ``get_sqla_query`` resolves ``groupby`` through the same column lookup
+        # as ``columns``, and prefers it when both are set, so a calculated
+        # column grouped on is rendered exactly like a selected one. In
+        # practice ``QueryObject.to_dict()`` never emits a ``groupby`` key of
+        # its own (``_rename_deprecated_fields`` folds it into ``columns`` at
+        # construction time, and that is the only real caller of this
+        # method), so this is defensive: it only matters for a caller that
+        # builds a ``QueryObjectDict`` directly rather than through
+        # ``QueryObject``.
+        for column_ in [
+            *(query_obj.get("columns") or []),
+            *(query_obj.get("groupby") or []),
+        ]:
+            if expression := column_expression(column_):
+                templatable_statements.append(expression)
+        for metric in query_obj.get("metrics") or []:
+            if expression := metric_expression(metric):
+                templatable_statements.append(expression)
+        # ``get_sqla_query`` renders these through the same template processor as
+        # the columns and metrics above, so a macro in them must trigger the
+        # extraction too, otherwise two users whose rendered SQL differs share a
+        # cache key:
+        #   - an adhoc metric in ``orderby``, or an ``orderby`` entry naming a
+        #     saved metric or calculated column not selected by the query
+        #   - ``series_limit_metric`` (and its legacy ``timeseries_limit_metric``
+        #     alias), via ``_get_series_orderby``
+        #   - a filter whose ``col`` resolves to a calculated column or a saved
+        #     metric
+        #   - the temporal column named by ``granularity``
+        for order_by in query_obj.get("orderby") or []:
+            entry = order_by[0] if isinstance(order_by, (list, tuple)) else order_by
+            if expression := metric_expression(entry) or column_expression(entry):
+                templatable_statements.append(expression)
+        for limit_metric in (
+            query_obj.get("series_limit_metric"),
+            query_obj.get("timeseries_limit_metric"),
+        ):
+            if expression := metric_expression(limit_metric):
+                templatable_statements.append(expression)
+        for flt in query_obj.get("filter") or []:
+            if isinstance(flt, dict) and (expression := filter_expression(flt)):
+                templatable_statements.append(expression)
+        if (raw_granularity := query_obj.get("granularity")) is not None:
+            # The temporal column reaches the select list and the time filter
+            # through ``get_timestamp_expression``, which renders its
+            # expression. ``get_sqla_query`` falls back to ``main_dttm_col``
+            # whenever ``granularity`` is not one of the temporal columns,
+            # which includes an empty string, so the fallback is checked on
+            # that condition rather than on ``granularity``'s truthiness.
+            granularity = (
+                self.main_dttm_col
+                if raw_granularity not in self.dttm_cols
+                else raw_granularity
+            )
+            if granularity:
+                if expression := calculated_columns.get(granularity):
+                    templatable_statements.append(expression)
+                # When the dataset always filters on ``main_dttm_col`` and it
+                # differs from the column ``granularity`` resolved to,
+                # ``get_sqla_query`` adds a second, independent time filter on
+                # ``main_dttm_col``, rendering that column's own expression
+                # regardless of which column was actually named.
+                if (
+                    self.always_filter_main_dttm
+                    and self.main_dttm_col
+                    and self.main_dttm_col in self.dttm_cols
+                    and self.main_dttm_col != granularity
+                    and (expression := calculated_columns.get(self.main_dttm_col))
                 ):
-                    templatable_statements.append(sql)
-                elif isinstance(metric, str) and metric in metrics_by_name:
-                    templatable_statements.append(metrics_by_name[metric])
+                    templatable_statements.append(expression)
+        if templated_column_lookup:
+            templatable_statements += templated_column_lookup
+            templatable_statements += list(calculated_columns.values())
         if self.is_rls_supported:
             templatable_statements += [
                 f.clause for f in security_manager.get_rls_filters(self)
@@ -2489,11 +3434,9 @@ class SqlaTable(
             # macros they contain (e.g. get_guest_user_attribute) must also
             # trigger extra cache key extraction.
             templatable_statements += security_manager.get_guest_rls_filters_str(self)
-        for statement in templatable_statements:
-            if ExtraCache.regex.search(statement):
-                return True
-        return False
+        return templatable_statements
 
+    @reuse_discovered_default_schema()
     def get_extra_cache_keys(self, query_obj: QueryObjectDict) -> list[Hashable]:
         """
         The cache key of a SqlaTable needs to consider any keys added by the parent
@@ -2505,31 +3448,154 @@ class SqlaTable(
         :param query_obj: query object to analyze
         :return: The extra cache keys
         """
-        from superset.utils.rls import collect_rls_predicates_for_sql
-
         extra_cache_keys = super().get_extra_cache_keys(query_obj)
         if self.has_extra_cache_key_calls(query_obj):
             # Filter out keys that aren't parameters to get_sqla_query
             filtered_query_obj = {
                 k: v for k, v in query_obj.items() if k in SQLA_QUERY_KEYS
             }
-            sqla_query = self.get_sqla_query(**cast(Any, filtered_query_obj))
+            # Without the mirrors. This runs *before* the chart cache lookup,
+            # unconditionally, so probing here means a warehouse round trip on
+            # a cache hit -- and on a relative range like "Last 24 hours" the
+            # chart key is deliberately stable while the probe key moves every
+            # second, so the probe misses every time. Skipping it cannot change
+            # the key: the mirrors contribute nothing to `extra_cache_keys`,
+            # which the Jinja template processor collects, and the mapping's own
+            # identity is appended below. A miss falls through to SQL
+            # generation, which probes.
+            # Propagate construction errors without changing the caller's
+            # metadata transaction or looking up a partial macro cache key.
+            sqla_query = self.get_sqla_query(
+                **cast(Any, filtered_query_obj),
+                mirror_partition_filters=False,
+                execute_prequeries=False,
+            )
             extra_cache_keys += sqla_query.extra_cache_keys
 
-        # For virtual datasets, include RLS predicates in the cache key
-        if self.is_virtual and self.sql:
-            default_schema = self.database.get_default_schema(self.catalog)
-            rls_predicates = collect_rls_predicates_for_sql(
-                self.sql,
-                self.database,
-                self.catalog,
-                self.schema or default_schema or "",
-                exclude_dataset_id=self.id,
+        resolve_catalog = cache(self.database.get_default_catalog)
+        resolve_schema = cache(self._get_rls_schema)
+        extra_cache_keys.extend(
+            self.get_inner_rls_cache_key(
+                resolve_catalog=resolve_catalog,
+                resolve_schema=resolve_schema,
+                query_obj=query_obj,
             )
-            # Add each predicate as a separate cache key component
-            extra_cache_keys.extend(rls_predicates)
+        )
+        extra_cache_keys.extend(
+            self._get_query_rls_cache_keys(
+                query_obj,
+                resolve_catalog=resolve_catalog,
+                resolve_schema=resolve_schema,
+            )
+        )
+        # An active partition filter mapping changes the SQL a cached result came
+        # from, so it has to participate in the key or a mapping fix leaves stale
+        # pruned results behind. Only appended when the mapping is actually
+        # active, so keys don't churn for the entire installed base over a
+        # feature nobody has enabled.
+        #
+        # Note `PARTITION_FILTER_MAPPING` must be configured as a static boolean.
+        # `FEATURE_FLAGS` also accepts per-request callables, and a flag that
+        # resolves per user or per tenant would let a flag-off user read a cache
+        # entry written from pruned SQL by a flag-on user.
+        if mapping := resolve_partition_mapping(self):
+            extra_cache_keys.append(
+                (
+                    "partition_filter_mapping",
+                    mapping.partition_column,
+                    mapping.mapped_column,
+                    mapping.value_transform,
+                    mapping.is_monotonic,
+                )
+            )
 
         return list(set(extra_cache_keys))
+
+    def get_rendered_rls_cache_key(self) -> list[str]:
+        """Fingerprint own RLS when templates can depend on viewer context.
+
+        Scan only own RLS with the chart cache's macro detection, including
+        guest-token clauses. Scanning the entire datasource would also load
+        unrelated SQL, columns and metrics before every cache lookup.
+        Compile the filters rather than collecting macro cache keys so even a
+        macro opting out of extra keys cannot hide a different RLS predicate.
+        Static RLS is already represented by ``get_rls_cache_key``.
+        """
+        if not any(
+            ExtraCache.regex.search(clause)
+            for clause in security_manager.get_rls_cache_key(self)
+        ):
+            return []
+        return sorted(
+            str(clause.compile(compile_kwargs={"literal_binds": True}))
+            for clause in self.get_sqla_row_level_filters()
+        )
+
+    def _reads_request_resolved_tables(self, sql: str) -> bool:
+        """Whether ``sql`` reads a table that only a request value names.
+
+        Mirrors ``_authorize_request_resolved_tables``: tables in ``sql`` that
+        the dataset SQL does not declare without request values. True when
+        either side cannot be parsed. Both sides are qualified with the stored
+        catalog and schema only, and the declared side renders with macros
+        stubbed, so no connection is opened before the cache lookup.
+        """
+        raw_sql = self.sql or ""
+        if "{{" not in raw_sql and "{%" not in raw_sql:
+            return False
+        if not any(
+            macro in raw_sql
+            for macro in JinjaTemplateProcessor.REQUEST_CONTROLLABLE_MACROS
+        ):
+            return False
+        catalog, schema = self.catalog, self.schema or None
+        tables = self._parse_qualified_tables(sql, catalog, schema)
+        declared_tables = self._declared_tables(
+            raw_sql, catalog, schema, discovery=True
+        )
+        if tables is None or declared_tables is None:
+            return True
+        return bool(tables - declared_tables)
+
+    def get_inner_rls_cache_key(
+        self,
+        *,
+        resolve_catalog: Callable[[], str | None] | None = None,
+        resolve_schema: Callable[[], RLSSchema] | None = None,
+        query_obj: QueryObjectDict | None = None,
+    ) -> list[str]:
+        """Key caches on table-bound inner RLS, with viewer isolation on failure."""
+        from superset.utils.rls import (
+            _get_cache_identity,
+            collect_rls_predicates_for_sql,
+        )
+
+        if not (self.is_virtual and self.sql):
+            return []
+        sql = self.sql
+        if query_obj is not None:
+            try:
+                sql = self._get_cache_key_template_processor(
+                    query_obj, []
+                ).render_for_discovery(sql.strip("\t\r\n; "))
+            except Exception:  # pylint: disable=broad-except  # noqa: BLE001, S110
+                # Keep the stored SQL; a parse failure keys per viewer.
+                pass
+        if self._reads_request_resolved_tables(sql):
+            # Tables named by a request value are access-checked only when the
+            # query is built, so entries reading them stay in a per-viewer
+            # cache partition.
+            return [f"rls-predicate-parse-failed-for-user-{_get_cache_identity()}"]
+        return collect_rls_predicates_for_sql(
+            sql,
+            self.database,
+            self.catalog,
+            self.schema,
+            exclude_dataset_id=self.id,
+            include_global_guest_rls=False,
+            resolve_catalog=resolve_catalog,
+            resolve_schema=resolve_schema or self._get_rls_schema,
+        )
 
     @property
     def quote_identifier(self) -> Callable[[str], str]:

@@ -18,14 +18,17 @@
 
 from __future__ import annotations
 
+from typing import Any, cast
 from unittest.mock import Mock, patch
 
 import pytest
 from pytest_mock import MockerFixture
+from sqlalchemy.exc import IntegrityError, PendingRollbackError
 
 from superset.commands.report.exceptions import (
     ReportScheduleForbiddenError,
     ReportScheduleInvalidError,
+    ReportScheduleUpdateFailedError,
 )
 from superset.commands.report.update import UpdateReportScheduleCommand
 from superset.errors import ErrorLevel, SupersetError, SupersetErrorType
@@ -52,6 +55,15 @@ def _make_model(
     model.crontab = "0 9 * * *"
     model.last_state = "noop"
     model.editors = []
+    model.recipients = []
+    model.chart_id = None
+    model.dashboard_id = None
+    model.extra_json = None
+    model.report_format = "PNG"
+    model.run_as = None
+    model.run_as_type = None
+    model.run_alert_query_as = None
+    model.run_alert_query_as_type = None
     model.retry_on_failure = False
     model.send_failed_reports = False
     return model
@@ -61,10 +73,6 @@ def _setup_mocks(mocker: MockerFixture, model: Mock) -> None:
     mocker.patch(
         "superset.commands.report.update.ReportScheduleDAO.find_by_id",
         return_value=model,
-    )
-    mocker.patch(
-        "superset.commands.report.update.ReportScheduleDAO.validate_update_uniqueness",
-        return_value=True,
     )
     mocker.patch(
         "superset.commands.report.update.security_manager.raise_for_editorship",
@@ -87,6 +95,7 @@ def _setup_mocks(mocker: MockerFixture, model: Mock) -> None:
         UpdateReportScheduleCommand,
         "validate_alert_query",
     )
+    mocker.patch.object(UpdateReportScheduleCommand, "_validate_executors")
     mocker.patch(
         "superset.commands.report.update.compute_subjects",
     )
@@ -184,6 +193,40 @@ def test_alert_no_database_in_payload_model_has_db_accepted(
     cmd.validate()  # should not raise
 
 
+@pytest.mark.parametrize("feature_enabled", [False, True])
+@pytest.mark.parametrize(
+    ("payload", "should_validate"),
+    [
+        ({"name": "renamed", "sql": "SELECT 1", "database": 5}, False),
+        ({"sql": "SELECT 2", "database": 5}, True),
+        ({"sql": "SELECT 1", "database": 6}, True),
+    ],
+)
+def test_alert_query_validation_requires_a_condition_change(
+    mocker: MockerFixture,
+    feature_enabled: bool,
+    payload: dict[str, Any],
+    should_validate: bool,
+) -> None:
+    """Resubmitted SQL and database do not recheck the editor's data access."""
+    model = _make_model(mocker, model_type=ReportScheduleType.ALERT, database_id=5)
+    model.sql = "SELECT 1"
+    model.database = mocker.Mock()
+    _setup_mocks(mocker, model)
+    mocker.patch(
+        "superset.commands.report.update.is_feature_enabled",
+        return_value=feature_enabled,
+    )
+
+    UpdateReportScheduleCommand(model_id=1, data=payload).validate()
+
+    validate_query = cast(Mock, UpdateReportScheduleCommand.validate_alert_query)
+    if should_validate:
+        validate_query.assert_called_once()
+    else:
+        validate_query.assert_not_called()
+
+
 def test_alert_no_database_anywhere_rejected(mocker: MockerFixture) -> None:
     model = _make_model(mocker, model_type=ReportScheduleType.ALERT, database_id=None)
     _setup_mocks(mocker, model)
@@ -272,6 +315,7 @@ def test_report_to_alert_with_db_accepted(mocker: MockerFixture) -> None:
 # --- Recipient enforcement for chart/dashboard reports ---
 
 _PATCH_GET_USER_EMAIL = "superset.commands.report.update.get_user_email"
+_PATCH_IS_ADMIN = "superset.commands.report.update.security_manager.is_admin"
 
 
 def test_chart_report_update_recipient_overridden_with_owner_email(
@@ -285,6 +329,7 @@ def test_chart_report_update_recipient_overridden_with_owner_email(
         creation_method=ReportCreationMethod.CHARTS,
     )
     _setup_mocks(mocker, model)
+    mocker.patch(_PATCH_IS_ADMIN, return_value=False)
 
     data = {
         "recipients": [
@@ -296,9 +341,9 @@ def test_chart_report_update_recipient_overridden_with_owner_email(
     }
     cmd = UpdateReportScheduleCommand(model_id=1, data=data)
     with patch(_PATCH_GET_USER_EMAIL, return_value="owner@example.com"):
-        cmd.validate()
+        _, properties = cmd._validated_model_and_properties()
 
-    recipients = cmd._properties["recipients"]
+    recipients = properties["recipients"]
     assert len(recipients) == 1
     assert recipients[0]["recipient_config_json"]["target"] == "owner@example.com"
 
@@ -314,6 +359,7 @@ def test_dashboard_report_update_recipient_overridden_with_owner_email(
         creation_method=ReportCreationMethod.DASHBOARDS,
     )
     _setup_mocks(mocker, model)
+    mocker.patch(_PATCH_IS_ADMIN, return_value=False)
 
     data = {
         "recipients": [
@@ -325,11 +371,46 @@ def test_dashboard_report_update_recipient_overridden_with_owner_email(
     }
     cmd = UpdateReportScheduleCommand(model_id=1, data=data)
     with patch(_PATCH_GET_USER_EMAIL, return_value="owner@example.com"):
-        cmd.validate()
+        _, properties = cmd._validated_model_and_properties()
 
-    recipients = cmd._properties["recipients"]
+    recipients = properties["recipients"]
     assert len(recipients) == 1
     assert recipients[0]["recipient_config_json"]["target"] == "owner@example.com"
+
+
+@pytest.mark.parametrize(
+    "creation_method",
+    [ReportCreationMethod.CHARTS, ReportCreationMethod.DASHBOARDS],
+)
+def test_chart_dashboard_report_update_recipients_kept_for_admin(
+    mocker: MockerFixture,
+    creation_method: ReportCreationMethod,
+) -> None:
+    """Admins editing a chart/dashboard report keep the recipients they set."""
+    model = _make_model(
+        mocker,
+        model_type=ReportScheduleType.REPORT,
+        database_id=None,
+        creation_method=creation_method,
+    )
+    _setup_mocks(mocker, model)
+    mocker.patch(_PATCH_IS_ADMIN, return_value=True)
+
+    recipients = [
+        {
+            "type": "Email",
+            "recipient_config_json": {"target": "owner@example.com"},
+        },
+        {
+            "type": "Email",
+            "recipient_config_json": {"target": "team@example.com"},
+        },
+    ]
+    cmd = UpdateReportScheduleCommand(model_id=1, data={"recipients": recipients})
+    with patch(_PATCH_GET_USER_EMAIL, return_value="admin@example.com"):
+        _, properties = cmd._validated_model_and_properties()
+
+    assert properties["recipients"] == recipients
 
 
 def test_alerts_reports_update_recipient_not_overridden(
@@ -352,10 +433,10 @@ def test_alerts_reports_update_recipient_not_overridden(
         model_id=1, data={"recipients": [original_recipient]}
     )
     with patch(_PATCH_GET_USER_EMAIL, return_value="owner@example.com"):
-        cmd.validate()
+        _, properties = cmd._validated_model_and_properties()
 
     assert (
-        cmd._properties["recipients"][0]["recipient_config_json"]["target"]
+        properties["recipients"][0]["recipient_config_json"]["target"]
         == "team@example.com"
     )
 
@@ -374,9 +455,9 @@ def test_chart_report_update_no_recipients_in_payload_unchanged(
 
     cmd = UpdateReportScheduleCommand(model_id=1, data={"name": "new name"})
     with patch(_PATCH_GET_USER_EMAIL, return_value="owner@example.com"):
-        cmd.validate()
+        _, properties = cmd._validated_model_and_properties()
 
-    assert "recipients" not in cmd._properties
+    assert "recipients" not in properties
 
 
 def test_chart_report_update_no_user_email_raises(mocker: MockerFixture) -> None:
@@ -388,6 +469,7 @@ def test_chart_report_update_no_user_email_raises(mocker: MockerFixture) -> None
         creation_method=ReportCreationMethod.CHARTS,
     )
     _setup_mocks(mocker, model)
+    mocker.patch(_PATCH_IS_ADMIN, return_value=False)
 
     cmd = UpdateReportScheduleCommand(
         model_id=1,
@@ -415,8 +497,8 @@ def test_deactivation_resets_working_state_to_noop(mocker: MockerFixture) -> Non
     _setup_mocks(mocker, model)
 
     cmd = UpdateReportScheduleCommand(model_id=1, data={"active": False})
-    cmd.validate()
-    assert cmd._properties["last_state"] == ReportState.NOOP
+    _, properties = cmd._validated_model_and_properties()
+    assert properties["last_state"] == ReportState.NOOP
 
 
 def test_deactivation_from_non_working_does_not_reset(mocker: MockerFixture) -> None:
@@ -426,8 +508,8 @@ def test_deactivation_from_non_working_does_not_reset(mocker: MockerFixture) -> 
     _setup_mocks(mocker, model)
 
     cmd = UpdateReportScheduleCommand(model_id=1, data={"active": False})
-    cmd.validate()
-    assert "last_state" not in cmd._properties
+    _, properties = cmd._validated_model_and_properties()
+    assert "last_state" not in properties
 
 
 # --- Editorship check ---
@@ -516,17 +598,15 @@ def test_alert_with_nonexistent_database_rejected(mocker: MockerFixture) -> None
 _PATCH_RETRY_FLAG = "superset.commands.report.update.is_feature_enabled"
 
 
-def test_update_rejects_retry_on_alert(mocker: MockerFixture) -> None:
-    """Enabling retries on an alert schedule is rejected."""
+def test_update_accepts_retry_on_alert(mocker: MockerFixture) -> None:
+    """Alerts opt into the same bounded retry configuration as reports."""
     model = _make_model(mocker, model_type=ReportScheduleType.ALERT, database_id=5)
     _setup_mocks(mocker, model)
     mocker.patch(_PATCH_RETRY_FLAG, return_value=True)
 
     cmd = UpdateReportScheduleCommand(model_id=1, data={"retry_on_failure": True})
-    with pytest.raises(ReportScheduleInvalidError) as exc_info:
-        cmd.validate()
-    messages = _get_validation_messages(exc_info)
-    assert "retry_on_failure" in messages
+    _, properties = cmd._validated_model_and_properties()
+    assert properties["retry_on_failure"] is True
 
 
 def test_update_rejects_send_failed_without_retry(mocker: MockerFixture) -> None:
@@ -552,3 +632,87 @@ def test_update_accepts_retry_on_report(mocker: MockerFixture) -> None:
         model_id=1, data={"retry_on_failure": True, "retry_max_attempts": 5}
     )
     cmd.validate()  # should not raise
+
+
+def test_run_translates_concurrent_duplicate_name_to_validation_error(
+    mocker: MockerFixture,
+) -> None:
+    """A duplicate name/type that hits the database unique constraint at flush
+    time becomes the same name validation error as the old pre-check."""
+    model = _make_model(mocker, model_type=ReportScheduleType.ALERT, database_id=5)
+    command = UpdateReportScheduleCommand(model_id=1, data={"name": "dup"})
+    command._model = model
+    mocker.patch.object(
+        command,
+        "_validated_model_and_properties",
+        return_value=(model, command._properties),
+    )
+    mocker.patch("superset.commands.report.update.ReportScheduleDAO.update")
+    flushed = False
+
+    def failing_flush() -> None:
+        nonlocal flushed
+        flushed = True
+        raise IntegrityError("stmt", {}, Exception("duplicate name"))
+
+    def model_type() -> ReportScheduleType:
+        # A failed flush expires the model; touching it afterwards raises.
+        if flushed:
+            raise PendingRollbackError("expired after failed flush")
+        return ReportScheduleType.ALERT
+
+    type(model).type = mocker.PropertyMock(side_effect=model_type)
+    mocker.patch(
+        "superset.commands.report.update.db.session.flush", side_effect=failing_flush
+    )
+    recheck = mocker.patch(
+        "superset.commands.report.update.ReportScheduleDAO.validate_update_uniqueness",
+        return_value=False,
+    )
+    rollback = mocker.patch("superset.db.session.rollback")
+    calls = mocker.Mock()
+    calls.attach_mock(rollback, "rollback")
+    calls.attach_mock(recheck, "recheck")
+
+    # Run through the @transaction wrapper: the API only maps
+    # ReportScheduleInvalidError to a 422, so the error must leave run() as one.
+    with pytest.raises(ReportScheduleInvalidError) as exc:
+        command.run()
+
+    errors = cast(dict[str, list[Any]], exc.value.normalized_messages())
+    assert [str(message) for message in errors["name"]] == [
+        'An alert named "dup" already exists'
+    ]
+    # The failed session is rolled back before it is queried again.
+    assert calls.mock_calls[:2] == [
+        mocker.call.rollback(),
+        mocker.call.recheck("dup", ReportScheduleType.ALERT, expect_id=1),
+    ]
+
+
+def test_run_reraises_integrity_error_that_is_not_a_duplicate_name(
+    mocker: MockerFixture,
+) -> None:
+    """A constraint failure unrelated to name/type must not be reported as a
+    duplicate name."""
+    model = _make_model(mocker, model_type=ReportScheduleType.ALERT, database_id=5)
+    command = UpdateReportScheduleCommand(model_id=1, data={"name": "unique"})
+    command._model = model
+    mocker.patch.object(
+        command,
+        "_validated_model_and_properties",
+        return_value=(model, command._properties),
+    )
+    mocker.patch("superset.commands.report.update.ReportScheduleDAO.update")
+    mocker.patch(
+        "superset.commands.report.update.db.session.flush",
+        side_effect=IntegrityError("stmt", {}, Exception("other constraint")),
+    )
+    mocker.patch(
+        "superset.commands.report.update.ReportScheduleDAO.validate_update_uniqueness",
+        return_value=True,
+    )
+    mocker.patch("superset.db.session.rollback")
+
+    with pytest.raises(ReportScheduleUpdateFailedError):
+        command.run()

@@ -17,6 +17,8 @@
  * under the License.
  */
 import type { EChartsCoreOption } from 'echarts/core';
+import { supersetTheme } from '@apache-superset/core/theme';
+import { AntdThemeProvider } from '@superset-ui/core/components';
 import { render, waitFor } from '../../../../spec/helpers/testing-library';
 import Echart, {
   ECHARTS_HOST_CLASS,
@@ -24,6 +26,7 @@ import Echart, {
   isReportScreenshotMode,
 } from './Echart';
 import type { EchartsProps } from '../types';
+import { ChartLegendNamesContext } from './ChartLegendNamesContext';
 
 type Handler = (params: unknown) => void;
 type Listener = {
@@ -36,6 +39,7 @@ const listeners: Record<string, Listener[]> = {};
 const mockChart = {
   dispatchAction: jest.fn(),
   dispose: jest.fn(),
+  isDisposed: jest.fn(() => false),
   getOption: jest.fn(() => ({})),
   getZr: jest.fn(() => ({
     off: jest.fn(),
@@ -73,6 +77,7 @@ jest.mock('echarts/core', () => ({
 jest.mock('echarts/charts', () => ({
   BarChart: 'BarChart',
   BoxplotChart: 'BoxplotChart',
+  CandlestickChart: 'CandlestickChart',
   CustomChart: 'CustomChart',
   FunnelChart: 'FunnelChart',
   GaugeChart: 'GaugeChart',
@@ -96,6 +101,7 @@ jest.mock('echarts/components', () => ({
   LegendComponent: 'LegendComponent',
   MarkAreaComponent: 'MarkAreaComponent',
   MarkLineComponent: 'MarkLineComponent',
+  MarkPointComponent: 'MarkPointComponent',
   TitleComponent: 'TitleComponent',
   ToolboxComponent: 'ToolboxComponent',
   TooltipComponent: 'TooltipComponent',
@@ -157,6 +163,83 @@ beforeEach(() => {
       value.mockClear();
     }
   });
+});
+
+test('reports distinct legend names even when the native legend is hidden', () => {
+  const reportLegendNames = jest.fn();
+
+  render(
+    <ChartLegendNamesContext.Provider value={reportLegendNames}>
+      {renderEchart({
+        echartOptions: {
+          legend: { show: false, data: ['West', { name: 'East' }, 'West'] },
+        },
+      })}
+    </ChartLegendNamesContext.Provider>,
+    { useRedux: true, initialState },
+  );
+
+  expect(reportLegendNames).toHaveBeenLastCalledWith(['West', 'East']);
+});
+
+test('restores chart graphics after each options update and cleans up on unmount', async () => {
+  const cleanup = jest.fn();
+  const onOptionsApplied = jest.fn(() => cleanup);
+  const { rerender, unmount } = render(renderEchart({ onOptionsApplied }), {
+    initialState,
+    useRedux: true,
+  });
+  await waitFor(() => expect(onOptionsApplied).toHaveBeenCalledTimes(1));
+  expect(mockChart.setOption.mock.invocationCallOrder[0]).toBeLessThan(
+    onOptionsApplied.mock.invocationCallOrder[0],
+  );
+  rerender(renderEchart({ onOptionsApplied, echartOptions: { xAxis: {} } }));
+  expect(cleanup).toHaveBeenCalledTimes(1);
+  expect(onOptionsApplied).toHaveBeenCalledTimes(2);
+  unmount();
+  expect(cleanup).toHaveBeenCalledTimes(2);
+});
+
+test('removes the Plain legend rendered handler when switching to Scroll and back', async () => {
+  const rendered = jest.fn();
+  const plain = () => renderEchart({ eventHandlers: { rendered } });
+  const { rerender, unmount } = render(plain(), {
+    initialState,
+    useRedux: true,
+  });
+  await waitFor(() =>
+    expect(mockChart.on).toHaveBeenCalledWith('rendered', rendered),
+  );
+
+  rerender(renderEchart({ eventHandlers: {} }));
+  trigger('rendered');
+  expect(rendered).not.toHaveBeenCalled();
+
+  rerender(plain());
+  trigger('rendered');
+  expect(rendered).toHaveBeenCalledTimes(1);
+  expect(mockChart.dispose).not.toHaveBeenCalled();
+
+  mockChart.off.mockClear();
+  unmount();
+  expect(mockChart.off).toHaveBeenCalledWith('rendered', rendered);
+  expect(mockChart.off.mock.invocationCallOrder[0]).toBeLessThan(
+    mockChart.dispose.mock.invocationCallOrder[0],
+  );
+});
+
+test('skips listener cleanup if the chart was already disposed', async () => {
+  const rendered = jest.fn();
+  const { unmount } = render(renderEchart({ eventHandlers: { rendered } }), {
+    initialState,
+    useRedux: true,
+  });
+  await waitFor(() =>
+    expect(mockChart.on).toHaveBeenCalledWith('rendered', rendered),
+  );
+  mockChart.isDisposed.mockReturnValueOnce(true);
+  unmount();
+  expect(mockChart.off).not.toHaveBeenCalled();
 });
 
 test('replaces stale query event handlers without clearing regular event handlers', async () => {
@@ -241,7 +324,8 @@ test('replaces stale query event handlers without clearing regular event handler
 });
 
 test.each([
-  // Report/thumbnail screenshots render in standalone "true" (charts) or 3 (reports)
+  // Report/thumbnail captures use standalone=3; "true" is the legacy capture
+  // value and stays supported for links created before numeric modes existed
   ['true', true],
   ['3', true],
   // Live embeds use 1/2 and must keep animation
@@ -303,4 +387,83 @@ test('marks the host painted only on the ECharts `finished` event', async () => 
   // Simulate ECharts completing its draw -> the host is flagged painted.
   trigger('finished');
   expect(host).toHaveClass(ECHARTS_RENDER_FINISHED_CLASS);
+});
+
+test('draws axis and split lines with 3:1 non-text contrast', async () => {
+  render(
+    renderEchart({
+      echartOptions: {
+        xAxis: { type: 'category' },
+        yAxis: { type: 'value' },
+        series: [],
+      } as EChartsCoreOption,
+    }),
+    { initialState, useRedux: true },
+  );
+
+  await waitFor(() => expect(mockChart.setOption).toHaveBeenCalled());
+
+  const lastOptions = mockChart.setOption.mock.calls.at(-1)?.[0];
+  ['xAxis', 'yAxis'].forEach(axis => {
+    expect(lastOptions[axis].axisLine.lineStyle.color).toBe(
+      supersetTheme.colorTextTertiary,
+    );
+    expect(lastOptions[axis].splitLine.lineStyle.color).toBe(
+      supersetTheme.colorTextTertiary,
+    );
+  });
+});
+
+test("keeps a theme's own colorSplit on axis and split lines", async () => {
+  render(
+    <AntdThemeProvider theme={{ token: { colorSplit: '#ff0000' } }}>
+      {renderEchart({
+        echartOptions: {
+          xAxis: { type: 'category' },
+          yAxis: { type: 'value' },
+          series: [],
+        } as EChartsCoreOption,
+      })}
+    </AntdThemeProvider>,
+    { initialState, useRedux: true },
+  );
+
+  await waitFor(() => expect(mockChart.setOption).toHaveBeenCalled());
+
+  const lastOptions = mockChart.setOption.mock.calls.at(-1)?.[0];
+  ['xAxis', 'yAxis'].forEach(axis => {
+    expect(lastOptions[axis].axisLine.lineStyle.color).toBe('#ff0000');
+    expect(lastOptions[axis].splitLine.lineStyle.color).toBe('#ff0000');
+  });
+});
+
+test('applies axis contrast defaults to each entry of array-shaped axes', async () => {
+  render(
+    renderEchart({
+      echartOptions: {
+        xAxis: { type: 'category' },
+        yAxis: [
+          { type: 'value' },
+          { type: 'value', axisLine: { lineStyle: { color: '#00ff00' } } },
+        ],
+        series: [],
+      } as EChartsCoreOption,
+    }),
+    { initialState, useRedux: true },
+  );
+
+  await waitFor(() => expect(mockChart.setOption).toHaveBeenCalled());
+
+  const lastOptions = mockChart.setOption.mock.calls.at(-1)?.[0];
+  const { yAxis } = lastOptions;
+  expect(yAxis).toHaveLength(2);
+  expect(yAxis[0].axisLine.lineStyle.color).toBe(
+    supersetTheme.colorTextTertiary,
+  );
+  expect(yAxis[1].axisLine.lineStyle.color).toBe('#00ff00');
+  yAxis.forEach((axis: any) => {
+    expect(axis.splitLine.lineStyle.color).toBe(
+      supersetTheme.colorTextTertiary,
+    );
+  });
 });

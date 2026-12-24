@@ -15,6 +15,20 @@
 # specific language governing permissions and limitations
 # under the License.
 
+import struct
+from io import BytesIO
+from typing import Any
+from zipfile import is_zipfile, ZIP_DEFLATED, ZipFile
+
+import pytest
+from pytest_mock import MockerFixture
+
+from superset import security_manager
+from superset.commands.exceptions import CommandException
+from superset.commands.theme.exceptions import (
+    SystemThemeInUseError,
+    ThemeDeleteFailedError,
+)
 from superset.themes.api import ThemeRestApi
 from superset.themes.schemas import ThemePostSchema, ThemePutSchema
 from superset.utils import json
@@ -56,6 +70,9 @@ class TestThemeRestApi:
             "created_by.first_name",
             "created_by.id",
             "created_by.last_name",
+            "editors.id",
+            "editors.label",
+            "editors.type",
             "json_data",
             "id",
             "is_system",
@@ -78,6 +95,9 @@ class TestThemeRestApi:
             "created_by.first_name",
             "created_by.id",
             "created_by.last_name",
+            "editors.id",
+            "editors.label",
+            "editors.type",
             "json_data",
             "id",
             "is_system",
@@ -160,3 +180,99 @@ class TestThemeRestApi:
         )
 
         assert json.loads(result["json_data"])["token"]["brandSpinnerUrl"] == ""
+
+
+def test_import_theme_corrupt_member(
+    client: Any,
+    full_api_access: None,
+) -> None:
+    """
+    A ZIP whose member has a corrupt deflate stream passes ``is_zipfile`` and
+    opens fine, but fails when the member is read; the endpoint must return a
+    422 instead of a 500.
+    """
+    buf = BytesIO()
+    with ZipFile(buf, "w", compression=ZIP_DEFLATED) as bundle:
+        bundle.writestr("bundle/themes/theme.yaml", "theme_name: test\n" * 20)
+    data = bytearray(buf.getvalue())
+    name_length, extra_length = struct.unpack("<HH", data[26:30])
+    # 0xFF starts a deflate block with the reserved (invalid) block type
+    data[30 + name_length + extra_length] = 0xFF
+    assert is_zipfile(BytesIO(bytes(data)))
+
+    response = client.post(
+        "/api/v1/theme/import/",
+        data={"formData": (BytesIO(bytes(data)), "corrupt.zip")},
+        content_type="multipart/form-data",
+    )
+
+    assert response.status_code == 422
+    assert response.json["errors"][0]["message"] == "Invalid or corrupted ZIP file"
+
+
+@pytest.mark.parametrize(
+    "exception",
+    [SystemThemeInUseError(), ThemeDeleteFailedError()],
+)
+def test_delete_theme_returns_curated_message(
+    client: Any,
+    full_api_access: None,
+    mocker: MockerFixture,
+    exception: CommandException,
+) -> None:
+    """
+    Theme delete errors carry fixed, translated messages, which are returned
+    to the client as-is.
+    """
+    mocker.patch(
+        "superset.themes.api.DeleteThemeCommand.run",
+        side_effect=exception,
+    )
+
+    response = client.delete("/api/v1/theme/1")
+
+    assert response.status_code == 422
+    assert response.json["message"] == exception.message
+
+
+@pytest.mark.parametrize(
+    "method, url, command",
+    [
+        ("put", "/api/v1/theme/1/set_system_default", "SetSystemDefaultThemeCommand"),
+        ("put", "/api/v1/theme/1/set_system_dark", "SetSystemDarkThemeCommand"),
+        (
+            "delete",
+            "/api/v1/theme/unset_system_default",
+            "ClearSystemDefaultThemeCommand",
+        ),
+        ("delete", "/api/v1/theme/unset_system_dark", "ClearSystemDarkThemeCommand"),
+    ],
+)
+def test_system_theme_unexpected_error_is_logged_not_returned(
+    client: Any,
+    full_api_access: None,
+    mocker: MockerFixture,
+    method: str,
+    url: str,
+    command: str,
+) -> None:
+    """
+    Unexpected errors in the system theme endpoints are logged server-side and
+    the client gets a generic message instead of the raw exception text.
+    """
+    mocker.patch.object(security_manager, "is_admin", return_value=True)
+    mocker.patch.dict(
+        client.application.config, {"ENABLE_UI_THEME_ADMINISTRATION": True}
+    )
+    mocker.patch(
+        f"superset.themes.api.{command}.run",
+        side_effect=Exception("/internal/path secret detail"),
+    )
+    logger = mocker.patch("superset.themes.api.logger")
+
+    response = getattr(client, method)(url)
+
+    assert response.status_code == 422
+    assert response.json["message"] == "An error occurred while processing the request."
+    assert "secret" not in response.get_data(as_text=True)
+    logger.exception.assert_called_once()

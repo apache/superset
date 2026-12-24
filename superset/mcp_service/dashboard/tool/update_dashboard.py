@@ -30,17 +30,28 @@ from fastmcp import Context
 from sqlalchemy.exc import SQLAlchemyError
 from superset_core.mcp.decorators import tool, ToolAnnotations
 
-from superset.commands.dashboard.exceptions import DashboardNotFoundError
+from superset.commands.dashboard.exceptions import (
+    DashboardAccessDeniedError,
+    DashboardNotFoundError,
+)
 from superset.exceptions import SupersetSecurityException
 from superset.extensions import db, event_logger
-from superset.mcp_service.dashboard.layout_validation import validate_dashboard_layout
+from superset.mcp_service.dashboard.layout_validation import (
+    rebuild_parent_chains,
+    validate_dashboard_layout,
+)
 from superset.mcp_service.dashboard.schemas import (
     dashboard_serializer,
     DashboardError,
     UpdateDashboardRequest,
     UpdateDashboardResponse,
 )
+from superset.mcp_service.dashboard.tool.governance_utils import (
+    managed_dashboard_refusal,
+    time_range_limits_error,
+)
 from superset.mcp_service.utils.url_utils import get_superset_base_url
+from superset.time_range_limits.telemetry import limit_path
 from superset.utils import json
 
 logger = logging.getLogger(__name__)
@@ -78,6 +89,11 @@ def _find_and_authorize_dashboard(
         return None, DashboardError(
             error=f"Dashboard not found: {identifier!r}",
             error_type="DashboardNotFound",
+        )
+    except DashboardAccessDeniedError:
+        return None, UpdateDashboardResponse(
+            permission_denied=True,
+            error=f"You don't have access to dashboard {identifier!r}.",
         )
     except SQLAlchemyError:
         # ``str(exc)`` on SQLAlchemyError frequently contains table/column/
@@ -194,11 +210,21 @@ def _apply_field_updates(dashboard: Any, request: UpdateDashboardRequest) -> lis
         changed.append("published")
 
     if request.position_json is not None:
-        dashboard.position_json = json.dumps(request.position_json)
+        # A caller-supplied replacement layout may carry only an immediate
+        # parent (or omit `parents` altogether); rebuild the full ancestor
+        # chains so filter-scope derivation sees the same tree the frontend
+        # would after hydration. See
+        # superset.dashboards.filter_scope.get_chart_ids_in_scope.
+        dashboard.position_json = json.dumps(
+            rebuild_parent_chains(request.position_json)
+        )
         changed.append("position_json")
 
     metadata_overrides: dict[str, Any] = _collect_metadata_overrides(request)
     if metadata_overrides:
+        from superset.daos.dashboard import DashboardDAO
+
+        DashboardDAO.lock_metadata(dashboard)
         dashboard.json_metadata = _merge_json_metadata(dashboard, metadata_overrides)
         changed.append("json_metadata")
 
@@ -216,6 +242,22 @@ def _apply_field_updates(dashboard: Any, request: UpdateDashboardRequest) -> lis
         changed.append("tags")
 
     return changed
+
+
+def _validate_metadata_overrides(
+    dashboard: Any, request: UpdateDashboardRequest
+) -> DashboardError | None:
+    """Conflicting metadata keys, and time range limits a REST update refuses."""
+    try:
+        metadata_overrides = _collect_metadata_overrides(request)
+    except ValueError as ex:
+        return DashboardError(error=str(ex), error_type="InvalidRequest")
+    if limits_error := time_range_limits_error(
+        metadata_overrides, dashboard.json_metadata
+    ):
+        error_type, message = limits_error
+        return DashboardError(error=message, error_type=error_type)
+    return None
 
 
 def _validate_update_request(
@@ -261,10 +303,8 @@ def _validate_update_request(
                 error_type="InvalidCSS",
             )
 
-    try:
-        _collect_metadata_overrides(request)
-    except ValueError as ex:
-        return DashboardError(error=str(ex), error_type="InvalidRequest")
+    if metadata_error := _validate_metadata_overrides(dashboard, request):
+        return metadata_error
 
     if request.tags is not None:
         try:
@@ -295,10 +335,14 @@ def _validate_update_request(
         openWorldHint=False,
     ),
 )
+@limit_path("mcp")
 async def update_dashboard(
     request: UpdateDashboardRequest, ctx: Context
 ) -> UpdateDashboardResponse | DashboardError:
     """Patch an existing dashboard's layout, theme, styling, or metadata.
+
+    Externally managed dashboards refuse mutations with
+    ``managed_externally=True``; do not retry or request more permissions.
 
     Companion to ``generate_dashboard`` for incremental metadata and styling
     edits. An LLM can:
@@ -333,6 +377,10 @@ async def update_dashboard(
     dashboard, auth_error = _find_and_authorize_dashboard(request.identifier)
     if auth_error is not None:
         return auth_error
+
+    refusal: str | None = managed_dashboard_refusal(dashboard)
+    if refusal is not None:
+        return UpdateDashboardResponse(managed_externally=True, error=refusal)
 
     validation_error: DashboardError | None = _validate_update_request(
         dashboard, request

@@ -20,10 +20,10 @@ import logging
 from datetime import datetime
 from typing import Any, Dict, List
 
-import dateutil.parser
 from sqlalchemy import or_, select
-from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.exc import NoSuchTableError, SQLAlchemyError
 from sqlalchemy.orm import joinedload, Query
+from sqlalchemy.sql.elements import ColumnElement
 
 from superset.connectors.sqla.models import (
     RLSFilterTables,
@@ -32,22 +32,63 @@ from superset.connectors.sqla.models import (
     SqlMetric,
     TableColumn,
 )
+from superset.connectors.sqla.partition_mapping import (
+    drop_unmapped_value_transforms,
+    FEATURE_FLAG as PARTITION_FILTER_MAPPING_FLAG,
+    follow_partition_column_renames,
+)
 from superset.daos.base import BaseDAO, ColumnOperator, ColumnOperatorEnum
-from superset.extensions import db
+from superset.dashboards.dataset_references import (
+    dashboard_dataset_ids,
+    parse_dashboard_metadata,
+)
+from superset.extensions import db, feature_flag_manager
 from superset.models.core import Database
 from superset.models.dashboard import Dashboard
 from superset.models.slice import Slice
 from superset.sql.parse import SQLScript, Table
+from superset.utils.class_utils import _Unset
 from superset.utils.core import DatasourceType
+from superset.utils.dates import is_valid_python_date_format
 from superset.views.base import DatasourceFilter
 
 logger = logging.getLogger(__name__)
+
+#: Attributes whose presence in an update can change which column the partition
+#: mapping mirrors -- and therefore which column is allowed to hold a transform.
+#: A request touching none of these cannot invalidate the one-transform
+#: invariant, so there is nothing for `clear_unmapped_partition_transforms` to
+#: enforce and clearing would be pure loss.
+PARTITION_MAPPING_ATTRIBUTES = frozenset(
+    {
+        "columns",
+        "main_dttm_col",
+        "partition_column",
+        "partition_mapped_column",
+    }
+)
 
 # Custom filterable fields for datasets (not direct model columns)
 DATASET_CUSTOM_FIELDS: dict[str, list[str]] = {
     "database_name": ["eq", "like", "ilike"],
     "editor": ["eq", "in"],
+    "certified": ["eq"],
 }
+
+
+def _certified_clause(c: ColumnOperator) -> ColumnElement[bool]:
+    """Predicate for the boolean certification flag.
+
+    Shares ``dataset_certified_clause`` with the REST dataset list so the two
+    surfaces cannot disagree on what "certified" means.
+    """
+    from superset.datasets.filters import dataset_certified_clause
+
+    if c.opr != "eq":
+        raise ValueError(f"certified only supports 'eq'; got '{c.opr}'")
+    if not isinstance(c.value, bool):
+        raise ValueError("certified requires a boolean value")
+    return dataset_certified_clause(c.value)
 
 
 class DatasetDAO(BaseDAO[SqlaTable]):
@@ -126,6 +167,8 @@ class DatasetDAO(BaseDAO[SqlaTable]):
                         SqlaTable.id.in_(editor_subq),  # type: ignore[attr-defined,unused-ignore]
                     )
                 )
+            elif c.col == "certified":
+                query = query.filter(_certified_clause(c))
             else:
                 remaining_operators.append(c)
 
@@ -148,20 +191,15 @@ class DatasetDAO(BaseDAO[SqlaTable]):
     @staticmethod
     def get_related_objects_for_datasets(dataset_ids: list[int]) -> dict[str, Any]:
         """
-        Return the charts built on any of the datasets and the dashboards those
-        charts appear on. Each chart and dashboard is listed once even if it
-        depends on several of the datasets.
+        Return the charts built on any of the datasets and the dashboards that
+        depend on them, either through those charts or through a native filter
+        or display control targeting one of the datasets. Each chart and
+        dashboard is listed once even if it depends on several of the datasets
+        or in several ways.
         """
         if not dataset_ids:
             return {"charts": [], "dashboards": []}
-        charts = (
-            db.session.query(Slice)
-            .filter(
-                Slice.datasource_id.in_(dataset_ids),
-                Slice.datasource_type == DatasourceType.TABLE,
-            )
-            .all()
-        )
+        charts = DatasetDAO.get_charts_for_datasets(dataset_ids)
         chart_ids = [chart.id for chart in charts]
 
         dashboards = (
@@ -173,7 +211,69 @@ class DatasetDAO(BaseDAO[SqlaTable]):
             .distinct()
             .all()
         )
+        seen_ids = {dashboard.id for dashboard in dashboards}
+        extra_ids = [
+            dashboard_id
+            for dashboard_id in DatasetDAO._dashboard_ids_targeting_datasets(
+                dataset_ids
+            )
+            if dashboard_id not in seen_ids
+        ]
+        if extra_ids:
+            dashboards.extend(
+                db.session.query(Dashboard).filter(Dashboard.id.in_(extra_ids)).all()
+            )
         return {"charts": charts, "dashboards": dashboards}
+
+    @staticmethod
+    def get_charts_for_datasets(dataset_ids: list[int]) -> list[Slice]:
+        """
+        Return the charts built on any of the datasets. Callers that only need
+        charts should use this rather than ``get_related_objects``, which also
+        scans dashboard metadata.
+        """
+        if not dataset_ids:
+            return []
+        return (
+            db.session.query(Slice)
+            .filter(
+                Slice.datasource_id.in_(dataset_ids),
+                Slice.datasource_type == DatasourceType.TABLE,
+            )
+            .all()
+        )
+
+    @staticmethod
+    def _dashboard_ids_targeting_datasets(dataset_ids: list[int]) -> list[int]:
+        """
+        Ids of the dashboards whose native filters or display controls target
+        any of the datasets.
+
+        Targets live in ``json_metadata`` text, so a cheap ``LIKE`` prefilter
+        narrows the rows, which are streamed in batches, and the parsed metadata
+        is then checked exactly. Dashboards with missing or malformed metadata
+        never match.
+
+        This is a Core select, so the ORM soft-delete listener does not apply
+        and soft-deleted dashboards are excluded explicitly.
+        """
+        wanted = set(dataset_ids)
+        dashboards = Dashboard.__table__
+        candidates = (
+            select(dashboards.c.id, dashboards.c.json_metadata)
+            .where(
+                dashboards.c.json_metadata.like('%"datasetId"%'),
+                dashboards.c.deleted_at.is_(None),
+            )
+            .order_by(dashboards.c.id)
+        )
+        return [
+            dashboard_id
+            for dashboard_id, json_metadata in db.session.execute(
+                candidates.execution_options(yield_per=1000)
+            )
+            if wanted & dashboard_dataset_ids(parse_dashboard_metadata(json_metadata))
+        ]
 
     @staticmethod
     def validate_table_exists(
@@ -183,14 +283,58 @@ class DatasetDAO(BaseDAO[SqlaTable]):
         try:
             database.get_table(table)
             return True
+        except NoSuchTableError:
+            return database.db_engine_spec.has_unreflected_view(database, table)
         except SQLAlchemyError as ex:  # pragma: no cover
             logger.warning("Got an error %s validating table: %s", str(ex), table)
             return False
 
     @staticmethod
+    def default_catalog_aliases(
+        database: Database, default_catalog: str | None
+    ) -> set[str]:
+        """Stored spellings that name the database's default catalog.
+
+        A connection limited to its default catalog can only mean that catalog,
+        but earlier versions stored it as the URI spelled it (eg, ``my_db`` for
+        Snowflake's ``MY_DB``). Every stored value the engine folds onto the
+        default is the same catalog, so identity matching must treat them alike
+        or a legacy row and a new one become twins of one physical table. With
+        multi-catalog enabled another spelling may be a distinct catalog, so
+        only the default itself is returned.
+        """
+        if default_catalog is None:
+            return set()
+        if not database.folds_catalog_spellings() or database.id is None:
+            return {default_catalog}
+
+        # avoid app-init regression: see ``validate_uniqueness``.
+        from superset.models.helpers import (  # pylint: disable=import-outside-toplevel
+            skip_visibility_filter,
+        )
+
+        # Soft-deleted rows count too: they block creates and restores.
+        with skip_visibility_filter(db.session, SqlaTable):
+            stored = {
+                catalog
+                for (catalog,) in db.session.query(SqlaTable.catalog)
+                .filter(
+                    SqlaTable.database_id == database.id,
+                    SqlaTable.catalog.is_not(None),
+                )
+                .distinct()
+            }
+        return {default_catalog} | {
+            catalog
+            for catalog in stored
+            if database.normalize_catalog(catalog) == default_catalog
+        }
+
+    @staticmethod
     def _catalog_identity_filter(
         catalog: str | None,
         default_catalog: str | None,
+        database: Database | None = None,
     ) -> Any:
         """Null-aware catalog predicate for physical-identity matching.
 
@@ -202,12 +346,18 @@ class DatasetDAO(BaseDAO[SqlaTable]):
         counts as the same physical table and let a default-catalog twin slip
         through.
 
-        - probe is the default catalog  → match ``= default`` OR ``IS NULL``
+        - probe is the default catalog  → match any stored spelling of the
+          default (see ``default_catalog_aliases``) OR ``IS NULL``
         - probe is ``None`` (no catalog support) → match ``IS NULL``
         - probe is a non-default catalog → match ``= probe`` exactly
         """
         if catalog is not None and catalog == default_catalog:
-            return or_(SqlaTable.catalog == catalog, SqlaTable.catalog.is_(None))
+            aliases = (
+                DatasetDAO.default_catalog_aliases(database, default_catalog)
+                if database is not None
+                else {catalog}
+            )
+            return or_(SqlaTable.catalog.in_(aliases), SqlaTable.catalog.is_(None))
         if catalog is None:
             return SqlaTable.catalog.is_(None)
         return SqlaTable.catalog == catalog
@@ -221,7 +371,7 @@ class DatasetDAO(BaseDAO[SqlaTable]):
         # The catalog might not be set even if the database supports catalogs, in case
         # multi-catalog is disabled.
         default_catalog = database.get_default_catalog()
-        catalog = table.catalog or default_catalog
+        catalog = database.normalize_catalog(table.catalog) or default_catalog
 
         # Bypass the soft-delete visibility filter so a soft-deleted row with
         # the same physical identity still blocks the create. Otherwise a
@@ -247,10 +397,26 @@ class DatasetDAO(BaseDAO[SqlaTable]):
         )
 
         with skip_visibility_filter(db.session, SqlaTable):
+            # Another stored spelling of the default catalog only claims the
+            # table for a new dataset, or for a save that moves this one to
+            # another catalog value. A legacy twin pair (``my_db`` and ``MY_DB``
+            # rows for one table) predates this matching; widening an unchanged
+            # save would block every edit and re-import of either row.
+            widen = dataset_id is None or (
+                (
+                    db.session.query(SqlaTable.catalog)
+                    .filter(SqlaTable.id == dataset_id)
+                    .scalar()
+                    or default_catalog
+                )
+                != catalog
+            )
             dataset_query = db.session.query(SqlaTable).filter(
                 SqlaTable.table_name == table.table,
                 SqlaTable.schema == table.schema,
-                DatasetDAO._catalog_identity_filter(catalog, default_catalog),
+                DatasetDAO._catalog_identity_filter(
+                    catalog, default_catalog, database if widen else None
+                ),
                 SqlaTable.database_id == database.id,
             )
 
@@ -310,7 +476,10 @@ class DatasetDAO(BaseDAO[SqlaTable]):
         default_catalog = model.database.get_default_catalog()
         probe_table_name = table.table if table else model.table_name
         probe_schema = table.schema if table else model.schema
-        probe_catalog = (table.catalog if table else model.catalog) or default_catalog
+        probe_catalog = (
+            model.database.normalize_catalog(table.catalog if table else model.catalog)
+            or default_catalog
+        )
         # This is a best-effort read for a friendly early error; it does not
         # lock, so two concurrent creates could both pass it. That race is
         # benign: the DB-level UniqueConstraint on
@@ -321,7 +490,9 @@ class DatasetDAO(BaseDAO[SqlaTable]):
             db.session.query(SqlaTable.id)
             .filter(
                 SqlaTable.database_id == model.database_id,
-                DatasetDAO._catalog_identity_filter(probe_catalog, default_catalog),
+                DatasetDAO._catalog_identity_filter(
+                    probe_catalog, default_catalog, model.database
+                ),
                 SqlaTable.schema == probe_schema,
                 SqlaTable.table_name == probe_table_name,
                 SqlaTable.id != model.id,
@@ -355,13 +526,15 @@ class DatasetDAO(BaseDAO[SqlaTable]):
         )
 
         default_catalog = database.get_default_catalog()
-        catalog = table.catalog or default_catalog
+        catalog = database.normalize_catalog(table.catalog) or default_catalog
         with skip_visibility_filter(db.session, SqlaTable):
             return (
                 db.session.query(SqlaTable)
                 .filter(
                     SqlaTable.database_id == database.id,
-                    DatasetDAO._catalog_identity_filter(catalog, default_catalog),
+                    DatasetDAO._catalog_identity_filter(
+                        catalog, default_catalog, database
+                    ),
                     SqlaTable.schema == table.schema,
                     SqlaTable.table_name == table.table,
                     SqlaTable.deleted_at.is_not(None),
@@ -408,48 +581,202 @@ class DatasetDAO(BaseDAO[SqlaTable]):
         return len(dataset_query) == 0
 
     @staticmethod
-    def validate_python_date_format(dt_format: str) -> bool:
-        if dt_format in ("epoch_s", "epoch_ms"):
-            return True
-        try:
-            dt_str = datetime.now().strftime(dt_format)
-            dateutil.parser.isoparse(dt_str)
-            return True
-        except ValueError:
-            return False
+    def validate_python_date_format(
+        dt_format: str,
+        database: Database | None = None,
+        column_type: str | None = None,
+    ) -> bool:
+        """
+        Whether ``dt_format`` is a valid ``python_date_format``; with a
+        ``database``, also one its engine can filter on for a column of
+        ``column_type`` (see `is_valid_python_date_format`).
+        """
+        return is_valid_python_date_format(
+            dt_format, database.db_engine_spec if database else None, column_type
+        )
 
     @classmethod
     def update(
         cls,
         item: SqlaTable | None = None,
         attributes: dict[str, Any] | None = None,
+        *,
+        preserve_existing_metrics: bool = False,
+        delete_metric_ids: set[int] | None = None,
     ) -> SqlaTable:
         """
-        Updates a Dataset model on the metadata DB
+        Updates a Dataset model on the metadata DB.
+
+        delete_metric_ids removes only explicitly selected metrics, without
+        replacing or replaying the remaining metrics.
         """
+        # Before anything reads the mapping: every pass below compares the
+        # mapping's names against the surviving columns, so a rename it has not
+        # followed looks exactly like a deletion.
+        if item is not None and attributes:
+            attributes = follow_partition_column_renames(item, attributes)
 
-        if item and attributes:
-            force_update: bool = False
-            if "columns" in attributes:
-                cls.update_columns(
-                    item,
-                    attributes.pop("columns"),
-                    override_columns=bool(attributes.get("override_columns")),
+        # Snapshot the keys: the column and metric branches below `pop` theirs
+        # out of `attributes`, so by the time the partition-mapping cleanup runs
+        # the dict no longer says what the request contained.
+        attribute_names = set(attributes or {})
+        touches_mapping = not PARTITION_MAPPING_ATTRIBUTES.isdisjoint(attribute_names)
+
+        # Once before the update and once after, because one pass can only ever
+        # see one of the two resolutions and the bug lives between them.
+        #
+        # The cleanup skips whichever column the mapping currently mirrors. Run
+        # only afterwards, it therefore skips the column this very request has
+        # just *made* the mapped one -- and a transform parked there, invisible
+        # because no row but the mapped one renders one, goes live. That turns
+        # removing a mapping into adding a different one, exactly what
+        # `clear_unmapped_partition_transforms` exists to prevent.
+        #
+        # This pass clears what is unmapped under the *old* resolution, which
+        # includes the column about to become mapped. The pass after clears
+        # what the *new* resolution strands. A transform the request itself
+        # supplies lands between the two, via `update_columns`, and survives --
+        # correctly, since the owner typed it.
+        if item is not None and touches_mapping:
+            cls.clear_unmapped_partition_transforms(item)
+            # The same invariant against what the request *carries*, which the
+            # pair of model-level passes cannot answer for: they are gated on
+            # the feature flag, correctly -- they discard stored configuration
+            # -- so with the flag off a payload could put a transform on a
+            # non-mapped column and have `update_columns` write it. Nothing
+            # reads it while the flag is off, and then the flag goes on and the
+            # mapping resolves onto it. See `drop_unmapped_value_transforms`.
+            #
+            # Harmless with the flag on, where the pass above has already
+            # cleared the same columns on the model and the pass below answers
+            # for the resolution this request leaves behind.
+            #
+            # Each name falls back to the model, because the mapping is
+            # `partition_mapped_column or main_dttm_col` and a request may
+            # change one of the three without mentioning the others.
+            requested = attributes or {}
+            if cleared := drop_unmapped_value_transforms(
+                requested.get("columns"),
+                partition_column=requested.get(
+                    "partition_column", item.partition_column
+                ),
+                partition_mapped_column=requested.get(
+                    "partition_mapped_column", item.partition_mapped_column
+                ),
+                main_dttm_col=requested.get("main_dttm_col", item.main_dttm_col),
+                # `_upsert_columns` identifies an existing column by its
+                # primary key and lets `column_name` be omitted, which is what
+                # the dataset editor's own PUT sends.
+                names_by_id={column.id: column.column_name for column in item.columns},
+                # So an unchanged echo of stored configuration is left alone;
+                # only a value this request introduces is dropped.
+                stored_by_name={
+                    column.column_name: (
+                        column.partition_value_transform,
+                        bool(column.partition_transform_is_monotonic),
+                    )
+                    for column in item.columns
+                },
+            ):
+                logger.info(
+                    "Dataset %s: dropped an incoming partition value transform "
+                    "from %s, which the mapping does not mirror",
+                    item.id,
+                    ", ".join(cleared),
                 )
-                force_update = True
 
-            if "metrics" in attributes:
-                cls.update_metrics(item, attributes.pop("metrics"))
-                force_update = True
+        if item and delete_metric_ids:
+            for metric in item.metrics:
+                if metric.id in delete_metric_ids:
+                    db.session.delete(metric)
+            attributes = {**(attributes or {}), "changed_on": datetime.now()}
 
-            if force_update:
-                attributes["changed_on"] = datetime.now()
+        surviving_column_names: set[str] | None = None
+        if item and attributes:
+            surviving_column_names = cls._update_children(
+                item, attributes, preserve_existing_metrics
+            )
 
-        return super().update(item, attributes)
+        updated = super().update(item, attributes)
+
+        # After the scalars land, not before. This reads `partition_column` and
+        # `partition_mapped_column` off the model, so run from inside
+        # `update_columns` it read the *persisted* names: a request that renamed
+        # the partition column and said so saw the old name, failed to find it
+        # among the surviving columns, and nulled the whole mapping.
+        # `BaseDAO.update` then restored only the keys the request carried, so
+        # `partition_mapped_column` stayed lost unless the payload happened to
+        # mention it -- and the pass below then re-pointed the mapping at the
+        # default datetime column and deleted the real mapped column's
+        # transform.
+        if surviving_column_names is not None:
+            cls.clear_dangling_partition_mapping(updated, surviving_column_names)
+        # The second half of the pair above: after the dataset-level attributes
+        # land, because the mapped column is `partition_mapped_column or
+        # main_dttm_col` and either can be part of this very request.
+        #
+        # Only when the request touches the mapping, though. This discards
+        # stored configuration, so running it unconditionally meant a
+        # description-only PUT -- or a client that GETs the dataset and PUTs it
+        # back -- silently dropped a transform parked on a non-mapped column.
+        # Nothing about such a request changes which column is mirrored, so
+        # there is nothing for it to enforce.
+        if touches_mapping:
+            cls.clear_unmapped_partition_transforms(updated)
+        return updated
+
+    @classmethod
+    def _update_children(
+        cls,
+        item: SqlaTable,
+        attributes: dict[str, Any],
+        preserve_existing_metrics: bool,
+    ) -> set[str] | None:
+        """
+        Apply the `columns` and `metrics` members of an update, if present.
+
+        Both are popped rather than handed to `BaseDAO.update`, which only
+        knows how to set scalar attributes. Editing either is a change to the
+        dataset even when no scalar moved, so `changed_on` is bumped here
+        rather than left to the generic path that will not see it.
+
+        Returns the surviving column names when the request carried `columns`,
+        and `None` when it did not -- the two are different answers, and an
+        empty set is a third.
+        """
+        force_update = False
+        surviving_column_names: set[str] | None = None
+        if "columns" in attributes:
+            surviving_column_names = cls.update_columns(
+                item,
+                attributes.pop("columns"),
+                override_columns=bool(attributes.get("override_columns")),
+                # The children land before the scalars, so a repoint in this
+                # same update is not on `item` yet.
+                database=attributes.get("database"),
+            )
+            force_update = True
+
+        if "metrics" in attributes:
+            metrics = attributes.pop("metrics")
+            if preserve_existing_metrics:
+                cls.update_metrics(item, metrics, preserve_existing=True)
+            else:
+                cls.update_metrics(item, metrics)
+            force_update = True
+
+        if force_update:
+            attributes["changed_on"] = datetime.now()
+
+        return surviving_column_names
 
     @classmethod
     def _validate_column_date_formats(
-        cls, property_columns: list[dict[str, Any]]
+        cls,
+        model: SqlaTable,
+        property_columns: list[dict[str, Any]],
+        database: Database,
+        override_columns: bool,
     ) -> None:
         for column in property_columns:
             if column.get("python_date_format") is None:
@@ -458,11 +785,112 @@ class DatasetDAO(BaseDAO[SqlaTable]):
                 raise ValueError(
                     "python_date_format is an invalid date/timestamp format."
                 )
+        if find_invalid_date_format_column(
+            model, property_columns, database, match_by_id=not override_columns
+        ):
+            raise ValueError(
+                "python_date_format is an invalid date/timestamp format for this "
+                "database."
+            )
+
+    @staticmethod
+    def clear_unmapped_partition_transforms(model: SqlaTable) -> None:
+        """
+        Drop the value transform from every column the mapping does not mirror.
+
+        A mapping has exactly one mirrored column, so at most one column may
+        carry a transform. A transform parked on any other column is invisible
+        -- no row but the mapped one renders one -- yet it is still stored, and
+        it goes live the moment the mapped column resolves back to it. Clearing
+        an override is enough to do that: a null `partition_mapped_column` means
+        "follow `main_dttm_col`", so dropping a mapping would otherwise activate
+        whatever the default datetime column happened to be holding, turning a
+        request to remove a mapping into a request to add a different one.
+
+        Enforced here rather than in the editor alone because the editor is only
+        one writer: a PUT, an `override_columns=true` metadata sync and an
+        import all reach the columns directly. The same argument
+        `clear_dangling_partition_mapping` makes about dangling columns.
+
+        `DatasetDAO.update` calls this twice, before and after it applies the
+        request, and the reason is here rather than only at the call site: this
+        reads the mapping as it stands, so a single call can only enforce the
+        invariant against one of the two resolutions a mapping change has.
+
+        Gated on the feature flag, unlike its sibling, because this discards
+        stored configuration rather than repairing a broken reference. With the
+        flag off nothing mirrors, so there is no armed mapping to disarm and
+        clearing would be pure loss.
+        """
+        if not feature_flag_manager.is_feature_enabled(PARTITION_FILTER_MAPPING_FLAG):
+            return
+
+        mapped_column = (
+            (model.partition_mapped_column or model.main_dttm_col)
+            if model.partition_column
+            else None
+        )
+        # `_upsert_columns` and `_override_columns` insert a new column with
+        # `db.session.add(TableColumn(..., table_id=model.id))` rather than
+        # appending to this relationship, and `BaseDAO.update` does not flush --
+        # so a column created *and* given a transform in the same request was
+        # invisible here and kept it. That is exactly the stray transform this
+        # method exists to clear, waiting for the mapping to resolve back to it.
+        db.session.flush()
+        db.session.expire(model, ["columns"])
+        for column in model.columns:
+            if column.column_name == mapped_column:
+                continue
+            if (
+                column.partition_value_transform
+                or column.partition_transform_is_monotonic
+            ):
+                column.partition_value_transform = None
+                column.partition_transform_is_monotonic = False
+
+    @staticmethod
+    def clear_dangling_partition_mapping(
+        model: SqlaTable, surviving_column_names: set[str]
+    ) -> None:
+        """
+        Drop parts of the partition filter mapping whose columns no longer exist.
+
+        A metadata sync can remove the partition column at the source, which
+        would otherwise leave the dataset pointing at a column that isn't there.
+        The query layer bails out defensively on a dangling mapping, so this is
+        about the dataset's stored state being honest rather than about
+        correctness of the SQL.
+
+        Called from `DatasetDAO.update` for both write paths: the editor clears
+        the mapping client-side too, but `override_columns=true` (an API-driven
+        metadata sync) bypasses the editor entirely, and the upsert path drops
+        every column the payload omits, so either one can take the mapped
+        column out from under the mapping.
+
+        Called *after* the dataset-level attributes land, because the names it
+        reads off the model can be part of the same request. Run before them it
+        compares the surviving columns against the mapping being replaced, so a
+        request that renames the partition column and updates
+        ``partition_column`` to match looks exactly like one that deleted it.
+        """
+        if (
+            model.partition_column
+            and model.partition_column not in surviving_column_names
+        ):
+            model.partition_column = None
+            model.partition_mapped_column = None
+            return
+
+        if (
+            model.partition_mapped_column
+            and model.partition_mapped_column not in surviving_column_names
+        ):
+            model.partition_mapped_column = None
 
     @classmethod
     def _override_columns(
         cls, model: SqlaTable, property_columns: list[dict[str, Any]]
-    ) -> None:
+    ) -> set[str]:
         """Replace columns by natural key (``column_name``) — update in place
         rather than delete-and-reinsert.
 
@@ -484,6 +912,8 @@ class DatasetDAO(BaseDAO[SqlaTable]):
         columns are preserved. Charts that reference columns by their
         ``id`` continue to work across a metadata refresh — previously
         such references would be invalidated.
+
+        Returns the names of the columns that survive the write.
         """
         existing_by_name = {c.column_name: c for c in model.columns}
         incoming_by_name = {p["column_name"]: p for p in property_columns}
@@ -529,10 +959,17 @@ class DatasetDAO(BaseDAO[SqlaTable]):
                 }
                 db.session.add(TableColumn(**{**cleaned, "table_id": model.id}))
 
+        return set(incoming_by_name)
+
     @classmethod
     def _upsert_columns(
         cls, model: SqlaTable, property_columns: list[dict[str, Any]]
-    ) -> None:
+    ) -> set[str]:
+        """
+        Create/update the columns in the payload and delete the rest.
+
+        Returns the names of the columns that survive the write.
+        """
         columns_by_id = {column.id: column for column in model.columns}
         property_columns_by_id = {
             properties["id"]: properties
@@ -540,19 +977,27 @@ class DatasetDAO(BaseDAO[SqlaTable]):
             if "id" in properties
         }
 
+        surviving_column_names: set[str] = set()
+
         for properties in property_columns:
             if "id" not in properties:
                 db.session.add(TableColumn(**{**properties, "table_id": model.id}))
+                surviving_column_names.add(properties["column_name"])
 
         for properties in property_columns_by_id.values():
             col = columns_by_id[properties["id"]]
             for key, value in properties.items():
                 setattr(col, key, value)
+            # A partial update may omit ``column_name``, in which case the
+            # column keeps the name it already had.
+            surviving_column_names.add(col.column_name)
 
         ids_to_keep = property_columns_by_id.keys()
         for col in model.columns:
             if col.id not in ids_to_keep:
                 db.session.delete(col)
+
+        return surviving_column_names
 
     @classmethod
     def update_columns(
@@ -560,7 +1005,8 @@ class DatasetDAO(BaseDAO[SqlaTable]):
         model: SqlaTable,
         property_columns: list[dict[str, Any]],
         override_columns: bool = False,
-    ) -> None:
+        database: Database | None = None,
+    ) -> set[str]:
         """
         Creates/updates and/or deletes a list of columns, based on a
         list of Dict.
@@ -572,18 +1018,29 @@ class DatasetDAO(BaseDAO[SqlaTable]):
 
         Uses individual ORM operations (not bulk) so that SQLAlchemy-Continuum
         can capture each row change in the version history.
+
+        Returns the names of the columns that survive the write, so the caller
+        can repair a dangling mapping *after* the dataset-level attributes land.
+        Doing it here would read the persisted `partition_column`, which a
+        request renaming that column has already replaced.
+
+        ``database`` is the one the dataset will be on, when the same update
+        moves it; date formats are checked against it. Defaults to the model's.
         """
-        cls._validate_column_date_formats(property_columns)
+        cls._validate_column_date_formats(
+            model, property_columns, database or model.database, override_columns
+        )
         if override_columns:
-            cls._override_columns(model, property_columns)
-        else:
-            cls._upsert_columns(model, property_columns)
+            return cls._override_columns(model, property_columns)
+        return cls._upsert_columns(model, property_columns)
 
     @classmethod
     def update_metrics(
         cls,
         model: SqlaTable,
         property_metrics: list[dict[str, Any]],
+        *,
+        preserve_existing: bool = False,
     ) -> None:
         """
         Creates/updates and/or deletes a list of metrics, based on a
@@ -592,7 +1049,7 @@ class DatasetDAO(BaseDAO[SqlaTable]):
         - If a metric Dict has an `id` property then we update.
         - If a metric Dict does not have an `id` then we create a new metric.
         - If there are extra metrics on the metadata db that are not defined on the List
-        then we delete.
+        then we delete, unless preserve_existing is set.
 
         Uses individual ORM operations (not bulk) so that SQLAlchemy-Continuum
         can capture each row change in the version history.
@@ -616,6 +1073,10 @@ class DatasetDAO(BaseDAO[SqlaTable]):
             metric = metrics_by_id[properties["id"]]
             for key, value in properties.items():
                 setattr(metric, key, value)
+
+        # Additive mutations must not delete metrics absent from their payload.
+        if preserve_existing:
+            return
 
         # Delete removed metrics
         ids_to_keep = property_metrics_by_id.keys()
@@ -654,23 +1115,38 @@ class DatasetDAO(BaseDAO[SqlaTable]):
     @staticmethod
     def get_table_by_catalog_schema_and_name(
         database_id: int,
-        schema: str | None,
         table_name: str,
-        catalog: str | None = None,
+        schema: str | type[_Unset] | None = _Unset,
+        catalog: str | type[_Unset] | None = _Unset,
+        skip_base_filter: bool = False,
     ) -> SqlaTable | None:
-        # Filter by the full ``(database_id, catalog, schema, table_name)``
-        # uniqueness key so callers can disambiguate datasets that share a
-        # ``table_name`` across schemas or catalogs (#30377).
-        return (
-            db.session.query(SqlaTable)
-            .filter_by(
-                database_id=database_id,
-                catalog=catalog,
-                schema=schema,
-                table_name=table_name,
-            )
-            .one_or_none()
+        # Filter by ``database_id`` and ``table_name`` as well as any additional
+        # identification attributes provided (``catalog`` or ``schema``).
+        # The full identification tuple, using ``database_id`` with ``catalog``
+        # and ``schema``, can be used to disambiguate datasets sharing the same
+        # ``table_name`` (#30377), while partial criteria may match multiple
+        # datasets (#35662).
+        query = db.session.query(SqlaTable).filter(
+            SqlaTable.database_id == database_id,
+            SqlaTable.table_name == table_name,
         )
+        query = DatasetDAO._apply_base_filter(query, skip_base_filter)
+
+        if catalog is not _Unset:
+            query = query.filter(
+                SqlaTable.catalog.is_(None)
+                if catalog is None
+                else SqlaTable.catalog == catalog
+            )
+
+        if schema is not _Unset:
+            query = query.filter(
+                SqlaTable.schema.is_(None)
+                if schema is None
+                else SqlaTable.schema == schema
+            )
+
+        return query.one_or_none()
 
     @classmethod
     def get_filterable_columns_and_operators(cls) -> Dict[str, List[str]]:
@@ -772,9 +1248,12 @@ class DatasetDAO(BaseDAO[SqlaTable]):
                         table_refs.add(table_ref.qualify(schema=default_schema))
                 if table_refs:
                     ds_to_tables[ds_id] = table_refs
-            except Exception:  # noqa: BLE001
-                logger.warning(
-                    "Failed to parse SQL for virtual dataset %d", ds_id, exc_info=True
+            except Exception as ex:  # noqa: BLE001
+                # Unparseable SQL is an expected, handled condition (the dataset
+                # simply gets no inherited RLS) and this runs on every list load,
+                # so keep it out of WARNING-level logs.
+                logger.debug(
+                    "Failed to parse SQL for virtual dataset %d: %s", ds_id, ex
                 )
         return ds_to_tables, ds_db_map
 
@@ -1038,3 +1517,71 @@ class DatasetColumnDAO(BaseDAO[TableColumn]):
 
 class DatasetMetricDAO(BaseDAO[SqlMetric]):
     pass
+
+
+def find_invalid_date_format_column(
+    model: Any,
+    property_columns: list[dict[str, Any]],
+    database: Database,
+    include_stored: bool = False,
+    match_by_id: bool = True,
+) -> str | None:
+    """
+    The name of a column whose ``python_date_format`` ``database`` can't
+    filter on after this write, or ``None``.
+
+    A column in ``property_columns`` keeps the stored format or type it
+    omits, from the stored column it updates: matched by ``id``, ``uuid`` and
+    then name, or without ``id`` when ``match_by_id=False`` (how an override
+    write and an import match them). A column that sets neither is only
+    checked when the write moves the dataset to another database, so a stored
+    format saved before these checks doesn't block an update of another field.
+    With ``include_stored``, the stored columns the write leaves alone are
+    checked too, for an update that moves the dataset to another database.
+    """
+    columns = list(model.columns) if model is not None else []
+    stored_database = getattr(model, "database", None)
+    same_database = stored_database is not None and (
+        database is stored_database
+        or (database.id is not None and database.id == stored_database.id)
+    )
+    stored_by_id = {column.id: column for column in columns} if match_by_id else {}
+    stored_by_uuid = {str(column.uuid): column for column in columns if column.uuid}
+    stored_by_name = {column.column_name: column for column in columns}
+    touched: set[str] = set()
+    effective: list[tuple[str, str | None, str | None]] = []
+    for column in property_columns:
+        stored = (
+            stored_by_id.get(column.get("id"))
+            or stored_by_uuid.get(str(column.get("uuid")))
+            or stored_by_name.get(column.get("column_name"))
+        )
+        if stored is not None:
+            touched.add(stored.column_name)
+        if (
+            same_database
+            and "python_date_format" not in column
+            and "type" not in column
+        ):
+            continue
+        effective.append(
+            (
+                str(column.get("column_name") or getattr(stored, "column_name", "")),
+                column["python_date_format"]
+                if "python_date_format" in column
+                else getattr(stored, "python_date_format", None),
+                column["type"] if "type" in column else getattr(stored, "type", None),
+            )
+        )
+    if include_stored:
+        effective.extend(
+            (column.column_name, column.python_date_format, column.type)
+            for column in columns
+            if column.column_name not in touched
+        )
+    for name, dt_format, column_type in effective:
+        if dt_format and not DatasetDAO.validate_python_date_format(
+            dt_format, database, column_type
+        ):
+            return name
+    return None

@@ -21,7 +21,9 @@ import { isString, isBoolean } from 'lodash-es';
 import { isBlank } from '@apache-superset/core/utils';
 import { addAlpha, DataRecord, rgbaToHex } from '@superset-ui/core';
 import { type RGBColor } from '@superset-ui/core/components';
-import tinycolor from 'tinycolor2';
+import { colord, extend } from 'colord';
+import a11yPlugin from 'colord/plugins/a11y';
+import namesPlugin from 'colord/plugins/names';
 import {
   ColorFormatters,
   Comparator,
@@ -31,10 +33,82 @@ import {
   ColorSchemeEnum,
   BoundUnit,
   PercentDenominator,
+  ObjectFormattingEnum,
+  ConditionJoin,
+  FormattingCondition,
 } from '../types';
+
+// contrast() picks the text color; user configs can use color names such as `red`
+extend([a11yPlugin, namesPlugin]);
+
+const NO_VALUE_COMPARATORS = [
+  Comparator.None,
+  Comparator.IsTrue,
+  Comparator.IsFalse,
+  Comparator.IsNull,
+  Comparator.IsNotNull,
+];
+
+export function isConditionComplete(condition?: FormattingCondition): boolean {
+  if (condition?.column === undefined || condition.operator === undefined) {
+    return false;
+  }
+  const { operator, targetValue, targetValueLeft, targetValueRight } =
+    condition;
+  if (NO_VALUE_COMPARATORS.includes(operator)) {
+    return true;
+  }
+  if (MultipleValueComparators.includes(operator)) {
+    return targetValueLeft !== undefined && targetValueRight !== undefined;
+  }
+  return targetValue !== undefined;
+}
 
 export const round = (num: number, precision = 0) =>
   Number(`${Math.round(Number(`${num}e+${precision}`))}e-${precision}`);
+
+// A datasource can deliver a numeric column as strings ("1.00"). Anything
+// geometric — a bar's range, a bound's percentage of the column — has to read
+// the magnitude, so the string is parsed the same way the XLSX export reads
+// it. Infinity is not a magnitude, and it would collapse a range, so only
+// finite numbers count.
+export const parseNumericValue = (value: unknown): number | undefined => {
+  if (typeof value === 'number') {
+    return Number.isFinite(value) ? value : undefined;
+  }
+  if (typeof value === 'string' && value.trim() !== '') {
+    const parsed = Number(value);
+    if (Number.isFinite(parsed)) {
+      return parsed;
+    }
+  }
+  return undefined;
+};
+
+// These comparators only ever match text. Handing them a parsed number makes
+// them miss the very cells they were written for, so a numeric-looking string
+// must reach them unchanged.
+const STRING_COMPARATORS = new Set<string>([
+  Comparator.BeginsWith,
+  Comparator.EndsWith,
+  Comparator.Containing,
+  Comparator.NotContaining,
+]);
+
+// Whether a rule reads its cell as a magnitude. A cell bar is drawn from a
+// number, so its rule compares numerically — except for a text comparator, and
+// except when the control persisted the target as text, because a text column
+// renders a text input and Equal compares that target strictly. The renderer
+// and the bounds have to agree on this, or a bar is scaled against a range its
+// own rule never saw.
+export const comparesNumerically = (rule: {
+  objectFormatting?: ObjectFormattingEnum;
+  operator?: Comparator;
+  targetValue?: number | string;
+}): boolean =>
+  rule.objectFormatting === ObjectFormattingEnum.CELL_BAR &&
+  !(rule.operator !== undefined && STRING_COMPARATORS.has(rule.operator)) &&
+  typeof rule.targetValue !== 'string';
 
 const MIN_OPACITY_BOUNDED = 0.05;
 const MIN_OPACITY_UNBOUNDED = 0;
@@ -75,9 +149,15 @@ export const getOpacity = (
   );
 };
 
+// saved configs can hold a hex code without `#`
+const parseColor = (color: string) => {
+  const parsed = colord(color);
+  return parsed.isValid() ? parsed : colord(`#${color}`);
+};
+
 const parseColorToRgb = (color: RGBColor | string) => {
   if (typeof color === 'string') {
-    const { r, g, b } = tinycolor(color).toRgb();
+    const { r, g, b } = parseColor(color).toRgb();
     return { r, g, b };
   }
   return { r: color.r, g: color.g, b: color.b };
@@ -183,7 +263,7 @@ export const getColorFunction = (
   let minOpacity = MIN_OPACITY_BOUNDED;
   const maxOpacity = MAX_OPACITY;
 
-  let comparatorFunction: (
+  type ComparatorFunction = (
     value: number | string | boolean | null,
     allValues: number[] | string[] | (boolean | null)[],
   ) =>
@@ -193,6 +273,12 @@ export const getColorFunction = (
         extremeValue: number | string;
         opacityValue?: number;
       };
+  // Forward-compat: TS 6.0 checks each branch's narrower comparator against
+  // `ComparatorFunction` contravariantly and rejects the assignment. Each
+  // branch is only ever invoked below with a `value`/`allValues` pair whose
+  // runtime type matches its own operator (callers pick the operator based
+  // on the column's actual type), so the cast is safe.
+  let comparatorFunction: ComparatorFunction;
   if (operator === undefined || colorScheme === undefined) {
     return () => undefined;
   }
@@ -203,7 +289,7 @@ export const getColorFunction = (
     return () => undefined;
   }
   if (
-    operator !== Comparator.None &&
+    !NO_VALUE_COMPARATORS.includes(operator) &&
     !MultipleValueComparators.includes(operator) &&
     targetValue === undefined
   ) {
@@ -212,7 +298,7 @@ export const getColorFunction = (
   switch (operator) {
     case Comparator.None:
       minOpacity = MIN_OPACITY_UNBOUNDED;
-      comparatorFunction = (value: number | string, allValues: number[]) => {
+      comparatorFunction = ((value: number | string, allValues: number[]) => {
         if (typeof value !== 'number') {
           return { cutoffValue: value!, extremeValue: value! };
         }
@@ -232,10 +318,10 @@ export const getColorFunction = (
         return value >= cutoffValue && value <= extremeValue
           ? { cutoffValue, extremeValue }
           : false;
-      };
+      }) as ComparatorFunction;
       break;
     case Comparator.GreaterThan:
-      comparatorFunction = (value: number, allValues: number[]) =>
+      comparatorFunction = ((value: number, allValues: number[]) =>
         typeof targetValue === 'number' && value > targetValue!
           ? {
               cutoffValue: targetValue!,
@@ -244,10 +330,10 @@ export const getColorFunction = (
                   ? maxBound
                   : Math.max(...allValues),
             }
-          : false;
+          : false) as ComparatorFunction;
       break;
     case Comparator.LessThan:
-      comparatorFunction = (value: number, allValues: number[]) =>
+      comparatorFunction = ((value: number, allValues: number[]) =>
         typeof targetValue === 'number' && value < targetValue!
           ? {
               cutoffValue: targetValue!,
@@ -256,10 +342,10 @@ export const getColorFunction = (
                   ? minBound
                   : Math.min(...allValues),
             }
-          : false;
+          : false) as ComparatorFunction;
       break;
     case Comparator.GreaterOrEqual:
-      comparatorFunction = (value: number, allValues: number[]) =>
+      comparatorFunction = ((value: number, allValues: number[]) =>
         typeof targetValue === 'number' && value >= targetValue!
           ? {
               cutoffValue: targetValue!,
@@ -268,10 +354,10 @@ export const getColorFunction = (
                   ? maxBound
                   : Math.max(...allValues),
             }
-          : false;
+          : false) as ComparatorFunction;
       break;
     case Comparator.LessOrEqual:
-      comparatorFunction = (value: number, allValues: number[]) =>
+      comparatorFunction = ((value: number, allValues: number[]) =>
         typeof targetValue === 'number' && value <= targetValue!
           ? {
               cutoffValue: targetValue!,
@@ -280,16 +366,16 @@ export const getColorFunction = (
                   ? minBound
                   : Math.min(...allValues),
             }
-          : false;
+          : false) as ComparatorFunction;
       break;
     case Comparator.Equal:
-      comparatorFunction = (value: number | string) =>
+      comparatorFunction = ((value: number | string) =>
         value === targetValue!
           ? { cutoffValue: targetValue!, extremeValue: targetValue! }
-          : false;
+          : false) as ComparatorFunction;
       break;
     case Comparator.NotEqual:
-      comparatorFunction = (value: number, allValues: number[]) => {
+      comparatorFunction = ((value: number, allValues: number[]) => {
         if (typeof targetValue === 'number') {
           if (value === targetValue!) {
             return false;
@@ -305,83 +391,83 @@ export const getColorFunction = (
           };
         }
         return false;
-      };
+      }) as ComparatorFunction;
 
       break;
     case Comparator.Between:
-      comparatorFunction = (value: number) =>
+      comparatorFunction = ((value: number) =>
         value > targetValueLeft! && value < targetValueRight!
           ? { cutoffValue: targetValueLeft!, extremeValue: targetValueRight! }
-          : false;
+          : false) as ComparatorFunction;
       break;
     case Comparator.BetweenOrEqual:
-      comparatorFunction = (value: number) =>
+      comparatorFunction = ((value: number) =>
         value >= targetValueLeft! && value <= targetValueRight!
           ? { cutoffValue: targetValueLeft!, extremeValue: targetValueRight! }
-          : false;
+          : false) as ComparatorFunction;
       break;
     case Comparator.BetweenOrLeftEqual:
-      comparatorFunction = (value: number) =>
+      comparatorFunction = ((value: number) =>
         value >= targetValueLeft! && value < targetValueRight!
           ? { cutoffValue: targetValueLeft!, extremeValue: targetValueRight! }
-          : false;
+          : false) as ComparatorFunction;
       break;
     case Comparator.BetweenOrRightEqual:
-      comparatorFunction = (value: number) =>
+      comparatorFunction = ((value: number) =>
         value > targetValueLeft! && value <= targetValueRight!
           ? { cutoffValue: targetValueLeft!, extremeValue: targetValueRight! }
-          : false;
+          : false) as ComparatorFunction;
       break;
     case Comparator.BeginsWith:
-      comparatorFunction = (value: string) =>
+      comparatorFunction = ((value: string) =>
         isString(value) && value?.startsWith(targetValue as string)
           ? { cutoffValue: targetValue!, extremeValue: targetValue! }
-          : false;
+          : false) as ComparatorFunction;
       break;
     case Comparator.EndsWith:
-      comparatorFunction = (value: string) =>
+      comparatorFunction = ((value: string) =>
         isString(value) && value?.endsWith(targetValue as string)
           ? { cutoffValue: targetValue!, extremeValue: targetValue! }
-          : false;
+          : false) as ComparatorFunction;
       break;
     case Comparator.Containing:
-      comparatorFunction = (value: string) =>
+      comparatorFunction = ((value: string) =>
         isString(value) &&
         value?.toLowerCase().includes((targetValue as string).toLowerCase())
           ? { cutoffValue: targetValue!, extremeValue: targetValue! }
-          : false;
+          : false) as ComparatorFunction;
       break;
     case Comparator.NotContaining:
-      comparatorFunction = (value: string) =>
+      comparatorFunction = ((value: string) =>
         isString(value) &&
         !value?.toLowerCase().includes((targetValue as string).toLowerCase())
           ? { cutoffValue: targetValue!, extremeValue: targetValue! }
-          : false;
+          : false) as ComparatorFunction;
 
       break;
     case Comparator.IsTrue:
-      comparatorFunction = (value: boolean | null) =>
+      comparatorFunction = ((value: boolean | null) =>
         isBoolean(value) && value
           ? { cutoffValue: targetValue!, extremeValue: targetValue! }
-          : false;
+          : false) as ComparatorFunction;
       break;
     case Comparator.IsFalse:
-      comparatorFunction = (value: boolean | null) =>
+      comparatorFunction = ((value: boolean | null) =>
         isBoolean(value) && !value
           ? { cutoffValue: targetValue!, extremeValue: targetValue! }
-          : false;
+          : false) as ComparatorFunction;
       break;
     case Comparator.IsNull:
-      comparatorFunction = (value: boolean | null) =>
+      comparatorFunction = ((value: boolean | null) =>
         value === null
           ? { cutoffValue: targetValue!, extremeValue: targetValue! }
-          : false;
+          : false) as ComparatorFunction;
       break;
     case Comparator.IsNotNull:
-      comparatorFunction = (value: boolean | null) =>
+      comparatorFunction = ((value: boolean | null) =>
         isBoolean(value) && value !== null
           ? { cutoffValue: targetValue!, extremeValue: targetValue! }
-          : false;
+          : false) as ComparatorFunction;
       break;
     default:
       comparatorFunction = () => false;
@@ -481,6 +567,66 @@ export const getColorFunction = (
   };
 };
 
+const getRowColorFunction = (
+  config: ConditionalFormattingConfig,
+  data: DataRecord[],
+  alpha?: boolean,
+): ((row: DataRecord) => string | undefined) => {
+  const { additionalCondition, conditionJoin, colorScheme } = config;
+  const buildMatcher = (
+    condition: FormattingCondition,
+    bounds: Pick<
+      ConditionalFormattingConfig,
+      | 'minBound'
+      | 'maxBound'
+      | 'centerValue'
+      | 'boundUnit'
+      | 'percentDenominator'
+    >,
+  ) => {
+    const column = condition.column!;
+    const colorFunction = getColorFunction(
+      {
+        column,
+        operator: condition.operator,
+        targetValue: condition.targetValue,
+        targetValueLeft: condition.targetValueLeft,
+        targetValueRight: condition.targetValueRight,
+        colorScheme,
+        useGradient: false,
+        ...bounds,
+      },
+      data.map(row => row[column] as number),
+      alpha,
+    );
+    return (row: DataRecord) => {
+      const value = row[column];
+      if (value === undefined) return undefined;
+      return colorFunction(value as number | string | boolean | null);
+    };
+  };
+
+  // The first condition keeps its bounds and the second has none of its own
+  const matchFirst = buildMatcher(config, {
+    minBound: config.minBound,
+    maxBound: config.maxBound,
+    centerValue: config.centerValue,
+    boundUnit: config.boundUnit,
+    percentDenominator: config.percentDenominator,
+  });
+  const matchSecond = buildMatcher(additionalCondition!, {});
+
+  return (row: DataRecord) => {
+    const first = matchFirst(row);
+    if (conditionJoin === ConditionJoin.Or) {
+      return first ?? matchSecond(row);
+    }
+    return first !== undefined && matchSecond(row) !== undefined
+      ? first
+      : undefined;
+  };
+};
+
 type GetColorFormatters = (
   columnConfig: ConditionalFormattingConfig[] | undefined,
   data: DataRecord[],
@@ -519,33 +665,95 @@ export const getColorFormatters: MemoizedFn<GetColorFormatters> = memoizeOne(
           resolvedColorScheme = theme[config.colorScheme] as string;
         }
 
-        if (
-          config?.column !== undefined &&
-          (config?.operator === Comparator.None ||
-            (config?.operator !== undefined &&
-              (MultipleValueComparators.includes(config?.operator)
-                ? config?.targetValueLeft !== undefined &&
-                  config?.targetValueRight !== undefined
-                : config?.targetValue !== undefined)))
-        ) {
-          acc.push({
-            column: config?.column,
-            toAllRow: config?.toAllRow,
-            toTextColor: config?.toTextColor,
-            columnFormatting: config?.columnFormatting,
-            objectFormatting: config?.objectFormatting,
+        if (isConditionComplete(config)) {
+          const column = config.column!;
+          // A rule that reads its cell as a magnitude has to see the same
+          // numbers the cell renderer compares. Handing it the raw string
+          // leaves the percentage bounds without a column to measure against
+          // — every value is filtered out as non-numeric, so the rule falls
+          // back to automatic bounds and paints a different gradient than the
+          // same data delivered as numbers.
+          // The bounds domain has to hold the same magnitudes the renderer
+          // compares. A cell the rule reads numerically but whose text is not a
+          // number ("N/A") has no magnitude, and leaving its raw text in the
+          // domain turns the automatic min/max into NaN — which drops every
+          // finite row from the range instead of only the unreadable one.
+          const columnValues = comparesNumerically(config)
+            ? data
+                .map(row => parseNumericValue(row[column]))
+                .filter((value): value is number => value !== undefined)
+            : data.map(row => row[column] as number);
+          const formatter: ColorFormatters[number] = {
+            column,
+            toAllRow: config.toAllRow,
+            toTextColor: config.toTextColor,
+            columnFormatting: config.columnFormatting,
+            objectFormatting: config.objectFormatting,
+            operator: config.operator,
+            targetValue: config.targetValue,
             getColorFromValue: getColorFunction(
               { ...colorFunctionConfig, colorScheme: resolvedColorScheme },
-              data.map(row => row[config.column!] as number),
+              columnValues,
               alpha,
             ),
-          });
+          };
+          if (isConditionComplete(config.additionalCondition)) {
+            formatter.getColorFromRow = getRowColorFunction(
+              { ...colorFunctionConfig, colorScheme: resolvedColorScheme },
+              data,
+              alpha,
+            );
+            formatter.getColorFromValue = () => undefined;
+          }
+          acc.push(formatter);
         }
         return acc;
       },
       [],
     ) ?? [],
 );
+
+type BasicColorStyleTheme = {
+  colorSuccess: string;
+  colorError: string;
+  colorFill: string;
+};
+
+// Strength of the time-comparison cell tint. A translucent overlay of the
+// theme's success / error color stays close to the old light-mode look and
+// lightens (rather than darkens) the cell on a dark surface.
+const BASIC_COLOR_BACKGROUND_ALPHA = 0.3;
+
+/**
+ * Arrow and background for a time-comparison ("basic" color formatter) cell
+ * in the table charts. The background comes from the theme so it follows
+ * light and dark mode. `arrowColor` stays a ColorSchemeEnum value; renderers
+ * map it to `colorSuccess` / `colorError`.
+ */
+export const getBasicColorStyle = (
+  percentDifferenceNum: number,
+  colorOption: ColorSchemeEnum,
+  theme: BasicColorStyleTheme,
+): { arrow: string; arrowColor: string; backgroundColor: string } => {
+  if (percentDifferenceNum === 0) {
+    return {
+      arrow: '',
+      arrowColor: '',
+      backgroundColor: theme.colorFill,
+    };
+  }
+  const isPositive = percentDifferenceNum > 0;
+  // With the Red scheme ("reverse colors"), an increase is bad.
+  const isGood =
+    colorOption === ColorSchemeEnum.Green ? isPositive : !isPositive;
+  return {
+    arrow: isPositive ? '↑' : '↓',
+    arrowColor: isGood ? ColorSchemeEnum.Green : ColorSchemeEnum.Red,
+    backgroundColor: colord(isGood ? theme.colorSuccess : theme.colorError)
+      .alpha(BASIC_COLOR_BACKGROUND_ALPHA)
+      .toRgbString(),
+  };
+};
 
 export const getReadableTextColor = (
   backgroundColor: string | undefined,
@@ -555,8 +763,8 @@ export const getReadableTextColor = (
     return undefined;
   }
 
-  const background = tinycolor(backgroundColor);
-  const surface = tinycolor(surfaceColor);
+  const background = parseColor(backgroundColor);
+  const surface = parseColor(surfaceColor);
 
   if (!background.isValid() || !surface.isValid()) {
     return undefined;
@@ -566,19 +774,18 @@ export const getReadableTextColor = (
   const { r: surfaceR, g: surfaceG, b: surfaceB } = surface.toRgb();
   const alpha = bgAlpha;
 
-  const compositeColor = tinycolor({
+  const compositeColor = colord({
     r: bgR * alpha + surfaceR * (1 - alpha),
     g: bgG * alpha + surfaceG * (1 - alpha),
     b: bgB * alpha + surfaceB * (1 - alpha),
   });
 
-  return tinycolor
-    .mostReadable(compositeColor, READABLE_TEXT_COLORS, {
-      includeFallbackColors: true,
-      level: 'AA',
-      size: 'small',
-    })
-    .toRgbString();
+  const [black, white] = READABLE_TEXT_COLORS.map(rgb => colord(rgb));
+  return (
+    compositeColor.contrast(black) >= compositeColor.contrast(white)
+      ? black
+      : white
+  ).toRgbString();
 };
 
 export const getNormalizedTextColor = (
@@ -588,12 +795,12 @@ export const getNormalizedTextColor = (
     return undefined;
   }
 
-  const parsedColor = tinycolor(color);
+  const parsedColor = parseColor(color);
   if (!parsedColor.isValid()) {
     return color;
   }
 
-  return parsedColor.setAlpha(1).toRgbString();
+  return parsedColor.alpha(1).toRgbString();
 };
 
 export const getTextColorForBackground = (

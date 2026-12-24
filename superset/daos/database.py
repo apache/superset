@@ -18,12 +18,14 @@ from __future__ import annotations
 
 import logging
 import re
+from collections.abc import Iterator
 from typing import Any
 from urllib.parse import unquote
 
 import requests
 from flask import current_app as app
-from sqlalchemy.orm import joinedload
+from sqlalchemy import select
+from sqlalchemy.orm import joinedload, Query
 
 try:
     from odps import ODPS, options as odps_options
@@ -34,11 +36,14 @@ except ImportError:
     BaseODPSError = None
 
 from superset import is_feature_enabled
+from superset.commands.database.exceptions import DatabaseInvalidError
 from superset.commands.database.ssh_tunnel.exceptions import SSHTunnelingNotEnabledError
 from superset.connectors.sqla.models import SqlaTable
 from superset.daos.base import BaseDAO, SKIP_VISIBILITY_FILTER_CLASSES
 from superset.databases.filters import DatabaseFilter
 from superset.databases.ssh_tunnel.models import SSHTunnel
+from superset.databases.utils import make_url_safe
+from superset.exceptions import SupersetException
 from superset.extensions import db
 from superset.models.core import Database, DatabaseUserOAuth2Tokens
 from superset.models.dashboard import Dashboard
@@ -49,9 +54,33 @@ from superset.utils.ssh_tunnel import unmask_password_info
 
 logger = logging.getLogger(__name__)
 
+RELATED_DATASET_BATCH_SIZE = 100
+
 
 class DatabaseDAO(BaseDAO[Database]):
     base_filter = DatabaseFilter
+
+    @staticmethod
+    def _related_datasets_query(database_id: int) -> Query[SqlaTable]:
+        return (
+            db.session.query(SqlaTable)
+            .filter(SqlaTable.database_id == database_id)
+            .execution_options(**{SKIP_VISIBILITY_FILTER_CLASSES: {SqlaTable}})
+        )
+
+    @classmethod
+    def _iter_related_datasets(cls, database_id: int) -> Iterator[SqlaTable]:
+        """Yield dataset dependents in bounded batches, including archived rows."""
+        last_id: int | None = None
+        while True:
+            query = cls._related_datasets_query(database_id)
+            if last_id is not None:
+                query = query.filter(SqlaTable.id > last_id)
+            batch = query.order_by(SqlaTable.id).limit(RELATED_DATASET_BATCH_SIZE).all()
+            if not batch:
+                return
+            yield from batch
+            last_id = batch[-1].id
 
     @classmethod
     def create(
@@ -213,8 +242,9 @@ class DatabaseDAO(BaseDAO[Database]):
     @classmethod
     def get_related_objects(cls, database_id: int) -> dict[str, Any]:
         database: Any = cls.find_by_id(database_id)
-        datasets = database.tables
-        dataset_ids = [dataset.id for dataset in datasets]
+        dataset_ids = select(SqlaTable.id).where(SqlaTable.database_id == database.id)
+        if is_feature_enabled("SOFT_DELETE"):
+            dataset_ids = dataset_ids.where(SqlaTable.deleted_at.is_(None))
 
         charts = (
             db.session.query(Slice)
@@ -240,10 +270,20 @@ class DatabaseDAO(BaseDAO[Database]):
             db.session.query(TabState).filter(TabState.database_id == database_id).all()
         )
 
+        # Datasets are dependents in their own right: ``DeleteDatabaseCommand``
+        # refuses to delete a database while any ``SqlaTable`` row references it.
+        # Count with the soft-delete visibility filter bypassed, exactly as that
+        # validation does. Keep the detail query lazy and batched so its API
+        # consumer can stop once it has enough authorized names for the preview.
+        related_dataset_count = cls._related_datasets_query(database_id).count()
+        related_datasets = cls._iter_related_datasets(database_id)
+
         return {
             "charts": charts,
             "dashboards": dashboards,
             "sqllab_tab_states": sqllab_tab_states,
+            "datasets": related_datasets,
+            "dataset_count": related_dataset_count,
         }
 
     @classmethod
@@ -271,15 +311,83 @@ class DatabaseDAO(BaseDAO[Database]):
             .all()
         )
 
+    @staticmethod
+    def _get_odps_schema_kwargs(
+        uri: str,
+        schema: str | None,
+        connect_args: dict[str, Any] | None = None,
+    ) -> dict[str, str]:
+        """
+        Build the keyword arguments that locate a table's schema for pyodps.
+
+        Mirrors how the pyodps SQLAlchemy dialect resolves the schema it reports:
+        with ``project_as_schema`` set the schema is a project name, otherwise
+        it's a schema inside the URI's project. Without a schema nothing is
+        passed, so pyodps falls back to the default one.
+
+        ``project_as_schema`` is read where pyodps reads it (``create_connect_args``
+        in its ``sqlalchemy_odps.py``). A value in the
+        database's ``engine_params.connect_args`` replaces the one from the URI
+        when the engine is created, and pyodps takes it by truthiness; ``None``
+        makes pyodps ask the server, so nothing is passed for it. In the URI's
+        query string pyodps treats every value other than ``false`` as true.
+
+        :param uri: The database's SQLAlchemy URI
+        :param schema: Schema the table lives in
+        :param connect_args: The database's ``engine_params.connect_args``
+        """
+        if not schema:
+            return {}
+        if connect_args and "project_as_schema" in connect_args:
+            if connect_args["project_as_schema"] is None:
+                return {}
+            if connect_args["project_as_schema"]:
+                return {"project": schema}
+            return {"schema": schema}
+        try:
+            query = dict(make_url_safe(uri).query)
+        except DatabaseInvalidError:
+            query = {}
+        project_as_schema = query.get("project_as_schema", "false")
+        if isinstance(project_as_schema, (list, tuple)):
+            project_as_schema = project_as_schema[-1] if project_as_schema else "false"
+        if str(project_as_schema).lower() != "false":
+            return {"project": schema}
+        return {"schema": schema}
+
+    @staticmethod
+    def _get_odps_connect_args(database: Database) -> dict[str, Any]:
+        """
+        Return the ``connect_args`` from the database's ``engine_params``.
+
+        An ``extra`` that can't be read gives no ``connect_args``, leaving the
+        URI to settle how the schema is resolved.
+        """
+        try:
+            engine_params = database.get_extra().get("engine_params")
+        except SupersetException:
+            return {}
+        connect_args = (
+            engine_params.get("connect_args")
+            if isinstance(engine_params, dict)
+            else None
+        )
+        return connect_args if isinstance(connect_args, dict) else {}
+
     @classmethod
     def is_odps_partitioned_table(
-        cls, database: Database, table_name: str
+        cls, database: Database, table_name: str, schema: str | None = None
     ) -> tuple[bool, list[str]]:
         """
         This function is used to determine and retrieve
         partition information of the ODPS table.
         The return values are whether the partition
         table is partitioned and the names of all partition fields.
+
+        :param database: Database instance
+        :param table_name: Name of the table
+        :param schema: Schema the table lives in; when omitted, the table is
+            looked up in the project's default schema
         """
         if not database:
             raise ValueError("Database not found")
@@ -312,7 +420,12 @@ class DatabaseDAO(BaseDAO[Database]):
                 odps_options.read_timeout = timeout
             try:
                 odps_client = ODPS(access_id, access_key, project, endpoint=endpoint)
-                table = odps_client.get_table(table_name)
+                table = odps_client.get_table(
+                    table_name,
+                    **cls._get_odps_schema_kwargs(
+                        uri, schema, cls._get_odps_connect_args(database)
+                    ),
+                )
                 if table.exist_partition:
                     partition_spec = table.table_schema.partitions
                     partition_fields = [partition.name for partition in partition_spec]
@@ -339,6 +452,27 @@ class DatabaseUserOAuth2TokensDAO(BaseDAO[DatabaseUserOAuth2Tokens]):
     """
     DAO for OAuth2 tokens.
     """
+
+    @classmethod
+    def find_by_database_and_ids(
+        cls, database_id: int, token_ids: list[int]
+    ) -> list[DatabaseUserOAuth2Tokens]:
+        """Get selected OAuth2 tokens belonging to a DB connection in a single query."""
+        if not token_ids:
+            return []
+        return cls.query(
+            db.session.query(DatabaseUserOAuth2Tokens).filter(
+                DatabaseUserOAuth2Tokens.database_id == database_id,
+                DatabaseUserOAuth2Tokens.id.in_(token_ids),
+            )
+        )
+
+    @classmethod
+    def delete_all_tokens(cls, database_id: int) -> None:
+        """Delete credentials in bulk without loading every user's token secrets."""
+        db.session.query(DatabaseUserOAuth2Tokens).filter_by(
+            database_id=database_id
+        ).delete(synchronize_session=False)
 
     @classmethod
     def get_database(cls, database_id: int) -> Database | None:

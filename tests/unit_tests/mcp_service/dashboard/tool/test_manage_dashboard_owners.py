@@ -69,6 +69,7 @@ def _mock_dashboard(
     dashboard.id = id
     dashboard.dashboard_title = title
     dashboard.slug = slug
+    dashboard.is_managed_externally = False
     dashboard.editors = (
         editors if editors is not None else [_mock_subject(100, 1, "admin")]
     )
@@ -87,7 +88,7 @@ class TestManageDashboardOwners:
         mock_get: Mock,
         mock_get_or_create: Mock,
         mock_populate: Mock,
-        mcp_server: object,
+        logging_client: tuple[Client, list[str]],
     ) -> None:
         existing = _mock_subject(100, 1, "admin")
         new_owner = _mock_subject(101, 7, "bob")
@@ -98,11 +99,14 @@ class TestManageDashboardOwners:
         )
         mock_populate.return_value = [existing, new_owner]
 
-        async with Client(mcp_server) as client:
+        client, messages = logging_client
+        async with client:
             result = await client.call_tool(
                 "manage_dashboard_owners",
                 {"request": {"identifier": 42, "add_owner_ids": [7]}},
             )
+
+        assert "Dashboard 42 owners updated: [1, 7]" in messages
 
         mock_populate.assert_called_once_with(
             [100, 101],
@@ -326,7 +330,10 @@ class TestManageDashboardOwners:
     @patch("superset.extensions.db.session")
     @pytest.mark.asyncio
     async def test_add_already_owner_is_noop_without_disclosure(
-        self, mock_session: Mock, mock_get: Mock, mcp_server: object
+        self,
+        mock_session: Mock,
+        mock_get: Mock,
+        logging_client: tuple[Client, list[str]],
     ) -> None:
         """Adding an ID that is already an owner is a no-op: skip the DB
         write and do not return the full owner list. Otherwise a caller
@@ -336,17 +343,50 @@ class TestManageDashboardOwners:
         dash = _mock_dashboard(editors=[existing])
         mock_get.return_value = dash
 
-        async with Client(mcp_server) as client:
+        client, messages = logging_client
+        async with client:
             result = await client.call_tool(
                 "manage_dashboard_owners",
                 {"request": {"identifier": 42, "add_owner_ids": [1]}},
             )
+
+        assert "Dashboard 42 owners unchanged; no-op request." in messages
 
         mock_session.commit.assert_not_called()
         payload = json.loads(result.content[0].text)
         assert payload["owners"] == []
         assert payload["added_owner_ids"] == []
         assert any("no effective change" in w.lower() for w in payload["warnings"])
+
+    @patch(POPULATE_SUBJECT_LIST)
+    @patch(GET_OR_CREATE_USER_SUBJECT)
+    @patch(DAO_GET)
+    @patch("superset.extensions.db.session")
+    @pytest.mark.asyncio
+    async def test_owner_self_removal_logs_noop_after_resolution(
+        self,
+        mock_session: Mock,
+        mock_get: Mock,
+        mock_get_or_create: Mock,
+        mock_populate: Mock,
+        logging_client: tuple[Client, list[str]],
+    ) -> None:
+        """Self-protection restores the only removed owner without listing owners."""
+        caller = _mock_subject(100, 1)
+        other = _mock_subject(101, 2)
+        mock_get.return_value = _mock_dashboard(editors=[caller, other])
+        mock_get_or_create.return_value = other
+        mock_populate.return_value = [caller, other]
+
+        client, messages = logging_client
+        async with client:
+            result = await client.call_tool(
+                "manage_dashboard_owners",
+                {"request": {"identifier": 42, "remove_owner_ids": [1]}},
+            )
+
+        assert "Dashboard 42 owners unchanged after resolution." in messages
+        assert json.loads(result.content[0].text)["owners"] == []
 
     @patch(POPULATE_SUBJECT_LIST)
     @patch(GET_OR_CREATE_USER_SUBJECT)

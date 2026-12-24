@@ -24,6 +24,9 @@ export const DEFAULT_APP_ROOT = '';
 // HTTP status codes
 export const HTTP_STATUS_OK = 200;
 export const HTTP_STATUS_NOT_MODIFIED = 304;
+export const HTTP_STATUS_BAD_REQUEST = 400;
+export const HTTP_STATUS_UNAUTHORIZED = 401;
+export const CSRF_ERROR_TYPE = 'CSRF_ERROR';
 
 // Namespace for Cache API
 export const CACHE_AVAILABLE = 'caches' in window;
@@ -35,7 +38,17 @@ export const DEFAULT_FETCH_RETRY_OPTIONS: FetchRetryOptions = {
   retryOn: [502, 503, 504],
 };
 
+/**
+ * Retry options for requests that must run at most once, such as data
+ * exports, where every retry reruns the whole export on the server.
+ */
+export const NO_FETCH_RETRY_OPTIONS: FetchRetryOptions = {
+  retries: 0,
+};
+
 export const COMMON_ERR_MESSAGES = {
   SESSION_TIMED_OUT:
     'Your session timed out, please refresh your page and try again.',
 };
+
+export const HTTP_STATUS_ACCEPTED = 202;

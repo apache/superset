@@ -16,6 +16,7 @@
 # under the License.
 """Unit tests for Superset"""
 
+from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import datetime
 from importlib.util import find_spec
@@ -30,6 +31,7 @@ import yaml
 from flask import g, Response
 from flask_appbuilder.security.sqla import models as ab_models
 from flask_testing import TestCase
+from sqlalchemy import event
 from sqlalchemy.dialects.mysql import dialect
 from sqlalchemy.engine.interfaces import Dialect
 from sqlalchemy.orm import DeclarativeMeta, Session  # noqa: F401
@@ -39,7 +41,7 @@ from superset import db, security_manager
 from superset.connectors.sqla.models import BaseDatasource, SqlaTable
 from superset.constants import SKIP_VISIBILITY_FILTER_CLASSES
 from superset.models import core as models
-from superset.models.core import Database
+from superset.models.core import Database, Log
 from superset.models.dashboard import Dashboard
 from superset.models.slice import Slice
 from superset.sql.parse import CTASMethod
@@ -97,6 +99,21 @@ def user_is_editor(user: Any, model: Any) -> bool:
     return any(
         s.type == SubjectType.USER and s.user_id == user.id for s in model.editors
     )
+
+
+@contextmanager
+def capture_statements() -> Iterator[list[str]]:
+    """Collect the SQL statements the metadata database runs inside the block."""
+    statements: list[str] = []
+
+    def record(conn: Any, cursor: Any, statement: str, *args: Any) -> None:
+        statements.append(statement)
+
+    event.listen(db.engine, "before_cursor_execute", record)
+    try:
+        yield statements
+    finally:
+        event.remove(db.engine, "before_cursor_execute", record)
 
 
 DEFAULT_PASSWORD = "general"  # noqa: S105
@@ -310,6 +327,18 @@ class SupersetTestCase(TestCase):
         return security_manager.add_user(
             username, first_name, last_name, email, role_admin, password
         )
+
+    @staticmethod
+    def get_latest_log(action: str) -> Log:
+        """Return the newest ``logs`` row recorded for ``action``."""
+        log = (
+            db.session.query(Log)
+            .filter_by(action=action)
+            .order_by(Log.id.desc())
+            .first()
+        )
+        assert log is not None, f"no log row recorded for {action}"
+        return log
 
     @staticmethod
     def get_user(username: str) -> ab_models.User:

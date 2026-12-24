@@ -29,6 +29,7 @@ import {
   getStandardizedControls,
   sections,
   sharedControls,
+  sortBySelectedMetrics,
   DEFAULT_SORT_SERIES_DATA,
   SORT_SERIES_CHOICES,
 } from '@superset-ui/chart-controls';
@@ -40,12 +41,14 @@ import {
   minorTicks,
   axisTicks,
   gridlines,
+  valueAxisLabels,
   richTooltipSection,
   truncateXAxis,
   xAxisBounds,
   xAxisLabelRotation,
   xAxisLabelInterval,
   forceMaxInterval,
+  createXAxisContinuousNumericControl,
 } from '../controls';
 
 const {
@@ -100,7 +103,10 @@ function createQuerySection(
       [
         {
           name: `timeseries_limit_metric${controlSuffix}`,
-          config: sharedControls.timeseries_limit_metric,
+          config: {
+            ...sharedControls.timeseries_limit_metric,
+            ...sortBySelectedMetrics([`metrics${controlSuffix}`]),
+          },
         },
       ],
       [
@@ -240,8 +246,8 @@ function createCustomizeSection(
             'Only show the total value on the stacked chart, and not show on the selected category',
           ),
           visibility: ({ controls }: ControlPanelsContainerProps) =>
-            Boolean(controls?.show_value?.value) &&
-            Boolean(controls?.stack?.value),
+            Boolean(controls?.[`show_value${controlSuffix}`]?.value) &&
+            Boolean(controls?.[`stack${controlSuffix}`]?.value),
         },
       },
     ],
@@ -375,7 +381,18 @@ const config: ControlPanelConfig = {
     {
       label: t('Shared query fields'),
       expanded: true,
-      controlSetRows: [['x_axis'], ['time_grain_sqla']],
+      controlSetRows: [
+        ['x_axis'],
+        ['time_grain_sqla'],
+        [
+          createXAxisContinuousNumericControl(controls =>
+            [controls?.seriesType?.value, controls?.seriesTypeB?.value].some(
+              value =>
+                (value ?? seriesType) === EchartsTimeseriesSeriesType.Bar,
+            ),
+          ),
+        ],
+      ],
     },
     createQuerySection(t('Query A'), ''),
     createAdvancedAnalyticsSection(t('Advanced analytics Query A'), ''),
@@ -395,6 +412,7 @@ const config: ControlPanelConfig = {
         [minorTicks],
         [axisTicks],
         [gridlines],
+        [valueAxisLabels],
         ...legendSection,
         [<ControlSubSectionHeader>{t('X Axis')}</ControlSubSectionHeader>],
         ['x_axis_time_format'],

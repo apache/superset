@@ -27,8 +27,10 @@ import {
   ControlState,
   ControlStateMapping,
   Dataset,
+  getSortControlsToClear,
+  semanticGrainProps,
 } from '@superset-ui/chart-controls';
-import { omit, pick } from 'lodash-es';
+import { isEqual, omit, pick } from 'lodash-es';
 import { DYNAMIC_PLUGIN_CONTROLS_READY } from 'src/components/Chart/chartAction';
 import { getControlsState } from 'src/explore/store';
 import {
@@ -39,8 +41,19 @@ import {
 } from 'src/explore/controlUtils';
 import * as actions from 'src/explore/actions/exploreActions';
 import { HYDRATE_EXPLORE, HydrateExplore } from '../actions/hydrateExplore';
+import {
+  ExploreTimeRangeCheck,
+  ExploreTimeRangeLimits,
+  SET_EXPLORE_TIME_RANGE_LIMITS,
+  SET_TIME_RANGE_CHECK,
+  SET_TIME_RANGE_RUN_ON_VALID,
+  REQUEST_TIME_RANGE_FOCUS,
+  TimeRangeFocusRequest,
+  TimeRangeLimitsAction,
+  TimeRangeRunOnValid,
+} from '../actions/timeRangeLimitsActions';
 import { Slice } from 'src/types/Chart';
-import { SaveActionType } from 'src/explore/types';
+import { CompatibilityResult, SaveActionType } from 'src/explore/types';
 
 // Type definitions for explore state
 export interface ExploreState {
@@ -60,7 +73,7 @@ export interface ExploreState {
   slice?: Slice | null;
   sliceName?: string;
   controlsTransferred?: string[];
-  standalone?: boolean;
+  standalone?: number | null;
   force?: boolean;
   common?: {
     conf: {
@@ -70,11 +83,13 @@ export interface ExploreState {
   metadata?: {
     editors?: string[] | null;
   };
-  compatibleMetrics?: string[] | null;
-  compatibleDimensions?: string[] | null;
-  compatibilityLoading?: boolean;
+  compatibility?: CompatibilityResult;
   saveAction?: SaveActionType | null;
   chartStates?: Record<number, JsonObject>;
+  timeRangeLimits?: ExploreTimeRangeLimits;
+  timeRangeCheck?: ExploreTimeRangeCheck;
+  timeRangeRunOnValid?: TimeRangeRunOnValid | null;
+  timeRangeFocusRequest?: TimeRangeFocusRequest | null;
 }
 
 // Action type definitions
@@ -157,9 +172,11 @@ interface SetStashFormDataAction {
   isHidden: boolean;
 }
 
-// Editor can be either a number (subject ID) or an object with value/label
-// This handles both Slice format (number[]) and select control format ({value, label}[])
-type EditorItem = number | { value: number; label: string };
+// Editors arrive as subject IDs, select options, or API subject responses.
+type EditorItem =
+  | number
+  | { value: number; label: string }
+  | { id: number; label: string };
 
 interface SliceUpdatedAction {
   type: typeof actions.SLICE_UPDATED;
@@ -183,9 +200,7 @@ interface UpdateExploreChartStateAction {
 
 interface SetCompatibilityAction {
   type: typeof actions.SET_COMPATIBILITY;
-  compatibleMetrics: string[] | null;
-  compatibleDimensions: string[] | null;
-  compatibilityLoading: boolean;
+  compatibility: CompatibilityResult;
 }
 
 type ExploreAction =
@@ -208,7 +223,9 @@ type ExploreAction =
   | SetForceQueryAction
   | UpdateExploreChartStateAction
   | SetCompatibilityAction
-  | HydrateExplore;
+  | TimeRangeLimitsAction
+  | HydrateExplore
+  | { type: typeof actions.RESET_SEMANTIC_SELECTIONS };
 
 // Extended control state for dynamic form controls - uses Record for flexibility
 // since control configs vary significantly across different control types
@@ -230,6 +247,50 @@ interface MetricItem {
   label?: string;
 }
 
+const withoutAll = (list: unknown[] | undefined, removed: string[]) =>
+  (list ?? []).filter(item => !removed.includes(item as string));
+
+/**
+ * Replace the errors the last check put on each control with the new check's,
+ * in `externalValidationErrors` and in `validationErrors` (validators +
+ * external, as `getControlState`).
+ */
+function applyTimeRangeCheckErrors(
+  controls: ControlStateMapping,
+  previous: Record<string, string[]>,
+  next: Record<string, string[]>,
+): ControlStateMapping {
+  const names = new Set([...Object.keys(previous), ...Object.keys(next)]);
+  if (!names.size) {
+    return controls;
+  }
+  const updated = { ...controls };
+  names.forEach(name => {
+    const control = controls[name];
+    if (!control) {
+      return;
+    }
+    const removed = previous[name] ?? [];
+    const added = next[name] ?? [];
+    const external = [
+      ...withoutAll(control.externalValidationErrors, removed),
+      ...added,
+    ];
+    const validation = withoutAll(control.validationErrors, removed);
+    added.forEach(message => {
+      if (!validation.includes(message)) {
+        validation.push(message);
+      }
+    });
+    updated[name] = {
+      ...control,
+      externalValidationErrors: external,
+      validationErrors: validation,
+    };
+  });
+  return updated;
+}
+
 type ActionHandlers = {
   [key: string]: () => Partial<ExploreState> | ExploreState;
 };
@@ -239,6 +300,31 @@ export default function exploreReducer(
   action: ExploreAction,
 ): ExploreState {
   const actionHandlers: ActionHandlers = {
+    [actions.RESET_SEMANTIC_SELECTIONS]() {
+      const version = state.datasource?.semantic_selection_version;
+      if (!version) return state;
+      // Build from an allowlist: an old title can exactly match a current ID.
+      const formData: QueryFormData = {
+        datasource: state.form_data.datasource,
+        viz_type: state.form_data.viz_type,
+        slice_id: state.form_data.slice_id,
+        semantic_selection_version: version,
+      };
+      const resetState: ExploreState = {
+        ...state,
+        controls: {},
+        form_data: formData,
+        hiddenFormData: {},
+        controlsTransferred: [],
+      };
+      return {
+        ...resetState,
+        controls: getControlsState(
+          resetState as Parameters<typeof getControlsState>[0],
+          formData,
+        ) as ControlStateMapping,
+      };
+    },
     [DYNAMIC_PLUGIN_CONTROLS_READY]() {
       const typedAction = action as DynamicPluginControlsReadyAction;
       return {
@@ -295,6 +381,7 @@ export default function exploreReducer(
         prevDatasource.type !== newDatasource.type
       ) {
         newFormData.datasource = newDatasource.uid;
+        delete newFormData.semantic_selection_version;
       }
       // reset control values for column/metric related controls
       Object.entries(controls).forEach(([controlName, controlState]) => {
@@ -324,6 +411,7 @@ export default function exploreReducer(
         ...state,
         controls: controls as ControlStateMapping,
         datasource: newDatasource,
+        compatibility: { status: 'idle' },
       };
       return {
         ...newState,
@@ -422,17 +510,22 @@ export default function exploreReducer(
           const rerenderControl = (
             newState.controls as Record<string, ControlState>
           )[rerenderControlName];
+          const updatedControl = getControlStateFromControlConfig(
+            rerenderControl as Parameters<
+              typeof getControlStateFromControlConfig
+            >[0],
+            newState as Parameters<typeof getControlStateFromControlConfig>[1],
+            rerenderControl?.value,
+          );
           rerenderedControls[rerenderControlName] = {
-            ...getControlStateFromControlConfig(
-              rerenderControl as Parameters<
-                typeof getControlStateFromControlConfig
-              >[0],
-              newState as Parameters<
-                typeof getControlStateFromControlConfig
-              >[1],
-              rerenderControl?.value,
-            ),
+            ...updatedControl,
           } as ExtendedControlState;
+          if (
+            updatedControl &&
+            !isEqual(updatedControl.value, rerenderControl?.value)
+          ) {
+            new_form_data[rerenderControlName] = updatedControl.value;
+          }
         });
       }
 
@@ -453,7 +546,10 @@ export default function exploreReducer(
       if (isVizSwitch) {
         // get StandardizedFormData from source form_data
         const sfd = new StandardizedFormData(state.form_data);
-        const transformed = sfd.transform(value as string, state);
+        const transformed = sfd.transform(value as string, {
+          ...state,
+          compatibility: { status: 'idle' },
+        });
         new_form_data = transformed.formData;
         currentControlsState = transformed.controlsState;
       }
@@ -462,11 +558,35 @@ export default function exploreReducer(
         string,
         ExtendedControlState
       >;
+
+      // On a semantic view, Sort by may name only a metric on the chart. When
+      // this change removes the sorted metric, clear the sort visibly rather
+      // than leave a value the provider will refuse.
+      const clearedSortControls = getSortControlsToClear({
+        datasource: state.datasource,
+        controls: controlsTyped,
+        changedControl: controlName,
+        previousFormData: state.form_data,
+        nextFormData: new_form_data,
+      });
+      const clearedSortValues = Object.fromEntries(
+        clearedSortControls.map(name => [name, null]),
+      );
+      Object.assign(new_form_data, clearedSortValues);
+
       const dependantControls = Object.entries(controlsTyped)
         .filter(
-          ([, item]) =>
-            Array.isArray(item?.validationDependencies) &&
-            item.validationDependencies.includes(controlName),
+          ([key, item]) =>
+            // A control is never its own dependant. Rebuilding one here uses
+            // the value held *before* this action, so a control that named
+            // itself would overwrite the value this action just set -- the
+            // control and `form_data` would then disagree for the rest of the
+            // session, and the query is built from the controls. Recomputing a
+            // control's own derived props belongs in `shouldMapStateToProps`.
+            key !== controlName &&
+            (clearedSortControls.includes(key) ||
+              (Array.isArray(item?.validationDependencies) &&
+                item.validationDependencies.includes(controlName))),
         )
         .map(([key, item]) => ({
           controlState: item,
@@ -482,8 +602,11 @@ export default function exploreReducer(
             const overWrittenState = {
               ...state,
               form_data: {
+                // Query-mode validation precedes restoration of stashed fields.
+                ...(controlName === 'query_mode' ? state.hiddenFormData : {}),
                 ...state.form_data,
                 [controlName]: value,
+                ...clearedSortValues,
               },
             };
 
@@ -496,7 +619,9 @@ export default function exploreReducer(
                 overWrittenState as Parameters<
                   typeof getControlStateFromControlConfig
                 >[1],
-                controlState?.value as JsonValue | undefined,
+                (dependantControlName in clearedSortValues
+                  ? null
+                  : controlState?.value) as JsonValue | undefined,
               ),
               dependantControlName,
             };
@@ -519,6 +644,7 @@ export default function exploreReducer(
 
       return {
         ...state,
+        compatibility: isVizSwitch ? { status: 'idle' } : state.compatibility,
         form_data: new_form_data as QueryFormData,
         triggerRender: control.renderTrigger && !hasErrors,
         controls: {
@@ -614,9 +740,10 @@ export default function exploreReducer(
     },
     [actions.SLICE_UPDATED]() {
       const typedAction = action as SliceUpdatedAction;
-      // Handle editors that can be either number[] or Array<{value, label}>
-      const getEditorId = (editor: EditorItem): number =>
-        typeof editor === 'number' ? editor : editor.value;
+      const getEditorId = (editor: EditorItem): number => {
+        if (typeof editor === 'number') return editor;
+        return 'value' in editor ? editor.value : editor.id;
+      };
       const getEditorLabel = (editor: EditorItem): string | null =>
         typeof editor === 'number' ? null : editor.label;
       return {
@@ -648,11 +775,30 @@ export default function exploreReducer(
     },
     [actions.SET_COMPATIBILITY]() {
       const typedAction = action as SetCompatibilityAction;
+      // Fencing an already idle result must not produce a new Explore state.
+      if (
+        typedAction.compatibility.status === 'idle' &&
+        state.compatibility?.status === 'idle'
+      ) {
+        return state;
+      }
       return {
         ...state,
-        compatibleMetrics: typedAction.compatibleMetrics,
-        compatibleDimensions: typedAction.compatibleDimensions,
-        compatibilityLoading: typedAction.compatibilityLoading,
+        compatibility: typedAction.compatibility,
+        controls:
+          state.controls.time_grain_sqla &&
+          state.datasource?.type === 'semantic_view'
+            ? {
+                ...state.controls,
+                time_grain_sqla: {
+                  ...state.controls.time_grain_sqla,
+                  ...semanticGrainProps({
+                    ...state,
+                    compatibility: typedAction.compatibility,
+                  }),
+                },
+              }
+            : state.controls,
       };
     },
     [actions.UPDATE_EXPLORE_CHART_STATE]() {
@@ -667,6 +813,51 @@ export default function exploreReducer(
             lastModified: typedAction.lastModified,
           },
         },
+      };
+    },
+    [SET_EXPLORE_TIME_RANGE_LIMITS]() {
+      const typedAction = action as Extract<
+        TimeRangeLimitsAction,
+        { type: typeof SET_EXPLORE_TIME_RANGE_LIMITS }
+      >;
+      return {
+        ...state,
+        timeRangeLimits: typedAction.limits,
+      };
+    },
+    [SET_TIME_RANGE_CHECK]() {
+      const { check } = action as Extract<
+        TimeRangeLimitsAction,
+        { type: typeof SET_TIME_RANGE_CHECK }
+      >;
+      return {
+        ...state,
+        controls: applyTimeRangeCheckErrors(
+          state.controls,
+          state.timeRangeCheck?.controlErrors ?? {},
+          check.controlErrors,
+        ),
+        timeRangeCheck: check,
+      };
+    },
+    [SET_TIME_RANGE_RUN_ON_VALID]() {
+      const { run } = action as Extract<
+        TimeRangeLimitsAction,
+        { type: typeof SET_TIME_RANGE_RUN_ON_VALID }
+      >;
+      return {
+        ...state,
+        timeRangeRunOnValid: run,
+      };
+    },
+    [REQUEST_TIME_RANGE_FOCUS]() {
+      const { request } = action as Extract<
+        TimeRangeLimitsAction,
+        { type: typeof REQUEST_TIME_RANGE_FOCUS }
+      >;
+      return {
+        ...state,
+        timeRangeFocusRequest: request,
       };
     },
     [HYDRATE_EXPLORE]() {

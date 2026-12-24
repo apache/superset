@@ -84,15 +84,18 @@ const ControlPopover: FC<PopoverProps> = ({
   getPopupContainer,
   getVisibilityRatio = getElementVisibilityRatio,
   open: visibleProp,
+  defaultOpen,
+  onOpenChange,
+  afterOpenChange,
   destroyOnHidden = false,
   placement: initialPlacement = 'right',
   autoAdjustOverflow,
   ...props
 }) => {
-  const triggerElementRef = useRef<HTMLElement | null>(null);
-  const [visible, setVisible] = useState(
-    visibleProp === undefined ? props.defaultOpen : visibleProp,
-  );
+  const isControlled = visibleProp !== undefined;
+  const triggerElementRef = useRef<HTMLElement>(undefined);
+  const [uncontrolledVisible, setUncontrolledVisible] = useState(!!defaultOpen);
+  const visible = isControlled ? !!visibleProp : uncontrolledVisible;
   const [placement, setPlacement] =
     React.useState<TooltipPlacement>(initialPlacement);
 
@@ -145,43 +148,43 @@ const ControlPopover: FC<PopoverProps> = ({
 
   const handleOnVisibleChange = useCallback(
     (visible: boolean | undefined) => {
-      if (visible === undefined) {
-        changeContainerScrollStatus(visible);
+      if (!isControlled) {
+        setUncontrolledVisible(!!visible);
       }
-      setVisible(!!visible);
-      props.onOpenChange?.(!!visible);
+      onOpenChange?.(!!visible);
     },
-    [props, changeContainerScrollStatus],
+    [isControlled, onOpenChange],
   );
 
   const handleDocumentKeyDownListener = useCallback(
     (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
-        setVisible(false);
-        props.onOpenChange?.(false);
+        if (!isControlled) {
+          setUncontrolledVisible(false);
+        }
+        onOpenChange?.(false);
       }
     },
-    [props],
+    [isControlled, onOpenChange],
   );
   const handleAfterOpenChange = useCallback(
     (open: boolean) => {
       if (open) {
         calculatePlacement();
       }
+      afterOpenChange?.(open);
     },
-    [calculatePlacement],
+    [calculatePlacement, afterOpenChange],
   );
 
   useEffect(() => {
-    if (visibleProp !== undefined) {
-      setVisible(!!visibleProp);
+    if (!visible) {
+      return undefined;
     }
-  }, [visibleProp]);
-
-  useEffect(() => {
-    if (visible !== undefined) {
-      changeContainerScrollStatus(visible);
-    }
+    changeContainerScrollStatus(true);
+    return () => {
+      changeContainerScrollStatus(false);
+    };
   }, [visible, changeContainerScrollStatus]);
 
   useEffect(() => {

@@ -18,8 +18,10 @@ from typing import Any
 
 from flask import current_app
 from flask_babel import lazy_gettext as _
-from sqlalchemy import and_, or_
+from sqlalchemy import and_, or_, select
 from sqlalchemy.orm.query import Query
+from sqlalchemy.sql import CompoundSelect
+from sqlalchemy.sql.elements import ColumnElement
 
 from superset import db, security_manager
 from superset.connectors.sqla.models import SqlaTable
@@ -32,10 +34,15 @@ from superset.subjects.filters import (
 )
 from superset.subjects.models import dashboard_editors, dashboard_viewers
 from superset.tags.filters import BaseTagIdFilter, BaseTagNameFilter
-from superset.utils.core import DatasourceType, get_user_id
+from superset.utils.core import get_user_id
 from superset.utils.filters import (
+    apply_extra_access_exclusions,
     get_dataset_access_filters,
     guest_embedded_dashboard_filter,
+    semantic_layer_grant_clause,
+    semantic_view_layer_join,
+    semantic_view_slice_join,
+    table_backed_slice_join,
 )
 from superset.views.base import BaseFilter
 from superset.views.base_api import BaseFavoriteFilter
@@ -107,6 +114,17 @@ class DashboardTagIdFilter(BaseTagIdFilter):  # pylint: disable=too-few-public-m
     model = Dashboard
 
 
+def _get_user_subject_id() -> CompoundSelect | None:
+    """Subject-ID subquery for the logged-in user, or ``None`` when anonymous.
+
+    Without a user the subquery would match every role and group subject.
+    """
+    from superset.subjects.utils import get_user_subject_ids_subquery
+
+    user_id = get_user_id()
+    return get_user_subject_ids_subquery(user_id) if user_id else None
+
+
 class DashboardAccessFilter(BaseFilter):  # pylint: disable=too-few-public-methods
     """
     List dashboards with the following criteria:
@@ -125,16 +143,41 @@ class DashboardAccessFilter(BaseFilter):  # pylint: disable=too-few-public-metho
         if (guest_condition := guest_embedded_dashboard_filter()) is not None:
             return query.filter(guest_condition)
 
-        if security_manager.is_admin():
+        # Applied before the short-circuit below: an exclusion has to hold for
+        # admins too, since that is precisely the principal the role paths stop
+        # narrowing. Guests are excepted above -- their token already scopes
+        # them.
+        query = apply_extra_access_exclusions(query, "dashboards", Dashboard.id)
+
+        if security_manager.is_admin() or security_manager.can_view_all_dashboards():
             return query
+
+        if (
+            security_manager.can_view_all_published_dashboards()
+            and (subject_subquery := _get_user_subject_id()) is not None
+        ):
+            # Logged-in users who can read all dashboards see every published
+            # dashboard, and drafts only when they are an editor of them.
+            conditions: list[Any] = [
+                Dashboard.published,
+                Dashboard.id.in_(
+                    select(dashboard_editors.c.dashboard_id).where(
+                        dashboard_editors.c.subject_id.in_(subject_subquery)
+                    )
+                ),
+            ]
+            extra_filters = current_app.config.get("EXTRA_ACCESS_QUERY_FILTERS", {})
+            if extra_dashboards_filter := extra_filters.get("dashboards"):
+                if user_id := get_user_id():
+                    conditions.append(
+                        Dashboard.id.in_(extra_dashboards_filter(user_id))
+                    )
+            return query.filter(or_(*conditions))
 
         return self._apply_viewers(query)
 
     def _apply_viewers(self, query: Query) -> Query:
-        from superset.subjects.utils import get_user_subject_ids_subquery
-
-        user_id = get_user_id()
-        subject_subquery = get_user_subject_ids_subquery(user_id) if user_id else None
+        subject_subquery = _get_user_subject_id()
 
         filters: list[Any] = []
 
@@ -168,18 +211,7 @@ class DashboardAccessFilter(BaseFilter):  # pylint: disable=too-few-public-metho
             filters.append(Dashboard.id.in_(viewer_query))
 
         # (C) No-viewer fallback: dashboards with no viewers → dataset-based access
-        # A datasource_access grant on a parent semantic layer covers its
-        # views (sc-119501; the double perm fetch alongside
-        # get_dataset_access_filters is accepted until sc-119500 reworks the
-        # helper's signature for the chart-list mirror of this clause).
-        layer_grant_clause = SemanticLayer.perm.in_(
-            security_manager.user_view_menu_names("datasource_access")
-        )
-        # Note: for ordinary users a dashboard with no charts is never yielded
-        # here (every access predicate is NULL-false after the outer joins)
-        # even though the object gate allows opening it — a deliberate,
-        # pre-existing asymmetry. For ``all_datasource_access`` holders the
-        # spliced literal True below yields such rows, matching the gate.
+        layer_grant_clause: "ColumnElement[bool]" = semantic_layer_grant_clause()
         dashboard_has_viewers = Dashboard.viewers.any()
         no_viewer_query = (
             db.session.query(Dashboard.id)
@@ -192,38 +224,32 @@ class DashboardAccessFilter(BaseFilter):  # pylint: disable=too-few-public-metho
             # columns denormalized onto Slice by ``set_related_perm``.
             .join(
                 SqlaTable,
-                and_(
-                    Slice.datasource_id == SqlaTable.id,
-                    Slice.datasource_type == DatasourceType.TABLE,
-                ),
+                table_backed_slice_join(SqlaTable),
                 isouter=True,
             )
             .join(Database, SqlaTable.database_id == Database.id, isouter=True)
-            # A datasource_access grant on a semantic LAYER covers its views,
-            # as SemanticView.raise_for_access enforces on the data path
-            # (sc-119501) — surface those dashboards here too, through the
-            # same type-guarded outer-join shape as the SqlaTable join.
-            .join(
-                SemanticView,
-                and_(
-                    Slice.datasource_id == SemanticView.id,
-                    Slice.datasource_type == DatasourceType.SEMANTIC_VIEW,
-                ),
-                isouter=True,
-            )
-            .join(
-                SemanticLayer,
-                SemanticView.semantic_layer_uuid == SemanticLayer.uuid,
-                isouter=True,
-            )
+            # A layer-level grant covers the layer's views —
+            # surface those dashboards too, through the same type-guarded
+            # outer-join shape as the SqlaTable join.
+            .join(SemanticView, semantic_view_slice_join(), isouter=True)
+            .join(SemanticLayer, semantic_view_layer_join(), isouter=True)
             .filter(
                 and_(
                     Dashboard.published.is_(True),
                     ~dashboard_has_viewers,
-                    get_dataset_access_filters(
-                        Slice,
-                        security_manager.can_access_all_datasources(),
-                        layer_grant_clause,
+                    # A dashboard with no charts has no dataset to check
+                    # access against -- ``Slice.id.is_(None)`` here (rather
+                    # than ``~Dashboard.slices.any()``) reads off the outer
+                    # join above, so it agrees with it on which slices
+                    # exist (e.g. soft-deleted slices the join already
+                    # excludes don't count as "has charts" either).
+                    or_(
+                        Slice.id.is_(None),
+                        get_dataset_access_filters(
+                            Slice,
+                            layer_grant_clause,
+                            include_all=security_manager.can_access_all_datasources(),
+                        ),
                     ),
                 )
             )

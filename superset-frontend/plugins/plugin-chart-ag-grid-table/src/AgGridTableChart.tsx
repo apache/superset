@@ -22,11 +22,18 @@ import {
   DataRecord,
   DataRecordValue,
   DateWithFormatter,
+  DTTM_ALIAS,
+  ensureIsArray,
   extractTextFromHTML,
   getTimeFormatterForGranularity,
   isEmptyDateInput,
+  isPhysicalColumn,
 } from '@superset-ui/core';
 import { GenericDataType } from '@apache-superset/core/common';
+import {
+  toTotalsAggregate,
+  hasRenderableHeaderGroups,
+} from '@superset-ui/chart-controls';
 import {
   useCallback,
   useEffect,
@@ -62,6 +69,8 @@ import type { FilterState } from './utils/filterStateManager';
 import { formatColumnValue } from './utils/formatValue';
 import getTimeRangeFromGranularity from './utils/getTimeRangeFromGranularity';
 import getScrollBarSize from './utils/getScrollBarSize';
+import { isJsonCellActionTarget } from './utils/isJsonCellActionTarget';
+import { isMainComparisonLabel } from './utils/mainComparison';
 
 export default function TableChart<D extends DataRecord = DataRecord>(
   props: AgGridTableChartTransformedProps<D> & {},
@@ -73,6 +82,7 @@ export default function TableChart<D extends DataRecord = DataRecord>(
     includeSearch,
     allowRearrangeColumns,
     allowRenderHtml,
+    jsonInCell = false,
     pageSize,
     serverPagination,
     rowCount,
@@ -91,6 +101,7 @@ export default function TableChart<D extends DataRecord = DataRecord>(
     isUsingTimeComparison,
     colorPositiveNegative,
     totals,
+    totalsAggregate,
     showTotals,
     columnColorFormatters,
     basicColorFormatters,
@@ -100,10 +111,34 @@ export default function TableChart<D extends DataRecord = DataRecord>(
     metricSqlExpressions,
     rawSummaryColumns,
     showNumberedColumn,
+    headerGroups = [],
     zebraStriping,
     onContextMenu,
     formData,
   } = props;
+
+  const grainColumns = useMemo(() => {
+    const result = new Set<string>();
+    if (!isRawRecords && timeGrain) {
+      result.add(DTTM_ALIAS);
+      const physicalGroupByColumns = new Set(
+        ensureIsArray(formData.groupby).filter(isPhysicalColumn),
+      );
+      Object.entries(formData.temporal_columns_lookup ?? {}).forEach(
+        ([column, enabled]) => {
+          if (enabled && physicalGroupByColumns.has(column)) {
+            result.add(column);
+          }
+        },
+      );
+    }
+    return result;
+  }, [
+    formData.groupby,
+    formData.temporal_columns_lookup,
+    isRawRecords,
+    timeGrain,
+  ]);
 
   // The dashboard's layout engine reports a burst of close-but-not-identical
   // width/height values while it settles on initial load. Committing each
@@ -200,6 +235,20 @@ export default function TableChart<D extends DataRecord = DataRecord>(
     [setDataMask],
   );
 
+  const effectiveTotalsAggregate =
+    isRawRecords && totalsAggregate === 'ORIGINAL' ? 'SUM' : totalsAggregate;
+  const requestedTotalsAggregate =
+    serverPaginationData?.totalsAggregate === undefined
+      ? effectiveTotalsAggregate
+      : toTotalsAggregate(serverPaginationData.totalsAggregate);
+  // Preserve the requested aggregation across query-driven remounts, where
+  // a newer selection can coexist with the previous request's totals.
+  const lastTotalsAggregateRef = useRef(
+    isRawRecords && requestedTotalsAggregate === 'ORIGINAL'
+      ? 'SUM'
+      : requestedTotalsAggregate,
+  );
+
   // A single effect owns every ownState write derived from render state.
   // updateTableOwnState replaces ownState wholesale, so separate effects that
   // each spread serverPaginationData in the same render would clobber one
@@ -234,9 +283,22 @@ export default function TableChart<D extends DataRecord = DataRecord>(
     // carries the totals query for the active mode.
     if (showTotals && totals === undefined && !requested) {
       patch.totalsRequested = true;
+      patch.totalsAggregate = effectiveTotalsAggregate;
       changed = true;
     } else if (!showTotals && requested) {
       patch.totalsRequested = false;
+      changed = true;
+    }
+
+    // Summary aggregation stays a renderTrigger control in Customize, but
+    // its SQL totals need a refresh even when the previous totals exist.
+    // Retain the last visible aggregation while hidden to refresh on reveal.
+    if (
+      showTotals &&
+      lastTotalsAggregateRef.current !== effectiveTotalsAggregate
+    ) {
+      patch.totalsAggregate = effectiveTotalsAggregate;
+      lastTotalsAggregateRef.current = effectiveTotalsAggregate;
       changed = true;
     }
 
@@ -250,6 +312,7 @@ export default function TableChart<D extends DataRecord = DataRecord>(
     isRawRecords,
     showTotals,
     totals,
+    effectiveTotalsAggregate,
     rawSummaryColumns,
     serverPaginationData,
     writeOwnState,
@@ -334,7 +397,7 @@ export default function TableChart<D extends DataRecord = DataRecord>(
       .filter(
         col =>
           !col.originalLabel ||
-          (col?.label || '').includes('Main') ||
+          isMainComparisonLabel(col?.label) ||
           selectedComparisonColumns.includes(col.label),
       )
       .filter(col => col?.config?.visible !== false);
@@ -356,11 +419,13 @@ export default function TableChart<D extends DataRecord = DataRecord>(
     columnColorFormatters,
     allowRearrangeColumns,
     allowRenderHtml,
+    jsonInCell,
     basicColorFormatters,
     isUsingTimeComparison,
     emitCrossFilters,
     alignPositiveNegative,
     slice_id,
+    headerGroups,
     conditionalFormatting: formData?.conditional_formatting,
     comparisonColorEnabled: formData?.comparison_color_enabled,
     comparisonColorScheme: formData?.comparison_color_scheme,
@@ -393,8 +458,17 @@ export default function TableChart<D extends DataRecord = DataRecord>(
 
   const activeColumnRef = useRef<string | null>(null);
 
+  const isTemporalColumn = useCallback(
+    (key: string) =>
+      (columns as InputColumn[]).find(col => col.key === key)?.dataType ===
+      GenericDataType.Temporal,
+    [columns],
+  );
+
   const handleCellClicked = useCallback(
     (event: CellClickedEvent) => {
+      const clickTarget = event.event?.target ?? null;
+      if (isJsonCellActionTarget(clickTarget)) return;
       if (!emitCrossFilters || !event.column) return;
       const colDef = event.column.getColDef();
       if (colDef.context?.isMetric || colDef.context?.isPercentMetric) return;
@@ -417,7 +491,9 @@ export default function TableChart<D extends DataRecord = DataRecord>(
             key,
             values: [],
             timeGrain,
+            grainColumns,
             timestampFormatter,
+            isTemporalColumn,
           }).dataMask,
         );
       }
@@ -426,8 +502,11 @@ export default function TableChart<D extends DataRecord = DataRecord>(
       emitCrossFilters,
       isActiveFilterValue,
       setDataMask,
+      columns,
       timeGrain,
+      grainColumns,
       timestampFormatter,
+      isTemporalColumn,
     ],
   );
 
@@ -456,11 +535,20 @@ export default function TableChart<D extends DataRecord = DataRecord>(
           key,
           values,
           timeGrain,
+          grainColumns,
           timestampFormatter,
+          isTemporalColumn,
         }).dataMask,
       );
     },
-    [emitCrossFilters, setDataMask, timeGrain, timestampFormatter],
+    [
+      emitCrossFilters,
+      setDataMask,
+      timeGrain,
+      timestampFormatter,
+      grainColumns,
+      isTemporalColumn,
+    ],
   );
 
   const drillColumns = isUsingTimeComparison
@@ -557,8 +645,10 @@ export default function TableChart<D extends DataRecord = DataRecord>(
               value: cellValue,
               filters,
               timeGrain,
+              grainColumns,
               isActiveFilterValue,
               timestampFormatter,
+              isTemporalColumn,
             }),
         drillBy: isMetric
           ? undefined
@@ -570,6 +660,7 @@ export default function TableChart<D extends DataRecord = DataRecord>(
                       col: key,
                       op: '==' as any,
                       val: extractTextFromHTML(cellValue),
+                      ...(grainColumns.has(key) ? { grain: timeGrain } : {}),
                     },
               ],
               groupbyFieldName: 'groupby',
@@ -581,9 +672,11 @@ export default function TableChart<D extends DataRecord = DataRecord>(
       isRawRecords,
       drillColumns,
       timeGrain,
+      grainColumns,
       filters,
       isActiveFilterValue,
       timestampFormatter,
+      isTemporalColumn,
     ],
   );
 
@@ -734,6 +827,7 @@ export default function TableChart<D extends DataRecord = DataRecord>(
         chartState={chartState}
         onClientViewChange={handleClientViewChange}
         zebraStriping={!!zebraStriping}
+        resetColumnOrder={hasRenderableHeaderGroups(headerGroups, columns)}
       />
     </StyledChartContainer>
   );

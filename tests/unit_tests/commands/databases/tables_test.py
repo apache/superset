@@ -20,9 +20,36 @@ from unittest.mock import MagicMock
 import pytest
 from pytest_mock import MockerFixture
 
+from superset.commands.database.exceptions import (
+    DatabaseSchemaNotFoundError,
+    DatabaseTablesUnexpectedError,
+)
 from superset.commands.database.tables import TablesDatabaseCommand
 from superset.extensions import security_manager
 from superset.utils.core import DatasourceName
+
+
+def _all_schemas_accessible(
+    database: MagicMock,
+    catalog: str | None,
+    schemas: set[str],
+) -> set[str]:
+    """
+    Grant access to every requested schema.
+    """
+    return set(schemas)
+
+
+@pytest.fixture(autouse=True)
+def schemas_accessible_by_user(mocker: MockerFixture) -> MagicMock:
+    """
+    By default the user can access every schema they ask for.
+    """
+    return mocker.patch.object(
+        security_manager,
+        "get_schemas_accessible_by_user",
+        side_effect=_all_schemas_accessible,
+    )
 
 
 @pytest.fixture
@@ -35,6 +62,7 @@ def database_with_catalog(mocker: MockerFixture) -> MagicMock:
     database = mocker.MagicMock()
     database.database_name = "test_database"
     database.get_default_catalog.return_value = "catalog1"
+    database.get_all_schema_names.return_value = {"schema1"}
     database.get_all_table_names_in_schema.return_value = {
         ("table1", "schema1", "catalog1"),
         ("table2", "schema1", "catalog1"),
@@ -60,6 +88,7 @@ def database_without_catalog(mocker: MockerFixture) -> MagicMock:
     database = mocker.MagicMock()
     database.database_name = "test_database"
     database.get_default_catalog.return_value = None
+    database.get_all_schema_names.return_value = {"schema1"}
     database.get_all_table_names_in_schema.return_value = {
         ("table1", "schema1", None),
         ("table2", "schema1", None),
@@ -85,13 +114,10 @@ def test_tables_with_catalog(
     get_datasources_accessible_by_user = mocker.patch.object(
         security_manager,
         "get_datasources_accessible_by_user",
-        side_effect=[
-            {
-                DatasourceName("table1", "schema1", "catalog1"),
-                DatasourceName("table2", "schema1", "catalog1"),
-            },
-            {DatasourceName("view1", "schema1", "catalog1")},
-            set(),  # Empty set for materialized views
+        return_value=[
+            DatasourceName("table1", "schema1", "catalog1"),
+            DatasourceName("table2", "schema1", "catalog1"),
+            DatasourceName("view1", "schema1", "catalog1"),
         ],
     )
 
@@ -111,31 +137,15 @@ def test_tables_with_catalog(
         ],
     }
 
-    get_datasources_accessible_by_user.assert_has_calls(
-        [
-            mocker.call(
-                database=database_with_catalog,
-                catalog="catalog1",
-                schema="schema1",
-                datasource_names=[
-                    DatasourceName("table1", "schema1", "catalog1"),
-                    DatasourceName("table2", "schema1", "catalog1"),
-                ],
-            ),
-            mocker.call(
-                database=database_with_catalog,
-                catalog="catalog1",
-                schema="schema1",
-                datasource_names=[
-                    DatasourceName("view1", "schema1", "catalog1"),
-                ],
-            ),
-            mocker.call(
-                database=database_with_catalog,
-                catalog="catalog1",
-                schema="schema1",
-                datasource_names=[],
-            ),
+    # Tables, views and materialized views share one permission check.
+    get_datasources_accessible_by_user.assert_called_once_with(
+        database=database_with_catalog,
+        catalog="catalog1",
+        schema="schema1",
+        datasource_names=[
+            DatasourceName("table1", "schema1", "catalog1"),
+            DatasourceName("table2", "schema1", "catalog1"),
+            DatasourceName("view1", "schema1", "catalog1"),
         ],
     )
 
@@ -183,13 +193,9 @@ def test_tables_without_schema_support(
     get_datasources_accessible_by_user = mocker.patch.object(
         security_manager,
         "get_datasources_accessible_by_user",
-        side_effect=[
-            {
-                DatasourceName("table1", None),  # type: ignore[arg-type]
-                DatasourceName("table2", None),  # type: ignore[arg-type]
-            },
-            set(),  # Empty set for views
-            set(),  # Empty set for materialized views
+        return_value=[
+            DatasourceName("table1", None),  # type: ignore[arg-type]
+            DatasourceName("table2", None),  # type: ignore[arg-type]
         ],
     )
 
@@ -212,7 +218,7 @@ def test_tables_without_schema_support(
     )
 
     # Verify security_manager was called with schema=None
-    get_datasources_accessible_by_user.assert_any_call(
+    get_datasources_accessible_by_user.assert_called_once_with(
         database=database_without_schema_support,
         catalog=None,
         schema=None,
@@ -230,13 +236,10 @@ def test_tables_without_catalog(
     get_datasources_accessible_by_user = mocker.patch.object(
         security_manager,
         "get_datasources_accessible_by_user",
-        side_effect=[
-            {
-                DatasourceName("table1", "schema1"),
-                DatasourceName("table2", "schema1"),
-            },
-            {DatasourceName("view1", "schema1")},
-            set(),  # Empty set for materialized views
+        return_value=[
+            DatasourceName("table1", "schema1"),
+            DatasourceName("table2", "schema1"),
+            DatasourceName("view1", "schema1"),
         ],
     )
 
@@ -256,31 +259,15 @@ def test_tables_without_catalog(
         ],
     }
 
-    get_datasources_accessible_by_user.assert_has_calls(
-        [
-            mocker.call(
-                database=database_without_catalog,
-                catalog=None,
-                schema="schema1",
-                datasource_names=[
-                    DatasourceName("table1", "schema1"),
-                    DatasourceName("table2", "schema1"),
-                ],
-            ),
-            mocker.call(
-                database=database_without_catalog,
-                catalog=None,
-                schema="schema1",
-                datasource_names=[
-                    DatasourceName("view1", "schema1"),
-                ],
-            ),
-            mocker.call(
-                database=database_without_catalog,
-                catalog=None,
-                schema="schema1",
-                datasource_names=[],
-            ),
+    # Tables, views and materialized views share one permission check.
+    get_datasources_accessible_by_user.assert_called_once_with(
+        database=database_without_catalog,
+        catalog=None,
+        schema="schema1",
+        datasource_names=[
+            DatasourceName("table1", "schema1"),
+            DatasourceName("table2", "schema1"),
+            DatasourceName("view1", "schema1"),
         ],
     )
 
@@ -291,3 +278,214 @@ def test_tables_without_catalog(
         cache=database_without_catalog.table_cache_enabled,
         cache_timeout=database_without_catalog.table_cache_timeout,
     )
+
+
+def test_tables_sorted_case_insensitively(
+    mocker: MockerFixture,
+    database_without_catalog: MagicMock,
+) -> None:
+    """
+    Test that tables and views are sorted case-insensitively, with names that
+    differ only by case listed lowercase first.
+    """
+    database_without_catalog.get_all_table_names_in_schema.return_value = {
+        ("bar", "schema1", None),
+        ("FOO", "schema1", None),
+        ("Baz", "schema1", None),
+        ("apple", "schema1", None),
+    }
+    database_without_catalog.get_all_view_names_in_schema.return_value = {
+        ("foo", "schema1", None),
+        ("Foo", "schema1", None),
+    }
+    mocker.patch.object(
+        security_manager,
+        "get_datasources_accessible_by_user",
+        return_value=[
+            DatasourceName("bar", "schema1"),
+            DatasourceName("FOO", "schema1"),
+            DatasourceName("Baz", "schema1"),
+            DatasourceName("apple", "schema1"),
+            DatasourceName("foo", "schema1"),
+            DatasourceName("Foo", "schema1"),
+        ],
+    )
+
+    db = mocker.patch("superset.commands.database.tables.db")
+    db.session.query().filter().options().all.return_value = []
+
+    payload = TablesDatabaseCommand(1, None, "schema1", False).run()
+    assert [item["value"] for item in payload["result"]] == [
+        "apple",
+        "bar",
+        "Baz",
+        "foo",
+        "Foo",
+        "FOO",
+    ]
+
+
+def test_tables_unknown_schema(
+    mocker: MockerFixture,
+    database_without_catalog: MagicMock,
+) -> None:
+    """
+    A schema that does not exist in the database is rejected before any
+    table or view lookup runs.
+    """
+    get_datasources_accessible_by_user = mocker.patch.object(
+        security_manager,
+        "get_datasources_accessible_by_user",
+    )
+
+    with pytest.raises(DatabaseSchemaNotFoundError):
+        TablesDatabaseCommand(1, None, "not_a_schema", False).run()
+
+    for lookup in (
+        "get_all_table_names_in_schema",
+        "get_all_view_names_in_schema",
+        "get_all_materialized_view_names_in_schema",
+    ):
+        getattr(database_without_catalog, lookup).assert_not_called()
+    get_datasources_accessible_by_user.assert_not_called()
+
+
+def test_tables_schema_not_accessible(
+    mocker: MockerFixture,
+    database_without_catalog: MagicMock,
+) -> None:
+    """
+    A schema the user cannot access is rejected before any table or view
+    lookup runs.
+    """
+    schemas_accessible_by_user = mocker.patch.object(
+        security_manager,
+        "get_schemas_accessible_by_user",
+        return_value=set(),
+    )
+
+    with pytest.raises(DatabaseSchemaNotFoundError):
+        TablesDatabaseCommand(1, None, "schema1", False).run()
+
+    schemas_accessible_by_user.assert_called_once_with(
+        database_without_catalog,
+        None,
+        {"schema1"},
+    )
+    database_without_catalog.get_all_table_names_in_schema.assert_not_called()
+
+
+def test_tables_schema_list_uses_catalog_and_force(
+    mocker: MockerFixture,
+    database_with_catalog: MagicMock,
+) -> None:
+    """
+    The schema check uses the resolved catalog and honours ``force``.
+    """
+    mocker.patch.object(
+        security_manager,
+        "get_datasources_accessible_by_user",
+        return_value=[],
+    )
+
+    TablesDatabaseCommand(1, None, "schema1", True).run()
+
+    database_with_catalog.get_all_schema_names.assert_called_once_with(
+        catalog="catalog1",
+        cache=database_with_catalog.schema_cache_enabled,
+        cache_timeout=database_with_catalog.schema_cache_timeout or None,
+        force=True,
+    )
+
+
+def test_tables_schema_not_checked_without_schema_support(
+    mocker: MockerFixture,
+    database_without_schema_support: MagicMock,
+) -> None:
+    """
+    Databases without schemas skip the schema check entirely.
+    """
+    mocker.patch.object(
+        security_manager,
+        "get_datasources_accessible_by_user",
+        return_value=[],
+    )
+
+    TablesDatabaseCommand(1, None, "any_schema", False).run()
+
+    database_without_schema_support.get_all_schema_names.assert_not_called()
+
+
+def test_tables_schema_list_uses_cache(
+    mocker: MockerFixture,
+    database_without_catalog: MagicMock,
+) -> None:
+    """
+    The schema check reads the cached schema list, which may be deserialized as a
+    list, and does not force a refresh unless requested.
+    """
+    database_without_catalog.get_all_schema_names.return_value = ["schema1"]
+    mocker.patch.object(
+        security_manager,
+        "get_datasources_accessible_by_user",
+        return_value=[],
+    )
+
+    TablesDatabaseCommand(1, None, "schema1", False).run()
+
+    database_without_catalog.get_all_schema_names.assert_called_once_with(
+        catalog=None,
+        cache=database_without_catalog.schema_cache_enabled,
+        cache_timeout=database_without_catalog.schema_cache_timeout or None,
+        force=False,
+    )
+
+
+def test_tables_schema_check_unexpected_error(
+    mocker: MockerFixture,
+    database_without_catalog: MagicMock,
+) -> None:
+    """
+    An unexpected error while checking the schema is reported as
+    ``DatabaseTablesUnexpectedError``.
+    """
+    mocker.patch.object(
+        security_manager,
+        "get_schemas_accessible_by_user",
+        side_effect=Exception("Test Error"),
+    )
+
+    with pytest.raises(DatabaseTablesUnexpectedError, match="Test Error"):
+        TablesDatabaseCommand(1, None, "schema1", False).run()
+
+    database_without_catalog.get_all_table_names_in_schema.assert_not_called()
+
+
+def test_tables_resolve_permissions_once(
+    mocker: MockerFixture,
+    database_without_catalog: MagicMock,
+) -> None:
+    """
+    Tables, views and materialized views are filtered in one permission pass.
+
+    Each pass reads the user's grants from the metadata database, so filtering
+    the lists one by one ran every one of those queries three times. Run the
+    real filter and count the lookups that hit the database.
+    """
+    mocker.patch.object(security_manager, "can_access_database", return_value=False)
+    mocker.patch.object(security_manager, "can_access", return_value=False)
+    user_view_menu_names = mocker.patch.object(
+        security_manager, "user_view_menu_names", return_value=set()
+    )
+    accessible = mocker.MagicMock(table_name="view1", schema="schema1", catalog=None)
+    query_datasources_by_permissions = mocker.patch(
+        "superset.connectors.sqla.models.SqlaTable.query_datasources_by_permissions",
+        return_value=[accessible],
+    )
+
+    payload = TablesDatabaseCommand(1, None, "schema1", False).run()
+
+    assert payload == {"count": 1, "result": [{"value": "view1", "type": "view"}]}
+    # One lookup per permission name, and one datasource query, for all lists.
+    assert user_view_menu_names.call_count == 3
+    query_datasources_by_permissions.assert_called_once()

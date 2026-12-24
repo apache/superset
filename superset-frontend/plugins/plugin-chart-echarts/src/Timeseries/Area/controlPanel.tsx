@@ -33,6 +33,7 @@ import {
 import { EchartsTimeseriesSeriesType } from '../types';
 import { DEFAULT_FORM_DATA, TIME_SERIES_DESCRIPTION_TEXT } from '../constants';
 import {
+  connectNullsControl,
   legendSection,
   onlyTotalControl,
   showValueControl,
@@ -46,6 +47,7 @@ import {
   minorTicks,
   axisTicks,
   gridlines,
+  valueAxisLabels,
   forceMaxInterval,
 } from '../../controls';
 import { AreaChartStackControlOptions } from '../../constants';
@@ -143,6 +145,7 @@ const config: ControlPanelConfig = {
             },
           },
         ],
+        [connectNullsControl],
         [
           {
             name: 'markerEnabled',
@@ -178,6 +181,7 @@ const config: ControlPanelConfig = {
         [minorTicks],
         [axisTicks],
         [gridlines],
+        [valueAxisLabels],
         ['zoomable'],
         ...legendSection,
         [<ControlSubSectionHeader>{t('X Axis')}</ControlSubSectionHeader>],

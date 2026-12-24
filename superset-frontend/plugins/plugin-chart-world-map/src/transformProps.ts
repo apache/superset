@@ -16,13 +16,14 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import tinycolor from 'tinycolor2';
+import { colord } from 'colord';
 import {
   ChartProps,
   getColumnLabel,
   getMetricLabel,
   getValueFormatter,
 } from '@superset-ui/core';
+import { t } from '@apache-superset/core/translation';
 import transformData from './transformData';
 
 export default function transformProps(chartProps: ChartProps) {
@@ -59,7 +60,13 @@ export default function transformProps(chartProps: ChartProps) {
     columnFormats = {},
     currencyCodeColumn,
   } = datasource;
-  const { data: rawData, detected_currency: detectedCurrency } = queriesData[0];
+  const [{ data: rawData, detected_currency: detectedCurrency }] = queriesData;
+
+  if (formData.mcpGeographic && !Array.isArray(rawData)) {
+    throw new Error(
+      t('Expected geographic query data to be a list of records'),
+    );
+  }
 
   // The legacy explore_json endpoint joined country metadata server-side;
   // rows carrying both the entity and metric labels are v1 records that
@@ -67,15 +74,18 @@ export default function transformProps(chartProps: ChartProps) {
   const entityLabel = getColumnLabel(entity);
   const metricLabel = getMetricLabel(metric);
   const data =
-    Array.isArray(rawData) &&
-    rawData.length > 0 &&
-    entityLabel in rawData[0] &&
-    metricLabel in rawData[0]
-      ? transformData(rawData, {
+    formData.mcpGeographic ||
+    (Array.isArray(rawData) &&
+      rawData.length > 0 &&
+      entityLabel in rawData[0] &&
+      metricLabel in rawData[0])
+      ? transformData(rawData ?? [], {
           entity,
           metric,
           secondaryMetric,
           countryFieldtype,
+          strict: formData.mcpGeographic,
+          showBubbles: Boolean(showBubbles),
         })
       : rawData;
 
@@ -100,7 +110,7 @@ export default function transformProps(chartProps: ChartProps) {
     maxBubbleSize: parseInt(maxBubbleSize, 10),
     showBubbles,
     linearColorScheme,
-    color: tinycolor({ r, g, b }).toHexString(),
+    color: colord({ r, g, b }).toHex(),
     colorBy,
     colorScheme,
     sliceId,

@@ -34,6 +34,7 @@ import {
   isIntervalAnnotationLayer,
   isPhysicalColumn,
   isTimeseriesAnnotationLayer,
+  isXAxisSet,
   QueryFormData,
   QueryFormMetric,
   resolveAutoCurrency,
@@ -68,6 +69,7 @@ import { BarValueLabelPosition } from '../Timeseries/types';
 import { parseAxisBound } from '../utils/controls';
 import { safeParseEChartOptions } from '../utils/safeEChartOptionsParser';
 import {
+  boundaryLabelsFitUnderBars,
   dedupSeries,
   extractDataTotalValues,
   extractSeries,
@@ -75,8 +77,11 @@ import {
   extractTooltipKeys,
   getAxisType,
   getColtypesMapping,
+  getDerivedSeriesDashPattern,
+  getDerivedSeriesPatternIndex,
   getHorizontalLegendAvailableWidth,
   getLegendProps,
+  getLegendScrollDataIndex,
   getMinAndMaxFromBounds,
   getOverMaxHiddenFormatter,
   getTemporalAxisTickConfig,
@@ -112,7 +117,10 @@ import {
 } from '../constants';
 import { getDefaultTooltip } from '../utils/tooltip';
 import {
+  createPaddedExtentFloorFormatter,
   createSpacedXAxisFormatter,
+  getBoundaryTimeFormatter,
+  getZoomLabelOptions,
   getTooltipTimeFormatter,
   getXAxisDomain,
   getXAxisFormatter,
@@ -152,6 +160,7 @@ export default function transformProps(
     inContextMenu,
     emitCrossFilters,
     legendState,
+    legendIndex,
   } = chartProps;
 
   let focusedSeries: string | null = null;
@@ -200,9 +209,11 @@ export default function transformProps(
     minorTicks,
     gridlines,
     axisTicks,
+    valueAxisLabels,
     seriesType,
     seriesTypeB,
     showLegend,
+    showSelectorLegend,
     showValue,
     showValueB,
     labelPosition,
@@ -235,6 +246,7 @@ export default function transformProps(
     groupbyB,
     xAxis: xAxisOrig,
     xAxisForceCategorical,
+    xAxisContinuousNumeric,
     xAxisTitle,
     yAxisTitle,
     xAxisTitleMargin,
@@ -249,6 +261,8 @@ export default function transformProps(
     forceMaxInterval,
     percentageThreshold,
     showQueryIdentifiers = false,
+    truncateMetric,
+    truncateMetricB,
     metrics = [],
     metricsB = [],
   }: EchartsMixedTimeseriesFormData = { ...DEFAULT_FORM_DATA, ...formData };
@@ -256,9 +270,10 @@ export default function transformProps(
   const refs: Refs = {};
   const colorScale = CategoricalColorNamespace.getScale(colorScheme as string);
 
-  let xAxisLabel = getXAxisLabel(
+  const xAxisColumn = getXAxisLabel(
     chartProps.rawFormData as QueryFormData,
   ) as string;
+  let xAxisLabel = xAxisColumn;
   if (
     isPhysicalColumn(chartProps.rawFormData?.x_axis) &&
     isDefined(verboseMap[xAxisLabel])
@@ -282,15 +297,55 @@ export default function transformProps(
     getMetricDisplayName(metricsB[0], verboseMap) || '';
 
   const dataTypes = getColtypesMapping(queriesData[0]);
-  const xAxisDataType = dataTypes?.[xAxisLabel] ?? dataTypes?.[xAxisOrig];
+  const rawXAxisDataType = dataTypes?.[xAxisLabel] ?? dataTypes?.[xAxisOrig];
+
+  // A dashboard-level time grain override (e.g. via a filter or the temporal
+  // range control) is delivered in extraFormData and should take precedence
+  // over the chart's own time grain when formatting temporal axes/tooltips.
+  const resolvedTimeGrain =
+    formData.extraFormData?.time_grain_sqla ?? timeGrainSqla;
+
+  // `coltypes` on the query response can fail to mark the designated x-axis
+  // column Temporal for reasons unrelated to what the column actually is —
+  // see the matching comment in Timeseries/transformProps.ts for the full
+  // rationale. Cross-reference the datasource's own column definition for
+  // the x-axis column (`is_dttm`/`type_generic`) instead of a resolved
+  // time grain, which can come from an unrelated dashboard-level
+  // cross-filter that applies to every chart regardless of whether that
+  // chart's own x-axis is temporal. The column identifier mirrors
+  // getXAxisColumn's own precedence (isXAxisSet, true for either a
+  // physical or a valid ad-hoc x_axis) — see the matching comment in
+  // Timeseries/transformProps.ts for why an ad-hoc x_axis must not fall
+  // through to granularity_sqla's metadata.
+  const rawXAxisDataTypeIsUsable = typeof rawXAxisDataType === 'number';
+  const rawXAxisColumnName = isXAxisSet(chartProps.rawFormData)
+    ? isPhysicalColumn(chartProps.rawFormData.x_axis)
+      ? chartProps.rawFormData.x_axis
+      : undefined
+    : ((chartProps.rawFormData as { granularity_sqla?: string })
+        ?.granularity_sqla ?? undefined);
+  const xAxisDatasourceColumn = datasource.columns?.find(
+    column => column.column_name === rawXAxisColumnName,
+  );
+  const isDesignatedTemporalColumn =
+    !!xAxisDatasourceColumn?.is_dttm ||
+    xAxisDatasourceColumn?.type_generic === GenericDataType.Temporal;
+  const xAxisDataType =
+    !rawXAxisDataTypeIsUsable && isDesignatedTemporalColumn
+      ? GenericDataType.Temporal
+      : rawXAxisDataType;
   const xAxisType = getAxisType(
     stack,
     xAxisForceCategorical,
     xAxisDataType,
-    seriesType === EchartsTimeseriesSeriesType.Bar ||
-      seriesTypeB === EchartsTimeseriesSeriesType.Bar
-      ? EchartsTimeseriesSeriesType.Bar
-      : seriesType,
+    // Bar series in either query put a numeric x-axis on categories by
+    // default; the `xAxisContinuousNumeric` opt-out keeps the Value axis.
+    xAxisContinuousNumeric
+      ? undefined
+      : seriesType === EchartsTimeseriesSeriesType.Bar ||
+          seriesTypeB === EchartsTimeseriesSeriesType.Bar
+        ? EchartsTimeseriesSeriesType.Bar
+        : seriesType,
   );
 
   const [rawSeriesA, sortedTotalValuesA] = extractSeries(rebasedDataA, {
@@ -320,6 +375,7 @@ export default function transformProps(
     totalStackedValues: totalStackedValuesB,
     xAxisType,
   });
+
   const series: SeriesOption[] = [];
 
   const resolvedCurrency = resolveAutoCurrency(
@@ -392,14 +448,6 @@ export default function transformProps(
       primarySeries.add(seriesOption.id as string);
     }
   };
-  const showValueIndexesA = extractShowValueIndexes(rawSeriesA, {
-    stack,
-    onlyTotal,
-  });
-  const showValueIndexesB = extractShowValueIndexes(rawSeriesB, {
-    stack,
-    onlyTotal,
-  });
 
   annotationLayers
     .filter((layer: AnnotationLayer) => layer.show)
@@ -466,16 +514,65 @@ export default function transformProps(
   // sharing the same comparison window (across both queries A and B) get
   // the same dash pattern, mirroring the regular Timeseries transform.
   const offsetPatterns: { [key: string]: number } = {};
+  const getDerivedLineStyle = (
+    entry: SeriesOption,
+    derivedSeries: boolean,
+    seriesName: string,
+  ): LineStyleOption => {
+    if (!derivedSeries || !timeShiftColor) {
+      return {};
+    }
+    const offset = getTimeOffset(entry, array) || seriesName;
+    return {
+      type: getDerivedSeriesDashPattern(
+        getDerivedSeriesPatternIndex(offsetPatterns, offset),
+      ),
+      opacity: OpacityEnum.DerivedSeries,
+    };
+  };
+
+  // With "Truncate Metric", the backend drops the metric from the series names
+  // of a single-metric query with dimensions (see renameOperator), so those
+  // names are rendered as they come. When both queries are truncated and share
+  // a series name that no query identifier tells apart, both keep the metric
+  // so that each series stays distinguishable (#38190).
+  const isMetricTruncatedA =
+    Boolean(truncateMetric) &&
+    groupby.length > 0 &&
+    ensureIsArray(metrics).length === 1;
+  const isMetricTruncatedB =
+    Boolean(truncateMetricB) &&
+    groupbyB.length > 0 &&
+    ensureIsArray(metricsB).length === 1;
+  const seriesNamesA = new Set(
+    rawSeriesA.map(entry => String(entry.name || '')),
+  );
+  const truncatedNamesClash =
+    isMetricTruncatedA &&
+    isMetricTruncatedB &&
+    !showQueryIdentifiers &&
+    rawSeriesB.some(entry => seriesNamesA.has(String(entry.name || '')));
+  const keepTruncatedNamesA = isMetricTruncatedA && !truncatedNamesClash;
+  const keepTruncatedNamesB = isMetricTruncatedB && !truncatedNamesClash;
 
   // The rendered ECharts series names are display names that can diverge from
   // the backend `label_map` keys: the metric display name is prepended when
-  // dimensions are present, query identifiers may be appended, and verbose
-  // names replace the raw column labels. Cross-filtering and drill lookups in
-  // EchartsMixedTimeseries resolve the clicked series name through the label
-  // map, so expose maps re-keyed by the rendered series names to keep those
-  // lookups working (#41622).
+  // dimensions are present and the metric is not truncated, query identifiers
+  // may be appended, and verbose names replace the raw column labels.
+  // Cross-filtering and drill lookups in EchartsMixedTimeseries resolve the
+  // clicked series name through the label map, so expose maps re-keyed by the
+  // rendered series names to keep those lookups working (#41622).
   const displayLabelMap: Record<string, string[]> = {};
   const displayLabelMapB: Record<string, string[]> = {};
+
+  // Value labels are matched against the ECharts series index, which also
+  // counts the annotation series and, for Query B, the Query A series
+  // rendered before them.
+  const showValueIndexesA = extractShowValueIndexes(rawSeriesA, {
+    stack,
+    onlyTotal,
+    seriesIndexOffset: series.length,
+  });
 
   rawSeriesA.forEach(entry => {
     const entryName = String(entry.name || '');
@@ -485,24 +582,14 @@ export default function transformProps(
       chartProps.rawFormData,
       seriesName,
     );
-    const lineStyle: LineStyleOption = {};
-    if (derivedSeries && timeShiftColor) {
-      const offset = getTimeOffset(entry, array) || seriesName;
-      if (!offsetPatterns[offset]) {
-        offsetPatterns[offset] = Object.keys(offsetPatterns).length + 1;
-      }
-      const patternIndex = offsetPatterns[offset];
-      // use a combination of dash and dot for the line style
-      lineStyle.type = [(patternIndex % 5) + 1, (patternIndex % 3) + 1];
-      lineStyle.opacity = OpacityEnum.DerivedSeries;
-    }
+    const lineStyle = getDerivedLineStyle(entry, derivedSeries, seriesName);
     const colorScaleKey = getOriginalSeries(seriesName, array);
 
     const labelMapValues = rawLabelMap?.[seriesName];
 
     let displayName: string;
 
-    if (groupby.length > 0) {
+    if (groupby.length > 0 && !keepTruncatedNamesA) {
       // When we have groupby, format as "metric, dimension". Each series
       // belongs to the metric recorded in its label-map tuple
       // ([metric, ...dimensions]) — always using the first metric would
@@ -519,7 +606,8 @@ export default function transformProps(
         ? entryName
         : `${metricPart}, ${entryName}`;
     } else {
-      // When no groupby, format as just the entry name with optional query identifier
+      // When no groupby or a truncated metric, format as just the entry name
+      // with optional query identifier
       displayName = showQueryIdentifiers ? `${entryName} (Query A)` : entryName;
     }
     if (labelMapValues) {
@@ -583,6 +671,12 @@ export default function transformProps(
     }
   });
 
+  const showValueIndexesB = extractShowValueIndexes(rawSeriesB, {
+    stack: stackB,
+    onlyTotal: onlyTotalB,
+    seriesIndexOffset: series.length,
+  });
+
   rawSeriesB.forEach(entry => {
     const entryName = String(entry.name || '');
     const seriesEntry = inverted[entryName] || entryName;
@@ -591,17 +685,7 @@ export default function transformProps(
       chartProps.rawFormData,
       seriesEntry,
     );
-    const lineStyle: LineStyleOption = {};
-    if (derivedSeries && timeShiftColor) {
-      const offset = getTimeOffset(entry, array) || seriesEntry;
-      if (!offsetPatterns[offset]) {
-        offsetPatterns[offset] = Object.keys(offsetPatterns).length + 1;
-      }
-      const patternIndex = offsetPatterns[offset];
-      // use a combination of dash and dot for the line style
-      lineStyle.type = [(patternIndex % 5) + 1, (patternIndex % 3) + 1];
-      lineStyle.opacity = OpacityEnum.DerivedSeries;
-    }
+    const lineStyle = getDerivedLineStyle(entry, derivedSeries, seriesEntry);
 
     const colorScaleKey = getOriginalSeries(seriesEntry, array);
 
@@ -609,7 +693,7 @@ export default function transformProps(
 
     let displayName: string;
 
-    if (groupbyB.length > 0) {
+    if (groupbyB.length > 0 && !keepTruncatedNamesB) {
       // When we have groupby, format as "metric, dimension". Each series
       // belongs to the metric recorded in its label-map tuple
       // ([metric, ...dimensions]) — always using the first metric would
@@ -626,7 +710,8 @@ export default function transformProps(
         ? entryName
         : `${metricPart}, ${entryName}`;
     } else {
-      // When no groupby, format as just the entry name with optional query identifier
+      // When no groupby or a truncated metric, format as just the entry name
+      // with optional query identifier
       displayName = showQueryIdentifiers ? `${entryName} (Query B)` : entryName;
     }
     if (labelMapValuesB) {
@@ -699,12 +784,6 @@ export default function transformProps(
     if (maxSecondary === undefined) maxSecondary = 1;
   }
 
-  // A dashboard-level time grain override (e.g. via a filter or the temporal
-  // range control) is delivered in extraFormData and should take precedence
-  // over the chart's own time grain when formatting temporal axes/tooltips.
-  const resolvedTimeGrain =
-    formData.extraFormData?.time_grain_sqla ?? timeGrainSqla;
-
   const tooltipFormatter =
     xAxisDataType === GenericDataType.Temporal
       ? getTooltipTimeFormatter(tooltipTimeFormat, resolvedTimeGrain)
@@ -722,19 +801,45 @@ export default function transformProps(
     xAxisType === AxisType.Time &&
     xAxisLabelRotation === 0 &&
     !!resolvedTimeGrain;
-  const deduplicatedFormatter = showMaxLabel
-    ? createSpacedXAxisFormatter(
-        xAxisFormatter,
-        ...getXAxisDomain(
+  // "All" (interval === '0') means every label is meant to show, so the
+  // spacing check below (which blanks labels that would otherwise visually
+  // collide) has to be bypassed too, not just ECharts' own hideOverlap.
+  const showAllLabels = xAxisLabelInterval === '0';
+  const xAxisDomain: [number | undefined, number | undefined] =
+    xAxisType === AxisType.Time
+      ? getXAxisDomain(
           [
             rebasedDataA as Record<string, unknown>[],
             rebasedDataB as Record<string, unknown>[],
           ],
           xAxisLabel,
-        ),
-        Math.max(width - 2 * TIMESERIES_CONSTANTS.gridOffsetLeft, 0),
+        )
+      : [undefined, undefined];
+  const boundaryFormatter = getBoundaryTimeFormatter(
+    xAxisTimeFormat,
+    resolvedTimeGrain,
+  );
+  const plotWidth = Math.max(
+    width - 2 * TIMESERIES_CONSTANTS.gridOffsetLeft,
+    0,
+  );
+  const paddedExtentFormatter =
+    xAxisType === AxisType.Time
+      ? createPaddedExtentFloorFormatter(xAxisFormatter, ...xAxisDomain)
+      : xAxisFormatter;
+  const paddedExtentBoundaryFormatter =
+    xAxisType === AxisType.Time
+      ? createPaddedExtentFloorFormatter(boundaryFormatter, ...xAxisDomain)
+      : boundaryFormatter;
+  const deduplicatedFormatter = showMaxLabel
+    ? createSpacedXAxisFormatter(
+        paddedExtentFormatter,
+        ...xAxisDomain,
+        plotWidth,
+        showAllLabels,
+        paddedExtentBoundaryFormatter,
       )
-    : xAxisFormatter;
+    : paddedExtentFormatter;
 
   const yAxisTitleMarginPx = convertInteger(yAxisTitleMargin);
   const xAxisTitleMarginPx = convertInteger(xAxisTitleMargin);
@@ -782,6 +887,7 @@ export default function transformProps(
     legendMargin,
     orientation: legendOrientation,
     show: showLegend,
+    showSelectors: showSelectorLegend !== false,
     theme,
     type: legendType,
   });
@@ -798,7 +904,13 @@ export default function transformProps(
     xAxisTitleMarginPx,
   );
 
-  const { setDataMask = () => {}, onContextMenu } = hooks;
+  const {
+    setDataMask = () => {},
+    onContextMenu,
+    onLegendStateChanged,
+    onLegendScroll,
+  } = hooks;
+
   const alignTicks = yAxisIndex !== yAxisIndexB;
 
   // Both queries share the axis, so a bucket contributed by either needs a tick.
@@ -815,10 +927,18 @@ export default function transformProps(
     showMaxLabel,
     xAxisType,
     xAxisLabelRotation,
-    xAxisLabelInterval,
+    showAllLabels ? 0 : xAxisLabelInterval,
     deduplicatedFormatter,
     false,
     zoomable,
+    (seriesType === EchartsTimeseriesSeriesType.Bar ||
+      seriesTypeB === EchartsTimeseriesSeriesType.Bar) &&
+      boundaryLabelsFitUnderBars(
+        xAxisDomain,
+        resolvedTimeGrain,
+        plotWidth,
+        boundaryFormatter,
+      ),
   );
 
   const echartOptions: EChartsCoreOption = {
@@ -873,6 +993,7 @@ export default function transformProps(
         splitLine: { show: gridlines },
         minorSplitLine: { show: minorSplitLine },
         axisLabel: {
+          show: valueAxisLabels,
           formatter: getYAxisFormatter(
             metrics,
             !!contributionMode,
@@ -897,6 +1018,7 @@ export default function transformProps(
         splitLine: { show: false },
         minorSplitLine: { show: minorSplitLine },
         axisLabel: {
+          show: valueAxisLabels,
           formatter: getYAxisFormatter(
             metricsB,
             !!contributionMode,
@@ -993,10 +1115,12 @@ export default function transformProps(
         legendOrientation,
         showLegend,
         theme,
+        showSelectorLegend,
         zoomable,
         legendState,
         chartPadding,
       ),
+      scrollDataIndex: getLegendScrollDataIndex(legendIndex, legendData.length),
       data: legendData,
     },
     series: dedupSeries(reorderForecastSeries(series) as SeriesOption[]),
@@ -1021,6 +1145,9 @@ export default function transformProps(
             start: TIMESERIES_CONSTANTS.dataZoomStart,
             end: TIMESERIES_CONSTANTS.dataZoomEnd,
             bottom: TIMESERIES_CONSTANTS.zoomBottom,
+            ...(xAxisType === AxisType.Time
+              ? getZoomLabelOptions(width, xAxisDomain, boundaryFormatter)
+              : {}),
           },
         ]
       : [],
@@ -1056,12 +1183,16 @@ export default function transformProps(
     groupby,
     groupbyB,
     seriesBreakdown: rawSeriesA.length,
+    resolvedTimeGrain,
     selectedValues: filterState.selectedValues || [],
     onContextMenu,
     onFocusedSeries,
+    onLegendStateChanged,
+    onLegendScroll,
     xValueFormatter: tooltipFormatter,
     xAxis: {
       label: xAxisLabel,
+      column: xAxisColumn,
       type: xAxisType,
     },
     refs,

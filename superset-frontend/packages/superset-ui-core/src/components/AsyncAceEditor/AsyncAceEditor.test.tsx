@@ -351,6 +351,39 @@ test('renders FullSQLEditor', async () => {
   });
 });
 
+test.each([
+  ['SQLEditor', SQLEditor],
+  ['FullSQLEditor', FullSQLEditor],
+])('%s folds SQL blocks without changing the query', async (_, Editor) => {
+  const ref = createRef<AceEditor>();
+  const sql = [
+    'WITH nested_query AS (',
+    '  SELECT 1 AS value',
+    ')',
+    'SELECT * FROM nested_query;',
+    '/* multi-line',
+    '   comment */',
+  ].join('\n');
+  render(<Editor ref={ref as React.Ref<never>} defaultValue={sql} />);
+  await waitFor(() => expect(ref.current).not.toBeNull());
+
+  const { session } = ref.current!.editor;
+  expect(session.getFoldWidget(0)).toBe('start');
+  expect(session.getFoldWidget(4)).toBe('start');
+  session.foldAll();
+  expect(session.getAllFolds().map(fold => fold.start.row)).toEqual([0, 4]);
+  expect(session.getValue()).toBe(sql);
+
+  session.unfold();
+  expect(session.getAllFolds()).toHaveLength(0);
+  expect(session.getValue()).toBe(sql);
+  expect(session.getTokens(3)).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({ type: 'keyword', value: 'SELECT' }),
+    ]),
+  );
+});
+
 test('renders MarkdownEditor', async () => {
   const { container } = render(<MarkdownEditor />);
 
@@ -434,7 +467,6 @@ test('moves autocomplete popup to parent container when triggered', async () => 
 
   if (!editorInstance) return;
 
-  // Create a mock autocomplete popup in the editor container
   const mockAutocompletePopup = document.createElement('div');
   mockAutocompletePopup.className = 'ace_autocomplete';
   editorInstance.container?.appendChild(mockAutocompletePopup);
@@ -473,7 +505,6 @@ test('moves autocomplete popup on startAutocomplete command event', async () => 
 
   if (!editorInstance) return;
 
-  // Create a mock autocomplete popup
   const mockAutocompletePopup = document.createElement('div');
   mockAutocompletePopup.className = 'ace_autocomplete';
   editorInstance.container?.appendChild(mockAutocompletePopup);
@@ -511,7 +542,6 @@ test('does not move autocomplete popup on unrelated commands', async () => {
 
   if (!editorInstance) return;
 
-  // Create a mock autocomplete popup in the body
   const mockAutocompletePopup = document.createElement('div');
   mockAutocompletePopup.className = 'ace_autocomplete';
   document.body.appendChild(mockAutocompletePopup);
@@ -546,7 +576,6 @@ test('revalidates cached autocomplete popup when detached from DOM', async () =>
 
   if (!editorInstance) return;
 
-  // Create first autocomplete popup
   const firstPopup = document.createElement('div');
   firstPopup.className = 'ace_autocomplete';
   editorInstance.container?.appendChild(firstPopup);
@@ -561,7 +590,6 @@ test('revalidates cached autocomplete popup when detached from DOM', async () =>
   // Remove the first popup from DOM (simulating ACE editor replacing it)
   firstPopup.remove();
 
-  // Create a new autocomplete popup
   const secondPopup = document.createElement('div');
   secondPopup.className = 'ace_autocomplete';
   editorInstance.container?.appendChild(secondPopup);
@@ -672,7 +700,6 @@ test('does not move autocomplete popup if target container is document.body', as
 
   if (!editorInstance) return;
 
-  // Create a mock autocomplete popup
   const mockAutocompletePopup = document.createElement('div');
   mockAutocompletePopup.className = 'ace_autocomplete';
   document.body.appendChild(mockAutocompletePopup);

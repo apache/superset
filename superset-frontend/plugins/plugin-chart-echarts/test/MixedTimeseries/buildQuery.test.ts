@@ -17,6 +17,7 @@
  * under the License.
  */
 import {
+  BinaryAdhocFilter,
   ComparisonType,
   FreeFormAdhocFilter,
   RollingType,
@@ -86,7 +87,7 @@ const formDataMixedChartWithAA = {
 };
 
 test('should compile query object A', () => {
-  const query = buildQuery(formDataMixedChart).queries[0];
+  const [query] = buildQuery(formDataMixedChart).queries;
   expect(query).toEqual({
     time_range: '1980 : 2000',
     since: undefined,
@@ -147,7 +148,7 @@ test('should compile query object A', () => {
 });
 
 test('should compile query object B', () => {
-  const query = buildQuery(formDataMixedChart).queries[1];
+  const [, query] = buildQuery(formDataMixedChart).queries;
   expect(query).toEqual({
     time_range: '1980 : 2000',
     since: undefined,
@@ -197,8 +198,40 @@ test('should compile query object B', () => {
   });
 });
 
+test('should compile Matrixify filters for both mixed timeseries queries', () => {
+  // Matrixify injects a per-cell dimension filter into `adhoc_filters` and every
+  // query-specific `adhoc_filters_*` collection. Query A reads `adhoc_filters`
+  // and query B reads `adhoc_filters_b`, so both queries must end up filtered.
+  const matrixifyCountryFilter: BinaryAdhocFilter = {
+    clause: 'WHERE',
+    expressionType: 'SIMPLE',
+    subject: 'country',
+    operator: '==',
+    comparator: 'USA',
+    isExtra: false,
+  };
+  const formData = {
+    ...formDataMixedChart,
+    adhoc_filters: [
+      ...formDataMixedChart.adhoc_filters,
+      matrixifyCountryFilter,
+    ],
+    adhoc_filters_b: [
+      ...formDataMixedChart.adhoc_filters_b,
+      matrixifyCountryFilter,
+    ],
+  };
+
+  const [queryA, queryB] = buildQuery(formData).queries;
+
+  expect(queryA.filters).toEqual([{ col: 'country', op: '==', val: 'USA' }]);
+  expect(queryB.filters).toEqual([{ col: 'country', op: '==', val: 'USA' }]);
+  // The pre-existing free-form filter on query B is preserved in `extras`.
+  expect(queryB.extras?.where).toBe("(name in ('c', 'd'))");
+});
+
 test('should compile AA in query A', () => {
-  const query = buildQuery(formDataMixedChartWithAA).queries[0];
+  const [query] = buildQuery(formDataMixedChartWithAA).queries;
   // time comparison
   expect(query.time_offsets).toEqual(['1 years ago']);
 
@@ -237,7 +270,7 @@ test('should compile AA in query A', () => {
 });
 
 test('should compile AA in query B', () => {
-  const query = buildQuery(formDataMixedChartWithAA).queries[1];
+  const [, query] = buildQuery(formDataMixedChartWithAA).queries;
   // time comparison
   expect(query.time_offsets).toEqual(['3 years ago']);
 
@@ -343,8 +376,10 @@ test("shouldn't convert a queryObject with axis", () => {
 });
 
 test('ensure correct pivot columns', () => {
-  const query = buildQuery({ ...formDataMixedChartWithAA, x_axis: 'ds' })
-    .queries[0];
+  const [query] = buildQuery({
+    ...formDataMixedChartWithAA,
+    x_axis: 'ds',
+  }).queries;
 
   expect(query.time_offsets).toEqual(['1 years ago']);
 
@@ -366,7 +401,7 @@ test('ensure correct pivot columns', () => {
 });
 
 test('preserves order_desc and series_limit_metric for both queries', () => {
-  // Regression for sc-107146: toggling "Sort Descending" off in a Mixed Chart
+  // Regression: toggling "Sort Descending" off in a Mixed Chart
   // updated the displayed SQL but not the rendered result. The backend
   // series-limit subquery picks the top-N series from `order_desc`, so dropping
   // it (as `normalizeOrderBy` does) made the sort direction silently ignored.

@@ -18,7 +18,8 @@
 """
 MCP tool: duplicate_dashboard
 
-Duplicates an existing dashboard, optionally deep-copying its charts.
+Duplicates an existing dashboard and deep-copies charts by default for isolation.
+Set duplicate_slices=false only to deliberately share the source charts.
 Canonical workflow: clone a template dashboard, then edit the copy
 (e.g. to create a regional or staging variant).
 """
@@ -30,7 +31,10 @@ from fastmcp import Context
 from sqlalchemy.exc import SQLAlchemyError
 from superset_core.mcp.decorators import tool, ToolAnnotations
 
+from superset.commands.exceptions import CommandInvalidError
+from superset.daos.dashboard import _layout_chart_id
 from superset.extensions import event_logger
+from superset.mcp_service.dashboard.layout_validation import rebuild_parent_chains
 from superset.mcp_service.dashboard.schemas import (
     DashboardInfo,
     DuplicateDashboardRequest,
@@ -38,7 +42,12 @@ from superset.mcp_service.dashboard.schemas import (
     serialize_chart_summary,
 )
 from superset.mcp_service.privacy import user_can_view_data_model_metadata
+from superset.mcp_service.utils.tool_errors import (
+    internal_error_response,
+    report_tool_error,
+)
 from superset.mcp_service.utils.url_utils import get_superset_base_url
+from superset.time_range_limits.policy import TimeRangeLimitsUnavailableError
 from superset.utils import json
 
 logger = logging.getLogger(__name__)
@@ -53,12 +62,11 @@ def _get_layout_chart_ids(positions: dict[str, Any]) -> frozenset[int]:
     the copy will have no charts regardless of the source's ``slices``
     relationship.
     """
+    chart_id: int | None
     return frozenset(
-        value["meta"]["chartId"]
+        chart_id
         for value in positions.values()
-        if isinstance(value, dict)
-        and value.get("type") == "CHART"
-        and value.get("meta", {}).get("chartId")
+        if (chart_id := _layout_chart_id(value)) is not None
     )
 
 
@@ -100,6 +108,11 @@ def _build_copy_payload(
     if not isinstance(positions, dict):
         positions = {}
 
+    # The source layout may carry truncated `parents` (from before this
+    # repair existed, or from a non-MCP writer); repair it in the copy too,
+    # so the duplicate doesn't inherit empty native-filter chartsInScope. See
+    # superset.dashboards.filter_scope.get_chart_ids_in_scope.
+    positions = rebuild_parent_chains(positions)
     metadata["positions"] = positions
 
     payload = {
@@ -175,6 +188,7 @@ def _refetch_and_serialize(
     The eager load avoids lazy-loading on a session the command's commit may
     have invalidated. If the re-fetch fails, the failed transaction is rolled
     back and a minimal response is returned instead.
+    See docs/decisions/mcp-post-commit-responses.md.
     """
     from sqlalchemy.orm import subqueryload
 
@@ -268,6 +282,50 @@ async def _resolve_source(
             )
 
 
+def _invalid_copy_response(exc: CommandInvalidError) -> DuplicateDashboardResponse:
+    """The tool error for a copy the command refused as invalid. A refused time
+    range limits value carries field-keyed messages, and a copy whose time
+    ranges would change lists the changes."""
+    from superset.time_range_limits.adjustments import (
+        TimeRangeAdjustmentsRequiredError,
+    )
+
+    if isinstance(exc, TimeRangeAdjustmentsRequiredError):
+        changes = "; ".join(item.describe() for item in exc.adjustments)
+        return DuplicateDashboardResponse(
+            error=(
+                "The copy's time ranges don't fit the time range limits. Copying "
+                f"would change: {changes}. Use Save as in Superset to review and "
+                "apply these changes."
+            ),
+        )
+    if messages := exc.normalized_messages():
+        return DuplicateDashboardResponse(
+            error=f"Dashboard duplication parameters were invalid: {messages}",
+        )
+    return DuplicateDashboardResponse(
+        error=(
+            "Dashboard duplication parameters were invalid. "
+            "Provide a non-empty dashboard_title."
+        ),
+    )
+
+
+def _refused_copy_response(
+    exc: CommandInvalidError | TimeRangeLimitsUnavailableError,
+) -> DuplicateDashboardResponse:
+    """The tool error for a copy the command refused. Limits that can't be
+    loaded ask for a retry; an invalid copy goes to ``_invalid_copy_response``."""
+    if isinstance(exc, TimeRangeLimitsUnavailableError):
+        return DuplicateDashboardResponse(
+            error=(
+                "The time range limits could not be checked, so the dashboard "
+                "was not duplicated. Try again later."
+            ),
+        )
+    return _invalid_copy_response(exc)
+
+
 @tool(
     tags=["mutate"],
     class_permission_name="Dashboard",
@@ -284,12 +342,13 @@ async def duplicate_dashboard(
     request: DuplicateDashboardRequest, ctx: Context
 ) -> DuplicateDashboardResponse:
     """
-    Duplicate an existing dashboard under a new title.
+    Duplicate a dashboard under a new title; charts are deep-copied by
+    default (duplicate_slices=false shares them).
 
-    By default the copy references the same charts as the source.
-    Set duplicate_slices=true to also deep-copy every chart into new
-    chart objects owned by you, so edits to the copies never affect
-    the originals.
+    By default the copy deep-copies charts so subsequent edits are isolated:
+    every chart becomes a new chart object owned by you, so edits to the
+    copies never affect the originals. Set duplicate_slices=false only to
+    deliberately share the source charts.
 
     The source dashboard can be identified by numeric ID, UUID, or slug.
     Returns the new dashboard's ID, title, and URL.
@@ -304,6 +363,10 @@ async def duplicate_dashboard(
         DashboardCopyError,
         DashboardForbiddenError,
         DashboardInvalidError,
+        DashboardLayoutInvalidError,
+    )
+    from superset.time_range_limits.adjustments import (
+        TimeRangeAdjustmentsRequiredError,
     )
 
     try:
@@ -383,18 +446,29 @@ async def duplicate_dashboard(
                 f"'{request.dashboard_id}'."
             ),
         )
-    except DashboardInvalidError:
+    except DashboardLayoutInvalidError:
         return DuplicateDashboardResponse(
             error=(
-                "Dashboard duplication parameters were invalid. "
-                "Provide a non-empty dashboard_title."
+                "The source dashboard layout contains invalid chart references. "
+                "Repair the source layout before duplicating the dashboard."
             ),
         )
+    except (
+        DashboardInvalidError,
+        TimeRangeAdjustmentsRequiredError,
+        TimeRangeLimitsUnavailableError,
+    ) as exc:
+        return _refused_copy_response(exc)
     except DashboardCopyError as exc:
         _safe_rollback("dashboard duplication")
-        await ctx.error("Dashboard duplication failed: %s" % (str(exc),))
-        return DuplicateDashboardResponse(
-            error=f"Failed to duplicate dashboard: {exc}",
+        await report_tool_error(
+            ctx,
+            "Failed to duplicate dashboard",
+            exc,
+            dashboard_id=request.dashboard_id,
+        )
+        return internal_error_response(
+            DuplicateDashboardResponse, "Failed to duplicate dashboard", exc, log=False
         )
     except (ValueError, TypeError, KeyError) as exc:
         # Malformed stored metadata surfaces as a parse error from
@@ -404,10 +478,11 @@ async def duplicate_dashboard(
         # SQLAlchemyError, so ValueError/TypeError/KeyError escape unhandled.
         # Return a structured response instead of a hard tool failure.
         _safe_rollback("dashboard duplication")
-        await ctx.error(
-            "Dashboard duplication failed parsing source metadata for "
-            "dashboard_id=%s: %s: %s"
-            % (request.dashboard_id, type(exc).__name__, str(exc))
+        await report_tool_error(
+            ctx,
+            "Dashboard duplication failed parsing source metadata",
+            exc,
+            dashboard_id=request.dashboard_id,
         )
         return DuplicateDashboardResponse(
             error=(
@@ -417,8 +492,10 @@ async def duplicate_dashboard(
             ),
         )
     except Exception as exc:
-        await ctx.error(
-            "Unexpected error duplicating dashboard: %s: %s"
-            % (type(exc).__name__, str(exc))
+        await report_tool_error(
+            ctx,
+            "Unexpected error duplicating dashboard",
+            exc,
+            dashboard_id=request.dashboard_id,
         )
         raise

@@ -27,6 +27,7 @@ import {
   themeObject as supersetThemeObject,
   normalizeThemeConfig,
 } from '@apache-superset/core/theme';
+import { isEqual } from 'lodash-es';
 import { makeApi, SupersetClient } from '@superset-ui/core';
 import type {
   BootstrapThemeData,
@@ -81,6 +82,12 @@ export class ThemeController {
   private defaultTheme: AnyThemeConfig | null;
 
   private darkTheme: AnyThemeConfig | null;
+
+  // Workspace default baseline for setThemeConfig's override check. Separate from
+  // the mutable defaultTheme/darkTheme slots, which setThemeConfig reassigns.
+  private workspaceDefaultTheme: AnyThemeConfig | null;
+
+  private workspaceDarkTheme: AnyThemeConfig | null;
 
   // The built-in/config fallback default theme captured at construction. Used
   // when no system default theme is set, so a live refresh reproduces the
@@ -154,6 +161,8 @@ export class ThemeController {
     this.defaultTheme =
       bootstrapDefaultTheme || this.builtInDefaultTheme || null;
     this.darkTheme = bootstrapDarkTheme;
+    this.workspaceDefaultTheme = this.defaultTheme;
+    this.workspaceDarkTheme = this.darkTheme;
     this.bootstrapDefaultMode = bootstrapDefaultMode;
 
     // Initialize system theme detection
@@ -450,8 +459,15 @@ export class ThemeController {
   public setTemporaryTheme(
     theme: AnyThemeConfig,
     themeId?: number | null,
-  ): void {
+  ): boolean {
     this.validateThemeUpdatePermission();
+
+    if (this.isDarkThemeUnavailable(theme)) {
+      console.warn(
+        'Dark themes cannot be applied locally while dark mode is unavailable',
+      );
+      return false;
+    }
 
     this.devThemeOverride = theme;
     this.storage.setItem(
@@ -466,6 +482,8 @@ export class ThemeController {
 
     const mergedTheme = this.getThemeForMode(this.currentMode);
     if (mergedTheme) this.updateTheme(mergedTheme);
+
+    return true;
   }
 
   /**
@@ -554,9 +572,16 @@ export class ThemeController {
    * @param config - The complete theme configuration object
    */
   public setThemeConfig(config: SupersetThemeConfig): void {
+    // An override only when the config differs from the workspace default, so an
+    // auto-forwarded default does not suppress the dashboard theme. Compare against
+    // the retained baseline, not the slots reassigned just below.
+    const isExplicitOverride =
+      !isEqual(config.theme_default, this.workspaceDefaultTheme) ||
+      !isEqual(config.theme_dark || null, this.workspaceDarkTheme);
+
     this.defaultTheme = config.theme_default;
     this.darkTheme = config.theme_dark || null;
-    this.themeConfigOverride = true;
+    this.themeConfigOverride = isExplicitOverride;
 
     let newMode: ThemeMode;
     try {
@@ -631,11 +656,16 @@ export class ThemeController {
       this.defaultTheme =
         bootstrapDefaultTheme || this.builtInDefaultTheme || null;
       this.darkTheme = bootstrapDarkTheme;
+      // Keep the workspace baseline in sync with the live default.
+      this.workspaceDefaultTheme = this.defaultTheme;
+      this.workspaceDarkTheme = this.darkTheme;
       this.bootstrapDefaultMode = bootstrapDefaultMode;
 
       // Dark-theme availability may have changed (set or unset); re-sync the
-      // prefers-color-scheme listener so SYSTEM-mode OS switching stays correct.
+      // prefers-color-scheme listener so SYSTEM-mode OS switching stays correct,
+      // and let go of a local override that has just become unservable.
       this.reconcileMediaQueryListener();
+      this.releaseUnavailableDarkOverride();
 
       // Recompute the mode exactly as the constructor would on a reload.
       this.currentMode = this.determineInitialMode();
@@ -850,6 +880,36 @@ export class ThemeController {
   }
 
   /**
+   * Drops an active local override that dark mode can no longer serve. Called
+   * wherever dark-theme availability is established or changes, since an
+   * override is applied ahead of the mode and would otherwise outlive it.
+   */
+  private releaseUnavailableDarkOverride(): void {
+    if (!this.isDarkThemeUnavailable(this.devThemeOverride ?? undefined))
+      return;
+
+    this.devThemeOverride = null;
+    this.storage.removeItem(STORAGE_KEYS.DEV_THEME_OVERRIDE);
+    this.storage.removeItem(STORAGE_KEYS.APPLIED_THEME_ID);
+  }
+
+  /**
+   * Whether a theme would render dark on a deployment that has no dark theme.
+   * Nothing is allowed to put dark on screen once dark mode is turned off, so
+   * local overrides are held to the same rule as the theme mode itself.
+   */
+  private isDarkThemeUnavailable(theme: AnyThemeConfig | undefined): boolean {
+    if (this.darkTheme !== null || !theme) return false;
+
+    try {
+      return isThemeConfigDark(this.normalizeTheme(theme));
+    } catch (error) {
+      console.warn('Failed to inspect theme for dark mode:', error);
+      return false;
+    }
+  }
+
+  /**
    * Checks if a theme is truly empty (not even an algorithm).
    * A theme with just an algorithm is still valid and should be used.
    */
@@ -912,11 +972,11 @@ export class ThemeController {
     const savedMode: ThemeMode | null = this.loadSavedMode();
     if (savedMode && this.isValidThemeMode(savedMode)) return savedMode;
 
-    // If no dark theme is available, force default mode
-    if (this.darkTheme === null) {
-      this.storage.removeItem(this.modeStorageKey);
-      return ThemeMode.DEFAULT;
-    }
+    // No dark theme: the mode is forced to light. A stored "dark" or "system"
+    // is left in place -- it is the user's own choice from when dark mode was
+    // available, and discarding it would make re-enabling dark mode silently
+    // reset everyone to light. persistMode leaves it alone for the same reason.
+    if (this.darkTheme === null) return ThemeMode.DEFAULT;
 
     // Use explicit initial mode if provided (e.g. embedded dashboards default to light)
     if (
@@ -1061,6 +1121,11 @@ export class ThemeController {
    * Persists the current theme mode to storage.
    */
   private persistMode(): void {
+    // While no dark theme exists the mode is forced rather than chosen, so
+    // nothing is written: a saved preference keeps standing, and a user who
+    // never chose one is left to the deployment default if dark mode returns.
+    if (this.darkTheme === null) return;
+
     try {
       this.storage.setItem(this.modeStorageKey, this.currentMode);
     } catch (error) {
@@ -1115,7 +1180,12 @@ export class ThemeController {
     try {
       const stored = this.storage.getItem(STORAGE_KEYS.DEV_THEME_OVERRIDE);
       if (stored) {
+        // A dark override stored while dark mode was still available would
+        // otherwise survive it being turned off, since an override bypasses
+        // the mode entirely. Dropping it here also releases anyone already
+        // holding one, who has no way back once the theme menu is gone.
         this.devThemeOverride = JSON.parse(stored);
+        this.releaseUnavailableDarkOverride();
       }
     } catch (error) {
       console.warn('Failed to load dev theme override:', error);

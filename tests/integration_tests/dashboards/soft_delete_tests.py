@@ -389,6 +389,9 @@ class TestDashboardRestore(SupersetTestCase):
         self.client.delete(f"/api/v1/dashboard/{dashboard_id}")
         rv = self.client.post(f"/api/v1/dashboard/{dashboard_uuid}/restore")
         assert rv.status_code == 200
+        # the UUID route still resolves to the archived row's integer id
+        log = self.get_latest_log("DashboardRestApi.restore")
+        assert log.dashboard_id == dashboard_id
 
         rv = self.client.get(f"/api/v1/dashboard/{dashboard_id}")
         assert rv.status_code == 200
@@ -718,7 +721,7 @@ class TestDashboardRestore(SupersetTestCase):
         }
 
         try:
-            restored = import_dashboard(config, overwrite=False)
+            restored, _ = import_dashboard(config, overwrite=False)
             assert restored.id == original_id, (
                 "Restore-via-import must reuse the soft-deleted row's PK, "
                 "not create a new dashboard"
@@ -749,7 +752,7 @@ class TestDashboardRestore(SupersetTestCase):
 
 
 class TestDashboardArchiveListing(SupersetTestCase):
-    """Recently-Deleted view listing (sc-111760, T017): ``deleted_at``
+    """Recently-Deleted view listing: ``deleted_at``
     ordering and a deletion-time cutoff filter work at the SQL layer and
     compose with the ``dashboard_deleted_state`` filter; the restore gate
     holds for a non-owner."""
@@ -875,6 +878,10 @@ class TestDashboardArchiveListing(SupersetTestCase):
         self.login(ADMIN_USERNAME)
         rv = self.client.post(f"/api/v1/dashboard/{dashboard_uuid}/purge")
         assert rv.status_code == 200, rv.data
+
+        # the UUID resolves to the row's integer id before it's gone for good
+        log = self.get_latest_log("DashboardRestApi.purge")
+        assert log.dashboard_id == dashboard_id
 
         row = (
             db.session.query(Dashboard)

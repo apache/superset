@@ -15,6 +15,8 @@
 # specific language governing permissions and limitations
 # under the License.
 
+import logging
+from typing import Any
 from unittest.mock import MagicMock
 
 import pytest
@@ -22,10 +24,10 @@ from pytest_mock import MockerFixture
 
 from superset.commands.semantic_layer.create import CreateSemanticLayerCommand
 from superset.commands.semantic_layer.exceptions import (
-    SemanticLayerCreateFailedError,
     SemanticLayerInvalidError,
 )
 from superset.exceptions import SupersetSecurityException
+from superset.utils import json
 
 
 def test_create_semantic_layer_success(mocker: MockerFixture) -> None:
@@ -54,7 +56,9 @@ def test_create_semantic_layer_success(mocker: MockerFixture) -> None:
     assert result == new_model
     expected = {**data, "configuration": '{"account": "test"}'}
     dao.create.assert_called_once_with(attributes=expected)
-    mock_cls.from_configuration.assert_called_once_with({"account": "test"})
+    mock_cls.configuration_class.model_validate.assert_called_once_with(
+        {"account": "test"}
+    )
 
 
 def test_create_semantic_layer_configuration_already_serialized(
@@ -131,26 +135,31 @@ def test_create_semantic_layer_duplicate_name(mocker: MockerFixture) -> None:
 def test_create_semantic_layer_invalid_configuration(
     mocker: MockerFixture,
 ) -> None:
-    """Test that invalid configuration is caught by the @transaction decorator."""
-    dao = mocker.patch(
+    """Provider errors remain generic invalid input without a chained cause."""
+    dao: MagicMock = mocker.patch(
         "superset.commands.semantic_layer.create.SemanticLayerDAO",
     )
     dao.validate_uniqueness.return_value = True
 
-    mock_cls = MagicMock()
-    mock_cls.from_configuration.side_effect = ValueError("bad config")
+    mock_cls: MagicMock = MagicMock()
+    mock_cls.configuration_class.model_validate.side_effect = ValueError("bad config")
     mocker.patch.dict(
         "superset.commands.semantic_layer.create.registry",
         {"snowflake": mock_cls},
     )
 
-    data = {
+    data: dict[str, Any] = {
         "name": "My Layer",
         "type": "snowflake",
         "configuration": {"bad": "data"},
     }
-    with pytest.raises(SemanticLayerCreateFailedError):
+    with pytest.raises(
+        SemanticLayerInvalidError, match="Provider rejected the configuration"
+    ) as exc_info:
         CreateSemanticLayerCommand(data).run()
+    assert exc_info.value.__cause__ is None
+    assert exc_info.value.__suppress_context__ is True
+    dao.create.assert_not_called()
 
 
 def test_create_semantic_layer_copies_data(mocker: MockerFixture) -> None:
@@ -182,7 +191,13 @@ def test_create_semantic_layer_copies_data(mocker: MockerFixture) -> None:
 
 def test_create_semantic_view_success(mocker: MockerFixture) -> None:
     """Test successful creation of a semantic view."""
-    mock_layer = MagicMock()
+    mock_layer: MagicMock = MagicMock()
+    mock_layer.implementation.prepare_view_configuration.side_effect = (
+        lambda name, config: config
+    )
+    provider_view: MagicMock = MagicMock()
+    provider_view.name = "orders"
+    mock_layer.implementation.get_semantic_view.return_value = provider_view
     dao_layer = mocker.patch(
         "superset.commands.semantic_layer.create.SemanticLayerDAO",
     )
@@ -213,9 +228,11 @@ def test_create_semantic_view_success(mocker: MockerFixture) -> None:
     ).run()
 
     assert result == mock_model
-    dao_view.validate_uniqueness.assert_called_once_with(
-        "orders", "layer-uuid", {"db": "prod"}
-    )
+    assert dao_view.validate_uniqueness.call_args_list == [
+        # The check before the provider call takes no lock.
+        mocker.call("orders", "layer-uuid", {"db": "prod"}, lock=False),
+        mocker.call("orders", "layer-uuid", {"db": "prod"}, lock=True),
+    ]
 
 
 def test_create_semantic_view_configuration_already_serialized(
@@ -223,7 +240,13 @@ def test_create_semantic_view_configuration_already_serialized(
 ) -> None:
     """When ``configuration`` is already a JSON string, it is passed through
     to the DAO unchanged instead of being re-serialized."""
-    mock_layer = MagicMock()
+    mock_layer: MagicMock = MagicMock()
+    mock_layer.implementation.prepare_view_configuration.side_effect = (
+        lambda name, config: config
+    )
+    provider_view: MagicMock = MagicMock()
+    provider_view.name = "orders"
+    mock_layer.implementation.get_semantic_view.return_value = provider_view
     dao_layer = mocker.patch(
         "superset.commands.semantic_layer.create.SemanticLayerDAO",
     )
@@ -280,7 +303,10 @@ def test_create_semantic_view_requires_layer_access(mocker: MockerFixture) -> No
     from superset.commands.semantic_layer.exceptions import SemanticViewForbiddenError
     from superset.exceptions import SupersetSecurityException
 
-    mock_layer = MagicMock()
+    mock_layer: MagicMock = MagicMock()
+    mock_layer.implementation.prepare_view_configuration.side_effect = (
+        lambda name, config: config
+    )
     mock_layer.raise_for_access.side_effect = SupersetSecurityException(MagicMock())
     dao_layer = mocker.patch(
         "superset.commands.semantic_layer.create.SemanticLayerDAO",
@@ -300,7 +326,10 @@ def test_create_semantic_view_requires_layer_access(mocker: MockerFixture) -> No
 
 def test_create_semantic_view_duplicate(mocker: MockerFixture) -> None:
     """Test CreateSemanticViewCommand raises on duplicate view."""
-    mock_layer = MagicMock()
+    mock_layer: MagicMock = MagicMock()
+    mock_layer.implementation.prepare_view_configuration.side_effect = (
+        lambda name, config: config
+    )
     dao_layer = mocker.patch(
         "superset.commands.semantic_layer.create.SemanticLayerDAO",
     )
@@ -310,6 +339,7 @@ def test_create_semantic_view_duplicate(mocker: MockerFixture) -> None:
         "superset.commands.semantic_layer.create.SemanticViewDAO",
     )
     dao_view.validate_uniqueness.return_value = False
+    dao_view.find_twin.return_value = None
 
     mocker.patch(
         "superset.commands.semantic_layer.create.current_user_can_modify_object",
@@ -330,6 +360,9 @@ def test_create_semantic_view_duplicate(mocker: MockerFixture) -> None:
             }
         ).run()
 
+    mock_layer.implementation.get_semantic_view.assert_not_called()
+    dao_view.create.assert_not_called()
+
 
 def test_create_semantic_view_forbidden(mocker: MockerFixture) -> None:
     """Test CreateSemanticViewCommand raises when the caller may not modify
@@ -337,7 +370,10 @@ def test_create_semantic_view_forbidden(mocker: MockerFixture) -> None:
     from superset.commands.semantic_layer.create import CreateSemanticViewCommand
     from superset.commands.semantic_layer.exceptions import SemanticViewForbiddenError
 
-    mock_layer = MagicMock()
+    mock_layer: MagicMock = MagicMock()
+    mock_layer.implementation.prepare_view_configuration.side_effect = (
+        lambda name, config: config
+    )
     dao_layer = mocker.patch(
         "superset.commands.semantic_layer.create.SemanticLayerDAO",
     )
@@ -369,7 +405,13 @@ def test_create_semantic_view_creator_of_layer_allowed(mocker: MockerFixture) ->
     editorship on it, can still add a semantic view to it."""
     from superset.commands.semantic_layer.create import CreateSemanticViewCommand
 
-    mock_layer = MagicMock()
+    mock_layer: MagicMock = MagicMock()
+    mock_layer.implementation.prepare_view_configuration.side_effect = (
+        lambda name, config: config
+    )
+    provider_view: MagicMock = MagicMock()
+    provider_view.name = "orders"
+    mock_layer.implementation.get_semantic_view.return_value = provider_view
     dao_layer = mocker.patch(
         "superset.commands.semantic_layer.create.SemanticLayerDAO",
     )
@@ -408,7 +450,10 @@ def test_create_semantic_view_non_creator_non_editor_forbidden(
     from superset.commands.semantic_layer.create import CreateSemanticViewCommand
     from superset.commands.semantic_layer.exceptions import SemanticViewForbiddenError
 
-    mock_layer = MagicMock()
+    mock_layer: MagicMock = MagicMock()
+    mock_layer.implementation.prepare_view_configuration.side_effect = (
+        lambda name, config: config
+    )
     dao_layer = mocker.patch(
         "superset.commands.semantic_layer.create.SemanticLayerDAO",
     )
@@ -436,3 +481,219 @@ def test_create_semantic_view_non_creator_non_editor_forbidden(
         ).run()
 
     dao_view.create.assert_not_called()
+
+
+@pytest.mark.parametrize("configuration", [{"db": "prod"}, '{"db": "prod"}', {}])
+def test_create_semantic_view_uniqueness_around_lookup(
+    mocker: MockerFixture, configuration: dict[str, Any] | str
+) -> None:
+    """Check uniqueness before the lookup and again just before the insert."""
+    from superset.commands.semantic_layer.create import CreateSemanticViewCommand
+
+    layer: MagicMock = MagicMock()
+    layer.implementation.prepare_view_configuration.side_effect = (
+        lambda name, config: config
+    )
+    layer.implementation.get_semantic_views.return_value = set()
+    mocker.patch(
+        "superset.commands.semantic_layer.create.SemanticLayerDAO.find_by_uuid",
+        return_value=layer,
+    )
+    dao: MagicMock = mocker.patch(
+        "superset.commands.semantic_layer.create.SemanticViewDAO"
+    )
+    mocker.patch(
+        "superset.commands.semantic_layer.create.current_user_can_modify_object",
+        return_value=True,
+    )
+    dao.validate_uniqueness.return_value = True
+    calls: MagicMock = MagicMock()
+    calls.attach_mock(layer.implementation.get_semantic_view, "lookup")
+    calls.attach_mock(dao.validate_uniqueness, "unique")
+    calls.attach_mock(dao.create, "create")
+    assert (
+        CreateSemanticViewCommand(
+            {
+                "name": "orders",
+                "semantic_layer_uuid": "layer-uuid",
+                "configuration": configuration,
+            }
+        ).run()
+        is dao.create.return_value
+    )
+    assert [entry[0] for entry in calls.mock_calls] == [
+        "unique",
+        "lookup",
+        "unique",
+        "create",
+    ]
+    layer.implementation.get_semantic_view.assert_called_once_with(
+        "orders", {} if configuration == {} else {"db": "prod"}
+    )
+    layer.implementation.get_semantic_views.assert_not_called()
+
+
+def test_create_semantic_view_duplicate_added_during_lookup(
+    mocker: MockerFixture,
+) -> None:
+    """A view added by another request during the lookup is refused, not inserted."""
+    from superset.commands.semantic_layer.create import CreateSemanticViewCommand
+    from superset.commands.semantic_layer.exceptions import (
+        SemanticViewCreateFailedError,
+    )
+
+    layer: MagicMock = MagicMock()
+    layer.implementation.prepare_view_configuration.side_effect = (
+        lambda name, config: config
+    )
+    mocker.patch(
+        "superset.commands.semantic_layer.create.SemanticLayerDAO.find_by_uuid",
+        return_value=layer,
+    )
+    mocker.patch(
+        "superset.commands.semantic_layer.create.current_user_can_modify_object",
+        return_value=True,
+    )
+    dao: MagicMock = mocker.patch(
+        "superset.commands.semantic_layer.create.SemanticViewDAO"
+    )
+    dao.validate_uniqueness.side_effect = [True, False]
+    dao.find_twin.return_value = None
+
+    with pytest.raises(SemanticViewCreateFailedError):
+        CreateSemanticViewCommand(
+            {"name": "orders", "semantic_layer_uuid": "layer-uuid"}
+        ).run()
+
+    layer.implementation.get_semantic_view.assert_called_once_with("orders", {})
+    dao.create.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "failure",
+    [None, ValueError("secret"), ConnectionError("secret"), RuntimeError("secret")],
+)
+def test_create_semantic_view_lookup_failure(
+    mocker: MockerFixture, caplog: pytest.LogCaptureFixture, failure: Exception | None
+) -> None:
+    """Reject missing or failed lookups with one honest, secret-free error."""
+    from superset.commands.semantic_layer.create import CreateSemanticViewCommand
+    from superset.commands.semantic_layer.exceptions import SemanticViewInvalidError
+
+    caplog.set_level(logging.INFO, logger="superset.commands.semantic_layer.create")
+    layer: MagicMock = MagicMock()
+    layer.implementation.prepare_view_configuration.side_effect = (
+        lambda name, config: config
+    )
+    layer.implementation.get_semantic_view.return_value = None
+    layer.implementation.get_semantic_view.side_effect = failure
+    mocker.patch(
+        "superset.commands.semantic_layer.create.SemanticLayerDAO.find_by_uuid",
+        return_value=layer,
+    )
+    dao: MagicMock = mocker.patch(
+        "superset.commands.semantic_layer.create.SemanticViewDAO"
+    )
+    mocker.patch(
+        "superset.commands.semantic_layer.create.current_user_can_modify_object",
+        return_value=True,
+    )
+    error: pytest.ExceptionInfo[SemanticViewInvalidError]
+    with pytest.raises(SemanticViewInvalidError) as error:
+        CreateSemanticViewCommand(
+            {"name": "orders", "semantic_layer_uuid": "layer-uuid"}
+        ).run()
+    assert str(error.value) == (
+        "Couldn't validate this semantic view: it may not exist, "
+        "or the semantic layer is unreachable."
+    )
+    assert error.value.status == 422
+    assert error.value.__cause__ is None
+    assert error.value.__suppress_context__
+    assert "secret" not in caplog.text
+    assert all(record.exc_info is None for record in caplog.records)
+    if failure is not None:
+        assert caplog.messages == [
+            "Semantic view lookup failed for layer layer-uuid, view orders: "
+            f"{type(failure).__name__}",
+            "Semantic view lookup produced no view for layer layer-uuid, view orders",
+        ]
+    else:
+        assert caplog.messages == [
+            "Semantic view lookup produced no view for layer layer-uuid, view orders"
+        ]
+        assert caplog.records[0].levelno == logging.INFO
+    dao.validate_uniqueness.assert_called_once()
+    dao.create.assert_not_called()
+
+
+@pytest.mark.parametrize("configuration", ["{not json", '["db"]', '"prod"'])
+def test_create_semantic_view_malformed_configuration(
+    mocker: MockerFixture, configuration: str
+) -> None:
+    """Refuse a serialized configuration that isn't a JSON object, per view."""
+    from superset.commands.semantic_layer.create import CreateSemanticViewCommand
+    from superset.commands.semantic_layer.exceptions import SemanticViewInvalidError
+
+    layer: MagicMock = MagicMock()
+    layer.implementation.prepare_view_configuration.side_effect = (
+        lambda name, config: config
+    )
+    mocker.patch(
+        "superset.commands.semantic_layer.create.SemanticLayerDAO.find_by_uuid",
+        return_value=layer,
+    )
+    dao: MagicMock = mocker.patch(
+        "superset.commands.semantic_layer.create.SemanticViewDAO"
+    )
+    mocker.patch(
+        "superset.commands.semantic_layer.create.current_user_can_modify_object",
+        return_value=True,
+    )
+    error: pytest.ExceptionInfo[SemanticViewInvalidError]
+    with pytest.raises(SemanticViewInvalidError) as error:
+        CreateSemanticViewCommand(
+            {
+                "name": "orders",
+                "semantic_layer_uuid": "layer-uuid",
+                "configuration": configuration,
+            }
+        ).run()
+    assert str(error.value) == "The view configuration must be a JSON object."
+    assert error.value.__cause__ is None
+    layer.implementation.get_semantic_view.assert_not_called()
+    dao.create.assert_not_called()
+
+
+def test_create_view_persists_provider_prepared_configuration(
+    mocker: MockerFixture,
+) -> None:
+    """Only creation normalizes form input; later reads consume the stored payload."""
+    from superset.commands.semantic_layer.create import CreateSemanticViewCommand
+
+    layer: MagicMock = MagicMock()
+    prepared: dict[str, Any] = {"format_version": 2, "selections": []}
+    layer.implementation.prepare_view_configuration.return_value = prepared
+    mocker.patch(
+        "superset.commands.semantic_layer.create.SemanticLayerDAO.find_by_uuid",
+        return_value=layer,
+    )
+    mocker.patch(
+        "superset.commands.semantic_layer.create.current_user_can_modify_object",
+        return_value=True,
+    )
+    dao: MagicMock = mocker.patch(
+        "superset.commands.semantic_layer.create.SemanticViewDAO"
+    )
+    CreateSemanticViewCommand(
+        {
+            "name": "orders",
+            "semantic_layer_uuid": "layer",
+            "configuration": {"picker": "day"},
+        }
+    ).run()
+    layer.implementation.get_semantic_view.assert_called_once_with("orders", prepared)
+    assert (
+        json.loads(dao.create.call_args.kwargs["attributes"]["configuration"])
+        == prepared
+    )

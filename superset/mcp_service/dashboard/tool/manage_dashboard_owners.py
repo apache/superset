@@ -47,6 +47,7 @@ from superset.mcp_service.dashboard.schemas import (
 from superset.mcp_service.dashboard.tool.governance_utils import (
     dashboard_url,
     find_and_authorize_dashboard,
+    managed_dashboard_refusal,
 )
 from superset.mcp_service.system.schemas import serialize_subject_object
 from superset.subjects.exceptions import SubjectsNotFoundValidationError
@@ -252,11 +253,14 @@ def _build_owner_warnings(
         openWorldHint=False,
     ),
 )
-def manage_dashboard_owners(
+async def manage_dashboard_owners(
     request: ManageDashboardOwnersRequest, ctx: Context
 ) -> ManageDashboardOwnersResponse:
     """
     Add or remove dashboard owners with explicit, safe operations.
+
+    Externally managed dashboards refuse mutations with
+    ``managed_externally=True``; do not retry or request more permissions.
 
     Owners can edit the dashboard, manage its charts, and delete it. Unlike
     ``update_dashboard``'s dropped ``owners`` field, this tool never accepts
@@ -279,8 +283,8 @@ def manage_dashboard_owners(
     up current owners — those remain off-limits per the server instructions.
     A request that has no effective change (e.g. "adding" an ID that is
     already an owner) returns an empty ``owners`` list rather than the full
-    current set, so this tool cannot be used as a disguised directory
-    lookup.
+    current set. Requesting removal of an unassigned owner ID is an error
+    that includes the current owner IDs.
 
     Example::
 
@@ -290,7 +294,7 @@ def manage_dashboard_owners(
             "remove_owner_ids": [3],
         })
     """
-    ctx.info(
+    await ctx.info(
         f"Managing dashboard owners: identifier={request.identifier} "
         f"add={request.add_owner_ids} remove={request.remove_owner_ids}"
     )
@@ -301,6 +305,10 @@ def manage_dashboard_owners(
     if auth_error is not None:
         return auth_error
     assert dashboard is not None  # narrows for mypy
+
+    refusal: str | None = managed_dashboard_refusal(dashboard)
+    if refusal is not None:
+        return ManageDashboardOwnersResponse(managed_externally=True, error=refusal)
 
     try:
         current_owner_ids = _owner_user_ids(dashboard)
@@ -334,7 +342,7 @@ def manage_dashboard_owners(
     # path is allowed to commit a redundant (state-preserving) write and is
     # caught by the post-resolution no-op check further down.
     if set(new_owner_ids) == set(current_owner_ids):
-        ctx.info(f"Dashboard {dashboard.id} owners unchanged; no-op request.")
+        await ctx.info(f"Dashboard {dashboard.id} owners unchanged; no-op request.")
         return ManageDashboardOwnersResponse(
             dashboard_url=dashboard_url(dashboard),
             warnings=[
@@ -368,13 +376,15 @@ def manage_dashboard_owners(
             "No effective change: the requested owners already matched the "
             "final state after resolution."
         )
-        ctx.info(f"Dashboard {dashboard.id} owners unchanged after resolution.")
+        await ctx.info(f"Dashboard {dashboard.id} owners unchanged after resolution.")
         return ManageDashboardOwnersResponse(
             dashboard_url=dashboard_url(dashboard),
             warnings=warnings,
         )
 
-    ctx.info(f"Dashboard {dashboard.id} owners updated: {sorted(final_owner_ids)}")
+    await ctx.info(
+        f"Dashboard {dashboard.id} owners updated: {sorted(final_owner_ids)}"
+    )
 
     return ManageDashboardOwnersResponse(
         owners=owners_response,

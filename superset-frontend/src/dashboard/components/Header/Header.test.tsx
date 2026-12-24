@@ -19,13 +19,21 @@
 // Imported first: loading this before 'spec/helpers/testing-library' or
 // '@superset-ui/core' ensures mockAntdWithDesktopBreakpoint is defined
 // before anything transitively requires (and thus mocks) 'antd'.
-import { mockAntdWithDesktopBreakpoint } from 'spec/helpers/mobileTestUtils';
+import {
+  enableMobileConsumptionFlag,
+  mockAntdWithDesktopBreakpoint,
+  mockMobileMatchMedia,
+} from 'spec/helpers/mobileTestUtils';
 import * as redux from 'redux';
 import { useUnsavedChangesPrompt } from 'src/hooks/useUnsavedChangesPrompt';
 import { screen, userEvent, within, waitFor } from '@superset-ui/core/spec';
 import { ActionCreators as UndoActionCreators } from 'redux-undo';
 import fetchMock from 'fetch-mock';
-import { getExtensionsRegistry, JsonObject } from '@superset-ui/core';
+import {
+  getExtensionsRegistry,
+  JsonObject,
+  SupersetClient,
+} from '@superset-ui/core';
 import setupCodeOverrides from 'src/setup/setupCodeOverrides';
 import getUserName from 'src/utils/getUserName';
 import { render, createStore } from 'spec/helpers/testing-library';
@@ -34,8 +42,14 @@ import Header from '.';
 import { DASHBOARD_HEADER_ID } from '../../util/constants';
 import { UPDATE_COMPONENTS } from '../../actions/dashboardLayout';
 import { AutoRefreshStatus } from '../../types/autoRefresh';
+import { chartUpdateSucceeded } from 'src/components/Chart/chartAction';
 
 const mockHistoryReplace = jest.fn();
+// Dashboards render top-level (not iframed) unless a test says otherwise.
+const mockIsInIframe = jest.fn(() => false);
+jest.mock('src/dashboard/util/isEmbedded', () => ({
+  isEmbedded: () => mockIsInIframe(),
+}));
 jest.mock('react-router-dom', () => ({
   ...jest.requireActual('react-router-dom'),
   useHistory: () => ({
@@ -160,6 +174,9 @@ async function openActionsDropdown() {
 
 const addSuccessToast = jest.fn();
 const addDangerToast = jest.fn();
+const addInfoToast = jest.fn(() => ({
+  payload: { id: 'excel-export-progress' },
+}));
 const addWarningToast = jest.fn();
 const onUndo = jest.fn();
 const onRedo = jest.fn();
@@ -219,6 +236,7 @@ beforeAll(() => {
   jest.spyOn(redux, 'bindActionCreators').mockImplementation(() => ({
     addSuccessToast,
     addDangerToast,
+    addInfoToast,
     addWarningToast,
     onUndo,
     onRedo,
@@ -244,6 +262,7 @@ beforeAll(() => {
 
 beforeEach(() => {
   jest.clearAllMocks();
+  mockIsInIframe.mockReturnValue(false);
   const { useLocation } = jest.requireMock('react-router-dom');
   useLocation.mockReturnValue({
     pathname: '/dashboard',
@@ -289,6 +308,13 @@ test('should render the title', () => {
   expect(screen.getByTestId('editable-title-input')).toHaveDisplayValue(
     'Dashboard Title',
   );
+});
+
+test('should render the title as a screen-reader page heading', () => {
+  setup();
+  expect(
+    screen.getByRole('heading', { level: 1, name: 'Dashboard Title' }),
+  ).toBeInTheDocument();
 });
 
 test('should render the editable title', () => {
@@ -385,6 +411,16 @@ test('should have correct redo button structure', () => {
   expect(redoButton).toBeInTheDocument();
   expect(redo).toBeInTheDocument();
   expect(redoButton).toBeDisabled();
+});
+
+test('names the undo and redo buttons after their actions', () => {
+  setup(editableState);
+  expect(
+    screen.getByRole('button', { name: 'Undo the action' }),
+  ).toBeInTheDocument();
+  expect(
+    screen.getByRole('button', { name: 'Redo the action' }),
+  ).toBeInTheDocument();
 });
 
 test('should enable undo button when past actions exist', async () => {
@@ -579,6 +615,33 @@ test('should save', async () => {
   expect(onSave).toHaveBeenCalledTimes(1);
 });
 
+test.each([
+  [true, [{ id: 7, type: 1, label: 'viewer' }]],
+  [false, undefined],
+])(
+  'overwrite includes viewers only when ENABLE_VIEWERS is %s',
+  async (enabled, expected) => {
+    window.featureFlags = { ENABLE_VIEWERS: enabled };
+    const viewers = [{ id: 7, type: 1, label: 'viewer' }];
+    setup({
+      ...editableState,
+      dashboardInfo: { ...editableState.dashboardInfo, viewers },
+      dashboardState: {
+        ...editableState.dashboardState,
+        hasUnsavedChanges: true,
+      },
+    });
+    await userEvent.click(screen.getByText('Save'));
+    const [data] = onSave.mock.calls[onSave.mock.calls.length - 1];
+    if (expected) {
+      expect(data.viewers).toEqual(expected);
+    } else {
+      expect(data).not.toHaveProperty('viewers');
+    }
+    window.featureFlags = {};
+  },
+);
+
 test('should block saving and surface the size, limit, and config key when the layout exceeds the limit', async () => {
   const oversizedState = {
     ...editableState,
@@ -601,7 +664,7 @@ test('should block saving and surface the size, limit, and config key when the l
   await userEvent.click(screen.getByText('Save'));
   expect(onSave).not.toHaveBeenCalled();
   expect(addDangerToast).toHaveBeenCalledTimes(1);
-  const message = addDangerToast.mock.calls[0][0];
+  const [[message]] = addDangerToast.mock.calls;
   expect(message).toContain('too large to save');
   expect(message).toContain('the limit is 1');
   expect(message).toContain('SUPERSET_DASHBOARD_POSITION_DATA_LIMIT');
@@ -735,7 +798,102 @@ test('should refresh the charts', async () => {
   expect(onRefresh).toHaveBeenCalledTimes(1);
 });
 
-test('auto-refresh uses onRefresh with skipped filters and toggles refresh state', async () => {
+test('"Refresh dashboard" and "Set auto-refresh" are disabled while charts are loading', async () => {
+  setup({
+    dashboardState: {
+      ...initialState.dashboardState,
+      sliceIds: [1],
+    },
+    charts: {
+      1: { chartUpdateStartTime: 2, chartUpdateEndTime: 1 },
+    },
+  });
+  await openActionsDropdown();
+  const refreshItem = screen
+    .getByText('Refresh dashboard')
+    .closest('[role="menuitem"]');
+  const autoRefreshItem = screen
+    .getByText('Set auto-refresh')
+    .closest('[role="menuitem"]');
+  expect(refreshItem).toHaveAttribute('aria-disabled', 'true');
+  expect(autoRefreshItem).toHaveAttribute('aria-disabled', 'true');
+  await userEvent.click(screen.getByText('Refresh dashboard'));
+  expect(onRefresh).not.toHaveBeenCalled();
+});
+
+test('"Refresh dashboard" and "Set auto-refresh" become enabled once a loading chart finishes', async () => {
+  // Mount with a chart still loading, then transition the same rendered tree
+  // to finished via the real chart-update-succeeded action, so the test
+  // catches a menu that stays disabled after the loading->finished switch
+  // (a fresh "already finished" mount would not exercise that transition).
+  const testStore = createStore(
+    {
+      ...initialState,
+      dashboardState: {
+        ...initialState.dashboardState,
+        sliceIds: [1],
+      },
+      charts: {
+        1: { chartUpdateStartTime: 2, chartUpdateEndTime: 1 },
+      },
+    },
+    reducerIndex,
+  );
+
+  render(
+    <div className="dashboard">
+      <Header />
+    </div>,
+    {
+      useRedux: true,
+      useTheme: true,
+      store: testStore,
+    },
+  );
+
+  await openActionsDropdown();
+  expect(
+    screen.getByText('Refresh dashboard').closest('[role="menuitem"]'),
+  ).toHaveAttribute('aria-disabled', 'true');
+
+  testStore.dispatch(chartUpdateSucceeded([], 1));
+
+  await waitFor(() => {
+    expect(
+      screen.getByText('Refresh dashboard').closest('[role="menuitem"]'),
+    ).not.toHaveAttribute('aria-disabled', 'true');
+  });
+  expect(
+    screen.getByText('Set auto-refresh').closest('[role="menuitem"]'),
+  ).not.toHaveAttribute('aria-disabled', 'true');
+});
+
+test('shows Excel export progress after the header menu closes', async () => {
+  const post = jest
+    .spyOn(SupersetClient, 'post')
+    .mockReturnValue(new Promise(() => {}) as never);
+  setup({
+    dashboardInfo: {
+      ...initialState.dashboardInfo,
+      dash_export_perm: true,
+    },
+  });
+
+  await openActionsDropdown();
+  await userEvent.hover(screen.getByText('Download'));
+  await userEvent.click(await screen.findByText('Export Data to Excel'));
+
+  await waitFor(() => {
+    expect(addInfoToast).toHaveBeenCalledWith(
+      'Preparing dashboard Excel export…',
+      { duration: -1 },
+    );
+  });
+  expect(screen.getByTestId('header-actions-menu')).not.toBeVisible();
+  post.mockRestore();
+});
+
+test('auto-refresh uses onRefresh with filters and toggles refresh state', async () => {
   jest.useFakeTimers({ advanceTimers: true });
   onRefresh.mockResolvedValue(undefined);
 
@@ -760,7 +918,15 @@ test('auto-refresh uses onRefresh with skipped filters and toggles refresh state
 
     jest.advanceTimersByTime(10000);
     await waitFor(() =>
-      expect(onRefresh).toHaveBeenCalledWith([1, 2], true, 2000, 1, true),
+      expect(onRefresh).toHaveBeenCalledWith(
+        [1, 2],
+        true,
+        2000,
+        1,
+        false,
+        false,
+        expect.any(Function),
+      ),
     );
 
     expect(fetchCharts).not.toHaveBeenCalled();
@@ -863,18 +1029,41 @@ test('should hide edit button and navbar, and show Exit fullscreen when in fulls
   expect(screen.queryByTestId('main-navigation')).not.toBeInTheDocument();
 });
 
-test('should show Exit fullscreen when in fullscreen mode', async () => {
-  setup();
-
-  await userEvent.click(screen.getByTestId('actions-trigger'));
-
-  expect(await screen.findByText('Exit fullscreen')).toBeInTheDocument();
-});
-
-test('should have fullscreen option in dropdown', async () => {
+test('should show Exit fullscreen when in standalone mode at top level', async () => {
+  // Default setup URL carries standalone=1. A user who clicked "Enter fullscreen"
+  // must be able to get back out, so this must not be hidden outside an iframe.
   setup();
   await openActionsDropdown();
   expect(screen.getByText('Exit fullscreen')).toBeInTheDocument();
+  expect(screen.queryByText('Enter fullscreen')).not.toBeInTheDocument();
+});
+
+test('should show Enter fullscreen when not in standalone mode', async () => {
+  // Keep the router location and window.location in agreement. The shared mock
+  // reports `?standalone=1`; leaving it would let this test pass on a stale
+  // premise if the component ever read `location.search` instead of
+  // `window.location.search`.
+  const { useLocation } = jest.requireMock('react-router-dom');
+  useLocation.mockReturnValue({
+    pathname: '/dashboard',
+    search: '',
+    hash: '',
+    state: undefined,
+  });
+  window.history.pushState({}, 'Test page', '/dashboard');
+  setup();
+  await openActionsDropdown();
+  expect(screen.getByText('Enter fullscreen')).toBeInTheDocument();
+  expect(screen.queryByText('Exit fullscreen')).not.toBeInTheDocument();
+});
+
+test('should hide the fullscreen toggle entirely inside an iframe', async () => {
+  // Exiting inside an iframe reloads without the standalone param and restores the
+  // full Superset nav, breaking the embed — so neither direction is offered.
+  mockIsInIframe.mockReturnValue(true);
+  setup();
+  await openActionsDropdown();
+  expect(screen.queryByText('Exit fullscreen')).not.toBeInTheDocument();
   expect(screen.queryByText('Enter fullscreen')).not.toBeInTheDocument();
 });
 
@@ -1177,5 +1366,297 @@ test('share URL should use browser-absolute pathname to preserve subdirectory pr
   const emailLink = container.querySelector('[data-test="share-by-email"]');
   if (emailLink) {
     expect(emailLink.getAttribute('href')).toMatch(/\/pcs\/dashboard/);
+  }
+});
+
+const headerActionsMenuVisibilityCases = [
+  {
+    name: 'view mode with no edit or save permission',
+    stateOverrides: {},
+    visible: ['Refresh dashboard', 'Set auto-refresh'],
+    hidden: ['Edit properties', 'Save as', 'View version history'],
+  },
+  {
+    name: 'view mode with save permission',
+    stateOverrides: {
+      dashboardInfo: { ...initialState.dashboardInfo, dash_save_perm: true },
+    },
+    visible: ['Refresh dashboard', 'Set auto-refresh', 'Save as'],
+    hidden: ['Edit properties', 'View version history'],
+  },
+  {
+    name: 'view mode with edit permission and version history enabled',
+    stateOverrides: {
+      dashboardInfo: { ...initialState.dashboardInfo, dash_edit_perm: true },
+    },
+    featureFlags: { VERSION_HISTORY: true },
+    visible: ['Refresh dashboard', 'Set auto-refresh', 'View version history'],
+    hidden: ['Edit properties', 'Save as'],
+  },
+  {
+    name: 'view mode with edit and save permission and version history enabled',
+    stateOverrides: {
+      dashboardInfo: {
+        ...initialState.dashboardInfo,
+        dash_edit_perm: true,
+        dash_save_perm: true,
+      },
+    },
+    featureFlags: { VERSION_HISTORY: true },
+    visible: ['Save as', 'View version history'],
+    hidden: ['Edit properties'],
+  },
+  {
+    name: 'view mode with the canvas flag on and canvas write permission',
+    stateOverrides: {
+      user: {
+        ...initialState.user,
+        roles: { Admin: [['can_write', 'Canvas']] },
+      },
+    },
+    featureFlags: { CANVAS: true },
+    visible: ['Create canvas from dashboard'],
+    hidden: ['Edit properties'],
+  },
+  {
+    name: 'view mode with the canvas flag on but no canvas write permission',
+    stateOverrides: {},
+    featureFlags: { CANVAS: true },
+    visible: ['Refresh dashboard'],
+    hidden: ['Create canvas from dashboard'],
+  },
+  {
+    name: 'view mode with canvas write permission but the flag off',
+    stateOverrides: {
+      user: {
+        ...initialState.user,
+        roles: { Admin: [['can_write', 'Canvas']] },
+      },
+    },
+    visible: ['Refresh dashboard'],
+    hidden: ['Create canvas from dashboard'],
+  },
+  {
+    name: 'edit mode with edit and save permission',
+    stateOverrides: {
+      dashboardState: { ...initialState.dashboardState, editMode: true },
+      dashboardInfo: {
+        ...initialState.dashboardInfo,
+        dash_edit_perm: true,
+        dash_save_perm: true,
+      },
+      user: {
+        ...initialState.user,
+        roles: { Admin: [['can_write', 'Canvas']] },
+      },
+    },
+    // The canvas flag and permission are on, so only edit mode hides the
+    // convert item.
+    featureFlags: { VERSION_HISTORY: true, CANVAS: true },
+    // Edit properties and Save as are authoring actions available in edit
+    // mode; Refresh dashboard, auto-refresh, and version history are
+    // consumption-only actions hidden while editing.
+    visible: ['Edit properties', 'Save as'],
+    hidden: [
+      'Refresh dashboard',
+      'Set auto-refresh',
+      'View version history',
+      'Create canvas from dashboard',
+    ],
+  },
+];
+
+test.each(headerActionsMenuVisibilityCases)(
+  'header actions menu shows the right items: $name',
+  async ({ stateOverrides, featureFlags, visible, hidden }) => {
+    window.featureFlags = featureFlags ?? {};
+    setup(stateOverrides);
+    await openActionsDropdown();
+    visible.forEach(label => {
+      expect(screen.getByText(label)).toBeInTheDocument();
+    });
+    hidden.forEach(label => {
+      expect(screen.queryByText(label)).not.toBeInTheDocument();
+    });
+    window.featureFlags = {};
+  },
+);
+
+// The browser-side PDF / image export captures the `.dashboard` element. In
+// edit mode that element also contains the builder side pane, so the export
+// would include editing chrome. The client-side exports must therefore be
+// unavailable while editing.
+const openDownloadSubmenu = async () => {
+  await openActionsDropdown();
+  await userEvent.hover(screen.getByText('Download'));
+  await screen.findByText('Export to PDF');
+};
+
+// Without `can_csv` the export items are disabled for permission reasons,
+// which would mask the edit-mode behavior under test.
+const canExportState = {
+  user: { ...initialState.user, roles: { Admin: [['can_csv', 'Superset']] } },
+};
+
+const menuItemFor = (label: string) =>
+  screen.getByText(label).closest('[role="menuitem"]') as HTMLElement;
+
+test('client-side PDF and image exports are enabled outside edit mode', async () => {
+  window.featureFlags = {};
+  setup(canExportState);
+  await openDownloadSubmenu();
+  expect(menuItemFor('Export to PDF')).not.toHaveAttribute(
+    'aria-disabled',
+    'true',
+  );
+  expect(menuItemFor('Download as Image')).not.toHaveAttribute(
+    'aria-disabled',
+    'true',
+  );
+});
+
+test('client-side PDF and image exports are unavailable in edit mode', async () => {
+  window.featureFlags = {};
+  setup({ ...editableState, ...canExportState });
+  await openDownloadSubmenu();
+  expect(menuItemFor('Export to PDF')).toHaveAttribute('aria-disabled', 'true');
+  expect(menuItemFor('Download as Image')).toHaveAttribute(
+    'aria-disabled',
+    'true',
+  );
+});
+
+test('shows the localized title while it still names the current title', () => {
+  setup({
+    dashboardState: {
+      ...initialState.dashboardState,
+      localizedTitle: 'Tableau de bord',
+      localizedTitleFor: 'Dashboard Title',
+    },
+  });
+
+  expect(screen.getAllByText('Tableau de bord').length).toBeGreaterThan(0);
+  expect(
+    screen.getByRole('heading', { level: 1, name: 'Tableau de bord' }),
+  ).toBeInTheDocument();
+  expect(screen.queryByText('Dashboard Title')).not.toBeInTheDocument();
+});
+
+test('falls back to the canonical title once a rename outdates the translation', () => {
+  // localizedTitleFor records the title the translation was resolved for, so a
+  // rename leaves it stale and the canonical title has to win until a reload
+  // supplies a fresh one.
+  setup({
+    dashboardState: {
+      ...initialState.dashboardState,
+      localizedTitle: 'Tableau de bord',
+      localizedTitleFor: 'A Previous Title',
+    },
+  });
+
+  expect(
+    screen.getByRole('heading', { level: 1, name: 'Dashboard Title' }),
+  ).toBeInTheDocument();
+  expect(screen.queryByText('Tableau de bord')).not.toBeInTheDocument();
+});
+
+test('edits target the canonical title, not the localized one', () => {
+  setup({
+    ...editableState,
+    dashboardState: {
+      ...editableState.dashboardState,
+      localizedTitle: 'Tableau de bord',
+      localizedTitleFor: 'Dashboard Title',
+    },
+  });
+
+  expect(screen.getByDisplayValue('Dashboard Title')).toBeInTheDocument();
+  expect(screen.queryByDisplayValue('Tableau de bord')).not.toBeInTheDocument();
+});
+
+const cachedChartState = {
+  charts: {
+    1: {
+      chartStatus: 'rendered',
+      queriesResponse: [
+        {
+          is_cached: true,
+          cached_dttm: new Date().toISOString().split('.')[0],
+          cache_timeout: 300,
+        },
+      ],
+    },
+  },
+  dashboardState: { ...initialState.dashboardState, sliceIds: [1] },
+  dashboardInfo: {
+    ...initialState.dashboardInfo,
+    metadata: { show_chart_timestamps: true },
+  },
+};
+
+test('shows cached data age when chart query timestamps are on', () => {
+  setup(cachedChartState);
+  expect(screen.getByTestId('cache-freshness-indicator')).toBeInTheDocument();
+});
+
+test('hides cached data age when chart query timestamps are off', () => {
+  setup({
+    ...cachedChartState,
+    dashboardInfo: { ...initialState.dashboardInfo, metadata: {} },
+  });
+  expect(
+    screen.queryByTestId('cache-freshness-indicator'),
+  ).not.toBeInTheDocument();
+});
+
+test('hides cached data age when no chart is cached', () => {
+  setup({
+    ...cachedChartState,
+    charts: {
+      1: {
+        chartStatus: 'rendered',
+        queriesResponse: [
+          { is_cached: false, cached_dttm: null, cache_timeout: 300 },
+        ],
+      },
+    },
+    dashboardState: { ...initialState.dashboardState, sliceIds: [1] },
+  });
+  expect(
+    screen.queryByTestId('cache-freshness-indicator'),
+  ).not.toBeInTheDocument();
+});
+
+test('hides cached data age in edit mode', () => {
+  setup({
+    ...cachedChartState,
+    dashboardState: { ...cachedChartState.dashboardState, editMode: true },
+  });
+  expect(
+    screen.queryByTestId('cache-freshness-indicator'),
+  ).not.toBeInTheDocument();
+});
+
+test('hides cached data age when embedded', () => {
+  setup({
+    ...cachedChartState,
+    dashboardInfo: { ...cachedChartState.dashboardInfo, userId: undefined },
+  });
+  expect(
+    screen.queryByTestId('cache-freshness-indicator'),
+  ).not.toBeInTheDocument();
+});
+
+test('hides cached data age on mobile', () => {
+  const restoreMatchMedia = mockMobileMatchMedia();
+  const restoreFlags = enableMobileConsumptionFlag();
+  try {
+    setup(cachedChartState);
+    expect(
+      screen.queryByTestId('cache-freshness-indicator'),
+    ).not.toBeInTheDocument();
+  } finally {
+    restoreFlags();
+    restoreMatchMedia();
   }
 });

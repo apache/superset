@@ -251,7 +251,7 @@ const TableSelector: FunctionComponent<TableSelectorProps> = ({
     selectedOptions: TableOption | TableOption[] | undefined,
   ) => {
     setTableSelectValue(selectedOptions);
-    if (currentSchema || database?.supports_schemas === false) {
+    if (currentSchema != null || database?.supports_schemas === false) {
       onTableSelectChange?.(
         Array.isArray(selectedOptions)
           ? selectedOptions.map(option => option?.value)
@@ -305,7 +305,8 @@ const TableSelector: FunctionComponent<TableSelectorProps> = ({
 
   function renderTableSelect() {
     const disabled =
-      readOnly || (database?.supports_schemas !== false && !currentSchema);
+      readOnly ||
+      (database?.supports_schemas !== false && currentSchema == null);
 
     const label = t('Table');
 

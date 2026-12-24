@@ -33,7 +33,6 @@ import {
   ChartMetadata,
 } from '@superset-ui/core';
 import type { EChartsCoreOption, EChartsType } from 'echarts/core';
-import type { TooltipMarker } from 'echarts/types/src/util/format';
 import type { ECElementEvent } from 'echarts/types/src/util/types';
 import { StackControlsValue } from './constants';
 
@@ -51,6 +50,8 @@ export interface EchartsProps {
   height: number;
   width: number;
   echartOptions: EChartsCoreOption;
+  /** Restore overlays after setOption. Cleanup runs before the next update or unmount. */
+  onOptionsApplied?: () => void | (() => void);
   eventHandlers?: EventHandlers;
   queryEventHandlers?: QueryEventHandlers;
   zrEventHandlers?: EventHandlers;
@@ -89,7 +90,6 @@ export enum LegendType {
 }
 
 export type ForecastValue = {
-  marker: TooltipMarker;
   observation?: number;
   forecastTrend?: number;
   forecastLower?: number;
@@ -103,6 +103,13 @@ export type LegendFormData = {
   legendType: LegendType;
   showLegend: boolean;
   legendSort: 'asc' | 'desc' | null;
+  showSelectorLegend: boolean;
+};
+
+export type HighlightFormData = {
+  showHighlightLegend?: boolean;
+  highlightOpacity?: number;
+  highlightDeselectedSeries?: string[];
 };
 
 export type EventHandlers = Record<string, { (props: any): void }>;

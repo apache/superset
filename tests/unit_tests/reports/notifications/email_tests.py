@@ -22,6 +22,7 @@ from zipfile import is_zipfile, ZipExtFile
 import pandas as pd
 import pytest
 from freezegun import freeze_time
+from pytest_mock import MockerFixture
 from pytz import timezone
 
 from tests.unit_tests.conftest import with_feature_flags
@@ -105,6 +106,41 @@ def test_error_template_sanitizes_html() -> None:
     assert "<img" not in email_body
     assert "<script>" not in email_body
     assert "onerror=alert(1)" not in email_body
+    assert "DB error near" not in email_body
+    assert "Contact the report owner for error details." in email_body
+
+
+@pytest.mark.parametrize("editor_only", [False, True])
+def test_editor_error_diagnostics_are_sanitized(editor_only: bool) -> None:
+    """Only explicitly editor-restricted error emails preserve useful diagnostics."""
+    from superset.reports.models import ReportRecipients, ReportRecipientType
+    from superset.reports.notifications.base import NotificationContent
+    from superset.reports.notifications.email import EmailNotification
+
+    content = NotificationContent(
+        name="failure",
+        header_data={
+            "notification_format": "PNG",
+            "notification_type": "Alert",
+            "editors": [],
+            "notification_source": None,
+            "chart_id": None,
+            "dashboard_id": None,
+            "slack_channels": None,
+            "execution_id": "test",
+        },
+        is_editor_error=editor_only,
+    )
+    notification = EmailNotification(
+        ReportRecipients(type=ReportRecipientType.EMAIL), content
+    )
+    body = notification._error_template(
+        "DB query failed <script>alert(1)</script><img src=x onerror=alert(2)>"
+    )
+    assert ("DB query failed" in body) is editor_only
+    assert "<script" not in body
+    assert "<img" not in body
+    assert "onerror" not in body
 
 
 def test_cta_link_included_by_default() -> None:
@@ -207,7 +243,8 @@ def test_error_template_cta_link_respects_include_cta() -> None:
         ._get_content()
         .body
     )
-    assert "Report generation failed" in email_body
+    assert "Contact the report owner for error details." in email_body
+    assert "Report generation failed" not in email_body
     assert "Explore in Superset" not in email_body
     assert "http://example.com/superset/dashboard/1/" not in email_body
 
@@ -308,7 +345,7 @@ def test_final_failure_template_cta_link_respects_include_cta(
 
 
 @with_feature_flags(DATE_FORMAT_IN_EMAIL_SUBJECT=True)
-def test_email_subject_with_datetime() -> None:
+def test_email_subject_with_datetime(mocker: MockerFixture) -> None:
     # `superset.models.helpers`, a dependency of following imports,
     # requires app context
     from superset.reports.models import ReportRecipients, ReportRecipientType
@@ -351,6 +388,12 @@ def test_email_subject_with_datetime() -> None:
         subject = notification._get_subject()
     assert datetime_pattern not in subject
     assert frozen_now.strftime(datetime_pattern) in subject
+
+    mocker.patch(
+        "superset.reports.notifications.email.ReportConfigDAO.get_effective_value",
+        return_value=False,
+    )
+    assert datetime_pattern in notification._get_subject()
 
 
 def _make_notification(
@@ -552,3 +595,85 @@ def test_csv_report_attachment_extension(
     assert email_content.data == {
         f"test report.{expected_extension}": attachment,
     }
+
+
+def _make_sendable_notification() -> "EmailNotification":
+    """Build an email notification with a recipient address."""
+    notification = _make_notification(csv=b"value\n1\n")
+    notification._recipient.recipient_config_json = '{"target": "a@example.com"}'
+    return notification
+
+
+def test_send_reraises_soft_time_limit(mocker: MockerFixture) -> None:
+    """
+    A Celery soft time limit hit while the email is being sent is re-raised
+    as is, so the report task's soft-timeout handling runs.
+    """
+    from celery.exceptions import SoftTimeLimitExceeded
+
+    from superset.reports.notifications.exceptions import NotificationError
+
+    send_email_smtp = mocker.patch(
+        "superset.reports.notifications.email.send_email_smtp",
+        side_effect=SoftTimeLimitExceeded(),
+    )
+
+    with pytest.raises(SoftTimeLimitExceeded) as excinfo:
+        _make_sendable_notification().send()
+
+    assert not isinstance(excinfo.value, NotificationError)
+    send_email_smtp.assert_called_once()
+
+
+def test_send_wraps_other_errors_in_notification_error(
+    mocker: MockerFixture,
+) -> None:
+    """Other errors while sending are still reported as NotificationError."""
+    from superset.reports.notifications.exceptions import NotificationError
+
+    mocker.patch(
+        "superset.reports.notifications.email.send_email_smtp",
+        side_effect=OSError("connection refused"),
+    )
+
+    with pytest.raises(NotificationError, match="connection refused"):
+        _make_sendable_notification().send()
+
+
+def test_email_notification_embedded_data_float_format() -> None:
+    """Float formatting in email tables preserves full precision."""
+    from superset.reports.models import ReportRecipients, ReportRecipientType
+    from superset.reports.notifications.base import NotificationContent
+    from superset.reports.notifications.email import EmailNotification
+
+    content = NotificationContent(
+        name="test float alert",
+        embedded_data=pd.DataFrame(
+            {
+                "big_float": [12345678901234.56],
+                "small_float": [0.1234567891],
+                "simple_float": [1.5],
+            }
+        ),
+        description="Float test",
+        header_data={
+            "notification_format": "PNG",
+            "notification_type": "Alert",
+            "editors": [1],
+            "notification_source": None,
+            "chart_id": None,
+            "dashboard_id": None,
+            "slack_channels": None,
+            "execution_id": "test-execution-id",
+        },
+    )
+    recipient = ReportRecipients(
+        type=ReportRecipientType.EMAIL,
+        recipient_config_json='{"target": "test@example.com"}',
+    )
+    notification = EmailNotification(recipient=recipient, content=content)
+    body = notification._get_content().body
+
+    assert "12345678901234.56" in body
+    assert "0.1234567891" in body
+    assert "<td>1.5</td>" in body

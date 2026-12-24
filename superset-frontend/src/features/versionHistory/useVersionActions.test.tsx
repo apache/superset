@@ -16,14 +16,26 @@
  * specific language governing permissions and limitations
  * under the License.
  */
+import {
+  Children,
+  isValidElement,
+  type ComponentProps,
+  type ReactNode,
+} from 'react';
 import { act, renderHook, waitFor } from '@testing-library/react';
+import { render, screen } from 'spec/helpers/testing-library';
 import {
   createChartFromSnapshot,
   fetchActivity,
   fetchVersionSnapshot,
   restoreVersion,
 } from './api';
-import { useVersionActions } from './useVersionActions';
+import RestoreConfirmModal from './RestoreConfirmModal';
+import { versionActivityStale } from './reducer';
+import {
+  useVersionActions,
+  type UseVersionActionsResult,
+} from './useVersionActions';
 
 jest.mock('./api', () => ({
   createChartFromSnapshot: jest.fn(),
@@ -62,19 +74,39 @@ const mockDispatch = jest.fn();
 // The hook reads the page's dirty signal itself (so no call site can forget
 // it); tests control that signal through this state object.
 let mockState: {
-  versionHistory: { sessionLog: unknown[] };
+  versionHistory: {
+    sessionLog: unknown[];
+    currentEtag?: { entityUuid: string; etag: string };
+  };
   dashboardState: { hasUnsavedChanges: boolean };
 };
 jest.mock('react-redux', () => ({
   ...jest.requireActual('react-redux'),
-  useDispatch: () => mockDispatch,
   useSelector: (selector: (state: unknown) => unknown) => selector(mockState),
+}));
+
+jest.mock('src/views/store', () => ({
+  ...jest.requireActual('src/views/store'),
+  useAppDispatch: () => mockDispatch,
 }));
 
 const target = {
   versionUuid: 'v-1',
   headline: 'Some change',
   issuedAt: '2026-07-01T00:00:00Z',
+};
+
+/** The confirmation modal's props, out of the element the hook renders. */
+const confirmOf = (
+  actions: UseVersionActionsResult | undefined,
+): ComponentProps<typeof RestoreConfirmModal> | undefined => {
+  const element = Children.toArray(
+    (actions?.restoreModal?.props as { children?: ReactNode } | undefined)
+      ?.children,
+  ).find(child => isValidElement(child) && child.type === RestoreConfirmModal);
+  return isValidElement<ComponentProps<typeof RestoreConfirmModal>>(element)
+    ? element.props
+    : undefined;
 };
 
 /** Drives a restore to completion and returns the hook result. */
@@ -120,7 +152,7 @@ test('a dirty dashboard blocks restore with the save-or-discard toast', () => {
     expect.stringContaining('Save or discard'),
   );
   // The confirmation modal never opens, so no restore can proceed.
-  expect(result.current.restoreModal?.props.target).toBeNull();
+  expect(confirmOf(result.current)?.target).toBeNull();
 });
 
 test('work turning dirty while the modal is open still blocks the restore', async () => {
@@ -133,19 +165,19 @@ test('work turning dirty while the modal is open still blocks the restore', asyn
   act(() => {
     result.current.requestRestore(target);
   });
-  expect(result.current.restoreModal?.props.target).toEqual(target);
+  expect(confirmOf(result.current)?.target).toEqual(target);
 
   mockState.dashboardState.hasUnsavedChanges = true;
   rerender();
   await act(async () => {
-    await result.current.restoreModal?.props.onConfirm();
+    await confirmOf(result.current)?.onConfirm();
   });
 
   expect(restoreVersion).not.toHaveBeenCalled();
   expect(mockToasts.addDangerToast).toHaveBeenCalledWith(
     expect.stringContaining('Save or discard'),
   );
-  expect(result.current.restoreModal?.props.target).toBeNull();
+  expect(confirmOf(result.current)?.target).toBeNull();
 });
 
 test('a pending confirmation is dropped when the page entity changes', () => {
@@ -158,11 +190,11 @@ test('a pending confirmation is dropped when the page entity changes', () => {
   act(() => {
     result.current.requestRestore(target);
   });
-  expect(result.current.restoreModal?.props.target).toEqual(target);
+  expect(confirmOf(result.current)?.target).toEqual(target);
 
   rerender({ uuid: 'another-entity-uuid' });
 
-  expect(result.current.restoreModal?.props.target).toBeNull();
+  expect(confirmOf(result.current)?.target).toBeNull();
 });
 
 test('unsaved explore control changes block restore the same way', () => {
@@ -180,7 +212,7 @@ test('unsaved explore control changes block restore the same way', () => {
   expect(mockToasts.addDangerToast).toHaveBeenCalledWith(
     expect.stringContaining('Save or discard'),
   );
-  expect(result.current.restoreModal?.props.target).toBeNull();
+  expect(confirmOf(result.current)?.target).toBeNull();
 });
 
 test('surfaces the partial-restore message rather than reporting plain success', async () => {
@@ -193,7 +225,7 @@ test('surfaces the partial-restore message rather than reporting plain success',
   const result = await restoreOnce();
 
   await act(async () => {
-    await result.current.restoreModal?.props.onConfirm();
+    await confirmOf(result.current)?.onConfirm();
   });
 
   await waitFor(() => {
@@ -207,7 +239,7 @@ test('stays quiet about shortfalls when the restore was complete', async () => {
   const result = await restoreOnce();
 
   await act(async () => {
-    await result.current.restoreModal?.props.onConfirm();
+    await confirmOf(result.current)?.onConfirm();
   });
 
   await waitFor(() => {
@@ -225,7 +257,7 @@ test('includes the server reason when a restore fails', async () => {
   const result = await restoreOnce();
 
   await act(async () => {
-    await result.current.restoreModal?.props.onConfirm();
+    await confirmOf(result.current)?.onConfirm();
   });
 
   await waitFor(() => {
@@ -335,4 +367,89 @@ test('activations from two hook instances do not fork twice', async () => {
     await panel.result.current.openAsNew(target);
   });
   expect(createChartFromSnapshot).toHaveBeenCalledTimes(2);
+});
+
+test('sends the ETag of the version history the user restored from', async () => {
+  mockState.versionHistory.currentEtag = {
+    entityUuid: 'entity-uuid',
+    etag: '"live-version"',
+  };
+  const result = await restoreOnce();
+
+  await act(async () => {
+    await confirmOf(result.current)?.onConfirm();
+  });
+
+  expect(restoreVersion).toHaveBeenCalledWith(
+    'dashboard',
+    'entity-uuid',
+    'v-1',
+    '"live-version"',
+  );
+});
+
+test("never sends another entity's ETag", async () => {
+  mockState.versionHistory.currentEtag = {
+    entityUuid: 'another-entity-uuid',
+    etag: '"other-version"',
+  };
+  const result = await restoreOnce();
+
+  await act(async () => {
+    await confirmOf(result.current)?.onConfirm();
+  });
+
+  expect(restoreVersion).toHaveBeenCalledWith(
+    'dashboard',
+    'entity-uuid',
+    'v-1',
+    undefined,
+  );
+});
+
+test('a 412 explains the chart moved on and refreshes the history', async () => {
+  (restoreVersion as jest.Mock).mockRejectedValue(
+    new Response(
+      JSON.stringify({ message: 'Precondition failed' }),
+      // The 412 carries the entity's live validator. Adopting it would let a
+      // blind retry overwrite the save the user still hasn't seen.
+      { status: 412, headers: { ETag: '"newer-version"' } },
+    ),
+  );
+  let actions: UseVersionActionsResult | undefined;
+  const Harness = () => {
+    actions = useVersionActions('chart', 'entity-uuid');
+    return actions.restoreModal;
+  };
+  render(<Harness />);
+
+  act(() => {
+    actions?.requestRestore(target);
+  });
+  await act(async () => {
+    await confirmOf(actions)?.onConfirm();
+  });
+
+  expect(
+    await screen.findByRole('dialog', {
+      name: 'Chart changed since you opened it',
+    }),
+  ).toBeInTheDocument();
+  // The copy doesn't blame another user: a same-tab write (the dashboard
+  // publish toggle) gets here too.
+  expect(
+    screen.getByText(
+      'This was saved after the version history loaded, so the restore was ' +
+        'cancelled to keep that save. Reopen or refresh the version ' +
+        'history to see the latest version, then choose the version to ' +
+        'restore again.',
+    ),
+  ).toBeInTheDocument();
+  expect(mockToasts.addDangerToast).not.toHaveBeenCalled();
+  // The panel reloads, which replaces the ETag with a fresh read; the page
+  // itself is not rehydrated, since nothing was restored.
+  expect(mockDispatch).toHaveBeenCalledTimes(1);
+  expect(mockDispatch).toHaveBeenCalledWith(
+    versionActivityStale('entity-uuid'),
+  );
 });

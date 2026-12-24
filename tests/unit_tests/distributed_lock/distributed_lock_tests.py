@@ -29,7 +29,7 @@ from superset import db
 from superset.distributed_lock import DistributedLock
 from superset.distributed_lock.utils import get_key
 from superset.exceptions import AcquireDistributedLockFailedException
-from superset.key_value.types import JsonKeyValueCodec
+from superset.key_value.types import JsonKeyValueCodec, RowLock
 
 MAIN_KEY = get_key("ns", a=1, b=2)
 OTHER_KEY = get_key("ns2", a=1, b=2)
@@ -139,6 +139,28 @@ def test_distributed_lock_kv_happy_path() -> None:
             assert _get_lock(MAIN_KEY, session) is None
 
 
+def test_distributed_lock_kv_expiry_is_naive_local() -> None:
+    """The KV lock's expires_on must be naive local time, matching the naive
+    datetime.now() that is_expired()/delete_expired_entries compare against; a
+    tz-aware UTC value mis-expires the lock on any non-UTC server."""
+    from unittest.mock import patch as _patch
+
+    with (
+        _patch(BACKEND_DEFINED, return_value=False),
+        _patch(
+            "superset.commands.distributed_lock.acquire.KeyValueDAO.delete_expired_entries"
+        ),
+        _patch(
+            "superset.commands.distributed_lock.acquire.KeyValueDAO.create_entry"
+        ) as mock_create,
+    ):
+        with DistributedLock("ns", a=1, b=2):
+            pass
+
+    _, kwargs = mock_create.call_args
+    assert kwargs["expires_on"].tzinfo is None
+
+
 def test_distributed_lock_kv_expired() -> None:
     """
     Test expiration of the distributed lock via KV backend.
@@ -186,7 +208,7 @@ def test_distributed_lock_kv_release_only_deletes_own_lock() -> None:
 
 
 def test_distributed_lock_kv_release_row_locks_the_entry() -> None:
-    """The KV release reads the entry with ``for_update=True`` so the ownership
+    """The KV release reads the entry with an exclusive row lock so the ownership
     check and the delete are atomic against a concurrent expire+re-acquire (the KV
     equivalent of the Redis compare-and-delete). A token mismatch leaves it alone."""
     from superset.commands.distributed_lock.release import ReleaseDistributedLock
@@ -207,7 +229,7 @@ def test_distributed_lock_kv_release_row_locks_the_entry() -> None:
         cmd._release_kv()
 
     # The entry was row-locked for the ownership-checked delete...
-    assert get_entry.call_args.kwargs.get("for_update") is True
+    assert get_entry.call_args.kwargs.get("lock") == RowLock()
     # ...and, since the token did not match, another holder's lock was NOT deleted.
     db_mock.session.delete.assert_not_called()
 
@@ -334,3 +356,42 @@ def test_distributed_lock_fallback_to_kv_when_redis_not_configured() -> None:
 
             # Lock should be released
             assert _get_lock(test_key, session) is None
+
+
+def test_distributed_lock_kv_conflict_inside_outer_transaction_keeps_outer_writes() -> (
+    None
+):
+    """
+    A lock conflict raised inside an outer transaction surfaces as a lock error
+    at the acquire call, and rolls back only the lock's own savepoint, so the
+    outer transaction's earlier writes are still pending and usable.
+    """
+    from flask import g
+
+    from superset.commands.distributed_lock.acquire import AcquireDistributedLock
+    from superset.exceptions import LockAlreadyHeldException
+    from superset.key_value.models import KeyValueEntry
+
+    outer_uuid = UUID("00000000-0000-0000-0000-0000000000aa")
+
+    with patch(BACKEND_DEFINED, return_value=False):
+        with DistributedLock("nested_ns", a=1):
+            g.in_transaction = True
+            try:
+                db.session.add(
+                    KeyValueEntry(
+                        resource="app", uuid=outer_uuid, value=b"{}", id=987654
+                    )
+                )
+                db.session.flush()
+
+                with pytest.raises(LockAlreadyHeldException):
+                    AcquireDistributedLock("nested_ns", {"a": 1}).run()
+
+                assert (
+                    db.session.query(KeyValueEntry).filter_by(uuid=outer_uuid).first()
+                    is not None
+                )
+            finally:
+                g.in_transaction = False
+                db.session.rollback()

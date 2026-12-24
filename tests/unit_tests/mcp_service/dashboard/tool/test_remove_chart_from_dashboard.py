@@ -48,6 +48,7 @@ from superset.mcp_service.dashboard.tool.remove_chart_from_dashboard import (
     _remove_chart_from_layout,
 )
 from superset.utils import json
+from superset.utils.error_sanitization import GENERIC_ERROR_MESSAGE
 
 logging.basicConfig(level=logging.DEBUG)
 logger = logging.getLogger(__name__)
@@ -507,6 +508,50 @@ async def test_tabbed_layout_removes_all_occurrences(
 @patch("superset.security_manager.raise_for_editorship")
 @patch("superset.daos.dashboard.DashboardDAO.find_by_id")
 @pytest.mark.asyncio
+async def test_removal_repairs_truncated_parents_on_surviving_charts(
+    mock_find_by_id: Mock,
+    mock_raise_for_editorship: Mock,
+    mock_update_cmd_cls: Mock,
+    mcp_server: object,
+) -> None:
+    """Removing a chart also repairs any pre-existing truncated ``parents``
+    on the charts that remain, so a dashboard written before this fix
+    self-heals the next time the MCP touches its layout."""
+    truncated_layout = _tabbed_layout()
+    # CHART-bbb (chart 20, survives the removal of chart 10) carries only
+    # its immediate parent, as an earlier MCP write may have persisted.
+    truncated_layout["CHART-bbb"]["parents"] = ["ROW-2"]
+
+    chart_10 = _mock_chart(id=10)
+    chart_20 = _mock_chart(id=20)
+    dashboard = _mock_dashboard(
+        slices=[chart_10, chart_20], position_json=json.dumps(truncated_layout)
+    )
+    updated_dashboard = _mock_dashboard(id=1, slices=[chart_20])
+    mock_find_by_id.side_effect = [dashboard, updated_dashboard]
+    mock_raise_for_editorship.return_value = None
+
+    mock_update_cmd = Mock()
+    mock_update_cmd.run.return_value = updated_dashboard
+    mock_update_cmd_cls.return_value = mock_update_cmd
+
+    content = await _call_remove(mcp_server, chart_id=10)
+
+    assert content["error"] is None
+    _, update_data = mock_update_cmd_cls.call_args.args
+    new_layout = json.loads(update_data["position_json"])
+    assert new_layout["CHART-bbb"]["parents"] == [
+        "ROOT_ID",
+        "TABS-1",
+        "TAB-2",
+        "ROW-2",
+    ]
+
+
+@patch("superset.commands.dashboard.update.UpdateDashboardCommand")
+@patch("superset.security_manager.raise_for_editorship")
+@patch("superset.daos.dashboard.DashboardDAO.find_by_id")
+@pytest.mark.asyncio
 async def test_json_metadata_cleanup(
     mock_find_by_id: Mock,
     mock_raise_for_editorship: Mock,
@@ -721,3 +766,70 @@ async def test_forbidden_error_from_command_returns_permission_denied(
     assert content["permission_denied"] is True
     assert content["dashboard"] is None
     assert content["error"] is not None
+
+
+_LEAK_MARKER = "password=hunter2 host=db.internal"
+
+
+@pytest.mark.parametrize(
+    ("raised", "guest", "expected", "denied"),
+    [
+        ("forbidden", False, _LEAK_MARKER, True),
+        ("forbidden", True, str(GENERIC_ERROR_MESSAGE), True),
+        ("command", False, _LEAK_MARKER, False),
+        ("command", True, str(GENERIC_ERROR_MESSAGE), False),
+        ("database", False, "A database error occurred.", False),
+        ("value", False, "An unexpected error occurred.", False),
+    ],
+)
+@patch(
+    "superset.commands.dashboard.update.UpdateDashboardCommand.run",
+)
+@patch("superset.security_manager.raise_for_editorship")
+@patch("superset.daos.dashboard.DashboardDAO.find_by_id")
+@pytest.mark.asyncio
+async def test_update_failure_error_text(
+    mock_find_by_id: Mock,
+    mock_raise_for_editorship: Mock,
+    mock_run: Mock,
+    raised: str,
+    guest: bool,
+    expected: str,
+    denied: bool,
+    mcp_server: object,
+) -> None:
+    """Superset's own failure message reaches a signed-in user; database and
+    library exception text, and any text for an embedded guest, stay
+    server-side."""
+    from sqlalchemy.exc import OperationalError
+
+    from superset.commands.dashboard.exceptions import DashboardUpdateFailedError
+    from superset.commands.exceptions import ForbiddenError
+
+    mock_find_by_id.return_value = _mock_dashboard(
+        slices=[_mock_chart(id=10)],
+        position_json=json.dumps(_simple_grid_layout()),
+    )
+    mock_raise_for_editorship.return_value = None
+    mock_run.side_effect = {
+        "forbidden": ForbiddenError(_LEAK_MARKER),
+        "command": DashboardUpdateFailedError(_LEAK_MARKER),
+        "database": OperationalError("UPDATE dashboards", {}, Exception(_LEAK_MARKER)),
+        "value": ValueError(_LEAK_MARKER),
+    }[raised]
+
+    with patch(
+        "superset.utils.error_sanitization.is_sanitization_required",
+        return_value=guest,
+    ):
+        content = await _call_remove(mcp_server, chart_id=10)
+
+    assert content["dashboard"] is None
+    assert content["permission_denied"] is denied
+    prefix = (
+        "Permission denied: " if denied else "Failed to remove chart from dashboard: "
+    )
+    assert content["error"].startswith(prefix)
+    assert expected in content["error"]
+    if expected != _LEAK_MARKER:
+        assert _LEAK_MARKER not in str(content)

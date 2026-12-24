@@ -30,6 +30,7 @@ import { EditorHost } from 'src/core/editors';
 import rison from 'rison';
 import ColorSchemeSelect from 'src/dashboard/components/ColorSchemeSelect';
 import { ModalFormField } from 'src/components/Modal';
+import LabelColorMapping from './LabelColorMapping';
 import {
   hasCssImport,
   resolveCssImports,
@@ -88,6 +89,7 @@ interface StylingSectionProps {
   customCss: string;
   hasCustomLabelsColor: boolean;
   showChartTimestamps: boolean;
+  jsonMetadata: string;
   onThemeChange: (value: any) => void;
   onColorSchemeChange: (
     colorScheme: string,
@@ -95,6 +97,7 @@ interface StylingSectionProps {
   ) => void;
   onCustomCssChange: (css: string) => void;
   onShowChartTimestampsChange: (value: boolean) => void;
+  onJsonMetadataChange: (value: string) => void;
   addDangerToast?: (message: string) => void;
 }
 
@@ -105,10 +108,12 @@ const StylingSection = ({
   customCss,
   hasCustomLabelsColor,
   showChartTimestamps,
+  jsonMetadata,
   onThemeChange,
   onColorSchemeChange,
   onCustomCssChange,
   onShowChartTimestampsChange,
+  onJsonMetadataChange,
   addDangerToast,
 }: StylingSectionProps) => {
   const [cssTemplates, setCssTemplates] = useState<CssTemplate[]>([]);
@@ -185,13 +190,29 @@ const StylingSection = ({
       if (result.resolvedCount > 0) {
         onCustomCssChange(result.css);
       }
+      const externalUrlsText =
+        result.resolvedCount > 0 && result.externalUrls.length > 0
+          ? t(
+              'Converted %s @import rule(s), but the result still references external URLs, which cannot be saved: %s. Serve these files from the Superset host and reference them by relative path, or embed them as data: URIs before saving.',
+              result.resolvedCount,
+              result.externalUrls.join(', '),
+            )
+          : null;
       if (result.unresolvedUrls.length > 0) {
+        const unresolvedText = t(
+          'Could not automatically fetch: %s. This is often blocked by the remote server (CORS); copy its contents in manually instead.',
+          result.unresolvedUrls.join(', '),
+        );
         setCssImportConversionMessage({
           type: 'warning',
-          text: t(
-            'Could not automatically fetch: %s. This is often blocked by the remote server (CORS); copy its contents in manually instead.',
-            result.unresolvedUrls.join(', '),
-          ),
+          text: externalUrlsText
+            ? `${unresolvedText} ${externalUrlsText}`
+            : unresolvedText,
+        });
+      } else if (externalUrlsText) {
+        setCssImportConversionMessage({
+          type: 'warning',
+          text: externalUrlsText,
         });
       } else if (result.resolvedCount > 0) {
         setCssImportConversionMessage({
@@ -255,6 +276,12 @@ const StylingSection = ({
           showWarning={hasCustomLabelsColor}
         />
       </ModalFormField>
+
+      <LabelColorMapping
+        jsonMetadata={jsonMetadata}
+        onJsonMetadataChange={onJsonMetadataChange}
+      />
+
       <StyledSwitchContainer data-test="dashboard-show-timestamps-field">
         <div className="switch-row">
           <Switch

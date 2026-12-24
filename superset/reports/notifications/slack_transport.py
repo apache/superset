@@ -159,6 +159,26 @@ def _get_slack_rate_limit_status(ex: SlackApiError | HTTPError) -> int | None:
     return get_slack_api_status_code(ex)
 
 
+def _raise_deadline_on_exhausted_retry(
+    call: Callable[[], _SlackApiResult],
+    retry_deadline: float,
+    give_up: Callable[[Exception], bool],
+) -> _SlackApiResult:
+    """Report a retryable failure that used up the shared budget as a deadline.
+
+    backoff checks ``max_time`` after a failed attempt and re-raises that
+    attempt's error, so without this a retryable failure that outlived the
+    deadline would surface as a raw Slack error instead of
+    ``SlackRetryDeadlineError``.
+    """
+    try:
+        return call()
+    except _SLACK_RETRY_ERRORS as ex:
+        if time.monotonic() >= retry_deadline and not give_up(ex):
+            raise SlackRetryDeadlineError from ex
+        raise
+
+
 def call_slack_api(
     method: Callable[..., _SlackApiResult],
     *,
@@ -184,6 +204,11 @@ def call_slack_api(
         else 0
     )
     rate_limit_retries = 0
+    give_up = partial(
+        _give_up_slack_api_retry,
+        retry_transient_errors=retry_transient_errors,
+        retry_transport_errors=retry_transport_errors,
+    )
 
     @backoff.on_exception(
         backoff.expo,
@@ -192,11 +217,7 @@ def call_slack_api(
         base=2,
         max_tries=5,
         max_time=max_time,
-        giveup=partial(
-            _give_up_slack_api_retry,
-            retry_transient_errors=retry_transient_errors,
-            retry_transport_errors=retry_transport_errors,
-        ),
+        giveup=give_up,
     )
     def call() -> _SlackApiResult:
         nonlocal rate_limit_retries
@@ -220,7 +241,7 @@ def call_slack_api(
                 time.sleep(retry_after)
                 rate_limit_retries += 1
 
-    return call()
+    return _raise_deadline_on_exhausted_retry(call, retry_deadline, give_up)
 
 
 def call_slack_api_with_timeout(

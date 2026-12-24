@@ -31,6 +31,7 @@ import type {
 } from '../query';
 import type { JsonResponse } from '../connection';
 import type { MenuItem } from '../components/Menu';
+import type { TimeRangeLimits } from '../time-comparison';
 
 /**
  * A function which returns text (or marked-up text)
@@ -226,10 +227,13 @@ export interface DateFilterControlProps {
   name: string;
   onChange: (timeRange: string) => void;
   value?: string;
+  placeholder?: string;
   onOpenPopover?: () => void;
   onClosePopover?: () => void;
   overlayStyle?: 'Modal' | 'Popover';
   isOverflowingFilterBar?: boolean;
+  displayFormat?: string;
+  timeRangeLimits?: TimeRangeLimits;
 }
 
 export interface ExploreChartHeaderProps {
@@ -243,6 +247,10 @@ export interface ExploreChartHeaderProps {
   chartUpdateStartTime: number;
   queryController: AbortController | null;
   triggerQuery: boolean;
+}
+
+export interface VersionHistoryFooterProps {
+  entityType: 'chart' | 'dashboard';
 }
 
 export type Extensions = Partial<{
@@ -281,5 +289,6 @@ export type Extensions = Partial<{
     ComponentType<SQLTablePreviewExtensionProps>,
   ][];
   'filter.dateFilterControl': ComponentType<DateFilterControlProps>;
+  'versionHistory.panel.footer': ComponentType<VersionHistoryFooterProps>;
   'explore.chart.header': ComponentType<ExploreChartHeaderProps>;
 }>;

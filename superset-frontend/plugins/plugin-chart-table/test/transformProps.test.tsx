@@ -1,0 +1,122 @@
+/**
+ * Licensed to the Apache Software Foundation (ASF) under one
+ * or more contributor license agreements.  See the NOTICE file
+ * distributed with this work for additional information
+ * regarding copyright ownership.  The ASF licenses this file
+ * to you under the Apache License, Version 2.0 (the
+ * "License"); you may not use this file except in compliance
+ * with the License.  You may obtain a copy of the License at
+ *
+ *   http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing,
+ * software distributed under the License is distributed on an
+ * "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+ * KIND, either express or implied.  See the License for the
+ * specific language governing permissions and limitations
+ * under the License.
+ */
+import {
+  ChartProps,
+  QueryMode,
+  SMART_DATE_ID,
+  TimeGranularity,
+} from '@superset-ui/core';
+import { supersetTheme } from '@apache-superset/core/theme';
+import {
+  ColorSchemeEnum,
+  getBasicColorStyle,
+} from '@superset-ui/chart-controls';
+import { render, screen } from '@superset-ui/core/spec';
+import { withChartDisplayLabels } from 'src/dashboard/util/withChartDisplayLabels';
+import TableChart from '../src/TableChart';
+import transformProps from '../src/transformProps';
+import testData from './testData';
+
+test('renders authorized chart display labels in table headers without changing data keys', () => {
+  const datasource = withChartDisplayLabels(
+    {
+      chart_display_labels: {
+        '12': { name: 'Person', sum__num: 'Population' },
+        '13': { 'abc.com': 'Other chart column' },
+      },
+    },
+    12,
+  );
+  const chartProps = new ChartProps({ datasource, theme: supersetTheme });
+  const transformed = transformProps({
+    ...testData.basic,
+    datasource: chartProps.datasource,
+  });
+
+  render(<TableChart {...transformed} sticky={false} />);
+
+  expect(
+    screen.getByRole('columnheader', { name: /^Person/ }),
+  ).toBeInTheDocument();
+  expect(
+    screen.getByRole('columnheader', { name: /^Population/ }),
+  ).toBeInTheDocument();
+  expect(screen.queryByText('Other chart column')).not.toBeInTheDocument();
+  expect(transformed.columns.map(column => column.key)).toEqual(
+    testData.basic.queriesData[0].colnames,
+  );
+  expect(transformed.data[0]).toEqual(
+    expect.objectContaining({ name: 'Michael', sum__num: 2467063 }),
+  );
+});
+
+test.each([
+  [QueryMode.Aggregate, SMART_DATE_ID, '2020-05-10 08:35:05 — 08:35:09'],
+  [QueryMode.Aggregate, '%H:%M:%S', '08:35:05'],
+  [QueryMode.Raw, SMART_DATE_ID, '2020-05-10T08:35:05'],
+] as const)(
+  'formats PT5S with query mode %s and format %s',
+  (queryMode, format, expected) => {
+    const transformed = transformProps({
+      ...testData.basic,
+      formData: {
+        ...testData.basic.formData,
+        queryMode,
+        timeGrainSqla: TimeGranularity.FIVE_SECONDS,
+        tableTimestampFormat: format,
+      },
+      rawFormData: {
+        ...testData.basic.rawFormData,
+        query_mode: queryMode,
+        time_grain_sqla: TimeGranularity.FIVE_SECONDS,
+        table_timestamp_format: format,
+      },
+      queriesData: [
+        {
+          ...testData.basic.queriesData[0],
+          data: [
+            {
+              ...testData.basic.queriesData[0].data[0],
+              __timestamp: '2020-05-10T08:35:05',
+            },
+          ],
+        },
+      ],
+    });
+    expect(String(transformed.data[0].__timestamp)).toBe(expected);
+  },
+);
+
+test('time-comparison cell backgrounds come from the theme', () => {
+  const props = transformProps(testData.comparison);
+  const green = transformProps({
+    ...testData.comparison,
+    theme: { ...supersetTheme, colorSuccess: '#00ff00' },
+  });
+  // metric_1 went from 10 to 100, an increase, with the Green scheme
+  expect(props.basicColorFormatters?.[0]?.metric_1).toEqual({
+    backgroundColor: getBasicColorStyle(1, ColorSchemeEnum.Green, supersetTheme)
+      .backgroundColor,
+    arrowColor: 'Green',
+    mainArrow: '↑',
+  });
+  expect(green.basicColorFormatters?.[0]?.metric_1?.backgroundColor).toBe(
+    'rgba(0, 255, 0, 0.3)',
+  );
+});

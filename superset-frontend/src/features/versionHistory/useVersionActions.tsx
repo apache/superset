@@ -17,10 +17,12 @@
  * under the License.
  */
 import { ReactElement, useCallback, useEffect, useState } from 'react';
-import { useDispatch, useSelector } from 'react-redux';
+import { useSelector } from 'react-redux';
+import { useAppDispatch } from 'src/views/store';
 import { t } from '@apache-superset/core/translation';
 import { useToasts } from 'src/components/MessageToasts/withToasts';
 import { getClientErrorObject } from '@superset-ui/core';
+import { Modal } from '@superset-ui/core/components';
 import {
   closeOpenedTab,
   navigateOpenedTab,
@@ -36,7 +38,9 @@ import {
 } from './api';
 import {
   clearVersionPreview,
+  selectVersionEtag,
   selectVersionSessionLog,
+  versionActivityStale,
   versionRestored,
   type VersionHistoryRootState,
 } from './reducer';
@@ -91,13 +95,19 @@ export function useVersionActions(
   entityType: VersionedEntityType,
   uuid: string | undefined,
 ): UseVersionActionsResult {
-  const dispatch = useDispatch();
+  const dispatch = useAppDispatch();
   const { addSuccessToast, addInfoToast, addWarningToast, addDangerToast } =
     useToasts();
   const [restoreTarget, setRestoreTarget] =
     useState<VersionActionTarget | null>(null);
   const [isRestoring, setIsRestoring] = useState(false);
   const [isCreating, setIsCreating] = useState(false);
+  const [modal, contextHolder] = Modal.useModal();
+  // The live version the history was read against; the server refuses the
+  // restore with 412 if the entity has moved on since.
+  const etag = useSelector<VersionHistoryRootState, string | undefined>(state =>
+    selectVersionEtag(state, uuid),
+  );
 
   // A restore rehydrates the page from the server, which silently wipes
   // in-progress edits and their undo history — the same hazard the preview
@@ -195,6 +205,7 @@ export function useVersionActions(
         entityType,
         uuid,
         restoreTarget.versionUuid,
+        etag,
       );
       const afterTransactionId = await latestTransactionId();
       if (
@@ -217,6 +228,29 @@ export function useVersionActions(
       dispatch(clearVersionPreview(uuid));
       dispatch(versionRestored(uuid));
     } catch (error) {
+      if ((error as Response)?.status === 412) {
+        // A save landed after the history was loaded: another user, another
+        // tab, or a write from this page that doesn't refresh the history
+        // (the dashboard publish toggle). Reload the history so the label
+        // and the ETag a retry sends are current. The 412's own ETag is not
+        // adopted, or a blind retry would overwrite the save just reported.
+        setRestoreTarget(null);
+        dispatch(versionActivityStale(uuid));
+        modal.error({
+          title:
+            entityType === 'chart'
+              ? t('Chart changed since you opened it')
+              : t('Dashboard changed since you opened it'),
+          okButtonProps: { danger: true, className: 'btn-danger' },
+          content: t(
+            'This was saved after the version history loaded, so the ' +
+              'restore was cancelled to keep that save. Reopen or refresh ' +
+              'the version history to see the latest version, then choose ' +
+              'the version to restore again.',
+          ),
+        });
+        return;
+      }
       const { error: errMsg } = await getClientErrorObject(error);
       addDangerToast(
         errMsg
@@ -234,8 +268,10 @@ export function useVersionActions(
     addWarningToast,
     dispatch,
     entityType,
+    etag,
     hasUnsavedChanges,
     latestTransactionId,
+    modal,
     restoreTarget,
     uuid,
   ]);
@@ -312,13 +348,18 @@ export function useVersionActions(
   );
 
   const restoreModal = (
-    <RestoreConfirmModal
-      entityType={entityType}
-      target={restoreTarget}
-      isRestoring={isRestoring}
-      onCancel={cancelRestore}
-      onConfirm={confirmRestore}
-    />
+    <>
+      <RestoreConfirmModal
+        key={`${entityType}:${uuid}:${restoreTarget?.versionUuid ?? ''}`}
+        entityType={entityType}
+        entityUuid={uuid}
+        target={restoreTarget}
+        isRestoring={isRestoring}
+        onCancel={cancelRestore}
+        onConfirm={confirmRestore}
+      />
+      {contextHolder}
+    </>
   );
 
   return { requestRestore, openAsNew, isCreating, restoreModal };

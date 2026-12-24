@@ -27,6 +27,7 @@ import { GenericDataType } from '@apache-superset/core/common';
 import {
   checkColumnType,
   ControlPanelConfig,
+  ControlPanelSectionConfig,
   ControlPanelsContainerProps,
   ControlSetRow,
   ControlStateMapping,
@@ -34,6 +35,7 @@ import {
   D3_TIME_FORMAT_DOCS,
   formatSelectOptions,
   getStandardizedControls,
+  isCustomControlItem,
   sections,
   sharedControls,
 } from '@superset-ui/chart-controls';
@@ -42,6 +44,7 @@ import {
   minorTicks,
   axisTicks,
   gridlines,
+  valueAxisLabels,
   richTooltipSection,
   seriesOrderSection,
   showValueSectionWithoutStream,
@@ -49,8 +52,11 @@ import {
   xAxisBounds,
   xAxisLabelRotation,
   xAxisLabelInterval,
+  xAxisMinInterval,
+  yAxisMinInterval,
   forceMaxInterval,
   colorByPrimaryAxisSection,
+  createXAxisContinuousNumericControl,
 } from '../../../controls';
 
 import { OrientationType } from '../../types';
@@ -62,6 +68,25 @@ import { StackControlsValue } from '../../../constants';
 
 const { logAxis, minorSplitLine, truncateYAxis, yAxisBounds, orientation } =
   DEFAULT_FORM_DATA;
+
+// Every series of this chart is a bar, so the opt-out only depends on the
+// x-axis type.
+const xAxisContinuousNumericControl = createXAxisContinuousNumericControl(
+  () => true,
+);
+
+const barQuerySection: ControlPanelSectionConfig = {
+  ...sections.echartsTimeSeriesQueryWithXAxisSort,
+  controlSetRows:
+    sections.echartsTimeSeriesQueryWithXAxisSort.controlSetRows.flatMap(row =>
+      row.some(
+        item =>
+          isCustomControlItem(item) && item.name === 'xAxisForceCategorical',
+      )
+        ? [row, [xAxisContinuousNumericControl]]
+        : [row],
+    ),
+};
 
 function createAxisTitleControl(axis: 'x' | 'y'): ControlSetRow[] {
   const isXAxis = axis === 'x';
@@ -226,6 +251,19 @@ function createAxisControl(axis: 'x' | 'y'): ControlSetRow[] {
     ],
     [
       {
+        name: xAxisMinInterval.name,
+        config: {
+          ...xAxisMinInterval.config,
+          label: t('Minimum Interval'),
+          visibility: ({ controls }: ControlPanelsContainerProps) =>
+            isXAxis ? isVertical(controls) : isHorizontal(controls),
+          disableStash: true,
+          resetOnHide: false,
+        },
+      },
+    ],
+    [
+      {
         name: 'y_axis_format',
         config: {
           ...sharedControls.y_axis_format,
@@ -240,6 +278,19 @@ function createAxisControl(axis: 'x' | 'y'): ControlSetRow[] {
     ['currency_format'],
     [
       {
+        name: yAxisMinInterval.name,
+        config: {
+          ...yAxisMinInterval.config,
+          label: t('Minimum Interval'),
+          visibility: ({ controls }: ControlPanelsContainerProps) =>
+            isXAxis ? isHorizontal(controls) : isVertical(controls),
+          disableStash: true,
+          resetOnHide: false,
+        },
+      },
+    ],
+    [
+      {
         name: 'logAxis',
         config: {
           type: 'CheckboxControl',
@@ -248,7 +299,8 @@ function createAxisControl(axis: 'x' | 'y'): ControlSetRow[] {
           default: logAxis,
           description: t('Logarithmic axis'),
           visibility: ({ controls }: ControlPanelsContainerProps) =>
-            isXAxis ? isHorizontal(controls) : isVertical(controls),
+            (!controls?.stack?.value || Boolean(controls?.logAxis?.value)) &&
+            (isXAxis ? isHorizontal(controls) : isVertical(controls)),
           disableStash: true,
           resetOnHide: false,
         },
@@ -315,7 +367,7 @@ function createAxisControl(axis: 'x' | 'y'): ControlSetRow[] {
 
 const config: ControlPanelConfig = {
   controlPanelSections: [
-    sections.echartsTimeSeriesQueryWithXAxisSort,
+    barQuerySection,
     sections.advancedAnalyticsControls,
     sections.annotationsAndLayersControls,
     sections.forecastIntervalControls,
@@ -392,6 +444,7 @@ const config: ControlPanelConfig = {
         [minorTicks],
         [axisTicks],
         [gridlines],
+        [valueAxisLabels],
         ['zoomable'],
         ...legendSection,
         [<ControlSubSectionHeader>{t('X Axis')}</ControlSubSectionHeader>],
@@ -406,6 +459,17 @@ const config: ControlPanelConfig = {
       ],
     },
   ],
+  controlOverrides: {
+    stack: {
+      shouldMapStateToProps: () => true,
+      mapStateToProps: ({ controls }) => ({
+        disabled: Boolean(controls.logAxis?.value) && !controls.stack?.value,
+        warning: controls.logAxis?.value
+          ? t('Turn off the logarithmic axis before stacking bars')
+          : null,
+      }),
+    },
+  },
   formDataOverrides: formData => {
     // Reset stack to null if it's Stream when switching to Bar chart
     const formDataWithStack = formData as Record<string, unknown>;

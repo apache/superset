@@ -22,13 +22,21 @@ import {
   ensureIsArray,
   getMetricLabel,
   getNumberFormatter,
+  getTimeFormatter,
   QueryFormMetric,
 } from '@superset-ui/core';
-import { getFormattedUTCTime } from './utils';
 import transformData from './transformData';
 
 export default function transformProps(chartProps: ChartProps) {
-  const { height, formData, queriesData, datasource } = chartProps;
+  const {
+    height,
+    formData,
+    queriesData,
+    datasource,
+    hooks,
+    filterState,
+    emitCrossFilters,
+  } = chartProps;
   const {
     cellPadding,
     cellRadius,
@@ -47,17 +55,12 @@ export default function transformProps(chartProps: ChartProps) {
   } = formData;
 
   const { verboseMap } = datasource;
-  const timeFormatter = (ts: number | string) =>
-    getFormattedUTCTime(ts, xAxisTimeFormat);
+  const timeFormatter = getTimeFormatter(xAxisTimeFormat);
   const valueFormatter = getNumberFormatter(yAxisFormat);
 
   // The legacy explore_json endpoint computed the per-metric value maps
   // and domain range server-side; v1 responses arrive as flat records.
-  const {
-    data: rawData,
-    from_dttm: fromDttm,
-    to_dttm: toDttm,
-  } = queriesData[0];
+  const [{ data: rawData, from_dttm: fromDttm, to_dttm: toDttm }] = queriesData;
   const data = Array.isArray(rawData)
     ? transformData(
         rawData,
@@ -72,6 +75,11 @@ export default function transformProps(chartProps: ChartProps) {
     : rawData;
 
   return {
+    setDataMask: hooks.setDataMask,
+    filterState,
+    emitCrossFilters,
+    temporalColumn:
+      formData.extraFormData?.granularity_sqla ?? formData.granularitySqla,
     height,
     data,
     cellPadding,

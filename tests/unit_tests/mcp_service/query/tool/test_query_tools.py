@@ -20,16 +20,20 @@ import logging
 from unittest.mock import MagicMock, patch
 
 import pytest
-from fastmcp import Client
+from fastmcp import Client, FastMCP
 from fastmcp.exceptions import ToolError
+from mcp.types import TextContent
 from pydantic import ValidationError
 
+from superset.commands.exceptions import CommandException
 from superset.mcp_service.app import mcp
+from superset.mcp_service.middleware import ToolResultCompatibilityMiddleware
 from superset.mcp_service.query.schemas import (
     ListQueriesRequest,
     QueryFilter,
 )
 from superset.utils import json
+from superset.utils.error_sanitization import GENERIC_ERROR_MESSAGE
 
 logging.basicConfig(level=logging.DEBUG)
 logger = logging.getLogger(__name__)
@@ -67,6 +71,56 @@ class TestQueryFilterSchema:
         """start_time filter enables time-range queries."""
         f = QueryFilter(col="start_time", opr="gt", value=1700000000.0)
         assert f.col == "start_time"
+
+    def test_start_time_filter_rejects_iso_string(self):
+        """start_time is numeric; ISO strings would raise a DB DataError."""
+        with pytest.raises(ValidationError, match="must be numeric"):
+            QueryFilter(col="start_time", opr="gte", value="2026-11-12T00:00:00")
+
+    def test_start_time_filter_coerces_numeric_string(self):
+        f = QueryFilter(col="start_time", opr="gt", value="1700000000")
+        assert f.value == 1700000000.0
+
+    def test_start_time_filter_validates_list_values(self):
+        with pytest.raises(ValidationError):
+            QueryFilter(col="start_time", opr="in", value=[1700000000, "yesterday"])
+
+    @pytest.mark.parametrize("opr", ["is_null", "is_not_null"])
+    @pytest.mark.parametrize("value", ["", True])
+    def test_start_time_null_operators_skip_value_coercion(self, opr, value):
+        """is_null/is_not_null ignore the value, so it is left as given."""
+        f = QueryFilter(col="start_time", opr=opr, value=value)
+        assert f.value == value
+        assert isinstance(f.value, type(value))
+
+
+async def test_start_time_filter_error_names_reason_on_the_wire():
+    """The middleware exposes the server-owned reason, not the generic text."""
+    server = FastMCP("start-time-validation")
+    server.add_middleware(ToolResultCompatibilityMiddleware())
+
+    def validate(request: ListQueriesRequest) -> str:
+        """Validate a request without executing a tool."""
+        return "ok"
+
+    server.tool(validate)
+    iso_value = "2026-11-12T00:00:00"
+    async with Client(server) as client:
+        result = await client.call_tool_mcp(
+            "validate",
+            {
+                "request": {
+                    "filters": [{"col": "start_time", "opr": "gte", "value": iso_value}]
+                }
+            },
+        )
+    assert result.isError is True
+    message = " ".join(
+        block.text for block in result.content if isinstance(block, TextContent)
+    )
+    assert "start_time must be a numeric epoch timestamp in milliseconds" in message
+    assert "Invalid value; check the field schema" not in message
+    assert iso_value not in message
 
 
 def create_mock_query(
@@ -229,7 +283,7 @@ async def test_get_query_info_not_found(mock_find, mcp_server):
         result = await client.call_tool(
             "get_query_info", {"request": {"identifier": 999}}
         )
-        assert result.data["error_type"] == "not_found"
+        assert result.structured_content["error_type"] == "not_found"
 
 
 @patch("superset.daos.query.QueryDAO.list")
@@ -325,4 +379,101 @@ async def test_get_query_info_internal_error(mock_find, mcp_server):
         )
         data = json.loads(result.content[0].text)
         assert data["error_type"] == "InternalError"
-        assert data["error"] == "Failed to get query info"
+        assert "unexpected db failure" not in data["error"]
+        assert data["error"].startswith("Failed to get query info: ")
+
+
+_LEAK_MARKER = "password=hunter2 host=db.internal"
+
+
+_TOOL_ERROR_CASES = pytest.mark.parametrize(
+    ("dao_target", "tool_name", "arguments", "summary", "raises"),
+    [
+        (
+            "superset.daos.query.QueryDAO.find_by_id",
+            "get_query_info",
+            {"request": {"identifier": 1}},
+            "Failed to get query info",
+            False,
+        ),
+        (
+            "superset.daos.query.QueryDAO.list",
+            "list_queries",
+            {},
+            "Failed to list queries",
+            True,
+        ),
+    ],
+)
+
+
+@_TOOL_ERROR_CASES
+@pytest.mark.asyncio
+async def test_tool_errors_hide_exception_text(
+    mcp_server, dao_target, tool_name, arguments, summary, raises
+):
+    """Exception text goes to the server log, never to the client."""
+    notifications: list[str] = []
+
+    async def log_handler(message: object) -> None:
+        notifications.append(str(getattr(message, "data", message)))
+
+    with patch(dao_target, side_effect=RuntimeError(_LEAK_MARKER)):
+        async with Client(mcp_server, log_handler=log_handler) as client:
+            if raises:
+                # The tool re-raises; rendering the raised error is the job
+                # of the error-handling middleware, not of the tool.
+                with pytest.raises(ToolError):
+                    await client.call_tool(tool_name, arguments)
+            else:
+                result = await client.call_tool(tool_name, arguments)
+                response = result.content[0].text
+                assert _LEAK_MARKER not in response
+                data = json.loads(response)
+                assert data["error_type"] == "InternalError"
+                assert data["error"].startswith(f"{summary}: ")
+                assert "logged on the server" in data["error"]
+
+    assert not any(_LEAK_MARKER in text for text in notifications)
+    assert any(
+        summary in text and "logged on the server" in text for text in notifications
+    )
+
+
+@pytest.mark.parametrize("guest", [False, True])
+@_TOOL_ERROR_CASES
+@pytest.mark.asyncio
+async def test_tool_errors_report_superset_message_to_signed_in_users_only(
+    mcp_server, dao_target, tool_name, arguments, summary, raises, guest
+):
+    """A Superset exception's message reaches signed-in users, not guests."""
+    notifications: list[str] = []
+
+    async def log_handler(message: object) -> None:
+        notifications.append(str(getattr(message, "data", message)))
+
+    with (
+        patch(dao_target, side_effect=CommandException(_LEAK_MARKER)),
+        patch(
+            "superset.utils.error_sanitization.is_sanitization_required",
+            return_value=guest,
+        ),
+    ):
+        async with Client(mcp_server, log_handler=log_handler) as client:
+            if raises:
+                with pytest.raises(ToolError):
+                    await client.call_tool(tool_name, arguments)
+                texts = list(notifications)
+            else:
+                result = await client.call_tool(tool_name, arguments)
+                data = json.loads(result.content[0].text)
+                assert data["error_type"] == "InternalError"
+                texts = [*notifications, data["error"]]
+
+    reported = [text for text in texts if summary in text]
+    assert reported
+    if guest:
+        assert not any(_LEAK_MARKER in text for text in texts)
+        assert all(str(GENERIC_ERROR_MESSAGE) in text for text in reported)
+    else:
+        assert all(f"{summary}: {_LEAK_MARKER}" in text for text in reported)

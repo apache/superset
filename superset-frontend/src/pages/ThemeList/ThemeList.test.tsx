@@ -21,14 +21,24 @@ import {
   screen,
   userEvent,
   waitFor,
+  within,
 } from 'spec/helpers/testing-library';
 import fetchMock from 'fetch-mock';
 import * as hooks from 'src/views/CRUD/hooks';
 import { useThemeContext } from 'src/theme/ThemeProvider';
-import { setSystemDefaultTheme } from 'src/features/themes/api';
+import {
+  setSystemDarkTheme,
+  setSystemDefaultTheme,
+} from 'src/features/themes/api';
+import { isUserEditorOrAdmin } from 'src/dashboard/util/permissionUtils';
+import { expectTruncatingTitle } from 'spec/helpers/listViewTitleCell';
 import ThemesList from './index';
 
-// Mock the getBootstrapData function
+jest.mock('src/dashboard/util/permissionUtils', () => ({
+  ...jest.requireActual('src/dashboard/util/permissionUtils'),
+  isUserEditorOrAdmin: jest.fn(() => false),
+}));
+
 jest.mock('src/utils/getBootstrapData', () => ({
   __esModule: true,
   default: () => ({
@@ -40,6 +50,7 @@ jest.mock('src/utils/getBootstrapData', () => ({
     user: {
       userId: 1,
       username: 'admin',
+      permissions: {},
       roles: {
         Admin: [['can_write', 'Theme']],
       },
@@ -47,7 +58,6 @@ jest.mock('src/utils/getBootstrapData', () => ({
   }),
 }));
 
-// Mock theme API functions
 jest.mock('src/features/themes/api', () => ({
   setSystemDefaultTheme: jest.fn(() => Promise.resolve()),
   setSystemDarkTheme: jest.fn(() => Promise.resolve()),
@@ -81,16 +91,17 @@ jest.mock('src/features/themes/ThemeModal', () => ({
   },
 }));
 
-// Mock the CRUD hooks
 jest.mock('src/views/CRUD/hooks', () => ({
   ...jest.requireActual('src/views/CRUD/hooks'),
   useListViewResource: jest.fn(),
 }));
 
 // Mock the useThemeContext hook
-const mockSetTemporaryTheme = jest.fn();
+const mockSetTemporaryTheme = jest.fn(() => true);
+const mockAddSuccessToast = jest.fn();
 const mockGetAppliedThemeId = jest.fn();
 const mockRefreshSystemThemes = jest.fn(() => Promise.resolve());
+const mockCanSetMode = jest.fn(() => true);
 jest.mock('src/theme/ThemeProvider', () => ({
   ...jest.requireActual('src/theme/ThemeProvider'),
   useThemeContext: jest.fn(),
@@ -117,7 +128,7 @@ const mockThemes = [
     is_system_default: false,
     is_system_dark: true,
     is_system: true,
-    json_data: '{"colors": {"primary": "#1890ff"}}',
+    json_data: '{"algorithm": "dark", "colors": {"primary": "#1890ff"}}',
     created_by: { id: 1, first_name: 'Admin', last_name: 'User' },
     changed_on_delta_humanized: '2 days ago',
     changed_by: {
@@ -154,7 +165,6 @@ const themeEndpoint = 'glob:*/api/v1/theme/*';
 const mockRefreshData = jest.fn();
 
 beforeEach(() => {
-  // Mock the useListViewResource hook
   (hooks.useListViewResource as jest.Mock).mockReturnValue({
     state: {
       loading: false,
@@ -169,8 +179,10 @@ beforeEach(() => {
     toggleBulkSelect: jest.fn(),
   });
 
-  // Mock useThemeContext
   mockGetAppliedThemeId.mockReturnValue(null);
+  mockCanSetMode.mockReturnValue(true);
+  mockSetTemporaryTheme.mockReturnValue(true);
+  mockAddSuccessToast.mockClear();
   (useThemeContext as jest.Mock).mockReturnValue({
     getCurrentCrudThemeId: jest.fn().mockReturnValue('1'),
     appliedTheme: { theme_name: 'Light Theme', id: 1 },
@@ -178,6 +190,7 @@ beforeEach(() => {
     hasDevOverride: jest.fn().mockReturnValue(false),
     getAppliedThemeId: mockGetAppliedThemeId,
     refreshSystemThemes: mockRefreshSystemThemes,
+    canSetMode: mockCanSetMode,
   });
 
   fetchMock.clearHistory().removeRoutes();
@@ -195,6 +208,7 @@ beforeEach(() => {
 afterEach(() => {
   fetchMock.clearHistory().removeRoutes();
   jest.clearAllMocks();
+  (isUserEditorOrAdmin as jest.Mock).mockReturnValue(false);
 });
 
 test('renders themes list with all theme names', async () => {
@@ -217,6 +231,25 @@ test('renders themes list with all theme names', async () => {
     expect(screen.getByText('Dark Theme')).toBeInTheDocument();
     expect(screen.getByText('Custom Theme')).toBeInTheDocument();
   });
+});
+
+test('names the Import button after its action', async () => {
+  render(
+    <ThemesList
+      user={mockUser}
+      addDangerToast={jest.fn()}
+      addSuccessToast={jest.fn()}
+    />,
+    {
+      useRedux: true,
+      useRouter: true,
+      useQueryParams: true,
+      useTheme: true,
+    },
+  );
+  expect(
+    await screen.findByRole('button', { name: 'Import themes' }),
+  ).toBeInTheDocument();
 });
 
 test('shows system tag for system themes', async () => {
@@ -301,6 +334,11 @@ test('shows apply action button for all themes', async () => {
 });
 
 test('shows delete button only for non-system themes', async () => {
+  // The default user is an admin (and, for this assertion, also treated as
+  // an editor of every row), so this test isolates the is_system exclusion
+  // from the per-row editorship/admin gating covered separately below.
+  (isUserEditorOrAdmin as jest.Mock).mockReturnValue(true);
+
   render(
     <ThemesList
       user={mockUser}
@@ -320,6 +358,113 @@ test('shows delete button only for non-system themes', async () => {
   const deleteButtons = await screen.findAllByTestId('delete-action');
   // Should have delete buttons for Light Theme and Custom Theme (not Dark Theme which is system)
   expect(deleteButtons.length).toBe(2);
+});
+
+const nonAdminUser = {
+  userId: 5,
+  username: 'non_admin',
+  permissions: {},
+  roles: { Gamma: [['can_write', 'Theme']] },
+};
+
+test('hides the delete action for a non-editor, non-admin viewing a regular theme', async () => {
+  // TC-3: a non-editor, non-admin user must not see an enabled Delete
+  // action on a row they cannot manage, even though they have the blanket
+  // Theme:can_write permission (mocked via hasPerm above). isUserEditorOrAdmin
+  // keeps its default mocked return of false (not an editor of this row).
+  render(
+    <ThemesList
+      user={mockUser}
+      addDangerToast={jest.fn()}
+      addSuccessToast={jest.fn()}
+    />,
+    {
+      useRedux: true,
+      useRouter: true,
+      useQueryParams: true,
+      useTheme: true,
+      initialState: { user: nonAdminUser },
+    },
+  );
+
+  await screen.findByText('Custom Theme');
+
+  // Custom Theme is a regular (non-system, non-default, non-dark) theme,
+  // so the only thing standing between this user and Delete is editorship.
+  expect(screen.queryAllByTestId('delete-action')).toHaveLength(0);
+  // The Edit action stays visible but read-only, matching the already-correct
+  // View toggle behavior for non-editors.
+  const editButtons = await screen.findAllByTestId('edit-action');
+  editButtons.forEach(button => {
+    expect(button).toHaveAttribute('aria-label', 'View');
+  });
+});
+
+test('hides the edit and delete actions for a non-admin editor on a system default/dark theme', async () => {
+  // TC-5: even a user who IS an editor of a system default/dark theme may
+  // not edit or delete it while it holds that slot — only an admin can,
+  // matching UpdateThemeCommand/DeleteThemeCommand server-side. Simulate
+  // "editor of this row" via the mocked isUserEditorOrAdmin, while the
+  // current user is not an admin.
+  (isUserEditorOrAdmin as jest.Mock).mockReturnValue(true);
+
+  render(
+    <ThemesList
+      user={mockUser}
+      addDangerToast={jest.fn()}
+      addSuccessToast={jest.fn()}
+    />,
+    {
+      useRedux: true,
+      useRouter: true,
+      useQueryParams: true,
+      useTheme: true,
+      initialState: { user: nonAdminUser },
+    },
+  );
+
+  await screen.findByText('Custom Theme');
+
+  const editButtons = await screen.findAllByTestId('edit-action');
+  // Light Theme (row 0) is the system default theme.
+  expect(editButtons[0]).toHaveAttribute('aria-label', 'View');
+
+  // Only Custom Theme (a regular theme this user edits) should offer Delete;
+  // the system default theme (Light Theme) must not, despite this user
+  // being an editor of it.
+  const deleteButtons = await screen.findAllByTestId('delete-action');
+  expect(deleteButtons.length).toBe(1);
+});
+
+test('keeps delete and edit actions enabled for an editor on a regular theme', async () => {
+  // Positive case: an editor (non-admin) of a regular theme should still see
+  // fully enabled Edit and Delete actions for it, so the editorship fix
+  // above does not over-hide.
+  (isUserEditorOrAdmin as jest.Mock).mockReturnValue(true);
+
+  render(
+    <ThemesList
+      user={mockUser}
+      addDangerToast={jest.fn()}
+      addSuccessToast={jest.fn()}
+    />,
+    {
+      useRedux: true,
+      useRouter: true,
+      useQueryParams: true,
+      useTheme: true,
+      initialState: { user: nonAdminUser },
+    },
+  );
+
+  await screen.findByText('Custom Theme');
+
+  const editButtons = await screen.findAllByTestId('edit-action');
+  // Custom Theme is the third row.
+  expect(editButtons[2]).toHaveAttribute('aria-label', 'Edit');
+
+  const deleteButtons = await screen.findAllByTestId('delete-action');
+  expect(deleteButtons).toHaveLength(1);
 });
 
 test('shows set default action for non-default themes', async () => {
@@ -455,6 +600,9 @@ test('shows export action for all themes when user has permission', async () => 
 
   const exportButtons = await screen.findAllByTestId('export-action');
   expect(exportButtons.length).toBe(3);
+  exportButtons.forEach(button =>
+    expect(within(button).getByTestId('download')).toBeInTheDocument(),
+  );
 });
 
 test('shows edit action for all themes when user has permission', async () => {
@@ -476,6 +624,98 @@ test('shows edit action for all themes when user has permission', async () => {
 
   const editButtons = await screen.findAllByTestId('edit-action');
   expect(editButtons.length).toBe(3);
+});
+
+test('renders an Editors column with a subject pile for each theme', async () => {
+  const themesWithEditors = mockThemes.map(theme => ({
+    ...theme,
+    editors: [{ id: 10, label: 'Jane Doe', type: 1 }],
+  }));
+  (hooks.useListViewResource as jest.Mock).mockReturnValue({
+    state: {
+      loading: false,
+      resourceCollection: themesWithEditors,
+      resourceCount: 3,
+      bulkSelectEnabled: false,
+    },
+    setResourceCollection: jest.fn(),
+    hasPerm: jest.fn().mockReturnValue(true),
+    refreshData: mockRefreshData,
+    fetchData: jest.fn(),
+    toggleBulkSelect: jest.fn(),
+  });
+
+  render(
+    <ThemesList
+      user={mockUser}
+      addDangerToast={jest.fn()}
+      addSuccessToast={jest.fn()}
+    />,
+    {
+      useRedux: true,
+      useRouter: true,
+      useQueryParams: true,
+      useTheme: true,
+    },
+  );
+
+  await screen.findByText('Custom Theme');
+
+  // The Editors column header is present...
+  expect(screen.getAllByText('Editors').length).toBeGreaterThan(0);
+  // ...and the SubjectPile renders an avatar with the editor's initials.
+  expect(await screen.findAllByText('JD')).not.toHaveLength(0);
+});
+
+test('passes extra_editors from each row to the editorship check', async () => {
+  // A user may be granted editorship of a theme solely through a
+  // deployment's EXTRA_EDITORS_RESOLVER (surfaced by the API as
+  // `extra_editors` on each row), not just the persisted `editors` list.
+  // The row action must factor that in the same way ThemeModal does, or
+  // such a user sees a read-only 'View' action despite the API allowing
+  // them to save.
+  (isUserEditorOrAdmin as jest.Mock).mockClear();
+  const themesWithExtraEditors = mockThemes.map(theme => ({
+    ...theme,
+    extra_editors: [42],
+  }));
+  (hooks.useListViewResource as jest.Mock).mockReturnValue({
+    state: {
+      loading: false,
+      resourceCollection: themesWithExtraEditors,
+      resourceCount: 3,
+      bulkSelectEnabled: false,
+    },
+    setResourceCollection: jest.fn(),
+    hasPerm: jest.fn().mockReturnValue(true),
+    refreshData: mockRefreshData,
+    fetchData: jest.fn(),
+    toggleBulkSelect: jest.fn(),
+  });
+
+  render(
+    <ThemesList
+      user={mockUser}
+      addDangerToast={jest.fn()}
+      addSuccessToast={jest.fn()}
+    />,
+    {
+      useRedux: true,
+      useRouter: true,
+      useQueryParams: true,
+      useTheme: true,
+    },
+  );
+
+  await screen.findByText('Custom Theme');
+
+  await waitFor(() => {
+    expect(isUserEditorOrAdmin).toHaveBeenCalledWith(
+      expect.anything(),
+      undefined,
+      [42],
+    );
+  });
 });
 
 test('shows bulk select button when user has permissions', async () => {
@@ -592,6 +832,7 @@ test('component loads successfully with applied theme ID set', async () => {
     hasDevOverride: jest.fn().mockReturnValue(true),
     getAppliedThemeId: mockGetAppliedThemeId,
     refreshSystemThemes: mockRefreshSystemThemes,
+    canSetMode: mockCanSetMode,
   });
 
   render(
@@ -611,7 +852,6 @@ test('component loads successfully with applied theme ID set', async () => {
   // Wait for list to load and verify it renders successfully
   await screen.findByText('Custom Theme');
 
-  // Verify the component called getAppliedThemeId
   expect(mockGetAppliedThemeId).toHaveBeenCalled();
 });
 
@@ -625,6 +865,7 @@ test('component loads successfully and preserves applied theme state', async () 
     hasDevOverride: jest.fn().mockReturnValue(true),
     getAppliedThemeId: mockGetAppliedThemeId,
     refreshSystemThemes: mockRefreshSystemThemes,
+    canSetMode: mockCanSetMode,
   });
 
   render(
@@ -842,4 +1083,143 @@ test('a slow live re-apply does not block the confirm modal, list refresh, or to
   });
 
   resolveRefresh();
+});
+
+test('theme names truncate with an ellipsis beside their tags', async () => {
+  render(
+    <ThemesList
+      user={mockUser}
+      addDangerToast={jest.fn()}
+      addSuccessToast={jest.fn()}
+    />,
+    {
+      useRedux: true,
+      useRouter: true,
+      useQueryParams: true,
+      useTheme: true,
+    },
+  );
+
+  // Light/Dark carry the default and system tags, Custom has none.
+  for (const name of ['Light Theme', 'Dark Theme', 'Custom Theme']) {
+    expectTruncatingTitle(await screen.findByText(name));
+  }
+});
+
+test('disables setting a system dark theme when dark mode is off in config', async () => {
+  // THEME_DARK unset leaves no dark slot, so the controller reports that the
+  // mode cannot be set and designating a system dark theme would do nothing.
+  mockCanSetMode.mockReturnValue(false);
+
+  render(
+    <ThemesList
+      user={mockUser}
+      addDangerToast={jest.fn()}
+      addSuccessToast={jest.fn()}
+    />,
+    {
+      useRedux: true,
+      useRouter: true,
+      useQueryParams: true,
+      useTheme: true,
+    },
+  );
+
+  await screen.findByText('Custom Theme');
+
+  const setDarkButtons = await screen.findAllByTestId('set-dark-action');
+  expect(setDarkButtons[0]).toHaveAttribute('aria-disabled', 'true');
+  expect(setDarkButtons[0]).toHaveAttribute(
+    'aria-label',
+    expect.stringContaining('Dark mode is turned off for this deployment'),
+  );
+
+  // handleSetSystemDark only opens the confirm modal, so the modal staying
+  // shut is what proves the click was refused.
+  await userEvent.click(setDarkButtons[0]);
+  expect(screen.queryByText('Set System Dark Theme')).not.toBeInTheDocument();
+  expect(setSystemDarkTheme).not.toHaveBeenCalled();
+});
+
+test('disables applying a dark theme locally when dark mode is off in config', async () => {
+  // Applying a theme locally bypasses the theme mode, so it is the one way a
+  // user could still put themselves in a dark UI once dark mode is turned off.
+  mockCanSetMode.mockReturnValue(false);
+
+  render(
+    <ThemesList
+      user={mockUser}
+      addDangerToast={jest.fn()}
+      addSuccessToast={jest.fn()}
+    />,
+    {
+      useRedux: true,
+      useRouter: true,
+      useQueryParams: true,
+      useTheme: true,
+    },
+  );
+
+  await screen.findByText('Custom Theme');
+
+  const applyButtons = await screen.findAllByTestId('apply-action');
+  // Row order is Light Theme, Dark Theme, Custom Theme.
+  expect(applyButtons[1]).toHaveAttribute('aria-disabled', 'true');
+  expect(applyButtons[0]).toHaveAttribute('aria-disabled', 'false');
+
+  await userEvent.click(applyButtons[1]);
+  expect(mockSetTemporaryTheme).not.toHaveBeenCalled();
+});
+
+test('marks a designated dark theme inactive when dark mode is off in config', async () => {
+  mockCanSetMode.mockReturnValue(false);
+
+  render(
+    <ThemesList
+      user={mockUser}
+      addDangerToast={jest.fn()}
+      addSuccessToast={jest.fn()}
+    />,
+    {
+      useRedux: true,
+      useRouter: true,
+      useQueryParams: true,
+      useTheme: true,
+    },
+  );
+
+  await screen.findByText('Custom Theme');
+
+  // The row keeps its tag, so an admin can still see which theme is
+  // designated, but the tag no longer claims to be in effect.
+  expect(await screen.findByText('Dark (inactive)')).toBeInTheDocument();
+  expect(screen.queryByText(/^Dark$/)).not.toBeInTheDocument();
+});
+
+test('a refused local theme is reported instead of toasted as applied', async () => {
+  // The bolt is disabled for themes the list can tell are dark, but the
+  // controller has the last word; a refusal must not read as a success.
+  mockSetTemporaryTheme.mockReturnValue(false);
+
+  render(
+    <ThemesList
+      user={mockUser}
+      addDangerToast={jest.fn()}
+      addSuccessToast={mockAddSuccessToast}
+    />,
+    {
+      useRedux: true,
+      useRouter: true,
+      useQueryParams: true,
+      useTheme: true,
+    },
+  );
+
+  await screen.findByText('Custom Theme');
+
+  const applyButtons = await screen.findAllByTestId('apply-action');
+  await userEvent.click(applyButtons[0]);
+
+  expect(mockSetTemporaryTheme).toHaveBeenCalled();
+  expect(mockAddSuccessToast).not.toHaveBeenCalled();
 });

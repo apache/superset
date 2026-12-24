@@ -14,13 +14,16 @@
 # KIND, either express or implied.  See the License for the
 # specific language governing permissions and limitations
 # under the License.
+import copy
 import logging
 from functools import partial
 from typing import Any
 
 from flask import g
 from marshmallow import ValidationError
+from sqlalchemy.exc import IntegrityError
 
+from superset import db, is_feature_enabled
 from superset.commands.base import CreateMixin
 from superset.commands.report.base import BaseReportScheduleCommand
 from superset.commands.report.exceptions import (
@@ -30,6 +33,7 @@ from superset.commands.report.exceptions import (
     ReportScheduleCreationMethodUniquenessValidationError,
     ReportScheduleInvalidError,
     ReportScheduleNameUniquenessValidationError,
+    ReportScheduleRunAlertQueryAsNotAllowedError,
     ReportScheduleUserEmailNotFoundError,
 )
 from superset.commands.utils import populate_subjects
@@ -53,8 +57,28 @@ class CreateReportScheduleCommand(CreateMixin, BaseReportScheduleCommand):
 
     @transaction(on_error=partial(on_error, reraise=ReportScheduleCreateFailedError))
     def run(self) -> ReportSchedule:
-        self.validate()
-        return ReportScheduleDAO.create(attributes=self._properties)
+        properties = self._validated_properties()
+        report_type = properties["type"]
+        name = properties["name"]
+        try:
+            report_schedule = ReportScheduleDAO.create(attributes=properties)
+            db.session.flush()
+        except IntegrityError as ex:
+            # The flush failed, so the session must be rolled back before it can
+            # be queried again. Only report a name conflict when the name/type is
+            # actually taken; other constraint failures keep their generic error.
+            db.session.rollback()  # pylint: disable=consider-using-transaction
+            if ReportScheduleDAO.validate_update_uniqueness(name, report_type):
+                raise
+            raise ReportScheduleInvalidError(
+                exceptions=[
+                    ReportScheduleNameUniquenessValidationError(
+                        report_type=report_type,
+                        name=name,
+                    )
+                ]
+            ) from ex
+        return report_schedule
 
     def _populate_recipients(self, exceptions: list[ValidationError]) -> None:
         """
@@ -92,17 +116,73 @@ class CreateReportScheduleCommand(CreateMixin, BaseReportScheduleCommand):
             include_viewers=False,
         )
 
-    def validate(self) -> None:
+    def _validate_executors(
+        self, report_type: str, exceptions: list[ValidationError]
+    ) -> None:
         """
-        Validates the properties of a report schedule configuration, including uniqueness
-        of name and type, relations based on the report type, frequency, etc. Populates
+        Resolve the "Run As" fields (SIP-209).
+
+        The ids are always removed from the payload; when the dynamic executor
+        feature is disabled nothing is stored and the legacy resolution applies.
+        When enabled, an omitted ``run_as`` defaults to the current user; an
+        admin can explicitly set null to use the legacy application setting.
+        An alert's omitted ``run_alert_query_as`` inherits its ``run_as``
+        identity at execution.
+        """
+        has_run_as = "run_as" in self._properties or "run_as_type" in self._properties
+        run_as_id = self._properties.pop("run_as", None)
+        run_alert_query_as_id = self._properties.pop("run_alert_query_as", None)
+        if not is_feature_enabled("ALERT_REPORT_DYNAMIC_EXECUTOR"):
+            self._properties.pop("run_as_type", None)
+            self._properties.pop("run_alert_query_as_type", None)
+            return
+
+        self.validate_run_as(
+            "run_as", run_as_id, exceptions, default_to_current_user=not has_run_as
+        )
+        if report_type == ReportScheduleType.REPORT:
+            if (
+                run_alert_query_as_id is not None
+                or self._properties.get("run_alert_query_as_type") is not None
+            ):
+                exceptions.append(ReportScheduleRunAlertQueryAsNotAllowedError())
+            return
+        self.validate_run_as(
+            "run_alert_query_as",
+            run_alert_query_as_id,
+            exceptions,
+            default_to_current_user=True,
+        )
+
+    def validate(self) -> None:
+        self._validated_properties()
+
+    def _validated_properties(self) -> dict[str, Any]:
+        """
+        Return the report attributes to persist.
+
+        Normalization (resolved database, recipients, executors) is applied to
+        a copy. ``self._properties`` stays the submitted payload, and ``run``
+        persists the copy this returns.
+        """
+        saved_properties = self._properties
+        self._properties = copy.deepcopy(saved_properties)
+        try:
+            self._validate_properties()
+            return self._properties
+        finally:
+            self._properties = saved_properties
+
+    def _validate_properties(self) -> None:
+        """
+        Validates the properties of a report schedule configuration, including
+        relations based on the report type, frequency, etc. Populates
         a list of `ValidationErrors` to be returned in the API response if any.
 
         Fields were loaded according to the `ReportSchedulePostSchema` schema.
         """  # noqa: E501
         # Required fields
         cron_schedule = self._properties["crontab"]
-        name = self._properties["name"]
         report_type = self._properties["type"]
 
         # Optional fields
@@ -114,14 +194,6 @@ class CreateReportScheduleCommand(CreateMixin, BaseReportScheduleCommand):
 
         # Populate recipients if needed (may add validation errors)
         self._populate_recipients(exceptions)
-
-        # Validate name type uniqueness
-        if not ReportScheduleDAO.validate_update_uniqueness(name, report_type):
-            exceptions.append(
-                ReportScheduleNameUniquenessValidationError(
-                    report_type=report_type, name=name
-                )
-            )
 
         # Validate if DB exists (for alerts)
         if report_type == ReportScheduleType.ALERT:
@@ -165,6 +237,14 @@ class CreateReportScheduleCommand(CreateMixin, BaseReportScheduleCommand):
             )
 
         self._populate_subjects(exceptions)
+
+        self.validate_report_format(
+            report_type, self._properties.get("report_format"), exceptions
+        )
+        self.validate_teams_recipients(exceptions)
+        self.validate_recipients_policy(exceptions)
+        self._validate_executors(report_type, exceptions)
+        self.validate_executor_target_access(exceptions)
 
         if exceptions:
             raise ReportScheduleInvalidError(exceptions=exceptions)

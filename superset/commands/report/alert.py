@@ -41,7 +41,9 @@ from superset.commands.report.exceptions import (
 )
 from superset.exceptions import SupersetSecurityException
 from superset.reports.models import ReportSchedule, ReportScheduleValidatorType
+from superset.reports.utils import get_dynamic_executor
 from superset.sql.parse import SQLScript
+from superset.tasks.exceptions import ExecutorNotFoundError
 from superset.tasks.utils import get_executor
 from superset.utils import json
 from superset.utils.core import override_user
@@ -61,8 +63,6 @@ class AlertCommand(BaseCommand):
     def __init__(self, report_schedule: ReportSchedule, execution_id: UUID):
         self._report_schedule = report_schedule
         self._execution_id = execution_id
-        self._result: float | None = None
-        self._info_message: str | None = None
 
     def run(self) -> tuple[bool, str | None]:
         """
@@ -81,51 +81,51 @@ class AlertCommand(BaseCommand):
         :raises AlertQueryTimeout: The SQL query received a celery soft timeout
         :raises AlertValidatorConfigError: The validator query data is not valid
         """
-        self.validate()
+        result, info_message = self._evaluate_query()
 
         if self._is_validator_not_null:
-            self._report_schedule.last_value_row_json = str(self._result)
-            is_null_or_nan = self._result is None or pd.isna(self._result)
-            triggered = bool(self._result != 0 and not is_null_or_nan)
+            self._report_schedule.last_value_row_json = str(result)
+            is_null_or_nan = result is None or pd.isna(result)
+            triggered = bool(result != 0 and not is_null_or_nan)
             if not triggered:
                 logger.debug(
                     "Alert not triggered for report_schedule_id=%s, "
                     "execution_id=%s, result=%s, message=%s",
                     self._report_schedule.id,
                     self._execution_id,
-                    self._result,
-                    self._info_message,
+                    result,
+                    info_message,
                 )
-            return (triggered, self._info_message)
-        self._report_schedule.last_value = self._result
+            return (triggered, info_message)
+        self._report_schedule.last_value = result
         try:
             config = json.loads(self._report_schedule.validator_config_json)
             operator = config["op"]
             threshold = config["threshold"]
             # Return False for None results to prevent false alert triggers
-            if self._result is None:
+            if result is None:
                 logger.debug(
                     "Alert not triggered (NULL result) for report_schedule_id=%s, "
                     "execution_id=%s, message=%s",
                     self._report_schedule.id,
                     self._execution_id,
-                    self._info_message,
+                    info_message,
                 )
-                return (False, self._info_message)
-            triggered = OPERATOR_FUNCTIONS[operator](self._result, threshold)
+                return (False, info_message)
+            triggered = OPERATOR_FUNCTIONS[operator](result, threshold)
             return (triggered, None)
         except (KeyError, json.JSONDecodeError) as ex:
             raise AlertValidatorConfigError() from ex
 
-    def _validate_not_null(self, rows: np.recarray[Any, Any]) -> None:
+    def _validate_not_null(
+        self, rows: np.recarray[Any, Any]
+    ) -> tuple[float | None, str | None]:
         self._validate_result(rows)
         value = rows[0][1]
         # Normalize NULL/NaN to None for consistency with _validate_operator
         if value is None or pd.isna(value):
-            self._result = None
-            self._info_message = "Query returned NULL value"
-            return
-        self._result = value
+            return None, "Query returned NULL value"
+        return value, None
 
     @staticmethod
     def _validate_result(rows: np.recarray[Any, Any]) -> None:
@@ -148,20 +148,18 @@ class AlertCommand(BaseCommand):
                 )
             )
 
-    def _validate_operator(self, rows: np.recarray[Any, Any]) -> None:
+    def _validate_operator(
+        self, rows: np.recarray[Any, Any]
+    ) -> tuple[float | None, str | None]:
         self._validate_result(rows)
 
         if rows[0][1] is None or pd.isna(rows[0][1]):
-            self._result = None
-            self._info_message = "Query returned NULL value"
-            return
+            return None, "Query returned NULL value"
 
         if rows[0][1] == 0:
-            self._result = 0.0
-            return
+            return 0.0, None
         try:
-            self._result = float(rows[0][1])
-            return
+            return float(rows[0][1]), None
         except (AssertionError, TypeError, ValueError) as ex:
             raise AlertQueryInvalidTypeError() from ex
 
@@ -186,12 +184,22 @@ class AlertCommand(BaseCommand):
     def _validate_rendered_sql(self, rendered_sql: str) -> None:
         """
         Enforce SQL-level constraints on the rendered alert query: a single
-        statement, and no mutations unless the database allows DML.
+        statement, no client-side file transfer, and no mutations unless the
+        database allows DML.
         """
         database = self._report_schedule.database
         script = SQLScript(rendered_sql, engine=database.backend)
         if len(script.statements) != 1:
             raise AlertQueryError(message=_("Alert query must be a single statement"))
+        # Rejected regardless of `allow_dml`: these do host file I/O, not DML.
+        if commands := script.get_client_file_transfer_commands():
+            raise AlertQueryError(
+                message=_(
+                    "Alert query must not contain the file-transfer "
+                    "command(s): %(commands)s",
+                    commands=", ".join(commands),
+                )
+            )
         if script.has_mutation() and not database.allow_dml:
             raise AlertQueryError(message=_("Alert query must be read-only"))
 
@@ -204,37 +212,41 @@ class AlertCommand(BaseCommand):
         :raises AlertQueryError: SQL query is not valid
         :raises AlertQueryTimeout: The SQL query received a celery soft timeout
         """
-        sql_template = jinja_context.get_template_processor(
-            database=self._report_schedule.database
-        )
-
         try:
-            rendered_sql = sql_template.process_template(self._report_schedule.sql)
-            self._validate_rendered_sql(rendered_sql)
-            limited_rendered_sql = self._report_schedule.database.apply_limit_to_sql(
-                rendered_sql, ALERT_SQL_LIMIT
-            )
-
-            if app.config["MUTATE_ALERT_QUERY"]:
-                limited_rendered_sql = (
-                    self._report_schedule.database.mutate_sql_based_on_config(
-                        limited_rendered_sql
-                    )
+            user = get_dynamic_executor(self._report_schedule, alert_query=True)
+            if user is not None:
+                username = user.username
+            else:
+                executor, username = get_executor(  # pylint: disable=unused-variable
+                    executors=app.config["ALERT_REPORTS_EXECUTORS"],
+                    model=self._report_schedule,
                 )
-
-            executor, username = get_executor(  # pylint: disable=unused-variable
-                executors=app.config["ALERT_REPORTS_EXECUTORS"],
-                model=self._report_schedule,
-            )
-            user = security_manager.find_user(username)
+                user = security_manager.find_user(username)
             # A deleted/disabled executor user makes find_user return None. Raise
             # the dedicated error so the handler below re-surfaces it instead of
             # masking it as an opaque AlertQueryError (or letting the missing user
             # surface as a NoneType error from the downstream auth flow).
-            if user is None:
+            if user is None or not user.is_active:
                 raise ReportScheduleExecutorNotFoundError(username)
 
             with override_user(user):
+                sql_template = jinja_context.get_template_processor(
+                    self._report_schedule.database
+                )
+                rendered_sql = sql_template.process_template(self._report_schedule.sql)
+                self._validate_rendered_sql(rendered_sql)
+                limited_rendered_sql = (
+                    self._report_schedule.database.apply_limit_to_sql(
+                        rendered_sql, ALERT_SQL_LIMIT
+                    )
+                )
+
+                if app.config["MUTATE_ALERT_QUERY"]:
+                    limited_rendered_sql = (
+                        self._report_schedule.database.mutate_sql_based_on_config(
+                            limited_rendered_sql
+                        )
+                    )
                 # Run table-level authorization as the executing user against
                 # the rendered SQL.
                 try:
@@ -259,6 +271,8 @@ class AlertCommand(BaseCommand):
         except SoftTimeLimitExceeded as ex:
             logger.warning("A timeout occurred while executing the alert query: %s", ex)
             raise AlertQueryTimeout() from ex
+        except ExecutorNotFoundError as ex:
+            raise ReportScheduleExecutorNotFoundError() from ex
         except ReportScheduleExecutorNotFoundError:
             # A missing executor user is a configuration problem, not a transient
             # query error; surface the typed error rather than masking it.
@@ -276,8 +290,15 @@ class AlertCommand(BaseCommand):
             ) from ex
 
     def validate(self) -> None:
+        """Validate the query result as a Pandas DataFrame."""
+        self._evaluate_query()
+
+    def _evaluate_query(self) -> tuple[float | None, str | None]:
         """
-        Validate the query result as a Pandas DataFrame
+        Run the alert query and return its scalar result and an optional note.
+
+        The note explains a result that does not trigger (NULL or an empty
+        set). Nothing is stored on the command.
         """
         # When there are transient errors when executing queries, users will get
         # notified with the error stacktrace which can be avoided by retrying
@@ -288,8 +309,7 @@ class AlertCommand(BaseCommand):
         )
 
         if df.empty and self._is_validator_not_null:
-            self._result = None
-            return
+            return None, None
         if df.empty and self._is_validator_operator:
             logger.debug(
                 "Alert query returned empty result for report_schedule_id=%s, "
@@ -297,11 +317,8 @@ class AlertCommand(BaseCommand):
                 self._report_schedule.id,
                 self._execution_id,
             )
-            self._result = None
-            self._info_message = "Query returned no rows (empty result set)"
-            return
+            return None, "Query returned no rows (empty result set)"
         rows = df.to_records()
         if self._is_validator_not_null:
-            self._validate_not_null(rows)
-            return
-        self._validate_operator(rows)
+            return self._validate_not_null(rows)
+        return self._validate_operator(rows)

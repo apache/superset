@@ -17,8 +17,15 @@
  * under the License.
  */
 import { t } from '@apache-superset/core/translation';
-import { VizType } from '@superset-ui/core';
 import {
+  ensureIsArray,
+  getColumnLabel,
+  QueryFormColumn,
+  VizType,
+} from '@superset-ui/core';
+import { GenericDataType } from '@apache-superset/core/common';
+import {
+  checkColumnType,
   ControlPanelsContainerProps,
   ControlSetItem,
   ControlSetRow,
@@ -29,6 +36,7 @@ import {
   sharedControls,
 } from '@superset-ui/chart-controls';
 import {
+  DEFAULT_HIGHLIGHT_FORM_DATA,
   DEFAULT_LEGEND_FORM_DATA,
   StackControlOptions,
   StackControlOptionsWithoutStream,
@@ -37,8 +45,15 @@ import { DEFAULT_FORM_DATA } from './Timeseries/constants';
 import { BarValueLabelPosition } from './Timeseries/types';
 import { defaultXAxis } from './defaults';
 
-const { legendMargin, legendOrientation, legendType, showLegend } =
-  DEFAULT_LEGEND_FORM_DATA;
+const {
+  legendMargin,
+  legendOrientation,
+  legendType,
+  showLegend,
+  showSelectorLegend,
+} = DEFAULT_LEGEND_FORM_DATA;
+const { showHighlightLegend, highlightOpacity, highlightDeselectedSeries } =
+  DEFAULT_HIGHLIGHT_FORM_DATA;
 
 export const showLegendControl: ControlSetItem = {
   name: 'show_legend',
@@ -48,6 +63,91 @@ export const showLegendControl: ControlSetItem = {
     renderTrigger: true,
     default: showLegend,
     description: t('Whether to display a legend for the chart'),
+  },
+};
+
+export const showSelectorLegendControl: ControlSetItem = {
+  name: 'show_selector_legend',
+  config: {
+    type: 'CheckboxControl',
+    label: t('Show control buttons in legend'),
+    renderTrigger: true,
+    default: showSelectorLegend,
+    description: t(
+      'Toggle to show/hide the All, Invert, and Highlight buttons in the legend.',
+    ),
+    visibility: ({ controls }: ControlPanelsContainerProps) =>
+      Boolean(controls?.show_legend?.value),
+  },
+};
+
+const showHighlightLegendControl: ControlSetItem = {
+  name: 'show_highlight_legend',
+  config: {
+    type: 'CheckboxControl',
+    label: t('Show Highlight button in legend'),
+    renderTrigger: true,
+    default: showHighlightLegend,
+    description: t('Enable the Highlight button in the legend.'),
+    visibility: ({ controls }: ControlPanelsContainerProps) =>
+      Boolean(
+        controls?.show_legend?.value && controls?.show_selector_legend?.value,
+      ),
+    disableStash: true,
+    resetOnHide: false,
+  },
+};
+
+const highlightOpacityControl: ControlSetItem = {
+  name: 'highlight_opacity',
+  config: {
+    type: 'SliderControl',
+    label: t('Deselected series opacity'),
+    renderTrigger: true,
+    min: 0,
+    max: 1,
+    step: 0.1,
+    default: highlightOpacity,
+    description: t('Opacity of deselected series.'),
+  },
+};
+
+const deselectedSeriesControl: ControlSetItem = {
+  name: 'highlight_deselected_series',
+  config: {
+    type: 'SelectControl',
+    label: t('Deselected series'),
+    multi: true,
+    freeForm: false,
+    choices: [],
+    default: highlightDeselectedSeries,
+    renderTrigger: true,
+    description: t('Select the legend series to fade.'),
+    shouldMapStateToProps: () => true,
+    mapStateToProps: (_explore, control, chart) => {
+      const names: string[] | undefined = chart?.legendNames;
+      const selected = ensureIsArray(control?.value).filter(
+        (value): value is string => typeof value === 'string',
+      );
+      const available = new Set(names ?? []);
+      const choices: [string, string][] = (names ?? []).map(name => [
+        name,
+        name,
+      ]);
+      selected.forEach(name => {
+        if (!available.has(name)) {
+          choices.push([name, names ? t('%s (missing)', name) : name]);
+        }
+      });
+      return {
+        choices,
+        placeholder: names?.length
+          ? t('Select series')
+          : names
+            ? t('No series available')
+            : t('Run the chart to load series'),
+      };
+    },
   },
 };
 
@@ -124,10 +224,18 @@ export const legendSortControl: ControlSetItem = {
 export const legendSection: ControlSetRow[] = [
   [<ControlSubSectionHeader>{t('Legend')}</ControlSubSectionHeader>],
   [showLegendControl],
+  [showSelectorLegendControl],
   [legendTypeControl],
   [legendOrientationControl],
   [legendMarginControl],
   [legendSortControl],
+];
+
+export const highlightSection: ControlSetRow[] = [
+  [<ControlSubSectionHeader>{t('Highlight')}</ControlSubSectionHeader>],
+  [showHighlightLegendControl],
+  [deselectedSeriesControl],
+  [highlightOpacityControl],
 ];
 
 export const showValueControl: ControlSetItem = {
@@ -230,6 +338,23 @@ export const stackControlWithoutStream: ControlSetItem = {
   config: {
     ...stackControl.config,
     choices: StackControlOptionsWithoutStream,
+  },
+};
+
+// Without a forecast, stacking fills the points next to a gap with 0, so there
+// is nothing to connect. transformProps ignores the setting in the same case.
+export const connectNullsControl: ControlSetItem = {
+  name: 'connectNulls',
+  config: {
+    type: 'CheckboxControl',
+    label: t('Connect null values'),
+    renderTrigger: true,
+    default: DEFAULT_FORM_DATA.connectNulls,
+    description: t(
+      'Draw the line through missing values instead of leaving a gap',
+    ),
+    visibility: ({ controls }: ControlPanelsContainerProps) =>
+      !controls?.stack?.value || Boolean(controls?.forecastEnabled?.value),
   },
 };
 
@@ -476,6 +601,36 @@ export const forceMaxInterval = {
   },
 };
 
+export const xAxisMinInterval = {
+  name: 'x_axis_min_interval',
+  config: {
+    type: 'TextControl',
+    label: t('X Axis Minimum Interval'),
+    renderTrigger: true,
+    isFloat: true,
+    default: null,
+    description: t(
+      'Minimum gap between two axis ticks. Only applies to numeric and time ' +
+        'axes, where time is expressed in milliseconds. Leave empty for automatic.',
+    ),
+  },
+};
+
+export const yAxisMinInterval = {
+  name: 'y_axis_min_interval',
+  config: {
+    type: 'TextControl',
+    label: t('Y Axis Minimum Interval'),
+    renderTrigger: true,
+    isFloat: true,
+    default: null,
+    description: t(
+      'Minimum gap between two axis ticks. Useful to avoid fractional ticks ' +
+        'on integer metrics. Leave empty for automatic.',
+    ),
+  },
+};
+
 export const seriesOrderSection: ControlSetRow[] = [
   [<ControlSubSectionHeader>{t('Series Order')}</ControlSubSectionHeader>],
   [sortSeriesType],
@@ -494,6 +649,40 @@ export const truncateXAxis: ControlSetItem = {
     ),
   },
 };
+
+/**
+ * Opt-out from the Category axis that bar series get on a numeric x-axis.
+ * The default lives in transformProps (via `getAxisType`), not in stored
+ * control state, so it follows series-type changes and covers charts saved
+ * before this control existed. `hasBarSeries` tells whether the chart
+ * currently renders any bar series.
+ */
+export const createXAxisContinuousNumericControl = (
+  hasBarSeries: (controls: ControlPanelsContainerProps['controls']) => boolean,
+): ControlSetItem => ({
+  name: 'xAxisContinuousNumeric',
+  config: {
+    type: 'CheckboxControl',
+    label: t('Continuous numeric axis'),
+    default: DEFAULT_FORM_DATA.xAxisContinuousNumeric,
+    renderTrigger: true,
+    description: t(
+      'Bar series on a numeric x-axis use a categorical axis by default, so bars do not overflow and tick labels line up with the data. Enable to use a continuous numeric axis that preserves spacing for missing values.',
+    ),
+    visibility: ({ controls }: ControlPanelsContainerProps) =>
+      !controls?.xAxisForceCategorical?.value &&
+      // Stacked series always sit on a Category axis (see `getAxisType`), so
+      // the box could not change anything. On Mixed charts only Query A's
+      // `stack` feeds the x-axis type.
+      !controls?.stack?.value &&
+      hasBarSeries(controls) &&
+      checkColumnType(
+        getColumnLabel(controls?.x_axis?.value as QueryFormColumn),
+        controls?.datasource?.datasource,
+        [GenericDataType.Numeric],
+      ),
+  },
+});
 
 export const xAxisBounds: ControlSetItem = {
   name: 'xAxisBounds',
@@ -543,6 +732,17 @@ export const gridlines: ControlSetItem = {
     default: true,
     renderTrigger: true,
     description: t('Draw split lines for the main value axis ticks.'),
+  },
+};
+
+export const valueAxisLabels: ControlSetItem = {
+  name: 'valueAxisLabels',
+  config: {
+    type: 'CheckboxControl',
+    label: t('Value axis labels'),
+    default: true,
+    renderTrigger: true,
+    description: t('Show the numbers along the value axis.'),
   },
 };
 

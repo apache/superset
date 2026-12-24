@@ -32,13 +32,43 @@ import {
   RequestConfig,
   ParseMethod,
 } from './types';
-import { DEFAULT_FETCH_RETRY_OPTIONS, DEFAULT_APP_ROOT } from './constants';
+import {
+  CSRF_ERROR_TYPE,
+  DEFAULT_APP_ROOT,
+  DEFAULT_FETCH_RETRY_OPTIONS,
+  NO_FETCH_RETRY_OPTIONS,
+  HTTP_STATUS_BAD_REQUEST,
+  HTTP_STATUS_UNAUTHORIZED,
+} from './constants';
 
 const defaultUnauthorizedHandlerForPrefix = (appRoot: string) => () => {
   if (!window.location.pathname.startsWith(`${appRoot}/login`)) {
-    window.location.href = `${appRoot}/login?next=${window.location.href}`;
+    window.location.href = `${appRoot}/login?next=${encodeURIComponent(
+      window.location.href,
+    )}`;
   }
 };
+
+async function isCsrfError(rejection: unknown): Promise<boolean> {
+  const response = rejection as Response | undefined;
+  if (
+    response?.status !== HTTP_STATUS_BAD_REQUEST ||
+    typeof response.clone !== 'function'
+  ) {
+    return false;
+  }
+  try {
+    const body = await response.clone().json();
+    return (
+      body?.errors?.some(
+        (error: { error_type?: string }) =>
+          error?.error_type === CSRF_ERROR_TYPE,
+      ) === true
+    );
+  } catch {
+    return false;
+  }
+}
 
 export default class SupersetClientClass {
   credentials: Credentials;
@@ -46,6 +76,8 @@ export default class SupersetClientClass {
   csrfToken?: CsrfToken;
 
   csrfPromise?: CsrfPromise;
+
+  csrfRefreshPromise?: Promise<void>;
 
   guestToken?: string;
 
@@ -120,15 +152,40 @@ export default class SupersetClientClass {
     return this.fetchCSRFToken();
   }
 
+  /**
+   * Submit a hidden form via POST.
+   * @param endpointOrConfig - an endpoint (resolved against the app root), or
+   * an object with either an `endpoint` or an already absolute `url`, which
+   * is used as is.
+   * @param payload - form fields
+   * @param target - form target, defaults to a new tab
+   */
   async postForm(
-    endpoint: string,
+    endpointOrConfig: string | { endpoint?: string; url?: string },
     payload: Record<string, any>,
     target = '_blank',
   ) {
-    if (endpoint) {
+    const { endpoint, url } =
+      typeof endpointOrConfig === 'string'
+        ? { endpoint: endpointOrConfig, url: undefined }
+        : endpointOrConfig;
+    if (endpoint || url) {
+      const actionUrl = sanitizeUrl(this.getUrl({ endpoint, url }));
+      if (url) {
+        // The form carries the CSRF and guest tokens, so never post them to
+        // another origin.
+        const target = new URL(actionUrl, window.location.origin);
+        const allowedOrigins = [
+          window.location.origin,
+          `${this.protocol}//${this.host}`,
+        ];
+        if (!allowedOrigins.includes(target.origin)) {
+          throw new Error('postForm url must be same-origin');
+        }
+      }
       await this.ensureAuth();
       const hiddenForm = document.createElement('form');
-      hiddenForm.action = sanitizeUrl(this.getUrl({ endpoint }));
+      hiddenForm.action = actionUrl;
       hiddenForm.method = 'POST';
       hiddenForm.target = target;
       const payloadWithToken: Record<string, any> = {
@@ -157,6 +214,10 @@ export default class SupersetClientClass {
   /**
    * POST request that returns a blob for file downloads.
    * Unlike postForm, this uses AJAX so errors can be caught and handled.
+   *
+   * File downloads are never retried automatically: each attempt reruns the
+   * full export on the server, so a failed export would otherwise run several
+   * times before the user sees the error.
    * @param endpoint - API endpoint
    * @param payload - Request payload
    * @returns Promise resolving to Response with blob
@@ -171,6 +232,7 @@ export default class SupersetClientClass {
       postPayload: payload,
       parseMethod: 'raw',
       stringify: false,
+      fetchRetryOptions: NO_FETCH_RETRY_OPTIONS,
     });
   }
 
@@ -224,20 +286,52 @@ export default class SupersetClientClass {
     ...rest
   }: RequestConfig & { parseMethod?: T }) {
     await this.ensureAuth();
-    return callApiAndParseWithTimeout({
-      ...rest,
-      credentials: credentials ?? this.credentials,
-      mode: mode ?? this.mode,
-      url: this.getUrl({ endpoint, host, url }),
-      headers: { ...this.headers, ...headers },
-      timeout: timeout ?? this.timeout,
-      fetchRetryOptions: fetchRetryOptions ?? this.fetchRetryOptions,
-    }).catch(res => {
-      if (res?.status === 401 && !ignoreUnauthorized) {
+
+    const call = () =>
+      callApiAndParseWithTimeout({
+        ...rest,
+        credentials: credentials ?? this.credentials,
+        mode: mode ?? this.mode,
+        url: this.getUrl({ endpoint, host, url }),
+        headers: { ...this.headers, ...headers },
+        timeout: timeout ?? this.timeout,
+        fetchRetryOptions: fetchRetryOptions ?? this.fetchRetryOptions,
+      });
+
+    const handleUnauthorized = (res: { status?: number }) => {
+      if (res?.status === HTTP_STATUS_UNAUTHORIZED && !ignoreUnauthorized) {
         this.handleUnauthorized();
       }
       return Promise.reject(res);
+    };
+
+    return call().catch(async res => {
+      if (res?.status === HTTP_STATUS_UNAUTHORIZED) {
+        return handleUnauthorized(res);
+      }
+      if (!(await isCsrfError(res))) {
+        return Promise.reject(res);
+      }
+      try {
+        await this.refreshCSRFToken();
+      } catch {
+        return Promise.reject(res);
+      }
+      return call().catch(handleUnauthorized);
     });
+  }
+
+  async refreshCSRFToken(): Promise<void> {
+    this.csrfRefreshPromise ??= this.reAuthenticate()
+      .then(() => undefined)
+      .catch(error => {
+        this.csrfPromise = undefined;
+        throw error;
+      })
+      .finally(() => {
+        this.csrfRefreshPromise = undefined;
+      });
+    return this.csrfRefreshPromise;
   }
 
   async ensureAuth(): CsrfPromise {

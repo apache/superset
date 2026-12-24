@@ -21,11 +21,27 @@ import { logging } from '@apache-superset/core/utils';
 import getBootstrapData from 'src/utils/getBootstrapData';
 import { batch } from 'react-redux';
 import { store } from '../views/store';
-import { getDashboardPermalink as getDashboardPermalinkUtil } from '../utils/urlUtils';
+import {
+  DASHBOARD_GRID_CLASS,
+  FILTER_BAR_BOUNDED_CLASS,
+  FILTER_BAR_SCROLL_CLASS,
+} from 'src/dashboard/util/embeddedLayout';
+import {
+  getDashboardPermalink as getDashboardPermalinkUtil,
+  getUrlParam,
+} from '../utils/urlUtils';
 import { DashboardChartStates } from '../dashboard/types/chartState';
 import { hasStatefulCharts } from '../dashboard/util/chartStateConverter';
 import { getChartDataPayloads as getChartDataPayloadsUtil } from './utils';
+import {
+  DashboardLoadState,
+  LoadTrackerInput,
+  summarizeLoadState,
+} from './loadTracker';
 import { updateDataMask } from '../dataMask/actions';
+import { releaseFilterKeyPublish } from '../dashboard/util/sharedFilterStateHold';
+import { getNativeFilterLoadErrors } from '../dashboard/util/nativeFilterLoadErrors';
+import { URL_PARAMS } from '../constants';
 
 const bootstrapData = getBootstrapData();
 
@@ -40,16 +56,67 @@ type EmbeddedSupersetApi = {
   getActiveTabs: () => string[];
   getDataMask: () => DataMaskStateWithId;
   getChartStates: () => DashboardChartStates;
+  getDashboardLoadState: () => DashboardLoadState;
   getChartDataPayloads: (params?: {
     chartId?: number;
   }) => Promise<Record<string, JsonObject>>;
   setDataMask: ({ dataMask }: { dataMask: DataMaskStateWithId }) => void;
 };
 
-const getScrollSize = (): Size => ({
-  width: document.body.scrollWidth,
-  height: document.body.scrollHeight,
-});
+const isDashboardHydrated = () => Boolean(store?.getState()?.dashboardInfo?.id);
+
+// Hosts size the iframe from this value, so it has to describe the content and
+// not the frame the host already set. Lift the fill-the-frame constraints, read,
+// restore, all in one synchronous task. The styles are set inline so they win
+// the cascade outright: a rule that silently loses it turns this back into a
+// measurement of the frame.
+const getScrollSize = (): Size => {
+  const root = document.documentElement;
+  const { body } = document;
+  const app = document.getElementById('app');
+
+  // Before the grid is mounted only the chrome has height. Reporting that
+  // would let the host shrink the frame so far that charts never render.
+  const grid = document.querySelector(`#app .${DASHBOARD_GRID_CLASS}`);
+  if (!isDashboardHydrated() || !grid) {
+    return { width: body.scrollWidth, height: root.clientHeight };
+  }
+
+  // The bounded filter bar is capped to the frame as well, so the cap comes off
+  // too or a tall filter list reports as frame-high.
+  const bar = document.querySelector<HTMLElement>(
+    `.${FILTER_BAR_BOUNDED_CLASS}`,
+  );
+  const scroller = bar?.querySelector<HTMLElement>(
+    `.${FILTER_BAR_SCROLL_CLASS}`,
+  );
+  const filled = [root, body, ...(app ? [app] : [])];
+  const previous = {
+    heights: filled.map(el => [el.style.height, el.style.minHeight]),
+    barMaxHeight: bar?.style.maxHeight,
+    // Without the cap the list stops overflowing and the browser clamps this.
+    scrollTop: scroller?.scrollTop,
+  };
+
+  filled.forEach(el => {
+    el.style.height = 'auto';
+    el.style.minHeight = '0';
+  });
+  if (bar) bar.style.maxHeight = 'none';
+  try {
+    return { width: body.scrollWidth, height: body.scrollHeight };
+  } finally {
+    filled.forEach((el, i) => {
+      [el.style.height, el.style.minHeight] = previous.heights[i];
+    });
+    if (bar && previous.barMaxHeight !== undefined) {
+      bar.style.maxHeight = previous.barMaxHeight;
+    }
+    if (scroller && previous.scrollTop !== undefined) {
+      scroller.scrollTop = previous.scrollTop;
+    }
+  }
+};
 
 const getDashboardPermalink = async ({
   anchor,
@@ -87,8 +154,6 @@ const getActiveTabs = () => store?.getState()?.dashboardState?.activeTabs || [];
 
 const getDataMask = () => store?.getState()?.dataMask || {};
 
-const isDashboardHydrated = () => Boolean(store?.getState()?.dashboardInfo?.id);
-
 const applyDataMask = (dataMask: DataMaskStateWithId) => {
   // The dashboard's own data mask holds an entry for every native filter and
   // every cross-filter-capable chart, so it doubles as the set of filter ids
@@ -108,6 +173,7 @@ const applyDataMask = (dataMask: DataMaskStateWithId) => {
     );
   }
 
+  releaseFilterKeyPublish();
   batch(() => {
     applicable.forEach(([filterId, mask]) => {
       store?.dispatch(updateDataMask(filterId, mask));
@@ -142,6 +208,58 @@ const setDataMask = ({ dataMask }: { dataMask: DataMaskStateWithId }) => {
 const getChartStates = () =>
   store?.getState()?.dashboardState?.chartStates || {};
 
+// The dashboard failing to load (e.g. a 403 for the guest token) is kept
+// out of the store, so it is remembered here for the load tracker. Setting
+// it dispatches nothing, so listeners are told directly.
+let dashboardLoadFailed = false;
+const loadFailedListeners = new Set<() => void>();
+
+/**
+ * Records that the dashboard failed to load and tells
+ * `subscribeDashboardLoadFailed` listeners. Only the first call notifies.
+ */
+export const markDashboardLoadFailed = () => {
+  if (dashboardLoadFailed) return;
+  dashboardLoadFailed = true;
+  loadFailedListeners.forEach(listener => listener());
+};
+
+/**
+ * Clears the failure, for a load that is retried (e.g. a new guest token
+ * after authentication failed) and tells the listeners.
+ */
+export const clearDashboardLoadFailed = () => {
+  if (!dashboardLoadFailed) return;
+  dashboardLoadFailed = false;
+  loadFailedListeners.forEach(listener => listener());
+};
+
+/** Calls `listener` when the dashboard fails to load. Returns unsubscribe. */
+export const subscribeDashboardLoadFailed = (listener: () => void) => {
+  loadFailedListeners.add(listener);
+  return () => {
+    loadFailedListeners.delete(listener);
+  };
+};
+
+/**
+ * The store state plus what the load tracker needs from outside the store:
+ * the dashboard failure flag, whether the filter bar is turned off (the same
+ * `show_filters` check that decides whether the dashboard mounts it) and the
+ * native filters whose query failed.
+ */
+export const getLoadTrackerInput = (): LoadTrackerInput => ({
+  ...store.getState(),
+  dashboardLoadFailed,
+  filterBarHidden: getUrlParam(URL_PARAMS.showFilters) === false,
+  failedNativeFilterIds: getNativeFilterLoadErrors(),
+});
+
+// Works whether or not the emitLoadEvents setting is on, so hosts can also
+// call it to check that this Superset version supports load events.
+const getDashboardLoadState = (): DashboardLoadState =>
+  summarizeLoadState(getLoadTrackerInput());
+
 const getChartDataPayloads = async (params?: {
   chartId?: number;
 }): Promise<Record<string, JsonObject>> => {
@@ -157,6 +275,7 @@ export const embeddedApi: EmbeddedSupersetApi = {
   getActiveTabs,
   getDataMask,
   getChartStates,
+  getDashboardLoadState,
   getChartDataPayloads,
   setDataMask,
 };

@@ -17,16 +17,22 @@
 
 """Unit tests for the shared name-based tabular query core."""
 
-from unittest.mock import MagicMock
+from types import SimpleNamespace
+from unittest.mock import MagicMock, patch
 
 import pytest
+from flask import current_app
 
+from superset.common.query_object import QueryObject
 from superset.common.tabular_query import (
     build_query_dict,
+    execute_tabular_query,
     TabularQueryValidationError,
     validate_names,
     validate_query_names,
 )
+from superset.constants import NO_TIME_RANGE
+from superset.jinja_context import ExtraCache
 from superset.superset_typing import AdhocColumn, AdhocMetric
 
 
@@ -38,7 +44,12 @@ def _column(name: str, is_dttm: bool = False) -> MagicMock:
 
 
 def test_build_query_dict_synthesizes_temporal_filter() -> None:
-    """A time_range becomes a TEMPORAL_RANGE clause on the resolved column."""
+    """A time_range becomes a TEMPORAL_RANGE clause on the resolved column.
+
+    QueryObject.time_range is intentionally omitted so relative ranges keep
+    from_dttm/to_dttm in the cache key; Jinja reads the range via
+    execute_tabular_query's explicit overlay.
+    """
     query_dict = build_query_dict(
         time_column="ds",
         metrics=["count"],
@@ -47,6 +58,7 @@ def test_build_query_dict_synthesizes_temporal_filter() -> None:
     )
 
     assert query_dict["granularity"] == "ds"
+    assert "time_range" not in query_dict
     assert {
         "col": "ds",
         "op": "TEMPORAL_RANGE",
@@ -60,6 +72,7 @@ def test_build_query_dict_time_range_without_column_adds_no_filter() -> None:
 
     assert query_dict["filters"] == []
     assert "granularity" not in query_dict
+    assert "time_range" not in query_dict
 
 
 def test_build_query_dict_time_grain_emits_base_axis_column() -> None:
@@ -184,6 +197,21 @@ def test_validate_query_names_reports_unknown_names() -> None:
     assert "Unknown dimension: 'regionn'" in joined
     assert "Unknown filter column: 'bogus_col'" in joined
     assert "Unknown order_by: 'bogus_order'" in joined
+
+
+def test_validate_query_names_says_a_metric_is_not_a_filter_column() -> None:
+    """A metric named as a filter column is known, so it isn't called unknown."""
+    errors: list[str] = validate_query_names(
+        {"revenue"},
+        {"region"},
+        filters=[{"col": "revenue"}, {"col": "bogus_col"}, {"col": "region"}],
+    )
+
+    assert errors == [
+        "Filter column 'revenue' is a metric; filters apply only to columns and "
+        "dimensions. Select a column or dimension, or remove the filter.",
+        "Unknown filter column: 'bogus_col'",
+    ]
 
 
 def test_validate_query_names_accepts_valid_names() -> None:
@@ -424,3 +452,219 @@ def test_one_sided_bound_uses_a_space_separator() -> None:
     )["filters"]
 
     assert "T" not in clause["val"]
+
+
+def _resolved_get_table_query_object(time_range: str) -> QueryObject:
+    """Model the semantic-view get_table query object at cache-key time.
+
+    ``build_query_dict`` (the get_table builder) expresses the range only as a
+    ``TEMPORAL_RANGE`` filter — it never sets ``time_range`` — and
+    ``QueryContextFactory`` then resolves that filter to ``from_dttm``/
+    ``to_dttm`` and ``_apply_granularity`` drops the granularity-column filter
+    before the cache key is taken. This reproduces that resolved state: no
+    ``time_range`` attribute, temporal filter removed, bounds resolved.
+    """
+    from superset.common.utils.time_range_utils import get_since_until_from_time_range
+
+    query_dict = build_query_dict(
+        time_column="metric_time",
+        metrics=["revenue"],
+        dimensions=["metric_time"],
+        filters=[{"col": "product__product_name", "op": "==", "val": "mel-bun"}],
+        time_range=time_range,
+        rewrite_one_sided_time_range=True,  # the view path
+    )
+    # get_table never sets QueryObject.time_range; the range rides on a filter.
+    assert "time_range" not in query_dict
+    assert {
+        "col": "metric_time",
+        "op": "TEMPORAL_RANGE",
+        "val": time_range,
+    } in query_dict["filters"]
+
+    from_dttm, to_dttm = get_since_until_from_time_range(time_range=time_range)
+    non_temporal = [
+        flt for flt in query_dict["filters"] if flt["op"] != "TEMPORAL_RANGE"
+    ]
+    return QueryObject(
+        columns=query_dict["columns"],
+        metrics=query_dict["metrics"],
+        filters=non_temporal,
+        granularity="metric_time",
+        from_dttm=from_dttm,
+        to_dttm=to_dttm,
+    )
+
+
+def test_get_table_cache_key_distinguishes_time_ranges() -> None:
+    """Two semantic-view get_table calls with the same filters but
+    different time ranges must not share a cache entry.
+
+    Regression for the collision fixed on master by #43914 (412ab43712): the
+    range reaches the query object only as resolved ``from_dttm``/``to_dttm``
+    (no ``time_range`` attribute, temporal filter removed), so those bounds are
+    the only thing distinguishing one range's key from another's.
+    """
+    first = _resolved_get_table_query_object("2024-01-01 : 2024-06-01")
+    second = _resolved_get_table_query_object("2024-07-01 : 2024-12-01")
+
+    assert first.cache_key() != second.cache_key()
+
+
+def test_get_table_cache_key_collides_when_bounds_dropped() -> None:
+    """Control: revert #43914's condition (drop the resolved bounds from the
+    key) and the two ranges collapse to one cache entry — the original bug.
+
+    With ``time_range`` unset and the temporal filter already removed, nulling
+    ``from_dttm``/``to_dttm`` (what cache_key did before #43914) leaves the two
+    otherwise-identical requests indistinguishable.
+    """
+    first = _resolved_get_table_query_object("2024-01-01 : 2024-06-01")
+    second = _resolved_get_table_query_object("2024-07-01 : 2024-12-01")
+    first.from_dttm = first.to_dttm = None
+    second.from_dttm = second.to_dttm = None
+
+    assert first.cache_key() == second.cache_key()
+
+
+def _factory_dataset(*column_names: str) -> SimpleNamespace:
+    return SimpleNamespace(
+        columns=[
+            SimpleNamespace(column_name=name, is_dttm=name != "region")
+            for name in column_names
+        ],
+        main_dttm_col=next((name for name in column_names if name != "region"), None),
+    )
+
+
+def test_execute_tabular_query_overlays_temporal_range_after_apply_granularity() -> (
+    None
+):
+    """The raw pre-factory dict still has TEMPORAL_RANGE after the factory strips it."""
+    from flask import g
+
+    from superset.commands.chart.data.get_data_command import ChartDataCommand
+    from superset.common.query_context_factory import QueryContextFactory
+
+    query_dict = {
+        "filters": [
+            {"col": "region", "op": "IN", "val": ["North"]},
+            {"col": "order_date", "op": "TEMPORAL_RANGE", "val": "Last week"},
+        ],
+        "columns": ["region"],
+        "metrics": ["count"],
+        "granularity": "order_date",
+    }
+    observed: dict[str, bool] = {}
+
+    def run_query(*_args: object, **_kwargs: object) -> dict[str, object]:
+        processed_filters = g.form_data["queries"][0]["filters"] or []
+        assert all(
+            (flt.get("op") if isinstance(flt, dict) else None) != "TEMPORAL_RANGE"
+            for flt in processed_filters
+        )
+        assert ExtraCache().get_time_filter().time_range == "Last week"
+        assert ExtraCache().get_time_filter("order_date").time_range == "Last week"
+        observed["ran"] = True
+        return {"queries": [{"data": []}]}
+
+    with (
+        current_app.test_request_context(),
+        patch.object(
+            QueryContextFactory,
+            "_convert_to_model",
+            return_value=_factory_dataset("region", "order_date"),
+        ),
+        patch.object(ChartDataCommand, "validate"),
+        patch.object(ChartDataCommand, "run", side_effect=run_query),
+    ):
+        execute_tabular_query(7, "table", query_dict)
+
+    assert observed["ran"] is True
+
+
+@pytest.mark.parametrize(
+    ("time_range", "expect_since", "expect_until"),
+    [
+        ("1966-01-01 : ", True, False),
+        (" : 1966-01-01", False, True),
+    ],
+)
+def test_execute_tabular_query_overlays_one_sided_semantic_view_range(
+    time_range: str,
+    expect_since: bool,
+    expect_until: bool,
+) -> None:
+    """One-sided rewrites emit no TEMPORAL_RANGE; the original string is overlaid."""
+    from superset.commands.chart.data.get_data_command import ChartDataCommand
+    from superset.common.query_context_factory import QueryContextFactory
+    from superset.common.utils.time_range_utils import get_since_until_from_time_range
+
+    query_dict = build_query_dict(
+        time_column="ds",
+        metrics=["count"],
+        time_range=time_range,
+        rewrite_one_sided_time_range=True,
+    )
+    assert "time_range" not in query_dict
+    assert all(flt["op"] != "TEMPORAL_RANGE" for flt in query_dict["filters"])
+    observed: dict[str, bool] = {}
+
+    def run_query(*_args: object, **_kwargs: object) -> dict[str, object]:
+        resolved = ExtraCache().get_time_filter().time_range
+        assert resolved != NO_TIME_RANGE
+        since, until = get_since_until_from_time_range(resolved)
+        assert (since is not None) is expect_since
+        assert (until is not None) is expect_until
+        bound = since or until
+        assert bound is not None
+        assert (bound.year, bound.month, bound.day) == (1966, 1, 1)
+        assert ExtraCache().get_time_filter("ds").time_range == resolved
+        observed["ran"] = True
+        return {"queries": [{"data": []}]}
+
+    with (
+        current_app.test_request_context(),
+        patch.object(
+            QueryContextFactory,
+            "_convert_to_model",
+            return_value=_factory_dataset("ds"),
+        ),
+        patch.object(ChartDataCommand, "validate"),
+        patch.object(ChartDataCommand, "run", side_effect=run_query),
+    ):
+        execute_tabular_query(7, "table", query_dict, time_range=time_range)
+
+    assert observed["ran"] is True
+
+
+def test_execute_tabular_query_does_not_treat_granularity_comparison_as_range() -> None:
+    """time_column without time_range must not turn a comparison filter into a range."""
+    from superset.commands.chart.data.get_data_command import ChartDataCommand
+    from superset.common.query_context_factory import QueryContextFactory
+
+    query_dict = build_query_dict(
+        time_column="ds",
+        metrics=["count"],
+        filters=[{"col": "ds", "op": ">=", "val": "Q1"}],
+    )
+    observed: dict[str, bool] = {}
+
+    def run_query(*_args: object, **_kwargs: object) -> dict[str, object]:
+        assert ExtraCache().get_time_filter().time_range == NO_TIME_RANGE
+        observed["ran"] = True
+        return {"queries": [{"data": []}]}
+
+    with (
+        current_app.test_request_context(),
+        patch.object(
+            QueryContextFactory,
+            "_convert_to_model",
+            return_value=_factory_dataset("ds"),
+        ),
+        patch.object(ChartDataCommand, "validate"),
+        patch.object(ChartDataCommand, "run", side_effect=run_query),
+    ):
+        execute_tabular_query(7, "table", query_dict)
+
+    assert observed["ran"] is True

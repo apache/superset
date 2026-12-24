@@ -50,6 +50,7 @@ import {
 import { areObjectsEqual } from '../../reduxUtils';
 
 import getLocationHash from '../util/getLocationHash';
+import getDirectPathToComponent from '../util/getDirectPathToComponent';
 import isDashboardEmpty from '../util/isDashboardEmpty';
 import type {
   AppliedCrossFilterType,
@@ -72,6 +73,7 @@ interface DashboardActions {
   clearDataMaskState: () => void;
   clearAllChartStates: () => void;
   setDatasources: (datasources: unknown) => void;
+  setDirectPathToChild: (path: string[]) => void;
 }
 
 export interface DashboardProps {
@@ -136,6 +138,7 @@ function Dashboard({
   });
   const prevLayoutRef = useRef<DashboardLayout>(layout);
   const prevDashboardIdRef = useRef<number>(dashboardId);
+  const layoutRef = useRef<DashboardLayout>(layout);
 
   const refreshCharts = useCallback(
     (ids: (string | number)[]): void => {
@@ -283,6 +286,7 @@ function Dashboard({
   useEffect(() => {
     onVisibilityChangeRef.current = onVisibilityChange;
     actionsRef.current = actions;
+    layoutRef.current = layout;
   });
 
   // componentDidMount equivalent
@@ -312,9 +316,23 @@ function Dashboard({
     const handleVisibilityChange = () => onVisibilityChangeRef.current();
     document.addEventListener('visibilitychange', handleVisibilityChange);
 
+    // A link to #<tab or component id> opens that tab while the dashboard is
+    // already showing (for example from a Markdown chart), not only on load.
+    const handleHashChange = () => {
+      const path = getDirectPathToComponent(
+        layoutRef.current,
+        getLocationHash(),
+      );
+      if (path) {
+        actionsRef.current.setDirectPathToChild(path);
+      }
+    };
+    window.addEventListener('hashchange', handleHashChange);
+
     // componentWillUnmount equivalent
     return () => {
       document.removeEventListener('visibilitychange', handleVisibilityChange);
+      window.removeEventListener('hashchange', handleHashChange);
       onBeforeUnload(false); // Remove beforeunload listener on unmount
       actionsRef.current.clearDataMaskState();
       actionsRef.current.clearAllChartStates();

@@ -25,6 +25,7 @@ import {
   SupersetError,
   isFeatureEnabled,
   FeatureFlag,
+  DatasourceType,
 } from '@superset-ui/core';
 import { Alert } from '@apache-superset/core/components';
 import { styled, useTheme, css } from '@apache-superset/core/theme';
@@ -40,8 +41,15 @@ import {
 import withToasts from 'src/components/MessageToasts/withToasts';
 import { ErrorMessageWithStackTrace } from 'src/components';
 import type { DatasetObject } from 'src/features/datasets/types';
+import TimeRangeLimitsSection from 'src/components/TimeRangeLimits/TimeRangeLimitsSection';
+import useTimeRangeLimits from 'src/components/TimeRangeLimits/useTimeRangeLimits';
+import {
+  fieldErrorsOf,
+  splitExtra,
+} from 'src/components/TimeRangeLimits/policyDraft';
 import { withCertificationFields } from '../utils';
 import { mapSubjectValuesToIds } from 'src/features/subjects/SubjectPicker';
+import { announceIfDeferred } from 'src/core/deferredWrites';
 import type { DatasourceModalProps } from '../types';
 import { setDatasetCertification } from '../components/DatasourceEditor/datasetCertification';
 
@@ -50,6 +58,8 @@ const DatasourceEditor = AsyncEsmComponent(
 );
 
 const MODAL_HEIGHT_VH = 90;
+const MODAL_WIDTH_VW = 90;
+const MODAL_MAX_WIDTH = 1600;
 const TOP_MARGIN_VH = (100 - MODAL_HEIGHT_VH) / 2;
 
 const StyledDatasourceModal = styled(Modal)`
@@ -57,15 +67,20 @@ const StyledDatasourceModal = styled(Modal)`
   padding-bottom: 0;
 
   && .ant-modal-container {
+    display: flex;
+    flex-direction: column;
+    height: 100%;
     max-height: ${MODAL_HEIGHT_VH}vh;
     margin-top: 0;
     margin-bottom: 0;
-    min-height: 500px;
-    min-width: 500px;
+    min-height: min(500px, ${MODAL_HEIGHT_VH}vh);
+    min-width: min(500px, ${MODAL_WIDTH_VW}vw);
   }
 
   && .ant-modal-body {
     flex: 1 1 auto;
+    min-height: 0;
+    overflow: auto;
     display: flex;
     flex-direction: column;
   }
@@ -74,6 +89,37 @@ const StyledDatasourceModal = styled(Modal)`
     margin-top: -${({ theme }) => theme.sizeUnit * 4}px;
   }
 `;
+
+function splitForLimits<T extends { extra?: string }>(
+  source: T,
+  enabled: boolean,
+): { source: T; keyAsRead: unknown } {
+  if (!enabled) {
+    return { source, keyAsRead: undefined };
+  }
+  const { extra, keyAsRead } = splitExtra(source.extra);
+  return {
+    source: extra === source.extra ? source : { ...source, extra },
+    keyAsRead,
+  };
+}
+
+function certifiedExtra(
+  datasource: Pick<
+    DatasetObject,
+    | 'extra'
+    | 'dataset_certification_changed'
+    | 'certified_by'
+    | 'certification_details'
+  >,
+): string | undefined {
+  return datasource.dataset_certification_changed
+    ? setDatasetCertification(datasource.extra, {
+        certified_by: datasource.certified_by,
+        certification_details: datasource.certification_details,
+      })
+    : datasource.extra;
+}
 
 export function buildExtraJsonObject(
   item: DatasetObject['metrics'][0] | DatasetObject['columns'][0],
@@ -100,11 +146,17 @@ const DatasourceModal: FunctionComponent<DatasourceModalProps> = ({
   show,
 }) => {
   const theme = useTheme();
-  const [currentDatasource, setCurrentDatasource] = useState(datasource);
+  const isSqla =
+    datasource.type === DatasourceType.Table ||
+    (datasource as { datasource_type?: string }).datasource_type === 'table';
+  const limitsOn = isFeatureEnabled(FeatureFlag.TimeRangeLimits) && isSqla;
+  const [opened] = useState(() => splitForLimits(datasource, limitsOn));
+  const [keyAsRead, setKeyAsRead] = useState<unknown>(opened.keyAsRead);
+  const [currentDatasource, setCurrentDatasource] = useState(opened.source);
   // SQL of the server snapshot the form started from. The caller's, unless
   // this modal read the dataset itself — then "did the SQL change?" has to be
   // asked against the snapshot the payload is actually built from.
-  const [seededSql, setSeededSql] = useState<string | undefined>();
+  const [seededSql, setSeededSql] = useState<string | null | undefined>();
   const [versionEtag, setVersionEtag] = useState(etag);
   const [syncColumns, setSyncColumns] = useState(false);
   const currencies = useSelector<
@@ -118,6 +170,7 @@ const DatasourceModal: FunctionComponent<DatasourceModalProps> = ({
   const [errors, setErrors] = useState<any[]>([]);
   const [isSaving, setIsSaving] = useState(false);
   const [isEditing, setIsEditing] = useState<boolean>(false);
+  const [hasPendingSync, setHasPendingSync] = useState(false);
   const [modal, contextHolder] = Modal.useModal();
   const [confirmModalOpen, setConfirmModalOpen] = useState(false);
   const [isLoadingDatasource, setIsLoadingDatasource] = useState(false);
@@ -146,8 +199,10 @@ const DatasourceModal: FunctionComponent<DatasourceModalProps> = ({
           ...json.result,
           columns: withCertificationFields(json.result.columns),
         };
+        const split = splitForLimits(seeded, limitsOn);
         setSeededSql(seeded.sql);
-        setCurrentDatasource(seeded);
+        setKeyAsRead(split.keyAsRead);
+        setCurrentDatasource(split.source);
         setVersionEtag(response.headers.get('ETag') ?? undefined);
       })
       .catch(() => {
@@ -164,9 +219,37 @@ const DatasourceModal: FunctionComponent<DatasourceModalProps> = ({
       cancelled = true;
     };
   }, [datasource.id, etag, show]);
-  const baselineSql = seededSql ?? datasource.sql;
+  // A fresh read wins even when its SQL is `null` (a physical dataset).
+  const baselineSql = seededSql === undefined ? datasource.sql : seededSql;
+  // The API reports a physical dataset's SQL as `null`, the editor as `''`.
+  const sqlChanged = (baselineSql ?? '') !== (currentDatasource.sql ?? '');
 
-  const buildPayload = (datasource: Record<string, any>) => {
+  const noTimeColumn = !(
+    currentDatasource.columns?.some(column => column.is_dttm) ||
+    currentDatasource.main_dttm_col
+  );
+  const limits = useTimeRangeLimits({
+    level: 'dataset',
+    id: currentDatasource.id,
+    show,
+    isSqla,
+    keyAsRead,
+    noTimeColumn,
+  });
+  const extraCheck = limits.loading
+    ? undefined
+    : limits.extraFor(certifiedExtra(currentDatasource));
+  const saveErrors = [
+    ...errors,
+    ...new Set([
+      ...limits.validationErrors(),
+      ...(extraCheck && !extraCheck.ok && extraCheck.error
+        ? [extraCheck.error]
+        : []),
+    ]),
+  ];
+
+  const buildPayload = (datasource: Record<string, any>, extra?: string) => {
     const payload: Record<string, any> = {
       table_name: datasource.table_name,
       database_id: datasource.database?.id,
@@ -179,22 +262,19 @@ const DatasourceModal: FunctionComponent<DatasourceModalProps> = ({
         datasource.schema ??
         null,
       description: datasource.description,
-      main_dttm_col: datasource.main_dttm_col,
+      main_dttm_col: datasource.main_dttm_col ?? null,
       currency_code_column: datasource.currency_code_column ?? null,
       normalize_columns: datasource.normalize_columns,
       always_filter_main_dttm: datasource.always_filter_main_dttm,
+      partition_column: datasource.partition_column ?? null,
+      partition_mapped_column: datasource.partition_mapped_column ?? null,
       offset: datasource.offset,
       default_endpoint: datasource.default_endpoint,
       cache_timeout:
         datasource.cache_timeout === '' ? null : datasource.cache_timeout,
       is_sqllab_view: datasource.is_sqllab_view,
       template_params: datasource.template_params,
-      extra: datasource.dataset_certification_changed
-        ? setDatasetCertification(datasource.extra, {
-            certified_by: datasource.certified_by,
-            certification_details: datasource.certification_details,
-          })
-        : datasource.extra,
+      extra,
       is_managed_externally: datasource.is_managed_externally,
       external_url: datasource.external_url,
       metrics: datasource?.metrics?.map(
@@ -231,6 +311,10 @@ const DatasourceModal: FunctionComponent<DatasourceModalProps> = ({
           is_active: column.is_active,
           is_dttm: column.is_dttm,
           python_date_format: column.python_date_format || null,
+          partition_value_transform: column.partition_value_transform || null,
+          partition_transform_is_monotonic: Boolean(
+            column.partition_transform_is_monotonic,
+          ),
           uuid: column.uuid,
           extra: buildExtraJsonObject(column),
         }),
@@ -251,14 +335,25 @@ const DatasourceModal: FunctionComponent<DatasourceModalProps> = ({
     return payload;
   };
   const onConfirmSave = async () => {
+    const extra = limits.extraFor(certifiedExtra(currentDatasource));
+    if (!extra.ok) {
+      return;
+    }
     // Pull out extra fields into the extra object
     setIsSaving(true);
     try {
-      await SupersetClient.put({
-        endpoint: `/api/v1/dataset/${currentDatasource.id}?override_columns=${syncColumns}`,
-        jsonPayload: buildPayload(currentDatasource),
+      const saved = await SupersetClient.put({
+        endpoint: `/api/v1/dataset/${currentDatasource.id}?override_columns=${sqlChanged && syncColumns}`,
+        jsonPayload: buildPayload(currentDatasource, extra.extra),
         ...(versionEtag ? { headers: { 'If-Match': versionEtag } } : {}),
       });
+
+      // Held. Re-reading would hand the editor the live dataset, silently
+      // replacing what the author just wrote with what they changed it from.
+      if (announceIfDeferred(saved, addSuccessToast)) {
+        onHide();
+        return;
+      }
 
       const { json, response } = await SupersetClient.get({
         endpoint: `/api/v1/dataset/${currentDatasource?.id}`,
@@ -293,10 +388,27 @@ const DatasourceModal: FunctionComponent<DatasourceModalProps> = ({
       let errorText: string | undefined;
       // sip-40 error response
       if (error?.errors?.length) {
-        errorResponse = error.errors[0];
+        [errorResponse] = error.errors;
       } else if (typeof error.error === 'string') {
         // backward compatible with old error messages
         errorText = error.error;
+      }
+      if (limits.enabled) {
+        const status = (response as Response | undefined)?.status;
+        const fields =
+          status === 400 || status === 422
+            ? fieldErrorsOf(error.message, 'extra.time_range_limits.')
+            : {};
+        if (Object.keys(fields).length) {
+          limits.setServerErrors(fields);
+        } else if (
+          status !== 400 &&
+          status !== 422 &&
+          limits.changed &&
+          !noTimeColumn
+        ) {
+          limits.setSaveFailed(true);
+        }
       }
       modal.error({
         title: t('Error saving dataset'),
@@ -339,7 +451,7 @@ const DatasourceModal: FunctionComponent<DatasourceModalProps> = ({
                 here may affect other charts
                 in undesirable ways.`)}
         />
-        {baselineSql !== currentDatasource.sql && (
+        {sqlChanged && (
           <div
             css={theme => ({
               marginBottom: theme.marginMD,
@@ -373,14 +485,14 @@ const DatasourceModal: FunctionComponent<DatasourceModalProps> = ({
         {t('Are you sure you want to save and apply changes?')}
       </div>
     ),
-    [currentDatasource.sql, baselineSql, syncColumns],
+    [sqlChanged, syncColumns],
   );
 
   useEffect(() => {
-    if (baselineSql !== currentDatasource.sql) {
+    if (sqlChanged) {
       setSyncColumns(true);
     }
-  }, [baselineSql, currentDatasource.sql]);
+  }, [sqlChanged]);
 
   const onClickSave = () => {
     setConfirmModalOpen(true);
@@ -400,6 +512,8 @@ const DatasourceModal: FunctionComponent<DatasourceModalProps> = ({
     <StyledDatasourceModal
       show={show}
       onHide={onHide}
+      width={`${MODAL_WIDTH_VW}vw`}
+      maxWidth={`${MODAL_MAX_WIDTH}px`}
       title={
         <span>
           <Icons.EditOutlined
@@ -432,17 +546,24 @@ const DatasourceModal: FunctionComponent<DatasourceModalProps> = ({
             disabled={
               isSaving ||
               isLoadingDatasource ||
-              errors.length > 0 ||
-              currentDatasource.is_managed_externally
+              limits.loading ||
+              limits.saveWaiting ||
+              saveErrors.length > 0 ||
+              currentDatasource.is_managed_externally ||
+              hasPendingSync
             }
             tooltip={
               currentDatasource.is_managed_externally
                 ? t(
                     "This dataset is managed externally, and can't be edited in Superset",
                   )
-                : errors.length > 0
-                  ? errors.join('\n')
-                  : ''
+                : saveErrors.length > 0
+                  ? saveErrors.join('\n')
+                  : hasPendingSync
+                    ? t(
+                        'Apply or Discard the changes from "Sync columns from source" first.',
+                      )
+                    : ''
             }
           >
             {t('Save')}
@@ -452,7 +573,11 @@ const DatasourceModal: FunctionComponent<DatasourceModalProps> = ({
       responsive
       resizable
       resizableConfig={{
-        defaultSize: { width: 'auto', height: `${MODAL_HEIGHT_VH}vh` },
+        defaultSize: {
+          width: `${MODAL_WIDTH_VW}vw`,
+          height: `${MODAL_HEIGHT_VH}vh`,
+        },
+        maxWidth: `${MODAL_MAX_WIDTH}px`,
         maxHeight: `${MODAL_HEIGHT_VH}vh`,
       }}
       draggable
@@ -466,7 +591,38 @@ const DatasourceModal: FunctionComponent<DatasourceModalProps> = ({
           datasource={currentDatasource}
           onChange={onDatasourceChange}
           setIsEditing={setIsEditing}
+          onPendingSyncChange={setHasPendingSync}
           currencies={currencies}
+          timeRangeLimits={
+            limits.enabled && (
+              <TimeRangeLimitsSection
+                level="dataset"
+                global={limits.global}
+                globalLabels={limits.globalLabels}
+                value={limits.value}
+                stored={limits.stored}
+                needsReview={limits.needsReview}
+                eligibleTimeGrains={limits.eligibleTimeGrains}
+                allowedTimeGrains={limits.allowedTimeGrains}
+                timeGrainLabels={limits.timeGrainLabels}
+                errors={limits.errors}
+                state={limits.state}
+                pending={limits.pending}
+                checking={limits.checking}
+                failure={limits.failure}
+                saveFailed={limits.saveFailed}
+                removing={limits.removing}
+                showApplyNote={false}
+                noTimeColumn={noTimeColumn}
+                onChange={limits.onChange}
+                onRetry={limits.retry}
+                onRetrySave={onClickSave}
+                onRemove={limits.remove}
+                saveCheck={limits.saveCheck}
+                onRetryCheck={limits.retryCheck}
+              />
+            )
+          }
         />
       )}
       {contextHolder}

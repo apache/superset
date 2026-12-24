@@ -16,8 +16,8 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import { useCallback, useMemo } from 'react';
-import { isEqual, sortBy } from 'lodash-es';
+import { useCallback, useMemo, useRef, useState } from 'react';
+import { isEqual, sortBy, uniq } from 'lodash-es';
 import { t } from '@apache-superset/core/translation';
 import {
   Filter,
@@ -76,9 +76,12 @@ export interface ModalSaveLogicParams {
   onSave: (changes: SaveChangesType) => Promise<void>;
   canBeUsedAsDependency: (filterId: string) => boolean;
   resetForm: (isSaving?: boolean) => void;
+  timeRangeLimitsLoading?: boolean;
+  timeRangeDefaultsCheck?: Promise<Record<string, string | undefined>>;
 }
 
 export interface ModalSaveLogic {
+  isSaving: boolean;
   handleSave: () => Promise<void>;
   handleErroredItems: () => void;
   getItemTitle: (id: string) => string;
@@ -103,6 +106,8 @@ export function useModalSaveLogic({
   onSave,
   canBeUsedAsDependency,
   resetForm,
+  timeRangeLimitsLoading = false,
+  timeRangeDefaultsCheck,
 }: ModalSaveLogicParams): ModalSaveLogic {
   const dispatch = useDispatch();
 
@@ -225,7 +230,24 @@ export function useModalSaveLogic({
     }
   }, [form, filterState, customizationState, chartCustomizationIds, filterIds]);
 
-  const handleSave = useCallback(async () => {
+  const saveChanges = useCallback(async () => {
+    if (timeRangeDefaultsCheck) {
+      const messages = await timeRangeDefaultsCheck;
+      const blocked = Object.keys(messages).filter(
+        id =>
+          messages[id] &&
+          !filterState.renderedIds.includes(id) &&
+          !filterState.removedItems[id],
+      );
+      if (blocked.length) {
+        filterState.setErroredIds(
+          uniq([...filterState.erroredIds, ...blocked]),
+        );
+        setActiveItem(blocked[0]);
+        return;
+      }
+    }
+
     const values: NativeFiltersForm | null = await validateForm(
       form,
       currentItemId,
@@ -341,7 +363,13 @@ export function useModalSaveLogic({
       }
 
       if (saveChanges.filterChanges || saveChanges.customizationChanges) {
-        await onSave(saveChanges);
+        try {
+          await onSave(saveChanges);
+        } catch (error) {
+          // The save reported its own error. Leave the pending changes and the
+          // unsaved items in place so the modal still holds the user's work.
+          return;
+        }
         resetForm(true);
       }
     } else {
@@ -364,7 +392,23 @@ export function useModalSaveLogic({
     setActiveItem,
     configFormRef,
     resetForm,
+    timeRangeDefaultsCheck,
+    filterState,
   ]);
+
+  const [isSaving, setIsSaving] = useState(false);
+  const savingRef = useRef(false);
+  const handleSave = useCallback(async () => {
+    if (savingRef.current) return;
+    savingRef.current = true;
+    setIsSaving(true);
+    try {
+      await saveChanges();
+    } finally {
+      savingRef.current = false;
+      setIsSaving(false);
+    }
+  }, [saveChanges]);
 
   const hasUnsavedChanges = useMemo(() => {
     const changed = form.getFieldValue('changed');
@@ -410,7 +454,7 @@ export function useModalSaveLogic({
 
     const hasChanges = hasFilterChanges || hasCustomizationChanges;
 
-    return hasNoErrors && hasChanges;
+    return hasNoErrors && hasChanges && !timeRangeLimitsLoading;
   }, [
     filterState.erroredIds,
     filterState.changes,
@@ -418,9 +462,11 @@ export function useModalSaveLogic({
     customizationState.changes,
     initialFilterOrder,
     initialCustomizationOrder,
+    timeRangeLimitsLoading,
   ]);
 
   return {
+    isSaving,
     handleSave,
     handleErroredItems,
     getItemTitle,

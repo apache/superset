@@ -20,7 +20,7 @@ import functools
 import logging
 from typing import Any, Callable, cast, Optional, overload
 
-from flask import request, Response
+from flask import current_app, request, Response
 from flask_appbuilder import Model, ModelRestApi
 from flask_appbuilder.api import (
     BaseApi,
@@ -33,10 +33,14 @@ from flask_appbuilder.const import API_FILTERS_RIS_KEY
 from flask_appbuilder.models.filters import BaseFilter, Filters
 from flask_appbuilder.models.sqla.filters import FilterStartsWith
 from flask_appbuilder.models.sqla.interface import SQLAInterface
+from flask_appbuilder.security.decorators import permission_name
 from flask_babel import lazy_gettext as _
+from flask_jwt_extended import verify_jwt_in_request
+from flask_login import current_user
 from marshmallow import fields, Schema
 from sqlalchemy import and_, distinct, func
 from sqlalchemy.orm.query import Query
+from werkzeug.exceptions import BadRequest
 
 from superset import is_feature_enabled
 from superset.exceptions import InvalidPayloadFormatError
@@ -47,8 +51,9 @@ from superset.models.slice import Slice
 from superset.schemas import error_payload_content
 from superset.sql_lab import Query as SqllabQuery
 from superset.superset_typing import FlaskResponse
+from superset.utils import json
 from superset.utils.core import get_user_id, time_function
-from superset.views.error_handling import handle_api_exception
+from superset.views.error_handling import handle_api_exception, json_error_response
 
 logger = logging.getLogger(__name__)
 get_related_schema = {
@@ -60,6 +65,66 @@ get_related_schema = {
         "filter": {"type": "string"},
     },
 }
+
+
+def protect_read(
+    *view_names: str,
+) -> Callable[[Callable[..., FlaskResponse]], Callable[..., FlaskResponse]]:
+    """Protect a combined read API using independently granted FAB view permissions.
+
+    Preserve FAB's public, API-key, browser-session and JWT authentication paths.
+    Public grants are checked per resource name, not the API class: public
+    ``can_read Dataset`` admits anonymous callers to ``/api/v1/datasource/``,
+    without granting SemanticView read or bypassing row-level filters.
+    Callers must still scope each result source to its own permission and apply
+    object-level filters; passing this gate never grants access to every source.
+    The decorated method must map to ``read`` in ``method_permission_name``.
+    """
+
+    def decorate(
+        function: Callable[..., FlaskResponse],
+    ) -> Callable[..., FlaskResponse]:
+        @functools.wraps(function)
+        @permission_name("read")
+        def wrapped(self: BaseApi, *args: Any, **kwargs: Any) -> FlaskResponse:
+            if "can_read" not in self.base_permissions:
+                return self.response_403()
+            if any(
+                security_manager.is_item_public("can_read", name) for name in view_names
+            ):
+                return function(self, *args, **kwargs)
+
+            api_key: str | None
+            if (
+                current_app.config.get("FAB_API_KEY_ENABLED", False)
+                and (api_key := security_manager.extract_api_key_from_request())
+                is not None
+            ):
+                if not security_manager.validate_api_key(api_key):
+                    return self.response_401()
+                if any(
+                    security_manager.has_access("can_read", name) for name in view_names
+                ):
+                    return function(self, *args, **kwargs)
+                logger.warning(
+                    "Access denied: can_read on one of %s", ", ".join(view_names)
+                )
+                return self.response_403()
+
+            if not self.allow_browser_login or not current_user.is_authenticated:
+                verify_jwt_in_request()
+            if any(
+                security_manager.has_access("can_read", name) for name in view_names
+            ):
+                return function(self, *args, **kwargs)
+            logger.warning(
+                "Access denied: can_read on one of %s", ", ".join(view_names)
+            )
+            return self.response_403()
+
+        return wrapped
+
+    return decorate
 
 
 class RelatedResultResponseSchema(Schema):
@@ -90,12 +155,24 @@ class DistincResponseSchema(Schema):
 
 def requires_json(f: Callable[..., Any]) -> Callable[..., Any]:
     """
-    Require JSON-like formatted request to the REST API
+    Require JSON-like formatted request to the REST API.
+
+    Returns the structured 400 RESPONSE directly instead of raising:
+    most call sites stack FAB's ``@safe`` outside this decorator, and
+    ``safe`` converts any non-``BadRequest`` exception — including a
+    status-400 ``SupersetErrorException`` — into a generic 500 "Fatal
+    error" before the app-level error handler can render it (so
+    every body-less POST to such an endpoint 500'd). Building the
+    response with the same serializer the app handler uses keeps the
+    error envelope byte-identical for the call sites without ``@safe``.
     """
 
     def wraps(self: BaseSupersetModelRestApi, *args: Any, **kwargs: Any) -> Response:
         if not request.is_json:
-            raise InvalidPayloadFormatError(message="Request is not JSON")
+            ex: InvalidPayloadFormatError = InvalidPayloadFormatError(
+                message="Request is not JSON"
+            )
+            return json_error_response([ex.error], status=ex.status)
         return f(self, *args, **kwargs)
 
     return functools.update_wrapper(wraps, f)
@@ -114,6 +191,29 @@ def requires_form_data(f: Callable[..., Any]) -> Callable[..., Any]:
         return f(self, *args, **kwargs)
 
     return functools.update_wrapper(wraps, f)
+
+
+def parse_json_form_field(name: str) -> dict[str, Any] | None:
+    """
+    Parse an optional JSON object from a multipart form field.
+
+    :param name: the form field name
+    :returns: the parsed object, or None if the field is absent
+    :raises InvalidPayloadFormatError: if the value is not a valid JSON object
+    """
+    if name not in request.form:
+        return None
+    try:
+        value = json.loads(request.form[name])
+    except json.JSONDecodeError as ex:
+        raise InvalidPayloadFormatError(
+            message=f"Form field '{name}' is not valid JSON"
+        ) from ex
+    if not isinstance(value, dict):
+        raise InvalidPayloadFormatError(
+            message=f"Form field '{name}' must be a JSON object"
+        )
+    return value
 
 
 @overload
@@ -202,6 +302,33 @@ def validate_feature_flags(
     return decorate
 
 
+def _get_search_filter_class(
+    search_filters: dict[str, list[BaseFilter | type[BaseFilter]]],
+    rison_filter: dict[str, Any],
+) -> type[BaseFilter] | None:
+    """
+    Find the filter class an API declares for a Rison filter's column/operation.
+
+    Search filters hold both filter instances (built by FAB's filter converter)
+    and filter classes (declared in an API's ``search_filters``).
+
+    :param search_filters: The API's search filters, keyed by column name
+    :param rison_filter: A ``{"col", "opr", "value"}`` filter from the request
+    :returns: The matching filter class, or ``None`` if the API declares none
+    """
+    if not {"col", "opr", "value"} <= rison_filter.keys():
+        return None
+    for search_filter in search_filters.get(rison_filter["col"], []):
+        filter_class = (
+            type(search_filter)
+            if isinstance(search_filter, BaseFilter)
+            else search_filter
+        )
+        if filter_class.arg_name == rison_filter["opr"]:
+            return filter_class
+    return None
+
+
 class RelatedFieldFilter:
     # data class to specify what filter to use on a /related endpoint
     # pylint: disable=too-few-public-methods
@@ -250,6 +377,30 @@ class BaseSupersetApiMixin:
         "422": {
             "description": "Could not process entity",
             "content": error_payload_content,
+        },
+        "503": {
+            "description": "The time range limits could not be loaded",
+            "content": {
+                "application/json": {
+                    "schema": {
+                        "type": "object",
+                        "properties": {
+                            "errors": {
+                                "type": "array",
+                                "items": {
+                                    "type": "object",
+                                    "properties": {
+                                        "message": {"type": "string"},
+                                        "error_type": {"type": "string"},
+                                        "level": {"type": "string"},
+                                        "extra": {"type": "object"},
+                                    },
+                                },
+                            }
+                        },
+                    }
+                }
+            },
         },
         "500": {"description": "Fatal error", "content": error_payload_content},
     }
@@ -442,6 +593,35 @@ class BaseSupersetModelRestApi(BaseSupersetApiMixin, ModelRestApi):
             self.add_columns = [model_id]
         super()._init_properties()
 
+    def _get_fields_info(
+        self,
+        cols: list[str],
+        model_schema: Schema,
+        filter_rel_fields: Any,
+        **kwargs: Any,
+    ) -> list[dict[str, Any]]:
+        """
+        Describe the add/edit fields exposed by the ``_info`` endpoint.
+
+        Overrides :meth:`flask_appbuilder.api.ModelRestApi._get_fields_info`, which
+        indexes the marshmallow schema with every column in ``add_columns`` /
+        ``edit_columns``. APIs that declare an explicit add/edit schema can list
+        columns the schema does not define (for example a legacy alias handled by a
+        ``pre_load`` hook), and the lookup then fails the whole ``_info`` request with
+        a 500 whenever it is called without a ``keys`` filter. Columns without a
+        schema field cannot be described, so they are skipped.
+
+        :param cols: columns to describe
+        :param model_schema: marshmallow schema used to build the field details
+        :param filter_rel_fields: ``add_query_rel_fields`` or ``edit_query_rel_fields``
+        :param kwargs: rison arguments for related-field pagination
+        :returns: field details for the columns defined by the schema
+        """
+        schema_cols = [col for col in cols if col in model_schema.fields]
+        return super()._get_fields_info(
+            schema_cols, model_schema, filter_rel_fields, **kwargs
+        )
+
     def _handle_filters_args(self, rison_args: dict[str, Any]) -> Filters:
         """
         Build a request-scoped ``Filters`` instance from Rison-encoded args.
@@ -459,6 +639,14 @@ class BaseSupersetModelRestApi(BaseSupersetApiMixin, ModelRestApi):
         etc.) — see issue #33828 for the original report on the dataset
         endpoint.
 
+        Filter operations are resolved against this API's own search filters
+        first. ``Filters.rest_add_filters`` looks operations up in FAB's
+        process-wide ``map_args_filter`` (``arg_name`` -> the filter class most
+        recently instantiated with that name) before the API's search filters,
+        so filter classes from different APIs that share an ``arg_name`` (e.g.
+        ``is_editable`` on charts, dashboards and datasets) would otherwise be
+        applied to the wrong resource.
+
         :param rison_args: Arguments parsed from the API request's
             Rison-encoded ``q`` parameter.
         :returns: A request-scoped ``Filters`` instance joined with the
@@ -468,7 +656,17 @@ class BaseSupersetModelRestApi(BaseSupersetApiMixin, ModelRestApi):
             search_columns=self.search_columns,
             search_filters=self.search_filters,
         )
-        filters.rest_add_filters(rison_args.get(API_FILTERS_RIS_KEY, []))
+        search_filters = filters.get_search_filters()
+        unresolved_filters = []
+        for rison_filter in rison_args.get(API_FILTERS_RIS_KEY, []):
+            filter_class = _get_search_filter_class(search_filters, rison_filter)
+            if filter_class is None:
+                unresolved_filters.append(rison_filter)
+            else:
+                filters.add_filter(
+                    rison_filter["col"], filter_class, rison_filter["value"]
+                )
+        filters.rest_add_filters(unresolved_filters)
         return filters.get_joined_filters(self._base_filters)
 
     def _get_related_filter(
@@ -636,6 +834,26 @@ class BaseSupersetModelRestApi(BaseSupersetApiMixin, ModelRestApi):
         duration, response = time_function(super().delete_headless, pk)
         self.send_stats_metrics(response, self.delete.__name__, duration)
         return response
+
+    def _sanitize_page_args(self, page: int, page_size: int) -> tuple[int, int]:
+        """
+        Reject a negative ``page`` before it reaches
+        ``DataModel.apply_pagination``, which computes a SQL ``OFFSET`` as
+        ``page * page_size``. FAB's base implementation
+        (``flask_appbuilder.api.BaseModelApi._sanitize_page_args``) clamps
+        ``page_size``'s bounds but never validates ``page`` itself, so a
+        client-supplied negative page (e.g. ``q=(page:-1)``) flows straight
+        into the query and Postgres raises
+        ``InvalidRowCountInResultOffsetClause`` ("OFFSET must not be
+        negative"), surfacing as an unhandled 500 instead of a 400.
+        Overriding here covers every endpoint that calls
+        ``_handle_page_args``/``_sanitize_page_args``
+        (``get_list``, ``related``, ``distinct``) for all REST API
+        subclasses, not just charts.
+        """
+        if page < 0:
+            raise BadRequest(f"Page number must not be negative, got page={page}")
+        return super()._sanitize_page_args(page, page_size)
 
     def ensure_access_list_write_access(self, column_name: str) -> Optional[Response]:
         """Restrict access-list related fields to users with write access."""

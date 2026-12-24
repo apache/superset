@@ -134,9 +134,10 @@ def _resolve_time_column(
 ) -> str | None:
     """Resolve and validate the temporal column a time range applies to.
 
-    Datasets carry ``main_dttm_col``; semantic views do not, so a lone datetime
-    dimension is inferred. Only inferred when a time range was given — an
-    unfiltered query must not acquire a temporal axis it did not ask for.
+    Both datasets and semantic views may carry ``main_dttm_col``; otherwise a
+    lone datetime dimension is inferred. Only inferred when a time range was
+    given — an unfiltered query must not acquire a temporal axis it did not ask
+    for.
     """
     valid_columns = {column.column_name for column in explorable.columns}
     dttm_columns = [
@@ -258,13 +259,26 @@ def validate_query_names(
             ),
         )
     )
+    filter_columns: list[str] = [
+        clause["col"]
+        for clause in (filters or [])
+        if isinstance(clause.get("col"), str)
+    ]
+    # A metric is a known name, so "unknown" would mislead: say why it can't
+    # be a filter column instead.
+    metric_filters: list[str] = [
+        name
+        for name in filter_columns
+        if name not in valid_dimensions and name in valid_metrics
+    ]
+    errors.extend(
+        f"Filter column '{name}' is a metric; filters apply only to columns and "
+        "dimensions. Select a column or dimension, or remove the filter."
+        for name in metric_filters
+    )
     errors.extend(
         validate_names(
-            [
-                clause["col"]
-                for clause in (filters or [])
-                if isinstance(clause.get("col"), str)
-            ],
+            [name for name in filter_columns if name not in metric_filters],
             valid_dimensions,
             "filter column",
         )
@@ -286,10 +300,10 @@ def _time_range_filters(
     """Express *time_range* as query filters.
 
     Semantic views need a one-sided range rewritten as an explicit comparison:
-    ``_apply_granularity`` deletes every filter on the granularity column once a
-    ``TEMPORAL_RANGE`` filter is present, and the mapper's ``_get_time_filter``
-    emits nothing unless both bounds resolve, so the range would vanish and the
-    query would scan the whole view.
+    ``_apply_granularity`` removes the granularity column's ``TEMPORAL_RANGE``
+    filter (but keeps non-range predicates when the time column is unchanged),
+    and the mapper's ``_get_time_filter`` emits nothing unless both bounds
+    resolve, so the range would vanish and the query would scan the whole view.
 
     Datasets must keep ``TEMPORAL_RANGE``. ``SqlaTable.get_time_filter`` accepts
     either bound alone and is the only path that applies the dataset's timezone,
@@ -336,6 +350,7 @@ def build_query_dict(
     order: Sequence[OrderSpec] | None = None,
     order_desc: bool = True,
     rewrite_one_sided_time_range: bool = False,
+    semantic_selection_version: str | None = None,
 ) -> dict[str, Any]:
     """Assemble a QueryObject-shaped dict from a name-based request.
 
@@ -387,14 +402,47 @@ def build_query_dict(
         query_dict["row_offset"] = offset
     if time_column:
         query_dict["granularity"] = time_column
+    extras: dict[str, str] = {}
+    # Do not set QueryObject.time_range here. Relative ranges must keep
+    # from_dttm/to_dttm in the cache key so day rollovers re-execute.
+    # Jinja get_time_filter() still sees the range because
+    # execute_tabular_query passes it (or a TEMPORAL_RANGE filter on this
+    # dict) into set_query_context_form_data as an explicit overlay.
     if time_grain:
-        query_dict["extras"] = {"time_grain_sqla": time_grain}
+        extras["time_grain_sqla"] = time_grain
+    if semantic_selection_version is not None:
+        extras["semantic_selection_version"] = semantic_selection_version
+    if extras:
+        query_dict["extras"] = extras
     if order:
         # QueryObject.orderby is (name, ascending); the wire carries per-column
         # descending flags, so invert each one rather than applying a single
         # direction to every column.
         query_dict["orderby"] = [(name, not descending) for name, descending in order]
     return query_dict
+
+
+def _temporal_range_in_filters(filters: Any) -> str | None:
+    """Read a TEMPORAL_RANGE clause from the pre-factory query dict.
+
+    Opposite of ``_time_range_filters``, which builds filters from a range.
+    Do not reconstruct ``>=`` / ``<`` comparisons. ``get_table`` sets
+    granularity from ``time_column`` even when no ``time_range`` is given,
+    and ``GetTableFilter.op`` is a free string, so a comparison on that
+    column is not a published time range.
+    """
+    if not isinstance(filters, list):
+        return None
+    for flt in filters:
+        if not isinstance(flt, dict):
+            continue
+        op = flt.get("op")
+        if isinstance(op, FilterOperator):
+            op = op.value
+        val = flt.get("val")
+        if op == FilterOperator.TEMPORAL_RANGE.value and isinstance(val, str):
+            return val
+    return None
 
 
 def execute_tabular_query(
@@ -406,6 +454,7 @@ def execute_tabular_query(
     use_cache: bool = True,
     force: bool = False,
     cache_timeout: int | None = None,
+    time_range: str | None = None,
 ) -> dict[str, Any]:
     """Execute via the standard pipeline and return the command payload.
 
@@ -428,8 +477,15 @@ def execute_tabular_query(
     )
     # Without this, Jinja macros such as {{ current_username() }} cannot see
     # the query context and virtual datasets render differently than they do
-    # through the chart data API.
-    set_query_context_form_data(query_context, datasource_id, datasource_type)
+    # through the chart data API. Pass the range explicitly: tabular queries
+    # omit QueryObject.time_range so rollovers re-execute, and the shared
+    # serializer must not invent a range from filters (chart / async parity).
+    set_query_context_form_data(
+        query_context,
+        datasource_id,
+        datasource_type,
+        time_range=time_range or _temporal_range_in_filters(query_dict.get("filters")),
+    )
 
     command = ChartDataCommand(query_context)
     command.validate()

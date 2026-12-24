@@ -16,8 +16,7 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import { useCallback, useMemo, useState } from 'react';
-import { useSelector } from 'react-redux';
+import { ReactNode, useCallback, useMemo, useState } from 'react';
 import { t, tn } from '@apache-superset/core/translation';
 import { AdhocColumn, QueryFormColumn, isAdhocColumn } from '@superset-ui/core';
 import { ColumnMeta, isColumnMeta } from '@superset-ui/chart-controls';
@@ -27,7 +26,6 @@ import OptionWrapper from 'src/explore/components/controls/DndColumnSelectContro
 import { OptionSelector } from 'src/explore/components/controls/DndColumnSelectControl/utils';
 import { DatasourcePanelDndItem } from 'src/explore/components/DatasourcePanel/types';
 import { DndItemType } from 'src/explore/components/DndItemType';
-import { ExplorePageState } from 'src/explore/types';
 import ColumnSelectPopoverTrigger from './ColumnSelectPopoverTrigger';
 import { DndControlProps } from './types';
 import { datasetLabelLower } from 'src/features/semanticLayers/label';
@@ -36,6 +34,7 @@ export type DndColumnSelectProps = DndControlProps<QueryFormColumn> & {
   options: ColumnMeta[];
   isTemporal?: boolean;
   disabledTabs?: Set<string>;
+  popoverTitle?: ReactNode;
 };
 
 function DndColumnSelect(props: DndColumnSelectProps) {
@@ -50,19 +49,12 @@ function DndColumnSelect(props: DndColumnSelectProps) {
     label,
     isTemporal,
     disabledTabs,
+    popoverTitle,
   } = props;
 
-  // Semantic views do not support arbitrary SQL expressions as dimensions.
-  const datasourceType = useSelector<ExplorePageState, string | undefined>(
-    state => state.explore.datasource?.type,
-  );
-  const effectiveDisabledTabs = useMemo(
-    () =>
-      datasourceType === 'semantic_view'
-        ? new Set([...(disabledTabs ?? []), 'sqlExpression'])
-        : disabledTabs,
-    [datasourceType, disabledTabs],
-  );
+  // Provider-specific mode rules (for example semantic views disabling
+  // Custom SQL) live in the picker-capability adapter consumed by
+  // ColumnSelectPopover; this wrapper only forwards caller-specified tabs.
 
   const [newColumnPopoverVisible, setNewColumnPopoverVisible] = useState(false);
 
@@ -166,7 +158,8 @@ function DndColumnSelect(props: DndColumnSelectProps) {
             }}
             editedColumn={column}
             isTemporal={isTemporal}
-            disabledTabs={effectiveDisabledTabs}
+            disabledTabs={disabledTabs}
+            popoverTitle={popoverTitle}
           >
             <OptionWrapper
               key={idx}
@@ -192,6 +185,8 @@ function DndColumnSelect(props: DndColumnSelectProps) {
       onShiftOptions,
       optionSelector,
       options,
+      disabledTabs,
+      popoverTitle,
     ],
   );
 
@@ -256,7 +251,8 @@ function DndColumnSelect(props: DndColumnSelectProps) {
         closePopover={closePopover}
         visible={newColumnPopoverVisible}
         isTemporal={isTemporal}
-        disabledTabs={effectiveDisabledTabs}
+        disabledTabs={disabledTabs}
+        popoverTitle={popoverTitle}
       >
         <div />
       </ColumnSelectPopoverTrigger>

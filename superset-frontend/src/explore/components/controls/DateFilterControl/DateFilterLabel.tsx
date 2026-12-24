@@ -16,8 +16,9 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import { ReactNode, useState, useEffect, useMemo } from 'react';
+import { ReactNode, useState, useEffect, useMemo, useRef } from 'react';
 import { t } from '@apache-superset/core/translation';
+import { Alert } from '@apache-superset/core/components';
 import {
   NO_TIME_RANGE,
   useCSSTextTruncation,
@@ -35,12 +36,16 @@ import {
   Divider,
   Tooltip,
   Select,
+  Flex,
+  Typography,
 } from '@superset-ui/core/components';
 import ControlHeader from 'src/explore/components/ControlHeader';
+import PartitionPruningIndicator from 'src/explore/components/PartitionPruningIndicator';
 import { Icons } from '@superset-ui/core/components/Icons';
 import { useDebouncedEffect } from 'src/explore/exploreUtils';
 import { noOp } from 'src/utils/common';
 import ControlPopover from '../ControlPopover/ControlPopover';
+import { getAdvancedRange } from './components/AdvancedFrame';
 
 import { DateFilterControlProps, FrameType } from './types';
 import {
@@ -49,6 +54,12 @@ import {
   guessFrame,
   useDefaultTimeFilter,
 } from './utils';
+import {
+  LimitsTimeRangeRow,
+  useDateFilterChecks,
+  useDateFilterLimitsState,
+  useDateFilterLimitsView,
+} from './useDateFilterLimits';
 import {
   CommonFrame,
   CalendarFrame,
@@ -78,16 +89,16 @@ const ContentStyleWrapper = styled.div`
     }
 
     .control-label {
-      font-size: ${theme.fontSizeSM}px;
-      line-height: 16px;
+      font-size: ${theme.fontSizeSM / theme.fontSize}em;
+      line-height: 1.2;
       margin: 8px 0;
     }
 
     .section-title {
       font-style: normal;
       font-weight: ${theme.fontWeightStrong};
-      font-size: 15px;
-      line-height: 24px;
+      font-size: 1em;
+      line-height: 1.5;
       margin-bottom: 8px;
     }
 
@@ -97,6 +108,10 @@ const ContentStyleWrapper = styled.div`
 
     .control-anchor-to-datetime {
       width: 217px;
+    }
+
+    .summary {
+      margin-bottom: ${theme.sizeUnit * 2}px;
     }
 
     .footer {
@@ -148,23 +163,39 @@ export default function DateFilterLabel(props: DateFilterControlProps) {
     onClosePopover = noOp,
     isOverflowingFilterBar = false,
     hovered: isControlHovered = false,
+    displayFormat,
+    timeRangeLimits: limits,
+    customTimePresets,
   } = props;
   const defaultTimeFilter = useDefaultTimeFilter();
 
   const value = props.value ?? defaultTimeFilter;
+  const placeholder = props.value == null ? props.placeholder : undefined;
   const [actualTimeRange, setActualTimeRange] = useState<string>(value);
 
   const [show, setShow] = useState<boolean>(false);
-  const guessedFrame = useMemo(() => guessFrame(value), [value]);
+  const guessedFrame = useMemo(
+    () => guessFrame(value, customTimePresets),
+    [value, customTimePresets],
+  );
   const [frame, setFrame] = useState<FrameType>(guessedFrame);
   const [lastFetchedTimeRange, setLastFetchedTimeRange] = useState(value);
   const [timeRangeValue, setTimeRangeValue] = useState(value);
   const [validTimeRange, setValidTimeRange] = useState<boolean>(false);
+  // The last evaluated range whose start and end resolved to the same instant.
+  const [emptyTimeRange, setEmptyTimeRange] = useState<string | null>(null);
   const [evalResponse, setEvalResponse] = useState<string>(value);
   const [tooltipTitle, setTooltipTitle] = useState<ReactNode | null>(t(value));
   const [isDescriptionHovered, setIsDescriptionHovered] = useState(false);
   const theme = useTheme();
   const [labelRef, labelIsTruncated] = useCSSTextTruncation<HTMLSpanElement>();
+  // Separate per-effect: each only guards against a later request from the
+  // *same* effect. A shared counter would let effect 2's debounced draft
+  // fetch (which can still be pending/leftover after Apply) invalidate
+  // effect 1's Apply-triggered fetch purely because it started later,
+  // even though effect 1's result is the more relevant one.
+  const latestValueRequestId = useRef(0);
+  const latestDraftRequestId = useRef(0);
 
   useEffect(() => {
     if (!isControlHovered) {
@@ -172,55 +203,102 @@ export default function DateFilterLabel(props: DateFilterControlProps) {
     }
   }, [isControlHovered]);
 
+  const picker = useDateFilterLimitsState({
+    limits,
+    show,
+    customPresets: customTimePresets,
+  });
+  const {
+    limitsOn,
+    ids,
+    contentRef,
+    focusOnCheckRef,
+    rangeTypeRef,
+    triggerRef,
+  } = picker;
+
   useEffect(() => {
+    if (limitsOn) {
+      return;
+    }
     if (value === NO_TIME_RANGE) {
       setActualTimeRange(NO_TIME_RANGE);
       setTooltipTitle(null);
       setValidTimeRange(true);
       return;
     }
-    fetchTimeRange(value).then(({ value: actualRange, error }) => {
-      if (error) {
-        setEvalResponse(error || '');
-        setValidTimeRange(false);
-        setTooltipTitle(t(value) || null);
-      } else {
-        /*
-          HRT == human readable text
-          ADR == actual datetime range
-          +--------------+------+----------+--------+----------+-----------+
-          |              | Last | Previous | Custom | Advanced | No Filter |
-          +--------------+------+----------+--------+----------+-----------+
-          | control pill | HRT  | HRT      | ADR    | ADR      |   HRT     |
-          +--------------+------+----------+--------+----------+-----------+
-          | tooltip      | ADR  | ADR      | HRT    | HRT      |   ADR     |
-          +--------------+------+----------+--------+----------+-----------+
-        */
-        if (
-          guessedFrame === 'Common' ||
-          guessedFrame === 'Calendar' ||
-          guessedFrame === 'Current' ||
-          guessedFrame === 'No filter'
-        ) {
-          setActualTimeRange(value);
-          setTooltipTitle(
-            getTooltipTitle(labelIsTruncated, value, actualRange),
-          );
+    latestValueRequestId.current += 1;
+    const requestId = latestValueRequestId.current;
+    fetchTimeRange(value, 'col', undefined, displayFormat).then(
+      ({ value: actualRange, error, isEmpty }) => {
+        if (requestId !== latestValueRequestId.current) return;
+        setEmptyTimeRange(prev =>
+          !error && isEmpty ? value : prev === value ? null : prev,
+        );
+        if (error) {
+          setEvalResponse(error || '');
+          setValidTimeRange(false);
+          setTooltipTitle(t(value) || null);
         } else {
-          setActualTimeRange(actualRange || '');
-          setTooltipTitle(
-            getTooltipTitle(labelIsTruncated, actualRange, value),
-          );
+          /*
+            HRT == human readable text
+            ADR == actual datetime range
+            +--------------+------+----------+--------+----------+-----------+
+            |              | Last | Previous | Custom | Advanced | No Filter |
+            +--------------+------+----------+--------+----------+-----------+
+            | control pill | HRT  | HRT      | ADR    | ADR      |   HRT     |
+            +--------------+------+----------+--------+----------+-----------+
+            | tooltip      | ADR  | ADR      | HRT    | HRT      |   ADR     |
+            +--------------+------+----------+--------+----------+-----------+
+          */
+          if (
+            guessedFrame === 'Common' ||
+            guessedFrame === 'Calendar' ||
+            guessedFrame === 'Current' ||
+            guessedFrame === 'No filter'
+          ) {
+            setActualTimeRange(value);
+            setTooltipTitle(
+              getTooltipTitle(labelIsTruncated, value, actualRange),
+            );
+          } else {
+            setActualTimeRange(actualRange || '');
+            setTooltipTitle(
+              getTooltipTitle(labelIsTruncated, actualRange, value),
+            );
+          }
+          setValidTimeRange(true);
         }
-        setValidTimeRange(true);
-      }
-      setLastFetchedTimeRange(value);
-      setEvalResponse(actualRange || value);
-    });
-  }, [guessedFrame, labelIsTruncated, labelRef, value]);
+        setLastFetchedTimeRange(value);
+        setEvalResponse(actualRange || value);
+      },
+    );
+  }, [
+    displayFormat,
+    guessedFrame,
+    labelIsTruncated,
+    labelRef,
+    limitsOn,
+    value,
+  ]);
+
+  useDateFilterChecks({
+    picker,
+    value,
+    timeRangeValue,
+    displayFormat,
+    guessedFrame,
+    labelIsTruncated,
+    setActualTimeRange,
+    setTooltipTitle,
+    tooltipTitle: getTooltipTitle,
+  });
 
   useDebouncedEffect(
     () => {
+      if (picker.limitsOnRef.current) {
+        return;
+      }
       if (timeRangeValue === NO_TIME_RANGE) {
         setEvalResponse(NO_TIME_RANGE);
         setLastFetchedTimeRange(NO_TIME_RANGE);
@@ -228,20 +306,32 @@ export default function DateFilterLabel(props: DateFilterControlProps) {
         return;
       }
       if (lastFetchedTimeRange !== timeRangeValue) {
-        fetchTimeRange(timeRangeValue).then(({ value: actualRange, error }) => {
-          if (error) {
-            setEvalResponse(error || '');
-            setValidTimeRange(false);
-          } else {
-            setEvalResponse(actualRange || '');
-            setValidTimeRange(true);
-          }
-          setLastFetchedTimeRange(timeRangeValue);
-        });
+        latestDraftRequestId.current += 1;
+        const requestId = latestDraftRequestId.current;
+        fetchTimeRange(timeRangeValue, 'col', undefined, displayFormat).then(
+          ({ value: actualRange, error, isEmpty }) => {
+            if (requestId !== latestDraftRequestId.current) return;
+            setEmptyTimeRange(prev =>
+              !error && isEmpty
+                ? timeRangeValue
+                : prev === timeRangeValue
+                  ? null
+                  : prev,
+            );
+            if (error) {
+              setEvalResponse(error || '');
+              setValidTimeRange(false);
+            } else {
+              setEvalResponse(actualRange || '');
+              setValidTimeRange(true);
+            }
+            setLastFetchedTimeRange(timeRangeValue);
+          },
+        );
       }
     },
     Constants.SLOW_DEBOUNCE,
-    [timeRangeValue],
+    [displayFormat, timeRangeValue],
   );
 
   function onSave() {
@@ -252,9 +342,14 @@ export default function DateFilterLabel(props: DateFilterControlProps) {
 
   function onOpen() {
     setTimeRangeValue(value);
-    setFrame(guessedFrame);
+    setFrame(
+      limitsOn && guessedFrame === NO_TIME_RANGE ? 'Advanced' : guessedFrame,
+    );
     setShow(true);
     onOpenPopover();
+    if (limitsOn) {
+      picker.checkOnOpen(value);
+    }
   }
 
   function onHide() {
@@ -273,61 +368,158 @@ export default function DateFilterLabel(props: DateFilterControlProps) {
   };
 
   function onChangeFrame(value: FrameType) {
+    focusOnCheckRef.current = false;
     if (value === NO_TIME_RANGE) {
       setTimeRangeValue(NO_TIME_RANGE);
+    }
+    if (limitsOn && value === 'Advanced') {
+      setTimeRangeValue(getAdvancedRange(timeRangeValue));
     }
     setFrame(value);
   }
 
+  const pickerView = useDateFilterLimitsView({
+    picker,
+    value,
+    timeRangeValue,
+    frame,
+    show,
+    onHide,
+    name,
+  });
+  const { frameLimits, draftValid } = pickerView;
+
+  const draftInvalid = limitsOn && show && !draftValid;
+  const { onDraftInvalidChange } = props;
+  const reportDraft = useRef(onDraftInvalidChange);
+  reportDraft.current = onDraftInvalidChange;
+  useEffect(() => {
+    reportDraft.current?.(draftInvalid);
+  }, [draftInvalid]);
+  useEffect(() => () => reportDraft.current?.(false), []);
+
+  const actualTimeRangeRow = limitsOn ? (
+    <LimitsTimeRangeRow
+      row={pickerView.row}
+      displayFormat={displayFormat}
+      renderError={message => (
+        <IconWrapper className="warning">
+          <Icons.ExclamationCircleOutlined
+            iconColor={theme.colorError}
+            aria-hidden
+          />
+          <span className="text error">{message}</span>
+        </IconWrapper>
+      )}
+    />
+  ) : (
+    <div>
+      <div className="section-title">{t('Actual time range')}</div>
+      {validTimeRange && (
+        <div>
+          {evalResponse === 'No filter' ? t('No filter') : evalResponse}
+        </div>
+      )}
+      {!validTimeRange && (
+        <IconWrapper className="warning">
+          <Icons.ExclamationCircleOutlined iconColor={theme.colorError} />
+          <span className="text error">{evalResponse}</span>
+        </IconWrapper>
+      )}
+      {validTimeRange && emptyTimeRange === timeRangeValue && (
+        <Alert type="warning" closable={false}>
+          {t(
+            'This time range is empty. Choose an end time later than the start time.',
+          )}
+        </Alert>
+      )}
+    </div>
+  );
+
   const overlayContent = (
-    <ContentStyleWrapper>
+    <ContentStyleWrapper
+      ref={contentRef}
+      id={limitsOn ? ids.popover : undefined}
+      aria-busy={pickerView.busy || undefined}
+      onKeyDown={pickerView.onContentKeyDown}
+      onMouseDown={() => {
+        focusOnCheckRef.current = false;
+      }}
+    >
       <div className="control-label">{t('Range type')}</div>
       <StyledRangeType
+        ref={limitsOn ? rangeTypeRef : undefined}
         ariaLabel={t('Range type')}
-        options={FRAME_OPTIONS}
+        options={
+          limitsOn
+            ? FRAME_OPTIONS.filter(option => option.value !== NO_TIME_RANGE)
+            : FRAME_OPTIONS
+        }
         value={frame}
         onChange={onChangeFrame}
       />
+      {limitsOn && picker.onDashboard && (
+        <div>
+          <Typography.Text type="secondary">
+            {t("No filter isn't offered while time range limits are on.")}
+          </Typography.Text>
+        </div>
+      )}
       {frame !== 'No filter' && <Divider />}
       {frame === 'Common' && (
-        <CommonFrame value={timeRangeValue} onChange={setTimeRangeValue} />
+        <CommonFrame
+          value={timeRangeValue}
+          onChange={setTimeRangeValue}
+          limits={frameLimits}
+          customTimePresets={customTimePresets}
+        />
       )}
       {frame === 'Calendar' && (
-        <CalendarFrame value={timeRangeValue} onChange={setTimeRangeValue} />
+        <CalendarFrame
+          value={timeRangeValue}
+          onChange={setTimeRangeValue}
+          limits={frameLimits}
+        />
       )}
       {frame === 'Current' && (
         <CurrentCalendarFrame
           value={timeRangeValue}
           onChange={setTimeRangeValue}
+          limits={frameLimits}
         />
       )}
       {frame === 'Advanced' && (
-        <AdvancedFrame value={timeRangeValue} onChange={setTimeRangeValue} />
+        <AdvancedFrame
+          value={timeRangeValue}
+          onChange={setTimeRangeValue}
+          limits={frameLimits}
+        />
       )}
       {frame === 'Custom' && (
         <CustomFrame
           value={timeRangeValue}
           onChange={setTimeRangeValue}
           isOverflowingFilterBar={isOverflowingFilterBar}
+          limits={frameLimits}
         />
       )}
       {frame === 'No filter' && <div data-test={DateFilterTestKey.NoFilter} />}
       <Divider />
-      <div>
-        <div className="section-title">{t('Actual time range')}</div>
-        {validTimeRange && (
-          <div>
-            {evalResponse === 'No filter' ? t('No filter') : evalResponse}
-          </div>
-        )}
-        {!validTimeRange && (
-          <IconWrapper className="warning">
-            <Icons.ExclamationCircleOutlined iconColor={theme.colorError} />
-            <span className="text error">{evalResponse}</span>
-          </IconWrapper>
-        )}
-      </div>
+      {actualTimeRangeRow}
       <Divider />
+      {pickerView.summaryShown && (
+        <div role="alert" className="summary">
+          <IconWrapper className="warning">
+            <Icons.ExclamationCircleOutlined
+              iconColor={theme.colorError}
+              aria-hidden
+            />
+            <span className="text error">
+              {t('Range not applied. Correct the highlighted dates.')}
+            </span>
+          </IconWrapper>
+        </div>
+      )}
       <div className="footer">
         <Button
           buttonStyle="secondary"
@@ -341,7 +533,7 @@ export default function DateFilterLabel(props: DateFilterControlProps) {
         <Button
           buttonStyle="primary"
           cta
-          disabled={!validTimeRange}
+          disabled={limitsOn ? !draftValid : !validTimeRange}
           key="apply"
           onClick={onSave}
           data-test={DateFilterTestKey.ApplyButton}
@@ -359,13 +551,14 @@ export default function DateFilterLabel(props: DateFilterControlProps) {
       content={overlayContent}
       title={
         <IconWrapper>
-          <Icons.EditOutlined />
+          <Icons.EditOutlined aria-hidden={limitsOn || undefined} />
           <span className="text">{t('Edit time range')}</span>
         </IconWrapper>
       }
       defaultOpen={show}
       open={show}
       onOpenChange={toggleOverlay}
+      afterOpenChange={limitsOn ? pickerView.afterOpenChange : undefined}
       overlayStyle={{ width: 'min(600px, calc(100vw - 32px))' }}
       destroyOnHidden
       getPopupContainer={() => document.body}
@@ -373,7 +566,11 @@ export default function DateFilterLabel(props: DateFilterControlProps) {
     >
       <Tooltip
         placement="top"
-        title={isDescriptionHovered ? null : tooltipTitle}
+        title={
+          isDescriptionHovered || pickerView.appliedOpenEnded
+            ? null
+            : tooltipTitle
+        }
         mouseLeaveDelay={0}
         overlayStyle={{ pointerEvents: 'none' }}
       >
@@ -386,9 +583,13 @@ export default function DateFilterLabel(props: DateFilterControlProps) {
             name={name}
             aria-labelledby={`filter-name-${props.name}`}
             aria-describedby={`date-label-${props.name}`}
-            label={actualTimeRange}
+            {...pickerView.labelProps}
+            label={pickerView.openEndedLabel ?? placeholder ?? actualTimeRange}
             isActive={show}
-            isPlaceholder={actualTimeRange === NO_TIME_RANGE}
+            isPlaceholder={
+              !!placeholder || (!limitsOn && actualTimeRange === NO_TIME_RANGE)
+            }
+            triggerRef={limitsOn ? triggerRef : undefined}
             ref={labelRef}
           />
         </span>
@@ -402,7 +603,26 @@ export default function DateFilterLabel(props: DateFilterControlProps) {
         {...props}
         onDescriptionHoverChange={setIsDescriptionHovered}
       />
-      {popoverContent}
+      {/* The glyph sits outside the popover trigger so clicking it opens the
+          tooltip rather than the time-range editor. Only with a mapping: the
+          wrapper makes the trigger a flex item, so without one the markup stays
+          exactly what it was and the Time Range box keeps filling its
+          container. With one, the trigger is told to fill the row too. */}
+      {props.partitionMapping ? (
+        <Flex align="center" gap={theme.sizeUnit}>
+          <div
+            css={css`
+              flex: 1;
+              min-width: 0;
+            `}
+          >
+            {popoverContent}
+          </div>
+          <PartitionPruningIndicator mapping={props.partitionMapping} />
+        </Flex>
+      ) : (
+        popoverContent
+      )}
     </>
   );
 }

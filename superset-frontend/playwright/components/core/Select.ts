@@ -58,9 +58,6 @@ export class Select {
     return new Select(page, locator);
   }
 
-  /**
-   * Gets the select element locator
-   */
   get element(): Locator {
     return this.locator;
   }
@@ -70,13 +67,37 @@ export class Select {
    * Handles cases where the option may not be initially visible in the dropdown.
    * Waits for dropdown to close after selection to avoid stale dropdowns.
    * @param optionText - The text of the option to select
+   * @param options.afterOpen - Awaited after opening and before typing, e.g.
+   *   the options request of a lazily loading async select
    */
-  async selectOption(optionText: string): Promise<void> {
+  async selectOption(
+    optionText: string,
+    options?: { afterOpen?: Promise<unknown> },
+  ): Promise<void> {
     await this.open();
+    await options?.afterOpen;
     await this.type(optionText);
     await this.clickOption(optionText);
     // Wait for dropdown to close to avoid multiple visible dropdowns
     await this.waitForDropdownClose();
+  }
+
+  /**
+   * The currently open dropdown. Excludes hidden ones, and uses .last() since
+   * the most recently opened is the one in play when several exist in the DOM.
+   */
+  private get visibleDropdown(): Locator {
+    return this.page
+      .locator(`${SELECT_SELECTORS.DROPDOWN}:not(.ant-select-dropdown-hidden)`)
+      .last();
+  }
+
+  /**
+   * Options rendered in the currently open dropdown (assumes {@link open} was
+   * called first).
+   */
+  get options(): Locator {
+    return this.visibleDropdown.locator(SELECT_SELECTORS.OPTION);
   }
 
   /**
@@ -85,9 +106,7 @@ export class Select {
    */
   private async waitForDropdownClose(): Promise<void> {
     // Wait for dropdown to actually close (become hidden)
-    await this.page
-      .locator(`${SELECT_SELECTORS.DROPDOWN}:not(.ant-select-dropdown-hidden)`)
-      .last()
+    await this.visibleDropdown
       .waitFor({ state: 'hidden', timeout: TIMEOUT.UI_TRANSITION })
       .catch(error => {
         // Only ignore TimeoutError (dropdown may already be closed); re-throw others
@@ -97,9 +116,6 @@ export class Select {
       });
   }
 
-  /**
-   * Opens the dropdown
-   */
   async open(): Promise<void> {
     await this.locator.click();
   }
@@ -111,11 +127,7 @@ export class Select {
    * @param optionText - The text of the option to click (partial match for filtered results)
    */
   async clickOption(optionText: string): Promise<void> {
-    // Target visible dropdown (excludes hidden ones via :not(.ant-select-dropdown-hidden))
-    // Use .last() in case multiple dropdowns exist - the most recent one is what we want
-    const dropdown = this.page
-      .locator(`${SELECT_SELECTORS.DROPDOWN}:not(.ant-select-dropdown-hidden)`)
-      .last();
+    const dropdown = this.visibleDropdown;
     await dropdown.waitFor({ state: 'visible' });
 
     // Find option by text content - use partial match since filtered results may have prefixes
@@ -145,6 +157,20 @@ export class Select {
   }
 
   /**
+   * Text content of every option visible in the open dropdown, trimmed.
+   * Assumes the dropdown is already open (via {@link open}).
+   */
+  async getVisibleOptionTexts(): Promise<string[]> {
+    const dropdown = this.page
+      .locator(`${SELECT_SELECTORS.DROPDOWN}:not(.ant-select-dropdown-hidden)`)
+      .last();
+    const options = dropdown.locator(SELECT_SELECTORS.OPTION);
+    await options.first().waitFor({ state: 'visible' });
+    const texts = await options.allTextContents();
+    return texts.map(t => t.trim());
+  }
+
+  /**
    * Types into the select to filter options (assumes dropdown is open)
    * @param text - The text to type
    */
@@ -165,23 +191,14 @@ export class Select {
     }
   }
 
-  /**
-   * Clears the current selection
-   */
   async clear(): Promise<void> {
     await this.locator.clear();
   }
 
-  /**
-   * Checks if the select is visible
-   */
   async isVisible(): Promise<boolean> {
     return this.locator.isVisible();
   }
 
-  /**
-   * Checks if the select is enabled
-   */
   async isEnabled(): Promise<boolean> {
     return this.locator.isEnabled();
   }

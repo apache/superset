@@ -20,7 +20,6 @@
 import cx from 'classnames';
 import {
   Suspense,
-  lazy,
   memo,
   useCallback,
   useEffect,
@@ -28,6 +27,7 @@ import {
   useRef,
   useState,
 } from 'react';
+import { lazyWithRetry } from 'src/utils/lazyWithRetry';
 import { t } from '@apache-superset/core/translation';
 import {
   addAlpha,
@@ -38,8 +38,10 @@ import {
 } from '@superset-ui/core';
 import { css, styled, useTheme } from '@apache-superset/core/theme';
 import { useDispatch, useSelector } from 'react-redux';
+import type { AppDispatch } from 'src/views/store';
 import { Drawer, EmptyState, Loading } from '@superset-ui/core/components';
 import { ErrorBoundary, BasicErrorAlert } from 'src/components';
+import { VisuallyHidden } from 'src/components/Accessibility';
 import BuilderComponentPane from 'src/dashboard/components/BuilderComponentPane';
 import DashboardHeader from 'src/dashboard/components/Header';
 import HeadlessAutoRefresh from 'src/dashboard/components/Header/HeadlessAutoRefresh';
@@ -74,6 +76,7 @@ import {
 } from 'src/dashboard/util/constants';
 import FilterBar from 'src/dashboard/components/nativeFilters/FilterBar';
 import { useUiConfig } from 'src/components/UiConfigContext';
+import { isDashboardHeaderHidden } from 'src/dashboard/util/isDashboardHeaderHidden';
 import { isMobileConsumptionEnabled, useIsMobile } from 'src/hooks/useIsMobile';
 import ResizableSidebar from 'src/components/ResizableSidebar';
 import {
@@ -86,19 +89,28 @@ import {
   EMPTY_CONTAINER_Z_INDEX,
 } from 'src/dashboard/constants';
 import { selectCanRestoreDashboard } from 'src/features/versionHistory/canRestoreDashboard';
-import { selectIsDashboardVersionPreviewActive } from 'src/features/versionHistory/reducer';
+import {
+  closeVersionHistoryPanel,
+  selectIsDashboardVersionPreviewActive,
+} from 'src/features/versionHistory/reducer';
 import { StickyTabsOffsetContext } from 'src/dashboard/components/gridComponents/TabsRenderer';
+import { isEmbedded } from 'src/dashboard/util/isEmbedded';
 import { getRootLevelTabsComponent, shouldFocusTabs } from './utils';
 import DashboardContainer from './DashboardContainer';
 import { useNativeFilters } from './state';
+import { useTimeRangeLimitsMode } from 'src/dashboard/components/nativeFilters/FilterBar/utils';
+import ViewListExtension from 'src/components/ViewListExtension';
+import { ViewLocations } from 'src/core/viewLocations';
 import DashboardWrapper from './DashboardWrapper';
+import TimeRangeLimitsAlert from './TimeRangeLimitsAlert';
+import TimeRangeLimitsEditorNotice from './TimeRangeLimitsEditorNotice';
 
 // Lazy-loaded so deployments with the VersionHistory flag off never pay
 // the bundle cost of the feature's component graph.
-const DashboardVersionHistory = lazy(
+const DashboardVersionHistory = lazyWithRetry(
   () => import('src/features/versionHistory/DashboardVersionHistory'),
 );
-const PreviewBanner = lazy(
+const PreviewBanner = lazyWithRetry(
   () => import('src/features/versionHistory/PreviewBanner'),
 );
 
@@ -109,6 +121,12 @@ const FiltersPanel = styled.div<{ width: number; hidden: boolean }>`
   grid-row: 1 / span 2;
   z-index: 11;
   width: ${({ width }) => width}px;
+  /* In an embed the bar inside this column is bounded to its content so the
+     action buttons stay reachable, which leaves its own border ending partway
+     down. This column always spans the full grid, so the separator lives here
+     instead of on the bar. */
+  ${({ theme }) =>
+    isEmbedded() && `border-right: 1px solid ${theme.colorSplit};`}
   ${({ hidden }) => hidden && `display: none;`}
 `;
 
@@ -119,15 +137,41 @@ const StickyPanel = styled.div<{ width: number }>`
   flex: 0 0 ${({ width }) => width}px;
 `;
 
+// Gates the horizontal filter bar while a historical version is previewed.
+// The bar sits in the sticky header, which has no background of its own, so
+// fading the gate itself would let content scrolled beneath the header show
+// through the bar. The gate stays opaque and only the bar inside it fades.
+const HorizontalFilterBarGate = styled.div<{ gated: boolean }>`
+  ${({ theme, gated }) =>
+    gated &&
+    css`
+      pointer-events: none;
+      background-color: ${theme.colorBgBase};
+      & > * {
+        opacity: 0.5;
+      }
+    `}
+`;
+
+// The sticky header has no background of its own; this keeps content
+// scrolled beneath it from showing through the banner's rounded corners.
+const PreviewBannerSlot = styled.div`
+  background-color: ${({ theme }) => theme.colorBgBase};
+`;
+
 // @z-index-above-dashboard-popovers (99) + 1 = 100
-const StyledHeader = styled.div<{ filterBarWidth: number }>`
-  ${({ theme, filterBarWidth }) => css`
+const StyledHeader = styled.div`
+  ${({ theme }) => css`
     grid-column: 2;
     grid-row: 1;
     position: sticky;
     top: 0;
     z-index: 99;
-    max-width: calc(100vw - ${filterBarWidth}px);
+    /* The grid track already knows how wide this column is. Capping against
+       100vw measured the viewport including the scrollbar gutter, so the
+       header could run past the visible edge. */
+    min-width: 0;
+    max-width: 100%;
 
     /* Mobile consumption mode: let the dashboard title scroll away and keep
        only the tab bar sticky. A pinned title would sit underneath the
@@ -167,47 +211,96 @@ const StyledContent = styled.div<{
   grid-column: 2;
   grid-row: 2;
   /* @z-index-above-dashboard-header (100) + 2 = 102: a maximized chart
-     must also cover the version-history overlay (101) so the two stack the
-     same way on both sides of the overlay breakpoint. */
+     must also cover the version-history panel (98, the content-area
+     overlay). */
   ${({ fullSizeChartId }) => fullSizeChartId && `z-index: 102;`}
 `;
 
-// Sticks alongside the page scroll so the panel stays fully visible.
-// Below the XXL breakpoint the dashboard grid's min-content width plus the
-// panel exceed the viewport (the content column cannot shrink), which would
-// push the panel past the page's right edge and clip its own controls
-// (sc-119737). Mirror the Explore panel host in spirit — Explore anchors
-// absolutely inside its relatively-positioned container, but the dashboard
-// page owns the scroll, so this pins to the viewport instead. While open at
-// these widths the overlay covers the page's right edge (including the top
-// navbar while scrolled to the top) — accepted: it is a closable surface.
-const VersionHistoryColumn = styled.div`
-  ${({ theme }) => css`
-    grid-column: 3;
-    grid-row: 1 / span 2;
-    position: sticky;
+// The version-history panel lives in the dashboard CONTENT area, below the
+// header, mirroring the chart panel's placement in Explore: the
+// page header, the global nav and the dashboard's Share / Edit / ⋯ controls
+// stay in the document flow above it and remain visible and clickable.
+//
+// It has one layout at every viewport width, so window width and browser
+// zoom never change where it opens. It cannot be an in-flow grid column:
+// the content column cannot shrink below the dashboard's min-content width,
+// so below roughly 1450px the panel would be pushed past the page's right
+// edge.
+//
+// The column is therefore an absolutely-positioned grid item placed in the
+// content cell (column 2, row 2) — an absolutely-positioned grid item uses
+// its grid AREA as containing block — so it overlays the content's right
+// edge, adds no width to the grid, and never covers the header row or the
+// nav. It stacks below the sticky header (99) and below a maximized chart
+// (102). Because the dashboard page owns the scroll and the content cell is
+// as tall as the dashboard, the panel itself (the ``aside``) is sticky at
+// the measured header height so it never slides under the header while
+// scrolled.
+const VersionHistoryColumn = styled.div<{
+  topOffset: number;
+  bottomOffset: number;
+}>`
+  ${({ theme, topOffset, bottomOffset }) => css`
+    /* Below the sticky header (99) and a maximized chart (102). */
+    grid-column: 2;
+    grid-row: 2;
+    position: absolute;
     top: 0;
-    align-self: start;
-    height: 100vh;
-    z-index: 99;
-    @media (max-width: ${theme.screenXLMax}px) {
-      /* @z-index-above-dashboard-header (100) + 1 = 101 */
-      position: fixed;
-      right: 0;
-      bottom: 0;
-      height: auto;
-      z-index: 101;
-      box-shadow: ${theme.boxShadow};
-      /* Load-bearing contract with DashboardVersionHistory's closed state:
-         it must render nothing in place (its restore modal portals out of
-         the column), so the column stays :empty and this zero-width fixed
-         box paints no stray shadow at the viewport edge. Pinned by the
-         closed-state test in DashboardVersionHistory.test.tsx. */
-      &:empty {
-        box-shadow: none;
-      }
+    right: 0;
+    bottom: 0;
+    align-self: stretch;
+    z-index: 98;
+    box-shadow: ${theme.boxShadow};
+    /* Load-bearing contract with DashboardVersionHistory's closed state:
+       it must render nothing in place (its restore modal portals out), so
+       :empty hides the host and its shadow at the content's right edge.
+       Pinned by the closed-state test in DashboardVersionHistory.test.tsx. */
+    &:empty {
+      display: none;
+    }
+    /* The column spans the whole (tall) content cell; keep the panel itself
+       in view below the sticky header while the page scrolls. The visible
+       header bottom includes any global navigation that has not scrolled
+       away, so re-measuring it keeps the panel at the viewport bottom. The
+       panel's root is VersionHistoryPanel's <aside>. */
+    & > aside {
+      position: sticky;
+      top: ${topOffset}px;
+      height: calc(100vh - ${bottomOffset}px);
     }
   `}
+`;
+
+// Host-only. Contributions arrive by registering at `dashboard.sidebar`,
+// not by finding this element and portaling into it.
+const EXTENSION_SIDEBAR_COLUMN_ID = 'superset-dashboard-extension-sidebar';
+
+/**
+ * The column extensions contribute a dashboard-side panel into.
+ *
+ * `&:empty` is load-bearing: laid out with nothing in it, the column still
+ * covers the right-hand edge of the grid and swallows clicks meant for the
+ * charts under it. The height stops at the viewport bottom rather than
+ * running `100vh` from below the header, which would push its last rows off
+ * the screen.
+ */
+const ExtensionSidebarColumn = styled.div`
+  grid-column: 3;
+  grid-row: 1 / span 2;
+  position: sticky;
+  top: 0;
+  align-self: start;
+  height: calc(100vh - ${MAIN_HEADER_HEIGHT}px);
+  z-index: 99;
+  /* An implicit third track (DashboardWrapper declares two: auto 1fr),
+     sized to its content -- so capped, or a wide contribution takes the
+     width it asks for out of the chart area beside it. */
+  max-width: min(400px, 33vw);
+  overflow-x: hidden;
+
+  &:empty {
+    display: none;
+  }
 `;
 
 const DashboardContentWrapper = styled.div`
@@ -481,19 +574,23 @@ const ELEMENT_ON_SCREEN_OPTIONS = {
 };
 
 const DashboardBuilder = () => {
-  const dispatch = useDispatch();
+  const dispatch = useDispatch<AppDispatch>();
   const uiConfig = useUiConfig();
   const theme = useTheme();
-  // Standalone/embedded consumers (standalone=1/2/3) render their own chrome
-  // and may hide DashboardHeader entirely (see hideDashboardHeader below),
-  // which is the only place the mobile filter drawer's trigger lives. Rather
-  // than leave native filters unreachable in that case, standalone views
-  // always get the desktop layout -- matching the pre-existing behavior the
-  // docs already promise for embedded dashboards.
-  const standaloneMode = getUrlParam(URL_PARAMS.standalone);
+  // Standalone views (standalone=1/2/3), embedded dashboards and uiConfig
+  // hideTitle render their own chrome and may hide DashboardHeader entirely
+  // (see hideDashboardHeader below), which is the only place the mobile
+  // filter drawer's trigger lives. Rather than leave native filters
+  // unreachable in those cases, they always get the desktop layout, as the
+  // docs promise for embedded dashboards.
+  const standaloneMode =
+    getUrlParam(URL_PARAMS.standalone) ?? DashboardStandaloneMode.None;
   const isMobileViewport = useIsMobile();
   const isNotMobile =
-    !isMobileViewport || standaloneMode !== DashboardStandaloneMode.None;
+    !isMobileViewport ||
+    standaloneMode !== DashboardStandaloneMode.None ||
+    isEmbedded() ||
+    uiConfig.hideTitle;
   const [mobileFiltersOpen, setMobileFiltersOpen] = useState(false);
 
   // Reset the drawer's open state when leaving mobile mode so it doesn't
@@ -514,6 +611,11 @@ const DashboardBuilder = () => {
   const editMode = useSelector<RootState, boolean>(
     state => state.dashboardState.editMode,
   );
+  useEffect(() => {
+    if (editMode) {
+      dispatch(closeVersionHistoryPanel());
+    }
+  }, [dispatch, editMode]);
   const canEdit = useSelector<RootState, boolean>(
     ({ dashboardInfo }) => dashboardInfo.dash_edit_perm,
   );
@@ -579,18 +681,27 @@ const DashboardBuilder = () => {
   // report-mode default so the filter bar stays visible.
   const showFiltersUrlParam = getUrlParam(URL_PARAMS.showFilters);
   const hideFilterBar = isReport && showFiltersUrlParam !== true;
-  const hideDashboardHeader =
-    uiConfig.hideTitle ||
-    standaloneMode === DashboardStandaloneMode.HideNavAndTitle ||
-    isReport;
+  const hideDashboardHeader = isDashboardHeaderHidden(
+    uiConfig.hideTitle,
+    standaloneMode,
+  );
 
   const [barTopOffset, setBarTopOffset] = useState(0);
-  const [currentFilterBarWidth, setCurrentFilterBarWidth] = useState(
-    CLOSED_FILTER_BAR_WIDTH,
-  );
+  // The visible bottom includes global navigation until it scrolls away.
+  const [barBottomOffset, setBarBottomOffset] = useState(0);
 
   useEffect(() => {
     setBarTopOffset(headerRef.current?.getBoundingClientRect()?.height || 0);
+    const measureHistory =
+      isFeatureEnabled(FeatureFlag.VersionHistory) && !isEmbedded();
+    const updateBottomOffset = () => {
+      if (!measureHistory) return;
+      const headerRect = headerRef.current?.getBoundingClientRect();
+      setBarBottomOffset(
+        Math.max(headerRect?.height || 0, headerRect?.bottom || 0),
+      );
+    };
+    updateBottomOffset();
 
     let observer: ResizeObserver;
     if (global.hasOwnProperty('ResizeObserver') && headerRef.current) {
@@ -598,13 +709,25 @@ const DashboardBuilder = () => {
         setBarTopOffset(
           current => entries?.[0]?.contentRect?.height || current,
         );
+        updateBottomOffset();
       });
 
       observer.observe(headerRef.current);
     }
 
+    // Capture also observes the content scrollport used by the chat shell.
+    if (measureHistory) {
+      window.addEventListener('scroll', updateBottomOffset, {
+        capture: true,
+        passive: true,
+      });
+      window.addEventListener('resize', updateBottomOffset);
+    }
+
     return () => {
       observer?.disconnect();
+      window.removeEventListener('scroll', updateBottomOffset, true);
+      window.removeEventListener('resize', updateBottomOffset);
     };
   }, []);
 
@@ -622,6 +745,7 @@ const DashboardBuilder = () => {
   );
 
   const showFilterBar = isNotMobile && !editMode && nativeFiltersEnabled;
+  const limitsMode = useTimeRangeLimitsMode();
 
   const offset =
     FILTER_BAR_HEADER_HEIGHT +
@@ -688,27 +812,24 @@ const DashboardBuilder = () => {
             mid-capture. */}
         {hideDashboardHeader && !isReport && <HeadlessAutoRefresh />}
         {showFilterBar &&
+          filterBarOrientation === FilterBarOrientation.Horizontal &&
+          !hideFilterBar && (
+            <VisuallyHidden as="h2">{t('Filters')}</VisuallyHidden>
+          )}
+        {showFilterBar &&
           filterBarOrientation === FilterBarOrientation.Horizontal && (
-            <div
+            <HorizontalFilterBarGate
               data-test="dashboard-filter-bar-gate"
               aria-disabled={isVersionPreviewActive}
-              css={css`
-                ${
-                  isVersionPreviewActive
-                    ? `
-                    pointer-events: none;
-                    opacity: 0.5;
-                  `
-                    : ''
-                }
-              `}
+              gated={isVersionPreviewActive}
+              // inert blocks keyboard focus too
               inert={isVersionPreviewActive}
             >
               <FilterBar
                 orientation={FilterBarOrientation.Horizontal}
                 hidden={hideFilterBar}
               />
-            </div>
+            </HorizontalFilterBarGate>
           )}
       </>
     ),
@@ -791,15 +912,13 @@ const DashboardBuilder = () => {
       const filterBarWidth = dashboardFiltersOpen
         ? adjustedWidth
         : CLOSED_FILTER_BAR_WIDTH;
-      if (filterBarWidth !== currentFilterBarWidth) {
-        setCurrentFilterBarWidth(filterBarWidth);
-      }
       return (
         <FiltersPanel
           width={filterBarWidth}
           hidden={hideFilterBar}
           data-test="dashboard-filters-panel"
         >
+          <VisuallyHidden as="h2">{t('Filters')}</VisuallyHidden>
           <StickyPanel ref={containerRef} width={filterBarWidth}>
             <ErrorBoundary>
               <div
@@ -816,6 +935,7 @@ const DashboardBuilder = () => {
                       : ''
                   }
                 `}
+                // inert blocks keyboard focus too
                 inert={isVersionPreviewActive}
               >
                 <FilterBar
@@ -846,10 +966,6 @@ const DashboardBuilder = () => {
 
   const isVerticalFilterBarVisible =
     showFilterBar && filterBarOrientation === FilterBarOrientation.Vertical;
-  const headerFilterBarWidth = isVerticalFilterBarVisible
-    ? currentFilterBarWidth
-    : 0;
-
   return (
     <DashboardWrapper>
       {isVerticalFilterBarVisible && (
@@ -863,11 +979,7 @@ const DashboardBuilder = () => {
           {renderChild}
         </ResizableSidebar>
       )}
-      <StyledHeader
-        data-test="dashboard-header-wrapper"
-        ref={headerRef}
-        filterBarWidth={headerFilterBarWidth}
-      >
+      <StyledHeader data-test="dashboard-header-wrapper" ref={headerRef}>
         {headerContent}
         <Droppable
           data-test="top-level-tabs"
@@ -885,40 +997,65 @@ const DashboardBuilder = () => {
         >
           {renderDraggableContent}
         </Droppable>
+        {/* Part of the sticky header, below the horizontal filter bar and the
+            tabs: the preview's controls stay reachable while scrolling, and
+            the measured header height (the offset for the history panel and
+            nested tab bars) includes the banner. */}
+        {isFeatureEnabled(FeatureFlag.VersionHistory) && (
+          <PreviewBannerSlot data-test="dashboard-preview-banner-slot">
+            <Suspense fallback={null}>
+              <PreviewBanner
+                entityType="dashboard"
+                canRestore={canRestoreVersion}
+              />
+            </Suspense>
+          </PreviewBannerSlot>
+        )}
       </StyledHeader>
       <StyledContent fullSizeChartId={fullSizeChartId}>
-        {isFeatureEnabled(FeatureFlag.VersionHistory) && (
-          <Suspense fallback={null}>
-            <PreviewBanner
-              entityType="dashboard"
-              canRestore={canRestoreVersion}
-            />
-          </Suspense>
+        <VisuallyHidden as="h2">{t('Dashboard content')}</VisuallyHidden>
+        {/* Not in a capture: a report or thumbnail is rendered by a headless
+            browser signed in as a real user, so an unguarded slot draws one
+            editor's workflow UI into a PNG emailed to everyone else. */}
+        {!isReport && (
+          <ViewListExtension viewId={ViewLocations.dashboard.panel} />
         )}
-        {!editMode &&
-          !topLevelTabs &&
-          dashboardLayout[DASHBOARD_GRID_ID]?.children?.length === 0 && (
-            <EmptyState
-              title={t('There are no charts added to this dashboard')}
-              size="large"
-              description={
-                canEnterEditMode &&
-                t(
-                  'Go to the edit mode to configure the dashboard and add charts',
-                )
-              }
-              buttonText={canEnterEditMode && t('Edit the dashboard')}
-              buttonAction={() => {
-                dispatch(setEditMode(true));
-                dispatch(clearDashboardHistory());
-              }}
-              image="dashboard.svg"
-            />
-          )}
         <DashboardContentWrapper
           data-test="dashboard-content-wrapper"
           className={cx('dashboard', editMode && 'dashboard--editing')}
+          aria-busy={limitsMode === 'loading' || undefined}
         >
+          {limitsMode !== 'off' && (
+            <TimeRangeLimitsAlert
+              filterBarOpen={
+                showFilterBar &&
+                !isReport &&
+                (filterBarOrientation === FilterBarOrientation.Horizontal ||
+                  dashboardFiltersOpen)
+              }
+            />
+          )}
+          {limitsMode !== 'off' && <TimeRangeLimitsEditorNotice />}
+          {!editMode &&
+            !topLevelTabs &&
+            dashboardLayout[DASHBOARD_GRID_ID]?.children?.length === 0 && (
+              <EmptyState
+                title={t('There are no charts added to this dashboard')}
+                size="large"
+                description={
+                  canEnterEditMode &&
+                  t(
+                    'Go to the edit mode to configure the dashboard and add charts',
+                  )
+                }
+                buttonText={canEnterEditMode && t('Edit the dashboard')}
+                buttonAction={() => {
+                  dispatch(setEditMode(true));
+                  dispatch(clearDashboardHistory());
+                }}
+                image="dashboard.svg"
+              />
+            )}
           <StyledDashboardContent
             className="dashboard-content"
             editMode={editMode}
@@ -980,7 +1117,7 @@ const DashboardBuilder = () => {
                     title={t('Unable to load dashboard')}
                     body={t(
                       `The following filters have the 'Select first filter value by default'
-                    option checked and could not be loaded, which is preventing the dashboard
+                    or 'Auto-select when only one value is available' option checked and could not be loaded, which is preventing the dashboard
                     from rendering: %s`,
                       missingInitialFilters.join(', '),
                     )}
@@ -998,8 +1135,22 @@ const DashboardBuilder = () => {
           </StyledDashboardContent>
         </DashboardContentWrapper>
       </StyledContent>
-      {isFeatureEnabled(FeatureFlag.VersionHistory) && (
-        <VersionHistoryColumn>
+      {/* Guarded like `dashboard.panel` above, the column included, so a
+          report lays out no track for it at all. */}
+      {!isReport && (
+        <ExtensionSidebarColumn id={EXTENSION_SIDEBAR_COLUMN_ID}>
+          <ViewListExtension viewId={ViewLocations.dashboard.sidebar} />
+        </ExtensionSidebarColumn>
+      )}
+      {/* Guests have no version history to show; keep its viewport-sized host
+          out of embedded documents so it cannot affect iframe sizing. */}
+      {isFeatureEnabled(FeatureFlag.VersionHistory) && !isEmbedded() && (
+        <VersionHistoryColumn
+          data-test="dashboard-version-history-column"
+          hidden={editMode}
+          topOffset={barTopOffset}
+          bottomOffset={barBottomOffset}
+        >
           <Suspense fallback={null}>
             <DashboardVersionHistory />
           </Suspense>

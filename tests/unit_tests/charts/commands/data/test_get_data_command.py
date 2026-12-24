@@ -20,7 +20,10 @@ from unittest.mock import Mock, patch
 import pytest
 
 from superset.commands.chart.data.get_data_command import ChartDataCommand
-from superset.commands.chart.exceptions import ChartDataQueryFailedError
+from superset.commands.chart.exceptions import (
+    ChartDataQueryFailedError,
+    ChartDataQueryValidationError,
+)
 from superset.common.chart_data import ChartDataResultType
 from superset.common.chart_data_timing import (
     QueryContextExecutionResult,
@@ -28,6 +31,10 @@ from superset.common.chart_data_timing import (
     QueryTiming,
 )
 from superset.common.query_context import QueryContext
+from superset.exceptions import (
+    QueryObjectValidationError,
+    QueryObjectValidationMessage,
+)
 
 
 def _query_timing() -> QueryTiming:
@@ -66,7 +73,6 @@ def test_query_result_type_allows_validation_error_payload() -> None:
     # Should NOT raise - this is the key assertion for the regression test
     result = command.run()
 
-    # Verify error is passed through in the response
     assert result["queries"][0]["error"] == "Missing temporal column"
     assert result["queries"][0]["language"] == "sql"
     assert "query" not in result["queries"][0]  # No SQL for validation errors
@@ -223,15 +229,12 @@ def test_query_result_type_with_multiple_queries_and_mixed_results() -> None:
     # Should return all queries without raising
     result = command.run()
 
-    # Verify first query succeeded
     assert result["queries"][0]["query"] == "SELECT * FROM table1"
     assert "error" not in result["queries"][0]
 
-    # Verify second query has error
     assert result["queries"][1]["error"] == "Missing required field"
     assert "query" not in result["queries"][1]
 
-    # Verify third query succeeded
     assert result["queries"][2]["query"] == "SELECT * FROM table2"
     assert "error" not in result["queries"][2]
 
@@ -259,6 +262,60 @@ def test_full_result_type_fails_fast_on_first_error_in_multiple_queries() -> Non
         command.run()
 
     assert "First query failed" in str(exc_info.value)
+
+
+def _validation_failure_context() -> tuple[Mock, QueryObjectValidationError]:
+    """A data request whose query failed validation while it ran."""
+    cause = QueryObjectValidationError("Semantic IN/NOT IN filters cannot be empty.")
+    payload = {"error": QueryObjectValidationMessage(cause)}
+    query_context = Mock(spec=QueryContext)
+    query_context.result_type = ChartDataResultType.FULL
+    query_context.get_payload.return_value = {"queries": [payload]}
+    query_context.get_payload_result.return_value = QueryContextExecutionResult(
+        queries=(QueryDataResult(payload, _query_timing()),),
+    )
+    return query_context, cause
+
+
+@pytest.mark.parametrize("entry", ["run", "execute"])
+def test_validation_failure_raises_typed_error(entry: str) -> None:
+    """A query that failed validation keeps that category and its cause."""
+    query_context, cause = _validation_failure_context()
+
+    with pytest.raises(ChartDataQueryValidationError) as exc_info:
+        getattr(ChartDataCommand(query_context), entry)()
+
+    assert isinstance(exc_info.value, ChartDataQueryFailedError)
+    assert exc_info.value.__cause__ is cause
+    assert str(exc_info.value) == ("Error: Semantic IN/NOT IN filters cannot be empty.")
+
+
+@pytest.mark.parametrize("entry", ["run", "execute"])
+def test_other_query_failure_stays_untyped(entry: str) -> None:
+    """Database and other failures keep the plain query-failed error."""
+    query_context = Mock(spec=QueryContext)
+    query_context.result_type = ChartDataResultType.FULL
+    query_context.get_payload.return_value = {"queries": [{"error": "timeout"}]}
+    query_context.get_payload_result.return_value = QueryContextExecutionResult(
+        queries=(QueryDataResult({"error": "timeout"}, _query_timing()),),
+    )
+
+    with pytest.raises(ChartDataQueryFailedError) as exc_info:
+        getattr(ChartDataCommand(query_context), entry)()
+
+    assert type(exc_info.value) is ChartDataQueryFailedError
+
+
+def test_query_result_type_returns_validation_failure() -> None:
+    """Query-only requests still return a validation failure in the payload."""
+    query_context, _ = _validation_failure_context()
+    query_context.result_type = ChartDataResultType.QUERY
+
+    result = ChartDataCommand(query_context).run()
+
+    assert result["queries"][0]["error"] == (
+        "Semantic IN/NOT IN filters cannot be empty."
+    )
 
 
 def test_get_query_catches_parsing_error() -> None:
@@ -384,3 +441,109 @@ def test_get_query_handles_parsing_error_with_null_sql_value() -> None:
         assert "query" not in result
         assert result["error"] == "Parsing error occurred"
         assert result["language"] == "sql"
+
+
+@pytest.mark.parametrize("entry", ["run", "execute"])
+def test_database_error_while_building_the_query_is_a_failed_query(entry: str) -> None:
+    """
+    A connection failure while the query is being built -- a virtual dataset's
+    default-schema lookup connects -- is reported as a failed query (a 400),
+    not left to escape as an unexpected server error (an HTML 500).
+    """
+    from sqlalchemy.exc import OperationalError
+
+    mock_query_context = Mock(spec=QueryContext)
+    mock_query_context.result_type = ChartDataResultType.FULL
+    error = OperationalError(
+        "connect", {}, Exception("Incorrect username or password was specified.")
+    )
+    mock_query_context.get_payload.side_effect = error
+    mock_query_context.get_payload_result.side_effect = error
+    database = Mock()
+    database.db_engine_spec.extract_error_message.return_value = (
+        "Incorrect username or password was specified."
+    )
+    mock_query_context.datasource = Mock(database=database)
+
+    with pytest.raises(ChartDataQueryFailedError) as excinfo:
+        getattr(ChartDataCommand(mock_query_context), entry)()
+
+    assert "Incorrect username or password" in excinfo.value.message
+
+
+@pytest.mark.parametrize("entry", ["run", "execute"])
+def test_mssql_resource_governor_error_is_a_failed_query_not_a_500(
+    entry: str,
+) -> None:
+    """
+    SQL Server error 10928 ("The request limit for the database is %d and
+    has been reached") means the database's own resource governor rejected
+    a connection, a capacity limit on the database side, not a Superset bug.
+    pymssql raises it unwrapped, so it would otherwise escape the existing
+    ``except SQLAlchemyError`` handling as an unhandled 500.
+    """
+
+    class FakeMssqlDriverError(Exception):
+        pass
+
+    # pymssql is an optional extra and may not be installed in every test
+    # environment, so the fake exception's module is set directly rather
+    # than importing the real driver -- the fix matches on module name and
+    # message, not on the real exception type.
+    FakeMssqlDriverError.__module__ = "pymssql"
+
+    error = FakeMssqlDriverError(
+        '(10928, "The request limit for the database is 400 and has been '
+        "reached. See 'http://go.microsoft.com/fwlink/?LinkId=267637' for "
+        "assistance. DB-Lib error message 20018, severity 17:\\nGeneral "
+        'SQL Server error: Check messages from the SQL Server\\n")'
+    )
+
+    mock_query_context = Mock(spec=QueryContext)
+    mock_query_context.result_type = ChartDataResultType.FULL
+    mock_query_context.get_payload.side_effect = error
+    mock_query_context.get_payload_result.side_effect = error
+    database = Mock()
+    database.db_engine_spec.extract_error_message.return_value = (
+        "mssql error: The request limit for the database is 400 and has been reached."
+    )
+    mock_query_context.datasource = Mock(database=database)
+
+    with pytest.raises(ChartDataQueryFailedError) as excinfo:
+        getattr(ChartDataCommand(mock_query_context), entry)()
+
+    assert "request limit for the database" in excinfo.value.message
+
+
+@pytest.mark.parametrize("entry", ["run", "execute"])
+def test_unrecognized_non_sqlalchemy_error_still_propagates(entry: str) -> None:
+    """
+    Only the recognized MSSQL resource-governor signature is converted to a
+    typed failed-query error; any other non-``SQLAlchemyError`` exception
+    raised while building the query must keep propagating unchanged, so real
+    bugs are not accidentally swallowed as failed queries.
+    """
+
+    class SomeOtherDriverError(Exception):
+        pass
+
+    SomeOtherDriverError.__module__ = "pymssql"
+    error = SomeOtherDriverError("totally unrelated failure")
+
+    mock_query_context = Mock(spec=QueryContext)
+    mock_query_context.result_type = ChartDataResultType.FULL
+    mock_query_context.get_payload.side_effect = error
+    mock_query_context.get_payload_result.side_effect = error
+    mock_query_context.datasource = Mock(database=Mock())
+
+    with pytest.raises(SomeOtherDriverError):
+        getattr(ChartDataCommand(mock_query_context), entry)()
+
+
+@pytest.mark.parametrize("entry", ["run", "execute"])
+def test_resource_limit_text_from_another_driver_propagates(entry: str) -> None:
+    error = RuntimeError("The request limit for the database is 400 (10928)")
+    ctx = Mock(spec=QueryContext)
+    ctx.get_payload.side_effect = ctx.get_payload_result.side_effect = error
+    with pytest.raises(RuntimeError):
+        getattr(ChartDataCommand(ctx), entry)()

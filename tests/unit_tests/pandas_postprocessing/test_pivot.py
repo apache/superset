@@ -15,11 +15,14 @@
 # specific language governing permissions and limitations
 # under the License.
 
+from typing import Any
+
 import numpy as np
 import pandas as pd
 import pytest
 from pandas import DataFrame, to_datetime
 
+from superset.constants import NULL_STRING
 from superset.exceptions import InvalidPostProcessingError
 from superset.utils.pandas_postprocessing import flatten, pivot
 from tests.unit_tests.fixtures.dataframes import categories_df
@@ -206,12 +209,57 @@ def test_pivot_eliminate_cartesian_product_columns():
     assert np.isnan(df["metric, 1, 1"][0])
 
 
+def test_pivot_collects_keys_from_distinct_column_values(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The keys to keep are gathered from each distinct combination once.
+
+    Rows that repeat a combination add nothing to the key set, so the number
+    of rows walked must follow the distinct combinations, not the row count.
+    """
+    walked: list[int] = []
+    original_itertuples = DataFrame.itertuples
+
+    def counting_itertuples(self: DataFrame, *args: Any, **kwargs: Any) -> Any:
+        if list(self.columns) == ["a", "b"]:
+            walked.append(len(self))
+        return original_itertuples(self, *args, **kwargs)
+
+    monkeypatch.setattr(DataFrame, "itertuples", counting_itertuples)
+
+    def rows_walked(repeats: int) -> int:
+        walked.clear()
+        df = pivot(
+            df=DataFrame(
+                {
+                    "dttm": to_datetime(["2019-01-01", "2019-01-02"] * 3 * repeats),
+                    "a": ["x", "x", "y", "y", "x", "x"] * repeats,
+                    "b": ["p", "p", "q", "q", None, None] * repeats,
+                    "metric": [1.0] * 6 * repeats,
+                }
+            ),
+            index=["dttm"],
+            columns=["a", "b"],
+            aggregates={"metric": {"operator": "sum"}},
+            drop_missing_columns=False,
+        )
+        # Only the three combinations in the data survive, not the 2 x 3 product.
+        assert len(df.columns) == 3
+        return sum(walked)
+
+    once, repeated = rows_walked(1), rows_walked(40)
+    assert once == 3
+    assert repeated == once, (
+        f"walked {once} rows for 6 rows of data and {repeated} for 240"
+    )
+
+
 def test_pivot_preserves_all_nan_metric_flat():
     """
     Pivot with drop_missing_columns=True must not drop metric columns whose entries
     are all NaN. This prevents downstream post-processing (e.g. rename) from failing
     with "Referenced columns not available in DataFrame" when a Jinja metric
-    expression evaluates to NULL for every row (SC-100398).
+    expression evaluates to NULL for every row.
     """
     mock_df = DataFrame(
         {
@@ -871,3 +919,648 @@ def test_pivot_show_values_as_preserves_structural_nan() -> None:
     assert pd.isna(result.loc["r1", ("v", "c2")])
     # r1's row-total is just c1 (10.0), so c1 is 100%.
     assert result.loc["r1", ("v", "c1")] == pytest.approx(1.0)
+
+
+# --- NULL index preservation tests (#43547) ----------------------------------
+#
+# pandas pivot_table() silently drops rows whose index columns contain NaN,
+# regardless of the dropna= setting (which only governs the column axis).
+# The fix fills index columns with NULL_STRING before calling pivot_table(),
+# mirroring the existing treatment of the columns= parameter.
+
+
+def test_pivot_preserves_null_index_value() -> None:
+    """A NULL value in a flat (no columns groupby) index column must appear
+    as a '<NULL>' row in the result rather than being silently dropped.
+
+    Regression for #43547: pivot_table() drops NaN index rows regardless of
+    dropna=; filling the index with NULL_STRING before the call preserves them.
+    """
+    df = DataFrame(
+        {
+            "row": ["r1", None, "r2"],  # middle row has a NULL index value
+            "v": [10, 99, 30],
+        }
+    )
+    result = pivot(
+        df=df,
+        index=["row"],
+        aggregates={"v": {"operator": "sum"}},
+    )
+    # The NULL group must survive as a real index label, not be dropped.
+    assert NULL_STRING in result.index, (
+        f"Expected '{NULL_STRING}' in pivot index; got {result.index.tolist()}"
+    )
+    # The metric value for the NULL group must be correct.
+    assert result.loc[NULL_STRING, "v"] == 99
+
+
+def test_pivot_preserves_null_index_value_with_columns() -> None:
+    """A NULL value in an index column must survive as '<NULL>' even when a
+    columns= groupby is also active (MultiIndex column case).
+
+    Regression for #43547: the fix must work for both the flat pivot and the
+    MultiIndex pivot so that NULL row groups are never silently dropped.
+    """
+    df = DataFrame(
+        {
+            "row": ["r1", None, "r2"],  # middle row has a NULL index value
+            "col": ["c1", "c1", "c1"],
+            "v": [10, 99, 30],
+        }
+    )
+    result = pivot(
+        df=df,
+        index=["row"],
+        columns=["col"],
+        aggregates={"v": {"operator": "sum"}},
+    )
+    # The NULL group must survive as a real index label in the MultiIndex pivot.
+    assert NULL_STRING in result.index, (
+        f"Expected '{NULL_STRING}' in pivot index; got {result.index.tolist()}"
+    )
+    # The metric value for the NULL-indexed group must be correct.
+    assert result.loc[NULL_STRING, ("v", "c1")] == 99
+
+
+def test_pivot_preserves_null_index_value_categorical() -> None:
+    """A categorical index column with a NULL value must have NULL_STRING added
+    as a valid category first and be preserved as '<NULL>' in the pivot output.
+
+    Regression for #43547: ensures fillna() on CategoricalDtype does not raise
+    and preserves the NULL index group.
+    """
+    df = DataFrame(
+        {
+            "row": pd.Categorical(["r1", None, "r2"]),
+            "v": [10, 99, 30],
+        }
+    )
+    result = pivot(
+        df=df,
+        index=["row"],
+        aggregates={"v": {"operator": "sum"}},
+    )
+    assert NULL_STRING in result.index, (
+        f"Expected '{NULL_STRING}' in pivot index; got {result.index.tolist()}"
+    )
+    assert result.loc[NULL_STRING, "v"] == 99
+
+
+def test_pivot_preserves_null_index_value_categorical_with_columns() -> None:
+    """Both index and column dimensions as categorical dtypes with NULL values
+    must properly add NULL_STRING to categories and preserve '<NULL>' rows and
+    columns in the MultiIndex output.
+    """
+    df = DataFrame(
+        {
+            "row": pd.Categorical(["r1", None, "r2"]),
+            "col": pd.Categorical(["c1", None, "c2"]),
+            "v": [10, 99, 30],
+        }
+    )
+    result = pivot(
+        df=df,
+        index=["row"],
+        columns=["col"],
+        aggregates={"v": {"operator": "sum"}},
+    )
+    assert NULL_STRING in result.index, (
+        f"Expected '{NULL_STRING}' in pivot index; got {result.index.tolist()}"
+    )
+    assert result.loc[NULL_STRING, ("v", NULL_STRING)] == 99
+
+
+def test_pivot_preserves_null_index_value_datetime() -> None:
+    """A datetime index column containing NaT/NULL must not raise a TypeError
+    when filled and must be preserved as '<NULL>' in the pivot output.
+
+    Regression for #43547: datetime64 columns cannot store strings directly;
+    casting to object dtype and filling only the NaT positions lets NaT keys
+    survive pivot_table() without dtype/sort errors, while non-null entries
+    stay real Timestamp objects instead of being stringified.
+    """
+    df = DataFrame(
+        {
+            "dttm": to_datetime(["2019-01-01", None, "2019-01-03"]),
+            "v": [10, 99, 30],
+        }
+    )
+    result = pivot(
+        df=df,
+        index=["dttm"],
+        aggregates={"v": {"operator": "sum"}},
+    )
+    assert NULL_STRING in result.index, (
+        f"Expected '{NULL_STRING}' in pivot index; got {result.index.tolist()}"
+    )
+    assert result.loc[NULL_STRING, "v"] == 99
+
+
+def test_pivot_null_index_value_datetime_keeps_non_null_timestamps() -> None:
+    """Filling NaT positions in a datetime index must not degrade the other,
+    non-null entries to strings -- they should remain real Timestamp values.
+    """
+    df = DataFrame(
+        {
+            "dttm": to_datetime(["2019-01-01", None, "2019-01-03"]),
+            "v": [10, 99, 30],
+        }
+    )
+    result = pivot(
+        df=df,
+        index=["dttm"],
+        aggregates={"v": {"operator": "sum"}},
+    )
+    non_null_index_values = [v for v in result.index if v != NULL_STRING]
+    assert non_null_index_values, "expected at least one non-null index value"
+    assert all(isinstance(v, pd.Timestamp) for v in non_null_index_values), (
+        f"Expected non-null index values to remain Timestamps; "
+        f"got {[type(v) for v in non_null_index_values]}"
+    )
+
+
+def test_pivot_preserves_null_index_value_datetime_with_columns() -> None:
+    """A datetime index column containing NaT/NULL with a columns groupby
+    must preserve '<NULL>' in the MultiIndex output without type errors.
+    """
+    df = DataFrame(
+        {
+            "dttm": to_datetime(["2019-01-01", None, "2019-01-03"]),
+            "col": ["c1", "c1", "c2"],
+            "v": [10, 99, 30],
+        }
+    )
+    result = pivot(
+        df=df,
+        index=["dttm"],
+        columns=["col"],
+        aggregates={"v": {"operator": "sum"}},
+    )
+    assert NULL_STRING in result.index, (
+        f"Expected '{NULL_STRING}' in pivot index; got {result.index.tolist()}"
+    )
+    assert result.loc[NULL_STRING, ("v", "c1")] == 99
+
+
+def test_pivot_preserves_null_index_value_datetime_timezone_aware() -> None:
+    """A timezone-aware datetime index containing NaT must preserve '<NULL>'
+    without dtype or timezone conversion errors.
+    """
+    df = DataFrame(
+        {
+            "dttm": to_datetime(["2019-01-01", None, "2019-01-03"], utc=True),
+            "v": [10, 99, 30],
+        }
+    )
+    result = pivot(
+        df=df,
+        index=["dttm"],
+        aggregates={"v": {"operator": "sum"}},
+    )
+    assert NULL_STRING in result.index, (
+        f"Expected '{NULL_STRING}' in pivot index; got {result.index.tolist()}"
+    )
+    assert result.loc[NULL_STRING, "v"] == 99
+
+
+def test_pivot_preserves_null_index_value_categorical_already_in_categories() -> None:
+    """A categorical index that already has NULL_STRING in its categories
+    must not fail or attempt duplicate category insertion and must fill NULLs.
+    """
+    df = DataFrame(
+        {
+            "row": pd.Categorical(
+                ["r1", None, "r2"], categories=["r1", "r2", NULL_STRING]
+            ),
+            "v": [10, 99, 30],
+        }
+    )
+    result = pivot(
+        df=df,
+        index=["row"],
+        aggregates={"v": {"operator": "sum"}},
+    )
+    assert NULL_STRING in result.index, (
+        f"Expected '{NULL_STRING}' in pivot index; got {result.index.tolist()}"
+    )
+    assert result.loc[NULL_STRING, "v"] == 99
+
+
+def test_pivot_categorical_column_with_null() -> None:
+    """A categorical groupby column containing NULL values must add the
+    column_fill_value to categories and preserve '<NULL>' in MultiIndex columns.
+    """
+    df = DataFrame(
+        {
+            "row": ["r1", "r2", "r3"],
+            "col": pd.Categorical(["c1", None, "c2"]),
+            "v": [10, 99, 30],
+        }
+    )
+    result = pivot(
+        df=df,
+        index=["row"],
+        columns=["col"],
+        aggregates={"v": {"operator": "sum"}},
+    )
+    assert ("v", NULL_STRING) in result.columns
+    assert result.loc["r2", ("v", NULL_STRING)] == 99
+
+
+def test_pivot_categorical_column_already_in_categories() -> None:
+    """A categorical groupby column that already includes the fill value in its
+    categories must properly fill NULLs without error.
+    """
+    df = DataFrame(
+        {
+            "row": ["r1", "r2", "r3"],
+            "col": pd.Categorical(
+                ["c1", None, "c2"], categories=["c1", "c2", "CUSTOM_NULL"]
+            ),
+            "v": [10, 99, 30],
+        }
+    )
+    result = pivot(
+        df=df,
+        index=["row"],
+        columns=["col"],
+        column_fill_value="CUSTOM_NULL",
+        aggregates={"v": {"operator": "sum"}},
+    )
+    assert ("v", "CUSTOM_NULL") in result.columns
+    assert result.loc["r2", ("v", "CUSTOM_NULL")] == 99
+
+
+def test_pivot_preserves_null_numeric_index_value() -> None:
+    """A numeric index containing NaN must be converted/filled with NULL_STRING
+    so that the NaN row is preserved through pivot_table().
+    """
+    df = DataFrame(
+        {
+            "num_idx": [1.0, np.nan, 2.0],
+            "v": [10, 99, 30],
+        }
+    )
+    result = pivot(
+        df=df,
+        index=["num_idx"],
+        aggregates={"v": {"operator": "sum"}},
+    )
+    assert NULL_STRING in result.index, (
+        f"Expected '{NULL_STRING}' in pivot index; got {result.index.tolist()}"
+    )
+    assert result.loc[NULL_STRING, "v"] == 99
+
+
+def test_pivot_categorical_index_without_null_omits_unobserved_bucket() -> None:
+    """A categorical index column with no missing values must not gain a
+    spurious NULL_STRING category: adding the category unconditionally makes
+    pivot_table()'s default observed=False materialize an unobserved
+    '<NULL>' group that was never in the input.
+    """
+    df = DataFrame(
+        {
+            "row": pd.Categorical(["r1", "r2", "r1"]),
+            "v": [10, 20, 30],
+        }
+    )
+    result = pivot(
+        df=df,
+        index=["row"],
+        aggregates={"v": {"operator": "sum"}},
+    )
+    assert NULL_STRING not in result.index, (
+        f"Did not expect '{NULL_STRING}' in pivot index; got {result.index.tolist()}"
+    )
+    assert sorted(result.index.tolist()) == ["r1", "r2"]
+
+
+def test_pivot_preserves_null_index_value_nullable_extension_dtype() -> None:
+    """A pandas nullable extension dimension (Int64, Float64, boolean, ...)
+    containing pd.NA must be preserved as '<NULL>' rather than raising a
+    TypeError: filling those masked arrays with a string sentinel is only
+    valid after casting to object dtype.
+    """
+    df = DataFrame(
+        {
+            "num_idx": pd.array([1, None, 2], dtype="Int64"),
+            "v": [10, 99, 30],
+        }
+    )
+    result = pivot(
+        df=df,
+        index=["num_idx"],
+        aggregates={"v": {"operator": "sum"}},
+    )
+    assert NULL_STRING in result.index, (
+        f"Expected '{NULL_STRING}' in pivot index; got {result.index.tolist()}"
+    )
+    assert result.loc[NULL_STRING, "v"] == 99
+
+
+# --- NULL vs literal '<NULL>' collision tests -------------------------------
+#
+# Filling missing dimension values with NULL_STRING must not merge a genuine
+# NULL group with a group whose actual stored value is the string '<NULL>'.
+# The NULL group keeps the '<NULL>' label (the sentinel the rest of Superset
+# uses for a real NULL); the literal string group is escaped with quotes so
+# the two groups stay distinct and separately aggregated.
+
+
+def test_pivot_null_index_does_not_merge_with_literal_null_string() -> None:
+    """A NULL index value and a literal '<NULL>' index value are distinct
+    groups and must not be summed into a single '<NULL>' row.
+    """
+    df = DataFrame(
+        {
+            "region": [None, NULL_STRING],
+            "channel": ["x", "x"],
+            "sales": [1.0, 100.0],
+        }
+    )
+    result = pivot(
+        df=df,
+        index=["region"],
+        columns=["channel"],
+        aggregates={"sales": {"column": "sales", "operator": "sum"}},
+    )
+    assert sorted(result.index.tolist()) == [f"'{NULL_STRING}'", NULL_STRING]
+    assert result.loc[NULL_STRING, ("sales", "x")] == 1.0
+    assert result.loc[f"'{NULL_STRING}'", ("sales", "x")] == 100.0
+
+
+def test_pivot_null_column_does_not_merge_with_literal_null_string() -> None:
+    """A NULL series value and a literal '<NULL>' series value at the same
+    timestamp are distinct series and must not be averaged into one column.
+    """
+    df = DataFrame(
+        {
+            "__timestamp": to_datetime(["2026-01-01", "2026-01-01"]),
+            "series": [None, NULL_STRING],
+            "sales": [1.0, 100.0],
+        }
+    )
+    result = pivot(
+        df=df,
+        index=["__timestamp"],
+        columns=["series"],
+        aggregates={"sales": {"column": "sales", "operator": "mean"}},
+    )
+    assert sorted(label for _, label in result.columns) == [
+        f"'{NULL_STRING}'",
+        NULL_STRING,
+    ]
+    assert result.iloc[0][("sales", NULL_STRING)] == 1.0
+    assert result.iloc[0][("sales", f"'{NULL_STRING}'")] == 100.0
+
+
+def test_pivot_null_escape_avoids_existing_quoted_literal() -> None:
+    """Escaping the literal '<NULL>' must not collide with a group that is
+    already named "'<NULL>'": the escape is applied again until the label
+    is unique among the dimension's values.
+    """
+    df = DataFrame(
+        {
+            "region": [None, NULL_STRING, f"'{NULL_STRING}'"],
+            "sales": [1.0, 100.0, 1000.0],
+        }
+    )
+    result = pivot(
+        df=df,
+        index=["region"],
+        aggregates={"sales": {"column": "sales", "operator": "sum"}},
+    )
+    assert sorted(result.index.tolist()) == [
+        f"''{NULL_STRING}''",
+        f"'{NULL_STRING}'",
+        NULL_STRING,
+    ]
+    assert result.loc[NULL_STRING, "sales"] == 1.0
+    assert result.loc[f"''{NULL_STRING}''", "sales"] == 100.0
+    assert result.loc[f"'{NULL_STRING}'", "sales"] == 1000.0
+
+
+def test_pivot_null_categorical_index_does_not_merge_with_literal() -> None:
+    """The collision handling must also work for categorical dimensions,
+    where '<NULL>' is an existing category with observed rows.
+    """
+    df = DataFrame(
+        {
+            "region": pd.Categorical(
+                [None, NULL_STRING, "r2"],
+                categories=["r2", NULL_STRING],
+            ),
+            "sales": [1.0, 100.0, 10.0],
+        }
+    )
+    result = pivot(
+        df=df,
+        index=["region"],
+        aggregates={"sales": {"column": "sales", "operator": "sum"}},
+    )
+    assert result.loc[NULL_STRING, "sales"] == 1.0
+    assert result.loc[f"'{NULL_STRING}'", "sales"] == 100.0
+    assert result.loc["r2", "sales"] == 10.0
+
+
+def test_pivot_custom_column_fill_does_not_merge_with_literal() -> None:
+    """A custom column_fill_value has the same collision risk as the default
+    '<NULL>': a literal value equal to the fill value must stay distinct
+    from the NULL group.
+    """
+    df = DataFrame(
+        {
+            "row": ["r1", "r1"],
+            "col": [None, "CUSTOM_NULL"],
+            "sales": [1.0, 100.0],
+        }
+    )
+    result = pivot(
+        df=df,
+        index=["row"],
+        columns=["col"],
+        column_fill_value="CUSTOM_NULL",
+        aggregates={"sales": {"column": "sales", "operator": "sum"}},
+    )
+    assert result.loc["r1", ("sales", "CUSTOM_NULL")] == 1.0
+    assert result.loc["r1", ("sales", "'CUSTOM_NULL'")] == 100.0
+
+
+def test_pivot_literal_null_string_without_null_is_unchanged() -> None:
+    """Without any NULL in the dimension there is no collision, so a literal
+    '<NULL>' value keeps its exact label (no escaping).
+    """
+    df = DataFrame(
+        {
+            "region": [NULL_STRING, "r2"],
+            "sales": [100.0, 10.0],
+        }
+    )
+    result = pivot(
+        df=df,
+        index=["region"],
+        aggregates={"sales": {"column": "sales", "operator": "sum"}},
+    )
+    assert sorted(result.index.tolist()) == [NULL_STRING, "r2"]
+    assert result.loc[NULL_STRING, "sales"] == 100.0
+
+
+def test_pivot_two_aggregates_over_same_source_column() -> None:
+    """Two aggregates over one source column must both survive the pivot.
+
+    ``aggregates`` maps the output name to its config, so ``total_sales``
+    and ``avg_sales`` can both read ``sales`` (the chart-data schema's own
+    example does this with ``age_q1``/``age_mean`` over ``age``). Keying
+    the pivot's aggfunc by source column collapsed them into a single
+    ``sales`` column carrying only the last operator.
+    """
+    df = DataFrame(
+        {
+            "cat": ["a", "a", "b", "b"],
+            "sales": [10.0, 20.0, 30.0, 40.0],
+        }
+    )
+    result = pivot(
+        df=df,
+        index=["cat"],
+        aggregates={
+            "total_sales": {"column": "sales", "operator": "sum"},
+            "avg_sales": {"column": "sales", "operator": "mean"},
+        },
+    )
+    assert result.columns.tolist() == ["avg_sales", "total_sales"]
+    assert result.loc["a", "total_sales"] == 30.0
+    assert result.loc["a", "avg_sales"] == 15.0
+    assert result.loc["b", "total_sales"] == 70.0
+    assert result.loc["b", "avg_sales"] == 35.0
+
+
+def test_pivot_two_aggregates_over_same_source_column_with_columns() -> None:
+    """Same-source aggregates keep separate metric blocks with ``columns``."""
+    df = DataFrame(
+        {
+            "cat": ["a", "a", "b", "b"],
+            "region": ["x", "y", "x", "y"],
+            "sales": [10.0, 20.0, 30.0, 40.0],
+        }
+    )
+    result = pivot(
+        df=df,
+        index=["cat"],
+        columns=["region"],
+        aggregates={
+            "total_sales": {"column": "sales", "operator": "sum"},
+            "avg_sales": {"column": "sales", "operator": "mean"},
+        },
+    )
+    assert result.columns.tolist() == [
+        ("avg_sales", "x"),
+        ("avg_sales", "y"),
+        ("total_sales", "x"),
+        ("total_sales", "y"),
+    ]
+    assert result.loc["a", ("total_sales", "x")] == 10.0
+    assert result.loc["b", ("avg_sales", "y")] == 40.0
+
+
+def test_pivot_renamed_aggregate_keeps_output_name() -> None:
+    """A single aggregate whose name differs from its source column is
+    reported under the aggregate name, not the source column name."""
+    df = DataFrame({"cat": ["a", "a", "b"], "sales": [10.0, 20.0, 30.0]})
+    result = pivot(
+        df=df,
+        index=["cat"],
+        aggregates={"total_sales": {"column": "sales", "operator": "sum"}},
+    )
+    assert result.columns.tolist() == ["total_sales"]
+    assert result.loc["a", "total_sales"] == 30.0
+
+
+def test_pivot_same_source_aggregates_with_margins_and_combine() -> None:
+    """Margins and ``combine_value_with_metric`` see both same-source
+    aggregates under their own names."""
+    df = DataFrame(
+        {
+            "cat": ["a", "a", "b", "b"],
+            "region": ["x", "y", "x", "y"],
+            "sales": [10.0, 20.0, 30.0, 40.0],
+        }
+    )
+    aggregates = {
+        "total_sales": {"column": "sales", "operator": "sum"},
+        "avg_sales": {"column": "sales", "operator": "mean"},
+    }
+    margins = pivot(
+        df=df.copy(),
+        index=["cat"],
+        columns=["region"],
+        aggregates=aggregates,
+        marginal_distributions=True,
+        marginal_distribution_name="All",
+    )
+    assert set(margins.columns.get_level_values(0)) == {"total_sales", "avg_sales"}
+    assert margins.loc["All", ("total_sales", "All")] == 100.0
+
+    combined = pivot(
+        df=df.copy(),
+        index=["cat"],
+        columns=["region"],
+        aggregates=aggregates,
+        combine_value_with_metric=True,
+    )
+    assert set(combined.columns.get_level_values(1)) == {"total_sales", "avg_sales"}
+    assert combined.loc["a", ("x", "total_sales")] == 10.0
+
+
+def test_pivot_same_source_aggregates_drop_missing_columns_false() -> None:
+    """``drop_missing_columns=False`` keeps both same-source metrics and
+    does not resurrect Cartesian-product columns for either."""
+    df = DataFrame(
+        {
+            "cat": ["a", "b"],
+            "region": ["x", "y"],
+            "sales": [10.0, 30.0],
+        }
+    )
+    result = pivot(
+        df=df,
+        index=["cat"],
+        columns=["region"],
+        aggregates={
+            "total_sales": {"column": "sales", "operator": "sum"},
+            "avg_sales": {"column": "sales", "operator": "mean"},
+        },
+        drop_missing_columns=False,
+    )
+    assert result.columns.tolist() == [
+        ("avg_sales", "x"),
+        ("avg_sales", "y"),
+        ("total_sales", "x"),
+        ("total_sales", "y"),
+    ]
+
+
+def test_pivot_aggregate_name_taken_by_input_column() -> None:
+    """An aggregate named after an unrelated input column still pivots on
+    its source column (via a temporary name renamed back afterwards), and
+    the caller's frame does not gain the materialised columns."""
+    df = DataFrame(
+        {
+            "cat": ["a", "a", "b"],
+            "sales": [10.0, 20.0, 30.0],
+            "total_sales": [1.0, 2.0, 3.0],
+        }
+    )
+    result = pivot(
+        df=df,
+        index=["cat"],
+        aggregates={
+            "total_sales": {"column": "sales", "operator": "sum"},
+            "avg_sales": {"column": "sales", "operator": "mean"},
+        },
+    )
+    assert result.loc["a", "total_sales"] == 30.0
+    assert result.loc["a", "avg_sales"] == 15.0
+    assert df.columns.tolist() == ["cat", "sales", "total_sales"]
+    assert df["total_sales"].tolist() == [1.0, 2.0, 3.0]

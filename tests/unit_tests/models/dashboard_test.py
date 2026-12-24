@@ -16,12 +16,26 @@
 # under the License.
 
 import logging
-from unittest.mock import patch, PropertyMock
+from datetime import datetime
+from typing import Any
+from unittest.mock import Mock, patch, PropertyMock
 
 import pytest
+import sqlalchemy as sqla
 from flask import current_app
+from flask_appbuilder.security.sqla.models import User
+from sqlalchemy.orm.session import Session
 
+from superset.commands.dashboard.importers.v0 import decode_dashboards
+from superset.connectors.sqla.models import (
+    BaseDatasource,
+    SqlaTable,
+    SqlMetric,
+    TableColumn,
+)
+from superset.models.core import Database
 from superset.models.dashboard import Dashboard
+from superset.models.slice import Slice
 from superset.utils import json
 
 
@@ -698,3 +712,343 @@ def test_tabs_places_a_node_the_layout_reaches_twice_only_once(
     assert "skipping layout node TAB-1, the layout reaches it more than once" in (
         caplog.text
     )
+
+
+def test_datasets_trimmed_for_slices_keeps_colliding_ids_separate() -> None:
+    """Keys slices by (datasource_type, datasource_id) to avoid id collisions.
+
+    SqlaTable and SemanticView use independent auto-increment id spaces, so a
+    table chart and a semantic-view chart can carry the same datasource_id.
+    Grouping by the bare id would merge the table chart into the semantic-view
+    group (whose non-table datasource is dropped), losing the table chart's
+    metadata from the dashboard payload.
+    """
+    table_datasource = Mock(spec=BaseDatasource)
+    table_datasource.table_name = "orders"
+    table_datasource.data_for_slices.return_value = {"cols": ["column"]}
+
+    sesh_table_slice = Mock()
+    sesh_table_slice.datasource_id = 1
+    sesh_table_slice.datasource_type = "table"
+    sesh_table_slice.resolved_datasource = table_datasource
+
+    semantic_view_slice = Mock()
+    semantic_view_slice.datasource_id = 1
+    semantic_view_slice.datasource_type = "semantic_view"
+    semantic_view_slice.resolved_datasource = None
+
+    dash = Dashboard()
+    with patch.object(
+        Dashboard,
+        "slices",
+        new_callable=PropertyMock,
+        return_value=[sesh_table_slice, semantic_view_slice],
+    ):
+        result = dash.datasets_trimmed_for_slices()
+
+    # Only the table-backed chart is kept; its datasource must be reported
+    # with the exact slice list (no semantic-view slice leaking into it).
+    assert result == [(table_datasource, {"cols": ["column"]})]
+    table_datasource.data_for_slices.assert_called_once_with([sesh_table_slice])
+
+
+def test_custom_user_model_dashboard_copy_listener(app_context: None) -> None:
+    """Ensure dashboard copy events can be registered dynamically
+    for custom user models.
+    """
+    from superset.models.dashboard import register_dashboard_copy_events
+
+    assert callable(register_dashboard_copy_events)
+
+
+class CustomUserModel(User):
+    """Custom user model subclass for testing dynamic security manager models."""
+
+    __tablename__ = "ab_user"
+    custom_field = "custom_value"
+
+
+@pytest.fixture
+def custom_user_model() -> type[CustomUserModel]:
+    """Fixture providing a mock CustomUserModel class."""
+    return CustomUserModel
+
+
+@pytest.fixture
+def mock_dashboard_template() -> Dashboard:
+    """Fixture providing a mock template Dashboard instance."""
+    dash = Dashboard()
+    dash.id = 100
+    dash.dashboard_title = "Template Dashboard"
+    dash.position_json = "{}"
+    dash.description = "Template description"
+    dash.css = ""
+    dash.json_metadata = "{}"
+    dash.slices = []
+    return dash
+
+
+def test_register_dashboard_copy_events_dynamic_and_idempotent(
+    custom_user_model: type[CustomUserModel],
+) -> None:
+    """Ensure dynamic listener registration attaches to custom user model
+    and is strictly idempotent.
+    """
+    from superset.models.dashboard import (
+        copy_dashboard,
+        register_dashboard_copy_events,
+    )
+
+    register_dashboard_copy_events(custom_user_model)
+    assert sqla.event.contains(custom_user_model, "after_insert", copy_dashboard)
+
+    # Calling a second time should not register duplicate listeners
+    register_dashboard_copy_events(custom_user_model)
+    assert sqla.event.contains(custom_user_model, "after_insert", copy_dashboard)
+
+
+def test_copy_dashboard_early_return_when_no_template_configured(
+    app_context: None,
+) -> None:
+    """Ensure copy_dashboard returns early without query when no template
+    is configured.
+    """
+    from superset.models.dashboard import copy_dashboard
+
+    mock_connection = Mock()
+    mock_target = Mock()
+    with patch.dict(current_app.config, {"DASHBOARD_TEMPLATE_ID": None}):
+        copy_dashboard(Mock(), mock_connection, mock_target)
+
+    mock_connection.execute.assert_not_called()
+
+
+def test_copy_dashboard_missing_template_returns_early(
+    app_context: None,
+) -> None:
+    """Ensure copy_dashboard exits gracefully if template dashboard is not found."""
+    from superset.models.dashboard import copy_dashboard
+
+    mock_session = Mock()
+    mock_session.query.return_value.filter_by.return_value.first.return_value = None
+
+    target = Mock(id=42, groups=[])
+    with (
+        patch.dict(current_app.config, {"DASHBOARD_TEMPLATE_ID": 999}),
+        patch(
+            "superset.models.dashboard.Session",
+            return_value=mock_session,
+        ),
+    ):
+        mock_session.__enter__ = Mock(return_value=mock_session)
+        mock_session.__exit__ = Mock(return_value=None)
+        copy_dashboard(Mock(), Mock(), target)
+
+    mock_session.add.assert_not_called()
+    mock_session.commit.assert_not_called()
+
+
+def test_copy_dashboard_with_custom_user_model_in_isolated_session(
+    app_context: None,
+    mock_dashboard_template: Dashboard,
+) -> None:
+    """Ensure copy_dashboard copies the template dashboard for custom user model
+    using an isolated session without SQLAlchemy FlushError.
+    """
+    from superset.models.dashboard import copy_dashboard
+
+    target = Mock(id=55, groups=[])
+
+    mock_session = Mock()
+    mock_session.query.return_value.filter_by.return_value.first.return_value = (
+        mock_dashboard_template
+    )
+    mock_session.__enter__ = Mock(return_value=mock_session)
+    mock_session.__exit__ = Mock(return_value=None)
+
+    added_objects: list[Any] = []
+    mock_session.add.side_effect = lambda obj: added_objects.append(obj)
+
+    with (
+        patch.dict(current_app.config, {"DASHBOARD_TEMPLATE_ID": 100}),
+        patch(
+            "superset.models.dashboard.Session",
+            return_value=mock_session,
+        ),
+        patch("superset.subjects.utils.get_user_subject", return_value=None),
+        patch(
+            "superset.subjects.utils.get_default_viewers_for_groups",
+            return_value=[],
+        ),
+    ):
+        copy_dashboard(Mock(), Mock(), target)
+
+    mock_session.flush.assert_called_once()
+    mock_session.commit.assert_called_once()
+    assert len(added_objects) == 2
+    cloned_dashboard = added_objects[0]
+    extra_attributes = added_objects[1]
+    assert cloned_dashboard.dashboard_title == "Template Dashboard"
+    assert extra_attributes.user_id == 55
+
+
+def test_copy_dashboard_rebinds_subjects_in_isolated_session(
+    app_context: None,
+    mock_dashboard_template: Dashboard,
+) -> None:
+    """Ensure editors and viewers subjects are rebound in the isolated session."""
+    from superset.models.dashboard import copy_dashboard
+    from superset.subjects.models import Subject
+
+    group = Mock(id=10)
+    target = Mock(id=55, groups=[group])
+
+    db_subject = Subject()
+    db_subject.id = 1
+    rebound_subject = Subject()
+    rebound_subject.id = 1
+
+    mock_session = Mock()
+    mock_session.query.return_value.filter_by.return_value.first.return_value = (
+        mock_dashboard_template
+    )
+    mock_session.query.return_value.filter.return_value.all.return_value = [
+        rebound_subject
+    ]
+    mock_session.__enter__ = Mock(return_value=mock_session)
+    mock_session.__exit__ = Mock(return_value=None)
+
+    added_objects: list[Any] = []
+    mock_session.add.side_effect = lambda obj: added_objects.append(obj)
+
+    with (
+        patch.dict(current_app.config, {"DASHBOARD_TEMPLATE_ID": 100}),
+        patch("superset.models.dashboard.Session", return_value=mock_session),
+        patch("superset.subjects.utils.get_user_subject", return_value=db_subject),
+        patch(
+            "superset.subjects.utils.get_default_viewers_for_groups",
+            return_value=[db_subject],
+        ),
+    ):
+        copy_dashboard(Mock(), Mock(), target)
+
+    mock_session.flush.assert_called_once()
+    mock_session.commit.assert_called_once()
+    assert len(added_objects) == 2
+    cloned_dashboard = added_objects[0]
+    assert cloned_dashboard.editors == [rebound_subject]
+    assert cloned_dashboard.viewers == [rebound_subject]
+
+
+def test_update_thumbnail_skips_trashed_dashboard(app_context: None) -> None:
+    """A dashboard in the trash queues no thumbnail job.
+
+    The thumbnail task loads the dashboard through the soft-delete filter and
+    finds nothing, so a job queued for a trashed dashboard can only fail.
+    """
+    dash = Dashboard()
+    dash.id = 1
+    dash.deleted_at = datetime(2026, 1, 1)
+
+    with patch("superset.models.dashboard.cache_dashboard_thumbnail") as task:
+        dash.update_thumbnail()
+
+    task.delay.assert_not_called()
+
+
+def test_update_thumbnail_queues_active_dashboard(app_context: None) -> None:
+    """An active dashboard still queues its thumbnail job."""
+    dash = Dashboard()
+    dash.id = 1
+
+    with (
+        patch("superset.models.dashboard.cache_dashboard_thumbnail") as task,
+        patch("superset.models.dashboard.get_current_user", return_value="admin"),
+    ):
+        dash.update_thumbnail()
+
+    task.delay.assert_called_once_with(current_user="admin", dashboard_id=1, force=True)
+
+
+def test_export_dashboards_round_trips_through_legacy_decoder(
+    session: Session,
+) -> None:
+    """The legacy JSON export serializes models and can be decoded again."""
+    Dashboard.metadata.create_all(session.get_bind())
+    database = Database(database_name="my_database", sqlalchemy_uri="sqlite://")
+    dataset = SqlaTable(
+        table_name="my_table",
+        database=database,
+        columns=[TableColumn(column_name="ds", is_dttm=True, type="TIMESTAMP")],
+        metrics=[
+            SqlMetric(
+                metric_name="cnt",
+                expression="COUNT(*)",
+                currency={"symbol": "USD", "symbolPosition": "prefix"},
+            )
+        ],
+    )
+    session.add(dataset)
+    session.flush()
+    chart = Slice(
+        slice_name="My chart",
+        datasource_id=dataset.id,
+        datasource_type="table",
+        datasource_name="my_table",
+        viz_type="table",
+        params="{}",
+    )
+    dashboard = Dashboard(
+        dashboard_title="My dashboard",
+        json_metadata="{}",
+        position_json="{}",
+        slices=[chart],
+    )
+    session.add(dashboard)
+    session.flush()
+
+    exported = Dashboard.export_dashboards({dashboard.id})
+
+    decoded = json.loads(exported, object_hook=decode_dashboards)
+    (decoded_dashboard,) = decoded["dashboards"]
+    assert isinstance(decoded_dashboard, Dashboard)
+    assert decoded_dashboard.dashboard_title == "My dashboard"
+    assert [slc.slice_name for slc in decoded_dashboard.slices] == ["My chart"]
+    (decoded_dataset,) = decoded["datasources"]
+    assert isinstance(decoded_dataset, SqlaTable)
+    assert decoded_dataset.table_name == "my_table"
+    (column,) = decoded_dataset.columns
+    assert (column.column_name, column.is_dttm, column.type) == (
+        "ds",
+        True,
+        "TIMESTAMP",
+    )
+    (metric,) = decoded_dataset.metrics
+    assert (metric.metric_name, metric.expression) == ("cnt", "COUNT(*)")
+    assert metric.currency == {"symbol": "USD", "symbolPosition": "prefix"}
+
+
+@pytest.mark.parametrize(
+    "json_metadata",
+    [
+        pytest.param(None, id="null-metadata"),
+        pytest.param('{"native_filter_configuration": null}', id="null-filter-list"),
+        pytest.param(
+            '{"native_filter_configuration": [{"id": "F", "targets": null}]}',
+            id="null-targets",
+        ),
+    ],
+)
+def test_export_dashboards_accepts_null_metadata(
+    session: Session, json_metadata: str | None
+) -> None:
+    """Null metadata, filter lists or targets reference no datasets."""
+    Dashboard.metadata.create_all(session.get_bind())
+    dashboard = Dashboard(dashboard_title="My dashboard", json_metadata=json_metadata)
+    session.add(dashboard)
+    session.flush()
+
+    exported = json.loads(Dashboard.export_dashboards({dashboard.id}))
+
+    assert len(exported["dashboards"]) == 1
+    assert exported["datasources"] == []

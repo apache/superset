@@ -16,10 +16,18 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import { RefObject, ReactNode, useCallback, memo } from 'react';
+import {
+  MouseEventHandler,
+  RefObject,
+  ReactNode,
+  useCallback,
+  memo,
+} from 'react';
 
 import { styled } from '@apache-superset/core/theme';
 import cx from 'classnames';
+
+import { HOVER_MENU_Z_INDEX } from 'src/dashboard/constants';
 
 interface HoverMenuProps {
   position?: 'left' | 'top';
@@ -27,14 +35,21 @@ interface HoverMenuProps {
   innerRef?: RefObject<HTMLDivElement | null> | null;
   children?: ReactNode;
   onHover?: (data: { isHovered: boolean }) => void;
+  onMouseDown?: MouseEventHandler<HTMLDivElement>;
+  onMouseUp?: () => void;
+  onDragEnd?: () => void;
 }
 
 const HoverStyleOverrides = styled.div`
   .hover-menu {
     opacity: 0;
     position: absolute;
-    z-index: 11; /* one more than DragDroppable */
+    z-index: ${HOVER_MENU_Z_INDEX};
     font-size: ${({ theme }) => theme.fontSize};
+
+    &:focus-within {
+      opacity: 1;
+    }
   }
 
   .hover-menu--left {
@@ -71,6 +86,9 @@ function HoverMenu({
   innerRef = null,
   children = null,
   onHover,
+  onMouseDown,
+  onMouseUp,
+  onDragEnd,
 }: HoverMenuProps) {
   const handleMouseEnter = useCallback(() => {
     if (onHover) {
@@ -86,6 +104,7 @@ function HoverMenu({
 
   return (
     <HoverStyleOverrides className="hover-menu-container">
+      {/* eslint-disable-next-line jsx-a11y/no-static-element-interactions -- preview timing on the drag source, not a control */}
       <div
         ref={innerRef}
         className={cx(
@@ -95,6 +114,9 @@ function HoverMenu({
         )}
         onMouseEnter={handleMouseEnter}
         onMouseLeave={handleMouseLeave}
+        onMouseDown={onMouseDown}
+        onMouseUp={onMouseUp}
+        onDragEnd={onDragEnd}
         data-test="hover-menu"
       >
         {children}

@@ -18,10 +18,15 @@
  */
 import { useEffect, useMemo, useState } from 'react';
 import { t } from '@apache-superset/core/translation';
-import { SupersetClient } from '@superset-ui/core';
+import {
+  FeatureFlag,
+  isFeatureEnabled,
+  SupersetClient,
+} from '@superset-ui/core';
 import { useFavoriteStatus, useListViewResource } from 'src/views/CRUD/hooks';
 import { Dashboard, DashboardTableProps, TableTab } from 'src/views/CRUD/types';
 import handleResourceExport from 'src/utils/export';
+import { archiveConfirmContent, archiveTitle } from 'src/utils/softDeleteCopy';
 import { useHistory } from 'react-router-dom';
 import {
   getItem,
@@ -42,6 +47,7 @@ import PropertiesModal from 'src/dashboard/components/PropertiesModal';
 import DashboardCard from 'src/features/dashboards/DashboardCard';
 import { Icons } from '@superset-ui/core/components/Icons';
 import { navigateTo } from 'src/utils/navigationUtils';
+import { SKIP_LIST_VIEW_STATE_RESTORE } from 'src/components/ListView/useListViewStatePersistence';
 import EmptyState from './EmptyState';
 import SubMenu from './SubMenu';
 import { WelcomeTable } from './types';
@@ -55,6 +61,7 @@ function DashboardTable({
   otherTabData,
   otherTabFilters,
   otherTabTitle,
+  onActivityRefresh,
 }: DashboardTableProps) {
   const history = useHistory();
   const defaultTab = getItem(
@@ -100,6 +107,9 @@ function DashboardTable({
   const [dashboardToDelete, setDashboardToDelete] = useState<Dashboard | null>(
     null,
   );
+  // When soft-delete is on, deleting archives the dashboard (recoverable), so
+  // the confirmation drops the type-DELETE friction and explains the archive.
+  const softDelete = isFeatureEnabled(FeatureFlag.SoftDelete);
 
   const getData = (tab: TableTab) =>
     fetchData({
@@ -125,6 +135,19 @@ function DashboardTable({
     }
     setLoaded(true);
   }, [activeTab]);
+
+  // Only notify the Home page's activity feed once the delete-triggered
+  // refresh actually runs (i.e. after the delete call succeeds), instead of
+  // firing immediately alongside the fire-and-forget delete request.
+  const handleRefreshData = (config?: Parameters<typeof refreshData>[0]) => {
+    refreshData(config);
+    onActivityRefresh?.();
+  };
+
+  const handleGetData = (tab: TableTab) => {
+    getData(tab);
+    onActivityRefresh?.();
+  };
 
   const handleBulkDashboardExport = async (dashboardsToExport: Dashboard[]) => {
     const ids = dashboardsToExport.map(({ id }) => id);
@@ -223,7 +246,7 @@ function DashboardTable({
                       'Yes',
                     )},value:!t))`
                   : '/dashboard/list/';
-              history.push(target);
+              history.push(target, SKIP_LIST_VIEW_STATE_RESTORE);
             },
           },
         ]}
@@ -238,27 +261,36 @@ function DashboardTable({
       )}
       {dashboardToDelete && (
         <DeleteModal
+          recoverable={softDelete}
           description={
-            <>
-              {t('Are you sure you want to delete')}{' '}
-              <b>{dashboardToDelete.dashboard_title}</b>?
-            </>
+            softDelete ? (
+              archiveConfirmContent('dashboard', t('dashboard'))
+            ) : (
+              <>
+                {t('Are you sure you want to delete')}{' '}
+                <b>{dashboardToDelete.dashboard_title}</b>?
+              </>
+            )
           }
           onConfirm={() => {
             handleDashboardDelete(
               dashboardToDelete,
-              refreshData,
+              handleRefreshData,
               addSuccessToast,
               addDangerToast,
               activeTab,
               user?.userId,
-              getData,
+              handleGetData,
             );
             setDashboardToDelete(null);
           }}
           onHide={() => setDashboardToDelete(null)}
           open={!!dashboardToDelete}
-          title={t('Please confirm')}
+          title={
+            softDelete
+              ? archiveTitle(dashboardToDelete.dashboard_title)
+              : t('Please confirm')
+          }
         />
       )}
       {dashboards.length > 0 && (

@@ -39,6 +39,7 @@ from superset.commands.chart.restore_version import RestoreChartVersionCommand
 from superset.commands.dashboard.restore_version import RestoreDashboardVersionCommand
 from superset.commands.dataset.restore_version import RestoreDatasetVersionCommand
 from superset.commands.version_restore import BaseRestoreVersionCommand
+from tests.fixtures.time_range_policy import patch_limits_flag, span_policy
 
 _COMMAND_CLASSES = [
     RestoreChartVersionCommand,
@@ -70,7 +71,7 @@ def _validate_context(entity: MagicMock) -> Iterator[None]:
 def test_validate_refuses_externally_managed_entity(
     command_cls: type[BaseRestoreVersionCommand], app_context: None
 ) -> None:
-    """sc-115616: version restore is withheld server-side from externally
+    """Version restore is withheld server-side from externally
     managed entities — an otherwise-authorized editor must not be able to
     bypass the browser gate by calling the endpoint directly. Each concrete
     command raises its own ``forbidden_exc`` (mapped to HTTP 403)."""
@@ -97,3 +98,205 @@ def test_validate_returns_entity_when_not_managed_externally(
 
     with _validate_context(entity):
         assert cmd.validate() is entity
+
+
+@contextmanager
+def _restore_context(entity: MagicMock) -> Iterator[None]:
+    """Supply the validated entity through the locking read as well.
+
+    Keep the transaction/error wrapper real so these tests exercise exception
+    translation from the restore engine, not a database binding failure.
+    Lock ordering and predicates are covered in test_restore_version_concurrency.
+    """
+    query: MagicMock = MagicMock()
+    query.populate_existing.return_value = query
+    query.enable_eagerloads.return_value = query
+    query.filter_by.return_value = query
+    query.with_for_update.return_value = query
+    query.one_or_none.return_value = entity
+    with (
+        _validate_context(entity),
+        patch("superset.commands.version_restore.db.session.query", return_value=query),
+    ):
+        yield
+
+
+@pytest.mark.parametrize("command_cls", _COMMAND_CLASSES)
+def test_registry_lookup_error_maps_to_failed_exc(
+    command_cls: type[BaseRestoreVersionCommand],
+) -> None:
+    """The engine's fail-closed registry LookupError maps to failed_exc.
+
+    ``restore_version`` raises LookupError for a model missing from
+    ``_RESTORE_RELATIONS``; without ``catches`` widened past the
+    SQLAlchemyError default that surfaced as a raw 500 instead of the
+    intended fail-closed 422.
+    """
+    entity: MagicMock = MagicMock(id=123, is_managed_externally=False)
+    lookup: LookupError = LookupError("No restore relations registered for 'Widget'")
+    cmd: BaseRestoreVersionCommand = command_cls(uuid4(), uuid4())
+    restore: MagicMock
+    excinfo: pytest.ExceptionInfo[Exception]
+    with (
+        _restore_context(entity),
+        patch(
+            "superset.commands.version_restore.resolve_version",
+            return_value=(0, 123),
+        ),
+        patch(
+            "superset.commands.version_restore.restore_version",
+            side_effect=lookup,
+        ) as restore,
+    ):
+        with pytest.raises(command_cls.failed_exc) as excinfo:
+            cmd.run()
+
+    assert excinfo.value.__cause__ is lookup
+    restore.assert_called_once_with(cmd.model_cls, cmd._uuid, 123, entity=entity)
+
+
+@pytest.mark.parametrize("command_cls", _COMMAND_CLASSES)
+def test_other_exceptions_still_pass_through_untranslated(
+    command_cls: type[BaseRestoreVersionCommand],
+) -> None:
+    """The catches tuple stays narrow: an arbitrary non-SQLAlchemy error
+    propagates as itself — the endpoint maps such types explicitly."""
+    entity: MagicMock = MagicMock(id=123, is_managed_externally=False)
+    error: RuntimeError = RuntimeError("boom")
+    cmd: BaseRestoreVersionCommand = command_cls(uuid4(), uuid4())
+    restore: MagicMock
+    excinfo: pytest.ExceptionInfo[RuntimeError]
+    with (
+        _restore_context(entity),
+        patch(
+            "superset.commands.version_restore.resolve_version",
+            return_value=(0, 123),
+        ),
+        patch(
+            "superset.commands.version_restore.restore_version",
+            side_effect=error,
+        ) as restore,
+    ):
+        with pytest.raises(RuntimeError) as excinfo:
+            cmd.run()
+
+    assert excinfo.value is error
+    restore.assert_called_once_with(cmd.model_cls, cmd._uuid, 123, entity=entity)
+
+
+_LIMITS_GLOBAL = span_policy(12)
+_LIMITS_COLUMNS = {
+    RestoreDashboardVersionCommand: "json_metadata",
+    RestoreDatasetVersionCommand: "extra",
+}
+
+
+def _limits_text(quantity: int) -> str:
+    from superset.utils import json
+
+    return json.dumps(
+        {
+            "time_range_limits": {
+                **_LIMITS_GLOBAL,
+                "max_span": {"quantity": quantity, "time_grain": "P1W"},
+            }
+        }
+    )
+
+
+@contextmanager
+def _limits_on() -> Iterator[None]:
+    from flask import current_app
+
+    with (
+        patch_limits_flag(),
+        patch.dict(current_app.config, {"TIME_RANGE_LIMITS_GLOBAL": _LIMITS_GLOBAL}),
+    ):
+        yield
+
+
+def _restore_to(
+    command_cls: type[BaseRestoreVersionCommand], live: str, restored: str
+) -> MagicMock:
+    """Run the restore command on an entity whose limits column holds
+    ``live`` under the lock and ``restored`` after the revert."""
+    column = _LIMITS_COLUMNS[command_cls]
+    entity = MagicMock(id=123, is_managed_externally=False)
+    setattr(entity, column, live)
+
+    def revert(*args: object, **kwargs: object) -> MagicMock:
+        setattr(entity, column, restored)
+        return MagicMock(entity=entity, skipped_slice_ids=[])
+
+    with (
+        _restore_context(entity),
+        patch(
+            "superset.commands.version_restore.resolve_version",
+            return_value=(0, 123),
+        ),
+        patch("superset.commands.version_restore.restore_version", side_effect=revert),
+    ):
+        command_cls(uuid4(), uuid4()).run()
+    return entity
+
+
+@pytest.mark.parametrize("command_cls", list(_LIMITS_COLUMNS))
+def test_restore_of_looser_time_range_limits_is_refused(
+    command_cls: type[BaseRestoreVersionCommand], app_context: None
+) -> None:
+    from superset.commands.exceptions import TimeRangeLimitsRestoreError
+
+    with _limits_on():
+        with pytest.raises(TimeRangeLimitsRestoreError) as excinfo:
+            _restore_to(command_cls, _limits_text(9), _limits_text(13))
+
+    prefix = f"{_LIMITS_COLUMNS[command_cls]}.time_range_limits"
+    assert list(excinfo.value.normalized_messages()) == [f"{prefix}.max_span.quantity"]
+
+
+@pytest.mark.parametrize("command_cls", list(_LIMITS_COLUMNS))
+def test_restore_keeping_the_live_time_range_limits_is_accepted(
+    command_cls: type[BaseRestoreVersionCommand], app_context: None
+) -> None:
+    with _limits_on():
+        _restore_to(command_cls, _limits_text(13), _limits_text(13))
+        _restore_to(command_cls, _limits_text(13), _limits_text(9))
+
+
+@pytest.mark.parametrize(
+    "command_cls, accepted",
+    [(RestoreDashboardVersionCommand, True), (RestoreDatasetVersionCommand, False)],
+    ids=["dashboard", "dataset"],
+)
+def test_restore_keeping_a_live_rule_whose_unit_is_denylisted_since(
+    command_cls: type[BaseRestoreVersionCommand], accepted: bool, app_context: None
+) -> None:
+    from flask import current_app
+
+    from superset.commands.exceptions import TimeRangeLimitsRestoreError
+    from superset.utils import json
+
+    daily = json.dumps(
+        {
+            "time_range_limits": {
+                **_LIMITS_GLOBAL,
+                "max_span": {"quantity": 30, "time_grain": "P1D"},
+            }
+        }
+    )
+    with (
+        _limits_on(),
+        patch.dict(current_app.config, {"TIME_GRAIN_DENYLIST": ["P1D"]}),
+    ):
+        if accepted:
+            _restore_to(command_cls, daily, daily)
+        else:
+            with pytest.raises(TimeRangeLimitsRestoreError):
+                _restore_to(command_cls, daily, daily)
+
+
+@pytest.mark.parametrize("command_cls", list(_LIMITS_COLUMNS))
+def test_restore_checks_no_time_range_limits_while_the_flag_is_off(
+    command_cls: type[BaseRestoreVersionCommand], app_context: None
+) -> None:
+    _restore_to(command_cls, _limits_text(9), _limits_text(13))

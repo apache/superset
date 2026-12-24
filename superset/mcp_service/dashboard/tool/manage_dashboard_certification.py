@@ -38,6 +38,7 @@ from superset.mcp_service.dashboard.schemas import (
 from superset.mcp_service.dashboard.tool.governance_utils import (
     dashboard_url,
     find_and_authorize_dashboard,
+    managed_dashboard_refusal,
 )
 
 logger: logging.Logger = logging.getLogger(__name__)
@@ -55,7 +56,7 @@ logger: logging.Logger = logging.getLogger(__name__)
         openWorldHint=False,
     ),
 )
-def manage_dashboard_certification(
+async def manage_dashboard_certification(
     request: ManageDashboardCertificationRequest, ctx: Context
 ) -> ManageDashboardCertificationResponse:
     """
@@ -66,6 +67,12 @@ def manage_dashboard_certification(
     clear it, or pass a value to set it. Certification surfaces as a badge
     next to the dashboard title in the UI.
 
+    Externally managed dashboards refuse set/clear — the response carries
+    ``managed_externally=True``; the refusal is structural (the badge is
+    owned by the external system), so granting permissions cannot resolve
+    it and the call should not be retried. The no-field inspect call
+    still returns current values for such dashboards.
+
     Example::
 
         manage_dashboard_certification(request={
@@ -74,7 +81,7 @@ def manage_dashboard_certification(
             "certification_details": "Verified against source-of-truth metrics.",
         })
     """
-    ctx.info(f"Managing dashboard certification: identifier={request.identifier}")
+    await ctx.info(f"Managing dashboard certification: identifier={request.identifier}")
 
     dashboard, auth_error = find_and_authorize_dashboard(
         request.identifier, ManageDashboardCertificationResponse
@@ -90,6 +97,22 @@ def manage_dashboard_certification(
             dashboard_url=dashboard_url(dashboard),
             changed_fields=[],
             warnings=["No fields provided; dashboard unchanged."],
+        )
+
+    # Externally managed dashboards refuse certification CHANGES (the
+    # no-field inspect path above still returns current values): their
+    # source of truth lives outside Superset, so a badge set here would be
+    # overwritten (or drift from the certifying system) on the next
+    # external sync. This tool writes by direct attribute assignment +
+    # commit rather than through a command, so no command-layer check can
+    # protect it — the refusal must live in the tool itself, after the
+    # editorship check, where a caller with no edit rights keeps getting
+    # the plain editorship denial.
+    refusal: str | None = managed_dashboard_refusal(dashboard)
+    if refusal is not None:
+        return ManageDashboardCertificationResponse(
+            managed_externally=True,
+            error=refusal,
         )
 
     changed_fields: list[str] = []
@@ -144,7 +167,7 @@ def manage_dashboard_certification(
             error="Failed to update dashboard certification due to a database error.",
         )
 
-    ctx.info(
+    await ctx.info(
         f"Dashboard {dashboard.id} certification updated: changed={changed_fields}"
     )
 

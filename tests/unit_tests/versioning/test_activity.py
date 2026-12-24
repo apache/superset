@@ -14,14 +14,14 @@
 # KIND, either express or implied.  See the License for the
 # specific language governing permissions and limitations
 # under the License.
-"""Unit tests for ``superset.versioning.activity`` pure helpers (sc-107283).
+"""Unit tests for ``superset.versioning.activity`` pure helpers.
 
 No app context, no DB, no Flask. Covers the helpers that can be exercised
 in isolation: window intersection, scope resolution branching, entity-
 window merging, AV-012 summary headlines, ``changed_by`` projection,
 read-predicate fall-through, and the no-impact paths of
 ``_compute_impact``. The DB-touching helpers
-(``charts_attached_to_dashboard``, ``datasets_used_by_chart``,
+(``chart_attachment_windows_for_dashboard``, ``datasets_used_by_chart``,
 ``fetch_change_records``, ``apply_entity_name_denormalization``,
 ``check_entity_tombstones``, ``_lookup_entity_uuids``) are exercised
 by the integration suite in
@@ -30,22 +30,31 @@ by the integration suite in
 
 from __future__ import annotations
 
-from datetime import datetime
+import logging
+from datetime import datetime, timedelta
+from types import SimpleNamespace
 from typing import Any
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 from uuid import uuid4
 
 import pytest
+import sqlalchemy as sa
+from flask import Response
+from flask_appbuilder import Model
+from pytest_mock import MockerFixture
 
 from superset.versioning.activity import (
     ActivityParamsError,
     EntityWindows,
+    orchestrator,
     parse_activity_query_params,
     Window,
 )
+from superset.versioning.activity.creation import _creation_kind_for
 from superset.versioning.activity.impact import (
-    _count_attached_charts_at,
-    batch_chart_counts,
+    _collect_attached_charts_at,
+    batch_chart_impacts,
+    ChartRef,
     collect_impact_pairs,
     impact_for_record,
 )
@@ -75,8 +84,469 @@ from superset.versioning.activity.windows import (
     row_within_any_window,
     union_windows,
 )
+from superset.versioning.schemas import ActivityRecordSchema
+
+
+@pytest.mark.parametrize(
+    "stored_kind, public_kind",
+    [
+        ("create", None),
+        ("baseline", None),
+        (None, None),
+        ("clone", "clone"),
+        ("import", "import"),
+        ("restore", "restore"),
+    ],
+)
+def test_activity_query_exposes_only_public_action_kinds(
+    monkeypatch: pytest.MonkeyPatch,
+    stored_kind: str | None,
+    public_kind: str | None,
+) -> None:
+    """Execute the mixed-transaction edit query without a migrated metastore."""
+    from sqlalchemy_continuum import versioning_manager
+
+    import superset
+    from superset.versioning.activity import queries
+
+    metadata: sa.MetaData = sa.MetaData()
+    changes: sa.Table = queries.version_changes_table.to_metadata(metadata)
+    transactions: sa.Table = sa.Table(
+        "activity_transactions",
+        metadata,
+        sa.Column("id", sa.Integer, primary_key=True),
+        sa.Column("issued_at", sa.DateTime),
+        sa.Column("user_id", sa.Integer),
+        sa.Column("action_kind", sa.String(32)),
+    )
+    users: sa.Table = sa.Table(
+        "activity_users",
+        metadata,
+        sa.Column("id", sa.Integer, primary_key=True),
+        sa.Column("first_name", sa.String),
+        sa.Column("last_name", sa.String),
+    )
+    monkeypatch.setattr(queries, "version_changes_table", changes)
+    monkeypatch.setattr(
+        versioning_manager, "transaction_cls", SimpleNamespace(__table__=transactions)
+    )
+    monkeypatch.setattr(
+        superset,
+        "security_manager",
+        SimpleNamespace(user_model=SimpleNamespace(__table__=users)),
+    )
+    engine: sa.Engine = sa.create_engine("sqlite://")
+    connection: sa.Connection
+    try:
+        with engine.begin() as connection:
+            metadata.create_all(connection)
+            connection.execute(
+                transactions.insert().values(
+                    id=1, issued_at=datetime(2026, 9, 1), action_kind=stored_kind
+                )
+            )
+            # A create stamp can also cover an existing chart's edit in the
+            # same transaction. The reader must not expose that private stamp.
+            connection.execute(
+                changes.insert().values(
+                    id=1,
+                    transaction_id=1,
+                    entity_kind="chart",
+                    entity_id=7,
+                    sequence=0,
+                    kind="field",
+                    operation="replace",
+                    path=["slice_name"],
+                    from_value="Before",
+                    to_value="After",
+                )
+            )
+            monkeypatch.setattr(
+                queries,
+                "db",
+                SimpleNamespace(session=SimpleNamespace(connection=lambda: connection)),
+            )
+            records: list[dict[str, Any]]
+            truncated: bool
+            records, truncated = queries.fetch_change_records(
+                [("Slice", 7, [Window(0, None)])], None, None
+            )
+            assert not truncated
+            assert len(records) == 1
+            assert records[0]["to_value"] == "After"
+            assert records[0]["action_kind"] == public_kind
+    finally:
+        engine.dispose()
+
+
+# ---- synthetic starting version -----------------------------------------
+
+
+def test_creation_record_schema_accepts_synthetic_kind() -> None:
+    """The API schema accepts the synthetic record emitted by the stream."""
+    assert ActivityRecordSchema().load({"kind": "__creation__"}) == {
+        "kind": "__creation__"
+    }
+
+
+@pytest.mark.parametrize(
+    "action_kind, expected",
+    [
+        (None, "unknown"),
+        ("baseline", "pre_tracking"),
+        ("import", "imported"),
+        ("clone", "created"),
+        ("create", "created"),
+        ("unrecognized", "unknown"),
+    ],
+)
+def test_creation_origin_requires_provenance(
+    action_kind: str | None, expected: str
+) -> None:
+    """Unstamped baselines and genuine inserts cannot be distinguished."""
+    assert _creation_kind_for(action_kind) == expected
+
+
+def test_creation_schema_accepts_unknown_origin() -> None:
+    """The neutral classification remains a valid wire value."""
+    assert ActivityRecordSchema().load({"creation_kind": "unknown"}) == {
+        "creation_kind": "unknown"
+    }
+
+
+@pytest.mark.parametrize(
+    "truncated, since_offset, until_offset, query, expected",
+    [
+        (True, None, None, None, False),
+        (False, 1, None, None, False),
+        (False, 0, None, None, True),
+        (False, None, 0, None, False),
+        (False, None, 1, None, True),
+        (False, None, None, "absent-token", False),
+        (False, None, None, "Revenue", True),
+    ],
+    ids=[
+        "truncated",
+        "since-excluded",
+        "since-inclusive",
+        "until-exclusive",
+        "until-included",
+        "search-excluded",
+        "search-included",
+    ],
+)
+def test_creation_row_respects_stream_filters(
+    truncated: bool,
+    since_offset: int | None,
+    until_offset: int | None,
+    query: str | None,
+    expected: bool,
+) -> None:
+    """Each independent gate controls both the record and the total."""
+    timestamp: datetime = datetime(2026, 9, 1)
+    entity: SimpleNamespace = SimpleNamespace(id=1, uuid=uuid4())
+    creation: dict[str, Any] = {
+        "kind": "__creation__",
+        "issued_at": timestamp,
+        "entity_name": "Revenue",
+    }
+    records: list[dict[str, Any]]
+    count: int
+    was_truncated: bool
+    with (
+        patch.object(orchestrator, "first_tracked_tx", return_value=1),
+        patch.object(orchestrator, "resolve_scope", return_value=[("Slice", 1, [])]),
+        patch.object(
+            orchestrator, "fetch_change_records", return_value=([], truncated)
+        ),
+        patch.object(orchestrator, "filter_records_by_visibility", return_value=[]),
+        patch.object(orchestrator, "apply_entity_name_denormalization"),
+        patch.object(orchestrator, "mark_first_tracked_saves"),
+        patch.object(orchestrator, "apply_record_decoration"),
+        patch.object(orchestrator, "_emit_request_shape_attributes"),
+        patch(
+            "superset.versioning.activity.creation.build_creation_record",
+            return_value=creation,
+        ),
+    ):
+        records, count, was_truncated = orchestrator.get_activity(
+            Model,
+            entity.uuid,
+            resolved_entity=entity,
+            since=None
+            if since_offset is None
+            else timestamp + timedelta(seconds=since_offset),
+            until=None
+            if until_offset is None
+            else timestamp + timedelta(seconds=until_offset),
+            q=query,
+        )
+    assert records == ([creation] if expected else [])
+    assert count == int(expected)
+    assert was_truncated is truncated
+
 
 # ---- intersect_windows ---------------------------------------------------
+
+
+@pytest.mark.parametrize("page, expected_count", [(0, 2), (1, 0)])
+def test_activity_logs_missing_snapshots_once_per_response(
+    caplog: pytest.LogCaptureFixture, page: int, expected_count: int
+) -> None:
+    """Only returned visible rows contribute; no names or values enter logs."""
+    entity: SimpleNamespace = SimpleNamespace(id=17, uuid=uuid4())
+    visible: list[dict[str, Any]] = [
+        {"version_uuid": None, "entity_name": "private-chart"},
+        {"version_uuid": None, "to_value": "private-value"},
+        {"version_uuid": "saved-version"},
+    ]
+    with (
+        patch.object(orchestrator, "first_tracked_tx", return_value=1),
+        patch.object(orchestrator, "resolve_scope", return_value=[("Model", 17, [])]),
+        patch.object(
+            orchestrator, "fetch_change_records", return_value=(visible, False)
+        ),
+        patch.object(
+            orchestrator, "filter_records_by_visibility", return_value=visible
+        ),
+        patch.object(orchestrator, "apply_entity_name_denormalization"),
+        patch.object(orchestrator, "mark_first_tracked_saves"),
+        patch.object(orchestrator, "apply_record_decoration"),
+        patch.object(orchestrator, "_emit_request_shape_attributes"),
+        caplog.at_level(logging.DEBUG, logger=orchestrator.__name__),
+    ):
+        orchestrator.get_activity(
+            Model,
+            entity.uuid,
+            resolved_entity=entity,
+            include="related",
+            page=page,
+            page_size=2,
+        )
+    messages: list[str] = [
+        record.getMessage()
+        for record in caplog.records
+        if record.name == orchestrator.__name__
+    ]
+    assert messages == (
+        [
+            "Activity rows without version snapshots: "
+            "entity_type=Model entity_id=17 count=2"
+        ]
+        if expected_count
+        else []
+    )
+    assert "private" not in caplog.text
+
+
+@pytest.fixture
+def decoration_lookups(mocker: MockerFixture) -> None:
+    """Isolate access-redaction tests from unrelated decoration lookups."""
+    mocker.patch(
+        "superset.versioning.activity.render.check_entity_tombstones",
+        return_value={("SqlaTable", 5): {"deleted": False, "deletion_state": None}},
+    )
+    mocker.patch(
+        "superset.versioning.activity.render._lookup_entity_uuids", return_value={}
+    )
+    mocker.patch(
+        "superset.versioning.activity.render.resolve_historical_entity_snapshots",
+        return_value={},
+    )
+    mocker.patch(
+        "superset.versioning.activity.render.batch_chart_impacts", return_value={}
+    )
+    mocker.patch(
+        "superset.versioning.activity.render.impact_for_record",
+        return_value={"charts": 1},
+    )
+
+
+def _related_access_record() -> dict[str, Any]:
+    """Return a live related dataset change with protected detail."""
+    return {
+        "entity_kind": "dataset",
+        "entity_id": 5,
+        "transaction_id": 100,
+        "kind": "field",
+        "entity_name": "Sales",
+        "changed_by_id": 7,
+        "first_name": "Ada",
+        "last_name": "Lovelace",
+        "path": ["description"],
+        "from_value": "private old",
+        "to_value": "private new",
+    }
+
+
+@pytest.mark.usefixtures("decoration_lookups")
+@pytest.mark.parametrize("can_edit", [False, True])
+@pytest.mark.parametrize("restore", [False, True])
+def test_related_record_detail_requires_editorship(
+    mocker: MockerFixture, can_edit: bool, restore: bool
+) -> None:
+    """Withhold diff content and derived restore detail from related readers."""
+    mocker.patch(
+        "superset.versioning.activity.render.resolve_editorship",
+        return_value={("SqlaTable", 5): can_edit},
+    )
+    record: dict[str, Any] = _related_access_record()
+    if restore:
+        record.update(
+            kind="__meta__", action_kind="restore", to_value={"version_number": 37}
+        )
+    original: dict[str, Any] = record.copy()
+    records: list[dict[str, Any]] = [record]
+    apply_record_decoration(records, "Dashboard", 1)
+    assert len(records) == 1
+    assert record["entity_name"] == "Sales"
+    assert record["impact"] == {"charts": 1}
+    assert record["summary"] == (
+        "Dataset restored to version 37: Sales"
+        if can_edit and restore
+        else "Dataset updated: Sales"
+    )
+    if can_edit:
+        assert record["changed_by"] == {
+            "id": 7,
+            "first_name": "Ada",
+            "last_name": "Lovelace",
+        }
+        assert record["from_value"] == original["from_value"]
+        assert record["to_value"] == original["to_value"]
+        assert record["path"] == original["path"]
+    else:
+        assert record["changed_by"] is None
+        assert record["from_value"] is None
+        assert record["to_value"] is None
+        assert record["path"] is None
+        assert "37" not in record["summary"]
+
+
+@pytest.mark.usefixtures("decoration_lookups")
+@pytest.mark.parametrize(
+    "self_record, deleted", [(False, False), (True, False), (False, True)]
+)
+def test_editorship_redaction_preserves_self_and_tombstone_rules(
+    mocker: MockerFixture, self_record: bool, deleted: bool
+) -> None:
+    """Missing permissions deny detail without displacing self or tombstone rules."""
+    mocker.patch(
+        "superset.versioning.activity.render.resolve_editorship", return_value={}
+    )
+    if deleted:
+        mocker.patch(
+            "superset.versioning.activity.render.check_entity_tombstones",
+            return_value={
+                ("SqlaTable", 5): {"deleted": True, "deletion_state": "hard_deleted"}
+            },
+        )
+    record: dict[str, Any] = _related_access_record()
+    apply_record_decoration(
+        [record], "SqlaTable" if self_record else "Dashboard", 5 if self_record else 1
+    )
+    if self_record:
+        assert record["changed_by"]["id"] == 7
+        assert record["to_value"] == "private new"
+        assert record["path"] == ["description"]
+    else:
+        assert record["changed_by"] is None
+        assert record["from_value"] is None
+        assert record["to_value"] is None
+        assert record["path"] is None
+        assert record["impact"] == {"charts": 1}
+        assert record["entity_name"] == ("" if deleted else "Sales")
+        assert record["summary"] == (
+            "(deleted) Dataset" if deleted else "Dataset updated: Sales"
+        )
+
+
+@pytest.mark.usefixtures("decoration_lookups")
+@pytest.mark.parametrize("guest", [True, False])
+def test_related_editorship_guest_and_admin_short_circuit(
+    mocker: MockerFixture, guest: bool
+) -> None:
+    """Guests deny even matching editor subjects; admins allow without queries."""
+    manager: MagicMock = mocker.patch(
+        "superset.security_manager", new_callable=MagicMock
+    )
+    manager.is_guest_user.return_value = guest
+    manager.is_admin.return_value = True
+    manager.is_editor.return_value = True
+    loader: MagicMock = mocker.patch(
+        "superset.versioning.activity.visibility.load_live_model"
+    )
+    session: MagicMock = mocker.patch("superset.versioning.activity.visibility.db")
+    record: dict[str, Any] = _related_access_record()
+    apply_record_decoration([record], "Dashboard", 1)
+    assert (record["changed_by"] is None) is guest
+    assert (record["to_value"] is None) is guest
+    loader.assert_not_called()
+    session.session.scalars.assert_not_called()
+    manager.is_editor.assert_not_called()
+    if guest:
+        manager.is_admin.assert_not_called()
+
+
+@pytest.mark.usefixtures("decoration_lookups")
+def test_editorship_resolves_once_per_distinct_entity(mocker: MockerFixture) -> None:
+    """Repeated page records share one batched load and one predicate per entity."""
+    from superset.connectors.sqla.models import SqlaTable
+    from superset.versioning.activity import render, visibility
+
+    manager: MagicMock = mocker.patch(
+        "superset.security_manager", new_callable=MagicMock
+    )
+    manager.is_guest_user.return_value = False
+    manager.is_admin.return_value = False
+    manager.is_editor.side_effect = [True, False]
+    entities: list[SqlaTable] = [SqlaTable(id=5), SqlaTable(id=6)]
+    session: MagicMock = mocker.patch("superset.versioning.activity.visibility.db")
+    session.session.scalars.return_value = entities
+    resolver: MagicMock = mocker.spy(render, "resolve_editorship")
+    eager_load: MagicMock = mocker.spy(visibility, "subqueryload")
+    records: list[dict[str, Any]] = [
+        {**_related_access_record(), "entity_id": 5 + index % 2} for index in range(100)
+    ]
+    apply_record_decoration(records, "Dashboard", 1)
+    resolver.assert_called_once_with({("SqlaTable", 5), ("SqlaTable", 6)})
+    assert manager.is_editor.call_count == 2
+    assert [call.args[0] for call in manager.is_editor.call_args_list] == entities
+    session.session.scalars.assert_called_once()
+    eager_load.assert_called_once_with(SqlaTable.editors)
+    session.session.no_autoflush.__enter__.assert_called_once()
+
+
+@pytest.mark.parametrize("failure", ["unwired", "missing", "predicate"])
+def test_editorship_resolver_fails_closed(mocker: MockerFixture, failure: str) -> None:
+    """Unresolvable kinds, absent rows, and predicate failures cannot grant detail."""
+    from superset.connectors.sqla.models import SqlaTable
+    from superset.versioning.activity.visibility import resolve_editorship
+
+    manager: MagicMock = mocker.patch(
+        "superset.security_manager", new_callable=MagicMock
+    )
+    manager.is_guest_user.return_value = False
+    manager.is_admin.return_value = False
+    session: MagicMock = mocker.patch("superset.versioning.activity.visibility.db")
+    session.session.scalars.return_value = []
+    warning: MagicMock = mocker.patch(
+        "superset.versioning.activity.visibility.logger.warning"
+    )
+    if failure == "unwired":
+        mocker.patch(
+            "superset.versioning.activity.visibility.load_live_model",
+            side_effect=LookupError("unwired"),
+        )
+    elif failure == "predicate":
+        session.session.scalars.return_value = [SqlaTable(id=5)]
+        manager.is_editor.side_effect = RuntimeError("cannot authorize")
+    assert resolve_editorship({("SqlaTable", 5), ("Unknown", 9)}) == {
+        ("SqlaTable", 5): False,
+        ("Unknown", 9): False,
+    }
+    if failure != "missing":
+        warning.assert_called_once()
 
 
 @pytest.mark.parametrize(
@@ -215,11 +685,11 @@ def test_decoration_redacts_record_from_reused_entity_id() -> None:
             return_value={("Slice", 7): live_uuid},
         ),
         patch(
-            "superset.versioning.activity.render.resolve_historical_entity_uuids",
-            return_value={("Slice", 7, 20): historical_uuid},
+            "superset.versioning.activity.render.resolve_historical_entity_snapshots",
+            return_value={("Slice", 7, 20): (historical_uuid, 20)},
         ),
         patch(
-            "superset.versioning.activity.render.batch_chart_counts", return_value={}
+            "superset.versioning.activity.render.batch_chart_impacts", return_value={}
         ),
     ):
         apply_record_decoration([record], "Dashboard", 1)
@@ -457,8 +927,7 @@ def test_summary_without_entity_name_drops_colon() -> None:
 
 
 def test_changed_by_returns_none_when_no_user_attached() -> None:
-    """Saves from CLI/Celery/import have no Flask user (sc-103156 §Session
-    2026-05-18 clarification)."""
+    """Saves from CLI/Celery/import have no Flask user."""
     assert _changed_by_dict({"changed_by_id": None}) is None
 
 
@@ -480,46 +949,131 @@ def test_changed_by_projects_only_display_fields() -> None:
 # ---- impact_for_record (pure, post-batch) -------------------------------
 
 
-def test_impact_for_record_dashboard_path_dataset_related_uses_count() -> None:
+def test_impact_for_record_dashboard_path_dataset_related_uses_charts() -> None:
     """The only path/related shape that carries impact: ``Dashboard`` →
-    ``SqlaTable``. The count comes from the pre-batched lookup."""
+    ``SqlaTable``. Count and names both come from the pre-batched lookup
+    (the tooltip needs the names, not just the count)."""
     record = {"entity_kind": "dataset", "entity_id": 5, "transaction_id": 100}
-    counts = {(5, 100): 3}
-    assert impact_for_record(record, "Dashboard", counts) == {"charts": 3}
+    charts: list[ChartRef] = [
+        {"id": 11, "name": "Alpha"},
+        {"id": 12, "name": "Beta"},
+        {"id": 13, "name": "Gamma"},
+    ]
+    assert impact_for_record(record, "Dashboard", {(5, 100): charts}) == {
+        "charts": 3,
+        "affected_charts": charts,
+    }
 
 
-def test_impact_for_record_missing_count_yields_none() -> None:
+def test_impact_for_record_missing_pair_yields_none() -> None:
     """A pair the batch query didn't return (no matching siblings)
     collapses to ``None`` rather than ``{"charts": 0}``."""
     record = {"entity_kind": "dataset", "entity_id": 5, "transaction_id": 100}
     assert impact_for_record(record, "Dashboard", {}) is None
 
 
-def test_impact_for_record_zero_count_yields_none() -> None:
-    """Explicit zero in the counts map is treated the same as missing —
-    no impact field on the wire."""
+def test_impact_for_record_empty_charts_yields_none() -> None:
+    """An explicit empty list in the impacts map is treated the same as
+    missing — no impact field on the wire."""
     record = {"entity_kind": "dataset", "entity_id": 5, "transaction_id": 100}
-    assert impact_for_record(record, "Dashboard", {(5, 100): 0}) is None
+    assert impact_for_record(record, "Dashboard", {(5, 100): []}) is None
 
 
 def test_impact_for_record_dashboard_path_chart_related_yields_none() -> None:
     """Dashboard → chart is a direct dependency; no further sibling
     layer to count."""
     record = {"entity_kind": "chart", "entity_id": 5, "transaction_id": 100}
-    assert impact_for_record(record, "Dashboard", {(5, 100): 999}) is None
+    charts: list[ChartRef] = [{"id": 9, "name": "X"}]
+    assert impact_for_record(record, "Dashboard", {(5, 100): charts}) is None
 
 
 def test_impact_for_record_chart_path_with_dataset_related_yields_none() -> None:
     """Chart → dataset: the chart is itself the only dependent of the
     dataset edit."""
     record = {"entity_kind": "dataset", "entity_id": 5, "transaction_id": 100}
-    assert impact_for_record(record, "Slice", {(5, 100): 999}) is None
+    charts: list[ChartRef] = [{"id": 9, "name": "X"}]
+    assert impact_for_record(record, "Slice", {(5, 100): charts}) is None
 
 
 def test_impact_for_record_dataset_path_yields_none() -> None:
     """Datasets have no transitive layer (AV-004)."""
     record = {"entity_kind": "dataset", "entity_id": 5, "transaction_id": 100}
-    assert impact_for_record(record, "SqlaTable", {(5, 100): 999}) is None
+    charts: list[ChartRef] = [{"id": 9, "name": "X"}]
+    assert impact_for_record(record, "SqlaTable", {(5, 100): charts}) is None
+
+
+def test_sorted_chart_refs_orders_case_insensitively_with_id_tiebreak() -> None:
+    """The wire order is deterministic: casefolded name, then id; empty
+    names sort first (they render as an Untitled fallback)."""
+    from superset.versioning.activity.impact import _sorted_chart_refs
+
+    refs = _sorted_chart_refs({(5, 100): {3: "Beta", 2: "Alpha", 1: "alpha", 4: ""}})
+    assert refs == {
+        (5, 100): [
+            {"id": 4, "name": ""},
+            {"id": 1, "name": "alpha"},
+            {"id": 2, "name": "Alpha"},
+            {"id": 3, "name": "Beta"},
+        ]
+    }
+
+
+def test_impact_for_record_caps_affected_charts_but_not_the_count() -> None:
+    """A dataset feeding very many charts must not balloon the record: the
+    named refs are capped while ``charts`` keeps the full count."""
+    from superset.versioning.activity.impact import IMPACT_AFFECTED_CHARTS_CAP
+
+    record = {"entity_kind": "dataset", "entity_id": 5, "transaction_id": 100}
+    charts: list[ChartRef] = [
+        {"id": i, "name": f"chart {i:03d}"}
+        for i in range(IMPACT_AFFECTED_CHARTS_CAP + 10)
+    ]
+    result = impact_for_record(record, "Dashboard", {(5, 100): charts})
+    assert result is not None
+    assert result["charts"] == IMPACT_AFFECTED_CHARTS_CAP + 10
+    assert len(result["affected_charts"]) == IMPACT_AFFECTED_CHARTS_CAP
+    assert result["affected_charts"] == charts[:IMPACT_AFFECTED_CHARTS_CAP]
+
+
+def test_related_record_impact_payload_carries_affected_charts() -> None:
+    """End-to-end through record decoration: a dashboard-path dataset
+    record's wire ``impact`` carries the affected chart names alongside
+    the count (the rollup tooltip's data source)."""
+    record = {
+        "entity_kind": "dataset",
+        "entity_id": 5,
+        "transaction_id": 100,
+        "kind": "metric",
+        "entity_name": "Sales",
+        "changed_by_id": None,
+        "from_value": "a",
+        "to_value": "b",
+    }
+    charts: list[ChartRef] = [
+        {"id": 11, "name": "Alpha"},
+        {"id": 12, "name": "Beta"},
+    ]
+    with (
+        patch(
+            "superset.versioning.activity.render.check_entity_tombstones",
+            return_value={("SqlaTable", 5): {"deleted": False, "deletion_state": None}},
+        ),
+        patch(
+            "superset.versioning.activity.render._lookup_entity_uuids",
+            return_value={},
+        ),
+        patch(
+            "superset.versioning.activity.render.resolve_historical_entity_snapshots",
+            return_value={},
+        ),
+        patch(
+            "superset.versioning.activity.render.batch_chart_impacts",
+            return_value={(5, 100): charts},
+        ),
+    ):
+        apply_record_decoration([record], "Dashboard", 1)
+
+    assert record["impact"] == {"charts": 2, "affected_charts": charts}
 
 
 # ---- collect_impact_pairs -----------------------------------------------
@@ -644,7 +1198,7 @@ def test_parser_error_is_a_value_error() -> None:
 
 def test_metric_prefix_matches_versioning_namespace_convention() -> None:
     """T050: cross-coupling sanity. The activity-view's instrumentation
-    prefix (``superset.activity_view.*``) must be a sibling of sc-103156's
+    prefix (``superset.activity_view.*``) must be a sibling of the versioning feature's
     eventual ``superset.versioning.*`` namespace, not nested under
     a different root. Both endpoint families belong to the versioning
     feature; their metrics should be discoverable from one Grafana
@@ -659,7 +1213,7 @@ def test_metric_prefix_matches_versioning_namespace_convention() -> None:
     assert _METRIC_PREFIX == "superset.activity_view", (
         f"Activity-view metrics prefix changed from "
         f"'superset.activity_view' to {_METRIC_PREFIX!r}. If this was "
-        "intentional, update sc-103156's FR-027 instrumentation to "
+        "intentional, update the versioning instrumentation to "
         "match the new convention OR document the new naming in plan §D-17."
     )
     # Sibling-namespace check: starts with the versioning-feature root.
@@ -814,7 +1368,7 @@ def test_record_matches_falsy_values_and_json_form() -> None:
 
 def test_record_matches_searches_author_name() -> None:
     """The q filter also matches the change author's display name from the
-    projected ``changed_by`` DTO (sc-119374: author-scoped search returned
+    projected ``changed_by`` DTO (author-scoped search returned
     "No actions found" because the author was absent from the haystack)."""
     from superset.versioning.activity.orchestrator import _record_matches
 
@@ -840,8 +1394,8 @@ def test_record_matches_searches_author_name() -> None:
 def test_record_matches_author_partial_and_missing_name() -> None:
     """A user with only one name part still matches on it, and a record
     whose author is redacted/absent (``changed_by`` is None — the
-    tombstoned-related-entity security contract) contributes no author
-    text and is not matchable by author."""
+    tombstoned-related-entity security contract) is not matchable by the
+    hidden name, only by the label it is shown with."""
     from superset.versioning.activity.orchestrator import _record_matches
 
     first_only = {
@@ -859,13 +1413,60 @@ def test_record_matches_author_partial_and_missing_name() -> None:
     assert not _record_matches(redacted, "ada")
 
     # A present DTO with both name parts null (a user row with no names) is
-    # distinct from redaction: it yields an empty author name and is likewise
-    # unsearchable by author, without matching on the literal 'None'.
+    # distinct from redaction: it is shown as "Unknown user" and never
+    # matches on the literal 'None'.
     nameless = {
         **first_only,
         "changed_by": {"id": 3, "first_name": None, "last_name": None},
     }
     assert not _record_matches(nameless, "none")
+
+
+def test_record_matches_the_author_labels_the_panel_shows() -> None:
+    """A change with no author is shown as "System", and one by a user with
+    no name as "Unknown user"; searching either label finds it. A redacted
+    author still matches only the label, never the hidden name."""
+    from superset.versioning.activity.orchestrator import _record_matches
+
+    named: dict[str, Any] = {
+        "summary": "",
+        "entity_name": "",
+        "kind": "field",
+        "path": [],
+        "from_value": None,
+        "to_value": None,
+        "changed_by": {"id": 2, "first_name": "Ada", "last_name": "Lovelace"},
+    }
+    no_author: dict[str, Any] = {**named, "changed_by": None}
+    nameless: dict[str, Any] = {
+        **named,
+        "changed_by": {"id": 3, "first_name": None, "last_name": ""},
+    }
+
+    assert _record_matches(no_author, "system")
+    assert _record_matches(nameless, "Unknown user")
+    assert _record_matches(nameless, "unknown")
+    assert not _record_matches(no_author, "unknown user")
+    assert not _record_matches(nameless, "system")
+    assert not _record_matches(no_author, "ada")
+    assert _record_matches(named, "lovelace")
+    assert not _record_matches(named, "system")
+    assert not _record_matches(named, "unknown user")
+
+
+def test_record_matches_the_translated_author_label() -> None:
+    """The labels are matched as translated for the user, as the panel
+    shows them, not as their English source text."""
+    from superset.versioning.activity.orchestrator import _record_matches
+
+    translated: dict[str, str] = {"System": "Système"}
+    record: dict[str, Any] = {"kind": "field", "changed_by": None}
+    with patch(
+        "superset.versioning.activity.orchestrator._",
+        side_effect=lambda text: translated.get(text, text),
+    ):
+        assert _record_matches(record, "système")
+        assert not _record_matches(record, "system")
 
 
 def test_build_summary_meta_headline_branches() -> None:
@@ -899,7 +1500,7 @@ def test_build_summary_meta_headline_branches() -> None:
 
 
 def test_attachment_windows_closes_at_detach() -> None:
-    """sc-119770: a chart removed from a dashboard is bounded at the detach
+    """A chart removed from a dashboard is bounded at the detach
     transaction, not left open-ended. Continuum never closes an association
     shadow row's end_transaction_id, so the detach boundary is the DELETE
     row's transaction id — an INSERT at t1 paired with a DELETE at t3 yields
@@ -966,71 +1567,80 @@ def test_m2m_op_constants_match_continuum() -> None:
     assert M2M_OP_DELETE == Operation.DELETE
 
 
-# ---- _count_attached_charts_at (batch_chart_counts membership) -----------
+# ---- _collect_attached_charts_at (batch_chart_impacts membership) ---------
 
 
 def _slice_row(
-    slice_id: int, datasource_id: int, start: int, end: int | None
+    slice_id: int,
+    datasource_id: int,
+    start: int,
+    end: int | None,
+    name: str = "chart",
 ) -> dict[str, Any]:
-    """A chart→dataset parent-shadow row as batch_chart_counts fetches it."""
+    """A chart→dataset parent-shadow row as batch_chart_impacts fetches it."""
     return {
         "slice_id": slice_id,
+        "slice_name": name,
         "datasource_id": datasource_id,
         "slice_start": start,
         "slice_end": end,
     }
 
 
-def test_count_attached_charts_excludes_chart_removed_before_target() -> None:
-    """sc-119907: a chart attached@1 and removed@5 must NOT be counted for a
+def test_collect_attached_charts_excludes_chart_removed_before_target() -> None:
+    """A chart attached@1 and removed@5 must NOT be collected for a
     dataset rollup at target_tx=10. Its attachment window [1, 5) does not
     contain 10, even though its (never-closed) association shadow row would
     pass a naive end_transaction_id validity filter."""
     attach_windows = {7: [Window(1, 5)]}
     slice_rows = [_slice_row(7, 100, 1, None)]  # chart→dataset open the whole time
-    result = _count_attached_charts_at(attach_windows, slice_rows, {100: [10]})
-    assert result == {}  # zero-count pairs are omitted
+    result = _collect_attached_charts_at(attach_windows, slice_rows, {100: [10]})
+    assert result == {}  # pairs with no matching charts are omitted
 
 
-def test_count_attached_charts_counts_chart_inside_its_window() -> None:
-    """The same chart IS counted at a target inside its attachment window."""
+def test_collect_attached_charts_includes_chart_inside_its_window() -> None:
+    """The same chart IS collected at a target inside its attachment window,
+    carrying its name-at-transaction."""
     attach_windows = {7: [Window(1, 5)]}
-    slice_rows = [_slice_row(7, 100, 1, None)]
-    result = _count_attached_charts_at(attach_windows, slice_rows, {100: [3]})
-    assert result == {(100, 3): 1}
+    slice_rows = [_slice_row(7, 100, 1, None, name="Sales")]
+    result = _collect_attached_charts_at(attach_windows, slice_rows, {100: [3]})
+    assert result == {(100, 3): {7: "Sales"}}
 
 
-def test_count_attached_charts_requires_both_windows() -> None:
+def test_collect_attached_charts_requires_both_windows() -> None:
     """A chart attached at target_tx but not yet pointing at the dataset (its
-    chart→dataset window starts later) is not counted."""
+    chart→dataset window starts later) is not collected."""
     attach_windows = {7: [Window(1, None)]}
     slice_rows = [_slice_row(7, 100, 8, None)]  # points at dataset only from tx8
-    assert _count_attached_charts_at(attach_windows, slice_rows, {100: [3]}) == {}
+    assert _collect_attached_charts_at(attach_windows, slice_rows, {100: [3]}) == {}
 
 
-def test_count_attached_charts_dedupes_within_pair() -> None:
-    """Multiple parent-shadow rows for the same slice count the slice once."""
+def test_collect_attached_charts_dedupes_within_pair() -> None:
+    """Multiple parent-shadow rows for the same slice collect the slice once."""
     attach_windows = {7: [Window(1, None)]}
-    slice_rows = [_slice_row(7, 100, 1, 4), _slice_row(7, 100, 4, None)]
-    assert _count_attached_charts_at(attach_windows, slice_rows, {100: [5]}) == {
-        (100, 5): 1
+    slice_rows = [
+        _slice_row(7, 100, 1, 4, name="Sales"),
+        _slice_row(7, 100, 4, None, name="Sales"),
+    ]
+    assert _collect_attached_charts_at(attach_windows, slice_rows, {100: [5]}) == {
+        (100, 5): {7: "Sales"}
     }
 
 
-def test_count_attached_charts_ignores_slice_never_on_dashboard() -> None:
+def test_collect_attached_charts_ignores_slice_never_on_dashboard() -> None:
     """A slice pointing at the dataset but with no attachment window (never on
     this dashboard) does not contribute — guards the no-join fetch that may
     return slices from other dashboards sharing the dataset."""
     attach_windows: dict[int, list[Window]] = {}
     slice_rows = [_slice_row(7, 100, 1, None)]
-    assert _count_attached_charts_at(attach_windows, slice_rows, {100: [3]}) == {}
+    assert _collect_attached_charts_at(attach_windows, slice_rows, {100: [3]}) == {}
 
 
-# ---- batch_chart_counts bind-variable floor (sc-119907) ------------------
+# ---- batch_chart_impacts bind-variable floor -----------------
 
 
-def test_batch_chart_counts_stays_under_sqlite_bind_floor(app_context: None) -> None:
-    """sc-119907: a wide dashboard (many member charts AND many requested
+def test_batch_chart_impacts_stays_under_sqlite_bind_floor(app_context: None) -> None:
+    """A wide dashboard (many member charts AND many requested
     datasets) must not build a slice-scan statement that exceeds SQLite's 999
     bind-variable floor. The member-id IN is chunked; the requested-dataset IN
     is dropped to Python-side filtering when it would not co-bind under the
@@ -1057,13 +1667,13 @@ def test_batch_chart_counts_stays_under_sqlite_bind_floor(app_context: None) -> 
 
     with (
         patch(
-            "superset.versioning.membership.charts_attached_to_dashboard",
+            "superset.versioning.membership.chart_attachment_windows_for_dashboard",
             return_value=member_windows,
         ),
         patch("superset.versioning.activity.impact.db") as mock_db,
     ):
         mock_db.session.connection.return_value.execute.side_effect = _fake_execute
-        batch_chart_counts(1, pairs)
+        batch_chart_impacts(1, pairs)
 
     assert captured, "expected at least one slice-scan statement"
     for stmt in captured:
@@ -1077,3 +1687,73 @@ def test_batch_chart_counts_stays_under_sqlite_bind_floor(app_context: None) -> 
         )
         n_binds = len(compiled.params)
         assert n_binds < 999, f"statement binds {n_binds} params (SQLite floor 999)"
+
+
+def test_activity_etag_is_read_before_the_records(
+    mocker: MockerFixture,
+) -> None:
+    """The ``ETag`` names the live version as of *before* the records were read.
+
+    The history panel replays it as ``If-Match`` on restore. If a save commits
+    between the record read and the validator read, the panel would show
+    version N with N+1's validator, and a restore would overwrite the save
+    nobody saw. Reading the validator first turns that skew into a spurious
+    412 instead.
+    """
+    api: MagicMock = MagicMock()
+    api.response.side_effect = lambda status, **body: Response(status=status)
+    model_cls: MagicMock = MagicMock()
+    entity: SimpleNamespace = SimpleNamespace(id=17, uuid=uuid4())
+    before_save, after_save = uuid4(), uuid4()
+    live: dict[str, Any] = {"version": before_save}
+    mocker.patch.object(
+        orchestrator,
+        "resolve_endpoint_path_entity",
+        return_value=(entity, entity.uuid),
+    )
+    mocker.patch(
+        "superset.daos.version.VersionDAO.current_live_version_uuid",
+        side_effect=lambda *_args, **_kwargs: live["version"],
+    )
+
+    def get_activity_while_a_save_commits(*_args: Any, **_kwargs: Any) -> Any:
+        live["version"] = after_save
+        return [], 0, False
+
+    mocker.patch.object(
+        orchestrator, "get_activity", side_effect=get_activity_while_a_save_commits
+    )
+
+    response = orchestrator.activity_endpoint(
+        api, model_cls, str(entity.uuid), {"include": "self"}
+    )
+
+    assert response.status_code == 200
+    assert response.headers["ETag"] == f'"{before_save}"'
+
+
+def test_activity_response_has_no_etag_without_version_rows(
+    mocker: MockerFixture,
+) -> None:
+    """No live version (capture off, or nothing saved yet) means no validator,
+    so the panel restores unconditionally, as before ``If-Match`` existed."""
+    api: MagicMock = MagicMock()
+    api.response.side_effect = lambda status, **body: Response(status=status)
+    entity: SimpleNamespace = SimpleNamespace(id=17, uuid=uuid4())
+    mocker.patch.object(
+        orchestrator,
+        "resolve_endpoint_path_entity",
+        return_value=(entity, entity.uuid),
+    )
+    mocker.patch(
+        "superset.daos.version.VersionDAO.current_live_version_uuid",
+        return_value=None,
+    )
+    mocker.patch.object(orchestrator, "get_activity", return_value=([], 0, False))
+
+    response = orchestrator.activity_endpoint(
+        api, MagicMock(), str(entity.uuid), {"include": "self"}
+    )
+
+    assert response.status_code == 200
+    assert "ETag" not in response.headers

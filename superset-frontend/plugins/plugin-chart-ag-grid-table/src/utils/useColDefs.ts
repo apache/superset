@@ -29,15 +29,26 @@ import {
   DataRecordValue,
   DateWithFormatter,
   isEmptyDateInput,
+  isPercentD3Format,
   JsonObject,
+  NumberFormatter,
 } from '@superset-ui/core';
 import { GenericDataType } from '@apache-superset/core/common';
 import { useTheme } from '@apache-superset/core/theme';
 import {
   ColorFormatters,
+  hasRenderableHeaderGroups,
+  nestColDefsInHeaderGroups,
+  type HeaderGroupConfig,
   ConditionalFormattingConfig,
+  ObjectFormattingEnum,
+  parseNumericValue,
 } from '@superset-ui/chart-controls';
 import { extent as d3Extent, max as d3Max } from 'd3-array';
+import {
+  isMainComparisonKey,
+  stripMainComparisonPrefix,
+} from './mainComparison';
 import {
   BasicColorFormatterType,
   CellRendererProps,
@@ -76,11 +87,13 @@ type UseColDefsProps = {
   columnColorFormatters: ColorFormatters;
   allowRearrangeColumns?: boolean;
   allowRenderHtml?: boolean;
+  jsonInCell?: boolean;
   basicColorFormatters?: { [Key: string]: BasicColorFormatterType }[];
   isUsingTimeComparison?: boolean;
   emitCrossFilters?: boolean;
   alignPositiveNegative: boolean;
   slice_id: number;
+  headerGroups?: HeaderGroupConfig[];
   conditionalFormatting?: ConditionalFormattingConfig[];
   comparisonColorEnabled?: boolean;
   comparisonColorScheme?: string;
@@ -91,10 +104,12 @@ function getValueRange(
   key: string,
   alignPositiveNegative: boolean,
   data: InputData[],
+  coerceNumeric = false,
 ) {
   const nums = data
     .map(row => {
       const raw = row[key];
+      if (coerceNumeric) return parseNumericValue(raw);
       return raw instanceof Number ? raw.valueOf() : raw;
     })
     .filter(
@@ -209,7 +224,7 @@ function getHeaderLabel(col: InputColumn) {
   let headerLabel: string | undefined;
 
   const hasOriginalLabel = !!col?.originalLabel;
-  const isMain = col?.key?.includes('Main');
+  const isMain = isMainComparisonKey(col?.key);
   const hasDisplayTypeIcon = col?.config?.displayTypeIcon !== false;
   const hasCustomColumnName = !!col?.config?.customColumnName;
 
@@ -246,11 +261,13 @@ export const useColDefs = ({
   columnColorFormatters,
   allowRearrangeColumns,
   allowRenderHtml,
+  jsonInCell = false,
   basicColorFormatters,
   isUsingTimeComparison,
   emitCrossFilters,
   alignPositiveNegative,
   slice_id,
+  headerGroups = [],
   conditionalFormatting,
   comparisonColorEnabled,
   comparisonColorScheme,
@@ -308,22 +325,55 @@ export const useColDefs = ({
         Array.isArray(basicColorFormatters) &&
         basicColorFormatters.length > 0;
 
-      const isMain = originalKey?.includes('Main');
+      const isMain = isMainComparisonKey(originalKey);
       const colId = isMain
-        ? originalKey.replace('Main', '').trim()
+        ? stripMainComparisonPrefix(originalKey)
         : originalKey;
       const isTextColumn =
         dataType === GenericDataType.String ||
         dataType === GenericDataType.Temporal;
       const isBooleanColumn = dataType === GenericDataType.Boolean;
 
+      // "Cell bars" rules draw over the general bars cell by cell, so only
+      // the other kinds of rule turn the general bars off.
+      const hasNonCellBarFormatters =
+        hasColumnColorFormatters &&
+        columnColorFormatters.some(
+          formatter =>
+            formatter.objectFormatting !== ObjectFormattingEnum.CELL_BAR,
+        );
+
       const valueRange =
         !hasBasicColorFormatters &&
-        !hasColumnColorFormatters &&
+        !hasNonCellBarFormatters &&
         showCellBars &&
         (config.showCellBars ?? true) &&
         (isMetric || isRawRecords || isPercentMetric) &&
         getValueRange(originalKey, alignPN || alignPositiveNegative, data);
+
+      // A "Cell bars" conditional-formatting rule draws its own bar on the
+      // cells it matches, whether or not the general "Show cell bars" toggle
+      // is on. Its range parses numeric strings ("1.00") the same way the
+      // renderer does, so the bar is measured against the values it draws.
+      const cellBarFormatters = Array.isArray(columnColorFormatters)
+        ? columnColorFormatters.filter(formatter => {
+            if (formatter.objectFormatting !== ObjectFormattingEnum.CELL_BAR) {
+              return false;
+            }
+            const target = formatter.columnFormatting || formatter.column;
+            if (target === ObjectFormattingEnum.ENTIRE_ROW) return false;
+            return stripMainComparisonPrefix(target) === colId;
+          })
+        : [];
+      const cellBarValueRange =
+        cellBarFormatters.length > 0
+          ? getValueRange(
+              originalKey,
+              alignPN || alignPositiveNegative,
+              data,
+              true,
+            )
+          : null;
 
       const filter = getFilterType(col);
 
@@ -370,7 +420,12 @@ export const useColDefs = ({
         minWidth: config?.columnWidth ?? 100,
         filter,
         ...(isPercentMetric && {
-          filterValueGetter,
+          filterValueGetter: (p: ValueGetterParams) =>
+            filterValueGetter(
+              p,
+              col.formatter instanceof NumberFormatter &&
+                isPercentD3Format(col.formatter.id),
+            ),
         }),
         ...(dataType === GenericDataType.String &&
           !serverPagination && {
@@ -426,11 +481,14 @@ export const useColDefs = ({
                 isTextColumn ? TextCellRenderer(p) : NumericCellRenderer(p),
               cellRendererParams: {
                 allowRenderHtml,
+                jsonInCell,
                 columns,
                 hasBasicColorFormatters,
                 col,
                 basicColorFormatters,
                 valueRange,
+                cellBarFormatters,
+                cellBarValueRange,
                 alignPositiveNegative: alignPN || alignPositiveNegative,
                 colorPositiveNegative,
               },
@@ -480,6 +538,7 @@ export const useColDefs = ({
       emitCrossFilters,
       allowRearrangeColumns,
       allowRenderHtml,
+      jsonInCell,
       serverPagination,
       alignPositiveNegative,
       zebraStriping,
@@ -492,6 +551,12 @@ export const useColDefs = ({
   const stringifiedCols = JSON.stringify(columns);
 
   const colDefs = useMemo(() => {
+    if (hasRenderableHeaderGroups(headerGroups, columns)) {
+      return nestColDefsInHeaderGroups(columns, headerGroups, col =>
+        getCommonColProps(col),
+      ) as ColDef[];
+    }
+
     const groupIndexMap = new Map<string, number>();
 
     return columns.reduce<ColDef[]>((acc, col) => {
@@ -517,7 +582,7 @@ export const useColDefs = ({
 
       return acc;
     }, []);
-  }, [stringifiedCols, getCommonColProps]);
+  }, [stringifiedCols, getCommonColProps, headerGroups]);
 
   const rawPageSize = serverPaginationData?.pageSize ?? serverPageLength;
   const pageSize = rawPageSize && rawPageSize > 0 ? rawPageSize : data.length;

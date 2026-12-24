@@ -22,10 +22,8 @@ Package layout (descends from public entry point to leaf builders):
 
 * :mod:`.listener` — public :func:`register_baseline_listener` that
   wires the before-flush event on ``db.session``.
-* :mod:`.dirty` — :func:`force_parent_dirty_on_child_change` and
-  :func:`pin_audit_columns`: promote a parent into ``session.dirty``
-  when only its versioned children changed, and pin its audit columns
-  so the synthetic flush doesn't bump them.
+* :mod:`.dirty` — :func:`force_parent_dirty_on_child_change`: queue a parent version
+  when only its versioned children changed, without updating parent columns.
 * :mod:`.collection` — discovery: which parents need a baseline row?
   Holds ``VERSIONED_MODELS`` (populated at app start),
   :func:`collect_parents_to_baseline`, the
@@ -52,20 +50,20 @@ from superset.versioning.baseline.collection import (
     child_to_parent_registry,
     VERSIONED_MODELS,
 )
-from superset.versioning.baseline.dirty import pin_audit_columns
 from superset.versioning.baseline.listener import register_baseline_listener
 from superset.versioning.baseline.shadow import (
     CONTINUUM_BOOKKEEPING_COLUMNS,
     insert_baseline_shadow_row,
     OPERATION_DELETE,
+    OPERATION_INSERT,
 )
 
 __all__ = [
     "CONTINUUM_BOOKKEEPING_COLUMNS",
     "OPERATION_DELETE",
+    "OPERATION_INSERT",
     "VERSIONED_MODELS",
     "child_to_parent_registry",
     "insert_baseline_shadow_row",
-    "pin_audit_columns",
     "register_baseline_listener",
 ]

@@ -28,11 +28,9 @@ from sqlalchemy.engine.url import URL
 from sqlalchemy.sql.elements import ColumnElement
 from sqlalchemy.sql.type_api import TypeEngine
 
-from superset import is_feature_enabled
 from superset.db_engine_specs.base import DatabaseCategory
 from superset.db_engine_specs.mysql import MySQLEngineSpec
 from superset.errors import SupersetErrorType
-from superset.extensions import security_manager
 from superset.models.core import Database
 from superset.utils.core import GenericDataType
 
@@ -266,6 +264,13 @@ class StarRocksEngineSpec(MySQLEngineSpec):
     }
 
     @classmethod
+    def epoch_ms_to_dttm(cls) -> str:
+        # ``MySQLEngineSpec``'s millisecond template is verified against
+        # MySQL only, so keep the generic one until it is confirmed on
+        # StarRocks.
+        return cls.epoch_to_dttm().replace("{col}", "(({col})/1000)")
+
+    @classmethod
     def adjust_engine_params(
         cls,
         uri: URL,
@@ -426,15 +431,9 @@ class StarRocksEngineSpec(MySQLEngineSpec):
         For StarRocks with user impersonation enabled, returns an EXECUTE AS statement.
         """
         if database.impersonate_user:
-            username = database.get_effective_user(database.url_object)
+            effective_username = database.get_impersonation_username()
 
-            if username:
-                effective_username = username
-                if is_feature_enabled("IMPERSONATE_WITH_EMAIL_PREFIX"):
-                    user = security_manager.find_user(username=username)
-                    if user and user.email:
-                        effective_username = user.email.split("@", 1)[0]
-
+            if effective_username:
                 escaped = effective_username.replace('"', '""')
                 return [f'EXECUTE AS "{escaped}" WITH NO REVERT;']
 

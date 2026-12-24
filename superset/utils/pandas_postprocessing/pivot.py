@@ -18,7 +18,7 @@ from typing import Any, Optional
 
 import pandas as pd
 from flask_babel import gettext as _
-from pandas import DataFrame
+from pandas import DataFrame, Series
 
 from superset.constants import (
     NULL_STRING,
@@ -190,6 +190,90 @@ def _restore_dropped_metric_columns(
     return df
 
 
+def _escape_literal_fill_value(s: Series, fill_value: str) -> Series:
+    """Escape a genuine dimension value that equals the NULL fill label.
+
+    If the dimension contains both missing values and a stored value equal
+    to ``fill_value`` (for example the string ``"<NULL>"`` next to real
+    NULLs), filling the missing values with ``fill_value`` would merge two
+    distinct groups into one and silently aggregate them together. The
+    literal value is therefore escaped with quotes (``"'<NULL>'"``) before
+    filling, so the missing-value group keeps the ``fill_value`` label that
+    the rest of Superset treats as the NULL sentinel. The quoting is
+    repeated until the escaped label does not collide with any existing
+    value (or, for categoricals, any existing category), so the escape
+    itself can never merge the literal group with another group.
+
+    Only an observed literal value can collide with the filled NULL group;
+    an unobserved categorical category equal to ``fill_value`` has no rows
+    to merge, so it must not trigger the escape (renaming it would
+    materialize a spurious escaped group). The escaped label still has to
+    avoid every category, observed or not.
+    """
+    if not s.isna().any():
+        return s
+    observed_labels = {value for value in s.dropna().unique() if isinstance(value, str)}
+    if fill_value not in observed_labels:
+        return s
+    existing_labels = set(observed_labels)
+    if isinstance(s.dtype, pd.CategoricalDtype):
+        existing_labels.update(
+            category for category in s.cat.categories if isinstance(category, str)
+        )
+    escaped = f"'{fill_value}'"
+    while escaped in existing_labels:
+        escaped = f"'{escaped}'"
+    if isinstance(s.dtype, pd.CategoricalDtype):
+        # Rename the literal category; the fill in _fill_dimension_column
+        # then re-adds fill_value as its own category for the missing values.
+        return s.cat.rename_categories({fill_value: escaped})
+    return s.replace(fill_value, escaped)
+
+
+def _fill_dimension_column(df: DataFrame, col: str, fill_value: str) -> None:
+    """Fill missing values in a groupby dimension column before pivoting.
+
+    Handles categorical dtypes (adding fill_value to categories), datetime
+    dtypes (casting to object with fill_value for NaT, preserving Timestamp
+    for non-null values), and nullable extension dtypes (casting to object
+    so a string fill value is valid) to prevent dtype errors and preserve
+    NULL/NaN/NaT keys through pivot_table(). A genuine value equal to
+    ``fill_value`` is escaped first (see ``_escape_literal_fill_value``) so
+    it is never merged with the missing-value group.
+    """
+    s = _escape_literal_fill_value(df[col], fill_value)
+    df[col] = s
+    if isinstance(s.dtype, pd.CategoricalDtype):
+        if s.isna().any():
+            # Only add the category when there is a NULL to fill: adding it
+            # unconditionally leaves pivot_table()'s default observed=False
+            # to materialize an unobserved "<NULL>" group/column even for
+            # dimensions that never had a missing value.
+            if fill_value not in s.cat.categories:
+                s = s.cat.add_categories([fill_value])
+            df[col] = s.fillna(value=fill_value)
+    elif pd.api.types.is_datetime64_any_dtype(s.dtype) or (
+        getattr(s.dtype, "kind", None) == "M"
+    ):
+        if s.isna().any():
+            # astype(object) rather than astype(str): it boxes each value
+            # without stringifying, so non-null entries stay real Timestamp
+            # objects and only the NaT positions become the fill sentinel.
+            df[col] = s.astype(object).where(~s.isna(), other=fill_value)
+    else:
+        if s.isna().any():
+            # Nullable extension dtypes (Int64, Float64, boolean, ...) back
+            # onto a masked array that can only hold values of their own
+            # type, so filling with a string sentinel raises TypeError.
+            # Casting to object first (already the case for plain numpy
+            # dtypes) makes the column able to hold the string fill value.
+            if pd.api.types.is_extension_array_dtype(s.dtype) and not isinstance(
+                s.dtype, pd.StringDtype
+            ):
+                s = s.astype(object)
+            df[col] = s.fillna(value=fill_value)
+
+
 @validate_column_args("index", "columns")
 def pivot(  # pylint: disable=too-many-arguments  # noqa: C901
     df: DataFrame,
@@ -302,13 +386,55 @@ def pivot(  # pylint: disable=too-many-arguments  # noqa: C901
         percent_mode = show_values_as
 
     if columns and column_fill_value:
-        df[columns] = df[columns].fillna(value=column_fill_value)
+        for col in columns:
+            _fill_dimension_column(df, col, column_fill_value)
+
+    # Fill NULL/NaN/NaT values in the index columns with NULL_STRING so that
+    # NULL grouping keys survive as a real "<NULL>" row in the pivot output.
+    # Mirrors the column fill above; pivot_table() drops NaN index rows
+    # regardless of the dropna= setting (dropna only governs the column axis).
+    for col in index:
+        _fill_dimension_column(df, col, NULL_STRING)
 
     aggregate_funcs = _get_aggregate_funcs(df, aggregates)
 
-    # TODO (villebro): Pandas 1.0.3 doesn't yet support NamedAgg in pivot_table.
-    #  Remove once/if support is added.
-    aggfunc = {na.column: na.aggfunc for na in aggregate_funcs.values()}
+    # ``pivot_table`` keys its aggfunc by the values column, so an aggregate
+    # whose output name differs from its source column -- including a second
+    # aggregate over a column another aggregate already reads, e.g.
+    # ``total_sales``/``avg_sales`` both over ``sales`` -- needs a column of
+    # its own to pivot on. Keying by source column instead collapsed such
+    # aggregates into one output column carrying only the last operator.
+    # Materialise a copy of the source column for those aggregates, under
+    # the aggregate name when it is free and under a temporary name --
+    # renamed back below -- when it is taken by an input column or a
+    # grouping dimension. Aggregates already named after their source
+    # column pivot on it directly.
+    aggfunc: dict[str, Any] = {}
+    rename_map: dict[str, str] = {}
+    reserved = set(df.columns) | set(index) | set(columns or [])
+    copied = False
+    for position, (name, named_agg) in enumerate(aggregate_funcs.items()):
+        if name == named_agg.column:
+            aggfunc[name] = named_agg.aggfunc
+            continue
+        if name not in reserved:
+            values_column = name
+        else:
+            values_column = f"__superset_pivot_aggregate_{position}__"
+            while values_column in reserved or values_column in aggregates:
+                values_column += "_"
+            rename_map[values_column] = name
+        reserved.add(values_column)
+        if not copied:
+            # Copy before adding columns so the caller's frame does not gain
+            # the materialised aggregate columns. A shallow copy is enough
+            # since only columns are added, and it avoids duplicating the
+            # whole frame on wide results.
+            df = df.copy(deep=False)
+            copied = True
+        df[values_column] = df[named_agg.column]
+        aggfunc[values_column] = named_agg.aggfunc
+    metric_names = list(aggregate_funcs)
 
     # For drop_missing_columns=False: pre-compute all (metric, *col_vals) tuples
     # to filter Cartesian-product columns after pivoting.
@@ -320,13 +446,14 @@ def pivot(  # pylint: disable=too-many-arguments  # noqa: C901
     # https://github.com/pandas-dev/pandas/issues/18030
     pivot_key_set: set[tuple[Any, ...]] = set()
     if not drop_missing_columns and columns:
-        for row in df[columns].itertuples():
-            for metric in aggfunc.keys():
+        # Only the distinct combinations matter, so don't visit every row.
+        for row in df[columns].drop_duplicates().itertuples():
+            for metric in metric_names:
                 pivot_key_set.add((metric, *row[1:]))
     orig_columns_df = df[columns] if columns else None
 
     df = df.pivot_table(
-        values=aggfunc.keys(),
+        values=list(aggfunc),
         index=index,
         columns=columns,
         aggfunc=aggfunc,
@@ -336,8 +463,16 @@ def pivot(  # pylint: disable=too-many-arguments  # noqa: C901
         margins_name=marginal_distribution_name,
     )
 
+    if rename_map:
+        # Restore the aggregate names before the schema-repair and percent
+        # steps below, which key off metric names.
+        if isinstance(df.columns, pd.MultiIndex):
+            df = df.rename(columns=rename_map, level=0)
+        else:
+            df = df.rename(columns=rename_map)
+
     if drop_missing_columns:
-        df = _restore_dropped_metric_columns(df, list(aggfunc.keys()), orig_columns_df)
+        df = _restore_dropped_metric_columns(df, metric_names, orig_columns_df)
     elif pivot_key_set and not df.empty:
         df = df.drop(df.columns.difference(pivot_key_set), axis=PandasAxis.COLUMN)
 
@@ -355,8 +490,9 @@ def pivot(  # pylint: disable=too-many-arguments  # noqa: C901
         df = _apply_show_values_as(df, percent_mode)
 
     if combine_value_with_metric:
-        # dropna=False preserves restored all-NaN metric rows that would otherwise
-        # be silently dropped by stack's default dropna=True behavior.
-        df = df.stack(level=0, dropna=False).unstack()
+        # stack() no longer introduces rows of NA values to drop (pandas >=2.1's
+        # "future" stack implementation, the only one since pandas 3.0), so the
+        # restored all-NaN metric rows are preserved without a dropna= argument.
+        df = df.stack(level=0).unstack()
 
     return df

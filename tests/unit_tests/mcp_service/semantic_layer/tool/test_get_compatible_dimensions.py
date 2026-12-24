@@ -25,8 +25,10 @@ from types import ModuleType
 from typing import Any
 from unittest.mock import MagicMock, Mock, patch
 
+import pyarrow as pa
 import pytest
 from fastmcp import Client, FastMCP
+from superset_core.semantic_layers.types import Dimension
 
 from superset.errors import ErrorLevel, SupersetError, SupersetErrorType
 from superset.exceptions import SupersetSecurityException
@@ -97,7 +99,10 @@ def _make_view(view_id: int = 5) -> MagicMock:
     view.name = f"view_{view_id}"
     view.raise_for_access = MagicMock(return_value=None)
     view.columns = [_make_column("country_name")]
-    view.get_compatible_dimensions = MagicMock(return_value=["country_name"])
+    view.metrics = [_make_metric("bookings")]
+    view.get_compatible_dimension_metadata.return_value = {
+        Dimension("country_name", "country_name", pa.string())
+    }
     return view
 
 
@@ -159,6 +164,7 @@ async def test_get_compatible_dimensions_builtin_unknown_selection(
     assert "Unknown dimension: 'bogus_dim'" in data["error"]
 
 
+@pytest.mark.usefixtures("semantic_layers_enabled")
 @pytest.mark.asyncio
 async def test_get_compatible_dimensions_external_happy_path(
     mcp_server: FastMCP,
@@ -180,9 +186,12 @@ async def test_get_compatible_dimensions_external_happy_path(
     assert data["success"] is True
     assert data["source"] == "external"
     assert [d["name"] for d in data["compatible_dimensions"]] == ["country_name"]
-    mock_view.get_compatible_dimensions.assert_called_once_with(["bookings"], [])
+    mock_view.get_compatible_dimension_metadata.assert_called_once_with(
+        ["bookings"], []
+    )
 
 
+@pytest.mark.usefixtures("semantic_layers_enabled")
 @pytest.mark.asyncio
 async def test_get_compatible_dimensions_mutual_exclusion_validation(
     mcp_server: FastMCP,
@@ -198,6 +207,8 @@ async def test_get_compatible_dimensions_mutual_exclusion_validation(
     assert data["success"] is False
     assert data["error_type"] == "ValidationError"
 
+    assert data["message"] == "Provide only one of dataset_id or view_id, not both."
+
 
 @pytest.mark.asyncio
 async def test_get_compatible_dimensions_requires_one_source(
@@ -210,6 +221,10 @@ async def test_get_compatible_dimensions_requires_one_source(
 
     assert data["success"] is False
     assert data["error_type"] == "ValidationError"
+
+    assert (
+        data["message"] == "Provide either dataset_id (built-in) or view_id (external)."
+    )
 
 
 @pytest.mark.asyncio
@@ -230,6 +245,7 @@ async def test_get_compatible_dimensions_privacy_check(mcp_server: FastMCP) -> N
     assert data["error_type"] == "DataModelMetadataRestricted"
 
 
+@pytest.mark.usefixtures("semantic_layers_enabled")
 @pytest.mark.asyncio
 async def test_get_compatible_dimensions_external_access_denied(
     mcp_server: FastMCP,
@@ -266,6 +282,7 @@ async def test_get_compatible_dimensions_not_found(mcp_server: FastMCP) -> None:
     assert data["error_type"] == "NotFound"
 
 
+@pytest.mark.usefixtures("semantic_layers_enabled")
 @pytest.mark.asyncio
 async def test_get_compatible_dimensions_external_not_found(
     mcp_server: FastMCP,
@@ -316,13 +333,14 @@ async def test_get_compatible_dimensions_builtin_empty_selection(
     assert names == {"region", "category"}
 
 
+@pytest.mark.usefixtures("semantic_layers_enabled")
 @pytest.mark.asyncio
 async def test_get_compatible_dimensions_external_empty_selection(
     mcp_server: FastMCP,
 ) -> None:
     """External views handle an explicitly empty selection without error."""
     mock_view: MagicMock = _make_view(5)
-    mock_view.get_compatible_dimensions = MagicMock(return_value=[])
+    mock_view.get_compatible_dimension_metadata.return_value = set()
 
     with patch(
         "superset.daos.semantic_layer.SemanticViewDAO.find_by_id",
@@ -343,7 +361,7 @@ async def test_get_compatible_dimensions_external_empty_selection(
 
     assert data["success"] is True
     assert data["compatible_dimensions"] == []
-    mock_view.get_compatible_dimensions.assert_called_once_with([], [])
+    mock_view.get_compatible_dimension_metadata.assert_called_once_with([], [])
 
 
 @pytest.mark.asyncio

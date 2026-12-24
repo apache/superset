@@ -85,6 +85,8 @@ interface _PostProcessingBoxplot {
     metrics: string[];
     whisker_type: BoxPlotQueryObjectWhiskerType;
     percentiles?: [number, number];
+    density_points?: number;
+    density_bandwidth?: number;
   };
 }
 export type PostProcessingBoxplot =
@@ -98,6 +100,11 @@ interface _PostProcessingContribution {
     columns?: string[];
     rename_columns?: string[];
     contribution_totals?: Record<string, number>;
+    /**
+     * The rows are one page of a result limited to this many rows; the
+     * shares are of that window, whose totals the backend supplies.
+     */
+    window_row_limit?: number;
   };
 }
 export type PostProcessingContribution =
@@ -138,7 +145,7 @@ export type PostProcessingProphet =
 interface _PostProcessingDiff {
   operation: 'diff';
   options: {
-    columns: string[];
+    columns: Record<string, string>;
     periods: number;
     axis: PandasAxis;
   };
@@ -151,7 +158,7 @@ interface _PostProcessingRolling {
     rolling_type: RollingType;
     window: number;
     min_periods: number;
-    columns: string[];
+    columns: Record<string, string>;
   };
 }
 export type PostProcessingRolling =
@@ -161,7 +168,7 @@ export type PostProcessingRolling =
 interface _PostProcessingCum {
   operation: 'cum';
   options: {
-    columns: string[];
+    columns: Record<string, string>;
     operator: NumpyFunction;
   };
 }
@@ -241,6 +248,32 @@ interface _PostProcessingRank {
 }
 export type PostProcessingRank = _PostProcessingRank | DefaultPostProcessing;
 
+interface _PostProcessingFirstNPerGroup {
+  operation: 'first_n_per_group';
+  options: {
+    groupby: string[];
+    n: number;
+  };
+}
+export type PostProcessingFirstNPerGroup =
+  | _PostProcessingFirstNPerGroup
+  | DefaultPostProcessing;
+
+interface _PostProcessingTreeRows {
+  operation: 'tree_rows';
+  options: {
+    levels: {
+      id_column: string;
+      columns: string[];
+      time_column?: string;
+    }[];
+    bounds?: [string | null, string | null][];
+  };
+}
+export type PostProcessingTreeRows =
+  | _PostProcessingTreeRows
+  | DefaultPostProcessing;
+
 interface _PostProcessingHistogram {
   operation: 'histogram';
   options?: {
@@ -257,7 +290,7 @@ export type PostProcessingHistogram =
 
 /**
  * Parameters for chart data postprocessing.
- * See superset/utils/pandas_processing.py.
+ * See superset/utils/pandas_postprocessing/.
  */
 export type PostProcessingRule =
   | PostProcessingAggregation
@@ -274,7 +307,9 @@ export type PostProcessingRule =
   | PostProcessingRename
   | PostProcessingFlatten
   | PostProcessingHistogram
-  | PostProcessingRank;
+  | PostProcessingRank
+  | PostProcessingFirstNPerGroup
+  | PostProcessingTreeRows;
 
 export function isPostProcessingAggregation(
   rule?: PostProcessingRule,

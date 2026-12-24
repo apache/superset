@@ -38,11 +38,15 @@ from functools import partial
 from typing import Any, ClassVar
 from uuid import UUID
 
+from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.orm import Session
+
 from superset import security_manager
 from superset.commands.base import BaseCommand
 from superset.exceptions import SupersetSecurityException
 from superset.extensions import db
 from superset.utils.decorators import on_error, transaction
+from superset.versioning.etag import raise_for_stale_write
 from superset.versioning.queries import find_active_by_uuid, resolve_version
 from superset.versioning.restore import restore_version, RestoreResult
 from superset.versioning.utils import capture_enabled
@@ -72,23 +76,120 @@ class BaseRestoreVersionCommand(BaseCommand):
     forbidden_exc: ClassVar[type[Exception]]
     failed_exc: ClassVar[type[Exception]]
 
-    def __init__(self, entity_uuid: UUID, version_uuid: UUID) -> None:
+    def __init__(
+        self,
+        entity_uuid: UUID,
+        version_uuid: UUID,
+        *,
+        enforce_if_match: bool = False,
+    ) -> None:
+        """
+        :param enforce_if_match: Check the request's ``If-Match`` header
+            against the entity's live version once the entity is locked, and
+            raise :class:`~superset.versioning.etag.StaleEntityError` when it
+            no longer matches. The REST endpoint sets it when the request
+            carries the header; callers without a request (MCP tools) leave
+            it off.
+        """
         self._uuid = entity_uuid
         self._version_uuid = version_uuid
+        self._enforce_if_match = enforce_if_match
 
     def run(self) -> RestoreResult:
         # Build the transactional wrapper at call time so ``on_error`` can
         # reference ``self.failed_exc`` — a per-subclass ClassVar that
         # isn't available when this method is defined on the base (same
         # pattern and rationale as ``BaseRestoreCommand.run``).
-        @transaction(on_error=partial(on_error, reraise=self.failed_exc))
+        # ``catches`` widens past the SQLAlchemyError default so the
+        # restore engine's fail-closed registry guard (``LookupError``
+        # for a model missing from ``_RESTORE_RELATIONS``) maps to
+        # ``failed_exc`` → 422 instead of a raw 500. The
+        # tuple is deliberately this narrow: other non-SQLAlchemy
+        # exceptions must keep passing through untouched for the
+        # endpoint to map explicitly.
+        @transaction(
+            on_error=partial(
+                on_error,
+                catches=(SQLAlchemyError, LookupError),
+                reraise=self.failed_exc,
+            )
+        )
         def _perform() -> RestoreResult:
+            # The decorator owns commit/rollback but does not begin a SQLAlchemy
+            # transaction. Bind capture authorization to the same transaction
+            # as the restore writes, including before the first lookup query.
+            session: Session = db.session()
+            if not session.in_transaction():
+                session.begin()
             return self._do_restore()
 
         return _perform()
 
+    def _lock_dependencies(self, entity: Any) -> None:
+        """Lock rows the restore depends on that must precede the entity's
+        own lock. Subclasses override; the default locks nothing."""
+
     def _do_restore(self) -> RestoreResult:
         entity = self.validate()
+        self._lock_dependencies(entity)
+
+        # Re-read the live row under a FOR UPDATE lock, refreshing the
+        # in-memory entity (``populate_existing``) from the *current committed*
+        # state, and re-assert it is still active (``deleted_at IS NULL``). A
+        # single locking query closes four races opened between validate()'s
+        # unlocked read and the revert:
+        #   * a concurrent content edit — a plain, non-locking read (bare
+        #     refresh()) returns the transaction's first-read snapshot on
+        #     MySQL/InnoDB REPEATABLE READ and would silently drop the edit
+        #     from the revert UPDATE;
+        #   * a concurrent hard delete — the row is gone, so the query returns
+        #     None;
+        #   * a concurrent soft delete — column loads (get()/refresh()) bypass
+        #     the global active-row filter, so without the explicit
+        #     ``deleted_at IS NULL`` predicate the revert would resurrect an
+        #     archived entity and report success;
+        #   * a concurrent hard delete followed by integer-id REUSE — the new
+        #     row carries a different uuid, so pinning the lock to
+        #     ``(id, uuid)`` (the same defense ``restore_version`` applies to
+        #     the version lookup) reads it as absent. Pinned by ``id`` alone,
+        #     ``populate_existing`` would swap ``entity`` to the stranger and
+        #     ``restore_version``'s uuid check would raise ``ValueError`` — a
+        #     500, not the documented 404.
+        # A None result (hard- or soft-deleted) is surfaced as the documented
+        # 404 — not the transaction wrapper's generic 422, and not via a
+        # refresh() whose missing-row failure is a hard-to-catch
+        # InvalidRequestError. This is the pessimistic (serialise) half; the
+        # optional If-Match check below is the optimistic half, which *detects*
+        # a concurrent edit the client never saw.
+        #
+        # This is deliberately its own formulation rather than
+        # ``versioning.api_helpers.lock_entity_for_update`` (the conditional-
+        # write PUT path): that helper locks ``select(model.id)`` by id alone
+        # and returns nothing, whereas restore must also RELOAD the locked
+        # row's content (``populate_existing``), assert the active-row
+        # predicate, and pin the uuid. Both lock the same primary-key row, so
+        # the two paths still serialise against each other; only the extra
+        # needs of restore live here.
+        entity = (
+            db.session.query(self.model_cls)
+            .populate_existing()
+            # Disable eager loaders before FOR UPDATE. A ``lazy="subquery"``
+            # relationship (e.g. ``Slice.table``) wraps the primary query into
+            # ``SELECT DISTINCT … FOR UPDATE`` to fetch its related rows, and
+            # Postgres rejects ``FOR UPDATE`` with ``DISTINCT``. We only need the
+            # locked row's own columns here; relationships load lazily after.
+            .enable_eagerloads(False)
+            .filter_by(id=entity.id, uuid=self._uuid, deleted_at=None)
+            .with_for_update()
+            .one_or_none()
+        )
+        if entity is None:
+            raise self.not_found_exc()
+        live = self._before_revert(entity)
+
+        if self._enforce_if_match:
+            self._raise_for_stale_entity(entity)
+
         resolved = resolve_version(
             self.model_cls, self._uuid, self._version_uuid, entity=entity
         )
@@ -130,10 +231,51 @@ class BaseRestoreVersionCommand(BaseCommand):
             self.model_cls, self._uuid, transaction_id, entity=entity
         )
         if result is None:
-            # Race: entity deleted, or the target version row pruned,
-            # between validate()/resolve and the engine's re-check.
+            # Race: the target version row was pruned, or the entity deleted,
+            # between resolve and the engine's re-check. (A hard/soft delete
+            # before the lock is already caught by the locking query above;
+            # this covers the narrower window after it.)
             raise self.not_found_exc()
+        self._after_revert(entity, live)
         return result
+
+    def _before_revert(self, entity: Any) -> Any:
+        """What ``_after_revert`` needs from the live row, read under its lock.
+        Subclasses override; the default reads nothing."""
+        return None
+
+    def _after_revert(self, entity: Any, live: Any) -> None:
+        """Check the reverted ``entity`` before the restore commits; raising
+        rolls the whole restore back. Subclasses override; the default checks
+        nothing."""
+
+    def _raise_for_stale_entity(self, entity: Any) -> None:
+        """Refuse the restore when the request's ``If-Match`` is stale.
+
+        Runs after the entity's row lock, so no other writer can move the
+        live version between this check and the revert. The validator is the
+        same one the dataset PUT compares (``concurrency_token_from`` over a
+        locking read of the live transaction id), so an ``ETag`` read from
+        any versioning endpoint or PUT response round-trips here.
+        """
+        # pylint: disable=import-outside-toplevel
+        # Local import: api_helpers pulls the DAO/schema graph this module
+        # otherwise stays out of at import time.
+        from superset.versioning.api_helpers import (
+            concurrency_token_from,
+            current_entity_version_info,
+        )
+
+        raise_for_stale_write(
+            concurrency_token_from(
+                current_entity_version_info(
+                    self.model_cls,
+                    entity.id,
+                    self._uuid,
+                    lock_for_stale_check=True,
+                )
+            )
+        )
 
     def validate(self) -> Any:
         # With capture off, Continuum's write listeners are detached: a
@@ -141,7 +283,7 @@ class BaseRestoreVersionCommand(BaseCommand):
         # a destructive, untracked write. The whole restore surface is
         # therefore inert under the kill-switch (404, indistinguishable from
         # "no such version"). Existing history remains readable.
-        if not capture_enabled():
+        if not capture_enabled(db.session()):
             raise self.not_found_exc()
         entity = find_active_by_uuid(self.model_cls, self._uuid)
         if entity is None:

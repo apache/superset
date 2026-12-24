@@ -42,6 +42,7 @@ export const DEFAULT_FORM_DATA: EchartsTimeseriesFormData = {
   legendOrientation: LegendOrientation.Top,
   legendType: LegendType.Scroll,
   showLegend: true,
+  showSelectorLegend: true,
   // ...DEFAULT_TITLE_FORM_DATA, // TODO: figure out why these break things for stories (e.g. Bubble Chart)
   // here are the contents of DEFAULT_TITLE_FORM_DATA:
   xAxisTitle: '',
@@ -53,6 +54,7 @@ export const DEFAULT_FORM_DATA: EchartsTimeseriesFormData = {
   ...DEFAULT_SORT_SERIES_DATA,
   annotationLayers: sections.annotationLayers,
   area: false,
+  connectNulls: false,
   forecastEnabled: sections.FORECAST_DEFAULT_DATA.forecastEnabled,
   forecastInterval: sections.FORECAST_DEFAULT_DATA.forecastInterval,
   forecastPeriods: sections.FORECAST_DEFAULT_DATA.forecastPeriods,
@@ -70,6 +72,7 @@ export const DEFAULT_FORM_DATA: EchartsTimeseriesFormData = {
   minorSplitLine: false,
   gridlines: true,
   axisTicks: true,
+  valueAxisLabels: true,
   opacity: 0.2,
   orderDesc: true,
   rowLimit: 10000,
@@ -85,6 +88,7 @@ export const DEFAULT_FORM_DATA: EchartsTimeseriesFormData = {
   zoomable: false,
   richTooltip: true,
   xAxisForceCategorical: false,
+  xAxisContinuousNumeric: false,
   xAxisLabelRotation: defaultXAxis.xAxisLabelRotation,
   xAxisLabelInterval: defaultXAxis.xAxisLabelInterval,
   groupby: [],

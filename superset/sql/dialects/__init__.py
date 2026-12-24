@@ -15,10 +15,13 @@
 # specific language governing permissions and limitations
 # under the License.
 
+from .databend import Databend
 from .db2 import DB2
 from .dremio import Dremio
+from .firebird import Firebird
 from .firebolt import Firebolt, FireboltOld
 from .hana import Hana
+from .odps import Odps
 from .opensearch import OpenSearch
 from .pinot import Pinot
 from .starrocks import StarRocks
@@ -26,10 +29,13 @@ from .vertica import Vertica
 
 __all__ = [
     "DB2",
+    "Databend",
     "Dremio",
+    "Firebird",
     "Firebolt",
     "FireboltOld",
     "Hana",
+    "Odps",
     "OpenSearch",
     "Pinot",
     "StarRocks",

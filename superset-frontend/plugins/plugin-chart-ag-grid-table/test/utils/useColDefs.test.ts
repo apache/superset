@@ -24,11 +24,16 @@ import {
   type SupersetTheme,
 } from '@apache-superset/core/theme';
 import { ObjectFormattingEnum } from '@superset-ui/chart-controls';
-import tinycolor from 'tinycolor2';
+import { getNumberFormatter, NumberFormats } from '@superset-ui/core';
+import { ValueGetterParams } from '@superset-ui/core/components/ThemedAgGridReact';
+import { colord, extend } from 'colord';
+import a11yPlugin from 'colord/plugins/a11y';
 import { createElement, type ComponentProps, ReactNode } from 'react';
 import { useColDefs } from '../../src/utils/useColDefs';
 import { InputColumn } from '../../src/types';
 import { ROW_NUMBER_COL_ID } from '../../src/consts';
+
+extend([a11yPlugin]);
 
 type TestCellStyleFunc = (params: unknown) => unknown;
 
@@ -68,9 +73,9 @@ function getExpectedTextColor(
   surfaceColor: string,
 ) {
   if (result.color) {
-    const parsedColor = tinycolor(result.color);
+    const parsedColor = colord(result.color);
     return parsedColor.isValid()
-      ? parsedColor.setAlpha(1).toRgbString()
+      ? parsedColor.alpha(1).toRgbString()
       : result.color;
   }
 
@@ -78,8 +83,8 @@ function getExpectedTextColor(
     return undefined;
   }
 
-  const background = tinycolor(result.backgroundColor);
-  const surface = tinycolor(surfaceColor);
+  const background = colord(result.backgroundColor);
+  const surface = colord(surfaceColor);
   if (!background.isValid() || !surface.isValid()) {
     return undefined;
   }
@@ -87,25 +92,15 @@ function getExpectedTextColor(
   const { r: bgR, g: bgG, b: bgB, a: bgAlpha } = background.toRgb();
   const { r: surfaceR, g: surfaceG, b: surfaceB } = surface.toRgb();
   const alpha = bgAlpha ?? 1;
+  const composite = colord({
+    r: bgR * alpha + surfaceR * (1 - alpha),
+    g: bgG * alpha + surfaceG * (1 - alpha),
+    b: bgB * alpha + surfaceB * (1 - alpha),
+  });
 
-  return tinycolor
-    .mostReadable(
-      tinycolor({
-        r: bgR * alpha + surfaceR * (1 - alpha),
-        g: bgG * alpha + surfaceG * (1 - alpha),
-        b: bgB * alpha + surfaceB * (1 - alpha),
-      }),
-      [
-        { r: 0, g: 0, b: 0 },
-        { r: 255, g: 255, b: 255 },
-      ],
-      {
-        includeFallbackColors: true,
-        level: 'AA',
-        size: 'small',
-      },
-    )
-    .toRgbString();
+  return composite.contrast('#000') >= composite.contrast('#fff')
+    ? 'rgb(0, 0, 0)'
+    : 'rgb(255, 255, 255)';
 }
 
 function makeThemeWrapper(theme: SupersetTheme) {
@@ -163,10 +158,50 @@ test('boolean columns use agCheckboxCellRenderer', () => {
     { wrapper: defaultThemeWrapper },
   );
 
-  const colDef = result.current[0];
+  const [colDef] = result.current;
   expect(colDef.cellRenderer).toBe('agCheckboxCellRenderer');
   expect(colDef.cellRendererParams).toEqual({ disabled: true });
   expect(colDef.cellDataType).toBe('boolean');
+});
+
+test('uses columnWidth as minWidth and falls back to 100 when auto', () => {
+  const wideCol = makeColumn({
+    key: 'name',
+    label: 'Name',
+    config: { columnWidth: 400 },
+  });
+  const autoCol = makeColumn({
+    key: 'city',
+    label: 'City',
+    config: {},
+  });
+
+  const { result, rerender } = renderHook(
+    ({ columns }) =>
+      useColDefs({
+        ...defaultProps,
+        columns,
+        data: [{ name: 'Alice', city: 'Paris' }],
+      }),
+    {
+      wrapper: defaultThemeWrapper,
+      initialProps: { columns: [wideCol, autoCol] },
+    },
+  );
+
+  expect(result.current.map(col => [col.field, col.minWidth])).toEqual([
+    ['name', 400],
+    ['city', 100],
+  ]);
+
+  rerender({
+    columns: [makeColumn({ key: 'name', label: 'Name', config: {} }), autoCol],
+  });
+
+  expect(result.current.map(col => [col.field, col.minWidth])).toEqual([
+    ['name', 100],
+    ['city', 100],
+  ]);
 });
 
 test('string columns use custom TextCellRenderer', () => {
@@ -186,7 +221,7 @@ test('string columns use custom TextCellRenderer', () => {
     { wrapper: defaultThemeWrapper },
   );
 
-  const colDef = result.current[0];
+  const [colDef] = result.current;
   expect(colDef.cellRenderer).toBeInstanceOf(Function);
   expect(colDef.cellDataType).toBe('text');
 });
@@ -210,9 +245,77 @@ test('numeric columns use custom NumericCellRenderer', () => {
     { wrapper: defaultThemeWrapper },
   );
 
-  const colDef = result.current[0];
+  const [colDef] = result.current;
   expect(colDef.cellRenderer).toBeInstanceOf(Function);
   expect(colDef.cellDataType).toBe('number');
+});
+
+test('percent metric filters on the value shown by its format', () => {
+  const percentCol = makeColumn({
+    key: '%share',
+    dataType: GenericDataType.Numeric,
+    isNumeric: true,
+    isPercentMetric: true,
+    formatter: getNumberFormatter(NumberFormats.PERCENT_3_POINT),
+  });
+  const adaptiveCol = makeColumn({
+    key: '%ratio',
+    dataType: GenericDataType.Numeric,
+    isNumeric: true,
+    isPercentMetric: true,
+    formatter: getNumberFormatter(NumberFormats.SMART_NUMBER),
+  });
+  const data = { '%share': 0.25, '%ratio': 0.25 };
+
+  const { result } = renderHook(
+    () =>
+      useColDefs({
+        ...defaultProps,
+        columns: [percentCol, adaptiveCol],
+        data: [data],
+      }),
+    { wrapper: defaultThemeWrapper },
+  );
+
+  const filterValue = (index: number) => {
+    const colDef = result.current[index];
+    const getter = colDef.filterValueGetter as (
+      params: ValueGetterParams,
+    ) => unknown;
+    return getter({ data, colDef } as unknown as ValueGetterParams);
+  };
+  expect(filterValue(0)).toBe(25);
+  expect(filterValue(1)).toBe(0.25);
+});
+
+test('percent metric Main comparison column filters on its row value', () => {
+  const mainCol = makeColumn({
+    key: 'Main %share',
+    label: 'Main',
+    dataType: GenericDataType.Numeric,
+    isNumeric: true,
+    isPercentMetric: true,
+    formatter: getNumberFormatter(NumberFormats.PERCENT_3_POINT),
+  });
+  const data = { 'Main %share': 0.25 };
+
+  const { result } = renderHook(
+    () =>
+      useColDefs({
+        ...defaultProps,
+        columns: [mainCol],
+        data: [data],
+        isUsingTimeComparison: true,
+      }),
+    { wrapper: defaultThemeWrapper },
+  );
+
+  const [colDef] = result.current;
+  const getter = colDef.filterValueGetter as (
+    params: ValueGetterParams,
+  ) => unknown;
+  expect(colDef.field).toBe('%share');
+  expect(getter({ data, colDef } as unknown as ValueGetterParams)).toBe(25);
 });
 
 test('temporal columns use custom TextCellRenderer', () => {
@@ -232,7 +335,7 @@ test('temporal columns use custom TextCellRenderer', () => {
     { wrapper: defaultThemeWrapper },
   );
 
-  const colDef = result.current[0];
+  const [colDef] = result.current;
   expect(colDef.cellRenderer).toBeInstanceOf(Function);
   expect(colDef.cellDataType).toBe('date');
 });
@@ -264,7 +367,7 @@ test('cellStyle derives readable text color from dark background formatting', ()
     { wrapper: defaultThemeWrapper },
   );
 
-  const colDef = result.current[0];
+  const [colDef] = result.current;
   const cellStyle = getCellStyleFunction(colDef.cellStyle);
   expect(
     cellStyle({
@@ -314,7 +417,7 @@ test('cellStyle keeps explicit text color over adaptive contrast', () => {
     { wrapper: defaultThemeWrapper },
   );
 
-  const colDef = result.current[0];
+  const [colDef] = result.current;
   const cellStyle = getCellStyleFunction(colDef.cellStyle);
   expect(
     cellStyle({
@@ -364,7 +467,7 @@ test('cellStyle treats legacy toTextColor formatters as text color', () => {
     { wrapper: defaultThemeWrapper },
   );
 
-  const colDef = result.current[0];
+  const [colDef] = result.current;
   const cellStyle = getCellStyleFunction(colDef.cellStyle);
   expect(getCellStyleResult(cellStyle)).toMatchObject({
     backgroundColor: '#111111',
@@ -1037,7 +1140,7 @@ test('valueGetter returns row numbers without server pagination', () => {
     () => useColDefs({ ...basePropsNumericColumns, showNumberedColumn: true }),
     { wrapper: defaultThemeWrapper },
   );
-  const colDef = result.current[0];
+  const [colDef] = result.current;
   const { valueGetter } = colDef;
   expect(valueGetter).toBeDefined();
   expect(typeof valueGetter).toBe('function');
@@ -1068,7 +1171,7 @@ test('valueGetter respects server pagination', () => {
     () => useColDefs({ ...serverProps, showNumberedColumn: true }),
     { wrapper: defaultThemeWrapper },
   );
-  const { valueGetter } = result.current[0];
+  const [{ valueGetter }] = result.current;
   expect(typeof valueGetter).toBe('function');
 
   const getter = valueGetter as (params: {
@@ -1085,7 +1188,7 @@ test('has correct static column properties', () => {
     () => useColDefs({ ...basePropsNumericColumns, showNumberedColumn: true }),
     { wrapper: defaultThemeWrapper },
   );
-  const colDef = result.current[0];
+  const [colDef] = result.current;
   expect(colDef.sortable).toBe(false);
   expect(colDef.filter).toBe(false);
   expect(colDef.pinned).toBe('left');
@@ -1162,7 +1265,7 @@ test('row number column uses theme variables for styling', () => {
     () => useColDefs({ ...basePropsNumericColumns, showNumberedColumn: true }),
     { wrapper: defaultThemeWrapper },
   );
-  const colDef = result.current[0];
+  const [colDef] = result.current;
   expect(colDef.cellStyle).toMatchObject({
     backgroundColor: expect.any(String),
     padding: '0',
@@ -1202,4 +1305,136 @@ test('valueGetter handles missing node or rowIndex gracefully', () => {
   }) => number;
   expect(serverGetter({})).toBe(2 * 5 + 1);
   expect(serverGetter({ node: {} })).toBe(11);
+});
+
+test('a Cell bars rule gets a value range even with the general cell bars toggle off', () => {
+  const salesCol = makeColumn({
+    key: 'sales',
+    label: 'Sales',
+    dataType: GenericDataType.Numeric,
+    isNumeric: true,
+    isMetric: true,
+  });
+  const otherCol = makeColumn({
+    key: 'other',
+    label: 'Other',
+    dataType: GenericDataType.Numeric,
+    isNumeric: true,
+    isMetric: true,
+  });
+  const cellBarFormatter = {
+    column: 'sales',
+    objectFormatting: ObjectFormattingEnum.CELL_BAR,
+    getColorFromValue: () => '#FF0000',
+  };
+
+  const { result } = renderHook(
+    () =>
+      useColDefs({
+        ...defaultProps,
+        showCellBars: false,
+        columns: [salesCol, otherCol],
+        data: [
+          { sales: 10, other: 1 },
+          { sales: '40', other: 2 },
+        ],
+        columnColorFormatters: [cellBarFormatter],
+      }),
+    { wrapper: defaultThemeWrapper },
+  );
+
+  const [salesDef, otherDef] = result.current;
+  expect(salesDef.cellRendererParams.cellBarFormatters).toEqual([
+    cellBarFormatter,
+  ]);
+  expect(salesDef.cellRendererParams.cellBarValueRange).toEqual([10, 40]);
+  expect(otherDef.cellRendererParams.cellBarFormatters).toEqual([]);
+  expect(otherDef.cellRendererParams.cellBarValueRange).toBeNull();
+});
+
+const numericMetric = (key: string) =>
+  makeColumn({
+    key,
+    label: key,
+    dataType: GenericDataType.Numeric,
+    isNumeric: true,
+    isMetric: true,
+  });
+
+const cellBarRule = (overrides: Record<string, unknown> = {}) => ({
+  column: 'sales',
+  objectFormatting: ObjectFormattingEnum.CELL_BAR,
+  getColorFromValue: () => '#FF0000',
+  ...overrides,
+});
+
+const renderCellBarColDefs = (
+  columnColorFormatters: ReturnType<typeof cellBarRule>[],
+  overrides: Record<string, unknown> = {},
+) =>
+  renderHook(
+    () =>
+      useColDefs({
+        ...defaultProps,
+        columns: [numericMetric('sales'), numericMetric('other')],
+        data: [
+          { sales: 10, other: 1 },
+          { sales: 40, other: 2 },
+        ],
+        columnColorFormatters,
+        ...overrides,
+      }),
+    { wrapper: defaultThemeWrapper },
+  ).result.current.map(def => def.cellRendererParams);
+
+test('a Cell bars rule goes to the column it formats, not the one it reads', () => {
+  const rule = cellBarRule({ columnFormatting: 'other' });
+  const [sales, other] = renderCellBarColDefs([rule]);
+  expect(sales.cellBarFormatters).toEqual([]);
+  expect(other.cellBarFormatters).toEqual([rule]);
+  expect(other.cellBarValueRange).toEqual([1, 2]);
+});
+
+test('a Cell bars rule on a Main comparison column gets the range of its row values', () => {
+  const rule = cellBarRule({ column: 'Main sales', columnFormatting: 'sales' });
+  const [main] = renderCellBarColDefs([rule], {
+    columns: [numericMetric('Main sales')],
+    data: [{ 'Main sales': 10 }, { 'Main sales': 40 }],
+  });
+  expect(main.cellBarFormatters).toEqual([rule]);
+  expect(main.cellBarValueRange).toEqual([10, 40]);
+});
+
+test('an entire-row rule draws no Cell bars, even on a column of that name', () => {
+  const { ENTIRE_ROW } = ObjectFormattingEnum;
+  const [column] = renderCellBarColDefs(
+    [cellBarRule({ columnFormatting: ENTIRE_ROW })],
+    {
+      columns: [numericMetric(ENTIRE_ROW)],
+      data: [{ [ENTIRE_ROW]: 1 }],
+    },
+  );
+  expect(column.cellBarFormatters).toEqual([]);
+});
+
+test('Cell bars rules leave the general cell bars on, other rules turn them off', () => {
+  const withCellBarRule = renderCellBarColDefs([cellBarRule()], {
+    showCellBars: true,
+  });
+  expect(withCellBarRule.map(params => params.valueRange)).toEqual([
+    [10, 40],
+    [1, 2],
+  ]);
+
+  const withBackgroundRule = renderCellBarColDefs(
+    [
+      cellBarRule(),
+      cellBarRule({ objectFormatting: ObjectFormattingEnum.BACKGROUND_COLOR }),
+    ],
+    { showCellBars: true },
+  );
+  expect(withBackgroundRule.map(params => params.valueRange)).toEqual([
+    false,
+    false,
+  ]);
 });

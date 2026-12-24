@@ -15,10 +15,11 @@
 # specific language governing permissions and limitations
 # under the License.
 from collections.abc import Iterator
-from unittest.mock import patch  # noqa: F401
+from unittest.mock import patch
 from uuid import uuid3
 
 import pytest
+from flask.testing import FlaskClient
 from flask_appbuilder.security.sqla.models import User  # noqa: F401
 from sqlalchemy.orm import Session  # noqa: F401
 
@@ -26,6 +27,7 @@ from superset import db
 from superset.commands.dashboard.exceptions import (
     DashboardAccessDeniedError,  # noqa: F401
 )
+from superset.constants import SKIP_VISIBILITY_FILTER_CLASSES
 from superset.key_value.models import KeyValueEntry
 from superset.key_value.types import KeyValueResource
 from superset.key_value.utils import decode_permalink_id
@@ -89,7 +91,7 @@ def test_post(
 def test_post_access_denied(test_client, login_as, dashboard_id: int):
     login_as("gamma")
     resp = test_client.post(f"api/v1/dashboard/{dashboard_id}/permalink", json=STATE)
-    assert resp.status_code == 404
+    assert resp.status_code == 403
 
 
 def test_post_invalid_schema(dashboard_id: int, test_client, login_as_admin):
@@ -112,3 +114,105 @@ def test_get(dashboard_id: int, permalink_salt: str, test_client, login_as_admin
     id_ = decode_permalink_id(key, permalink_salt)
     db.session.query(KeyValueEntry).filter_by(id=id_).delete()
     db.session.commit()
+
+
+def test_get_invalid_key(test_client, login_as_admin):
+    resp = test_client.get("api/v1/dashboard/permalink/undefined")
+    assert resp.status_code == 404
+    assert resp.json["message"] == "Invalid permalink key"
+
+
+@pytest.fixture
+def standalone_dashboard_id(app_context) -> Iterator[int]:
+    dashboard = Dashboard(dashboard_title="permalink_denial", published=True)
+    db.session.add(dashboard)
+    db.session.commit()
+    yield dashboard.id
+    db.session.delete(dashboard)
+    db.session.commit()
+
+
+def test_get_access_denied_keeps_generic_message(
+    standalone_dashboard_id: int, permalink_salt: str, test_client, login_as_admin
+) -> None:
+    """
+    A custom security manager's specific denial reason must not reach the
+    requester of a permalink: the report executor recovers it separately.
+    """
+    from superset import security_manager
+    from superset.errors import ErrorLevel, SupersetError, SupersetErrorType
+    from superset.exceptions import SupersetSecurityException
+
+    specific_reason = "Dashboard is in a folder you cannot read."
+
+    def raise_for_access(**kwargs) -> None:
+        if kwargs.get("dashboard") is not None:
+            raise SupersetSecurityException(
+                SupersetError(
+                    error_type=SupersetErrorType.DASHBOARD_SECURITY_ACCESS_ERROR,
+                    message=specific_reason,
+                    level=ErrorLevel.WARNING,
+                )
+            )
+
+    key = test_client.post(
+        f"api/v1/dashboard/{standalone_dashboard_id}/permalink", json=STATE
+    ).json["key"]
+    with patch.object(security_manager, "raise_for_access", raise_for_access):
+        api_resp = test_client.get(f"api/v1/dashboard/permalink/{key}")
+        view_resp = test_client.get(f"/dashboard/p/{key}/")
+
+    assert api_resp.status_code == 403
+    assert api_resp.json["message"] == "You don't have access to this dashboard."
+    assert view_resp.status_code == 404
+    assert specific_reason not in view_resp.get_data(as_text=True)
+    assert "You don't have access to this dashboard." in view_resp.get_data(
+        as_text=True
+    )
+    id_ = decode_permalink_id(key, permalink_salt)
+    db.session.query(KeyValueEntry).filter_by(id=id_).delete()
+    db.session.commit()
+
+
+def _set_dashboard_archived(dashboard_id: int, archived: bool) -> None:
+    dashboard: Dashboard = (
+        db.session.query(Dashboard)
+        .execution_options(**{SKIP_VISIBILITY_FILTER_CLASSES: {Dashboard}})
+        .filter(Dashboard.id == dashboard_id)
+        .one()
+    )
+    if archived:
+        dashboard.soft_delete()
+    else:
+        dashboard.restore()
+    db.session.commit()
+
+
+def test_get_archived_dashboard_returns_404(
+    standalone_dashboard_id: int,
+    permalink_salt: str,
+    test_client: FlaskClient,
+    login_as_admin: None,
+) -> None:
+    """
+    A permalink to an archived dashboard is not found rather than a server
+    error, and resolves again once the dashboard is restored.
+    """
+    key: str = test_client.post(
+        f"api/v1/dashboard/{standalone_dashboard_id}/permalink", json=STATE
+    ).json["key"]
+    try:
+        _set_dashboard_archived(standalone_dashboard_id, archived=True)
+        resp = test_client.get(f"api/v1/dashboard/permalink/{key}")
+        assert resp.status_code == 404
+        assert resp.json["message"] == "Dashboard not found."
+
+        _set_dashboard_archived(standalone_dashboard_id, archived=False)
+        resp = test_client.get(f"api/v1/dashboard/permalink/{key}")
+        assert resp.status_code == 200
+        assert resp.json["state"] == STATE
+    finally:
+        _set_dashboard_archived(standalone_dashboard_id, archived=False)
+        id_ = decode_permalink_id(key, permalink_salt)
+        db.session.query(KeyValueEntry).filter_by(id=id_).delete()
+        db.session.commit()

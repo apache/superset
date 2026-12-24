@@ -17,10 +17,7 @@
  * under the License.
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
-import {
-  useResizeDetector,
-  type OnResizeCallback,
-} from 'react-resize-detector';
+import { type ResizePayload, useResizeDetector } from 'react-resize-detector';
 import { uniqWith } from 'lodash-es';
 import { styled } from '@apache-superset/core/theme';
 import { Tooltip } from '../Tooltip';
@@ -185,7 +182,7 @@ export interface MetadataBarProps {
  * This process is important to make sure the new type is reviewed by the design team, improving Superset consistency.
  */
 const MetadataBar = ({ items, tooltipPlacement = 'top' }: MetadataBarProps) => {
-  const [width, setWidth] = useState<number | undefined>(undefined);
+  const [width, setWidth] = useState<number>();
   const [collapsed, setCollapsed] = useState(false);
   const uniqueItems = uniqWith(items, (a, b) => a.type === b.type);
   const sortedItems = uniqueItems.sort((a, b) => ORDER[a.type] - ORDER[b.type]);
@@ -197,16 +194,15 @@ const MetadataBar = ({ items, tooltipPlacement = 'top' }: MetadataBarProps) => {
     throw new Error('The maximum number of items for the metadata bar is 6.');
   }
 
-  const onResize = useCallback<OnResizeCallback>(
-    payload => {
-      const width = payload.width ?? undefined;
+  const onResize = useCallback(
+    ({ width }: ResizePayload) => {
       // Calculates the breakpoint width to collapse the bar.
       // The last item does not have a space, so we subtract SPACE_BETWEEN_ITEMS from the total.
       const breakpoint =
         (ICON_WIDTH + ICON_PADDING + TEXT_MIN_WIDTH + SPACE_BETWEEN_ITEMS) *
           count -
         SPACE_BETWEEN_ITEMS;
-      setWidth(width);
+      setWidth(width ?? undefined);
       setCollapsed(Boolean(width && width < breakpoint));
     },
     [count],

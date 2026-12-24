@@ -25,6 +25,24 @@ import MetadataBar, {
   ContentType,
   MetadataType,
 } from '.';
+import type { OnResizeCallback } from 'react-resize-detector';
+
+let mockResizeWidth = 1000;
+jest.mock('react-resize-detector', () => {
+  const { useEffect } = jest.requireActual('react');
+  return {
+    useResizeDetector: ({ onResize }: { onResize?: OnResizeCallback }) => {
+      useEffect(() => {
+        onResize?.({ width: mockResizeWidth } as any);
+      }, [onResize]);
+      return { ref: { current: undefined } };
+    },
+  };
+});
+
+afterEach(() => {
+  mockResizeWidth = 1000;
+});
 
 const DASHBOARD_TITLE = 'Added to 452 dashboards';
 const DASHBOARD_DESCRIPTION =
@@ -40,31 +58,12 @@ const TAGS = ['management', 'research', 'poc'];
 const A_WEEK_AGO = 'a week ago';
 const TWO_DAYS_AGO = '2 days ago';
 
-// react-resize-detector's ESM export is non-configurable, so jest.spyOn can't
-// replace it; swap the implementation through the module mock instead.
-let mockResizeImpl: ((props: any) => unknown) | null = null;
-jest.mock('react-resize-detector', () => {
-  const actual = jest.requireActual('react-resize-detector');
-  return {
-    ...actual,
-    useResizeDetector: (props: any) =>
-      mockResizeImpl ? mockResizeImpl(props) : actual.useResizeDetector(props),
-  };
-});
-
-const runWithBarCollapsed = async (func: Function) => {
-  let width = 0;
-  mockResizeImpl = (props: any) => {
-    if (props?.onResize && !width) {
-      width = 80;
-      props.onResize({ width, height: 0, entry: null });
-    }
-    return { ref: () => {} };
-  };
+const runWithBarCollapsed = async (func: () => void | Promise<void>) => {
+  mockResizeWidth = 80;
   try {
     await func();
   } finally {
-    mockResizeImpl = null;
+    mockResizeWidth = 1000;
   }
 };
 
@@ -172,7 +171,7 @@ test('renders underlined text and emits event when clickable', async () => {
 });
 
 test('renders clickable items with blue icons when the bar is collapsed', async () => {
-  await runWithBarCollapsed(async () => {
+  await runWithBarCollapsed(() => {
     const onClick = jest.fn();
     const items = [{ ...ITEMS[0], onClick }, ITEMS[1]];
     render(<MetadataBar items={items} />);
@@ -298,4 +297,11 @@ test('renders StyledItem with role=undefined when onClick is not defined', () =>
   const styledItems = screen.queryAllByRole('button');
 
   expect(styledItems.length).toBe(0);
+});
+
+test('renders the id item', () => {
+  render(
+    <MetadataBar items={[ITEMS[0], { type: MetadataType.Id, value: 42 }]} />,
+  );
+  expect(screen.getByText('ID: 42')).toBeInTheDocument();
 });

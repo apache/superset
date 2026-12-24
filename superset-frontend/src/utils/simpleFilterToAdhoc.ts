@@ -66,6 +66,9 @@ export const simpleFilterToAdhoc = (
     layerFilterScope?: Record<string, any>;
   },
   clause: Clauses = Clauses.Where,
+  // keepAdhocColumn: filter on an adhoc column as a column (a simple filter
+  // whose subject is that column) rather than compiling the comparison to SQL.
+  { keepAdhocColumn = false }: { keepAdhocColumn?: boolean } = {},
 ) => {
   // Find matching filter key
   const matchingFilterKey = findMatchingFilterKey(filterClause);
@@ -75,16 +78,51 @@ export const simpleFilterToAdhoc = (
 
   let result: AdhocFilter;
   if (isAdhocColumn(filterClause.col)) {
-    result = {
-      expressionType: 'SQL',
-      clause,
-      sqlExpression: translateToSql({
-        expressionType: ExpressionTypes.Simple,
-        subject: `(${filterClause.col.sqlExpression})`,
+    // A grain on an adhoc expression has to stay on the column. Compiling it
+    // to raw SQL drops the grain, so the bucket is no longer truncated.
+    if (filterClause.grain) {
+      result = {
+        expressionType: 'SIMPLE',
+        clause,
         operator: filterClause.op,
+        operatorId: Object.entries(OPERATOR_ENUM_TO_OPERATOR_TYPE).find(
+          operatorEntry => operatorEntry[1].operation === filterClause.op,
+        )?.[0],
+        subject: {
+          ...filterClause.col,
+          columnType: 'BASE_AXIS',
+          timeGrain: filterClause.col.timeGrain || filterClause.grain,
+        },
+        timeGrain: filterClause.grain,
         comparator: 'val' in filterClause ? filterClause.val : undefined,
-      } as SimpleAdhocFilter),
-    };
+      } as unknown as SimpleAdhocFilter;
+    } else if (keepAdhocColumn) {
+      result = {
+        expressionType: 'SIMPLE',
+        clause,
+        operator: filterClause.op,
+        operatorId: Object.entries(OPERATOR_ENUM_TO_OPERATOR_TYPE).find(
+          operatorEntry => operatorEntry[1].operation === filterClause.op,
+        )?.[0],
+        subject: filterClause.col,
+        comparator: 'val' in filterClause ? filterClause.val : undefined,
+      } as unknown as SimpleAdhocFilter;
+    } else {
+      result = {
+        expressionType: 'SQL',
+        clause,
+        // This expression is executed, not displayed as a filter option label.
+        sqlExpression: translateToSql(
+          {
+            expressionType: ExpressionTypes.Simple,
+            subject: `(${filterClause.col.sqlExpression})`,
+            operator: filterClause.op,
+            comparator: 'val' in filterClause ? filterClause.val : undefined,
+          } as SimpleAdhocFilter,
+          { useDisplayValues: false },
+        ),
+      };
+    }
   } else {
     result = {
       expressionType: 'SIMPLE',
@@ -94,6 +132,7 @@ export const simpleFilterToAdhoc = (
         operatorEntry => operatorEntry[1].operation === filterClause.op,
       )?.[0],
       subject: filterClause.col,
+      ...(filterClause.grain && { timeGrain: filterClause.grain }),
       comparator: 'val' in filterClause ? filterClause.val : undefined,
     } as SimpleAdhocFilter;
   }

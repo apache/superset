@@ -31,7 +31,6 @@
   "dependencies": {
     "@types/geojson": "^7946.0.16",
     "geojson": "^0.5.0",
-    "lodash": "^4.18.1",
     "lodash-es": "^4.18.1"
   },
   "peerDependencies": {
@@ -40,7 +39,6 @@
     "@reduxjs/toolkit": "*",
     "@superset-ui/chart-controls": "*",
     "@superset-ui/core": "*",
-    "@types/react-redux": "*",
     "geostyler": "^18.3.1",
     "geostyler-data": "^1.0.0",
     "geostyler-openlayers-parser": "^5.4.0",
@@ -49,6 +47,7 @@
     "ol": "^10.8.0",
     "polished": "*",
     "react": "^18.3.0 || ^19.0.0",
-    "react-dom": "^18.3.0 || ^19.0.0"
+    "react-dom": "^18.3.0 || ^19.0.0",
+    "react-redux": "*"
   }
 }

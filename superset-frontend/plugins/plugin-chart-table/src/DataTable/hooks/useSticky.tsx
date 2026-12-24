@@ -23,6 +23,7 @@ import {
   cloneElement,
   useRef,
   useMemo,
+  useEffect,
   useLayoutEffect,
   useCallback,
   ReactNode,
@@ -170,6 +171,7 @@ function StickyWrap({
   const scrollHeaderRef = useRef<HTMLDivElement>(null); // fixed header
   const scrollFooterRef = useRef<HTMLDivElement>(null); // fixed footer
   const scrollBodyRef = useRef<HTMLDivElement>(null); // main body
+  const wrapRef = useRef<HTMLDivElement>(null); // outer container, observed for resizes
 
   const scrollBarSize = getCustomScrollBarSize();
   const { bodyHeight, columnWidths, hasVerticalScroll } = sticky;
@@ -179,8 +181,7 @@ function StickyWrap({
     sticky.height !== maxHeight ||
     sticky.setStickyState !== setStickyState;
 
-  // update scrollable area and header column sizes when mounted
-  useLayoutEffect(() => {
+  const measure = useCallback(() => {
     if (!theadRef.current) {
       return;
     }
@@ -199,9 +200,13 @@ function StickyWrap({
     const widths = Array.from(ths).map(
       th => th.getBoundingClientRect()?.width || th.clientWidth,
     );
+    // `fullTableHeight` already includes the header and footer, so compare it
+    // with the full `maxHeight`. Comparing it with the body-only budget
+    // (`maxHeight - theadHeight - tfootHeight`) would count them twice and
+    // turn on a vertical scrollbar for tables that fit.
     const [hasVerticalScroll, hasHorizontalScroll] = needScrollBar({
       width: maxWidth,
-      height: maxHeight - theadHeight - tfootHeight,
+      height: maxHeight,
       innerHeight: fullTableHeight,
       innerWidth: widths.reduce(sum),
       scrollBarSize,
@@ -224,6 +229,59 @@ function StickyWrap({
       columnWidths: widths,
     });
   }, [maxWidth, maxHeight, setStickyState, scrollBarSize]);
+
+  // update scrollable area and header column sizes when mounted, and again
+  // whenever the column widths are cleared to ask for a fresh measurement
+  const needsColumnWidths = !columnWidths;
+  useLayoutEffect(() => {
+    measure();
+  }, [measure, needsColumnWidths]);
+
+  // Images in cells (an `<img>` rendered from an HTML string, for instance)
+  // usually finish loading after the measurement above, which makes their
+  // rows taller than the body height computed for them. A table that fit
+  // without scrolling then has its new content clipped, until something else
+  // (a window resize) measures again. So measure again when an image loads
+  // and the body content no longer fits. A table that already scrolls
+  // vertically is left alone: its content just scrolls further, and keeping
+  // the body mounted keeps the scroll position.
+  useEffect(() => {
+    const body = scrollBodyRef.current;
+    if (!body || hasVerticalScroll) {
+      return undefined;
+    }
+    const onLoad = (event: Event) => {
+      if (
+        (event.target as HTMLElement | null)?.tagName === 'IMG' &&
+        // The measured heights are rounded, so 1px over is not real overflow.
+        body.scrollHeight > body.clientHeight + 1
+      ) {
+        setStickyState({ columnWidths: undefined });
+      }
+    };
+    // `load` doesn't bubble, so listen in the capture phase.
+    body.addEventListener('load', onLoad, true);
+    return () => body.removeEventListener('load', onLoad, true);
+  }, [columnWidths, bodyHeight, hasVerticalScroll, setStickyState]);
+
+  // A `display: none` ancestor -- an inactive dashboard tab, for instance --
+  // gives the table no box, so the measurement above bails out and no sticky
+  // layout is computed, leaving the chart blank. None of that measurement's
+  // dependencies change when the table later gains a box, so watch for it
+  // directly and measure again. `measure` re-reads the DOM itself, so a
+  // still-boxless notification is a no-op, and the observer is only attached
+  // while there is no layout to show.
+  useEffect(() => {
+    const wrap = wrapRef.current;
+    if (columnWidths || !wrap || typeof ResizeObserver === 'undefined') {
+      return undefined;
+    }
+    const observer = new ResizeObserver(() => {
+      measure();
+    });
+    observer.observe(wrap);
+    return () => observer.disconnect();
+  }, [columnWidths, measure]);
 
   let sizerTable: ReactElement | undefined;
   let headerTable: ReactElement | undefined;
@@ -396,6 +454,7 @@ function StickyWrap({
     // positioned independently; a real <table> would break that layout, so
     // role="table" is the correct ARIA pattern here, not the suggested tag.
     <div
+      ref={wrapRef}
       style={{
         width: maxWidth,
         height: sticky.realHeight || maxHeight,

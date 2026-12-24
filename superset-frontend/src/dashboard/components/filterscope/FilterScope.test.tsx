@@ -157,7 +157,6 @@ type CheckboxState = 'checked' | 'unchecked' | 'indeterminate';
 /**
  * Unfortunately react-checkbox-tree doesn't provide an easy way to
  * access the checkbox icon. We need this function to find the element.
- * Node labels render as `role="button"` spans since react-checkbox-tree 2.
  */
 function getCheckboxIcon(element: HTMLElement): Element {
   const parent = element.parentElement!;
@@ -173,7 +172,7 @@ function getCheckboxIcon(element: HTMLElement): Element {
  */
 function getCheckboxState(name: string): CheckboxState {
   const element = screen.getByRole('button', { name });
-  const svgPath = getCheckboxIcon(element).children[1].children[0].children[0];
+  const [svgPath] = getCheckboxIcon(element).children[1].children[0].children;
   const fill = svgPath.getAttribute('fill');
   return fill === supersetTheme.colorPrimary
     ? CHECKED

@@ -110,307 +110,411 @@ function expectFillToMatchLinearScheme(
   );
 }
 
-describe('CountryMap (legacy d3)', () => {
-  beforeEach(() => {
-    jest.clearAllMocks();
+test('CountryMap (legacy d3) renders a map after d3.json loads data', async () => {
+  jest.clearAllMocks();
+  d3Any.json.mockImplementation((_url: string, cb: D3JsonCallback) =>
+    cb(null, mockMapData),
+  );
+
+  render(
+    <ReactCountryMap
+      width={500}
+      height={300}
+      data={[{ country_id: 'CAN', metric: 100 }]}
+      country="canada"
+      linearColorScheme="bnbColors"
+      colorScheme=""
+      numberFormat=".2f"
+      formatter={jest.fn().mockReturnValue('100')}
+    />,
+  );
+
+  expect(d3Any.json).toHaveBeenCalledTimes(1);
+
+  const region = document.querySelector('path.region');
+  expect(region).not.toBeNull();
+});
+
+test('CountryMap (legacy d3) shows tooltip on mouseenter/mousemove/mouseout', async () => {
+  jest.clearAllMocks();
+  d3Any.json.mockImplementation((_url: string, cb: D3JsonCallback) =>
+    cb(null, mockMapData),
+  );
+
+  render(
+    <ReactCountryMap
+      width={500}
+      height={300}
+      data={[{ country_id: 'CAN', metric: 100 }]}
+      country="canada"
+      linearColorScheme="bnbColors"
+      colorScheme=""
+      formatter={jest.fn().mockReturnValue('100')}
+    />,
+  );
+
+  const region = document.querySelector('path.region');
+  expect(region).not.toBeNull();
+
+  const popup = document.querySelector('.hover-popup');
+  expect(popup).not.toBeNull();
+
+  fireEvent.mouseEnter(region!);
+  expect(popup!).toHaveStyle({ display: 'block' });
+
+  fireEvent.mouseOut(region!);
+  expect(popup!).toHaveStyle({ display: 'none' });
+});
+
+test('CountryMap (legacy d3) emits a cross-filter data mask when a region is clicked', () => {
+  jest.clearAllMocks();
+  d3Any.json.mockImplementation((_url: string, cb: D3JsonCallback) =>
+    cb(null, mockMapData),
+  );
+  const setDataMask = jest.fn();
+
+  render(
+    <ReactCountryMap
+      width={500}
+      height={300}
+      data={[{ country_id: 'CAN', metric: 100 }]}
+      country="canada"
+      linearColorScheme="bnbColors"
+      colorScheme=""
+      formatter={jest.fn().mockReturnValue('100')}
+      entity="country_code"
+      emitCrossFilters
+      setDataMask={setDataMask}
+      filterState={{ selectedValues: [] }}
+    />,
+  );
+
+  const region = document.querySelector('path.region');
+  expect(region).not.toBeNull();
+
+  // A click is only treated as a selection when it follows a mousedown
+  // without dragging beyond the threshold (d3.mouse is mocked to a fixed
+  // position, so the down/up positions match).
+  fireEvent.mouseDown(region!);
+  fireEvent.click(region!);
+
+  expect(setDataMask).toHaveBeenCalledTimes(1);
+  expect(setDataMask).toHaveBeenCalledWith(
+    expect.objectContaining({
+      extraFormData: {
+        filters: [{ col: 'country_code', op: 'IN', val: ['CAN'] }],
+      },
+      filterState: expect.objectContaining({ value: ['CAN'] }),
+    }),
+  );
+});
+
+test('CountryMap (legacy d3) does not emit a cross-filter when emitCrossFilters is disabled', () => {
+  jest.clearAllMocks();
+  d3Any.json.mockImplementation((_url: string, cb: D3JsonCallback) =>
+    cb(null, mockMapData),
+  );
+  const setDataMask = jest.fn();
+
+  render(
+    <ReactCountryMap
+      width={500}
+      height={300}
+      data={[{ country_id: 'CAN', metric: 100 }]}
+      country="canada"
+      linearColorScheme="bnbColors"
+      colorScheme=""
+      formatter={jest.fn().mockReturnValue('100')}
+      entity="country_code"
+      emitCrossFilters={false}
+      setDataMask={setDataMask}
+      filterState={{ selectedValues: [] }}
+    />,
+  );
+
+  const region = document.querySelector('path.region');
+  fireEvent.mouseDown(region!);
+  fireEvent.click(region!);
+
+  expect(setDataMask).not.toHaveBeenCalled();
+});
+
+test('CountryMap (legacy d3) opens the context menu with drill-by keyed on the entity control', () => {
+  jest.clearAllMocks();
+  d3Any.json.mockImplementation((_url: string, cb: D3JsonCallback) =>
+    cb(null, mockMapData),
+  );
+  const onContextMenu = jest.fn();
+
+  render(
+    <ReactCountryMap
+      width={500}
+      height={300}
+      data={[{ country_id: 'CAN', metric: 100 }]}
+      country="canada"
+      linearColorScheme="bnbColors"
+      colorScheme=""
+      formatter={jest.fn().mockReturnValue('100')}
+      entity="country_code"
+      onContextMenu={onContextMenu}
+      filterState={{ selectedValues: [] }}
+    />,
+  );
+
+  const region = document.querySelector('path.region');
+  expect(region).not.toBeNull();
+
+  fireEvent.contextMenu(region!, { clientX: 123, clientY: 45 });
+
+  expect(onContextMenu).toHaveBeenCalledTimes(1);
+  const [[clientX, clientY, payload]] = onContextMenu.mock.calls;
+  expect(clientX).toBe(123);
+  expect(clientY).toBe(45);
+  expect(payload.drillToDetail).toEqual([
+    { col: 'country_code', op: '==', val: 'CAN', formattedVal: 'CAN' },
+  ]);
+  // groupbyFieldName must be the form-data control key ('entity'), not the
+  // selected column value ('country_code'), so DrillByModal can map the
+  // selection back to the chart control.
+  expect(payload.drillBy).toEqual({
+    filters: [{ col: 'country_code', op: '==', val: 'CAN' }],
+    groupbyFieldName: 'entity',
   });
+});
 
-  test('renders a map after d3.json loads data', async () => {
-    d3Any.json.mockImplementation((_url: string, cb: D3JsonCallback) =>
-      cb(null, mockMapData),
-    );
+test('CountryMap conditional formatting applies conditional formatting color when formatter matches metric value', async () => {
+  jest.clearAllMocks();
+  d3Any.json.mockImplementation((_url: string, cb: D3JsonCallback) =>
+    cb(null, mockMapData),
+  );
 
-    render(
-      <ReactCountryMap
-        width={500}
-        height={300}
-        data={[{ country_id: 'CAN', metric: 100 }]}
-        country="canada"
-        linearColorScheme="bnbColors"
-        colorScheme=""
-        numberFormat=".2f"
-        formatter={jest.fn().mockReturnValue('100')}
-      />,
-    );
+  const mockFormatters = [
+    {
+      column: 'metric',
+      getColorFromValue: (val: number) => (val >= 100 ? '#FF0000' : undefined),
+    },
+  ];
 
-    expect(d3Any.json).toHaveBeenCalledTimes(1);
+  render(
+    <ReactCountryMap
+      width={500}
+      height={300}
+      data={[{ country_id: 'CAN', metric: 100 }]}
+      country="canada"
+      linearColorScheme="bnbColors"
+      colorScheme=""
+      formatter={jest.fn().mockReturnValue('100')}
+      formatters={mockFormatters}
+    />,
+  );
 
-    const region = document.querySelector('path.region');
-    expect(region).not.toBeNull();
-  });
+  const region = document.querySelector('path.region');
+  expect(region).not.toBeNull();
+  expect(region).toHaveStyle({ fill: '#FF0000' });
+});
 
-  test('shows tooltip on mouseenter/mousemove/mouseout', async () => {
-    d3Any.json.mockImplementation((_url: string, cb: D3JsonCallback) =>
-      cb(null, mockMapData),
-    );
+test('CountryMap conditional formatting falls back to default color when conditional formatter threshold is not met', async () => {
+  jest.clearAllMocks();
+  d3Any.json.mockImplementation((_url: string, cb: D3JsonCallback) =>
+    cb(null, mockMapData),
+  );
 
-    render(
-      <ReactCountryMap
-        width={500}
-        height={300}
-        data={[{ country_id: 'CAN', metric: 100 }]}
-        country="canada"
-        linearColorScheme="bnbColors"
-        colorScheme=""
-        formatter={jest.fn().mockReturnValue('100')}
-      />,
-    );
+  const mockFormatters = [
+    {
+      column: 'metric',
+      getColorFromValue: (val: number) => (val > 500 ? '#FF0000' : undefined),
+    },
+  ];
 
-    const region = document.querySelector('path.region');
-    expect(region).not.toBeNull();
+  render(
+    <ReactCountryMap
+      width={500}
+      height={300}
+      data={[{ country_id: 'CAN', metric: 100 }]}
+      country="canada"
+      linearColorScheme="bnbColors"
+      colorScheme=""
+      formatter={jest.fn().mockReturnValue('100')}
+      formatters={mockFormatters}
+    />,
+  );
 
-    const popup = document.querySelector('.hover-popup');
-    expect(popup).not.toBeNull();
+  const region = document.querySelector('path.region');
+  expect(region).not.toHaveStyle({ fill: '#FF0000' });
+  expectFillToMatchLinearScheme(
+    region,
+    [{ country_id: 'CAN', metric: 100 }],
+    'bnbColors',
+  );
+});
 
-    fireEvent.mouseEnter(region!);
-    expect(popup!).toHaveStyle({ display: 'block' });
+test('CountryMap conditional formatting evaluates multiple formatters in order and applies the first match', async () => {
+  jest.clearAllMocks();
+  d3Any.json.mockImplementation((_url: string, cb: D3JsonCallback) =>
+    cb(null, mockMapData),
+  );
 
-    fireEvent.mouseOut(region!);
-    expect(popup!).toHaveStyle({ display: 'none' });
-  });
+  const mockFormatters = [
+    {
+      column: 'metric',
+      getColorFromValue: (val: number) => (val > 200 ? '#FF0000' : undefined),
+    },
+    {
+      column: 'metric',
+      getColorFromValue: (val: number) => (val >= 100 ? '#00FF00' : undefined),
+    },
+  ];
 
-  test('emits a cross-filter data mask when a region is clicked', () => {
+  render(
+    <ReactCountryMap
+      width={500}
+      height={300}
+      data={[{ country_id: 'CAN', metric: 100 }]}
+      country="canada"
+      linearColorScheme="bnbColors"
+      colorScheme=""
+      formatter={jest.fn().mockReturnValue('100')}
+      formatters={mockFormatters}
+    />,
+  );
+
+  const region = document.querySelector('path.region');
+  expect(region).not.toBeNull();
+  expect(region).toHaveStyle({ fill: '#00FF00' });
+});
+
+test('CountryMap conditional formatting handles empty or undefined formatters gracefully without crashing', async () => {
+  jest.clearAllMocks();
+  d3Any.json.mockImplementation((_url: string, cb: D3JsonCallback) =>
+    cb(null, mockMapData),
+  );
+
+  render(
+    <ReactCountryMap
+      width={500}
+      height={300}
+      data={[{ country_id: 'CAN', metric: 100 }]}
+      country="canada"
+      linearColorScheme="bnbColors"
+      colorScheme=""
+      formatter={jest.fn().mockReturnValue('100')}
+      formatters={undefined}
+    />,
+  );
+
+  const region = document.querySelector('path.region');
+  expectFillToMatchLinearScheme(
+    region,
+    [{ country_id: 'CAN', metric: 100 }],
+    'bnbColors',
+  );
+});
+
+test.each([
+  { sourceValues: { CAN: ' Canada ' }, expectedValue: ' Canada ' },
+  { sourceValues: {}, expectedValue: undefined },
+])(
+  'click uses only mapped source values: $sourceValues',
+  ({ sourceValues, expectedValue }) => {
     d3Any.json.mockImplementation((_url: string, cb: D3JsonCallback) =>
       cb(null, mockMapData),
     );
     const setDataMask = jest.fn();
 
-    render(
+    const { container } = render(
       <ReactCountryMap
         width={500}
         height={300}
         data={[{ country_id: 'CAN', metric: 100 }]}
+        sourceValues={sourceValues}
         country="canada"
         linearColorScheme="bnbColors"
         colorScheme=""
         formatter={jest.fn().mockReturnValue('100')}
-        entity="country_code"
+        entity="country_name"
         emitCrossFilters
         setDataMask={setDataMask}
         filterState={{ selectedValues: [] }}
       />,
     );
-
-    const region = document.querySelector('path.region');
+    const region = container.querySelector('path.region');
     expect(region).not.toBeNull();
-
-    // A click is only treated as a selection when it follows a mousedown
-    // without dragging beyond the threshold (d3.mouse is mocked to a fixed
-    // position, so the down/up positions match).
     fireEvent.mouseDown(region!);
     fireEvent.click(region!);
 
-    expect(setDataMask).toHaveBeenCalledTimes(1);
-    expect(setDataMask).toHaveBeenCalledWith(
-      expect.objectContaining({
+    if (expectedValue === undefined) {
+      expect(setDataMask).not.toHaveBeenCalled();
+    } else {
+      expect(setDataMask).toHaveBeenCalledTimes(1);
+      expect(setDataMask).toHaveBeenCalledWith({
         extraFormData: {
-          filters: [{ col: 'country_code', op: 'IN', val: ['CAN'] }],
+          filters: [{ col: 'country_name', op: 'IN', val: [expectedValue] }],
         },
-        filterState: expect.objectContaining({ value: ['CAN'] }),
-      }),
-    );
-  });
+        filterState: { value: [expectedValue], selectedValues: ['CAN'] },
+      });
+    }
+  },
+);
 
-  test('does not emit a cross-filter when emitCrossFilters is disabled', () => {
-    d3Any.json.mockImplementation((_url: string, cb: D3JsonCallback) =>
-      cb(null, mockMapData),
-    );
-    const setDataMask = jest.fn();
-
-    render(
-      <ReactCountryMap
-        width={500}
-        height={300}
-        data={[{ country_id: 'CAN', metric: 100 }]}
-        country="canada"
-        linearColorScheme="bnbColors"
-        colorScheme=""
-        formatter={jest.fn().mockReturnValue('100')}
-        entity="country_code"
-        emitCrossFilters={false}
-        setDataMask={setDataMask}
-        filterState={{ selectedValues: [] }}
-      />,
-    );
-
-    const region = document.querySelector('path.region');
-    fireEvent.mouseDown(region!);
-    fireEvent.click(region!);
-
-    expect(setDataMask).not.toHaveBeenCalled();
-  });
-
-  test('opens the context menu with drill-by keyed on the entity control', () => {
+test.each([
+  { sourceValues: { CAN: ' Canada ' }, expectedValue: ' Canada ' },
+  { sourceValues: {}, expectedValue: undefined },
+])(
+  'context menu uses only mapped source values: $sourceValues',
+  ({ sourceValues, expectedValue }) => {
     d3Any.json.mockImplementation((_url: string, cb: D3JsonCallback) =>
       cb(null, mockMapData),
     );
     const onContextMenu = jest.fn();
 
-    render(
+    const { container } = render(
       <ReactCountryMap
         width={500}
         height={300}
         data={[{ country_id: 'CAN', metric: 100 }]}
+        sourceValues={sourceValues}
         country="canada"
         linearColorScheme="bnbColors"
         colorScheme=""
         formatter={jest.fn().mockReturnValue('100')}
-        entity="country_code"
+        entity="country_name"
         onContextMenu={onContextMenu}
         filterState={{ selectedValues: [] }}
       />,
     );
-
-    const region = document.querySelector('path.region');
+    const region = container.querySelector('path.region');
     expect(region).not.toBeNull();
-
     fireEvent.contextMenu(region!, { clientX: 123, clientY: 45 });
 
-    expect(onContextMenu).toHaveBeenCalledTimes(1);
-    const [[clientX, clientY, payload]] = onContextMenu.mock.calls;
-    expect(clientX).toBe(123);
-    expect(clientY).toBe(45);
-    expect(payload.drillToDetail).toEqual([
-      { col: 'country_code', op: '==', val: 'CAN', formattedVal: 'CAN' },
-    ]);
-    // groupbyFieldName must be the form-data control key ('entity'), not the
-    // selected column value ('country_code'), so DrillByModal can map the
-    // selection back to the chart control.
-    expect(payload.drillBy).toEqual({
-      filters: [{ col: 'country_code', op: '==', val: 'CAN' }],
-      groupbyFieldName: 'entity',
-    });
-  });
-});
-
-describe('CountryMap conditional formatting', () => {
-  beforeEach(() => {
-    jest.clearAllMocks();
-  });
-
-  test('applies conditional formatting color when formatter matches metric value', async () => {
-    d3Any.json.mockImplementation((_url: string, cb: D3JsonCallback) =>
-      cb(null, mockMapData),
-    );
-
-    const mockFormatters = [
-      {
-        column: 'metric',
-        getColorFromValue: (val: number) =>
-          val >= 100 ? '#FF0000' : undefined,
-      },
-    ];
-
-    render(
-      <ReactCountryMap
-        width={500}
-        height={300}
-        data={[{ country_id: 'CAN', metric: 100 }]}
-        country="canada"
-        linearColorScheme="bnbColors"
-        colorScheme=""
-        formatter={jest.fn().mockReturnValue('100')}
-        formatters={mockFormatters}
-      />,
-    );
-
-    const region = document.querySelector('path.region');
-    expect(region).not.toBeNull();
-    expect(region).toHaveStyle({ fill: '#FF0000' });
-  });
-
-  test('falls back to default color when conditional formatter threshold is not met', async () => {
-    d3Any.json.mockImplementation((_url: string, cb: D3JsonCallback) =>
-      cb(null, mockMapData),
-    );
-
-    const mockFormatters = [
-      {
-        column: 'metric',
-        getColorFromValue: (val: number) => (val > 500 ? '#FF0000' : undefined),
-      },
-    ];
-
-    render(
-      <ReactCountryMap
-        width={500}
-        height={300}
-        data={[{ country_id: 'CAN', metric: 100 }]}
-        country="canada"
-        linearColorScheme="bnbColors"
-        colorScheme=""
-        formatter={jest.fn().mockReturnValue('100')}
-        formatters={mockFormatters}
-      />,
-    );
-
-    const region = document.querySelector('path.region');
-    expect(region).not.toHaveStyle({ fill: '#FF0000' });
-    expectFillToMatchLinearScheme(
-      region,
-      [{ country_id: 'CAN', metric: 100 }],
-      'bnbColors',
-    );
-  });
-
-  test('evaluates multiple formatters in order and applies the first match', async () => {
-    d3Any.json.mockImplementation((_url: string, cb: D3JsonCallback) =>
-      cb(null, mockMapData),
-    );
-
-    const mockFormatters = [
-      {
-        column: 'metric',
-        getColorFromValue: (val: number) => (val > 200 ? '#FF0000' : undefined),
-      },
-      {
-        column: 'metric',
-        getColorFromValue: (val: number) =>
-          val >= 100 ? '#00FF00' : undefined,
-      },
-    ];
-
-    render(
-      <ReactCountryMap
-        width={500}
-        height={300}
-        data={[{ country_id: 'CAN', metric: 100 }]}
-        country="canada"
-        linearColorScheme="bnbColors"
-        colorScheme=""
-        formatter={jest.fn().mockReturnValue('100')}
-        formatters={mockFormatters}
-      />,
-    );
-
-    const region = document.querySelector('path.region');
-    expect(region).not.toBeNull();
-    expect(region).toHaveStyle({ fill: '#00FF00' });
-  });
-
-  test('handles empty or undefined formatters gracefully without crashing', async () => {
-    d3Any.json.mockImplementation((_url: string, cb: D3JsonCallback) =>
-      cb(null, mockMapData),
-    );
-
-    render(
-      <ReactCountryMap
-        width={500}
-        height={300}
-        data={[{ country_id: 'CAN', metric: 100 }]}
-        country="canada"
-        linearColorScheme="bnbColors"
-        colorScheme=""
-        formatter={jest.fn().mockReturnValue('100')}
-        formatters={undefined}
-      />,
-    );
-
-    const region = document.querySelector('path.region');
-    expectFillToMatchLinearScheme(
-      region,
-      [{ country_id: 'CAN', metric: 100 }],
-      'bnbColors',
-    );
-  });
-});
+    if (expectedValue === undefined) {
+      expect(onContextMenu).not.toHaveBeenCalled();
+    } else {
+      expect(onContextMenu).toHaveBeenCalledTimes(1);
+      expect(onContextMenu).toHaveBeenCalledWith(123, 45, {
+        drillToDetail: [
+          {
+            col: 'country_name',
+            op: '==',
+            val: expectedValue,
+            formattedVal: expectedValue,
+          },
+        ],
+        crossFilter: {
+          dataMask: {
+            extraFormData: {
+              filters: [
+                { col: 'country_name', op: 'IN', val: [expectedValue] },
+              ],
+            },
+            filterState: { value: [expectedValue], selectedValues: ['CAN'] },
+          },
+          isCurrentValueSelected: false,
+        },
+        drillBy: {
+          filters: [{ col: 'country_name', op: '==', val: expectedValue }],
+          groupbyFieldName: 'entity',
+        },
+      });
+    }
+  },
+);

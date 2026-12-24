@@ -22,6 +22,7 @@ from typing import Dict, List
 
 from flask_appbuilder.models.sqla.interface import SQLAInterface
 from sqlalchemy import or_, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Query
 
 from superset.charts.filters import ChartFilter
@@ -30,12 +31,13 @@ from superset.daos.base import BaseDAO, ColumnOperator, ColumnOperatorEnum
 from superset.extensions import db
 from superset.models.core import FavStar, FavStarClassName
 from superset.models.slice import id_or_uuid_filter, Slice
-from superset.utils.core import get_user_id
+from superset.utils.core import DatasourceType, get_user_id
 
 logger = logging.getLogger(__name__)
 
 # Custom filterable fields for charts
 CHART_CUSTOM_FIELDS = {
+    "datasource_id": ["eq", "ne", "in", "nin"],
     "viz_type": ["eq", "in", "like"],
     "datasource_name": ["eq", "in", "like"],
     "editor": ["eq", "in"],
@@ -52,7 +54,7 @@ class ChartDAO(BaseDAO[Slice]):
         query: Query,
         column_operators: list[ColumnOperator] | None = None,
     ) -> Query:
-        """Override to handle editor filters via the chart_editors M2M table."""
+        """Scope dataset IDs to tables and handle editor relationship filters."""
         if not column_operators:
             return query
 
@@ -103,6 +105,8 @@ class ChartDAO(BaseDAO[Slice]):
                     )
                 )
             else:
+                if c.col == "datasource_id":
+                    query = query.filter(Slice.datasource_type == DatasourceType.TABLE)
                 remaining_operators.append(c)
 
         if remaining_operators:
@@ -142,27 +146,44 @@ class ChartDAO(BaseDAO[Slice]):
 
     @staticmethod
     def add_favorite(chart: Slice) -> None:
-        ids = ChartDAO.favorited_ids([chart])
-        if chart.id not in ids:
-            db.session.add(
-                FavStar(
-                    class_name=FavStarClassName.CHART,
-                    obj_id=chart.id,
-                    user_id=get_user_id(),
-                    dttm=datetime.now(),
+        """
+        Mark the chart as a favorite of the current user.
+
+        The unique constraint on ``(user_id, class_name, obj_id)`` decides
+        whether the chart is already a favorite, so concurrent requests cannot
+        add a duplicate. The insert runs in a SAVEPOINT, so a duplicate only
+        rolls back the savepoint and leaves the session usable.
+
+        Without a user id there is nothing to attach the favorite to, and the
+        constraint cannot catch duplicates (NULLs never collide), so nothing
+        is stored.
+        """
+        if (user_id := get_user_id()) is None:
+            return
+        # Flush unrelated pending changes outside the SAVEPOINT so the
+        # ``except IntegrityError`` below only sees this favorite's own insert.
+        db.session.flush()
+        try:
+            with db.session.begin_nested():
+                db.session.add(
+                    FavStar(
+                        class_name=FavStarClassName.CHART,
+                        obj_id=chart.id,
+                        user_id=user_id,
+                        dttm=datetime.now(),
+                    )
                 )
-            )
+        except IntegrityError:
+            # Already a favorite.
+            pass
 
     @staticmethod
     def remove_favorite(chart: Slice) -> None:
-        fav = (
-            db.session.query(FavStar)
-            .filter(
-                FavStar.class_name == FavStarClassName.CHART,
-                FavStar.obj_id == chart.id,
-                FavStar.user_id == get_user_id(),
-            )
-            .one_or_none()
-        )
-        if fav:
-            db.session.delete(fav)
+        # Delete every matching row instead of expecting exactly one, so
+        # duplicate rows left from before the unique constraint cannot make
+        # this raise.
+        db.session.query(FavStar).filter(
+            FavStar.class_name == FavStarClassName.CHART,
+            FavStar.obj_id == chart.id,
+            FavStar.user_id == get_user_id(),
+        ).delete(synchronize_session="fetch")

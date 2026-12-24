@@ -52,7 +52,12 @@ interface PluginFilterGroupByCustomizeProps {
   canSelectMultiple?: boolean;
   aggregation?: string;
   enableEmptyFilter?: boolean;
-  inputRef?: RefObject<HTMLInputElement | null>;
+  inputRef?: RefObject<HTMLInputElement>;
+  // Builder allowlist of columns viewers may group by (controlValues).
+  columnsAllowlist?: string[];
+  // Config form only: the dataset's groupable columns, so the default-value
+  // picker never offers a column viewers cannot group by.
+  groupableColumns?: string[];
 }
 
 export type PluginFilterGroupByQueryFormData = QueryFormData &
@@ -69,7 +74,7 @@ export type PluginFilterGroupByProps = PluginFilterStylesProps & {
   data: (ColumnOption | ColumnData)[];
   filterState: FilterState;
   formData: PluginFilterGroupByQueryFormData;
-  inputRef: RefObject<RefSelectProps | null>;
+  inputRef: RefObject<RefSelectProps>;
 } & PluginFilterHooks;
 
 export const DEFAULT_FORM_DATA: PluginFilterGroupByCustomizeProps = {

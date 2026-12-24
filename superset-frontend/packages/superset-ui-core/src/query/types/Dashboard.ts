@@ -37,6 +37,7 @@ export interface NativeFilterScope {
 
 /** The target of a filter is the datasource/column being filtered */
 export interface NativeFilterTarget {
+  semantic_selection_version?: string;
   datasetId: number;
   column: NativeFilterColumn;
   datasourceType?: DatasourceType;
@@ -71,6 +72,11 @@ export type Filter = {
   defaultDataMask: DataMask;
   id: string; // randomly generated at filter creation
   name: string;
+  // Display-only name resolved for the viewer's locale (SIP-161 asset
+  // translation). Set by dashboard hydrate from the API's
+  // localized_native_filter_names map; absent when nothing translates. Render
+  // labels prefer it, but identity (e.g. cross-filter keys) must use `name`.
+  localizedName?: string | null;
   scope: NativeFilterScope;
   filterType: string;
   targets: Partial<NativeFilterTarget>[];

@@ -111,7 +111,6 @@ class TestDashboardThemeIntegration(SupersetTestCase):
         data = response.get_json()
         result = data["result"]
 
-        # Verify theme is included
         assert "theme" in result
         assert result["theme"]["id"] == self.theme.id
         assert result["theme"]["theme_name"] == f"Test Theme {self.test_id}"
@@ -194,7 +193,6 @@ class TestDashboardThemeIntegration(SupersetTestCase):
         result = data["result"]
         theme_data = result["theme"]
 
-        # Verify theme data structure
         assert "id" in theme_data
         assert "theme_name" in theme_data
         assert "json_data" in theme_data
@@ -207,6 +205,8 @@ class TestDashboardThemeIntegration(SupersetTestCase):
     def test_theme_deletion_dissociates_dashboards(self):
         """Test that deleting a theme dissociates it from dashboards"""
         from superset.commands.theme.delete import DeleteThemeCommand
+
+        self.login(ADMIN_USERNAME)
 
         # Assign theme to dashboard
         self.dashboard.theme_id = self.theme.id
@@ -234,6 +234,8 @@ class TestDashboardThemeIntegration(SupersetTestCase):
     def test_theme_deletion_dashboard_usage_detection(self):
         """Test that theme deletion detects dashboard usage"""
         from superset.commands.theme.delete import DeleteThemeCommand
+
+        self.login(ADMIN_USERNAME)
 
         # Create another dashboard for testing
         dashboard2 = Dashboard(
@@ -273,6 +275,8 @@ class TestDashboardThemeIntegration(SupersetTestCase):
     def test_multiple_themes_deletion_with_dashboard_dissociation(self):
         """Test deletion of multiple themes with dashboard associations"""
         from superset.commands.theme.delete import DeleteThemeCommand
+
+        self.login(ADMIN_USERNAME)
 
         # Create another theme
         theme2 = Theme(
@@ -386,7 +390,6 @@ class TestDashboardThemeIntegration(SupersetTestCase):
         theme_path = theme_files[0]
         theme_content = yaml.safe_load(contents[theme_path]())
 
-        # Verify theme content
         assert theme_content["theme_name"] == f"Test Theme {self.test_id}"
         assert theme_content["uuid"] == str(self.theme.uuid)
         assert "json_data" in theme_content

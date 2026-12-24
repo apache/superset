@@ -18,6 +18,7 @@
  */
 
 import { useCallback, useMemo, useState, useEffect } from 'react';
+import { useSelector } from 'react-redux';
 import { t } from '@apache-superset/core/translation';
 import { SupersetClient } from '@superset-ui/core';
 import { Alert } from '@apache-superset/core/components';
@@ -42,20 +43,31 @@ import getBootstrapData from 'src/utils/getBootstrapData';
 import {
   ModifiedInfo,
   ListView,
+  type ListViewColumn,
   ListViewActionsBar,
   ListViewFilterOperator as FilterOperator,
   ImportModal as ImportModelsModal,
   type ListViewProps,
   type ListViewActionProps,
   type ListViewFilters,
+  ListViewTitleCell,
 } from 'src/components';
 
 import ThemeModal from 'src/features/themes/ThemeModal';
 import { ThemeObject } from 'src/features/themes/types';
-import { hasConflictingAlgorithm } from 'src/features/themes/utils';
+import {
+  hasConflictingAlgorithm,
+  isDarkTheme,
+} from 'src/features/themes/utils';
 import { QueryObjectColumns } from 'src/views/CRUD/types';
 import { Icons } from '@superset-ui/core/components/Icons';
 import { useConfirmModal } from 'src/hooks/useConfirmModal';
+import { SubjectPile } from 'src/features/subjects/SubjectPile';
+import {
+  isUserAdmin,
+  isUserEditorOrAdmin,
+} from 'src/dashboard/util/permissionUtils';
+import { UserWithPermissionsAndRoles } from 'src/types/bootstrapTypes';
 import {
   setSystemDefaultTheme,
   setSystemDarkTheme,
@@ -64,16 +76,6 @@ import {
 } from 'src/features/themes/api';
 
 const PAGE_SIZE = 25;
-
-const FlexRowContainer = styled.div`
-  align-items: center;
-  display: flex;
-  gap: ${({ theme }) => theme.sizeUnit}px;
-
-  .ant-tag {
-    margin-left: ${({ theme }) => theme.sizeUnit * 2}px;
-  }
-`;
 
 const IconTag = styled(Tag)`
   display: inline-flex;
@@ -85,6 +87,242 @@ const CONFIRM_OVERWRITE_MESSAGE = t(
     'Overwriting might cause you to lose some of your work. Are you ' +
     'sure you want to overwrite?',
 );
+
+// Defined at module scope so the cells keep a stable component type across
+// renders; nested definitions would remount the cells on every render
+// (see #45312).
+function ThemeNameCell({
+  theme: original,
+  hasDevOverride,
+  appliedThemeId,
+  darkModeAvailable,
+}: {
+  theme: ThemeObject;
+  hasDevOverride: () => boolean;
+  appliedThemeId: number | null;
+  darkModeAvailable: boolean;
+}) {
+  const isCurrentTheme =
+    hasDevOverride() && appliedThemeId && original.id === appliedThemeId;
+
+  return (
+    <ListViewTitleCell
+      trailing={
+        <>
+          {isCurrentTheme && (
+            <Tooltip title={t('This theme is set locally for your session')}>
+              <Tag color="success">{t('Local')}</Tag>
+            </Tooltip>
+          )}
+          {original.is_system && (
+            <Tooltip title={t('Defined through system configuration.')}>
+              <Tag color="processing">{t('System')}</Tag>
+            </Tooltip>
+          )}
+          {original.is_system_default && (
+            <Tooltip title={t('This is the default light theme')}>
+              <IconTag color="warning" icon={<Icons.SunOutlined />}>
+                {t('Default')}
+              </IconTag>
+            </Tooltip>
+          )}
+          {original.is_system_dark && (
+            <Tooltip
+              title={
+                darkModeAvailable
+                  ? t('This is the default dark theme')
+                  : t(
+                      'This is the default dark theme, which has no effect while dark mode is turned off for this deployment',
+                    )
+              }
+            >
+              <IconTag color="default" icon={<Icons.MoonOutlined />}>
+                {darkModeAvailable ? t('Dark') : t('Dark (inactive)')}
+              </IconTag>
+            </Tooltip>
+          )}
+        </>
+      }
+    >
+      {original.theme_name}
+    </ListViewTitleCell>
+  );
+}
+
+function ThemeModifiedCell({
+  row: {
+    original: { changed_on_delta_humanized: changedOn, changed_by: changedBy },
+  },
+}: any) {
+  return <ModifiedInfo date={changedOn} user={changedBy} />;
+}
+
+function ThemeEditorsCell({
+  row: {
+    original: { editors = [] },
+  },
+}: any) {
+  return <SubjectPile subjects={editors} />;
+}
+
+function ThemeActionsCell({
+  theme: original,
+  currentUser,
+  canEdit,
+  canDelete,
+  canApply,
+  canExport,
+  canSetSystemThemes,
+  darkModeAvailable,
+  addDangerToast,
+  onEdit,
+  onApply,
+  onExport,
+  onDelete,
+  onSetSystemDefault,
+  onUnsetSystemDefault,
+  onSetSystemDark,
+  onUnsetSystemDark,
+}: {
+  theme: ThemeObject;
+  currentUser: UserWithPermissionsAndRoles;
+  canEdit: boolean;
+  canDelete: boolean;
+  canApply: boolean;
+  canExport: boolean;
+  canSetSystemThemes?: boolean;
+  darkModeAvailable: boolean;
+  addDangerToast: (msg: string) => void;
+  onEdit: (theme: ThemeObject) => void;
+  onApply: (theme: ThemeObject) => void;
+  onExport: (theme: ThemeObject) => void;
+  onDelete: (theme: ThemeObject) => void;
+  onSetSystemDefault: (theme: ThemeObject) => void;
+  onUnsetSystemDefault: () => void;
+  onSetSystemDark: (theme: ThemeObject) => void;
+  onUnsetSystemDark: () => void;
+}) {
+  const handleEdit = () => onEdit(original);
+  const handleDelete = () => {
+    if (original.is_system_default || original.is_system_dark) {
+      addDangerToast(
+        t('Cannot delete theme that is set as system default or dark theme'),
+      );
+      return;
+    }
+    onDelete(original);
+  };
+  const handleApply = () => onApply(original);
+  const handleExport = () => onExport(original);
+
+  // A user may edit or delete a non-system theme only if they are an
+  // editor (or an admin), including editorship granted indirectly
+  // via EXTRA_EDITORS_RESOLVER. The active system default/dark theme
+  // slot may only be edited or deleted by an admin, even by a user
+  // who is otherwise an editor of that theme, matching the server's
+  // UpdateThemeCommand/DeleteThemeCommand checks. Everyone else gets
+  // a read-only view.
+  const isProtectedSystemTheme = Boolean(
+    original.is_system_default || original.is_system_dark,
+  );
+  const canManageTheme =
+    !original.is_system &&
+    (isProtectedSystemTheme
+      ? isUserAdmin(currentUser)
+      : isUserEditorOrAdmin(
+          currentUser,
+          original.editors,
+          original.extra_editors,
+        ));
+
+  const actions = [
+    canEdit
+      ? {
+          label: 'edit-action',
+          tooltip: canManageTheme ? t('Edit') : t('View'),
+          placement: 'bottom',
+          icon: canManageTheme ? 'EditOutlined' : 'EyeOutlined',
+          onClick: handleEdit,
+        }
+      : null,
+    canApply
+      ? {
+          label: 'apply-action',
+          tooltip:
+            darkModeAvailable || !isDarkTheme(original.json_data)
+              ? t('Set local theme for testing')
+              : t(
+                  'Dark mode is turned off for this deployment, so a dark theme cannot be applied',
+                ),
+          placement: 'bottom',
+          icon: 'ThunderboltOutlined',
+          disabled: !darkModeAvailable && isDarkTheme(original.json_data),
+          onClick: handleApply,
+        }
+      : null,
+    canExport
+      ? {
+          label: 'export-action',
+          tooltip: t('Export'),
+          placement: 'bottom',
+          icon: 'DownloadOutlined',
+          onClick: handleExport,
+        }
+      : null,
+    canSetSystemThemes && !original.is_system_default
+      ? {
+          label: 'set-default-action',
+          tooltip: t('Set as default light theme'),
+          placement: 'bottom',
+          icon: 'SunOutlined',
+          onClick: () => onSetSystemDefault(original),
+        }
+      : null,
+    canSetSystemThemes && original.is_system_default
+      ? {
+          label: 'unset-default-action',
+          tooltip: t('Clear default light theme'),
+          placement: 'bottom',
+          icon: 'StopOutlined',
+          onClick: () => onUnsetSystemDefault(),
+        }
+      : null,
+    canSetSystemThemes && !original.is_system_dark
+      ? {
+          label: 'set-dark-action',
+          tooltip: darkModeAvailable
+            ? t('Set as default dark theme')
+            : t(
+                'Dark mode is turned off for this deployment, so a system dark theme would have no effect',
+              ),
+          placement: 'bottom',
+          icon: 'MoonOutlined',
+          disabled: !darkModeAvailable,
+          onClick: () => onSetSystemDark(original),
+        }
+      : null,
+    canSetSystemThemes && original.is_system_dark
+      ? {
+          label: 'unset-dark-action',
+          tooltip: t('Clear default dark theme'),
+          placement: 'bottom',
+          icon: 'StopOutlined',
+          onClick: () => onUnsetSystemDark(),
+        }
+      : null,
+    canDelete && canManageTheme
+      ? {
+          label: 'delete-action',
+          tooltip: t('Delete theme'),
+          placement: 'bottom',
+          icon: 'DeleteOutlined',
+          onClick: handleDelete,
+        }
+      : null,
+  ].filter(item => !!item);
+
+  return <ListViewActionsBar actions={actions as ListViewActionProps[]} />;
+}
 
 interface ThemesListProps {
   addDangerToast: (msg: string) => void;
@@ -113,11 +351,15 @@ function ThemesList({
     refreshData,
     toggleBulkSelect,
   } = useListViewResource<ThemeObject>('theme', t('Themes'), addDangerToast);
+  const currentUser = useSelector<any, UserWithPermissionsAndRoles>(
+    state => state.user,
+  );
   const {
     setTemporaryTheme,
     hasDevOverride,
     getAppliedThemeId,
     refreshSystemThemes,
+    canSetMode,
   } = useThemeContext();
   const [themeModalOpen, setThemeModalOpen] = useState<boolean>(false);
   const [currentTheme, setCurrentTheme] = useState<ThemeObject | null>(null);
@@ -151,6 +393,10 @@ function ThemesList({
 
   const canSetSystemThemes =
     canEdit && (themeData as any)?.enableUiThemeAdministration;
+
+  // No dark theme in the configuration means no dark mode at all, so a theme
+  // designated as the system dark theme would never be served.
+  const darkModeAvailable = canSetMode();
 
   const [themeCurrentlyDeleting, setThemeCurrentlyDeleting] =
     useState<ThemeObject | null>(null);
@@ -210,10 +456,10 @@ function ThemesList({
     );
   };
 
-  function handleThemeEdit(themeObj: ThemeObject) {
+  const handleThemeEdit = useCallback((themeObj: ThemeObject) => {
     setCurrentTheme(themeObj);
     setThemeModalOpen(true);
-  }
+  }, []);
 
   const handleThemeApply = useCallback(
     (themeObj: ThemeObject) => {
@@ -222,7 +468,14 @@ function ThemesList({
           const themeConfig = JSON.parse(themeObj.json_data);
           const themeId = themeObj.id || null;
 
-          setTemporaryTheme(themeConfig, themeId);
+          if (!setTemporaryTheme(themeConfig, themeId)) {
+            addDangerToast(
+              t(
+                'Dark mode is turned off for this deployment, so a dark theme cannot be applied',
+              ),
+            );
+            return;
+          }
           setLocalAppliedThemeId(themeId);
 
           addSuccessToast(t('Local theme set to "%s"', themeObj.theme_name));
@@ -432,168 +685,92 @@ function ThemesList({
     addDangerToast,
   ]);
 
+  const renderNameCell = useCallback(
+    ({ row: { original } }: any) => (
+      <ThemeNameCell
+        theme={original}
+        hasDevOverride={hasDevOverride}
+        appliedThemeId={appliedThemeId}
+        darkModeAvailable={darkModeAvailable}
+      />
+    ),
+    [hasDevOverride, appliedThemeId, darkModeAvailable],
+  );
+
+  const renderActionsCell = useCallback(
+    ({ row: { original } }: any) => (
+      <ThemeActionsCell
+        theme={original}
+        currentUser={currentUser}
+        canEdit={canEdit}
+        canDelete={canDelete}
+        canApply={canApply}
+        canExport={canExport}
+        canSetSystemThemes={canSetSystemThemes}
+        darkModeAvailable={darkModeAvailable}
+        addDangerToast={addDangerToast}
+        onEdit={handleThemeEdit}
+        onApply={handleThemeApply}
+        onExport={theme => handleBulkThemeExport([theme])}
+        onDelete={setThemeCurrentlyDeleting}
+        onSetSystemDefault={handleSetSystemDefault}
+        onUnsetSystemDefault={handleUnsetSystemDefault}
+        onSetSystemDark={handleSetSystemDark}
+        onUnsetSystemDark={handleUnsetSystemDark}
+      />
+    ),
+    [
+      currentUser,
+      canEdit,
+      canDelete,
+      canApply,
+      canExport,
+      canSetSystemThemes,
+      darkModeAvailable,
+      addDangerToast,
+      handleThemeEdit,
+      handleThemeApply,
+      handleBulkThemeExport,
+      handleSetSystemDefault,
+      handleUnsetSystemDefault,
+      handleSetSystemDark,
+      handleUnsetSystemDark,
+    ],
+  );
+
   const initialSort = [{ id: 'theme_name', desc: true }];
-  const columns = useMemo(
+  const columns = useMemo<ListViewColumn<ThemeObject>[]>(
     () => [
       {
-        Cell: ({ row: { original } }: any) => {
-          const isCurrentTheme =
-            hasDevOverride() &&
-            appliedThemeId &&
-            original.id === appliedThemeId;
-
-          return (
-            <FlexRowContainer>
-              {original.theme_name}
-              {isCurrentTheme && (
-                <Tooltip
-                  title={t('This theme is set locally for your session')}
-                >
-                  <Tag color="success">{t('Local')}</Tag>
-                </Tooltip>
-              )}
-              {original.is_system && (
-                <Tooltip title={t('Defined through system configuration.')}>
-                  <Tag color="processing">{t('System')}</Tag>
-                </Tooltip>
-              )}
-              {original.is_system_default && (
-                <Tooltip title={t('This is the default light theme')}>
-                  <IconTag color="warning" icon={<Icons.SunOutlined />}>
-                    {t('Default')}
-                  </IconTag>
-                </Tooltip>
-              )}
-              {original.is_system_dark && (
-                <Tooltip title={t('This is the default dark theme')}>
-                  <IconTag color="default" icon={<Icons.MoonOutlined />}>
-                    {t('Dark')}
-                  </IconTag>
-                </Tooltip>
-              )}
-            </FlexRowContainer>
-          );
-        },
+        Cell: renderNameCell,
         Header: t('Name'),
         accessor: 'theme_name',
         id: 'theme_name',
+        layout: 'title',
       },
       {
-        Cell: ({
-          row: {
-            original: {
-              changed_on_delta_humanized: changedOn,
-              changed_by: changedBy,
-            },
-          },
-        }: any) => <ModifiedInfo date={changedOn} user={changedBy} />,
+        Cell: ThemeModifiedCell,
         Header: t('Last modified'),
         accessor: 'changed_on_delta_humanized',
-        size: 'xl',
+        layout: 'dateRelative',
         disableSortBy: true,
         id: 'changed_on_delta_humanized',
       },
       {
-        Cell: ({ row: { original } }: any) => {
-          const handleEdit = () => handleThemeEdit(original);
-          const handleDelete = () => {
-            if (original.is_system_default || original.is_system_dark) {
-              addDangerToast(
-                t(
-                  'Cannot delete theme that is set as system default or dark theme',
-                ),
-              );
-              return;
-            }
-            setThemeCurrentlyDeleting(original);
-          };
-          const handleApply = () => handleThemeApply(original);
-          const handleExport = () => handleBulkThemeExport([original]);
-
-          const actions = [
-            canEdit
-              ? {
-                  label: 'edit-action',
-                  tooltip: original.is_system ? t('View') : t('Edit'),
-                  placement: 'bottom',
-                  icon: original.is_system ? 'EyeOutlined' : 'EditOutlined',
-                  onClick: handleEdit,
-                }
-              : null,
-            canApply
-              ? {
-                  label: 'apply-action',
-                  tooltip: t('Set local theme for testing'),
-                  placement: 'bottom',
-                  icon: 'ThunderboltOutlined',
-                  onClick: handleApply,
-                }
-              : null,
-            canExport
-              ? {
-                  label: 'export-action',
-                  tooltip: t('Export'),
-                  placement: 'bottom',
-                  icon: 'UploadOutlined',
-                  onClick: handleExport,
-                }
-              : null,
-            canSetSystemThemes && !original.is_system_default
-              ? {
-                  label: 'set-default-action',
-                  tooltip: t('Set as default light theme'),
-                  placement: 'bottom',
-                  icon: 'SunOutlined',
-                  onClick: () => handleSetSystemDefault(original),
-                }
-              : null,
-            canSetSystemThemes && original.is_system_default
-              ? {
-                  label: 'unset-default-action',
-                  tooltip: t('Clear default light theme'),
-                  placement: 'bottom',
-                  icon: 'StopOutlined',
-                  onClick: () => handleUnsetSystemDefault(),
-                }
-              : null,
-            canSetSystemThemes && !original.is_system_dark
-              ? {
-                  label: 'set-dark-action',
-                  tooltip: t('Set as default dark theme'),
-                  placement: 'bottom',
-                  icon: 'MoonOutlined',
-                  onClick: () => handleSetSystemDark(original),
-                }
-              : null,
-            canSetSystemThemes && original.is_system_dark
-              ? {
-                  label: 'unset-dark-action',
-                  tooltip: t('Clear default dark theme'),
-                  placement: 'bottom',
-                  icon: 'StopOutlined',
-                  onClick: () => handleUnsetSystemDark(),
-                }
-              : null,
-            canDelete && !original.is_system
-              ? {
-                  label: 'delete-action',
-                  tooltip: t('Delete theme'),
-                  placement: 'bottom',
-                  icon: 'DeleteOutlined',
-                  onClick: handleDelete,
-                }
-              : null,
-          ].filter(item => !!item);
-
-          return (
-            <ListViewActionsBar actions={actions as ListViewActionProps[]} />
-          );
-        },
+        Cell: ThemeEditorsCell,
+        Header: t('Editors'),
+        accessor: 'editors',
+        disableSortBy: true,
+        id: 'editors',
+        layout: 'people',
+      },
+      {
+        Cell: renderActionsCell,
         Header: t('Actions'),
         id: 'actions',
         disableSortBy: true,
         hidden: !canEdit && !canDelete && !canApply && !canExport,
-        size: 'xl',
+        layout: 'actionsWide',
       },
       {
         accessor: QueryObjectColumns.ChangedBy,
@@ -606,16 +783,8 @@ function ThemesList({
       canDelete,
       canApply,
       canExport,
-      hasDevOverride,
-      appliedThemeId,
-      canSetSystemThemes,
-      addDangerToast,
-      handleThemeApply,
-      handleBulkThemeExport,
-      handleSetSystemDefault,
-      handleUnsetSystemDefault,
-      handleSetSystemDark,
-      handleUnsetSystemDark,
+      renderNameCell,
+      renderActionsCell,
     ],
   );
 
@@ -633,7 +802,11 @@ function ThemesList({
           title={t('Import themes')}
           placement="bottomRight"
         >
-          <Icons.DownloadOutlined iconSize="l" data-test="import-button" />
+          <Icons.Import
+            iconSize="l"
+            data-test="import-button"
+            aria-label={t('Import themes')}
+          />
         </Tooltip>
       ),
       buttonStyle: 'link',

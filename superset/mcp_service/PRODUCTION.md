@@ -274,7 +274,7 @@ MCP_ERROR_HOOK = _mcp_error_hook
 
 `MCP_ERROR_HOOK` is invoked from `GlobalErrorHandlerMiddleware` (the primary
 capture point, for every system-class error) and from
-`StructuredContentStripperMiddleware`'s last-resort exception handler (for
+`ToolResultCompatibilityMiddleware`'s last-resort exception handler (for
 errors that slip past the primary handler entirely). Hook failures are
 caught and logged; they never affect the MCP response.
 
@@ -676,8 +676,13 @@ supervisorctl status superset-mcp
 ```dockerfile
 FROM apache/superset:latest
 
-# Install MCP dependencies
-RUN pip install apache-superset[fastmcp]
+# The default image includes the fastmcp extra from Superset 7.0.0. For an
+# image that lacks it (e.g. apache/superset:latest-lean), install the extra's
+# packages (fastmcp, authlib, httpx; see the fastmcp extra in pyproject.toml
+# for version bounds):
+# USER root
+# RUN uv pip install fastmcp authlib httpx
+# USER superset
 
 # Copy production config
 COPY superset_config.py /app/pythonpath/

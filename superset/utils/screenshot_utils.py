@@ -28,7 +28,11 @@ from celery import current_task
 from celery.exceptions import SoftTimeLimitExceeded
 from PIL import Image, ImageChops, ImageStat, UnidentifiedImageError
 
+from superset.utils import json
 from superset.utils.report_execution import (
+    CHART_HOLDER_SEMANTIC_POLICY,
+    ChartHolderDiagnostics,
+    ReportArtifactKind,
     ReportExecutionBudgetExceededError,
     ReportExecutionContext,
 )
@@ -50,6 +54,7 @@ TILED_SCREENSHOT_MAX_CAPTURE_ATTEMPTS = 3
 TILED_SCREENSHOT_BLANK_DOMINANT_PIXEL_RATIO = 0.995
 SCREENSHOT_BLANK_MIN_LUMINANCE = 240
 SCREENSHOT_BLANK_MIN_MEAN_LUMINANCE = 250.0
+SCREENSHOT_BLANK_MIN_NEUTRAL_MEAN_LUMINANCE = 230.0
 SCREENSHOT_BLANK_MAX_LUMINANCE_STDDEV = 8.0
 SCREENSHOT_BLANK_MAX_ENTROPY = 1.5
 SCREENSHOT_BLANK_MIN_EDGE_DIFFERENCE = 8
@@ -141,8 +146,42 @@ class ScreenshotCaptureTimeoutError(RuntimeError):
     """Raised when Chromium repeatedly times out while capturing a tile."""
 
 
+class ScreenshotCaptureReadinessChangedError(RuntimeError):
+    """Raised when chart readiness repeatedly changes during capture."""
+
+
 class ScreenshotBlankCaptureError(RuntimeError):
     """Raised when Chromium repeatedly returns a perceptually blank capture."""
+
+
+def validate_report_screenshot(
+    screenshot: bytes,
+    context: ReportExecutionContext,
+    *,
+    content_validated: bool = False,
+) -> None:
+    """Decode exact bytes, preserving an explicit region-level content verdict."""
+    if context.capture_was_rejected:
+        raise ScreenshotBlankCaptureError("Capture was already rejected")
+    if context.artifact_was_validated(screenshot, ReportArtifactKind.SCREENSHOT):
+        return
+    try:
+        with Image.open(io.BytesIO(screenshot)) as image:
+            image.verify()
+        blankness = get_screenshot_blankness_metrics(
+            screenshot,
+            raise_on_decode_error=True,
+        )
+    except (SoftTimeLimitExceeded, ReportExecutionBudgetExceededError):
+        context.reject_capture("validation_interrupted")
+        raise
+    except Exception as ex:
+        context.reject_capture("invalid_image")
+        raise ScreenshotBlankCaptureError("Unable to validate screenshot bytes") from ex
+    if blankness.is_blank and not content_validated:
+        context.reject_capture("blank_final_image")
+        raise ScreenshotBlankCaptureError("Final screenshot is perceptually blank")
+    context.approve_artifact(screenshot, ReportArtifactKind.SCREENSHOT)
 
 
 @dataclass(frozen=True)
@@ -158,7 +197,11 @@ class ScreenshotBlanknessMetrics:
     structural_edge_ratio: float
 
 
-def get_screenshot_blankness_metrics(screenshot: bytes) -> ScreenshotBlanknessMetrics:
+def get_screenshot_blankness_metrics(
+    screenshot: bytes,
+    *,
+    raise_on_decode_error: bool = False,
+) -> ScreenshotBlanknessMetrics:
     """Measure exact-color and perceptual blankness on a sampled screenshot."""
 
     try:
@@ -207,9 +250,16 @@ def get_screenshot_blankness_metrics(screenshot: bytes) -> ScreenshotBlanknessMe
                     and structural_edge_ratio
                     <= SCREENSHOT_BLANK_MIN_STRUCTURAL_EDGE_RATIO
                 )
+                # Keep uniform-fill rejection independent of theme or hue.
+                # Neutral light-grey backgrounds also indicate missing paint.
+                channel_means = ImageStat.Stat(sample).mean
                 perceptually_blank = low_information and (
-                    mean_luminance >= SCREENSHOT_BLANK_MIN_MEAN_LUMINANCE
-                    or dominant_ratio >= TILED_SCREENSHOT_BLANK_DOMINANT_PIXEL_RATIO
+                    dominant_ratio >= TILED_SCREENSHOT_BLANK_DOMINANT_PIXEL_RATIO
+                    or mean_luminance >= SCREENSHOT_BLANK_MIN_MEAN_LUMINANCE
+                    or (
+                        mean_luminance >= SCREENSHOT_BLANK_MIN_NEUTRAL_MEAN_LUMINANCE
+                        and max(channel_means) - min(channel_means) <= 16
+                    )
                 )
                 sample_metrics.append(
                     ScreenshotBlanknessMetrics(
@@ -234,6 +284,8 @@ def get_screenshot_blankness_metrics(screenshot: bytes) -> ScreenshotBlanknessMe
                 structural_edge_ratio=metrics.structural_edge_ratio,
             )
     except (OSError, UnidentifiedImageError):
+        if raise_on_decode_error:
+            raise
         # Combining the tiles remains responsible for rejecting corrupt image
         # bytes. This check only identifies valid images with blank pixels.
         return ScreenshotBlanknessMetrics(False, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0)
@@ -260,10 +312,43 @@ except ImportError:
         """Fallback matching Playwright's timeout error hierarchy."""
 
 
+class BrowserCrashedError(PlaywrightError):
+    """The headless browser or its page died mid-capture (e.g. OOM-killed).
+
+    Raised instead of a generic timeout so the report error names the cause.
+    """
+
+
+def is_browser_crash(ex: BaseException) -> bool:
+    """Whether a Playwright error means the page or browser process died."""
+    if not isinstance(ex, PlaywrightError) or isinstance(ex, PlaywrightTimeout):
+        return False
+    # TargetClosedError is not exported by the public Playwright API.
+    return type(ex).__name__ == "TargetClosedError" or "Target crashed" in str(ex)
+
+
+class ChartHoldersNeverMountedError(PlaywrightTimeout):
+    """No chart holder mounted within the load wait of a report capture.
+
+    Subclasses the Playwright timeout so existing handlers keep working, while
+    letting report callers tell this bounded stage apart from slow charts.
+    """
+
+
+class DashboardRenderCrashedError(ChartHoldersNeverMountedError):
+    """The dashboard page crashed into an error boundary instead of rendering.
+
+    A crashed page never produces a dashboard grid, so waiting on the layout
+    for the remaining budget would hold the worker without any chance of
+    success.
+    """
+
+
 if TYPE_CHECKING:
     try:
-        from playwright.sync_api import Page
+        from playwright.sync_api import JSHandle, Page
     except ImportError:
+        JSHandle = None
         Page = None
 
 # Production dashboard builds run ``babel-plugin-jsx-remove-data-test-id``
@@ -318,7 +403,6 @@ AG_GRID_HOST_SELECTOR = r'[data-themed-ag-grid="true"]'
 CHART_ERROR_OR_EMPTY_SELECTOR = (
     f"{ALERT_SELECTOR}, {EMPTY_SELECTOR}, {MISSING_CHART_SELECTOR}"
 )
-
 # Runtime contract with the dashboard frontend. Dispatching this window event
 # forces every DashboardVirtualization row to render regardless of whether it
 # intersects the headless viewport, mirroring the client-side "Download as
@@ -420,9 +504,22 @@ UNREADY_CHART_HOLDERS_JS_BODY = _unready_chart_holders_js_body(viewport_only=Tru
 # element in one shot and therefore cannot ignore below-the-fold holders).
 UNREADY_ALL_CHART_HOLDERS_JS_BODY = _unready_chart_holders_js_body(viewport_only=False)
 
+
 # Diagnostic query for every chart holder, including terminal and virtualized
 # states. It interpolates the same selector constants as the predicates.
-FIND_CHART_HOLDER_STATES_JS = f"""
+def _chart_holder_states_js(*, viewport_only: bool) -> str:
+    """Build holder diagnostics for either a tile or a full-dashboard capture."""
+    viewport_check = (
+        """
+        const r = holder.getBoundingClientRect();
+        if (!(r.top < window.innerHeight && r.bottom > 0)) {
+            return { chartId, state: 'virtualized', agGridWaitObserved };
+        }
+    """
+        if viewport_only
+        else ""
+    )
+    return f"""
 () => {{
     const holders = document.querySelectorAll('{CHART_HOLDER_SELECTOR}');
     return Array.from(holders).map(holder => {{
@@ -431,10 +528,7 @@ FIND_CHART_HOLDER_STATES_JS = f"""
         const agGridWaitObserved = Array.from(holder.querySelectorAll(
             '{AG_GRID_HOST_SELECTOR}'
         )).some(grid => grid._supersetAgGridWaitObserved === true);
-        const r = holder.getBoundingClientRect();
-        if (!(r.top < window.innerHeight && r.bottom > 0)) {{
-            return {{ chartId, state: 'virtualized', agGridWaitObserved }};
-        }}
+        {viewport_check}
         const hasSliceContainer = holder.querySelector(
             '{SLICE_CONTAINER_SELECTOR}'
         ) !== null;
@@ -472,6 +566,10 @@ FIND_CHART_HOLDER_STATES_JS = f"""
 }}
 """
 
+
+FIND_CHART_HOLDER_STATES_JS = _chart_holder_states_js(viewport_only=True)
+FIND_ALL_CHART_HOLDER_STATES_JS = _chart_holder_states_js(viewport_only=False)
+
 CHART_HOLDERS_READY_JS = (
     f"() => {{ {UNREADY_CHART_HOLDERS_JS_BODY} return unready.length === 0; }}"
 )
@@ -487,6 +585,38 @@ REPORT_CHART_HOLDERS_READY_JS = (
 REPORT_ALL_CHART_HOLDERS_READY_JS = (
     f"() => {{ {UNREADY_ALL_CHART_HOLDERS_JS_BODY} "
     "return holders.length > 0 && unready.length === 0; }"
+)
+# API/UI exports capture the selected tab state from a permalink. A selected
+# tab may intentionally contain no charts, so layout hydration is the non-
+# vacuous mount signal while holder readiness applies to every chart actually
+# rendered by that state.
+DASHBOARD_LAYOUT_READY_JS = "() => document.querySelector('.dashboard-grid') !== null"
+# A render error replaces the whole dashboard with the error boundary's
+# ``ErrorAlert`` (an error ``role="alert"`` Alert) and no grid. Chart errors
+# also use alerts but live inside a hydrated grid, so an alert only signals a
+# crash while the grid is absent.
+DASHBOARD_CRASH_ALERT_SELECTOR = '.ant-alert-error[role="alert"]'
+DASHBOARD_LAYOUT_READY_STATE = "ready"
+DASHBOARD_LAYOUT_CRASHED_STATE = "crashed"
+# Report layout wait: resolves with ``ready`` once the layout hydrated, or with
+# ``crashed`` when the page fell into an error boundary. The latter ends the
+# wait early so a crash cannot consume the whole report budget; callers pass
+# the resolved handle to ``raise_if_dashboard_crashed``.
+REPORT_LAYOUT_READY_JS = (
+    "() => document.querySelector('.dashboard-grid') !== null "
+    f"? '{DASHBOARD_LAYOUT_READY_STATE}' "
+    f": (document.querySelector('{DASHBOARD_CRASH_ALERT_SELECTOR}') !== null "
+    f"? '{DASHBOARD_LAYOUT_CRASHED_STATE}' : false)"
+)
+DASHBOARD_CHART_HOLDERS_READY_JS = (
+    "() => { if (document.querySelector('.dashboard-grid') === null) "
+    f"return false; {UNREADY_CHART_HOLDERS_JS_BODY} "
+    "return unready.length === 0; }"
+)
+DASHBOARD_ALL_CHART_HOLDERS_READY_JS = (
+    "() => { if (document.querySelector('.dashboard-grid') === null) "
+    f"return false; {UNREADY_ALL_CHART_HOLDERS_JS_BODY} "
+    "return unready.length === 0; }"
 )
 
 
@@ -517,9 +647,118 @@ STABLE_REPORT_CHART_HOLDERS_READY_JS = _stable_readiness_js(
 STABLE_REPORT_ALL_CHART_HOLDERS_READY_JS = _stable_readiness_js(
     REPORT_ALL_CHART_HOLDERS_READY_JS
 )
+STABLE_DASHBOARD_CHART_HOLDERS_READY_JS = _stable_readiness_js(
+    DASHBOARD_CHART_HOLDERS_READY_JS
+)
+STABLE_DASHBOARD_ALL_CHART_HOLDERS_READY_JS = _stable_readiness_js(
+    DASHBOARD_ALL_CHART_HOLDERS_READY_JS
+)
 CHART_HOLDERS_MOUNTED_JS = (
     f"() => document.querySelectorAll('{CHART_HOLDER_SELECTOR}').length > 0"
 )
+
+
+def _empty_tab_pane_ready_js_body(suffix: str) -> str:
+    """JS statements defining ``emptyPaneReady`` for a chart-free selected tab.
+
+    The pane id (``<TabsId>-panel-<key>``) is generated by antd/rc-tabs: root
+    level tabs use ``GRID_ID`` for the first pane and the tab index otherwise,
+    nested tabs use the tab id. The pane and every enclosing tab pane must be
+    active, and the pane must have rendered dashboard content. Panes are the
+    ``role="tabpanel"`` elements; the active marker is
+    ``ant-tabs-content-active`` (``@rc-component/tabs``, used by antd 6) or
+    ``ant-tabs-tabpane-active`` (older rc-tabs), so both are accepted.
+    """
+
+    return f"""
+    const emptyPaneSuffix = {json.dumps(suffix)};
+    const emptyPaneReady = (() => {{
+        const rootKey = emptyPaneSuffix === 'GRID_ID'
+            || /^[0-9]+$/.test(emptyPaneSuffix);
+        const expectedId = 'GRID_ID-panel-' + emptyPaneSuffix;
+        const pane = Array.from(
+            document.querySelectorAll('[role="tabpanel"]')
+        ).find(candidate => rootKey
+            ? candidate.id === expectedId
+            : typeof candidate.id === 'string'
+                && candidate.id.endsWith('-panel-' + emptyPaneSuffix));
+        if (!pane) {{
+            return false;
+        }}
+        const isPane = el => el === pane
+            || el.classList.contains('ant-tabs-tabpane')
+            || (typeof el.getAttribute === 'function'
+                && el.getAttribute('role') === 'tabpanel');
+        const isActive = el => el.classList.contains('ant-tabs-content-active')
+            || el.classList.contains('ant-tabs-tabpane-active');
+        for (let el = pane; el; el = el.parentElement) {{
+            if (isPane(el) && !isActive(el)) {{
+                return false;
+            }}
+        }}
+        return pane.querySelector(
+            '.dashboard-grid, .dashboard-component-tabs-content'
+        ) !== null;
+    }})();
+"""
+
+
+def report_ready_js(all_holders: bool, empty_tab_suffix: str | None = None) -> str:
+    """Return the report readiness predicate.
+
+    Zero chart holders are normally "not mounted yet". With ``empty_tab_suffix``
+    (a selected tab known to contain no charts) an active, rendered pane with
+    zero holders is ready; any mounted holder must still be terminal.
+    """
+
+    if empty_tab_suffix is None:
+        return (
+            REPORT_ALL_CHART_HOLDERS_READY_JS
+            if all_holders
+            else REPORT_CHART_HOLDERS_READY_JS
+        )
+    body = (
+        UNREADY_ALL_CHART_HOLDERS_JS_BODY
+        if all_holders
+        else UNREADY_CHART_HOLDERS_JS_BODY
+    )
+    return (
+        f"() => {{ {body} {_empty_tab_pane_ready_js_body(empty_tab_suffix)} "
+        "return unready.length === 0 "
+        "&& (holders.length > 0 || emptyPaneReady); }"
+    )
+
+
+def report_mounted_js(empty_tab_suffix: str | None = None) -> str:
+    """Return the "something to wait on has mounted" predicate for reports."""
+
+    if empty_tab_suffix is None:
+        return CHART_HOLDERS_MOUNTED_JS
+    return (
+        f"() => {{ {_empty_tab_pane_ready_js_body(empty_tab_suffix)} "
+        f"return document.querySelectorAll('{CHART_HOLDER_SELECTOR}').length > 0 "
+        "|| emptyPaneReady; }"
+    )
+
+
+def raise_if_dashboard_crashed(
+    layout_state: JSHandle | None, url: str | None, context_suffix: str = ""
+) -> None:
+    """Fail a report capture whose layout wait resolved on a crashed page."""
+    if (
+        layout_state is None
+        or layout_state.json_value() != DASHBOARD_LAYOUT_CRASHED_STATE
+    ):
+        return
+    logger.warning(
+        "report_readiness_terminal url=%s terminal_reason=dashboard_render_crashed%s; "
+        "aborting before capture or delivery",
+        url,
+        context_suffix,
+    )
+    raise DashboardRenderCrashedError("Dashboard render crashed")
+
+
 FIND_UNREADY_CHART_HOLDERS_JS = (
     f"() => {{ {UNREADY_CHART_HOLDERS_JS_BODY} return unready; }}"
 )
@@ -703,15 +942,188 @@ async (maxWaitMs) => {{
         (el) => {{ el.style.height = 'auto'; }}
     );
 
-    document.querySelectorAll('{GENERIC_SCROLLABLE_DESCENDANT_SELECTOR}').forEach(
-        (el) => {{
-            if (el.scrollHeight > el.clientHeight) {{
-                el.style.overflow = 'visible';
-                el.style.height = 'auto';
-                el.style.maxHeight = 'none';
+    // A single pass can miss an ancestor whose own fixed height was
+    // computed as the sum of its (still-clipped) children -- e.g.
+    // plugin-chart-table's sticky wrapper (useSticky.tsx) is a
+    // `role="table"` div with a fixed height + `overflow: hidden` around
+    // its scrollable body. Before this loop runs, that wrapper's own
+    // scrollHeight already equals its clientHeight (nothing has grown yet),
+    // so the scrollHeight > clientHeight gate below skips it on the pass
+    // that also expands its child. Only after the child's height resolves
+    // to 'auto' does the wrapper's own overflow become visible to a
+    // re-check -- so repeat until a pass makes no further changes, capped
+    // to bound the cost of a pathologically deep DOM.
+    let changedInPass = true;
+    let passes = 0;
+    while (changedInPass && passes < 5) {{
+        changedInPass = false;
+        passes += 1;
+        document.querySelectorAll('{GENERIC_SCROLLABLE_DESCENDANT_SELECTOR}').forEach(
+            (el) => {{
+                if (el.scrollHeight > el.clientHeight) {{
+                    el.style.overflow = 'visible';
+                    el.style.height = 'auto';
+                    el.style.maxHeight = 'none';
+                    changedInPass = true;
+                }}
             }}
+        );
+    }}
+}}
+"""
+
+
+# Nominates the colour of the page behind the dashboard, for trimming a capture.
+# Every ``.dashboard-grid`` in the document walks up through itself and its
+# ancestors to the innermost box with an opaque background whose border box
+# covers the whole page (``html`` always counts; ``body`` counts whenever
+# ``html`` paints nothing, per CSS canvas propagation). The body colour alone is
+# not enough: the app shell paints ``body`` one colour and covers it with layout
+# boxes of another. The colour is returned only if every grid nominates exactly
+# the same one, otherwise ``null``. No grid is trusted to be the real one: a tab
+# that is not selected, or a grid that paints nothing for any other reason
+# (transparent, off the page, empty, skipped), would decide the colour, and the
+# ways not to paint cannot be listed. The grids of a tabbed dashboard sit in the
+# same shell and agree; one outside it nominates another colour, or none, and
+# the trim declines. The result is only a nomination; the image must confirm it
+# row by row.
+PAGE_BACKGROUND_COLOR_JS = r"""
+() => {
+    const grids = Array.from(document.querySelectorAll('.dashboard-grid'));
+    if (grids.length === 0) { return null; }
+    const root = document.documentElement;
+    const pageWidth = root.scrollWidth;
+    const pageHeight = root.scrollHeight;
+    const coversPage = (el) => {
+        const rect = el.getBoundingClientRect();
+        return rect.left + window.scrollX <= 0.5 && rect.top + window.scrollY <= 0.5
+            && rect.right + window.scrollX >= pageWidth - 0.5
+            && rect.bottom + window.scrollY >= pageHeight - 0.5;
+    };
+    const rootStyle = getComputedStyle(root);
+    const rootPaints = rootStyle.backgroundImage !== 'none'
+        || !/^rgba\(\d+, \d+, \d+, 0\)$/.test(rootStyle.backgroundColor);
+    const nominate = (grid) => {
+        for (let el = grid; el; el = el.parentElement) {
+            const isCanvas = el === root || (el === document.body && !rootPaints);
+            if (!isCanvas && !coversPage(el)) { continue; }
+            const style = getComputedStyle(el);
+            if (style.backgroundImage !== 'none') { return null; }
+            const match = /^rgba?\((\d+), (\d+), (\d+)(?:, ([0-9.]+))?\)$/
+                .exec(style.backgroundColor);
+            if (!match) { return null; }
+            const alpha = match[4] === undefined ? 1 : Number(match[4]);
+            if (alpha === 0) { continue; }
+            if (alpha !== 1) { return null; }
+            return [Number(match[1]), Number(match[2]), Number(match[3])];
+        }
+        return null;
+    };
+    const colors = grids.map(nominate);
+    const [first] = colors;
+    const agrees = (color) => color !== null
+        && color.every((channel, index) => channel === first[index]);
+    return first !== null && colors.every(agrees) ? first : null;
+}
+"""
+
+
+def expand_chart_table_max_pixels() -> int:
+    """
+    Device-pixel budget for an un-clipped single-chart capture.
+
+    Pillow's `Image.MAX_IMAGE_PIXELS` (its decompression-bomb warning
+    threshold), read at call time so an operator override applies; 0, meaning
+    no cap, when the operator has disabled the check. The script turns it into
+    a height using the capture's width and device pixel ratio, so a wide
+    window or a raised `pixel_density` cannot push the PNG past the limit.
+    """
+    return Image.MAX_IMAGE_PIXELS or 0
+
+
+# A table-shaped chart (e.g. a pivot table) can be clipped by containers that
+# carry their height and overflow in stylesheet classes rather than inline
+# `style`, so neither `GENERIC_SCROLLABLE_DESCENDANT_SELECTOR` nor the
+# `.slice_container` reset above reaches them and `.chart-container`, the box a
+# single-chart capture is clipped to, stays at the window height.
+#
+# This is a separate script, run only when `.chart-container` is the capture
+# target, because the generic pass above cannot be widened to computed styles:
+# it also runs for dashboard captures, where tiles clip their charts on purpose
+# (`.dashboard-chart` is `overflow: hidden`), and it would un-clip scrolling
+# legends and other bounded widgets that hold no table. Hence the scope: only
+# the parent chain from each table up to `.chart-container`, only nodes that
+# actually clip, and a no-op unless exactly one chart container exists outside a
+# dashboard tile. ag-Grid is excluded (its own print layout handles it above).
+#
+# Nothing above `.chart-container` is touched. The chart-only page's shell
+# grows with its content, so lifting the chain below it is enough; shells that
+# pin ancestors to the viewport height (e.g. 6.1.0's `html, body, #app`) are out
+# of scope.
+EXPAND_CHART_TABLE_CLIP_JS = f"""
+(maxPixels) => {{
+    const containers = document.querySelectorAll('{CHART_CONTAINER_SELECTOR}');
+    if (containers.length !== 1 || containers[0].closest('.dashboard-chart')) {{
+        return;
+    }}
+    const chain = new Set();
+    containers[0].querySelectorAll('table, [role="table"]').forEach((table) => {{
+        if (table.closest('{AG_GRID_HOST_SELECTOR}')) {{ return; }}
+        for (let el = table.parentElement; el && el !== containers[0];
+             el = el.parentElement) {{
+            chain.add(el);
         }}
+    }});
+    // One pass lifts one nesting level at most: an outer wrapper whose fixed
+    // height is exactly its (still-clipped) child's reports no overflow of
+    // its own until that child has grown, so it is invisible to the gate
+    // below on the pass that lifts the child. A chart nested deeper than a
+    // fixed pass count would keep an outer wrapper clipped and cut rows --
+    // hence a bound taken from the chain itself. A node is lifted once: one
+    // that still reports overflow afterwards (e.g. an absolutely positioned
+    // descendant hanging past its bottom, or an `!important` height) has
+    // nothing more to give, and re-checking it would keep every pass alive
+    // until the bound -- one read per chain node per pass. So each pass lifts
+    // at least one new node or breaks out.
+    const pending = new Set(chain);
+    for (let pass = 0; pass <= chain.size; pass += 1) {{
+        // Read every node before writing any, so each pass costs one layout.
+        const clipped = Array.from(pending).filter(
+            (el) => el.scrollHeight > el.clientHeight + 1
+        );
+        if (!clipped.length) {{ break; }}
+        clipped.forEach((el) => {{
+            pending.delete(el);
+            el.style.overflow = 'visible';
+            el.style.height = 'auto';
+            el.style.maxHeight = 'none';
+        }});
+    }}
+    // Cap the outermost lifted node so `.chart-container` (and its
+    // scrollHeight, which the tiling decision reads) stays bounded. The
+    // budget arrives in device pixels, so the height it allows depends on the
+    // capture's width and on how many device pixels each CSS pixel costs: a
+    // fixed CSS-pixel ceiling would both truncate captures that are nowhere
+    // near the limit and overshoot it on a wide or high-density window.
+    //
+    // That node is `.slice_container`, a centered flex column (Chart.tsx), so
+    // the cap alone would window the middle of the table and crop its
+    // headings and first rows away along with the tail; align it to the top
+    // so what is dropped is only the tail. The property is inert on a
+    // non-flex node.
+    const top = Array.from(chain).find(
+        (el) => el.parentElement === containers[0]
     );
+    const width = containers[0].getBoundingClientRect().width;
+    const dpr = window.devicePixelRatio || 1;
+    const maxHeightPx = maxPixels > 0 && width > 0
+        ? Math.floor(maxPixels / (width * dpr * dpr))
+        : 0;
+    if (top && maxHeightPx > 0 && top.scrollHeight > maxHeightPx) {{
+        top.style.maxHeight = maxHeightPx + 'px';
+        top.style.overflow = 'hidden';
+        top.style.justifyContent = 'flex-start';
+    }}
 }}
 """
 
@@ -771,6 +1183,144 @@ def combine_screenshot_tiles(
         raise
 
 
+def read_page_background_color(
+    page: "Page", log_context: str | None = None
+) -> tuple[int, int, int] | None:
+    """Read the colour of the page behind the dashboard, or None if unknown.
+
+    Anything other than three integers in 0..255 is treated as unknown, so a
+    page that cannot be read only costs the trim.
+    """
+    try:
+        color = page.evaluate(PAGE_BACKGROUND_COLOR_JS)
+    except (SoftTimeLimitExceeded, ReportExecutionBudgetExceededError):
+        raise
+    except Exception:  # noqa: BLE001  # an unreadable page only costs the trim
+        logger.warning(
+            "Unable to read the page background colour%s",
+            f" [{log_context}]" if log_context else "",
+            exc_info=True,
+        )
+        return None
+    if (
+        isinstance(color, list)
+        and len(color) == 3
+        and all(
+            isinstance(channel, int)
+            and not isinstance(channel, bool)
+            and 0 <= channel <= 255
+            for channel in color
+        )
+    ):
+        return color[0], color[1], color[2]
+    return None
+
+
+def trim_trailing_background_rows(
+    screenshot: bytes,
+    background: tuple[int, int, int],
+    log_context: str | None = None,
+) -> bytes:
+    """Remove the blank band below the content of a PNG capture.
+
+    A row is blank only if every pixel is exactly ``background``. As many
+    background rows as lead the image (the top margin) are kept below the last
+    row that differs, so the frame stays symmetric. Every failure, and every
+    capture with nothing to remove, returns the original bytes object: trimming
+    only ever errs toward leaving blank space.
+    """
+    try:
+        with Image.open(io.BytesIO(screenshot)) as probe:
+            # The integrity check delivery validation applies. Decoding alone
+            # tolerates a bad checksum or a missing IEND, so re-encoding without
+            # it would turn bytes validation rejects into bytes it accepts.
+            probe.verify()
+        with Image.open(io.BytesIO(screenshot)) as image:
+            # 8-bit truecolour only: what Chromium emits and the tile combiner
+            # writes. Pillow reports a 16-bit capture as plain RGB and narrows
+            # it, so the raw sample format is checked rather than the mode.
+            raw_modes: list[object] = [tile.args for tile in image.tile]
+            if (
+                raw_modes not in (["RGB"], ["RGBA"])
+                or getattr(image, "n_frames", 1) != 1
+                or "transparency" in image.info
+            ):
+                return screenshot
+            width, height = image.size
+            background_row = (
+                bytes(background) + (b"\xff" if image.mode == "RGBA" else b"")
+            ) * width
+
+            def is_background(row: int) -> bool:
+                return image.crop((0, row, width, row + 1)).tobytes() == background_row
+
+            top_margin = 0
+            while top_margin < height and is_background(top_margin):
+                top_margin += 1
+            if top_margin == height:
+                return screenshot  # nothing but background: validation judges it
+            content_bottom = height
+            while is_background(content_bottom - 1):
+                content_bottom -= 1
+            kept_height = content_bottom + top_margin
+            if kept_height >= height:
+                return screenshot
+            output = io.BytesIO()
+            image.crop((0, 0, width, kept_height)).save(output, format="PNG")
+            logger.info(
+                "report_capture_trimmed height_px=%s->%s%s",
+                height,
+                kept_height,
+                f" [{log_context}]" if log_context else "",
+            )
+            return output.getvalue()
+    except (SoftTimeLimitExceeded, ReportExecutionBudgetExceededError):
+        raise
+    except Exception:  # noqa: BLE001  # an image that cannot be read is left as it is
+        logger.warning(
+            "Unable to trim the screenshot to its content%s",
+            f" [{log_context}]" if log_context else "",
+            exc_info=True,
+        )
+        return screenshot
+
+
+def trim_report_screenshot_to_content(
+    page: "Page",
+    screenshot: bytes,
+    report_execution_context: ReportExecutionContext | None = None,
+    log_context: str | None = None,
+) -> bytes:
+    """End a finished report capture at its content instead of the capture window.
+
+    A full-page capture is never shorter than the capture window, so a dashboard
+    that ends above the window bottom comes with a band of empty page background.
+    The page nominates the background colour and the image confirms it on every
+    removed row; when either is unavailable the capture is returned untouched.
+    """
+    context = report_execution_context
+    delivery_context = (
+        context if context is not None and context.validate_for_delivery else None
+    )
+    if delivery_context is not None:
+        # The blank-capture verdict belongs to the capture as taken: one that
+        # fails here is never trimmed into one that passes. Returns at once for
+        # bytes this context already approved (the tiled combined image).
+        validate_report_screenshot(screenshot, delivery_context)
+    background = read_page_background_color(page, log_context)
+    if background is None:
+        return screenshot
+    trimmed = trim_trailing_background_rows(screenshot, background, log_context)
+    if trimmed is screenshot:
+        return screenshot
+    if delivery_context is not None:
+        # Approval is keyed to exact bytes. The original was approved just
+        # above, so the rows that remain carry its content verdict; the new
+        # bytes still have to pass the decode checks.
+        validate_report_screenshot(trimmed, delivery_context, content_validated=True)
+    return trimmed
+
+
 def take_tiled_screenshot(  # noqa: C901
     page: "Page",
     element_name: str,
@@ -781,6 +1331,7 @@ def take_tiled_screenshot(  # noqa: C901
     report_execution_context: ReportExecutionContext | None = None,
     url: str | None = None,
     screenshot_started_at: float | None = None,
+    require_complete_capture: bool = False,
 ) -> bytes | None:
     """
     Take a tiled screenshot of a large dashboard by scrolling and capturing sections.
@@ -803,6 +1354,8 @@ def take_tiled_screenshot(  # noqa: C901
             task budget -- the same clock _wait_for_charts_ready uses.
             Ignored when a report_execution_context provides its own
             deadline; falls back to "now" when omitted.
+        require_complete_capture: Use fail-closed readiness, stability, and
+            blank-capture behavior for API/UI dashboard exports.
 
     Returns:
         Combined screenshot bytes or None if failed
@@ -815,12 +1368,31 @@ def take_tiled_screenshot(  # noqa: C901
     """
     if report_execution_context:
         log_context = report_execution_context.log_context
+    expected_chart_count = (
+        report_execution_context.expected_chart_count
+        if report_execution_context
+        else None
+    )
+    strict_capture = report_execution_context is not None or require_complete_capture
+    empty_tab_suffix = (
+        report_execution_context.empty_tab_pane_suffix
+        if report_execution_context
+        else None
+    )
+    # Reports otherwise wait on the whole remaining budget for slow charts. A
+    # selected tab known to be chart-free is bounded like any other wait.
+    readiness_wait_cap = (
+        float(load_wait)
+        if report_execution_context is None or empty_tab_suffix is not None
+        else None
+    )
     context_suffix = f" [{log_context}]" if log_context else ""
     # Set right before re-raising the per-tile readiness timeout below, and
     # checked in the except block at the bottom of this function.
     readiness_timeout = False
     if screenshot_started_at is None:
         screenshot_started_at = time.monotonic()
+    observed_holder_states: dict[str, str] = {}
     task_budget = (
         None
         if report_execution_context
@@ -866,6 +1438,35 @@ def take_tiled_screenshot(  # noqa: C901
             return remaining
         return min(float(requested_seconds), remaining)
 
+    def _record_visible_holder_states(
+        holder_states: object,
+        *,
+        tile_number: int,
+    ) -> None:
+        """Record each report holder's strongest visible terminal state."""
+
+        if not isinstance(holder_states, list):
+            return
+        state_priority = {"rendered": 1, "empty": 2, "error": 3}
+        for position, holder in enumerate(holder_states):
+            if not isinstance(holder, dict):
+                continue
+            state = holder.get("state")
+            if not isinstance(state, str) or state not in state_priority:
+                continue
+            chart_id = holder.get("chartId")
+            holder_key = (
+                f"chart:{chart_id}"
+                if chart_id is not None
+                else f"tile:{tile_number}:holder:{position}"
+            )
+            existing_state = observed_holder_states.get(holder_key)
+            if (
+                existing_state is None
+                or state_priority[state] > state_priority[existing_state]
+            ):
+                observed_holder_states[holder_key] = state
+
     try:
         # Get the target element
         element = page.locator(f".{element_name}")
@@ -882,28 +1483,77 @@ def take_tiled_screenshot(  # noqa: C901
             * 1000
         )
 
-        if report_execution_context:
+        if strict_capture:
+            if report_execution_context:
+                # Bootstrap gates the layout and keeps the remaining budget;
+                # only "layout rendered, nothing mounted" is bounded below.
+                layout_wait = _timeout_seconds(
+                    "dashboard_layout",
+                    reserve_seconds=report_execution_context.readiness_reserve_seconds,
+                )
+                try:
+                    layout_state = page.wait_for_function(
+                        REPORT_LAYOUT_READY_JS,
+                        timeout=layout_wait * 1000,
+                    )
+                except PlaywrightTimeout:
+                    logger.warning(
+                        "report_readiness_terminal url=%s terminal_reason="
+                        "layout_timeout effective_wait_seconds=%.2f%s; "
+                        "aborting before dimensions, capture, or delivery",
+                        url,
+                        layout_wait,
+                        context_suffix,
+                    )
+                    readiness_timeout = True
+                    raise
+                try:
+                    raise_if_dashboard_crashed(layout_state, url, context_suffix)
+                except DashboardRenderCrashedError:
+                    readiness_timeout = True
+                    raise
             mount_wait = _timeout_seconds(
                 "chart_holder_mount",
-                reserve_seconds=report_execution_context.readiness_reserve_seconds,
+                requested_seconds=float(load_wait),
+                reserve_seconds=(
+                    report_execution_context.readiness_reserve_seconds
+                    if report_execution_context
+                    else 0.0
+                ),
             )
             try:
                 page.wait_for_function(
-                    CHART_HOLDERS_MOUNTED_JS,
+                    (
+                        report_mounted_js(empty_tab_suffix)
+                        if report_execution_context
+                        else DASHBOARD_LAYOUT_READY_JS
+                    ),
                     timeout=mount_wait * 1000,
                 )
             except PlaywrightTimeout:
                 holder_states = page.evaluate(FIND_CHART_HOLDER_STATES_JS)
+                diagnostics = ChartHolderDiagnostics.from_holder_states(holder_states)
                 elapsed, remaining = _deadline_values()
                 logger.warning(
                     "report_readiness_terminal url=%s expected_holders=%s "
-                    "mounted_holders=%s ready_holders=0 elapsed_seconds=%.2f "
-                    "remaining_seconds=%s effective_wait_seconds=%.2f%s "
+                    "mounted_holders=%s ready_holders=%s rendered_holders=%s "
+                    "empty_holders=%s error_holders=%s virtualized_holders=%s "
+                    "unready_holders=%s semantic_success=%s semantic_policy=%s "
+                    "elapsed_seconds=%.2f remaining_seconds=%s "
+                    "effective_wait_seconds=%.2f%s "
                     "terminal_reason=zero_holders_timeout states=%s; "
                     "aborting before dimensions, capture, or delivery",
                     url,
-                    report_execution_context.expected_chart_count,
-                    len(holder_states),
+                    expected_chart_count,
+                    diagnostics.mounted_holders,
+                    diagnostics.ready_holders,
+                    diagnostics.rendered_holders,
+                    diagnostics.empty_holders,
+                    diagnostics.error_holders,
+                    diagnostics.virtualized_holders,
+                    diagnostics.unready_holders,
+                    diagnostics.semantic_success,
+                    CHART_HOLDER_SEMANTIC_POLICY,
                     elapsed,
                     f"{remaining:.2f}" if remaining is not None else None,
                     mount_wait,
@@ -911,6 +1561,10 @@ def take_tiled_screenshot(  # noqa: C901
                     holder_states,
                 )
                 readiness_timeout = True
+                if report_execution_context:
+                    raise ChartHoldersNeverMountedError(
+                        f"No chart holder mounted within {mount_wait:.0f}s"
+                    ) from None
                 raise
 
         # Get dashboard dimensions and position
@@ -945,7 +1599,7 @@ def take_tiled_screenshot(  # noqa: C901
 
         screenshot_tiles: list[bytes] = []
         blank_tile_retries = 0
-        contentful_tiles_captured = 0
+        contentful_tile_indexes: list[int] = []
 
         def _raise_if_budget_exhausted() -> None:
             elapsed, remaining = _deadline_values()
@@ -1011,30 +1665,32 @@ def take_tiled_screenshot(  # noqa: C901
             tile_wait_start = time.monotonic()
             tile_load_wait = _timeout_seconds(
                 "chart_readiness",
-                requested_seconds=None if report_execution_context else load_wait,
+                requested_seconds=readiness_wait_cap,
                 reserve_seconds=(
                     report_execution_context.readiness_reserve_seconds
                     if report_execution_context
                     else 0.0
                 ),
             )
+            tile_readiness_predicate = (
+                report_ready_js(False, empty_tab_suffix)
+                if report_execution_context
+                else (
+                    DASHBOARD_CHART_HOLDERS_READY_JS
+                    if require_complete_capture
+                    else CHART_HOLDERS_READY_JS
+                )
+            )
             try:
                 page.wait_for_function(
-                    (
-                        REPORT_CHART_HOLDERS_READY_JS
-                        if report_execution_context
-                        else CHART_HOLDERS_READY_JS
-                    ),
+                    tile_readiness_predicate,
                     timeout=tile_load_wait * 1000,
                 )
             except PlaywrightTimeout:
                 tile_elapsed = time.monotonic() - tile_wait_start
                 unready_chart_holders = page.evaluate(FIND_UNREADY_CHART_HOLDERS_JS)
                 holder_states = page.evaluate(FIND_CHART_HOLDER_STATES_JS)
-                ready_states = {"rendered", "empty", "error", "virtualized"}
-                ready_holders = sum(
-                    holder.get("state") in ready_states for holder in holder_states
-                )
+                diagnostics = ChartHolderDiagnostics.from_holder_states(holder_states)
                 elapsed, remaining = _deadline_values()
                 # A chart failing to load in time is a customer chart-loading
                 # issue (slow query, error state, etc.), not a Superset system
@@ -1043,20 +1699,30 @@ def take_tiled_screenshot(  # noqa: C901
                 # made the same call for the other screenshot timeout paths.
                 logger.warning(
                     "report_readiness_terminal url=%s expected_holders=%s "
-                    "mounted_holders=%s ready_holders=%s tile=%s/%s "
-                    "tiles_captured=%s/%s "
+                    "mounted_holders=%s ready_holders=%s rendered_holders=%s "
+                    "empty_holders=%s error_holders=%s virtualized_holders=%s "
+                    "unready_holders=%s semantic_success=%s semantic_policy=%s "
+                    "tile=%s/%s tiles_captured=%s/%s "
                     "tile_elapsed_seconds=%.2f elapsed_seconds=%.2f "
                     "remaining_seconds=%s effective_wait_seconds=%.2f%s "
-                    "terminal_reason=readiness_timeout unready_holders=%s "
-                    "states=%s; aborting before capture or delivery",
+                    "terminal_reason=readiness_timeout "
+                    "unready_holder_states=%s states=%s; "
+                    "aborting before capture or delivery",
                     url,
                     (
                         report_execution_context.expected_chart_count
                         if report_execution_context
                         else None
                     ),
-                    len(holder_states),
-                    ready_holders,
+                    diagnostics.mounted_holders,
+                    diagnostics.ready_holders,
+                    diagnostics.rendered_holders,
+                    diagnostics.empty_holders,
+                    diagnostics.error_holders,
+                    diagnostics.virtualized_holders,
+                    diagnostics.unready_holders,
+                    diagnostics.semantic_success,
+                    CHART_HOLDER_SEMANTIC_POLICY,
                     i + 1,
                     num_tiles,
                     len(screenshot_tiles),
@@ -1073,6 +1739,54 @@ def take_tiled_screenshot(  # noqa: C901
                 raise
             else:
                 tile_elapsed = time.monotonic() - tile_wait_start
+                if report_execution_context:
+                    try:
+                        holder_states = page.evaluate(FIND_CHART_HOLDER_STATES_JS)
+                        if not isinstance(holder_states, list):
+                            holder_states = []
+                    except (SoftTimeLimitExceeded, ReportExecutionBudgetExceededError):
+                        raise
+                    except Exception:  # noqa: BLE001  # diagnostics must not discard valid tiles
+                        logger.warning(
+                            "Unable to collect per-tile chart-holder diagnostics%s",
+                            context_suffix,
+                            exc_info=True,
+                        )
+                        holder_states = []
+                    diagnostics = ChartHolderDiagnostics.from_holder_states(
+                        holder_states
+                    )
+                    _record_visible_holder_states(
+                        holder_states,
+                        tile_number=i + 1,
+                    )
+                    elapsed, remaining = _deadline_values()
+                    logger.info(
+                        "report_readiness_tile url=%s expected_holders=%s "
+                        "mounted_holders=%s ready_holders=%s rendered_holders=%s "
+                        "empty_holders=%s error_holders=%s "
+                        "virtualized_holders=%s unready_holders=%s "
+                        "semantic_success=%s semantic_policy=%s tile=%s/%s "
+                        "tile_elapsed_seconds=%.2f elapsed_seconds=%.2f "
+                        "remaining_seconds=%s%s",
+                        url,
+                        report_execution_context.expected_chart_count,
+                        diagnostics.mounted_holders,
+                        diagnostics.ready_holders,
+                        diagnostics.rendered_holders,
+                        diagnostics.empty_holders,
+                        diagnostics.error_holders,
+                        diagnostics.virtualized_holders,
+                        diagnostics.unready_holders,
+                        diagnostics.semantic_success,
+                        CHART_HOLDER_SEMANTIC_POLICY,
+                        i + 1,
+                        num_tiles,
+                        tile_elapsed,
+                        elapsed,
+                        f"{remaining:.2f}" if remaining is not None else None,
+                        context_suffix,
+                    )
                 logger.debug(
                     "Tile %s/%s chart holders ready after %.2fs "
                     "(effective_wait=%.2fs)%s",
@@ -1214,19 +1928,33 @@ def take_tiled_screenshot(  # noqa: C901
             # Take screenshot with clipping to capture only this tile's content
             tile_screenshot: bytes | None = None
             for capture_attempt in range(1, TILED_SCREENSHOT_MAX_CAPTURE_ATTEMPTS + 1):
-                if report_execution_context:
+                if strict_capture:
                     stable_wait = _timeout_seconds(
                         "capture_readiness_stability",
+                        requested_seconds=readiness_wait_cap,
                         reserve_seconds=(
                             report_execution_context.readiness_reserve_seconds
+                            if report_execution_context
+                            else 0.0
                         ),
                     )
                     try:
                         waited_for_stability = wait_for_stable_readiness(
                             page,
-                            STABLE_REPORT_CHART_HOLDERS_READY_JS,
+                            (
+                                _stable_readiness_js(
+                                    report_ready_js(False, empty_tab_suffix)
+                                )
+                                if report_execution_context
+                                else STABLE_DASHBOARD_CHART_HOLDERS_READY_JS
+                            ),
                             stable_wait,
                         )
+                        if require_complete_capture and not waited_for_stability:
+                            raise TiledScreenshotBudgetExceededError(
+                                "Screenshot task budget cannot satisfy capture "
+                                "readiness stability"
+                            )
                         logger.info(
                             "report_capture_readiness_stable tile=%s/%s "
                             "attempt=%s/%s stability_ms=%s skipped=%s%s",
@@ -1294,6 +2022,26 @@ def take_tiled_screenshot(  # noqa: C901
                         ) from ex
                 else:
                     capture_elapsed = time.monotonic() - capture_started_at
+                    if require_complete_capture and not bool(
+                        page.evaluate(tile_readiness_predicate)
+                    ):
+                        logger.warning(
+                            "report_capture_readiness_changed capture=tile "
+                            "tile=%s/%s attempt=%s/%s%s; discarding candidate "
+                            "captured during a render transition",
+                            i + 1,
+                            num_tiles,
+                            capture_attempt,
+                            TILED_SCREENSHOT_MAX_CAPTURE_ATTEMPTS,
+                            context_suffix,
+                        )
+                        if capture_attempt == TILED_SCREENSHOT_MAX_CAPTURE_ATTEMPTS:
+                            raise ScreenshotCaptureReadinessChangedError(
+                                "Dashboard readiness changed during tile "
+                                f"{i + 1}/{num_tiles} capture after "
+                                f"{capture_attempt} attempts"
+                            )
+                        continue
                     blankness = get_screenshot_blankness_metrics(candidate)
                     is_blank = blankness.is_blank and (
                         contentful_chart_holders > 0 or holder_count_failed
@@ -1345,17 +2093,21 @@ def take_tiled_screenshot(  # noqa: C901
                         context_suffix,
                     )
                     if capture_attempt == TILED_SCREENSHOT_MAX_CAPTURE_ATTEMPTS:
-                        if report_execution_context:
+                        if strict_capture:
                             # Exhausted retries must never turn a rejected report
                             # tile into accepted content. Only thumbnails may
                             # retain a blank capture below.
+                            if report_execution_context:
+                                report_execution_context.reject_capture(
+                                    f"blank_tile:{i + 1}/{num_tiles}"
+                                )
                             raise ScreenshotBlankCaptureError(
                                 "Chromium returned a blank tile "
                                 f"{i + 1}/{num_tiles} after {capture_attempt} attempts"
                             )
                         tile_screenshot = candidate
                         logger.warning(
-                            "report_capture_blank_tile_retained tile=%s/%s "
+                            "thumbnail_capture_blank_tile_retained tile=%s/%s "
                             "attempts=%s contentful_chart_holders=%s "
                             "dominant_pixel_ratio=%.5f near_white_pixel_ratio=%.5f "
                             "mean_luminance=%.2f luminance_stddev=%.2f entropy=%.3f "
@@ -1413,8 +2165,8 @@ def take_tiled_screenshot(  # noqa: C901
 
             assert tile_screenshot is not None
             screenshot_tiles.append(tile_screenshot)
-            if contentful_chart_holders > 0:
-                contentful_tiles_captured += 1
+            if contentful_chart_holders > 0 or holder_count_failed:
+                contentful_tile_indexes.append(i)
 
             logger.debug(
                 "Captured tile %s/%s with clip %s%s",
@@ -1436,7 +2188,13 @@ def take_tiled_screenshot(  # noqa: C901
                 exc_info=True,
             )
             holder_states = []
-        ready_states = {"rendered", "empty", "error", "virtualized"}
+        diagnostics = ChartHolderDiagnostics.from_holder_states(
+            (
+                [{"state": state} for state in observed_holder_states.values()]
+                if observed_holder_states
+                else holder_states
+            )
+        )
         elapsed, remaining = _deadline_values()
         if blank_tile_retries:
             logger.info(
@@ -1446,7 +2204,10 @@ def take_tiled_screenshot(  # noqa: C901
             )
         logger.info(
             "report_readiness_ready url=%s expected_holders=%s mounted_holders=%s "
-            "ready_holders=%s ag_grid_waited_holders=%s blank_tile_retries=%s "
+            "ready_holders=%s rendered_holders=%s empty_holders=%s "
+            "error_holders=%s virtualized_holders=%s unready_holders=%s "
+            "semantic_success=%s semantic_policy=%s ag_grid_waited_holders=%s "
+            "blank_tile_retries=%s "
             "elapsed_seconds=%.2f "
             "remaining_seconds=%s%s",
             url,
@@ -1455,46 +2216,104 @@ def take_tiled_screenshot(  # noqa: C901
                 if report_execution_context
                 else None
             ),
-            len(holder_states),
-            sum(holder.get("state") in ready_states for holder in holder_states),
+            diagnostics.mounted_holders,
+            diagnostics.ready_holders,
+            diagnostics.rendered_holders,
+            diagnostics.empty_holders,
+            diagnostics.error_holders,
+            diagnostics.virtualized_holders,
+            diagnostics.unready_holders,
+            diagnostics.semantic_success,
+            CHART_HOLDER_SEMANTIC_POLICY,
             sum(holder.get("agGridWaitObserved") is True for holder in holder_states),
             blank_tile_retries,
             elapsed,
             f"{remaining:.2f}" if remaining is not None else None,
             context_suffix,
         )
+        if diagnostics.error_holders:
+            logger.warning(
+                "report_semantic_status url=%s expected_holders=%s "
+                "rendered_holders=%s empty_holders=%s error_holders=%s "
+                "semantic_success=false semantic_policy=%s%s; "
+                "capture completed, but the report contains terminal chart errors",
+                url,
+                (
+                    report_execution_context.expected_chart_count
+                    if report_execution_context
+                    else None
+                ),
+                diagnostics.rendered_holders,
+                diagnostics.empty_holders,
+                diagnostics.error_holders,
+                CHART_HOLDER_SEMANTIC_POLICY,
+                context_suffix,
+            )
         logger.info("Combining screenshot tiles...%s", context_suffix)
         combined_screenshot = combine_screenshot_tiles(
             screenshot_tiles,
-            allow_partial_fallback=report_execution_context is None,
+            allow_partial_fallback=not strict_capture,
             log_context=log_context,
         )
 
-        if report_execution_context and contentful_tiles_captured:
-            combined_blankness = get_screenshot_blankness_metrics(combined_screenshot)
-            logger.info(
-                "report_capture_validation capture=combined "
-                "contentful_tiles=%s is_blank=%s "
-                "dominant_pixel_ratio=%.5f near_white_pixel_ratio=%.5f "
-                "mean_luminance=%.2f luminance_stddev=%.2f entropy=%.3f "
-                "structural_edge_ratio=%.5f%s",
-                contentful_tiles_captured,
-                combined_blankness.is_blank,
-                combined_blankness.dominant_pixel_ratio,
-                combined_blankness.near_white_pixel_ratio,
-                combined_blankness.mean_luminance,
-                combined_blankness.luminance_stddev,
-                combined_blankness.entropy,
-                combined_blankness.structural_edge_ratio,
-                context_suffix,
-            )
-            if combined_blankness.is_blank:
+        if strict_capture and contentful_tile_indexes:
+            contentful_indexes = set(contentful_tile_indexes)
+            rejected_combined_tiles: list[int] = []
+            y_offset = 0
+            with Image.open(io.BytesIO(combined_screenshot)) as combined_image:
+                for tile_index, tile in enumerate(screenshot_tiles):
+                    with Image.open(io.BytesIO(tile)) as source_tile:
+                        tile_width, tile_height = source_tile.size
+                    if tile_index in contentful_indexes:
+                        combined_region = combined_image.crop(
+                            (0, y_offset, tile_width, y_offset + tile_height)
+                        )
+                        output = io.BytesIO()
+                        combined_region.save(output, format="PNG")
+                        blankness = get_screenshot_blankness_metrics(output.getvalue())
+                        logger.info(
+                            "report_capture_validation capture=combined_region "
+                            "tile=%s/%s is_blank=%s dominant_pixel_ratio=%.5f "
+                            "near_white_pixel_ratio=%.5f mean_luminance=%.2f "
+                            "luminance_stddev=%.2f entropy=%.3f "
+                            "structural_edge_ratio=%.5f%s",
+                            tile_index + 1,
+                            num_tiles,
+                            blankness.is_blank,
+                            blankness.dominant_pixel_ratio,
+                            blankness.near_white_pixel_ratio,
+                            blankness.mean_luminance,
+                            blankness.luminance_stddev,
+                            blankness.entropy,
+                            blankness.structural_edge_ratio,
+                            context_suffix,
+                        )
+                        if blankness.is_blank:
+                            rejected_combined_tiles.append(tile_index + 1)
+                    y_offset += tile_height
+
+            if rejected_combined_tiles:
                 logger.warning(
-                    "report_capture_blank_combined_retained contentful_tiles=%s%s",
-                    contentful_tiles_captured,
+                    "report_capture_blank_combined_rejected contentful_tiles=%s "
+                    "rejected_tiles=%s%s",
+                    len(contentful_tile_indexes),
+                    rejected_combined_tiles,
                     context_suffix,
                 )
+                if report_execution_context:
+                    report_execution_context.reject_capture("blank_combined")
+                raise ScreenshotBlankCaptureError(
+                    "Combined report screenshot lost content from validated tiles"
+                )
 
+        if report_execution_context and report_execution_context.validate_for_delivery:
+            # Region checks preserve sparse content and terminal empty/error states;
+            # still decode the combined bytes before approving them for delivery.
+            validate_report_screenshot(
+                combined_screenshot,
+                report_execution_context,
+                content_validated=True,
+            )
         return combined_screenshot
 
     except (ReportExecutionBudgetExceededError, TiledScreenshotBudgetExceededError):
@@ -1513,11 +2332,15 @@ def take_tiled_screenshot(  # noqa: C901
             context_suffix,
         )
         raise
-    except (ScreenshotBlankCaptureError, ScreenshotCaptureTimeoutError):
+    except (
+        ScreenshotBlankCaptureError,
+        ScreenshotCaptureReadinessChangedError,
+        ScreenshotCaptureTimeoutError,
+    ):
         # Preserve the explicit blank-capture or timeout reason for report execution
         # history instead of degrading it to an anonymous None screenshot.
         logger.exception("Tiled screenshot capture rejected%s", context_suffix)
-        if report_execution_context:
+        if strict_capture:
             raise
         return None
     except SoftTimeLimitExceeded:
@@ -1533,4 +2356,8 @@ def take_tiled_screenshot(  # noqa: C901
         # itself never appearing), not a customer chart taking too long to
         # load, so it stays at ERROR/exception level.
         logger.exception("Tiled screenshot failed: %s%s", e, context_suffix)
+        if is_browser_crash(e):
+            raise BrowserCrashedError(
+                f"Browser crashed during tiled screenshot (possibly out of memory): {e}"
+            ) from e
         return None

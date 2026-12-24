@@ -32,6 +32,14 @@ When an axis format control's chart has **Comparison display** set to **Percenta
 
 You can also type a custom [D3 format string](https://github.com/d3/d3-format) directly into the control if none of the presets fit your needs.
 
+For **Big Number**, **Big Number with Trendline**, and **Big Number Period over Period**, a chart **Number format** other than the default `SMART_NUMBER` (Adaptive formatting) takes precedence over the D3 format saved on the dataset metric. When the chart format is left at `SMART_NUMBER`, unset, or cleared, the saved metric format is used if the metric has one. Currency selection and date formatting remain separate controls.
+
+In a **Pivot Table**, each metric uses the D3 format saved on its dataset metric (**Edit dataset**
+→ **Metrics** → **D3 format**), and the chart's **Value format** applies to metrics without one.
+Ad hoc metrics can't carry a format of their own, so to format two metrics differently in one
+pivot table, save them as dataset metrics with formats such as `,d` and `,.2f`. This is also the
+fix when large counts show in scientific notation.
+
 ## Built-in presets
 
 ### General
@@ -89,4 +97,106 @@ Use these when a metric's underlying values are stored in meters or centimeters 
 
 ## Currency
 
-Some chart types also expose currency-specific formatting, including a dynamic mode that reads the currency from a column value. See [Dynamic Currency Formatting](./creating-your-first-dashboard#dynamic-currency-formatting) for details.
+Some chart types also expose currency-specific formatting, including a dynamic mode that reads the currency from a column value. See [Dynamic Currency Formatting](./creating-your-first-dashboard.mdx#dynamic-currency-formatting) for details.
+
+## Exact decimals in SQL Lab
+
+SQL Lab displays database `DECIMAL` and `NUMERIC` results as exact fixed-point
+text, including trailing zeros and never in scientific notation. Its JSON
+responses use strings so a browser does not round values such as
+`12345678901234567890.123456789012345678`. Sorting remains numeric and
+compares all digits; CSV exports, including streaming exports, retain those
+digits and use fixed-point notation for finite decimals too. Extensions overriding
+`sqleditor.extension.resultTable` replace the built-in table in SQL Lab results
+and table previews. They receive decimal strings but not the built-in comparator,
+so they must implement their own exact-decimal sorting. Chart and dataset
+queries share the result-set loader: Decimal columns that fall back to strings
+(for example, Decimals mixed with floats) also use fixed-point notation, with
+non-finite Decimals converted to null. Other chart result serialization and
+chart number formatting are unchanged.
+
+## Canvas saved metric formats
+
+With the `CANVAS` feature flag enabled, newly created KPI tiles and numeric metric table cells
+inherit a saved metric's `d3format` and currency from the query's field metadata.
+They use the classic chart formatters, including currency-symbol spacing and
+locale positioning. Missing metadata, ad-hoc metrics and dimensions retain their
+existing neutral number formatting. `AUTO` does not look up currency codes in
+Canvas and falls back to a plain number.
+
+A KPI's positive `decimals` setting still overrides saved numeric precision.
+Any nonempty `prefix` or `suffix` suppresses the **whole** inherited format
+(number and currency), returning to the legacy compact/full-value defaults.
+This includes currency text such as USD/EUR/GBP and prevents duplicate dollar
+or percent units. Positive explicit `decimals` still applies. Null tiles retain their bare dash.
+A saved percent or scaled format uses the same units in the tile and its tooltip.
+
+ECharts inherits formats only for scalar metric `$bind` series (including the
+structured chart types), or record bindings with a scalar saved metric mapped to
+`value`. Default labels and tooltips use each metric's format;
+a value axis inherits only when all attached scalar series agree on the format
+and currency. Axis selection supports IDs and indices (an explicit index takes
+precedence), including category/time opposite axes. Mixed or unknown lineage stays neutral. Tuple, dataset and hierarchical record
+bindings do not infer metric lineage. Author formatter functions, `$template`
+helpers and native ECharts templates remain authoritative: no saved symbol is
+injected inside `${value}`, `{c} USD`, or other author templates.
+
+Widget schema version 3 enables inheritance for new instances. The chained props
+migrator preserves existing version 1/2 instances by writing the hidden
+compatibility field `inheritMetricFormats: false`. This state survives read
+upgrades and subsequent saves. Replacement writes preserve the flag when omitted;
+the agent-facing control schema hides it, and new widgets leave it unset.
+Upgrading or editing an unrelated property does
+not change the display. Explicit decimals, affixes and author templates retain
+their precedence. Row values and query order never change. This is a widget-props
+migration, not a database migration. External preview renderers must respect both
+field metadata and the compatibility field.
+
+## Canvas template formats
+
+Canvas is available only when the `CANVAS` feature flag is enabled. New or
+changed format-bearing properties validate literal number-format arguments in ECharts `$template` formatters,
+`chrome.tooltipTemplate`, and Markdown `{{amount|,.2f}}` placeholders. Invalid
+formats are rejected with the property's path.
+
+The `formatDate` helper takes d3-time-format, not Moment-style tokens: use
+`{{formatDate value "%b %Y"}}` for `Jan 2003`, not `MMM YYYY`. Its literal format
+argument must contain a `%` directive or a registered name (`smart_date`,
+`smart_date_verbose`, or `smart_date_detailed`). An empty format (`""`) uses
+the default, `smart_date`, as omitting the format does. Put constant text outside
+the helper. Native ECharts time templates such as `{MMM} {yyyy}` are unchanged.
+
+Templates can call `formatNumber`, `formatDate` and `default`, and the
+Handlebars built-ins (`if`, `unless`, `each`, `with`, `lookup`). A new or
+changed template that calls any other helper is rejected, because it would draw
+the helper's error (`Missing helper: "divide"`) in place of the value. A call
+that passes more than its helper reads is rejected too: `formatNumber` and
+`formatDate` take a value and a format, and `default` a value and a fallback,
+so `{{formatNumber value "$,.0f" scale=0.001}}K` would draw `$1,000,000K`. To
+show thousands or millions, use a d3 format that scales, such as
+`{{formatNumber value "$,.3s"}}` for `$1.23M`.
+
+Templates are drawn as plain text and fill in only their `{{...}}`
+expressions. A new or changed template holding an HTML line break (`<br/>`) or
+an ECharts placeholder (`{a}`, `{b}`, `{c}`, `{d}` or `{value}`) is rejected,
+since either would show as written. Use a new line (`\n`) and `{{seriesName}}`,
+`{{name}}`, `{{value}}` or `{{percent}}` instead. Native ECharts template
+strings keep their own placeholders.
+
+Two literal dollar signs right before a value are rejected in new or changed
+axis formats (`chrome.xAxisFormat`, `chrome.yAxisFormat`), native ECharts
+`formatter` strings and templates, since `$${value}` would draw `$$10M`. Write
+`${value}` in an ECharts template, or `{{formatNumber value "$,.3s"}}` in a
+`$template`.
+
+`preview_widget` warns when a literal dollar immediately precedes a helper that
+already adds currency, for example `${{formatNumber value "$,.2s"}}`. Use
+`{{formatNumber value "$,.2s"}}` instead. These warnings do not rewrite templates
+or prevent saving. Existing saved templates continue to render unchanged;
+invalid literal formats must be corrected when their format-bearing properties
+are changed.
+
+Unchanged legacy formats remain valid for renames, draft publication, moves,
+resizes and unrelated property edits. New or changed format-bearing properties
+are checked; all other widget schema checks still apply. Unbound Markdown and
+string/date-looking pipe helpers are not validated as numeric formats.

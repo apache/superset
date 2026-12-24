@@ -38,7 +38,7 @@ import { isDefined } from '../utils';
 /**
  * Build the common segments of all query objects (e.g. the granularity field derived from
  * SQLAlchemy). The segments specific to each viz type is constructed in the
- * buildQuery method for each viz type (see `wordcloud/buildQuery.ts` for an example).
+ * buildQuery method for each viz type (see `plugins/plugin-chart-word-cloud/src/plugin/buildQuery.ts` for an example).
  * Note the type of the formData argument passed in here is the type of the formData for a
  * specific viz, which is a subtype of the generic formData shared among all viz types.
  */
@@ -87,8 +87,14 @@ export default function buildQueryObject<T extends QueryFormData>(
     filters: QueryObjectFilterClause[];
     adhoc_filters: AdhocFilter[];
   } = {
-    filters: [...extraFilters, ...appendFilters],
-    adhoc_filters: [...(formData.adhoc_filters || []), ...appendAdhocFilters],
+    filters: [...extraFilters, ...appendFilters].map(filter => ({
+      ...filter,
+      isExtra: true,
+    })),
+    adhoc_filters: [
+      ...(formData.adhoc_filters || []),
+      ...appendAdhocFilters.map(filter => ({ ...filter, isExtra: true })),
+    ],
   };
   const extrasAndfilters = processFilters({
     ...formData,

@@ -19,6 +19,7 @@
 
 import { mergeCustomEChartOptions } from './mergeCustomEChartOptions';
 import type { CustomEChartOptions } from './eChartOptionsSchema';
+import { safeParseEChartOptions } from './safeEChartOptionsParser';
 
 test('mergeCustomEChartOptions returns base options when custom is undefined', () => {
   const base = { title: { text: 'Base Title' } };
@@ -82,6 +83,73 @@ test('mergeCustomEChartOptions replaces arrays entirely', () => {
     { name: 'B', type: 'bar' },
     { name: 'C', type: 'pie' },
   ]);
+});
+
+test('mergeCustomEChartOptions merges a series object into every series', () => {
+  const base = {
+    series: [
+      { name: 'A', type: 'bar', data: [1, 2], itemStyle: { color: '#111' } },
+      { name: 'B', type: 'line', data: [3, 4] },
+    ],
+  };
+  const custom: CustomEChartOptions = {
+    series: {
+      itemStyle: { borderType: 'dashed', decal: { symbol: 'rect' } },
+    },
+  };
+
+  const result = mergeCustomEChartOptions(base, custom);
+
+  expect(result.series).toEqual([
+    {
+      name: 'A',
+      type: 'bar',
+      data: [1, 2],
+      itemStyle: {
+        color: '#111',
+        borderType: 'dashed',
+        decal: { symbol: 'rect' },
+      },
+    },
+    {
+      name: 'B',
+      type: 'line',
+      data: [3, 4],
+      itemStyle: { borderType: 'dashed', decal: { symbol: 'rect' } },
+    },
+  ]);
+});
+
+test('mergeCustomEChartOptions keeps series names and ids when merging a series object', () => {
+  const base = {
+    series: [
+      { id: 'a', name: 'A', type: 'line' },
+      { id: 'b', name: 'B', type: 'line' },
+    ],
+  };
+  const custom: CustomEChartOptions = {
+    series: { id: 'x', name: 'X', lineStyle: { type: 'dashed' } },
+  };
+
+  const result = mergeCustomEChartOptions(base, custom);
+
+  expect(result.series).toEqual([
+    { id: 'a', name: 'A', type: 'line', lineStyle: { type: 'dashed' } },
+    { id: 'b', name: 'B', type: 'line', lineStyle: { type: 'dashed' } },
+  ]);
+});
+
+test('mergeCustomEChartOptions replaces other arrays with an object', () => {
+  const base = {
+    dataZoom: [{ type: 'inside' }, { type: 'slider' }],
+  };
+  const custom: CustomEChartOptions = {
+    dataZoom: { type: 'slider', bottom: 10 },
+  };
+
+  const result = mergeCustomEChartOptions(base, custom);
+
+  expect(result.dataZoom).toEqual({ type: 'slider', bottom: 10 });
 });
 
 test('mergeCustomEChartOptions does not mutate original base object', () => {
@@ -160,4 +228,60 @@ test('mergeCustomEChartOptions handles empty custom options', () => {
   const result = mergeCustomEChartOptions(base, custom);
 
   expect(result).toEqual(base);
+});
+
+test('applies a shared average markLine to each series and preserves its identity', () => {
+  const base = {
+    series: [
+      { id: 'a', name: 'A', data: [1, 3] },
+      { id: 'b', name: 'B', data: [5, 9] },
+    ],
+  };
+  const markLine = { data: [{ type: 'average' as const }] };
+  const custom = { series: { id: 'shared', name: 'Shared', markLine } };
+
+  expect(mergeCustomEChartOptions(base, custom).series).toEqual([
+    { ...base.series[0], markLine },
+    { ...base.series[1], markLine },
+  ]);
+});
+
+test('preserves chart-generated markLines while applying other shared options', () => {
+  const annotation = { data: [{ yAxis: 100 }], silent: true };
+  const base = {
+    series: [{ name: 'Target', markLine: annotation }, { name: 'Sales' }],
+  };
+  const markLine = { data: [{ type: 'average' as const }] };
+  const label = { show: true };
+  const custom = { series: { markLine, label } };
+
+  const result = mergeCustomEChartOptions(base, custom);
+
+  expect(result.series[0].markLine).toBe(annotation);
+  expect(result.series).toEqual([
+    {
+      name: 'Target',
+      markLine: { data: [{ yAxis: 100 }], silent: true },
+      label,
+    },
+    { name: 'Sales', markLine, label },
+  ]);
+});
+
+test('a parsed average markLine is applied to each series', () => {
+  const base = {
+    series: [
+      { name: 'A', data: [1, 3] },
+      { name: 'B', data: [5, 9] },
+    ],
+  };
+  const custom = safeParseEChartOptions(
+    "{ series: { markLine: { data: [{ type: 'average', name: 'Avg' }] } } }",
+  );
+  const markLine = { data: [{ type: 'average', name: 'Avg' }] };
+
+  expect(mergeCustomEChartOptions(base, custom).series).toEqual([
+    { ...base.series[0], markLine },
+    { ...base.series[1], markLine },
+  ]);
 });

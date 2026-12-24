@@ -23,7 +23,7 @@ import {
   useMemo,
   useRef,
   useState,
-  ReactElement,
+  type JSX,
 } from 'react';
 import {
   isFeatureEnabled,
@@ -38,8 +38,11 @@ import {
 } from '@apache-superset/core/theme';
 import { t } from '@apache-superset/core/translation';
 import { Global } from '@emotion/react';
-import { shallowEqual, useDispatch, useSelector } from 'react-redux';
+import { useDispatch, useSelector } from 'react-redux';
+import type { AppDispatch } from 'src/views/store';
+import { shallowEqual } from 'src/utils/shallowEqual';
 import { bindActionCreators } from 'redux';
+import { VisuallyHidden } from 'src/components/Accessibility';
 import { LOG_ACTIONS_TOGGLE_EDIT_DASHBOARD } from 'src/logger/LogUtils';
 import { Icons } from '@superset-ui/core/components/Icons';
 import {
@@ -57,6 +60,7 @@ import { UserWithPermissionsAndRoles } from 'src/types/bootstrapTypes';
 import { AlertObject } from 'src/features/alerts/types';
 import PublishedStatus from 'src/dashboard/components/PublishedStatus';
 import UndoRedoKeyListeners from 'src/dashboard/components/UndoRedoKeyListeners';
+import ConvertToCanvasModal from 'src/dashboard/components/ConvertToCanvasModal';
 import PropertiesModal from 'src/dashboard/components/PropertiesModal';
 import RefreshIntervalModal from 'src/dashboard/components/RefreshIntervalModal';
 import {
@@ -74,8 +78,10 @@ import {
 import { PageHeaderWithActions } from '@superset-ui/core/components/PageHeaderWithActions';
 import { useUnsavedChangesPrompt } from 'src/hooks/useUnsavedChangesPrompt';
 import { selectIsDashboardVersionPreviewActive } from 'src/features/versionHistory/reducer';
+import { VERSION_HISTORY_TRIGGER_IDS } from 'src/features/versionHistory/constants';
 import DashboardEmbedModal from '../EmbeddedModal';
 import OverwriteConfirm from '../OverwriteConfirm';
+import CopyAdjustConfirm from '../CopyAdjustConfirm';
 import {
   addDangerToast,
   addSuccessToast,
@@ -97,6 +103,7 @@ import {
   saveDashboardRequest,
   saveFaveStar,
   savePublished,
+  propertiesModalRequestHandled,
   setEditMode,
   setMaxUndoHistoryExceeded,
   setRefreshFrequency,
@@ -106,19 +113,25 @@ import { logEvent } from '../../../logger/actions';
 import { dashboardInfoChanged } from '../../actions/dashboardInfo';
 import { ChartState } from 'src/explore/types';
 import { useChartIds } from '../../util/charts/useChartIds';
+import isDashboardLoading from '../../util/isDashboardLoading';
 import { useDashboardMetadataBar } from './useDashboardMetadataBar';
 import { useHeaderActionsMenu } from './useHeaderActionsDropdownMenu';
 import { useHeaderAutoRefresh } from './useHeaderAutoRefresh';
-import AutoRefreshIndicator from '../AutoRefreshIndicator';
+import { AutoRefreshIndicator } from '../AutoRefreshIndicator';
+import { CacheFreshnessIndicator } from '../CacheFreshnessIndicator';
 import { RefreshButton } from '../RefreshButton';
+import ViewListExtension from 'src/components/ViewListExtension';
+import { ViewLocations } from 'src/core/viewLocations';
+import { registerDashboardSaveHandle } from 'src/core/dashboard';
 
 type DashboardPropertiesUpdate = {
   slug?: string;
-  description?: string;
+  description?: string | null;
   jsonMetadata?: string;
   certifiedBy?: string;
   certificationDetails?: string;
   editors?: Subject[];
+  viewers?: Subject[];
   tags?: TagType[];
   theme?: { id: number; theme_name: string; json_data: string } | null;
   css?: string;
@@ -135,7 +148,7 @@ type DashboardInfoState = RootState['dashboardInfo'] & {
   dash_share_perm?: boolean;
   is_managed_externally?: boolean;
   slug?: string;
-  description?: string;
+  description?: string | null;
   last_modified_time?: number;
   certified_by?: string;
   certification_details?: string;
@@ -237,10 +250,8 @@ interface HeaderComponentProps {
   onOpenMobileFilters?: () => void;
 }
 
-const Header = ({
-  onOpenMobileFilters,
-}: HeaderComponentProps): ReactElement => {
-  const dispatch = useDispatch();
+const Header = ({ onOpenMobileFilters }: HeaderComponentProps): JSX.Element => {
+  const dispatch = useDispatch<AppDispatch>();
   const theme = useTheme();
   const isMobile = useIsMobile();
   const [didNotifyMaxUndoHistoryToast, setDidNotifyMaxUndoHistoryToast] =
@@ -248,6 +259,10 @@ const Header = ({
   const [emphasizeUndo, setEmphasizeUndo] = useState(false);
   const [emphasizeRedo, setEmphasizeRedo] = useState(false);
   const [showingPropertiesModal, setShowingPropertiesModal] = useState(false);
+  const [propertiesSection, setPropertiesSection] = useState<string>();
+  const requestedPropertiesSection = useSelector(
+    (state: HeaderRootState) => state.dashboardState.propertiesModalSection,
+  );
   const [showingRefreshModal, setShowingRefreshModal] = useState(false);
   const [showingEmbedModal, setShowingEmbedModal] = useState(false);
   const [showingReportModal, setShowingReportModal] = useState(false);
@@ -281,6 +296,8 @@ const Header = ({
     maxUndoHistoryExceeded,
     editMode,
     lastModifiedTime,
+    localizedTitle,
+    localizedTitleFor,
   } = useSelector(
     (state: HeaderRootState) => ({
       expandedSlices: state.dashboardState.expandedSlices ?? {},
@@ -296,15 +313,13 @@ const Header = ({
       maxUndoHistoryExceeded: !!state.dashboardState.maxUndoHistoryExceeded,
       editMode: !!state.dashboardState.editMode,
       lastModifiedTime: state.lastModifiedTime ?? 0,
+      localizedTitle: state.dashboardState.localizedTitle,
+      localizedTitleFor: state.dashboardState.localizedTitleFor,
     }),
     shallowEqual,
   );
   const isLoading = useSelector((state: HeaderRootState) =>
-    Object.values(state.charts).some(chart => {
-      const start = chart.chartUpdateStartTime ?? 0;
-      const end = chart.chartUpdateEndTime ?? 0;
-      return start > end;
-    }),
+    isDashboardLoading(state.charts),
   );
   const ctrlYTimeout = useRef<ReturnType<typeof setTimeout> | null>(null);
   const ctrlZTimeout = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -461,6 +476,9 @@ const Header = ({
       dashboard_title: dashboardTitle,
       last_modified_time: actualLastModifiedTime,
       editors: dashboardInfo.editors,
+      ...(isFeatureEnabled(FeatureFlag.EnableViewers) && {
+        viewers: dashboardInfo.viewers,
+      }),
       slug,
       description: dashboardInfo.description,
       tags: (dashboardInfo.tags || []).filter(
@@ -512,6 +530,7 @@ const Header = ({
     dashboardInfo.id,
     dashboardInfo.metadata,
     dashboardInfo.editors,
+    dashboardInfo.viewers,
     dashboardInfo.tags,
     dashboardTitle,
     layout,
@@ -521,6 +540,15 @@ const Header = ({
     themeId,
     dashboardInfo.description,
   ]);
+
+  // Lends this header's own Save to the `dashboard` namespace, so an
+  // extension can commit the author's edits before acting on them. Scoped to
+  // edit mode, where `dashboard.save()` means what pressing Save means.
+  useEffect(() => {
+    if (!editMode) return undefined;
+    const registration = registerDashboardSaveHandle(overwriteDashboard);
+    return () => registration.dispose();
+  }, [editMode, overwriteDashboard]);
 
   const {
     showModal: showUnsavedChangesModal,
@@ -533,6 +561,7 @@ const Header = ({
   });
 
   const showPropertiesModal = useCallback(() => {
+    setPropertiesSection(undefined);
     setShowingPropertiesModal(true);
   }, []);
 
@@ -556,6 +585,14 @@ const Header = ({
 
   const showReportModal = useCallback(() => {
     setShowingReportModal(true);
+  }, []);
+  const [showingConvertToCanvasModal, setShowingConvertToCanvasModal] =
+    useState(false);
+  const showConvertToCanvasModal = useCallback(() => {
+    setShowingConvertToCanvasModal(true);
+  }, []);
+  const hideConvertToCanvasModal = useCallback(() => {
+    setShowingConvertToCanvasModal(false);
   }, []);
 
   const hideReportModal = useCallback(() => {
@@ -583,6 +620,10 @@ const Header = ({
     isFeatureEnabled(FeatureFlag.EmbeddedSuperset) &&
     findPermission('can_set_embedded', 'Dashboard', user.roles);
   const userCanExport = !!dashboardInfo.dash_export_perm;
+  const userCanConvertToCanvas =
+    isFeatureEnabled(FeatureFlag.Canvas) &&
+    findPermission('can_write', 'Canvas', user.roles) &&
+    !isVersionPreviewActive;
   const isEmbedded = !dashboardInfo?.userId;
 
   const handleOnPropertiesChange = useCallback(
@@ -594,6 +635,7 @@ const Header = ({
         certified_by: updates.certifiedBy,
         certification_details: updates.certificationDetails,
         editors: updates.editors,
+        ...(updates.viewers !== undefined && { viewers: updates.viewers }),
         tags: updates.tags,
         // Conditional spread: omit `theme` key entirely when undefined
         // to prevent the reducer from overwriting the existing theme.
@@ -624,18 +666,45 @@ const Header = ({
     boundActionCreators.setUnsavedChanges(false);
   }, [toggleEditMode, boundActionCreators]);
 
+  useEffect(() => {
+    if (!requestedPropertiesSection) return;
+    dispatch(propertiesModalRequestHandled());
+    if (!editMode) {
+      handleEnterEditMode();
+    }
+    setPropertiesSection(requestedPropertiesSection);
+    setShowingPropertiesModal(true);
+  }, [requestedPropertiesSection, dispatch, editMode, handleEnterEditMode]);
+
   const NavExtension = extensionsRegistry.get('dashboard.nav.right');
 
   const editableTitleProps = useMemo(
     () => ({
-      title: dashboardTitle,
+      // Editing operates on the canonical title; display localizes.
+      // The translation belongs to the title it was resolved for. After a
+      // rename it is stale, so fall back to the canonical title until a reload
+      // supplies a fresh one -- and it becomes valid again if the rename is
+      // undone.
+      title:
+        editMode || localizedTitleFor !== dashboardTitle
+          ? dashboardTitle
+          : (localizedTitle ?? dashboardTitle),
       canEdit: userCanEdit && editMode,
       onSave: handleChangeText,
       placeholder: t('Add the name of the dashboard'),
       label: t('Dashboard title'),
       showTooltip: false,
+      // Matches dashboard_title Column(String(500)) / schema Length(0, 500)
+      maxLength: 500,
     }),
-    [dashboardTitle, editMode, handleChangeText, userCanEdit],
+    [
+      dashboardTitle,
+      localizedTitle,
+      localizedTitleFor,
+      editMode,
+      handleChangeText,
+      userCanEdit,
+    ],
   );
 
   const certifiedBadgeProps = useMemo(
@@ -685,6 +754,19 @@ const Header = ({
         />
       ),
       !editMode && !isEmbedded && !isMobile && metadataBar,
+      !editMode &&
+        !isEmbedded &&
+        !isMobile &&
+        dashboardInfo.metadata?.show_chart_timestamps && (
+          <CacheFreshnessIndicator
+            key="cache-freshness-indicator"
+            userCanEdit={userCanEdit}
+          />
+        ),
+      <ViewListExtension
+        key="dashboard-header-extension"
+        viewId={ViewLocations.dashboard.header}
+      />,
     ],
     [
       boundActionCreators.savePublished,
@@ -719,6 +801,7 @@ const Header = ({
                       onClick={
                         undoLength > 0 ? boundActionCreators.onUndo : undefined
                       }
+                      aria-label={t('Undo the action')}
                     >
                       <Icons.Undo
                         css={[
@@ -728,6 +811,7 @@ const Header = ({
                         ]}
                         data-test="undo-action"
                         iconSize="xl"
+                        aria-hidden
                       />
                     </StyledUndoRedoButton>
                   </Tooltip>
@@ -741,6 +825,7 @@ const Header = ({
                       onClick={
                         redoLength > 0 ? boundActionCreators.onRedo : undefined
                       }
+                      aria-label={t('Redo the action')}
                     >
                       <Icons.Redo
                         css={[
@@ -750,6 +835,7 @@ const Header = ({
                         ]}
                         data-test="redo-action"
                         iconSize="xl"
+                        aria-hidden
                       />
                     </StyledUndoRedoButton>
                   </Tooltip>
@@ -778,6 +864,9 @@ const Header = ({
                   <Icons.SaveOutlined iconSize="m" />
                   {t('Save')}
                 </Button>
+                <ViewListExtension
+                  viewId={ViewLocations.dashboard.editActions}
+                />
               </div>
             )}
           </div>
@@ -861,6 +950,8 @@ const Header = ({
     showRefreshModal,
     setCurrentReportDeleting,
     manageEmbedded: showEmbedModal,
+    userCanConvertToCanvas,
+    showConvertToCanvasModal,
     lastModifiedTime: actualLastModifiedTime,
     logEvent: boundActionCreators.logEvent,
   });
@@ -871,6 +962,9 @@ const Header = ({
       data-test-id={dashboardInfo.id}
       className="dashboard-header-container"
     >
+      <VisuallyHidden as="h1">
+        {editableTitleProps.title || t('Dashboard')}
+      </VisuallyHidden>
       <PageHeaderWithActions
         editableTitleProps={editableTitleProps}
         certificatiedBadgeProps={certifiedBadgeProps}
@@ -898,6 +992,7 @@ const Header = ({
           disabled: isVersionPreviewActive,
         }}
         additionalActionsMenu={menu}
+        actionsTriggerId={VERSION_HISTORY_TRIGGER_IDS.dashboard}
         showFaveStar={!!(user?.userId && dashboardInfo?.id && !isMobile)}
         showTitlePanelItems
       />
@@ -911,6 +1006,7 @@ const Header = ({
           colorScheme={colorScheme}
           onSubmit={handleOnPropertiesChange}
           onlyApply
+          initialSection={propertiesSection}
         />
       )}
       {showingRefreshModal && (
@@ -926,6 +1022,14 @@ const Header = ({
         />
       )}
 
+      {showingConvertToCanvasModal && (
+        <ConvertToCanvasModal
+          dashboardId={dashboardInfo.id}
+          dashboardTitle={dashboardTitle}
+          show={showingConvertToCanvasModal}
+          onHide={hideConvertToCanvasModal}
+        />
+      )}
       <ReportModal
         show={showingReportModal}
         onHide={hideReportModal}
@@ -952,6 +1056,7 @@ const Header = ({
       )}
 
       <OverwriteConfirm />
+      <CopyAdjustConfirm />
 
       {userCanCurate && (
         <DashboardEmbedModal
