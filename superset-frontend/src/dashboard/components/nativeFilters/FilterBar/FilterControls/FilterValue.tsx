@@ -708,6 +708,21 @@ const FilterValue: FC<FilterValueProps> = ({
                   autoSelectEvaluated: true,
                 },
               });
+            } else if (
+              isRequiredFirst &&
+              currentFilterState?.value === undefined
+            ) {
+              // The dashboard renders only once every required-first filter has
+              // a value, and no first value can come from a failed query.
+              // Settle on null, as when the query returns no rows.
+              selectionRef.current.setDataMask({
+                extraFormData: getSelectExtraFormData(
+                  groupby ?? '',
+                  null,
+                  !!filter.controlValues?.enableEmptyFilter,
+                ),
+                filterState: { ...currentFilterState, value: null },
+              });
             }
             // Raw error details stay in devtools; they are not rendered.
             logging.warn('Failed to load filter values', clientErrorObject);

@@ -5382,15 +5382,17 @@ const tabbedLayoutWithInactiveChart = {
 async function renderRequiredFirstFilter({
   rows = [{ report_date: '2026-12-08' }, { report_date: '2026-12-07' }],
   onInactiveTab = false,
+  failWithStatus,
 }: {
   rows?: Record<string, string>[];
   onInactiveTab?: boolean;
+  failWithStatus?: number;
 } = {}) {
   // Drop chart/data routes left by earlier tests so this response wins.
   fetchMock.removeRoutes();
   fetchMock.post(
     'glob:*/api/v1/chart/data',
-    {
+    failWithStatus ?? {
       result: [{ data: rows, colnames: ['report_date'], coltypes: [1] }],
     },
     { name: 'required-first-reset-chart-data' },
@@ -5494,6 +5496,20 @@ test('re-applies null for a requiredFirst filter without options after a reset',
   await resetAppliedValue();
 
   await waitFor(() => expect(appliedValue()).toBeNull());
+  fetchMock.removeRoute('required-first-reset-chart-data');
+});
+
+test('applies null for a requiredFirst filter whose options fail to load', async () => {
+  // The dashboard waits for this filter's applied value, so a failed query must
+  // still settle it.
+  const { appliedValue } = await renderRequiredFirstFilter({
+    failWithStatus: 403,
+  });
+
+  await waitFor(() => expect(appliedValue()).toBeNull());
+  expect(
+    screen.getByRole('button', { name: 'Retry filter' }),
+  ).toBeInTheDocument();
   fetchMock.removeRoute('required-first-reset-chart-data');
 });
 

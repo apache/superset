@@ -1611,6 +1611,64 @@ test.each([false, true])(
   },
 );
 
+test.each([false, true])(
+  'a failed requiredFirst fetch settles on null so the dashboard can render (required: %s)',
+  async enableEmptyFilter => {
+    mockUseTransitiveParentIds.mockReturnValue([]);
+    mockUseFilterDependencies.mockReturnValue({});
+    mockRequestChartData.mockRejectedValue({
+      status: 403,
+      statusText: 'Forbidden',
+    });
+    const onFilterSelectionChange = jest.fn();
+    renderFilterValue({
+      filter: createMockFilter({
+        requiredFirst: true,
+        controlValues: { defaultToFirstItem: true, enableEmptyFilter },
+      }),
+      onFilterSelectionChange,
+    });
+    await screen.findByRole('button', { name: 'Retry filter' });
+    expect(onFilterSelectionChange).toHaveBeenCalledTimes(1);
+    expect(onFilterSelectionChange).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({
+        extraFormData: getSelectExtraFormData(
+          'country',
+          null,
+          enableEmptyFilter,
+        ),
+        filterState: { value: null },
+      }),
+    );
+  },
+);
+
+test.each([
+  ['a requiredFirst filter that has a value', true, ['US']],
+  ['a filter without requiredFirst', false, undefined],
+])(
+  'a failed fetch leaves the selection of %s alone',
+  async (_scenario, requiredFirst, value) => {
+    mockUseTransitiveParentIds.mockReturnValue([]);
+    mockUseFilterDependencies.mockReturnValue({});
+    mockRequestChartData.mockRejectedValue({
+      status: 403,
+      statusText: 'Forbidden',
+    });
+    const onFilterSelectionChange = jest.fn();
+    renderFilterValue({
+      filter: {
+        ...createMockFilter({ requiredFirst }),
+        dataMask: { filterState: { value } },
+      },
+      onFilterSelectionChange,
+    });
+    await screen.findByRole('button', { name: 'Retry filter' });
+    expect(onFilterSelectionChange).not.toHaveBeenCalled();
+  },
+);
+
 test('guard: waits on the initial evaluation of an auto-select parent', async () => {
   mockRequestChartData.mockResolvedValue([{ data: [] }]);
   mockUseTransitiveParentIds.mockReturnValue(['NATIVE_FILTER-PARENT']);
