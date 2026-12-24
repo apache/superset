@@ -336,16 +336,15 @@ class ReportScheduleTargetDashboardDeletedError(CommandException):
 
 class ReportScheduleDashboardReferenceMissingError(CommandException):
     message = _(
-        "A dashboard filter or tab this report refers to no longer exists. "
-        "Update the report to refer to active filters and tabs."
+        "A dashboard filter this report refers to no longer exists. "
+        "Update the report to refer to active filters."
     )
 
     def __init__(self, missing: list[str]) -> None:
         super().__init__(
             _(
                 "This report refers to %(missing)s, which no longer exists on "
-                "the dashboard. Update the report to refer to active filters "
-                "and tabs.",
+                "the dashboard. Update the report to refer to active filters.",
                 missing=", ".join(missing),
             )
         )

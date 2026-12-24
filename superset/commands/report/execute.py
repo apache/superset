@@ -995,12 +995,12 @@ class BaseReportState:
 
     def _validate_dashboard_references(self) -> None:
         """
-        Refuse to deliver a report that refers to a deleted filter or tab.
+        Refuse to deliver a report that refers to a deleted filter.
 
-        A filter or tab removed from the dashboard after the report was saved
-        cannot be honored. Delivering anyway would send the unfiltered
-        dashboard, or its whole layout, and record the run as a success, so the
-        recipients would have no way to tell the numbers were wrong.
+        A filter removed from the dashboard after the report was saved cannot
+        be honored. Delivering anyway would send the unfiltered dashboard and
+        record the run as a success, so the recipients would have no way to
+        tell the numbers were wrong.
 
         Only ids delivery actually applies are worth refusing over. An
         attachment-free alert links to the plain dashboard and never applies
@@ -2778,7 +2778,7 @@ class BaseReportState:
                 ReportScheduleExecutorAccessDeniedError,
                 ReportScheduleExecutorNotFoundError,
                 ReportScheduleRecipientsNotAllowedError,
-                # A deleted filter or tab will not reappear on a retry.
+                # A deleted filter will not reappear on a retry.
                 ReportScheduleDashboardReferenceMissingError,
                 ReportScheduleTimeRangeLimitError,
             ),
