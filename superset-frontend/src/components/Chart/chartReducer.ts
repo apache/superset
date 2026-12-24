@@ -79,9 +79,11 @@ export default function chartReducer(
       };
     },
     [actions.CHART_UPDATE_STOPPED](state) {
+      // A stop that names its run only applies while the chart still holds that
+      // run, not once a newer one replaced it or the chart was hydrated afresh
+      // (which leaves no controller).
       if (
         action.queryController &&
-        state.queryController &&
         action.queryController !== state.queryController
       ) {
         return state;
