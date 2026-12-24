@@ -5168,11 +5168,32 @@ def test_cap_limit_oracle_complex_fetch_wraps_with_unique_names(
     statement.cap_limit_value(10, method)
 
     rendered = statement.format(comments=False)
-    assert "__superset_limit" in rendered
+    # Oracle rejects unquoted names that don't start with a letter (ORA-00911).
+    assert ') "__superset_limit"\nFETCH FIRST 10 ROWS ONLY' in rendered
     assert fetch in rendered
     assert statement.get_limit_value() == 10
     if renamed:
         assert renamed in rendered
+
+
+@pytest.mark.parametrize(
+    "engine, quoted",
+    [("oracle", True), ("postgresql", False), ("sqlite", False)],
+)
+def test_cap_limit_wrapper_alias_round_trips(engine: str, quoted: bool) -> None:
+    """The wrapper alias is quoted only on Oracle and survives a re-parse."""
+    statement = SQLStatement(
+        "SELECT a FROM t ORDER BY a FETCH FIRST 5 ROWS WITH TIES", engine
+    )
+
+    statement.cap_limit_value(10)
+
+    rendered = statement.format(comments=False)
+    reparsed = SQLStatement(rendered, engine)
+    alias = reparsed._parsed.args["from_"].this.args["alias"].this
+    assert alias.name == "__superset_limit"
+    assert alias.quoted is quoted
+    assert reparsed.format(comments=False) == rendered
 
 
 @pytest.mark.parametrize("method", [LimitMethod.FORCE_LIMIT, LimitMethod.WRAP_SQL])
@@ -5228,7 +5249,8 @@ def test_cap_limit_oracle_complex_fetch_wraps_compound_queries(
     statement.cap_limit_value(10, method)
 
     rendered = statement.format(comments=False)
-    assert "__superset_limit" in rendered
+    # Oracle rejects unquoted names that don't start with a letter (ORA-00911).
+    assert ') "__superset_limit"\nFETCH FIRST 10 ROWS ONLY' in rendered
     assert fetch in rendered
     assert statement.get_limit_value() == 10
     if renamed:

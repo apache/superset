@@ -4189,9 +4189,16 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
             # them intact: replacing them could enlarge a smaller result set.
             self.set_limit_value(limit, LimitMethod.WRAP_SQL)
             subquery = self._parsed.args["from_"].this
+            # Oracle requires unquoted identifiers to start with a letter, so
+            # the alias is quoted there (ORA-00911 otherwise).
             subquery.set(
                 "alias",
-                exp.TableAlias(this=exp.to_identifier("__superset_limit")),
+                exp.TableAlias(
+                    this=exp.to_identifier(
+                        "__superset_limit",
+                        quoted=self._dialect == Dialects.ORACLE,
+                    )
+                ),
             )
         else:
             super().cap_limit_value(limit, method)
