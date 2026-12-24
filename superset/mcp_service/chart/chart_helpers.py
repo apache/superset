@@ -1654,7 +1654,7 @@ def _metric_label(metric: Any) -> str | None:
 def attach_accessible_dashboards(charts: list[ChartInfo]) -> None:
     """Set ``dashboards`` on each chart with a single query for all of them.
 
-    Charts that are not saved are on no dashboard and get an empty list.
+    A chart without an ID or on no accessible dashboard gets an empty list.
     """
     from superset.daos.chart import ChartDAO
     from superset.mcp_service.chart.schemas import ChartDashboardInfo

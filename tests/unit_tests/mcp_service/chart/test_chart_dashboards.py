@@ -37,6 +37,7 @@ from superset.mcp_service.app import mcp
 from superset.mcp_service.chart.schemas import ChartInfo
 from superset.models.core import Database
 from superset.models.dashboard import Dashboard
+from superset.models.embedded_dashboard import EmbeddedDashboard
 from superset.models.slice import Slice
 from superset.subjects.models import Subject
 from superset.utils import json
@@ -183,6 +184,48 @@ def test_dao_lists_unpublished_dashboards_for_admins(
         persisted.ops,
         persisted.draft,
     }
+
+
+@pytest.mark.parametrize("all_datasources", [True, False])
+def test_dao_follows_datasource_access_without_explicit_viewers(
+    session: Session, persisted: Persisted, all_datasources: bool
+) -> None:
+    with (
+        patch(
+            "superset.security_manager.can_view_all_published_dashboards",
+            return_value=False,
+        ),
+        patch(
+            "superset.security_manager.can_access_all_datasources",
+            return_value=all_datasources,
+        ),
+        patch("superset.security_manager.get_accessible_databases", return_value=[]),
+        patch("superset.security_manager.user_view_menu_names", return_value=set()),
+    ):
+        found = ChartDAO.get_accessible_dashboards([persisted.shared_chart])
+
+    expected = {persisted.sales, persisted.ops} if all_datasources else set()
+    assert {row.id for row in found.get(persisted.shared_chart, [])} == expected
+
+
+def test_dao_limits_guests_to_the_dashboards_in_their_token(
+    session: Session, persisted: Persisted
+) -> None:
+    embedded = EmbeddedDashboard(allow_domain_list="", dashboard_id=persisted.sales)
+    session.add(embedded)
+    session.flush()
+    guest = SimpleNamespace(resources=[{"type": "dashboard", "id": str(embedded.uuid)}])
+
+    with (
+        patch("superset.is_feature_enabled", return_value=True),
+        patch(
+            "superset.security_manager.get_current_guest_user_if_guest",
+            return_value=guest,
+        ),
+    ):
+        found = ChartDAO.get_accessible_dashboards([persisted.shared_chart])
+
+    assert [row.id for row in found[persisted.shared_chart]] == [persisted.sales]
 
 
 def test_dao_without_charts_runs_no_query() -> None:
