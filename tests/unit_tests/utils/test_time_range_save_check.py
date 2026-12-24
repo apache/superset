@@ -1001,9 +1001,9 @@ def test_dataset_check_hides_charts_user_cannot_see(
     mocker.patch.object(
         security_manager,
         "user_view_menu_names",
-        side_effect=lambda name: {visible.perm}
-        if name == "datasource_access"
-        else set(),
+        side_effect=lambda name: (
+            {visible.perm} if name == "datasource_access" else set()
+        ),
     )
     mocker.patch(
         "superset.datasets.api.DatasetDAO.find_by_id",

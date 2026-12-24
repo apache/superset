@@ -212,6 +212,7 @@ The simplest way to create an MCP tool is using the `@tool` decorator:
 ```python
 from superset_core.mcp.decorators import tool
 
+
 @tool
 def hello_world() -> dict:
     """A simple greeting tool."""
@@ -246,23 +247,25 @@ from datetime import datetime, timezone
 from pydantic import BaseModel, Field
 from superset_core.mcp.decorators import tool
 
+
 class RandomNumberRequest(BaseModel):
     """Request schema for random number generation."""
 
     min_value: int = Field(
         description="Minimum value (inclusive) for random number generation",
         ge=-2147483648,
-        le=2147483647
+        le=2147483647,
     )
     max_value: int = Field(
         description="Maximum value (inclusive) for random number generation",
         ge=-2147483648,
-        le=2147483647
+        le=2147483647,
     )
+
 
 @tool(
     name="example_extension.random_number",
-    tags=["extension", "utility", "random", "generator"]
+    tags=["extension", "utility", "random", "generator"],
 )
 def random_number_generator(request: RandomNumberRequest) -> dict:
     """
@@ -277,7 +280,7 @@ def random_number_generator(request: RandomNumberRequest) -> dict:
         return {
             "status": "error",
             "error": f"min_value ({request.min_value}) cannot be greater than max_value ({request.max_value})",
-            "timestamp": datetime.now(timezone.utc).isoformat()
+            "timestamp": datetime.now(timezone.utc).isoformat(),
         }
 
     # Generate random number
@@ -289,7 +292,7 @@ def random_number_generator(request: RandomNumberRequest) -> dict:
         "min_value": request.min_value,
         "max_value": request.max_value,
         "range_size": request.max_value - request.min_value + 1,
-        "timestamp": datetime.now(timezone.utc).isoformat()
+        "timestamp": datetime.now(timezone.utc).isoformat(),
     }
 ```
 
@@ -413,18 +416,10 @@ Use consistent response structures:
 
 ```python
 # Success response
-{
-    "status": "success",
-    "result": "your_data_here",
-    "timestamp": "2024-01-01T00:00:00Z"
-}
+{"status": "success", "result": "your_data_here", "timestamp": "2024-01-01T00:00:00Z"}
 
 # Error response
-{
-    "status": "error",
-    "error": "Clear error message",
-    "timestamp": "2024-01-01T00:00:00Z"
-}
+{"status": "error", "error": "Clear error message", "timestamp": "2024-01-01T00:00:00Z"}
 ```
 
 ### Documentation
@@ -435,7 +430,7 @@ Write clear descriptions and docstrings:
 @tool(
     name="my_extension.process_data",
     description="Process customer data and generate insights. Requires valid customer ID and date range.",
-    tags=["analytics", "customer", "reporting"]
+    tags=["analytics", "customer", "reporting"],
 )
 def process_data(customer_id: int, start_date: str, end_date: str) -> dict:
     """
@@ -547,6 +542,7 @@ Create interactive prompts using the `@prompt` decorator:
 from superset_core.mcp.decorators import prompt
 from fastmcp import Context
 
+
 @prompt("my_extension.workflow_guide")
 async def workflow_guide(ctx: Context) -> str:
     """Interactive guide for data analysis workflows."""
@@ -582,7 +578,7 @@ async def workflow_guide(ctx: Context) -> str:
 @prompt(
     "sales_extension.sales_analysis_guide",
     title="Sales Analysis Guide",
-    description="Specialized guidance for sales data analysis workflows"
+    description="Specialized guidance for sales data analysis workflows",
 )
 async def sales_analysis_guide(ctx: Context) -> str:
     """Provides sales-specific analysis guidance and best practices."""
@@ -688,7 +684,7 @@ async def troubleshoot_charts(ctx: Context) -> str:
 async def context_aware_guide(ctx: Context) -> str:
     """Provides guidance based on current user context."""
     # Access user information if available
-    user_info = getattr(ctx, 'user', None)
+    user_info = getattr(ctx, "user", None)
 
     guidance = """# Personalized Analytics Guide\n\n"""
 
@@ -723,6 +719,7 @@ def calculate_metrics(data: dict) -> dict:
     """Calculate advanced analytics metrics."""
     # Implementation here
     pass
+
 
 # Prompt that guides users to the tool
 @prompt("analytics_extension.metrics_guide")

@@ -53,6 +53,7 @@ When GTF is considered stable, it will replace legacy Celery tasks for built-in 
 ```python
 from superset_core.tasks.decorators import task, get_context
 
+
 @task
 def process_data(dataset_id: int) -> None:
     ctx = get_context()
@@ -126,10 +127,7 @@ def my_task(items: list[int]) -> None:
 
     for i, item in enumerate(items):
         result = process(item)
-        ctx.update_task(
-            progress=(i + 1, len(items)),
-            payload={"last_result": result}
-        )
+        ctx.update_task(progress=(i + 1, len(items)), payload={"last_result": result})
 ```
 
 :::tip
@@ -314,6 +312,7 @@ knowing anything about tabs (or any other per-client grain). Register one on the
 ```python
 from superset_core.tasks.subscription import TaskSubscriptionPolicy
 
+
 class MyConsumerPolicy(TaskSubscriptionPolicy):
     def on_subscribe(self, task, *, principal, client_ref):
         # Record this client (e.g. append f"{principal}:{client_ref}" to a list
@@ -329,9 +328,9 @@ class MyConsumerPolicy(TaskSubscriptionPolicy):
         # clients is still watching.
         ...
 
+
 @task(name="my_task", scope=TaskScope.SHARED, subscription_policy=MyConsumerPolicy())
-def my_task() -> None:
-    ...
+def my_task() -> None: ...
 ```
 
 Both hooks run in the web request process, inside the lock that serializes
@@ -359,6 +358,7 @@ Set a timeout to automatically abort tasks that run too long:
 from superset_core.tasks.decorators import task, get_context
 from superset_core.tasks.types import TaskOptions
 
+
 # Set default timeout in decorator
 @task(timeout=300)  # 5 minutes
 def process_data(dataset_id: int) -> None:
@@ -375,10 +375,11 @@ def process_data(dataset_id: int) -> None:
             return
         process(chunk)
 
+
 # Override timeout at call time
 task = process_data.schedule(
     dataset_id=123,
-    options=TaskOptions(timeout=600)  # Override to 10 minutes
+    options=TaskOptions(timeout=600),  # Override to 10 minutes
 )
 ```
 
@@ -419,7 +420,9 @@ task2 = my_task.schedule(x=1)  # Different task
 
 # With key - joins existing task if active
 task1 = my_task.schedule(x=1, options=TaskOptions(task_key="report_123"))
-task2 = my_task.schedule(x=1, options=TaskOptions(task_key="report_123"))  # Returns same task
+task2 = my_task.schedule(
+    x=1, options=TaskOptions(task_key="report_123")
+)  # Returns same task
 ```
 
 When a task with matching key already exists, the user is added as a subscriber and the existing task is returned. This behavior is consistent across all scopes—private tasks naturally have only one subscriber since their deduplication key includes the user ID.
@@ -450,9 +453,7 @@ from superset_core.tasks.types import TaskOptions
 totals = totals_task.schedule(options=TaskOptions(task_key="totals_123"))
 
 # `dependent` only runs once `totals` has finished successfully.
-dependent = dependent_task.schedule(
-    options=TaskOptions(depends_on=[totals])
-)
+dependent = dependent_task.schedule(options=TaskOptions(depends_on=[totals]))
 ```
 
 Passing the `Task` object is the canonical pattern. For convenience, a prerequisite's `UUID` (or UUID string) is also accepted where you don't hold the `Task` itself.
@@ -476,6 +477,7 @@ def totals_task() -> None:
     # immediate=True so the dependent observes this the moment the gate releases.
     ctx.update_task(payload={"result_cache_key": key}, immediate=True)
 
+
 @task
 def dependent_task() -> None:
     ctx = get_context()
@@ -488,11 +490,14 @@ def dependent_task() -> None:
 from superset_core.tasks.decorators import task
 from superset_core.tasks.types import TaskScope
 
+
 @task  # Private by default
 def private_task(): ...
 
+
 @task(scope=TaskScope.SHARED)  # Multiple users can subscribe
 def shared_task(): ...
+
 
 @task(scope=TaskScope.SYSTEM)  # Admin-only visibility
 def system_task(): ...
@@ -518,8 +523,8 @@ CELERY_CONFIG.beat_schedule["prune_tasks"] = {
     "task": "prune_tasks",
     "schedule": crontab(minute=0, hour=0),  # Run daily at midnight
     "kwargs": {
-        "retention_period_days": 90,   # Keep tasks for 90 days
-        "max_rows_per_run": 10000,     # Limit deletions per run
+        "retention_period_days": 90,  # Keep tasks for 90 days
+        "max_rows_per_run": 10000,  # Limit deletions per run
     },
 }
 ```

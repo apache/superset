@@ -476,6 +476,7 @@ This feature is only available on Python 3. When debugging your application, you
 ```python
 from console_log import ConsoleLog
 
+
 def FLASK_APP_MUTATOR(app):
     app.wsgi_app = ConsoleLog(app.wsgi_app, app.logger)
 ```
@@ -677,7 +678,7 @@ Superset supports a server-wide feature flag system, which eases the incremental
 
 ```python
 FEATURE_FLAGS = {
-    'SCOPED_FILTER': True,
+    "SCOPED_FILTER": True,
 }
 ```
 
@@ -1048,7 +1049,7 @@ When contributing new React components to Superset, please try to add a Story al
    For example:
 
    ```python
-   ADDITIONAL_MODULE_DS_MAP = {'superset.my_models': ['MyDatasource', 'MyOtherDatasource']}
+   ADDITIONAL_MODULE_DS_MAP = {"superset.my_models": ["MyDatasource", "MyOtherDatasource"]}
    ```
 
    This means it'll register MyDatasource and MyOtherDatasource in superset.my_models module in the source registry.

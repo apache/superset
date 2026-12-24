@@ -1260,9 +1260,11 @@ def test_update_chart_preview_normalizes_all_gantt_refs_before_url_and_query_pre
 ) -> None:
     monkeypatch.setattr(
         "superset.is_feature_enabled",
-        lambda flag: embedded_enabled
-        if flag == "EMBEDDED_SUPERSET"
-        else is_feature_enabled(flag),
+        lambda flag: (
+            embedded_enabled
+            if flag == "EMBEDDED_SUPERSET"
+            else is_feature_enabled(flag)
+        ),
     )
     columns = [
         SimpleNamespace(

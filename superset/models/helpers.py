@@ -5628,10 +5628,9 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
             if discovery:
                 return processor.render_for_discovery(
                     raw_sql,
-                    overrides={
-                        name: stub
-                        for name in JinjaTemplateProcessor.REQUEST_CONTROLLABLE_MACROS
-                    },
+                    overrides=dict.fromkeys(
+                        JinjaTemplateProcessor.REQUEST_CONTROLLABLE_MACROS, stub
+                    ),
                 )
             return processor.process_template(raw_sql)
         except Exception:  # pylint: disable=broad-except  # noqa: BLE001

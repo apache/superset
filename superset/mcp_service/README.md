@@ -688,25 +688,25 @@ fixed dev-mode identity would defeat the point of requiring real auth. Pick one:
 
 ```python
 # MCP Service Configuration -- development/testing (no auth)
-MCP_DEV_USERNAME = 'admin'                    # Username for development/testing
+MCP_DEV_USERNAME = "admin"  # Username for development/testing
 
 # Headless browser (Playwright + Chromium) settings for chart screenshots
-WEBDRIVER_BASEURL = 'http://superset:8088/'
-WEBDRIVER_OPTION_ARGS = ['--headless', '--no-sandbox']
+WEBDRIVER_BASEURL = "http://superset:8088/"
+WEBDRIVER_OPTION_ARGS = ["--headless", "--no-sandbox"]
 ```
 
 ```python
 # MCP Service Configuration -- production with JWT authentication
-MCP_AUTH_ENABLED = True                       # Enable authentication
-MCP_JWT_PUBLIC_KEY = 'your-public-key'        # For JWT token validation
+MCP_AUTH_ENABLED = True  # Enable authentication
+MCP_JWT_PUBLIC_KEY = "your-public-key"  # For JWT token validation
 
 # Or, for a fully custom auth setup instead of the built-in JWT verifier:
-MCP_AUTH_FACTORY = 'your.custom.auth_factory'
-MCP_USER_RESOLVER = 'your.custom.user_resolver'
+MCP_AUTH_FACTORY = "your.custom.auth_factory"
+MCP_USER_RESOLVER = "your.custom.user_resolver"
 
 # Headless browser (Playwright + Chromium) settings for chart screenshots
-WEBDRIVER_BASEURL = 'http://superset:8088/'
-WEBDRIVER_OPTION_ARGS = ['--headless', '--no-sandbox']
+WEBDRIVER_BASEURL = "http://superset:8088/"
+WEBDRIVER_OPTION_ARGS = ["--headless", "--no-sandbox"]
 ```
 
 ### Production Considerations

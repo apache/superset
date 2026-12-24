@@ -323,8 +323,7 @@ def sqrt(x: Union[float, int]) -> Union[float, int]:
 
 
 def process_data(
-    data: List[Dict[str, Any]],
-    filter_empty: bool = True
+    data: List[Dict[str, Any]], filter_empty: bool = True
 ) -> Optional[Dict[str, Any]]:
     """
     Process a list of data dictionaries.

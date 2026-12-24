@@ -83,6 +83,7 @@ from superset.tasks.types import ExecutorType
 REDIS_HOST = "localhost"
 REDIS_PORT = "6379"
 
+
 class CeleryConfig:
     broker_url = f"redis://{REDIS_HOST}:{REDIS_PORT}/0"
     result_backend = f"redis://{REDIS_HOST}:{REDIS_PORT}/0"
@@ -105,6 +106,7 @@ class CeleryConfig:
             "schedule": crontab(minute=0, hour=0),
         },
     }
+
 
 CELERY_CONFIG = CeleryConfig
 

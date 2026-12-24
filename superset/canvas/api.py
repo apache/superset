@@ -1522,9 +1522,7 @@ class CanvasRestApi(BaseSupersetModelRestApi):
     @validate_feature_flags(["VERSION_HISTORY"])
     @statsd_metrics
     @event_logger.log_this_with_context(
-        action=lambda self, *args, **kwargs: (
-            f"{self.__class__.__name__}.list_versions"
-        ),
+        action=lambda self, *args, **kwargs: f"{self.__class__.__name__}.list_versions",
         log_to_statsd=False,
     )
     def list_versions(self, uuid_str: str) -> Response:

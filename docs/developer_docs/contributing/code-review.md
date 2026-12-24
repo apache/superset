@@ -345,9 +345,9 @@ import cProfile
 import pstats
 
 # Profile the code
-cProfile.run('function_to_profile()', 'stats.prof')
-stats = pstats.Stats('stats.prof')
-stats.sort_stats('cumulative').print_stats(10)
+cProfile.run("function_to_profile()", "stats.prof")
+stats = pstats.Stats("stats.prof")
+stats.sort_stats("cumulative").print_stats(10)
 ```
 
 ```typescript

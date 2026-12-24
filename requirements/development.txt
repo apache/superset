@@ -1050,7 +1050,7 @@ rpds-py==0.25.0
     #   -c requirements/base-constraint.txt
     #   jsonschema
     #   referencing
-ruff==0.9.7
+ruff==0.17.8
     # via apache-superset
 s3transfer==0.16.0
     # via boto3

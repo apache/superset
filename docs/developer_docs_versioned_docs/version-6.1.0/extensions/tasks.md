@@ -53,6 +53,7 @@ When GTF is considered stable, it will replace legacy Celery tasks for built-in 
 ```python
 from superset_core.tasks.decorators import task, get_context
 
+
 @task
 def process_data(dataset_id: int) -> None:
     ctx = get_context()
@@ -126,10 +127,7 @@ def my_task(items: list[int]) -> None:
 
     for i, item in enumerate(items):
         result = process(item)
-        ctx.update_task(
-            progress=(i + 1, len(items)),
-            payload={"last_result": result}
-        )
+        ctx.update_task(progress=(i + 1, len(items)), payload={"last_result": result})
 ```
 
 :::tip
@@ -252,6 +250,7 @@ Set a timeout to automatically abort tasks that run too long:
 from superset_core.tasks.decorators import task, get_context
 from superset_core.tasks.types import TaskOptions
 
+
 # Set default timeout in decorator
 @task(timeout=300)  # 5 minutes
 def process_data(dataset_id: int) -> None:
@@ -268,10 +267,11 @@ def process_data(dataset_id: int) -> None:
             return
         process(chunk)
 
+
 # Override timeout at call time
 task = process_data.schedule(
     dataset_id=123,
-    options=TaskOptions(timeout=600)  # Override to 10 minutes
+    options=TaskOptions(timeout=600),  # Override to 10 minutes
 )
 ```
 
@@ -312,7 +312,9 @@ task2 = my_task.schedule(x=1)  # Different task
 
 # With key - joins existing task if active
 task1 = my_task.schedule(x=1, options=TaskOptions(task_key="report_123"))
-task2 = my_task.schedule(x=1, options=TaskOptions(task_key="report_123"))  # Returns same task
+task2 = my_task.schedule(
+    x=1, options=TaskOptions(task_key="report_123")
+)  # Returns same task
 ```
 
 When a task with matching key already exists, the user is added as a subscriber and the existing task is returned. This behavior is consistent across all scopes—private tasks naturally have only one subscriber since their deduplication key includes the user ID.
@@ -339,11 +341,14 @@ print(task2.status)  # "success" (terminal status)
 from superset_core.tasks.decorators import task
 from superset_core.tasks.types import TaskScope
 
+
 @task  # Private by default
 def private_task(): ...
 
+
 @task(scope=TaskScope.SHARED)  # Multiple users can subscribe
 def shared_task(): ...
+
 
 @task(scope=TaskScope.SYSTEM)  # Admin-only visibility
 def system_task(): ...
@@ -365,8 +370,8 @@ CELERY_CONFIG.beat_schedule["prune_tasks"] = {
     "task": "prune_tasks",
     "schedule": crontab(minute=0, hour=0),  # Run daily at midnight
     "kwargs": {
-        "retention_period_days": 90,   # Keep tasks for 90 days
-        "max_rows_per_run": 10000,     # Limit deletions per run
+        "retention_period_days": 90,  # Keep tasks for 90 days
+        "max_rows_per_run": 10000,  # Limit deletions per run
     },
 }
 ```

@@ -46,13 +46,16 @@ not perform remote discovery when no validated configuration was supplied.
 import time
 
 from superset_core.semantic_layers.transport import (
-    ProviderResponse, ProviderTransport, RequestBudget,
+    ProviderResponse,
+    ProviderTransport,
+    RequestBudget,
 )
 
 
 def fetch_catalog(transport: ProviderTransport, endpoint: str) -> ProviderResponse:
     budget: RequestBudget = RequestBudget(
-        deadline=time.monotonic() + 10.0, max_bytes=4 * 1024 * 1024,
+        deadline=time.monotonic() + 10.0,
+        max_bytes=4 * 1024 * 1024,
     )
     return transport.request("Example", "GET", endpoint, budget=budget)
 ```
@@ -135,8 +138,11 @@ from collections.abc import Callable, Mapping
 from typing import Any
 
 from superset_core.semantic_layers.transport import (
-    ProviderRequestError, ProviderRequestFailure, ProviderResponse,
-    ProviderTransport, RequestBudget,
+    ProviderRequestError,
+    ProviderRequestFailure,
+    ProviderResponse,
+    ProviderTransport,
+    RequestBudget,
 )
 
 
@@ -145,9 +151,15 @@ class FakeTransport(ProviderTransport):
         self.calls: list[tuple[str, str]] = []
 
     def request(
-        self, provider: str, method: str, url: str, *, budget: RequestBudget,
+        self,
+        provider: str,
+        method: str,
+        url: str,
+        *,
+        budget: RequestBudget,
         headers: Mapping[str, str] | None = None,
-        params: Mapping[str, Any] | None = None, json: Any = None,
+        params: Mapping[str, Any] | None = None,
+        json: Any = None,
         consume: Callable[[int], None] | None = None,
     ) -> ProviderResponse:
         if time.monotonic() >= budget.deadline:

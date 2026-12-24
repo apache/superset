@@ -1039,8 +1039,9 @@ def async_on(mocker: MockerFixture) -> Any:
 
     mocker.patch(
         "superset.charts.data.api.is_feature_enabled",
-        side_effect=lambda name: name == "GLOBAL_ASYNC_QUERIES"
-        or is_feature_enabled(name),
+        side_effect=lambda name: (
+            name == "GLOBAL_ASYNC_QUERIES" or is_feature_enabled(name)
+        ),
     )
     cache = mocker.patch("superset.charts.data.api.cache_manager")
     cache.data_cache.cache = SimpleCache()
