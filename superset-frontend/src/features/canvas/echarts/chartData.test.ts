@@ -26,6 +26,11 @@ import {
   withTemporalValues,
 } from './chartData';
 
+afterEach(() => {
+  fetchMock.removeRoutes();
+  fetchMock.clearHistory();
+});
+
 test('sends the select filter values that have a selection', () => {
   expect(
     runtimeFilters([
@@ -176,4 +181,120 @@ test('only the grained column reads as its grain', () => {
       { column: 'month', grain: 'P1M' },
     ),
   ).toEqual([{ month: '2024-03', at: '2024-03-01' }]);
+});
+
+test.each([
+  undefined,
+  {},
+  {
+    amount: {
+      role: 'metric',
+      verbose_name: 'Amount',
+      d3format: ',.2f',
+      currency: { symbol: 'EUR', symbolPosition: 'suffix' },
+    },
+  },
+])(
+  'passes optional display metadata through without formatting values (%p)',
+  async fields => {
+    const endpoint = 'glob:*/api/v1/canvas/7/placement/metadata/data';
+    const rows = [
+      { amount: 10032628.85 },
+      { amount: 1200000 },
+      { amount: -1 },
+      { amount: 0 },
+      { amount: null },
+    ];
+    fetchMock.post(endpoint, {
+      result: {
+        datasets: [
+          {
+            inline_data: rows,
+            fields,
+            coltypes: { amount: GenericDataType.Numeric },
+          },
+        ],
+      },
+    });
+    const data = await fetchPlacementData({
+      canvasId: 7,
+      placementId: 'metadata',
+      filters: [],
+    });
+    expect(data.rows).toEqual(rows);
+    expect(data.fields).toEqual(fields);
+  },
+);
+
+test('keeps field metadata when the query returns no rows', async () => {
+  const fields = { region: { role: 'dimension', verbose_name: 'Region' } };
+  fetchMock.post('glob:*/api/v1/canvas/7/placement/empty/data', {
+    result: { datasets: [{ inline_data: [], fields }] },
+  });
+  const data = await fetchPlacementData({
+    canvasId: 7,
+    placementId: 'empty',
+    filters: [],
+  });
+  expect(data.fields).toEqual(fields);
+  expect(data.rows).toEqual([]);
+});
+
+test.each([
+  ['P1M', GenericDataType.Temporal, { month: '%b %Y' }],
+  ['P1M', GenericDataType.String, undefined],
+  ['P1M', undefined, undefined],
+  ['P1Y', GenericDataType.Temporal, undefined],
+  ['P3M', GenericDataType.Temporal, undefined],
+  ['P1D', GenericDataType.Temporal, undefined],
+  ['P1W', GenericDataType.Temporal, undefined],
+  ['PT1H', GenericDataType.Temporal, undefined],
+  [undefined, GenericDataType.Temporal, undefined],
+] as const)(
+  'only typed monthly bindings get presentation metadata (%s, %s)',
+  async (grain, type, expected) => {
+    const fields = { month: { role: 'dimension', verbose_name: 'Month' } };
+    fetchMock.post('glob:*/api/v1/canvas/7/placement/months/data', {
+      result: {
+        datasets: [{ inline_data: [], coltypes: { month: type }, fields }],
+      },
+    });
+    const data = await fetchPlacementData({
+      canvasId: 7,
+      placementId: 'months',
+      filters: [],
+      grained: grain ? { column: 'month', grain } : undefined,
+    });
+    expect(data.monthlyFormats).toEqual(expected);
+    expect(data.fields).toEqual(fields);
+  },
+);
+
+test('monthly values retain descending query order, missing months and UTC offsets', async () => {
+  const rows = [
+    { month: Date.parse('2003-03-01T01:00:00+01:00'), value: 3 },
+    { month: Date.parse('2003-01-01T00:00:00Z'), value: 2 },
+    { month: Date.parse('2002-12-01T00:00:00Z'), value: 1 },
+    { month: Date.parse('2002-12-01T00:00:00+05:00'), value: 0 },
+  ];
+  fetchMock.post('glob:*/api/v1/canvas/7/placement/months/data', {
+    result: {
+      datasets: [
+        { inline_data: rows, coltypes: { month: GenericDataType.Temporal } },
+      ],
+    },
+  });
+  const data = await fetchPlacementData({
+    canvasId: 7,
+    placementId: 'months',
+    filters: [],
+    grained: { column: 'month', grain: 'P1M' },
+  });
+  expect(data.rows).toEqual([
+    { month: '2003-03', value: 3 },
+    { month: '2003-01', value: 2 },
+    { month: '2002-12', value: 1 },
+    { month: '2002-11-30 19:00:00', value: 0 },
+  ]);
+  expect(data.monthlyFormats).toEqual({ month: '%b %Y' });
 });
