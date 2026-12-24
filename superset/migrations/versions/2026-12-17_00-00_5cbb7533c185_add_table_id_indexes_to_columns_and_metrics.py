@@ -23,7 +23,7 @@ column and so cannot serve that lookup: without a dedicated index, every load
 scans the whole table.
 
 Revision ID: 5cbb7533c185
-Revises: 5a779852c303
+Revises: 2b6281b2a760
 Create Date: 2026-12-17 00:00:00.000000
 
 """
@@ -35,7 +35,7 @@ from superset.migrations.shared.utils import create_index, drop_index, is_mysql
 
 # revision identifiers, used by Alembic.
 revision = "5cbb7533c185"
-down_revision = "5a779852c303"
+down_revision = "2b6281b2a760"
 
 INDEXES = {
     "table_columns": "ix_table_columns_table_id",
