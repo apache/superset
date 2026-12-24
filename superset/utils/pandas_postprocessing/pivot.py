@@ -396,7 +396,7 @@ def pivot(  # pylint: disable=too-many-arguments  # noqa: C901
     for col in index:
         _fill_dimension_column(df, col, NULL_STRING)
 
-    aggregate_funcs = _get_aggregate_funcs(df, aggregates)
+    aggregate_funcs = _get_aggregate_funcs(df, aggregates, preserve_null=False)
 
     # ``pivot_table`` keys its aggfunc by the values column, so an aggregate
     # whose output name differs from its source column -- including a second

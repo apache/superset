@@ -69,6 +69,29 @@ _STRING_AGGREGATOR_BY_CALLABLE: dict[Callable[..., Any], str] = {
     if name in _PANDAS_STRING_AGGREGATORS
 }
 
+
+def _sum_preserving_null(series: pd.Series) -> Any:
+    # SQL SUM over only NULLs is NULL, but pandas sum defaults to the
+    # identity element (0.0), inventing a measured zero for a group that
+    # has no values at all. min_count=1 keeps such groups null while
+    # still skipping individual NULLs in mixed groups.
+    return series.sum(min_count=1)
+
+
+def _prod_preserving_null(series: pd.Series) -> Any:
+    # Same as _sum_preserving_null: pandas prod of an all-NaN group is
+    # the identity element (1.0) instead of null.
+    return series.prod(min_count=1)
+
+
+# Aggregators whose pandas form collapses an all-NaN group to the
+# identity element; these need the null-preserving wrappers above.
+_NULL_PRESERVING_AGGREGATORS: dict[str, Callable[..., Any]] = {
+    "sum": _sum_preserving_null,
+    "prod": _prod_preserving_null,
+    "product": _prod_preserving_null,
+}
+
 DENYLIST_ROLLING_FUNCTIONS = (
     "count",
     "corr",
@@ -172,6 +195,7 @@ def validate_column_args(*argnames: str) -> Callable[..., Any]:
 def _get_aggregate_funcs(
     df: DataFrame,
     aggregates: dict[str, dict[str, Any]],
+    preserve_null: bool = True,
 ) -> dict[str, NamedAgg]:
     """
     Converts a set of aggregate config objects into functions that pandas can use as
@@ -179,6 +203,10 @@ def _get_aggregate_funcs(
 
     :param df: DataFrame on which to perform aggregate operation.
     :param aggregates: Mapping from column name to aggregate config.
+    :param preserve_null: Keep all-NaN groups null for sum/prod instead of
+        collapsing them to the identity element. Pivot passes False for now:
+        ``pivot_table`` dropna/fill_value handling relies on the identity
+        value to retain all-null rows and columns.
     :return: Mapping from metric name to function that takes a single input argument.
     """
     agg_funcs: dict[str, NamedAgg] = {}
@@ -200,11 +228,18 @@ def _get_aggregate_funcs(
             )
         operator = agg_obj["operator"]
         if callable(operator):
-            # A bare numpy callable (e.g. np.median) that pandas maps to its own
-            # GroupBy method triggers a FutureWarning; use the string name instead.
-            aggfunc: str | Callable[..., Any] = _STRING_AGGREGATOR_BY_CALLABLE.get(
-                operator, operator
-            )
+            # np.sum/np.prod need the null-preserving wrappers so an
+            # all-NaN group stays null instead of collapsing to 0.0/1.0.
+            string_name = _STRING_AGGREGATOR_BY_CALLABLE.get(operator)
+            if preserve_null and string_name in _NULL_PRESERVING_AGGREGATORS:
+                aggfunc: str | Callable[..., Any] = _NULL_PRESERVING_AGGREGATORS[
+                    string_name
+                ]
+            else:
+                # A bare numpy callable (e.g. np.median) that pandas maps to its
+                # own GroupBy method triggers a FutureWarning; use the string
+                # name instead.
+                aggfunc = string_name or operator
         else:
             func = NUMPY_FUNCTIONS.get(operator)
             if not func:
@@ -215,7 +250,13 @@ def _get_aggregate_funcs(
                     )
                 )
             options = agg_obj.get("options", {})
-            if not options and operator in _PANDAS_STRING_AGGREGATORS:
+            if (
+                preserve_null
+                and not options
+                and operator in _NULL_PRESERVING_AGGREGATORS
+            ):
+                aggfunc = _NULL_PRESERVING_AGGREGATORS[operator]
+            elif not options and operator in _PANDAS_STRING_AGGREGATORS:
                 aggfunc = operator
             else:
                 aggfunc = partial(func, **options)
