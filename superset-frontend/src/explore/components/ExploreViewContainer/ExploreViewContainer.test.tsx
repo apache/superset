@@ -2197,6 +2197,32 @@ test('closing or reloading the tab while the chart is loading stops its database
   fetchMock.removeRoute(STOP_URL);
 });
 
+test('leaving Explore while a two-dataset chart is loading stops both database queries', async () => {
+  fetchMock.post(STOP_URL, { result: { stopped: true } }, { name: STOP_URL });
+  const controller = new AbortController();
+  const { unmount } = renderWithRouter({
+    initialState: {
+      ...loadingChartState(controller),
+      charts: {
+        1: {
+          ...loadingChartState(controller).charts[1],
+          latestSecondaryQueryId: 'running-secondary-query-id',
+        },
+      },
+    },
+  });
+  expect(await screen.findByTestId('explore-chart-panel')).toBeInTheDocument();
+
+  unmount();
+
+  expect(controller.signal.aborted).toBe(true);
+  await waitFor(() => expect(stopCalls()).toHaveLength(2));
+  expect(
+    stopCalls().map(call => JSON.parse(call.options.body as string).client_id),
+  ).toEqual(['running-query-id', 'running-secondary-query-id']);
+  fetchMock.removeRoute(STOP_URL);
+});
+
 test('restoring Explore from the back/forward cache re-runs a chart that pagehide stopped', async () => {
   fetchMock.post(STOP_URL, { result: { stopped: true } }, { name: STOP_URL });
   const triggerQuerySpy = jest.spyOn(chartActions, 'triggerQuery');

@@ -21,7 +21,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Superset VERSION\n"
 "Report-Msgid-Bugs-To: EMAIL@ADDRESS\n"
-"POT-Creation-Date: 2026-12-23 03:09+0000\n"
+"POT-Creation-Date: 2026-12-23 21:07+0000\n"
 "PO-Revision-Date: 2026-01-25 16:09+1300\n"
 "Last-Translator: karo.co.nz\n"
 "Language: mi\n"
@@ -1684,6 +1684,23 @@ msgstr ""
 "whakatairite. Ka whakaata tonu ngā tātai kāore ōna uara i whai i tētahi o"
 " ēnei."
 
+msgid "A formula cannot be used with contribution mode."
+msgstr ""
+
+msgid "A formula cannot be used with dimensions (group by)."
+msgstr ""
+
+msgid ""
+"A formula cannot be used with stacked series. Turn off stacking or the "
+"formula, then click Update chart."
+msgstr ""
+
+msgid "A formula cannot be used with time comparison."
+msgstr ""
+
+msgid "A formula needs exactly one metric in Query A and Query B."
+msgstr ""
+
 msgid ""
 "A full URL pointing to the location of the built plugin (could be hosted "
 "on a CDN for example)"
@@ -2226,6 +2243,11 @@ msgstr "Tāpiri ripa hou"
 
 msgid "Add a new tab to create SQL Query"
 msgstr "Tāpiri ripa hou hei hanga i te Pātai SQL"
+
+msgid ""
+"Add a series computed from Query A and Query B, for example A - B. Needs "
+"a second dataset."
+msgstr ""
 
 #, fuzzy
 msgid "Add alert"
@@ -4133,6 +4155,12 @@ msgstr "Ka whakamahia ngā Kauwhata Pae ki te whakaatu i ngā ine hei raupapa pa
 msgid "Bar orientation"
 msgstr "Ahunga pae"
 
+msgid ""
+"Bar series on a numeric x-axis use a categorical axis by default, so bars"
+" do not overflow and tick labels line up with the data. Enable to use a "
+"continuous numeric axis that preserves spacing for missing values."
+msgstr ""
+
 msgid "Base"
 msgstr "Pūtake"
 
@@ -5104,6 +5132,13 @@ msgstr ""
 "rānei: %(names)s."
 
 #, python-format
+msgid ""
+"Chart \"%(name)s\" uses two datasets and cannot be exported or imported "
+"yet. Dataset B is stored as a numeric id and would not remap on another "
+"instance."
+msgstr ""
+
+#, python-format
 msgid "Chart \"%s\" (%s)"
 msgstr ""
 
@@ -5303,6 +5338,11 @@ msgstr ""
 #, fuzzy
 msgid "Charts per row"
 msgstr "Rārangi pane"
+
+msgid ""
+"Charts that use two datasets cannot be exported or imported yet. Dataset "
+"B is stored as a numeric id and would not remap on another instance."
+msgstr ""
 
 msgid "Check for sorting ascending"
 msgstr "Tirohia mō te kōmaka piki"
@@ -5986,6 +6026,10 @@ msgstr ""
 "pātai."
 
 #, python-format
+msgid "Column \"%s\" was not found in Dataset B."
+msgstr ""
+
+#, python-format
 msgid ""
 "Column %(column)s: invalid python_date_format for this database. Use an "
 "ISO 8601 format such as %%Y-%%m-%%d or an epoch format"
@@ -6033,6 +6077,12 @@ msgstr "Ingoa tīwae"
 #, python-format
 msgid "Column name [%s] is duplicated"
 msgstr "Kua tāruatia te ingoa tīwae [%s]"
+
+msgid ""
+"Column of the Query B dataset aligned with the shared X-axis. A temporal "
+"X-axis lists Dataset B time columns; a categorical one lists columns of "
+"the same type, same name first."
+msgstr ""
 
 msgid ""
 "Column or metric used to order the X-axis categories. Pick a dedicated "
@@ -6483,6 +6533,9 @@ msgstr "Haere tonu"
 msgid "Continuous"
 msgstr "Auau tonu"
 
+msgid "Continuous numeric axis"
+msgstr ""
+
 msgid "Contours"
 msgstr "Takotoranga"
 
@@ -6649,6 +6702,9 @@ msgstr ""
 "Kāore i taea te tiki aunoa: %s. He maha ngā wā ka aukatia tēnei e te "
 "tūmau mamao (CORS); me tāruatia ōna ihirangi ā-ringa hei utu."
 
+msgid "Could not check the Query B dataset."
+msgstr ""
+
 msgid "Could not check what uses these columns."
 msgstr ""
 
@@ -6733,6 +6789,12 @@ msgid ""
 msgstr ""
 "Kāore i taea te uta i te raraunga meta mō tēnei whirihora; e whakaaturia "
 "ana te puka taunoa. Tirohia ngā rangitaki tūmau mō ngā taipitopito."
+
+msgid "Could not load the metadata of Dataset A."
+msgstr ""
+
+msgid "Could not load the metadata of Dataset B."
+msgstr ""
 
 #, python-format
 msgid "Could not load the stored secrets: %s"
@@ -7671,6 +7733,12 @@ msgstr ""
 msgid "Dataset %(table)s already exists"
 msgstr "Kei te tīari kē te rārangi raraunga %(table)s"
 
+#, python-format
+msgid ""
+"Dataset B already has a column named \"%s\", which is the X-axis label of"
+" Query A. Rename the column or pick a different X-axis."
+msgstr ""
+
 msgid "Dataset Name"
 msgstr "Ingoa Rārangi Raraunga"
 
@@ -7716,6 +7784,9 @@ msgstr "Kāore i taea te whakahou i te rārangi raraunga."
 
 msgid "Dataset does not exist"
 msgstr "Karekau te rārangi raraunga"
+
+msgid "Dataset for Query B"
+msgstr ""
 
 msgid "Dataset is required"
 msgstr "E hiahiatia ana he rārangi raraunga"
@@ -7763,6 +7834,11 @@ msgstr "Kua whakaingoatia anōtia te huinga raraunga ki '%s'"
 #, python-format
 msgid "Dataset schema is invalid, caused by: %(error)s"
 msgstr "He muhu te hanga rārangi raraunga, nā: %(error)s"
+
+msgid ""
+"Dataset that Query B metrics, dimensions and filters are based on. The "
+"chart dataset is used for Query A."
+msgstr ""
 
 msgid "Dataset time range limits could not be saved."
 msgstr ""
@@ -7828,9 +7904,6 @@ msgstr "Puna Raraunga"
 
 msgid "Date Time Format"
 msgstr "Hōputu Wā Rā"
-
-msgid "Date arithmetic out of range"
-msgstr ""
 
 #, python-format
 msgid "Date arithmetic out of range: %(phrase)s"
@@ -10400,6 +10473,12 @@ msgstr ""
 "Kua pau te taupori rokiroki pūmau o te toronga '%(extension_id)s' e "
 "%(quota)d paita."
 
+#, python-format
+msgid ""
+"Extension '%(extension_id)s' has reached the limit of %(limit)d shared "
+"keys created over the REST API. Remove a key or wait for one to expire."
+msgstr ""
+
 #, fuzzy
 msgid "Extensions"
 msgstr "Āhuahanga"
@@ -11173,8 +11252,8 @@ msgid "Font size for the smallest value in the list"
 msgstr "Rahi momotuhi mō te uara iti rawa i te rārangi"
 
 msgid ""
-"For BigQuery, Presto, Trino, Postgres, Oracle, Snowflake and Redshift, "
-"shows a button to compute cost before running a query."
+"For BigQuery, Presto, Trino, Postgres, Oracle, Snowflake, Redshift and "
+"ClickHouse, shows a button to compute cost before running a query."
 msgstr ""
 
 msgid ""
@@ -11371,6 +11450,13 @@ msgstr "Hōputu"
 
 msgid "Formula"
 msgstr "Tauira"
+
+#, python-format
+msgid "Formula is invalid: %s"
+msgstr ""
+
+msgid "Formula series name"
+msgstr ""
 
 msgid "Forward values"
 msgstr "Uara whakamua"
@@ -13672,6 +13758,9 @@ msgstr "Mahere i tētahi pou →"
 msgid "Map a different column instead →"
 msgstr "Mahere i tētahi atu pou →"
 
+msgid "Map shared X-axis to"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid "Map specific labels to colors. This automatically updates the JSON below."
@@ -13754,6 +13843,9 @@ msgstr ""
 "Ka tohu i ngā kauwhata i hangaia mā te kirimana matawhenua MCP kia mau "
 "tonu ai ngā tūmau manatoko a Explore."
 
+msgid "Marks scanned"
+msgstr ""
+
 msgid ""
 "Marks the column as a time column for time range filters and time grains."
 " If the column type in the database is not a date or timestamp, set a "
@@ -13796,6 +13888,11 @@ msgstr ""
 #, fuzzy
 msgid "Matrixify"
 msgstr "Matrixify"
+
+msgid ""
+"Matrixify is not available for charts that use two datasets. Turn off "
+"Matrixify or the second dataset."
+msgstr ""
 
 msgid "Max"
 msgstr "Rahi"
@@ -14546,6 +14643,9 @@ msgstr "Ingoa o te ripanga ka hangaia"
 
 msgid "Name of the column containing the id of the parent node"
 msgstr "Ingoa o te tīwae kei roto te id o te pona mātua"
+
+msgid "Name of the formula series. Defaults to the formula."
+msgstr ""
 
 msgid "Name of the id column"
 msgstr "Ingoa o te tīwae id"
@@ -16171,6 +16271,9 @@ msgid ""
 " are pruned"
 msgstr "Karekau e hāngai ngā kupuhipa!"
 
+msgid "Parts scanned"
+msgstr ""
+
 msgid "Password"
 msgstr "Whakapiri Kī Matawhā ki konei"
 
@@ -16938,14 +17041,52 @@ msgid "Query"
 msgstr "Pātai"
 
 #, python-format
+msgid "Query %s failed: %s"
+msgstr ""
+
+#, python-format
+msgid "Query %s must have exactly one metric to use a formula."
+msgstr ""
+
+#, python-format
+msgid "Query %s returned an unexpected number of results."
+msgstr ""
+
+#, python-format
+msgid "Query %s returned no data."
+msgstr ""
+
+#, python-format
 msgid "Query %s: %s"
 msgstr "Pātai %s: %s"
 
 msgid "Query A"
 msgstr "Pātai A"
 
+msgid ""
+"Query A and Query B share no time buckets, so the formula has no values. "
+"Buckets may start on different days (for example week start) or use "
+"different time zones."
+msgstr ""
+
+msgid ""
+"Query A reached its row limit, so the formula may be missing buckets. "
+"Raise the row limit of Query A."
+msgstr ""
+
+msgid "Query A returned more than one row for the same X-axis value."
+msgstr ""
+
 msgid "Query B"
 msgstr "Pātai B"
+
+msgid ""
+"Query B reached its row limit, so the formula may be missing buckets. "
+"Raise the row limit of Query B."
+msgstr ""
+
+msgid "Query B returned more than one row for the same X-axis value."
+msgstr ""
 
 msgid "Query History"
 msgstr "Hītori Pātai"
@@ -18272,6 +18413,9 @@ msgstr "Rārangi ia whārangi, 0 karekau he whārangitanga"
 msgid "Rows per page. Viewers can change it under the table."
 msgstr ""
 
+msgid "Rows scanned"
+msgstr ""
+
 msgid "Rows shown per parent"
 msgstr ""
 
@@ -18292,6 +18436,11 @@ msgstr "Ture kua tāpiritia"
 
 msgid "Run"
 msgstr "Whakahaere"
+
+msgid ""
+"Run Query B against a different dataset. When off, Query B uses the chart"
+" dataset."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, it, zh]
 #, fuzzy
@@ -18531,6 +18680,9 @@ msgstr "Kāore i taea te tiki i ngā tauira mō te rārangi raraunga."
 
 msgid "Samples for datasource could not be retrieved."
 msgstr "Kāore i taea te tiki i ngā tauira mō te puna raraunga."
+
+msgid "Samples show Dataset A only. This chart also queries Dataset B."
+msgstr ""
 
 msgid "Sankey Chart"
 msgstr "Kauwhata Sankey"
@@ -19034,6 +19186,12 @@ msgstr "Kore-tīpakohia te katoa"
 msgid "Select Database and Schema"
 msgstr "Tīpakohia pātengi raraunga"
 
+msgid "Select Dataset A"
+msgstr ""
+
+msgid "Select Dataset B"
+msgstr ""
+
 msgid "Select Delivery Method"
 msgstr "Tīpako Tikanga Tuku"
 
@@ -19092,6 +19250,9 @@ msgstr "Tīpakohia tētahi pātengi raraunga hei tukuake i te kōnae"
 
 msgid "Select a database to write a query"
 msgstr "Tīpakohia tētahi pātengi raraunga hei tuhi i tētahi pātai"
+
+msgid "Select a dataset"
+msgstr ""
 
 msgid "Select a delimiter for this data"
 msgstr "Tīpakohia tētahi tohutuhi mō ēnei raraunga"
@@ -19180,6 +19341,12 @@ msgstr "Tīpakohia ngā mea katoa"
 msgid ""
 "Select all tables in the loaded schemas that match your search, up to %s "
 "tables."
+msgstr ""
+
+msgid "Select an X-axis for Query A"
+msgstr ""
+
+msgid "Select an X-axis for Query B"
 msgstr ""
 
 msgid "Select an approved Teams channel"
@@ -19434,6 +19601,9 @@ msgstr "Tīpakohia ripanga, pato rānei hei rapu ripanga"
 
 msgid "Select the Annotation Layer you would like to use."
 msgstr "Tīpakohia te Papa Tohu e hiahia ana koe ki te whakamahi."
+
+msgid "Select the Dataset B column for the X-axis."
+msgstr ""
 
 msgid ""
 "Select the charts to which you want to apply cross-filters in this "
@@ -20195,6 +20365,9 @@ msgstr "Whakaatu urunga ia whārangi"
 #, fuzzy
 msgid "Show fewer"
 msgstr "Whakaatu iti iho"
+
+msgid "Show formula series"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, fr, it,
 # ja, pt, pt_BR, sl, zh]
@@ -21882,6 +22055,12 @@ msgstr ""
 msgid "The URL is missing the dataset_id or slice_id parameters."
 msgstr "Kei te ngaro i te URL ngā tawhā dataset_id, slice_id rānei."
 
+#, python-format
+msgid ""
+"The X-axis columns \"%s\" in Dataset A and \"%s\" in Dataset B have "
+"different data types, so their values cannot line up."
+msgstr ""
+
 msgid ""
 "The X-axis is a SQL expression, so time range filtering is not applied "
 "automatically. Without a time filter, queries may scan the entire table. "
@@ -21900,6 +22079,14 @@ msgid ""
 msgstr ""
 "Kāore te tukutuku-X i runga i te rārangi tātari, ā, ka aukati tēnei i te "
 "whakamahitanga i ngā"
+
+#, python-format
+msgid "The X-axis of Query A is temporal but \"%s\" in Dataset B is not."
+msgstr ""
+
+#, python-format
+msgid "The X-axis of Query B (\"%s\") is temporal but \"%s\" in Dataset A is not."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
@@ -22256,6 +22443,12 @@ msgstr "Kei te rere te tini rawa o ngā pātai i te pātengi raraunga i tēnei w
 msgid "The database is under an unusual load."
 msgstr "Kei raro i tētahi uta rerekē te pātengi raraunga."
 
+#, python-format
+msgid ""
+"The database of Dataset B does not support the time grain \"%s\". Pick a "
+"time grain that both datasets support."
+msgstr ""
+
 msgid ""
 "The database referenced in this query was not found. Please contact an "
 "administrator for further assistance or try again."
@@ -22501,6 +22694,11 @@ msgstr ""
 "tiakina. Hei whakauru i a rātou, tuwhera i ia mahere ki Explore, ka tiaki"
 " anō."
 
+msgid ""
+"The following charts were omitted because they query two datasets. Excel "
+"export currently includes Query A only."
+msgstr ""
+
 #, python-format
 msgid ""
 "The following entries in `series_columns` are missing in `columns`: "
@@ -22530,6 +22728,14 @@ msgstr ""
 #, fuzzy
 msgid "The font size of the point labels"
 msgstr "Mēnā ka whakaatu i te tohu"
+
+#, python-format
+msgid "The formula label \"%s\" is already used by a column of Query A."
+msgstr ""
+
+#, python-format
+msgid "The formula label \"%s\" matches a metric name. Choose another label."
+msgstr ""
 
 msgid "The function to use when aggregating points into groups"
 msgstr "Te taumahi hei whakamahi ina whakaarotau i ngā tohu ki ngā rōpū"
@@ -24241,6 +24447,11 @@ msgstr ""
 "ngā kaiwhakamahi kaha ka hiahia pea ki te huri i ētahi tawhā motuhake."
 
 msgid ""
+"This Mixed Chart needs results from both Query A and Query B. The second "
+"dataset result is missing."
+msgstr ""
+
+msgid ""
 "This Snowflake account is suspended due to a lack of payment method. "
 "Please contact your Snowflake account administrator."
 msgstr ""
@@ -24404,6 +24615,16 @@ msgstr ""
 msgid ""
 "This chart uses the Tree query mode, which is not enabled on this "
 "Superset instance."
+msgstr ""
+
+msgid ""
+"This chart uses two datasets and cannot be loaded as a single query. Open"
+" it in Explore or on a dashboard."
+msgstr ""
+
+msgid ""
+"This chart uses two datasets and cannot be served as a single result. "
+"Query A and Query B run against different datasets."
 msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
@@ -26054,6 +26275,12 @@ msgstr "Tukey"
 msgid "Turn off server pagination"
 msgstr "Whakaweto i te whārangi-hanga ā-tūmau"
 
+msgid "Turn off stacking on Query A and Query B to use a formula."
+msgstr ""
+
+msgid "Turn off the formula to stack series."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid "Turn off the logarithmic axis before stacking bars"
@@ -26730,6 +26957,11 @@ msgstr "Whakamahia te 0, waiho kau rānei kia whakaaetia ai tētahi wā hōtaka.
 msgid "Use :value for the filter bound."
 msgstr "Whakamahia te :value mō te rohe tātari."
 
+msgid ""
+"Use A and B for the metric of Query A and Query B. Allowed: numbers, + - "
+"* /, parentheses."
+msgstr ""
+
 msgid "Use Area Proportions"
 msgstr "Whakamahia Ōwehenga Horahanga"
 
@@ -26742,6 +26974,9 @@ msgid ""
 msgstr ""
 "Whakamahia te hātepe Handlebars hei hanga ngā tohutohu ritenga. Ko ngā "
 "taurangi wātea e ahu ana i tōu kōwhiringa ihirangi tohutohu i runga ake."
+
+msgid "Use a different dataset"
+msgstr ""
 
 msgid "Use a dynamic title"
 msgstr ""

@@ -18,6 +18,7 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Generator
 
 import pytest
@@ -27,6 +28,7 @@ from pytest_mock import MockerFixture
 from sqlalchemy.orm.session import Session
 
 from superset import db, security_manager
+from superset.commands.chart.exceptions import ChartInvalidError
 from superset.commands.chart.export import ExportChartsCommand
 from superset.commands.chart.importers.v1 import ImportChartsCommand
 from superset.commands.dashboard.export import ExportDashboardsCommand
@@ -37,6 +39,9 @@ from superset.commands.export.assets import ExportAssetsCommand
 from superset.commands.importers.v1.assets import ImportAssetsCommand
 from superset.connectors.sqla.models import Database, SqlaTable
 from superset.daos.dataset import DatasetDAO
+from superset.dashboards.excel_export.multi_dataset import (
+    two_dataset_portability_error,
+)
 from superset.models.dashboard import Dashboard
 from superset.models.slice import Slice
 from superset.subjects.models import Subject
@@ -133,6 +138,24 @@ def _next_request() -> None:
     Export runs in its own request in a deployment; expiring models that.
     """
     db.session.expire_all()
+
+
+@pytest.mark.usefixtures("permissive_security")
+def test_export_refuses_a_two_dataset_chart(
+    app_context: None,
+    chart_on_dataset: Slice,
+) -> None:
+    """V1 export cannot remap Dataset B, so a two-dataset chart must not leave."""
+    chart_on_dataset.params = json.dumps(
+        {"use_secondary_dataset": True, "datasource_b": "2__table"}
+    )
+    db.session.flush()
+
+    with pytest.raises(
+        ChartInvalidError,
+        match=re.escape(two_dataset_portability_error(chart_on_dataset.slice_name)),
+    ):
+        _export(chart_on_dataset)
 
 
 @pytest.mark.usefixtures("permissive_security")

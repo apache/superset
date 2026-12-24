@@ -770,3 +770,65 @@ test('keeps per-entry errors beside provider requests in a mixed response', () =
   expect(container.textContent).not.toContain('No provider query is available');
   expect(fetchMock.callHistory.calls()).toHaveLength(0);
 });
+
+test('shows Query A and Query B SQL for a two-dataset chart', async () => {
+  fetchMock.post(
+    chartDataEndpoint,
+    (callLog: { options?: { body?: unknown } }) => {
+      const body =
+        typeof callLog.options?.body === 'string'
+          ? JSON.parse(callLog.options.body)
+          : callLog.options?.body;
+      const target = body?.form_data?._mixed_target;
+      return {
+        result: [
+          {
+            query: target === 'B' ? 'SELECT b' : 'SELECT a',
+            language: 'sql',
+          },
+        ],
+      };
+    },
+    { name: chartDataEndpoint },
+  );
+  fetchMock.get('glob:*/api/v1/dataset/*', {
+    result: { database: { backend: 'sqlite' } },
+  });
+  fetchMock.post(
+    'glob:*/api/v1/sqllab/format_sql/*',
+    (callLog: { options?: { body?: unknown } }) => {
+      const body =
+        typeof callLog.options?.body === 'string'
+          ? JSON.parse(callLog.options.body)
+          : callLog.options?.body;
+      return { result: body?.sql ?? '' };
+    },
+  );
+
+  render(
+    <ViewQueryModal
+      latestQueryFormData={{
+        datasource: '1__table',
+        viz_type: 'mixed_timeseries',
+        use_secondary_dataset: true,
+        datasource_b: '2__table',
+      }}
+    />,
+    { useRedux: true },
+  );
+
+  await waitFor(
+    () => {
+      expect(screen.getAllByText('SELECT')).toHaveLength(2);
+      expect(screen.getByText('a')).toBeInTheDocument();
+      expect(screen.getByText('b')).toBeInTheDocument();
+    },
+    { timeout: 5000 },
+  );
+  expect(
+    screen.queryByText(
+      'This chart uses two datasets. This result includes Query A only; Query B and any formula series are omitted.',
+    ),
+  ).not.toBeInTheDocument();
+  expect(fetchMock.callHistory.calls(chartDataEndpoint)).toHaveLength(2);
+});

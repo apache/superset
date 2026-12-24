@@ -17,7 +17,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: PROJECT VERSION\n"
 "Report-Msgid-Bugs-To: EMAIL@ADDRESS\n"
-"POT-Creation-Date: 2026-12-23 03:09+0000\n"
+"POT-Creation-Date: 2026-12-23 21:07+0000\n"
 "PO-Revision-Date: 2026-03-31 02:00-0700\n"
 "Last-Translator: Maazin Ahamed\n"
 "Language: ta\n"
@@ -1681,6 +1681,23 @@ msgstr ""
 "மதிப்பில் மாற்றம் மதிப்பிடப்படும். இவ்விரண்டும் இல்லாத மதிப்புகளைக் கொண்ட"
 " வடிகட்டிகள் தொடர்ந்து பிரதிபலிக்கப்படும்."
 
+msgid "A formula cannot be used with contribution mode."
+msgstr ""
+
+msgid "A formula cannot be used with dimensions (group by)."
+msgstr ""
+
+msgid ""
+"A formula cannot be used with stacked series. Turn off stacking or the "
+"formula, then click Update chart."
+msgstr ""
+
+msgid "A formula cannot be used with time comparison."
+msgstr ""
+
+msgid "A formula needs exactly one metric in Query A and Query B."
+msgstr ""
+
 msgid ""
 "A full URL pointing to the location of the built plugin (could be hosted "
 "on a CDN for example)"
@@ -2234,6 +2251,11 @@ msgstr "புதிய தாவலைச் சேர்"
 
 msgid "Add a new tab to create SQL Query"
 msgstr "SQL வினவலை உருவாக்க ஒரு புதிய தாவலைச் சேர்க்கவும்"
+
+msgid ""
+"Add a series computed from Query A and Query B, for example A - B. Needs "
+"a second dataset."
+msgstr ""
 
 msgid "Add alert"
 msgstr "எச்சரிக்கையைச் சேர்"
@@ -4072,6 +4094,12 @@ msgstr ""
 msgid "Bar orientation"
 msgstr "பார் திசையமைப்பு (Bar orientation)"
 
+msgid ""
+"Bar series on a numeric x-axis use a categorical axis by default, so bars"
+" do not overflow and tick labels line up with the data. Enable to use a "
+"continuous numeric axis that preserves spacing for missing values."
+msgstr ""
+
 msgid "Base"
 msgstr "அடிமானம் (Base)"
 
@@ -5006,6 +5034,13 @@ msgstr ""
 "பயன்படுத்தப்படுகிறது: %(names)s."
 
 #, python-format
+msgid ""
+"Chart \"%(name)s\" uses two datasets and cannot be exported or imported "
+"yet. Dataset B is stored as a numeric id and would not remap on another "
+"instance."
+msgstr ""
+
+#, python-format
 msgid "Chart \"%s\" (%s)"
 msgstr ""
 
@@ -5200,6 +5235,11 @@ msgstr ""
 
 msgid "Charts per row"
 msgstr "ஒரு வரிசைக்கு எத்தனை சார்ட்டுகள்"
+
+msgid ""
+"Charts that use two datasets cannot be exported or imported yet. Dataset "
+"B is stored as a numeric id and would not remap on another instance."
+msgstr ""
 
 msgid "Check for sorting ascending"
 msgstr "ஏறுவரிசையில் வரிசைப்படுத்தச் சரிபார்க்கவும்"
@@ -5866,6 +5906,10 @@ msgstr ""
 "முடிவுகளில் இல்லை."
 
 #, python-format
+msgid "Column \"%s\" was not found in Dataset B."
+msgstr ""
+
+#, python-format
 msgid ""
 "Column %(column)s: invalid python_date_format for this database. Use an "
 "ISO 8601 format such as %%Y-%%m-%%d or an epoch format"
@@ -5913,6 +5957,12 @@ msgstr "நெடுவரிசைப் பெயர்"
 #, python-format
 msgid "Column name [%s] is duplicated"
 msgstr "[%s] என்ற நெடுவரிசைப் பெயர் மீண்டும் வந்துள்ளது"
+
+msgid ""
+"Column of the Query B dataset aligned with the shared X-axis. A temporal "
+"X-axis lists Dataset B time columns; a categorical one lists columns of "
+"the same type, same name first."
+msgstr ""
 
 msgid ""
 "Column or metric used to order the X-axis categories. Pick a dedicated "
@@ -6358,6 +6408,9 @@ msgstr "தொடரவும்"
 msgid "Continuous"
 msgstr "தொடர்ச்சியான (Continuous)"
 
+msgid "Continuous numeric axis"
+msgstr ""
+
 msgid "Contours"
 msgstr "வரையறைகள் (Contours)"
 
@@ -6522,6 +6575,9 @@ msgstr ""
 "தடுக்கப்படுகிறது (CORS); அதற்குப் பதிலாக அதன் உள்ளடக்கத்தை கைமுறையாக "
 "நகலெடுத்து ஒட்டவும்."
 
+msgid "Could not check the Query B dataset."
+msgstr ""
+
 msgid "Could not check what uses these columns."
 msgstr ""
 
@@ -6603,6 +6659,12 @@ msgid ""
 msgstr ""
 "இந்த உள்ளமைவுக்கான மெட்டாடேட்டாவை ஏற்ற முடியவில்லை; இயல்புநிலை படிவம் "
 "காட்டப்படுகிறது. விவரங்களுக்கு சேவையக பதிவுகளைப் பார்க்கவும்."
+
+msgid "Could not load the metadata of Dataset A."
+msgstr ""
+
+msgid "Could not load the metadata of Dataset B."
+msgstr ""
 
 #, python-format
 msgid "Could not load the stored secrets: %s"
@@ -7508,6 +7570,12 @@ msgstr ""
 msgid "Dataset %(table)s already exists"
 msgstr "%(table)s என்ற தரவுத்தொகுப்பு ஏற்கனவே உள்ளது"
 
+#, python-format
+msgid ""
+"Dataset B already has a column named \"%s\", which is the X-axis label of"
+" Query A. Rename the column or pick a different X-axis."
+msgstr ""
+
 msgid "Dataset Name"
 msgstr "தரவுத்தொகுப்பு பெயர்"
 
@@ -7553,6 +7621,9 @@ msgstr "தரவுத்தொகுப்பைப் புதுப்ப�
 
 msgid "Dataset does not exist"
 msgstr "தரவுத்தொகுப்பு இல்லை"
+
+msgid "Dataset for Query B"
+msgstr ""
 
 msgid "Dataset is required"
 msgstr "தரவுத்தொகுப்பு தேவை"
@@ -7600,6 +7671,11 @@ msgstr "தரவுத்தொகுப்பின் பெயர் '%s' �
 #, python-format
 msgid "Dataset schema is invalid, caused by: %(error)s"
 msgstr "தரவுத்தொகுப்பு ஸ்கீமா செல்லாது, காரணம்: %(error)s"
+
+msgid ""
+"Dataset that Query B metrics, dimensions and filters are based on. The "
+"chart dataset is used for Query A."
+msgstr ""
 
 msgid "Dataset time range limits could not be saved."
 msgstr ""
@@ -7663,9 +7739,6 @@ msgstr "தரவு மூலம் (Datasource)"
 
 msgid "Date Time Format"
 msgstr "தேதி நேர வடிவம்"
-
-msgid "Date arithmetic out of range"
-msgstr ""
 
 #, python-format
 msgid "Date arithmetic out of range: %(phrase)s"
@@ -10119,6 +10192,12 @@ msgstr ""
 "'%(extension_id)s' நீட்சி அதன் %(quota)d பைட்டுகள் நிலையான சேமிப்பக "
 "ஒதுக்கீட்டை மீறியுள்ளது."
 
+#, python-format
+msgid ""
+"Extension '%(extension_id)s' has reached the limit of %(limit)d shared "
+"keys created over the REST API. Remove a key or wait for one to expire."
+msgstr ""
+
 msgid "Extensions"
 msgstr "நீட்டிப்புகள் (Extensions)"
 
@@ -10849,8 +10928,8 @@ msgid "Font size for the smallest value in the list"
 msgstr "பட்டியலில் உள்ள மிகச்சிறிய மதிப்பிற்கான எழுத்து அளவு"
 
 msgid ""
-"For BigQuery, Presto, Trino, Postgres, Oracle, Snowflake and Redshift, "
-"shows a button to compute cost before running a query."
+"For BigQuery, Presto, Trino, Postgres, Oracle, Snowflake, Redshift and "
+"ClickHouse, shows a button to compute cost before running a query."
 msgstr ""
 
 msgid ""
@@ -11020,6 +11099,13 @@ msgstr "வடிவமைத்தல்"
 
 msgid "Formula"
 msgstr "சூத்திரம் (Formula)"
+
+#, python-format
+msgid "Formula is invalid: %s"
+msgstr ""
+
+msgid "Formula series name"
+msgstr ""
 
 msgid "Forward values"
 msgstr "மதிப்புகளை முன்னோக்கி அனுப்பு"
@@ -13209,6 +13295,9 @@ msgstr "ஒரு நெடுவரிசையை வரைபடமாக்�
 msgid "Map a different column instead →"
 msgstr "அதற்குப் பதிலாக வேறு நெடுவரிசையை வரைபடமாக்கு →"
 
+msgid "Map shared X-axis to"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid "Map specific labels to colors. This automatically updates the JSON below."
@@ -13296,6 +13385,9 @@ msgstr ""
 "அவற்றின் சரிபார்ப்புப் பாதுகாப்புகளைத் தக்கவைத்துக்கொள்ளும் வகையில் "
 "குறிக்கிறது."
 
+msgid "Marks scanned"
+msgstr ""
+
 msgid ""
 "Marks the column as a time column for time range filters and time grains."
 " If the column type in the database is not a date or timestamp, set a "
@@ -13334,6 +13426,11 @@ msgstr ""
 
 msgid "Matrixify"
 msgstr "மேட்ரிசிஃபை (Matrixify)"
+
+msgid ""
+"Matrixify is not available for charts that use two datasets. Turn off "
+"Matrixify or the second dataset."
+msgstr ""
 
 msgid "Max"
 msgstr "அதிகபட்சம்"
@@ -14058,6 +14155,9 @@ msgstr "உருவாக்கப்பட வேண்டிய அட்ட�
 
 msgid "Name of the column containing the id of the parent node"
 msgstr "பெற்றோர் நோட் (parent node) ஐடியைக் கொண்ட நெடுவரிசையின் பெயர்"
+
+msgid "Name of the formula series. Defaults to the formula."
+msgstr ""
 
 msgid "Name of the id column"
 msgstr "ஐடி நெடுவரிசையின் பெயர்"
@@ -15610,6 +15710,9 @@ msgid ""
 " are pruned"
 msgstr "சிறிய பகுதிகள் நீக்கப்படுகின்றன."
 
+msgid "Parts scanned"
+msgstr ""
+
 msgid "Password"
 msgstr "கடவுச்சொல்"
 
@@ -16343,14 +16446,52 @@ msgid "Query"
 msgstr "வினவல் (Query)"
 
 #, python-format
+msgid "Query %s failed: %s"
+msgstr ""
+
+#, python-format
+msgid "Query %s must have exactly one metric to use a formula."
+msgstr ""
+
+#, python-format
+msgid "Query %s returned an unexpected number of results."
+msgstr ""
+
+#, python-format
+msgid "Query %s returned no data."
+msgstr ""
+
+#, python-format
 msgid "Query %s: %s"
 msgstr "வினவல் %s: %s"
 
 msgid "Query A"
 msgstr "வினவல் A"
 
+msgid ""
+"Query A and Query B share no time buckets, so the formula has no values. "
+"Buckets may start on different days (for example week start) or use "
+"different time zones."
+msgstr ""
+
+msgid ""
+"Query A reached its row limit, so the formula may be missing buckets. "
+"Raise the row limit of Query A."
+msgstr ""
+
+msgid "Query A returned more than one row for the same X-axis value."
+msgstr ""
+
 msgid "Query B"
 msgstr "வினவல் B"
+
+msgid ""
+"Query B reached its row limit, so the formula may be missing buckets. "
+"Raise the row limit of Query B."
+msgstr ""
+
+msgid "Query B returned more than one row for the same X-axis value."
+msgstr ""
 
 msgid "Query History"
 msgstr "வினவல் வரலாறு"
@@ -17608,6 +17749,9 @@ msgstr "ஒரு பக்கத்திற்கான வரிசைகள�
 msgid "Rows per page. Viewers can change it under the table."
 msgstr ""
 
+msgid "Rows scanned"
+msgstr ""
+
 msgid "Rows shown per parent"
 msgstr ""
 
@@ -17628,6 +17772,11 @@ msgstr "விதி சேர்க்கப்பட்டது"
 
 msgid "Run"
 msgstr "இயக்கு (Run)"
+
+msgid ""
+"Run Query B against a different dataset. When off, Query B uses the chart"
+" dataset."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, it, zh]
 #, fuzzy
@@ -17864,6 +18013,9 @@ msgstr "தரவுத்தொகுப்பிற்கான மாதி�
 
 msgid "Samples for datasource could not be retrieved."
 msgstr "தரவு மூலத்திற்கான மாதிரிகளைப் பெற முடியவில்லை."
+
+msgid "Samples show Dataset A only. This chart also queries Dataset B."
+msgstr ""
 
 msgid "Sankey Chart"
 msgstr "சாங்கி சார்ட் (Sankey Chart)"
@@ -18356,6 +18508,12 @@ msgstr "அனைத்தையும் தேர்ந்தெடு"
 msgid "Select Database and Schema"
 msgstr "தரவுத்தளம் மற்றும் ஸ்கீமாவைத் தேர்ந்தெடு"
 
+msgid "Select Dataset A"
+msgstr ""
+
+msgid "Select Dataset B"
+msgstr ""
+
 msgid "Select Delivery Method"
 msgstr "விநியோக முறையைத் தேர்ந்தெடு"
 
@@ -18414,6 +18572,9 @@ msgstr "கோப்பைப் பதிவேற்ற ஒரு தரவு
 
 msgid "Select a database to write a query"
 msgstr "வினவல் எழுத ஒரு தரவுத்தளத்தைத் தேர்ந்தெடு"
+
+msgid "Select a dataset"
+msgstr ""
 
 msgid "Select a delimiter for this data"
 msgstr "இந்த தரவுக்கான பிரிப்பானைத் (delimiter) தேர்ந்தெடு"
@@ -18495,6 +18656,12 @@ msgstr "அனைத்து உருப்படிகளையும் த�
 msgid ""
 "Select all tables in the loaded schemas that match your search, up to %s "
 "tables."
+msgstr ""
+
+msgid "Select an X-axis for Query A"
+msgstr ""
+
+msgid "Select an X-axis for Query B"
 msgstr ""
 
 msgid "Select an approved Teams channel"
@@ -18719,6 +18886,9 @@ msgid "Select the Annotation Layer you would like to use."
 msgstr ""
 "நீங்கள் பயன்படுத்த விரும்பும் குறிப்பு லேயரைத் (Annotation Layer) "
 "தேர்ந்தெடுக்கவும்."
+
+msgid "Select the Dataset B column for the X-axis."
+msgstr ""
 
 msgid ""
 "Select the charts to which you want to apply cross-filters in this "
@@ -19414,6 +19584,9 @@ msgstr "ஒரு பக்கத்திற்கான உள்ளீடு�
 #, fuzzy
 msgid "Show fewer"
 msgstr "குறைவாகக் காட்டு"
+
+msgid "Show formula series"
+msgstr ""
 
 #, fuzzy
 msgid "Show full range for time shift"
@@ -21017,6 +21190,12 @@ msgstr ""
 msgid "The URL is missing the dataset_id or slice_id parameters."
 msgstr "URL இல் dataset_id அல்லது slice_id அளவுருக்கள் இல்லை."
 
+#, python-format
+msgid ""
+"The X-axis columns \"%s\" in Dataset A and \"%s\" in Dataset B have "
+"different data types, so their values cannot line up."
+msgstr ""
+
 msgid ""
 "The X-axis is a SQL expression, so time range filtering is not applied "
 "automatically. Without a time filter, queries may scan the entire table. "
@@ -21034,6 +21213,14 @@ msgid ""
 msgstr ""
 "X-அச்சு வடிகட்டி பட்டியலில் இல்லை. நேர வரம்பு வடிகட்டிகளில் பயன்படுத்த "
 "அதைச் சேர்க்க விரும்புகிறீர்களா?"
+
+#, python-format
+msgid "The X-axis of Query A is temporal but \"%s\" in Dataset B is not."
+msgstr ""
+
+#, python-format
+msgid "The X-axis of Query B (\"%s\") is temporal but \"%s\" in Dataset A is not."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
@@ -21382,6 +21569,12 @@ msgstr "தரவுத்தளம் தற்போது அதிகமா�
 msgid "The database is under an unusual load."
 msgstr "தரவுத்தளம் வழக்கத்திற்கு மாறான சுமையில் உள்ளது."
 
+#, python-format
+msgid ""
+"The database of Dataset B does not support the time grain \"%s\". Pick a "
+"time grain that both datasets support."
+msgstr ""
+
 msgid ""
 "The database referenced in this query was not found. Please contact an "
 "administrator for further assistance or try again."
@@ -21612,6 +21805,11 @@ msgstr ""
 " தவிர்க்கப்பட்டன. அவற்றைச் சேர்க்க, ஒவ்வொரு விளக்கப்படத்தையும் Explore "
 "இல் திறந்து மீண்டும் சேமிக்கவும்."
 
+msgid ""
+"The following charts were omitted because they query two datasets. Excel "
+"export currently includes Query A only."
+msgstr ""
+
 #, python-format
 msgid ""
 "The following entries in `series_columns` are missing in `columns`: "
@@ -21640,6 +21838,14 @@ msgstr ""
 
 msgid "The font size of the point labels"
 msgstr "புள்ளி லேபிள்களின் எழுத்துரு அளவு"
+
+#, python-format
+msgid "The formula label \"%s\" is already used by a column of Query A."
+msgstr ""
+
+#, python-format
+msgid "The formula label \"%s\" matches a metric name. Choose another label."
+msgstr ""
 
 msgid "The function to use when aggregating points into groups"
 msgstr "புள்ளிகளை குழுக்களாகத் திரட்டும்போது பயன்படுத்த வேண்டிய செயல்பாடு"
@@ -23246,6 +23452,11 @@ msgid ""
 msgstr "இந்த JSON பொருள் தானாகவே உருவாக்கப்படுகிறது."
 
 msgid ""
+"This Mixed Chart needs results from both Query A and Query B. The second "
+"dataset result is missing."
+msgstr ""
+
+msgid ""
 "This Snowflake account is suspended due to a lack of payment method. "
 "Please contact your Snowflake account administrator."
 msgstr ""
@@ -23403,6 +23614,16 @@ msgstr ""
 msgid ""
 "This chart uses the Tree query mode, which is not enabled on this "
 "Superset instance."
+msgstr ""
+
+msgid ""
+"This chart uses two datasets and cannot be loaded as a single query. Open"
+" it in Explore or on a dashboard."
+msgstr ""
+
+msgid ""
+"This chart uses two datasets and cannot be served as a single result. "
+"Query A and Query B run against different datasets."
 msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
@@ -24985,6 +25206,12 @@ msgstr "Tukey"
 msgid "Turn off server pagination"
 msgstr "சேவையகப் பக்கப்பிரிப்பை அணைக்கவும்"
 
+msgid "Turn off stacking on Query A and Query B to use a formula."
+msgstr ""
+
+msgid "Turn off the formula to stack series."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid "Turn off the logarithmic axis before stacking bars"
@@ -25624,6 +25851,11 @@ msgstr "எந்த அட்டவணையையும் அனுமதி�
 msgid "Use :value for the filter bound."
 msgstr "வடிகட்டி எல்லைக்கு :value ஐப் பயன்படுத்தவும்."
 
+msgid ""
+"Use A and B for the metric of Query A and Query B. Allowed: numbers, + - "
+"* /, parentheses."
+msgstr ""
+
 msgid "Use Area Proportions"
 msgstr "பரப்பளவு விகிதாச்சாரத்தைப் பயன்படுத்தவும்"
 
@@ -25631,6 +25863,9 @@ msgid ""
 "Use Handlebars syntax to create custom tooltips. Available variables are "
 "based on your tooltip contents selection above."
 msgstr "தனிப்பயன் டூல்டிப்புகளை உருவாக்க Handlebars தொடரியல் பயன்படுத்தவும்."
+
+msgid "Use a different dataset"
+msgstr ""
 
 msgid "Use a dynamic title"
 msgstr ""

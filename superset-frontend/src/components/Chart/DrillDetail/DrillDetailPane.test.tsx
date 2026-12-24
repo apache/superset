@@ -583,6 +583,19 @@ test.each([
   },
 );
 
+test('drill detail refuses a two-dataset chart instead of sampling Dataset A', async () => {
+  await waitForRender({
+    formData: {
+      ...(chart.form_data as QueryFormData),
+      use_secondary_dataset: true,
+      datasource_b: '2__table',
+    },
+  });
+  expect(await screen.findByRole('alert')).toHaveTextContent(
+    'This chart uses two datasets and cannot be served as a single result',
+  );
+});
+
 test('drill detail renders a readable Hive strict-mode error', async () => {
   jest
     .spyOn(SupersetClient, 'post')

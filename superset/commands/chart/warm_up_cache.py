@@ -27,6 +27,7 @@ from superset.commands.chart.exceptions import (
     WarmUpCacheChartNotFoundError,
 )
 from superset.common.db_query_status import QueryStatus
+from superset.dashboards.excel_export.multi_dataset import chart_single_result_error
 from superset.exceptions import SupersetSecurityException
 from superset.extensions import db, feature_flag_manager, security_manager
 from superset.models.slice import Slice
@@ -105,6 +106,9 @@ class ChartWarmUpCacheCommand(BaseCommand):
         # Apply the dashboard's filter clauses and its Time Range, Time Grain and
         # Time Column defaults before the factory derives each query's bounds
         # and time column, as the dashboard sends them.
+        if error := chart_single_result_error(chart):
+            raise ChartInvalidError(error)
+
         query_context = chart.get_query_context(
             dashboard_overrides={**dashboard_overrides, **time_extras},
             dashboard_filters=dashboard_filters,

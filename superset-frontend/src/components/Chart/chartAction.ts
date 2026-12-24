@@ -21,6 +21,7 @@ import { nanoid } from 'nanoid';
 import {
   ErrorTypeEnum,
   FeatureFlag,
+  ensureIsArray,
   isDefined,
   SupersetClient,
   isFeatureEnabled,
@@ -35,7 +36,7 @@ import {
   stringifyWithBigInt,
 } from '@superset-ui/core';
 import { t } from '@apache-superset/core/translation';
-import type { ControlStateMapping } from '@superset-ui/chart-controls';
+import type { ControlStateMapping, Dataset } from '@superset-ui/chart-controls';
 import { getControlsState } from 'src/explore/store';
 import {
   getAnnotationJsonUrl,
@@ -74,6 +75,18 @@ import {
   chartSignature,
   checkChartRanges,
 } from 'src/dashboard/actions/timeRangeLimits';
+import {
+  getTwoDatasetSingleResultError,
+  incompleteSecondaryDatasetError,
+  isIncompleteSecondaryDataset,
+  isMultiDatasetMode,
+  MultiDatasetValidationError,
+  needsMultiDatasetFanOut,
+  prepareMultiDatasetRequests,
+  requestMultiDatasetChartData,
+  splitFormDataForQueryContexts,
+  type MultiDatasetRequests,
+} from './multiDatasetChartRequest';
 
 // Types for the Redux state
 export interface ChartsState {
@@ -110,6 +123,8 @@ export interface RootState {
     chartStates?: Record<string, { state?: JsonObject }>;
   };
   dataMask: DataMaskState;
+  // Dataset metadata keyed by datasource uid, present in dashboards.
+  datasources?: { [uid: string]: unknown };
   sliceEntities?: { slices?: Record<string, { viz_type?: string }> };
   timeRangeLimits?: TimeRangeLimitsState;
   user?: { userId?: number };
@@ -119,6 +134,28 @@ export interface RootState {
     common?: { conf: { DEFAULT_VIZ_TYPE?: string } };
     [key: string]: unknown;
   };
+}
+
+/**
+ * Returns Dataset A's metadata for a chart: the dataset open in Explore when
+ * it is the chart's datasource, otherwise the dashboard's copy. Undefined
+ * when neither is loaded.
+ */
+function getPrimaryDatasetMetadata(
+  state: RootState,
+  formData: QueryFormData | LatestQueryFormData,
+): Pick<Dataset, 'columns'> | undefined {
+  const uid = formData.datasource;
+  const exploreDataset = state.explore?.datasource as
+    | (Partial<Dataset> & { type: string })
+    | undefined;
+  if (!uid) return undefined;
+  const candidate = (
+    exploreDataset?.uid === uid ? exploreDataset : state.datasources?.[uid]
+  ) as Partial<Dataset> | undefined;
+  return Array.isArray(candidate?.columns)
+    ? (candidate as Pick<Dataset, 'columns'>)
+    : undefined;
 }
 
 // Action types
@@ -149,6 +186,9 @@ export interface ChartUpdateStartedAction {
   // Client-generated id sent with the chart-data request, so the query can be
   // cancelled server-side (not just aborted client-side) while it is running.
   latestQueryId?: string;
+  // Query B of a multi-dataset chart runs as its own request and needs its own
+  // cancel handle; the backend keeps one in-flight query per client id.
+  latestSecondaryQueryId?: string;
 }
 
 export interface ChartUpdateSucceededAction {
@@ -319,6 +359,8 @@ export interface GetChartDataRequestParams {
   // Client-generated id for this query, echoed into the chart-data payload as
   // `client_id` so the backend can register the query and later cancel it.
   clientId?: string;
+  // Distinct cancel id for Query B when a multi-dataset chart fans out.
+  secondaryClientId?: string;
   // Opt into asynchronous execution. Only set by callers that handle an HTTP 202
   // task response (via requestChartDataResolved / handleChartDataResponse);
   // direct consumers that read `response.json.result` must leave this false so
@@ -329,6 +371,12 @@ export interface GetChartDataRequestParams {
   // event log can tell it apart from an independent cache hit. Not part of the
   // query.
   asyncReadBack?: boolean;
+  // Dataset A's metadata when the caller already has it (Explore / dashboard
+  // store). Used by the multi-dataset fan-out to skip a metadata round-trip.
+  datasetA?: Pick<Dataset, 'columns'> | null;
+  // Pre-validated multi-dataset split from the caller (Explore validates early
+  // so triggerQuery ordering stays correct on planner errors).
+  preparedMultiDatasetRequests?: MultiDatasetRequests;
 }
 
 // runAnnotationQuery params interface
@@ -364,6 +412,7 @@ export function chartUpdateStarted(
   latestQueryFormData: QueryFormData | LatestQueryFormData,
   key: string | number,
   latestQueryId?: string,
+  latestSecondaryQueryId?: string,
 ): ChartUpdateStartedAction {
   return {
     type: CHART_UPDATE_STARTED,
@@ -371,6 +420,7 @@ export function chartUpdateStarted(
     latestQueryFormData,
     key,
     latestQueryId,
+    latestSecondaryQueryId,
   };
 }
 
@@ -542,9 +592,64 @@ export async function getChartDataRequest({
   requestParams = {},
   ownState = {},
   clientId,
+  secondaryClientId,
   enableAsyncMode = false,
   asyncReadBack = false,
 }: GetChartDataRequestParams): Promise<ChartDataRequestResponse> {
+  const queryFormData = formData as QueryFormData;
+  if (isIncompleteSecondaryDataset(queryFormData)) {
+    throw incompleteSecondaryDatasetError();
+  }
+  if (needsMultiDatasetFanOut(queryFormData)) {
+    if (resultFormat !== 'json') {
+      throw new Error(
+        getTwoDatasetSingleResultError(queryFormData) ??
+          t(
+            'This chart uses two datasets and cannot be served as a single result. Query A and Query B run against different datasets.',
+          ),
+      );
+    }
+    const [requestA, requestB] = splitFormDataForQueryContexts(queryFormData);
+    const [responseA, responseB] = await Promise.all([
+      getChartDataRequest({
+        formData: requestA,
+        setDataMask,
+        resultFormat,
+        resultType,
+        force,
+        queryForceNonces,
+        requestParams,
+        ownState,
+        clientId,
+        enableAsyncMode: false,
+        asyncReadBack,
+      }),
+      getChartDataRequest({
+        formData: requestB,
+        setDataMask: undefined,
+        resultFormat,
+        resultType,
+        force,
+        queryForceNonces,
+        requestParams,
+        ownState,
+        clientId: secondaryClientId ?? clientId,
+        enableAsyncMode: false,
+        asyncReadBack,
+      }),
+    ]);
+    return {
+      response: responseA.response,
+      json: {
+        ...responseA.json,
+        result: [
+          ...ensureIsArray(responseA.json?.result),
+          ...ensureIsArray(responseB.json?.result),
+        ],
+      },
+    };
+  }
+
   // Keep the async-mode inputs out of the request options: they resolve the
   // `async_mode` payload flag, they are not `SupersetClient.post` settings.
   const { async_mode_override: asyncModeOverride, ...postParams } =
@@ -608,6 +713,14 @@ export function runAnnotationQuery({
     };
 
     if (!annotation.sourceType) {
+      return Promise.resolve();
+    }
+
+    const twoDatasetError = getTwoDatasetSingleResultError(fd as QueryFormData);
+    if (twoDatasetError) {
+      dispatch(
+        annotationQueryFailed(annotation, { error: twoDatasetError }, sliceKey),
+      );
       return Promise.resolve();
     }
 
@@ -793,6 +906,44 @@ export async function requestChartDataResolved(
   params: Omit<GetChartDataRequestParams, 'enableAsyncMode' | 'asyncReadBack'>,
   signal?: AbortSignal,
 ): Promise<QueryData[]> {
+  // Multi-dataset Mixed Timeseries: fan out here (the shared chart-data
+  // helper) so every caller gets the Dataset B split, not only Explore.
+  // Target-stamped halves fall through to the single-request path below.
+  // An enabled switch with no Dataset B is refused here so Query B cannot
+  // run against Dataset A.
+  if (isIncompleteSecondaryDataset(params.formData as QueryFormData)) {
+    throw incompleteSecondaryDatasetError();
+  }
+  if (needsMultiDatasetFanOut(params.formData as QueryFormData)) {
+    const { datasetA, preparedMultiDatasetRequests, setDataMask, ...rest } =
+      params;
+    return requestMultiDatasetChartData({
+      formData: params.formData as QueryFormData,
+      datasetA,
+      preparedRequests: preparedMultiDatasetRequests,
+      signal,
+      requestOne: (formData, pairSignal) => {
+        const isQueryB =
+          (formData as Record<string, unknown>)._mixed_target === 'B';
+        return requestChartDataResolved(
+          {
+            ...rest,
+            // Query B must not inherit Query A's setDataMask hook.
+            setDataMask: isQueryB ? undefined : setDataMask,
+            // Each half needs its own client id: the backend keeps one cancel
+            // handle per id, so sharing A's id would leave B running after Stop.
+            clientId: isQueryB
+              ? (rest.secondaryClientId ??
+                (rest.clientId ? nanoid(11) : undefined))
+              : rest.clientId,
+            formData,
+          },
+          pairSignal,
+        );
+      },
+    });
+  }
+
   // The synchronous read-back of a forced refresh stamps each query with its
   // task id (from the 202, index-aligned to queries) as the forced-refresh nonce.
   const reissueSynchronously = async (
@@ -843,6 +994,11 @@ export function exploreJSON(
         getState().charts?.[key]?.queryController?.abort();
       }
       const message = t("You don't have access to this chart.");
+      // Clear triggerQuery before the failure status: Chart re-runs while
+      // triggerQuery stays true, and TRIGGER_QUERY(false) also sets loading.
+      if (key != null) {
+        dispatch(triggerQuery(false, key));
+      }
       dispatch(
         chartUpdateFailed(
           [
@@ -900,14 +1056,21 @@ export function exploreJSON(
     // cancel a running query; Explore keeps the id on every engine. The backend
     // scopes each id to a user id, so a dashboard viewer without
     // one (a guest or anonymous user) has nothing to stop and sends no id.
+    // Query B of a two-dataset chart uses a second id so Stop and leave can
+    // cancel both database queries.
     const clientId =
       dashboardId && !state.user?.userId ? undefined : nanoid(11);
+    const secondaryClientId =
+      clientId && needsMultiDatasetFanOut(formData as QueryFormData)
+        ? nanoid(11)
+        : undefined;
     dispatch(
       chartUpdateStarted(
         controller,
         formData,
         key as string | number,
         clientId,
+        secondaryClientId,
       ),
     );
     /**
@@ -919,7 +1082,84 @@ export function exploreJSON(
       setTimeout(() => prevController.abort(), 0);
     }
 
-    const chartDataRequestCaught = requestChartDataResolved(
+    // Validate multi-dataset config before the shared request helper fans out.
+    // Failures must clear triggerQuery before chartUpdateFailed: TRIGGER_QUERY
+    // (false) also sets loading, and the failure action must win. Doing this
+    // after Promise.all raced those two and froze Explore on planner errors.
+    const primaryDataset = getPrimaryDatasetMetadata(state, formData);
+    let preparedMultiDatasetRequests:
+      | Awaited<ReturnType<typeof prepareMultiDatasetRequests>>
+      | undefined;
+    if (isIncompleteSecondaryDataset(formData as QueryFormData)) {
+      const message = t('Select Dataset B');
+      if (key != null) {
+        dispatch(triggerQuery(false, key));
+      }
+      dispatch(
+        chartUpdateFailed(
+          [
+            {
+              error: message,
+              errors: [
+                {
+                  error_type: ErrorTypeEnum.GENERIC_COMMAND_ERROR,
+                  message,
+                  level: 'error',
+                  extra: {},
+                },
+              ],
+            },
+          ],
+          key as string | number,
+        ),
+      );
+      return [];
+    }
+    if (needsMultiDatasetFanOut(formData as QueryFormData)) {
+      try {
+        preparedMultiDatasetRequests = await prepareMultiDatasetRequests(
+          formData as QueryFormData,
+          primaryDataset,
+        );
+      } catch (error) {
+        const isStale =
+          controller.signal.aborted ||
+          (key != null &&
+            getState().charts?.[key]?.queryController !== controller);
+        if (isStale) return [];
+        const messages =
+          error instanceof MultiDatasetValidationError
+            ? error.errors
+            : [t('Could not check the Query B dataset.')];
+        const message = messages.join(' ');
+        if (key != null) {
+          dispatch(triggerQuery(false, key));
+        }
+        dispatch(
+          chartUpdateFailed(
+            [
+              {
+                error: message,
+                errors: [
+                  {
+                    error_type: ErrorTypeEnum.GENERIC_COMMAND_ERROR,
+                    message,
+                    level: 'error',
+                    extra: {},
+                  },
+                ],
+              },
+            ],
+            key as string | number,
+          ),
+        );
+        return [];
+      }
+    }
+
+    // Fan-out for multi-dataset Mixed Timeseries lives in
+    // requestChartDataResolved so every chart-data caller gets the same split.
+    const chartDataRequest = requestChartDataResolved(
       {
         setDataMask,
         formData,
@@ -929,9 +1169,20 @@ export function exploreJSON(
         requestParams,
         ownState,
         clientId,
+        secondaryClientId,
+        datasetA: primaryDataset,
+        preparedMultiDatasetRequests,
       },
       controller.signal,
-    )
+    );
+
+    const secondaryDatasource = (
+      formData as QueryFormData & { datasource_b?: string }
+    ).datasource_b;
+    const useSecondaryDatasource = isMultiDatasetMode(
+      formData as QueryFormData,
+    );
+    const chartDataRequestCaught = chartDataRequest
       .then(queriesResponse => {
         // Drop stale responses: if this request was aborted (Stop, or a newer
         // query that aborted ours), or a newer query has since replaced our
@@ -948,7 +1199,10 @@ export function exploreJSON(
           }
         }
         queriesResponse.forEach(
-          (resultItem: QueryData & { applied_filters?: JsonObject[] }) =>
+          (
+            resultItem: QueryData & { applied_filters?: JsonObject[] },
+            resultIndex,
+          ) =>
             dispatch(
               logEvent(LOG_ACTIONS_LOAD_CHART, {
                 slice_id: key,
@@ -956,7 +1210,10 @@ export function exploreJSON(
                 is_cached: resultItem.is_cached,
                 force_refresh: force,
                 row_count: resultItem.rowcount,
-                datasource: formData.datasource,
+                datasource:
+                  useSecondaryDatasource && resultIndex === 1
+                    ? secondaryDatasource
+                    : formData.datasource,
                 start_offset: logStart,
                 ts: new Date().getTime(),
                 duration: Logger.getTimestamp() - logStart,
@@ -986,7 +1243,7 @@ export function exploreJSON(
             statusText?: string;
           },
         ) => {
-          // Ignore abort errors - they're expected when filters change quickly
+          // Ignore abort errors - they're expected when filters change quickly.
           const isAbort =
             response?.name === 'AbortError' || response?.statusText === 'abort';
           if (isAbort) {
@@ -1106,6 +1363,13 @@ export function redirectSQLLab(
   history?: History,
 ): ChartThunkAction {
   return (dispatch: ChartThunkDispatch): void => {
+    const twoDatasetError = getTwoDatasetSingleResultError(
+      formData as QueryFormData,
+    );
+    if (twoDatasetError) {
+      dispatch(addDangerToast(twoDatasetError));
+      return;
+    }
     getChartDataRequest({
       formData,
       resultFormat: 'json',

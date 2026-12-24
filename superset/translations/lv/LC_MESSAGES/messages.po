@@ -21,7 +21,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Superset VERSION\n"
 "Report-Msgid-Bugs-To: EMAIL@ADDRESS\n"
-"POT-Creation-Date: 2026-12-23 03:09+0000\n"
+"POT-Creation-Date: 2026-12-23 21:07+0000\n"
 "PO-Revision-Date: 2026-03-27 14:01+0200\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language: lv\n"
@@ -1602,6 +1602,23 @@ msgstr ""
 " ko filtrs salīdzina. Filtri, kuru vērtībās nav neviena no šiem "
 "simboliem, joprojām tiek spoguļoti."
 
+msgid "A formula cannot be used with contribution mode."
+msgstr ""
+
+msgid "A formula cannot be used with dimensions (group by)."
+msgstr ""
+
+msgid ""
+"A formula cannot be used with stacked series. Turn off stacking or the "
+"formula, then click Update chart."
+msgstr ""
+
+msgid "A formula cannot be used with time comparison."
+msgstr ""
+
+msgid "A formula needs exactly one metric in Query A and Query B."
+msgstr ""
+
 msgid ""
 "A full URL pointing to the location of the built plugin (could be hosted "
 "on a CDN for example)"
@@ -2077,6 +2094,11 @@ msgstr "Pievienot jaunu cilni"
 
 msgid "Add a new tab to create SQL Query"
 msgstr "Pievienojiet jaunu cilni, lai izveidotu SQL vaicājumu"
+
+msgid ""
+"Add a series computed from Query A and Query B, for example A - B. Needs "
+"a second dataset."
+msgstr ""
 
 msgid "Add alert"
 msgstr "Pievienot brīdinājumu"
@@ -3741,6 +3763,12 @@ msgstr "Joslu diagrammas tiek izmantotas, lai attēlotu metrikas kā joslu sēri
 msgid "Bar orientation"
 msgstr "Joslu orientācija"
 
+msgid ""
+"Bar series on a numeric x-axis use a categorical axis by default, so bars"
+" do not overflow and tick labels line up with the data. Enable to use a "
+"continuous numeric axis that preserves spacing for missing values."
+msgstr ""
+
 msgid "Base"
 msgstr "Bāzes"
 
@@ -4608,6 +4636,13 @@ msgid "Chart \"%(chart)s\" is used by alerts or reports: %(names)s."
 msgstr "Diagrammu \"%(chart)s\" izmanto brīdinājumi vai atskaites: %(names)s."
 
 #, python-format
+msgid ""
+"Chart \"%(name)s\" uses two datasets and cannot be exported or imported "
+"yet. Dataset B is stored as a numeric id and would not remap on another "
+"instance."
+msgstr ""
+
+#, python-format
 msgid "Chart \"%s\" (%s)"
 msgstr ""
 
@@ -4785,6 +4820,11 @@ msgstr ""
 
 msgid "Charts per row"
 msgstr "Diagrammas rindā"
+
+msgid ""
+"Charts that use two datasets cannot be exported or imported yet. Dataset "
+"B is stored as a numeric id and would not remap on another instance."
+msgstr ""
 
 msgid "Check for sorting ascending"
 msgstr "Atzīmēt augošai kārtošanai"
@@ -5376,6 +5416,10 @@ msgid ""
 msgstr "Kolonna \"%(column)s\" nav skaitliska vai nepastāv vaicājuma rezultātos."
 
 #, python-format
+msgid "Column \"%s\" was not found in Dataset B."
+msgstr ""
+
+#, python-format
 msgid ""
 "Column %(column)s: invalid python_date_format for this database. Use an "
 "ISO 8601 format such as %%Y-%%m-%%d or an epoch format"
@@ -5421,6 +5465,12 @@ msgstr "Kolonnas nosaukums"
 #, python-format
 msgid "Column name [%s] is duplicated"
 msgstr "Kolonnas nosaukums [%s] ir dublikāts"
+
+msgid ""
+"Column of the Query B dataset aligned with the shared X-axis. A temporal "
+"X-axis lists Dataset B time columns; a categorical one lists columns of "
+"the same type, same name first."
+msgstr ""
 
 msgid ""
 "Column or metric used to order the X-axis categories. Pick a dedicated "
@@ -5807,6 +5857,9 @@ msgstr "Turpināt"
 msgid "Continuous"
 msgstr "Nepārtraukts"
 
+msgid "Continuous numeric axis"
+msgstr ""
+
 msgid "Contours"
 msgstr "Kontūras"
 
@@ -5950,6 +6003,9 @@ msgstr ""
 "Nevarēja automātiski ielādēt: %s. To bieži bloķē attālais serveris "
 "(CORS); tā vietā ievietojiet tā saturu manuāli."
 
+msgid "Could not check the Query B dataset."
+msgstr ""
+
 msgid "Could not check what uses these columns."
 msgstr ""
 
@@ -6028,6 +6084,12 @@ msgid ""
 msgstr ""
 "Nevarēja ielādēt šīs konfigurācijas metadatus; tiek rādīta noklusējuma "
 "veidlapa. Sīkāku informāciju skatiet servera žurnālos."
+
+msgid "Could not load the metadata of Dataset A."
+msgstr ""
+
+msgid "Could not load the metadata of Dataset B."
+msgstr ""
 
 #, python-format
 msgid "Could not load the stored secrets: %s"
@@ -6858,6 +6920,12 @@ msgstr ""
 msgid "Dataset %(table)s already exists"
 msgstr "Datu kopa %(table)s jau eksistē"
 
+#, python-format
+msgid ""
+"Dataset B already has a column named \"%s\", which is the X-axis label of"
+" Query A. Rename the column or pick a different X-axis."
+msgstr ""
+
 msgid "Dataset Name"
 msgstr "Datu kopas nosaukums"
 
@@ -6897,6 +6965,9 @@ msgstr "Datu kopu nevarēja atjaunināt."
 
 msgid "Dataset does not exist"
 msgstr "Datu kopa neeksistē"
+
+msgid "Dataset for Query B"
+msgstr ""
 
 msgid "Dataset is required"
 msgstr "Datu kopa ir obligāta"
@@ -6941,6 +7012,11 @@ msgstr "Datu kopa pārdēvēta par '%s'"
 #, python-format
 msgid "Dataset schema is invalid, caused by: %(error)s"
 msgstr "Datu kopas shēma ir nederīga, iemesls: %(error)s"
+
+msgid ""
+"Dataset that Query B metrics, dimensions and filters are based on. The "
+"chart dataset is used for Query A."
+msgstr ""
 
 msgid "Dataset time range limits could not be saved."
 msgstr ""
@@ -7001,9 +7077,6 @@ msgstr "Datu avoti"
 
 msgid "Date Time Format"
 msgstr "Datuma un laika formāts"
-
-msgid "Date arithmetic out of range"
-msgstr ""
 
 #, python-format
 msgid "Date arithmetic out of range: %(phrase)s"
@@ -9278,6 +9351,12 @@ msgstr ""
 "Paplašinājums '%(extension_id)s' ir pārsniedzis savu pastāvīgās krātuves "
 "kvotu %(quota)d baitu apmērā."
 
+#, python-format
+msgid ""
+"Extension '%(extension_id)s' has reached the limit of %(limit)d shared "
+"keys created over the REST API. Remove a key or wait for one to expire."
+msgstr ""
+
 msgid "Extensions"
 msgstr "Paplašinājumi"
 
@@ -9913,8 +9992,8 @@ msgid "Font size for the smallest value in the list"
 msgstr "Fonta lielums mazākajai vērtībai sarakstā"
 
 msgid ""
-"For BigQuery, Presto, Trino, Postgres, Oracle, Snowflake and Redshift, "
-"shows a button to compute cost before running a query."
+"For BigQuery, Presto, Trino, Postgres, Oracle, Snowflake, Redshift and "
+"ClickHouse, shows a button to compute cost before running a query."
 msgstr ""
 
 msgid ""
@@ -10068,6 +10147,13 @@ msgstr "Formatējuma objekts"
 
 msgid "Formula"
 msgstr "Formula"
+
+#, python-format
+msgid "Formula is invalid: %s"
+msgstr ""
+
+msgid "Formula series name"
+msgstr ""
 
 msgid "Forward values"
 msgstr "Iepriekšējās vērtības"
@@ -12099,6 +12185,9 @@ msgstr "Kartēt kolonnu →"
 msgid "Map a different column instead →"
 msgstr "Tā vietā kartēt citu kolonnu →"
 
+msgid "Map shared X-axis to"
+msgstr ""
+
 msgid "Map specific labels to colors. This automatically updates the JSON below."
 msgstr ""
 "Piešķiriet krāsas konkrētiem apzīmējumiem. Tas automātiski atjaunina "
@@ -12164,6 +12253,9 @@ msgstr ""
 "Atzīmē diagrammas, kas izveidotas, izmantojot MCP ģeogrāfisko līgumu, lai"
 " sadaļa \"Izpēte\" saglabātu to validācijas pārbaudes."
 
+msgid "Marks scanned"
+msgstr ""
+
 msgid ""
 "Marks the column as a time column for time range filters and time grains."
 " If the column type in the database is not a date or timestamp, set a "
@@ -12199,6 +12291,11 @@ msgstr ""
 
 msgid "Matrixify"
 msgstr "Matrixify"
+
+msgid ""
+"Matrixify is not available for charts that use two datasets. Turn off "
+"Matrixify or the second dataset."
+msgstr ""
 
 msgid "Max"
 msgstr "Maks"
@@ -12863,6 +12960,9 @@ msgstr "Izveidojamās tabulas nosaukums"
 
 msgid "Name of the column containing the id of the parent node"
 msgstr "Kolonnas nosaukums, kas satur vecākmezgla ID"
+
+msgid "Name of the formula series. Defaults to the formula."
+msgstr ""
 
 msgid "Name of the id column"
 msgstr "ID kolonnas nosaukums"
@@ -14304,6 +14404,9 @@ msgstr ""
 "Nodalījumi, kuru augstuma attiecība pret vecāka augstumu ir zem šīs "
 "vērtības, tiek atzaroti"
 
+msgid "Parts scanned"
+msgstr ""
+
 msgid "Password"
 msgstr "Parole"
 
@@ -14979,14 +15082,52 @@ msgid "Query"
 msgstr "Vaicājums"
 
 #, python-format
+msgid "Query %s failed: %s"
+msgstr ""
+
+#, python-format
+msgid "Query %s must have exactly one metric to use a formula."
+msgstr ""
+
+#, python-format
+msgid "Query %s returned an unexpected number of results."
+msgstr ""
+
+#, python-format
+msgid "Query %s returned no data."
+msgstr ""
+
+#, python-format
 msgid "Query %s: %s"
 msgstr "Vaicājums %s: %s"
 
 msgid "Query A"
 msgstr "Vaicājums A"
 
+msgid ""
+"Query A and Query B share no time buckets, so the formula has no values. "
+"Buckets may start on different days (for example week start) or use "
+"different time zones."
+msgstr ""
+
+msgid ""
+"Query A reached its row limit, so the formula may be missing buckets. "
+"Raise the row limit of Query A."
+msgstr ""
+
+msgid "Query A returned more than one row for the same X-axis value."
+msgstr ""
+
 msgid "Query B"
 msgstr "Vaicājums B"
+
+msgid ""
+"Query B reached its row limit, so the formula may be missing buckets. "
+"Raise the row limit of Query B."
+msgstr ""
+
+msgid "Query B returned more than one row for the same X-axis value."
+msgstr ""
 
 msgid "Query History"
 msgstr "Vaicājumu vēsture"
@@ -16118,6 +16259,9 @@ msgstr "Rindas katrā lapā, 0 nozīmē bez lapošanas"
 msgid "Rows per page. Viewers can change it under the table."
 msgstr ""
 
+msgid "Rows scanned"
+msgstr ""
+
 msgid "Rows shown per parent"
 msgstr ""
 
@@ -16138,6 +16282,11 @@ msgstr "Noteikums pievienots"
 
 msgid "Run"
 msgstr "Izpildīt"
+
+msgid ""
+"Run Query B against a different dataset. When off, Query B uses the chart"
+" dataset."
+msgstr ""
 
 msgid "Run a new query using the \"Update chart\" button or"
 msgstr "Izpildiet jaunu vaicājumu, izmantojot pogu \"Atjaunināt diagrammu\", vai"
@@ -16344,6 +16493,9 @@ msgstr "Nevarēja izgūt datu kopas paraugus."
 
 msgid "Samples for datasource could not be retrieved."
 msgstr "Nevarēja izgūt datu avota paraugus."
+
+msgid "Samples show Dataset A only. This chart also queries Dataset B."
+msgstr ""
 
 msgid "Sankey Chart"
 msgstr "Senkija diagramma"
@@ -16773,6 +16925,12 @@ msgstr "Atlasīt visu"
 msgid "Select Database and Schema"
 msgstr "Atlasiet datubāzi un shēmu"
 
+msgid "Select Dataset A"
+msgstr ""
+
+msgid "Select Dataset B"
+msgstr ""
+
 msgid "Select Delivery Method"
 msgstr "Atlasīt piegādes metodi"
 
@@ -16824,6 +16982,9 @@ msgstr "Atlasīt datubāzi faila augšupielādei"
 
 msgid "Select a database to write a query"
 msgstr "Atlasīt datubāzi vaicājuma rakstīšanai"
+
+msgid "Select a dataset"
+msgstr ""
 
 msgid "Select a delimiter for this data"
 msgstr "Atlasīt atdalītāju šiem datiem"
@@ -16903,6 +17064,12 @@ msgstr "Atlasīt visus vienumus"
 msgid ""
 "Select all tables in the loaded schemas that match your search, up to %s "
 "tables."
+msgstr ""
+
+msgid "Select an X-axis for Query A"
+msgstr ""
+
+msgid "Select an X-axis for Query B"
 msgstr ""
 
 msgid "Select an approved Teams channel"
@@ -17129,6 +17296,9 @@ msgstr "Atlasiet tabulu vai ierakstiet, lai meklētu tabulās"
 
 msgid "Select the Annotation Layer you would like to use."
 msgstr "Atlasiet anotāciju slāni, kuru vēlaties izmantot."
+
+msgid "Select the Dataset B column for the X-axis."
+msgstr ""
 
 msgid ""
 "Select the charts to which you want to apply cross-filters in this "
@@ -17750,6 +17920,9 @@ msgstr "Rādīt ierakstus katrā lapā"
 
 msgid "Show fewer"
 msgstr "Rādīt mazāk"
+
+msgid "Show formula series"
+msgstr ""
 
 msgid "Show full range for time shift"
 msgstr "Rādīt pilnu diapazonu laika nobīdei"
@@ -19201,6 +19374,12 @@ msgstr ""
 msgid "The URL is missing the dataset_id or slice_id parameters."
 msgstr "URL trūkst dataset_id vai slice_id parametru."
 
+#, python-format
+msgid ""
+"The X-axis columns \"%s\" in Dataset A and \"%s\" in Dataset B have "
+"different data types, so their values cannot line up."
+msgstr ""
+
 msgid ""
 "The X-axis is a SQL expression, so time range filtering is not applied "
 "automatically. Without a time filter, queries may scan the entire table. "
@@ -19218,6 +19397,14 @@ msgid ""
 msgstr ""
 "X ass nav filtru sarakstā, kas neļauj to izmantot laika diapazona filtros"
 " infopaneļos. Vai vēlaties to pievienot filtru sarakstam?"
+
+#, python-format
+msgid "The X-axis of Query A is temporal but \"%s\" in Dataset B is not."
+msgstr ""
+
+#, python-format
+msgid "The X-axis of Query B (\"%s\") is temporal but \"%s\" in Dataset A is not."
+msgstr ""
 
 #, python-format
 msgid "The `%(field)s` field must be a string."
@@ -19545,6 +19732,12 @@ msgstr "Datubāze pašlaik apstrādā pārāk daudz vaicājumu."
 msgid "The database is under an unusual load."
 msgstr "Datubāzei ir neparasti liela slodze."
 
+#, python-format
+msgid ""
+"The database of Dataset B does not support the time grain \"%s\". Pick a "
+"time grain that both datasets support."
+msgstr ""
+
 msgid ""
 "The database referenced in this query was not found. Please contact an "
 "administrator for further assistance or try again."
@@ -19773,6 +19966,11 @@ msgstr ""
 " konteksta. Lai tās iekļautu, atveriet katru diagrammu izpētes skatā un "
 "saglabājiet to vēlreiz."
 
+msgid ""
+"The following charts were omitted because they query two datasets. Excel "
+"export currently includes Query A only."
+msgstr ""
+
 #, python-format
 msgid ""
 "The following entries in `series_columns` are missing in `columns`: "
@@ -19798,6 +19996,14 @@ msgstr ""
 
 msgid "The font size of the point labels"
 msgstr "Punktu apzīmējumu fonta izmērs"
+
+#, python-format
+msgid "The formula label \"%s\" is already used by a column of Query A."
+msgstr ""
+
+#, python-format
+msgid "The formula label \"%s\" matches a metric name. Choose another label."
+msgstr ""
 
 msgid "The function to use when aggregating points into groups"
 msgstr "Funkcija, ko izmantot, apvienojot punktus grupās"
@@ -21373,6 +21579,11 @@ msgstr ""
 "parametrus."
 
 msgid ""
+"This Mixed Chart needs results from both Query A and Query B. The second "
+"dataset result is missing."
+msgstr ""
+
+msgid ""
 "This Snowflake account is suspended due to a lack of payment method. "
 "Please contact your Snowflake account administrator."
 msgstr ""
@@ -21523,6 +21734,16 @@ msgstr ""
 msgid ""
 "This chart uses the Tree query mode, which is not enabled on this "
 "Superset instance."
+msgstr ""
+
+msgid ""
+"This chart uses two datasets and cannot be loaded as a single query. Open"
+" it in Explore or on a dashboard."
+msgstr ""
+
+msgid ""
+"This chart uses two datasets and cannot be served as a single result. "
+"Query A and Query B run against different datasets."
 msgstr ""
 
 #, fuzzy
@@ -22977,6 +23198,12 @@ msgstr "Tūkija metode"
 msgid "Turn off server pagination"
 msgstr "Izslēgt servera lapošanu"
 
+msgid "Turn off stacking on Query A and Query B to use a formula."
+msgstr ""
+
+msgid "Turn off the formula to stack series."
+msgstr ""
+
 msgid "Turn off the logarithmic axis before stacking bars"
 msgstr "Pirms joslu sakraušanas izslēdziet logaritmisko asi"
 
@@ -23536,6 +23763,11 @@ msgstr "Izmantojiet 0 vai atstājiet tukšu, lai atļautu jebkuru grafiku."
 msgid "Use :value for the filter bound."
 msgstr "Filtra robežai izmantojiet :value."
 
+msgid ""
+"Use A and B for the metric of Query A and Query B. Allowed: numbers, + - "
+"* /, parentheses."
+msgstr ""
+
 msgid "Use Area Proportions"
 msgstr "Izmantot laukuma proporcijas"
 
@@ -23545,6 +23777,9 @@ msgid ""
 msgstr ""
 "Izmantojiet Handlebars sintaksi, lai izveidotu pielāgotus rīka padomus. "
 "Iespējamie mainīgie ir atkarīgi no iepriekš izvēlētā rīka padoma satura."
+
+msgid "Use a different dataset"
+msgstr ""
 
 msgid "Use a dynamic title"
 msgstr ""

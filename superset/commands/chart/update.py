@@ -57,11 +57,15 @@ from superset.commands.utils import (
 )
 from superset.daos.chart import ChartDAO
 from superset.daos.dashboard import DashboardDAO
+from superset.dashboards.excel_export.multi_dataset import (
+    form_data_queries_two_datasets,
+)
 from superset.exceptions import SupersetSecurityException
 from superset.extensions import db
 from superset.models.dashboard import Dashboard
 from superset.models.slice import Slice
 from superset.tags.models import ObjectType
+from superset.utils import json
 from superset.utils.core import DatasourceType
 from superset.utils.decorators import on_error, transaction
 from superset.versioning.changes.normalization import (
@@ -185,6 +189,8 @@ class UpdateChartCommand(UpdateMixin, BaseCommand):
             ]
             touch_dashboards(affected_dashboards)
 
+        self._clear_two_dataset_query_context()
+
         # A concurrent save can replace the loaded query definition without
         # changing the datasource. Write each requested value even if it equals
         # the loaded one, so params and query_context persist as a pair.
@@ -194,6 +200,22 @@ class UpdateChartCommand(UpdateMixin, BaseCommand):
                 flag_modified(self._model, key)
 
         return ChartDAO.update(self._model, self._properties)
+
+    def _clear_two_dataset_query_context(self) -> None:
+        """Drop a saved QueryContext that cannot represent two datasets."""
+        assert self._model
+        next_params = self._properties.get("params", self._model.params)
+        try:
+            next_form_data = json.loads(next_params) if next_params else {}
+        except (TypeError, ValueError):
+            next_form_data = {}
+        if form_data_queries_two_datasets(
+            next_form_data if isinstance(next_form_data, dict) else None
+        ):
+            # One saved QueryContext cannot represent two datasets. Clear any
+            # previous single-dataset context so GET/warmup/MCP cannot replay
+            # Query A as if it were the whole chart.
+            self._properties["query_context"] = None
 
     def _fence_loaded_datasource(self, loaded_datasource: dict[str, object]) -> None:
         """Hold the validated datasource stable through the ORM write and commit.

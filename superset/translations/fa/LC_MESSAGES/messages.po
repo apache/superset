@@ -21,7 +21,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Superset VERSION\n"
 "Report-Msgid-Bugs-To: EMAIL@ADDRESS\n"
-"POT-Creation-Date: 2026-12-23 03:09+0000\n"
+"POT-Creation-Date: 2026-12-23 21:07+0000\n"
 "PO-Revision-Date: 2024-10-20 00:07+0330\n"
 "Last-Translator: Emad Rad <codewithemad@gmail.com>\n"
 "Language: fa\n"
@@ -1694,6 +1694,23 @@ msgstr ""
 "بنابراین تبدیل روی مقداری ارزیابی می‌شد که فیلتر آن را مقایسه نمی‌کند. "
 "فیلترهایی که مقادیرشان هیچ‌کدام را ندارند همچنان بازتاب داده می‌شوند."
 
+msgid "A formula cannot be used with contribution mode."
+msgstr ""
+
+msgid "A formula cannot be used with dimensions (group by)."
+msgstr ""
+
+msgid ""
+"A formula cannot be used with stacked series. Turn off stacking or the "
+"formula, then click Update chart."
+msgstr ""
+
+msgid "A formula cannot be used with time comparison."
+msgstr ""
+
+msgid "A formula needs exactly one metric in Query A and Query B."
+msgstr ""
+
 msgid ""
 "A full URL pointing to the location of the built plugin (could be hosted "
 "on a CDN for example)"
@@ -2244,6 +2261,11 @@ msgstr "یک زبانه جدید اضافه کنید"
 
 msgid "Add a new tab to create SQL Query"
 msgstr "یک برگه جدید برای ایجاد کوئری SQL اضافه کنید"
+
+msgid ""
+"Add a series computed from Query A and Query B, for example A - B. Needs "
+"a second dataset."
+msgstr ""
 
 #, fuzzy
 msgid "Add alert"
@@ -4136,6 +4158,12 @@ msgstr ""
 msgid "Bar orientation"
 msgstr "جهت‌گیری نوار"
 
+msgid ""
+"Bar series on a numeric x-axis use a categorical axis by default, so bars"
+" do not overflow and tick labels line up with the data. Enable to use a "
+"continuous numeric axis that preserves spacing for missing values."
+msgstr ""
+
 msgid "Base"
 msgstr "پایه"
 
@@ -5116,6 +5144,13 @@ msgstr ""
 "%(names)s."
 
 #, python-format
+msgid ""
+"Chart \"%(name)s\" uses two datasets and cannot be exported or imported "
+"yet. Dataset B is stored as a numeric id and would not remap on another "
+"instance."
+msgstr ""
+
+#, python-format
 msgid "Chart \"%s\" (%s)"
 msgstr ""
 
@@ -5316,6 +5351,11 @@ msgstr ""
 #, fuzzy
 msgid "Charts per row"
 msgstr "ردیف سرعنوان"
+
+msgid ""
+"Charts that use two datasets cannot be exported or imported yet. Dataset "
+"B is stored as a numeric id and would not remap on another instance."
+msgstr ""
 
 msgid "Check for sorting ascending"
 msgstr "بررسی مرتب‌سازی به صورت صعودی"
@@ -5998,6 +6038,10 @@ msgid ""
 msgstr "ستون \"%(column)s\" عددی نیست یا در نتایج کوئری وجود ندارد."
 
 #, python-format
+msgid "Column \"%s\" was not found in Dataset B."
+msgstr ""
+
+#, python-format
 msgid ""
 "Column %(column)s: invalid python_date_format for this database. Use an "
 "ISO 8601 format such as %%Y-%%m-%%d or an epoch format"
@@ -6044,6 +6088,12 @@ msgstr "نام ستون"
 #, python-format
 msgid "Column name [%s] is duplicated"
 msgstr "نام ستون [%s] تکراری است"
+
+msgid ""
+"Column of the Query B dataset aligned with the shared X-axis. A temporal "
+"X-axis lists Dataset B time columns; a categorical one lists columns of "
+"the same type, same name first."
+msgstr ""
 
 msgid ""
 "Column or metric used to order the X-axis categories. Pick a dedicated "
@@ -6501,6 +6551,9 @@ msgstr "ادامه دهید"
 msgid "Continuous"
 msgstr "پیوسته"
 
+msgid "Continuous numeric axis"
+msgstr ""
+
 msgid "Contours"
 msgstr "کانتور ها"
 
@@ -6677,6 +6730,9 @@ msgstr ""
 "واکشی خودکار ممکن نبود: %s. این کار اغلب توسط سرور راه دور مسدود می‌شود "
 "(CORS)؛ به‌جای آن، محتوای آن را به‌صورت دستی کپی کنید."
 
+msgid "Could not check the Query B dataset."
+msgstr ""
+
 msgid "Could not check what uses these columns."
 msgstr ""
 
@@ -6759,6 +6815,12 @@ msgid ""
 msgstr ""
 "بارگذاری فراداده‌های این پیکربندی ممکن نبود؛ فرم پیش‌فرض نمایش داده "
 "می‌شود. برای جزئیات، گزارش‌های سرور را ببینید."
+
+msgid "Could not load the metadata of Dataset A."
+msgstr ""
+
+msgid "Could not load the metadata of Dataset B."
+msgstr ""
 
 #, python-format
 msgid "Could not load the stored secrets: %s"
@@ -7704,6 +7766,12 @@ msgstr ""
 msgid "Dataset %(table)s already exists"
 msgstr "مجموعه داده %(table)s قبلاً وجود دارد"
 
+#, python-format
+msgid ""
+"Dataset B already has a column named \"%s\", which is the X-axis label of"
+" Query A. Rename the column or pick a different X-axis."
+msgstr ""
+
 msgid "Dataset Name"
 msgstr "نام مجموعه داده"
 
@@ -7748,6 +7816,9 @@ msgstr "مجموعه داده نتوانست به‌روزرسانی شود."
 
 msgid "Dataset does not exist"
 msgstr "دیتاست وجود ندارد"
+
+msgid "Dataset for Query B"
+msgstr ""
 
 msgid "Dataset is required"
 msgstr "داده­‌نما لازم است"
@@ -7795,6 +7866,11 @@ msgstr "نام مجموعه داده به «%s» تغییر کرد"
 #, python-format
 msgid "Dataset schema is invalid, caused by: %(error)s"
 msgstr "طرح داده نادرست است، به دلیل: %(error)s"
+
+msgid ""
+"Dataset that Query B metrics, dimensions and filters are based on. The "
+"chart dataset is used for Query A."
+msgstr ""
 
 msgid "Dataset time range limits could not be saved."
 msgstr ""
@@ -7859,9 +7935,6 @@ msgstr "منبع داده"
 
 msgid "Date Time Format"
 msgstr "فرمت تاریخ و زمان"
-
-msgid "Date arithmetic out of range"
-msgstr ""
 
 #, python-format
 msgid "Date arithmetic out of range: %(phrase)s"
@@ -10463,6 +10536,12 @@ msgstr ""
 "افزونه '%(extension_id)s' از سهمیه ذخیره‌سازی پایدار خود به میزان "
 "%(quota)d بایت فراتر رفته است."
 
+#, python-format
+msgid ""
+"Extension '%(extension_id)s' has reached the limit of %(limit)d shared "
+"keys created over the REST API. Remove a key or wait for one to expire."
+msgstr ""
+
 #, fuzzy
 msgid "Extensions"
 msgstr "ابعاد"
@@ -11250,8 +11329,8 @@ msgid "Font size for the smallest value in the list"
 msgstr "اندازه فونت برای کوچکترین مقدار در لیست"
 
 msgid ""
-"For BigQuery, Presto, Trino, Postgres, Oracle, Snowflake and Redshift, "
-"shows a button to compute cost before running a query."
+"For BigQuery, Presto, Trino, Postgres, Oracle, Snowflake, Redshift and "
+"ClickHouse, shows a button to compute cost before running a query."
 msgstr ""
 
 msgid ""
@@ -11442,6 +11521,13 @@ msgstr "فرمت‌بندی"
 
 msgid "Formula"
 msgstr "فرمول"
+
+#, python-format
+msgid "Formula is invalid: %s"
+msgstr ""
+
+msgid "Formula series name"
+msgstr ""
 
 msgid "Forward values"
 msgstr "مقادیر Forward"
@@ -13770,6 +13856,9 @@ msgstr "نگاشت یک ستون ←"
 msgid "Map a different column instead →"
 msgstr "نگاشت یک ستون دیگر به‌جای آن ←"
 
+msgid "Map shared X-axis to"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid "Map specific labels to colors. This automatically updates the JSON below."
@@ -13852,6 +13941,9 @@ msgstr ""
 "نمودارهای ایجادشده از طریق قرارداد جغرافیایی MCP را علامت‌گذاری می‌کند تا"
 " Explore بررسی‌های اعتبارسنجی آن‌ها را حفظ کند."
 
+msgid "Marks scanned"
+msgstr ""
+
 msgid ""
 "Marks the column as a time column for time range filters and time grains."
 " If the column type in the database is not a date or timestamp, set a "
@@ -13897,6 +13989,11 @@ msgstr ""
 #, fuzzy
 msgid "Matrixify"
 msgstr "ماتریس‌بندی"
+
+msgid ""
+"Matrixify is not available for charts that use two datasets. Turn off "
+"Matrixify or the second dataset."
+msgstr ""
 
 msgid "Max"
 msgstr "حداکثر"
@@ -14661,6 +14758,9 @@ msgstr "نام جدولی که باید ایجاد شود"
 
 msgid "Name of the column containing the id of the parent node"
 msgstr "نام ستونی که شامل شناسه گره والد است"
+
+msgid "Name of the formula series. Defaults to the formula."
+msgstr ""
 
 msgid "Name of the id column"
 msgstr "نام ستون شناسه"
@@ -16280,6 +16380,9 @@ msgstr ""
 "بخش‌هایی که نسبت ارتفاع آنها به ارتفاع والدین کمتر از این مقدار است، حذف "
 "می‌شوند."
 
+msgid "Parts scanned"
+msgstr ""
+
 msgid "Password"
 msgstr "رمز عبور"
 
@@ -17052,14 +17155,52 @@ msgid "Query"
 msgstr "کوئری"
 
 #, python-format
+msgid "Query %s failed: %s"
+msgstr ""
+
+#, python-format
+msgid "Query %s must have exactly one metric to use a formula."
+msgstr ""
+
+#, python-format
+msgid "Query %s returned an unexpected number of results."
+msgstr ""
+
+#, python-format
+msgid "Query %s returned no data."
+msgstr ""
+
+#, python-format
 msgid "Query %s: %s"
 msgstr "کوئری %s: %s"
 
 msgid "Query A"
 msgstr "کوئری A"
 
+msgid ""
+"Query A and Query B share no time buckets, so the formula has no values. "
+"Buckets may start on different days (for example week start) or use "
+"different time zones."
+msgstr ""
+
+msgid ""
+"Query A reached its row limit, so the formula may be missing buckets. "
+"Raise the row limit of Query A."
+msgstr ""
+
+msgid "Query A returned more than one row for the same X-axis value."
+msgstr ""
+
 msgid "Query B"
 msgstr "کوئریی ب"
+
+msgid ""
+"Query B reached its row limit, so the formula may be missing buckets. "
+"Raise the row limit of Query B."
+msgstr ""
+
+msgid "Query B returned more than one row for the same X-axis value."
+msgstr ""
 
 msgid "Query History"
 msgstr "تاریخچه درخواست‌ها"
@@ -18382,6 +18523,9 @@ msgstr "تعداد ردیف‌ها در هر صفحه، ۰ به معنای عد�
 msgid "Rows per page. Viewers can change it under the table."
 msgstr ""
 
+msgid "Rows scanned"
+msgstr ""
+
 msgid "Rows shown per parent"
 msgstr ""
 
@@ -18402,6 +18546,11 @@ msgstr "قانون اضافه شد"
 
 msgid "Run"
 msgstr "اجرا کنید"
+
+msgid ""
+"Run Query B against a different dataset. When off, Query B uses the chart"
+" dataset."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, it, zh]
 #, fuzzy
@@ -18639,6 +18788,9 @@ msgstr "نمونه‌ها برای مجموعه داده قابل بازیابی
 
 msgid "Samples for datasource could not be retrieved."
 msgstr "نمونه‌ها برای منبع داده قابل بازیابی نیستند."
+
+msgid "Samples show Dataset A only. This chart also queries Dataset B."
+msgstr ""
 
 msgid "Sankey Chart"
 msgstr "نقشه سازه سانکی"
@@ -19132,6 +19284,12 @@ msgstr "غیرفعال کردن همه"
 msgid "Select Database and Schema"
 msgstr "پایگاه داده را انتخاب کنید"
 
+msgid "Select Dataset A"
+msgstr ""
+
+msgid "Select Dataset B"
+msgstr ""
+
 msgid "Select Delivery Method"
 msgstr "روش تحویل را انتخاب کنید"
 
@@ -19190,6 +19348,9 @@ msgstr "یک پایگاه داده را برای بارگذاری فایل ان�
 
 msgid "Select a database to write a query"
 msgstr "یک پایگاه داده را برای نوشتن یک کوئری انتخاب کنید"
+
+msgid "Select a dataset"
+msgstr ""
 
 msgid "Select a delimiter for this data"
 msgstr "یک جداکننده برای این داده‌ها انتخاب کنید"
@@ -19278,6 +19439,12 @@ msgstr "همه اقلام را انتخاب کنید"
 msgid ""
 "Select all tables in the loaded schemas that match your search, up to %s "
 "tables."
+msgstr ""
+
+msgid "Select an X-axis for Query A"
+msgstr ""
+
+msgid "Select an X-axis for Query B"
 msgstr ""
 
 msgid "Select an approved Teams channel"
@@ -19537,6 +19704,9 @@ msgstr "جدول را انتخاب کنید یا برای جستجوی جداو�
 
 msgid "Select the Annotation Layer you would like to use."
 msgstr "لایه یادداشت (Annotation Layer) مورد نظر خود را انتخاب کنید."
+
+msgid "Select the Dataset B column for the X-axis."
+msgstr ""
 
 msgid ""
 "Select the charts to which you want to apply cross-filters in this "
@@ -20294,6 +20464,9 @@ msgstr "نمایش تعداد ورودی‌ها در هر صفحه"
 #, fuzzy
 msgid "Show fewer"
 msgstr "نمایش کمتر"
+
+msgid "Show formula series"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, fr, it,
 # ja, pt, pt_BR, sl, zh]
@@ -21980,6 +22153,12 @@ msgstr ""
 msgid "The URL is missing the dataset_id or slice_id parameters."
 msgstr "آدرس وب فاقد پارامترهای dataset_id یا slice_id است."
 
+#, python-format
+msgid ""
+"The X-axis columns \"%s\" in Dataset A and \"%s\" in Dataset B have "
+"different data types, so their values cannot line up."
+msgstr ""
+
 msgid ""
 "The X-axis is a SQL expression, so time range filtering is not applied "
 "automatically. Without a time filter, queries may scan the entire table. "
@@ -21999,6 +22178,14 @@ msgstr ""
 "محور X در لیست فیلترها نیست که این موضوع از استفاده آن در فیلترهای بازه "
 "زمانی در داشبوردها جلوگیری می‌کند. آیا مایل هستید آن را به لیست فیلترها "
 "اضافه کنید؟"
+
+#, python-format
+msgid "The X-axis of Query A is temporal but \"%s\" in Dataset B is not."
+msgstr ""
+
+#, python-format
+msgid "The X-axis of Query B (\"%s\") is temporal but \"%s\" in Dataset A is not."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
@@ -22365,6 +22552,12 @@ msgstr "پایگاه داده در حال حاضر درخواست‌های فر�
 msgid "The database is under an unusual load."
 msgstr "پایگاه داده تحت بار غیرمعمولی قرار دارد."
 
+#, python-format
+msgid ""
+"The database of Dataset B does not support the time grain \"%s\". Pick a "
+"time grain that both datasets support."
+msgstr ""
+
 msgid ""
 "The database referenced in this query was not found. Please contact an "
 "administrator for further assistance or try again."
@@ -22611,6 +22804,11 @@ msgstr ""
 "نمودارهای زیر حذف شدند، زیرا زمینه پرس‌وجوی ذخیره‌شده ندارند. برای "
 "گنجاندن آن‌ها، هر نمودار را در Explore باز کنید و دوباره ذخیره کنید."
 
+msgid ""
+"The following charts were omitted because they query two datasets. Excel "
+"export currently includes Query A only."
+msgstr ""
+
 #, python-format
 msgid ""
 "The following entries in `series_columns` are missing in `columns`: "
@@ -22636,6 +22834,14 @@ msgstr "گیرندگان زیر توسط پیکربندی هشدارها و گز
 #, fuzzy
 msgid "The font size of the point labels"
 msgstr "آیا نشانگر نمایش داده شود؟"
+
+#, python-format
+msgid "The formula label \"%s\" is already used by a column of Query A."
+msgstr ""
+
+#, python-format
+msgid "The formula label \"%s\" matches a metric name. Choose another label."
+msgstr ""
 
 msgid "The function to use when aggregating points into groups"
 msgstr "عملکردی که هنگام تجمیع نقاط به گروه‌ها استفاده می‌شود"
@@ -24345,6 +24551,11 @@ msgstr ""
 "ممکن است بخواهند پارامترهای خاصی را تغییر دهند، ارائه شده است."
 
 msgid ""
+"This Mixed Chart needs results from both Query A and Query B. The second "
+"dataset result is missing."
+msgstr ""
+
+msgid ""
 "This Snowflake account is suspended due to a lack of payment method. "
 "Please contact your Snowflake account administrator."
 msgstr ""
@@ -24504,6 +24715,16 @@ msgstr ""
 msgid ""
 "This chart uses the Tree query mode, which is not enabled on this "
 "Superset instance."
+msgstr ""
+
+msgid ""
+"This chart uses two datasets and cannot be loaded as a single query. Open"
+" it in Explore or on a dashboard."
+msgstr ""
+
+msgid ""
+"This chart uses two datasets and cannot be served as a single result. "
+"Query A and Query B run against different datasets."
 msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
@@ -26149,6 +26370,12 @@ msgstr "توکی"
 msgid "Turn off server pagination"
 msgstr "خاموش کردن صفحه‌بندی سمت سرور"
 
+msgid "Turn off stacking on Query A and Query B to use a formula."
+msgstr ""
+
+msgid "Turn off the formula to stack series."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid "Turn off the logarithmic axis before stacking bars"
@@ -26825,6 +27052,11 @@ msgstr "برای مجاز بودن هر زمان‌بندی، از 0 استفا�
 msgid "Use :value for the filter bound."
 msgstr "برای کران فیلتر از :value استفاده کنید."
 
+msgid ""
+"Use A and B for the metric of Query A and Query B. Allowed: numbers, + - "
+"* /, parentheses."
+msgstr ""
+
 msgid "Use Area Proportions"
 msgstr "استفاده از نسبت‌های مساحتی"
 
@@ -26837,6 +27069,9 @@ msgid ""
 msgstr ""
 "از دستور زبان Handlebars برای ایجاد راهنمای ابزار سفارشی استفاده کنید. "
 "متغیرهای موجود بر اساس انتخاب محتوای راهنمای ابزار در بالا هستند."
+
+msgid "Use a different dataset"
+msgstr ""
 
 msgid "Use a dynamic title"
 msgstr ""

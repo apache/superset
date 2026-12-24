@@ -17,7 +17,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: PROJECT VERSION\n"
 "Report-Msgid-Bugs-To: EMAIL@ADDRESS\n"
-"POT-Creation-Date: 2026-12-23 03:09+0000\n"
+"POT-Creation-Date: 2026-12-23 21:07+0000\n"
 "PO-Revision-Date: 2019-02-02 22:28+0900\n"
 "Last-Translator: \n"
 "Language: ko\n"
@@ -1444,6 +1444,23 @@ msgstr ""
 "방식이 서로 달라서, 필터가 비교하는 값과 다른 값으로 변환이 평가될 수 있습니다. 따옴표와 백슬래시가 모두 없는 값의 필터는 계속"
 " 미러링됩니다."
 
+msgid "A formula cannot be used with contribution mode."
+msgstr ""
+
+msgid "A formula cannot be used with dimensions (group by)."
+msgstr ""
+
+msgid ""
+"A formula cannot be used with stacked series. Turn off stacking or the "
+"formula, then click Update chart."
+msgstr ""
+
+msgid "A formula cannot be used with time comparison."
+msgstr ""
+
+msgid "A formula needs exactly one metric in Query A and Query B."
+msgstr ""
+
 msgid ""
 "A full URL pointing to the location of the built plugin (could be hosted "
 "on a CDN for example)"
@@ -1877,6 +1894,11 @@ msgstr "새 탭 추가"
 
 msgid "Add a new tab to create SQL Query"
 msgstr "SQL 쿼리를 작성할 새 탭 추가"
+
+msgid ""
+"Add a series computed from Query A and Query B, for example A - B. Needs "
+"a second dataset."
+msgstr ""
 
 msgid "Add alert"
 msgstr "알림 추가"
@@ -3474,6 +3496,12 @@ msgstr "막대 차트는 메트릭을 일련의 막대로 보여 줍니다."
 msgid "Bar orientation"
 msgstr "막대 방향"
 
+msgid ""
+"Bar series on a numeric x-axis use a categorical axis by default, so bars"
+" do not overflow and tick labels line up with the data. Enable to use a "
+"continuous numeric axis that preserves spacing for missing values."
+msgstr ""
+
 msgid "Base"
 msgstr "기본"
 
@@ -4311,6 +4339,13 @@ msgid "Chart \"%(chart)s\" is used by alerts or reports: %(names)s."
 msgstr "차트 \"%(chart)s\"은(는) 알림 또는 리포트에서 사용 중입니다: %(names)s."
 
 #, python-format
+msgid ""
+"Chart \"%(name)s\" uses two datasets and cannot be exported or imported "
+"yet. Dataset B is stored as a numeric id and would not remap on another "
+"instance."
+msgstr ""
+
+#, python-format
 msgid "Chart \"%s\" (%s)"
 msgstr ""
 
@@ -4483,6 +4518,11 @@ msgstr ""
 
 msgid "Charts per row"
 msgstr "행당 차트 수"
+
+msgid ""
+"Charts that use two datasets cannot be exported or imported yet. Dataset "
+"B is stored as a numeric id and would not remap on another instance."
+msgstr ""
 
 msgid "Check for sorting ascending"
 msgstr "선택하면 오름차순으로 정렬합니다"
@@ -5042,6 +5082,10 @@ msgid ""
 msgstr "열 \"%(column)s\"은(는) 숫자형이 아니거나 쿼리 결과에 존재하지 않습니다."
 
 #, python-format
+msgid "Column \"%s\" was not found in Dataset B."
+msgstr ""
+
+#, python-format
 msgid ""
 "Column %(column)s: invalid python_date_format for this database. Use an "
 "ISO 8601 format such as %%Y-%%m-%%d or an epoch format"
@@ -5085,6 +5129,12 @@ msgstr "열 이름"
 #, python-format
 msgid "Column name [%s] is duplicated"
 msgstr "열 이름 [%s]이(가) 중복되었습니다"
+
+msgid ""
+"Column of the Query B dataset aligned with the shared X-axis. A temporal "
+"X-axis lists Dataset B time columns; a categorical one lists columns of "
+"the same type, same name first."
+msgstr ""
 
 msgid ""
 "Column or metric used to order the X-axis categories. Pick a dedicated "
@@ -5451,6 +5501,9 @@ msgstr "계속"
 msgid "Continuous"
 msgstr "연속"
 
+msgid "Continuous numeric axis"
+msgstr ""
+
 msgid "Contours"
 msgstr "등고선"
 
@@ -5590,6 +5643,9 @@ msgid ""
 "server (CORS); copy its contents in manually instead."
 msgstr "자동으로 가져올 수 없습니다: %s. 원격 서버에서 차단된 경우가 많습니다(CORS). 대신 내용을 직접 복사하여 붙여넣으세요."
 
+msgid "Could not check the Query B dataset."
+msgstr ""
+
 msgid "Could not check what uses these columns."
 msgstr ""
 
@@ -5657,6 +5713,12 @@ msgid ""
 "Could not load metadata for this configuration; showing the default form."
 " See the server logs for details."
 msgstr "이 구성의 메타데이터를 불러올 수 없어 기본 양식을 표시합니다. 자세한 내용은 서버 로그를 참조하세요."
+
+msgid "Could not load the metadata of Dataset A."
+msgstr ""
+
+msgid "Could not load the metadata of Dataset B."
+msgstr ""
 
 #, python-format
 msgid "Could not load the stored secrets: %s"
@@ -6450,6 +6512,12 @@ msgstr ""
 msgid "Dataset %(table)s already exists"
 msgstr "%(table)s 데이터셋이 이미 존재합니다"
 
+#, python-format
+msgid ""
+"Dataset B already has a column named \"%s\", which is the X-axis label of"
+" Query A. Rename the column or pick a different X-axis."
+msgstr ""
+
 msgid "Dataset Name"
 msgstr "데이터셋 이름"
 
@@ -6487,6 +6555,9 @@ msgstr "데이터셋을 업데이트할 수 없습니다."
 
 msgid "Dataset does not exist"
 msgstr "데이터셋이 존재하지 않습니다"
+
+msgid "Dataset for Query B"
+msgstr ""
 
 msgid "Dataset is required"
 msgstr "데이터셋을 선택해야 합니다"
@@ -6531,6 +6602,11 @@ msgstr "데이터셋 이름이 '%s'(으)로 변경됨"
 #, python-format
 msgid "Dataset schema is invalid, caused by: %(error)s"
 msgstr "데이터셋 스키마가 유효하지 않습니다. 원인: %(error)s"
+
+msgid ""
+"Dataset that Query B metrics, dimensions and filters are based on. The "
+"chart dataset is used for Query A."
+msgstr ""
 
 msgid "Dataset time range limits could not be saved."
 msgstr ""
@@ -6587,9 +6663,6 @@ msgstr "데이터 소스"
 
 msgid "Date Time Format"
 msgstr "날짜 및 시간 형식"
-
-msgid "Date arithmetic out of range"
-msgstr ""
 
 #, python-format
 msgid "Date arithmetic out of range: %(phrase)s"
@@ -8712,6 +8785,12 @@ msgid ""
 " %(quota)d bytes."
 msgstr "확장 기능 '%(extension_id)s'이(가) 영구 저장소 할당량 %(quota)d바이트를 초과했습니다."
 
+#, python-format
+msgid ""
+"Extension '%(extension_id)s' has reached the limit of %(limit)d shared "
+"keys created over the REST API. Remove a key or wait for one to expire."
+msgstr ""
+
 msgid "Extensions"
 msgstr "확장 기능"
 
@@ -9319,8 +9398,8 @@ msgid "Font size for the smallest value in the list"
 msgstr "목록에서 가장 작은 값의 글꼴 크기"
 
 msgid ""
-"For BigQuery, Presto, Trino, Postgres, Oracle, Snowflake and Redshift, "
-"shows a button to compute cost before running a query."
+"For BigQuery, Presto, Trino, Postgres, Oracle, Snowflake, Redshift and "
+"ClickHouse, shows a button to compute cost before running a query."
 msgstr ""
 
 msgid ""
@@ -9464,6 +9543,13 @@ msgstr "서식 적용 대상"
 
 msgid "Formula"
 msgstr "수식"
+
+#, python-format
+msgid "Formula is invalid: %s"
+msgstr ""
+
+msgid "Formula series name"
+msgstr ""
 
 msgid "Forward values"
 msgstr "이전 값으로 채우기"
@@ -11417,6 +11503,9 @@ msgstr "열 매핑 →"
 msgid "Map a different column instead →"
 msgstr "대신 다른 열 매핑 →"
 
+msgid "Map shared X-axis to"
+msgstr ""
+
 msgid "Map specific labels to colors. This automatically updates the JSON below."
 msgstr "특정 레이블을 색상에 매핑합니다. 아래의 JSON이 자동으로 업데이트됩니다."
 
@@ -11476,6 +11565,9 @@ msgid ""
 " their validation guards."
 msgstr "MCP 지리 계약으로 만든 차트임을 표시해 차트 편집 화면이 해당 차트의 유효성 검사를 유지하도록 합니다."
 
+msgid "Marks scanned"
+msgstr ""
+
 msgid ""
 "Marks the column as a time column for time range filters and time grains."
 " If the column type in the database is not a date or timestamp, set a "
@@ -11509,6 +11601,11 @@ msgstr ""
 
 msgid "Matrixify"
 msgstr "Matrixify"
+
+msgid ""
+"Matrixify is not available for charts that use two datasets. Turn off "
+"Matrixify or the second dataset."
+msgstr ""
 
 msgid "Max"
 msgstr "최대"
@@ -12147,6 +12244,9 @@ msgstr "만들 테이블 이름"
 
 msgid "Name of the column containing the id of the parent node"
 msgstr "부모 노드의 ID가 들어 있는 열 이름"
+
+msgid "Name of the formula series. Defaults to the formula."
+msgstr ""
 
 msgid "Name of the id column"
 msgstr "ID 열 이름"
@@ -13492,6 +13592,9 @@ msgid ""
 " are pruned"
 msgstr "부모 높이 대비 높이 비율이 이 값 미만인 파티션은 제거됩니다"
 
+msgid "Parts scanned"
+msgstr ""
+
 msgid "Password"
 msgstr "비밀번호"
 
@@ -14142,14 +14245,52 @@ msgid "Query"
 msgstr "쿼리"
 
 #, python-format
+msgid "Query %s failed: %s"
+msgstr ""
+
+#, python-format
+msgid "Query %s must have exactly one metric to use a formula."
+msgstr ""
+
+#, python-format
+msgid "Query %s returned an unexpected number of results."
+msgstr ""
+
+#, python-format
+msgid "Query %s returned no data."
+msgstr ""
+
+#, python-format
 msgid "Query %s: %s"
 msgstr "쿼리 %s: %s"
 
 msgid "Query A"
 msgstr "쿼리 A"
 
+msgid ""
+"Query A and Query B share no time buckets, so the formula has no values. "
+"Buckets may start on different days (for example week start) or use "
+"different time zones."
+msgstr ""
+
+msgid ""
+"Query A reached its row limit, so the formula may be missing buckets. "
+"Raise the row limit of Query A."
+msgstr ""
+
+msgid "Query A returned more than one row for the same X-axis value."
+msgstr ""
+
 msgid "Query B"
 msgstr "쿼리 B"
+
+msgid ""
+"Query B reached its row limit, so the formula may be missing buckets. "
+"Raise the row limit of Query B."
+msgstr ""
+
+msgid "Query B returned more than one row for the same X-axis value."
+msgstr ""
 
 msgid "Query History"
 msgstr "쿼리 기록"
@@ -15229,6 +15370,9 @@ msgstr "페이지당 행 수(0이면 페이지를 나누지 않음)"
 msgid "Rows per page. Viewers can change it under the table."
 msgstr ""
 
+msgid "Rows scanned"
+msgstr ""
+
 msgid "Rows shown per parent"
 msgstr ""
 
@@ -15249,6 +15393,11 @@ msgstr "규칙을 추가했습니다"
 
 msgid "Run"
 msgstr "실행"
+
+msgid ""
+"Run Query B against a different dataset. When off, Query B uses the chart"
+" dataset."
+msgstr ""
 
 msgid "Run a new query using the \"Update chart\" button or"
 msgstr "\"차트 업데이트\" 버튼을 사용하여 새 쿼리를 실행하거나"
@@ -15447,6 +15596,9 @@ msgstr "데이터셋 샘플을 가져올 수 없습니다."
 
 msgid "Samples for datasource could not be retrieved."
 msgstr "데이터 소스 샘플을 가져올 수 없습니다."
+
+msgid "Samples show Dataset A only. This chart also queries Dataset B."
+msgstr ""
 
 msgid "Sankey Chart"
 msgstr "산키 차트"
@@ -15868,6 +16020,12 @@ msgstr "모두 선택"
 msgid "Select Database and Schema"
 msgstr "데이터베이스 및 스키마 선택"
 
+msgid "Select Dataset A"
+msgstr ""
+
+msgid "Select Dataset B"
+msgstr ""
+
 msgid "Select Delivery Method"
 msgstr "전송 방법 선택"
 
@@ -15919,6 +16077,9 @@ msgstr "파일을 업로드할 데이터베이스를 선택하세요"
 
 msgid "Select a database to write a query"
 msgstr "쿼리를 작성할 데이터베이스를 선택하세요"
+
+msgid "Select a dataset"
+msgstr ""
 
 msgid "Select a delimiter for this data"
 msgstr "이 데이터의 구분자를 선택하세요"
@@ -15994,6 +16155,12 @@ msgstr "모든 항목 선택"
 msgid ""
 "Select all tables in the loaded schemas that match your search, up to %s "
 "tables."
+msgstr ""
+
+msgid "Select an X-axis for Query A"
+msgstr ""
+
+msgid "Select an X-axis for Query B"
 msgstr ""
 
 msgid "Select an approved Teams channel"
@@ -16208,6 +16375,9 @@ msgstr "테이블을 선택하거나 검색하려면 입력하세요"
 
 msgid "Select the Annotation Layer you would like to use."
 msgstr "사용할 주석 레이어를 선택하세요."
+
+msgid "Select the Dataset B column for the X-axis."
+msgstr ""
 
 msgid ""
 "Select the charts to which you want to apply cross-filters in this "
@@ -16778,6 +16948,9 @@ msgstr "페이지당 표시할 항목 수"
 
 msgid "Show fewer"
 msgstr "접기"
+
+msgid "Show formula series"
+msgstr ""
 
 msgid "Show full range for time shift"
 msgstr "시간 이동의 전체 범위 표시"
@@ -18149,6 +18322,12 @@ msgstr ""
 msgid "The URL is missing the dataset_id or slice_id parameters."
 msgstr "URL에 dataset_id 또는 slice_id 매개변수가 없습니다."
 
+#, python-format
+msgid ""
+"The X-axis columns \"%s\" in Dataset A and \"%s\" in Dataset B have "
+"different data types, so their values cannot line up."
+msgstr ""
+
 msgid ""
 "The X-axis is a SQL expression, so time range filtering is not applied "
 "automatically. Without a time filter, queries may scan the entire table. "
@@ -18164,6 +18343,14 @@ msgid ""
 "used in time range filters in dashboards. Would you like to add it to the"
 " filters list?"
 msgstr "X축이 필터 목록에 없어 대시보드의 시간 범위 필터에서 사용할 수 없습니다. 필터 목록에 추가할까요?"
+
+#, python-format
+msgid "The X-axis of Query A is temporal but \"%s\" in Dataset B is not."
+msgstr ""
+
+#, python-format
+msgid "The X-axis of Query B (\"%s\") is temporal but \"%s\" in Dataset A is not."
+msgstr ""
 
 #, python-format
 msgid "The `%(field)s` field must be a string."
@@ -18465,6 +18652,12 @@ msgstr "데이터베이스에서 현재 너무 많은 쿼리를 실행하고 있
 msgid "The database is under an unusual load."
 msgstr "데이터베이스에 비정상적인 부하가 걸려 있습니다."
 
+#, python-format
+msgid ""
+"The database of Dataset B does not support the time grain \"%s\". Pick a "
+"time grain that both datasets support."
+msgstr ""
+
 msgid ""
 "The database referenced in this query was not found. Please contact an "
 "administrator for further assistance or try again."
@@ -18674,6 +18867,11 @@ msgid ""
 "context. To include them, open each chart in Explore and re-save."
 msgstr "저장된 쿼리 컨텍스트가 없어 다음 차트가 제외되었습니다. 포함하려면 각 차트를 차트 편집 화면에서 열고 다시 저장하세요."
 
+msgid ""
+"The following charts were omitted because they query two datasets. Excel "
+"export currently includes Query A only."
+msgstr ""
+
 #, python-format
 msgid ""
 "The following entries in `series_columns` are missing in `columns`: "
@@ -18697,6 +18895,14 @@ msgstr "다음 수신자는 알림 및 리포트 구성에서 허용되지 않�
 
 msgid "The font size of the point labels"
 msgstr "포인트 레이블의 글꼴 크기"
+
+#, python-format
+msgid "The formula label \"%s\" is already used by a column of Query A."
+msgstr ""
+
+#, python-format
+msgid "The formula label \"%s\" matches a metric name. Choose another label."
+msgstr ""
 
 msgid "The function to use when aggregating points into groups"
 msgstr "포인트를 그룹으로 집계할 때 사용할 함수"
@@ -20106,6 +20312,11 @@ msgstr ""
 " 바꾸려는 고급 사용자를 위해 여기에 표시됩니다."
 
 msgid ""
+"This Mixed Chart needs results from both Query A and Query B. The second "
+"dataset result is missing."
+msgstr ""
+
+msgid ""
 "This Snowflake account is suspended due to a lack of payment method. "
 "Please contact your Snowflake account administrator."
 msgstr ""
@@ -20238,6 +20449,16 @@ msgstr ""
 msgid ""
 "This chart uses the Tree query mode, which is not enabled on this "
 "Superset instance."
+msgstr ""
+
+msgid ""
+"This chart uses two datasets and cannot be loaded as a single query. Open"
+" it in Explore or on a dashboard."
+msgstr ""
+
+msgid ""
+"This chart uses two datasets and cannot be served as a single result. "
+"Query A and Query B run against different datasets."
 msgstr ""
 
 msgid ""
@@ -21557,6 +21778,12 @@ msgstr "Tukey"
 msgid "Turn off server pagination"
 msgstr "서버 페이지네이션 끄기"
 
+msgid "Turn off stacking on Query A and Query B to use a formula."
+msgstr ""
+
+msgid "Turn off the formula to stack series."
+msgstr ""
+
 msgid "Turn off the logarithmic axis before stacking bars"
 msgstr "막대를 누적하기 전에 로그 축을 끄세요"
 
@@ -22085,6 +22312,11 @@ msgstr "모든 일정을 허용하려면 0을 사용하거나 비워 두세요."
 msgid "Use :value for the filter bound."
 msgstr "필터 경계값에는 :value를 사용하세요."
 
+msgid ""
+"Use A and B for the metric of Query A and Query B. Allowed: numbers, + - "
+"* /, parentheses."
+msgstr ""
+
 msgid "Use Area Proportions"
 msgstr "면적 비율 사용"
 
@@ -22092,6 +22324,9 @@ msgid ""
 "Use Handlebars syntax to create custom tooltips. Available variables are "
 "based on your tooltip contents selection above."
 msgstr "Handlebars 구문을 사용하여 사용자 지정 툴팁을 만드세요. 사용 가능한 변수는 위에서 선택한 툴팁 내용을 기반으로 합니다."
+
+msgid "Use a different dataset"
+msgstr ""
 
 msgid "Use a dynamic title"
 msgstr ""

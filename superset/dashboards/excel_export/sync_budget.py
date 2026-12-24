@@ -27,6 +27,9 @@ from flask import current_app
 
 from superset.dashboards.excel_export import email
 from superset.dashboards.excel_export.layout import get_charts_in_layout_order
+from superset.dashboards.excel_export.multi_dataset import (
+    chart_queries_two_datasets,
+)
 from superset.dashboards.excel_export.workbook import (
     resolve_query_context,
     ResolvedQueryContexts,
@@ -251,6 +254,9 @@ def plan_inline_export(dashboard: Any) -> InlineExportPlan:
             form_data=saved_chart_form_data(chart),
         ):
             skipped[chart.id] = email.ERROR_UNSUPPORTED_CHART_TYPE
+            continue
+        if chart_queries_two_datasets(chart):
+            skipped[chart.id] = email.ERROR_MULTI_DATASET_PARTIAL
             continue
         try:
             query_context = resolve_query_context(chart)

@@ -40,6 +40,10 @@ from typing import Any, Dict, List, Literal
 from sqlalchemy.exc import SQLAlchemyError
 
 from superset.commands.exceptions import CommandException
+from superset.dashboards.excel_export.multi_dataset import (
+    form_data_queries_two_datasets,
+    TWO_DATASET_SINGLE_RESULT_ERROR,
+)
 from superset.errors import SupersetErrorType
 from superset.exceptions import QueryObjectValidationError
 from superset.mcp_service.chart.chart_helpers import canonicalize_operation_form_data
@@ -151,6 +155,8 @@ def _compile_chart(  # noqa: C901
             datasource_id=dataset_id,
             datasource_type=datasource_type,
         )
+        if form_data_queries_two_datasets(query_form_data):
+            return CompileResult(success=False, error=TWO_DATASET_SINGLE_RESULT_ERROR)
         # Rolling windows and forecasts require history the bounded compile
         # sample cannot supply. Keep the saved controls intact for full queries.
         for key in ("rolling_type", "rolling_type_b", "forecastEnabled"):

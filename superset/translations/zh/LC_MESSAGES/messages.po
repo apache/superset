@@ -18,7 +18,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Apache Superset 0.22.1\n"
 "Report-Msgid-Bugs-To: zhouyao94@qq.com\n"
-"POT-Creation-Date: 2026-12-23 03:09+0000\n"
+"POT-Creation-Date: 2026-12-23 21:07+0000\n"
 "PO-Revision-Date: 2019-01-04 22:19+0800\n"
 "Last-Translator: cdmikechen\n"
 "Language: zh\n"
@@ -1505,6 +1505,23 @@ msgid ""
 "does not compare. Filters whose values carry neither still mirror."
 msgstr "该数据库不支持对包含引号或反斜杠的筛选值进行镜像：驱动程序与数据库在如何将这类值写入查询上存在分歧，会导致转换基于和筛选器比对不一致的值执行。值中不含这两类字符的筛选器仍可正常镜像。"
 
+msgid "A formula cannot be used with contribution mode."
+msgstr ""
+
+msgid "A formula cannot be used with dimensions (group by)."
+msgstr ""
+
+msgid ""
+"A formula cannot be used with stacked series. Turn off stacking or the "
+"formula, then click Update chart."
+msgstr ""
+
+msgid "A formula cannot be used with time comparison."
+msgstr ""
+
+msgid "A formula needs exactly one metric in Query A and Query B."
+msgstr ""
+
 msgid ""
 "A full URL pointing to the location of the built plugin (could be hosted "
 "on a CDN for example)"
@@ -1956,6 +1973,11 @@ msgstr "添加新选项卡"
 
 msgid "Add a new tab to create SQL Query"
 msgstr "添加一个选项卡以创建 SQL 查询"
+
+msgid ""
+"Add a series computed from Query A and Query B, for example A - B. Needs "
+"a second dataset."
+msgstr ""
 
 msgid "Add alert"
 msgstr "新增告警"
@@ -3603,6 +3625,12 @@ msgstr "柱状图用于以一系列柱形显示指标。"
 msgid "Bar orientation"
 msgstr "条形方向"
 
+msgid ""
+"Bar series on a numeric x-axis use a categorical axis by default, so bars"
+" do not overflow and tick labels line up with the data. Enable to use a "
+"continuous numeric axis that preserves spacing for missing values."
+msgstr ""
+
 #, fuzzy
 msgid "Base"
 msgstr "基础"
@@ -4480,6 +4508,13 @@ msgid "Chart \"%(chart)s\" is used by alerts or reports: %(names)s."
 msgstr "图表“%(chart)s”正被告警或报表使用：%(names)s。"
 
 #, python-format
+msgid ""
+"Chart \"%(name)s\" uses two datasets and cannot be exported or imported "
+"yet. Dataset B is stored as a numeric id and would not remap on another "
+"instance."
+msgstr ""
+
+#, python-format
 msgid "Chart \"%s\" (%s)"
 msgstr ""
 
@@ -4661,6 +4696,11 @@ msgstr ""
 
 msgid "Charts per row"
 msgstr "每行图表数"
+
+msgid ""
+"Charts that use two datasets cannot be exported or imported yet. Dataset "
+"B is stored as a numeric id and would not remap on another instance."
+msgstr ""
 
 msgid "Check for sorting ascending"
 msgstr "按照升序进行排序"
@@ -5241,6 +5281,10 @@ msgid ""
 msgstr "列\"%(column)s\"不是数字或不在查询结果中"
 
 #, python-format
+msgid "Column \"%s\" was not found in Dataset B."
+msgstr ""
+
+#, python-format
 msgid ""
 "Column %(column)s: invalid python_date_format for this database. Use an "
 "ISO 8601 format such as %%Y-%%m-%%d or an epoch format"
@@ -5284,6 +5328,12 @@ msgstr "列名"
 #, python-format
 msgid "Column name [%s] is duplicated"
 msgstr "列名 [%s] 重复"
+
+msgid ""
+"Column of the Query B dataset aligned with the shared X-axis. A temporal "
+"X-axis lists Dataset B time columns; a categorical one lists columns of "
+"the same type, same name first."
+msgstr ""
 
 msgid ""
 "Column or metric used to order the X-axis categories. Pick a dedicated "
@@ -5667,6 +5717,9 @@ msgstr "继续"
 msgid "Continuous"
 msgstr "连续式"
 
+msgid "Continuous numeric axis"
+msgstr ""
+
 msgid "Contours"
 msgstr "等高线"
 
@@ -5813,6 +5866,9 @@ msgid ""
 "server (CORS); copy its contents in manually instead."
 msgstr "无法自动获取：%s。通常是远端服务器（CORS）拦截；请手动复制内容。"
 
+msgid "Could not check the Query B dataset."
+msgstr ""
+
 msgid "Could not check what uses these columns."
 msgstr ""
 
@@ -5881,6 +5937,12 @@ msgid ""
 "Could not load metadata for this configuration; showing the default form."
 " See the server logs for details."
 msgstr "无法加载此配置的元数据；显示默认表单。详情请参阅服务器日志。"
+
+msgid "Could not load the metadata of Dataset A."
+msgstr ""
+
+msgid "Could not load the metadata of Dataset B."
+msgstr ""
 
 #, python-format
 msgid "Could not load the stored secrets: %s"
@@ -6720,6 +6782,12 @@ msgstr ""
 msgid "Dataset %(table)s already exists"
 msgstr "数据集 %(table)s 已存在"
 
+#, python-format
+msgid ""
+"Dataset B already has a column named \"%s\", which is the X-axis label of"
+" Query A. Rename the column or pick a different X-axis."
+msgstr ""
+
 msgid "Dataset Name"
 msgstr "数据集名称"
 
@@ -6757,6 +6825,9 @@ msgstr "无法更新数据集。"
 
 msgid "Dataset does not exist"
 msgstr "数据集不存在"
+
+msgid "Dataset for Query B"
+msgstr ""
 
 msgid "Dataset is required"
 msgstr "需要数据集"
@@ -6804,6 +6875,11 @@ msgstr "数据集重命名为'%s'"
 #, python-format
 msgid "Dataset schema is invalid, caused by: %(error)s"
 msgstr "数据集模式无效，原因：%(error)s"
+
+msgid ""
+"Dataset that Query B metrics, dimensions and filters are based on. The "
+"chart dataset is used for Query A."
+msgstr ""
 
 msgid "Dataset time range limits could not be saved."
 msgstr ""
@@ -6863,9 +6939,6 @@ msgstr "数据源"
 
 msgid "Date Time Format"
 msgstr "时间格式"
-
-msgid "Date arithmetic out of range"
-msgstr ""
 
 #, python-format
 msgid "Date arithmetic out of range: %(phrase)s"
@@ -9042,6 +9115,12 @@ msgid ""
 " %(quota)d bytes."
 msgstr "扩展 '%(extension_id)s' 已超出其持久存储配额 %(quota)d 字节。"
 
+#, python-format
+msgid ""
+"Extension '%(extension_id)s' has reached the limit of %(limit)d shared "
+"keys created over the REST API. Remove a key or wait for one to expire."
+msgstr ""
+
 msgid "Extensions"
 msgstr "扩展"
 
@@ -9693,8 +9772,8 @@ msgid "Font size for the smallest value in the list"
 msgstr "列表中最小值的字体大小"
 
 msgid ""
-"For BigQuery, Presto, Trino, Postgres, Oracle, Snowflake and Redshift, "
-"shows a button to compute cost before running a query."
+"For BigQuery, Presto, Trino, Postgres, Oracle, Snowflake, Redshift and "
+"ClickHouse, shows a button to compute cost before running a query."
 msgstr ""
 
 msgid ""
@@ -9852,6 +9931,13 @@ msgstr "格式化对象"
 
 msgid "Formula"
 msgstr "公式"
+
+#, python-format
+msgid "Formula is invalid: %s"
+msgstr ""
+
+msgid "Formula series name"
+msgstr ""
 
 msgid "Forward values"
 msgstr "向前值"
@@ -11933,6 +12019,9 @@ msgstr "映射一列 →"
 msgid "Map a different column instead →"
 msgstr "改为映射其他列 →"
 
+msgid "Map shared X-axis to"
+msgstr ""
+
 msgid "Map specific labels to colors. This automatically updates the JSON below."
 msgstr "将指定标签映射到颜色。此操作会自动更新下方的 JSON。"
 
@@ -12002,6 +12091,9 @@ msgid ""
 " their validation guards."
 msgstr "标记通过 MCP 地理图表契约创建的图表，以便 Explore 保留其校验规则。"
 
+msgid "Marks scanned"
+msgstr ""
+
 msgid ""
 "Marks the column as a time column for time range filters and time grains."
 " If the column type in the database is not a date or timestamp, set a "
@@ -12042,6 +12134,11 @@ msgstr ""
 # ja, lv, ro, ru, sk, sr, sr_Latn, tr, uk]
 msgid "Matrixify"
 msgstr "Matrixify"
+
+msgid ""
+"Matrixify is not available for charts that use two datasets. Turn off "
+"Matrixify or the second dataset."
+msgstr ""
 
 msgid "Max"
 msgstr "最大值"
@@ -12746,6 +12843,9 @@ msgstr "要创建的表的名称"
 
 msgid "Name of the column containing the id of the parent node"
 msgstr "包含父节点id的列的名称"
+
+msgid "Name of the formula series. Defaults to the formula."
+msgstr ""
 
 msgid "Name of the id column"
 msgstr "ID列名称"
@@ -14164,6 +14264,9 @@ msgid ""
 " are pruned"
 msgstr "高度与父高度的比例低于此值的分区将被修剪"
 
+msgid "Parts scanned"
+msgstr ""
+
 msgid "Password"
 msgstr "密码"
 
@@ -14886,14 +14989,52 @@ msgid "Query"
 msgstr "查询"
 
 #, python-format
+msgid "Query %s failed: %s"
+msgstr ""
+
+#, python-format
+msgid "Query %s must have exactly one metric to use a formula."
+msgstr ""
+
+#, python-format
+msgid "Query %s returned an unexpected number of results."
+msgstr ""
+
+#, python-format
+msgid "Query %s returned no data."
+msgstr ""
+
+#, python-format
 msgid "Query %s: %s"
 msgstr "查询 %s: %s"
 
 msgid "Query A"
 msgstr "查询 A"
 
+msgid ""
+"Query A and Query B share no time buckets, so the formula has no values. "
+"Buckets may start on different days (for example week start) or use "
+"different time zones."
+msgstr ""
+
+msgid ""
+"Query A reached its row limit, so the formula may be missing buckets. "
+"Raise the row limit of Query A."
+msgstr ""
+
+msgid "Query A returned more than one row for the same X-axis value."
+msgstr ""
+
 msgid "Query B"
 msgstr "查询 B"
+
+msgid ""
+"Query B reached its row limit, so the formula may be missing buckets. "
+"Raise the row limit of Query B."
+msgstr ""
+
+msgid "Query B returned more than one row for the same X-axis value."
+msgstr ""
 
 msgid "Query History"
 msgstr "历史查询"
@@ -16022,6 +16163,9 @@ msgstr "每页行数，0 表示没有分页"
 msgid "Rows per page. Viewers can change it under the table."
 msgstr ""
 
+msgid "Rows scanned"
+msgstr ""
+
 msgid "Rows shown per parent"
 msgstr ""
 
@@ -16044,6 +16188,11 @@ msgstr "规则已添加"
 
 msgid "Run"
 msgstr "执行"
+
+msgid ""
+"Run Query B against a different dataset. When off, Query B uses the chart"
+" dataset."
+msgstr ""
 
 msgid "Run a new query using the \"Update chart\" button or"
 msgstr "使用“更新图表”按钮运行新查询，或"
@@ -16248,6 +16397,9 @@ msgstr "无法检索此数据集的样本。"
 
 msgid "Samples for datasource could not be retrieved."
 msgstr "无法检索此数据源的样本数据。"
+
+msgid "Samples show Dataset A only. This chart also queries Dataset B."
+msgstr ""
 
 msgid "Sankey Chart"
 msgstr "桑基图"
@@ -16698,6 +16850,12 @@ msgstr "全选"
 msgid "Select Database and Schema"
 msgstr "选择数据库和模式"
 
+msgid "Select Dataset A"
+msgstr ""
+
+msgid "Select Dataset B"
+msgstr ""
+
 msgid "Select Delivery Method"
 msgstr "选择投递方式"
 
@@ -16754,6 +16912,9 @@ msgstr "选择将要上传文件的数据库"
 
 msgid "Select a database to write a query"
 msgstr "选择要进行查询的数据库"
+
+msgid "Select a dataset"
+msgstr ""
 
 msgid "Select a delimiter for this data"
 msgstr "为此数据选择分隔符"
@@ -16837,6 +16998,12 @@ msgstr "选择所有项"
 msgid ""
 "Select all tables in the loaded schemas that match your search, up to %s "
 "tables."
+msgstr ""
+
+msgid "Select an X-axis for Query A"
+msgstr ""
+
+msgid "Select an X-axis for Query B"
 msgstr ""
 
 msgid "Select an approved Teams channel"
@@ -17067,6 +17234,9 @@ msgstr "选择表或输入表名来搜索"
 #, fuzzy
 msgid "Select the Annotation Layer you would like to use."
 msgstr "选择您想使用的注释层"
+
+msgid "Select the Dataset B column for the X-axis."
+msgstr ""
 
 msgid ""
 "Select the charts to which you want to apply cross-filters in this "
@@ -17688,6 +17858,9 @@ msgstr "显示每页条目数"
 
 msgid "Show fewer"
 msgstr "收起"
+
+msgid "Show formula series"
+msgstr ""
 
 msgid "Show full range for time shift"
 msgstr "显示时间平移的完整范围"
@@ -19163,6 +19336,12 @@ msgstr ""
 msgid "The URL is missing the dataset_id or slice_id parameters."
 msgstr "URL缺少dataset_id或slice_id参数。"
 
+#, python-format
+msgid ""
+"The X-axis columns \"%s\" in Dataset A and \"%s\" in Dataset B have "
+"different data types, so their values cannot line up."
+msgstr ""
+
 msgid ""
 "The X-axis is a SQL expression, so time range filtering is not applied "
 "automatically. Without a time filter, queries may scan the entire table. "
@@ -19183,6 +19362,14 @@ msgid ""
 "used in time range filters in dashboards. Would you like to add it to the"
 " filters list?"
 msgstr "X轴不在筛选器列表中，这将阻止其在看板的时间范围筛选器中使用。是否要将其添加到筛选器列表？"
+
+#, python-format
+msgid "The X-axis of Query A is temporal but \"%s\" in Dataset B is not."
+msgstr ""
+
+#, python-format
+msgid "The X-axis of Query B (\"%s\") is temporal but \"%s\" in Dataset A is not."
+msgstr ""
 
 #, python-format
 msgid "The `%(field)s` field must be a string."
@@ -19501,6 +19688,12 @@ msgstr "数据库当前运行的查询太多"
 msgid "The database is under an unusual load."
 msgstr "数据库负载异常。"
 
+#, python-format
+msgid ""
+"The database of Dataset B does not support the time grain \"%s\". Pick a "
+"time grain that both datasets support."
+msgstr ""
+
 msgid ""
 "The database referenced in this query was not found. Please contact an "
 "administrator for further assistance or try again."
@@ -19713,6 +19906,11 @@ msgid ""
 "context. To include them, open each chart in Explore and re-save."
 msgstr "以下图表因没有已保存的查询上下文而被省略。要包含它们，请在 Explore 中打开每个图表并重新保存。"
 
+msgid ""
+"The following charts were omitted because they query two datasets. Excel "
+"export currently includes Query A only."
+msgstr ""
+
 #, python-format
 msgid ""
 "The following entries in `series_columns` are missing in `columns`: "
@@ -19736,6 +19934,14 @@ msgstr "“告警与报表”配置不允许以下收件人：%(addresses)s"
 
 msgid "The font size of the point labels"
 msgstr "点标签的字体大小"
+
+#, python-format
+msgid "The formula label \"%s\" is already used by a column of Query A."
+msgstr ""
+
+#, python-format
+msgid "The formula label \"%s\" matches a metric name. Choose another label."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ro, ru, sk, sl, sr, sr_Latn, tr,
@@ -21161,6 +21367,11 @@ msgid ""
 msgstr "此JSON对象在看板视图中点击保存或覆盖按钮时动态生成。此处提供该对象以供参考，并供希望修改特定参数的高级用户使用。"
 
 msgid ""
+"This Mixed Chart needs results from both Query A and Query B. The second "
+"dataset result is missing."
+msgstr ""
+
+msgid ""
 "This Snowflake account is suspended due to a lack of payment method. "
 "Please contact your Snowflake account administrator."
 msgstr ""
@@ -21297,6 +21508,16 @@ msgstr ""
 msgid ""
 "This chart uses the Tree query mode, which is not enabled on this "
 "Superset instance."
+msgstr ""
+
+msgid ""
+"This chart uses two datasets and cannot be loaded as a single query. Open"
+" it in Explore or on a dashboard."
+msgstr ""
+
+msgid ""
+"This chart uses two datasets and cannot be served as a single result. "
+"Query A and Query B run against different datasets."
 msgstr ""
 
 msgid ""
@@ -22710,6 +22931,12 @@ msgstr "图基"
 msgid "Turn off server pagination"
 msgstr "关闭服务端分页"
 
+msgid "Turn off stacking on Query A and Query B to use a formula."
+msgstr ""
+
+msgid "Turn off the formula to stack series."
+msgstr ""
+
 msgid "Turn off the logarithmic axis before stacking bars"
 msgstr "堆叠柱状图前请关闭对数轴"
 
@@ -23292,6 +23519,11 @@ msgstr "设为 0 或留空可允许任意计划。"
 msgid "Use :value for the filter bound."
 msgstr "使用 :value 表示筛选边界值。"
 
+msgid ""
+"Use A and B for the metric of Query A and Query B. Allowed: numbers, + - "
+"* /, parentheses."
+msgstr ""
+
 msgid "Use Area Proportions"
 msgstr "使用面积比例"
 
@@ -23301,6 +23533,9 @@ msgid ""
 "Use Handlebars syntax to create custom tooltips. Available variables are "
 "based on your tooltip contents selection above."
 msgstr "使用Handlebars语法创建自定义工具提示。可用变量基于您上方选择的工具提示内容。"
+
+msgid "Use a different dataset"
+msgstr ""
 
 msgid "Use a dynamic title"
 msgstr ""

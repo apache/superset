@@ -18,7 +18,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: PROJECT VERSION\n"
 "Report-Msgid-Bugs-To: EMAIL@ADDRESS\n"
-"POT-Creation-Date: 2026-12-23 03:09+0000\n"
+"POT-Creation-Date: 2026-12-23 21:07+0000\n"
 "PO-Revision-Date: 2023-04-07 19:45+0200\n"
 "Last-Translator: Holger Bruch <holger.bruch@wattbewerb.de>\n"
 "Language: de\n"
@@ -1566,6 +1566,23 @@ msgstr ""
 "Filter, deren Werte keines von beiden enthalten, werden weiterhin "
 "gespiegelt."
 
+msgid "A formula cannot be used with contribution mode."
+msgstr ""
+
+msgid "A formula cannot be used with dimensions (group by)."
+msgstr ""
+
+msgid ""
+"A formula cannot be used with stacked series. Turn off stacking or the "
+"formula, then click Update chart."
+msgstr ""
+
+msgid "A formula cannot be used with time comparison."
+msgstr ""
+
+msgid "A formula needs exactly one metric in Query A and Query B."
+msgstr ""
+
 msgid ""
 "A full URL pointing to the location of the built plugin (could be hosted "
 "on a CDN for example)"
@@ -2060,6 +2077,11 @@ msgstr "Eine neue Registerkarte hinzufügen"
 
 msgid "Add a new tab to create SQL Query"
 msgstr "Eine neue Registerkarte zum Erstellen einer SQL-Abfrage hinzufügen"
+
+msgid ""
+"Add a series computed from Query A and Query B, for example A - B. Needs "
+"a second dataset."
+msgstr ""
 
 msgid "Add alert"
 msgstr "Alarm hinzufügen"
@@ -3787,6 +3809,12 @@ msgstr ""
 msgid "Bar orientation"
 msgstr "Balken-Ausrichtung"
 
+msgid ""
+"Bar series on a numeric x-axis use a categorical axis by default, so bars"
+" do not overflow and tick labels line up with the data. Enable to use a "
+"continuous numeric axis that preserves spacing for missing values."
+msgstr ""
+
 msgid "Base"
 msgstr "Basis"
 
@@ -4678,6 +4706,13 @@ msgstr ""
 "%(names)s."
 
 #, python-format
+msgid ""
+"Chart \"%(name)s\" uses two datasets and cannot be exported or imported "
+"yet. Dataset B is stored as a numeric id and would not remap on another "
+"instance."
+msgstr ""
+
+#, python-format
 msgid "Chart \"%s\" (%s)"
 msgstr ""
 
@@ -4858,6 +4893,11 @@ msgstr ""
 
 msgid "Charts per row"
 msgstr "Diagramme per Zeile"
+
+msgid ""
+"Charts that use two datasets cannot be exported or imported yet. Dataset "
+"B is stored as a numeric id and would not remap on another instance."
+msgstr ""
 
 msgid "Check for sorting ascending"
 msgstr "Überprüfen Sie die Sortierung aufsteigend"
@@ -5458,6 +5498,10 @@ msgstr ""
 " Abfrageergebnissen."
 
 #, python-format
+msgid "Column \"%s\" was not found in Dataset B."
+msgstr ""
+
+#, python-format
 msgid ""
 "Column %(column)s: invalid python_date_format for this database. Use an "
 "ISO 8601 format such as %%Y-%%m-%%d or an epoch format"
@@ -5501,6 +5545,12 @@ msgstr "Spaltenname"
 #, python-format
 msgid "Column name [%s] is duplicated"
 msgstr "Spaltenname [%s] wird dupliziert"
+
+msgid ""
+"Column of the Query B dataset aligned with the shared X-axis. A temporal "
+"X-axis lists Dataset B time columns; a categorical one lists columns of "
+"the same type, same name first."
+msgstr ""
 
 msgid ""
 "Column or metric used to order the X-axis categories. Pick a dedicated "
@@ -5903,6 +5953,9 @@ msgstr "Weiter"
 msgid "Continuous"
 msgstr "Kontinuierlich"
 
+msgid "Continuous numeric axis"
+msgstr ""
+
 msgid "Contours"
 msgstr "Konturen"
 
@@ -6055,6 +6108,9 @@ msgstr ""
 "Automatischer Abruf nicht möglich: %s. Dies wird oft vom Remote-Server "
 "blockiert (CORS); kopieren Sie stattdessen den Inhalt manuell hinein."
 
+msgid "Could not check the Query B dataset."
+msgstr ""
+
 msgid "Could not check what uses these columns."
 msgstr ""
 
@@ -6132,6 +6188,12 @@ msgid ""
 msgstr ""
 "Metadaten für diese Konfiguration konnten nicht geladen werden; das "
 "Standardformular wird angezeigt. Details finden Sie in den Server-Logs."
+
+msgid "Could not load the metadata of Dataset A."
+msgstr ""
+
+msgid "Could not load the metadata of Dataset B."
+msgstr ""
 
 #, python-format
 msgid "Could not load the stored secrets: %s"
@@ -6979,6 +7041,12 @@ msgstr ""
 msgid "Dataset %(table)s already exists"
 msgstr "Der Datensatz %(table)s existiert bereits"
 
+#, python-format
+msgid ""
+"Dataset B already has a column named \"%s\", which is the X-axis label of"
+" Query A. Rename the column or pick a different X-axis."
+msgstr ""
+
 msgid "Dataset Name"
 msgstr "Datensatzname"
 
@@ -7019,6 +7087,9 @@ msgstr "Der Datensatz konnte nicht aktualisiert werden."
 
 msgid "Dataset does not exist"
 msgstr "Der Datensatz existiert nicht"
+
+msgid "Dataset for Query B"
+msgstr ""
 
 msgid "Dataset is required"
 msgstr "Datensatz ist erforderlich"
@@ -7063,6 +7134,11 @@ msgstr "Datensatz in „%s“ umbenannt"
 #, python-format
 msgid "Dataset schema is invalid, caused by: %(error)s"
 msgstr "Das Datensatzschema ist ungültig, verursacht durch: %(error)s"
+
+msgid ""
+"Dataset that Query B metrics, dimensions and filters are based on. The "
+"chart dataset is used for Query A."
+msgstr ""
 
 msgid "Dataset time range limits could not be saved."
 msgstr ""
@@ -7122,9 +7198,6 @@ msgstr "Datenquellen"
 
 msgid "Date Time Format"
 msgstr "Datum-Zeit-Format"
-
-msgid "Date arithmetic out of range"
-msgstr ""
 
 #, python-format
 msgid "Date arithmetic out of range: %(phrase)s"
@@ -9444,6 +9517,12 @@ msgstr ""
 "Die Erweiterung '%(extension_id)s' hat ihr Kontingent für persistenten "
 "Speicher von %(quota)d Bytes überschritten."
 
+#, python-format
+msgid ""
+"Extension '%(extension_id)s' has reached the limit of %(limit)d shared "
+"keys created over the REST API. Remove a key or wait for one to expire."
+msgstr ""
+
 msgid "Extensions"
 msgstr "Module"
 
@@ -10100,8 +10179,8 @@ msgid "Font size for the smallest value in the list"
 msgstr "Schriftgröße für den kleinsten Wert in der Liste"
 
 msgid ""
-"For BigQuery, Presto, Trino, Postgres, Oracle, Snowflake and Redshift, "
-"shows a button to compute cost before running a query."
+"For BigQuery, Presto, Trino, Postgres, Oracle, Snowflake, Redshift and "
+"ClickHouse, shows a button to compute cost before running a query."
 msgstr ""
 
 msgid ""
@@ -10263,6 +10342,13 @@ msgstr "Formatierungsobjekt"
 
 msgid "Formula"
 msgstr "Formel"
+
+#, python-format
+msgid "Formula is invalid: %s"
+msgstr ""
+
+msgid "Formula series name"
+msgstr ""
 
 msgid "Forward values"
 msgstr "Vorwärtsinterpolation"
@@ -12300,6 +12386,9 @@ msgstr "Eine Spalte zuordnen →"
 msgid "Map a different column instead →"
 msgstr "Stattdessen eine andere Spalte zuordnen →"
 
+msgid "Map shared X-axis to"
+msgstr ""
+
 msgid "Map specific labels to colors. This automatically updates the JSON below."
 msgstr ""
 "Bestimmte Beschriftungen Farben zuordnen. Dadurch wird das JSON unten "
@@ -12365,6 +12454,9 @@ msgstr ""
 "Kennzeichnet Diagramme, die über den geografischen MCP-Vertrag erstellt "
 "wurden, damit Explore deren Validierungsprüfungen beibehält."
 
+msgid "Marks scanned"
+msgstr ""
+
 msgid ""
 "Marks the column as a time column for time range filters and time grains."
 " If the column type in the database is not a date or timestamp, set a "
@@ -12400,6 +12492,11 @@ msgstr ""
 
 msgid "Matrixify"
 msgstr "Matrixify"
+
+msgid ""
+"Matrixify is not available for charts that use two datasets. Turn off "
+"Matrixify or the second dataset."
+msgstr ""
 
 msgid "Max"
 msgstr "Max"
@@ -13069,6 +13166,9 @@ msgstr "Name der zu erstellenden Tabelle"
 
 msgid "Name of the column containing the id of the parent node"
 msgstr "Name der Spalte, die die ID des übergeordneten Knotens enthält"
+
+msgid "Name of the formula series. Defaults to the formula."
+msgstr ""
 
 msgid "Name of the id column"
 msgstr "Name der ID-Spalte"
@@ -14550,6 +14650,9 @@ msgstr ""
 "Partitionen, deren Höhen- zu Elternhöhenverhältnissen unter diesem Wert "
 "liegen, werden ausgeblendet"
 
+msgid "Parts scanned"
+msgstr ""
+
 msgid "Password"
 msgstr "Passwort"
 
@@ -15241,14 +15344,52 @@ msgid "Query"
 msgstr "Abfrage"
 
 #, python-format
+msgid "Query %s failed: %s"
+msgstr ""
+
+#, python-format
+msgid "Query %s must have exactly one metric to use a formula."
+msgstr ""
+
+#, python-format
+msgid "Query %s returned an unexpected number of results."
+msgstr ""
+
+#, python-format
+msgid "Query %s returned no data."
+msgstr ""
+
+#, python-format
 msgid "Query %s: %s"
 msgstr "Abfrage %s: %s"
 
 msgid "Query A"
 msgstr "Abfrage A"
 
+msgid ""
+"Query A and Query B share no time buckets, so the formula has no values. "
+"Buckets may start on different days (for example week start) or use "
+"different time zones."
+msgstr ""
+
+msgid ""
+"Query A reached its row limit, so the formula may be missing buckets. "
+"Raise the row limit of Query A."
+msgstr ""
+
+msgid "Query A returned more than one row for the same X-axis value."
+msgstr ""
+
 msgid "Query B"
 msgstr "Abfrage B"
+
+msgid ""
+"Query B reached its row limit, so the formula may be missing buckets. "
+"Raise the row limit of Query B."
+msgstr ""
+
+msgid "Query B returned more than one row for the same X-axis value."
+msgstr ""
 
 msgid "Query History"
 msgstr "Abfrageverlauf"
@@ -16398,6 +16539,9 @@ msgstr "Zeilen pro Seite, 0 bedeutet keine Paginierung"
 msgid "Rows per page. Viewers can change it under the table."
 msgstr ""
 
+msgid "Rows scanned"
+msgstr ""
+
 msgid "Rows shown per parent"
 msgstr ""
 
@@ -16418,6 +16562,11 @@ msgstr "Regel hinzugefügt"
 
 msgid "Run"
 msgstr "Ausführen"
+
+msgid ""
+"Run Query B against a different dataset. When off, Query B uses the chart"
+" dataset."
+msgstr ""
 
 msgid "Run a new query using the \"Update chart\" button or"
 msgstr ""
@@ -16632,6 +16781,9 @@ msgstr "Beispiele für den Datensatz konnten nicht abgerufen werden."
 
 msgid "Samples for datasource could not be retrieved."
 msgstr "Beispiele für die Datenquelle konnten nicht abgerufen werden."
+
+msgid "Samples show Dataset A only. This chart also queries Dataset B."
+msgstr ""
 
 msgid "Sankey Chart"
 msgstr "Sankey-Diagramm"
@@ -17076,6 +17228,12 @@ msgstr "Alle auswählen"
 msgid "Select Database and Schema"
 msgstr "Datenbank und Schema auswählen"
 
+msgid "Select Dataset A"
+msgstr ""
+
+msgid "Select Dataset B"
+msgstr ""
+
 msgid "Select Delivery Method"
 msgstr "Übermittlungsmethode auswählen"
 
@@ -17129,6 +17287,9 @@ msgstr "Wählen Sie eine Datenbank aus, in die die Datei hochgeladen werden soll
 
 msgid "Select a database to write a query"
 msgstr "Auswählen einer Datenbank zum Schreiben einer Abfrage"
+
+msgid "Select a dataset"
+msgstr ""
 
 msgid "Select a delimiter for this data"
 msgstr "Geben Sie ein Trennzeichen für diese Daten ein"
@@ -17214,6 +17375,12 @@ msgstr "Alle Elemente auswählen"
 msgid ""
 "Select all tables in the loaded schemas that match your search, up to %s "
 "tables."
+msgstr ""
+
+msgid "Select an X-axis for Query A"
+msgstr ""
+
+msgid "Select an X-axis for Query B"
 msgstr ""
 
 msgid "Select an approved Teams channel"
@@ -17446,6 +17613,9 @@ msgstr "Tabelle auswählen oder tippen, um Tabellen zu suchen"
 
 msgid "Select the Annotation Layer you would like to use."
 msgstr "Wählen Sie den Anmerkungs-Layer aus, den Sie verwenden möchten."
+
+msgid "Select the Dataset B column for the X-axis."
+msgstr ""
 
 msgid ""
 "Select the charts to which you want to apply cross-filters in this "
@@ -18079,6 +18249,9 @@ msgstr "Einträge pro Seite anzeigen"
 
 msgid "Show fewer"
 msgstr "Weniger anzeigen"
+
+msgid "Show formula series"
+msgstr ""
 
 # pt, pt_BR, sl, zh]
 msgid "Show full range for time shift"
@@ -19579,6 +19752,12 @@ msgstr ""
 msgid "The URL is missing the dataset_id or slice_id parameters."
 msgstr "In der URL fehlen die Parameter dataset_id oder slice_id."
 
+#, python-format
+msgid ""
+"The X-axis columns \"%s\" in Dataset A and \"%s\" in Dataset B have "
+"different data types, so their values cannot line up."
+msgstr ""
+
 msgid ""
 "The X-axis is a SQL expression, so time range filtering is not applied "
 "automatically. Without a time filter, queries may scan the entire table. "
@@ -19597,6 +19776,14 @@ msgstr ""
 "Die x-Achse ist nicht in der Filterliste enthalten, wodurch sie nicht in "
 "Zeitbereichsfiltern in Dashboards verwendet werden kann. Möchten Sie sie "
 "zur Filterliste hinzufügen?"
+
+#, python-format
+msgid "The X-axis of Query A is temporal but \"%s\" in Dataset B is not."
+msgstr ""
+
+#, python-format
+msgid "The X-axis of Query B (\"%s\") is temporal but \"%s\" in Dataset A is not."
+msgstr ""
 
 #, python-format
 msgid "The `%(field)s` field must be a string."
@@ -19936,6 +20123,12 @@ msgstr "Die Datenbank führt derzeit zu viele Abfragen aus."
 msgid "The database is under an unusual load."
 msgstr "Die Datenbank ist ungewöhnlich belastet."
 
+#, python-format
+msgid ""
+"The database of Dataset B does not support the time grain \"%s\". Pick a "
+"time grain that both datasets support."
+msgstr ""
+
 msgid ""
 "The database referenced in this query was not found. Please contact an "
 "administrator for further assistance or try again."
@@ -20173,6 +20366,11 @@ msgstr ""
 "Abfragekontext haben. Um sie einzuschließen, öffnen Sie jedes Diagramm in"
 " Explore und speichern Sie es erneut."
 
+msgid ""
+"The following charts were omitted because they query two datasets. Excel "
+"export currently includes Query A only."
+msgstr ""
+
 #, python-format
 msgid ""
 "The following entries in `series_columns` are missing in `columns`: "
@@ -20198,6 +20396,14 @@ msgstr ""
 
 msgid "The font size of the point labels"
 msgstr "Die Schriftgröße der Punktbeschriftungen"
+
+#, python-format
+msgid "The formula label \"%s\" is already used by a column of Query A."
+msgstr ""
+
+#, python-format
+msgid "The formula label \"%s\" matches a metric name. Choose another label."
+msgstr ""
 
 msgid "The function to use when aggregating points into groups"
 msgstr "Die beim Aggregieren von Punkten in Gruppen zu verwendende Funktion"
@@ -21825,6 +22031,11 @@ msgstr ""
 "die möglicherweise bestimmte Parameter ändern möchten."
 
 msgid ""
+"This Mixed Chart needs results from both Query A and Query B. The second "
+"dataset result is missing."
+msgstr ""
+
+msgid ""
 "This Snowflake account is suspended due to a lack of payment method. "
 "Please contact your Snowflake account administrator."
 msgstr ""
@@ -21974,6 +22185,16 @@ msgstr ""
 msgid ""
 "This chart uses the Tree query mode, which is not enabled on this "
 "Superset instance."
+msgstr ""
+
+msgid ""
+"This chart uses two datasets and cannot be loaded as a single query. Open"
+" it in Explore or on a dashboard."
+msgstr ""
+
+msgid ""
+"This chart uses two datasets and cannot be served as a single result. "
+"Query A and Query B run against different datasets."
 msgstr ""
 
 msgid ""
@@ -23476,6 +23697,12 @@ msgstr "Tukey"
 msgid "Turn off server pagination"
 msgstr "Serverseitige Paginierung deaktivieren"
 
+msgid "Turn off stacking on Query A and Query B to use a formula."
+msgstr ""
+
+msgid "Turn off the formula to stack series."
+msgstr ""
+
 msgid "Turn off the logarithmic axis before stacking bars"
 msgstr "Deaktivieren Sie die logarithmische Achse, bevor Sie Balken stapeln"
 
@@ -24065,6 +24292,11 @@ msgstr ""
 msgid "Use :value for the filter bound."
 msgstr "Verwenden Sie :value für die Filtergrenze."
 
+msgid ""
+"Use A and B for the metric of Query A and Query B. Allowed: numbers, + - "
+"* /, parentheses."
+msgstr ""
+
 msgid "Use Area Proportions"
 msgstr "Verwenden von Flächenproportionen"
 
@@ -24075,6 +24307,9 @@ msgstr ""
 "Verwenden Sie die Handlebars-Syntax, um benutzerdefinierte Tooltips zu "
 "erstellen. Die verfügbaren Variablen richten sich nach der oben "
 "getroffenen Auswahl für den Tooltip-Inhalt."
+
+msgid "Use a different dataset"
+msgstr ""
 
 msgid "Use a dynamic title"
 msgstr ""

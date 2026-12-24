@@ -49,6 +49,8 @@ ERROR_NO_QUERY_CONTEXT = "no-query-context"
 ERROR_UNBOUNDED = "unbounded-query"
 # The chart uses a visualization semantic views don't support yet.
 ERROR_UNSUPPORTED_CHART_TYPE = "unsupported-chart-type"
+# Query B lives on a second dataset; tabular export currently includes Query A only.
+ERROR_MULTI_DATASET_PARTIAL = "multi-dataset-partial"
 # The chart's time range breaks the time range limits, or they can't be loaded.
 ERROR_TIME_RANGE_LIMITS = "time-range-limits"
 ERROR_GENERAL = "general-exception"
@@ -114,6 +116,10 @@ def errored_groups(errored: dict[str, list[str]]) -> list[tuple[str, list[str]]]
             "yet supported on semantic views. To include them, switch each chart "
             "to a supported type such as Table, Bar or Line."
         ),
+        ERROR_MULTI_DATASET_PARTIAL: __(
+            "The following charts were omitted because they query two datasets. "
+            "Excel export currently includes Query A only."
+        ),
         ERROR_TIME_RANGE_LIMITS: __(
             "The following charts were omitted because of the time range limits "
             "an administrator set: their time range is too wide, or the limits "
@@ -129,6 +135,7 @@ def errored_groups(errored: dict[str, list[str]]) -> list[tuple[str, list[str]]]
         ERROR_NO_QUERY_CONTEXT,
         ERROR_UNBOUNDED,
         ERROR_UNSUPPORTED_CHART_TYPE,
+        ERROR_MULTI_DATASET_PARTIAL,
         ERROR_TIME_RANGE_LIMITS,
         ERROR_GENERAL,
     ]

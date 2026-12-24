@@ -28,6 +28,7 @@ import { PreformattedErrorDescription } from 'src/components/ErrorMessage/Prefor
 import { GridTable } from 'src/components/GridTable';
 import { GridSize } from 'src/components/GridTable/constants';
 import { getDatasourceSamples } from 'src/components/Chart/chartAction';
+import { isSecondaryDatasetRequested } from 'src/components/Chart/multiDatasetChartRequest';
 import { getDrillPayload } from 'src/components/Chart/DrillDetail/utils';
 import {
   useGridColumns,
@@ -212,6 +213,15 @@ export const SamplesPane = ({
 
   return (
     <>
+      {isSecondaryDatasetRequested(queryFormData) && (
+        <Alert
+          type="info"
+          message={t(
+            'Samples show Dataset A only. This chart also queries Dataset B.',
+          )}
+          closable={false}
+        />
+      )}
       <TableControls
         data={data}
         columnNames={colnames}

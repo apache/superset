@@ -178,6 +178,22 @@ test('exportChart passes xlsx exportType for Excel exports', async () => {
   );
 });
 
+test('exportChart refuses a two-dataset chart instead of downloading Query A only', async () => {
+  await expect(
+    exportChart({
+      formData: {
+        ...baseFormData,
+        viz_type: 'mixed_timeseries',
+        use_secondary_dataset: true,
+        datasource_b: '2__table',
+      },
+      resultFormat: 'csv',
+    }),
+  ).rejects.toThrow(
+    'This chart uses two datasets and cannot be served as a single result. Query A and Query B run against different datasets.',
+  );
+});
+
 test('exportChart successfully exports chart as CSV', async () => {
   const { SupersetClient } = jest.requireMock('@superset-ui/core');
   const mockResponse = createMockExportResponse();

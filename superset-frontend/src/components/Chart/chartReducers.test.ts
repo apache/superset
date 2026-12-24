@@ -111,6 +111,22 @@ test('chartUpdateStarted stores latestQueryId in state', () => {
   expect(newState[chartKey].chartStatus).toEqual('loading');
 });
 
+test('chartUpdateStarted stores the Query B cancel id', () => {
+  const queryController = new AbortController();
+  const newState = chartReducer(
+    charts,
+    actions.chartUpdateStarted(
+      queryController,
+      {},
+      chartKey,
+      'abc123',
+      'def456',
+    ),
+  );
+  expect(newState[chartKey].latestQueryId).toEqual('abc123');
+  expect(newState[chartKey].latestSecondaryQueryId).toEqual('def456');
+});
+
 test('should update endtime on timeout', () => {
   const newState = chartReducer(
     charts,

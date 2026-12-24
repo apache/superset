@@ -33,6 +33,7 @@ import {
 } from 'src/components/StreamingExportModal';
 import { DEFAULT_CSV_STREAMING_ROW_THRESHOLD } from 'src/constants';
 import { exportChart, getChartKey } from 'src/explore/exploreUtils';
+import { getTwoDatasetSingleResultError } from 'src/components/Chart/multiDatasetChartRequest';
 import { ChartState } from 'src/explore/types';
 import { Slice } from 'src/types/Chart';
 
@@ -104,6 +105,17 @@ export const useExploreDataExport = ({
     addSuccessToast(t('CSV file downloaded successfully'));
   }, [addSuccessToast]);
 
+  const refuseTwoDatasetExport = useCallback(() => {
+    const error = getTwoDatasetSingleResultError(
+      latestQueryFormData as QueryFormData,
+    );
+    if (error) {
+      addDangerToast(error);
+      return true;
+    }
+    return false;
+  }, [addDangerToast, latestQueryFormData]);
+
   const handleExportError = useCallback(
     (error: unknown) => {
       const exportError = error as Error & {
@@ -134,6 +146,7 @@ export const useExploreDataExport = ({
 
   const exportCSV = useCallback(async () => {
     if (!canDownloadCSV) return null;
+    if (refuseTwoDatasetExport()) return null;
 
     let actualRowCount;
     const isTableViz = latestQueryFormData?.viz_type === 'table';
@@ -211,10 +224,12 @@ export const useExploreDataExport = ({
     slice,
     startExport,
     handleExportError,
+    refuseTwoDatasetExport,
   ]);
 
   const exportCSVPivoted = useCallback(async () => {
     if (!canDownloadCSV) return null;
+    if (refuseTwoDatasetExport()) return null;
 
     try {
       await exportChart({
@@ -228,10 +243,17 @@ export const useExploreDataExport = ({
     }
 
     return null;
-  }, [canDownloadCSV, latestQueryFormData, ownState, handleExportError]);
+  }, [
+    canDownloadCSV,
+    latestQueryFormData,
+    ownState,
+    handleExportError,
+    refuseTwoDatasetExport,
+  ]);
 
   const exportJson = useCallback(async () => {
     if (!canDownloadCSV) return null;
+    if (refuseTwoDatasetExport()) return null;
 
     try {
       await exportChart({
@@ -245,10 +267,17 @@ export const useExploreDataExport = ({
     }
 
     return null;
-  }, [canDownloadCSV, latestQueryFormData, ownState, handleExportError]);
+  }, [
+    canDownloadCSV,
+    latestQueryFormData,
+    ownState,
+    handleExportError,
+    refuseTwoDatasetExport,
+  ]);
 
   const exportExcel = useCallback(async () => {
     if (!canDownloadCSV) return null;
+    if (refuseTwoDatasetExport()) return null;
 
     try {
       await exportChart({
@@ -262,7 +291,13 @@ export const useExploreDataExport = ({
     }
 
     return null;
-  }, [canDownloadCSV, latestQueryFormData, ownState, handleExportError]);
+  }, [
+    canDownloadCSV,
+    latestQueryFormData,
+    ownState,
+    handleExportError,
+    refuseTwoDatasetExport,
+  ]);
 
   const streamingExportState: StreamingExportState = {
     isVisible: isStreamingModalVisible,

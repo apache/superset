@@ -761,6 +761,7 @@ const Chart = (props: ChartProps) => {
       props.id,
       boundActionCreators.logEvent,
       boundActionCreators.addDangerToast,
+      boundActionCreators.addWarningToast,
       queriesResponse,
       startExport,
       resetExport,

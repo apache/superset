@@ -18,6 +18,7 @@
 
 import copy
 import logging
+import re
 from collections.abc import Generator
 from datetime import datetime, timezone
 from typing import Any
@@ -32,9 +33,12 @@ from sqlalchemy.orm.session import Session
 
 from superset import security_manager
 from superset.commands.chart.importers.v1.utils import import_chart
-from superset.commands.exceptions import ForbiddenError
+from superset.commands.exceptions import ForbiddenError, ImportRefusedError
 from superset.commands.importers.v1.utils import import_tag
 from superset.connectors.sqla.models import Database, SqlaTable
+from superset.dashboards.excel_export.multi_dataset import (
+    two_dataset_portability_error,
+)
 from superset.extensions import feature_flag_manager
 from superset.models.slice import Slice
 from superset.tags.models import TaggedObject
@@ -80,6 +84,22 @@ def session_with_schema(session: Session) -> Generator[Session, None, None]:
     SqlaTable.metadata.create_all(engine)  # pylint: disable=no-member
 
     return session
+
+
+def test_import_chart_refuses_a_two_dataset_chart(
+    mocker: MockerFixture, session_with_schema: Session, app_context: None
+) -> None:
+    """Import cannot remap Dataset B, so a two-dataset chart must not bind."""
+    mocker.patch.object(security_manager, "can_access", return_value=True)
+    config = copy.deepcopy(chart_config)
+    config["params"]["use_secondary_dataset"] = True
+    config["params"]["datasource_b"] = "2__table"
+
+    with pytest.raises(
+        ImportRefusedError,
+        match=re.escape(two_dataset_portability_error(config["slice_name"])),
+    ):
+        import_chart(config)
 
 
 def test_import_chart(mocker: MockerFixture, session_with_schema: Session) -> None:

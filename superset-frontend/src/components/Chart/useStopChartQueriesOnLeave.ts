@@ -24,6 +24,8 @@ import type { ChartState } from 'src/explore/types';
 export interface RunningChartQuery {
   chartId?: number;
   clientId?: string;
+  /** Cancel id of Query B when a two-dataset chart fans out into two requests. */
+  secondaryClientId?: string;
   controller?: AbortController | null;
 }
 
@@ -33,6 +35,7 @@ type ChartRunState = Pick<
   | 'chartStatus'
   | 'chartUpdateEndTime'
   | 'latestQueryId'
+  | 'latestSecondaryQueryId'
   | 'queryController'
 >;
 
@@ -69,11 +72,15 @@ export function getRunningChartQuery(
   ) {
     return null;
   }
-  return {
+  const running: RunningChartQuery = {
     chartId: chart.id,
     clientId: chart.latestQueryId,
     controller: chart.queryController,
   };
+  if (chart.latestSecondaryQueryId) {
+    running.secondaryClientId = chart.latestSecondaryQueryId;
+  }
+  return running;
 }
 
 const logStopError = (error: unknown) => {
@@ -111,19 +118,21 @@ export default function useStopChartQueriesOnLeave(
 
     const stopRunningQueries = (): RunningChartQuery[] => {
       const running = getRunningQueriesRef.current();
-      running.forEach(({ clientId, controller }) => {
+      running.forEach(({ clientId, secondaryClientId, controller }) => {
         controller?.abort();
-        if (!clientId || stoppedClientIds.has(clientId)) {
-          return;
-        }
-        stoppedClientIds.add(clientId);
-        try {
-          // keepalive lets the request finish after the page is gone
-          stopChartQuery(clientId, { keepalive: true }).catch(logStopError);
-        } catch (error) {
-          // Throwing here would leave the remaining queries running.
-          logStopError(error);
-        }
+        [clientId, secondaryClientId].forEach(id => {
+          if (!id || stoppedClientIds.has(id)) {
+            return;
+          }
+          stoppedClientIds.add(id);
+          try {
+            // keepalive lets the request finish after the page is gone
+            stopChartQuery(id, { keepalive: true }).catch(logStopError);
+          } catch (error) {
+            // Throwing here would leave the remaining queries running.
+            logStopError(error);
+          }
+        });
       });
       return running;
     };

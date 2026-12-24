@@ -39,7 +39,7 @@ pivot axes, server pagination, contribution, aggregation) silently lost.
 
 That builder is a **generic** mapper, not the chart's per-viz ``buildQuery``, so
 three things are guarded here so synthesis never persists a context that returns
-*more* rows than the chart shows (#33615 review):
+*more* rows than the chart shows, or that silently drops Query B:
 
 * **Allowlist (honest-fail).** Only viz types the builder maps explicitly are
   synthesized; any other viz type (e.g. ``graph_chart``) falls through the
@@ -51,6 +51,9 @@ three things are guarded here so synthesis never persists a context that returns
   ``source`` and ``target`` controls. With either one missing, the builder would
   group by the remaining column, or by nothing, and emit an aggregate instead of
   source-to-target edges, so the chart is left ``NULL``.
+* **Two-dataset Mixed Chart (honest-fail).** A ``mixed_timeseries`` chart that
+  queries Dataset B cannot be represented by one QueryContext. Synthesizing
+  from Query A would drop Query B, so the chart is left ``NULL``.
 * **Adhoc time range.** The canonical builder injects ``time_range="No filter"``
   only on a query with neither a top-level ``time_range`` nor a
   ``TEMPORAL_RANGE`` filter. ``QueryContextFactory._apply_filters`` would copy
@@ -76,6 +79,9 @@ from typing import Any
 
 from superset.common.form_data_query_context import (
     build_query_context_from_form_data,
+)
+from superset.dashboards.excel_export.multi_dataset import (
+    form_data_queries_two_datasets,
 )
 from superset.utils import json
 from superset.utils.date_parser import is_no_time_range
@@ -230,6 +236,12 @@ def build_query_context_config(
     # A Sankey without both node columns has no edges to query. Legacy ``sankey``
     # charts with a single ``groupby`` column migrate to this shape.
     if viz_type == "sankey_v2" and not (params.get("source") and params.get("target")):
+        return None
+
+    # A two-dataset Mixed Chart cannot be represented by one QueryContext.
+    # Leave query_context NULL so later readers fail closed instead of
+    # treating Query A as the whole chart.
+    if form_data_queries_two_datasets(params):
         return None
 
     # Dashboard-context filters are applied by the live chart in ways the generic

@@ -1099,7 +1099,8 @@ export const ControlPanelsContainer = (props: ControlPanelsContainerProps) => {
   const showMatrixifyTab =
     !requiresSemanticReselection &&
     isFeatureEnabled(FeatureFlag.Matrixify) &&
-    !MATRIXIFY_INCOMPATIBLE_CHARTS.has(form_data.viz_type as VizType);
+    !MATRIXIFY_INCOMPATIBLE_CHARTS.has(form_data.viz_type as VizType) &&
+    !(form_data as { use_secondary_dataset?: unknown }).use_secondary_dataset;
 
   // Check if matrixify is enabled in form_data
   const matrixifyIsEnabled =

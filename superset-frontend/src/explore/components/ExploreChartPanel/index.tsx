@@ -58,6 +58,10 @@ import {
   LocalStorageKeys,
 } from 'src/utils/localStorageHelpers';
 import { buildV1ChartDataPayload } from 'src/explore/exploreUtils';
+import {
+  isIncompleteSecondaryDataset,
+  isMultiDatasetMode,
+} from 'src/components/Chart/multiDatasetChartRequest';
 import { getChartRequiredFieldsMissingMessage } from 'src/utils/getChartRequiredFieldsMissingMessage';
 import type { ChartState, Datasource } from 'src/explore/types';
 import type { ExploreState } from 'src/explore/reducers/exploreReducer';
@@ -268,6 +272,14 @@ const ExploreChartPanel = ({
   const updateQueryContext = useCallback(
     async function fetchChartData() {
       if (slice && slice.query_context === null && slice.form_data) {
+        // A two-dataset chart has no single QueryContext that includes both
+        // datasets. Saving Query A only would make later readers look complete.
+        if (
+          isMultiDatasetMode(slice.form_data) ||
+          isIncompleteSecondaryDataset(slice.form_data)
+        ) {
+          return;
+        }
         const queryContext = await buildV1ChartDataPayload({
           formData: slice.form_data,
           force,

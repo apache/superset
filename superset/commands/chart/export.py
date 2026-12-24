@@ -23,7 +23,7 @@ from typing import Any, Callable
 import yaml
 
 from superset.commands.annotation_layer.export import ExportAnnotationLayersCommand
-from superset.commands.chart.exceptions import ChartNotFoundError
+from superset.commands.chart.exceptions import ChartInvalidError, ChartNotFoundError
 from superset.daos.chart import ChartDAO
 from superset.commands.dataset.export import ExportDatasetsCommand
 from superset.commands.export.models import (
@@ -33,6 +33,10 @@ from superset.commands.export.models import (
 from superset.commands.tag.export import ExportTagsCommand
 from superset.connectors.sqla.models import SqlaTable
 from superset.daos.dataset import DatasetDAO
+from superset.dashboards.excel_export.multi_dataset import (
+    chart_queries_two_datasets,
+    two_dataset_portability_error,
+)
 from superset.models.annotations import AnnotationLayer
 from superset.models.slice import Slice
 from superset.models.helpers import skip_visibility_filter
@@ -284,6 +288,11 @@ class ExportChartsCommand(ExportModelsCommand):
         if model.id in _chart_seen:
             return
         _chart_seen.add(model.id)
+
+        if chart_queries_two_datasets(model):
+            raise ChartInvalidError(
+                two_dataset_portability_error(model.slice_name or f"#{model.id}")
+            )
 
         yield (
             ExportChartsCommand._file_name(model),

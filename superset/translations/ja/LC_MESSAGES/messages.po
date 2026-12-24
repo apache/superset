@@ -17,7 +17,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: PROJECT VERSION\n"
 "Report-Msgid-Bugs-To: EMAIL@ADDRESS\n"
-"POT-Creation-Date: 2026-12-23 03:09+0000\n"
+"POT-Creation-Date: 2026-12-23 21:07+0000\n"
 "PO-Revision-Date: 2024-05-14 13:30+0900\n"
 "Last-Translator: Yuri Umezaki <bungoume@gmail.com>\n"
 "Language: ja\n"
@@ -1502,6 +1502,23 @@ msgid ""
 "does not compare. Filters whose values carry neither still mirror."
 msgstr "引用符またはバックスラッシュを含むフィルター値は、このデータベースではミラーリングされません。ドライバーとデータベースでクエリへの書き込み方法が一致しないため、変換がフィルターの比較対象とは異なる値で評価されてしまいます。どちらも含まない値のフィルターは引き続きミラーリングされます。"
 
+msgid "A formula cannot be used with contribution mode."
+msgstr ""
+
+msgid "A formula cannot be used with dimensions (group by)."
+msgstr ""
+
+msgid ""
+"A formula cannot be used with stacked series. Turn off stacking or the "
+"formula, then click Update chart."
+msgstr ""
+
+msgid "A formula cannot be used with time comparison."
+msgstr ""
+
+msgid "A formula needs exactly one metric in Query A and Query B."
+msgstr ""
+
 msgid ""
 "A full URL pointing to the location of the built plugin (could be hosted "
 "on a CDN for example)"
@@ -1964,6 +1981,11 @@ msgstr "新しいタブを追加"
 
 msgid "Add a new tab to create SQL Query"
 msgstr "SQLクエリ作成用の新しいタブを追加"
+
+msgid ""
+"Add a series computed from Query A and Query B, for example A - B. Needs "
+"a second dataset."
+msgstr ""
 
 msgid "Add alert"
 msgstr "アラートを追加"
@@ -3640,6 +3662,12 @@ msgstr "棒グラフは、一連の棒としてメトリクスを表示するた
 msgid "Bar orientation"
 msgstr "棒の向き"
 
+msgid ""
+"Bar series on a numeric x-axis use a categorical axis by default, so bars"
+" do not overflow and tick labels line up with the data. Enable to use a "
+"continuous numeric axis that preserves spacing for missing values."
+msgstr ""
+
 msgid "Base"
 msgstr "基本"
 
@@ -4499,6 +4527,13 @@ msgid "Chart \"%(chart)s\" is used by alerts or reports: %(names)s."
 msgstr "チャート \"%(chart)s\" はアラートまたはレポートで使用されています: %(names)s。"
 
 #, python-format
+msgid ""
+"Chart \"%(name)s\" uses two datasets and cannot be exported or imported "
+"yet. Dataset B is stored as a numeric id and would not remap on another "
+"instance."
+msgstr ""
+
+#, python-format
 msgid "Chart \"%s\" (%s)"
 msgstr ""
 
@@ -4673,6 +4708,11 @@ msgstr ""
 
 msgid "Charts per row"
 msgstr "1行あたりのチャート数"
+
+msgid ""
+"Charts that use two datasets cannot be exported or imported yet. Dataset "
+"B is stored as a numeric id and would not remap on another instance."
+msgstr ""
 
 msgid "Check for sorting ascending"
 msgstr "オンにすると昇順で並べ替えします"
@@ -5262,6 +5302,10 @@ msgid ""
 msgstr "列「%(column)s」が数値型ではないか、クエリ結果に存在しません。"
 
 #, python-format
+msgid "Column \"%s\" was not found in Dataset B."
+msgstr ""
+
+#, python-format
 msgid ""
 "Column %(column)s: invalid python_date_format for this database. Use an "
 "ISO 8601 format such as %%Y-%%m-%%d or an epoch format"
@@ -5307,6 +5351,12 @@ msgstr "列名"
 #, python-format
 msgid "Column name [%s] is duplicated"
 msgstr "列名 [%s] が重複しています"
+
+msgid ""
+"Column of the Query B dataset aligned with the shared X-axis. A temporal "
+"X-axis lists Dataset B time columns; a categorical one lists columns of "
+"the same type, same name first."
+msgstr ""
 
 msgid ""
 "Column or metric used to order the X-axis categories. Pick a dedicated "
@@ -5705,6 +5755,9 @@ msgstr "続行"
 msgid "Continuous"
 msgstr "連続"
 
+msgid "Continuous numeric axis"
+msgstr ""
+
 msgid "Contours"
 msgstr "等高線"
 
@@ -5858,6 +5911,9 @@ msgstr ""
 "%s "
 "を自動的に取得できませんでした。リモートサーバー(CORS)によってブロックされていることがよくあります。代わりに内容を手動でコピーしてください。"
 
+msgid "Could not check the Query B dataset."
+msgstr ""
+
 msgid "Could not check what uses these columns."
 msgstr ""
 
@@ -5928,6 +5984,12 @@ msgid ""
 "Could not load metadata for this configuration; showing the default form."
 " See the server logs for details."
 msgstr "この構成のメタデータを読み込めませんでした。既定のフォームを表示しています。詳細はサーバーログを参照してください。"
+
+msgid "Could not load the metadata of Dataset A."
+msgstr ""
+
+msgid "Could not load the metadata of Dataset B."
+msgstr ""
 
 #, python-format
 msgid "Could not load the stored secrets: %s"
@@ -6760,6 +6822,12 @@ msgstr ""
 msgid "Dataset %(table)s already exists"
 msgstr "データセット「%(table)s」は既に存在します"
 
+#, python-format
+msgid ""
+"Dataset B already has a column named \"%s\", which is the X-axis label of"
+" Query A. Rename the column or pick a different X-axis."
+msgstr ""
+
 msgid "Dataset Name"
 msgstr "データセット名"
 
@@ -6797,6 +6865,9 @@ msgstr "データセットを更新できませんでした。"
 
 msgid "Dataset does not exist"
 msgstr "データセットが存在しません"
+
+msgid "Dataset for Query B"
+msgstr ""
 
 msgid "Dataset is required"
 msgstr "データセットは必須です"
@@ -6844,6 +6915,11 @@ msgstr "データセット名を「%s」に変更しました"
 #, python-format
 msgid "Dataset schema is invalid, caused by: %(error)s"
 msgstr "データセットスキーマが無効です。原因: %(error)s"
+
+msgid ""
+"Dataset that Query B metrics, dimensions and filters are based on. The "
+"chart dataset is used for Query A."
+msgstr ""
 
 msgid "Dataset time range limits could not be saved."
 msgstr ""
@@ -6902,9 +6978,6 @@ msgstr "データソース"
 
 msgid "Date Time Format"
 msgstr "日時形式"
-
-msgid "Date arithmetic out of range"
-msgstr ""
 
 #, python-format
 msgid "Date arithmetic out of range: %(phrase)s"
@@ -9116,6 +9189,12 @@ msgid ""
 " %(quota)d bytes."
 msgstr "拡張機能 '%(extension_id)s' が永続ストレージのクォータ %(quota)d バイトを超えました。"
 
+#, python-format
+msgid ""
+"Extension '%(extension_id)s' has reached the limit of %(limit)d shared "
+"keys created over the REST API. Remove a key or wait for one to expire."
+msgstr ""
+
 msgid "Extensions"
 msgstr "拡張機能"
 
@@ -9792,8 +9871,8 @@ msgid "Font size for the smallest value in the list"
 msgstr "リスト内の最小値に対するフォントサイズ"
 
 msgid ""
-"For BigQuery, Presto, Trino, Postgres, Oracle, Snowflake and Redshift, "
-"shows a button to compute cost before running a query."
+"For BigQuery, Presto, Trino, Postgres, Oracle, Snowflake, Redshift and "
+"ClickHouse, shows a button to compute cost before running a query."
 msgstr ""
 
 msgid ""
@@ -9942,6 +10021,13 @@ msgstr "オブジェクトの書式設定"
 
 msgid "Formula"
 msgstr "数式"
+
+#, python-format
+msgid "Formula is invalid: %s"
+msgstr ""
+
+msgid "Formula series name"
+msgstr ""
 
 msgid "Forward values"
 msgstr "前方シフト値"
@@ -12042,6 +12128,9 @@ msgstr "列をマッピング →"
 msgid "Map a different column instead →"
 msgstr "代わりに別の列をマッピング →"
 
+msgid "Map shared X-axis to"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid "Map specific labels to colors. This automatically updates the JSON below."
@@ -12110,6 +12199,9 @@ msgid ""
 " their validation guards."
 msgstr "MCPの地理空間コントラクトで作成されたチャートに印を付け、Explore がそれらの検証ガードを維持できるようにします。"
 
+msgid "Marks scanned"
+msgstr ""
+
 msgid ""
 "Marks the column as a time column for time range filters and time grains."
 " If the column type in the database is not a date or timestamp, set a "
@@ -12149,6 +12241,11 @@ msgstr "クエリを実行する Materialize クラスター。"
 
 msgid "Matrixify"
 msgstr "マトリックス化"
+
+msgid ""
+"Matrixify is not available for charts that use two datasets. Turn off "
+"Matrixify or the second dataset."
+msgstr ""
 
 msgid "Max"
 msgstr "最大値"
@@ -12828,6 +12925,9 @@ msgstr "作成するテーブルの名前"
 
 msgid "Name of the column containing the id of the parent node"
 msgstr "親ノードのIDを含む列の名前"
+
+msgid "Name of the formula series. Defaults to the formula."
+msgstr ""
 
 msgid "Name of the id column"
 msgstr "ID列の名前"
@@ -14279,6 +14379,9 @@ msgid ""
 " are pruned"
 msgstr "親に対する高さの割合がこの値以下のパーティションは切り捨てられます"
 
+msgid "Parts scanned"
+msgstr ""
+
 msgid "Password"
 msgstr "パスワード"
 
@@ -14957,14 +15060,52 @@ msgid "Query"
 msgstr "クエリ"
 
 #, python-format
+msgid "Query %s failed: %s"
+msgstr ""
+
+#, python-format
+msgid "Query %s must have exactly one metric to use a formula."
+msgstr ""
+
+#, python-format
+msgid "Query %s returned an unexpected number of results."
+msgstr ""
+
+#, python-format
+msgid "Query %s returned no data."
+msgstr ""
+
+#, python-format
 msgid "Query %s: %s"
 msgstr "クエリ %s: %s"
 
 msgid "Query A"
 msgstr "クエリA"
 
+msgid ""
+"Query A and Query B share no time buckets, so the formula has no values. "
+"Buckets may start on different days (for example week start) or use "
+"different time zones."
+msgstr ""
+
+msgid ""
+"Query A reached its row limit, so the formula may be missing buckets. "
+"Raise the row limit of Query A."
+msgstr ""
+
+msgid "Query A returned more than one row for the same X-axis value."
+msgstr ""
+
 msgid "Query B"
 msgstr "クエリB"
+
+msgid ""
+"Query B reached its row limit, so the formula may be missing buckets. "
+"Raise the row limit of Query B."
+msgstr ""
+
+msgid "Query B returned more than one row for the same X-axis value."
+msgstr ""
 
 msgid "Query History"
 msgstr "クエリ履歴"
@@ -16157,6 +16298,9 @@ msgstr "1ページあたりの行数(0 はページネーションなし)"
 msgid "Rows per page. Viewers can change it under the table."
 msgstr "1 ページあたりの行数。閲覧者はテーブルの下で変更できます。"
 
+msgid "Rows scanned"
+msgstr ""
+
 msgid "Rows shown per parent"
 msgstr "親ごとに表示される行数"
 
@@ -16177,6 +16321,11 @@ msgstr "ルールを追加しました"
 
 msgid "Run"
 msgstr "実行"
+
+msgid ""
+"Run Query B against a different dataset. When off, Query B uses the chart"
+" dataset."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, it, zh]
 #, fuzzy
@@ -16404,6 +16553,9 @@ msgstr "データセットのサンプルを取得できませんでした。"
 
 msgid "Samples for datasource could not be retrieved."
 msgstr "データソースのサンプルを取得できませんでした。"
+
+msgid "Samples show Dataset A only. This chart also queries Dataset B."
+msgstr ""
 
 msgid "Sankey Chart"
 msgstr "サンキーチャート"
@@ -16851,6 +17003,12 @@ msgstr "すべて選択"
 msgid "Select Database and Schema"
 msgstr "データベースとスキーマを選択"
 
+msgid "Select Dataset A"
+msgstr ""
+
+msgid "Select Dataset B"
+msgstr ""
+
 msgid "Select Delivery Method"
 msgstr "配信方法を選択"
 
@@ -16904,6 +17062,9 @@ msgstr "ファイルをアップロードするデータベースを選択して
 
 msgid "Select a database to write a query"
 msgstr "クエリを記述するデータベースを選択してください"
+
+msgid "Select a dataset"
+msgstr ""
 
 msgid "Select a delimiter for this data"
 msgstr "このデータの区切り文字を選択してください"
@@ -16979,6 +17140,12 @@ msgstr "すべての項目を選択"
 msgid ""
 "Select all tables in the loaded schemas that match your search, up to %s "
 "tables."
+msgstr ""
+
+msgid "Select an X-axis for Query A"
+msgstr ""
+
+msgid "Select an X-axis for Query B"
 msgstr ""
 
 msgid "Select an approved Teams channel"
@@ -17191,6 +17358,9 @@ msgstr "テーブルを選択、または入力してテーブルを検索"
 
 msgid "Select the Annotation Layer you would like to use."
 msgstr "使用したい注釈レイヤーを選択してください。"
+
+msgid "Select the Dataset B column for the X-axis."
+msgstr ""
 
 msgid ""
 "Select the charts to which you want to apply cross-filters in this "
@@ -17783,6 +17953,9 @@ msgstr "1ページあたりの表示件数"
 #, fuzzy
 msgid "Show fewer"
 msgstr "表示を減らす"
+
+msgid "Show formula series"
+msgstr ""
 
 msgid "Show full range for time shift"
 msgstr "タイムシフトの全範囲を表示する"
@@ -19239,6 +19412,12 @@ msgstr ""
 msgid "The URL is missing the dataset_id or slice_id parameters."
 msgstr "URL に dataset_id または slice_id パラメーターがありません。"
 
+#, python-format
+msgid ""
+"The X-axis columns \"%s\" in Dataset A and \"%s\" in Dataset B have "
+"different data types, so their values cannot line up."
+msgstr ""
+
 msgid ""
 "The X-axis is a SQL expression, so time range filtering is not applied "
 "automatically. Without a time filter, queries may scan the entire table. "
@@ -19256,6 +19435,14 @@ msgid ""
 "used in time range filters in dashboards. Would you like to add it to the"
 " filters list?"
 msgstr "X軸がフィルターリストに含まれていないため、ダッシュボードの時間範囲フィルターで使用できません。フィルターリストに追加しますか？"
+
+#, python-format
+msgid "The X-axis of Query A is temporal but \"%s\" in Dataset B is not."
+msgstr ""
+
+#, python-format
+msgid "The X-axis of Query B (\"%s\") is temporal but \"%s\" in Dataset A is not."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
@@ -19572,6 +19759,12 @@ msgstr "データベースで現在実行中のクエリが多すぎます。"
 msgid "The database is under an unusual load."
 msgstr "データベースに異常な負荷がかかっています。"
 
+#, python-format
+msgid ""
+"The database of Dataset B does not support the time grain \"%s\". Pick a "
+"time grain that both datasets support."
+msgstr ""
+
 msgid ""
 "The database referenced in this query was not found. Please contact an "
 "administrator for further assistance or try again."
@@ -19787,6 +19980,11 @@ msgid ""
 "context. To include them, open each chart in Explore and re-save."
 msgstr "次のチャートは、保存されたクエリコンテキストがないため除外されました。含めるには、各チャートをExploreで開いて再保存してください。"
 
+msgid ""
+"The following charts were omitted because they query two datasets. Excel "
+"export currently includes Query A only."
+msgstr ""
+
 #, python-format
 msgid ""
 "The following entries in `series_columns` are missing in `columns`: "
@@ -19811,6 +20009,14 @@ msgstr "次の受信者は、アラートとレポートの設定で許可され
 
 msgid "The font size of the point labels"
 msgstr "ポイントラベルのフォントサイズ"
+
+#, python-format
+msgid "The formula label \"%s\" is already used by a column of Query A."
+msgstr ""
+
+#, python-format
+msgid "The formula label \"%s\" matches a metric name. Choose another label."
+msgstr ""
 
 msgid "The function to use when aggregating points into groups"
 msgstr "ポイントをグループに集約する際に使用する関数"
@@ -21254,6 +21460,11 @@ msgstr ""
 "オブジェクトは、ダッシュボードの保存・上書き時に自動生成されます。参照用、あるいは特定のパラメーターを手動で変更したいパワーユーザー向けに公開されています。"
 
 msgid ""
+"This Mixed Chart needs results from both Query A and Query B. The second "
+"dataset result is missing."
+msgstr ""
+
+msgid ""
 "This Snowflake account is suspended due to a lack of payment method. "
 "Please contact your Snowflake account administrator."
 msgstr ""
@@ -21400,6 +21611,16 @@ msgid ""
 "This chart uses the Tree query mode, which is not enabled on this "
 "Superset instance."
 msgstr "このチャートはツリークエリモードを使用していますが、この Superset インスタンスでは有効になっていません。"
+
+msgid ""
+"This chart uses two datasets and cannot be loaded as a single query. Open"
+" it in Explore or on a dashboard."
+msgstr ""
+
+msgid ""
+"This chart uses two datasets and cannot be served as a single result. "
+"Query A and Query B run against different datasets."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -22787,6 +23008,12 @@ msgstr "Tukey"
 msgid "Turn off server pagination"
 msgstr "サーバーサイドのページネーションをオフにする"
 
+msgid "Turn off stacking on Query A and Query B to use a formula."
+msgstr ""
+
+msgid "Turn off the formula to stack series."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid "Turn off the logarithmic axis before stacking bars"
@@ -23359,6 +23586,11 @@ msgstr "任意のスケジュールを許可するには、0 を使用するか�
 msgid "Use :value for the filter bound."
 msgstr "フィルターの境界値には :value を使用してください。"
 
+msgid ""
+"Use A and B for the metric of Query A and Query B. Allowed: numbers, + - "
+"* /, parentheses."
+msgstr ""
+
 msgid "Use Area Proportions"
 msgstr "面積比率を使用"
 
@@ -23366,6 +23598,9 @@ msgid ""
 "Use Handlebars syntax to create custom tooltips. Available variables are "
 "based on your tooltip contents selection above."
 msgstr "Handlebars 構文を使用してカスタムツールチップを作成できます。利用可能な変数は上記で選択したツールチップの内容に基づきます。"
+
+msgid "Use a different dataset"
+msgstr ""
 
 msgid "Use a dynamic title"
 msgstr ""

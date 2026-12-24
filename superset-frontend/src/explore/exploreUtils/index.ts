@@ -54,6 +54,7 @@ import {
   OPERATOR_ENUM_TO_OPERATOR_TYPE,
   UNSAVED_CHART_ID,
 } from 'src/explore/constants';
+import { getTwoDatasetSingleResultError } from 'src/components/Chart/multiDatasetChartRequest';
 import { DashboardStandaloneMode } from 'src/dashboard/util/constants';
 import { Slice } from 'src/types/Chart';
 
@@ -401,6 +402,10 @@ export const exportChart = async ({
     downloadReason = reason;
   }
   const url = withDownloadReason('/api/v1/chart/data', downloadReason);
+  const twoDatasetError = getTwoDatasetSingleResultError(formData);
+  if (twoDatasetError) {
+    throw new Error(twoDatasetError);
+  }
   const payload = await buildV1ChartDataPayload({
     formData,
     force,

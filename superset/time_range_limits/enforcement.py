@@ -41,6 +41,10 @@ from superset.constants import (
     NO_TIME_RANGE,
     TimeGrain,
 )
+from superset.dashboards.excel_export.multi_dataset import (
+    chart_queries_two_datasets,
+    parse_datasource_uid,
+)
 from superset.dashboards.layout import _first_container_path
 from superset.exceptions import QueryObjectValidationError
 from superset.extensions import feature_flag_manager, security_manager
@@ -2076,7 +2080,10 @@ def _query_overrides(time_extras: dict[str, Any]) -> dict[str, Any]:
 
 
 def _form_data_query_context(
-    chart: Slice, form_data: dict[str, Any], time_extras: dict[str, Any]
+    chart: Slice,
+    form_data: dict[str, Any],
+    time_extras: dict[str, Any],
+    datasource: Explorable | None = None,
 ) -> QueryContext:
     """
     A query context with only the time parts the browser's ``buildQueryObject``
@@ -2088,7 +2095,7 @@ def _form_data_query_context(
         split_adhoc_filters_into_base_filters,
     )
 
-    datasource = _chart_dataset(chart)
+    datasource = datasource or _chart_dataset(chart)
     if datasource.type != DatasourceType.TABLE:
         raise ValueError(f"Chart {chart.id} has no saved query context")
     data = copy.deepcopy(form_data)
@@ -2164,6 +2171,72 @@ def _chart_source(
     return source
 
 
+def _secondary_chart_dataset(chart: Slice) -> Explorable:
+    """Return Dataset B of a two-dataset chart, or raise when it cannot be loaded."""
+    from superset.commands.exceptions import DatasourceNotFoundValidationError
+    from superset.commands.utils import get_datasource_by_id
+
+    parsed = parse_datasource_uid(chart.form_data.get("datasource_b"))
+    if parsed is None:
+        raise ValueError(f"Chart {chart.id} uses two datasets but Dataset B is missing")
+    datasource_id, datasource_type = parsed
+    try:
+        datasource = get_datasource_by_id(datasource_id, datasource_type)
+    except DatasourceNotFoundValidationError as ex:
+        raise ValueError(
+            f"The second dataset of chart {chart.id} does not exist"
+        ) from ex
+    return cast("Explorable", datasource)
+
+
+def _two_dataset_form_data_b(form_data: dict[str, Any]) -> dict[str, Any]:
+    """Map Query B's suffixed time fields onto the names the range check reads."""
+    data = copy.deepcopy(form_data)
+    if (x_axis_b := data.get("x_axis_b")) is not None:
+        data["granularity_sqla"] = x_axis_b
+        data["x_axis"] = x_axis_b
+    if "adhoc_filters_b" in data:
+        data["adhoc_filters"] = data.get("adhoc_filters_b") or []
+    if "time_compare_b" in data:
+        data["time_compare"] = data["time_compare_b"]
+    if datasource_b := data.get("datasource_b"):
+        data["datasource"] = datasource_b
+    return data
+
+
+def _chart_sources(
+    chart: Slice,
+    dashboard: Dashboard | None,
+    data_mask: dict[str, Any] | None = None,
+) -> list[QueryContext]:
+    """
+    Query contexts the saved ``chart`` sends, one per dataset.
+
+    A two-dataset chart has no saved QueryContext that names both datasets, so
+    both halves are built from form data instead of replaying Query A as if it
+    were the whole chart.
+    """
+    if not chart_queries_two_datasets(chart):
+        return [_chart_source(chart, dashboard, data_mask)]
+
+    _chart_dataset(chart)
+    datasource_b = _secondary_chart_dataset(chart)
+    time_extras = (
+        dashboard_time_extras(dashboard, chart.id, data_mask or None)
+        if dashboard is not None
+        else {}
+    )
+    form_data = chart.form_data
+    source_a = _form_data_query_context(chart, form_data, time_extras)
+    source_b = _form_data_query_context(
+        chart,
+        _two_dataset_form_data_b(form_data),
+        time_extras,
+        datasource=datasource_b,
+    )
+    return [source_a, source_b]
+
+
 def check_chart_date_ranges(
     chart: Slice,
     *,
@@ -2190,29 +2263,32 @@ def check_chart_date_ranges(
         and (on_report := _open_time_range(dashboard, chart.id, data_mask or None))
         is not None
     ):
-        datasource = _chart_dataset(chart)
-        if has_temporal_column(datasource):
-            with limit_scope(
-                dataset_id=scope_dataset_id(datasource), chart_id=chart.id
-            ):
-                # ``filter_preview`` only picks the message: the open-range one for
-                # the report's own value, the dashboard editor's for a default.
-                _check_ranges(
-                    datasource,
-                    dashboard,
-                    datetime.now(),
-                    [([(None, None, None)], False)],
-                    filter_preview=on_report,
-                )
-    query_context = _chart_source(chart, dashboard, data_mask)
-    query_context.limit_slice_id = chart.id
-    if dashboard is not None:
-        query_context.limit_dashboard_id = dashboard.id
-    check_query_context_date_ranges(query_context)
-    try:
-        query_context.check_annotation_layers()
-    except QueryObjectValidationError:
-        logger.debug("Annotation layers of chart %s not checked", chart.id)
+        datasources = [_chart_dataset(chart)]
+        if chart_queries_two_datasets(chart):
+            datasources.append(_secondary_chart_dataset(chart))
+        for datasource in datasources:
+            if has_temporal_column(datasource):
+                with limit_scope(
+                    dataset_id=scope_dataset_id(datasource), chart_id=chart.id
+                ):
+                    # ``filter_preview`` only picks the message: the open-range one for
+                    # the report's own value, the dashboard editor's for a default.
+                    _check_ranges(
+                        datasource,
+                        dashboard,
+                        datetime.now(),
+                        [([(None, None, None)], False)],
+                        filter_preview=on_report,
+                    )
+    for query_context in _chart_sources(chart, dashboard, data_mask):
+        query_context.limit_slice_id = chart.id
+        if dashboard is not None:
+            query_context.limit_dashboard_id = dashboard.id
+        check_query_context_date_ranges(query_context)
+        try:
+            query_context.check_annotation_layers()
+        except QueryObjectValidationError:
+            logger.debug("Annotation layers of chart %s not checked", chart.id)
 
 
 def chart_date_ranges(
@@ -2226,9 +2302,8 @@ def chart_date_ranges(
     """
     return [
         (since, until, offset)
-        for _index, (since, until, offset, _origins) in chart_source_ranges(
-            _chart_source(chart, dashboard)
-        )
+        for source in _chart_sources(chart, dashboard)
+        for _index, (since, until, offset, _origins) in chart_source_ranges(source)
     ]
 
 

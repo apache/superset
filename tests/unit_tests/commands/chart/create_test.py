@@ -305,6 +305,38 @@ def test_create_chart_query_context_without_datasource_is_allowed(
     CreateChartCommand(_create_payload(query_context)).validate()
 
 
+def test_create_two_dataset_chart_clears_query_context(
+    mocker: MockerFixture,
+) -> None:
+    """A two-dataset chart cannot persist a QueryContext that names Dataset A only."""
+    _mock_table_datasource(mocker)
+    g.user = MagicMock()
+    created = mocker.patch(
+        "superset.commands.chart.create.ChartDAO.create",
+        return_value=MagicMock(query_context=None),
+    )
+    mocker.patch("superset.commands.chart.create.touch_dashboards")
+
+    CreateChartCommand(
+        {
+            "datasource_id": 42,
+            "datasource_type": "table",
+            "slice_name": "Two datasets",
+            "viz_type": "mixed_timeseries",
+            "params": json.dumps(
+                {
+                    "viz_type": "mixed_timeseries",
+                    "use_secondary_dataset": True,
+                    "datasource_b": "2__table",
+                }
+            ),
+            "query_context": json.dumps({"datasource": {"id": 42, "type": "table"}}),
+        }
+    ).run()
+
+    assert created.call_args.kwargs["attributes"]["query_context"] is None
+
+
 def test_create_chart_updates_dashboard_changed_on(mocker: MockerFixture) -> None:
     """Issue #44305: Creating a chart linked to dashboards must touch audit metadata."""
     _mock_table_datasource(mocker)

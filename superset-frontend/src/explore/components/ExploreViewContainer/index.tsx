@@ -668,6 +668,31 @@ function ExploreViewContainer(props: ExploreViewContainerProps) {
 
     // Skip main query if Matrixify is enabled
     if (isMatrixifyEnabled(props.form_data as MatrixifyFormData)) {
+      if (
+        (props.form_data as { use_secondary_dataset?: unknown })
+          .use_secondary_dataset
+      ) {
+        const message = t(
+          'Matrixify is not available for charts that use two datasets. Turn off Matrixify or the second dataset.',
+        );
+        props.actions.chartUpdateFailed(
+          [
+            {
+              error: message,
+              errors: [
+                {
+                  error_type: 'GENERIC_COMMAND_ERROR',
+                  message,
+                  level: 'error',
+                  extra: {},
+                },
+              ],
+            },
+          ],
+          props.chart.id,
+        );
+        return;
+      }
       // Set chart to success state since Matrixify will handle its own queries
       props.actions.chartUpdateSucceeded([], props.chart.id);
       props.actions.chartRenderingSucceeded(props.chart.id);
@@ -729,14 +754,19 @@ function ExploreViewContainer(props: ExploreViewContainerProps) {
     }
 
     // Aborting only drops the response; the database keeps executing the query.
-    // Ask the backend to cancel it too (see `stopChartQuery`).
-    const clientId = props.chart?.latestQueryId;
-    if (clientId) {
+    // Ask the backend to cancel it too (see `stopChartQuery`). Query B uses a
+    // distinct client id, so Stop has to cancel both halves of a two-dataset
+    // chart.
+    const clientIds = [
+      props.chart?.latestQueryId,
+      props.chart?.latestSecondaryQueryId,
+    ].filter((clientId): clientId is string => Boolean(clientId));
+    clientIds.forEach(clientId => {
       stopChartQuery(clientId).catch((error: unknown) => {
         logging.error('Failed to stop chart query', error);
         props.addDangerToast(t('Failed to stop query.'));
       });
-    }
+    });
   }
 
   // Leaving Explore (closing the tab, reloading, or navigating elsewhere in
@@ -745,7 +775,8 @@ function ExploreViewContainer(props: ExploreViewContainerProps) {
   // same way the Stop button does. If the browser later restores the page from
   // its back/forward cache, run the chart again, through the same checks as
   // the mount run: the chart posts the current controls, which may have changed
-  // since the run that was stopped.
+  // since the run that was stopped. Query B of a two-dataset chart has its own
+  // client id, so leaving cancels both database queries.
   useStopChartQueriesOnLeave(
     () => {
       const running = getRunningChartQuery(props.chart);

@@ -84,6 +84,10 @@ from superset.daos.report import (
     ReportConfigDAO,
     ReportScheduleDAO,
 )
+from superset.dashboards.excel_export.multi_dataset import (
+    chart_queries_two_datasets,
+    parse_datasource_uid,
+)
 from superset.dashboards.permalink.types import DashboardPermalinkState
 from superset.errors import ErrorLevel, SupersetError, SupersetErrorType
 from superset.exceptions import (
@@ -1534,6 +1538,11 @@ class BaseReportState:
             form_data=saved_chart_form_data(self._report_schedule.chart),
         ):
             raise failed_error(refusal)
+        if chart_queries_two_datasets(self._report_schedule.chart):
+            raise failed_error(
+                "This chart queries two datasets. Tabular reports currently "
+                "include Query A only, so the report was not sent."
+            )
 
     def _include_semantic_chart_type(self, query_context: dict[str, Any]) -> None:
         """Identify refused charts without activating supported export processors."""
@@ -2350,16 +2359,42 @@ class BaseReportState:
 
     @staticmethod
     def _limits_could_apply(chart: Slice, dashboard: Optional[Dashboard]) -> bool:
-        datasource = cast("Explorable", chart.resolved_datasource)
+        datasources: list[Any] = [chart.resolved_datasource]
+        if chart_queries_two_datasets(chart):
+            parsed = parse_datasource_uid(
+                saved_chart_form_data(chart).get("datasource_b")
+            )
+            if parsed is None:
+                # Dataset B is part of the chart; an unread policy cannot skip
+                # the check.
+                return True
+            datasource_id, datasource_type = parsed
+            try:
+                from superset.commands.utils import get_datasource_by_id
+
+                datasources.append(get_datasource_by_id(datasource_id, datasource_type))
+            except Exception:  # pylint: disable=broad-except
+                return True
+        return any(
+            BaseReportState._dataset_limits_could_apply(datasource, chart, dashboard)
+            for datasource in datasources
+        )
+
+    @staticmethod
+    def _dataset_limits_could_apply(
+        datasource: Any,
+        chart: Slice,
+        dashboard: Optional[Dashboard],
+    ) -> bool:
         try:
             temporal = datasource is not None and has_temporal_column(datasource)
         except Exception:  # pylint: disable=broad-except
             temporal = True
-        if not temporal:
+        if not temporal or datasource is None:
             return False
         with limit_scope(
-            dataset_id=chart.datasource_id
-            if chart.datasource_type == DatasourceType.TABLE
+            dataset_id=datasource.id
+            if datasource.type == DatasourceType.TABLE
             else None,
             chart_id=chart.id,
             dashboard_id=dashboard.id if dashboard else None,

@@ -28,10 +28,14 @@ from superset.commands.chart.query_context_builder import (
     bind_slice_id_to_stored_context,
     build_query_context_config,
 )
-from superset.commands.exceptions import ForbiddenError
+from superset.commands.exceptions import ForbiddenError, ImportRefusedError
 from superset.commands.importers.v1.utils import (
     apply_extra_import_fields,
     find_existing_for_import,
+)
+from superset.dashboards.excel_export.multi_dataset import (
+    chart_config_queries_two_datasets,
+    two_dataset_portability_error,
 )
 from superset.extensions import feature_flag_manager
 from superset.migrations.shared.migrate_viz import processors
@@ -262,6 +266,14 @@ def _bind_synthesized_slice_id(chart: Slice) -> None:
     chart.query_context = bind_slice_id_to_stored_context(chart.query_context, chart.id)
 
 
+def _refuse_unportable_two_dataset_chart(config: dict[str, Any]) -> None:
+    """Refuse a two-dataset chart whose Dataset B id cannot be remapped."""
+    if chart_config_queries_two_datasets(config):
+        raise ImportRefusedError(
+            two_dataset_portability_error(config.get("slice_name"))
+        )
+
+
 def import_chart(
     config: dict[str, Any],
     overwrite: bool = False,
@@ -305,6 +317,8 @@ def import_chart(
     returning a soft-deleted row to callers without write permission
     (which would let them reattach dashboards to a deleted chart).
     """
+    _refuse_unportable_two_dataset_chart(config)
+
     can_write = ignore_permissions or security_manager.can_access("can_write", "Chart")
     # `user` is None for background / example-loader paths (no Flask request
     # user). Combined with ``can_write=True`` (typically from

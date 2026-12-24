@@ -21,6 +21,7 @@ from typing import Any
 
 from pytest_mock import MockerFixture
 
+from superset.commands.chart.exceptions import ChartInvalidError
 from superset.commands.dataset.exceptions import DatasetNotFoundError
 
 
@@ -42,3 +43,25 @@ def test_export_maps_inaccessible_dataset_to_not_found(
 
     assert response.status_code == 404
     assert response.json == {"message": "Not found"}
+
+
+def test_export_maps_two_dataset_refusal_to_the_command_error(
+    mocker: MockerFixture, client: Any, full_api_access: None
+) -> None:
+    """A two-dataset chart refusal reaches the caller instead of a 500."""
+    message = (
+        'Chart "Sales mix" uses two datasets and cannot be exported or imported yet. '
+        "Dataset B is stored as a numeric id and would not remap on another instance."
+    )
+
+    def run() -> Iterator[tuple[str, Callable[[], str]]]:
+        yield from ()
+        raise ChartInvalidError(message)
+
+    command: Any = mocker.patch("superset.charts.api.ExportChartsCommand")
+    command.return_value.run.side_effect = run
+
+    response: Any = client.get("/api/v1/chart/export/?q=!(1)")
+
+    assert response.status_code == 422
+    assert response.json == {"message": message}

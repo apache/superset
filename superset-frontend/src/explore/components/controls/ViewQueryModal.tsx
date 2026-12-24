@@ -40,6 +40,7 @@ import {
 } from '@superset-ui/core/components/CodeSyntaxHighlighter';
 import { CopyToClipboard } from 'src/components';
 import { getChartDataRequest } from 'src/components/Chart/chartAction';
+import { isMultiDatasetMode } from 'src/components/Chart/multiDatasetChartRequest';
 import ViewQuery from 'src/explore/components/controls/ViewQuery';
 import type { ChartState } from 'src/explore/types';
 import type { RootState } from 'src/views/store';
@@ -240,7 +241,12 @@ const ViewQueryModal: FC<Props> = ({
           )}
           {item.query && (
             <ViewQuery
-              datasource={latestQueryFormData.datasource}
+              datasource={
+                isMultiDatasetMode(latestQueryFormData) && index > 0
+                  ? ((latestQueryFormData as { datasource_b?: string })
+                      .datasource_b ?? latestQueryFormData.datasource)
+                  : latestQueryFormData.datasource
+              }
               sql={item.query}
               language={item.language}
             />

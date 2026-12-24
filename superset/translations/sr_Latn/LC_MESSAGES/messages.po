@@ -21,7 +21,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Superset VERSION\n"
 "Report-Msgid-Bugs-To: EMAIL@ADDRESS\n"
-"POT-Creation-Date: 2026-12-23 03:09+0000\n"
+"POT-Creation-Date: 2026-12-23 21:07+0000\n"
 "PO-Revision-Date: 2026-06-14 13:20+0200\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language: sr_Latn\n"
@@ -1837,6 +1837,23 @@ msgstr ""
 "koju filter ne poredi. Filteri čije vrednosti ne sadrže ni jedno ni drugo"
 " i dalje se preslikavaju."
 
+msgid "A formula cannot be used with contribution mode."
+msgstr ""
+
+msgid "A formula cannot be used with dimensions (group by)."
+msgstr ""
+
+msgid ""
+"A formula cannot be used with stacked series. Turn off stacking or the "
+"formula, then click Update chart."
+msgstr ""
+
+msgid "A formula cannot be used with time comparison."
+msgstr ""
+
+msgid "A formula needs exactly one metric in Query A and Query B."
+msgstr ""
+
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
 msgid ""
 "A full URL pointing to the location of the built plugin (could be hosted "
@@ -2429,6 +2446,11 @@ msgstr "Dodaj novu karticu"
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, tr, uk, zh, zh_TW]
 msgid "Add a new tab to create SQL Query"
 msgstr "Dodaj novu karticu za kreiranje SQL upita"
+
+msgid ""
+"Add a series computed from Query A and Query B, for example A - B. Needs "
+"a second dataset."
+msgstr ""
 
 # ru, uk]
 msgid "Add alert"
@@ -4582,6 +4604,12 @@ msgstr ""
 msgid "Bar orientation"
 msgstr "Orijentacija stubova"
 
+msgid ""
+"Bar series on a numeric x-axis use a categorical axis by default, so bars"
+" do not overflow and tick labels line up with the data. Enable to use a "
+"continuous numeric axis that preserves spacing for missing values."
+msgstr ""
+
 # de, es, fa, fr, ja, lv, mi, nl, pl, ru, sk, sl, uk]
 msgid "Base"
 msgstr "Osnova"
@@ -5659,6 +5687,13 @@ msgid "Chart \"%(chart)s\" is used by alerts or reports: %(names)s."
 msgstr "Grafikon \"%(chart)s\" koriste upozorenja ili izveštaji: %(names)s."
 
 #, python-format
+msgid ""
+"Chart \"%(name)s\" uses two datasets and cannot be exported or imported "
+"yet. Dataset B is stored as a numeric id and would not remap on another "
+"instance."
+msgstr ""
+
+#, python-format
 msgid "Chart \"%s\" (%s)"
 msgstr ""
 
@@ -5891,6 +5926,11 @@ msgstr ""
 # lv, ru, sk, uk]
 msgid "Charts per row"
 msgstr "Grafikoni po redu"
+
+msgid ""
+"Charts that use two datasets cannot be exported or imported yet. Dataset "
+"B is stored as a numeric id and would not remap on another instance."
+msgstr ""
 
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt, pt_BR, ru, sk, sl, uk, zh, zh_TW]
 msgid "Check for sorting ascending"
@@ -6639,6 +6679,10 @@ msgid ""
 msgstr "Kolona \"%(column)s\" nije numerička ili ne postoji u rezultatima upita."
 
 #, python-format
+msgid "Column \"%s\" was not found in Dataset B."
+msgstr ""
+
+#, python-format
 msgid ""
 "Column %(column)s: invalid python_date_format for this database. Use an "
 "ISO 8601 format such as %%Y-%%m-%%d or an epoch format"
@@ -6696,6 +6740,12 @@ msgstr "Naziv kolone"
 #, python-format
 msgid "Column name [%s] is duplicated"
 msgstr "Naziv kolone [%s] je duplikat"
+
+msgid ""
+"Column of the Query B dataset aligned with the shared X-axis. A temporal "
+"X-axis lists Dataset B time columns; a categorical one lists columns of "
+"the same type, same name first."
+msgstr ""
 
 msgid ""
 "Column or metric used to order the X-axis categories. Pick a dedicated "
@@ -7200,6 +7250,9 @@ msgstr "Nastavi"
 msgid "Continuous"
 msgstr "Neprekidno"
 
+msgid "Continuous numeric axis"
+msgstr ""
+
 # de, es, fa, fr, ja, lv, mi, nl, ru, sk, sl, uk]
 msgid "Contours"
 msgstr "Konture"
@@ -7389,6 +7442,9 @@ msgstr ""
 "Automatsko preuzimanje nije uspelo: %s. Udaljeni server to često blokira "
 "(CORS); umesto toga ručno kopirajte njegov sadržaj."
 
+msgid "Could not check the Query B dataset."
+msgstr ""
+
 msgid "Could not check what uses these columns."
 msgstr ""
 
@@ -7476,6 +7532,12 @@ msgid ""
 msgstr ""
 "Nije moguće učitati metapodatke za ovu konfiguraciju; prikazuje se "
 "podrazumevani obrazac. Detalje potražite u serverskim logovima."
+
+msgid "Could not load the metadata of Dataset A."
+msgstr ""
+
+msgid "Could not load the metadata of Dataset B."
+msgstr ""
 
 #, python-format
 msgid "Could not load the stored secrets: %s"
@@ -8544,6 +8606,12 @@ msgstr ""
 msgid "Dataset %(table)s already exists"
 msgstr "Skup podataka %(table)s već postoji"
 
+#, python-format
+msgid ""
+"Dataset B already has a column named \"%s\", which is the X-axis label of"
+" Query A. Rename the column or pick a different X-axis."
+msgstr ""
+
 # de, es, fa, fr, ja, lv, mi, nl, pt_BR, ru, sk, sl, tr, uk]
 msgid "Dataset Name"
 msgstr "Naziv skupa podataka"
@@ -8599,6 +8667,9 @@ msgstr "Skup podataka nije mogao biti ažuriran."
 msgid "Dataset does not exist"
 msgstr "Skup podataka ne postoji"
 
+msgid "Dataset for Query B"
+msgstr ""
+
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, tr, uk, zh, zh_TW]
 msgid "Dataset is required"
 msgstr "Skup podataka je obavezan"
@@ -8652,6 +8723,11 @@ msgstr "Skup podataka je preimenovan u „%s“"
 #, python-format
 msgid "Dataset schema is invalid, caused by: %(error)s"
 msgstr "Šema skupa podataka nije valjana, uzrok: %(error)s"
+
+msgid ""
+"Dataset that Query B metrics, dimensions and filters are based on. The "
+"chart dataset is used for Query A."
+msgstr ""
 
 msgid "Dataset time range limits could not be saved."
 msgstr ""
@@ -8727,9 +8803,6 @@ msgstr "Izvori podataka"
 # de, es, fa, fr, ja, lv, mi, nl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
 msgid "Date Time Format"
 msgstr "Format datuma i vremena"
-
-msgid "Date arithmetic out of range"
-msgstr ""
 
 #, python-format
 msgid "Date arithmetic out of range: %(phrase)s"
@@ -11610,6 +11683,12 @@ msgstr ""
 "Ekstenzija '%(extension_id)s' premašila je kvotu trajnog skladišta od "
 "%(quota)d bajtova."
 
+#, python-format
+msgid ""
+"Extension '%(extension_id)s' has reached the limit of %(limit)d shared "
+"keys created over the REST API. Remove a key or wait for one to expire."
+msgstr ""
+
 # uk]
 msgid "Extensions"
 msgstr "Ekstenzije"
@@ -12436,8 +12515,8 @@ msgid "Font size for the smallest value in the list"
 msgstr "Veličina fonta za najmanju vrednost na listi"
 
 msgid ""
-"For BigQuery, Presto, Trino, Postgres, Oracle, Snowflake and Redshift, "
-"shows a button to compute cost before running a query."
+"For BigQuery, Presto, Trino, Postgres, Oracle, Snowflake, Redshift and "
+"ClickHouse, shows a button to compute cost before running a query."
 msgstr ""
 
 # de, es, fa, fr, ja, lv, mi, nl, pl, ru, sk, sl, uk, zh, zh_TW]
@@ -12641,6 +12720,13 @@ msgstr "Objekat za formatiranje"
 
 msgid "Formula"
 msgstr "Formula"
+
+#, python-format
+msgid "Formula is invalid: %s"
+msgstr ""
+
+msgid "Formula series name"
+msgstr ""
 
 # de, es, fa, ja, lv, mi, nl, pt_BR, ru, sk, sl, uk]
 msgid "Forward values"
@@ -15197,6 +15283,9 @@ msgstr "Mapiraj kolonu →"
 msgid "Map a different column instead →"
 msgstr "Umesto toga mapiraj drugu kolonu →"
 
+msgid "Map shared X-axis to"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid "Map specific labels to colors. This automatically updates the JSON below."
@@ -15278,6 +15367,9 @@ msgstr ""
 "Označava grafikone kreirane preko MCP geografskog ugovora kako bi Explore"
 " zadržao njihove provere validacije."
 
+msgid "Marks scanned"
+msgstr ""
+
 msgid ""
 "Marks the column as a time column for time range filters and time grains."
 " If the column type in the database is not a date or timestamp, set a "
@@ -15317,6 +15409,11 @@ msgstr ""
 # lv, ru, sk, uk]
 msgid "Matrixify"
 msgstr "Matrixify"
+
+msgid ""
+"Matrixify is not available for charts that use two datasets. Turn off "
+"Matrixify or the second dataset."
+msgstr ""
 
 # de, es, fa, fr, it, ja, lv, mi, nl, pl, pt, pt_BR, ru, sk, sl, uk, zh,
 # zh_TW]
@@ -16159,6 +16256,9 @@ msgstr "Naziv tabele koja će biti kreirana"
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
 msgid "Name of the column containing the id of the parent node"
 msgstr "Naziv kolone koja sadrži id roditeljskog čvora"
+
+msgid "Name of the formula series. Defaults to the formula."
+msgstr ""
 
 # de, es, fa, ja, lv, mi, nl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
 msgid "Name of the id column"
@@ -17972,6 +18072,9 @@ msgstr ""
 "Podele čiji je odnos visine prema visini roditelja ispod ove vrednosti se"
 " uklanjaju"
 
+msgid "Parts scanned"
+msgstr ""
+
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, tr, uk, zh, zh_TW]
 msgid "Password"
 msgstr "Lozinka"
@@ -18826,6 +18929,22 @@ msgstr "Upiti"
 msgid "Query"
 msgstr "Upit"
 
+#, python-format
+msgid "Query %s failed: %s"
+msgstr ""
+
+#, python-format
+msgid "Query %s must have exactly one metric to use a formula."
+msgstr ""
+
+#, python-format
+msgid "Query %s returned an unexpected number of results."
+msgstr ""
+
+#, python-format
+msgid "Query %s returned no data."
+msgstr ""
+
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
 #, python-format
 msgid "Query %s: %s"
@@ -18835,9 +18954,31 @@ msgstr "Upit %s: %s"
 msgid "Query A"
 msgstr "Upit A"
 
+msgid ""
+"Query A and Query B share no time buckets, so the formula has no values. "
+"Buckets may start on different days (for example week start) or use "
+"different time zones."
+msgstr ""
+
+msgid ""
+"Query A reached its row limit, so the formula may be missing buckets. "
+"Raise the row limit of Query A."
+msgstr ""
+
+msgid "Query A returned more than one row for the same X-axis value."
+msgstr ""
+
 # de, es, fa, fr, ja, lv, mi, nl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
 msgid "Query B"
 msgstr "Upit B"
+
+msgid ""
+"Query B reached its row limit, so the formula may be missing buckets. "
+"Raise the row limit of Query B."
+msgstr ""
+
+msgid "Query B returned more than one row for the same X-axis value."
+msgstr ""
 
 # de, es, fa, fr, ja, ko, lv, mi, nl, pl, pt, pt_BR, ru, sk, sl, tr, uk, zh,
 # zh_TW]
@@ -20305,6 +20446,9 @@ msgstr "Redova po stranici, 0 znači bez straničenja"
 msgid "Rows per page. Viewers can change it under the table."
 msgstr ""
 
+msgid "Rows scanned"
+msgstr ""
+
 msgid "Rows shown per parent"
 msgstr ""
 
@@ -20331,6 +20475,11 @@ msgstr "Pravilo dodato"
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, tr, uk, zh, zh_TW]
 msgid "Run"
 msgstr "Izvrši"
+
+msgid ""
+"Run Query B against a different dataset. When off, Query B uses the chart"
+" dataset."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, it, zh]
 #, fuzzy
@@ -20605,6 +20754,9 @@ msgstr "Uzorci za skup podataka nisu mogli biti preuzeti."
 # de, es, fa, ja, lv, mi, nl, pt_BR, ru, sk, sl, uk]
 msgid "Samples for datasource could not be retrieved."
 msgstr "Uzorci za izvor podataka nisu mogli biti preuzeti."
+
+msgid "Samples show Dataset A only. This chart also queries Dataset B."
+msgstr ""
 
 # es, fa, fr, ja, lv, mi, ru, sk, sl, uk]
 msgid "Sankey Chart"
@@ -21181,6 +21333,12 @@ msgstr "Izaberi sve"
 msgid "Select Database and Schema"
 msgstr "Izaberite bazu podataka i šemu"
 
+msgid "Select Dataset A"
+msgstr ""
+
+msgid "Select Dataset B"
+msgstr ""
+
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
 msgid "Select Delivery Method"
 msgstr "Izaberite metod dostavljanja"
@@ -21247,6 +21405,9 @@ msgstr "Izaberite bazu podataka u koju će se otpremiti fajl"
 # de, es, fa, ja, lv, mi, nl, pt_BR, ru, sk, sl, tr, uk, zh, zh_TW]
 msgid "Select a database to write a query"
 msgstr "Izaberite bazu podataka za pisanje upita"
+
+msgid "Select a dataset"
+msgstr ""
 
 # es, fa, ja, lv, mi, ru, sk, sl, uk]
 msgid "Select a delimiter for this data"
@@ -21343,6 +21504,12 @@ msgstr "Izaberi sve stavke"
 msgid ""
 "Select all tables in the loaded schemas that match your search, up to %s "
 "tables."
+msgstr ""
+
+msgid "Select an X-axis for Query A"
+msgstr ""
+
+msgid "Select an X-axis for Query B"
 msgstr ""
 
 msgid "Select an approved Teams channel"
@@ -21627,6 +21794,9 @@ msgstr "Izaberite tabelu ili unesite tekst za pretragu tabela"
 # de, es, fa, ja, lv, mi, nl, pt_BR, ru, sk, sl, uk]
 msgid "Select the Annotation Layer you would like to use."
 msgstr "Izaberite sloj za napomene koji želite da koristite."
+
+msgid "Select the Dataset B column for the X-axis."
+msgstr ""
 
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
 msgid ""
@@ -22391,6 +22561,9 @@ msgstr "Prikaži broj stavki po stranici"
 #, fuzzy
 msgid "Show fewer"
 msgstr "Prikaži manje"
+
+msgid "Show formula series"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, fr, it,
 # ja, pt, pt_BR, sl, zh]
@@ -24243,6 +24416,12 @@ msgstr ""
 msgid "The URL is missing the dataset_id or slice_id parameters."
 msgstr "URL adresi nedostaju parametri dataset_id ili slice_id."
 
+#, python-format
+msgid ""
+"The X-axis columns \"%s\" in Dataset A and \"%s\" in Dataset B have "
+"different data types, so their values cannot line up."
+msgstr ""
+
 msgid ""
 "The X-axis is a SQL expression, so time range filtering is not applied "
 "automatically. Without a time filter, queries may scan the entire table. "
@@ -24263,6 +24442,14 @@ msgstr ""
 "X-osa nije na listi filtera, što će sprečiti njeno korišćenje u filterima"
 " vremenskog opsega u kontrolnim tablama. Želite li da je dodate na listu "
 "filtera?"
+
+#, python-format
+msgid "The X-axis of Query A is temporal but \"%s\" in Dataset B is not."
+msgstr ""
+
+#, python-format
+msgid "The X-axis of Query B (\"%s\") is temporal but \"%s\" in Dataset A is not."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
@@ -24640,6 +24827,12 @@ msgstr "Baza podataka trenutno izvršava previše upita."
 msgid "The database is under an unusual load."
 msgstr "Baza podataka je pod neobičnim opterećenjem."
 
+#, python-format
+msgid ""
+"The database of Dataset B does not support the time grain \"%s\". Pick a "
+"time grain that both datasets support."
+msgstr ""
+
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
 msgid ""
 "The database referenced in this query was not found. Please contact an "
@@ -24897,6 +25090,11 @@ msgstr ""
 "biste ih uključili, otvorite svaki grafikon u Exploreu i ponovo ga "
 "sačuvajte."
 
+msgid ""
+"The following charts were omitted because they query two datasets. Excel "
+"export currently includes Query A only."
+msgstr ""
+
 # de, es, fa, fr, ja, lv, mi, nl, pl, ru, sk, sl, uk, zh, zh_TW]
 #, python-format
 msgid ""
@@ -24925,6 +25123,14 @@ msgstr ""
 # uk]
 msgid "The font size of the point labels"
 msgstr "Veličina fonta oznaka tačaka"
+
+#, python-format
+msgid "The formula label \"%s\" is already used by a column of Query A."
+msgstr ""
+
+#, python-format
+msgid "The formula label \"%s\" matches a metric name. Choose another label."
+msgstr ""
 
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk]
 msgid "The function to use when aggregating points into groups"
@@ -26739,6 +26945,11 @@ msgstr ""
 "parametre."
 
 msgid ""
+"This Mixed Chart needs results from both Query A and Query B. The second "
+"dataset result is missing."
+msgstr ""
+
+msgid ""
 "This Snowflake account is suspended due to a lack of payment method. "
 "Please contact your Snowflake account administrator."
 msgstr ""
@@ -26904,6 +27115,16 @@ msgstr ""
 msgid ""
 "This chart uses the Tree query mode, which is not enabled on this "
 "Superset instance."
+msgstr ""
+
+msgid ""
+"This chart uses two datasets and cannot be loaded as a single query. Open"
+" it in Explore or on a dashboard."
+msgstr ""
+
+msgid ""
+"This chart uses two datasets and cannot be served as a single result. "
+"Query A and Query B run against different datasets."
 msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
@@ -28650,6 +28871,12 @@ msgstr "Tukey"
 msgid "Turn off server pagination"
 msgstr "Isključi straničenje na serveru"
 
+msgid "Turn off stacking on Query A and Query B to use a formula."
+msgstr ""
+
+msgid "Turn off the formula to stack series."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid "Turn off the logarithmic axis before stacking bars"
@@ -29361,6 +29588,11 @@ msgstr "Koristite 0 ili ostavite prazno da biste dozvolili bilo koji raspored."
 msgid "Use :value for the filter bound."
 msgstr "Koristite :value za granicu filtera."
 
+msgid ""
+"Use A and B for the metric of Query A and Query B. Allowed: numbers, + - "
+"* /, parentheses."
+msgstr ""
+
 # de, es, fa, fr, ja, lv, mi, nl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
 msgid "Use Area Proportions"
 msgstr "Koristi proporcije površine"
@@ -29372,6 +29604,9 @@ msgid ""
 msgstr ""
 "Koristite Handlebars sintaksu da biste kreirali prilagođene oblačiće. "
 "Dostupne promenljive zavise od izbora sadržaja oblačića izabranog iznad."
+
+msgid "Use a different dataset"
+msgstr ""
 
 msgid "Use a dynamic title"
 msgstr ""

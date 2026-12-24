@@ -62,7 +62,7 @@ from werkzeug.wsgi import ClosingIterator, FileWrapper
 
 from superset import db, is_feature_enabled
 from superset.charts.schemas import ChartEntityResponseSchema
-from superset.commands.chart.exceptions import ChartNotFoundError
+from superset.commands.chart.exceptions import ChartInvalidError, ChartNotFoundError
 from superset.commands.dashboard.copy import CopyDashboardCommand
 from superset.commands.dashboard.create import CreateDashboardCommand
 from superset.commands.dashboard.delete import (
@@ -2162,6 +2162,8 @@ class DashboardRestApi(
                 # The nested chart and dataset exports hide rows the caller
                 # cannot access, so mirror their bare 404 without naming them.
                 return self.response_404()
+            except ChartInvalidError as ex:
+                return self.response(ex.status, message=ex.message)
             except SemanticReferenceError as ex:
                 return self.response(ex.status, message=ex.message)
         buf.seek(0)

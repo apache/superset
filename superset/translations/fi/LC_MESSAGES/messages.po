@@ -17,7 +17,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Superset VERSION\n"
 "Report-Msgid-Bugs-To: EMAIL@ADDRESS\n"
-"POT-Creation-Date: 2026-12-23 03:09+0000\n"
+"POT-Creation-Date: 2026-12-23 21:07+0000\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language: fi\n"
@@ -2093,6 +2093,23 @@ msgstr ""
 " suodatin ei vertaa. Suodattimet, joiden arvoissa ei ole kumpaakaan, "
 "peilataan edelleen."
 
+msgid "A formula cannot be used with contribution mode."
+msgstr ""
+
+msgid "A formula cannot be used with dimensions (group by)."
+msgstr ""
+
+msgid ""
+"A formula cannot be used with stacked series. Turn off stacking or the "
+"formula, then click Update chart."
+msgstr ""
+
+msgid "A formula cannot be used with time comparison."
+msgstr ""
+
+msgid "A formula needs exactly one metric in Query A and Query B."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
 #, fuzzy
@@ -2835,6 +2852,11 @@ msgstr "Lisää uusi välilehti"
 #, fuzzy
 msgid "Add a new tab to create SQL Query"
 msgstr "Lisää uusi välilehti SQL-kyselyn luomiseksi"
+
+msgid ""
+"Add a series computed from Query A and Query B, for example A - B. Needs "
+"a second dataset."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: fr, ja, lv,
 # ru, uk]
@@ -5644,6 +5666,12 @@ msgstr "Pylväskaavioita käytetään esittämään mittareita sarjana pylväit�
 msgid "Bar orientation"
 msgstr "Pylväiden suunta"
 
+msgid ""
+"Bar series on a numeric x-axis use a categorical axis by default, so bars"
+" do not overflow and tick labels line up with the data. Enable to use a "
+"continuous numeric axis that preserves spacing for missing values."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, ru, sk, sl, uk]
 #, fuzzy
@@ -7055,6 +7083,13 @@ msgid "Chart \"%(chart)s\" is used by alerts or reports: %(names)s."
 msgstr "Kaavio \"%(chart)s\" on hälytysten tai raporttien käytössä: %(names)s."
 
 #, python-format
+msgid ""
+"Chart \"%(name)s\" uses two datasets and cannot be exported or imported "
+"yet. Dataset B is stored as a numeric id and would not remap on another "
+"instance."
+msgstr ""
+
+#, python-format
 msgid "Chart \"%s\" (%s)"
 msgstr ""
 
@@ -7358,6 +7393,11 @@ msgstr ""
 #, fuzzy
 msgid "Charts per row"
 msgstr "Kaavioita per rivi"
+
+msgid ""
+"Charts that use two datasets cannot be exported or imported yet. Dataset "
+"B is stored as a numeric id and would not remap on another instance."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt, pt_BR, ru, sk, sl, uk, zh, zh_TW]
@@ -8339,6 +8379,10 @@ msgstr ""
 "tuloksissa."
 
 #, python-format
+msgid "Column \"%s\" was not found in Dataset B."
+msgstr ""
+
+#, python-format
 msgid ""
 "Column %(column)s: invalid python_date_format for this database. Use an "
 "ISO 8601 format such as %%Y-%%m-%%d or an epoch format"
@@ -8415,6 +8459,12 @@ msgstr "Sarakkeen nimi"
 #, fuzzy, python-format
 msgid "Column name [%s] is duplicated"
 msgstr "Sarakkeen nimi [%s] on kaksoiskappale"
+
+msgid ""
+"Column of the Query B dataset aligned with the shared X-axis. A temporal "
+"X-axis lists Dataset B time columns; a categorical one lists columns of "
+"the same type, same name first."
+msgstr ""
 
 msgid ""
 "Column or metric used to order the X-axis categories. Pick a dedicated "
@@ -9070,6 +9120,9 @@ msgstr "Jatka"
 msgid "Continuous"
 msgstr "Jatkuva"
 
+msgid "Continuous numeric axis"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, ru, sk, sl, uk]
 #, fuzzy
@@ -9314,6 +9367,9 @@ msgstr ""
 "Automaattinen haku ei onnistunut: %s. Etäpalvelin estää tämän usein "
 "(CORS); kopioi sisältö sen sijaan manuaalisesti."
 
+msgid "Could not check the Query B dataset."
+msgstr ""
+
 msgid "Could not check what uses these columns."
 msgstr ""
 
@@ -9406,6 +9462,12 @@ msgid ""
 msgstr ""
 "Tämän kokoonpanon metatietoja ei voitu ladata; näytetään oletuslomake. "
 "Lisätietoja on palvelimen lokeissa."
+
+msgid "Could not load the metadata of Dataset A."
+msgstr ""
+
+msgid "Could not load the metadata of Dataset B."
+msgstr ""
 
 #, python-format
 msgid "Could not load the stored secrets: %s"
@@ -10823,6 +10885,12 @@ msgstr ""
 msgid "Dataset %(table)s already exists"
 msgstr "Tietojoukko %(table)s on jo olemassa"
 
+#, python-format
+msgid ""
+"Dataset B already has a column named \"%s\", which is the X-axis label of"
+" Query A. Rename the column or pick a different X-axis."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pt_BR, ru, sk, sl, tr, uk]
 #, fuzzy
@@ -10892,6 +10960,9 @@ msgstr "Tietojoukkoa ei voitu päivittää."
 msgid "Dataset does not exist"
 msgstr "Tietojoukkoa ei ole olemassa"
 
+msgid "Dataset for Query B"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, tr, uk, zh, zh_TW]
 #, fuzzy
@@ -10956,6 +11027,11 @@ msgstr "Aineisto nimettiin uudelleen nimellä '%s'"
 #, fuzzy, python-format
 msgid "Dataset schema is invalid, caused by: %(error)s"
 msgstr "Tietojoukon rakenne on virheellinen, syy: %(error)s"
+
+msgid ""
+"Dataset that Query B metrics, dimensions and filters are based on. The "
+"chart dataset is used for Query A."
+msgstr ""
 
 msgid "Dataset time range limits could not be saved."
 msgstr ""
@@ -11059,9 +11135,6 @@ msgstr "Tietolähde"
 #, fuzzy
 msgid "Date Time Format"
 msgstr "Päivämäärä- ja aikamuoto"
-
-msgid "Date arithmetic out of range"
-msgstr ""
 
 #, python-format
 msgid "Date arithmetic out of range: %(phrase)s"
@@ -14785,6 +14858,12 @@ msgstr ""
 "Laajennus '%(extension_id)s' on ylittänyt pysyvän tallennustilan "
 "kiintiönsä, joka on %(quota)d tavua."
 
+#, python-format
+msgid ""
+"Extension '%(extension_id)s' has reached the limit of %(limit)d shared "
+"keys created over the REST API. Remove a key or wait for one to expire."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ja, lv, ru,
 # uk]
 #, fuzzy
@@ -15848,8 +15927,8 @@ msgid "Font size for the smallest value in the list"
 msgstr "Fonttikoko listan pienimmälle arvolle"
 
 msgid ""
-"For BigQuery, Presto, Trino, Postgres, Oracle, Snowflake and Redshift, "
-"shows a button to compute cost before running a query."
+"For BigQuery, Presto, Trino, Postgres, Oracle, Snowflake, Redshift and "
+"ClickHouse, shows a button to compute cost before running a query."
 msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
@@ -16117,6 +16196,13 @@ msgstr "Muotoilu"
 #, fuzzy
 msgid "Formula"
 msgstr "Kaava"
+
+#, python-format
+msgid "Formula is invalid: %s"
+msgstr ""
+
+msgid "Formula series name"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, ja, lv, mi, nl, pt_BR, ru, sk, sl, uk]
@@ -19482,6 +19568,9 @@ msgstr "Yhdistä sarake →"
 msgid "Map a different column instead →"
 msgstr "Yhdistä sen sijaan toinen sarake →"
 
+msgid "Map shared X-axis to"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid "Map specific labels to colors. This automatically updates the JSON below."
@@ -19599,6 +19688,9 @@ msgstr ""
 "Merkitsee MCP:n maantieteellisen sopimuksen kautta luodut kaaviot, jotta "
 "Explore säilyttää niiden validointisuojat."
 
+msgid "Marks scanned"
+msgstr ""
+
 msgid ""
 "Marks the column as a time column for time range filters and time grains."
 " If the column type in the database is not a date or timestamp, set a "
@@ -19647,6 +19739,11 @@ msgstr ""
 #, fuzzy
 msgid "Matrixify"
 msgstr "Matrixify"
+
+msgid ""
+"Matrixify is not available for charts that use two datasets. Turn off "
+"Matrixify or the second dataset."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, it, ja, lv, mi, nl, pl, pt, pt_BR, ru, sk, sl, uk, zh,
@@ -20751,6 +20848,9 @@ msgstr "Luotavan taulukon nimi"
 #, fuzzy
 msgid "Name of the column containing the id of the parent node"
 msgstr "Ylätason solmun tunnuksen sisältävän sarakkeen nimi"
+
+msgid "Name of the formula series. Defaults to the formula."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, ja, lv, mi, nl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
@@ -23051,6 +23151,9 @@ msgstr ""
 "Osiot, joiden korkeusosuus suhteessa ylätason korkeuteen on pienempi kuin"
 " tämä arvo, poistetaan"
 
+msgid "Parts scanned"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, tr, uk, zh, zh_TW]
 #, fuzzy
@@ -24204,6 +24307,22 @@ msgstr "Kyselyt"
 msgid "Query"
 msgstr "Kysely"
 
+#, python-format
+msgid "Query %s failed: %s"
+msgstr ""
+
+#, python-format
+msgid "Query %s must have exactly one metric to use a formula."
+msgstr ""
+
+#, python-format
+msgid "Query %s returned an unexpected number of results."
+msgstr ""
+
+#, python-format
+msgid "Query %s returned no data."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
 #, fuzzy, python-format
@@ -24216,11 +24335,33 @@ msgstr "Kysely %s: %s"
 msgid "Query A"
 msgstr "Kysely A"
 
+msgid ""
+"Query A and Query B share no time buckets, so the formula has no values. "
+"Buckets may start on different days (for example week start) or use "
+"different time zones."
+msgstr ""
+
+msgid ""
+"Query A reached its row limit, so the formula may be missing buckets. "
+"Raise the row limit of Query A."
+msgstr ""
+
+msgid "Query A returned more than one row for the same X-axis value."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
 #, fuzzy
 msgid "Query B"
 msgstr "Kysely B"
+
+msgid ""
+"Query B reached its row limit, so the formula may be missing buckets. "
+"Raise the row limit of Query B."
+msgstr ""
+
+msgid "Query B returned more than one row for the same X-axis value."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, ko, lv, mi, nl, pl, pt, pt_BR, ru, sk, sl, tr, uk, zh,
@@ -26043,6 +26184,9 @@ msgstr "Rivejä sivulla, 0 tarkoittaa ei sivutusta"
 msgid "Rows per page. Viewers can change it under the table."
 msgstr ""
 
+msgid "Rows scanned"
+msgstr ""
+
 msgid "Rows shown per parent"
 msgstr ""
 
@@ -26081,6 +26225,11 @@ msgstr "Sääntö lisätty"
 #, fuzzy
 msgid "Run"
 msgstr "Suorita"
+
+msgid ""
+"Run Query B against a different dataset. When off, Query B uses the chart"
+" dataset."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, it, zh]
 #, fuzzy
@@ -26436,6 +26585,9 @@ msgstr "Tietojoukon näytteitä ei voitu hakea."
 #, fuzzy
 msgid "Samples for datasource could not be retrieved."
 msgstr "Tietolähteen näytteitä ei voitu hakea."
+
+msgid "Samples show Dataset A only. This chart also queries Dataset B."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ca, cs, de,
 # es, fa, fr, ja, lv, mi, ru, sk, sl, uk]
@@ -27209,6 +27361,12 @@ msgstr "Valitse kaikki"
 msgid "Select Database and Schema"
 msgstr "Valitse tietokanta ja skeema"
 
+msgid "Select Dataset A"
+msgstr ""
+
+msgid "Select Dataset B"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
 #, fuzzy
@@ -27303,6 +27461,9 @@ msgstr "Valitse tietokanta, johon tiedosto ladataan"
 #, fuzzy
 msgid "Select a database to write a query"
 msgstr "Valitse tietokanta kyselyn kirjoittamista varten"
+
+msgid "Select a dataset"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ca, cs, de,
 # es, fa, ja, lv, mi, ru, sk, sl, uk]
@@ -27439,6 +27600,12 @@ msgstr "Valitse kaikki kohteet"
 msgid ""
 "Select all tables in the loaded schemas that match your search, up to %s "
 "tables."
+msgstr ""
+
+msgid "Select an X-axis for Query A"
+msgstr ""
+
+msgid "Select an X-axis for Query B"
 msgstr ""
 
 msgid "Select an approved Teams channel"
@@ -27829,6 +27996,9 @@ msgstr "Valitse taulukko tai kirjoita hakusana taulukoiden hakuun"
 #, fuzzy
 msgid "Select the Annotation Layer you would like to use."
 msgstr "Valitse käytettävä merkintäkerros."
+
+msgid "Select the Dataset B column for the X-axis."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
@@ -28864,6 +29034,9 @@ msgstr "Näytä merkintöjä sivulla"
 #, fuzzy
 msgid "Show fewer"
 msgstr "Näytä vähemmän"
+
+msgid "Show formula series"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, fr, it,
 # ja, pt, pt_BR, sl, zh]
@@ -31275,6 +31448,12 @@ msgstr ""
 msgid "The URL is missing the dataset_id or slice_id parameters."
 msgstr "URL:stä puuttuvat dataset_id- tai slice_id-parametrit."
 
+#, python-format
+msgid ""
+"The X-axis columns \"%s\" in Dataset A and \"%s\" in Dataset B have "
+"different data types, so their values cannot line up."
+msgstr ""
+
 msgid ""
 "The X-axis is a SQL expression, so time range filtering is not applied "
 "automatically. Without a time filter, queries may scan the entire table. "
@@ -31298,6 +31477,14 @@ msgid ""
 msgstr ""
 "X-akseli ei ole suodatinlistalla, joten sitä ei voi käyttää aikavälien "
 "suodattimissa koontinäytöissä. Haluatko lisätä sen suodatinlistalle?"
+
+#, python-format
+msgid "The X-axis of Query A is temporal but \"%s\" in Dataset B is not."
+msgstr ""
+
+#, python-format
+msgid "The X-axis of Query B (\"%s\") is temporal but \"%s\" in Dataset A is not."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
@@ -31732,6 +31919,12 @@ msgstr "Tietokanta suorittaa tällä hetkellä liian monta kyselyä."
 msgid "The database is under an unusual load."
 msgstr "Tietokanta on epätavallisen kuormituksen alaisena."
 
+#, python-format
+msgid ""
+"The database of Dataset B does not support the time grain \"%s\". Pick a "
+"time grain that both datasets support."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
 #, fuzzy
@@ -32033,6 +32226,11 @@ msgstr ""
 "kyselykontekstia. Voit sisällyttää ne avaamalla kunkin kaavion Explore-"
 "näkymässä ja tallentamalla sen uudelleen."
 
+msgid ""
+"The following charts were omitted because they query two datasets. Excel "
+"export currently includes Query A only."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, ru, sk, sl, uk, zh, zh_TW]
 #, fuzzy, python-format
@@ -32066,6 +32264,14 @@ msgstr ""
 #, fuzzy
 msgid "The font size of the point labels"
 msgstr "Pisteiden otsikoiden fonttikoko"
+
+#, python-format
+msgid "The formula label \"%s\" is already used by a column of Query A."
+msgstr ""
+
+#, python-format
+msgid "The formula label \"%s\" matches a metric name. Choose another label."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk]
@@ -34207,6 +34413,11 @@ msgstr ""
 "tehokäyttäjille, jotka haluavat muuttaa tiettyjä parametreja."
 
 msgid ""
+"This Mixed Chart needs results from both Query A and Query B. The second "
+"dataset result is missing."
+msgstr ""
+
+msgid ""
 "This Snowflake account is suspended due to a lack of payment method. "
 "Please contact your Snowflake account administrator."
 msgstr ""
@@ -34402,6 +34613,16 @@ msgstr ""
 msgid ""
 "This chart uses the Tree query mode, which is not enabled on this "
 "Superset instance."
+msgstr ""
+
+msgid ""
+"This chart uses two datasets and cannot be loaded as a single query. Open"
+" it in Explore or on a dashboard."
+msgstr ""
+
+msgid ""
+"This chart uses two datasets and cannot be served as a single result. "
+"Query A and Query B run against different datasets."
 msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
@@ -36481,6 +36702,12 @@ msgstr "Tukey"
 msgid "Turn off server pagination"
 msgstr "Poista palvelinpuolen sivutus käytöstä"
 
+msgid "Turn off stacking on Query A and Query B to use a formula."
+msgstr ""
+
+msgid "Turn off the formula to stack series."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid "Turn off the logarithmic axis before stacking bars"
@@ -37396,6 +37623,11 @@ msgstr "Käytä arvoa 0 tai jätä tyhjäksi salliaksesi minkä tahansa aikataul
 msgid "Use :value for the filter bound."
 msgstr "Käytä :value suodattimen rajalle."
 
+msgid ""
+"Use A and B for the metric of Query A and Query B. Allowed: numbers, + - "
+"* /, parentheses."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
 #, fuzzy
@@ -37412,6 +37644,9 @@ msgstr ""
 "Käytä Handlebars-syntaksia mukautettujen työkaluvinkkien luomiseen. "
 "Käytettävissä olevat muuttujat perustuvat yllä valitsemaasi työkaluvinkin"
 " sisältöön."
+
+msgid "Use a different dataset"
+msgstr ""
 
 msgid "Use a dynamic title"
 msgstr ""

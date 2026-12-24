@@ -1425,6 +1425,26 @@ def test_chart_data_column_identity_distinguishes_booleans_and_integers() -> Non
 
 
 @pytest.mark.asyncio
+async def test_unsaved_get_data_refuses_a_two_dataset_chart() -> None:
+    """Unsaved two-dataset form data must not query Dataset A as the whole chart."""
+    result = await _query_from_form_data(
+        {
+            "datasource_id": 1,
+            "datasource_type": "table",
+            "viz_type": "mixed_timeseries",
+            "use_secondary_dataset": True,
+            "datasource_b": "2__table",
+        },
+        GetChartDataRequest(form_data_key="two-dataset"),
+        _AsyncContext(),
+    )
+
+    assert isinstance(result, ChartError)
+    assert result.error_type == "Unsupported"
+    assert "two datasets" in result.error
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize(
     "query_payload",
     [

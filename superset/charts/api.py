@@ -1641,6 +1641,8 @@ class ChartRestApi(SoftDeleteApiMixin, BaseSupersetModelRestApi):
                     )
             except ChartNotFoundError:
                 return self.response_404()
+            except ChartInvalidError as ex:
+                return self.response(ex.status, message=ex.message)
             except DatasetNotFoundError:
                 # The dataset DAO hides datasets the caller cannot access, so
                 # mirror the dataset export's bare 404 without naming it.

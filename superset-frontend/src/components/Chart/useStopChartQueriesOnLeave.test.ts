@@ -39,6 +39,7 @@ type ChartRun = Pick<
   | 'chartStatus'
   | 'chartUpdateEndTime'
   | 'latestQueryId'
+  | 'latestSecondaryQueryId'
   | 'queryController'
 >;
 
@@ -89,6 +90,30 @@ test('getRunningChartQuery only reports a chart whose run is in flight', () => {
     }),
   ).toBeNull();
   expect(getRunningChartQuery(undefined)).toBeNull();
+});
+
+test('leaving stops Query B of a two-dataset chart as well as Query A', () => {
+  const running = {
+    ...loadingChart('query-a'),
+    latestSecondaryQueryId: 'query-b',
+  };
+  expect(getRunningChartQuery(running)).toEqual({
+    chartId: 1,
+    clientId: 'query-a',
+    secondaryClientId: 'query-b',
+    controller: running.queryController,
+  });
+
+  const { unmount } = renderHook(() =>
+    useStopChartQueriesOnLeave(() => runningQueries([running])),
+  );
+  unmount();
+
+  expect(running.queryController?.signal.aborted).toBe(true);
+  expect(mockedStopChartQuery.mock.calls).toEqual([
+    ['query-a', { keepalive: true }],
+    ['query-b', { keepalive: true }],
+  ]);
 });
 
 test('unmounting stops every in-flight chart query and nothing else', () => {

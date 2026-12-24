@@ -39,6 +39,7 @@ import {
   fetchChartRanges,
   hasLimits,
   chartRangesJudgements,
+  mergeChartRangesJudgements,
   RULE_NAMES,
   tableDatasetId,
   type ChartRangeFailure,
@@ -48,6 +49,10 @@ import {
   type DashboardLimitsPayload,
   LIMIT_REQUEST_OPTIONS,
 } from 'src/utils/timeRangeLimits';
+import {
+  isSecondaryDatasetRequested,
+  splitFormDataForQueryContexts,
+} from 'src/components/Chart/multiDatasetChartRequest';
 import { getAllActiveFilters } from 'src/dashboard/util/activeAllDashboardFilters';
 import type { RootState } from 'src/dashboard/types';
 import type {
@@ -230,7 +235,7 @@ const holdChart = (
  * `CHART_RANGES_MAX_CHARTS`.
  */
 type QueuedEntry = {
-  entry: Promise<ChartRangesEntry | null>;
+  entry: Promise<ChartRangesEntry[] | null>;
   levels: ChartRangesLevels;
   resolve: (calls: ChartRangesCall[]) => void;
 };
@@ -249,7 +254,7 @@ function flushQueue() {
     Promise.all(batch.map(item => item.entry))
       .then(entries =>
         fetchChartRanges(
-          entries.filter((entry): entry is ChartRangesEntry => entry !== null),
+          entries.flatMap(entry => entry ?? []),
           batch[0].levels,
         ),
       )
@@ -258,7 +263,7 @@ function flushQueue() {
 }
 
 function queueChartRanges(
-  entry: Promise<ChartRangesEntry | null>,
+  entry: Promise<ChartRangesEntry[] | null>,
   levels: ChartRangesLevels,
 ): Promise<ChartRangesCall[]> {
   return new Promise(resolve => {
@@ -274,54 +279,100 @@ function queueChartRanges(
  * with a cache of its own, so a stateful `buildQuery` (the table's page reset)
  * is left as it was for that request.
  */
-async function chartRangesEntry(
+async function chartRangesEntries(
   key: string,
   formData: ChartFormData,
   ownState: JsonObject,
   openTimeFilter: boolean,
-): Promise<ChartRangesEntry> {
-  const queryContext = await buildV1ChartDataPayload({
-    formData: formData as QueryFormData,
-    force: false,
-    resultFormat: 'json',
-    resultType: 'full',
-    setDataMask: () => {},
-    ownState,
-    cachedChanges: {},
-  });
-  return {
-    key,
-    query_context: queryContext,
-    ...(openTimeFilter && { open_time_filter: true }),
-  };
+): Promise<ChartRangesEntry[]> {
+  const halves = splitFormDataForQueryContexts(formData as QueryFormData);
+  return Promise.all(
+    halves.map(async (half, index) => {
+      const queryContext = await buildV1ChartDataPayload({
+        formData: half,
+        force: false,
+        resultFormat: 'json',
+        resultType: 'full',
+        setDataMask: () => {},
+        ownState,
+        cachedChanges: {},
+      });
+      return {
+        key: halves.length === 1 ? key : `${key}:${index === 0 ? 'A' : 'B'}`,
+        query_context: queryContext,
+        ...(openTimeFilter && { open_time_filter: true }),
+      };
+    }),
+  );
 }
 
 /**
  * Whether no level that judges the chart (the global policy, the chart's
  * dataset and the dashboard) sets a rule, so its ranges can't fail.
  */
+function chartDatasetIds(formData: ChartFormData): number[] {
+  const ids: number[] = [];
+  const primary = tableDatasetId(formData.datasource);
+  if (primary !== null) {
+    ids.push(primary);
+  }
+  if (isSecondaryDatasetRequested(formData)) {
+    const secondary = tableDatasetId(
+      (formData as { datasource_b?: unknown }).datasource_b,
+    );
+    if (secondary !== null) {
+      ids.push(secondary);
+    }
+  }
+  return ids;
+}
+
 function hasNoRule(
   payload: DashboardLimitsPayload,
   formData: ChartFormData,
 ): boolean {
-  const datasetId = tableDatasetId(formData.datasource);
-  if (datasetId === null) {
+  // Only a table datasource has a dataset policy. A non-table primary
+  // (a semantic view, say) must not skip the check: Dataset B would
+  // otherwise be first in the id list and a missing Dataset B policy
+  // would be treated as "the chart's own dataset has no rule".
+  if (tableDatasetId(formData.datasource) === null) {
     return false;
   }
+  const datasetIds = chartDatasetIds(formData);
+  if (!datasetIds.length) {
+    return false;
+  }
+  const secondaryId = isSecondaryDatasetRequested(formData)
+    ? tableDatasetId((formData as { datasource_b?: unknown }).datasource_b)
+    : null;
+  // A two-dataset chart whose Dataset B is missing cannot skip the check.
+  if (isSecondaryDatasetRequested(formData) && secondaryId === null) {
+    return false;
+  }
+  const datasets = payload.datasets ?? [];
   if (
-    (payload.datasets ?? []).some(
-      dataset => dataset.id === datasetId && dataset.error,
+    datasetIds.some(datasetId =>
+      datasets.some(dataset => dataset.id === datasetId && dataset.error),
     )
   ) {
     return false;
   }
-  return !hasLimits(
-    dashboardLimitLevels({
-      ...payload,
-      datasets: (payload.datasets ?? []).filter(
-        dataset => dataset.id === datasetId,
+  // Dataset B may not be used by a chart of this dashboard, so its policy might
+  // be absent from the payload. For the chart's own dataset, absent means no rule.
+  if (
+    secondaryId !== null &&
+    !datasets.some(dataset => dataset.id === secondaryId)
+  ) {
+    return false;
+  }
+  return datasetIds.every(
+    datasetId =>
+      !hasLimits(
+        dashboardLimitLevels({
+          ...payload,
+          datasets: datasets.filter(dataset => dataset.id === datasetId),
+        }),
       ),
-    }),
   );
 }
 
@@ -497,7 +548,7 @@ function runChartRangesCheck(
     }
     lastKey += 1;
     const key = String(lastKey);
-    const entry = chartRangesEntry(
+    const entry = chartRangesEntries(
       key,
       formData,
       ownState,
@@ -539,9 +590,13 @@ function runChartRangesCheck(
         keepHold,
       )(dispatch, getState);
     }
-    const judgement = chartRangesJudgements(
-      calls.filter(call => call.keys.includes(key)),
-    )[key] ?? { status: 'unavailable' };
+    const keys = (built ?? []).map(item => item.key);
+    const judgement = mergeChartRangesJudgements(
+      chartRangesJudgements(
+        calls.filter(call => keys.some(item => call.keys.includes(item))),
+      ),
+      keys.length ? keys : [key],
+    );
 
     if (
       chartHoldMode(state.timeRangeLimits) !== 'on' &&
