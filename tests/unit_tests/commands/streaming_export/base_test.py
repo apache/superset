@@ -684,3 +684,59 @@ def test_a_browser_export_does_not_pay_for_a_cancel_handle() -> None:
         )
 
     capture.assert_not_called()
+
+
+def test_a_row_export_reports_what_its_consumer_measured() -> None:
+    """A row stream yields cell values, not encoded text, and the writer
+    consuming them buffers to its own files, so the stream cannot say how
+    large the export has grown. Reporting zero instead left anything acting on
+    the byte count -- the size ceiling -- unable to fire on an Excel export."""
+    seen: list[tuple[int, int]] = []
+    command = _Command(
+        chunk_size=10, progress_callback=lambda r, b: seen.append((r, b))
+    )
+    command.set_byte_counter(lambda: 4096)
+
+    proxy = _FakeResultProxy([(n,) for n in range(2500)], ["n"])
+    database = MagicMock()
+    connection = database.get_sqla_engine.return_value.__enter__.return_value
+    connection = connection.connect.return_value.__enter__.return_value
+    connection.execution_options.return_value.exec_driver_sql.return_value = proxy
+
+    module = "superset.commands.streaming_export.base"
+    with patch(f"{module}.db"):
+        list(
+            command._execute_query_and_stream_rows(  # noqa: SLF001
+                "SELECT n FROM t", database, None
+            )
+        )
+
+    assert seen[-1] == (2500, 4096)
+    assert any(written == 4096 for _rows, written in seen[:-1]), (
+        "the count is never refreshed while the rows stream"
+    )
+
+
+def test_a_row_export_without_a_consumer_measure_reports_nothing() -> None:
+    """Every caller that cannot measure keeps the old behaviour rather than
+    paying for a stat it has nothing to do with."""
+    seen: list[tuple[int, int]] = []
+    command = _Command(
+        chunk_size=10, progress_callback=lambda r, b: seen.append((r, b))
+    )
+
+    proxy = _FakeResultProxy([(n,) for n in range(5)], ["n"])
+    database = MagicMock()
+    connection = database.get_sqla_engine.return_value.__enter__.return_value
+    connection = connection.connect.return_value.__enter__.return_value
+    connection.execution_options.return_value.exec_driver_sql.return_value = proxy
+
+    module = "superset.commands.streaming_export.base"
+    with patch(f"{module}.db"):
+        list(
+            command._execute_query_and_stream_rows(  # noqa: SLF001
+                "SELECT n FROM t", database, None
+            )
+        )
+
+    assert {written for _rows, written in seen} == {0}

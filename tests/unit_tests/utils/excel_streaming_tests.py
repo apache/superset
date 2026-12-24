@@ -643,3 +643,37 @@ def test_discard_releases_the_workbooks_temp_files(tmp_path: Path) -> None:
     writer.discard()
 
     assert not any(os.path.exists(name) for name in names)
+
+
+def test_bytes_on_disk_grows_as_rows_are_written(tmp_path: Path) -> None:
+    """``constant_memory`` spills each sheet's rows to a temp file and only
+    builds the archive at close, so the target path stays empty throughout.
+    What the writer has spilled is the only measure of an export's cost while
+    it runs -- and the one a size ceiling can act on."""
+    path = str(tmp_path / "out.xlsx")
+    writer = StreamingXlsxWriter(path)
+    try:
+        assert writer.bytes_on_disk() == 0
+        writer.add_rolling_sheets(
+            "Data", ["n", "text"], ([n, "x" * 500] for n in range(2000))
+        )
+        spilled = writer.bytes_on_disk()
+        assert spilled > 0
+        # The file the export is for does not exist yet, which is why its
+        # size cannot stand in for this.
+        assert not os.path.exists(path) or os.path.getsize(path) < spilled
+    finally:
+        writer.close()
+
+
+def test_bytes_on_disk_is_nothing_once_the_workbook_is_closed(
+    tmp_path: Path,
+) -> None:
+    """``close`` removes the temp directory, so a stale count cannot outlive
+    the rows it described."""
+    path = str(tmp_path / "out.xlsx")
+    writer = StreamingXlsxWriter(path)
+    writer.add_rolling_sheets("Data", ["n"], ([n] for n in range(100)))
+    writer.close()
+
+    assert writer.bytes_on_disk() == 0

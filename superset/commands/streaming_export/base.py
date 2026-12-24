@@ -62,6 +62,9 @@ class _RunningQuery(NamedTuple):
     schema: str | None
 
 
+# Rows between two measurements of what a row export has written.
+_BYTE_COUNT_EVERY = 1000
+
 _T = TypeVar("_T")
 _Y = TypeVar("_Y")
 
@@ -271,6 +274,9 @@ class BaseStreamingCSVExportCommand(BaseCommand):
         """
         self._chunk_size = chunk_size
         self._progress_callback = progress_callback
+        # Set by a consumer of ``run_rows`` that knows what the rows are
+        # costing on disk; a row stream carries no byte count of its own.
+        self._byte_counter: Callable[[], int] | None = None
         self._raise_on_error = raise_on_error
         self._cancellable = cancellable
         # Set while a statement is in flight, for cancel_running_query().
@@ -673,16 +679,24 @@ class BaseStreamingCSVExportCommand(BaseCommand):
         ):
             yield columns
             row_count = 0
+            written = 0
             for row in self._iterate_rows(result_proxy, limit):
                 yield row
                 row_count += 1
                 if self._progress_callback:
-                    self._progress_callback(row_count, 0)
+                    # Measured every so often rather than per row: it stats
+                    # the writer's temp files, and a consumer acting on it
+                    # (a size ceiling) is not served by finer resolution.
+                    if self._byte_counter and row_count % _BYTE_COUNT_EVERY == 0:
+                        written = self._byte_counter()
+                    self._progress_callback(row_count, written)
 
             if self._progress_callback:
                 # Fires even for an empty result set, so a consumer never has
                 # to tell "no rows" from "never ran".
-                self._progress_callback(row_count, 0)
+                if self._byte_counter:
+                    written = self._byte_counter()
+                self._progress_callback(row_count, written)
 
             logger.info(
                 "Streaming rows completed: %s rows in %.2fs",
@@ -732,6 +746,16 @@ class BaseStreamingCSVExportCommand(BaseCommand):
                 yield self._handle_stream_error(e, database)
 
         return self._bound(csv_generator)
+
+    def set_byte_counter(self, counter: Callable[[], int] | None) -> None:
+        """Tell the row stream how to measure what it has written.
+
+        ``run_rows`` yields cell values, not encoded text, and the writer
+        consuming them buffers to its own files, so the stream cannot say how
+        large the export has grown. A consumer that can -- the spreadsheet
+        writer -- supplies it here, and progress reports it instead of zero.
+        """
+        self._byte_counter = counter
 
     def run_rows(self) -> Callable[[], Iterator[Sequence[Any]]]:
         """

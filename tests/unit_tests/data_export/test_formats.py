@@ -50,6 +50,10 @@ class _FakeCommand:
         self.columns = columns
         self.rows = rows
         self.chunks = chunks
+        self.byte_counter: Any = None
+
+    def set_byte_counter(self, counter: Any) -> None:
+        self.byte_counter = counter
 
     def run(self) -> Any:
         chunks = self.chunks if self.chunks is not None else []
@@ -369,3 +373,28 @@ def test_a_failure_inside_close_also_discards(
 
     assert tmpdirs, "the writer was never constructed"
     assert not any(os.path.exists(d) for d in tmpdirs)
+
+
+def test_an_excel_export_measures_what_it_has_written(
+    app_context: None, tmp_path: Path
+) -> None:
+    """The rows carry no size of their own and the workbook stays empty until
+    it is closed, so without the writer's own measure an Excel export reports
+    zero bytes throughout -- and the size ceiling never fires."""
+    measured: list[int] = []
+    command = _FakeCommand(["n", "text"], [])
+
+    def rows() -> Iterator[Sequence[Any]]:
+        yield ["n", "text"]
+        for n in range(3000):
+            yield [n, "x" * 500]
+            if n and n % 1000 == 0:
+                # Where the real command's progress loop consults it.
+                measured.append(command.byte_counter())
+
+    command.run_rows = lambda: rows  # type: ignore[method-assign]
+
+    resolve_format(FORMAT_XLSX).write(_source(command), str(tmp_path / "out.xlsx"))
+
+    assert measured, "the row stream never reached a measurement"
+    assert measured[-1] > 0, "the export reported nothing written"

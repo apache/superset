@@ -30,6 +30,7 @@ from __future__ import annotations
 import contextlib
 import math
 import numbers
+import os
 import re
 import shutil
 import string
@@ -442,6 +443,29 @@ class StreamingXlsxWriter:
         for index, line in enumerate(lines):
             worksheet.write_string(index, 0, str(line))
         self.sheet_count += 1
+
+    def bytes_on_disk(self) -> int:
+        """How much the workbook has spilled to disk so far.
+
+        In ``constant_memory`` mode xlsxwriter streams each worksheet's rows
+        into a temp file as they are added and only builds the archive at
+        :meth:`close`, so this -- not the size of the target path, which stays
+        empty until then -- is what the export is costing the worker's disk
+        while it runs. The archive is smaller, since it is compressed, so a
+        ceiling checked against this stops an export no later than one checked
+        against the finished file would.
+        """
+        total = 0
+        # Nothing is costing anything once ``close`` or ``discard`` has taken
+        # the directory away, and a file xlsxwriter removed between the
+        # listing and the stat is in the same position.
+        with contextlib.suppress(OSError):
+            with os.scandir(self._tmpdir) as entries:
+                for entry in entries:
+                    with contextlib.suppress(OSError):
+                        if entry.is_file():
+                            total += entry.stat().st_size
+        return total
 
     def discard(self) -> None:
         """Give up on the workbook, leaving no temporary files behind.

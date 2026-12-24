@@ -81,6 +81,10 @@ def _write_xlsx(source: FullExportSource, path: str) -> None:
         raise SupersetException("The query returned no result set to export.")
 
     writer = StreamingXlsxWriter(path)
+    # The rows carry no size of their own, and ``path`` stays empty until the
+    # archive is built, so what the writer has spilled is the only measure of
+    # the export's cost while it runs -- and what a size ceiling acts on.
+    source.command.set_byte_counter(writer.bytes_on_disk)
     try:
         written = writer.add_rolling_sheets(source.label, columns, rows)
         writer.close()
