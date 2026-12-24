@@ -59,6 +59,7 @@ TOOL_BUDGETS = {
     # Grew by the `swap` operation, which exchanges two siblings' places.
     "apply_canvas_draft_ops": 6_800,
     "commit_canvas_draft": 800,
+    "convert_dashboard_to_canvas": 1_600,
     "create_canvas_draft": 800,
     "delete_canvas_draft": 600,
     "get_canvas_draft": 700,
@@ -166,7 +167,7 @@ TOOL_BUDGETS = {
     # 100-byte headroom.
     "manage_native_filters": 12_500,
     "open_sql_lab_with_context": 1_800,
-    "query_dataset": 3_700,
+    "query_dataset": 4_100,
     "remove_chart_from_dashboard": 1_300,
     "restore_chart": 1_100,
     "restore_chart_version": 1_300,

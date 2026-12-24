@@ -49,12 +49,17 @@ is not provided, the import fails with a `Must provide value for masked_encrypte
 error naming the field.
 
 When the import overwrites an existing connection, Superset reuses the secrets already stored
-for it and asks only for those it does not have, or for all of them if the import changes the
-connection's identity (such as its host or user). Importing databases requires permission to
-edit them, and a database import that matches an existing connection is refused until you
-confirm the overwrite. When an existing connection comes in as part of a dashboard,
-chart, dataset, saved query or assets import, and that import doesn't overwrite or you can't
-edit databases, Superset leaves the connection unchanged and asks for none of its secrets.
+for it and asks only for the masked secrets it has no stored value for, or for all of them if
+the import changes the connection (the SQLAlchemy URI or the engine parameters). If the import
+changes the connection, the file has no Secure Extra at all and the stored connection has
+Secure Extra secrets, Superset does not ask: the import fails. Add the Secure Extra for the new
+connection to the file, or update the connection first.
+
+Importing databases requires permission to edit them, and a database import that matches an
+existing connection is refused until you confirm the overwrite. When an existing connection
+comes in as part of a dashboard, chart, dataset, saved query or assets import, and that import
+doesn't overwrite or you can't edit databases, Superset leaves the connection unchanged and
+asks for none of its secrets.
 :::
 
 ## Moving a Dataset to Another Database During Import
@@ -88,6 +93,18 @@ To save your datasources to a ZIP file run:
 
 ```bash
 superset export_datasources -f <filename>
+```
+
+The optional username flag **-u** (`--username`) sets the user the export runs as. It must name an
+existing user and defaults to `admin`. The command exports only datasources that user can access,
+and prints how many it exported and as which user. `superset export_dashboards` takes the same flag,
+with the same rule for dashboards; it also leaves out any dashboard with a chart, or a chart's
+dataset, that user can't access, and logs each one it skips. An annotation layer whose source chart
+that user can't access is left out of the exported chart, with a warning in the log, and the
+dashboard is still exported. Example:
+
+```bash
+superset export_datasources -f <filename> -u 'alice'
 ```
 
 By default, default (null) values will be omitted. Use the -d flag to include them. If you want back
@@ -191,14 +208,44 @@ send the form field `ignore_unknown_fields=true` to any `/api/v1/*/import/` endp
 
 Skipped fields are not imported. Check the list to make sure nothing you rely on was dropped.
 
+## Exporting and Importing Dashboards
+
+`superset export-dashboards` writes every dashboard to a ZIP file, in the same format as **Export** in
+the UI. Run it as a user who can access all of them (`-u`, `admin` by default), or it fails. Import it
+with the import button on the **Dashboards** list,
+or with:
+
+```bash
+superset import-dashboards -p <file.zip> -u <username>
+```
+
+The `legacy_*` commands below are only for the older export formats (JSON for dashboards, YAML
+for datasources).
+
+To import through the API, `POST` the ZIP as the `formData` field of a multipart request to
+`/api/v1/dashboard/import/`. Form fields such as `passwords` must be valid JSON objects: send
+`{}` or leave the field out, not an empty string. Keep the `databases/` folder in the ZIP: an import
+whose datasets need a database the bundle doesn't include fails.
+
 ## Dashboard Import Overwrite Behavior
 
-When importing a dashboard ZIP with the **overwrite** option enabled, any existing charts that are part of the dashboard are **replaced** rather than duplicated. This applies to:
+When importing a dashboard ZIP with the **overwrite** option enabled, a dashboard whose UUID
+matches one already present in the target instance is replaced by the imported version. The
+charts, datasets and databases it uses are reused as they are when they already exist.
 
-- Charts whose UUID matches a chart already present in the target instance
-- The full chart configuration (query, visualization type, columns, metrics) is replaced by the imported version
+To replace those too, check **Also overwrite all assets (charts, datasets and databases)** in
+the import dialog, send the form field `overwrite_all=true` along with `overwrite=true` to
+`/api/v1/dashboard/import/`, or pass `--overwrite-all` to the `import-dashboards` CLI command
+(which always overwrites dashboards):
 
-If you import without the overwrite flag, existing charts with conflicting UUIDs are left unchanged and the import skips those objects. Use overwrite when you want to push a fully updated dashboard (including chart definitions) from a development or staging environment to production.
+```bash
+superset import-dashboards -p <path / filename> -u 'admin' --overwrite-all
+```
+
+Use this when you want to push a fully updated dashboard (including chart definitions) from a
+development or staging environment to production.
+
+Dashboard exports omit role and viewer assignments. After importing into another instance, use dashboard properties to assign viewers there. With `ENABLE_VIEWERS` enabled, you can also set `viewers` on `PUT /api/v1/dashboard/<id>` using subjects from the destination instance. On Superset 6.0 and 6.1 with `DASHBOARD_RBAC`, the same endpoint accepts `roles` with a list of destination role IDs. Later versions replace `roles` with `viewers` and no longer accept it.
 
 ## Charts and dashboards using semantic views
 
@@ -290,7 +337,7 @@ UUIDs remain stable across import/export cycles and can be used for cross-enviro
 
 ### From older versions of Superset to current version
 
-When using Superset version 4.x.x to import from an older version (2.x.x or 3.x.x) importing is supported as the command `legacy_import_datasources` and expects a JSON or directory of JSONs. The options are `-r` for recursive and `-u` for specifying a user. Example of legacy import without options:
+When using Superset version 4.x.x to import from an older version (2.x.x or 3.x.x) importing is supported as the command `legacy_import_datasources` and expects a YAML file or a directory of YAML files. The options are `-r` for recursive and `-s`/`--sync` for synchronizing element types. Note that `--sync "metrics,columns"` **deletes** metrics and columns in the database that are not in the YAML. Example of legacy import without options:
 
 ```bash
 superset legacy_import_datasources -p <path or filename>

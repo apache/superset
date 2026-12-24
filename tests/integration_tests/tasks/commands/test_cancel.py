@@ -148,7 +148,6 @@ def test_cancel_in_progress_not_abortable_raises_error(app_context, get_user) ->
             with pytest.raises(TaskNotAbortableError):
                 command.run()
 
-        # Verify task status unchanged
         db.session.refresh(task)
         assert task.status == TaskStatus.IN_PROGRESS.value
     finally:
@@ -194,7 +193,6 @@ def test_cancel_finished_task_raises_error(app_context, get_user) -> None:
             with pytest.raises(TaskAbortFailedError):
                 command.run()
 
-        # Verify task status unchanged
         db.session.refresh(task)
         assert task.status == TaskStatus.SUCCESS.value
     finally:
@@ -220,7 +218,6 @@ def test_cancel_shared_task_with_multiple_subscribers_unsubscribes(
     task.created_by = admin
     db.session.commit()
 
-    # Add gamma as subscriber
     TaskDAO.add_subscriber(task.id, user_id=gamma.id)
     db.session.commit()
 
@@ -297,12 +294,10 @@ def test_cancel_with_force_aborts_for_all_subscribers(app_context, get_user) -> 
     task.created_by = admin
     db.session.commit()
 
-    # Add gamma as subscriber
     TaskDAO.add_subscriber(task.id, user_id=gamma.id)
     db.session.commit()
 
     try:
-        # Verify 2 subscribers
         db.session.refresh(task)
         assert task.subscriber_count == 2
 
@@ -335,7 +330,6 @@ def test_cancel_with_force_requires_admin(app_context, get_user) -> None:
     task.created_by = admin
     db.session.commit()
 
-    # Add gamma as subscriber
     TaskDAO.add_subscriber(task.id, user_id=gamma.id)
     db.session.commit()
 

@@ -199,9 +199,13 @@ function StickyWrap({
     const widths = Array.from(ths).map(
       th => th.getBoundingClientRect()?.width || th.clientWidth,
     );
+    // `fullTableHeight` already includes the header and footer, so compare it
+    // with the full `maxHeight`. Comparing it with the body-only budget
+    // (`maxHeight - theadHeight - tfootHeight`) would count them twice and
+    // turn on a vertical scrollbar for tables that fit.
     const [hasVerticalScroll, hasHorizontalScroll] = needScrollBar({
       width: maxWidth,
-      height: maxHeight - theadHeight - tfootHeight,
+      height: maxHeight,
       innerHeight: fullTableHeight,
       innerWidth: widths.reduce(sum),
       scrollBarSize,
@@ -225,10 +229,39 @@ function StickyWrap({
     });
   }, [maxWidth, maxHeight, setStickyState, scrollBarSize]);
 
-  // update scrollable area and header column sizes when mounted
+  // update scrollable area and header column sizes when mounted, and again
+  // whenever the column widths are cleared to ask for a fresh measurement
+  const needsColumnWidths = !columnWidths;
   useLayoutEffect(() => {
     measure();
-  }, [measure]);
+  }, [measure, needsColumnWidths]);
+
+  // Images in cells (an `<img>` rendered from an HTML string, for instance)
+  // usually finish loading after the measurement above, which makes their
+  // rows taller than the body height computed for them. A table that fit
+  // without scrolling then has its new content clipped, until something else
+  // (a window resize) measures again. So measure again when an image loads
+  // and the body content no longer fits. A table that already scrolls
+  // vertically is left alone: its content just scrolls further, and keeping
+  // the body mounted keeps the scroll position.
+  useEffect(() => {
+    const body = scrollBodyRef.current;
+    if (!body || hasVerticalScroll) {
+      return undefined;
+    }
+    const onLoad = (event: Event) => {
+      if (
+        (event.target as HTMLElement | null)?.tagName === 'IMG' &&
+        // The measured heights are rounded, so 1px over is not real overflow.
+        body.scrollHeight > body.clientHeight + 1
+      ) {
+        setStickyState({ columnWidths: undefined });
+      }
+    };
+    // `load` doesn't bubble, so listen in the capture phase.
+    body.addEventListener('load', onLoad, true);
+    return () => body.removeEventListener('load', onLoad, true);
+  }, [columnWidths, bodyHeight, hasVerticalScroll, setStickyState]);
 
   // A `display: none` ancestor -- an inactive dashboard tab, for instance --
   // gives the table no box, so the measurement above bails out and no sticky

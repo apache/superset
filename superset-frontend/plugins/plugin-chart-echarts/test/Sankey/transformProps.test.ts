@@ -69,6 +69,7 @@ type SankeyTestOptions = {
   series?: {
     cursor?: string;
     data?: NodeOption[];
+    emphasis?: { focus?: string };
     links?: LinkOption[];
   };
   tooltip?: {
@@ -141,6 +142,10 @@ test('a number and the same bigint are different endpoints', () => {
   expect(link?.source).not.toBe(link?.target);
 });
 
+test('hovering a node focuses its adjacent flows', () => {
+  expect(renderChart().series?.emphasis?.focus).toBe('adjacency');
+});
+
 test('selecting a node dims flows outside that column', () => {
   const options = renderChart({
     filterState: { selectedValues: [sankeyNodeKey('target', 'B')] },
@@ -151,6 +156,7 @@ test('selecting a node dims flows outside that column', () => {
   const opacityOf = (value: string) =>
     nodes.find(node => node.rawValue === value)?.itemStyle.opacity;
 
+  expect(options.series?.emphasis?.focus).toBe('adjacency');
   expect(opacityOf('B')).toBeUndefined();
   expect(opacityOf('A')).toBeUndefined();
   expect(opacityOf('C')).toBe(OpacityEnum.SemiTransparent);

@@ -23,6 +23,47 @@ import pytest
 from superset.utils import json
 
 
+def test_update_id_refs_preserves_per_occurrence_dynamic_titles() -> None:
+    from superset.commands.dashboard.importers.v1.utils import update_id_refs
+
+    titles = [
+        {
+            "template": "Revenue in {{country}}",
+            "tokenMappings": {"country": "filter-id"},
+        },
+        {"template": "{{chart_title}} comparison", "tokenMappings": {}},
+    ]
+    config = {
+        "position": {
+            f"CHART{index}": {
+                "id": f"CHART{index}",
+                "type": "CHART",
+                "meta": {
+                    "chartId": 101,
+                    "uuid": "chart-uuid",
+                    "sliceNameOverride": f"Base {index}",
+                    "dynamicTitle": title,
+                },
+            }
+            for index, title in enumerate(titles)
+        },
+        "metadata": {
+            "native_filter_configuration": [
+                {"id": "filter-id", "scope": {"rootPath": ["ROOT_ID"], "excluded": []}}
+            ]
+        },
+    }
+
+    updated = update_id_refs(config, {"chart-uuid": 202}, {})
+
+    for index, title in enumerate(titles):
+        meta = updated["position"][f"CHART{index}"]["meta"]
+        assert meta["chartId"] == 202
+        assert meta["dynamicTitle"] == title
+        assert meta["sliceNameOverride"] == f"Base {index}"
+    assert updated["metadata"]["native_filter_configuration"][0]["id"] == "filter-id"
+
+
 def test_update_id_refs_immune_missing(  # pylint: disable=invalid-name
     app_context: None,
 ):
@@ -1151,6 +1192,79 @@ def test_update_id_refs_handles_null_native_filter_lists() -> None:
         fixed_null_targets["metadata"]["native_filter_configuration"][0]["targets"]
         is None
     )
+
+
+def _two_chart_position() -> dict[str, Any]:
+    return {
+        f"CHART{index}": {
+            "id": f"CHART{index}",
+            "meta": {"chartId": 100 + index, "uuid": f"uuid{index}"},
+            "type": "CHART",
+        }
+        for index in (1, 2)
+    }
+
+
+@pytest.mark.parametrize(
+    "config_key", ["native_filter_configuration", "chart_customization_config"]
+)
+def test_update_id_refs_remaps_selected_layers(config_key: str) -> None:
+    """
+    ``scope.selectedLayers`` embeds chart IDs in ``chart-<id>-layer-<index>``
+    keys. Left unmapped they match no chart in the destination environment, and
+    the filter silently widens from one deck.gl layer to the whole chart.
+    """
+    from superset.commands.dashboard.importers.v1.utils import update_id_refs
+
+    config: dict[str, Any] = {
+        "position": _two_chart_position(),
+        "metadata": {
+            config_key: [
+                {
+                    "id": "ITEM-1",
+                    "scope": {
+                        "rootPath": ["ROOT_ID"],
+                        "excluded": [102],
+                        "selectedLayers": [
+                            "chart-101-layer-0",
+                            "chart-101-layer-2",
+                            # not in the bundle
+                            "chart-103-layer-0",
+                        ],
+                    },
+                }
+            ],
+        },
+    }
+
+    fixed = update_id_refs(config, {"uuid1": 1, "uuid2": 2}, {})
+
+    scope = fixed["metadata"][config_key][0]["scope"]
+    assert scope["selectedLayers"] == ["chart-1-layer-0", "chart-1-layer-2"]
+
+
+def test_update_id_refs_remaps_cross_filter_selected_layers() -> None:
+    """Cross-filter scopes are edited in the same tree, so they hold layers too."""
+    from superset.commands.dashboard.importers.v1.utils import update_id_refs
+
+    def scope() -> dict[str, Any]:
+        return {"rootPath": ["ROOT_ID"], "selectedLayers": ["chart-101-layer-1"]}
+
+    config: dict[str, Any] = {
+        "position": _two_chart_position(),
+        "metadata": {
+            "global_chart_configuration": {"scope": scope()},
+            "chart_configuration": {
+                "102": {"id": 102, "crossFilters": {"scope": scope()}}
+            },
+        },
+    }
+
+    metadata = update_id_refs(config, {"uuid1": 1, "uuid2": 2}, {})["metadata"]
+
+    expected = {"rootPath": ["ROOT_ID"], "selectedLayers": ["chart-1-layer-1"]}
+    assert metadata["global_chart_configuration"]["scope"] == expected
+    assert metadata["chart_configuration"]["2"]["crossFilters"]["scope"] == expected
 
 
 @pytest.mark.parametrize(

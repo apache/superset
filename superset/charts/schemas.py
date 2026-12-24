@@ -243,6 +243,12 @@ query_context_description = (
     "in order to generate the data the visualization, and in what "
     "format the data should be returned."
 )
+query_context_basis_changed_on_description = (
+    "The chart's `changed_on` that the supplied query context was built from, "
+    "as returned by `/api/v1/explore/` (no UTC offset). "
+    "When given, the update is refused if the chart has changed since, so a "
+    "query context prepared from older settings is not stored."
+)
 query_context_generation_description = (
     "The query context generation represents whether the query_context"
     "is user generated or not so that it does not update user modified"
@@ -429,6 +435,12 @@ class ChartPutSchema(utils.DiscardIsManagedExternallyMixin, Schema):
     )
     query_context_generation = fields.Boolean(
         metadata={"description": query_context_generation_description}, allow_none=True
+    )
+    # Naive, like the stored column: databases compare an offset-aware value
+    # against it differently.
+    query_context_basis_changed_on = fields.NaiveDateTime(
+        metadata={"description": query_context_basis_changed_on_description},
+        allow_none=True,
     )
     cache_timeout = fields.Integer(
         metadata={"description": cache_timeout_description}, allow_none=True
@@ -1998,6 +2010,10 @@ class ChartDataResponseResult(Schema):
     colnames = fields.List(
         fields.String(), metadata={"description": "A list of column names"}
     )
+    collabels = fields.List(
+        fields.String(),
+        metadata={"description": "A list of column labels, for display purposes"},
+    )
     coltypes = fields.List(
         fields.Integer(),
         metadata={"description": "A list of generic data types of each column"},
@@ -2195,6 +2211,12 @@ class ChartCacheWarmUpResponseSingleSchema(Schema):
     )
     viz_status = fields.String(
         metadata={"description": "Status of the underlying query for the viz"}
+    )
+    errors = fields.List(
+        fields.Dict(),
+        metadata={
+            "description": "SIP-40 errors, when the chart breaks the time range limits"
+        },
     )
 
 
