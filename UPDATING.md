@@ -36,11 +36,15 @@ assists people when migrating to a new version.
   `error_code="UNRELATED_FIELDS"`. `time_range="No filter"` filters nothing and
   is not applied to any dimension.
 - [48510](https://github.com/apache/superset/pull/48510): **Breaking:** an
-  overwrite database import refused because it changes the connection without
-  new credentials (the database password, SSH tunnel credentials or OAuth2
-  client secret) returns HTTP 400 instead of 500, as the Secure Extra refusal
-  already did. The import commands raise `ImportRefusedError`, a subclass of
-  `ImportFailedError`. What gets refused is unchanged.
+  overwrite import refused because it changes a database's connection without
+  the database password, or its SSH tunnel endpoint without the tunnel
+  credentials, returns HTTP 400 instead of 500, as the Secure Extra refusal
+  already did. This applies to database import (`/api/v1/database/import/`),
+  assets import (`/api/v1/assets/import/`) and dashboard import with
+  `overwrite_all` (`/api/v1/dashboard/import/`). An OAuth2 endpoint change
+  without the client secret still returns 422 from these routes. Code that
+  calls the import commands directly gets `ImportRefusedError`, a subclass of
+  `ImportFailedError`, for all four refusals. What gets refused is unchanged.
 - [47805](https://github.com/apache/superset/pull/47805): **Breaking:** an
   overwrite import that changes a database's OAuth2 endpoints (authorization
   request, token request or redirect URI) while leaving the client secret

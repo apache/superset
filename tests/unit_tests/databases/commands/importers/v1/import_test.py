@@ -1386,6 +1386,21 @@ def _refused_overwrite(mocker: MockerFixture, refusal: str) -> dict[str, Any]:
     return overwrite
 
 
+# Each import route that can overwrite a database: the API module, the name of
+# the bundle form field, the metadata type, and the form fields an overwrite needs.
+_OVERWRITE_ROUTES: dict[str, tuple[str, str, str, dict[str, str]]] = {
+    "database": ("superset.databases.api", "formData", "Database", {}),
+    "assets": ("superset.importexport.api", "bundle", "assets", {}),
+    "dashboard": (
+        "superset.dashboards.api",
+        "formData",
+        "Dashboard",
+        {"overwrite_all": "true"},
+    ),
+}
+
+
+@pytest.mark.parametrize("route", list(_OVERWRITE_ROUTES))
 @pytest.mark.parametrize(
     "refusal,status,message",
     [
@@ -1401,46 +1416,75 @@ def test_import_api_status_for_a_refused_overwrite(
     session: Session,
     client: Any,
     full_api_access: None,
+    caplog: pytest.LogCaptureFixture,
     refusal: str,
     status: int,
     message: str,
+    route: str,
 ) -> None:
     """
     An overwrite refused for missing credentials is a client error from the
-    import API, not a 500: the file needs changing.
+    import APIs, not a 500: the file needs changing. On the database route, a
+    refusal by the command is logged as a warning.
     """
+    import logging
     from io import BytesIO
 
     import yaml
 
-    from tests.integration_tests.fixtures.importexport import metadata_files
+    from tests.integration_tests.fixtures.importexport import (
+        chart_config,
+        dashboard_config,
+        dataset_config,
+    )
 
+    module, file_field, metadata_type, form = _OVERWRITE_ROUTES[route]
     overwrite = _refused_overwrite(mocker, refusal)
     passwords = {}
     if password := overwrite.pop("password", None):
         passwords["databases/imported.yaml"] = password
+    metadata = {"version": "1.0.0", "type": metadata_type, "timestamp": "2020-11-04"}
     contents = {
-        "metadata.yaml": yaml.safe_dump(metadata_files["database"]),
+        "metadata.yaml": yaml.safe_dump(metadata),
         "databases/imported.yaml": yaml.safe_dump(overwrite),
     }
-    mocker.patch("superset.databases.api.is_zipfile", return_value=True)
-    mocker.patch("superset.databases.api.open_import_bundle")
-    mocker.patch(
-        "superset.databases.api.get_contents_from_bundle", return_value=contents
-    )
+    if route == "dashboard":
+        # a dashboard import only reaches the databases its charts use
+        contents["datasets/imported.yaml"] = yaml.safe_dump(dataset_config)
+        contents["charts/imported.yaml"] = yaml.safe_dump(chart_config)
+        contents["dashboards/imported.yaml"] = yaml.safe_dump(dashboard_config)
+    mocker.patch(f"{module}.is_zipfile", return_value=True)
+    mocker.patch(f"{module}.open_import_bundle")
+    mocker.patch(f"{module}.get_contents_from_bundle", return_value=contents)
 
-    response = client.post(
-        "/api/v1/database/import/",
-        data={
-            "formData": (BytesIO(b"test"), "test.zip"),
-            "overwrite": "true",
-            "passwords": json.dumps(passwords),
-        },
-        content_type="multipart/form-data",
-    )
+    dispatcher = "superset.commands.database.importers.dispatcher"
+    with caplog.at_level(logging.WARNING, logger=dispatcher):
+        response = client.post(
+            f"/api/v1/{route}/import/",
+            data={
+                file_field: (BytesIO(b"test"), "test.zip"),
+                "overwrite": "true",
+                "passwords": json.dumps(passwords),
+                **form,
+            },
+            content_type="multipart/form-data",
+        )
 
     assert response.status_code == status, response.json
     assert message in response.json["errors"][0]["message"]
+    logged = [
+        record.getMessage()
+        for record in caplog.records
+        if record.name == dispatcher and record.levelno == logging.WARNING
+    ]
+    if route == "database" and status == 400:
+        assert len(logged) == 1
+        assert logged[0].startswith("Import command failed: ")
+        assert message in logged[0]
+    else:
+        # the other routes don't go through this dispatcher, and the OAuth2
+        # case is answered by schema validation before the command's refusals
+        assert logged == []
 
 
 @pytest.mark.parametrize("partial", [True, False])
