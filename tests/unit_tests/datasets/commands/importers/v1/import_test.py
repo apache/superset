@@ -2316,6 +2316,119 @@ def test_import_dataset_allows_default_catalog_when_multi_catalog_disabled(
     assert sqla_table.catalog == "primary"
 
 
+@pytest.mark.parametrize(
+    "uri_catalog,bundle_catalog",
+    [
+        ("my_db", "MY_DB"),
+        ("MY_DB", "my_db"),
+        ("My_Db", "MY_DB"),
+    ],
+)
+def test_import_dataset_folds_default_catalog_spelling(
+    mocker: MockerFixture, session: Session, uri_catalog: str, bundle_catalog: str
+) -> None:
+    """
+    A bundle exported from a deployment that spells a Snowflake catalog in one
+    case imports into one whose connection spells it in another: the catalog
+    is stored under the target's name instead of being refused as non-default.
+    """
+    mocker.patch.object(security_manager, "can_access", return_value=True)
+
+    engine = db.session.get_bind()
+    SqlaTable.metadata.create_all(engine)  # pylint: disable=no-member
+
+    database = Database(
+        database_name="my_database",
+        sqlalchemy_uri=f"snowflake://user:pass@account/{uri_catalog}/public",
+    )
+    db.session.add(database)
+    db.session.flush()
+    assert not database.allow_multi_catalog
+
+    config = {
+        "table_name": "my_table",
+        "schema": "PUBLIC",
+        "catalog": bundle_catalog,
+        "uuid": uuid.uuid4(),
+        "metrics": [],
+        "columns": [],
+        "database_uuid": database.uuid,
+        "database_id": database.id,
+    }
+
+    sqla_table = import_dataset(config)
+    assert sqla_table.catalog == "MY_DB"
+
+
+def test_import_dataset_keeps_catalog_spelling_when_multi_catalog_enabled(
+    mocker: MockerFixture, session: Session
+) -> None:
+    """
+    With multi-catalog enabled another spelling may be a distinct, quoted
+    catalog, so the bundle's value is stored as given.
+    """
+    mocker.patch.object(security_manager, "can_access", return_value=True)
+
+    engine = db.session.get_bind()
+    SqlaTable.metadata.create_all(engine)  # pylint: disable=no-member
+
+    database = Database(
+        database_name="my_database",
+        sqlalchemy_uri="snowflake://user:pass@account/MY_DB/public",
+        extra=json.dumps({"allow_multi_catalog": True}),
+    )
+    db.session.add(database)
+    db.session.flush()
+
+    config = {
+        "table_name": "my_table",
+        "schema": "PUBLIC",
+        "catalog": "my_db",
+        "uuid": uuid.uuid4(),
+        "metrics": [],
+        "columns": [],
+        "database_uuid": database.uuid,
+        "database_id": database.id,
+    }
+
+    sqla_table = import_dataset(config)
+    assert sqla_table.catalog == "my_db"
+
+
+def test_import_dataset_keeps_quoted_catalog_case(
+    mocker: MockerFixture, session: Session
+) -> None:
+    """
+    A quoted Snowflake catalog is case-sensitive, so another casing is a
+    different catalog and is still refused with multi-catalog disabled.
+    """
+    mocker.patch.object(security_manager, "can_access", return_value=True)
+
+    engine = db.session.get_bind()
+    SqlaTable.metadata.create_all(engine)  # pylint: disable=no-member
+
+    database = Database(
+        database_name="my_database",
+        sqlalchemy_uri="snowflake://user:pass@account/%22my_db%22/public",
+    )
+    db.session.add(database)
+    db.session.flush()
+
+    config = {
+        "table_name": "my_table",
+        "schema": "PUBLIC",
+        "catalog": "MY_DB",
+        "uuid": uuid.uuid4(),
+        "metrics": [],
+        "columns": [],
+        "database_uuid": database.uuid,
+        "database_id": database.id,
+    }
+
+    with pytest.raises(MultiCatalogDisabledValidationError):
+        import_dataset(config)
+
+
 def test_import_dataset_duplicate_column(
     mocker: MockerFixture, session: Session
 ) -> None:
@@ -5068,3 +5181,166 @@ def test_import_command_metadata_write_failure_stays_500(
     assert "An unexpected error occurred" in excinfo.value.message
     assert "Reference: " in excinfo.value.message
     assert "connection" not in excinfo.value.message
+
+
+def _snowflake_with_dataset(
+    catalog: str | None, allow_multi_catalog: bool = False
+) -> tuple[Database, SqlaTable]:
+    """A Snowflake connection whose default is ``MY_DB`` and a dataset on it."""
+    SqlaTable.metadata.create_all(db.session.get_bind())  # pylint: disable=no-member
+    database = Database(
+        database_name="my_database",
+        sqlalchemy_uri="snowflake://user:pass@account/my_db/public",
+        extra=json.dumps({"allow_multi_catalog": allow_multi_catalog}),
+    )
+    db.session.add(database)
+    db.session.flush()
+    dataset = SqlaTable(
+        table_name="my_table", schema="PUBLIC", catalog=catalog, database=database
+    )
+    db.session.add(dataset)
+    db.session.flush()
+    return database, dataset
+
+
+def _bundle_config(database: Database, catalog: str, **kwargs: Any) -> dict[str, Any]:
+    return {
+        "table_name": "my_table",
+        "schema": "PUBLIC",
+        "catalog": catalog,
+        "uuid": uuid.uuid4(),
+        "metrics": [],
+        "columns": [],
+        "database_uuid": database.uuid,
+        "database_id": database.id,
+        **kwargs,
+    }
+
+
+@pytest.mark.parametrize("stored_catalog", ["my_db", None])
+def test_import_dataset_reuses_row_under_legacy_catalog_spelling(
+    mocker: MockerFixture, session: Session, stored_catalog: str | None
+) -> None:
+    """
+    A dataset stored under an earlier spelling of the default catalog (or with
+    no catalog) is the one a bundle under a fresh UUID resolves to: the import
+    reuses it instead of creating a duplicate.
+    """
+    mocker.patch.object(security_manager, "can_access", return_value=True)
+    database, existing = _snowflake_with_dataset(stored_catalog)
+
+    sqla_table = import_dataset(_bundle_config(database, "my_db"), overwrite=False)
+
+    assert sqla_table.id == existing.id
+    assert db.session.query(SqlaTable).filter_by(table_name="my_table").count() == 1
+
+
+def test_import_dataset_overwrite_respells_legacy_catalog(
+    mocker: MockerFixture, session: Session
+) -> None:
+    """
+    Overwriting a dataset stored under an earlier spelling of the default
+    catalog updates it in place under the connection's spelling, as an update
+    of the dataset does.
+    """
+    mocker.patch.object(security_manager, "can_access", return_value=True)
+    mocker.patch(
+        "superset.commands.dataset.importers.v1.utils._raise_for_import_binding_access"
+    )
+    database, existing = _snowflake_with_dataset("my_db")
+
+    sqla_table = import_dataset(
+        _bundle_config(database, "my_db", description="updated"), overwrite=True
+    )
+
+    assert sqla_table.id == existing.id
+    assert sqla_table.catalog == "MY_DB"
+    assert sqla_table.description == "updated"
+    assert db.session.query(SqlaTable).filter_by(table_name="my_table").count() == 1
+
+
+def test_import_dataset_refuses_soft_deleted_twin_under_legacy_spelling(
+    mocker: MockerFixture, session: Session
+) -> None:
+    """A soft-deleted dataset under an earlier spelling still blocks a twin."""
+    mocker.patch.object(security_manager, "can_access", return_value=True)
+    database, existing = _snowflake_with_dataset("my_db")
+    existing.deleted_at = datetime.now()
+    db.session.flush()
+
+    with pytest.raises(ImportFailedError, match="soft-deleted"):
+        import_dataset(_bundle_config(database, "MY_DB"), overwrite=False)
+
+
+def test_import_dataset_keeps_legacy_spelling_distinct_with_multi_catalog(
+    mocker: MockerFixture, session: Session
+) -> None:
+    """With multi-catalog enabled another spelling may be a distinct catalog."""
+    mocker.patch.object(security_manager, "can_access", return_value=True)
+    database, existing = _snowflake_with_dataset("my_db", allow_multi_catalog=True)
+
+    sqla_table = import_dataset(_bundle_config(database, "MY_DB"), overwrite=False)
+
+    assert sqla_table.id != existing.id
+    assert sqla_table.catalog == "MY_DB"
+
+
+def test_import_dataset_overwrite_with_legacy_twin(
+    mocker: MockerFixture, session: Session
+) -> None:
+    """
+    Re-importing a ``MY_DB`` dataset over itself is not blocked by a legacy
+    ``my_db`` twin of the same table that predates spelling-aware matching.
+    """
+    mocker.patch.object(security_manager, "can_access", return_value=True)
+    mocker.patch(
+        "superset.commands.dataset.importers.v1.utils._raise_for_import_binding_access"
+    )
+    database, _ = _snowflake_with_dataset("my_db")
+    current = SqlaTable(
+        table_name="my_table", schema="PUBLIC", catalog="MY_DB", database=database
+    )
+    db.session.add(current)
+    db.session.flush()
+
+    sqla_table = import_dataset(
+        _bundle_config(database, "MY_DB", uuid=current.uuid, description="new"),
+        overwrite=True,
+    )
+
+    assert sqla_table.id == current.id
+    assert sqla_table.description == "new"
+
+
+def test_import_identity_lookup_skips_engines_that_do_not_fold(
+    mocker: MockerFixture, session: Session
+) -> None:
+    """
+    A new dataset on an engine without spelling folding does not resolve the
+    default catalog for the alias lookup (which opens a connection on some
+    engines).
+    """
+    from superset.commands.dataset.importers.v1.utils import (
+        find_existing_dataset_by_identity,
+    )
+
+    SqlaTable.metadata.create_all(db.session.get_bind())  # pylint: disable=no-member
+    database = Database(
+        database_name="pg", sqlalchemy_uri="postgresql://user:pass@host/db"
+    )
+    db.session.add(database)
+    db.session.flush()
+    get_default_catalog = mocker.patch.object(Database, "get_default_catalog")
+
+    assert (
+        find_existing_dataset_by_identity(
+            {
+                "database_id": database.id,
+                "catalog": "db",
+                "schema": "public",
+                "table_name": "new_table",
+            }
+        )
+        is None
+    )
+    get_default_catalog.assert_not_called()
