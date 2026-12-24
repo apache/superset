@@ -190,6 +190,12 @@ test('globMatches reads globs like actions/labeler, dot files included', () => {
   // A folder's `**` is what is under it, not a file with the folder's name.
   assert.equal(wiki.globMatches('scripts/**', 'scripts'), false);
   assert.equal(wiki.globMatches('**', 'scripts'), true);
+  // A filename can hold any character but NUL, a newline included.
+  assert.equal(wiki.globMatches('scripts/**', 'scripts/a\nb.py'), true);
+  assert.equal(wiki.globMatches('**', 'a\nb'), true);
+  assert.equal(wiki.globMatches('**/*.py', 'a\nb/c\n.py'), true);
+  assert.equal(wiki.globMatches('scripts/*', 'scripts/a\nb/c'), false);
+  assert.equal(wiki.globMatches('superset/config.py', 'superset/config.py\n'), false);
   // Syntax this does not read counts as a match.
   for (const glob of ['superset/{a,b}.py', '!docs/**', 'docs/[a-z].md', '#docs', 'docs//x', 'docs/../x', '+(docs)/x']) {
     assert.equal(wiki.hasUnreadSyntax(glob), true, glob);
@@ -686,6 +692,13 @@ const PARITY_PULLS = [
   ['superset/views/api.py', 'superset/a.b.c', 'superset-frontend/x/y/z.geojson'],
   ['tests/unit_tests/__init__.py', 'superset/a/config.py', 'superset/config.py/x'],
   ['superset/config.py', 'scripts/x', '.github/x', '.asf.yaml', 'm.geojson', 'superset/extensions/x'],
+  // Filenames with newlines, which git and the API both allow.
+  ['scripts/a\nb.py'],
+  ['a\nb'],
+  ['\n', 'docs/\n', '.github/workflows/x\n.yml'],
+  ['superset/config.py\n', 'superset/\nconfig.py', 'superset/extensions/a\n/b\n.py'],
+  ['docs/a\nb/c.md', 'x\ny.geojson', 'a/b\n/c/x', '.asf.yam\n'],
+  ['superset/a\r\nb/config.py', '\n.hidden', 'scripts\n/x'],
 ].map((files, index) => ({
   number: index + 1,
   files,

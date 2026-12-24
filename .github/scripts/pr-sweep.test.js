@@ -501,6 +501,57 @@ test('holdStep: a full-pass PR counts as labeled only if the path step succeeded
   assert.equal(failed.core.failed.length, 1);
 });
 
+test('holdStep: PRs sharing a head get the marker only if every full pass on it succeeded', async () => {
+  // The path step succeeded for #2 and failed for #1, on the same commit.
+  for (const prs of [[fullPr(1), fullPr(2)], [fullPr(2), fullPr(1)]]) {
+    const order = prs.map(pr => `#${pr.number}`).join(', then ');
+    const { written, core } = await runHoldStep([[1, []], [2, []]], { prs, labeled: [2] });
+    assert.ok(written.length >= 1, order);
+    for (const status of written) {
+      assert.equal(status.state, 'failure', order);
+      assert.match(status.description, /^Not evaluated: the wiki hold labels were not applied/, order);
+      assert.equal(sweep.markerNumber(status), null, order);
+    }
+    assert.deepEqual(core.failed, ['1 PR(s) were not fully evaluated; the next tick retries them.'], order);
+  }
+
+  // A PR that needed no pass shares the commit with one whose pass failed.
+  const settled = { ...fullPr(2), full: false, hold: marker(2) };
+  for (const prs of [[fullPr(1), settled], [settled, fullPr(1)]]) {
+    const { written, core } = await runHoldStep([[1, []], [2, []]], { prs, labeled: [] });
+    assert.ok(written.length >= 1);
+    assert.ok(written.every(status => sweep.markerNumber(status) === null && status.state === 'failure'));
+    assert.equal(core.failed.length, 1);
+  }
+
+  // A failed pass on a head the PR has since moved past holds nothing back.
+  const moved = await runHoldStep([[1, [], 'def'], [2, []]], { prs: [fullPr(1), fullPr(2)], labeled: [2] });
+  assert.deepEqual(moved.written, [{ sha: 'abc', state: 'success', description: 'Wiki labels applied to #2, no hold label' }]);
+  assert.deepEqual(moved.core.failed, []);
+});
+
+test('holdStep: a PR that was not evaluated fails the step each time, and counts once', async () => {
+  const notEvaluated = sweep.holdStatus({ number: 8, labeled: false, held: [] });
+  // The status already says so: nothing to write, and the step still fails.
+  const again = await runHoldStep([[8, []]], { prs: [{ ...fullPr(8), hold: notEvaluated }], labeled: [] });
+  assert.deepEqual(again.written, []);
+  assert.deepEqual(again.core.failed, ['1 PR(s) were not fully evaluated; the next tick retries them.']);
+
+  // Shadow mode writes nothing and fails the same way.
+  const shadow = await runHoldStep([[8, []]], { prs: [fullPr(8)], labeled: [], write: false });
+  assert.deepEqual(shadow.written, []);
+  assert.deepEqual(shadow.core.failed, ['1 PR(s) were not fully evaluated; the next tick retries them.']);
+
+  // A PR whose pass failed and whose status then cannot be written is one PR.
+  const core = fakeCore();
+  const github = {
+    paginate: async () => [{ number: 8, head: { sha: 'abc' }, labels: [] }],
+    rest: { pulls: { list() {} }, repos: { createCommitStatus: async () => { throw new Error('boom'); } } },
+  };
+  await sweep.holdStep({ github, context: CONTEXT, core }, { prs: [fullPr(8)], labeled: [], write: true });
+  assert.deepEqual(core.failed, ['1 PR(s) were not fully evaluated; the next tick retries them.']);
+});
+
 test('holdStep: shadow mode writes nothing and counts the labels the path step would change', async () => {
   const rows = [];
   const github = {

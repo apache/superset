@@ -311,7 +311,8 @@ function globMatches(glob, file) {
     }
     needSeparator = true;
   });
-  return new RegExp(`${pattern}$`).test(file);
+  // `s`: a filename can hold a newline, and `**` covers it like any character.
+  return new RegExp(`${pattern}$`, 's').test(file);
 }
 
 /**

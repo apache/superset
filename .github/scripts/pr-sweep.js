@@ -392,11 +392,17 @@ async function reviewStep({ github, context, core }, numbers, pathReviewers) {
  * Labels are read from the open PR list, after the path step ran. `labeled`
  * lists the PRs the path step succeeded for; `changes` is what it would have
  * changed, applied to the labels read here in shadow mode, where it changed
- * nothing. Fails the job if any PR could not be evaluated, so the next
- * tick's window still covers it.
+ * nothing.
+ *
+ * A status belongs to the commit, so a commit gets the labeling marker only
+ * if the path step succeeded for every full-pass PR it heads; otherwise it
+ * gets the "Not evaluated" failure, whichever of its PRs is handled last.
+ *
+ * Fails the job if any PR could not be evaluated, so the next tick's window
+ * still covers it. Each such PR counts once, in shadow mode too, and whether
+ * or not its status needed writing.
  */
 async function holdStep({ github, context, core }, { prs, labeled = [], changes = {}, write }) {
-  let failures = 0;
   const rows = [];
   // Statuses belong to a commit, so a commit that heads more than one open PR
   // is held if any of them is. Listed from the open PRs, since the
@@ -413,6 +419,12 @@ async function holdStep({ github, context, core }, { prs, labeled = [], changes 
     const { added = [], removed = [] } = (!write && changes[each.number]) || {};
     return [...names.filter(name => !removed.includes(name)), ...added.filter(name => !names.includes(name))];
   };
+  // The PRs that were not evaluated: the path step failed for them on a head
+  // they still have. More join below if their status cannot be worked out.
+  const isCurrent = pr => open.some(each => each.number === pr.number && each.head.sha === pr.sha);
+  const unlabeled = prs.filter(pr => pr.full && !pr.waiting && !labeled.includes(pr.number) && isCurrent(pr));
+  const incomplete = new Set(unlabeled.map(pr => pr.number));
+  const unlabeledShas = new Set(unlabeled.map(pr => pr.sha));
   for (const pr of prs) {
     try {
       if (pr.waiting) {
@@ -425,7 +437,7 @@ async function holdStep({ github, context, core }, { prs, labeled = [], changes 
         continue;
       }
       const onSha = open.filter(each => each.head.sha === pr.sha);
-      const wasLabeled = pr.full ? labeled.includes(pr.number) : true;
+      const wasLabeled = !unlabeledShas.has(pr.sha);
       // The marker names one PR. When this PR counted as labeled through
       // another open PR's marker, the status keeps naming that one, so PRs
       // sharing a commit don't rewrite it in turn on every sweep.
@@ -440,9 +452,8 @@ async function holdStep({ github, context, core }, { prs, labeled = [], changes 
       rows.push(`| #${pr.number} | ${HOLD_CONTEXT} | ${pr.hold?.state ?? 'none'} | ${wanted.state}: ${wanted.description} |`);
       if (!write) continue;
       await setStatus({ github, context }, pr.sha, HOLD_CONTEXT, wanted);
-      if (!wasLabeled) failures += 1;
     } catch (error) {
-      failures += 1;
+      incomplete.add(pr.number);
       core.warning(`Could not set ${HOLD_CONTEXT} on #${pr.number} (${pr.sha}): ${error.message}`);
       if (write) {
         await setStatus({ github, context }, pr.sha, HOLD_CONTEXT, {
@@ -455,7 +466,7 @@ async function holdStep({ github, context, core }, { prs, labeled = [], changes 
   await core.summary
     .addRaw(rows.length ? `| PR | Status | Current | ${write ? 'Written' : 'Would write'} |\n|---|---|---|---|\n${rows.join('\n')}\n` : 'No check-hold-label changes.\n')
     .write();
-  if (failures) core.setFailed(`${failures} PR(s) were not fully evaluated; the next tick retries them.`);
+  if (incomplete.size) core.setFailed(`${incomplete.size} PR(s) were not fully evaluated; the next tick retries them.`);
 }
 
 module.exports = {

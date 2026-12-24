@@ -168,8 +168,9 @@ jobs:
         sync-labels: true
 
     # A PR that needed a full pass counts as labeled only if the path step
-    # succeeded for it; otherwise its status fails closed, without the
-    # marker, and the next tick tries again.
+    # succeeded for it; otherwise the status on its commit fails closed,
+    # without the marker, for every PR that commit heads, and the next tick
+    # tries again.
     - name: Set check-hold-label
       if: ${{ !cancelled() && steps.plan.outputs.prs != '' }}
       uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
